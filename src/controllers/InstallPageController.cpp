@@ -1053,9 +1053,16 @@ void InstallPageController::installClicked() {
         }
     };
     QString problem;
-    if (m_owner.m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+    bool waiting = false;
+    if (m_owner.m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
         InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+        return;
     }
+    // 排进去了才收页（照 PCL）；上面任何一处取消或被拒都留在本页。
+    backToVersionTree();
+    m_owner.showStartNotice((waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
+                                     : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。"))
+                                .arg(name));
 }
 
 void InstallPageController::startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion,

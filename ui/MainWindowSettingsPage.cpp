@@ -77,21 +77,6 @@ private:
     QPoint m_press;
 };
 
-/// 页面尺寸变化时把「已保存」贴回右上角。
-class AnchorFilter : public QObject {
-public:
-    AnchorFilter(QObject *parent, SettingsParts::SavedToast *toast) : QObject(parent), m_toast(toast) {}
-
-protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::Resize && m_toast != nullptr) QTimer::singleShot(0, m_toast, [t = m_toast] { t->anchor(); });
-        return false;
-    }
-
-private:
-    QPointer<SettingsParts::SavedToast> m_toast;
-};
-
 struct SettingsPanel {
     QScrollArea *scroll = nullptr;
     QWidget *form = nullptr;
@@ -268,7 +253,6 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
 
     // ---- 「已保存」：页面右上角；任一设置被用户改过后淡入 ----
     settingsSavedToast = new SettingsParts::SavedToast(page);
-    page->installEventFilter(new AnchorFilter(page, settingsSavedToast));
     SettingsParts::watchSaved(settingsCategoryStack, [toast = QPointer<SettingsParts::SavedToast>(settingsSavedToast)] {
         if (toast) toast->ping();
     });

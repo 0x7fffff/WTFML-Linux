@@ -74,6 +74,9 @@ public:
                              const QList<VersionManager::ResourceFile> &files,
                              const QString &modpackName = QString());
 
+    /// 验证用（#168）：跳过前置检查与询问，按实例直接走 `installDependenciesNow()`。
+    bool installDependenciesForTest(const QString &instanceId, const QList<ModDependencies::Resolved> &extras);
+
     struct SourceModUpdates {
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QList<ModDependencies::UpdatedVersionPair> pairs;

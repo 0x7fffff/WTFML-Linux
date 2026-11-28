@@ -3,6 +3,7 @@
 #include "Animations.hpp"
 #include "InputSizing.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 
 #include <QAbstractButton>
@@ -543,13 +544,13 @@ void ExpandSection::setExpanded(bool expanded, bool animate) {
 // SavedToast
 // ---------------------------------------------------------------------------
 
-SavedToast::SavedToast(QWidget *parent) : QWidget(parent) {
+SavedToast::SavedToast(QWidget *parent, QWidget *below) : QWidget(parent), m_below(below) {
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setObjectName(QStringLiteral("settingsSavedToast"));
     setFixedSize(sizeHint());
+    if (parent != nullptr) parent->installEventFilter(this);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
-    m_hold->setInterval(1200);
     connect(m_hold, &QTimer::timeout, this, [this] { animateTo(0, 300); });
     m_anim = new QVariantAnimation(this);
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
@@ -564,13 +565,24 @@ SavedToast::SavedToast(QWidget *parent) : QWidget(parent) {
 
 QSize SavedToast::sizeHint() const {
     const QFontMetrics fm(uiFont(Theme::textSize(Theme::TextRole::Caption)));
-    return QSize(fm.horizontalAdvance(savedToastText()) + 42, 26);
+    return QSize(fm.horizontalAdvance(text()) + 42, 26);
+}
+
+QString SavedToast::text() const {
+    return m_text.isEmpty() ? savedToastText() : m_text;
 }
 
 void SavedToast::anchor() {
     if (parentWidget() == nullptr) return;
-    move(parentWidget()->width() - width() - 18, 10);
+    move(parentWidget()->width() - width() - 18, (m_below ? m_below->y() : 0) + 10);
     raise();
+}
+
+bool SavedToast::eventFilter(QObject *watched, QEvent *event) {
+    // 排到下一拍：parent 刚改尺寸时里面的布局（m_below）还没摆好。
+    if (watched == parentWidget() && event->type() == QEvent::Resize && !isHidden())
+        QTimer::singleShot(0, this, [this] { anchor(); });
+    return QWidget::eventFilter(watched, event);
 }
 
 void SavedToast::animateTo(qreal target, int ms) {
@@ -588,12 +600,17 @@ void SavedToast::animateTo(qreal target, int ms) {
     m_anim->start();
 }
 
-void SavedToast::ping() {
+void SavedToast::ping(const QString &message) {
+    m_text = message;
+    const int wanted = sizeHint().width();
+    setFixedSize(parentWidget() != nullptr ? qMin(wanted, parentWidget()->width() - 36) : wanted, 26);
+    setAccessibleName(text());
+    update();
     anchor();
     show();
     raise();
     animateTo(1, 180);
-    m_hold->start();
+    m_hold->start(m_text.isEmpty() ? 1200 : 4000);
 }
 
 void SavedToast::paintEvent(QPaintEvent *) {
@@ -601,6 +618,8 @@ void SavedToast::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setOpacity(m_opacity);
+    // okSoft 是半透明的：长句会压在列表上，先垫一层浮层底，否则读不清。
+    if (!m_text.isEmpty()) Popups::paintSurface(p, QRectF(rect()), height() / 2.0);
     p.setPen(Qt::NoPen);
     p.setBrush(t.okSoft);
     p.drawRoundedRect(QRectF(rect()), height() / 2.0, height() / 2.0);
@@ -610,7 +629,7 @@ void SavedToast::paintEvent(QPaintEvent *) {
     p.drawPolyline(QPolygonF({QPointF(11, 13.5), QPointF(14.2, 16.5), QPointF(19, 10)}));
     p.setFont(uiFont(Theme::textSize(Theme::TextRole::Caption)));
     p.drawText(QRectF(24, 0, width() - 24, height()), Qt::AlignLeft | Qt::AlignVCenter,
-               savedToastText());
+               p.fontMetrics().elidedText(text(), Qt::ElideMiddle, width() - 36));
 }
 
 // ---------------------------------------------------------------------------

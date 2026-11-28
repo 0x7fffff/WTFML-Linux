@@ -77,9 +77,14 @@ void MainWindow::repairInstanceFiles(const QString &versionId) {
     job.start = [this, versionId, gameRoot](Tasks::TaskId task) { startQueuedRepair(task, versionId, gameRoot); };
     job.startNow = true;  // 空闲时点下去就开批，实例随即从可启动列表里滤掉
     QString problem;
-    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+    bool waiting = false;
+    if (m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
     }
+    showStartNotice((waiting ? tr("「%1」已加入队列，轮到后开始校验并补全。")
+                             : tr("已开始校验并补全「%1」，可在任务中心查看进度。"))
+                        .arg(instanceDisplayName(versionId)));
 }
 
 void MainWindow::startQueuedRepair(Tasks::TaskId task, const QString &versionId, const QString &gameRoot) {
