@@ -16,6 +16,7 @@ int main(int argc, char **argv) {
     if (app.arguments().contains(QStringLiteral("vm-batch"))) return runVersionManagerBatch(app, sandbox);
     runLoaderInheritanceTests(sandbox);
     runLoaderInstallTests();
+    runFabricApiTests();
  out()<<"install: "<<g_checks-g_failures<<"/"<<g_checks<<"\n"; return g_failures==0 && moduleStatus==0 ? 0 : 1;
 }
 

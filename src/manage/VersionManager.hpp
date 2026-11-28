@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QFuture>
 #include <QObject>
@@ -39,6 +40,7 @@ class VersionManager : public QObject {
     Q_OBJECT
 
 public:
+    struct ResourceFile;  ///< 定义在下面（downloadResourceFiles() 那一段）
     explicit VersionManager(QObject *parent = nullptr);
     ~VersionManager();
 
@@ -498,7 +500,8 @@ public:
      *
      * 失败一律以 `versionDownloadFinished(instanceId, false, 原因)` 收尾。
      */
-    void installNamedVanilla(const QString &instanceId, const QString &gameVersion);
+    void installNamedVanilla(const QString &instanceId, const QString &gameVersion,
+                             const QList<ResourceFile> &instanceFiles = {});
 
     /**
      * @brief 装一个**用户起了名字**的、带模组加载器的实例。
@@ -508,6 +511,10 @@ public:
      * @param pinnedLoaderVersion 钉死加载器版本（安装页上点开加载器选的那个）。空 = 按默认档挑
      * （"最新的正式版" / 官方推荐版）。
      * @param javaPath 同 installLoaderVersion()：跑外部安装器用哪个 Java。
+     * @param instanceFiles 随实例一起下的附带文件（安装页的 Fabric API）。并进核心那一批：
+     * `dir` 空 = 落到 `<实例目录>/mods/`。任一条下不来 = 这次安装失败，实例留着未完成标记，
+     * 再装一次按 sha1 复用已下好的。有一条不合格（instanceFileProblem()）就不开始。
+     * 这一层不认识「Fabric API」这个词，只认「随实例一起下的文件」。
      *
      * 全程复用 installLoaderVersion() 那条已经验过的路（它自己会把原版补齐），装完之后只多做
      * 一步：写 `versions/<名字>/<名字>.json`，`inheritsFrom` 指着**加载器装出来的那个目录**
@@ -520,7 +527,8 @@ public:
      */
     void installNamedLoader(const QString &instanceId, const QString &gameVersion, LoaderKind kind,
                             const QString &pinnedLoaderVersion = QString(),
-                            const QString &javaPath = QString());
+                            const QString &javaPath = QString(),
+                            const QList<ResourceFile> &instanceFiles = {});
 
     /**
      * @brief 为实例升级/换版本在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
@@ -1290,7 +1298,21 @@ public:
         /// 目录的话，要么跨类的那几条下不了，要么就得按目录拆成好几批（而
         /// `downloadResourceFiles()` 一次只收一批，第二发会被 `isBusy()` 直接拒掉）。
         QString dir;
+        /// 给用户看的名字（如「Fabric API」）。只有随实例一起下的附带文件用它：这一份下载
+        /// 失败时那句话要点名（见 installNamedLoader() 的 @p instanceFiles）。空 = 用文件名。
+        QString title;
     };
+
+    /// 随实例一起下的附带文件能不能收：文件名（`InstanceFiles::validateFileName()`）、
+    /// sha1（40 位十六进制）、地址（与断点续装校验版本文件地址同一道，
+    /// `DownloadCheckpoint::validUrl()`）、名字（不超过 64 字、不含换行）。空串 = 能收。
+    static QString instanceFileProblem(const ResourceFile &file);
+    /// 附带文件写进续装意图的样子：`[{url, filename, sha1, size（字符串）, title}]`。
+    /// 落盘目录不记：续装时按实例目录重新拼（见 namedInstanceFilePaths()）。
+    static QJsonArray instanceFilesToJson(const QList<ResourceFile> &files);
+    /// 从续装意图读回附带文件。恢复记录是盘上的文件，每一条都重新过 instanceFileProblem()；
+    /// 有一条不合格（或大小不是正整数）就回 false，@p out 不动。
+    static bool instanceFilesFromJson(const QJsonArray &rows, QList<ResourceFile> *out);
 
     /**
      * @brief 把一批文件下到某个目录里。**异步**，结果走 resourceDownloadFinished。
@@ -1644,6 +1666,7 @@ private:
         QString targetDir;      ///< 空 = versions/<instanceId>；非空 = 外部暂存目录（stagedCore）
         bool stagedCore = false; ///< true = 升级暂存核心（不写 wtfml.importing / wtfml.meta，不碰 versions/）
         QJsonObject vanillaJson; ///< 纯原版命名安装仅保存在内存的原版 version.json
+        QList<ResourceFile> instanceFiles; ///< 随实例一起下的附带文件（并进核心那一批）
 
         bool active() const { return phase != Phase::Idle; }
         void reset() { *this = NamedInstance(); }
@@ -1659,6 +1682,11 @@ private:
                              const QString &summaryMessage);
     /// 失败收尾：清状态 + 发终态信号。加载器那条路上失败由 failLoaderInstall() 接手。
     void failNamedInstance(const QString &reason);
+    /// 把命名安装的附带文件登记进当前批次（在 beginOwnBatch() 与 endOwnBatch() 之间调）。
+    /// @p targetDir 是实例目录；`dir` 空的落到 `<targetDir>/mods/`。
+    void registerNamedInstanceFiles(const QString &targetDir);
+    /// 附带文件落盘的完整路径（登记与失败判定共用这一份拼法）。
+    QStringList namedInstanceFilePaths(const QString &targetDir) const;
 
     /// 把一份版本 json 原样写到 `<destinationPath>/<versionId>.json`。
     /// 下载路径和整合包导入共用这一份（QSaveFile：断电只会留下旧内容，不会留下半截 json）。

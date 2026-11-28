@@ -37,6 +37,7 @@
 #include "ServerInstallRun.hpp"
 #include "ServerRegistry.hpp"
 #include "download/DownloadCheckpoint.hpp"
+#include "download/FabricApi.hpp"
 
 namespace ServerInstallRun {
 
@@ -86,7 +87,8 @@ void ServerInstallController::setInstallerWatchdogLimits(int silentMs, int total
 
 void ServerInstallController::start(const ServerInstall::Request &request,
                                     const QString &serverId, const QString &javaPath,
-                                    const ServerInstall::Plan *resolved) {
+                                    const ServerInstall::Plan *resolved,
+                                    const QList<VersionManager::ResourceFile> &instanceFiles) {
     if (m_running) {
         emit finished(Outcome::Failed, QCoreApplication::translate("ServerInstallController",
                                                                    "已有服务端正在安装，请待其结束后再试。"));
@@ -126,6 +128,8 @@ void ServerInstallController::start(const ServerInstall::Request &request,
     m_serverId = serverId;
     m_dir = AppPaths::serverDir(serverId);
     m_javaPath = javaPath;
+    m_instanceFiles = instanceFiles;
+    m_failedInstanceTitle.clear();
     m_running = true;
     m_cancelling = false;
     m_batchOwned = false;
@@ -156,7 +160,7 @@ void ServerInstallController::start(const ServerInstall::Request &request,
     }
 
     if (resolved) {
-        emit stepsChanged(ServerInstallRun::stepNames(m_request, m_plan), 0);
+        emit stepsChanged(stepNames(), 0);
         beginDownloads();
     } else beginResolve();
 }
@@ -178,7 +182,20 @@ QJsonObject ServerInstallController::downloadContinuation() const {
     return {{"kind", "server-install"}, {"root", AppPaths::minecraftDir()}, {"server", m_serverId},
         {"flavor", int(m_request.flavor)}, {"game", m_request.gameVersion},
         {"loaderVersion", m_request.loaderVersion}, {"installerVersion", m_request.installerVersion},
-        {"buildId", m_request.buildId}, {"java", m_javaPath}, {"originals", originals}, {"files", files}};
+        {"buildId", m_request.buildId}, {"java", m_javaPath}, {"originals", originals}, {"files", files},
+        // 附带文件（如 Fabric API）和命名安装同一种行（读回那一侧见 continueDownload()）。
+        {"instanceFiles", VersionManager::instanceFilesToJson(m_instanceFiles)}};
+}
+
+QStringList ServerInstallController::stepNames() const {
+    QStringList steps = ServerInstallRun::stepNames(m_request, m_plan);
+    int at = int(m_plan.downloads.size()) + (ServerInstallRun::needFor(m_request, m_plan).ok() ? 1 : 0);
+    for (const VersionManager::ResourceFile &file : m_instanceFiles) {
+        steps.insert(qMin(at++, int(steps.size())),
+                     QCoreApplication::translate("ServerInstallRun", "下载 %1")
+                         .arg(file.title.isEmpty() ? file.filename : file.title));
+    }
+    return steps;
 }
 
 bool ServerInstallController::continueDownload(const QJsonObject &intent) {
@@ -217,7 +234,13 @@ bool ServerInstallController::continueDownload(const QJsonObject &intent) {
             (url.scheme() != "https" && url.scheme() != "http") || !url.userInfo().isEmpty()) return false;
         plan.downloads.append(file);
     }
-    start(request, id, intent.value("java").toString(), &plan);
+    // 附带文件：恢复记录是盘上的文件，每一条都重新过闸口；mods/ 里已经有一份 Fabric API
+    // （比如用户在暂停期间自己放了一份）就不再下第二份（两份会让服务端因重复模组起不来）。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (!VersionManager::instanceFilesFromJson(intent.value("instanceFiles").toArray(), &instanceFiles)) return false;
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(id) + QStringLiteral("/mods")))
+        instanceFiles.clear();
+    start(request, id, intent.value("java").toString(), &plan, instanceFiles);
     return true;
 }
 
@@ -231,7 +254,7 @@ void ServerInstallController::beginResolve() {
             return;
         }
         m_plan = fill.plan;
-        emit stepsChanged(ServerInstallRun::stepNames(m_request, m_plan), 0);
+        emit stepsChanged(stepNames(), 0);
         beginDownloads();
         return;
     }
@@ -392,7 +415,7 @@ void ServerInstallController::onMetadataReady(const QByteArray &payload, const Q
     m_plan = fill.plan;
 
     // 元数据取回来了 ⇒ 这会儿才知道一共要下几个文件 —— 完整的步骤表在这里换上去。
-    emit stepsChanged(ServerInstallRun::stepNames(m_request, m_plan), 0);
+    emit stepsChanged(stepNames(), 0);
     // 上一步（取元数据）标记完成。取回来的那条构建信息就在小字里（比如 Paper 的构建号）。
     const Need need = ServerInstallRun::needFor(m_request, m_plan);
     if (need.ok()) {
@@ -454,6 +477,14 @@ void ServerInstallController::beginDownloads() {
         m_downloads->downloadFile(download.url, path, download.sha1, download.size,
                                   VerifyMode::SizeAndSha1);
     }
+    // 附带文件（如 Fabric API）同一批下进 mods/：暂停、让路、续装、MCIM 兜底都跟着这一批走。
+    if (!m_instanceFiles.isEmpty()) QDir().mkpath(m_dir + QStringLiteral("/mods"));
+    for (const VersionManager::ResourceFile &file : m_instanceFiles) {
+        m_downloadNames.insert(file.filename);
+        emit message(QCoreApplication::translate("ServerInstallController", "下载 %1").arg(file.filename));
+        m_downloads->downloadFile(file.url, m_dir + QStringLiteral("/mods/") + file.filename, file.sha1,
+                                  file.size, VerifyMode::SizeAndSha1);
+    }
     m_downloads->endBatch();
     // NOTE: 起点是 m_stepIndex，下完一个往后挪一格；`onDownloadFinished` 收尾时就是按这个
     // 顺序一格一格报的（步骤表里"取元数据"那一格已经在上一步报过了）。
@@ -468,20 +499,46 @@ void ServerInstallController::onDownloadFinished(const QString &fileName, bool s
     if (!m_downloadNames.contains(fileName)) {
         return;
     }
-    if (!success && m_failedDownload.isEmpty()) {
+    // 这一格是第几个文件：计划里的在前、附带文件接在后面（同 stepNames()）。认名字而不是
+    // 认先后：两个文件谁先下完不一定，按先后报会把 Fabric API 的失败记到服务端 jar 那一格上。
+    int cell = -1;
+    QString instanceTitle;
+    for (int i = 0; i < m_plan.downloads.size() && cell < 0; ++i) {
+        if (QFileInfo(m_plan.downloads.at(i).fileName).fileName() == fileName) cell = i;
+    }
+    for (int i = 0; i < m_instanceFiles.size() && cell < 0; ++i) {
+        const VersionManager::ResourceFile &file = m_instanceFiles.at(i);
+        if (file.filename != fileName) continue;
+        cell = int(m_plan.downloads.size()) + i;
+        instanceTitle = file.title.isEmpty() ? file.filename : file.title;
+    }
+    // 计划里的文件失败优先报（附带文件只是顺带下的；两个都失败时先说服务端本身）。
+    if (!success && (m_failedDownload.isEmpty() || (!m_failedInstanceTitle.isEmpty() && instanceTitle.isEmpty()))) {
         m_failedDownload = fileName;
         m_failedDownloadReason = error;
+        m_failedInstanceTitle = instanceTitle;
     }
     ++m_downloaded;
     // 步骤表里那几格"下载 X"是挨着排的，起点是 `m_stepIndex`（取元数据那一格之后）。
-    emit stepChanged(m_stepIndex + m_downloaded - 1, success,
+    emit stepChanged(m_stepIndex + (cell >= 0 ? cell : m_downloaded - 1), success,
                      success ? QString() : QCoreApplication::translate("ServerInstallController", "未下载"));
-    if (m_downloaded < m_plan.downloads.size()) {
+    if (m_downloaded < m_plan.downloads.size() + m_instanceFiles.size()) {
         return;
     }
 
     m_batchOwned = false;
 
+    if (!m_failedInstanceTitle.isEmpty()) {
+        // 只有附带文件失败：服务端本身已装好、能启动；建好之后也没有地方「取消选择」，
+        // 所以指向菜单那一项（附带文件有缺时 ServerMenuController 照样摆出「修复」）。
+        QString problem = QCoreApplication::translate(
+                              "ServerInstallController",
+                              "%1 下载失败，服务端本身已安装完成。如需补装 %1，请在菜单中选择「修复（重新安装）」。")
+                              .arg(m_failedInstanceTitle);
+        if (!m_failedDownloadReason.isEmpty()) problem += QLatin1Char('\n') + m_failedDownloadReason;
+        fail(problem);
+        return;
+    }
     if (!m_failedDownload.isEmpty()) {
         fail(QCoreApplication::translate("ServerInstallController", "%1 下载失败：%2")
                  .arg(m_failedDownload,
@@ -489,7 +546,7 @@ void ServerInstallController::onDownloadFinished(const QString &fileName, bool s
                                                        : m_failedDownloadReason));
         return;
     }
-    m_stepIndex += m_plan.downloads.size();
+    m_stepIndex += m_plan.downloads.size() + m_instanceFiles.size();
     beginInstaller();
 }
 

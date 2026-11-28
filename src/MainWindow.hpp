@@ -77,6 +77,7 @@ class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
 class ThemeSettingsController;
+class ServerVersionPicker;
 class JavaSettingsController;
 class PresetController;
 class LauncherPreferencesController;
@@ -2424,7 +2425,10 @@ private:
      * ③ 让它开跑。真正的四段（取元数据 / 下载 / 跑安装器 / 核对）在
      * `ServerInstallRun::ServerInstallController` 里。
      */
-    void installServer(const QString &serverId, const ServerInstall::Request &request);
+    /// @param instanceFiles 随服务端一起下进 `mods/` 的附带文件（如 Fabric API，#167）；
+    /// `mods/` 里已经有 Fabric API 时不再下（日志说一句）。
+    void installServer(const QString &serverId, const ServerInstall::Request &request,
+                       QList<VersionManager::ResourceFile> instanceFiles = {});
     /// 跑安装器要哪个 java（**判据和装加载器那条路同一套**：版本 json 说要哪个主版本，
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
@@ -2785,6 +2789,8 @@ private:
     /// 「新建服务端」那张表单（懒建一次、之后复用）。它嵌在「下载 → 服务端」那一栏的
     /// 第二层里（`MainWindowUI::getServerFormHost()`），**不是**浮在覆盖层上的独立一页。
     NewServerPage *m_newServerPage = nullptr;
+    /// 那张表单的版本列表接线（跟着表单一起懒建；「Fabric API」那一行的选择在它手上）。
+    ServerVersionPicker *m_serverVersionPicker = nullptr;
     QNetworkAccessManager *m_serverProbeNetwork = nullptr;
     QPointer<QObject> m_serverProbeRequest;
     int m_serverProbeGeneration = 0;

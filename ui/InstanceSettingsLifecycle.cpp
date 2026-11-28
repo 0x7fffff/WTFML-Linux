@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
+#include "MainWindowUI.hpp"
 
 #include "Animations.hpp"
 #include "Theme.hpp"   // 浮层的底色（Theme::Part::Panel）
@@ -1055,7 +1056,10 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
             if (tree->topLevelItem(i)->data(0, Qt::UserRole + 1).toBool()) expanded = tree->topLevelItem(i)->isExpanded();
         tree->setUpdatesEnabled(false);
         tree->clear();
-        tree->setProperty("upgradeModCount", rows.size());
+        // 「模组数」不算新增的那一行（第 9 格 "add"，#167 Fabric API）：它不是实例里已有的模组。
+        int modRows = 0;
+        for (const auto &row : rows) if (row.value(8) != QStringLiteral("add")) ++modRows;
+        tree->setProperty("upgradeModCount", modRows);
         // 报告直接读这份原始行（含评估分类），不再从界面文字反推。
         setProperty("upgradeModRows", QVariant::fromValue(rows));
         QTreeWidgetItem *compatible = nullptr;
@@ -1080,30 +1084,42 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
             if (property("modernUpgradeFlow").toBool() && !row.value(3).isEmpty()) {
                 item->setData(0, Qt::UserRole, row.value(3));
                 auto *choice = new WheelSafeComboBox(tree);
-                choice->addItem(tr("请选择处理方式"), QVariant());
-                choice->addItem(tr("禁用，保留文件"), false);
-                choice->addItem(tr("保留启用"), true);
-                const bool canReplace = !row.value(6).isEmpty();
-                if (canReplace) {
-                    choice->addItem(tr("替换为平台适配版 %1").arg(row.value(6)),
-                                    QStringLiteral("replace"));
-                }
                 const QVariantMap overrides = property("upgradeModOverrides").toMap();
                 const QVariant previous = overrides.value(row.value(3));
                 int index = 0;
-                if (previous.isValid()) {
-                    if (previous.typeId() == QMetaType::QString
-                        && previous.toString() == QStringLiteral("replace")) {
-                        index = canReplace ? 3 : 0;
-                    } else {
-                        index = previous.toBool() ? 2 : 1;
+                if (row.value(8) == QStringLiteral("add")) {
+                    // 实例里本来没有、要新增的那一项（#167 Fabric API）：只有「安装」/「不安装」，
+                    // 一定有默认值 ⇒「未确认项全部保留 / 全部禁用」那两颗不会改到它。
+                    // 列表没到 / 取不到 / 为空（第 7 格空）时只剩「不安装」。
+                    if (!row.value(6).isEmpty()) choice->addItem(tr("安装"), QStringLiteral("replace"));
+                    choice->addItem(MainWindowUI::fabricApiDeclinedText(), QStringLiteral("skip"));
+                    choice->setItemData(choice->count() - 1, MainWindowUI::fabricApiDeclinedToolTip(),
+                                        Qt::ToolTipRole);
+                    const QString wanted = previous.isValid() ? previous.toString() : row.value(4);
+                    index = wanted == QStringLiteral("replace") && choice->count() > 1 ? 0 : choice->count() - 1;
+                } else {
+                    choice->addItem(tr("请选择处理方式"), QVariant());
+                    choice->addItem(tr("禁用，保留文件"), false);
+                    choice->addItem(tr("保留启用"), true);
+                    const bool canReplace = !row.value(6).isEmpty();
+                    if (canReplace) {
+                        choice->addItem(tr("替换为平台适配版 %1").arg(row.value(6)),
+                                        QStringLiteral("replace"));
                     }
-                } else if (row.value(4) == QStringLiteral("replace") && canReplace) {
-                    index = 3;
-                } else if (row.value(4) == QStringLiteral("keep")) {
-                    index = 2;
-                } else if (row.value(4) == QStringLiteral("disable")) {
-                    index = 1;
+                    if (previous.isValid()) {
+                        if (previous.typeId() == QMetaType::QString
+                            && previous.toString() == QStringLiteral("replace")) {
+                            index = canReplace ? 3 : 0;
+                        } else {
+                            index = previous.toBool() ? 2 : 1;
+                        }
+                    } else if (row.value(4) == QStringLiteral("replace") && canReplace) {
+                        index = 3;
+                    } else if (row.value(4) == QStringLiteral("keep")) {
+                        index = 2;
+                    } else if (row.value(4) == QStringLiteral("disable")) {
+                        index = 1;
+                    }
                 }
                 choice->setCurrentIndex(index);
                 choice->setProperty("upgradeModFile", row.value(3));
@@ -1113,6 +1129,7 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
                     if (choice->currentData().isValid()) overrides.insert(file, choice->currentData());
                     else overrides.remove(file);
                     setProperty("upgradeModOverrides", overrides);
+                    emit upgradeModChoiceChanged(file);
                 });
                 tree->setItemWidget(item, 3, choice);
             }

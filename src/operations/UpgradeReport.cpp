@@ -112,7 +112,8 @@ QList<Row> fromAssessmentRows(const QList<QStringList> &rows) {
         const QString assessed = raw.value(7);
         row.bucket = assessed.isEmpty() ? bucketForStateText(raw.value(1), raw.value(2))
                                         : bucketForAssessmentClass(assessed);
-        row.required = true;
+        // 新增的那一项（第 9 格 "add"，#167 Fabric API）可以不装，不算「必要内容」。
+        row.required = raw.value(8) != QStringLiteral("add");
         out.append(row);
     }
     return out;

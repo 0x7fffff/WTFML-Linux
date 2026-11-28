@@ -601,6 +601,10 @@ struct Info {
     bool restartOnCrash = false;
     /// 连着自动重启几次就收手（判据 / 上下限在 `ServerRestart::normalizeMaxAttempts()`）。
     int restartMaxAttempts = ServerRestart::kDefaultMaxAttempts;
+    /// 随服务端一起下进 `mods/` 的附带文件（如 Fabric API，#167）。行的样子与续装意图同一份
+    /// （`VersionManager::instanceFilesToJson()`）；这一层只原样存取，读回时由调用方过闸。
+    /// 「修复」靠它把当初选的那一版补上。
+    QJsonArray instanceFiles;
 
     bool isEmpty() const {
         return serverId.isEmpty() && name.isEmpty() && gameVersion.isEmpty()
@@ -632,7 +636,7 @@ inline QStringList ownedMetaKeys() {
             QStringLiteral("buildId"),          QStringLiteral("javaPath"),
             QStringLiteral("memoryMb"),         QStringLiteral("restartOnCrash"),
             QStringLiteral("jvmArguments"),
-            QStringLiteral("restartMaxAttempts")};
+            QStringLiteral("restartMaxAttempts"), QStringLiteral("instanceFiles")};
 }
 
 inline QByteArray toJson(const Info &info) {
@@ -675,6 +679,9 @@ inline QByteArray toJson(const Info &info) {
     }
     if (info.restartMaxAttempts != ServerRestart::kDefaultMaxAttempts) {
         object.insert(QStringLiteral("restartMaxAttempts"), info.restartMaxAttempts);
+    }
+    if (!info.instanceFiles.isEmpty()) {
+        object.insert(QStringLiteral("instanceFiles"), info.instanceFiles);
     }
     return QJsonDocument(object).toJson(QJsonDocument::Indented);
 }
@@ -730,6 +737,7 @@ inline Info fromJson(const QByteArray &bytes, bool *ok = nullptr) {
     info.restartMaxAttempts = ServerRestart::normalizeMaxAttempts(
         object.value(QStringLiteral("restartMaxAttempts"))
             .toInt(ServerRestart::kDefaultMaxAttempts));
+    info.instanceFiles = object.value(QStringLiteral("instanceFiles")).toArray();
     if (ok != nullptr) {
         *ok = true;
     }

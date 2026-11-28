@@ -42,6 +42,7 @@ add_library(core_cases_install OBJECT
  core_modules/LoaderInheritanceTests.cpp
  core_modules/LoaderInstallTests.cpp
  core_modules/LoaderInstallLive.cpp
+ core_modules/FabricApiTests.cpp
 )
 wtfml_core_compile(core_cases_install)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_install>)

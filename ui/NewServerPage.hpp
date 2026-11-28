@@ -53,6 +53,7 @@ public:
         bool needsInstaller = false;  ///< 要「安装器版本」那一格（Fabric / Quilt）
         bool needsBuild = false;      ///< 要「构建号」那一格（Paper / Purpur）
         bool needsLoaderGame = false; ///< 要「游戏版本」那一格（八档都要，留着这个口子）
+        bool offersFabricApi = false; ///< 露「Fabric API」那一行（Fabric，#167）
     };
 
     explicit NewServerPage(QWidget *parent = nullptr);
@@ -85,6 +86,12 @@ public:
     /// 这一格真的发了请求在等：框清空、点不动，上面画一行加载态（LoadingState）。
     /// 不发请求的档位不调它，框里就不会出现「正在获取」。
     void setVersionsLoading(bool installer);
+    /**
+     * @brief 「Fabric API」那一行（#167）的下拉框：@p labels 是各版本（新的在前），末尾再接一项
+     * 「不安装」。起手停在 @p defaultIndex（最新正式版）。@p labels 为空时框里只写 @p status
+     * （正在获取… / 列表获取失败 / 无可用版本），点不动。每次喂都把「不安装」撤掉、回到默认。
+     */
+    void setFabricApiChoices(const QStringList &labels, int defaultIndex, const QString &status);
 
     // ---------- 读回用户填的（`accept()` 之后）----------
     QString serverName() const;
@@ -94,6 +101,11 @@ public:
     QString installerVersion() const;
     QString buildId() const;
     int memoryMb() const;
+    /// 选中的是 `setFabricApiChoices()` 那份 labels 里的第几条；-1 = 不装（行藏着 / 选了
+    /// 「不安装」/ 列表还没有）。
+    int fabricApiIndex() const;
+    /// 用户在那一行选了「不安装」（行藏着时为 false）。
+    bool fabricApiDeclined() const;
 
 signals:
     /// 用户改了任何一格（换档 / 打字 / 拨内存）。`MainWindow` 接它现算计划说明。
@@ -122,6 +134,8 @@ private:
     QWidget *m_loaderRow = nullptr;
     QWidget *m_installerRow = nullptr;
     QWidget *m_buildRow = nullptr;
+    QWidget *m_fabricApiRow = nullptr;
+    QComboBox *m_fabricApiCombo = nullptr;
     /// 端类别列表里那几档（行下标 = `QListWidget` 的 `currentRow()`）。
     QList<FlavorOption> m_flavors;
 };

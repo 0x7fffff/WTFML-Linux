@@ -109,7 +109,13 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
                 // NOTE: **钉住的版本号留着**（不清 m_chosenVersion）：那是用户自己挑的
                 // 一版，按一下叉就把它忘掉，下次再选中这条加载器还得从头找一遍。
                 // 它只在"这一条被选中"的时候才显示，留着不会让人看到不该看的东西。
-                m_installPage->selectLoader(MainWindowUI::modLoaderNoneIndex());
+                // 「Fabric API」那一行的叉只是"这一次不装它"，Fabric 本身不动。
+                if (item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt() ==
+                    MainWindowUI::installFabricApiRowRole()) {
+                    m_installPage->declineFabricApi();
+                } else {
+                    m_installPage->selectLoader(MainWindowUI::modLoaderNoneIndex());
+                }
             }
             return true;
         }

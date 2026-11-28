@@ -305,18 +305,24 @@ int runInstanceUpgradeChecks() {
             auto *tree = page.findChild<QTreeWidget *>(QStringLiteral("instanceUpgradeModChecks"));
             // 现代向导会把“平台有目标发行版 + 本地声明符合”的行收进末尾的「正常兼容」分组，
             // 所以第一行要从分组里取（顶层的分组本身 text(1) 为空）。
-            const auto firstRow = [tree]() -> QTreeWidgetItem * {
+            // 目标是 Fabric 时最上面还有新增的「Fabric API」那一行（#167，T46.22 起单测），这里跳过。
+            const auto isApiRow = [](QTreeWidgetItem *item) {
+                return item->data(0, Qt::UserRole).toString() == UpgradeAssessment::fabricApiRowKey();
+            };
+            const auto firstRow = [tree, isApiRow]() -> QTreeWidgetItem * {
                 for (int i = 0; i < tree->topLevelItemCount(); ++i) {
                     auto *item = tree->topLevelItem(i);
+                    if (isApiRow(item)) continue;
                     if (item->childCount() > 0 && item->text(1).isEmpty()) return item->child(0);
                     if (!item->text(1).isEmpty()) return item;
                 }
                 return nullptr;
             };
-            const auto rowCount = [tree]() {
+            const auto rowCount = [tree, isApiRow]() {
                 int count = 0;
                 for (int i = 0; i < tree->topLevelItemCount(); ++i) {
                     auto *item = tree->topLevelItem(i);
+                    if (isApiRow(item)) continue;
                     count += item->childCount() > 0 && item->text(1).isEmpty()
                                  ? item->childCount() : 1;
                 }
@@ -376,7 +382,7 @@ int runInstanceUpgradeChecks() {
             combo->setCurrentIndex(5);
             check(waitFor(QStringLiteral("本地声明不支持")), "NeoForge TOML exclusive upper bound rejects the target version");
             failPlatform = false; combo->setCurrentIndex(6);
-            check(waitFor(QStringLiteral("平台未找到目标发行版")) && tree->topLevelItem(0)->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
+            check(waitFor(QStringLiteral("平台未找到目标发行版")) && firstRow()->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
                   "unprepared target is assessed using the explicitly stated current-loader assumption");
             check(write(InstanceIconLookup::cachePath(options), "{\"files\":{}}"), "remove only the fixture's platform identity");
             const QString beforeRecheck = firstRow() != nullptr ? firstRow()->text(1) : QString();
@@ -517,6 +523,8 @@ int runInstanceUpgradeChecks() {
         AppPaths::setMinecraftDir(game);
         VersionManager versions;
         ResourceStore store;
+        // 目标是 Fabric 时会问一次 Fabric API 的列表（#167）：指到关着的端口，没网也立刻失败、不拖慢。
+        store.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:1"));
         InstanceSettingsDialog page(QStringLiteral("DeclSource"), QStringLiteral("DeclSource"),
                                     {}, {}, {}, true);
         // 页是第一次切过去才建的 ⇒ 先切到「升级」那一页，再摸它的控件。

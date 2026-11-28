@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <algorithm>
 #include "DependencyInspection.hpp"
+#include "FabricApi.hpp"
 
 namespace ModDependencies {
 
@@ -275,7 +276,7 @@ static QString dependencyConsumerName() { return QStringLiteral("dependency"); }
 /// NOTE: 同一条理由以后要隐藏别人时加进这张表就行，别污染真实依赖判定。
 static bool isObviousPrerequisite(const QString &projectId) {
     static const QSet<QString> kIds = {
-        QStringLiteral("P7dR8mSH"),  // Modrinth: fabric-api
+        FabricApi::modrinthProjectId(),
         QStringLiteral("306612"),    // CurseForge: Fabric API
     };
     return kIds.contains(projectId);

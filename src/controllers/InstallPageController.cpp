@@ -22,6 +22,8 @@
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/PresetController.hpp"
+#include "download/FabricApi.hpp"
+#include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/VersionManager.hpp"
 #include "presets/PresetTypes.hpp"
@@ -62,6 +64,8 @@ void InstallPageController::openPage(const QString &gameVersion) {
     // 钉住的版本号同理：换了一个游戏版本，上一份能装的版本就完全不是这一份了
     // （Forge 每个游戏版本能装的版本完全不同）。
     m_chosenVersion.clear();
+    // Fabric API 同理回到「自动」（列表在下面和加载器版本一起重新问）。
+    resetFabricApiChoice();
     // 收起来 + 清掉上次灌进去的子条目（**不能**只 clear 整棵树：那样顶层那五条也一起
     // 没了）。takeChildren() 交出来的那些条目已经不带爹了，得自己删 —— 不删就是每进一次
     // 安装页漏一批（几十上百个 QTreeWidgetItem）。requestAllLoaderVersions() 里对每个
@@ -78,6 +82,7 @@ void InstallPageController::openPage(const QString &gameVersion) {
     // 四个加载器能装哪些版本：**进这一页就全问出去**，不能"点开了再获取"。点开哪条
     // 现拉哪条会留下"点不开了"的状态（见 fillLoaderVersionItems() 里那段 NOTE）。
     requestAllLoaderVersions();
+    requestFabricApiVersions();
     // 名称框里的默认值：勾的是「不安装」时就是原版号本身（那正是"装原版"这条老路）。
     updateInstallName();
 
@@ -219,6 +224,52 @@ void InstallPageController::updateLoaderRows() {
             item->setDisabled(locked);
         }
     }
+
+    // 「Fabric API」那一行：只跟着 Fabric 出现（选了别的加载器、或者什么都没选时藏起来）。
+    // 第二行小字按列表状态写；只有真带着一版时行尾才有 ×。
+    if (QTreeWidgetItem *api = fabricApiRowItem()) {
+        const bool show = hasLoader && selectedKind == VersionManager::LoaderKind::Fabric;
+        QString subText;
+        QString toolTip;
+        bool clearable = false;
+        switch (m_fabricApiState) {
+        case FabricApiState::Fetching:
+            subText = MainWindowUI::loaderVersionFetchingText();
+            break;
+        case FabricApiState::Failed:
+            subText = MainWindowUI::loaderVersionFailedText();
+            break;
+        case FabricApiState::Empty:
+            subText = MainWindowUI::loaderVersionUnavailableText();
+            break;
+        case FabricApiState::Ready:
+            if (m_fabricApiDeclined) {
+                subText = MainWindowUI::fabricApiDeclinedText();
+                toolTip = MainWindowUI::fabricApiDeclinedToolTip();
+            } else if (const ResourceCatalog::VersionEntry *choice = fabricApiChoice()) {
+                subText = FabricApi::displayVersion(choice->versionNumber);
+                clearable = true;
+            }
+            break;
+        }
+        if (!show) {
+            // 藏着的时候什么都不写：列表晚到也不改动一条看不见的行。
+            subText.clear();
+            toolTip.clear();
+            clearable = false;
+        }
+        api->setData(MainWindowUI::loaderTreeKeyColumn(), MainWindowUI::rowSubTextRole(), subText);
+        api->setData(MainWindowUI::loaderTreeKeyColumn(), MainWindowUI::rowClearRole(), clearable);
+        api->setToolTip(MainWindowUI::loaderTreeKeyColumn(), toolTip);
+        if (!show && api->isExpanded()) {
+            api->setExpanded(false);
+        }
+        if (api->isHidden() == show) {
+            api->setHidden(!show);
+            // 显隐不走 expanded/collapsed，树高得自己重算一次。
+            MainWindowUI::fitLoaderTree(m_owner.m_ui->getLoaderTree());
+        }
+    }
 }
 
 void InstallPageController::selectLoader(int loaderIndex) {
@@ -228,6 +279,12 @@ void InstallPageController::selectLoader(int loaderIndex) {
     m_selectedLoader = VersionManager::loaderKindFromIndex(loaderIndex, &kind)
                                 ? loaderIndex
                                 : MainWindowUI::modLoaderNoneIndex();
+    // 取消 Fabric（或者换成了别的）：Fabric API 回到「自动」，再选 Fabric 时重新自动选一次。
+    // 换 Fabric 的版本不动它（它只跟游戏版本有关）。
+    if (kind != VersionManager::LoaderKind::Fabric ||
+        m_selectedLoader == MainWindowUI::modLoaderNoneIndex()) {
+        resetFabricApiChoice();
+    }
     updateLoaderRows();
     // 默认名里带着加载器名（和它钉的版本号），换一条就得重算一次。
     updateInstallName();
@@ -462,6 +519,129 @@ void InstallPageController::onLoaderVersionsFetched(const QString &gameVersion, 
     // 灌进去就完了 —— 不存缓存：这一批是进安装页时一次性问全的（requestAllLoaderVersions），
     // 每一条在这次安装页里只会被灌这一次。
     fillLoaderVersionItems(loaderIndex, versions, /*includeChannels=*/true);
+}
+
+// ---------------------------------------------------------------------------
+// 「Fabric API」那一行（#167）
+// ---------------------------------------------------------------------------
+
+QTreeWidgetItem *InstallPageController::fabricApiRowItem() const {
+    QTreeWidget *tree = m_owner.m_ui->getLoaderTree();
+    if (tree == nullptr) {
+        return nullptr;
+    }
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = tree->topLevelItem(i);
+        if (item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt() ==
+            MainWindowUI::installFabricApiRowRole()) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+void InstallPageController::resetFabricApiChoice() {
+    m_fabricApiPinned.clear();
+    m_fabricApiDeclined = false;
+}
+
+void InstallPageController::requestFabricApiVersions() {
+    m_fabricApiVersions.clear();
+    m_fabricApiState = FabricApiState::Fetching;
+    if (QTreeWidgetItem *row = fabricApiRowItem()) {
+        row->setExpanded(false);
+        qDeleteAll(row->takeChildren());
+    }
+    updateLoaderRows();
+    if (m_gameVersion.isEmpty() || m_owner.m_resourceStore == nullptr) {
+        return;
+    }
+    // 和资源页同一条路：官方失败自动改走 MCIM（见 ResourceStore::startResourceGet）。
+    m_owner.m_resourceStore->fetchVersions(FabricApi::requestKey(m_gameVersion),
+                                           FabricApi::modrinthProjectId(),
+                                           ResourceCatalog::Source::Modrinth, m_gameVersion,
+                                           QStringLiteral("fabric"));
+}
+
+void InstallPageController::onFabricApiVersionsFinished(
+    const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions,
+    const QString &problem) {
+    // 别人的钥匙（资源页、前置那一趟）和换了游戏版本之后才回来的旧回复一律不认。
+    if (m_gameVersion.isEmpty() || requestKey != FabricApi::requestKey(m_gameVersion)) {
+        return;
+    }
+    if (!problem.isEmpty()) {
+        m_fabricApiVersions.clear();
+        m_fabricApiState = FabricApiState::Failed;
+        m_owner.appendLog(MainWindow::tr("未获取到 %1 在 %2 上的版本列表：%3")
+                              .arg(FabricApi::title(), m_gameVersion, problem));
+    } else {
+        m_fabricApiVersions = versions;
+        m_fabricApiState = versions.isEmpty() ? FabricApiState::Empty : FabricApiState::Ready;
+        if (versions.isEmpty()) {
+            m_owner.appendLog(MainWindow::tr("%1 暂无支持 %2 的版本。")
+                                  .arg(FabricApi::title(), m_gameVersion));
+        }
+    }
+    fillFabricApiItems();
+    updateLoaderRows();
+}
+
+void InstallPageController::fillFabricApiItems() {
+    QTreeWidgetItem *row = fabricApiRowItem();
+    if (row == nullptr) {
+        return;
+    }
+    const bool wasExpanded = row->isExpanded();
+    qDeleteAll(row->takeChildren());
+    // 只有列表到了才有子条目：取不到 / 没有时这一行不能展开（代理按有没有孩子画箭头）。
+    // 没有「最新版 / 稳定版」那两档 —— 默认本来就是最新正式版。
+    for (const ResourceCatalog::VersionEntry &entry : m_fabricApiVersions) {
+        auto *child = new QTreeWidgetItem(row);
+        child->setText(MainWindowUI::loaderTreeKeyColumn(),
+                       FabricApi::displayVersion(entry.versionNumber));
+        child->setData(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole, entry.id);
+        child->setIcon(MainWindowUI::loaderTreeKeyColumn(),
+                       QIcon(VersionIcons::loaderMark(0, MainWindowUI::versionTreeIconSize())));
+        if (entry.versionType != QStringLiteral("release")) {
+            child->setData(MainWindowUI::loaderTreeKeyColumn(), MainWindowUI::rowSubTextRole(),
+                           MainWindowUI::loaderVersionBetaSubText());
+        }
+    }
+    MainWindowUI::foldLoaderVersions(row, 0);
+    if (wasExpanded) {
+        row->setExpanded(false);
+        row->setExpanded(row->childCount() > 0);
+    }
+}
+
+const ResourceCatalog::VersionEntry *InstallPageController::fabricApiChoice() const {
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    if (!VersionManager::loaderKindFromIndex(selectedLoader(), &kind) ||
+        kind != VersionManager::LoaderKind::Fabric || m_fabricApiDeclined ||
+        m_fabricApiState != FabricApiState::Ready) {
+        return nullptr;
+    }
+    if (!m_fabricApiPinned.isEmpty()) {
+        for (const ResourceCatalog::VersionEntry &entry : m_fabricApiVersions) {
+            if (entry.id == m_fabricApiPinned) {
+                return &entry;
+            }
+        }
+    }
+    const int index = FabricApi::defaultVersionIndex(m_fabricApiVersions);
+    return index < 0 ? nullptr : &m_fabricApiVersions.at(index);
+}
+
+void InstallPageController::pinFabricApiVersion(const QString &versionId) {
+    m_fabricApiPinned = versionId;
+    m_fabricApiDeclined = false;
+    updateLoaderRows();
+}
+
+void InstallPageController::declineFabricApi() {
+    m_fabricApiDeclined = true;
+    updateLoaderRows();
 }
 
 void InstallPageController::updateInstallName() {
@@ -956,6 +1136,38 @@ void InstallPageController::installClicked() {
         m_owner.appendLog(MainWindow::tr("正在校验 %1 的文件，跳过已存在的文件…").arg(name));
     }
 
+    // ---- Fabric API：点击这一刻就定死带哪一版（排队、让位、续装都带着同一份）----
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (withLoader && kind == VersionManager::LoaderKind::Fabric && !m_fabricApiDeclined) {
+        if (m_fabricApiState == FabricApiState::Fetching) {
+            // 列表还没回来：问一句，不在这里干等（慢网下可能要等官方和 MCIM 两次超时）。
+            if (!InlineMessage::question(m_owner.m_ui->overlay(), MainWindowUI::fabricApiPendingTitle(),
+                                         MainWindowUI::fabricApiPendingText(),
+                                         MainWindowUI::fabricApiPendingSkipText(),
+                                         MainWindow::tr("取消"), true)) {
+                return;
+            }
+        } else if (const ResourceCatalog::VersionEntry *choice = fabricApiChoice()) {
+            // 已有实例（校验并修复 / 继续未完成的安装）里已经有一份：不再下第二份
+            // （两份 Fabric API 游戏会因重复模组直接崩），也不替用户换版本。
+            const bool onDisk = existedAtClick || InstanceFiles::isUnfinishedNamedInstall(name);
+            if (onDisk && FabricApi::installedIn(AppPaths::versionDir(name) + QStringLiteral("/mods"))) {
+                m_owner.appendLog(MainWindow::tr("实例中已有 Fabric API，未重复安装。"));
+            } else {
+                VersionManager::ResourceFile file;
+                QString why;
+                if (!FabricApi::toInstanceFile(*choice, AppPaths::versionDir(name), &file, &why)) {
+                    InlineMessage::warning(m_owner.m_ui->overlay(),
+                                           MainWindow::tr("无法安装 Fabric API"), why);
+                    return;
+                }
+                instanceFiles.append(file);
+                m_owner.appendLog(MainWindow::tr("将同时安装 Fabric API %1。")
+                                      .arg(FabricApi::displayVersion(choice->versionNumber)));
+            }
+        }
+    }
+
     const bool supportsMods = withLoader && (kind == VersionManager::LoaderKind::Fabric ||
         kind == VersionManager::LoaderKind::Forge || kind == VersionManager::LoaderKind::NeoForge ||
         kind == VersionManager::LoaderKind::Quilt);
@@ -1046,10 +1258,10 @@ void InstallPageController::installClicked() {
     const QString gameRoot = AppPaths::minecraftDir();
     const QPointer<InstallPageController> guard(this);
     job.start = [guard, name, gameVersion, loaderIndex, pinned, installerJava, pending, fingerprints,
-                 gameRoot, existedAtClick](Tasks::TaskId task) {
+                 gameRoot, existedAtClick, instanceFiles](Tasks::TaskId task) {
         if (guard) {
             guard->startInstall(task, name, gameVersion, loaderIndex, pinned, installerJava, pending,
-                                fingerprints, gameRoot, existedAtClick);
+                                fingerprints, gameRoot, existedAtClick, instanceFiles);
         }
     };
     QString problem;
@@ -1069,7 +1281,8 @@ void InstallPageController::startInstall(Tasks::TaskId task, const QString &name
                                          int loaderIndex, const QString &pinned, const QString &installerJava,
                                          const QList<QPair<QString, bool>> &pending,
                                          const QMap<QString, QString> &fingerprints,
-                                         const QString &gameRoot, bool existedAtClick) {
+                                         const QString &gameRoot, bool existedAtClick,
+                                         const QList<VersionManager::ResourceFile> &instanceFiles) {
     // 开始时只做静默复核（派发器发起的流程里不能有提示框，#160）：游戏目录换了、排队期间
     // 别处建出了同名实例，就记失败、写明原因。自己上次没装完的那份（带导入标记，或者是
     // 让位后继续的这一件）不算重名。
@@ -1105,9 +1318,10 @@ void InstallPageController::startInstall(Tasks::TaskId task, const QString &name
     m_owner.setDownloadUiBusy(true);
     m_owner.m_downloadTaskLedger->resetProgressThrottle();
     if (withLoader) {
-        m_owner.m_versionManager->installNamedLoader(name, gameVersion, kind, pinned, installerJava);
+        m_owner.m_versionManager->installNamedLoader(name, gameVersion, kind, pinned, installerJava,
+                                                     instanceFiles);
     } else {
-        m_owner.m_versionManager->installNamedVanilla(name, gameVersion);
+        m_owner.m_versionManager->installNamedVanilla(name, gameVersion, instanceFiles);
     }
 }
 

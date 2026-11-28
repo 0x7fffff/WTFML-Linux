@@ -21,6 +21,10 @@
 #include "TitleBar.hpp"
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/InstallPageController.hpp"
+#include "controllers/ServerVersionPicker.hpp"
+#include "download/FabricApi.hpp"
+#include "download/ResourceStore.hpp"
 #include "ToolboxPage.hpp"
 #include "GameLogWindow.hpp"
 #include "SchematicInfoDialog.hpp"
@@ -41,7 +45,12 @@
 #include "ToggleSwitch.hpp"
 #include "VersionIcons.hpp"
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceUpdateWizard.hpp"
+#include "InstanceUpgradePage.hpp"
+#include "controllers/UpgradeAssessment.hpp"
 #include "manage/ServerListFile.hpp"
+#include "NewServerPage.hpp"
+#include <QListWidget>
 #include <QContextMenuEvent>
 #include <QSettings>
 #include <QApplication>
@@ -55,6 +64,7 @@
 #include <QMouseEvent>
 #include <QStyle>
 #include <QComboBox>
+#include <QSignalBlocker>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -889,6 +899,28 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i178-task-detail-long-name-%1-1024x620.png").arg(theme), theme, {1024, 620}, false, home,
                          QStringLiteral("i178:detail")});
+        // #167（FILTER=i167-）：安装页「Fabric API」那一行：未选 Fabric / 选中 Fabric 带默认版 / 点了 × 不安装，浅色与深色。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("none"), QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620}, false,
+                             download, QStringLiteral("i167:") + state});
+        // #167 第二批（FILTER=i167-server-）：新建服务端页 Fabric 档的「Fabric API」那一格：默认版 / 选了「不安装」。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-server-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, download, QStringLiteral("i167-server:") + state});
+        // #167 第三批（FILTER=i167-upgrade-）：实例更新向导「模组检查」那一步最上面的「Fabric API」：
+        // 列表到了（默认安装）/ 取不到（只剩不安装）。向导窗按 960x620 摆。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("failed")})
+                list.append({QStringLiteral("i167-upgrade-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, manage, QStringLiteral("i167-upgrade:") + state});
+        // #167 第三批返工（FILTER=i167-upgrade-page-）：新版升级页目标栏「加载器版本」下面那一格「Fabric API」：
+        // 默认最新正式版 / 选了「不安装」。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-upgrade-page-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, manage, QStringLiteral("i167-upgrade-page:") + state});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1029,7 +1061,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 dialog->setObjectName(QStringLiteral("designShotGameLog"));
                 dialog->show();
-            } else if (shot.page.startsWith(QStringLiteral("wizard:"))) {
+            } else if (shot.page.startsWith(QStringLiteral("wizard:")) || shot.page.startsWith(QStringLiteral("i167-upgrade:"))
+                       || shot.page.startsWith(QStringLiteral("i167-upgrade-page:"))) {
                 // 实例更新向导（兜底那扇独立窗）：开「机械动力 Create」的「版本升级」页，拿页里那只真向导翻到第 n 步。
                 // 翻页、显示放到下面抓图那一拍里同步做（见那边）。
                 QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
@@ -1059,6 +1092,71 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 window.ui()->getInstallNameEdit()->setText(QStringLiteral("新手生存"));
                 window.ui()->getInstallButton()->click();
                 window.seedDownloadInFlightForTest(true);
+            } else if (shot.page.startsWith(QStringLiteral("i167-server:"))) {
+                // 走真按钮开「新建服务端」页（不联网）。手写的三版先灌给版本选择器、再切到 Fabric：
+                // 同一游戏版本切过去只重摆已有那份、不发请求（ServerVersionPicker::requestFabricApi）。
+                auto *download = window.findChild<QPushButton *>(MainWindowUI::downloadNewServerButtonName());
+                if (download != nullptr) {
+                    download->setProperty("selectedVersion", QStringLiteral("1.21.4"));
+                    download->click();
+                    download->setProperty("selectedVersion", QVariant());
+                }
+                auto *page = window.findChild<NewServerPage *>(MainWindowUI::newServerPageName());
+                ServerVersionPicker *picker = nullptr;
+                if (page != nullptr)
+                    for (QObject *child : page->children())
+                        if (auto *typed = dynamic_cast<ServerVersionPicker *>(child)) picker = typed;
+                if (page != nullptr && picker != nullptr) {
+                    QList<ResourceCatalog::VersionEntry> versions;
+                    for (const QString &number : {QStringLiteral("0.119.4+1.21.4"), QStringLiteral("0.119.3+1.21.4"),
+                                                  QStringLiteral("0.119.2+1.21.4")}) {
+                        ResourceCatalog::VersionEntry entry;
+                        entry.id = QStringLiteral("shot-") + number;
+                        entry.versionNumber = number;
+                        entry.versionType = QStringLiteral("release");
+                        versions.append(entry);
+                    }
+                    picker->setFabricApiForTest(QStringLiteral("1.21.4"), ServerVersionPicker::FabricApiState::Ready, versions);
+                    if (auto *flavors = page->findChild<QListWidget *>(MainWindowUI::newServerFlavorListName()))
+                        for (int i = 0; i < flavors->count(); ++i)
+                            if (flavors->item(i)->data(Qt::UserRole).toString() == QStringLiteral("fabric")) flavors->setCurrentRow(i);
+                    for (int i = 0; i < 3; ++i) QApplication::processEvents();
+                    // 加载器 / 安装器两格的列表走真网络：先摆两版，样张不等网络。
+                    page->setVersionChoices(false, {QStringLiteral("0.16.10"), QStringLiteral("0.16.9")});
+                    page->setVersionChoices(true, {QStringLiteral("1.0.1"), QStringLiteral("1.0.0")});
+                    if (shot.page == QStringLiteral("i167-server:declined")) {
+                        if (auto *combo = page->findChild<QComboBox *>(MainWindowUI::newServerFabricApiEditName() +
+                                                                       QStringLiteral("Combo")))
+                            combo->setCurrentIndex(combo->count() - 1);
+                    }
+                }
+            } else if (shot.page.startsWith(QStringLiteral("i167:"))) {
+                // 不联网：Modrinth 指到本机一个没人听的端口，并先断开列表回复那条线（连不上的那一下
+                // 晚到也改不了样张），手写的三版直接灌进去。线在抓完之后接回去。
+                InstallPageController *page = nullptr;
+                for (QObject *child : window.findChildren<QObject *>())
+                    if (auto *typed = dynamic_cast<InstallPageController *>(child)) page = typed;
+                auto *store = window.findChild<ResourceStore *>();
+                if (page != nullptr && store != nullptr) {
+                    store->setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:1"));
+                    QObject::disconnect(store, &ResourceStore::versionsFinished, page,
+                                        &InstallPageController::onFabricApiVersionsFinished);
+                    QMetaObject::invokeMethod(&window, "openInstallPage", Q_ARG(QString, QStringLiteral("1.21.4")));
+                    if (shot.page != QStringLiteral("i167:none")) {
+                        page->selectLoader(0);
+                        QList<ResourceCatalog::VersionEntry> versions;
+                        for (const QString &number : {QStringLiteral("0.119.4+1.21.4"), QStringLiteral("0.119.3+1.21.4"),
+                                                      QStringLiteral("0.119.2+1.21.4")}) {
+                            ResourceCatalog::VersionEntry entry;
+                            entry.id = QStringLiteral("shot-") + number;
+                            entry.versionNumber = number;
+                            entry.versionType = QStringLiteral("release");
+                            versions.append(entry);
+                        }
+                        page->onFabricApiVersionsFinished(FabricApi::requestKey(QStringLiteral("1.21.4")), versions, {});
+                        if (shot.page == QStringLiteral("i167:declined")) page->declineFabricApi();
+                    }
+                }
             } else if (shot.page == QStringLiteral("i136p:preset")) {
                 // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
                 // 控制器不建预设页，「预设」下面整片空白。
@@ -1478,6 +1576,81 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     for (int i = 0; i < 5; ++i) QApplication::processEvents();
                 }
             }
+            if (shot.page.startsWith(QStringLiteral("i167-upgrade:"))) {
+                // 只认此刻露着的那一份设置页里的向导。先停掉真评估（它不再改这张表），再直接摆演示行：
+                // 一行新增的「Fabric API」+ 一行要处理的 + 两行正常兼容（收在分组里）。
+                InstanceSettingsDialog *dialog = nullptr;
+                for (auto *one : window.findChildren<InstanceSettingsDialog *>())
+                    if (one->isVisible()) dialog = one;
+                auto *update = dialog != nullptr
+                    ? dynamic_cast<InstanceUpdateWizard *>(dialog->findChild<QWizard *>(QStringLiteral("instanceUpdateWizard")))
+                    : nullptr;
+                if (update != nullptr) {
+                    wizard = update;
+                    emit dialog->stopUpgradeQueryRequested();
+                    const bool listed = shot.page.endsWith(QStringLiteral(":api"));
+                    const QString version = QStringLiteral("0.119.4+1.21.4");
+                    dialog->setUpgradeModChecks({
+                        {QStringLiteral("Fabric API"),
+                         (listed ? QStringLiteral("平台有目标发行版 ") + version
+                                 : QStringLiteral("平台查询失败：无法连接 Modrinth"))
+                             + QStringLiteral("\n实例中没有 Fabric API"),
+                         QString(), UpgradeAssessment::fabricApiRowKey(),
+                         listed ? QStringLiteral("replace") : QStringLiteral("skip"), QString(),
+                         listed ? version : QString(), listed ? QStringLiteral("compatible") : QStringLiteral("unknown"),
+                         QStringLiteral("add")},
+                        {QStringLiteral("Xaero's Minimap"), QStringLiteral("平台未找到目标发行版\n本地声明不支持"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\"1.20.x\"]"),
+                         QStringLiteral("xaeros-minimap-24.2.0.jar"), QStringLiteral("review"), QString(), QString(),
+                         QStringLiteral("incompatible")},
+                        {QStringLiteral("Sodium"), QStringLiteral("平台有目标发行版 0.6.5\n本地 Minecraft 声明符合"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\">=1.21\"]"),
+                         QStringLiteral("sodium-fabric-0.6.0.jar"), QStringLiteral("replace"), QStringLiteral("compatible"),
+                         QStringLiteral("0.6.5"), QStringLiteral("compatible")},
+                        {QStringLiteral("Mod Menu"), QStringLiteral("平台有目标发行版 13.0.3\n本地 Minecraft 声明符合"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\">=1.21\"]"),
+                         QStringLiteral("modmenu-11.0.1.jar"), QStringLiteral("replace"), QStringLiteral("compatible"),
+                         QStringLiteral("13.0.3"), QStringLiteral("compatible")},
+                    }, QStringLiteral("按所选加载器 fabric 检查。 3 个启用模组。"));
+                    update->restart();
+                    update->setStepReady(0, true);  // 演示：目标那一步当作已选好，翻到「模组检查」
+                    update->next();
+                    update->resize(shot.size);
+                    update->show();
+                    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+                }
+            }
+            if (shot.page.startsWith(QStringLiteral("i167-upgrade-page:"))) {
+                // 只认此刻露着的那一份设置页里的升级页。先停掉真评估（它不再重摆那一格），再把目标那几颗
+                // 下拉只在显示上摆成 Fabric 1.21.4（挡着信号，不触发真检查），最后直接摆演示列表。
+                InstanceSettingsDialog *dialog = nullptr;
+                for (auto *one : window.findChildren<InstanceSettingsDialog *>())
+                    if (one->isVisible()) dialog = one;
+                auto *upgradePage = dialog != nullptr ? dialog->findChild<InstanceUpgradePage *>() : nullptr;
+                if (upgradePage != nullptr) {
+                    emit dialog->stopUpgradeQueryRequested();
+                    const auto display = [upgradePage](const QString &name, const QString &value, bool byData) {
+                        auto *combo = upgradePage->findChild<QComboBox *>(name);
+                        if (combo == nullptr) return;
+                        const QSignalBlocker block(combo);
+                        int index = byData ? combo->findData(value) : combo->findText(value);
+                        if (index < 0 && !byData) {
+                            combo->addItem(value);
+                            index = combo->count() - 1;
+                        }
+                        if (index >= 0) combo->setCurrentIndex(index);
+                    };
+                    display(InstanceUpgradePage::targetVersionName(), QStringLiteral("1.21.4"), false);
+                    display(InstanceUpgradePage::targetLoaderName(), QStringLiteral("fabric"), true);
+                    display(InstanceUpgradePage::targetLoaderVersionName(), QStringLiteral("0.16.9"), false);
+                    const QStringList labels{QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
+                                             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
+                    upgradePage->setFabricApiChoices(true, labels,
+                                                     shot.page.endsWith(QStringLiteral(":declined")) ? int(labels.size()) : 1,
+                                                     QString());
+                    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+                }
+            }
             if (shot.page == QStringLiteral("srv:menu")) {
                 // 右键第 1 行（长地址那条）弹出菜单；菜单是 Qt::Popup，下面和别的浮层一样合成进图。
                 // 版本支持快速加入时下方多一颗「加入服务器」，菜单里的「加入」跟着亮。
@@ -1751,6 +1924,21 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 window.seedDownloadInFlightForTest(false);
                 if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) toast->hide();
+            }
+            if (shot.page.startsWith(QStringLiteral("i167-server:"))) {
+                // 收表单回服务端版本列表（reject 不建任何东西）。
+                if (auto *page = window.findChild<NewServerPage *>(MainWindowUI::newServerPageName())) page->reject();
+            }
+            if (shot.page.startsWith(QStringLiteral("i167:"))) {
+                InstallPageController *page = nullptr;
+                for (QObject *child : window.findChildren<QObject *>())
+                    if (auto *typed = dynamic_cast<InstallPageController *>(child)) page = typed;
+                if (auto *store = window.findChild<ResourceStore *>(); store != nullptr && page != nullptr) {
+                    QObject::connect(store, &ResourceStore::versionsFinished, page,
+                                     &InstallPageController::onFabricApiVersionsFinished);
+                    store->setModrinthApiBaseOverride(QString());
+                    page->backToVersionTree();
+                }
             }
             if (shot.page.startsWith(QStringLiteral("toolbox"))) window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
             QTimer::singleShot(shot.page.isEmpty() ? 0 : 300, &window, step);

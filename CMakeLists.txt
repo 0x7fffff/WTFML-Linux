@@ -367,6 +367,7 @@ set(HEADER_FILES
     src/download/ServerInstall.hpp
     src/download/ResourceCatalog.hpp
     src/download/ModDependencies.hpp
+    src/download/FabricApi.hpp
     src/download/ResourceStore.hpp
     # 任务中心那一套：账本的形状（TaskSnapshot / TaskId，
     # 纯值 + 几条纯函数）、账本自己（TaskManager）、以及它的落盘（TaskHistory）。
@@ -725,6 +726,7 @@ set(SOURCE_FILES
     src/download/ZipMagic.hpp
     src/download/ResourceCatalog.cpp
     src/download/ModDependencies.cpp
+    src/download/FabricApi.cpp
     src/download/ResourceStore.cpp
     # 任务中心那一套：账本 + 它的落盘。
     src/tasks/TaskManager.cpp
