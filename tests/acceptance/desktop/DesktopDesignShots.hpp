@@ -45,6 +45,8 @@
 #include "ToggleSwitch.hpp"
 #include "VersionIcons.hpp"
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceUpdateWizard.hpp"
+#include "controllers/UpgradeAssessment.hpp"
 #include "manage/ServerListFile.hpp"
 #include "NewServerPage.hpp"
 #include <QListWidget>
@@ -900,6 +902,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QString &state : {QStringLiteral("api"), QStringLiteral("declined")})
                 list.append({QStringLiteral("i167-server-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
                              false, download, QStringLiteral("i167-server:") + state});
+        // #167 第三批（FILTER=i167-upgrade-）：实例更新向导「模组检查」那一步最上面的「Fabric API」：
+        // 列表到了（默认安装）/ 取不到（只剩不安装）。向导窗按 960x620 摆。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("failed")})
+                list.append({QStringLiteral("i167-upgrade-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, manage, QStringLiteral("i167-upgrade:") + state});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1040,7 +1048,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 dialog->setObjectName(QStringLiteral("designShotGameLog"));
                 dialog->show();
-            } else if (shot.page.startsWith(QStringLiteral("wizard:"))) {
+            } else if (shot.page.startsWith(QStringLiteral("wizard:")) || shot.page.startsWith(QStringLiteral("i167-upgrade:"))) {
                 // 实例更新向导（兜底那扇独立窗）：开「机械动力 Create」的「版本升级」页，拿页里那只真向导翻到第 n 步。
                 // 翻页、显示放到下面抓图那一拍里同步做（见那边）。
                 QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
@@ -1509,6 +1517,50 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     wizard->restart();
                     for (int i = 0, n = shot.page.section(QLatin1Char(':'), 1).toInt(); i < n; ++i) wizard->next();
                     wizard->show();
+                    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+                }
+            }
+            if (shot.page.startsWith(QStringLiteral("i167-upgrade:"))) {
+                // 只认此刻露着的那一份设置页里的向导。先停掉真评估（它不再改这张表），再直接摆演示行：
+                // 一行新增的「Fabric API」+ 一行要处理的 + 两行正常兼容（收在分组里）。
+                InstanceSettingsDialog *dialog = nullptr;
+                for (auto *one : window.findChildren<InstanceSettingsDialog *>())
+                    if (one->isVisible()) dialog = one;
+                auto *update = dialog != nullptr
+                    ? dynamic_cast<InstanceUpdateWizard *>(dialog->findChild<QWizard *>(QStringLiteral("instanceUpdateWizard")))
+                    : nullptr;
+                if (update != nullptr) {
+                    wizard = update;
+                    emit dialog->stopUpgradeQueryRequested();
+                    const bool listed = shot.page.endsWith(QStringLiteral(":api"));
+                    const QString version = QStringLiteral("0.119.4+1.21.4");
+                    dialog->setUpgradeModChecks({
+                        {QStringLiteral("Fabric API"),
+                         (listed ? QStringLiteral("平台有目标发行版 ") + version
+                                 : QStringLiteral("平台查询失败：无法连接 Modrinth"))
+                             + QStringLiteral("\n实例中没有 Fabric API"),
+                         QString(), UpgradeAssessment::fabricApiRowKey(),
+                         listed ? QStringLiteral("replace") : QStringLiteral("skip"), QString(),
+                         listed ? version : QString(), listed ? QStringLiteral("compatible") : QStringLiteral("unknown"),
+                         QStringLiteral("add")},
+                        {QStringLiteral("Xaero's Minimap"), QStringLiteral("平台未找到目标发行版\n本地声明不支持"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\"1.20.x\"]"),
+                         QStringLiteral("xaeros-minimap-24.2.0.jar"), QStringLiteral("review"), QString(), QString(),
+                         QStringLiteral("incompatible")},
+                        {QStringLiteral("Sodium"), QStringLiteral("平台有目标发行版 0.6.5\n本地 Minecraft 声明符合"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\">=1.21\"]"),
+                         QStringLiteral("sodium-fabric-0.6.0.jar"), QStringLiteral("replace"), QStringLiteral("compatible"),
+                         QStringLiteral("0.6.5"), QStringLiteral("compatible")},
+                        {QStringLiteral("Mod Menu"), QStringLiteral("平台有目标发行版 13.0.3\n本地 Minecraft 声明符合"),
+                         QStringLiteral("fabric.mod.json / depends.minecraft: [\">=1.21\"]"),
+                         QStringLiteral("modmenu-11.0.1.jar"), QStringLiteral("replace"), QStringLiteral("compatible"),
+                         QStringLiteral("13.0.3"), QStringLiteral("compatible")},
+                    }, QStringLiteral("按所选加载器 fabric 检查。 3 个启用模组。"));
+                    update->restart();
+                    update->setStepReady(0, true);  // 演示：目标那一步当作已选好，翻到「模组检查」
+                    update->next();
+                    update->resize(shot.size);
+                    update->show();
                     for (int i = 0; i < 5; ++i) QApplication::processEvents();
                 }
             }
