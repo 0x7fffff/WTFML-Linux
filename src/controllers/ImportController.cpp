@@ -64,6 +64,8 @@ ImportController::ImportController(MainWindow *owner) : QObject(owner), m_owner(
                         it = m_tempArchives.erase(it);
                     }
                     if (!ok && versionId == m_owner->m_versionManager->retryModpackInstance()) return;
+                    // 让位（#355）不算收尾：特殊包来源留给继续后重跑的那一趟。
+                    if (!ok && m_owner->m_downloadTaskLedger->yieldInFlight()) return;
                     const QString special = m_specialPackSources.take(versionId);
                     if (ok && !special.isEmpty()) {
                         preservePackSource(versionId, special);

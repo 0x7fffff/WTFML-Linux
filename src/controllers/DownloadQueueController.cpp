@@ -147,9 +147,10 @@ bool DownloadQueueController::park(Tasks::TaskId id) {
     if (parkedHook) parkedHook();
     // 账本先放手：收尾那几路就不会把重试资格、失败红点记到这一件头上。
     m_owner.m_downloadTaskLedger->clear();
-    m_owner.m_downloadTaskLedger->setUserCancelInFlight(true);
+    // 让位不是用户取消：收尾的槽据此不写「已由用户取消」、不消费这一单的状态。
+    m_owner.m_downloadTaskLedger->setYieldInFlight(true);
     m_owner.m_versionManager->suspendPausedBatch(MainWindow::tr("已暂停，并让出下载队列。"));
-    m_owner.m_downloadTaskLedger->setUserCancelInFlight(false);
+    m_owner.m_downloadTaskLedger->setYieldInFlight(false);
     // 收尾那几路可能改了这一行的步骤、进度和按钮：按让位前的样子摆回去。
     tasks->setSteps(id, before.steps);
     tasks->setProgress(id, before.doneUnits, before.totalUnits);
