@@ -12,6 +12,10 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QListView>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <qpa/qwindowsysteminterface.h>
 #include <QLineEdit>
 #include <QMenu>
 #include <QScreen>
@@ -667,6 +671,63 @@ int UiPopupCheck(QApplication &app) {
                QStringLiteral("顶边 %1 该是 %2（页面底 %3）")
                    .arg(liveEdge.name(), edgeInk.name(), page.name()));
         host.hide();
+        QApplication::processEvents();
+    }
+
+    // ---------- ③e #352 全启动器滚轮缓动：统一入口、默认逐像素、到底把滚轮让给外层 ----------
+    {
+        QScrollArea outer;
+        outer.setWidgetResizable(true);
+        auto *body = new QWidget;
+        auto *bodyLayout = new QVBoxLayout(body);
+        auto *inner = new QListWidget;  // 没显式设滚动模式：默认值来自代理样式
+        for (int i = 0; i < 40; ++i) inner->addItem(QStringLiteral("项 %1").arg(i));
+        inner->setFixedHeight(120);
+        bodyLayout->addWidget(inner);
+        bodyLayout->addSpacing(900);
+        auto *plainText = new QPlainTextEdit;  // 按行滚的那一种：刻意不接
+        bodyLayout->addWidget(plainText);
+        outer.setWidget(body);
+        outer.resize(300, 240);
+        outer.show();
+        for (int pass = 0; pass < 5; ++pass) QApplication::processEvents();
+        const auto hasSmooth = [](QAbstractScrollArea *area) {
+            return area->findChild<QObject *>(QStringLiteral("wtfmlSmoothWheel"),
+                                              Qt::FindDirectChildrenOnly) != nullptr;
+        };
+        expect(hasSmooth(&outer) && hasSmooth(inner) && !hasSmooth(plainText),
+               "#352 滚轮缓动由代理样式统一接上（QScrollArea 页面、列表都有；按行滚的 QPlainTextEdit 不接）",
+               QStringLiteral("页面 %1 / 列表 %2 / 纯文本框 %3")
+                   .arg(hasSmooth(&outer) ? 1 : 0).arg(hasSmooth(inner) ? 1 : 0).arg(hasSmooth(plainText) ? 1 : 0));
+        expect(inner->verticalScrollMode() == QAbstractItemView::ScrollPerPixel,
+               "#352 没显式设过的列表默认逐像素滚（SH_ItemView_ScrollMode）");
+        QScrollBar *innerBar = inner->verticalScrollBar();
+        QScrollBar *outerBar = outer.verticalScrollBar();
+        // 走窗口系统那条路投递：sendEvent 造的滚轮不会向父控件冒泡（量的正是冒泡）。
+        const auto wheelOverInner = [&outer, inner] {
+            const QPoint at = inner->viewport()->mapTo(&outer, QPoint(8, 8));
+            QWindowSystemInterface::handleWheelEvent(outer.windowHandle(), QPointF(at),
+                                                     QPointF(outer.mapToGlobal(at)), QPoint(), QPoint(0, -120));
+            for (int pass = 0; pass < 3; ++pass) QApplication::processEvents();
+        };
+        outerBar->setValue(0);
+        innerBar->setValue(0);
+        const int innerStep = QApplication::wheelScrollLines() * innerBar->singleStep();
+        wheelOverInner();
+        expect(innerBar->maximum() > 0 && innerBar->value() == qMin(innerStep, innerBar->maximum()) &&
+                   outerBar->value() == 0,
+               "#352 内层列表还能滚时滚的是内层（步长 = wheelScrollLines × singleStep），外层不动",
+               QStringLiteral("内 %1（该是 %2，上限 %3）/ 外 %4")
+                   .arg(innerBar->value()).arg(qMin(innerStep, innerBar->maximum()))
+                   .arg(innerBar->maximum()).arg(outerBar->value()));
+        innerBar->setValue(innerBar->maximum());
+        QApplication::processEvents();
+        wheelOverInner();
+        expect(innerBar->value() == innerBar->maximum() && outerBar->value() > 0,
+               "#352 内层列表已经到底再往下滚：滚轮让给外层，页面接着滚（不吞）",
+               QStringLiteral("内 %1/%2 / 外 %3").arg(innerBar->value()).arg(innerBar->maximum())
+                   .arg(outerBar->value()));
+        outer.hide();
         QApplication::processEvents();
     }
 
