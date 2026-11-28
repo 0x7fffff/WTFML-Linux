@@ -55,8 +55,7 @@ QLabel *textLabel(const QString &text, QWidget *parent, Theme::TextRole role, co
 void steadyLine(QLabel *label, const QString &text, int width) {
     Theme::tabularDigits(label);
     QString one = text;
-    one.replace(QLatin1Char('
-'), QLatin1Char(' '));
+    one.replace(QLatin1Char('\n'), QLatin1Char(' '));
     const QFontMetrics fm(label->font());
     label->setText(fm.elidedText(one, Qt::ElideRight, width));
     label->setToolTip(label->text() != one ? one : QString());
@@ -261,21 +260,25 @@ void ActivityPopover::rebuild() {
             top->addWidget(percent);
         }
         col->addLayout(top);
-        // 小字固定两行：第一行计数 / 阶段说明，第二行正在下的文件名。下载时 detail 在
-        // 「阶段说明」（一行）和「计数 + 换行 + 文件名」（两行）之间来回换，按内容排就是
-        // 面板高度跟着一伸一缩、整块上下抖；没有第二行时空着占位。
+        // 小字：按批下文件的任务（`Item::transfer`）固定两行 —— 第一行计数 / 阶段说明，第二行正在
+        // 下的文件名。它的 detail 在「阶段说明」（一行）和「计数 + 换行 + 文件名」（两行）之间
+        // 来回换，按内容排就是面板一伸一缩、整块上下抖；没有第二行时空着占位。
+        // 别的任务从来只有一行：有字才摆那一行，不留空的第二行。
         {
             const int lineWidth = kWidth - 2 * kPadding - 12;
-            auto *detail = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
-            detail->setObjectName(partName(QStringLiteral("Detail"), item.key));
-            steadyLine(detail, item.detail.section(QLatin1Char('
-'), 0, 0), lineWidth);
-            col->addWidget(detail);
-            auto *more = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
-            more->setObjectName(partName(QStringLiteral("DetailMore"), item.key));
-            steadyLine(more, item.detail.section(QLatin1Char('
-'), 1), lineWidth);
-            col->addWidget(more);
+            if (item.transfer || !item.detail.isEmpty()) {
+                auto *detail = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+                detail->setObjectName(partName(QStringLiteral("Detail"), item.key));
+                steadyLine(detail, item.transfer ? item.detail.section(QLatin1Char('\n'), 0, 0) : item.detail,
+                           lineWidth);
+                col->addWidget(detail);
+            }
+            if (item.transfer) {
+                auto *more = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+                more->setObjectName(partName(QStringLiteral("DetailMore"), item.key));
+                steadyLine(more, item.detail.section(QLatin1Char('\n'), 1), lineWidth);
+                col->addWidget(more);
+            }
         }
         // 测不出总量时只有正在跑的那件滚不确定态；暂停 / 等待操作的不画（滚着像还在下），
         // 但位置留着（运行 ⇄ 暂停时面板不变高）。

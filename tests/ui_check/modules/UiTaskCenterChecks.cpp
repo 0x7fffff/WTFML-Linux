@@ -366,6 +366,7 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             run.percent = percent;
             run.detail = detail;
             run.state = TaskCenter::State::Running;
+            run.transfer = true;  // 整合包导入：小字会在一行 / 两行之间换
             run.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString()}
                       << TaskCenter::Step{QStringLiteral("下载模组与清单文件"), TaskCenter::StepState::Running, note}
                       << TaskCenter::Step{QStringLiteral("解压覆盖文件"), TaskCenter::StepState::Pending, QString()};
@@ -377,17 +378,14 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::processEvents();
         const QRect shortGeometry = pop->geometry();
         percent = 100;
-        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12
-"
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
                                 "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
-        note = QStringLiteral("正在下载整合包清单文件（共 1083 个，其中 12 个来自 CurseForge 镜像）
-第二行");
+        note = QStringLiteral("正在下载整合包清单文件（共 1083 个，其中 12 个来自 CurseForge 镜像）\n第二行");
         pop->refresh();
         QApplication::processEvents();
         const QRect longGeometry = pop->geometry();
         percent = 40;
-        detail = QStringLiteral("已下载 54 / 83 个文件
-A.jar");
+        detail = QStringLiteral("已下载 54 / 83 个文件\nA.jar");
         note = QString();
         pop->refresh();
         QApplication::processEvents();
@@ -398,6 +396,42 @@ A.jar");
         check(shortGeometry == longGeometry && longGeometry == midGeometry,
               "★ #350 文件名 / 计数 / 步骤注记 / 百分比长短差很多时，浮动面板位置与尺寸不变（不抖）",
               text(shortGeometry) + QStringLiteral(" / ") + text(longGeometry) + QStringLiteral(" / ") + text(midGeometry));
+        check(pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("j"))) != nullptr,
+              "#350 按批下文件的任务小字固定两行（第二行文件名那一格一直在）");
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 从来只有一行小字的任务：不留空的第二行，换字时面板也不动 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        QString detail = QStringLiteral("正在启动…");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("l");
+            run.title = QStringLiteral("启动 1.21.4");
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect before = pop->geometry();
+        detail = QStringLiteral("正在等待游戏窗口出现，Java 进程已启动并加载了 312 个模组（这一句故意写得很长很长很长）");
+        pop->refresh();
+        QApplication::processEvents();
+        auto *line = pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("Detail"), QStringLiteral("l")));
+        check(line != nullptr && line->height() == line->fontMetrics().height() &&
+                  pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("l"))) == nullptr,
+              "#350 只有一行小字的任务：小字单行，没有空白的第二行");
+        check(pop->geometry() == before, "#350 只有一行小字的任务换成长句时面板也不动",
+              QStringLiteral("%1 → %2").arg(before.height()).arg(pop->geometry().height()));
         pop->close();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
