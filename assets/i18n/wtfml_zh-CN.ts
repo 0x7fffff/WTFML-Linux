@@ -1407,10 +1407,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请等待其结束后再修复。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>实例不存在。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1464,6 +1460,10 @@
         </message>
         <message>
             <source>实例目录不存在。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2009,6 +2009,10 @@
         </message>
         <message>
             <source>工具未注册。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体因重复调用已停止。可基于现有结果继续提问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3879,6 +3883,13 @@
         </message>
     </context>
     <context>
+        <name>AgentTestLaunchRunner</name>
+        <message>
+            <source>测试启动的进程清理配置失败。重启启动器后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
@@ -4212,10 +4223,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>注意：批准计划不等于批准所有写入，每个写步骤仍需单独审批。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>用户拒绝了修复计划。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4291,7 +4298,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>批准计划仅表示同意该方案；每个写步骤执行时仍需单独确认。</source>
+            <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划已批准（%1 步），按顺序执行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4312,10 +4323,6 @@
         </message>
         <message>
             <source>用户拒绝了修复计划；计划已作废，停止执行写操作。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>计划已批准（%1 步），按顺序执行；每个写步骤仍需单独确认。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -8007,6 +8014,13 @@
         </message>
     </context>
     <context>
+        <name>FabricApi</name>
+        <message>
+            <source>该版本没有可下载的文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>FileHash</name>
         <message>
             <source>无法打开文件：%1</source>
@@ -9421,6 +9435,26 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>「%1」中有上次未完成安装的旧版本。
+
+清空后将按当前整合包重新安装，旧版本已下载的文件不会保留。也可以更换实例名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已清空「%1」中未完成的安装，将按当前整合包重新安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法清空未完成的安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法删除「%1」，可能有文件正被占用。
+
+请关闭占用文件的程序后重试，或更换实例名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>名称冲突提示已取消</source>
             <translation type="unfinished"></translation>
         </message>
@@ -9480,6 +9514,26 @@ Minecraft：%2%3
         </message>
         <message>
             <source>已取消导入 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始导入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未开始导入 %1：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法加入任务队列</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始导入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始导入「%1」，可在任务中心查看进度。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9804,10 +9858,6 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请待其结束后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>已有导入流程正在进行，请待其结束。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -9825,10 +9875,6 @@ Minecraft：%2%3
         </message>
         <message>
             <source>用户取消了导入</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>关闭当前提示后继续整合包导入。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -9990,35 +10036,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Java 选择提示未显示。关闭当前提示后重试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>已有未完成的安装</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「%1」里有上一次没有装完的旧版本。
-
-清空后会按当前整合包从头安装，旧半成品中已下载的文件不会保留。也可以换一个实例名称。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>清空并继续</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已清空未完成的「%1」，按当前整合包重新安装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法清空旧安装</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>「%1」删不掉，可能仍有文件被占用。
-
-请关闭占用它的程序后重试，或换一个实例名称。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11387,6 +11409,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>名称长度为 %2 个字符，上限为 %1 个字符。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」中有未完成的实例安装记录，请更换名称，或先在安装页完成原安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -12794,6 +12820,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>请选择处理方式</source>
             <translation type="unfinished"></translation>
         </message>
@@ -13232,6 +13262,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>实例名称无效、目标即原实例，或已有文件任务正在运行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标核心不完整，请重新准备目标版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13969,6 +14003,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>不安装 Fabric API</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>新实例名称</source>
             <translation type="unfinished"></translation>
         </message>
@@ -14032,15 +14070,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请待其完成后再检查此实例。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「%1」正在安装、导入或检查，请待其完成后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再检查此实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15413,11 +15443,28 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请待其结束后再试。</source>
+            <source>名称不可用</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>名称不可用</source>
+            <source>继续未完成的安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例「%1」上次安装尚未完成。
+是否继续安装？（已下载的文件将自动校验并复用）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消继续安装 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在继续安装未完成的实例 %1…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15444,6 +15491,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>正在校验 %1 的文件，跳过已存在的文件…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例中已有 Fabric API，未重复安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法安装 Fabric API</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将同时安装 Fabric API %1。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15494,6 +15553,26 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已取消带预设的安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法加入任务队列</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始安装「%1」，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>排队期间已出现同名实例「%1」，未开始安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15603,10 +15682,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请等待其结束后再下载此项。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>补全「%1」的 %2 个前置模组</source>
             <translation type="unfinished"></translation>
         </message>
@@ -15632,6 +15707,34 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>安装整合包 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的前置模组已加入队列，轮到后开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始下载「%1」的前置模组，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已加入队列，轮到后开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始下载 %1，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例已移除或游戏目录已切换，未开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未开始下载 %1：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16538,6 +16641,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>下载队列中还有任务，完成或取消后才能更换游戏目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>当前游戏目录：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16625,11 +16732,11 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>重命名失败</source>
+            <source>「%1」的完整性检查尚未结束，请在其结束或取消后再重命名。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请在其结束后再重命名。</source>
+            <source>重命名失败</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16713,7 +16820,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请在其结束后再删除。</source>
+            <source>「%1」的完整性检查尚未结束，请在其结束或取消后再删除。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16767,12 +16874,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法为待更新文件创建回滚点，已取消更新。
-
-%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16781,15 +16882,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再更新这些文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>以下项目未查到可更新的版本，未一并更新：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无可用更新</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16802,6 +16895,30 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>更新「%1」的 %2 个资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例已移除，未开始更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」未更新：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法为待更新文件创建回滚点，已取消更新。%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16944,6 +17061,30 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>还有 %1 项排队任务将被取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1
+
+确认关闭？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍有排队任务</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1关闭后需要重新发起。
+
+确认关闭？</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消任务并关闭</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>仍有 %1 个服务端在运行：%2。
 
 可选择保存并停止服务端，或让它们在后台继续运行。</source>
@@ -17005,6 +17146,22 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>未找到 version.json，无法解析文件依赖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始校验并补全。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始校验并补全「%1」，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始检查。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法校验 %1 的文件：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17080,10 +17237,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>同一时间只能安装一个服务端：下载共用同一条队列，两批同时运行会打乱彼此的进度。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>暂不支持此选项</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17121,6 +17274,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>实例尚未安装完成。请点击「修复」下载缺失的文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>版本 %1 暂无对应的服务端，已返回服务端版本列表。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17137,11 +17294,19 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请等待当前安装完成</source>
+            <source>无法安装此服务端</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法安装此服务端</source>
+            <source>游戏目录已切换，未开始安装服务端。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端「%1」已加入队列，轮到后开始安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始安装服务端「%1」，可在任务中心查看进度。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17209,10 +17374,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>Minecraft %1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>实例尚未安装完成。请选择补装以下载缺失文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17489,10 +17650,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再重试这些文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>已有下载或安装任务正在进行，请待其结束后再检查此实例。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17513,6 +17670,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>已取消已暂停的任务。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消排队中的任务。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>取消安装整合包</source>
             <translation type="unfinished"></translation>
         </message>
@@ -17530,6 +17695,14 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>重试：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>排队期间已有其他任务失败，原来的失败清单已不可用，未开始重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -17578,6 +17751,50 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>请切换回原游戏目录后重试本次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有排队任务将安装到同名实例「%1」，请更换名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已在任务队列中，请等待其完成或取消后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>任务队列已满，请等待部分任务完成后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已加入任务队列，当前任务结束后开始：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>等待「%1」的其他操作结束。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已暂停，并让出下载队列。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已暂停，并让出下载队列；继续时将重新排队。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」已暂停，已让出下载队列。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>任务队列已满，请等待部分任务完成后再继续。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已重新排队，开始后按原设置继续，已下载的文件会跳过。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器关闭时尚未开始，已取消。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -18624,6 +18841,26 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>启动实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>多数 Fabric 模组依赖 Fabric API。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Fabric API 列表获取中</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Fabric API 版本列表尚未获取完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不安装并继续</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24737,6 +24974,10 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>版本列表中没有指定的发行版（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>版本列表中无兼容此实例的发行版。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -26125,6 +26366,14 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法创建升级核心暂存目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法初始化升级核心暂存目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在准备目标核心与加载器，完成后自动继续…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -26394,6 +26643,14 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>；嵌套 %1：无可读取的 Minecraft 版本范围</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新增：mods/%1（%2 %3，SHA-1 %4…）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例中没有 Fabric API</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27534,6 +27791,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建实例目录 %1。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -29244,6 +29505,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 下载失败，服务端本身已安装完成。如需补装 %1，请在菜单中选择「修复（重新安装）」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 下载失败：%2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -30141,6 +30406,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>停止服务端</source>
             <translation type="unfinished"></translation>
         </message>
@@ -30246,10 +30515,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>导入迁移包…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33115,10 +33380,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目录 %1 中的整合包尚未导入完成，缺少客户端 JAR，暂不显示在启动列表中。使用相同名称重新导入可延续下载。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>目录 %1 有 %2 个 JAR（%3），无法确定客户端文件，已跳过。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33246,6 +33507,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>目录 %1 中的实例尚未安装完成，暂不显示在启动列表中。使用相同名称重新安装可延续下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目录 %1 中的整合包尚未导入完成，暂不显示在启动列表中。使用相同名称重新导入可延续下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1
 
 有 %2 个文件的目标目录未能识别，已放入 mods/。</source>
@@ -33358,6 +33627,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法创建安装器工作区根目录 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建安装器工作区 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法获取原版 %1 的版本信息，安装已取消。请检查网络后重试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33411,6 +33688,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 下载失败。再次安装将继续未完成的部分，也可取消选择 %1 后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 的安装器未能下载，%2 未安装。请检查网络后重试。
 %3</source>
             <translation type="unfinished"></translation>
@@ -33425,7 +33706,12 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>原版 %1 已就绪，正在安装 %2 文件…</source>
+            <source>原版 %1 或 %2 运行库文件不完整，未完成安装。
+%3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存 %1 %2 的版本清单：%3</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33558,14 +33844,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>正在安装原版 %1 的客户端 JAR、运行库和资源…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在下载 %1 %2 的 Maven 依赖…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>Forge 的版本表无法解析（%1）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33591,10 +33869,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>OptiFine 的安装器需要 Windows 的 APPDATA 目录，当前平台暂不支持此安装方式。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在创建 %2 安装器所需的 %1，仅写入安装所需的内容。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33640,10 +33914,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已保存 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐原版 %5 及加载器的运行库…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33685,7 +33955,17 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 %2 的安装器已运行结束（退出码 0），但工作区 %3 中未出现 %4，无法定位安装产物。
+其最后输出：
+%5</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 %2 生成的版本 ID 为「%3」，预期为「%4」，未登记为已安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法将 %1 %2 生成的运行库同步至共享目录（%3），安装已取消。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33706,26 +33986,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>正在获取 %1 %2 下载地址…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法创建临时工作目录（%1）。%2 安装器需要可用的 APPDATA 路径。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法创建临时版本目录 versions/%1（%2）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 安装器在临时目录生成多个版本（%2、%3），无法确定安装目标。
-最后输出：
-%4</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 %2 的安装器已结束（退出码 0），但临时目录中未新增版本目录，无法定位安装目录。
-安装器输出：
-%3</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33773,7 +34033,19 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 的 profile 未就绪，安装中止。</source>
+            <source>正在准备原版 %1 的客户端 JAR、运行库和资源…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建目标目录 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载 %1 %2 的运行库…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未确定目标实例目录，无法保存版本清单。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33822,6 +34094,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>已解析 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐加载器运行库…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在运行 %1 %2 的安装器…（安装器本身为图形程序，此处使用其无界面入口；此步骤耗时最长：需将原版客户端 jar 复制到新版本目录，并放置两个库）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -33840,9 +34116,51 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 %2 的安装器已运行结束（退出码 0），但 %3 中未出现 %4，无法定位安装目录。
-其最后输出：
-%5</source>
+            <source>工作区根目录 %1 是链接，拒绝创建安装器工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法锁定安装器工作区 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法创建隔离工作区目录 versions/%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少原版 %1 的版本清单，无法准备安装器工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原版 %1 的客户端 JAR 未就绪，无法启动安装器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>准备隔离工作区客户端 JAR 失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 安装器在工作区生成多个版本（%2、%3），无法确定安装目标。
+最后输出：
+%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 %2 的安装器已结束（退出码 0），但工作区中未新增版本目录，无法定位安装产物。
+安装器输出：
+%3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 %2 生成的版本缺少运行库（工作区中无 %3），无法启动，未安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法将 %1 %2 的库（libraries/optifine/）同步至游戏目录（%3），安装已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法将客户端 JAR 写入 %1。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33866,31 +34184,11 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>原版 %1 的文件不完整（安装器需要将 %2 / %3 复制到临时目录），未安装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>复制原版 %1 的版本 json / 客户端 jar 到临时目录失败，未安装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>%1 %2 的安装器生成了目录 %3，但其中无 %4.json，未安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>%1 %2 生成的版本基于「%3」，与所选的「%4」不一致，未安装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 %2 生成的版本目录缺少其库（临时目录中无 %3），此类版本启动时会报找不到类，未安装。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法将 %1 %2 的库（libraries/optifine/）移至游戏目录（%3），安装已取消。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 %2 的库已复制，但版本目录无法移至 %3。请重新安装以补齐文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33939,10 +34237,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>整合包未声明加载器，正在安装原版 %1…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>将使用整合包内的启动补丁。正在补齐原版 %1，随后安装专用运行库…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -34055,7 +34349,15 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>将使用整合包内的启动补丁。正在验证原版 %1 并安装专用运行库…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在安装 %1 %2 与原版 %3…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到已生成的实例版本清单 %1，导入未完成。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -34105,11 +34407,44 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>文件校验值无效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载地址无效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件名称无效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有下载任务正在进行，无法开始下载 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标磁盘当前不可用：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>已有安装或下载正在进行，请待其结束。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>实例名或原版版本号为空，未开始安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法安装「%1」：%2
+本次安装已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目录 %1 中存在未完成的整合包导入，无法作为普通实例安装。请更换名称，或使用原整合包继续导入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存安装状态标记：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -34133,13 +34468,33 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>升级暂存目录参数无效，未开始准备核心。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在准备目标原版核心 %1…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在准备目标核心（%1，基于原版 %2）…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在准备目标核心（%1 %2，基于原版 %3）…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法将版本文件保存到 %1：%2
 
 安装未完成，请检查目录权限后重试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>文件已保留，但实例身份未能保存；未将本次安装报告为成功。</source>
+            <source>无法保存升级核心元数据：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标核心已准备就绪。%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

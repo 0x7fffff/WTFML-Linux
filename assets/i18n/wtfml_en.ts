@@ -1434,10 +1434,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Can't create staging folder.</translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请等待其结束后再修复。</source>
-            <translation>A download is already in progress; wait for it to finish before repairing.</translation>
-        </message>
-        <message>
             <source>实例不存在。</source>
             <translation>Instance doesn't exist.</translation>
         </message>
@@ -1492,6 +1488,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>实例目录不存在。</source>
             <translation>Instance folder doesn't exist.</translation>
+        </message>
+        <message>
+            <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
+            <translation>A download is still running in the queue. Wait for it to finish before repairing.</translation>
         </message>
         <message>
             <source>未读取到可备份的文件。</source>
@@ -2041,6 +2041,10 @@ Location: %4
         <message>
             <source>工具未注册。</source>
             <translation>Tool isn't registered.</translation>
+        </message>
+        <message>
+            <source>智能体因重复调用已停止。可基于现有结果继续提问。</source>
+            <translation>Agent stopped after repeated identical calls. You can keep asking based on the existing results.</translation>
         </message>
         <message>
             <source>超过最大工具步数，已停止。</source>
@@ -3911,6 +3915,13 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentTestLaunchRunner</name>
+        <message>
+            <source>测试启动的进程清理配置失败。重启启动器后重试。</source>
+            <translation>Couldn't set up process cleanup for the test launch. Restart the launcher and try again.</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
@@ -4245,10 +4256,6 @@ Location: %4
             <translation> (verify)</translation>
         </message>
         <message>
-            <source>注意：批准计划不等于批准所有写入，每个写步骤仍需单独审批。</source>
-            <translation>Note: approving the plan doesn't approve writes; each write step still requires separate approval.</translation>
-        </message>
-        <message>
             <source>用户拒绝了修复计划。</source>
             <translation>User denied the repair plan.</translation>
         </message>
@@ -4324,8 +4331,12 @@ Location: %4
             <translation>Repair plan</translation>
         </message>
         <message>
-            <source>批准计划仅表示同意该方案；每个写步骤执行时仍需单独确认。</source>
-            <translation>Approving the plan only confirms the approach; each write step still requires separate confirmation.</translation>
+            <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation>With Auto-safe on, steps within the granted scope run automatically. Other actions are still subject to permissions and approval.</translation>
+        </message>
+        <message>
+            <source>计划已批准（%1 步），按顺序执行。</source>
+            <translation>Plan approved (%1 steps). Running in order.</translation>
         </message>
         <message>
             <source>待批准计划：%1（%2 步）</source>
@@ -4346,10 +4357,6 @@ Location: %4
         <message>
             <source>用户拒绝了修复计划；计划已作废，停止执行写操作。</source>
             <translation>User denied the repair plan; plan discarded and write actions stopped.</translation>
-        </message>
-        <message>
-            <source>计划已批准（%1 步），按顺序执行；每个写步骤仍需单独确认。</source>
-            <translation>Plan approved (%1 steps); execute in order and confirm each write step individually.</translation>
         </message>
     </context>
     <context>
@@ -8120,6 +8127,13 @@ Instance is ready; preset partially applied:
         </message>
     </context>
     <context>
+        <name>FabricApi</name>
+        <message>
+            <source>该版本没有可下载的文件。</source>
+            <translation>No downloadable files for this version.</translation>
+        </message>
+    </context>
+    <context>
         <name>FileHash</name>
         <message>
             <source>无法打开文件：%1</source>
@@ -9540,7 +9554,7 @@ Restore defaults?</translation>
         </message>
         <message>
             <source>Java 选择提示未显示。关闭当前提示后重试。</source>
-            <translation>The Java selection prompt did not appear. Close the current prompt and try again.</translation>
+            <translation>The Java selection prompt didn't appear. Close the current prompt and try again.</translation>
         </message>
         <message>
             <source>安装此整合包的加载器需要合适的 Java，但本机未自动找到可用版本。
@@ -9573,6 +9587,30 @@ Enter a new instance name.</translation>
         <message>
             <source>更换名称</source>
             <translation>Choose another name</translation>
+        </message>
+        <message>
+            <source>「%1」中有上次未完成安装的旧版本。
+
+清空后将按当前整合包重新安装，旧版本已下载的文件不会保留。也可以更换实例名称。</source>
+            <translation>"%1" contains an old version from an unfinished install.
+
+Clearing it reinstalls from the current modpack, and files downloaded for the old version aren't kept. You can also choose a different instance name.</translation>
+        </message>
+        <message>
+            <source>已清空「%1」中未完成的安装，将按当前整合包重新安装。</source>
+            <translation>Cleared the unfinished install in "%1". Reinstalling from the current modpack.</translation>
+        </message>
+        <message>
+            <source>无法清空未完成的安装</source>
+            <translation>Can't clear the unfinished install</translation>
+        </message>
+        <message>
+            <source>无法删除「%1」，可能有文件正被占用。
+
+请关闭占用文件的程序后重试，或更换实例名称。</source>
+            <translation>Can't delete "%1"; a file may be in use.
+
+Close the apps using it and try again, or choose a different instance name.</translation>
         </message>
         <message>
             <source>名称冲突提示已取消</source>
@@ -9641,6 +9679,26 @@ Start import?</translation>
         <message>
             <source>已取消导入 %1。</source>
             <translation>Import canceled for %1.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始导入。</source>
+            <translation>Game directory changed; import didn't start.</translation>
+        </message>
+        <message>
+            <source>未开始导入 %1：%2</source>
+            <translation>Import of %1 didn't start: %2</translation>
+        </message>
+        <message>
+            <source>无法加入任务队列</source>
+            <translation>Can't add to the task queue</translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始导入。</source>
+            <translation>"%1" was added to the queue; the import starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始导入「%1」，可在任务中心查看进度。</source>
+            <translation>Started importing "%1". Check progress in Task center.</translation>
         </message>
         <message>
             <source>请待当前导入或下载结束后再补齐文件。</source>
@@ -9973,10 +10031,6 @@ Resuming reuses files passing SHA-1 verification and downloads missing ones. Cho
             <translation>Canceled</translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请待其结束后再试。</source>
-            <translation>A download is already in progress. Wait for it to finish.</translation>
-        </message>
-        <message>
             <source>已有导入流程正在进行，请待其结束。</source>
             <translation>An import is already in progress. Wait for it to finish.</translation>
         </message>
@@ -9995,10 +10049,6 @@ Resuming reuses files passing SHA-1 verification and downloads missing ones. Cho
         <message>
             <source>用户取消了导入</source>
             <translation>Import canceled by user</translation>
-        </message>
-        <message>
-            <source>关闭当前提示后继续整合包导入。</source>
-            <translation>Continue the modpack import after closing the current prompt.</translation>
         </message>
         <message>
             <source>无法解压此压缩包。</source>
@@ -10177,40 +10227,12 @@ Instance folder: %1</translation>
             <translation>Open selected file page</translation>
         </message>
         <message>
-            <source>Java 选择提示未显示。关闭当前提示后重试。</source>
-            <translation>The Java selection prompt could not be shown. Close the current prompt and try again.</translation>
-        </message>
-        <message>
             <source>已有未完成的安装</source>
             <translation>Unfinished installation exists</translation>
         </message>
         <message>
-            <source>「%1」里有上一次没有装完的旧版本。
-
-清空后会按当前整合包从头安装，旧半成品中已下载的文件不会保留。也可以换一个实例名称。</source>
-            <translation>The "%1" folder contains an unfinished installation of an older version.
-
-Clearing it will install the current modpack from scratch. Files already downloaded in the old partial installation will not be kept. You can also choose a different instance name.</translation>
-        </message>
-        <message>
             <source>清空并继续</source>
             <translation>Clear and continue</translation>
-        </message>
-        <message>
-            <source>已清空未完成的「%1」，按当前整合包重新安装。</source>
-            <translation>Cleared unfinished "%1"; reinstalling with the current modpack.</translation>
-        </message>
-        <message>
-            <source>无法清空旧安装</source>
-            <translation>Could not clear old installation</translation>
-        </message>
-        <message>
-            <source>「%1」删不掉，可能仍有文件被占用。
-
-请关闭占用它的程序后重试，或换一个实例名称。</source>
-            <translation>"%1" could not be deleted; files may still be in use.
-
-Close the programs using them and try again, or choose a different instance name.</translation>
         </message>
         <message>
             <source>未完成安装的提示已取消</source>
@@ -11663,6 +11685,10 @@ Discard changes?</translation>
             <translation>Name is %2 characters long; maximum is %1.</translation>
         </message>
         <message>
+            <source>「%1」中有未完成的实例安装记录，请更换名称，或先在安装页完成原安装。</source>
+            <translation>"%1" has an unfinished instance install record. Choose a different name, or finish that install on the install page first.</translation>
+        </message>
+        <message>
             <source>「%1」中有另一个整合包的未完成导入记录。
 
 使用其他实例名称可保留原有进度。若要继续上次的导入，请重新选择上次的整合包。</source>
@@ -13072,6 +13098,10 @@ In-place upgrade keeps all user files.</translation>
             <translation>Select a target version</translation>
         </message>
         <message>
+            <source>安装</source>
+            <translation>Install</translation>
+        </message>
+        <message>
             <source>请选择处理方式</source>
             <translation>Choose an action</translation>
         </message>
@@ -13525,6 +13555,10 @@ Disabling existing mods is recommended (files will be kept with a .disabled suff
         <message>
             <source>实例名称无效、目标即原实例，或已有文件任务正在运行。</source>
             <translation>Instance name is invalid, target matches source, or another file task is running.</translation>
+        </message>
+        <message>
+            <source>目标核心不完整，请重新准备目标版本。</source>
+            <translation>Target core is incomplete. Prepare the target version again.</translation>
         </message>
         <message>
             <source>相关实例正在运行、安装或处理文件，请完成后再试。</source>
@@ -14272,6 +14306,10 @@ File changes:
             <translation>Entries in servers.dat</translation>
         </message>
         <message>
+            <source>不安装 Fabric API</source>
+            <translation>Don't install Fabric API</translation>
+        </message>
+        <message>
             <source>新实例名称</source>
             <translation>New instance name</translation>
         </message>
@@ -14335,16 +14373,8 @@ File changes:
             <translation>Unavailable right now</translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请待其完成后再检查此实例。</source>
-            <translation>"%1" is running an integrity check. Wait for it to finish before checking again.</translation>
-        </message>
-        <message>
             <source>「%1」正在安装、导入或检查，请待其完成后再试。</source>
             <translation>"%1" is currently installing, importing, or checking. Try again when it finishes.</translation>
-        </message>
-        <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再检查此实例。</source>
-            <translation>Wait for the active download or installation to finish before checking this instance.</translation>
         </message>
         <message>
             <source>无法检查 %1 的文件：版本继承链不完整</source>
@@ -15764,12 +15794,30 @@ The game can still launch and will download missing assets on first run. Retry d
             <translation>, </translation>
         </message>
         <message>
-            <source>已有下载任务正在进行，请待其结束后再试。</source>
-            <translation>A download is already in progress. Wait for it to finish and try again.</translation>
-        </message>
-        <message>
             <source>名称不可用</source>
             <translation>Name unavailable</translation>
+        </message>
+        <message>
+            <source>继续未完成的安装</source>
+            <translation>Resume unfinished installation</translation>
+        </message>
+        <message>
+            <source>实例「%1」上次安装尚未完成。
+是否继续安装？（已下载的文件将自动校验并复用）</source>
+            <translation>Instance "%1" has an unfinished installation.
+Continue installing? (Files already downloaded are verified and reused)</translation>
+        </message>
+        <message>
+            <source>已取消继续安装 %1。</source>
+            <translation>Canceled resuming installation of %1.</translation>
+        </message>
+        <message>
+            <source>正在继续安装未完成的实例 %1…</source>
+            <translation>Resuming installation of unfinished instance %1…</translation>
+        </message>
+        <message>
+            <source>「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。</source>
+            <translation>"%1" has an unfinished modpack import record. Choose a different name, or import the original modpack again.</translation>
         </message>
         <message>
             <source>版本 %1 已下载。
@@ -15798,6 +15846,18 @@ Verify and repair missing or corrupted files?</translation>
         <message>
             <source>正在校验 %1 的文件，跳过已存在的文件…</source>
             <translation>Verifying %1 (skipping existing files)…</translation>
+        </message>
+        <message>
+            <source>实例中已有 Fabric API，未重复安装。</source>
+            <translation>Instance already has Fabric API; it wasn't installed again.</translation>
+        </message>
+        <message>
+            <source>无法安装 Fabric API</source>
+            <translation>Can't install Fabric API</translation>
+        </message>
+        <message>
+            <source>将同时安装 Fabric API %1。</source>
+            <translation>Fabric API %1 will be installed as well.</translation>
         </message>
         <message>
             <source>需要模组加载器</source>
@@ -15850,6 +15910,26 @@ Verify and repair missing or corrupted files?</translation>
         <message>
             <source>已取消带预设的安装。</source>
             <translation>Installation with preset canceled.</translation>
+        </message>
+        <message>
+            <source>无法加入任务队列</source>
+            <translation>Can't add to the task queue</translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始安装。</source>
+            <translation>"%1" was added to the queue; installation starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始安装「%1」，可在任务中心查看进度。</source>
+            <translation>Started installing "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始安装。</source>
+            <translation>Game directory changed; installation didn't start.</translation>
+        </message>
+        <message>
+            <source>排队期间已出现同名实例「%1」，未开始安装。</source>
+            <translation>An instance named "%1" appeared while queued; installation didn't start.</translation>
         </message>
         <message>
             <source>无法获取此版本所需的 Java：%1</source>
@@ -15960,10 +16040,6 @@ Incompatible files may prevent the game from launching. Install anyway?</transla
             <translation>, </translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请等待其结束后再下载此项。</source>
-            <translation>A download or installation is already in progress. Wait for it to finish before downloading this.</translation>
-        </message>
-        <message>
             <source>补全「%1」的 %2 个前置模组</source>
             <translation>Install %2 dependencies for "%1"</translation>
         </message>
@@ -15990,6 +16066,34 @@ Incompatible files may prevent the game from launching. Install anyway?</transla
         <message>
             <source>安装整合包 %1</source>
             <translation>Install modpack %1</translation>
+        </message>
+        <message>
+            <source>「%1」的前置模组已加入队列，轮到后开始下载。</source>
+            <translation>Dependencies for "%1" were added to the queue; the download starts when their turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始下载「%1」的前置模组，可在任务中心查看进度。</source>
+            <translation>Started downloading dependencies for "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>%1 已加入队列，轮到后开始下载。</source>
+            <translation>%1 was added to the queue; the download starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始下载 %1，可在任务中心查看进度。</source>
+            <translation>Started downloading %1. Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>目标实例已移除或游戏目录已切换，未开始下载。</source>
+            <translation>Target instance was removed or the game directory changed; download didn't start.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始下载。</source>
+            <translation>Game directory changed; download didn't start.</translation>
+        </message>
+        <message>
+            <source>未开始下载 %1：%2</source>
+            <translation>Download of %1 didn't start: %2</translation>
         </message>
         <message>
             <source>无法开始下载。</source>
@@ -16938,6 +17042,10 @@ The rollback point is kept so you can retry.</translation>
             <translation> (folder missing)</translation>
         </message>
         <message>
+            <source>下载队列中还有任务，完成或取消后才能更换游戏目录。</source>
+            <translation>Downloads are still queued. Finish or cancel them before changing the game directory.</translation>
+        </message>
+        <message>
             <source>当前游戏目录：%1</source>
             <translation>Current game directory: %1</translation>
         </message>
@@ -17028,12 +17136,12 @@ Delete this group?</translation>
             <translation>"%1" is running. Close the game before renaming.</translation>
         </message>
         <message>
-            <source>重命名失败</source>
-            <translation>Couldn't rename</translation>
+            <source>「%1」的完整性检查尚未结束，请在其结束或取消后再重命名。</source>
+            <translation>The integrity check for "%1" isn't finished. Rename the instance after the check ends or is canceled.</translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请在其结束后再重命名。</source>
-            <translation>"%1" is running an integrity check. Wait for it to finish before renaming.</translation>
+            <source>重命名失败</source>
+            <translation>Couldn't rename</translation>
         </message>
         <message>
             <source>「%1」正被另一项操作占用（安装、导入、复制、备份或还原），请在其结束后再重命名。</source>
@@ -17124,8 +17232,8 @@ You can reassign it in Group settings.</translation>
             <translation>"%1" is busy with another operation (install, import, copy, backup, or restore). Wait for it to finish before deleting.</translation>
         </message>
         <message>
-            <source>「%1」正在进行完整性检查，请在其结束后再删除。</source>
-            <translation>"%1" is running an integrity check. Wait for it to finish before deleting.</translation>
+            <source>「%1」的完整性检查尚未结束，请在其结束或取消后再删除。</source>
+            <translation>The integrity check for "%1" isn't finished. Delete the instance after the check ends or is canceled.</translation>
         </message>
         <message>
             <source>将实例「%1」及其目录 %2 中的所有文件移入回收站。此游戏目录及其他实例会保留。
@@ -17180,14 +17288,6 @@ This game directory and other instances won't be affected.</translation>
             <translation>No updates found for these files. Run "Check for updates" in Overview, then open "Update center".</translation>
         </message>
         <message>
-            <source>无法为待更新文件创建回滚点，已取消更新。
-
-%1</source>
-            <translation>Can't create a rollback point for the files to update; update canceled.
-
-%1</translation>
-        </message>
-        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation>Didn't update "%1": couldn't create rollback point (%2).</translation>
         </message>
@@ -17196,16 +17296,8 @@ This game directory and other instances won't be affected.</translation>
             <translation>Can't determine the target folder for these files.</translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再更新这些文件。</source>
-            <translation>Wait for the active download or installation to finish before updating these files.</translation>
-        </message>
-        <message>
             <source>以下项目未查到可更新的版本，未一并更新：%1</source>
             <translation>Skipped items with no matching target version: %1</translation>
-        </message>
-        <message>
-            <source>无可用更新</source>
-            <translation>No updates</translation>
         </message>
         <message>
             <source>更新前已保存回滚点：%1 个文件（%2）。</source>
@@ -17218,6 +17310,30 @@ This game directory and other instances won't be affected.</translation>
         <message>
             <source>更新「%1」的 %2 个资源</source>
             <translation>Update %2 resources in "%1"</translation>
+        </message>
+        <message>
+            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
+            <translation>Resource update for "%1" was added to the queue; it starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
+            <translation>Started updating resources for "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始更新。</source>
+            <translation>Game directory changed; update didn't start.</translation>
+        </message>
+        <message>
+            <source>目标实例已移除，未开始更新。</source>
+            <translation>Target instance was removed; update didn't start.</translation>
+        </message>
+        <message>
+            <source>「%1」未更新：%2</source>
+            <translation>"%1" wasn't updated: %2</translation>
+        </message>
+        <message>
+            <source>无法为待更新文件创建回滚点，已取消更新。%1</source>
+            <translation>Can't create a rollback point for the files to update; update canceled. %1</translation>
         </message>
         <message>
             <source>正在更新 %1（%2）。</source>
@@ -17370,6 +17486,34 @@ Closing the launcher leaves them running. Close anyway?</translation>
 Save and stop it now, or keep it running in the background after closing?</translation>
         </message>
         <message>
+            <source>还有 %1 项排队任务将被取消。</source>
+            <translation>%1 queued tasks will be canceled.</translation>
+        </message>
+        <message>
+            <source>整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1
+
+确认关闭？</source>
+            <translation>A modpack is still installing. Closing the launcher now cancels the installation, though downloaded files are kept. %1
+
+Close anyway?</translation>
+        </message>
+        <message>
+            <source>仍有排队任务</source>
+            <translation>Tasks still queued</translation>
+        </message>
+        <message>
+            <source>%1关闭后需要重新发起。
+
+确认关闭？</source>
+            <translation>%1 You'll need to start them again after reopening the launcher.
+
+Close anyway?</translation>
+        </message>
+        <message>
+            <source>取消任务并关闭</source>
+            <translation>Cancel tasks and close</translation>
+        </message>
+        <message>
             <source>仍有 %1 个服务端在运行：%2。
 
 可选择保存并停止服务端，或让它们在后台继续运行。</source>
@@ -17436,6 +17580,22 @@ Return to "%1", click the back button in the top-left corner to close it, and tr
         <message>
             <source>未找到 version.json，无法解析文件依赖。</source>
             <translation>version.json not found; can't resolve file dependencies.</translation>
+        </message>
+        <message>
+            <source>「%1」已加入队列，轮到后开始校验并补全。</source>
+            <translation>"%1" was added to the queue; verification and repair start when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始校验并补全「%1」，可在任务中心查看进度。</source>
+            <translation>Started verifying and repairing "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始检查。</source>
+            <translation>Game directory changed; check didn't start.</translation>
+        </message>
+        <message>
+            <source>无法校验 %1 的文件：%2</source>
+            <translation>Can't verify files for %1: %2</translation>
         </message>
         <message>
             <source>正在校验「%1」的文件，跳过已存在的文件…</source>
@@ -17514,10 +17674,6 @@ The game can still launch and will download missing assets on first run.</transl
             <translation>Couldn't parse version info for %1.</translation>
         </message>
         <message>
-            <source>同一时间只能安装一个服务端：下载共用同一条队列，两批同时运行会打乱彼此的进度。</source>
-            <translation>Only one server can be installed at a time because downloads share the same queue.</translation>
-        </message>
-        <message>
             <source>暂不支持此选项</source>
             <translation>Option not supported</translation>
         </message>
@@ -17556,6 +17712,10 @@ The game can still launch and will download missing assets on first run.</transl
             <translation>Start server</translation>
         </message>
         <message>
+            <source>实例尚未安装完成。请点击「修复」下载缺失的文件。</source>
+            <translation>Instance isn't fully installed. Click "Repair" to download the missing files.</translation>
+        </message>
+        <message>
             <source>版本 %1 暂无对应的服务端，已返回服务端版本列表。</source>
             <translation>No server available for %1; returned to server version list.</translation>
         </message>
@@ -17572,12 +17732,20 @@ The game can still launch and will download missing assets on first run.</transl
             <translation>Can't create this server</translation>
         </message>
         <message>
-            <source>请等待当前安装完成</source>
-            <translation>Finish current install first</translation>
-        </message>
-        <message>
             <source>无法安装此服务端</source>
             <translation>Can't install this server</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始安装服务端。</source>
+            <translation>Game directory changed; server installation didn't start.</translation>
+        </message>
+        <message>
+            <source>服务端「%1」已加入队列，轮到后开始安装。</source>
+            <translation>Server "%1" was added to the queue; installation starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始安装服务端「%1」，可在任务中心查看进度。</source>
+            <translation>Started installing server "%1". Check progress in Task center.</translation>
         </message>
         <message>
             <source>无法获取安装此服务端所需的 Java：%1</source>
@@ -17648,10 +17816,6 @@ Delete this server?</translation>
         <message>
             <source>Minecraft %1</source>
             <translation>Minecraft %1</translation>
-        </message>
-        <message>
-            <source>实例尚未安装完成。请选择补装以下载缺失文件。</source>
-            <translation>Installation is incomplete. Click Repair to download missing files.</translation>
         </message>
         <message>
             <source>已发送停止请求，正在等待保存并退出</source>
@@ -17944,10 +18108,6 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
 Cancel installation?</translation>
         </message>
         <message>
-            <source>已有下载或安装任务正在进行，请待其结束后再重试这些文件。</source>
-            <translation>Wait for the active download or installation to finish before retrying these files.</translation>
-        </message>
-        <message>
             <source>已有下载或安装任务正在进行，请待其结束后再检查此实例。</source>
             <translation>Wait for the active download or installation to finish before checking this instance.</translation>
         </message>
@@ -17968,6 +18128,14 @@ Cancel installation?</translation>
             <translation>Waiting for game window</translation>
         </message>
         <message>
+            <source>已取消已暂停的任务。</source>
+            <translation>Canceled the paused task.</translation>
+        </message>
+        <message>
+            <source>已取消排队中的任务。</source>
+            <translation>Canceled the queued task.</translation>
+        </message>
+        <message>
             <source>取消安装整合包</source>
             <translation>Cancel modpack install</translation>
         </message>
@@ -17986,6 +18154,14 @@ Cancel installation?</translation>
         <message>
             <source>重试：%1</source>
             <translation>Retry: %1</translation>
+        </message>
+        <message>
+            <source>排队期间已有其他任务失败，原来的失败清单已不可用，未开始重试。</source>
+            <translation>Another task failed while this one was queued, so the original failure list is gone; retry didn't start.</translation>
+        </message>
+        <message>
+            <source>游戏目录已切换，未开始重试。</source>
+            <translation>Game directory changed; retry didn't start.</translation>
         </message>
         <message>
             <source>无法重试下载。</source>
@@ -18038,6 +18214,50 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>请切换回原游戏目录后重试本次安装。</source>
             <translation>Switch back to the original game directory and retry this installation.</translation>
+        </message>
+        <message>
+            <source>已有排队任务将安装到同名实例「%1」，请更换名称。</source>
+            <translation>A queued task will install to an instance named "%1". Choose a different name.</translation>
+        </message>
+        <message>
+            <source>%1 已在任务队列中，请等待其完成或取消后再试。</source>
+            <translation>%1 is already in the task queue. Wait for it to finish or cancel it, then try again.</translation>
+        </message>
+        <message>
+            <source>任务队列已满，请等待部分任务完成后再试。</source>
+            <translation>Task queue is full. Wait for some tasks to finish and try again.</translation>
+        </message>
+        <message>
+            <source>已加入任务队列，当前任务结束后开始：%1</source>
+            <translation>Added to the task queue; starts after the current task finishes: %1</translation>
+        </message>
+        <message>
+            <source>等待「%1」的其他操作结束。</source>
+            <translation>Waiting for other operations on "%1" to finish.</translation>
+        </message>
+        <message>
+            <source>已暂停，并让出下载队列。</source>
+            <translation>Paused and released the download queue.</translation>
+        </message>
+        <message>
+            <source>已暂停，并让出下载队列；继续时将重新排队。</source>
+            <translation>Paused and released the download queue; continuing will queue it again.</translation>
+        </message>
+        <message>
+            <source>「%1」已暂停，已让出下载队列。</source>
+            <translation>"%1" was paused and released the download queue.</translation>
+        </message>
+        <message>
+            <source>任务队列已满，请等待部分任务完成后再继续。</source>
+            <translation>Task queue is full. Wait for some tasks to finish, then continue.</translation>
+        </message>
+        <message>
+            <source>已重新排队，开始后按原设置继续，已下载的文件会跳过。</source>
+            <translation>Queued again. It resumes with the original settings and skips files already downloaded.</translation>
+        </message>
+        <message>
+            <source>启动器关闭时尚未开始，已取消。</source>
+            <translation>Canceled because the launcher closed before it started.</translation>
         </message>
     </context>
     <context>
@@ -19084,6 +19304,26 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>启动实例</source>
             <translation>Launch instance</translation>
+        </message>
+        <message>
+            <source>不安装</source>
+            <translation>Don't install</translation>
+        </message>
+        <message>
+            <source>多数 Fabric 模组依赖 Fabric API。</source>
+            <translation>Most Fabric mods depend on Fabric API.</translation>
+        </message>
+        <message>
+            <source>Fabric API 列表获取中</source>
+            <translation>Fetching Fabric API list</translation>
+        </message>
+        <message>
+            <source>Fabric API 版本列表尚未获取完成。</source>
+            <translation>The Fabric API version list isn't ready yet.</translation>
+        </message>
+        <message>
+            <source>不安装并继续</source>
+            <translation>Install without it</translation>
         </message>
         <message>
             <source>安装完成后可在「管理 → 服务端」中启动、使用控制台和修改设置。</source>
@@ -25241,6 +25481,10 @@ Not captured: %1</translation>
             <translation>No download URL for this version's file.</translation>
         </message>
         <message>
+            <source>版本列表中没有指定的发行版（%1）。</source>
+            <translation>Release %1 isn't in the version list.</translation>
+        </message>
+        <message>
             <source>版本列表中无兼容此实例的发行版。</source>
             <translation>No release in version list is compatible with this instance.</translation>
         </message>
@@ -26668,6 +26912,14 @@ Report:
             <translation>Prepare and continue</translation>
         </message>
         <message>
+            <source>无法创建升级核心暂存目录：%1</source>
+            <translation>Can't create the upgrade core staging folder: %1</translation>
+        </message>
+        <message>
+            <source>无法初始化升级核心暂存目录：%1</source>
+            <translation>Can't initialize the upgrade core staging folder: %1</translation>
+        </message>
+        <message>
             <source>正在准备目标核心与加载器，完成后自动继续…</source>
             <translation>Preparing target core and loader; will continue automatically…</translation>
         </message>
@@ -26938,6 +27190,14 @@ Report:
         <message>
             <source>；嵌套 %1：无可读取的 Minecraft 版本范围</source>
             <translation>; nested %1: no readable Minecraft version range</translation>
+        </message>
+        <message>
+            <source>新增：mods/%1（%2 %3，SHA-1 %4…）</source>
+            <translation>Added: mods/%1 (%2 %3, SHA-1 %4…)</translation>
+        </message>
+        <message>
+            <source>实例中没有 Fabric API</source>
+            <translation>Instance doesn't have Fabric API</translation>
         </message>
         <message>
             <source>替换失败或必要前置失败时整个更新流程回滚，并生成原因报告。</source>
@@ -28098,6 +28358,10 @@ Paths must stay inside the instance folder and not end with a dot or space. Impo
         <message>
             <source>社区镜像请求失败。请稍后重试，或在「设置 → 下载」中填写自己的 CurseForge API 密钥以使用官方接口。</source>
             <translation>Community mirror request failed. Try again later, or add your own CurseForge API key in Settings → Download to use the official API.</translation>
+        </message>
+        <message>
+            <source>无法创建实例目录 %1。</source>
+            <translation>Can't create instance folder %1.</translation>
         </message>
         <message>
             <source>等待网络请求超时或请求已取消。</source>
@@ -29824,6 +30088,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Download %1</translation>
         </message>
         <message>
+            <source>%1 下载失败，服务端本身已安装完成。如需补装 %1，请在菜单中选择「修复（重新安装）」。</source>
+            <translation>Couldn't download %1; the server itself is installed. To add %1 later, choose "Repair (reinstall)" from the menu.</translation>
+        </message>
+        <message>
             <source>%1 下载失败：%2</source>
             <translation>Couldn't download %1: %2</translation>
         </message>
@@ -30722,6 +30990,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>General</translation>
         </message>
         <message>
+            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。</source>
+            <translation>Installs the new version into a separate server copy. The original server and its worlds are kept. Mods are copied as they are and aren't updated, so check that they work with the new version.</translation>
+        </message>
+        <message>
             <source>停止服务端</source>
             <translation>Stop server</translation>
         </message>
@@ -30828,10 +31100,6 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>导入迁移包…</source>
             <translation>Import migration archive…</translation>
-        </message>
-        <message>
-            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。</source>
-            <translation>Install a new version in a separate server copy. The original server and its worlds are kept.</translation>
         </message>
         <message>
             <source>目标游戏版本</source>
@@ -33744,10 +34012,6 @@ Back up the instance first. Continue anyway?</translation>
             <translation>Click "Retry" in Task center to continue installing this instance.</translation>
         </message>
         <message>
-            <source>目录 %1 中的整合包尚未导入完成，缺少客户端 JAR，暂不显示在启动列表中。使用相同名称重新导入可延续下载。</source>
-            <translation>Modpack in %1 isn't finished (missing client JAR) and is hidden from the list. Re-import with the same name to resume.</translation>
-        </message>
-        <message>
             <source>目录 %1 有 %2 个 JAR（%3），无法确定客户端文件，已跳过。</source>
             <translation>Found %2 JARs (%3) in %1; couldn't identify client JAR, so skipped.</translation>
         </message>
@@ -33882,6 +34146,14 @@ Reconnect it and try again.</translation>
             <translation> (%1)</translation>
         </message>
         <message>
+            <source>目录 %1 中的实例尚未安装完成，暂不显示在启动列表中。使用相同名称重新安装可延续下载。</source>
+            <translation>The instance in %1 isn't fully installed and is hidden from the launch list. Installing again with the same name continues the download.</translation>
+        </message>
+        <message>
+            <source>目录 %1 中的整合包尚未导入完成，暂不显示在启动列表中。使用相同名称重新导入可延续下载。</source>
+            <translation>The modpack in %1 isn't fully imported and is hidden from the launch list. Importing again with the same name continues the download.</translation>
+        </message>
+        <message>
             <source>%1
 
 有 %2 个文件的目标目录未能识别，已放入 mods/。</source>
@@ -34006,6 +34278,14 @@ Auto-rollback incomplete. Check these items:
 Items already moved can be restored from the Recycle Bin.</translation>
         </message>
         <message>
+            <source>无法创建安装器工作区根目录 %1。</source>
+            <translation>Can't create installer workspace root %1.</translation>
+        </message>
+        <message>
+            <source>无法创建安装器工作区 %1。</source>
+            <translation>Can't create installer workspace %1.</translation>
+        </message>
+        <message>
             <source>无法获取原版 %1 的版本信息，安装已取消。请检查网络后重试。</source>
             <translation>Couldn't get vanilla %1 info; install canceled. Check your network and try again.</translation>
         </message>
@@ -34060,6 +34340,10 @@ Items already moved can be restored from the Recycle Bin.</translation>
             <translation>Couldn't download %1 files:</translation>
         </message>
         <message>
+            <source>%1 下载失败。再次安装将继续未完成的部分，也可取消选择 %1 后重试。</source>
+            <translation>Couldn't download %1. Installing again continues from where it stopped, or deselect %1 and try again.</translation>
+        </message>
+        <message>
             <source>%1 的安装器未能下载，%2 未安装。请检查网络后重试。
 %3</source>
             <translation>Couldn't download %1 installer; %2 wasn't installed. Check your network and try again.
@@ -34076,8 +34360,14 @@ Items already moved can be restored from the Recycle Bin.</translation>
             <translation>Vanilla %1 ready; launching %2 installer…</translation>
         </message>
         <message>
-            <source>原版 %1 已就绪，正在安装 %2 文件…</source>
-            <translation>Vanilla %1 ready; installing %2 files…</translation>
+            <source>原版 %1 或 %2 运行库文件不完整，未完成安装。
+%3</source>
+            <translation>Vanilla %1 or %2 libraries are incomplete; installation didn't finish.
+%3</translation>
+        </message>
+        <message>
+            <source>无法保存 %1 %2 的版本清单：%3</source>
+            <translation>Can't save the version manifest for %1 %2: %3</translation>
         </message>
         <message>
             <source>原版 %1 文件不完整，整合包未导入。请先安装原版后重试。
@@ -34218,14 +34508,6 @@ New modpack saved at %2.</translation>
             <translation>No %1 loader available for %2.</translation>
         </message>
         <message>
-            <source>正在安装原版 %1 的客户端 JAR、运行库和资源…</source>
-            <translation>Installing vanilla %1 client JAR, libraries, and assets…</translation>
-        </message>
-        <message>
-            <source>正在下载 %1 %2 的 Maven 依赖…</source>
-            <translation>Downloading %1 %2 Maven libraries…</translation>
-        </message>
-        <message>
             <source>Forge 的版本表无法解析（%1）。</source>
             <translation>Couldn't parse Forge version table (%1).</translation>
         </message>
@@ -34252,10 +34534,6 @@ New modpack saved at %2.</translation>
         <message>
             <source>OptiFine 的安装器需要 Windows 的 APPDATA 目录，当前平台暂不支持此安装方式。</source>
             <translation>OptiFine installer requires Windows APPDATA, which isn't supported on this platform.</translation>
-        </message>
-        <message>
-            <source>正在创建 %2 安装器所需的 %1，仅写入安装所需的内容。</source>
-            <translation>Creating minimal %1 required by %2 installer.</translation>
         </message>
         <message>
             <source>正在检查 %1 安装器支持的命令行选项…</source>
@@ -34300,10 +34578,6 @@ You can install %5 in the official launcher or PCL, then launch it here.</transl
         <message>
             <source>无法写入 %1（%2）</source>
             <translation>Can't write %1 (%2)</translation>
-        </message>
-        <message>
-            <source>已保存 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐原版 %5 及加载器的运行库…</source>
-            <translation>Saved %1 %2 manifest (%3 libraries, %4 from vanilla). Downloading remaining vanilla %5 and loader libraries…</translation>
         </message>
         <message>
             <source>%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…</source>
@@ -34356,8 +34630,20 @@ Last output:
 %4</translation>
         </message>
         <message>
+            <source>%1 %2 的安装器已运行结束（退出码 0），但工作区 %3 中未出现 %4，无法定位安装产物。
+其最后输出：
+%5</source>
+            <translation>The %1 %2 installer finished (exit code 0), but %4 didn't appear in workspace %3, so the install output can't be located.
+Its last output:
+%5</translation>
+        </message>
+        <message>
             <source>%1 %2 生成的版本 ID 为「%3」，预期为「%4」，未登记为已安装。</source>
             <translation>%1 %2 produced version ID "%3" instead of "%4"; not marked as installed.</translation>
+        </message>
+        <message>
+            <source>无法将 %1 %2 生成的运行库同步至共享目录（%3），安装已取消。</source>
+            <translation>Can't sync the libraries produced by %1 %2 to the shared folder (%3); installation canceled.</translation>
         </message>
         <message>
             <source>%1 %2 安装完成（%3）。</source>
@@ -34378,30 +34664,6 @@ Last output:
         <message>
             <source>正在获取 %1 %2 下载地址…</source>
             <translation>Fetching %1 %2 download URL…</translation>
-        </message>
-        <message>
-            <source>无法创建临时工作目录（%1）。%2 安装器需要可用的 APPDATA 路径。</source>
-            <translation>Can't create temp folder (%1). %2 installer requires a valid APPDATA path.</translation>
-        </message>
-        <message>
-            <source>无法创建临时版本目录 versions/%1（%2）。</source>
-            <translation>Can't create temp folder versions/%1 (%2).</translation>
-        </message>
-        <message>
-            <source>%1 安装器在临时目录生成多个版本（%2、%3），无法确定安装目标。
-最后输出：
-%4</source>
-            <translation>%1 installer created multiple versions (%2, %3) in temp folder; can't determine target.
-Last output:
-%4</translation>
-        </message>
-        <message>
-            <source>%1 %2 的安装器已结束（退出码 0），但临时目录中未新增版本目录，无法定位安装目录。
-安装器输出：
-%3</source>
-            <translation>%1 %2 installer finished (exit code 0), but created no version folder in the temp folder.
-Installer output:
-%3</translation>
         </message>
         <message>
             <source>%1 %2 的安装器生成了「%3」，不符合「%4…」的命名格式，未将其识别为已安装版本。</source>
@@ -34448,8 +34710,20 @@ Installer output:
             <translation>%1 %2 profile failed validation; not installed.</translation>
         </message>
         <message>
-            <source>%1 的 profile 未就绪，安装中止。</source>
-            <translation>%1 profile isn't ready; install aborted.</translation>
+            <source>正在准备原版 %1 的客户端 JAR、运行库和资源…</source>
+            <translation>Preparing the vanilla %1 client JAR, libraries, and assets…</translation>
+        </message>
+        <message>
+            <source>无法创建目标目录 %1。</source>
+            <translation>Can't create target folder %1.</translation>
+        </message>
+        <message>
+            <source>正在下载 %1 %2 的运行库…</source>
+            <translation>Downloading libraries for %1 %2…</translation>
+        </message>
+        <message>
+            <source>未确定目标实例目录，无法保存版本清单。</source>
+            <translation>Target instance folder isn't known; can't save the version manifest.</translation>
         </message>
         <message>
             <source>无法获取 %1 %2 的版本表（%3）。请检查网络后重试。</source>
@@ -34498,6 +34772,10 @@ Set a Java path in Settings or add java to PATH.</translation>
             <translation>Couldn't write %1 (%2)</translation>
         </message>
         <message>
+            <source>已解析 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐加载器运行库…</source>
+            <translation>Parsed the %1 %2 version manifest (%3 libraries, %4 of them provided by vanilla). Completing loader libraries…</translation>
+        </message>
+        <message>
             <source>正在运行 %1 %2 的安装器…（安装器本身为图形程序，此处使用其无界面入口；此步骤耗时最长：需将原版客户端 jar 复制到新版本目录，并放置两个库）</source>
             <translation>Running %1 %2 installer (headless mode; copying client JAR and libraries may take a while)</translation>
         </message>
@@ -34518,12 +34796,56 @@ Last output:
 %3</translation>
         </message>
         <message>
-            <source>%1 %2 的安装器已运行结束（退出码 0），但 %3 中未出现 %4，无法定位安装目录。
-其最后输出：
-%5</source>
-            <translation>%1 %2 installer finished (exit code 0), but %4 wasn't found in %3; can't locate the install folder.
+            <source>工作区根目录 %1 是链接，拒绝创建安装器工作区。</source>
+            <translation>Workspace root %1 is a link; refusing to create the installer workspace.</translation>
+        </message>
+        <message>
+            <source>无法锁定安装器工作区 %1。</source>
+            <translation>Can't lock installer workspace %1.</translation>
+        </message>
+        <message>
+            <source>无法创建隔离工作区目录 versions/%1。</source>
+            <translation>Can't create isolated workspace folder versions/%1.</translation>
+        </message>
+        <message>
+            <source>缺少原版 %1 的版本清单，无法准备安装器工作区。</source>
+            <translation>Version manifest for vanilla %1 is missing; can't prepare the installer workspace.</translation>
+        </message>
+        <message>
+            <source>原版 %1 的客户端 JAR 未就绪，无法启动安装器。</source>
+            <translation>The client JAR for vanilla %1 isn't ready; can't start the installer.</translation>
+        </message>
+        <message>
+            <source>准备隔离工作区客户端 JAR 失败：%1</source>
+            <translation>Couldn't prepare the client JAR for the isolated workspace: %1</translation>
+        </message>
+        <message>
+            <source>%1 安装器在工作区生成多个版本（%2、%3），无法确定安装目标。
+最后输出：
+%4</source>
+            <translation>The %1 installer created several versions in the workspace (%2, %3); can't tell which one to install.
 Last output:
-%5</translation>
+%4</translation>
+        </message>
+        <message>
+            <source>%1 %2 的安装器已结束（退出码 0），但工作区中未新增版本目录，无法定位安装产物。
+安装器输出：
+%3</source>
+            <translation>The %1 %2 installer finished (exit code 0), but no new version folder appeared in the workspace, so the install output can't be located.
+Installer output:
+%3</translation>
+        </message>
+        <message>
+            <source>%1 %2 生成的版本缺少运行库（工作区中无 %3），无法启动，未安装。</source>
+            <translation>The version produced by %1 %2 lacks libraries (no %3 in the workspace); it can't launch and wasn't installed.</translation>
+        </message>
+        <message>
+            <source>无法将 %1 %2 的库（libraries/optifine/）同步至游戏目录（%3），安装已取消。</source>
+            <translation>Can't sync the %1 %2 libraries (libraries/optifine/) to the game directory (%3); installation canceled.</translation>
+        </message>
+        <message>
+            <source>无法将客户端 JAR 写入 %1。</source>
+            <translation>Can't write the client JAR to %1.</translation>
         </message>
         <message>
             <source>%1 %2 生成的版本基于「%3」，与所选的「%4」不一致，未登记为已安装。</source>
@@ -34546,32 +34868,12 @@ Last output:
             <translation>Couldn't find %2 download link on %1 page; not installed. Retry later or switch download source in Settings.</translation>
         </message>
         <message>
-            <source>原版 %1 的文件不完整（安装器需要将 %2 / %3 复制到临时目录），未安装。</source>
-            <translation>Vanilla %1 files incomplete (%2 / %3 needed for temp folder); not installed.</translation>
-        </message>
-        <message>
-            <source>复制原版 %1 的版本 json / 客户端 jar 到临时目录失败，未安装。</source>
-            <translation>Couldn't copy vanilla %1 JSON/JAR to temp folder; not installed.</translation>
-        </message>
-        <message>
             <source>%1 %2 的安装器生成了目录 %3，但其中无 %4.json，未安装。</source>
             <translation>%1 %2 installer created %3 without %4.json; not installed.</translation>
         </message>
         <message>
             <source>%1 %2 生成的版本基于「%3」，与所选的「%4」不一致，未安装。</source>
             <translation>%1 %2 targets "%3" instead of "%4"; not installed.</translation>
-        </message>
-        <message>
-            <source>%1 %2 生成的版本目录缺少其库（临时目录中无 %3），此类版本启动时会报找不到类，未安装。</source>
-            <translation>%1 %2 folder is missing its library (%3 not found in temp folder); not installed.</translation>
-        </message>
-        <message>
-            <source>无法将 %1 %2 的库（libraries/optifine/）移至游戏目录（%3），安装已取消。</source>
-            <translation>Can't move %1 %2 libraries (libraries/optifine/) to game directory (%3); install canceled.</translation>
-        </message>
-        <message>
-            <source>%1 %2 的库已复制，但版本目录无法移至 %3。请重新安装以补齐文件。</source>
-            <translation>%1 %2 libraries copied, but version folder couldn't move to %3. Reinstall to complete.</translation>
         </message>
         <message>
             <source>%1 安装失败，整合包未导入。%2</source>
@@ -34620,10 +34922,6 @@ Last output:
         <message>
             <source>整合包未声明加载器，正在安装原版 %1…</source>
             <translation>Modpack specifies no loader; installing vanilla %1…</translation>
-        </message>
-        <message>
-            <source>将使用整合包内的启动补丁。正在补齐原版 %1，随后安装专用运行库…</source>
-            <translation>Using modpack launch patches; completing vanilla %1 and custom runtime…</translation>
         </message>
         <message>
             <source>启动补丁引用的客户端与官方原版不一致，未安装修改过的客户端。</source>
@@ -34748,8 +35046,16 @@ Itemized report: %1</translation>
             <translation>Preparing vanilla %1 and custom runtime…</translation>
         </message>
         <message>
+            <source>将使用整合包内的启动补丁。正在验证原版 %1 并安装专用运行库…</source>
+            <translation>Using the modpack's launch patches. Verifying vanilla %1 and installing the custom runtime…</translation>
+        </message>
+        <message>
             <source>正在安装 %1 %2 与原版 %3…</source>
             <translation>Installing %1 %2 with vanilla %3…</translation>
+        </message>
+        <message>
+            <source>未找到已生成的实例版本清单 %1，导入未完成。</source>
+            <translation>Can't find the generated instance version manifest %1; import didn't finish.</translation>
         </message>
         <message>
             <source>无额外模组文件，准备解压覆盖文件…</source>
@@ -34800,12 +35106,46 @@ Itemized report: %1</translation>
             <translation>Modpack "%1" imported as "%2".%3</translation>
         </message>
         <message>
+            <source>文件校验值无效。</source>
+            <translation>File checksum is invalid.</translation>
+        </message>
+        <message>
+            <source>下载地址无效。</source>
+            <translation>Download URL is invalid.</translation>
+        </message>
+        <message>
+            <source>文件名称无效。</source>
+            <translation>File name is invalid.</translation>
+        </message>
+        <message>
+            <source>已有下载任务正在进行，无法开始下载 %1。</source>
+            <translation>A download is already running; can't start downloading %1.</translation>
+        </message>
+        <message>
+            <source>目标磁盘当前不可用：%1</source>
+            <translation>Target drive is unavailable: %1</translation>
+        </message>
+        <message>
             <source>已有安装或下载正在进行，请待其结束。</source>
             <translation>A download or install is already in progress. Wait for it to finish.</translation>
         </message>
         <message>
             <source>实例名或原版版本号为空，未开始安装。</source>
             <translation>Instance name or vanilla version is empty; install didn't start.</translation>
+        </message>
+        <message>
+            <source>无法安装「%1」：%2
+本次安装已取消。</source>
+            <translation>Can't install "%1": %2
+Installation canceled.</translation>
+        </message>
+        <message>
+            <source>目录 %1 中存在未完成的整合包导入，无法作为普通实例安装。请更换名称，或使用原整合包继续导入。</source>
+            <translation>%1 has an unfinished modpack import, so it can't be used for a regular instance install. Choose a different name, or continue the import with the original modpack.</translation>
+        </message>
+        <message>
+            <source>无法保存安装状态标记：%1</source>
+            <translation>Can't save the install status marker: %1</translation>
         </message>
         <message>
             <source>正在安装原版 %1…</source>
@@ -34828,6 +35168,22 @@ Itemized report: %1</translation>
             <translation>Installing %1 (%2 %3, on vanilla %4)…</translation>
         </message>
         <message>
+            <source>升级暂存目录参数无效，未开始准备核心。</source>
+            <translation>Upgrade staging folder is invalid; core preparation didn't start.</translation>
+        </message>
+        <message>
+            <source>正在准备目标原版核心 %1…</source>
+            <translation>Preparing target vanilla core %1…</translation>
+        </message>
+        <message>
+            <source>正在准备目标核心（%1，基于原版 %2）…</source>
+            <translation>Preparing target core (%1, based on vanilla %2)…</translation>
+        </message>
+        <message>
+            <source>正在准备目标核心（%1 %2，基于原版 %3）…</source>
+            <translation>Preparing target core (%1 %2, based on vanilla %3)…</translation>
+        </message>
+        <message>
             <source>无法将版本文件保存到 %1：%2
 
 安装未完成，请检查目录权限后重试。</source>
@@ -34836,8 +35192,12 @@ Itemized report: %1</translation>
 Install incomplete; check folder permissions and retry.</translation>
         </message>
         <message>
-            <source>文件已保留，但实例身份未能保存；未将本次安装报告为成功。</source>
-            <translation>Files kept, but couldn't save instance identity; install wasn't marked complete.</translation>
+            <source>无法保存升级核心元数据：%1</source>
+            <translation>Can't save upgrade core metadata: %1</translation>
+        </message>
+        <message>
+            <source>目标核心已准备就绪。%1</source>
+            <translation>Target core is ready. %1</translation>
         </message>
         <message>
             <source>原版 %1 已就绪。%2</source>

@@ -273,7 +273,7 @@ void runDownloadQueueTests() {
                           !duplicateProblem.isEmpty(),
                       "★ T45.1 同名再入队当场被拒（两个同名的安装或整合包不会都排进去）", duplicateProblem);
                 check(!folders->isEnabled() &&
-                          folders->toolTip() == QStringLiteral("下载队列中还有任务，完成或取消后才能更换游戏文件夹。"),
+                          folders->toolTip() == QStringLiteral("下载队列中还有任务，完成或取消后才能更换游戏目录。"),
                       "★ T45.1 队列里还有任务时不能换游戏文件夹，悬停说明原因", folders->toolTip());
                 const TaskCenter::Item row = rowOf(first);
                 check(row.queueGroup == lane && row.state == TaskCenter::State::Queued,

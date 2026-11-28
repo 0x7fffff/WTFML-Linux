@@ -110,7 +110,7 @@ void MainWindow::updateFolderButtons() {
     const bool queueLocked = m_downloadQueue != nullptr && m_downloadQueue->pendingCount() > 0;
     const bool locked = m_downloadInFlight || m_folderSwitchHold > 0 || queueLocked;
     const QString hint = queueLocked
-                             ? tr("下载队列中还有任务，完成或取消后才能更换游戏文件夹。")
+                             ? tr("下载队列中还有任务，完成或取消后才能更换游戏目录。")
                              : QString();
     m_ui->getFolderList()->setToolTip(hint);
     m_ui->getAddFolderButton()->setToolTip(hint);
