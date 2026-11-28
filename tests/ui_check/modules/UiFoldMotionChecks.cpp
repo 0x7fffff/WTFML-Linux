@@ -148,6 +148,21 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
     }
 }
 
+/// 「高级」卡片的样子：标题常规字重；常态底色就是设置行那份半透明白（`Theme::groupFill()`，
+/// 当前深浅色），不再是不透明的 palette(base)。取卡片上沿往下一点、横向正中那一格（避开标题和右侧状态字）。
+void checkFoldCardLook(const QString &what, QWidget *card) {
+    card->ensurePolished();
+    check(card->font().weight() < QFont::DemiBold, what + QStringLiteral("：卡片标题不加粗"),
+          QStringLiteral("weight %1").arg(card->font().weight()));
+    const QImage image = captureWidget(card);
+    const QColor got = image.pixelColor(image.width() / 2, 5);
+    const QColor want = Theme::groupFill(0.0);
+    check(qAbs(got.alpha() - want.alpha()) <= 2,
+          what + QStringLiteral("：卡片常态底色与设置行同一份半透明白（%1）")
+                     .arg(Theme::isDark() ? QStringLiteral("深色") : QStringLiteral("浅色")),
+          QStringLiteral("alpha %1 / 应为 %2").arg(got.alpha()).arg(want.alpha()));
+}
+
 } // namespace
 
 int UiFoldMotionChecks(QApplication &app) {
@@ -175,6 +190,7 @@ int UiFoldMotionChecks(QApplication &app) {
                 }
                 check(section->header()->property("wtfmlFoldCard").toBool(),
                       QStringLiteral("%1 页「高级」是卡片式折叠行（不再是一条透明正文）").arg(key));
+                checkFoldCardLook(QStringLiteral("%1 页「高级」").arg(key), section->header());
                 for (const bool atBottom : {false, true}) {
                     scroll->verticalScrollBar()->setValue(atBottom ? scroll->verticalScrollBar()->maximum() : 0);
                     wait(20);
@@ -250,6 +266,7 @@ int UiFoldMotionChecks(QApplication &app) {
         check(toggle != nullptr && body != nullptr, QStringLiteral("实例设置·启动：有折叠行和折叠体"));
         check(toggle != nullptr && toggle->property("wtfmlFoldCard").toBool(),
               QStringLiteral("实例设置·启动「高级选项」也是卡片式折叠行"));
+        if (toggle != nullptr) checkFoldCardLook(QStringLiteral("实例设置·启动「高级选项」"), toggle);
         if (toggle != nullptr && body != nullptr)
             checkFold(QStringLiteral("实例设置·启动·高级选项"), toggle, body, nullptr, dump);
     }

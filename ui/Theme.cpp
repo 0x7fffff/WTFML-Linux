@@ -2178,6 +2178,44 @@ QPushButton *makeFoldRow(QWidget *parent, const QString &title) {
     return button;
 }
 
+QColor groupFill(qreal hover) {
+    // --group：暗色 白 4.5%，浅色 白 42%；悬停 7.5% / 62%。
+    const bool dark = isDark();
+    const qreal base = dark ? 0.045 : 0.42;
+    const qreal lit = dark ? 0.075 : 0.62;
+    QColor fill(255, 255, 255);
+    fill.setAlphaF(base + (lit - base) * hover);
+    return fill;
+}
+
+namespace {
+/// 「高级」卡片的底：在按钮自己的绘制之前铺一层 `groupFill()`（样式表在上面画边框和字）。
+/// 每次绘制现取深浅色，换主题不用重挂什么。
+class FoldCardFill : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::Paint) {
+            auto *button = static_cast<QPushButton *>(watched);
+            const bool lit = button->isEnabled() && (button->underMouse() || button->isDown());
+            QPainter painter(button);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(groupFill(lit ? 1.0 : 0.0));
+            painter.drawRoundedRect(QRectF(button->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+        }
+        return false;
+    }
+};
+}  // namespace
+
+void markFoldCard(QPushButton *button) {
+    button->setProperty("wtfmlFoldCard", true);
+    button->installEventFilter(new FoldCardFill(button));
+}
+
 QWidget *makeNumberStepper(QWidget *parent, QAbstractSpinBox *spin, int spinWidth) {
     auto *field = new QWidget(parent);
     auto *row = new QHBoxLayout(field);
@@ -2764,17 +2802,19 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlFoldRow=\"true\"]:checked { background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:hover:enabled { background-color: palette(light); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
-        // 「高级」这种主折叠入口再包一层卡片：浅底 + 细边框 + 强调色标题，和普通设置行区分开。
+        // 「高级」这种主折叠入口再包一层卡片：细边框 + 强调色标题，和普通设置行区分开。
+        // 底色是设置卡片那份半透明白，分深浅色，由 `markFoldCard()` 画（这份样式表必须与主题无关），
+        // 这里各档一律透明，免得落回上面折叠行的悬停 / 按下底色。
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] {"
-        " background-color: palette(base); border: 1px solid palette(mid); border-radius: 10px;"
-        " color: palette(link); padding-left: 14px; padding-right: 14px; font-weight: 600;"
+        " background-color: transparent; border: 1px solid palette(mid); border-radius: 10px;"
+        " color: palette(link); padding-left: 14px; padding-right: 14px;"
         " min-height: 42px; max-height: 42px; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:checked {"
-        " background-color: palette(base); color: palette(link); }"
+        " background-color: transparent; color: palette(link); }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:hover:enabled {"
-        " background-color: palette(light); }"
+        " background-color: transparent; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:pressed:enabled {"
-        " background-color: palette(midlight); }"
+        " background-color: transparent; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] QLabel {"
         " background-color: transparent; color: palette(link); font-weight: 400; }"
         // 弹层里那根滚动条是 S2 那条 3px 细条：常态不显（`ComboDecorator` 用透明度动效

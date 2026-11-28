@@ -709,6 +709,14 @@ void markColorSwatch(QPushButton *button, const QColor &color);
  */
 QPushButton *makeFoldRow(QWidget *parent, const QString &title);
 
+/// 设置卡片的半透明白底（设置行 `SettingsRow` 与「高级」卡片共用这一处数字）。
+/// `hover`：0 = 常态，1 = 悬停，中间值供悬停渐变插值。按当前深浅色取值。
+QColor groupFill(qreal hover = 0.0);
+
+/// 把 `makeFoldRow()` 做的那一行包成「高级」卡片：样式表管边框、圆角和字色，
+/// 底色（`groupFill()`，悬停 / 按下取悬停值）由这里挂的绘制钩子按当前深浅色画。
+void markFoldCard(QPushButton *button);
+
 /**
  * @brief 数字框外套一层「− 值 +」：小整数（0–5 那种）用它，大范围仍用滑块 + 小框。
  *
