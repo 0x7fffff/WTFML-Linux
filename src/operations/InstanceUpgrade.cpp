@@ -310,20 +310,6 @@ void discardUnpublishedStaging(const Request &r) {
     if (QFileInfo(root + "/original").isDir() || QFileInfo(root + "/replaced").isDir()) return;
     removeTreeWithoutFollowingLinks(root);
 }
-// Recovery first acquires the transaction lock. Copied files preserve source mtimes,
-// so include the staging directory's own timestamp in the abandonment grace period.
-bool stagingIsStale(const QString &dir) {
-    QDateTime newest = QFileInfo(dir).lastModified();
-    QDirIterator it(dir, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        const QDateTime at = it.fileInfo().lastModified();
-        if (at.isValid() && (newest.isNull() || at > newest)) newest = at;
-    }
-    if (newest.isNull()) newest = QFileInfo(dir).lastModified();  // 一个文件都还没拷
-    return newest.isValid()
-           && newest.secsTo(QDateTime::currentDateTime()) > 30 * 60;
-}
 } // namespace
 
 QString transactionDir(const Request &r) {
@@ -1419,7 +1405,7 @@ QStringList recoverInterrupted(const QString &gameDir) {
             const QString txn = QDir(gameDir).filePath("cache/instance-upgrades/" + id);
             const bool shaped = QRegularExpression("^[A-Za-z0-9-]{1,80}$").match(id).hasMatch();
             if (shaped && !QFileInfo(txn + "/original").isDir()
-                && !QFileInfo(txn + "/replaced").isDir() && stagingIsStale(txn)
+                && !QFileInfo(txn + "/replaced").isDir() && workDirIsStale(txn)
                 && removeTreeWithoutFollowingLinks(txn))
                 messages.append(QCoreApplication::translate("InstanceUpgrade", "已清理未登记的升级暂存：%1").arg(id));
             continue;
@@ -1486,29 +1472,9 @@ QStringList recoverInterrupted(const QString &gameDir) {
         messages.append(result.rolledBack ? QCoreApplication::translate("InstanceUpgrade", "中断的升级已恢复原实例：%1").arg(r.instanceId)
             : QCoreApplication::translate("InstanceUpgrade", "升级恢复需要处理：%1；%2").arg(r.instanceId, result.problem));
     }
-    // 按同一口径（UUID 目录名 + 非链接 + 非锁 + 超过 30 分钟）回收过期的核心暂存与加载器隔离工作区。
-    const auto cleanupStaleUuidRoot = [](const QString &basePath) {
-        if (redirected(basePath)) return;
-        const QFileInfo baseInfo(basePath);
-        if (!baseInfo.exists() || !baseInfo.isDir()) return;
-        static const QRegularExpression kUuid(
-            QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
-        const QDir dir(basePath);
-        for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            if (!kUuid.match(entry).hasMatch() || QUuid::fromString(entry).isNull()) continue;
-            const QString target = dir.filePath(entry);
-            if (redirected(target)) continue;
-            QLockFile lock(dir.filePath(entry + QStringLiteral(".lock")));
-            lock.setStaleLockTime(0);
-            if (!lock.tryLock()) continue;
-            if (stagingIsStale(target)) {
-                removeTreeWithoutFollowingLinks(target);
-            }
-            lock.unlock();
-        }
-    };
-    cleanupStaleUuidRoot(QDir(gameDir).filePath(QStringLiteral("cache/instance-upgrades/core-staging")));
-    cleanupStaleUuidRoot(QDir(gameDir).filePath(QStringLiteral("cache/loader-work")));
+    // 回收过期的核心暂存与加载器隔离工作区。
+    cleanupStaleWorkDirs(QDir(gameDir).filePath(QStringLiteral("cache/instance-upgrades/core-staging")));
+    cleanupStaleWorkDirs(QDir(gameDir).filePath(QStringLiteral("cache/loader-work")));
     return messages;
 }
 

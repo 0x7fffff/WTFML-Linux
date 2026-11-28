@@ -51,7 +51,6 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
@@ -61,34 +60,6 @@
 #include <memory>
 
 namespace {
-
-bool removeStagedCoreDirSafely(const QString &baseRoot, const QString &stageDir) {
-    if (baseRoot.isEmpty() || stageDir.isEmpty()) {
-        return true;
-    }
-    const QFileInfo baseInfo(baseRoot);
-    if (baseInfo.isSymLink() || baseInfo.isJunction()) {
-        return false;
-    }
-    const QFileInfo dirInfo(stageDir);
-    if (dirInfo.isSymLink() || dirInfo.isJunction()) {
-        return false;
-    }
-    static const QRegularExpression kUuid(
-        QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
-    if (!kUuid.match(dirInfo.fileName()).hasMatch() || QUuid::fromString(dirInfo.fileName()).isNull()) {
-        return false;
-    }
-    if (QDir::cleanPath(dirInfo.absolutePath())
-            .compare(QDir::cleanPath(QDir(baseRoot).absolutePath()), Qt::CaseInsensitive) != 0) {
-        return false;
-    }
-    if (!QFileInfo::exists(stageDir)) {
-        return true;
-    }
-    return removeTreeWithoutFollowingLinks(stageDir);
-}
-
 struct Selection {
     QString root, source, game, loader, loaderVersion, core, coreDir, coreBaseRoot, coreLockPath, problem;
     std::unique_ptr<QLockFile> coreLock;
@@ -121,7 +92,7 @@ struct Selection {
         coreBaseRoot.clear();
         coreLockPath.clear();
         if (!dir.isEmpty() && !base.isEmpty()) {
-            removeStagedCoreDirSafely(base, dir);
+            removeWorkDirSafely(base, dir);
         }
         if (coreLock) {
             coreLock->unlock();
