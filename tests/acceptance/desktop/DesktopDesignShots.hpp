@@ -795,6 +795,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
                 list.append({QStringLiteral("i337-combo-%1-%2-960x620.png").arg(QLatin1String(state), theme), theme, {960, 620},
                              false, MainWindowUI::settingsTabIndex(), QStringLiteral("i337:") + QLatin1String(state)});
+        // #166 任务中心筛选下拉展开：四项都整段显示、不切字（FILTER=i337- 一起出）。
+        for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
+            list.append({QStringLiteral("i337-task-filter-open-%1-960x620.png").arg(theme), theme, {960, 620}, false, home,
+                         QStringLiteral("i166:open")});
         // 设置页三主题（去硬描边那轮逐页自检用）。
         for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
             list.append({QStringLiteral("settings-%1.png").arg(theme), theme, {1280, 800}, false, MainWindowUI::settingsTabIndex()});
@@ -1379,6 +1383,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     combo->setCurrentIndex(1);
                     if (shot.page == QStringLiteral("i337:open")) combo->showPopup();
                 }
+            } else if (shot.page == QStringLiteral("i166:open")) {
+                // 任务中心整页打开，右上角筛选下拉弹开（框按工具栏排的宽，比最长那一项窄）。
+                window.ui()->openTaskCenterPanel();
+                QTimer::singleShot(450, &window, [&window]() {
+                    for (QComboBox *combo : window.findChildren<QComboBox *>(QStringLiteral("taskCenterFilter")))
+                        if (combo->isVisible()) { combo->showPopup(); break; }
+                });
             } else if (!shot.page.isEmpty()) QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")), Q_ARG(QString, shot.page));
             else if (shot.tab == MainWindowUI::instancesTabIndex()) hoverInstanceRow(window);
         });
@@ -1566,6 +1577,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     openCombo->view()->setCurrentIndex(openCombo->model()->index(0, openCombo->modelColumn()));
                     for (int i = 0; i < 5; ++i) QApplication::processEvents();
                 }
+            } else if (shot.page == QStringLiteral("i166:open")) {
+                for (QComboBox *combo : window.findChildren<QComboBox *>(QStringLiteral("taskCenterFilter")))
+                    if (combo->isVisible()) { openCombo = combo; break; }
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
             }
             QPixmap shotImage = wizard != nullptr ? wizard->grab() : log != nullptr ? log->grab() : window.grab();
             if (openCombo != nullptr && openCombo->view() != nullptr && openCombo->view()->window()->isVisible()) {

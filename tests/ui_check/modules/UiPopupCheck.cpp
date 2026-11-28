@@ -731,6 +731,75 @@ int UiPopupCheck(QApplication &app) {
         QApplication::processEvents();
     }
 
+    // ---------- ③f #166 短框配长项：展开后每一项的显示区都装得下整段字（中英各一遍） ----------
+    // 量的是**视口里看得见的那一截**（项比视口宽时 Qt 不压窄、视口边会把它切掉），不是弹层外框：
+    // 任务中心筛选那次弹层本身够宽，是竖条占着视口右边一截，「全部任务」被切成「全部任」。
+    {
+        // 每一项：视口内的行宽 − 左右各 12 ≥ 用画字那块设备量出来的字宽。返回第一处装不下的说明，全装得下返回空串。
+        const auto firstClipped = [](QAbstractItemView *view) {
+            const QFontMetrics metrics(Theme::textFont(view->font(), Theme::TextRole::Body), view->viewport());
+            for (int row = 0; row < view->model()->rowCount(); ++row) {
+                const QModelIndex index = view->model()->index(row, 0);
+                const QString text = index.data(Qt::DisplayRole).toString();
+                const int shown = view->visualRect(index).intersected(view->viewport()->rect()).width() - 24;
+                if (shown < metrics.horizontalAdvance(text)) {
+                    return QStringLiteral("「%1」显示区 %2 / 字宽 %3 / 视口 %4 / 视图 %5")
+                        .arg(text).arg(shown).arg(metrics.horizontalAdvance(text))
+                        .arg(view->viewport()->width()).arg(view->width());
+                }
+            }
+            return QString();
+        };
+        const QList<QStringList> cases = {
+            {QStringLiteral("全部任务"), QStringLiteral("正在进行"), QStringLiteral("已结束"), QStringLiteral("需要处理")},
+            {QStringLiteral("All tasks"), QStringLiteral("In progress"), QStringLiteral("Finished"),
+             QStringLiteral("Needs attention")},
+        };
+        for (const QStringList &items : cases) {
+            const QString lang = items.first().at(0).unicode() < 0x80 ? QStringLiteral("英文") : QStringLiteral("中文");
+            QWidget host;
+            auto *combo = new QComboBox(&host);
+            combo->addItems(items);
+            combo->setFixedWidth(60);  // 比最长那一项窄：被工具栏挤窄的筛选框
+            host.resize(200, 60);
+            host.show();
+            QApplication::processEvents();
+            combo->showPopup();
+            QApplication::processEvents();
+            QApplication::processEvents();  // fitPopup 排在 Show 之后那一拍
+            QAbstractItemView *view = combo->view();
+            const QString clipped = firstClipped(view);
+            expect(clipped.isEmpty(), QStringLiteral("#166 %1：短框配长项，展开后每一项都完整显示（不切字）").arg(lang),
+                   clipped);
+            expect(!view->verticalScrollBar()->isVisible(),
+                   QStringLiteral("#166 %1：4 项装得下，竖条不占视口").arg(lang));
+            combo->hidePopup();
+            QApplication::processEvents();
+        }
+
+        // 补全列表（可编辑下拉框的 PopupCompletion）：QCompleter 按输入框的宽摆，同样要按最长项撑开。
+        QWidget host;
+        auto *edit = new QLineEdit(&host);
+        edit->setFixedWidth(60);
+        auto *completer = new QCompleter(QStringList{QStringLiteral("Needs attention"),
+                                                     QStringLiteral("Needs another pass")},
+                                         edit);
+        completer->setCompletionMode(QCompleter::PopupCompletion);
+        edit->setCompleter(completer);
+        host.resize(200, 60);
+        host.show();
+        QApplication::processEvents();
+        completer->setCompletionPrefix(QStringLiteral("Needs"));
+        completer->complete();
+        QApplication::processEvents();
+        QApplication::processEvents();  // 撑宽排在 Show 之后那一拍
+        const QString clipped = firstClipped(completer->popup());
+        expect(completer->popup()->isVisible() && clipped.isEmpty(),
+               "#166 补全列表按最长项撑开，每一项都完整显示", clipped);
+        completer->popup()->hide();
+        QApplication::processEvents();
+    }
+
     // ---------- ④ 菜单：同一个外壳 ----------
     {
         QMenu menu;
