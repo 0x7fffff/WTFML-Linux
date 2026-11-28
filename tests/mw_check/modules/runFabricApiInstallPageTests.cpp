@@ -7,6 +7,7 @@
 //
 // T46.16–T46.20 是第二批：新建服务端页那一行（显隐、默认、不安装、失败 / 为空、创建写记录、修复判重）；
 // T46.21 是服务端菜单摆不摆「修复」（附带文件缺着时照样摆）。
+// T46.29 是零模组实例升 Fabric 时检查能结束（不一直「正在检查兼容性…」）。
 // T46.22–T46.28 是第三批（方案 B）：实例升级切到 Fabric 时模组检查表里新增的「Fabric API」那一行
 // （默认安装、不安装、已有就不加、失败 / 为空 / 停止、非 Fabric 不加、引用排序与锁定、端到端只下锁定那一版）。
 //
@@ -21,6 +22,7 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "fakejar.hpp"
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceUpgradePage.hpp"
 #include "MainWindowUI.hpp"
 #include "manage/VersionManager.hpp"
 #include "ListRowDelegate.hpp"
@@ -28,6 +30,7 @@
 #include "OverlayHost.hpp"
 #include "presets/ModInstallPlan.hpp"
 #include "presets/PresetModInstaller.hpp"
+#include "operations/UpgradeReport.hpp"
 #include "server/ServerRegistry.hpp"
 #include "VersionTreeDelegate.hpp"
 
@@ -36,9 +39,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QPushButton>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -254,6 +259,11 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         UpgradeAssessment::attach(&page, &versionManager, &store, sourceId, source,
                                   scratch.filePath(QStringLiteral("identity-cache")));
         page.showPage(QStringLiteral("upgrade"));
+        // 新版升级页（产品里由 InstanceUpdateFlow 建在这一页里；这里只要它在对话框底下，
+        // 评估层按 findChild 找得到它）。「正在检查」那一格产品里每 300ms 照 checkPending() 摆。
+        auto *upgradePage = new InstanceUpgradePage(&page);
+        const auto gate = [&] { upgradePage->setCheckPending(UpgradeAssessment::checkPending(&page)); };
+        check(UpgradeAssessment::checkPending(&page), "T46.29 还没开始检查时算「正在检查」（不是空表就当查完了）");
         auto *tree = page.findChild<QTreeWidget *>(QStringLiteral("instanceUpgradeModChecks"));
         auto *target = page.findChild<QComboBox *>(
             InstanceSettingsDialog::transferTargetComboName(QStringLiteral("upgrade")));
@@ -316,6 +326,34 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         const QString changes = page.property("upgradeFileChanges").toStringList().join(QLatin1Char('\n'));
         check(changes.contains(QStringLiteral("新增：mods/fabric-api-0.119.4+1.21.4.jar（Fabric API 0.119.4+1.21.4")),
               "★ T46.22 文件变更清单写「新增：mods/…」", changes);
+
+        // ---- T46.29 零模组（就是这一个实例：原版、mods/ 空）：检查会结束，报告正常、确认可点 ----
+        // 原来升级页把「表里没有模组行」当成「还没出结果」，零模组实例永远停在「正在检查兼容性…」。
+        gate();
+        auto *reportButton = upgradePage->findChild<QPushButton *>(InstanceUpgradePage::reportButtonName());
+        auto *pageSummary = upgradePage->findChild<QLabel *>(InstanceUpgradePage::summaryLabelName());
+        check(!UpgradeAssessment::checkPending(&page) && reportButton != nullptr && reportButton->isEnabled()
+                  && pageSummary != nullptr && !pageSummary->text().contains(QStringLiteral("正在检查兼容性")),
+              "★★ T46.29 零模组的原版实例升 Fabric：检查结束，「正在检查兼容性…」消失、「兼容性报告」可点",
+              pageSummary != nullptr ? pageSummary->text() : QString());
+        const QList<UpgradeReport::Row> reportRows =
+            UpgradeReport::fromAssessmentRows(page.property("upgradeModRows").value<QList<QStringList>>());
+        check(reportRows.size() == 1 && reportRows.at(0).name == FabricApi::title()
+                  && UpgradeReport::unresolvedRequired(reportRows) == 0,
+              "★ T46.29 报告里只有「Fabric API」一行，不算必要未决项", QString::number(reportRows.size()));
+        // 向导「确认」那一步的判据（InstanceUpdateFlow 的 checksReady）：不在读、不在问、没有待确认项。
+        check(!page.property("upgradeAssessmentReading").toBool() && !page.property("upgradeAssessmentQuerying").toBool()
+                  && page.upgradePendingModCount() == 0,
+              "★ T46.29 不在读、不在问、没有待确认项 ⇒ 向导的确认一步可以点");
+        emit page.upgradeRecheckRequested();
+        gate();
+        check(UpgradeAssessment::checkPending(&page) && reportButton != nullptr && !reportButton->isEnabled(),
+              "T46.29 对照：重新检查一开始又回到「正在检查」，报告先不能点");
+        check(settle(), "T46.29 重新检查收尾");
+        gate();
+        check(!UpgradeAssessment::checkPending(&page) && reportButton != nullptr && reportButton->isEnabled(),
+              "T46.29 重新检查收完又能点");
+        choice = apiChoice();  // 重新检查重建了这张表，旧的那颗下拉已经没了
 
         // ---- T46.23 不安装 ----
         if (choice != nullptr) choice->setCurrentIndex(1);

@@ -447,11 +447,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     {
         auto *gate = new QTimer(dialog);
         gate->setInterval(300);
-        QObject::connect(gate, &QTimer::timeout, dialog, [dialog, upgradePage, tree] {
-            const bool reading = dialog->property("upgradeAssessmentReading").toBool();
-            const bool querying = dialog->property("upgradeAssessmentQuerying").toBool();
-            const bool noRows = tree->property("upgradeModCount").toInt() == 0;
-            upgradePage->setCheckPending(reading || querying || noRows);
+        QObject::connect(gate, &QTimer::timeout, dialog, [dialog, upgradePage] {
+            upgradePage->setCheckPending(UpgradeAssessment::checkPending(dialog));
         });
         gate->start();
     }

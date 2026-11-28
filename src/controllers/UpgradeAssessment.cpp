@@ -658,6 +658,12 @@ QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
 
 void UpgradeAssessment::setWallClockBudgetsForTesting(bool enabled) { g_wallClockBudgets.store(enabled); }
 
+bool UpgradeAssessment::checkPending(const QObject *dialog) {
+    return dialog->property("upgradeAssessmentReading").toBool()
+        || dialog->property("upgradeAssessmentQuerying").toBool()
+        || !dialog->property("upgradeAssessmentReady").toBool();
+}
+
 QHash<QString, UpgradeAssessment::PickerMismatch> UpgradeAssessment::checkDroppedMods(
     const QStringList &paths, const QList<PickerTarget> &targets) {
     if (paths.isEmpty() || targets.isEmpty()) return {};
@@ -847,6 +853,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
             if (unknownMods.size() > 10) changes.append(QObject::tr("…（其余见启动器日志）"));
         }
         dialog->setProperty("upgradeFileChanges", changes);
+        // 本地扫描收完、这份结果画上去了（见 checkPending()）。零模组时 rows 可能一行都没有。
+        dialog->setProperty("upgradeAssessmentReady", state->ready);
         const QString assumption = state->target.startsWith(QStringLiteral("@download:"))
             ? (dialog->property("modernUpgradeFlow").toBool()
                 ? QObject::tr("按所选加载器 %1 检查。 ") : QObject::tr("目标核心未准备，暂按当前加载器 %1 评估；安装时仍须确认。 "))

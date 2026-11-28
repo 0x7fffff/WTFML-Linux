@@ -394,9 +394,8 @@ void InstanceUpgradePage::rebuildSummary() {
         summary += QCoreApplication::translate("InstanceUpgradePage", " · 正在检查兼容性…");
     }
     m_summary->setText(summary);
-    if (m_preview != nullptr) {
-        m_preview->setEnabled(!m_checkPending);
-    }
+    // 「预览并确认」不跟检查中挂钩：向导里那一步才有「停止查询」，挡在这儿就停不了了；
+    // 检查没完时向导自己不让往下翻（见 InstanceUpdateFlow 的 checksReady）。
 
     const UpgradePageState::Blocker blocker = UpgradePageState::firstBlocker(m_state);
     m_blocker->setText(blocker == UpgradePageState::Blocker::InstanceBusy
