@@ -414,6 +414,49 @@ int UiFoldMotionChecks(QApplication &app) {
                 check(xBefore == xAfter,
                       QStringLiteral("下载页版本树：展开出现纵向滚动条前后，行尾「展开/收起」x 坐标不变"),
                       QStringLiteral("x: %1 -> %2").arg(xBefore).arg(xAfter));
+
+                // 同一轮事件里批量展开 10 个组：跳过批量动画（本轮结束后无幕布），但全部组均已展开且行尾不跳；
+                // 下一轮再单独切换一个组，展开/收起幕布恢复生效。
+                vtree->clear();
+                for (int g = 0; g < 10; ++g) {
+                    auto *grp = new QTreeWidgetItem(vtree);
+                    grp->setText(0, QStringLiteral("分组 %1").arg(g));
+                    for (int k = 0; k < 3; ++k) {
+                        auto *child = new QTreeWidgetItem(grp);
+                        child->setText(0, QStringLiteral("1.%1.%2").arg(g).arg(k));
+                    }
+                    grp->setExpanded(false);
+                }
+                QApplication::processEvents();
+                QTreeWidgetItem *firstGroup = vtree->topLevelItem(0);
+                const int batchXBefore = VersionTreeDelegate::arrowRect(vtree->visualItemRect(firstGroup)).x();
+                Anim::setEnabled(true);
+                for (int g = 0; g < 10; ++g) {
+                    vtree->topLevelItem(g)->setExpanded(true);
+                }
+                wait(30);
+                auto *batchCurtain = vtree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                int expandedCount = 0;
+                for (int g = 0; g < 10; ++g) {
+                    if (vtree->topLevelItem(g)->isExpanded()) ++expandedCount;
+                }
+                const int batchXAfter = VersionTreeDelegate::arrowRect(vtree->visualItemRect(firstGroup)).x();
+                check(batchCurtain == nullptr || !batchCurtain->isVisible(),
+                      QStringLiteral("下载页版本树：同一轮批量展开 10 组后幕布不可见（不逐组截屏播动画）"));
+                check(expandedCount == 10 && batchXBefore == batchXAfter,
+                      QStringLiteral("下载页版本树：批量展开 10 组全部生效且行尾「展开/收起」x 不变"),
+                      QStringLiteral("expanded=%1 x: %2 -> %3").arg(expandedCount).arg(batchXBefore).arg(batchXAfter));
+
+                vtree->scrollToItem(firstGroup);
+                QApplication::processEvents();
+                firstGroup->setExpanded(false);
+                wait(14);
+                auto *singleCurtain = vtree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                const bool singleAnimated = singleCurtain != nullptr && singleCurtain->isVisible();
+                wait(260);
+                check(singleAnimated,
+                      QStringLiteral("下载页版本树：批量展开结束后再单独收起/展开一个组，动效幕布仍正常生效"));
+                Anim::setEnabled(false);
             }
 
             if (QTreeWidget *rtree = ui.getDownloadResourceTree(QStringLiteral("mod"))) {

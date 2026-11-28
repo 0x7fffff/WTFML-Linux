@@ -1115,10 +1115,27 @@ private:
                !m_view->viewport()->size().isEmpty();
     }
 
+    /// 同一轮事件里第二次收到 expanded / collapsed 时判定为程序批量操作：
+    /// 立刻取消上一发并跳过本轮剩余切换，不探、不截图，等 `singleShot(0)` 复位标记。
+    bool beginToggleTurn() {
+        if (m_batchSuppress) return false;
+        if (m_seenToggleInTurn) {
+            m_batchSuppress = true;
+            cancelActive();
+            return false;
+        }
+        m_seenToggleInTurn = true;
+        QTimer::singleShot(0, this, [this] {
+            m_seenToggleInTurn = false;
+            m_batchSuppress = false;
+        });
+        return true;
+    }
+
     /// 懒加载续展：已展开节点（如资源树第 2 层）的占位行被替换为真实版本行时，
     /// 合并同一事件轮里的删/插，从旧子行高度平滑揭开到新子行高度。
     void handleLazyMutation(const QModelIndex &parent) {
-        if (!canAnimateNow() || !parent.isValid() || !m_view->isExpanded(parent)) return;
+        if (m_batchSuppress || !canAnimateNow() || !parent.isValid() || !m_view->isExpanded(parent)) return;
         if (m_curtain != nullptr && m_curtain->isVisible()) {
             // 正在为同一父节点结算展开（同轮刚插入占位行）时，让展开结算自己吸收。
             if (m_curtain->isSettling()) return;
@@ -1179,6 +1196,7 @@ private:
     void onExpanded(const QModelIndex &index) {
         wireModel();
         if (!canAnimateNow() || !index.isValid()) return;
+        if (!beginToggleTurn()) return;
         cancelActive();
 
         QWidget *vp = m_view->viewport();
@@ -1252,6 +1270,7 @@ private:
     void onCollapsed(const QModelIndex &index) {
         wireModel();
         if (!canAnimateNow() || !index.isValid()) return;
+        if (!beginToggleTurn()) return;
         cancelActive();
 
         QWidget *vp = m_view->viewport();
@@ -1349,6 +1368,8 @@ private:
     QList<QMetaObject::Connection> m_modelConns;
     QPointer<TreeExpandCurtain> m_curtain;
     bool m_probing = false;
+    bool m_seenToggleInTurn = false;
+    bool m_batchSuppress = false;
     bool m_lazyPending = false;
     QPersistentModelIndex m_lazyParent;
     int m_lazyAnchorY = 0;
