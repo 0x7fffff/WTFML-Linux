@@ -41,6 +41,7 @@ class QLineEdit;
 class QResizeEvent;
 
 namespace TaskVisuals { class ActionOverflow; }
+namespace Theme { class GutterScrollArea; }
 
 namespace TaskCenter {
 
@@ -283,8 +284,8 @@ private:
     /// 详情底部那排「主钮 + 两颗扁平钮 + 更多…」的记账（每次重建详情换新）。
     std::unique_ptr<TaskVisuals::ActionOverflow> m_detailActions;
     QWidget *m_detailPane = nullptr;
-    QScrollArea *m_scroll = nullptr;
-    QScrollArea *m_detailScroll = nullptr;
+    Theme::GutterScrollArea *m_scroll = nullptr;
+    Theme::GutterScrollArea *m_detailScroll = nullptr;
     QString m_selectedKey;
     bool m_compact = false;
     bool m_compactDetailOpen = false;
