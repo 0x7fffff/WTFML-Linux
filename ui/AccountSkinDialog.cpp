@@ -309,13 +309,6 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     errorLayout->addWidget(m_retryButton, 0);
     errorLayout->addStretch(1);
     m_statusErrorLabel->setMaximumWidth(400);
-    {
-        // 这一行藏着也占位（#174）：刷新外观一开始先清掉上一次的失败原因，失败了再亮出来，
-        // 不占位的话页头一高一矮，下面整块（皮肤、披风格子）跟着上下跳。
-        QSizePolicy policy = m_statusErrorRow->sizePolicy();
-        policy.setRetainSizeWhenHidden(true);
-        m_statusErrorRow->setSizePolicy(policy);
-    }
     m_statusErrorRow->hide();
     titleColumn->addWidget(m_statusErrorRow);
     statusRow->addLayout(titleColumn, 1);
@@ -898,7 +891,8 @@ void AccountSkinDialog::setStatusText(const QString &text) {
     m_statusLabel->setToolTip(text);
 }
 
-void AccountSkinDialog::setStatusError(const QString &reason) {
+void AccountSkinDialog::setStatusError(const QString &reason, const QString &owner) {
+    m_statusErrorOwner = reason.isEmpty() ? QString() : owner;
     m_statusErrorLabel->setText(reason);
     m_statusErrorLabel->setToolTip(reason);
     m_statusErrorRow->setVisible(!reason.isEmpty());

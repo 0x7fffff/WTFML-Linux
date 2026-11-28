@@ -336,8 +336,8 @@ int UiAccountSkinChecks() {
                 dialog.setCapes(capes);
                 QApplication::processEvents();
                 {
-                    // #174：刷新外观时冒出来 / 收起的状态字（「正在获取披风列表…」、页头的失败原因）
-                    // 不挪披风格子：出现前后格子在窗里的矩形一模一样。
+                    // #174：刷新外观时冒出来 / 收起的状态字不挪披风格子。
+                    // 加载提示在「披风」标题行里：出现、收起前后格子矩形一模一样。
                     const auto capeRect = [&] {
                         QApplication::processEvents();
                         return capeList != nullptr ? QRect(capeList->mapTo(&dialog, QPoint()), capeList->size()) : QRect();
@@ -347,17 +347,39 @@ int UiAccountSkinChecks() {
                     const QRect loading = capeRect();
                     auto *loadingLabel = dialog.findChild<QLabel *>(QStringLiteral("accountCapeLoading"));
                     const bool loadingShown = loadingLabel != nullptr && loadingLabel->isVisibleTo(&dialog);
-                    dialog.setStatusError(QStringLiteral("网络不可用"));
-                    const QRect failed = capeRect();
-                    dialog.setStatusError(QString());
                     dialog.setCapeLoading(QString());
                     const QRect after = capeRect();
                     check(capeList != nullptr && capeList->isVisibleTo(&dialog) && loadingShown && before == loading &&
-                              before == failed && before == after,
-                          "#174 状态字出现 / 收起前后，披风格子位置不动",
-                          QStringLiteral("前 %1,%2 / 加载中 %3,%4 / 失败 %5,%6 / 收起 %7,%8")
+                              before == after,
+                          "#174 加载提示出现 / 收起前后，披风格子位置不动",
+                          QStringLiteral("前 %1,%2 / 加载中 %3,%4 / 收起 %5,%6")
                               .arg(before.x()).arg(before.y()).arg(loading.x()).arg(loading.y())
-                              .arg(failed.x()).arg(failed.y()).arg(after.x()).arg(after.y()));
+                              .arg(after.x()).arg(after.y()));
+
+                    // 失败原因已经显示着再点刷新：同一账号的那一行留到结果回来（MainWindow 按
+                    // statusErrorOwner() 判断），加载期间格子不动；失败换文字也不动，成功才收起、往上收一次。
+                    auto *errorText = dialog.findChild<QLabel *>(AccountSkinDialog::statusErrorLabelName());
+                    dialog.setStatusError(QStringLiteral("网络不可用"), QStringLiteral("uuid-off"));
+                    const QRect failedShown = capeRect();
+                    dialog.setCapeLoading(QStringLiteral("正在获取披风列表…"));
+                    const QRect retrying = capeRect();
+                    dialog.setCapeLoading(QString());
+                    dialog.setStatusError(QStringLiteral("请求超时"), QStringLiteral("uuid-off"));
+                    const QRect failedAgain = capeRect();
+                    const bool ownerKept = dialog.statusErrorOwner() == QStringLiteral("uuid-off") &&
+                                           errorText != nullptr && errorText->isVisibleTo(&dialog) &&
+                                           errorText->text() == QStringLiteral("请求超时");
+                    dialog.setStatusError(QString());
+                    const QRect succeeded = capeRect();
+                    check(failedShown == retrying && failedShown == failedAgain && ownerKept,
+                          "#174 失败行显示着再刷新：加载期间、再次失败换文字时，披风格子位置都不动",
+                          QStringLiteral("失败 %1 / 刷新中 %2 / 再失败 %3")
+                              .arg(failedShown.y()).arg(retrying.y()).arg(failedAgain.y()));
+                    check(succeeded.y() < failedShown.y() && succeeded.y() == before.y() &&
+                              dialog.statusErrorOwner().isEmpty() && errorText != nullptr && !errorText->isVisibleTo(&dialog),
+                          "#174 刷新成功后失败行收起（往上收一次，回到没失败时的位置），不常驻占位",
+                          QStringLiteral("没失败 %1 / 失败 %2 / 成功 %3")
+                              .arg(before.y()).arg(failedShown.y()).arg(succeeded.y()));
                 }
                 check(qAbs(viewer->yaw() - 25.0) < 1.0,
                       "打开页面/刷新披风列表时不自动把人物转到背面", QString::number(viewer->yaw()));
