@@ -415,7 +415,6 @@ void runDownloadQueueTests() {
             // 暂停那一件之后排进一批资源：断言让位、不弹框、后面那批跑完、下载器随后不忙。
             const auto yieldTo = [&](Tasks::TaskId paused, const QString &label, const QString &path,
                                      const QByteArray &body, const QString &tag) {
-                g_modalTitle.clear();
                 const qsizetype shownAtPause = answerer.count();
                 const int cancelLogsBefore = countOccurrences(messagesSnapshot(), QStringLiteral("已由用户取消"));
                 const QString target = QDir(resourceDir).filePath(label + QStringLiteral(".bin"));
@@ -423,9 +422,12 @@ void runDownloadQueueTests() {
                     resourceDir, label, {resourceFile(path, label + QStringLiteral(".bin"), body)});
                 check(queued && pumpUntil([&] { return queue->isParked(paused); }, 5000),
                       QStringLiteral("★ %1 暂停后有人排队：让出下载队列").arg(tag));
-                check(g_modalTitle.isEmpty() && answerer.count() == shownAtPause,
-                      QStringLiteral("★ %1 让位时一个框都没有弹").arg(tag),
-                      answerer.since(shownAtPause).join(QStringLiteral(" / ")));
+                // 本机夹具很快，等到「已让位」时后面那批可能已经下完、报了它自己的「下载完成」
+                // （让位的那一件没下完，报不出这一句）：只放过这一条，别的任何框都算让位弹的。
+                QStringList atYield = answerer.since(shownAtPause);
+                atYield.removeOne(QStringLiteral("下载完成"));
+                check(atYield.isEmpty(), QStringLiteral("★ %1 让位时一个框都没有弹").arg(tag),
+                      atYield.join(QStringLiteral(" / ")));
                 check(stateOf(paused) == Tasks::TaskState::Paused,
                       QStringLiteral("★ %1 让位后那一行仍是「已暂停」").arg(tag), tasks->snapshot(paused).detail);
                 check(pumpUntil([&] { return fileReady(target, body); }, 10000) &&
