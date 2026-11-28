@@ -40,7 +40,9 @@
 // ---------------------------------------------------------------------------
 
 bool MainWindow::integrityScanningVersion(const QString &versionId) const {
-    return m_integrityController->scanning(versionId);
+    // 排着队还没开始的检查同样算：改名、删除要像正在跑时一样拒绝，轮到它时实例还得在原处。
+    return m_integrityController->scanning(versionId)
+           || (m_downloadQueue != nullptr && m_downloadQueue->hasPending(Tasks::TaskKind::Integrity, versionId));
 }
 
 void MainWindow::submitIntegrityCheck(const QString &versionId) {
@@ -56,6 +58,7 @@ void MainWindow::submitIntegrityCheck(const QString &versionId) {
     job.reservedLabel = job.title;  // 同一个实例只排一趟
     job.ready = [this, versionId] { return !m_installOccupancy.modifying(versionId); };
     job.start = [this, versionId](Tasks::TaskId task) { m_integrityController->start(versionId, task); };
+    job.startNow = true;
     QString problem;
     if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);

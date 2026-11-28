@@ -287,18 +287,23 @@ void runDownloadFilterTests() {
                   "ZI7 换成 CurseForge 之后它又有分类可选了 ⇒ 那一栏回来");
         }
 
-        // ---- ZI8. 整合包那一页那颗「导入整合包…」和实例页那颗一个待遇（忙态一起灰） ----
+        // ---- ZI8. 整合包那一页那颗「导入整合包…」和实例页那颗一个待遇（忙时都能点，点了排队） ----
         QPushButton *packImport =
             ui->getDownloadFilterImportModpackButton();
+        QPushButton *instanceImport = ui->getImportModpackButton();
         check(packImport != nullptr && packImport->isEnabled(),
               "ZI8 下载页那颗「导入整合包…」在，而且是亮的");
         QMetaObject::invokeMethod(&w, "setDownloadUiBusy", Qt::DirectConnection,
                                   Q_ARG(bool, true));
-        check(packImport != nullptr && !packImport->isEnabled(),
-              "ZI8 置忙时它跟着灰（同一个槽、同一条被顶回来的路，亮着那颗点了也白走一趟）");
+        check(!ui->getFolderList()->isEnabled(), "ZI8 前提：忙态确实置上了（换游戏文件夹那一列锁住）");
+        check(packImport != nullptr && packImport->isEnabled() && instanceImport != nullptr &&
+                  instanceImport->isEnabled(),
+              "ZI8 置忙时两颗都不灰（#355：忙时点下去排进任务队列）");
         QMetaObject::invokeMethod(&w, "setDownloadUiBusy", Qt::DirectConnection,
                                   Q_ARG(bool, false));
-        check(packImport != nullptr && packImport->isEnabled(), "ZI8 忙完又亮回来");
+        check(packImport != nullptr && packImport->isEnabled() && instanceImport != nullptr &&
+                  instanceImport->isEnabled() && ui->getFolderList()->isEnabled(),
+              "ZI8 忙完：两颗照样亮着，换游戏文件夹解锁");
 
         // ---- ZI10. 「下拉即搜，文字回车才搜」----
         //
