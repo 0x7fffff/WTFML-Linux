@@ -75,12 +75,21 @@ Tasks::TaskId DownloadQueueController::enqueue(Job job, QString *problem) {
     }
     *slot = id;
     const QString title = job.title;
+    const bool startNow = job.startNow && !behindOthers;
     m_jobs.insert(id, std::move(job));
     if (behindOthers) {
         m_owner.appendLog(MainWindow::tr("已加入任务队列，当前任务结束后开始：%1").arg(title));
     }
     m_owner.updateFolderButtons();
+    if (startNow) activity->startReady();
     return id;
+}
+
+bool DownloadQueueController::hasPending(Tasks::TaskKind kind, const QString &target) const {
+    for (const Job &job : m_jobs) {
+        if (job.kind == kind && job.target == target) return true;
+    }
+    return false;
 }
 
 bool DownloadQueueController::isQueued(Tasks::TaskId id) const {

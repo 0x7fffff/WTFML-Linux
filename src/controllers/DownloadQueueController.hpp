@@ -50,6 +50,9 @@ public:
         /// 让位时、拆执行器之前调：交回开始时登记出去的东西（例如临时内包），免得收尾那几路
         /// 把它当成这一趟的遗留清掉。
         std::function<void()> parked;
+        /// 队列空闲时在 enqueue() 里当场开始，不等下一拍：点击那一刻就要占住目标实例的入口
+        /// （校验补全、完整性检查）用。开了它的调用方，enqueue() 返回时任务可能已经开始。
+        bool startNow = false;
     };
 
     static QString lane() { return QStringLiteral("shared-downloader"); }
@@ -61,6 +64,8 @@ public:
     /// 名称 / label 是否被排队、运行或已让位的任务占着；空串 = 没有冲突。
     QString reservationProblem(const QString &name, const QString &label = QString()) const;
     bool owns(Tasks::TaskId id) const { return m_jobs.contains(id); }
+    /// 针对 @p target 的这一类任务还没收尾（排队、运行、已让位都算）。
+    bool hasPending(Tasks::TaskKind kind, const QString &target) const;
     bool isQueued(Tasks::TaskId id) const;
     /// 这一趟是不是让位之后按原参数重跑的（目标目录里那份半成品是它自己的，不算重名）。
     bool isResumedRun(Tasks::TaskId id) const { return m_resumed.contains(id); }

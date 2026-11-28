@@ -75,6 +75,7 @@ void MainWindow::repairInstanceFiles(const QString &versionId) {
     job.ready = [this, versionId] { return !m_installOccupancy.modifying(versionId); };
     const QString gameRoot = AppPaths::minecraftDir();
     job.start = [this, versionId, gameRoot](Tasks::TaskId task) { startQueuedRepair(task, versionId, gameRoot); };
+    job.startNow = true;  // 空闲时点下去就开批，实例随即从可启动列表里滤掉
     QString problem;
     if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);

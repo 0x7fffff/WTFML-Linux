@@ -161,7 +161,10 @@ void runIntegrityScanTests() {
                 check(scanning,
                       "★ T33.2 点下去那一刻「正在体检这个实例」就是真的（不 pump 事件 ⇒ 确定）");
 
-                dismissNextPrompt();
+                // 这一节凡是可能弹框的地方都用它收：99 = 哪颗按钮都不点、直接关掉（确认删除
+                // 那一问也不会被答成「删除」），守卫失效时只会红、不会把整个套件挂住。
+                PromptAnswerer rejections({99});
+                rejections.start();
                 bool renamed = true;
                 const bool invoked =
                     QMetaObject::invokeMethod(&w, "applyRename", Qt::DirectConnection,
@@ -190,9 +193,10 @@ void runIntegrityScanTests() {
             // ---------- ③ 闸口二：正在体检的实例**不许删**（deleteInstance）----------
             {
                 const int mark = closer.seen.size();
+                PromptAnswerer rejections({99});
+                rejections.start();
                 QMetaObject::invokeMethod(&w, "submitIntegrityCheck", Qt::DirectConnection,
                                           Q_ARG(QString, idScan));
-                dismissNextPrompt();
                 bool deleted = true;
                 QMetaObject::invokeMethod(&w, "deleteInstance", Qt::DirectConnection,
                                           Q_RETURN_ARG(bool, deleted), Q_ARG(QString, idScan));
@@ -206,9 +210,10 @@ void runIntegrityScanTests() {
             // ---------- ④ 闸口三：confirmDeleteInstance 那一半也一样 ----------
             {
                 const int mark = closer.seen.size();
+                PromptAnswerer rejections({99});
+                rejections.start();
                 QMetaObject::invokeMethod(&w, "submitIntegrityCheck", Qt::DirectConnection,
                                           Q_ARG(QString, idB));
-                dismissNextPrompt();
                 bool deleted = true;
                 QMetaObject::invokeMethod(&w, "confirmDeleteInstance", Qt::DirectConnection,
                                           Q_RETURN_ARG(bool, deleted), Q_ARG(QString, idB));
@@ -222,6 +227,8 @@ void runIntegrityScanTests() {
             // 这一条是 T33.2 "挡住它的是正在体检"的**反面证据**：同一发调用、同一个实例，
             // 这会儿（体检早完了）必须成功。
             {
+                PromptAnswerer rejections({99});
+                rejections.start();
                 bool renamed = false;
                 QMetaObject::invokeMethod(&w, "applyRename", Qt::DirectConnection,
                                           Q_RETURN_ARG(bool, renamed), Q_ARG(QString, idScan),
@@ -238,6 +245,49 @@ void runIntegrityScanTests() {
                                           Q_ARG(QString, QStringLiteral("1.199.1-改名")),
                                           Q_ARG(QString, idScan));
                 check(back, "T33.5 再改回原名");
+            }
+
+            // ---------- ⑥ 排着队还没开始的体检，同样护着它那个实例 ----------
+            {
+                auto *activity = w.findChild<ActivityCenterController *>();
+                check(activity != nullptr, "T33.7 任务账本就绪");
+                if (activity != nullptr) {
+                    w.seedDownloadInFlightForTest(true);  // 摆一个"下载器正忙"的现场
+                    PromptAnswerer rejections({99});
+                    rejections.start();
+                    QMetaObject::invokeMethod(&w, "submitIntegrityCheck", Qt::DirectConnection,
+                                              Q_ARG(QString, idScan));
+                    QApplication::processEvents();
+                    Tasks::TaskId queued = Tasks::invalidTaskId();
+                    for (const Tasks::TaskSnapshot &task : activity->tasks()->active()) {
+                        if (task.kind == Tasks::TaskKind::Integrity && task.targetId == idScan
+                            && task.state == Tasks::TaskState::Queued) {
+                            queued = task.id;
+                        }
+                    }
+                    check(queued != Tasks::invalidTaskId() && rejections.answered.isEmpty(),
+                          "★ T33.7 下载器忙时点体检：排进任务队列，没有弹框");
+                    bool renamed = true;
+                    QMetaObject::invokeMethod(&w, "applyRename", Qt::DirectConnection,
+                                              Q_RETURN_ARG(bool, renamed), Q_ARG(QString, idScan),
+                                              Q_ARG(QString, QStringLiteral("1.199.1-改名")));
+                    bool deleted = true;
+                    QMetaObject::invokeMethod(&w, "deleteInstance", Qt::DirectConnection,
+                                              Q_RETURN_ARG(bool, deleted), Q_ARG(QString, idScan));
+                    bool confirmed = true;
+                    QMetaObject::invokeMethod(&w, "confirmDeleteInstance", Qt::DirectConnection,
+                                              Q_RETURN_ARG(bool, confirmed), Q_ARG(QString, idScan));
+                    check(!renamed && !deleted && !confirmed
+                              && QDir(versionsDir.filePath(idScan)).exists(),
+                          "★ T33.7 排队中的体检也护着实例：改名、删除一律拒绝，目录原样");
+                    check(queued != Tasks::invalidTaskId() && activity->tasks()->cancel(queued),
+                          "T33.7 排队中的体检可以取消");
+                    bool scanning = true;
+                    QMetaObject::invokeMethod(&w, "integrityScanningVersion", Qt::DirectConnection,
+                                              Q_RETURN_ARG(bool, scanning), Q_ARG(QString, idScan));
+                    check(!scanning, "T33.7 取消之后这个实例不再被占着");
+                    w.seedDownloadInFlightForTest(false);
+                }
             }
             closer.stop();
         }
