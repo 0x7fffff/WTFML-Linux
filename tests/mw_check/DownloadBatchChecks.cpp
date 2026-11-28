@@ -74,6 +74,10 @@ int runDownloadBatchChecks(QApplication &app) {
     QTcpServer server; if (!server.listen(QHostAddress::LocalHost, 0)) return 1;
     const QByteArray payload(128 * 1024, 'c');
     QByteArray namedMetadata, namedManifest;
+    // 加载器让位那一节的客户端 JAR 用单独一份内容（长度、首字节同 payload，末字节不同）：和
+    // payload 同 sha1 的话，产品会从前面几节装出来的 versions/*/*.jar 里直接复制一份
+    // （reuseLocalClientJarByCopy），客户端根本不请求，批次停不到半路上。
+    QByteArray loaderClient = payload; loaderClient[loaderClient.size() - 1] = 'L';
     const QString sha1 = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha1).toHex());
     int requests = 0;
     QList<QByteArray> requestPaths;  // 按路径数次数：让位后重跑时「已下好的库不再请求」看它
@@ -96,7 +100,8 @@ int runDownloadBatchChecks(QApplication &app) {
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(payload.size()) + "\r\n\r\nc"); return;
                 }
                 const auto path = input.split(' ').value(1);
-                const auto body = path.startsWith("/named-meta") ? namedMetadata : path.startsWith("/named-manifest") ? namedManifest : payload;
+                const auto body = path.startsWith("/named-meta") ? namedMetadata : path.startsWith("/named-manifest") ? namedManifest
+                    : path.startsWith("/hold-loader") ? loaderClient : payload;
                 socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
                 socket->write(body); socket->disconnectFromHost();
             });
@@ -842,16 +847,20 @@ int runDownloadBatchChecks(QApplication &app) {
                 return QJsonObject{{"url", QString(url).replace("/file?", path + "?")}, {"sha1", sha1}, {"size", payload.size()}};
             };
             QJsonObject library = artifactAt("/loaderlib"); library.insert("path", "q/loaderlib/1/loaderlib-1.jar");
+            QJsonObject client = artifactAt("/hold-loader");
+            client.insert("sha1", QString::fromLatin1(QCryptographicHash::hash(loaderClient, QCryptographicHash::Sha1).toHex()));
             namedMetadata = QJsonDocument(QJsonObject{{"id", parent}, {"type", "release"}, {"mainClass", "test.Main"},
                 {"libraries", QJsonArray{QJsonObject{{"name", "q:loaderlib:1"}, {"downloads", QJsonObject{{"artifact", library}}}}}},
-                {"downloads", QJsonObject{{"client", artifactAt("/hold-loader")}}}}).toJson();
+                {"downloads", QJsonObject{{"client", client}}}}).toJson();
             namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{{"id", parent},
                 {"url", QString(url).replace("/file?", "/named-meta?")}, {"type", "release"}}}}}).toJson();
             manager.downloads()->fetchVersionManifest();
             expect(wait([&] { for (const auto &v : manager.downloads()->getAvailableVersions()) if (v.id == parent) return true; return false; }),
                 "loader parent metadata is provided by the local fixture only");
             const auto libPath = root + "/libraries/q/loaderlib/1/loaderlib-1.jar";
-            const auto clientPath = root + "/versions/" + parent + "/" + parent + ".jar";
+            // 单目录安装（第 8 条）：原版客户端直接落进目标实例目录，versions/<原版号>/ 不建。
+            const auto loaderId = parent + QStringLiteral("-forge-52.1.20");
+            const auto clientPath = root + "/versions/" + loaderId + "/" + loaderId + ".jar";
             bool installerReached = false;
             const auto observe = QObject::connect(&manager, &VersionManager::loaderInstallMessage, &manager, [&](const QString &text) {
                 if (!text.contains(QStringLiteral("已就绪，正在启动 Forge 安装器"))) return;
@@ -873,7 +882,8 @@ int runDownloadBatchChecks(QApplication &app) {
             activity.tasks()->holdTerminal(id, false);
             holdSecond = false;
             manager.installLoaderVersion(parent, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
-            expect(wait([&] { return installerReached; }) && requestPaths.count("/loaderlib") == 1 && read(clientPath) == payload,
+            expect(wait([&] { return installerReached; }) && requestPaths.count("/loaderlib") == 1 && read(clientPath) == loaderClient &&
+                       !QFileInfo::exists(root + "/versions/" + parent),
                 "re-running the yielded loader install skips the finished library and completes the parent files");
             wait([&] { return !manager.isLoaderInstalling() && !manager.isDownloading(); });
             QObject::disconnect(observe);
