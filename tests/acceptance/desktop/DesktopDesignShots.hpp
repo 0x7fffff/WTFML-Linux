@@ -36,6 +36,7 @@
 #include "InstanceFilesPage.hpp"
 #include "ResourcePackPage.hpp"
 #include <QScrollBar>
+#include <QScrollArea>
 #include <QPlainTextEdit>
 #include "PresetModReview.hpp"
 #include "PresetEditorPage.hpp"
@@ -1128,6 +1129,19 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         if (auto *combo = page->findChild<QComboBox *>(MainWindowUI::newServerFabricApiEditName() +
                                                                        QStringLiteral("Combo")))
                             combo->setCurrentIndex(combo->count() - 1);
+                    }
+                    // 「Fabric API」那一格在可视区下面，页面停在顶部就拍不到它（#167 #394，两张图曾逐字节相同）。
+                    // 等布局摆好，再把这一格滚进视野：api / declined 两态都滚。
+                    for (int i = 0; i < 3; ++i) QApplication::processEvents();
+                    if (auto *combo = page->findChild<QComboBox *>(MainWindowUI::newServerFabricApiEditName() +
+                                                                   QStringLiteral("Combo"))) {
+                        for (QWidget *up = combo->parentWidget(); up != nullptr; up = up->parentWidget()) {
+                            if (auto *area = qobject_cast<QScrollArea *>(up)) {
+                                area->ensureWidgetVisible(combo, 0, 120);
+                                break;
+                            }
+                        }
+                        for (int i = 0; i < 3; ++i) QApplication::processEvents();
                     }
                 }
             } else if (shot.page.startsWith(QStringLiteral("i167:"))) {
