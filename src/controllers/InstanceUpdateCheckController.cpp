@@ -455,8 +455,11 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     raw.verdicts = merged;
     raw.lookupNote = run.lookupNote;
     m_owner.m_instanceUpdateResults.insert(instanceId, raw);
-    auto targets = scoped ? QHash<QString, ResourceCatalog::VersionEntry>()
-                          : m_owner.m_instanceUpdateTargets.value(instanceId);
+    // 目标版本那一格：**按文件筛**（`selectedScope`）才整份换掉；按类查只去掉这一类里的
+    // 旧目标，别的类那几条照旧留着（不然在模组页查过一趟，资源包「更新到哪一版」就没了）。
+    auto targets = run.selectedScope.isEmpty()
+        ? m_owner.m_instanceUpdateTargets.value(instanceId)
+        : QHash<QString, ResourceCatalog::VersionEntry>();
     for (const auto &path : run.selectedScope) targets.remove(path);
     if (!run.kindScope.isEmpty()) {
         for (auto it = targets.begin(); it != targets.end();) {
