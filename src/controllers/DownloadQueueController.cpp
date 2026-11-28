@@ -87,7 +87,11 @@ bool DownloadQueueController::isQueued(Tasks::TaskId id) const {
 }
 
 int DownloadQueueController::queuedCount() const {
-    return m_owner.m_activityCenter->queuedCount(lane());
+    int count = 0;
+    for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it) {
+        if (isQueued(it.key()) && !m_resumed.contains(it.key())) ++count;
+    }
+    return count;
 }
 
 bool DownloadQueueController::ready(Tasks::TaskId id) {
@@ -205,7 +209,8 @@ int DownloadQueueController::cancelQueuedOnClose() {
     int cancelled = 0;
     auto *tasks = m_owner.m_activityCenter->tasks();
     for (const Tasks::TaskId id : m_jobs.keys()) {
-        if (!isQueued(id)) continue;
+        // 让位后又排回去的那件不取消：恢复记录在盘上，下次启动照常可以继续。
+        if (!isQueued(id) || m_resumed.contains(id)) continue;
         tasks->setDetail(id, MainWindow::tr("启动器关闭时尚未开始，已取消。"));
         if (tasks->cancel(id)) ++cancelled;
     }

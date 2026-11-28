@@ -70,6 +70,7 @@ public:
     bool yieldPaused();
     /// 共享 lane 上还没收尾的任务数（排队、运行、已让位都算）：换游戏文件夹的判据。
     int pendingCount() const { return static_cast<int>(m_jobs.size()); }
+    /// 关闭启动器时会被取消的排队任务数（让位后又排回去的不算，见 cancelQueuedOnClose()）。
     int queuedCount() const;
     /// 取消一项还没开始的任务（盘上什么都没有，只放占用）。
     /// 也接已让位的任务（释放挡住的收尾、丢掉恢复记录）。
