@@ -17,6 +17,8 @@
  * **只有新冒出来的那几行**淡进来 —— 整页**不**重播。
  * 5. **进度条追值**（`smoothProgress()`）：把一格一格的下载进度追成连续的；真数字倒退、
  * 或者总量（范围）变了，原地落到真值上（同一条）。
+ * 6. **滚轮缓动**（`installSmoothWheel()`）：一格滚轮不再瞬间跳一段，而是缓出滚过去（#352）。
+ * 全启动器统一由代理样式 `polish()` 接上（`ui/Theme.cpp`），页面里不用逐个调。
  *
  * 【★ 硬要求：不许有元素超出】
  *
@@ -48,6 +50,7 @@
 #include <QRect>
 #include <functional>
 
+class QAbstractScrollArea;
 class QApplication;
 class QColor;
 class QProgressBar;
@@ -284,6 +287,27 @@ constexpr int rowAppearLimit() { return 20; }
  * 关掉动效时就是一句 `setValue()`。
  */
 void smoothProgress(QProgressBar *bar, int value);
+
+/// 一格滚轮滚过去要多久（毫秒）。
+constexpr int wheelEaseMs() { return 150; }
+
+/**
+ * @brief 给一个滚动区的竖向滚轮加一段缓动（#352）。
+ *
+ * 每格滚轮（`angleDelta` 120 = `wheelScrollLines()` 行；一行 @p lineStepPx 像素，传 0 = 事件发生时取
+ * 竖滑条的 `singleStep()`：文本框是行高、逐像素列表是项高、QScrollArea 是 20）把**目标**
+ * 累加上去，`OutCubic` 在 `wheelEaseMs()` 内滚到目标；连续快滚时从当前位置续接到新目标，
+ * 不卡、不回弹；目标钳在滑条范围里。已经停在顶 / 底、这一格朝那头一点也滚不动时**不拦**
+ * （不 accept、交回 Qt），嵌在页面里的列表滚到底，外层页面接着滚；没有可滚范围、竖条
+ * `ScrollBarAlwaysOff` 的也不拦。正朝底滚时内容变长，目标跟到新的底。
+ *
+ * 只管鼠标滚轮那一种：触控板高精度滚动（`pixelDelta` 非空）、横滚、带修饰键的滚轮照旧交给 Qt；
+ * 拖滑条、键盘、`scrollTo()` 不经这里，而且它们一改滚动值，正在走的缓动立刻让位。
+ * 动效关着（`enabled()` 为假）时一步到位。滚动区最好是逐像素滚（`ScrollPerPixel`），
+ * 否则 Qt 会把每一帧再吸回整行。**幂等**（再调只在 @p lineStepPx > 0 时改步长）；
+ * 过滤器挂在视口上、随滚动区销毁。
+ */
+void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx = 0);
 
 }  // namespace Anim
 

@@ -4,6 +4,7 @@
  */
 
 #include "Theme.hpp"
+#include "Animations.hpp"
 
 #include "Animations.hpp"
 
@@ -12,6 +13,7 @@
 #include "Popups.hpp"
 
 #include <QAbstractItemView>
+#include <QAbstractScrollArea>
 #include <QTreeView>
 #include <QAbstractButton>
 #include <QAbstractSlider>
@@ -1047,6 +1049,13 @@ public:
             w->removeEventFilter(comboOutlinePainter());  // polish 会反复来，别装两份；重装也让它排在最前
             w->installEventFilter(comboOutlinePainter());
         }
+        // #352：全启动器的竖向滚轮缓动从这一处接（列表、树、QScrollArea 页面、QTextEdit…）。
+        // QPlainTextEdit（游戏日志、服务器控制台、配置编辑器）不接：它的滚动值按**行**计、
+        // 没有像素位置，缓动只能一行一行跳，反而比 Qt 原样一下到位更顿。
+        if (auto *area = qobject_cast<QAbstractScrollArea *>(w);
+            area != nullptr && qobject_cast<QPlainTextEdit *>(w) == nullptr) {
+            Anim::installSmoothWheel(area);
+        }
         auto *button = qobject_cast<QPushButton *>(w);
         if (button == nullptr || button->testAttribute(Qt::WA_SetFont)) return;
         QFont font = button->font();
@@ -1099,6 +1108,10 @@ public:
     {
         if (hint == SH_ComboBox_Popup)
             return 0;
+        // #352：列表 / 树 / 表默认逐像素滚（Qt 出厂按项跳，一格滚轮像"切换"不像"滚"）。
+        // 只是默认值：视图自己 `setVerticalScrollMode()` 过的照它自己的。
+        if (hint == SH_ItemView_ScrollMode)
+            return QAbstractItemView::ScrollPerPixel;
         return QProxyStyle::styleHint(hint, option, widget, returnData);
     }
 

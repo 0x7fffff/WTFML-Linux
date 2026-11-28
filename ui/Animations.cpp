@@ -37,6 +37,7 @@
 #include <QTreeView>
 #include <QVariant>
 #include <QVariantAnimation>
+#include <QWheelEvent>
 #include <QWidget>
 
 #include <functional>
@@ -1893,6 +1894,108 @@ void smoothProgress(QProgressBar *bar, int value) {
                         b->setValue(qRound(current));
                     }
                 });
+}
+
+namespace {
+
+/// `installSmoothWheel()` 挂在视口上的那只过滤器（规矩见头文件）。
+class SmoothWheel : public QObject {
+public:
+    SmoothWheel(QAbstractScrollArea *area, int lineStepPx)
+        : QObject(area), m_area(area), m_bar(area->verticalScrollBar()), m_lineStep(lineStepPx) {
+        setObjectName(QStringLiteral("wtfmlSmoothWheel"));
+        m_ease.setDuration(wheelEaseMs());
+        m_ease.setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(&m_ease, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            if (m_bar.isNull()) return;
+            m_driving = true;
+            m_bar->setValue(qRound(value.toReal()));
+            m_driving = false;
+        });
+        // 别人（拖滑条、键盘、scrollTo、贴底跟随）改了滚动值：缓动让位，不和它抢。
+        QObject::connect(m_bar, &QScrollBar::valueChanged, this, [this] {
+            if (!m_driving) m_ease.stop();
+        });
+        QObject::connect(m_bar, &QScrollBar::sliderPressed, &m_ease, &QVariantAnimation::stop);
+        // 正朝底滚时内容变长（日志 / 对话流式追加）：目标跟到新的底，落地仍贴底；范围缩了就收回来。
+        QObject::connect(m_bar, &QScrollBar::rangeChanged, this, [this](int, int maximum) {
+            if (m_ease.state() != QAbstractAnimation::Running) return;
+            if (m_toEnd || m_target > maximum) {
+                m_target = maximum;
+                m_ease.setEndValue(qreal(maximum));
+            }
+        });
+        area->viewport()->installEventFilter(this);
+    }
+
+    void setLineStep(int lineStepPx) { m_lineStep = lineStepPx; }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() != QEvent::Wheel || m_bar.isNull() || m_area.isNull()) return false;
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        // 触控板跟手、横滚、组合键（Ctrl 缩放之类）、刻意关掉竖条的（撑高的内嵌列表，滚轮本该给外层）
+        // 都交回 Qt 自己那一份。
+        if (!wheel->pixelDelta().isNull() || wheel->angleDelta().y() == 0 ||
+            wheel->modifiers() != Qt::NoModifier ||
+            m_area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff) {
+            return false;
+        }
+        const int minimum = m_bar->minimum();
+        const int maximum = m_bar->maximum();
+        if (maximum <= minimum) return false;  // 没有可滚的：照 Qt 原样交给外层
+        const int line = m_lineStep > 0 ? m_lineStep : qMax(1, m_bar->singleStep());
+        const int notch = QApplication::wheelScrollLines() * line;
+        const int delta = -qRound(wheel->angleDelta().y() * notch / 120.0);
+        if (delta == 0) return false;
+        const bool running = m_ease.state() == QAbstractAnimation::Running;
+        const int value = m_bar->value();
+        const int from = running ? m_target : value;  // 快滚：在上一格的目标上续接
+        const int target = qBound(minimum, from + delta, maximum);
+        if (target == from) {
+            // 这个方向上一格也滚不动了：还在朝这头走的缓动接着走（这一格算它的）；
+            // 已经停在顶 / 底，就别吞 —— 交给外层（嵌在页面里的列表滚到底，页面接着滚）。
+            const bool headingThisWay = running && (m_target - value) * delta > 0;
+            if (headingThisWay) wheel->accept();
+            return headingThisWay;
+        }
+        wheel->accept();
+        m_target = target;
+        m_toEnd = target == maximum;
+        m_ease.stop();
+        if (!enabled()) {
+            m_bar->setValue(target);  // 动效关着一步到位
+            return true;
+        }
+        m_ease.setStartValue(qreal(value));
+        m_ease.setEndValue(qreal(target));
+        m_ease.start();
+        return true;
+    }
+
+private:
+    QPointer<QAbstractScrollArea> m_area;
+    QPointer<QScrollBar> m_bar;
+    int m_lineStep;          ///< 一行多少像素；0 = 事件发生时取滑条的 singleStep
+    int m_target = 0;
+    bool m_toEnd = false;    ///< 这一段是滚到底的
+    bool m_driving = false;  ///< 正在由缓动写滚动值（别把自己当成"别人改了"）
+    QVariantAnimation m_ease;
+};
+
+}  // namespace
+
+void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx) {
+    if (area == nullptr || area->verticalScrollBar() == nullptr || area->viewport() == nullptr) {
+        return;
+    }
+    // 已经装过：只按这一次的显式步长改（下拉弹层要 30，比全局入口晚到）。
+    if (auto *existing = area->findChild<QObject *>(QStringLiteral("wtfmlSmoothWheel"),
+                                                    Qt::FindDirectChildrenOnly)) {
+        if (lineStepPx > 0) static_cast<SmoothWheel *>(existing)->setLineStep(lineStepPx);
+        return;
+    }
+    new SmoothWheel(area, lineStepPx);
 }
 
 }  // namespace Anim
