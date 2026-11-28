@@ -311,6 +311,10 @@ public:
             auto *percent = new QLabel(MainWindowUI::taskCenterPercentText(item.percent), this);
             percent->setObjectName(MainWindowUI::taskCenterPanelRowPercentName(index));
             applyMutedFont(percent, -1);
+            // 等宽数字、按「100%」定宽右对齐：9% → 40% → 100% 时标题和「取消」不左右挪。
+            Theme::tabularDigits(percent);
+            percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            percent->setFixedWidth(percent->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
             titleRow->addWidget(percent, 0, Qt::AlignVCenter);
         } else if (!active && item.finishedAt.isValid()) {
             auto *when = new QLabel(TaskCenter::timeText(item.finishedAt), this);
@@ -330,6 +334,7 @@ public:
             detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             detail->setToolTip(item.detail);
             applyMutedFont(detail, -1);
+            Theme::tabularDigits(detail);
             detail->setMaximumHeight(3 * detail->fontMetrics().lineSpacing());
             column->addWidget(detail);
         } else if (!active) {
@@ -350,6 +355,7 @@ public:
             bytes->setText(item.bytesText);
             bytes->setToolTip(item.bytesText);
             applyMutedFont(bytes, -1);
+            Theme::tabularDigits(bytes);
             column->addWidget(bytes);
         }
 
@@ -362,6 +368,9 @@ public:
             bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
             column->addSpacing(2);
             column->addWidget(bar);
+        } else if (active) {
+            // 不摆条，但把条那一截的高度留着：批与批之间百分比时有时无，行高不跟着一伸一缩。
+            column->addSpacing(2 + MainWindowUI::taskCenterPanelBarHeight());
         }
 
         // ---------- 第四样：走到第几步（一句话，不再拿 √ ● ○ 拼一串） ----------

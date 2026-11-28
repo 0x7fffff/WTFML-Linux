@@ -717,6 +717,10 @@ QColor groupFill(qreal hover = 0.0);
 /// 底色（`groupFill()`，悬停 / 按下取悬停值）由这里挂的绘制钩子按当前深浅色画。
 void markFoldCard(QPushButton *button);
 
+/// 实时在变的数字（百分比、计数、字节、速度）用等宽数字（OpenType `tnum`）：
+/// 数字变了字宽不变，旁边的东西不跟着挪。在控件最后一次 setFont 之后调。
+void tabularDigits(QWidget *widget);
+
 /**
  * @brief 数字框外套一层「− 值 +」：小整数（0–5 那种）用它，大范围仍用滑块 + 小框。
  *

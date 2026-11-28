@@ -50,21 +50,10 @@ QLabel *textLabel(const QString &text, QWidget *parent, Theme::TextRole role, co
     return label;
 }
 
-/// 进度里一直在变的那几行（计数、文件名、步骤注记、百分比）用等宽数字：数字变了字宽不变。
-void tabularDigits(QLabel *label) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-    QFont f = label->font();
-    f.setFeature(QFont::Tag("tnum"), 1);
-    label->setFont(f);
-#else
-    Q_UNUSED(label);
-#endif
-}
-
 /// 一直在变的一行：单行（换行并成空格）、超长省略号收尾（全文进悬停提示）、行高钉死一行字、数字等宽。
 /// 内容怎么换，这一行占的地方都不变 —— 面板按内容高度贴在锚点上方，行高一变整块就上下跳。
 void steadyLine(QLabel *label, const QString &text, int width) {
-    tabularDigits(label);
+    Theme::tabularDigits(label);
     QString one = text;
     one.replace(QLatin1Char('
 '), QLatin1Char(' '));
@@ -266,7 +255,7 @@ void ActivityPopover::rebuild() {
             // 百分比右对齐、宽度按「100%」钉死：9% → 40% → 100% 不挪标题那一格。
             auto *percent = textLabel(QStringLiteral("%1%").arg(item.percent), row, Theme::TextRole::Body,
                                       t.primary, true);
-            tabularDigits(percent);
+            Theme::tabularDigits(percent);
             percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             percent->setFixedWidth(QFontMetrics(percent->font()).horizontalAdvance(QStringLiteral("100%")));
             top->addWidget(percent);

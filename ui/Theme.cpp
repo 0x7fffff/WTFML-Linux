@@ -2211,6 +2211,16 @@ protected:
 };
 }  // namespace
 
+void tabularDigits(QWidget *widget) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    QFont f = widget->font();
+    f.setFeature(QFont::Tag("tnum"), 1);
+    widget->setFont(f);
+#else
+    Q_UNUSED(widget);
+#endif
+}
+
 void markFoldCard(QPushButton *button) {
     button->setProperty("wtfmlFoldCard", true);
     button->installEventFilter(new FoldCardFill(button));
