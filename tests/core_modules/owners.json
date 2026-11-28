@@ -8,6 +8,7 @@
   "DownloadProxyTests.cpp": "downloads",
   "LocalFileReuseTests.cpp": "downloads",
   "DownloadReceiptScaleTests.cpp": "downloads",
+  "FabricApiTests.cpp": "install",
   "VersionManagerBatch.cpp": "install",
   "VersionManagerFetchFail.cpp": "install",
   "LoaderInheritanceTests.cpp": "install",
