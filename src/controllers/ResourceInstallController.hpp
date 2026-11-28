@@ -69,8 +69,10 @@ public:
 
     /// 验证用（#355）：跳过选落点、前置检查与加载器提示，把这一批文件直接按资源下载排进
     /// 共享下载器队列。开始时走的是和正式入口同一条 `startQueuedDownload()`。
+    /// @p modpackName 非空时按整合包一键安装那一单排队（第一个文件就是 .mrpack，下完接着导入）。
     bool enqueueFilesForTest(const QString &directory, const QString &label,
-                             const QList<VersionManager::ResourceFile> &files);
+                             const QList<VersionManager::ResourceFile> &files,
+                             const QString &modpackName = QString());
 
     struct SourceModUpdates {
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;

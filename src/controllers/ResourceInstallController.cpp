@@ -730,13 +730,20 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
 }
 
 bool ResourceInstallController::enqueueFilesForTest(const QString &directory, const QString &label,
-                                                    const QList<VersionManager::ResourceFile> &files) {
+                                                    const QList<VersionManager::ResourceFile> &files,
+                                                    const QString &modpackName) {
     QueuedDownload request;
     request.destinationDir = directory;
     request.label = label;
     request.files = files;
     request.target = InstallTarget{directory, {}, {}};
     request.gameRoot = AppPaths::minecraftDir();
+    if (!modpackName.isEmpty() && !files.isEmpty()) {
+        request.modpackPath = directory + QLatin1Char('/') + files.first().filename;
+        request.confirmedName = modpackName;
+        return enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(modpackName),
+                               modpackName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
+    }
     return enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
 }
 

@@ -4,14 +4,17 @@
 // `QueueFixtureServer` 回；`/hold/...` 那几个路径在 `stall` 为真时只回头部和一个字节、
 // 连接挂着不放，批次就停在半路上，可以从任务中心那条路暂停。
 //
-// 让位的三条（资源批次、命名安装、整合包；加载器的文件阶段在 DownloadBatchChecks 里）都断言
-// 同一组事：让位时一个框都不弹、那一行保持「已暂停」、排在后面的任务跑完、下载器随后不忙；
-// 继续后重新排队跑完，已经下好的文件不再请求。
+// 让位的几条（资源批次、命名安装、本地导入整合包、一键安装整合包、启动前补全；加载器的文件
+// 阶段与让位后重启恢复在 DownloadBatchChecks 里）都断言同一组事：让位时一个框都不弹、不记成
+// 「已由用户取消」、那一行保持「已暂停」、排在后面的任务跑完、下载器随后不忙；继续后重新排队
+// 跑完、不再问一次，已经下好的文件不再请求。
 #include "Support.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "auth/AccountStore.hpp"
+#include "ListRowDelegate.hpp"
 
 #include <QCryptographicHash>
 
@@ -326,6 +329,58 @@ void runDownloadQueueTests() {
                 QDir(AppPaths::versionDir(name)).removeRecursively();
             }
 
+            // ---- T45.9 服务端安装：忙时入队，不再提示「请等待当前安装完成」 ----
+            //
+            // 走行尾「修复」那一格（未安装的服务端点它就是安装）。只验排队这一段：排进去后在
+            // 开始前取消，安装一步都不跑、不联网。
+            {
+                const QString serverId = QStringLiteral("q-server");
+                ServerModel::Info info;
+                info.name = serverId;
+                info.flavor = ServerInstall::Flavor::Vanilla;
+                info.flavorKnown = true;
+                info.gameVersion = namedVersion;
+                QString createProblem;
+                check(ServerRegistry::createServer(serverId, info, &createProblem),
+                      "T45.9 前提：盘上摆一个未安装的服务端", createProblem);
+                auto *serverChip = byObjectName<QPushButton>(
+                    &window, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Server));
+                auto *clientChip = byObjectName<QPushButton>(
+                    &window, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Client));
+                auto *serverTree = byObjectName<QTreeWidget>(&window, MainWindowUI::serverListName());
+                if (serverChip != nullptr) serverChip->click();
+                QApplication::processEvents();
+                QModelIndex rowIndex;
+                for (int i = 0; serverTree != nullptr && i < serverTree->topLevelItemCount(); ++i) {
+                    if (serverTree->topLevelItem(i)->data(0, Qt::UserRole).toString() == serverId) {
+                        rowIndex = serverTree->model()->index(i, 0);
+                    }
+                }
+                auto *rowDelegate =
+                    serverTree != nullptr ? qobject_cast<ListRowDelegate *>(serverTree->itemDelegate()) : nullptr;
+                check(rowIndex.isValid() && rowDelegate != nullptr, "T45.9 前提：服务端列表里有这一行");
+                if (rowIndex.isValid() && rowDelegate != nullptr) {
+                    window.seedDownloadInFlightForTest(true);
+                    g_modalTitle.clear();
+                    const qsizetype shownBefore = answerer.count();
+                    emit rowDelegate->actionTriggered(rowIndex, ListRowDelegate::Action::Launch);
+                    QApplication::processEvents();
+                    const Tasks::TaskId id = taskTitled(QStringLiteral("安装服务端 %1").arg(serverId));
+                    check(id != Tasks::invalidTaskId() && stateOf(id) == Tasks::TaskState::Queued &&
+                              g_modalTitle.isEmpty() && answerer.count() == shownBefore,
+                          "★ T45.9 下载忙时安装服务端：排进任务队列，没有「请等待当前安装完成」",
+                          g_modalTitle + QStringLiteral(" / ") + answerer.since(shownBefore).join(QStringLiteral(" / ")));
+                    check(id != Tasks::invalidTaskId() && rowOf(id).queueGroup == lane,
+                          "T45.9 这一行属于共享下载器队列");
+                    check(id != Tasks::invalidTaskId() && queue->cancelQueued(id) &&
+                              stateOf(id) == Tasks::TaskState::Cancelled,
+                          "T45.9 排队中的服务端安装可以取消（取消后没有开始）");
+                    window.seedDownloadInFlightForTest(false);
+                }
+                if (clientChip != nullptr) clientChip->click();
+                QApplication::processEvents();
+            }
+
             // ---- 让位那三条共用的几步 ----
             const auto resourceFile = [&server](const QString &path, const QString &fileName, const QByteArray &body) {
                 VersionManager::ResourceFile entry;
@@ -355,6 +410,7 @@ void runDownloadQueueTests() {
                                      const QByteArray &body, const QString &tag) {
                 g_modalTitle.clear();
                 const qsizetype shownAtPause = answerer.count();
+                const int cancelLogsBefore = countOccurrences(messagesSnapshot(), QStringLiteral("已由用户取消"));
                 const QString target = QDir(resourceDir).filePath(label + QStringLiteral(".bin"));
                 const bool queued = installer->enqueueFilesForTest(
                     resourceDir, label, {resourceFile(path, label + QStringLiteral(".bin"), body)});
@@ -370,14 +426,26 @@ void runDownloadQueueTests() {
                       QStringLiteral("★ %1 排在后面的那批接着跑完").arg(tag));
                 check(stateOf(paused) == Tasks::TaskState::Paused && !downloads->isBusy() && !versions->isDownloading(),
                       QStringLiteral("★ %1 之后它仍暂停、下载器不忙（不会自己续上）").arg(tag));
+                check(countOccurrences(messagesSnapshot(), QStringLiteral("已由用户取消")) == cancelLogsBefore,
+                      QStringLiteral("★ %1 让位不记成用户取消（日志里没有「已由用户取消」）").arg(tag));
             };
+            // 继续后只该有收尾的报信：确认、命名、续装这类问题在入队前已经问过。
+            const QStringList questions{QStringLiteral("导入整合包"), QStringLiteral("开始导入"),
+                                        QStringLiteral("安装整合包"), QStringLiteral("更换名称"),
+                                        QStringLiteral("继续未完成的安装")};
             const auto resumeAndFinish = [&](Tasks::TaskId id, const QString &tag) {
                 server.setStall(false);
+                const qsizetype shownAtResume = answerer.count();
                 const bool requeued = queue->resumeParked(id);
                 const bool done =
                     requeued && pumpUntil([&] { return stateOf(id) == Tasks::TaskState::Succeeded; }, 20000);
                 check(done, QStringLiteral("★ %1 继续：重新排队并跑完").arg(tag),
                       tasks->snapshot(id).errorSummary + QStringLiteral(" / ") + tasks->snapshot(id).detail);
+                QApplication::processEvents();
+                bool asked = false;
+                for (const QString &title : answerer.since(shownAtResume)) asked = asked || questions.contains(title);
+                check(!asked, QStringLiteral("★ %1 继续后没有再问一次").arg(tag),
+                      answerer.since(shownAtResume).join(QStringLiteral(" / ")));
                 server.setStall(true);
                 return done;
             };
@@ -482,6 +550,149 @@ void runDownloadQueueTests() {
                               "★ T45.6 继续时已下好的模组跳过，没下完的补齐",
                               QString::number(server.hits(QStringLiteral("/file/mod-a"))));
                     }
+                }
+            }
+
+            // ---- T45.7 整合包一键安装让位（资源页那条路：先下 .mrpack，再导入） ----
+            //
+            // 让位那一发终态不能消费「一键安装」标记：继续后跑完，收尾照样选中新实例，只弹
+            // 一次「整合包已安装」，和没让位过一样。
+            {
+                const QByteArray modC(40 * 1024, 'u'), modD(80 * 1024, 'v');
+                server.setBody(QStringLiteral("/file/mod-c"), modC);
+                server.setBody(QStringLiteral("/hold/mod-d"), modD);
+                QTemporaryDir packDir;
+                const QString manifestPath = packDir.filePath(QStringLiteral("modrinth.index.json"));
+                const QString zipPath = packDir.filePath(QStringLiteral("oneclick.mrpack"));
+                const auto packFile = [&server](const QString &target, const QString &path, const QByteArray &body) {
+                    return QJsonObject{{QStringLiteral("path"), target},
+                                       {QStringLiteral("hashes"), QJsonObject{{QStringLiteral("sha1"), sha1Of(body)}}},
+                                       {QStringLiteral("downloads"), QJsonArray{server.url(path)}},
+                                       {QStringLiteral("fileSize"), qint64(body.size())}};
+                };
+                writeFileAt(manifestPath,
+                            QJsonDocument(QJsonObject{
+                                              {QStringLiteral("formatVersion"), 1},
+                                              {QStringLiteral("game"), QStringLiteral("minecraft")},
+                                              {QStringLiteral("versionId"), QStringLiteral("1")},
+                                              {QStringLiteral("name"), QStringLiteral("One click pack")},
+                                              {QStringLiteral("dependencies"),
+                                               QJsonObject{{QStringLiteral("minecraft"), packVersion}}},
+                                              {QStringLiteral("files"),
+                                               QJsonArray{packFile(QStringLiteral("mods/c.jar"), QStringLiteral("/file/mod-c"), modC),
+                                                          packFile(QStringLiteral("mods/d.jar"), QStringLiteral("/hold/mod-d"), modD)}}})
+                                .toJson());
+                QString zipError;
+                const bool zipped =
+                    ZipUtil::createZip(zipPath, {{QStringLiteral("modrinth.index.json"), manifestPath}}, &zipError);
+                check(zipped, "T45.7 前提：测试用 .mrpack 打出来了", zipError);
+                const QByteArray packBytes = readAllOf(zipPath);
+                server.setBody(QStringLiteral("/file/oneclick-pack"), packBytes);
+                const QString name = QStringLiteral("q-oneclick");
+                const QString label = QStringLiteral("q-oneclick 1.0");
+                const QString cacheDir = QDir(root).filePath(QStringLiteral("q-modpack-cache"));
+                QDir().mkpath(cacheDir);
+                const QString modCPath = QDir(AppPaths::versionDir(name)).filePath(QStringLiteral("mods/c.jar"));
+                const bool queued = zipped && installer->enqueueFilesForTest(
+                    cacheDir, label, {resourceFile(QStringLiteral("/file/oneclick-pack"), QStringLiteral("q-oneclick.mrpack"), packBytes)},
+                    name);
+                Tasks::TaskId id = Tasks::invalidTaskId();
+                const bool paused = queued &&
+                                    pauseHalfway([&] { return taskTargeting(name); },
+                                                 [&] { return fileReady(modCPath, modC) &&
+                                                              server.hits(QStringLiteral("/hold/mod-d")) >= 1; },
+                                                 &id);
+                check(paused, "T45.7 一键安装下完 .mrpack、导入到一半（c 下好、d 挂在半路），暂停");
+                if (paused) {
+                    yieldTo(id, QStringLiteral("q-res-f"), QStringLiteral("/file/res-c"), bodyC, QStringLiteral("T45.7"));
+                    check(!versions->isModpackImporting(), "T45.7 让位后数据层的整合包导入已收起");
+                    // 收尾时「一键安装」会选中新实例；先选上别的，看它是不是仍按一键那一单收。
+                    QComboBox *combo = window.ui()->getInstalledVersionCombo();
+                    const int otherIndex = combo != nullptr ? combo->findData(QStringLiteral("q-named")) : -1;
+                    if (otherIndex >= 0) combo->setCurrentIndex(otherIndex);
+                    // 排在后面那批的「下载完成」先收掉，再开始数继续之后的框。
+                    pumpUntil([] { return currentPrompt() == nullptr; }, 2000);
+                    const qsizetype shownAtResume = answerer.count();
+                    if (resumeAndFinish(id, QStringLiteral("T45.7"))) {
+                        pumpUntil([&] { return answerer.since(shownAtResume).contains(QStringLiteral("整合包已安装")); }, 5000);
+                        check(answerer.since(shownAtResume) == QStringList{QStringLiteral("整合包已安装")},
+                              "★ T45.7 继续后收尾只弹一次「整合包已安装」，和没让位过一样",
+                              answerer.since(shownAtResume).join(QStringLiteral(" / ")));
+                        check(otherIndex >= 0 && combo->currentData().toString() == name,
+                              "★ T45.7 一键安装标记没被让位吃掉：收尾照样选中新实例",
+                              combo != nullptr ? combo->currentData().toString() : QString());
+                        check(server.hits(QStringLiteral("/file/oneclick-pack")) == 1 &&
+                                  server.hits(QStringLiteral("/file/mod-c")) == 1 &&
+                                  readAllOf(QDir(AppPaths::versionDir(name)).filePath(QStringLiteral("mods/d.jar"))) == modD,
+                              "★ T45.7 继续时 .mrpack 与已下好的模组都不再请求，没下完的补齐",
+                              QString::number(server.hits(QStringLiteral("/file/oneclick-pack"))) + QStringLiteral(" / ") +
+                                  QString::number(server.hits(QStringLiteral("/file/mod-c"))));
+                    }
+                }
+            }
+
+            // ---- T45.8 启动前补全让位（LaunchController::verifyStartupFiles） ----
+            //
+            // 一批资源暂停着占住下载器时点「启动」：缺了库的实例要先补全。暂停的那批让位，补全
+            // 照常跑完，不再说「已有下载或安装任务正在进行」；那一批之后继续照样跑完。
+            // 启动本身停在 Java 那一步（实例钉了一个不存在的 Java），不起进程、不联网。
+            {
+                const QString name = QStringLiteral("q-named");
+                const QString libPath = QDir(root).filePath(QStringLiteral("libraries/q/lib/1/lib-1.jar"));
+                const QByteArray bodyG(64 * 1024, 'g'), bodyH(64 * 1024, 'h');
+                server.setBody(QStringLiteral("/file/res-g"), bodyG);
+                server.setBody(QStringLiteral("/hold/res-h"), bodyH);
+                const QString label = QStringLiteral("q-res-launch");
+                const QString gPath = QDir(resourceDir).filePath(QStringLiteral("g.bin"));
+                check(installer->enqueueFilesForTest(
+                          resourceDir, label,
+                          {resourceFile(QStringLiteral("/file/res-g"), QStringLiteral("g.bin"), bodyG),
+                           resourceFile(QStringLiteral("/hold/res-h"), QStringLiteral("h.bin"), bodyH)}),
+                      "T45.8 一批资源入队");
+                Tasks::TaskId id = Tasks::invalidTaskId();
+                const bool paused = pauseHalfway([&] { return taskTitled(label); },
+                                                 [&] { return fileReady(gPath, bodyG) &&
+                                                              server.hits(QStringLiteral("/hold/res-h")) >= 1; },
+                                                 &id);
+                check(paused, "T45.8 这一批下到一半，暂停（占着下载器）");
+                QString offlineError;
+                const bool offline = AccountStore::addOffline(QStringLiteral("mwcheck"), &offlineError);
+                check(offline, "T45.8 前提：当前身份是离线账号（启动那条路不要凭据）", offlineError);
+                const QString metaPath = QDir(AppPaths::versionDir(name)).filePath(QStringLiteral("wtfml.meta"));
+                QJsonObject meta = QJsonDocument::fromJson(readAllOf(metaPath)).object();
+                meta.insert(QStringLiteral("javaPath"), QStringLiteral("C:/没有这个目录/java.exe"));
+                writeFileAt(metaPath, QJsonDocument(meta).toJson());
+                QComboBox *combo = window.ui()->getInstalledVersionCombo();
+                const int index = combo != nullptr ? combo->findData(name) : -1;
+                if (index >= 0) combo->setCurrentIndex(index);
+                const bool removed = QFile::remove(libPath);
+                check(index >= 0 && removed, "T45.8 前提：选中 q-named，并删掉它的一个库文件");
+                if (paused && offline && index >= 0 && removed) {
+                    const int libHitsBefore = server.hits(QStringLiteral("/file/lib-named"));
+                    const QStringList logBefore = messagesSnapshot();
+                    const int busyBefore = countOccurrences(logBefore, QStringLiteral("已有下载或安装任务正在进行"));
+                    const int cancelBefore = countOccurrences(logBefore, QStringLiteral("已由用户取消"));
+                    const qsizetype shownBefore = answerer.count();
+                    QMetaObject::invokeMethod(&window, "onStartButtonClicked", Qt::DirectConnection);
+                    QApplication::processEvents();
+                    const QStringList logAfter = messagesSnapshot();
+                    const QStringList shown = answerer.since(shownBefore);
+                    check(queue->isParked(id) && stateOf(id) == Tasks::TaskState::Paused,
+                          "★ T45.8 启动前补全时暂停的那一批让出下载队列，行仍是「已暂停」",
+                          tasks->snapshot(id).detail);
+                    check(fileReady(libPath, libBody) &&
+                              server.hits(QStringLiteral("/file/lib-named")) == libHitsBefore + 1,
+                          "★ T45.8 补全照常跑完：缺的库补回来了", shown.join(QStringLiteral(" / ")));
+                    check(countOccurrences(logAfter, QStringLiteral("已有下载或安装任务正在进行")) == busyBefore &&
+                              !g_modalText.contains(QStringLiteral("已有下载或安装任务正在进行")),
+                          "★ T45.8 没有因为暂停的那一批而拒绝补全", shown.join(QStringLiteral(" / ")));
+                    check(countOccurrences(logAfter, QStringLiteral("已由用户取消")) == cancelBefore,
+                          "★ T45.8 让位不记成用户取消");
+                    resumeAndFinish(id, QStringLiteral("T45.8"));
+                    check(readAllOf(QDir(resourceDir).filePath(QStringLiteral("h.bin"))) == bodyH &&
+                              server.hits(QStringLiteral("/file/res-g")) == 1,
+                          "★ T45.8 继续后那一批跑完，已下好的文件不再请求",
+                          QString::number(server.hits(QStringLiteral("/file/res-g"))));
                 }
             }
 

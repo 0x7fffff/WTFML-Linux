@@ -878,6 +878,46 @@ int runDownloadBatchChecks(QApplication &app) {
             QObject::disconnect(observe);
             holdSecond = holdBefore;
         }
+        // 让位后重启（#355）：卸下的批次把恢复记录留在盘上。下次启动时恢复控制器拿这份记录交给
+        // 新的下载器（restoreBatch）—— 已经下好的那个文件不再请求，只补没下完的那个。
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("让位后重启"));
+            const auto first = root + "/mods/yield-a.bin", second = root + "/mods/yield-b.bin";
+            const auto holdUrl = QString(url).replace("/file?", "/hold-yield?");
+            expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "yield-restart",
+                       {{url, "yield-a.bin", sha1, payload.size(), {}}, {holdUrl, "yield-b.bin", sha1, payload.size(), {}}}) &&
+                   wait([&] { return QFileInfo(first).size() == payload.size() && requestPaths.contains("/hold-yield") &&
+                                     controller.owns(id) && manager.downloads()->canPauseBatch(); }) &&
+                   controller.pause(id) && wait([&] { return manager.downloads()->pausedBatchQuiescent(); }) &&
+                   controller.canPark(id),
+                "resource batch paused halfway can be parked");
+            activity.tasks()->holdTerminal(id, true);
+            expect(controller.park(id) && manager.suspendPausedBatch(QStringLiteral("已暂停，并让出下载队列。")) &&
+                       !manager.isDownloading() && !manager.downloads()->isBusy() && controller.owns(id),
+                   "parked resource batch leaves the downloader idle and keeps its recovery record");
+            QString receiptPath;
+            for (const auto &name : QDir(root + "/download-batches").entryList({"*.receipt"}, QDir::Files)) {
+                DownloadCheckpoint saved;
+                if (saved.load(root + "/download-batches/" + name) &&
+                    saved.context.value("task").toString() == QString::number(id)) {
+                    receiptPath = root + "/download-batches/" + name;
+                }
+                saved.lock.reset();
+            }
+            expect(!receiptPath.isEmpty(), "the parked batch's receipt stays on disk after yielding");
+            holdSecond = false;
+            const auto firstRequests = requestPaths.count("/file"), secondRequests = requestPaths.count("/hold-yield");
+            DownloadManager restarted; restarted.setSegmentedDownloadEnabled(false);
+            QString problem;
+            expect(!receiptPath.isEmpty() && restarted.restoreBatch(receiptPath, &problem) &&
+                       wait([&] { return !restarted.isBusy(); }) && read(second) == payload && read(first) == payload &&
+                       requestPaths.count("/file") == firstRequests && requestPaths.count("/hold-yield") == secondRequests + 1,
+                   "restoring the yielded receipt after a restart skips the finished file and fetches only the missing one");
+            restarted.forgetCheckpoint();
+            activity.tasks()->holdTerminal(id, false);
+            holdSecond = holdBefore;
+        }
         AppPaths::setMinecraftDir(previousRoot);
     }
     {
