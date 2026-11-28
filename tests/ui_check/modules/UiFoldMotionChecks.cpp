@@ -6,19 +6,24 @@
 // 参数 `--frames`：把逐帧数据整表印出来（调查用）。
 #include "Support.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "ResourceDetailPage.hpp"
 #include "SettingsPageParts.hpp"
 #include "ThemeAdvancedEditor.hpp"
+#include "VersionTreeDelegate.hpp"
 #include "WorldSettingsPage.hpp"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QEventLoop>
+#include <QImage>
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -296,6 +301,251 @@ int UiFoldMotionChecks(QApplication &app) {
         if (toggle != nullptr) checkFoldCardHover(QStringLiteral("实例设置·启动「高级选项」"), toggle);
         if (toggle != nullptr && body != nullptr)
             checkFold(QStringLiteral("实例设置·启动·高级选项"), toggle, body, nullptr, dump);
+    }
+
+    // ---- 树展开 / 收起：行尾字不跳、深色下无白底、顺滑过渡、动效关一步到位、懒加载不卡 ----
+    {
+        const Theme::Spec savedSpec = Theme::current();
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(app);
+
+        // 扫描图像中是否存在 20x20 连续近白块（Qt 原生 renderTreeToPixmapForAnimation 刷 palette().base() 会在深色底上产生亮块；
+        // 深色主题正文笔画很细，不会形成实心 20x20 近白块）。
+        const auto hasNearWhiteBlock = [](const QImage &src) {
+            const int block = 20;
+            if (src.width() < block || src.height() < block) return false;
+            const QImage img = (src.format() == QImage::Format_RGB32 ||
+                                src.format() == QImage::Format_ARGB32 ||
+                                src.format() == QImage::Format_ARGB32_Premultiplied)
+                                   ? src
+                                   : src.convertToFormat(QImage::Format_ARGB32);
+            for (int y = 0; y + block <= img.height(); y += 6) {
+                for (int x = 0; x + block <= img.width(); x += 6) {
+                    int nearWhite = 0;
+                    for (int dy = 0; dy < block; ++dy) {
+                        const auto *line = reinterpret_cast<const QRgb *>(img.constScanLine(y + dy));
+                        for (int dx = 0; dx < block; ++dx) {
+                            const QRgb px = line[x + dx];
+                            if (qRed(px) >= 225 && qGreen(px) >= 225 && qBlue(px) >= 225) ++nearWhite;
+                        }
+                    }
+                    if (nearWhite * 5 >= block * block * 4) return true;
+                }
+            }
+            return false;
+        };
+
+        const auto grabViewport = [](QWidget &win, QWidget *vp) {
+            const QImage shot = win.grab().toImage();
+            const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
+            const QPoint topLeft = vp->mapTo(&win, QPoint(0, 0));
+            const QRect devRect(qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr),
+                                qRound(vp->width() * dpr), qRound(vp->height() * dpr));
+            return shot.copy(devRect.intersected(shot.rect()));
+        };
+
+        QMainWindow win;
+        MainWindowUI ui(&win);
+        win.resize(1040, 640);
+        win.show();
+        wait(60);
+
+        // 1) 资源详情页版本分组：有无滚动条行尾「展开 / 收起」x 不变 + 深色下展开/收起过渡无白底 + 动效关一步到位
+        {
+            ResourceDetailPage detail;
+            ResourceDetail::Header hdr;
+            hdr.title = QStringLiteral("Better MC [FABRIC]");
+            detail.setHeader(hdr);
+            ResourceDetail::Group g1;
+            g1.title = QStringLiteral("Fabric 1.20.1");
+            g1.expanded = false;
+            for (int i = 0; i < 16; ++i) {
+                ResourceDetail::Row r;
+                r.key = QStringLiteral("v%1").arg(i);
+                r.title = QStringLiteral("v%1").arg(40 - i);
+                r.subText = QStringLiteral("Fabric, BMC2 1.20.1");
+                r.channel = 0;
+                g1.rows.append(r);
+            }
+            ResourceDetail::Group g2;
+            g2.title = QStringLiteral("Fabric 1.21.1");
+            g2.expanded = false;
+            ResourceDetail::Row r2;
+            r2.key = QStringLiteral("v21");
+            r2.title = QStringLiteral("v1");
+            r2.subText = QStringLiteral("Fabric 1.21.1");
+            g2.rows.append(r2);
+            detail.setGroups({g1, g2});
+
+            Anim::setEnabled(false);
+            ui.overlay()->showPage(&detail, hdr.title);
+            wait(40);
+            QTreeWidget *list = detail.versionList();
+            QTreeWidgetItem *group0 = list != nullptr ? list->topLevelItem(0) : nullptr;
+            check(list != nullptr && group0 != nullptr && Anim::hasExpansionAnimation(list) && !list->isAnimated(),
+                  QStringLiteral("资源详情页版本树：已挂载自绘展开动效并关闭 Qt 原生动画"));
+            if (list != nullptr && group0 != nullptr) {
+                const bool idleBefore = list->verticalScrollBar()->maximum() <= list->verticalScrollBar()->minimum();
+                const int xCollapsed = VersionTreeDelegate::arrowRect(list->visualItemRect(group0)).x();
+                group0->setExpanded(true);
+                QApplication::processEvents();
+                const bool scrollableAfter = list->verticalScrollBar()->maximum() > list->verticalScrollBar()->minimum();
+                const int xExpanded = VersionTreeDelegate::arrowRect(list->visualItemRect(group0)).x();
+                auto *offCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                check(offCurtain == nullptr || !offCurtain->isVisible(),
+                      QStringLiteral("资源详情页版本树：动效关时展开一步到位，不建展开幕布"));
+                check(idleBefore && scrollableAfter && xCollapsed == xExpanded,
+                      QStringLiteral("资源详情页版本树：收起无滚动条与展开出滚动条时，行尾「展开/收起」x 坐标严格不变"),
+                      QStringLiteral("idleBefore=%1 scrollableAfter=%2 x: %3 -> %4")
+                          .arg(idleBefore ? 1 : 0).arg(scrollableAfter ? 1 : 0).arg(xCollapsed).arg(xExpanded));
+
+                // 深色主题开动效：收起 → 展开 → 收起，各采多帧验证过渡存在且无近白块。
+                group0->setExpanded(false);
+                QApplication::processEvents();
+                Anim::setEnabled(true);
+                for (const bool open : {true, false}) {
+                    int curtainFrames = 0;
+                    int whiteFrames = 0;
+                    group0->setExpanded(open);
+                    QElapsedTimer clock;
+                    clock.start();
+                    while (clock.elapsed() < 340) {
+                        wait(14);
+                        auto *curtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                        if (curtain != nullptr && curtain->isVisible()) {
+                            ++curtainFrames;
+                            if (hasNearWhiteBlock(grabViewport(win, list->viewport()))) ++whiteFrames;
+                        } else if (clock.elapsed() > 60) {
+                            break;
+                        }
+                    }
+                    auto *afterCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                    const QString dir = open ? QStringLiteral("展开") : QStringLiteral("收起");
+                    check(curtainFrames >= 2,
+                          QStringLiteral("资源详情页版本树 %1：存在平滑过渡中间帧").arg(dir),
+                          QStringLiteral("采样到 %1 帧").arg(curtainFrames));
+                    check(whiteFrames == 0,
+                          QStringLiteral("资源详情页版本树 %1：深色主题过渡帧内不出现大块近白底").arg(dir),
+                          QStringLiteral("白块帧 %1").arg(whiteFrames));
+                    check(group0->isExpanded() == open && (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                          QStringLiteral("资源详情页版本树 %1：终态正确且展开幕布收起").arg(dir));
+                }
+                Anim::setEnabled(false);
+            }
+            ui.overlay()->closeOverlay();
+            wait(30);
+        }
+
+        // 2) 下载页版本树 & 资源树（含懒加载）：行尾 x 不跳 + 懒加载延迟插行不卡住
+        {
+            Anim::setEnabled(false);
+            ui.getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
+            wait(30);
+            if (QTreeWidget *vtree = ui.getVersionTree()) {
+                vtree->clear();
+                auto *cat = new QTreeWidgetItem(vtree);
+                cat->setText(0, QStringLiteral("正式版"));
+                for (int i = 0; i < 20; ++i) {
+                    auto *v = new QTreeWidgetItem(cat);
+                    v->setText(0, QStringLiteral("1.20.%1").arg(i));
+                }
+                cat->setExpanded(false);
+                QApplication::processEvents();
+                const int xBefore = VersionTreeDelegate::arrowRect(vtree->visualItemRect(cat)).x();
+                cat->setExpanded(true);
+                QApplication::processEvents();
+                const int xAfter = VersionTreeDelegate::arrowRect(vtree->visualItemRect(cat)).x();
+                check(xBefore == xAfter,
+                      QStringLiteral("下载页版本树：展开出现纵向滚动条前后，行尾「展开/收起」x 坐标不变"),
+                      QStringLiteral("x: %1 -> %2").arg(xBefore).arg(xAfter));
+
+                // 同一轮事件里批量展开 10 个组：跳过批量动画（本轮结束后无幕布），但全部组均已展开且行尾不跳；
+                // 下一轮再单独切换一个组，展开/收起幕布恢复生效。
+                vtree->clear();
+                for (int g = 0; g < 10; ++g) {
+                    auto *grp = new QTreeWidgetItem(vtree);
+                    grp->setText(0, QStringLiteral("分组 %1").arg(g));
+                    for (int k = 0; k < 3; ++k) {
+                        auto *child = new QTreeWidgetItem(grp);
+                        child->setText(0, QStringLiteral("1.%1.%2").arg(g).arg(k));
+                    }
+                    grp->setExpanded(false);
+                }
+                QApplication::processEvents();
+                QTreeWidgetItem *firstGroup = vtree->topLevelItem(0);
+                const int batchXBefore = VersionTreeDelegate::arrowRect(vtree->visualItemRect(firstGroup)).x();
+                Anim::setEnabled(true);
+                for (int g = 0; g < 10; ++g) {
+                    vtree->topLevelItem(g)->setExpanded(true);
+                }
+                wait(30);
+                auto *batchCurtain = vtree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                int expandedCount = 0;
+                for (int g = 0; g < 10; ++g) {
+                    if (vtree->topLevelItem(g)->isExpanded()) ++expandedCount;
+                }
+                const int batchXAfter = VersionTreeDelegate::arrowRect(vtree->visualItemRect(firstGroup)).x();
+                check(batchCurtain == nullptr || !batchCurtain->isVisible(),
+                      QStringLiteral("下载页版本树：同一轮批量展开 10 组后幕布不可见（不逐组截屏播动画）"));
+                check(expandedCount == 10 && batchXBefore == batchXAfter,
+                      QStringLiteral("下载页版本树：批量展开 10 组全部生效且行尾「展开/收起」x 不变"),
+                      QStringLiteral("expanded=%1 x: %2 -> %3").arg(expandedCount).arg(batchXBefore).arg(batchXAfter));
+
+                vtree->scrollToItem(firstGroup);
+                QApplication::processEvents();
+                firstGroup->setExpanded(false);
+                wait(14);
+                auto *singleCurtain = vtree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                const bool singleAnimated = singleCurtain != nullptr && singleCurtain->isVisible();
+                wait(260);
+                check(singleAnimated,
+                      QStringLiteral("下载页版本树：批量展开结束后再单独收起/展开一个组，动效幕布仍正常生效"));
+                Anim::setEnabled(false);
+            }
+
+            if (QTreeWidget *rtree = ui.getDownloadResourceTree(QStringLiteral("mod"))) {
+                const int modRow = MainWindowUI::downloadCategoryKeys().indexOf(QStringLiteral("mod"));
+                if (modRow >= 0 && ui.getDownloadCategoryList() != nullptr) {
+                    ui.getDownloadCategoryList()->setCurrentRow(modRow);
+                }
+                wait(30);
+                rtree->clear();
+                auto *res = new QTreeWidgetItem(rtree);
+                res->setText(0, QStringLiteral("Sodium"));
+                auto *mc1 = new QTreeWidgetItem(res);
+                mc1->setText(0, QStringLiteral("1.21.1"));
+                auto *mc2 = new QTreeWidgetItem(res);
+                mc2->setText(0, QStringLiteral("1.20.1"));
+                res->setExpanded(true);
+                QApplication::processEvents();
+
+                const int xBefore = VersionTreeDelegate::arrowRect(rtree->visualItemRect(mc1)).x();
+                Anim::setEnabled(true);
+                // 模拟第 2 层懒加载：先以 0 子行展开、同轮插入占位行，延迟 50ms 后替换为 12 条版本行。
+                mc1->setExpanded(true);
+                auto *loading = new QTreeWidgetItem(mc1);
+                loading->setText(0, QStringLiteral("正在获取…"));
+                wait(50);
+                while (mc1->childCount() > 0) delete mc1->takeChild(0);
+                for (int i = 0; i < 12; ++i) {
+                    auto *file = new QTreeWidgetItem(mc1);
+                    file->setText(0, QStringLiteral("sodium-0.6.%1.jar").arg(i));
+                }
+                wait(360);
+                auto *afterCurtain = rtree->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                const int xAfter = VersionTreeDelegate::arrowRect(rtree->visualItemRect(mc1)).x();
+                check(mc1->isExpanded() && mc1->childCount() == 12 &&
+                          (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                      QStringLiteral("下载页资源树第 2 层懒加载：子行晚到不卡住，终态完整且幕布收起"));
+                check(xBefore == xAfter,
+                      QStringLiteral("下载页资源树：懒加载撑出纵向滚动条后，行尾「展开/收起」x 坐标不变"),
+                      QStringLiteral("x: %1 -> %2").arg(xBefore).arg(xAfter));
+            }
+        }
+
+        Theme::setSpec(savedSpec);
+        Theme::apply(app);
+        Anim::setEnabled(true);
     }
     return 0;
 }

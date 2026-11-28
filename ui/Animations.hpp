@@ -11,8 +11,8 @@
  * 改，而且漏一处就是"有些按钮按下去没反应"）。
  * 2. **切换页面**（`pageAppear()` / `overlayAppear()`）：新那一页淡进来，顺带从下面抬
  * 一小段。
- * 3. **展开/折叠**（`animateExpansion()`）：`QTreeView::setAnimated(true)`，交给 Qt 自己
- * 放那一段动画。
+ * 3. **展开/折叠**（`animateExpansion()`）：关闭 Qt 自带会填 `palette().base()` 的展开动画，
+ * 改由本层在视口上用无底幕布平滑揭开/收起子行、推动下方行。
  * 4. **这一行是新来的**（`rowAppear()`）：同页里列表变了一趟（筛一下、禁一个）时，
  * **只有新冒出来的那几行**淡进来 —— 整页**不**重播。
  * 5. **进度条追值**（`smoothProgress()`）：把一格一格的下载进度追成连续的；真数字倒退、
@@ -72,6 +72,10 @@ constexpr int overlayMs() { return 250; }
 constexpr int panelMs() { return 250; }
 /// 收起 / 退出那一类转场：比展开短一点，避免"关个东西还要等 250 ms"。
 constexpr int exitMs() { return 200; }
+/// 树节点展开那一下（毫秒）。
+constexpr int expandMs() { return 200; }
+/// 树节点收起那一下（毫秒）：比展开略短，收得干脆。
+constexpr int collapseMs() { return 180; }
 /// 滚动条**冒出来**那一下。
 /// 和换页同一个量级 —— 它得跟页面那一下一起收住，单独更快或更慢都会看成"两件事"。
 constexpr int scrollBarMs() { return 180; }
@@ -219,8 +223,11 @@ void layoutTransition(QWidget *surface, const std::function<void()> &change,
 void cancelLayoutTransition(QWidget *surface);
 
 /// 展开/折叠动画。**唯一出处**：所有会展开折叠的树/表都在自己搭好之后调它一次。
-/// 关掉动效时它把这一位关回去（等于回到 Qt 的出厂行为：瞬间展开）。
+/// 关掉 Qt 自带会刷 `palette().base()` 露白底的动画，挂上本层自绘的透明底展开/收起动效；
+/// 关掉动效总开关时瞬间展开/收起，不创建幕布。
 void animateExpansion(QTreeView *view);
+/// 是否已通过 `animateExpansion()` 挂载自绘展开/折叠动效。
+bool hasExpansionAnimation(const QTreeView *view);
 
 /// 底栏那两块上拉面板：从落点下面 `panelSlideDistance()` 滑上来。
 /// 调用方先把面板 `show()` 出来（顺序见 `BottomBarPanel::popUp()`）。

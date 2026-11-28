@@ -100,6 +100,8 @@ GroupDialog::GroupDialog(const QList<Group> &groups, const QHash<QString, int> &
         // 文件头）。代理只管画，认下那一下的是 GroupDialog::eventFilter() —— 挂的是**视口**，
         // 因为鼠标事件是按光标位置投给最上面那个孩子的（挂在表上收不到）。
         m_groupList->setItemDelegate(new GroupListDelegate(m_groupList));
+        m_groupList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        Theme::applyViewportScrollGutter(m_groupList);
         m_groupList->viewport()->installEventFilter(this);
         layout->addWidget(m_groupList, 1);
         layout->addWidget(caption(tr("使用行尾箭头调整顺序；按住 Shift 可直接移至最上 / 最下。"), groupBox));

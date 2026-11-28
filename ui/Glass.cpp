@@ -538,6 +538,18 @@ void Backdrop::setHeroCovered(bool covered) {
     noteHeroShown();
 }
 
+void Backdrop::snapHeroToTarget() {
+    m_heroFade->stop();
+    const bool shown = heroShown();
+    m_heroWasShown = shown;
+    const qreal target = shown ? 1.0 : 0.0;
+    if (!qFuzzyCompare(m_heroOpacity, target)) {
+        m_heroOpacity = target;
+        update();
+        emit heroOpacityChanged(m_heroOpacity);
+    }
+}
+
 void Backdrop::noteHeroShown() {
     const bool shown = heroShown();
     if (shown == m_heroWasShown) return;

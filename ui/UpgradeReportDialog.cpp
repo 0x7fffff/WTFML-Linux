@@ -19,6 +19,7 @@
 
 #include <utility>
 
+#include "Animations.hpp"
 #include "Theme.hpp"
 
 QString UpgradeReportDialog::searchName() { return QStringLiteral("upgradeReportSearch"); }
@@ -63,6 +64,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     m_tree->setFrameShape(QFrame::NoFrame);  // 不描框：列表那块淡底自己就是边界
     m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_tree->header()->setStretchLastSection(true);
+    Anim::animateExpansion(m_tree);
     root->addWidget(m_tree, 1);
 
     m_summary = new QLabel(this);
