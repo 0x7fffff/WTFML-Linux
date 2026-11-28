@@ -225,11 +225,10 @@ int UiInstanceGroupingChecks(MainWindowUI &ui, QTreeWidget * &instanceList) {
             // 反面：光标**不在**这一行上时，齿轮那一格一个像素的墨都没有 —— 这就是用户那份
             // 改版文档点名的"分组齿轮只在悬停时出现"。少了这一条，上面那条哨兵在"齿轮常显"
             // 的那一版上也照样绿：它只证明"量法有效"，不证明"只在悬停时才画"。
-            // 挪出去用的是把光标发到**视口外面**那一发（和上面 R 节那个刷新圈探针逐字一样）。
+            // 挪出去发的是真鼠标离开视口时视图收到的那个 Leave。别拿"视口外坐标的 MouseMove"代替：
+            // 逐像素滚 + 统一行高时 Qt 的 indexAt() 把 y=-6 除成第 0 行（-6 / 行高 = 0），悬停挪不走。
             {
-                QMouseEvent leave(QEvent::MouseMove, QPointF(QPoint(2, -6)),
-                                  QPointF(paintProbe.viewport()->mapToGlobal(QPoint(2, -6))),
-                                  Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                QEvent leave(QEvent::Leave);
                 QApplication::sendEvent(paintProbe.viewport(), &leave);
                 QApplication::processEvents();
                 const QImage plainShot = captureWidget(paintProbe.viewport());
