@@ -160,7 +160,7 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     if (!entry.installed) {
         kind = ListRowDelegate::LaunchKind::Repair;
         text = MainWindowUI::serverRepairText();
-        launchTip = MainWindow::tr("实例尚未安装完成。请选择补装以下载缺失文件。");
+        launchTip = MainWindow::tr("实例尚未安装完成。请点击「修复」下载缺失的文件。");
     } else if (running) {
         const bool stopping = status == ServerModel::Status::Stopping;
         kind = stopping ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Stop;
@@ -597,6 +597,7 @@ void MainWindow::createServerFromNewServerPage() {
     // 「Fabric API」那一行（#167），判法和安装页那一行同一套：列表没回来先问一句；
     // 选了一版就随这一趟一起下进 mods/，并记进这个服务端的记录（「修复」时照它补上）。
     QList<VersionManager::ResourceFile> instanceFiles;
+    QString fabricApiLog;  // 建成之后再写：建不成时日志不该先说「要装」
     if (info.flavorKnown && info.flavor == ServerInstall::Flavor::Fabric && m_serverVersionPicker != nullptr &&
         !m_newServerPage->fabricApiDeclined()) {
         if (m_serverVersionPicker->fabricApiState() == ServerVersionPicker::FabricApiState::Fetching) {
@@ -613,7 +614,7 @@ void MainWindow::createServerFromNewServerPage() {
                 return;
             }
             instanceFiles.append(file);
-            appendLog(tr("将同时安装 Fabric API %1。").arg(FabricApi::displayVersion(choice->versionNumber)));
+            fabricApiLog = tr("将同时安装 Fabric API %1。").arg(FabricApi::displayVersion(choice->versionNumber));
         }
     }
     info.instanceFiles = VersionManager::instanceFilesToJson(instanceFiles);
@@ -622,6 +623,7 @@ void MainWindow::createServerFromNewServerPage() {
         InlineMessage::critical(m_ui->overlay(), tr("无法创建此服务端"), problem);
         return;
     }
+    if (!fabricApiLog.isEmpty()) appendLog(fabricApiLog);
     // 建好了：表单那一层退回去（下次进来从版本列表开始），并切到「管理 → 服务端」——
     // 用户刚建的那一行就在那儿。
     leaveNewServerPage();

@@ -9,6 +9,10 @@
 #include "server/ServerModel.hpp"
 #include "server/ServerRegistry.hpp"
 #include "server/ServerRun.hpp"
+#include "manage/VersionManager.hpp"
+#include "util/AppPaths.hpp"
+#include <QDir>
+#include <QFileInfo>
 
 #include <QAction>
 #include <QMenu>
@@ -39,13 +43,28 @@ void ServerMenuController::showFor(const QString &serverId, const QPoint &global
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
 
+    // 记录里随它装的附带文件（如 Fabric API，#167）没下成：服务端能启动，但仍要给「修复」
+    // 补装（下载失败那句话就指向这一项）。mods/ 里另有一份 fabric-api* 的就不算缺。
+    const auto attachedMissing = [&serverId] {
+        QList<VersionManager::ResourceFile> files;
+        if (!VersionManager::instanceFilesFromJson(ServerRegistry::readMeta(serverId).instanceFiles, &files))
+            return false;
+        const QDir mods(AppPaths::serverDir(serverId) + QStringLiteral("/mods"));
+        if (!mods.entryList({QStringLiteral("fabric-api*.jar"), QStringLiteral("fabric-api*.jar.disabled")},
+                            QDir::Files | QDir::Hidden).isEmpty())
+            return false;
+        for (const VersionManager::ResourceFile &file : files)
+            if (!QFileInfo::exists(mods.filePath(file.filename))) return true;
+        return false;
+    };
+
     QMenu menu(&m_owner);
     for (int i = 0; i < MainWindowUI::serverMenuActionCount(); ++i) {
         const auto action = static_cast<MainWindowUI::ServerMenuAction>(i);
         // 用不上的那几项**不摆**（而不是摆一颗灰的）：
-        // 装好了就没有「修复」；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
+        // 装好了就没有「修复」（附带文件有缺的除外）；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
         // 比不摆它更容易让人以为界面坏了。
-        if (action == MainWindowUI::ServerMenuAction::Repair && entry.installed) {
+        if (action == MainWindowUI::ServerMenuAction::Repair && entry.installed && !attachedMissing()) {
             continue;
         }
         if (action == MainWindowUI::ServerMenuAction::ForceKill && !running) {

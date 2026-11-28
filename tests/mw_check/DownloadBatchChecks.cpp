@@ -474,8 +474,8 @@ int runDownloadBatchChecks(QApplication &app) {
                 file.title = QStringLiteral("Fabric API");
                 return file;
             };
-            const QString failText =
-                QStringLiteral("Fabric API 下载失败。再次安装将继续未完成的部分，也可取消选择 Fabric API 后重试。");
+            const QString failText = QStringLiteral(
+                "Fabric API 下载失败，服务端本身已安装完成。如需补装 Fabric API，请在菜单中选择「修复（重新安装）」。");
             const QString apiStep = QStringLiteral("下载 Fabric API");
             const QString apiJar = QStringLiteral("fabric-api-0.119.4+1.20.1.jar");
             QStringList steps; int failedCell = -1; QString error;
@@ -506,7 +506,7 @@ int runDownloadBatchChecks(QApplication &app) {
 
             // FA10：附带文件 404 ⇒ 这一趟失败、文案是定稿那一句、失败记在 API 那一格。
             expect(!runServer("FaServerGone", {apiAt("/gone-fa-server", apiJar)}) && error.startsWith(failText),
-                "FA10 Fabric API 下载失败：安装失败，文案是定稿那一句");
+                "FA10 Fabric API 下载失败：安装失败，文案是服务端专用那一句（指向菜单「修复（重新安装）」）");
             expect(failedCell >= 0 && steps.value(failedCell) == apiStep,
                 "FA10 失败记在「下载 Fabric API」那一格，不记到服务端 jar 那一格上");
             // 服务端 jar 本身下好了 ⇒ 列表里算装好（能起）；API 由菜单「修复」再补（修复读记录判重）。

@@ -529,9 +529,11 @@ void ServerInstallController::onDownloadFinished(const QString &fileName, bool s
     m_batchOwned = false;
 
     if (!m_failedInstanceTitle.isEmpty()) {
-        // 和命名安装那一句同一份定稿（VersionManager 里附带文件失败那一段）。
-        QString problem = QCoreApplication::translate("ServerInstallController",
-                                                      "%1 下载失败。再次安装将继续未完成的部分，也可取消选择 %1 后重试。")
+        // 只有附带文件失败：服务端本身已装好、能启动；建好之后也没有地方「取消选择」，
+        // 所以指向菜单那一项（附带文件有缺时 ServerMenuController 照样摆出「修复」）。
+        QString problem = QCoreApplication::translate(
+                              "ServerInstallController",
+                              "%1 下载失败，服务端本身已安装完成。如需补装 %1，请在菜单中选择「修复（重新安装）」。")
                               .arg(m_failedInstanceTitle);
         if (!m_failedDownloadReason.isEmpty()) problem += QLatin1Char('\n') + m_failedDownloadReason;
         fail(problem);
