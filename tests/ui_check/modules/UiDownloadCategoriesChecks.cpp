@@ -431,6 +431,49 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                             .arg(headerRefresh->isHidden()));
         }
 
+        // 页头说明在每一类都收着（以前只有数据包那页多一行，换页时版面跳一下）；
+        // 数据包那句「放进 datapacks 文件夹」改在那一页筛选行右侧：单行、右对齐、省略号收尾、不撑高那一行。
+        {
+            const QStringList keys = MainWindowUI::downloadCategoryKeys();
+            QStackedWidget *stack = ui.getDownloadStack();
+            auto *subtitle = stack == nullptr ? nullptr
+                                              : stack->window()->findChild<QLabel *>(
+                                                    MainWindowUI::pageSubtitleName(QStringLiteral("download")));
+            QStringList shownOn;
+            for (int row = 0; row < keys.size(); ++row) {
+                ui.setDownloadHeaderRow(row);
+                if (subtitle != nullptr && !subtitle->isHidden()) shownOn << keys.value(row);
+            }
+            ui.setDownloadHeaderRow(MainWindowUI::downloadCategoryGameIndex());
+            check(subtitle != nullptr && shownOn.isEmpty(), "★ 下载页页头说明在每一类都不显示（各类页头一样高）",
+                  subtitle == nullptr ? QStringLiteral("<没找到页头说明>") : shownOn.join(QLatin1Char(',')));
+
+            const QList<QWidget *> hints =
+                stack == nullptr ? QList<QWidget *>()
+                                 : stack->findChildren<QWidget *>(MainWindowUI::downloadDatapackHintName());
+            const int datapackIndex = keys.indexOf(QStringLiteral("datapack"));
+            auto *hint = hints.size() == 1 ? qobject_cast<QLabel *>(hints.first()) : nullptr;
+            QComboBox *source = ui.getDownloadFilterSourceCombo(QStringLiteral("datapack"));
+            QWidget *datapackPage = stack == nullptr ? nullptr : stack->widget(datapackIndex);
+            check(hint != nullptr && datapackPage != nullptr && datapackPage->isAncestorOf(hint),
+                  "★ 数据包提示只有一处，在数据包页的筛选行里（别的分类没有）",
+                  QStringLiteral("找到 %1 处").arg(hints.size()));
+            if (hint != nullptr) {
+                check(hint->text() == MainWindowUI::downloadHeaderSubtitle(datapackIndex) &&
+                          hint->text().contains(QStringLiteral("datapacks")),
+                      "数据包提示文案沿用原句", hint->text());
+                check(!hint->wordWrap() && (hint->alignment() & Qt::AlignRight) &&
+                          hint->property("elideMode").toInt() == Qt::ElideRight &&
+                          hint->sizePolicy().horizontalPolicy() == QSizePolicy::Ignored,
+                      "数据包提示单行、右对齐、过长省略号收尾、只吃剩余宽度");
+                check(source != nullptr && hint->sizeHint().height() <= source->sizeHint().height(),
+                      "数据包提示不比同一行的下拉框高（不撑高筛选行）",
+                      QStringLiteral("hint.h=%1 combo.h=%2")
+                          .arg(hint->sizeHint().height())
+                          .arg(source == nullptr ? -1 : source->sizeHint().height()));
+            }
+        }
+
         // 「游戏」那页**不在**那几页里：它的形状是另外一套（版本树 + 安装页），
         // 所以按它的键去找搜索框/资源树必须都找不到。
         // NOTE: 不能断言"那一页上没有 QLineEdit" —— 它上面**有**一个（安装页那个实例名
