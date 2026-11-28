@@ -375,9 +375,11 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         choice = apiChoice();  // 重新检查重建了这张表，旧的那颗下拉已经没了
 
         // ---- T46.30 升级页目标栏那一格：新的在前、测试版标出来、默认最新正式版、末尾「不安装」 ----
-        check(pageDefault() && pageApi->itemText(0) == QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText()
-                  && pageApi->itemText(1) == QStringLiteral("0.119.4") && pageApi->itemText(2) == QStringLiteral("0.119.3")
-                  && pageApi->itemText(3) == MainWindowUI::fabricApiDeclinedText()
+        check(pageDefault()
+                  && pageApi->itemText(0) == QStringLiteral("Fabric API 0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText()
+                  && pageApi->itemText(1) == QStringLiteral("Fabric API 0.119.4")
+                  && pageApi->itemText(2) == QStringLiteral("Fabric API 0.119.3")
+                  && pageApi->itemText(3) == InstanceUpgradePage::fabricApiDeclinedItemText()
                   && pageApi->itemData(3, Qt::ToolTipRole).toString() == MainWindowUI::fabricApiDeclinedToolTip(),
               "★ T46.30 升级页「Fabric API」那一格：用评估层那份列表（没另发请求），默认最新正式版 0.119.4",
               pageApi != nullptr ? pageApi->currentText() : QString());

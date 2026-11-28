@@ -78,6 +78,9 @@ QString InstanceUpgradePage::targetLoaderVersionName() {
     return QStringLiteral("upgradeTargetLoaderVersion");
 }
 QString InstanceUpgradePage::fabricApiComboName() { return QStringLiteral("upgradeFabricApi"); }
+QString InstanceUpgradePage::fabricApiDeclinedItemText() {
+    return QCoreApplication::translate("InstanceUpgradePage", "不安装 Fabric API");
+}
 QString InstanceUpgradePage::instanceNameEditName() { return QStringLiteral("upgradeInstanceName"); }
 QString InstanceUpgradePage::categoryCheckName(const QString &categoryKey) {
     return QStringLiteral("upgradeCategory_%1").arg(categoryKey);
@@ -323,9 +326,11 @@ void InstanceUpgradePage::setFabricApiChoices(bool visible, const QStringList &l
         m_fabricApiLabels = labels;
         m_fabricApiStatus = status;
         m_fabricApi->clear();
-        for (int i = 0; i < labels.size(); ++i) m_fabricApi->addItem(labels.at(i), i);
+        // 名字和版本号都不翻译：直接拼，不走 tr。
+        for (int i = 0; i < labels.size(); ++i)
+            m_fabricApi->addItem(QStringLiteral("Fabric API ") + labels.at(i), i);  // i18n-ignore（专有名词 + 版本号）
         if (!labels.isEmpty()) {
-            m_fabricApi->addItem(MainWindowUI::fabricApiDeclinedText(), -1);
+            m_fabricApi->addItem(fabricApiDeclinedItemText(), -1);
             m_fabricApi->setItemData(m_fabricApi->count() - 1, MainWindowUI::fabricApiDeclinedToolTip(),
                                      Qt::ToolTipRole);
         }

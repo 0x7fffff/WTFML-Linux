@@ -151,8 +151,11 @@ int UiUpgradePageChecks(QApplication &app) {
             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
         page.setFabricApiChoices(true, labels, 1, QString());
         check(api->isVisibleTo(&page) && api->isEnabled() && api->count() == 4 && api->currentIndex() == 1
-                  && api->itemText(0).endsWith(MainWindowUI::loaderVersionBetaSubText())
-                  && api->itemText(3) == MainWindowUI::fabricApiDeclinedText()
+                  && api->itemText(0) == QStringLiteral("Fabric API 0.120.0-beta.1 ")
+                                             + MainWindowUI::loaderVersionBetaSubText()
+                  && api->itemText(1) == QStringLiteral("Fabric API 0.119.4")
+                  && api->itemText(3) == InstanceUpgradePage::fabricApiDeclinedItemText()
+                  && api->itemText(3) == QStringLiteral("不安装 Fabric API")
                   && api->itemData(3, Qt::ToolTipRole).toString() == MainWindowUI::fabricApiDeclinedToolTip()
                   && api->toolTip() == QStringLiteral("Fabric API") && chosenCount == 0,
               "★ UG12 有列表：露出、停在默认那一版（跳过测试版）、末尾「不安装」带依赖说明；摆的时候不发信号",
