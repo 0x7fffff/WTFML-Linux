@@ -20,6 +20,10 @@ QString serverRequestKey(const QString &gameVersion) {
     return QStringLiteral("server-") + requestKey(gameVersion);
 }
 
+QString upgradeRequestKey(const QString &gameVersion) {
+    return QStringLiteral("upgrade-") + requestKey(gameVersion);
+}
+
 int defaultVersionIndex(const QList<ResourceCatalog::VersionEntry> &versions) {
     for (int i = 0; i < versions.size(); ++i) {
         if (versions.at(i).versionType == QStringLiteral("release")) return i;

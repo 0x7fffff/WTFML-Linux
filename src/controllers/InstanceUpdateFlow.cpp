@@ -30,6 +30,7 @@
 #include "operations/UpgradeHistory.hpp"
 #include "operations/OperationReport.hpp"
 #include "presets/PresetModInstaller.hpp"
+#include "controllers/UpgradeAssessment.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -594,7 +595,10 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         wizard->setRunning(state->preparing || state->executing);
         stopQuery->setEnabled(dialog->property("upgradeAssessmentQuerying").toBool());
         const int kept = dialog->upgradeKeptMods().size();
-        const int replaced = dialog->upgradeReplaceMods().size();
+        // 新增的那一行（#167 Fabric API）不是「替换」，也不在「模组数」里（见 setUpgradeModChecks）。
+        const QStringList replacing = dialog->upgradeReplaceMods();
+        const int replaced =
+            int(replacing.size()) - (replacing.contains(UpgradeAssessment::fabricApiRowKey()) ? 1 : 0);
         const int pending = dialog->upgradePendingModCount();
         QString summaryText = QObject::tr("当前实例：%1\n目标：Minecraft %2 / %3 %4\n\n保留启用：%5　替换适配版：%6　禁用但保留文件：%7　待确认：%8\n\n%9\n\n存档跨版本后可能无法降级；执行前会检查磁盘空间。\n%11%10")
             .arg(state->source, state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion)
@@ -914,23 +918,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         const QString reportId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString stageDir = OperationReport::stagingDirectory(AppPaths::minecraftDir(), reportId);
         state->modStageDir = stageDir;
-        QList<Presets::ModReference> references;
+        // 新增的那一行（#167 Fabric API）排第一、锁定预览时那一版（见 replacementReferences）。
         QHash<QString, QVariantMap> selectedByProject;
-        for (const QString &file : replaceFiles) {
-            const QVariantMap info = replaceInfo.value(file).toMap();
-            const QString projectKey = info.value(QStringLiteral("projectKey")).toString();
-            if (projectKey.isEmpty() || info.value(QStringLiteral("platform")).toString().isEmpty()
-                || info.value(QStringLiteral("projectId")).toString().isEmpty()) {
-                completed(false, QObject::tr("「%1」的适配信息不完整，未开始替换。").arg(file));
-                return;
-            }
-            Presets::ModReference reference;
-            reference.platform = info.value(QStringLiteral("platform")).toString();
-            reference.projectId = info.value(QStringLiteral("projectId")).toString();
-            reference.name = info.value(QStringLiteral("title")).toString();
-            reference.required = true;
-            references.append(reference);
-            selectedByProject.insert(projectKey, info);
+        QString badFile;
+        const QList<Presets::ModReference> references = UpgradeAssessment::replacementReferences(
+            replaceFiles, replaceInfo, &selectedByProject, &badFile);
+        if (!badFile.isEmpty()) {
+            completed(false, QObject::tr("「%1」的适配信息不完整，未开始替换。").arg(badFile));
+            return;
         }
         if (state->parent != 0) {
             state->downloading = true;
