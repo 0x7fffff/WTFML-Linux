@@ -253,6 +253,7 @@ int UiWindowMotionCheck(QApplication &) {
                                        .arg(curtain->x()).arg(curtain->y()).arg(curtain->width()).arg(curtain->height())
                                        .arg(target->x()).arg(target->y()).arg(target->width()).arg(target->height())
                                  : QStringLiteral("没有可见的幕布"));
+        wait(500);  // 上一发（400 ms）先收完
         bool doneCalled = false;
         Anim::riseIn(target, 0, 60, 18.0, [&doneCalled]() { doneCalled = true; });
         wait(300);
