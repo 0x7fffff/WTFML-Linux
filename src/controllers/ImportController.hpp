@@ -29,11 +29,10 @@ public:
     void handleInstanceSettingsDrop(QWidget *page, const QString &versionId, const QStringList &paths);
     void importDroppedModpack(const QString &zipPath, const QString &namePrefill);
     void handleWindowDrop(const QStringList &paths);
+    /// 导入流程（预览 / 问名字 / 提示排队）是否已起：下载队列判忙要问（`sharedDownloaderIdle()`）。
+    bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }
 private:
     friend class ResourceInstallController;
-    // 下载队列判忙要问「导入流程是否已起」（`MainWindow::sharedDownloaderIdle()`）。
-    friend class MainWindow;
-    bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }
     bool queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume);
     bool importTaskPending(Tasks::TaskId taskId) const;
     bool copyLocalResourceFile(const QString &versionId, const QString &lockRoot,
