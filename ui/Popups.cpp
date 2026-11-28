@@ -499,7 +499,7 @@ private:
     QPointer<QComboBox> m_combo;
 };
 
-/// 弹层上下那 16px 的渐隐：项滚到边上时淡进那层玻璃，不硬切。
+/// 弹层上下那 16px 的渐隐：项滚到边上时淡进那层玻璃，不硬切。只在那个方向还能滚时显示。
 class EdgeFade : public QWidget {
 public:
     EdgeFade(QWidget *parent, bool top) : QWidget(parent), m_top(top) {
@@ -543,6 +543,8 @@ public:
         if (watched == m_view) {
             if (event->type() == QEvent::Show) {
                 decoratePopup();
+            } else if (event->type() == QEvent::Resize || event->type() == QEvent::Move) {
+                layoutFades();  // 跟视图走：弹层 Resize 那一刻布局还没把视图摆到新位置
             }
             return false;
         }
@@ -576,7 +578,6 @@ public:
             Popups::paintSurface(painter, QRectF(m_popup->rect()), kPopupRadius);
         } else if (event->type() == QEvent::Resize) {
             hideScrollers();
-            layoutFades();
             // Qt 自己再摆一次（它按"整张表"算）时会把视图压回去 —— 再收紧成按项数算的那一版。
             fitPopup();
         }
@@ -629,7 +630,12 @@ private:
         m_thumbEffect = new QGraphicsOpacityEffect(bar);
         m_thumbEffect->setOpacity(0.0);
         bar->setGraphicsEffect(m_thumbEffect);
-        QObject::connect(bar, &QScrollBar::valueChanged, this, [this] { fadeThumb(true); });
+        QObject::connect(bar, &QScrollBar::valueChanged, this, [this] {
+            fadeThumb(true);
+            updateFades();
+        });
+        // 打开、增删项、筛选改的是范围，滚动值可能不动。
+        QObject::connect(bar, &QScrollBar::rangeChanged, this, [this] { updateFades(); });
     }
 
     void fadeThumb(bool visible) {
@@ -766,11 +772,22 @@ private:
         if (m_fadeTop == nullptr) {
             m_fadeTop = new EdgeFade(m_popup.data(), true);
             m_fadeBottom = new EdgeFade(m_popup.data(), false);
+            m_fadeTop->setObjectName(QStringLiteral("wtfmlPopupFadeTop"));
+            m_fadeBottom->setObjectName(QStringLiteral("wtfmlPopupFadeBottom"));
         }
-        m_fadeTop->show();
-        m_fadeBottom->show();
         m_fadeTop->raise();
         m_fadeBottom->raise();
+        updateFades();
+    }
+
+    /// 直接切显隐：切换只发生在到顶 / 离顶那一刻，不做淡入淡出。
+    void updateFades() {
+        if (m_fadeTop == nullptr || m_fadeBottom == nullptr || m_view.isNull()) {
+            return;
+        }
+        const QScrollBar *bar = m_view->verticalScrollBar();
+        m_fadeTop->setVisible(bar->value() > bar->minimum());
+        m_fadeBottom->setVisible(bar->value() < bar->maximum());
     }
 
     void layoutFades() {
