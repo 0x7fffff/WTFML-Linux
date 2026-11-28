@@ -462,8 +462,8 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                 check(hint->text() == MainWindowUI::downloadHeaderSubtitle(datapackIndex) &&
                           hint->text().contains(QStringLiteral("datapacks")),
                       "数据包提示文案沿用原句", hint->text());
-                check(!hint->wordWrap() && (hint->alignment() & Qt::AlignRight) &&
-                          hint->property("elideMode").toInt() == Qt::ElideRight &&
+                check(!hint->wordWrap() && hint->alignment().testFlag(Qt::AlignRight) &&
+                          hint->property("elideMode").toInt() == int(Qt::ElideRight) &&
                           hint->sizePolicy().horizontalPolicy() == QSizePolicy::Ignored,
                       "数据包提示单行、右对齐、过长省略号收尾、只吃剩余宽度");
                 check(source != nullptr && hint->sizeHint().height() <= source->sizeHint().height(),

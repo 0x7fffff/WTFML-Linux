@@ -153,7 +153,7 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
 void checkFoldCardLook(const QString &what, QWidget *card) {
     card->ensurePolished();
     check(card->font().weight() < QFont::DemiBold, what + QStringLiteral("：卡片标题不加粗"),
-          QStringLiteral("weight %1").arg(card->font().weight()));
+          QStringLiteral("weight %1").arg(int(card->font().weight())));
     const QImage image = captureWidget(card);
     const QColor got = image.pixelColor(image.width() / 2, 5);
     const QColor want = Theme::groupFill(0.0);
