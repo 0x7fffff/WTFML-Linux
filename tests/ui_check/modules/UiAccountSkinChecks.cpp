@@ -335,6 +335,30 @@ int UiAccountSkinChecks() {
                                                         QStringLiteral("https://textures.example/cape-2")});
                 dialog.setCapes(capes);
                 QApplication::processEvents();
+                {
+                    // #174：刷新外观时冒出来 / 收起的状态字（「正在获取披风列表…」、页头的失败原因）
+                    // 不挪披风格子：出现前后格子在窗里的矩形一模一样。
+                    const auto capeRect = [&] {
+                        QApplication::processEvents();
+                        return capeList != nullptr ? QRect(capeList->mapTo(&dialog, QPoint()), capeList->size()) : QRect();
+                    };
+                    const QRect before = capeRect();
+                    dialog.setCapeLoading(QStringLiteral("正在获取披风列表…"));
+                    const QRect loading = capeRect();
+                    auto *loadingLabel = dialog.findChild<QLabel *>(QStringLiteral("accountCapeLoading"));
+                    const bool loadingShown = loadingLabel != nullptr && loadingLabel->isVisibleTo(&dialog);
+                    dialog.setStatusError(QStringLiteral("网络不可用"));
+                    const QRect failed = capeRect();
+                    dialog.setStatusError(QString());
+                    dialog.setCapeLoading(QString());
+                    const QRect after = capeRect();
+                    check(capeList != nullptr && capeList->isVisibleTo(&dialog) && loadingShown && before == loading &&
+                              before == failed && before == after,
+                          "#174 状态字出现 / 收起前后，披风格子位置不动",
+                          QStringLiteral("前 %1,%2 / 加载中 %3,%4 / 失败 %5,%6 / 收起 %7,%8")
+                              .arg(before.x()).arg(before.y()).arg(loading.x()).arg(loading.y())
+                              .arg(failed.x()).arg(failed.y()).arg(after.x()).arg(after.y()));
+                }
                 check(qAbs(viewer->yaw() - 25.0) < 1.0,
                       "打开页面/刷新披风列表时不自动把人物转到背面", QString::number(viewer->yaw()));
                 {
