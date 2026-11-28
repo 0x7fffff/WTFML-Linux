@@ -260,6 +260,10 @@ void TaskManager::touch(TaskId id, bool persist) {
 /// 上游那几条路（下载批次收尾、进程结束、用户点取消）都可能在同一个状态上被触发两遍 ——
 /// 真按第二遍再记一次，"同一件事出现两行历史""进度条上的数字比总数还大"就是从这里来的。
 bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary) {
+    return finish(id, state, errorSummary, false);
+}
+
+bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary, bool keepDetail) {
     TaskSnapshot *task = find(id);
     if (task == nullptr || isTerminalState(task->state)) {
         return false;
@@ -287,7 +291,7 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
     task->capabilities.canPause = false;
     if (state == TaskState::Succeeded) {
         task->doneUnits = task->totalUnits;
-        task->detail.clear();
+        if (!keepDetail) task->detail.clear();
     }
     const TaskSnapshot finishedChild = *task;
     propagateChild(finishedChild);
@@ -386,6 +390,15 @@ void TaskManager::pruneFinished() {
 
 bool TaskManager::succeed(TaskId id) {
     return finish(id, TaskState::Succeeded, QString());
+}
+
+bool TaskManager::succeed(TaskId id, const QString &resultDetail) {
+    TaskSnapshot *task = find(id);
+    if (task == nullptr || isTerminalState(task->state)) {
+        return false;  // 终态只落一次：迟到的那一发连详情都不改
+    }
+    task->detail = resultDetail;
+    return finish(id, TaskState::Succeeded, QString(), /*keepDetail=*/true);
 }
 
 bool TaskManager::fail(TaskId id, const QString &errorSummary) {

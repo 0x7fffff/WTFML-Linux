@@ -381,7 +381,8 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     // 左栏那一列灌第一遍（内容和第一页都归它管）。**排在 watchEditors() 之后**：它会在
     // 那一列上挑一条（程序化 setCurrentRow()），接上接线之后才走"选中 → 换页"那条正常路。
     rebuildEntryList();
-    // 默认页（概览）已经摆完。之后用户/调用方切到「模组」才允许自动检查更新。
+    // 默认页（概览）已经摆完。之后用户/调用方切到资源列表页（模组 / 资源包 / 数据包 /
+    // 光影包）才允许自动检查更新，各查各的那一类。
     m_autoCheckArmed = true;
     // 起点 = 现在这一份（灌值那一串 setChecked/setText 都已经跑完）。不记这一笔的话，
     // 打开页面之后的第一次交互会把"整份值"当成一次改动写一遍盘。
@@ -799,9 +800,11 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     if (InstanceFilesPage *page = m_filesPages.value(key)) {
         page->refresh();
     }
-    // 构造期先把默认页摆好（m_autoCheckArmed 还是 false），这一步可能经过「模组」页，
-    // 但那时不跑全量检查；构造结束之后用户真正切到「模组」才发。
-    if (key == QStringLiteral("mod") && !alreadyHere && m_autoCheckArmed) {
+    // 构造期先把默认页摆好（m_autoCheckArmed 还是 false），这一步可能经过资源列表页，
+    // 但那时不跑检查；构造结束之后用户真正切进去才发。**四个资源列表页各查各的那一类**
+    // （判据和「这一页认不认得出是哪个资源」是同一句，见 filesNameOpensResource()）：
+    // 范围由接的人按发起时停在哪一页定。
+    if (filesNameOpensResource(key) && !alreadyHere && m_autoCheckArmed) {
         QTimer::singleShot(0, this, [this] { emit checkUpdatesRequested(); });
     }
     if (key == serverPageKey() && !alreadyHere) {

@@ -17,6 +17,8 @@ public:
     explicit InstanceUpdateCheckController(MainWindow *owner);
     ~InstanceUpdateCheckController() override;
     void waitForLookup();
+    /// @param selectedPaths 只查这几个文件；空 = 按发起时对话框停在哪一页定范围
+    /// （四个资源列表页之一 ⇒ 只查那一类，见 `UpdateCheckRun::kindScope`；其余 ⇒ 整个实例）。
     void checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths);
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
@@ -32,7 +34,18 @@ public:
 private:
     MainWindow &m_owner;
     struct UpdateCheckRun {
-        QSet<QString> selectedScope; // Empty means a full-instance check.
+        /// 这一趟只查选中的那几个文件。空 = 不按文件筛（范围另看 `kindScope`）。
+        QSet<QString> selectedScope;
+        /// 这一趟只查哪几类目录（`instanceFileDirs()` 的页键，如 `mod`）。
+        ///
+        /// **从哪个文件列表页发起，就只查那一类**：用户停在「模组」页时发起的检查只问
+        /// `mods/`，不顺带把资源包、数据包、光影包查一遍。空的 = 整个实例（概览页那颗
+        /// 「检查更新」、以及没有对话框可问的那些调用）。
+        QSet<QString> kindScope;
+        /// 反查那一趟读不动的文件数（这几条没有结论可判，收尾时算进「未能检查」）。
+        int unreadable = 0;
+        /// 反查那一趟自己没跑完（整趟失败，一条结论都没有）。
+        bool lookupFailed = false;
         /// 这一趟查的是哪个实例（回来时按它认人：用户在等着的时候完全可能换了实例设置页）。
         QString instanceId;
         /// 还差几发没回来。**只有它到 0 才收尾** —— 少等一发的话，报告里会凭空少几条，
