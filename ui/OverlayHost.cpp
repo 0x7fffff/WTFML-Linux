@@ -479,7 +479,11 @@ void OverlayHost::retargetCoveredPage() {
 }
 
 void OverlayHost::setPageHeaderWidget(QWidget *widget) {
-    if (m_headerWidget == widget) return;
+    if (m_headerWidget == widget) {
+        // 页头控件在页开着时被主人销毁：指针已空，收页仍要把行高收回来。
+        if (widget == nullptr) updatePageMargins();
+        return;
+    }
     if (m_headerWidget) {
         auto *old = m_headerWidget.data();
         old->hide();
@@ -494,6 +498,7 @@ void OverlayHost::setPageHeaderWidget(QWidget *widget) {
         m_titleLabel->parentWidget()->layout()->addWidget(widget);
         widget->show();
     }
+    updatePageMargins();
 }
 
 const char *OverlayHost::disposesOnCloseProperty() { return kDisposesOnCloseProperty; }
@@ -511,7 +516,13 @@ void OverlayHost::updatePageMargins() {
     const int left = Theme::pageInsetLeft() + extra;
     const int right = Theme::pageInsetRight() + extra;
     if (m_breadcrumb != nullptr) {
-        m_breadcrumb->setFixedHeight(kOverlayBreadcrumbHeight);
+        // 带页头控件时行高随控件走（任务中心那排高 36），没有就是 30。
+        int height = kOverlayBreadcrumbHeight;
+        if (m_headerWidget != nullptr) {
+            height = qMax(height, m_headerWidget->sizeHint().height() + kOverlayBreadcrumbTop +
+                                      kOverlayBreadcrumbBottom);
+        }
+        m_breadcrumb->setFixedHeight(height);
         if (QLayout *bl = m_breadcrumb->layout()) {
             bl->setContentsMargins(qMax(0, left - 10), kOverlayBreadcrumbTop, right,
                                    kOverlayBreadcrumbBottom);

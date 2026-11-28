@@ -252,12 +252,11 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页里的折叠行（「高级」和高级配色那一行）：标题靠左、整行 44 高。
-    // 应用级样式表没写 text-align，这里用实例级样式只作用于折叠行按钮。
+    // 设置页里的折叠行（「高级」和高级配色那一行）：整行 44 高（靠左由应用级规则管）。
     for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
         if (!fold->property("wtfmlFoldRow").toBool()) continue;
         fold->setStyleSheet(QStringLiteral(
-            "QPushButton[wtfmlFoldRow=\"true\"] { text-align: left; padding-left: 14px; min-height: 44px; max-height: 44px; }"));
+            "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
         fold->setFixedHeight(44);
     }
 

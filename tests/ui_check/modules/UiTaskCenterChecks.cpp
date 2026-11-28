@@ -215,6 +215,15 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                     MainWindowUI::taskCenterPanelClearButtonName());
                 check(clear != nullptr,
                       "I2 有一件已完成 ⇒ 面板标题行里有那颗「清除已完成」");
+                auto *title = ui.overlay()->findChild<QLabel *>(OverlayHost::overlayTitleLabelName());
+                QWidget *crumb = title != nullptr ? title->parentWidget() : nullptr;
+                for (const QString &name : {QStringLiteral("taskCenterFilter"), QStringLiteral("taskCenterSearch"),
+                                            MainWindowUI::taskCenterPanelClearButtonName()}) {
+                    auto *control = window.findChild<QWidget *>(name);
+                    const int top = control != nullptr && crumb != nullptr ? control->mapTo(crumb, QPoint(0, 0)).y() : -1;
+                    check(top >= 0 && control->height() == 36 && top + control->height() <= crumb->height(),
+                          "I2 页头控件高 36 且完整落在面包屑行内", name);
+                }
                 if (clear != nullptr) {
                     clear->click();
                     QApplication::processEvents();

@@ -5,6 +5,7 @@
 // 世界设置的存档文件框、主题细分颜色、实例设置·启动的高级选项。
 // 参数 `--frames`：把逐帧数据整表印出来（调查用）。
 #include "Support.hpp"
+#include "AgentSettingsPage.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "ResourceDetailPage.hpp"
 #include "SettingsPageParts.hpp"
@@ -194,11 +195,43 @@ void checkFoldCardHover(const QString &what, QWidget *card) {
               .arg(atEnter).arg(afterEnter).arg(lit).arg(afterLeave).arg(base));
 }
 
+/// 折叠行标题靠左：渲染出来，取标题区最左一列墨的 x（居中的话会落在行的中段）。
+void checkFoldTitleLeft(const QString &what, QWidget *row) {
+    if (row == nullptr) {
+        check(false, what + QStringLiteral("：找到折叠行"));
+        return;
+    }
+    row->ensurePolished();
+    const QImage image = captureWidgetOn(row, QApplication::palette().color(QPalette::Window));
+    const QColor ground = image.pixelColor(5, image.height() / 2);
+    int left = -1;
+    for (int x = 5; x < image.width() - 5 && left < 0; ++x) {
+        for (int y = image.height() / 4; y < image.height() * 3 / 4; ++y) {
+            const QColor c = image.pixelColor(x, y);
+            if (qAbs(c.red() - ground.red()) + qAbs(c.green() - ground.green()) + qAbs(c.blue() - ground.blue()) > 60) {
+                left = x;
+                break;
+            }
+        }
+    }
+    check(left >= 12 && left <= 22, what + QStringLiteral("：标题靠左（左内边距 14）"),
+          QStringLiteral("墨左缘 x=%1，行宽 %2").arg(left).arg(image.width()));
+}
+
 } // namespace
 
 int UiFoldMotionChecks(QApplication &app) {
     const bool dump = app.arguments().contains(QStringLiteral("--frames"));
     Anim::setEnabled(true);
+    Theme::apply(app);  // 折叠行靠左写在应用级样式表里
+    {
+        AgentSettingsPage agent;
+        agent.resize(820, 560);
+        agent.show();
+        wait(50);
+        auto *section = agent.findChild<SettingsParts::ExpandSection *>(QStringLiteral("agentAdvancedGroup"));
+        checkFoldTitleLeft(QStringLiteral("API 与模型设置「高级」"), section != nullptr ? section->header() : nullptr);
+    }
     {
         QMainWindow window;
         MainWindowUI ui(&window);
@@ -222,6 +255,7 @@ int UiFoldMotionChecks(QApplication &app) {
                 check(section->header()->property("wtfmlFoldCard").toBool(),
                       QStringLiteral("%1 页「高级」是卡片式折叠行（不再是一条透明正文）").arg(key));
                 checkFoldCardLook(QStringLiteral("%1 页「高级」").arg(key), section->header());
+                checkFoldTitleLeft(QStringLiteral("%1 页「高级」").arg(key), section->header());
                 for (const bool atBottom : {false, true}) {
                     scroll->verticalScrollBar()->setValue(atBottom ? scroll->verticalScrollBar()->maximum() : 0);
                     wait(20);
@@ -275,6 +309,7 @@ int UiFoldMotionChecks(QApplication &app) {
         auto *toggle = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedToggle"));
         auto *body = editor->findChild<QWidget *>(QStringLiteral("themeAdvancedBody"));
         check(toggle != nullptr && body != nullptr, QStringLiteral("主题细分颜色：有折叠行和折叠体"));
+        checkFoldTitleLeft(QStringLiteral("主题细分颜色"), toggle);
         if (toggle != nullptr && body != nullptr) checkFold(QStringLiteral("主题细分颜色"), toggle, body, &scroll, dump);
     }
     {
@@ -282,6 +317,7 @@ int UiFoldMotionChecks(QApplication &app) {
         world.resize(820, 560);
         world.show();
         wait(50);
+        checkFoldTitleLeft(QStringLiteral("世界设置·存档文件"), world.fileToggle());
         checkFold(QStringLiteral("世界设置·存档文件"), world.fileToggle(), world.fileBody(), nullptr, dump);
     }
     {
@@ -298,6 +334,7 @@ int UiFoldMotionChecks(QApplication &app) {
         check(toggle != nullptr && toggle->property("wtfmlFoldCard").toBool(),
               QStringLiteral("实例设置·启动「高级选项」也是卡片式折叠行"));
         if (toggle != nullptr) checkFoldCardLook(QStringLiteral("实例设置·启动「高级选项」"), toggle);
+        checkFoldTitleLeft(QStringLiteral("实例设置·启动「高级选项」"), toggle);
         if (toggle != nullptr) checkFoldCardHover(QStringLiteral("实例设置·启动「高级选项」"), toggle);
         if (toggle != nullptr && body != nullptr)
             checkFold(QStringLiteral("实例设置·启动·高级选项"), toggle, body, nullptr, dump);
