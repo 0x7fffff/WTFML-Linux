@@ -57,8 +57,14 @@ bool installedIn(const QString &modsDir) {
         QDir(modsDir).entryInfoList({QStringLiteral("*.jar"), QStringLiteral("*.jar.disabled")},
                                     QDir::Files | QDir::Hidden);
     QStringList jars;
-    for (const QFileInfo &entry : entries) jars.append(entry.absoluteFilePath());
+    for (const QFileInfo &entry : entries) {
+        // 快判：标准文件名（fabric-api-<版本>.jar）不起进程、不读 jar。
+        if (entry.fileName().startsWith(QStringLiteral("fabric-api"), Qt::CaseInsensitive)) return true;
+        jars.append(entry.absoluteFilePath());
+    }
     if (jars.isEmpty()) return false;
+    // 兜底：改过名的按 jar 里 fabric.mod.json 的 id 认。
+    // shortcut: 文件名未命中时仍同步读 jar，模组多时点击会停顿；用户反馈卡顿再改成后台读。
     const QString entryName = QStringLiteral("fabric.mod.json");
     const auto metadata = ZipUtil::readMetadataBatch(jars, {entryName});
     for (const auto &record : metadata) {

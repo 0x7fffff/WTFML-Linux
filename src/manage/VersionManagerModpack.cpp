@@ -768,7 +768,8 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
     }
     for (const ResourceFile &file : instanceFiles) {
         if (const QString problem = instanceFileProblem(file); !problem.isEmpty()) {
-            const QString msg = tr("附带文件无效（%1）：%2\n安装已取消。").arg(file.filename, problem);
+            const QString msg = tr("无法安装「%1」：%2\n本次安装已取消。")
+                                    .arg(file.title.isEmpty() ? file.filename : file.title, problem);
             emit instanceInstallMessage(msg);
             emit versionDownloadFinished(instanceId, false, msg);
             return;
@@ -840,7 +841,8 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
     }
     for (const ResourceFile &file : instanceFiles) {
         if (const QString problem = instanceFileProblem(file); !problem.isEmpty()) {
-            const QString msg = tr("附带文件无效（%1）：%2\n安装已取消。").arg(file.filename, problem);
+            const QString msg = tr("无法安装「%1」：%2\n本次安装已取消。")
+                                    .arg(file.title.isEmpty() ? file.filename : file.title, problem);
             emit instanceInstallMessage(msg);
             emit versionDownloadFinished(instanceId, false, msg);
             return;

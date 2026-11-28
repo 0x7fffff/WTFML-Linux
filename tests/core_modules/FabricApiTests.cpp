@@ -102,9 +102,19 @@ void runFabricApiTests() {
         check(!FabricApi::installedIn(mods), "FA4 只有别的模组 → 不误判为已有");
         const bool madeRenamed = makeFakeJar(mods + QStringLiteral("/renamed-library.jar"),
                                              {{QStringLiteral("fabric.mod.json"), apiJson}});
-        check(madeRenamed && FabricApi::installedIn(mods), "FA4 改过名的 Fabric API jar 也认得出");
+        check(madeRenamed && FabricApi::installedIn(mods), "FA4 改过名的 Fabric API jar（文件名不命中）靠读 fabric.mod.json 认出来");
         QFile::remove(mods + QStringLiteral("/renamed-library.jar"));
         check(!FabricApi::installedIn(mods), "FA4 删掉之后又判为没有");
+        // 文件名快判：标准文件名的那份内容根本不是 zip，也判为已有 ⇒ 走的是文件名，没去读 jar。
+        const QString notZip = mods + QStringLiteral("/fabric-api-0.119.4+1.21.4.jar");
+        writeFileAt(notZip, QByteArrayLiteral("not a zip"));
+        check(FabricApi::installedIn(mods), "FA4 标准文件名（内容不是合法 zip）→ 按文件名判为已有");
+        QFile::remove(notZip);
+        const QString upper = mods + QStringLiteral("/Fabric-API-0.119.4.JAR");
+        writeFileAt(upper, QByteArrayLiteral("not a zip"));
+        check(FabricApi::installedIn(mods), "FA4 文件名大小写不同也算");
+        QFile::remove(upper);
+        check(!FabricApi::installedIn(mods), "FA4 快判那两份删掉后又判为没有（只剩别的模组）");
         const bool madeDisabled = makeFakeJar(mods + QStringLiteral("/fabric-api-0.119.4+1.21.4.jar.disabled"),
                                               {{QStringLiteral("fabric.mod.json"), apiJson}});
         check(madeDisabled && FabricApi::installedIn(mods), "FA4 停用的（.jar.disabled）也算已有");

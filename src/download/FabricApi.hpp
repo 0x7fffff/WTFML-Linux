@@ -38,8 +38,9 @@ QString displayVersion(const QString &versionNumber);
 bool toInstanceFile(const ResourceCatalog::VersionEntry &version, const QString &versionDir,
                     VersionManager::ResourceFile *out, QString *problem = nullptr);
 
-/// @p modsDir 里有没有 Fabric API：按 jar 内 `fabric.mod.json` 的 `id == "fabric-api"` 认，
-/// 文件名改过的、`.disabled` 的都算。目录里没有 jar 时不起进程；有的话同步起一个 PowerShell。
+/// @p modsDir 里有没有 Fabric API（`.jar` 与 `.jar.disabled` 都算）。先看文件名：有一个以
+/// `fabric-api` 开头（不分大小写）就算有，不起进程；都没命中且目录里有 jar 时，才同步起一个
+/// PowerShell 按 jar 内 `fabric.mod.json` 的 `id == "fabric-api"` 认（改过名的那种）。
 bool installedIn(const QString &modsDir);
 
 }  // namespace FabricApi
