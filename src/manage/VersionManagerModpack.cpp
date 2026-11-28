@@ -688,11 +688,16 @@ bool VersionManager::startFlatVanillaFiles(const QJsonObject &vanillaJson,
 void VersionManager::installNamedVanilla(const QString &instanceId, const QString &gameVersion) {
     if (m_namedInstance.active() || m_loaderInstall.active() || m_modpackInstall.active() ||
         downloadManager->isBusy()) {
+        // NOTE: 忙的时候除了那句话，**也必须发终态信号** —— 界面在点下去那一刻就进了忙态，
+        // 只发一条消息的话按钮再也亮不回来（见 installLoaderVersion() 里 loaderInstallSupported
+        // 那道闸口旁边的注释）。
         emit instanceInstallMessage(tr("已有安装或下载正在进行，请待其结束。"));
         emit versionDownloadFinished(instanceId, false, tr("已有安装或下载正在进行，请待其结束。"));
         return;
     }
     if (instanceId.trimmed().isEmpty() || gameVersion.isEmpty()) {
+        // 名字和原版号都该由调用方验过。走到这里说明调用方漏了 —— 那也不能往下走：
+        // 一个空名字会变成 `versions/` 本身，那是把整个游戏目录当实例目录用。
         qWarning() << "installNamedVanilla called with an empty name or game version";
         emit versionDownloadFinished(instanceId, false,
                                      tr("实例名或原版版本号为空，未开始安装。"));
@@ -715,8 +720,13 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
         emit versionDownloadFinished(instanceId, false, msg);
         return;
     }
+    // 未完成标记只给全新安装和续装。修复已装好的实例不写：中途失败时旧 json 原样留着（收尾才
+    // 原子覆盖），实例仍然可启动。
+    const bool needsMarker = InstanceFiles::isUnfinishedNamedInstall(instanceId) ||
+                             !QFile::exists(AppPaths::versionJsonPath(instanceId));
     QString markerError;
-    if (!writeImportMarker(instanceId, QStringLiteral("named"), QString(), gameVersion, QString(),
+    if (needsMarker &&
+        !writeImportMarker(instanceId, QStringLiteral("named"), QString(), gameVersion, QString(),
                            &markerError)) {
         const QString msg = tr("无法保存安装状态标记：%1").arg(markerError);
         emit instanceInstallMessage(msg);
@@ -734,6 +744,9 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
                                     ? tr("正在安装原版 %1…").arg(gameVersion)
                                     : tr("正在安装 %1（基于原版 %2）…").arg(instanceId, gameVersion));
 
+    // 这一次取 json 是**安装流程自己要的**，不是用户在下这个版本：相位上面已经摆好，
+    // onVersionJsonFetched 里那一段会接手（它不发 versionDetailsFetched —— 发了界面会当成
+    // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架）。
     fetchVersionDetails(gameVersion);
 }
 
@@ -753,6 +766,8 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
         return;
     }
     if (!loaderInstallSupported(kind)) {
+        // 和 installLoaderVersion() 里那道守卫同一个理由：界面也拦了一道，但数据层不该被
+        // 绕过去 —— 绕过去的下场是"点了某个还没接通的加载器，结果装出来一个纯原版"。
         const QString loaderName = loaderDisplayName(kind);
         emit instanceInstallMessage(tr("暂不支持安装 %1。").arg(loaderName));
         emit versionDownloadFinished(instanceId, false,
@@ -775,8 +790,12 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
         return;
     }
     const QString loaderName = loaderDisplayName(kind);
+    // 判据同 installNamedVanilla()：修复已装好的实例不写未完成标记。
+    const bool needsMarker = InstanceFiles::isUnfinishedNamedInstall(instanceId) ||
+                             !QFile::exists(AppPaths::versionJsonPath(instanceId));
     QString markerError;
-    if (!writeImportMarker(instanceId, QStringLiteral("named"), QString(), gameVersion, loaderName,
+    if (needsMarker &&
+        !writeImportMarker(instanceId, QStringLiteral("named"), QString(), gameVersion, loaderName,
                            &markerError)) {
         const QString msg = tr("无法保存安装状态标记：%1").arg(markerError);
         emit instanceInstallMessage(msg);

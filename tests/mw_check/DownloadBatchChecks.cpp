@@ -85,6 +85,10 @@ int runDownloadBatchChecks(QApplication &app) {
                 if (!input.contains("\r\n\r\n") || socket->property("sent").toBool()) return;
                 socket->setProperty("sent", true); ++requests;
                 if (beforeResponse) { auto action = std::move(beforeResponse); beforeResponse = {}; action(); }
+                if (input.split(' ').value(1).startsWith("/gone")) {
+                    socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost(); return;
+                }
                 if (input.split(' ').value(1).startsWith("/hold") && holdSecond) {
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(payload.size()) + "\r\n\r\nc"); return;
                 }
@@ -764,6 +768,58 @@ int runDownloadBatchChecks(QApplication &app) {
                        VersionManager::formatVersionName(resumeManager.displayParts(QStringLiteral("core-test"))) ==
                            QStringLiteral("core-test"),
                    "default-named instance omits wtfml.meta name field so display name does not duplicate");
+
+            // 修复已装好的实例：下载失败也不能留下 wtfml.importing，否则实例会从启动列表里消失。
+            const QString repairId = QStringLiteral("named-repair");
+            const QString repairDir = AppPaths::versionDir(repairId);
+            const QString repairMarker = InstanceFiles::importMarkerPath(repairId);
+            const QByteArray repairJson = QByteArrayLiteral(
+                R"({"id":"named-repair","clientVersion":"core-test","type":"release","mainClass":"old.Main","libraries":[]})");
+            QDir().mkpath(repairDir);
+            expect(write(repairDir + QStringLiteral("/named-repair.json"), repairJson) &&
+                       write(repairDir + QStringLiteral("/named-repair.jar"), QByteArrayLiteral("damaged-client")) &&
+                       write(AppPaths::versionMetaPath(repairId),
+                             QByteArrayLiteral(R"({"name":"named-repair","realVersion":"core-test"})")),
+                   "installed named instance fixture written for repair");
+
+            int repairTerminals = 0;
+            bool repairOk = false;
+            bool markerSeen = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != repairId) return;
+                    ++repairTerminals;
+                    repairOk = ok;
+                });
+            const QByteArray goodMetadata = namedMetadata;
+            QJsonObject brokenCore = QJsonDocument::fromJson(goodMetadata).object();
+            brokenCore.insert(QStringLiteral("downloads"), QJsonObject{{"client", QJsonObject{
+                {"url", QString(url).replace("/file?", "/gone?")},
+                {"sha1", QString(40, QLatin1Char('0'))}, {"size", payload.size()}}}});
+            namedMetadata = QJsonDocument(brokenCore).toJson();
+            resumeManager.installNamedVanilla(repairId, QStringLiteral("core-test"));
+            expect(!QFileInfo::exists(repairMarker), "repairing an installed instance writes no unfinished marker");
+            expect(wait([&] { return repairTerminals == 1; }) && !repairOk &&
+                       !QFileInfo::exists(repairMarker) &&
+                       read(repairDir + QStringLiteral("/named-repair.json")) == repairJson &&
+                       !InstanceFiles::isUnfinishedImport(repairId) &&
+                       resumeManager.installedVersions().contains(repairId),
+                   "failed repair of an installed named instance keeps it launchable with its old JSON");
+
+            namedMetadata = goodMetadata;
+            repairTerminals = 0;
+            // 版本 json 与客户端 JAR 两次请求到达时、以及终态时都看一眼标记。
+            beforeResponse = [&] {
+                markerSeen = markerSeen || QFileInfo::exists(repairMarker);
+                beforeResponse = [&] { markerSeen = markerSeen || QFileInfo::exists(repairMarker); };
+            };
+            resumeManager.installNamedVanilla(repairId, QStringLiteral("core-test"));
+            markerSeen = markerSeen || QFileInfo::exists(repairMarker);
+            expect(wait([&] { return repairTerminals == 1; }) && repairOk && !markerSeen &&
+                       !QFileInfo::exists(repairMarker) &&
+                       read(repairDir + QStringLiteral("/named-repair.jar")) == payload,
+                   "successful repair of an installed named instance never creates the unfinished marker");
+            beforeResponse = {};
 
             AppPaths::setMinecraftDir(root);
         }
