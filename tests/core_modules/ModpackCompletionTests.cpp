@@ -356,6 +356,11 @@ void runModpackCompletionTests(const QString &sandbox) {
         ModpackImport::Pack cleanPack = pack;
         cleanPack.filesNotDistributable = 0;
         cleanPack.fileIssues.clear();
+        // CurseForge 包 files 为空会在入口被「取不到下载地址」拦下；给一条本地文件源，全程离线。
+        writeFileAt(root + QStringLiteral("/clean-mod.bin"), modBytes);
+        cleanPack.files = {{QStringLiteral("mods/clean.jar"),
+                            {QUrl::fromLocalFile(root + QStringLiteral("/clean-mod.bin")).toString()},
+                            hash(modBytes), modBytes.size()}};
         VersionManager manager;
         manager.setUseMirror(false);
         manager.setVersionManifestUrlOverride(QUrl::fromLocalFile(root + QStringLiteral("/index.json")).toString());
