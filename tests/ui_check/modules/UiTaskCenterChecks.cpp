@@ -436,6 +436,59 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     {
+        // ---------- #350 整页任务中心：进行中下载任务的说明长短、字节行有无数据怎么换，行高不变、下面的行不挪 ----------
+        QString detail = QStringLiteral("正在准备下载…");
+        QString bytes;
+        const auto provider = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("r");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.detail = detail;
+            run.bytesText = bytes;
+            run.percent = 40;
+            run.transfer = true;
+            run.state = TaskCenter::State::Running;
+            TaskCenter::Item done;
+            done.key = QStringLiteral("d");
+            done.title = QStringLiteral("下载光影包");
+            done.detail = QStringLiteral("已完成");
+            done.state = TaskCenter::State::Succeeded;
+            done.finishedAt = QDateTime::currentDateTime();
+            return QList<TaskCenter::Item>{run, done};
+        };
+        TaskCenterPanel panel(nullptr, provider, {}, {}, nullptr, true);
+        panel.resize(1000, 500);
+        panel.showEmbedded();
+        QApplication::processEvents();
+        const auto measure = [&panel] {
+            QWidget *first = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
+            QWidget *second = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(1));
+            return first == nullptr || second == nullptr
+                       ? QPoint(-1, -1)
+                       : QPoint(first->height(), second->mapTo(&panel, QPoint(0, 0)).y());
+        };
+        const QPoint shortLayout = measure();
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        bytes = QStringLiteral("已下载 123.4 MB / 456.7 MB / 12.3 MB/s");
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint longLayout = measure();
+        detail = QStringLiteral("正在解析清单与检查环境，这一句写得很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长"
+                                "很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长");
+        bytes.clear();
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint wrapLayout = measure();
+        check(shortLayout.x() > 0 && shortLayout == longLayout && longLayout == wrapLayout,
+              "★ #350 整页任务中心：进行中任务的说明长短、字节行有无数据怎么换，这一行高度不变、下一行不挪",
+              QStringLiteral("行高 / 下一行 y：%1,%2 → %3,%4 → %5,%6")
+                  .arg(shortLayout.x()).arg(shortLayout.y())
+                  .arg(longLayout.x()).arg(longLayout.y())
+                  .arg(wrapLayout.x()).arg(wrapLayout.y()));
+        panel.hide();
+    }
+    {
         // ---------- #149 任务中心叠在覆盖页之上时，点击详情里的执行步骤不能把任务中心关掉 ----------
         ui.setTaskCenterContent(
             []() {

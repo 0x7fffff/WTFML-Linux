@@ -318,6 +318,12 @@ int UiUiRefreshCheck(QApplication &app) {
             longItem.state = TaskCenter::State::Running;
             longItem.capabilities.cancel = true;
             longTasks << longItem;
+            TaskCenter::Item doneItem = longItem;  // 同一份长说明，已结束那一档
+            doneItem.key = QStringLiteral("longDone");
+            doneItem.state = TaskCenter::State::Succeeded;
+            doneItem.capabilities.cancel = false;
+            doneItem.finishedAt = QDateTime::currentDateTime();
+            longTasks << doneItem;
             TaskCenterPanel longPanel(nullptr, [&longTasks] { return longTasks; }, {},
                                       {}, nullptr, true);
             longPanel.setRowActionHandler(
@@ -329,11 +335,27 @@ int UiUiRefreshCheck(QApplication &app) {
                 longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
             auto *longCancel = longPanel.findChild<QPushButton *>(
                 MainWindowUI::taskCenterPanelRowCancelName(0));
-            auto *preview = longPanel.findChild<QLabel *>(MainWindowUI::taskCenterPanelRowDetailName(0));
-            expect(preview && preview->wordWrap() && preview->text() == summary &&
-                       preview->toolTip() == longItem.detail && preview->height() > preview->fontMetrics().height() &&
-                       preview->height() <= 3 * preview->fontMetrics().lineSpacing(),
-                   "long task details have a wrapped, bounded preview and preserve the full report");
+            // 行号 → 那一行的说明（按 key 认行，不假定进行中 / 已结束谁排前面）。
+            const auto previewOf = [&longPanel](const QString &key) -> QLabel * {
+                for (int i = 0; i < 4; ++i) {
+                    QWidget *row = longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(i));
+                    if (row != nullptr && row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key)
+                        return longPanel.findChild<QLabel *>(MainWindowUI::taskCenterPanelRowDetailName(i));
+                }
+                return nullptr;
+            };
+            // 进行中：固定两行高，放不下省略号收尾、全文进悬停提示（说明一直在变，行高不能跟着伸缩）。
+            auto *preview = previewOf(QStringLiteral("long"));
+            expect(preview && preview->height() == 2 * preview->fontMetrics().lineSpacing() &&
+                       preview->text().startsWith(summary) && preview->toolTip().startsWith(summary),
+                   "running task details take a fixed two-line preview and keep the full report in the tooltip");
+            // 已结束：说明不会再变，保持最多折三行的预览。
+            auto *donePreview = previewOf(QStringLiteral("longDone"));
+            expect(donePreview && donePreview->wordWrap() && donePreview->text() == summary &&
+                       donePreview->toolTip() == doneItem.detail &&
+                       donePreview->height() > donePreview->fontMetrics().height() &&
+                       donePreview->height() <= 3 * donePreview->fontMetrics().lineSpacing(),
+                   "finished task details keep a wrapped, bounded preview and preserve the full report");
             auto *list = longPanel.findChild<QScrollArea *>(QStringLiteral("taskCenterTaskList"));
             expect(longRow && longCancel && list && list->viewport(),
                    "long task name still shows the row and its cancel button");
