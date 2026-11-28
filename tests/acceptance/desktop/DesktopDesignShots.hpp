@@ -1385,7 +1385,15 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
             } else if (shot.page == QStringLiteral("i166:open")) {
                 // 任务中心整页打开，右上角筛选下拉弹开（框按工具栏排的宽，比最长那一项窄）。
-                window.ui()->openTaskCenterPanel();
+                // 走真路径开那一页（`MainWindowUI::openTaskCenterPanel()` 是私有的）：
+                // 底栏任务摘要 → 浮动面板「全部任务」。
+                if (QPushButton *summary = window.ui()->getTaskSummaryButton()) {
+                    summary->click();
+                    QApplication::processEvents();
+                    if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                        if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName()))
+                            openAll->click();
+                }
                 QTimer::singleShot(450, &window, [&window]() {
                     for (QComboBox *combo : window.findChildren<QComboBox *>(QStringLiteral("taskCenterFilter")))
                         if (combo->isVisible()) { combo->showPopup(); break; }
