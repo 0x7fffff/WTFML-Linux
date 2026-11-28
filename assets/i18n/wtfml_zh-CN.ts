@@ -16641,7 +16641,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>下载队列中还有任务，完成或取消后才能更换游戏文件夹。</source>
+            <source>下载队列中还有任务，完成或取消后才能更换游戏目录。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

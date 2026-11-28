@@ -4332,7 +4332,7 @@ Location: %4
         </message>
         <message>
             <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
-            <translation>With Auto-safe on, steps within the granted scope run automatically. Everything else still needs permissions and approval.</translation>
+            <translation>With Auto-safe on, steps within the granted scope run automatically. Other actions are still subject to permissions and approval.</translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -9554,7 +9554,7 @@ Restore defaults?</translation>
         </message>
         <message>
             <source>Java 选择提示未显示。关闭当前提示后重试。</source>
-            <translation>The Java selection prompt did not appear. Close the current prompt and try again.</translation>
+            <translation>The Java selection prompt didn't appear. Close the current prompt and try again.</translation>
         </message>
         <message>
             <source>安装此整合包的加载器需要合适的 Java，但本机未自动找到可用版本。
@@ -9602,7 +9602,7 @@ Clearing it reinstalls from the current modpack, and files downloaded for the ol
         </message>
         <message>
             <source>无法清空未完成的安装</source>
-            <translation>Couldn't clear the unfinished install</translation>
+            <translation>Can't clear the unfinished install</translation>
         </message>
         <message>
             <source>无法删除「%1」，可能有文件正被占用。
@@ -17042,7 +17042,7 @@ The rollback point is kept so you can retry.</translation>
             <translation> (folder missing)</translation>
         </message>
         <message>
-            <source>下载队列中还有任务，完成或取消后才能更换游戏文件夹。</source>
+            <source>下载队列中还有任务，完成或取消后才能更换游戏目录。</source>
             <translation>Downloads are still queued. Finish or cancel them before changing the game directory.</translation>
         </message>
         <message>
@@ -17487,7 +17487,7 @@ Save and stop it now, or keep it running in the background after closing?</trans
         </message>
         <message>
             <source>还有 %1 项排队任务将被取消。</source>
-            <translation>%1 queued tasks will also be canceled.</translation>
+            <translation>%1 queued tasks will be canceled.</translation>
         </message>
         <message>
             <source>整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1
@@ -17505,7 +17505,7 @@ Close anyway?</translation>
             <source>%1关闭后需要重新发起。
 
 确认关闭？</source>
-            <translation>%1 They'll need to be started again after closing.
+            <translation>%1 You'll need to start them again after reopening the launcher.
 
 Close anyway?</translation>
         </message>
@@ -18257,7 +18257,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>启动器关闭时尚未开始，已取消。</source>
-            <translation>Canceled when the launcher closed before it started.</translation>
+            <translation>Canceled because the launcher closed before it started.</translation>
         </message>
     </context>
     <context>
@@ -30089,7 +30089,7 @@ Close the app using the port, or change the port in General.</translation>
         </message>
         <message>
             <source>%1 下载失败，服务端本身已安装完成。如需补装 %1，请在菜单中选择「修复（重新安装）」。</source>
-            <translation>%1 download failed; the server itself is installed. To add %1 later, choose "Repair (reinstall)" from the menu.</translation>
+            <translation>Couldn't download %1; the server itself is installed. To add %1 later, choose "Repair (reinstall)" from the menu.</translation>
         </message>
         <message>
             <source>%1 下载失败：%2</source>
@@ -34341,7 +34341,7 @@ Items already moved can be restored from the Recycle Bin.</translation>
         </message>
         <message>
             <source>%1 下载失败。再次安装将继续未完成的部分，也可取消选择 %1 后重试。</source>
-            <translation>%1 download failed. Installing again continues from where it stopped, or deselect %1 and retry.</translation>
+            <translation>Couldn't download %1. Installing again continues from where it stopped, or deselect %1 and try again.</translation>
         </message>
         <message>
             <source>%1 的安装器未能下载，%2 未安装。请检查网络后重试。
@@ -35055,7 +35055,7 @@ Itemized report: %1</translation>
         </message>
         <message>
             <source>未找到已生成的实例版本清单 %1，导入未完成。</source>
-            <translation>Generated instance version manifest %1 not found; import didn't finish.</translation>
+            <translation>Can't find the generated instance version manifest %1; import didn't finish.</translation>
         </message>
         <message>
             <source>无额外模组文件，准备解压覆盖文件…</source>
@@ -35177,11 +35177,11 @@ Installation canceled.</translation>
         </message>
         <message>
             <source>正在准备目标核心（%1，基于原版 %2）…</source>
-            <translation>Preparing target core (%1, on vanilla %2)…</translation>
+            <translation>Preparing target core (%1, based on vanilla %2)…</translation>
         </message>
         <message>
             <source>正在准备目标核心（%1 %2，基于原版 %3）…</source>
-            <translation>Preparing target core (%1 %2, on vanilla %3)…</translation>
+            <translation>Preparing target core (%1 %2, based on vanilla %3)…</translation>
         </message>
         <message>
             <source>无法将版本文件保存到 %1：%2
