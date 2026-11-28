@@ -48,7 +48,8 @@ QString DownloadQueueController::reservationProblem(const QString &name, const Q
             return MainWindow::tr("已有排队任务将安装到同名实例「%1」，请更换名称。").arg(name);
         }
         if (!label.isEmpty() && job.reservedLabel == label) {
-            return MainWindow::tr("「%1」已在任务队列中，请等待其完成或取消后再试。").arg(label);
+            // label 是资源的「名称 版本号」或服务端那一行的标题，本身可能带书名号；与资源日志一样不加引号。
+            return MainWindow::tr("%1 已在任务队列中，请等待其完成或取消后再试。").arg(label);
         }
     }
     return {};
