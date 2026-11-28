@@ -81,7 +81,9 @@ private:
     }
     /// 换了游戏版本（或按了「刷新」）才重问；同一个版本来回换档不重问，选过的那一项也留着。
     void requestFabricApi(const QString &game) {
-        if (game == m_apiGame) return;
+        // 同一版本再切到 Fabric（页面复用、每次开页先停在原版）：用已取回的那份重摆、回到默认，
+        // 不留上一个服务端选的「不安装」。
+        if (game == m_apiGame) { pushFabricApi(); return; }
         m_apiGame = game;
         m_apiVersions.clear();
         m_apiState = game.isEmpty() || m_store == nullptr ? FabricApiState::Empty : FabricApiState::Fetching;

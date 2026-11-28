@@ -22,6 +22,7 @@
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/ServerVersionPicker.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceStore.hpp"
 #include "ToolboxPage.hpp"
@@ -45,6 +46,8 @@
 #include "VersionIcons.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "manage/ServerListFile.hpp"
+#include "NewServerPage.hpp"
+#include <QListWidget>
 #include <QContextMenuEvent>
 #include <QSettings>
 #include <QApplication>
@@ -892,6 +895,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QString &state : {QStringLiteral("none"), QStringLiteral("api"), QStringLiteral("declined")})
                 list.append({QStringLiteral("i167-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620}, false,
                              download, QStringLiteral("i167:") + state});
+        // #167 第二批（FILTER=i167-server-）：新建服务端页 Fabric 档的「Fabric API」那一格：默认版 / 选了「不安装」。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-server-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, download, QStringLiteral("i167-server:") + state});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1062,6 +1070,44 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 window.ui()->getInstallNameEdit()->setText(QStringLiteral("新手生存"));
                 window.ui()->getInstallButton()->click();
                 window.seedDownloadInFlightForTest(true);
+            } else if (shot.page.startsWith(QStringLiteral("i167-server:"))) {
+                // 走真按钮开「新建服务端」页（不联网）。手写的三版先灌给版本选择器、再切到 Fabric：
+                // 同一游戏版本切过去只重摆已有那份、不发请求（ServerVersionPicker::requestFabricApi）。
+                auto *download = window.findChild<QPushButton *>(MainWindowUI::downloadNewServerButtonName());
+                if (download != nullptr) {
+                    download->setProperty("selectedVersion", QStringLiteral("1.21.4"));
+                    download->click();
+                    download->setProperty("selectedVersion", QVariant());
+                }
+                auto *page = window.findChild<NewServerPage *>(MainWindowUI::newServerPageName());
+                ServerVersionPicker *picker = nullptr;
+                if (page != nullptr)
+                    for (QObject *child : page->children())
+                        if (auto *typed = dynamic_cast<ServerVersionPicker *>(child)) picker = typed;
+                if (page != nullptr && picker != nullptr) {
+                    QList<ResourceCatalog::VersionEntry> versions;
+                    for (const QString &number : {QStringLiteral("0.119.4+1.21.4"), QStringLiteral("0.119.3+1.21.4"),
+                                                  QStringLiteral("0.119.2+1.21.4")}) {
+                        ResourceCatalog::VersionEntry entry;
+                        entry.id = QStringLiteral("shot-") + number;
+                        entry.versionNumber = number;
+                        entry.versionType = QStringLiteral("release");
+                        versions.append(entry);
+                    }
+                    picker->setFabricApiForTest(QStringLiteral("1.21.4"), ServerVersionPicker::FabricApiState::Ready, versions);
+                    if (auto *flavors = page->findChild<QListWidget *>(MainWindowUI::newServerFlavorListName()))
+                        for (int i = 0; i < flavors->count(); ++i)
+                            if (flavors->item(i)->data(Qt::UserRole).toString() == QStringLiteral("fabric")) flavors->setCurrentRow(i);
+                    for (int i = 0; i < 3; ++i) QApplication::processEvents();
+                    // 加载器 / 安装器两格的列表走真网络：先摆两版，样张不等网络。
+                    page->setVersionChoices(false, {QStringLiteral("0.16.10"), QStringLiteral("0.16.9")});
+                    page->setVersionChoices(true, {QStringLiteral("1.0.1"), QStringLiteral("1.0.0")});
+                    if (shot.page == QStringLiteral("i167-server:declined")) {
+                        if (auto *combo = page->findChild<QComboBox *>(MainWindowUI::newServerFabricApiEditName() +
+                                                                       QStringLiteral("Combo")))
+                            combo->setCurrentIndex(combo->count() - 1);
+                    }
+                }
             } else if (shot.page.startsWith(QStringLiteral("i167:"))) {
                 // 不联网：Modrinth 指到本机一个没人听的端口，并先断开列表回复那条线（连不上的那一下
                 // 晚到也改不了样张），手写的三版直接灌进去。线在抓完之后接回去。
@@ -1739,6 +1785,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 window.seedDownloadInFlightForTest(false);
                 if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) toast->hide();
+            }
+            if (shot.page.startsWith(QStringLiteral("i167-server:"))) {
+                // 收表单回服务端版本列表（reject 不建任何东西）。
+                if (auto *page = window.findChild<NewServerPage *>(MainWindowUI::newServerPageName())) page->reject();
             }
             if (shot.page.startsWith(QStringLiteral("i167:"))) {
                 InstallPageController *page = nullptr;

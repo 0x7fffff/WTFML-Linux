@@ -463,6 +463,98 @@ int runDownloadBatchChecks(QApplication &app) {
         QFile::remove(properties);
         expect(resumed.continueDownload(intent) && wait([&] { return !resumed.isRunning(); }) && ServerRegistry::describe("Recovery").installed,
             "new controller explicitly continues exact resolved server files");
+        // ---- FA9–FA11 服务端的附带文件（#167：新建服务端时一起装的 Fabric API）----
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            const auto vanillaJson = [&](const QString &) { return QJsonObject{{"downloads", QJsonObject{{"server", QJsonObject{{"url", url}, {"sha1", sha1}, {"size", payload.size()}}}}}}; };
+            const auto apiAt = [&](const QString &path, const QString &filename) {
+                VersionManager::ResourceFile file;
+                file.url = QString(url).replace("/file?", path + "?");
+                file.filename = filename; file.sha1 = sha1; file.size = payload.size();
+                file.title = QStringLiteral("Fabric API");
+                return file;
+            };
+            const QString failText =
+                QStringLiteral("Fabric API 下载失败。再次安装将继续未完成的部分，也可取消选择 Fabric API 后重试。");
+            const QString apiStep = QStringLiteral("下载 Fabric API");
+            const QString apiJar = QStringLiteral("fabric-api-0.119.4+1.20.1.jar");
+            QStringList steps; int failedCell = -1; QString error;
+            const auto runServer = [&](const QString &id, const QList<VersionManager::ResourceFile> &files) {
+                info.name = id; steps.clear(); failedCell = -1; error.clear();
+                QString created;
+                if (!ServerRegistry::createServer(id, info, &created)) return false;
+                DownloadManager local; local.setSegmentedDownloadEnabled(false);
+                ServerInstallRun::ServerInstallController run; run.setDownloadManager(&local);
+                run.setLocalVersionJson(vanillaJson);
+                int terminals = 0; bool ok = false;
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::stepsChanged, &run,
+                    [&](const QStringList &names, int) { steps = names; });
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::stepChanged, &run,
+                    [&](int index, bool stepOk, const QString &) { if (!stepOk && failedCell < 0) failedCell = index; });
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::finished, &run,
+                    [&](auto outcome, const QString &text) { ++terminals; ok = outcome == ServerInstallRun::Outcome::Succeeded; error = text; });
+                run.start(request, id, {}, nullptr, files);
+                return wait([&] { return terminals == 1; }) && ok;
+            };
+
+            // FA9：附带文件和服务端同一批下进 <服务端>/mods/。
+            expect(runServer("FaServer", {apiAt("/fa-server", apiJar)}), "FA9 新建服务端带 Fabric API：整趟装完");
+            expect(read(AppPaths::serverDir("FaServer") + "/mods/" + apiJar) == payload &&
+                       requestPaths.count("/fa-server") == 1 && ServerRegistry::describe("FaServer").installed,
+                "FA9 Fabric API 落到 <服务端>/mods/<文件名>，sha1 校验通过，只请求一次");
+            expect(steps.count(apiStep) == 1, "FA9 任务中心步骤里多一格「下载 Fabric API」");
+
+            // FA10：附带文件 404 ⇒ 这一趟失败、文案是定稿那一句、失败记在 API 那一格。
+            expect(!runServer("FaServerGone", {apiAt("/gone-fa-server", apiJar)}) && error.startsWith(failText),
+                "FA10 Fabric API 下载失败：安装失败，文案是定稿那一句");
+            expect(failedCell >= 0 && steps.value(failedCell) == apiStep,
+                "FA10 失败记在「下载 Fabric API」那一格，不记到服务端 jar 那一格上");
+            // 服务端 jar 本身下好了 ⇒ 列表里算装好（能起）；API 由菜单「修复」再补（修复读记录判重）。
+            expect(ServerRegistry::describe("FaServerGone").installed &&
+                       !QFileInfo::exists(AppPaths::serverDir("FaServerGone") + "/mods/" + apiJar),
+                "FA10 服务端 jar 照常下好，坏的 Fabric API 没有落盘");
+
+            // FA11：下到一半的续装意图带着 instanceFiles，读回一致；改坏拒绝；mods/ 已有一份就不再下。
+            {
+                const QString id = QStringLiteral("FaServerHold");
+                info.name = id;
+                expect(ServerRegistry::createServer(id, info, &problem), "FA11 前提：服务端建好");
+                DownloadManager local; local.setSegmentedDownloadEnabled(false);
+                ServerInstallRun::ServerInstallController run; run.setDownloadManager(&local);
+                run.setLocalVersionJson(vanillaJson);
+                const auto held = apiAt("/hold-fa-server", apiJar);
+                run.start(request, id, {}, nullptr, {held});
+                expect(wait([&] { return requestPaths.contains("/hold-fa-server") && run.ownsDownloadBatch(); }),
+                    "FA11 Fabric API 挂在半路，这一批仍归服务端安装");
+                const QJsonObject holdIntent = run.downloadContinuation();
+                QList<VersionManager::ResourceFile> readBack;
+                expect(VersionManager::instanceFilesFromJson(holdIntent.value("instanceFiles").toArray(), &readBack) &&
+                           readBack.size() == 1 && readBack.first().url == held.url &&
+                           readBack.first().filename == held.filename && readBack.first().sha1 == held.sha1 &&
+                           readBack.first().size == held.size && readBack.first().title == held.title,
+                    "FA11 续装意图带着 instanceFiles，读回来与原参数一致");
+                run.cancel();
+                expect(wait([&] { return !run.isRunning() && !local.isBusy(); }), "FA11 取消后收干净");
+                holdSecond = false;
+                QJsonObject bad = holdIntent;
+                QJsonArray rows = bad.value("instanceFiles").toArray();
+                QJsonObject row = rows.first().toObject(); row.insert("filename", "../evil.jar"); rows[0] = row;
+                bad.insert("instanceFiles", rows);
+                ServerInstallRun::ServerInstallController refused; refused.setDownloadManager(&local);
+                expect(!refused.continueDownload(bad), "FA11 意图里的附带文件被改坏（文件名带路径）：整单拒绝续装");
+                expect(write(AppPaths::serverDir(id) + "/mods/fabric-api-0.118.0+1.20.1.jar", "already"),
+                    "FA11 前提：用户在暂停期间自己放了一份 Fabric API");
+                const auto heldRequests = requestPaths.count("/hold-fa-server");
+                ServerInstallRun::ServerInstallController resumedApi; resumedApi.setDownloadManager(&local);
+                expect(resumedApi.continueDownload(holdIntent) && wait([&] { return !resumedApi.isRunning(); }) &&
+                           ServerRegistry::describe(id).installed,
+                    "FA11 续装照常装完服务端");
+                expect(requestPaths.count("/hold-fa-server") == heldRequests &&
+                           !QFileInfo::exists(AppPaths::serverDir(id) + "/mods/" + apiJar),
+                    "FA11 mods/ 里已有 Fabric API：续装不再下第二份");
+            }
+            holdSecond = holdBefore;
+        }
         for (const auto &mode : {QString("retry-success"), QString("failure"), QString("noisy")}) {
             const auto id = "Watchdog-" + mode;
             ServerInstall::Request forge; forge.flavor = ServerInstall::Flavor::Forge; forge.gameVersion = "1.20.1"; forge.loaderVersion = "47.2.0";

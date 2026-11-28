@@ -5,22 +5,30 @@
 // 安装只验点击那一刻（带不带、日志、排不排队）：下载器标成忙，点完的任务停在队列里，验完就取消，
 // 一个文件都不下。
 //
+// T46.16–T46.20 是第二批：新建服务端页那一行（显隐、默认、不安装、失败 / 为空、创建写记录、修复判重）。
+//
 // 用例 13（预设模组去重）不需要窗口：直接拿 `PresetModInstaller` 对着同一个夹具跑一趟。
 #include "Support.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceStore.hpp"
+#include "controllers/ServerVersionPicker.hpp"
 #include "fakejar.hpp"
+#include "ListRowDelegate.hpp"
+#include "NewServerPage.hpp"
 #include "OverlayHost.hpp"
 #include "presets/ModInstallPlan.hpp"
 #include "presets/PresetModInstaller.hpp"
+#include "server/ServerRegistry.hpp"
 #include "VersionTreeDelegate.hpp"
 
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QTcpServer>
@@ -536,6 +544,277 @@ void runFabricApiInstallPageTests() {
                 answerer.answers.remove(MainWindowUI::fabricApiPendingTitle());
                 // 换一个回复方式重新进页：挂着的那一趟按同一把钥匙被换掉（ResourceStore::fetchVersions）。
                 check(openWith(FabricApiFixtureServer::Mode::Serve), "T46.14 收尾：重新进页，列表照常到");
+            }
+
+            // ---- T46.16–T46.20 新建服务端页的「Fabric API」那一行（#167 第二批）----
+            //
+            // 同一个夹具：服务端页用自己的请求键（FabricApi::serverRequestKey），不顶掉安装页那一发。
+            // 创建 / 修复只验点击那一刻（带不带、写不写记录、日志、排不排队），任务停在队列里就取消。
+            installPage->backToVersionTree();
+            QApplication::processEvents();
+            {
+                using ApiState = ServerVersionPicker::FabricApiState;
+                auto *download = byObjectName<QPushButton>(&window, MainWindowUI::downloadNewServerButtonName());
+                NewServerPage *page = nullptr;
+                ServerVersionPicker *picker = nullptr;
+                QComboBox *combo = nullptr;
+                const auto selectFlavor = [&](const QString &token) {
+                    auto *list = page != nullptr ? page->findChild<QListWidget *>(MainWindowUI::newServerFlavorListName())
+                                                 : nullptr;
+                    for (int i = 0; list != nullptr && i < list->count(); ++i)
+                        if (list->item(i)->data(Qt::UserRole).toString() == token) list->setCurrentRow(i);
+                    QApplication::processEvents();  // 版本选择器的 refresh 排在下一拍
+                    QApplication::processEvents();
+                    return page != nullptr && page->flavorToken() == token;
+                };
+                // 每次开页都先停在原版（同产品），再切到 @p token 那一档。
+                const auto openForm = [&](const QString &token) {
+                    if (download == nullptr) return false;
+                    download->setProperty("selectedVersion", gameVersion);
+                    download->click();
+                    QApplication::processEvents();
+                    page = byObjectName<NewServerPage>(&window, MainWindowUI::newServerPageName());
+                    picker = page != nullptr ? childOf<ServerVersionPicker>(*page) : nullptr;
+                    combo = page != nullptr ? page->findChild<QComboBox *>(MainWindowUI::newServerFabricApiEditName() +
+                                                                          QStringLiteral("Combo"))
+                                            : nullptr;
+                    return picker != nullptr && combo != nullptr && selectFlavor(token);
+                };
+                const auto waitApi = [&](ApiState want) {
+                    return pumpUntil([&] { return picker != nullptr && picker->fabricApiState() == want; }, 8000);
+                };
+                const auto refetch = [&](FabricApiFixtureServer::Mode mode) {
+                    server.setMode(mode);
+                    emit page->versionsRetryRequested();  // 那一行的「刷新」
+                    QApplication::processEvents();
+                    QApplication::processEvents();
+                };
+                const auto items = [&] {
+                    QStringList shown;
+                    for (int i = 0; combo != nullptr && i < combo->count(); ++i) shown.append(combo->itemText(i));
+                    return shown;
+                };
+                const auto choiceId = [&] {
+                    const ResourceCatalog::VersionEntry *choice = picker != nullptr ? picker->fabricApiChoice() : nullptr;
+                    return choice != nullptr ? choice->id : QString();
+                };
+                const auto placeholder = [&] {
+                    return combo != nullptr ? combo->lineEdit()->placeholderText() : QString();
+                };
+                const auto taskTitled = [tasks](const QString &title) {
+                    for (const Tasks::TaskSnapshot &task : tasks->active())
+                        if (task.title == title) return task.id;
+                    return Tasks::invalidTaskId();
+                };
+                const auto setField = [&](const QString &name, const QString &text) {
+                    if (auto *edit = page != nullptr ? page->findChild<QLineEdit *>(name) : nullptr) edit->setText(text);
+                };
+                // 点「创建」：下载器标成忙，安装任务停在队列里。加载器 / 安装器版本在点之前现填
+                // （那两格的列表走真网络，回来得早晚不定）。
+                const auto create = [&](const QString &id) {
+                    setField(MainWindowUI::newServerNameEditName(), id);
+                    setField(MainWindowUI::newServerLoaderEditName(), QStringLiteral("0.16.10"));
+                    setField(MainWindowUI::newServerInstallerEditName(), QStringLiteral("1.0.1"));
+                    window.seedDownloadInFlightForTest(true);
+                    const qsizetype logBefore = messagesSnapshot().size();
+                    page->accept();
+                    QApplication::processEvents();
+                    Click click;
+                    click.log = messagesSnapshot().mid(logBefore);
+                    click.id = taskTitled(QStringLiteral("安装服务端 %1").arg(id));
+                    return click;
+                };
+                const auto recordOf = [](const QString &id) {
+                    QList<VersionManager::ResourceFile> files;
+                    const QJsonArray rows = ServerRegistry::readMeta(id).instanceFiles;
+                    if (!VersionManager::instanceFilesFromJson(rows, &files)) files.clear();
+                    return files;
+                };
+                const QString declined = MainWindowUI::fabricApiDeclinedText();
+
+                // ---- T46.16 显隐与默认：只跟着 Fabric 出现；默认最新正式版，末尾「不安装」----
+                const bool opened = openForm(QStringLiteral("vanilla"));
+                check(opened, "T46.16 前提：新建服务端页开出来，找得到版本选择器和「Fabric API」那一格");
+                if (opened) {
+                    check(!combo->isVisibleTo(page) && page->fabricApiIndex() == -1 && !page->fabricApiDeclined(),
+                          "T46.16 原版那一档不露「Fabric API」，读回不装");
+                    server.setMode(FabricApiFixtureServer::Mode::Serve);
+                    selectFlavor(QStringLiteral("fabric"));
+                    check(waitApi(ApiState::Ready) && combo->isVisibleTo(page) && combo->isEnabled(),
+                          "T46.16 切到 Fabric：露出「Fabric API」，列表到了");
+                    check(items() == QStringList({QStringLiteral("0.120.0-beta.1 %1").arg(MainWindowUI::loaderVersionBetaSubText()),
+                                                  QStringLiteral("0.119.4"), QStringLiteral("0.119.3"), declined}) &&
+                              combo->currentIndex() == 1 && choiceId() == QStringLiteral("fa-v4") &&
+                              !page->fabricApiDeclined(),
+                          "★ T46.16 下拉框：各版本（测试版标出来）+ 末尾「不安装」，默认最新正式版 0.119.4",
+                          items().join(QStringLiteral(" / ")));
+                    selectFlavor(QStringLiteral("forge"));
+                    check(!combo->isVisibleTo(page) && page->fabricApiIndex() == -1 && !page->fabricApiDeclined(),
+                          "T46.16 换到 Forge：那一行收起，读回不装");
+                    selectFlavor(QStringLiteral("fabric"));
+
+                    // ---- T46.17 选「不安装」/ 改选别的版本 ----
+                    combo->setCurrentIndex(combo->count() - 1);
+                    check(page->fabricApiDeclined() && page->fabricApiIndex() == -1 && picker->fabricApiChoice() == nullptr &&
+                              combo->toolTip() == MainWindowUI::fabricApiDeclinedToolTip(),
+                          "★ T46.17 选「不安装」：读回不装，悬停提示「多数 Fabric 模组依赖 Fabric API。」");
+                    combo->setCurrentIndex(2);
+                    check(!page->fabricApiDeclined() && choiceId() == QStringLiteral("fa-v3") && combo->toolTip().isEmpty(),
+                          "T46.17 改选 0.119.3：读回那一版，提示撤掉");
+
+                    // ---- T46.18 列表获取失败 / 为空；别的请求键的答复不串进来 ----
+                    refetch(FabricApiFixtureServer::Mode::Error);
+                    check(waitApi(ApiState::Failed) && !combo->isEnabled() &&
+                              placeholder() == MainWindowUI::loaderVersionFailedText() &&
+                              picker->fabricApiChoice() == nullptr && page->fabricApiIndex() == -1,
+                          "★ T46.18 列表获取失败：框点不动，写「列表获取失败」，不带", placeholder());
+                    refetch(FabricApiFixtureServer::Mode::Empty);
+                    check(waitApi(ApiState::Empty) && !combo->isEnabled() &&
+                              placeholder() == MainWindowUI::loaderVersionUnavailableText() &&
+                              picker->fabricApiChoice() == nullptr,
+                          "★ T46.18 没有可用版本：框点不动，写「无可用版本」，不带", placeholder());
+                    refetch(FabricApiFixtureServer::Mode::Serve);
+                    check(waitApi(ApiState::Ready) && choiceId() == QStringLiteral("fa-v4"),
+                          "T46.18 点「刷新」后列表照常到，回到默认那一版");
+                    emit store->versionsFinished(FabricApi::serverRequestKey(QStringLiteral("1.20.1")), {},
+                                                 QStringLiteral("stale"));
+                    emit store->versionsFinished(FabricApi::requestKey(gameVersion), {}, QStringLiteral("install page"));
+                    QApplication::processEvents();
+                    check(picker->fabricApiState() == ApiState::Ready && choiceId() == QStringLiteral("fa-v4"),
+                          "T46.18 别的游戏版本、安装页那一发的答复不串进这一页");
+
+                    // ---- T46.19 创建：选的那一版写进服务端记录；「不安装」不写；列表没到先问一句 ----
+                    const QString withApi = QStringLiteral("fa-srv");
+                    const Click made = create(withApi);
+                    const QList<VersionManager::ResourceFile> saved = recordOf(withApi);
+                    check(saved.size() == 1 && saved.first().filename == QStringLiteral("fabric-api-0.119.4+1.21.4.jar") &&
+                              saved.first().sha1 == QString(40, QLatin1Char('4')),
+                          "★ T46.19 建服务端：默认那一版写进服务端记录（instanceFiles）",
+                          QString::number(saved.size()));
+                    check(made.id != Tasks::invalidTaskId() &&
+                              countOccurrences(made.log, QStringLiteral("将同时安装 Fabric API 0.119.4。")) == 1,
+                          "★ T46.19 安装照常排队，日志写「将同时安装 Fabric API 0.119.4。」",
+                          made.log.join(QStringLiteral(" / ")));
+                    cancelQueued(made.id);
+
+                    const QString without = QStringLiteral("fa-srv-none");
+                    check(openForm(QStringLiteral("fabric")) && waitApi(ApiState::Ready), "T46.19 前提：再开一次页");
+                    combo->setCurrentIndex(combo->count() - 1);
+                    const Click bare = create(without);
+                    check(bare.id != Tasks::invalidTaskId() && countOccurrences(bare.log, withApiLog) == 0 &&
+                              ServerRegistry::readMeta(without).instanceFiles.isEmpty(),
+                          "★ T46.19 选了「不安装」：照常排队，不带、不写记录、不写日志",
+                          bare.log.join(QStringLiteral(" / ")));
+                    cancelQueued(bare.id);
+                    check(openForm(QStringLiteral("fabric")) && picker->fabricApiState() == ApiState::Ready &&
+                              combo->currentIndex() == 1 && choiceId() == QStringLiteral("fa-v4"),
+                          "★ T46.19 再开一次页：回到默认那一版，不留上一个服务端选的「不安装」");
+
+                    refetch(FabricApiFixtureServer::Mode::Hold);
+                    check(picker->fabricApiState() == ApiState::Fetching && !combo->isEnabled() &&
+                              placeholder() == MainWindowUI::loaderVersionFetchingText(),
+                          "T46.19 前提：列表挂着不回，框里写「正在获取…」", placeholder());
+                    const QString pending = MainWindowUI::fabricApiPendingTitle();
+                    answerer.answers.insert(pending, 0);
+                    qsizetype shownBefore = answerer.count();
+                    const QString skipped = QStringLiteral("fa-srv-pending");
+                    const Click go = create(skipped);
+                    check(answerer.since(shownBefore) == QStringList{pending} && go.id != Tasks::invalidTaskId() &&
+                              countOccurrences(go.log, withApiLog) == 0 &&
+                              ServerRegistry::readMeta(skipped).instanceFiles.isEmpty(),
+                          "★ T46.19 列表没到就点创建：问「Fabric API 列表获取中」，「不安装并继续」照常建、不带",
+                          answerer.since(shownBefore).join(QStringLiteral(" / ")));
+                    cancelQueued(go.id);
+                    check(openForm(QStringLiteral("fabric")) && picker->fabricApiState() == ApiState::Fetching,
+                          "T46.19 前提：再开一次页，列表仍挂着");
+                    answerer.answers.insert(pending, 1);
+                    shownBefore = answerer.count();
+                    const QString cancelled = QStringLiteral("fa-srv-cancel");
+                    const Click back = create(cancelled);
+                    check(answerer.since(shownBefore) == QStringList{pending} && back.id == Tasks::invalidTaskId() &&
+                              !QFileInfo::exists(AppPaths::serverDir(cancelled)),
+                          "★ T46.19 那一问点「取消」：不建服务端、不排队，留在这一页");
+                    cancelQueued(back.id);
+                    answerer.answers.remove(pending);
+                    refetch(FabricApiFixtureServer::Mode::Serve);
+                    check(waitApi(ApiState::Ready), "T46.19 收尾：点「刷新」，列表照常到");
+                    page->reject();
+                    QApplication::processEvents();
+
+                    // ---- T46.20 修复：读回记录、按 mods/ 判重 ----
+                    // 走那一行行尾的「修复」（未装好的服务端点它就是安装，同 T45.9）。
+                    auto *serverChip = byObjectName<QPushButton>(
+                        &window, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Server));
+                    auto *clientChip = byObjectName<QPushButton>(
+                        &window, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Client));
+                    auto *serverTree = byObjectName<QTreeWidget>(&window, MainWindowUI::serverListName());
+                    auto *rowDelegate =
+                        serverTree != nullptr ? qobject_cast<ListRowDelegate *>(serverTree->itemDelegate()) : nullptr;
+                    if (serverChip != nullptr) serverChip->click();
+                    QApplication::processEvents();
+                    const auto repair = [&](const QString &id) {
+                        Click click;
+                        QModelIndex index;  // 每次现取：安装会重建服务端列表
+                        for (int i = 0; serverTree != nullptr && i < serverTree->topLevelItemCount(); ++i)
+                            if (serverTree->topLevelItem(i)->data(0, Qt::UserRole).toString() == id)
+                                index = serverTree->model()->index(i, 0);
+                        if (!index.isValid() || rowDelegate == nullptr) return click;
+                        window.seedDownloadInFlightForTest(true);
+                        const qsizetype logBefore = messagesSnapshot().size();
+                        emit rowDelegate->actionTriggered(index, ListRowDelegate::Action::Launch);
+                        QApplication::processEvents();
+                        click.log = messagesSnapshot().mid(logBefore);
+                        click.id = taskTitled(QStringLiteral("安装服务端 %1").arg(id));
+                        return click;
+                    };
+                    const auto putApiJar = [](const QString &id) {
+                        const QString mods = AppPaths::serverDir(id) + QStringLiteral("/mods");
+                        QDir().mkpath(mods);
+                        QFile jar(mods + QStringLiteral("/fabric-api-0.118.0+1.21.4.jar"));
+                        return jar.open(QIODevice::WriteOnly) && jar.write("jar") == 3;
+                    };
+
+                    const Click plain = repair(withApi);
+                    check(plain.id != Tasks::invalidTaskId() && countOccurrences(plain.log, skippedLog) == 0,
+                          "T46.20 对照：mods/ 里还没有 Fabric API 时，修复照常排队（带记录里那一版）",
+                          plain.log.join(QStringLiteral(" / ")));
+                    cancelQueued(plain.id);
+
+                    check(putApiJar(withApi) && putApiJar(without), "T46.20 前提：两个服务端的 mods/ 里都摆一份 Fabric API");
+                    const Click dedupe = repair(withApi);
+                    check(dedupe.id != Tasks::invalidTaskId() && countOccurrences(dedupe.log, skippedLog) == 1,
+                          "★ T46.20 修复读回记录、mods/ 里已有 Fabric API：照常排队，不带第二份，"
+                          "日志写「实例中已有 Fabric API，未重复安装。」",
+                          dedupe.log.join(QStringLiteral(" / ")));
+                    cancelQueued(dedupe.id);
+
+                    const Click none = repair(without);
+                    check(none.id != Tasks::invalidTaskId() && countOccurrences(none.log, skippedLog) == 0,
+                          "★ T46.20 当初选了「不安装」的服务端：记录里没有，修复不带、不判重",
+                          none.log.join(QStringLiteral(" / ")));
+                    cancelQueued(none.id);
+
+                    // 记录被改坏（文件名带路径）⇒ 读回不过闸，只修服务端本身。
+                    ServerModel::Info tampered = ServerRegistry::readMeta(withApi);
+                    QJsonArray rows = tampered.instanceFiles;
+                    if (!rows.isEmpty()) {
+                        QJsonObject row = rows.first().toObject();
+                        row.insert(QStringLiteral("filename"), QStringLiteral("../evil.jar"));
+                        rows[0] = row;
+                    }
+                    tampered.instanceFiles = rows;
+                    QString writeProblem;
+                    check(!rows.isEmpty() && ServerRegistry::writeMeta(withApi, tampered, &writeProblem),
+                          "T46.20 前提：把记录改坏", writeProblem);
+                    const Click guarded = repair(withApi);
+                    check(guarded.id != Tasks::invalidTaskId() && countOccurrences(guarded.log, skippedLog) == 0,
+                          "★ T46.20 记录被改坏：读回不过闸，修复只修服务端本身",
+                          guarded.log.join(QStringLiteral(" / ")));
+                    cancelQueued(guarded.id);
+                    if (clientChip != nullptr) clientChip->click();
+                    QApplication::processEvents();
+                }
+                if (download != nullptr) download->setProperty("selectedVersion", QVariant());
             }
 
             installPage->backToVersionTree();
