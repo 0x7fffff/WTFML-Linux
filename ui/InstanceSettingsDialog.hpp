@@ -1607,6 +1607,9 @@ signals:
     /// 给"要在某一页的控件上接线"的调用方用：页是懒建的，开页那一刻 `findChild()` 摸到的
     /// 是空的，只能等这一发。**只在建出来那一次发**，切回来不再发。
     void pageBuilt(const QString &key);
+    /// 升级页模组检查表里 @p file 那一行的处理方式被用户改了（新值已写进 `upgradeModOverrides`）。
+    /// 「Fabric API」那一行（#167）靠它让升级页目标栏那一格跟上。
+    void upgradeModChoiceChanged(const QString &file);
     void resourcePackPageEntered();
     /// 左栏底部的固定入口；真正启动仍统一交给 MainWindow 的启动链。
     void launchInstanceRequested();

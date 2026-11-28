@@ -1129,6 +1129,7 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
                     if (choice->currentData().isValid()) overrides.insert(file, choice->currentData());
                     else overrides.remove(file);
                     setProperty("upgradeModOverrides", overrides);
+                    emit upgradeModChoiceChanged(file);
                 });
                 tree->setItemWidget(item, 3, choice);
             }

@@ -1,6 +1,8 @@
 #include "UpgradeAssessment.hpp"
 #include <QCoreApplication>
 #include "InstanceSettingsDialog.hpp"
+#include "InstanceUpgradePage.hpp"
+#include "MainWindowUI.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/VersionDisplay.hpp"
@@ -485,10 +487,60 @@ struct State {
     // 「Fabric API」那一行（#167）：目标是 Fabric、来源实例里没有时才问列表、才摆。
     enum class Api { None, Fetching, Failed, Empty, Ready } api = Api::None;
     QString apiKey, apiProblem, apiNote;  // apiNote：停止 / 超时时那一格直接写这句
-    ResourceCatalog::VersionEntry apiVersion;
+    // 过了 safeDownloadFile / 游戏版本 / 加载器的整张列表（新的在前）。升级页那一格列它，检查表那一行
+    // 写选中的那一版。apiPickedId 是升级页挑的那一版（空 = 默认最新正式版），换游戏版本或加载器才清；
+    // 「安装 / 不安装」记在 upgradeModOverrides（和检查表那颗下拉同一格）。
+    QList<ResourceCatalog::VersionEntry> apiVersions;
+    QString apiPickedId;
+    QPointer<InstanceUpgradePage> apiPage;  // 已接上 fabricApiChosen 的那一页
     bool apiFetching() const { return api == Api::Fetching; }
-    void resetApi() { api = Api::None; apiKey.clear(); apiProblem.clear(); apiNote.clear(); apiVersion = {}; }
+    int apiPick() const {
+        for (int i = 0; i < int(apiVersions.size()); ++i)
+            if (apiVersions.at(i).id == apiPickedId) return i;
+        return FabricApi::defaultVersionIndex(apiVersions);
+    }
+    void resetApi() { api = Api::None; apiKey.clear(); apiProblem.clear(); apiNote.clear(); apiVersions.clear(); }
 };
+bool apiDeclined(const QObject *dialog) {
+    return dialog->property("upgradeModOverrides").toMap().value(UpgradeAssessment::fabricApiRowKey()).toString()
+        == QStringLiteral("skip");
+}
+// 升级页目标栏那一格「Fabric API」：和检查表那一行是同一份选择，这里只照着画；页面上一改就记下来，
+// 再发 upgradeModChoiceChanged 请检查表重画（attach() 里接）。
+void paintApiPage(InstanceSettingsDialog *dialog, const std::shared_ptr<State> &state) {
+    auto *page = dialog->findChild<InstanceUpgradePage *>();
+    if (page == nullptr) return;
+    const QString key = UpgradeAssessment::fabricApiRowKey();
+    if (state->apiPage != page) {
+        state->apiPage = page;
+        QObject::connect(page, &InstanceUpgradePage::fabricApiChosen, dialog, [dialog, state, key](int index) {
+            QVariantMap overrides = dialog->property("upgradeModOverrides").toMap();
+            if (index >= 0 && index < int(state->apiVersions.size())) {
+                state->apiPickedId = state->apiVersions.at(index).id;
+                overrides.insert(key, QStringLiteral("replace"));
+            } else {
+                overrides.insert(key, QStringLiteral("skip"));
+            }
+            dialog->setProperty("upgradeModOverrides", overrides);
+            emit dialog->upgradeModChoiceChanged(key);
+        });
+    }
+    QStringList labels;
+    if (state->api == State::Api::Ready) {
+        for (const ResourceCatalog::VersionEntry &entry : state->apiVersions) {
+            const QString shown = FabricApi::displayVersion(entry.versionNumber);
+            labels.append(entry.versionType == QStringLiteral("release")
+                              ? shown
+                              : QStringLiteral("%1 %2").arg(shown, MainWindowUI::loaderVersionBetaSubText()));
+        }
+    }
+    const QString status = state->api == State::Api::Fetching ? MainWindowUI::loaderVersionFetchingText()
+                           : state->api == State::Api::Failed ? MainWindowUI::loaderVersionFailedText()
+                           : state->api == State::Api::Empty  ? MainWindowUI::loaderVersionUnavailableText()
+                                                              : QString();
+    page->setFabricApiChoices(state->ready && state->api != State::Api::None, labels,
+                              apiDeclined(dialog) ? int(labels.size()) : state->apiPick(), status);
+}
 QString localState(const Mod &mod, const QString &game, const QString &loader,
                    const QString &loaderVersion, int javaMajor, QString *basis) {
     if (game.isEmpty()) return QObject::tr("未选择目标");
@@ -717,7 +769,9 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         // 「Fabric API」那一行（#167）排第一：默认「安装」，列表没到 / 取不到 / 为空时只能
         // 选「不安装」，不挡升级。选「安装」时并进 replacements（oldFile 为空，锁定这一版）。
         if (state->ready && state->api != State::Api::None) {
-            const ResourceCatalog::VersionEntry &api = state->apiVersion;
+            const int apiIndex = state->apiPick();
+            const ResourceCatalog::VersionEntry api =
+                apiIndex >= 0 ? state->apiVersions.at(apiIndex) : ResourceCatalog::VersionEntry();
             const QString version = api.versionNumber.isEmpty() ? api.id : api.versionNumber;
             const QString platform = !state->apiNote.isEmpty() ? state->apiNote
                 : state->api == State::Api::Fetching ? QObject::tr("正在查询平台")
@@ -745,8 +799,10 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                     {QStringLiteral("nestedCount"), 0},
                     {QStringLiteral("nestedNames"), QStringList()},
                 });
-                changes.append(QObject::tr("新增：mods/%1（%2 %3，SHA-1 %4…）")
-                                   .arg(file->filename, FabricApi::title(), version, file->sha1.left(12)));
+                if (!apiDeclined(dialog)) {
+                    changes.append(QObject::tr("新增：mods/%1（%2 %3，SHA-1 %4…）")
+                                       .arg(file->filename, FabricApi::title(), version, file->sha1.left(12)));
+                }
             }
             // 第 9 格 "add" = 实例里本来没有、要新增的那一项（处理方式只有「安装 / 不安装」）。
             rows.append({FabricApi::title(), platform + QLatin1Char('\n') + QObject::tr("实例中没有 Fabric API"),
@@ -860,7 +916,15 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 ? QObject::tr("按所选加载器 %1 检查。 ") : QObject::tr("目标核心未准备，暂按当前加载器 %1 评估；安装时仍须确认。 "))
                 .arg(state->loader.isEmpty() ? QObject::tr("原版 / 未识别") : state->loader) : QString();
         dialog->setUpgradeModChecks(rows, state->ready ? assumption + QObject::tr("%1 个启用模组。%2").arg(state->scan.mods.size()).arg(state->scan.note) : QObject::tr("正在后台读取本地声明…"));
+        paintApiPage(dialog, state);
     };
+    // 「Fabric API」在检查表那一行或升级页那一格改了：两边是同一份选择，重画一遍让另一边跟上
+    // （平台状态写选中的那一版，文件变更清单跟着加 / 去「新增」）。排队：检查表那颗下拉正在发
+    // 信号，同步重画会把它自己删掉。
+    QObject::connect(dialog, &InstanceSettingsDialog::upgradeModChoiceChanged, dialog,
+        [render](const QString &file) {
+            if (file == UpgradeAssessment::fabricApiRowKey()) render();
+        }, Qt::QueuedConnection);
     const auto advance = std::make_shared<std::function<void()>>();
     *advance = [dialog, store, state, render] {
         // Qt network I/O is asynchronous: four simultaneous requests, not four GUI-blocking threads.
@@ -944,10 +1008,10 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                     usable.append(entry);
                 }
             }
-            const int pick = FabricApi::defaultVersionIndex(usable);
-            state->api = !problem.isEmpty() ? State::Api::Failed : pick < 0 ? State::Api::Empty : State::Api::Ready;
+            state->apiVersions = problem.isEmpty() ? usable : QList<ResourceCatalog::VersionEntry>();
+            state->api = !problem.isEmpty() ? State::Api::Failed
+                : state->apiVersions.isEmpty() ? State::Api::Empty : State::Api::Ready;
             state->apiProblem = problem;
-            if (problem.isEmpty() && pick >= 0) state->apiVersion = usable.at(pick);
             dialog->setProperty("upgradeAssessmentQuerying",
                                 !state->active.isEmpty() || state->index < state->pending.size());
             render();
@@ -1008,6 +1072,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
         state->fallbackProjects.clear(); state->fallbackTried.clear(); state->resetApi();
         dialog->setProperty("upgradeAssessmentQuerying", false);
         store->abortAll();
+        const QString previousGame = state->game, previousLoader = state->loader;
         state->game.clear(); state->loader.clear();
         state->loaderVersion = dialog->property("upgradeTargetLoaderVersion").toString();
         state->javaMajor = dialog->property("upgradeRuntimeJavaMajor").toInt();
@@ -1031,6 +1096,8 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                 InstancePagesController::loaderName(parts, versions, &targetLoaderVersion).toLower();
             if (state->loaderVersion.isEmpty()) state->loaderVersion = targetLoaderVersion;
         }
+        // 升级页挑过的那一版只在同一个目标里有效（重新检查不清）。
+        if (state->game != previousGame || state->loader != previousLoader) state->apiPickedId.clear();
         // 「Fabric API」那一行：目标是 Fabric、来源实例里没有（扫描时已认过）才去问列表。
         if (state->ready && state->loader == QStringLiteral("fabric") && !state->game.isEmpty()
             && !state->scan.fabricApiPresent) {
