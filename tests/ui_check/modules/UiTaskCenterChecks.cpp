@@ -349,6 +349,59 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     {
+        // ---------- #350 下载中浮动面板不抖：文件名 / 计数 / 步骤注记 / 百分比怎么换，面板 geometry 都不变 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        int percent = 5;
+        QString detail = QStringLiteral("正在准备下载…");
+        QString note = QStringLiteral("1 / 3");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("j");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.percent = percent;
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            run.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString()}
+                      << TaskCenter::Step{QStringLiteral("下载模组与清单文件"), TaskCenter::StepState::Running, note}
+                      << TaskCenter::Step{QStringLiteral("解压覆盖文件"), TaskCenter::StepState::Pending, QString()};
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect shortGeometry = pop->geometry();
+        percent = 100;
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12
+"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        note = QStringLiteral("正在下载整合包清单文件（共 1083 个，其中 12 个来自 CurseForge 镜像）
+第二行");
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect longGeometry = pop->geometry();
+        percent = 40;
+        detail = QStringLiteral("已下载 54 / 83 个文件
+A.jar");
+        note = QString();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect midGeometry = pop->geometry();
+        const auto text = [](const QRect &r) {
+            return QStringLiteral("%1,%2 %3×%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+        };
+        check(shortGeometry == longGeometry && longGeometry == midGeometry,
+              "★ #350 文件名 / 计数 / 步骤注记 / 百分比长短差很多时，浮动面板位置与尺寸不变（不抖）",
+              text(shortGeometry) + QStringLiteral(" / ") + text(longGeometry) + QStringLiteral(" / ") + text(midGeometry));
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
         // ---------- #149 任务中心叠在覆盖页之上时，点击详情里的执行步骤不能把任务中心关掉 ----------
         ui.setTaskCenterContent(
             []() {

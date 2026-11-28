@@ -33,7 +33,7 @@ public:
     static QString objectNameValue() { return QStringLiteral("activityPopover"); }
     static QString openAllButtonName() { return QStringLiteral("activityPopoverOpenAll"); }
     static QString clearButtonName() { return QStringLiteral("activityPopoverClear"); }
-    /// 行与行尾按钮的名字：`activity<部件>:<key>`，部件 = Row / MoveUp / MoveDown / Remove / Retry。
+    /// 行与行尾按钮的名字：`activity<部件>:<key>`，部件 = Row / Detail / DetailMore / Bar / MoveUp / MoveDown / Remove / Retry。
     static QString partName(const QString &part, const QString &key) {
         return QStringLiteral("activity%1:%2").arg(part, key);
     }

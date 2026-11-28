@@ -50,6 +50,30 @@ QLabel *textLabel(const QString &text, QWidget *parent, Theme::TextRole role, co
     return label;
 }
 
+/// 进度里一直在变的那几行（计数、文件名、步骤注记、百分比）用等宽数字：数字变了字宽不变。
+void tabularDigits(QLabel *label) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    QFont f = label->font();
+    f.setFeature(QFont::Tag("tnum"), 1);
+    label->setFont(f);
+#else
+    Q_UNUSED(label);
+#endif
+}
+
+/// 一直在变的一行：单行（换行并成空格）、超长省略号收尾（全文进悬停提示）、行高钉死一行字、数字等宽。
+/// 内容怎么换，这一行占的地方都不变 —— 面板按内容高度贴在锚点上方，行高一变整块就上下跳。
+void steadyLine(QLabel *label, const QString &text, int width) {
+    tabularDigits(label);
+    QString one = text;
+    one.replace(QLatin1Char('
+'), QLatin1Char(' '));
+    const QFontMetrics fm(label->font());
+    label->setText(fm.elidedText(one, Qt::ElideRight, width));
+    label->setToolTip(label->text() != one ? one : QString());
+    label->setFixedHeight(fm.height());
+}
+
 /// 一行标题太长时省略号收尾（面板宽度定死，不能被长名字撑开）。
 QLabel *elidedTitle(const QString &text, QWidget *parent, int width) {
     const Theme::Tokens t = Theme::tokens();
@@ -239,23 +263,44 @@ void ActivityPopover::rebuild() {
         auto *top = new QHBoxLayout;
         top->addWidget(elidedTitle(item.title, row, textWidth), 1);
         if (item.percent >= 0) {
-            top->addWidget(textLabel(QStringLiteral("%1%").arg(item.percent), row, Theme::TextRole::Body,
-                                     t.primary, true));
+            // 百分比右对齐、宽度按「100%」钉死：9% → 40% → 100% 不挪标题那一格。
+            auto *percent = textLabel(QStringLiteral("%1%").arg(item.percent), row, Theme::TextRole::Body,
+                                      t.primary, true);
+            tabularDigits(percent);
+            percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            percent->setFixedWidth(QFontMetrics(percent->font()).horizontalAdvance(QStringLiteral("100%")));
+            top->addWidget(percent);
         }
         col->addLayout(top);
-        if (!item.detail.isEmpty()) {
-            auto *detail = textLabel(item.detail, row, Theme::TextRole::Caption, t.secondary);
-            detail->setText(QFontMetrics(detail->font()).elidedText(item.detail, Qt::ElideRight, kWidth - 2 * kPadding - 12));
+        // 小字固定两行：第一行计数 / 阶段说明，第二行正在下的文件名。下载时 detail 在
+        // 「阶段说明」（一行）和「计数 + 换行 + 文件名」（两行）之间来回换，按内容排就是
+        // 面板高度跟着一伸一缩、整块上下抖；没有第二行时空着占位。
+        {
+            const int lineWidth = kWidth - 2 * kPadding - 12;
+            auto *detail = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
             detail->setObjectName(partName(QStringLiteral("Detail"), item.key));
+            steadyLine(detail, item.detail.section(QLatin1Char('
+'), 0, 0), lineWidth);
             col->addWidget(detail);
+            auto *more = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+            more->setObjectName(partName(QStringLiteral("DetailMore"), item.key));
+            steadyLine(more, item.detail.section(QLatin1Char('
+'), 1), lineWidth);
+            col->addWidget(more);
         }
-        // 测不出总量时只有正在跑的那件滚不确定态；暂停 / 等待操作的不画（滚着像还在下）。
-        if (item.percent >= 0 || item.state == State::Running) {
+        // 测不出总量时只有正在跑的那件滚不确定态；暂停 / 等待操作的不画（滚着像还在下），
+        // 但位置留着（运行 ⇄ 暂停时面板不变高）。
+        {
             auto *bar = new TaskProgressBar(row);
             bar->setObjectName(partName(QStringLiteral("Bar"), item.key));
-            bar->setRange(0, item.percent < 0 ? 0 : 100);
-            if (item.percent >= 0) bar->setValue(qMin(item.percent, 100));
+            const bool shown = item.percent >= 0 || item.state == State::Running;
+            bar->setRange(0, item.percent < 0 && shown ? 0 : 100);
+            bar->setValue(qBound(0, item.percent, 100));
             bar->setFixedHeight(4);
+            QSizePolicy keep = bar->sizePolicy();
+            keep.setRetainSizeWhenHidden(true);
+            bar->setSizePolicy(keep);
+            bar->setVisible(shown);
             col->addWidget(bar);
         }
         for (const TaskCenter::Step &raw : item.steps) {
@@ -277,8 +322,7 @@ void ActivityPopover::rebuild() {
                 // 长注记省略号收尾：不截的话整块内容被撑得比面板宽，右边被切掉。
                 auto *note = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
                 const int room = kWidth - 2 * kPadding - 52 - name->sizeHint().width();
-                note->setText(QFontMetrics(note->font()).elidedText(step.note, Qt::ElideRight, qMax(40, room)));
-                if (note->text() != step.note) note->setToolTip(step.note);
+                steadyLine(note, step.note, qMax(40, room));
                 line->addWidget(note);
             }
             col->addLayout(line);
