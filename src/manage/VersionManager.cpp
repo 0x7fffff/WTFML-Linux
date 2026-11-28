@@ -48,6 +48,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QLockFile>
 #include <QMetaObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -100,13 +101,14 @@ QJsonObject VersionManager::downloadContinuation() const {
     }
     QString instance;
     if (m_namedInstance.active()) {
+        if (m_namedInstance.stagedCore) return {};
         instance = m_namedInstance.instanceId;
         intent.insert("instance", instance);
         if (m_loaderInstall.active()) {
             intent.insert("kind", "named-loader"); intent.insert("game", m_loaderInstall.gameVersion);
             intent.insert("loader", int(m_loaderInstall.kind)); intent.insert("java", m_loaderInstall.javaPath);
             intent.insert("loaderVersion", m_loaderInstall.loaderVersion.isEmpty() ? m_loaderInstall.pinnedVersion : m_loaderInstall.loaderVersion);
-        } else { intent.insert("kind", "named-vanilla"); intent.insert("game", m_namedInstance.parentId); }
+        } else { intent.insert("kind", "named-vanilla"); intent.insert("game", m_namedInstance.gameVersion); }
     } else if (!m_currentVersionDownloading.isEmpty() && !m_loaderInstall.active() && !m_assetDirectorPrefetch.active) {
         instance = m_currentVersionDownloading; intent.insert("instance", instance); intent.insert("kind", "repair");
     } else return {};
@@ -171,10 +173,8 @@ VersionManager::~VersionManager() {
         installerProcess->kill();
         installerProcess->waitForFinished(5000);
     }
-    // 那份临时工作目录（OptiFine 那条路才有）不是 QObject 的子对象，得自己收。正常路径下
-    // 它在安装的终态里已经被删过了（finishLoaderInstall / failLoaderInstall），这里只是
-    // 兜住"装到一半程序被关掉"：不收的话系统临时目录里会积一份几 MB 的假 .minecraft。
-    delete optifineWorkDir;
+    // 回收外部安装器的隔离工作区（正常路径已在终态清理，此处兜住异常退出）。
+    cleanupLoaderWorkDir();
 }
 
 namespace {
@@ -220,9 +220,13 @@ QStringList scanInstalledVersions(const std::atomic_bool *cancelled, QStringList
                 // 它该由 ImportController 在同一名字上认出来（`ImportNameVerdict::OkResume`）。
                 if (InstanceFiles::isUnfinishedImport(versionDir)) {
                     if (warnings != nullptr) {
+                        const bool isNamed = InstanceFiles::isUnfinishedNamedInstall(versionDir);
                         warnings->append(
-                            VersionManager::tr("目录 %1 中的整合包尚未导入完成，缺少客户端 JAR，暂不显示在启动列表中。使用相同名称重新导入可延续下载。")
-                                .arg(versionDir));
+                            isNamed
+                                ? VersionManager::tr("目录 %1 中的实例尚未安装完成，暂不显示在启动列表中。使用相同名称重新安装可延续下载。")
+                                      .arg(versionDir)
+                                : VersionManager::tr("目录 %1 中的整合包尚未导入完成，暂不显示在启动列表中。使用相同名称重新导入可延续下载。")
+                                      .arg(versionDir));
                     }
                     continue;
                 }
@@ -452,6 +456,18 @@ void VersionManager::unwindDownloadBatch(const QString &reason) {
         return;
     }
     emit versionDownloadFinished(m_currentVersionDownloading, false, reason);
+}
+
+bool VersionManager::ownsPausedBatch() const {
+    return m_ownBatchOpen && downloadManager->batchPaused();
+}
+
+bool VersionManager::suspendPausedBatch(const QString &reason) {
+    if (!m_ownBatchOpen || downloadManager->isBusy()) return false;
+    // 顺序同 cancelActiveDownload()：先封口，再发终态。
+    cancelOwnBatch();
+    unwindDownloadBatch(reason);
+    return true;
 }
 
 bool VersionManager::canCancelDownload() const {
@@ -925,8 +941,11 @@ void VersionManager::repairVersionFiles(const QString &versionId,
     // 留下的那张表。体检没跑过 / 体检的不是这个实例时这里是一张空表，等于没点名任何文件。
     downloadManager->setFlaggedPaths(flaggedPaths);
 
-    // 不写 json（见头文件里的 ②）；jar 的主人可能是父版本（见 ③）。
-    registerVersionFiles(versionJson, InstanceFiles::jarOwnerId(versionId),
+    // 不写 json（见头文件里的 ②）；镜像源客户端 jar 按游戏版本号拼地址（扁平实例的 jarOwnerId
+    // 是实例名，直接传给镜像会 404）；盘上落点仍走 InstanceFiles::jarPath()，兼容扁平与旧继承实例。
+    const QString mirrorVersion = instanceGameVersion(versionId);
+    registerVersionFiles(versionJson,
+                         mirrorVersion.isEmpty() ? InstanceFiles::jarOwnerId(versionId) : mirrorVersion,
                          InstanceFiles::jarPath(versionId));
 
     endOwnBatch();
@@ -2035,64 +2054,124 @@ void VersionManager::onVersionManifestFetched(const QList<MinecraftVersion> &ver
 void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
     if (versionJson.contains("id")) {
         QString versionId = versionJson["id"].toString();
-        versionJsons[versionId] = versionJson;
         m_pendingVersionId.clear();
 
-        // 加载器安装里"顺便把原版装好"那一步：这次取 json 是**安装流程自己要的**，不是
-        // 用户在界面上下载这个版本。不能再发 versionDetailsFetched —— 发出去界面会当成
-        // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。这里直接接手。
+        // 加载器安装里取原版 json：仅保存在内存（m_loaderInstall.vanillaJson），不写盘到
+        // versions/<gameVersion>/，也不放进 versionJsons 缓存避免被误判为磁盘已安装。
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingParentJson &&
             versionId == m_loaderInstall.gameVersion) {
-            // 老 Forge 那条路：这一步的原版 json 是**写我们那份版本 json 的输入**（说明里
-            // 那些"没有 url、但原版已经带着"的库要靠它认出来），所以接的是"写 profile"，
-            // 不是"下原版的文件"。
+            m_loaderInstall.vanillaJson = versionJson;
             if (m_loaderInstall.legacySelfInstall) {
                 m_loaderInstall.phase = LoaderInstall::Phase::WritingLegacyProfile;
                 deferLoaderStep(LoaderInstall::Phase::WritingLegacyProfile,
                                 [this, versionJson] { writeLegacyProfile(versionJson); });
                 return;
             }
+            // 这次取 json 是安装流程自己要的，不发 versionDetailsFetched：发出去界面会当成
+            // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。
             const LoaderInstall::Phase parentPhase =
                 m_loaderInstall.preparingInstallerParent ? LoaderInstall::Phase::WaitingParentBefore
-                                                        : LoaderInstall::Phase::WaitingParentFiles;
+                                                         : LoaderInstall::Phase::WaitingParentFiles;
             m_loaderInstall.phase = parentPhase;
             // 这批原版文件是从"刚收到原版那份 json"的这条栈上起的（上面那条信号链一路都是
             // 同步的）：排到下一轮再起。相位上面已经定好了，守卫要认的就是它。
-            deferLoaderStep(parentPhase, [this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferLoaderStep(parentPhase, [this, versionJson] {
+                if (m_loaderInstall.preparingInstallerParent) {
+                    QString clientJarPath = loaderStagingClientJarPath();
+                    if (clientJarPath.isEmpty()) {
+                        // 独立调用 installLoaderVersion(mc, OptiFine) 且尚无目标目录名：
+                        // 先创建隔离工作区，将客户端暂存到工作区内的 client.jar。
+                        const QString baseRoot = AppPaths::loaderWorkRootDir();
+                        cleanupStaleWorkDirs(baseRoot);
+                        const QFileInfo baseInfo(baseRoot);
+                        if (baseInfo.isSymLink() || baseInfo.isJunction() || !QDir().mkpath(baseRoot)) {
+                            failLoaderInstall(tr("无法创建安装器工作区根目录 %1。")
+                                                  .arg(QDir::toNativeSeparators(baseRoot)));
+                            return;
+                        }
+                        const QString uuid = newInstanceId();
+                        auto lock = std::make_unique<QLockFile>(
+                            baseRoot + QLatin1Char('/') + uuid + QStringLiteral(".lock"));
+                        lock->setStaleLockTime(0);
+                        const QString dir = baseRoot + QLatin1Char('/') + uuid;
+                        if (!lock->tryLock() || !QDir().mkpath(dir)) {
+                            lock->unlock();
+                            failLoaderInstall(tr("无法创建安装器工作区 %1。")
+                                                  .arg(QDir::toNativeSeparators(dir)));
+                            return;
+                        }
+                        m_loaderWorkDir = dir;
+                        m_loaderWorkLock = std::move(lock);
+                        m_loaderInstall.workDir = dir;
+                        clientJarPath = dir + QStringLiteral("/client.jar");
+                    }
+                    startFlatCoreBatch(versionJson, QJsonObject(),
+                                       m_loaderInstall.effectiveTargetId(),
+                                       m_loaderInstall.effectiveTargetDir(), clientJarPath);
+                    return;
+                }
+                const QString targetId = m_loaderInstall.effectiveTargetId();
+                const QString targetDir = m_loaderInstall.effectiveTargetDir();
+                const QString clientJarPath =
+                    targetDir + QLatin1Char('/') + targetId + QStringLiteral(".jar");
+                startFlatCoreBatch(versionJson, m_loaderInstall.loaderJson, targetId, targetDir,
+                                   clientJarPath);
             });
             return;
         }
 
-        // 纯原版的整合包那一条：这次取 json 是**导入流程自己要的**，不是用户在下载这个
-        // 版本。和上面加载器那段同一个理由 —— 发 versionDetailsFetched 出去，界面会当成
-        // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。
+        // 纯原版或带启动补丁的整合包：这次取 json 是导入流程自己要的，仅存内存，不写入 versions/<mc>/。
+        // 整合包那一条同样不发 versionDetailsFetched（理由同上）。
         if (m_modpackInstall.active() &&
             m_modpackInstall.phase == ModpackInstall::Phase::WaitingParentJson &&
             versionId == m_modpackInstall.pack.gameVersion) {
-            // 纯原版包的父版本就是原版那一份 —— 实例 json 的 inheritsFrom 指它。
             m_modpackInstall.loaderId = versionId;
+            m_modpackInstall.vanillaJson = versionJson;
+            if (!m_modpackInstall.pack.patchedRuntime.isEmpty()) {
+                // patchedRuntime 包不走普通原版文件下载：直接进入 startModpackFiles()，
+                // 用内存中的 vanillaJson 校验官方客户端 SHA-1，并将客户端与专用库下到实例目录。
+                deferNextStep([this] { startModpackFiles(); });
+                return;
+            }
             m_modpackInstall.phase = ModpackInstall::Phase::WaitingParentFiles;
-            deferNextStep([this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferNextStep([this, versionJson] {
+                if (!m_modpackInstall.active() ||
+                    m_modpackInstall.phase != ModpackInstall::Phase::WaitingParentFiles) {
+                    return;
+                }
+                QString startErr;
+                if (!startFlatVanillaFiles(versionJson, m_modpackInstall.pack.gameVersion,
+                                           m_modpackInstall.instanceId,
+                                           AppPaths::versionDir(m_modpackInstall.instanceId),
+                                           &startErr)) {
+                    failModpackImport(startErr);
+                }
             });
             return;
         }
 
-        // "装一个带名字的实例"里**纯原版**那一条：父版本就是原版自己，这里接手去下它的
-        // 文件。理由同上（不能发 versionDetailsFetched）。
-        //
-        // NOTE: 父版本是**加载器**的那一条永远走不到这里 —— 那整段在 m_loaderInstall 里跑，
-        // 上面的加载器分支先认领了（那时 m_namedInstance.parentId 还空着，是装完才填的）。
+        // 命名纯原版实例（或升级暂存纯原版核心）：原版 json 仅存内存，客户端 JAR 直接下到目标目录。
+        // NOTE: 带加载器的命名安装走不到这里 —— 那整段在 m_loaderInstall 里跑，上面的加载器分支
+        // 先认领了。纯原版这条也不发 versionDetailsFetched（理由同上）。
         if (m_namedInstance.active() &&
             m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
-            versionId == m_namedInstance.parentId) {
+            versionId == m_namedInstance.gameVersion) {
+            m_namedInstance.vanillaJson = versionJson;
             m_namedInstance.phase = NamedInstance::Phase::WaitingParentFiles;
-            deferNamedStep(NamedInstance::Phase::WaitingParentFiles, [this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferNamedStep(NamedInstance::Phase::WaitingParentFiles, [this, versionJson] {
+                const QString targetDir = m_namedInstance.targetDir.isEmpty()
+                                              ? AppPaths::versionDir(m_namedInstance.instanceId)
+                                              : m_namedInstance.targetDir;
+                QString startErr;
+                if (!startFlatVanillaFiles(versionJson, m_namedInstance.gameVersion,
+                                           m_namedInstance.instanceId, targetDir, &startErr)) {
+                    failNamedInstance(startErr);
+                }
             });
             return;
         }
+
+        versionJsons[versionId] = versionJson;
 
         emit versionDetailsFetched(versionId, versionJson);
         return;
@@ -2132,7 +2211,7 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
     // json，由上面那一小段转给 failLoaderInstall()。
     if (m_namedInstance.active() &&
         m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
-        pending == m_namedInstance.parentId) {
+        pending == m_namedInstance.gameVersion) {
         failNamedInstance(tr("无法获取原版 %1 的版本信息，安装已取消。请检查网络后重试。")
                               .arg(pending));
         return;
@@ -2371,36 +2450,37 @@ void VersionManager::onAllDownloadsFinished(bool success) {
 
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingParentFiles) {
             if (!success) {
-                failLoaderInstall(tr("原版 %1 文件不完整，未安装 %2。请先补齐原版文件再重试。\n%3")
+                failLoaderInstall(tr("原版 %1 或 %2 运行库文件不完整，未完成安装。\n%3")
                                       .arg(m_loaderInstall.gameVersion,
                                            m_loaderInstall.loaderName, message));
                 return;
             }
-            // Fabric 那条路是"加载器自己那份 json 在内存里、库还没下"，所以这里接着下；
-            // 老 Forge（legacySelfInstall）这条**也是** —— 那个年代的安装器本来会替我们把那
-            // 十几个库摆好，我们没让它跑，所以一样得下（那份 json 和 universal jar 已经摆好了）。
-            if (m_loaderInstall.kind == LoaderKind::Fabric
-                || m_loaderInstall.kind == LoaderKind::Quilt
-                || m_loaderInstall.legacySelfInstall) {
-                emit loaderInstallMessage(tr("原版 %1 已就绪，正在安装 %2 文件…")
-                                              .arg(m_loaderInstall.gameVersion,
-                                                   m_loaderInstall.loaderName));
-                // NOTE: 不能在这里直接调 startLoaderFiles()：加载器那个批次会在**上一批的
-                // 信号栈里**起来。排到下一轮，让它从干净栈上开始。
-                deferLoaderStep(LoaderInstall::Phase::WaitingParentFiles,
-                                [this] { startLoaderFiles(); });
+            // Fabric / Quilt 已经在同一批次完成客户端 JAR + 原版库 + 加载器库 + 资源；
+            // 此处原子写入扁平化版本 JSON 后直接收尾。
+            QString writeError;
+            if (!writeFlattenedLoaderJson(m_loaderInstall.loaderJson, &writeError)) {
+                failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3")
+                                      .arg(m_loaderInstall.loaderName,
+                                           m_loaderInstall.loaderVersion, writeError));
                 return;
             }
-            // Forge / NeoForge / OptiFine：加载器自己那份 json 和库**安装器已经放好了**
-            // （OptiFine 那两份是我们从临时目录里搬回来的），这一批只是把原版补齐，补完就
-            // 结束了 —— 没有"加载器自己那几个库"要再下一遍。
-            // （老 Forge 那条自己装的路走不到这儿，上面那个 legacySelfInstall 已经把它接走了。）
             finishLoaderInstall(true, message);
             return;
         }
 
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingLoaderFiles) {
-            finishLoaderInstall(success, message);
+            if (!success) {
+                finishLoaderInstall(false, message);
+                return;
+            }
+            QString writeError;
+            if (!writeFlattenedLoaderJson(m_loaderInstall.loaderJson, &writeError)) {
+                failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3")
+                                      .arg(m_loaderInstall.loaderName,
+                                           m_loaderInstall.loaderVersion, writeError));
+                return;
+            }
+            finishLoaderInstall(true, message);
             return;
         }
     }
@@ -2417,8 +2497,20 @@ void VersionManager::onAllDownloadsFinished(bool success) {
                                       .arg(m_modpackInstall.pack.gameVersion, message));
                 return;
             }
+            const QString id = m_modpackInstall.instanceId;
+            const QString gameVersion = m_modpackInstall.pack.gameVersion;
+            const QJsonObject flatJson =
+                VersionInheritance::flatten(QJsonObject(), m_modpackInstall.vanillaJson, id, gameVersion);
+            QString writeErr;
+            if (!writeVersionJson(id, AppPaths::versionDir(id), flatJson, &writeErr)) {
+                failModpackImport(tr("无法将版本文件保存到 %1：%2\n\n导入未完成，请修复目录权限后重试。")
+                                      .arg(AppPaths::versionDir(id), writeErr));
+                return;
+            }
+            versionJsons[id] = flatJson;
+            mergedVersionJsons.remove(id);
             emit modpackImportMessage(tr("原版 %1 已就绪，正在下载整合包文件…")
-                                          .arg(m_modpackInstall.pack.gameVersion));
+                                          .arg(gameVersion));
             // 这一批是从"上一批下完"的信号栈里起来的：排到下一轮（理由同上）。
             deferNextStep([this] { startModpackFiles(); });
             return;
@@ -2445,9 +2537,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
         }
     }
 
-    // 带名字的实例（纯原版那一条）下完了：写实例那份薄 json、发终态。
-    // 排在加载器那一段之后 —— 父版本是加载器时这一段压根不参与（那整件事在
-    // m_loaderInstall 里跑，收尾在 finishLoaderInstall()）。这里只管纯原版。
+    // 命名纯原版实例下载完成：写扁平 json、写 wtfml.meta、移除 wtfml.importing 并发终态。
     if (m_namedInstance.active() &&
         m_namedInstance.phase == NamedInstance::Phase::WaitingParentFiles) {
         if (!success) {
@@ -2455,9 +2545,8 @@ void VersionManager::onAllDownloadsFinished(bool success) {
             return;
         }
         // 这一批是从"上一批下完"的信号栈里起来的：排到下一轮（理由同上面几处）。
-        const QString parentId = m_namedInstance.parentId;
         deferNamedStep(NamedInstance::Phase::WaitingParentFiles,
-                       [this, parentId, message] { finishNamedInstance(parentId, message); });
+                       [this, message] { finishNamedInstance(QString(), QString(), message); });
         return;
     }
 

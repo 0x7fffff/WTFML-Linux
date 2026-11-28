@@ -331,6 +331,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/DirectDownloadController.cpp
     ${REPO_ROOT}/src/controllers/DirectDownloadRecovery.cpp
     ${REPO_ROOT}/src/controllers/DownloadBatchController.cpp
+    ${REPO_ROOT}/src/controllers/DownloadQueueController.cpp
     ${REPO_ROOT}/src/controllers/DownloadInstallContinuation.cpp
     ${REPO_ROOT}/src/controllers/ToolboxController.hpp
     ${REPO_ROOT}/ui/ToolboxPage.cpp

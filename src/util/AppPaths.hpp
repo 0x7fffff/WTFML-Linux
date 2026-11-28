@@ -273,6 +273,18 @@ inline QString installerCacheDir() {
     return minecraftDir() + QStringLiteral("/cache/installers");
 }
 
+/// 外部加载器安装器（Forge / NeoForge / OptiFine）的隔离工作区根目录：
+/// `<数据目录>/cache/loader-work`。每次安装独立建一个 UUID 子目录，不触碰 `versions/`。
+inline QString loaderWorkRootDir() {
+    return minecraftDir() + QStringLiteral("/cache/loader-work");
+}
+
+/// 实例设置升级/换加载器/换版本时暂存目标核心的根目录：
+/// `<数据目录>/cache/instance-upgrades/core-staging`。
+inline QString upgradeCoreStagingRootDir() {
+    return minecraftDir() + QStringLiteral("/cache/instance-upgrades/core-staging");
+}
+
 /// 下载页那些资源的**图标**在本地留一份的目录：<数据目录>/cache/icons。
 ///
 /// NOTE: 挂在**数据根目录**下（和 cache/installers、cache/modpacks 一样），不挂 %APPDATA%：

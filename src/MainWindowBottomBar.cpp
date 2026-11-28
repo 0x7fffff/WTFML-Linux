@@ -88,33 +88,18 @@ void MainWindow::setDownloadUiBusy(bool busy) {
     //
     // 真正危险的那一种由 onStartButtonClicked() 里那道**按版本**的闸口兜住。
     //
-    // 安装页那一整层（名称框、四个加载器、安装按钮、返回）**照样灰**：在装什么是点击
-    // 那一刻定下的，这时候改名字/换加载器并不会把手上这次安装换掉（真正干活的
-    // VersionManager 已经拿着那个枚举在跑了），留着能改只会让人以为改生效了。
-    m_ui->getInstallButton()->setEnabled(!busy);
-    m_ui->getInstallNameEdit()->setEnabled(!busy);
-    m_ui->getVersionTree()->setEnabled(!busy);
-    // 从安装页上退回去也不给（退回去那棵树也是灰的）：那会让人以为"这次安装取消了"。
-    m_ui->getInstallBackButton()->setEnabled(!busy);
-    // 「导入整合包…」也一起灰：导入期间再点一次，选文件和问名字那两个框走完，
-    // 数据层才会用一句"已有任务正在进行"把它顶回来 —— 白走一趟对话框。
-    m_ui->getImportModpackButton()->setEnabled(!busy);
-    // 下载页「整合包」那一页上那颗是**同一件事的另一个入口**（同一个槽，见
-    // setupConnections 里那条），所以它得跟着一样灰 —— 一个灰着、另一个亮着，用户点的
-    // 正好是亮着那颗，走的是同一条被顶回来的路。
-    if (QPushButton *downloadImport = m_ui->getDownloadFilterImportModpackButton()) {
-        downloadImport->setEnabled(!busy);
-    }
+    // 安装页那一整层（名称框、加载器、安装按钮、返回）和两颗「导入整合包…」**不再跟着灰**
+    // （#355）：共享下载器忙时点下去会排进任务队列，参数在点击那一刻定死（见
+    // `InstallPageController::installClicked()`、`ImportController::confirmLocalImport()`），
+    // 之后再改名字、换加载器不会改动已排队或正在跑的那一件。
     // 实例页左边那列也一起灰：换游戏文件夹 = 换一整套 .minecraft，下载中途换过去
     // 会让这一批文件一半写进 A、一半写进 B。列表本体与「添加」的可用性一律由
     // updateFolderButtons() 一处说了算（它同时看这一位和长流程举的牌子），这里不再
     // 单独 setEnabled —— 两处各判一次，漏掉的那一处就是上面那种"半批在里面半批在外面"。
     // 「移除」的灰/亮仍由齿轮菜单自己按行算（见 FolderMenu 的 protectedFolder）。
     //
-    // 「模组加载器」那棵树一起灰，理由同上。忙完解禁走 m_installPage->updateLoaderRows()
-    // 一处重算（那棵树的样子全由它一处决定）；「安装」那个按钮还要看名称合法不合法，
-    // 走 m_installPage->updateInstallNameState() 一处。
-    m_ui->getLoaderTree()->setEnabled(!busy);
+    // 「模组加载器」那棵树的样子全由 m_installPage->updateLoaderRows() 一处决定；「安装」
+    // 那个按钮还要看名称合法不合法，走 m_installPage->updateInstallNameState() 一处。
     m_installPage->updateLoaderRows();
     m_installPage->updateInstallNameState();
     // 重灌一遍"能启动的实例"：上面那条过滤（在装的那个先不出现）要立刻生效 ——

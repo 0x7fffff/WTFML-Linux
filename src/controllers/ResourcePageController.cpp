@@ -490,6 +490,8 @@ void ResourcePageController::onDownloadFinished(const QString &label, bool succe
     // 这一发是不是**用户自己按的取消**（见 `DownloadTaskLedgerController::userCancelInFlight()`）：
     // 取消和真失败走的是同一条终态信号，可账本里它们该落成两档。
     const bool userCancelled = !success && m_owner.m_downloadTaskLedger->userCancelInFlight();
+    // 让位（#355）：不记日志、不弹框，待导入登记也留着；继续时重跑那一趟会重新登记并照常收尾。
+    if (!success && m_owner.m_downloadTaskLedger->yieldInFlight()) return;
 
     // 整合包那一页下回来的 .mrpack：下完要接着走导入那条路。这一单**只活一次**，所以
     // 取走一次就用掉了 —— 不清的话，用户手动导入过一个包之后，下一个下完的模组也会顺手

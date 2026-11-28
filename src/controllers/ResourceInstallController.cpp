@@ -16,6 +16,7 @@
 
 #include "MainWindow.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/MainWindowViewData.hpp"
@@ -33,6 +34,22 @@
 #include "util/AppPaths.hpp"
 
 using MainWindowViewData::loaderGroupKey;
+
+struct ResourceInstallController::QueuedDownload {
+    QString destinationDir;
+    QString instanceId;
+    QString label;
+    QList<VersionManager::ResourceFile> files;
+    InstallTarget target;
+    QString gameRoot;
+    // 整合包一键安装那一单（modpackPath 空 = 普通资源）。
+    QString modpackPath;
+    QString confirmedName;
+    QString projectIconId;
+    QString displayTitle;
+    int dependencyCount = 0;
+    QString dependencyDir;
+};
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -493,45 +510,20 @@ bool ResourceInstallController::installDependenciesNow(const QList<ModDependenci
         return false;
     }
 
-    const auto isBatchBusy = [&owner]() {
-        return owner.m_downloadInFlight || owner.m_versionManager->isDownloading()
-               || owner.m_versionManager->isLoaderInstalling()
-               || owner.m_versionManager->isModpackImporting()
-               || owner.m_versionManager->isNamedInstanceInstalling()
-               || (owner.m_serverInstall != nullptr && owner.m_serverInstall->ownsDownloadBatch());
-    };
-    if (isBatchBusy()) {
-        InlineMessage::information(
-            owner.m_ui->overlay(), MainWindow::tr("暂时无法操作"),
-            MainWindow::tr("已有下载或安装任务正在进行，请等待其结束后再下载此项。"));
-        return false;
-    }
-
     const QString label = MainWindow::tr("补全「%1」的 %2 个前置模组")
                               .arg(owner.instanceDisplayName(instanceId))
                               .arg(files.size());
-    owner.appendLog(MainWindow::tr("%1 个前置将作为模组安装到 %2。")
-                        .arg(files.size())
-                        .arg(QDir::toNativeSeparators(dependencyDir)));
-
-    const Tasks::TaskId task = owner.beginTask(Tasks::TaskKind::Download, label, instanceId);
-    owner.m_downloadTaskLedger->setResourceLabel(label);
-    owner.m_downloadTaskLedger->setTask(task);
-    const bool started =
-        owner.m_versionManager->downloadResourceFiles(dependencyDir, instanceId, label, files);
-    if (started) {
-        if (owner.m_downloadTaskLedger->task() == task) {
-            owner.m_downloadTaskLedger->setOwner(task);
-            owner.m_activityCenter->tasks()->setProgress(task, 0, 0);
-        }
-        return true;
-    }
-    if (owner.m_downloadTaskLedger->task() == task) {
-        owner.m_downloadTaskLedger->clearTask();
-        owner.m_downloadTaskLedger->setResourceLabel(QString());
-        owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
-    }
-    return false;
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。
+    QueuedDownload request;
+    request.destinationDir = dependencyDir;
+    request.instanceId = instanceId;
+    request.label = label;
+    request.files = files;
+    request.target = target;
+    request.gameRoot = AppPaths::minecraftDir();
+    request.dependencyCount = static_cast<int>(files.size());
+    request.dependencyDir = dependencyDir;
+    return enqueueDownload(Tasks::TaskKind::Download, label, instanceId, {}, std::move(request));
 }
 
 void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QString &displayTitle,
@@ -658,34 +650,8 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     // instanceId 传空的有两路：整合包下到缓存里（盘上没有任何实例在被写），以及用户
     // 自己挑了实例之外的目录那一路 —— 两路都不该锁住谁（见上面算落点那一段）。
     //
-    // 这一批也要在任务中心里**看得见**（状态、进度、取消、失败后的重试）——
-    // 不记任务的话，下几百 MB 的整合包时底栏那格一直空着，失败之后也没有任何地方
-    // 能点「重试」（失败清单是有的，可没有一行任务认领它）。
-    //
-    // 号必须在 `downloadResourceFiles()` **之前**建：所有文件盘上都已经有的时候，那一批
-    // 会**同步**收尾（当场发 `resourceDownloadFinished`），先建号才认领得到那一条终态。
-    // 反过来，"忙"的那几种拒绝也会同步发一条失败终态 —— 所以先自己把忙态问一遍，
-    // 被拒的白问不该在账本上留一行红字（判据和 updateInstanceFiles() 那道闸同一个）。
-    //
-    // `m_downloadInFlight` 必须一起问。版本安装取 version.json 的那
-    // 一段是元数据作业（不计进 `isDownloading()`），而那一趟的号已经在
-    // `DownloadTaskLedgerController::task()` 里了 —— 只问下面那几个谓词的话，这一句会放行，
-    // 紧接着 `setTask(beginTask(...))` 把安装那一件顶掉：安装收尾时收的是**这一单**，
-    // 它自己永远停在"进行中"（而且下载器那边还会以"已有下载任务"拒掉安装）。
-    const auto isBatchBusy = [&owner]() {
-        return owner.m_downloadInFlight || owner.m_versionManager->isDownloading()
-               || owner.m_versionManager->isLoaderInstalling()
-               || owner.m_versionManager->isModpackImporting()
-               || owner.m_versionManager->isNamedInstanceInstalling()
-               || (owner.m_serverInstall != nullptr && owner.m_serverInstall->ownsDownloadBatch());
-    };
-    if (isBatchBusy()) {
-        InlineMessage::information(
-            owner.m_ui->overlay(), MainWindow::tr("暂时无法操作"),
-            MainWindow::tr("已有下载或安装任务正在进行，请等待其结束后再下载此项。"));
-        return;
-    }
-
+    // 共享下载器忙时不再弹「暂时无法操作」，而是排进任务队列（#355）。交互（加载器、
+    // 实例名、续装提示）全在这里、入队之前问完；排到它时只静默复核，不弹框。
     QString confirmedName;
     if (isModpack) {
         auto *imports = owner.m_importController;
@@ -699,6 +665,12 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
                 [guard, kind, displayTitle, version, extras, target, projectIconId] {
                     if (guard) guard->installNow(kind, displayTitle, version, extras, target, projectIconId);
                 })) return;
+        // 同一个整合包 label 只能有一单（`m_pendingModpackImports` 按 label 记）。
+        const QString labelClash = owner.m_downloadQueue->reservationProblem(QString(), label);
+        if (!labelClash.isEmpty()) {
+            InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), labelClash);
+            return;
+        }
         const QScopedValueRollback naming(imports->m_importFlow, true);
         owner.beginFolderSwitchHold();
         const auto releaseFolder = qScopeGuard([&owner] { owner.endFolderSwitchHold(); });
@@ -728,30 +700,116 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
             // 下载前尚未拿到压缩包清单指纹，传空指纹放行未完成导入以便后续续装或分流。
             if (InstanceFiles::checkImportTargetName(confirmedName, &problem, QString())
                 != InstanceFiles::ImportNameVerdict::Taken) {
-                break;
+                // 排队中、运行中的任务将新建的实例名也算占用。
+                problem = owner.m_downloadQueue->reservationProblem(confirmedName);
+                if (problem.isEmpty()) break;
             }
             InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("更换名称"), problem);
         }
-        if (isBatchBusy()) {
-            InlineMessage::information(
-                owner.m_ui->overlay(), MainWindow::tr("暂时无法操作"),
-                MainWindow::tr("已有下载或安装任务正在进行，请等待其结束后再下载此项。"));
-            return;
+    }
+
+    QueuedDownload request;
+    request.destinationDir = destinationDir;
+    request.instanceId = instanceId;
+    request.label = label;
+    request.files = files;
+    request.target = target;
+    request.gameRoot = AppPaths::minecraftDir();
+    request.modpackPath = modpackPath;
+    request.confirmedName = confirmedName;
+    request.projectIconId = projectIconId;
+    request.displayTitle = displayTitle;
+    request.dependencyCount = static_cast<int>(extras.size());
+    request.dependencyDir = dependencyDir;
+    if (isModpack) {
+        enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(confirmedName),
+                        confirmedName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
+    } else {
+        enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+    }
+}
+
+bool ResourceInstallController::enqueueFilesForTest(const QString &directory, const QString &label,
+                                                    const QList<VersionManager::ResourceFile> &files,
+                                                    const QString &modpackName) {
+    QueuedDownload request;
+    request.destinationDir = directory;
+    request.label = label;
+    request.files = files;
+    request.target = InstallTarget{directory, {}, {}};
+    request.gameRoot = AppPaths::minecraftDir();
+    if (!modpackName.isEmpty() && !files.isEmpty()) {
+        request.modpackPath = directory + QLatin1Char('/') + files.first().filename;
+        request.confirmedName = modpackName;
+        return enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(modpackName),
+                               modpackName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
+    }
+    return enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+}
+
+bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QString &title,
+                                                const QString &target,
+                                                const QList<Tasks::TaskStep> &steps,
+                                                QueuedDownload request) {
+    MainWindow &owner = m_owner;
+    DownloadQueueController::Job job;
+    job.kind = kind;
+    job.title = title;
+    job.target = target;
+    job.steps = steps;
+    if (!request.modpackPath.isEmpty()) {
+        job.reservedName = request.confirmedName;
+        job.reservedLabel = request.label;
+    }
+    const QPointer<ResourceInstallController> guard(this);
+    job.start = [guard, request = std::move(request)](Tasks::TaskId task) {
+        if (guard) guard->startQueuedDownload(task, request);
+    };
+    QString problem;
+    if (owner.m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+        return false;
+    }
+    return true;
+}
+
+void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const QueuedDownload &request) {
+    MainWindow &owner = m_owner;
+    const QString &label = request.label;
+    const QString &instanceId = request.instanceId;
+    const QString &destinationDir = request.destinationDir;
+    // 开始时只做静默复核：排队期间实例被移除、游戏目录被换、同名实例目录出现了，就把
+    // 任务记为失败并写明原因 —— 派发器发起的流程里不能有提示框（#160）。
+    // 自己上次没装完的那份（带 `wtfml.importing` 标记）判为续装，不算重名。
+    QString problem;
+    const InstallTarget &target = request.target;
+    if (!target.instanceId.isEmpty()
+        && !(QDir(AppPaths::versionDir(target.instanceId)) == QDir(target.instanceDirectory)
+             && QDir(target.instanceDirectory).exists())) {
+        problem = MainWindow::tr("目标实例已移除或游戏目录已切换，未开始下载。");
+    } else if (QDir(AppPaths::minecraftDir()) != QDir(request.gameRoot)) {
+        problem = MainWindow::tr("游戏目录已切换，未开始下载。");
+    } else if (!request.modpackPath.isEmpty() && !owner.m_downloadQueue->isResumedRun(task)) {
+        // 让位后重跑的这一趟：目标目录里那份半成品就是它自己的，不算重名。
+        QString nameProblem;
+        if (InstanceFiles::checkImportTargetName(request.confirmedName, &nameProblem, QString())
+            == InstanceFiles::ImportNameVerdict::Taken) {
+            problem = nameProblem;
         }
+    }
+    if (!problem.isEmpty()) {
+        owner.appendLog(MainWindow::tr("未开始下载 %1：%2").arg(label, problem));
+        owner.finishTask(task, false, problem);
+        return;
     }
 
     owner.appendLog(
         MainWindow::tr("正在下载 %1（%2）。").arg(label, QDir::toNativeSeparators(destinationDir)));
-    if (!extras.isEmpty() && !dependencyDir.isEmpty()) {
+    if (request.dependencyCount > 0 && !request.dependencyDir.isEmpty()) {
         owner.appendLog(MainWindow::tr("%1 个前置将作为模组安装到 %2。")
-                            .arg(extras.size())
-                            .arg(QDir::toNativeSeparators(dependencyDir)));
+                            .arg(request.dependencyCount)
+                            .arg(QDir::toNativeSeparators(request.dependencyDir)));
     }
-    const Tasks::TaskId task =
-        isModpack ? owner.beginTask(Tasks::TaskKind::Import,
-                                    MainWindow::tr("安装整合包 %1").arg(confirmedName),
-                                    confirmedName, MainWindowViewData::modpackOneClickSteps())
-                  : owner.beginTask(Tasks::TaskKind::Download, label);
     owner.m_downloadTaskLedger->setResourceLabel(label);
     owner.m_downloadTaskLedger->setTask(task);
     // 这一单的登记**必须摆在 `downloadResourceFiles()` 之前**：这批文件**盘上都已经有**时
@@ -760,30 +818,34 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     // 那时这一句还没执行，没有人接得到这一单，导入永远不开始；界面却照样弹
     // 「已经装进实例里了」。而失败那一支**不** take 记录，只有成功那一支才取
     // （见 `onResourceDownloadFinished()` 里那段 ★），所以提前登记不会漏。
+    const QString &modpackPath = request.modpackPath;
     if (!modpackPath.isEmpty()) {
-        const auto hit = owner.m_resourceHits.constFind(projectIconId);
+        const auto hit = owner.m_resourceHits.constFind(request.projectIconId);
         if (hit != owner.m_resourceHits.cend()) owner.m_resourceStore->requestIcon(hit.value());
         owner.m_pendingModpackImports.insert(
-            label, {modpackPath, confirmedName, task, AppPaths::minecraftDir(), projectIconId, displayTitle});
+            label, {modpackPath, request.confirmedName, task, request.gameRoot, request.projectIconId,
+                    request.displayTitle});
     }
     const bool started =
-        owner.m_versionManager->downloadResourceFiles(destinationDir, instanceId, label, files);
+        owner.m_versionManager->downloadResourceFiles(destinationDir, instanceId, label, request.files);
     if (started) {
         // 已命中缓存的批次可能在返回前同步收尾。
         if (owner.m_downloadTaskLedger->task() == task) {
             owner.m_downloadTaskLedger->setOwner(task);
             owner.m_activityCenter->tasks()->setProgress(task, 0, 0);
         }
-    } else {
-        if (!modpackPath.isEmpty()) {
-            // 没开起来（撞上上面那道忙闸）：刚登记的那一单作废，留着就是一条永远等不到
-            // 下载的记录。
-            owner.m_pendingModpackImports.remove(label);
-        }
-        if (owner.m_downloadTaskLedger->task() == task) {
-            owner.m_downloadTaskLedger->clearTask();
-            owner.m_downloadTaskLedger->setResourceLabel(QString());
-            owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
-        }
+        return;
+    }
+    if (!modpackPath.isEmpty()) {
+        // 没开起来：刚登记的那一单作废，留着就是一条永远等不到下载的记录。
+        owner.m_pendingModpackImports.remove(label);
+    }
+    if (owner.m_downloadTaskLedger->task() == task) {
+        owner.m_downloadTaskLedger->clearTask();
+        owner.m_downloadTaskLedger->setResourceLabel(QString());
+    }
+    // 这一项占着队列：没开起来就必须收尾，否则后面的任务永远等它。
+    if (Tasks::isActiveState(owner.m_activityCenter->tasks()->snapshot(task).state)) {
+        owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
     }
 }

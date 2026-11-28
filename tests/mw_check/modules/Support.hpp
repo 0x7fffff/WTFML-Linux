@@ -763,6 +763,7 @@ void runInstanceFileResourceTests();
 // 「点下去到底发生了什么事」只有把真的 MainWindow 拿起来才量得到 —— 中间任何一段断了，
 // 屏幕上的样子都是"按了那颗键没反应"，而那既不像崩溃也不像报错，只是**没动**。
 void runDownloadFromInstanceTests();
+void runDownloadQueueTests();
 
 /// T26. 「Java 管理」那一页：四行 + 两颗动作键 + 那颗「选用」（离线）
 ///

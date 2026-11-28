@@ -28,12 +28,19 @@
 #pragma once
 
 #include <QByteArray>
+#include <QByteArrayView>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QLockFile>
+#include <QObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QString>
 #include <QStringList>
@@ -41,6 +48,7 @@
 
 #include "../download/LoaderMeta.hpp"
 #include "../util/AppPaths.hpp"
+#include "FolderManager.hpp"
 
 namespace VersionManagerInternals {
 
@@ -304,6 +312,234 @@ inline QStringList modJarNames(const QString &versionId) {
         }
     }
     return names;
+}
+
+/// 流式计算文件的 SHA-1 小写十六进制字符串；打开或读取失败返回空串。
+inline QString fileSha1Hex(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    while (true) {
+        const qint64 got = file.read(buffer.data(), buffer.size());
+        if (got < 0) {
+            return QString();
+        }
+        if (got == 0) {
+            break;
+        }
+        hash.addData(QByteArrayView(buffer.constData(), got));
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+/// 同步单个文件到共享目录：不存在则复制；已存在时比对大小与 SHA-1，不同则原子覆盖，相同跳过。
+inline bool syncFileIfDifferent(const QString &from, const QString &to) {
+    const QFileInfo srcInfo(from);
+    if (!srcInfo.exists() || !srcInfo.isFile() || srcInfo.isSymLink() || srcInfo.isJunction()) {
+        return false;
+    }
+    if (QFileInfo::exists(to)) {
+        const QFileInfo dstInfo(to);
+        if (dstInfo.isSymLink() || dstInfo.isJunction() || !dstInfo.isFile()) {
+            qWarning() << "Refusing to overwrite non-regular destination:" << to;
+            return false;
+        }
+        if (srcInfo.size() == dstInfo.size()) {
+            const QString srcHash = fileSha1Hex(from);
+            const QString dstHash = fileSha1Hex(to);
+            if (!srcHash.isEmpty() && srcHash.compare(dstHash, Qt::CaseInsensitive) == 0) {
+                return true;
+            }
+        }
+    }
+    const QString parent = QFileInfo(to).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        qWarning() << "Cannot create directory" << parent;
+        return false;
+    }
+    return copyFileReplacing(from, to);
+}
+
+/// 将隔离工作区中的 `libraries/` 同步回共享 `libraries/`：不同覆盖、相同跳过、永不删除。
+inline bool syncLibrariesInto(const QString &fromRoot, const QString &toRoot) {
+    const QFileInfo source(fromRoot);
+    if (source.isSymLink() || source.isJunction()) {
+        qWarning() << "Refusing to sync symlink/junction from workdir:" << fromRoot;
+        return false;
+    }
+    if (source.isFile()) {
+        return syncFileIfDifferent(fromRoot, toRoot);
+    }
+    if (source.isDir()) {
+        const QFileInfoList entries = QDir(fromRoot).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+        for (const QFileInfo &entry : entries) {
+            if (!syncLibrariesInto(entry.absoluteFilePath(),
+                                   toRoot + QLatin1Char('/') + entry.fileName())) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// 在当前游戏根及允许复用的游戏根的 `versions/` 中按大小与 SHA-1 查找已有客户端 JAR。
+inline QString findLocalClientJarBySha1(const QString &expectedSha1, qint64 expectedSize,
+                                        const QStringList &reuseRoots,
+                                        const QString &excludePath = QString()) {
+    if (expectedSha1.isEmpty()) {
+        return QString();
+    }
+    const QString cleanExclude = excludePath.isEmpty() ? QString() : QDir::cleanPath(excludePath);
+    QStringList versionRoots;
+    versionRoots.append(QDir::cleanPath(AppPaths::versionsDir()));
+    for (const QString &root : reuseRoots) {
+        if (root.isEmpty()) {
+            continue;
+        }
+        const QString candidateRoot = QDir::cleanPath(root + QStringLiteral("/versions"));
+        bool seen = false;
+        for (const QString &existing : versionRoots) {
+            if (existing.compare(candidateRoot, Qt::CaseInsensitive) == 0) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            versionRoots.append(candidateRoot);
+        }
+    }
+
+    for (const QString &versionsRoot : versionRoots) {
+        const QFileInfo rootInfo(versionsRoot);
+        if (!rootInfo.exists() || !rootInfo.isDir() || rootInfo.isSymLink() || rootInfo.isJunction()) {
+            continue;
+        }
+        const QDir dir(versionsRoot);
+        for (const QString &sub : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString subPath = dir.filePath(sub);
+            const QFileInfo subInfo(subPath);
+            if (subInfo.isSymLink() || subInfo.isJunction()) {
+                continue;
+            }
+            const QDir subDir(subPath);
+            for (const QString &fileName : subDir.entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files)) {
+                const QString candidate = QDir::cleanPath(subDir.filePath(fileName));
+                if (!cleanExclude.isEmpty() && candidate.compare(cleanExclude, Qt::CaseInsensitive) == 0) {
+                    continue;
+                }
+                const QFileInfo jarInfo(candidate);
+                if (!jarInfo.isFile() || jarInfo.isSymLink() || jarInfo.isJunction() || jarInfo.size() <= 0) {
+                    continue;
+                }
+                if (expectedSize > 0 && jarInfo.size() != expectedSize) {
+                    continue;
+                }
+                if (fileSha1Hex(candidate).compare(expectedSha1, Qt::CaseInsensitive) == 0) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    return QString();
+}
+
+/// 若本机已有同 SHA-1 的客户端 JAR，则复制一份到 @p destJarPath（不使用硬链接）。
+inline bool reuseLocalClientJarByCopy(const QJsonObject &vanillaJson, const QString &destJarPath,
+                                      const QStringList &reuseRoots) {
+    const QJsonObject client = vanillaJson.value(QStringLiteral("downloads"))
+                                   .toObject()
+                                   .value(QStringLiteral("client"))
+                                   .toObject();
+    const QString sha1 = client.value(QStringLiteral("sha1")).toString();
+    const qint64 size = client.value(QStringLiteral("size")).toVariant().toLongLong();
+    if (sha1.isEmpty() || destJarPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo destInfo(destJarPath);
+    if (destInfo.exists() && destInfo.isFile() && !destInfo.isSymLink() && !destInfo.isJunction()
+        && (size <= 0 || destInfo.size() == size)
+        && fileSha1Hex(destJarPath).compare(sha1, Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+    const QString found = findLocalClientJarBySha1(sha1, size, reuseRoots, destJarPath);
+    if (found.isEmpty()) {
+        return false;
+    }
+    const QString parent = QFileInfo(destJarPath).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        return false;
+    }
+    return copyFileReplacing(found, destJarPath);
+}
+
+/// 原子写入未完成标记 `<实例目录>/wtfml.importing`（整合包导入与命名安装共用）。
+inline bool writeImportMarker(const QString &versionId, const QString &kind,
+                              const QString &manifestFingerprint, const QString &gameVersion,
+                              const QString &loaderName, QString *errorOut) {
+    const QString dir = AppPaths::versionDir(versionId);
+    if (!QDir().mkpath(dir)) {
+        if (errorOut != nullptr) {
+            *errorOut = QObject::tr("无法创建实例目录 %1。").arg(dir);
+        }
+        return false;
+    }
+    QJsonObject markerJson;
+    markerJson[QStringLiteral("attempt")] = newInstanceId();
+    markerJson[QStringLiteral("kind")] = kind;
+    markerJson[QStringLiteral("startedAt")] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    if (!manifestFingerprint.isEmpty()) {
+        markerJson[QStringLiteral("manifestSha256")] = manifestFingerprint;
+    }
+    if (!gameVersion.isEmpty()) {
+        markerJson[QStringLiteral("gameVersion")] = gameVersion;
+    }
+    if (!loaderName.isEmpty()) {
+        markerJson[QStringLiteral("loader")] = loaderName;
+    }
+    const QByteArray markerBytes = QJsonDocument(markerJson).toJson(QJsonDocument::Compact);
+    QSaveFile marker(dir + QStringLiteral("/wtfml.importing"));
+    if (!marker.open(QIODevice::WriteOnly) || marker.write(markerBytes) != markerBytes.size() ||
+        !marker.commit()) {
+        if (errorOut != nullptr) {
+            *errorOut = marker.errorString();
+        }
+        return false;
+    }
+    return true;
+}
+
+/// 判断实例目录名是否为安装页自动生成的默认名（与 VersionDisplay::formatInstanceListRow 同一口径）。
+/// 默认名不写 `wtfml.meta` 的 `name` 字段，避免 `formatVersionName()` 拼出重复段；自定义名才写 `name`。
+inline bool isDefaultInstanceDirName(const QString &id, const QString &gameVersion,
+                                     const QString &loaderName, const QString &loaderVersion) {
+    static const QRegularExpression separators(QStringLiteral("[ _-]+"));
+    const auto normalized = [](QString text) {
+        return text.simplified().replace(separators, QStringLiteral("-")).toCaseFolded();
+    };
+    const QString folder = normalized(id);
+    const QString version = normalized(gameVersion);
+    if (folder.isEmpty() || version.isEmpty()) {
+        return false;
+    }
+    if (loaderName.isEmpty()) {
+        return folder == version;
+    }
+    const QString loader = loaderName.simplified();
+    const QString loaderVer = loaderVersion.simplified();
+    const QString loaderText = loaderVer.isEmpty() ? loader : loader + QLatin1Char(' ') + loaderVer;
+    const QString versionWithLoader = normalized(gameVersion + QLatin1Char('-') + loader);
+    const QString versionWithLoaderBuild = normalized(gameVersion + QLatin1Char('-') + loaderText);
+    const bool shortOptiFineId =
+        loader.compare(QLatin1String("OptiFine"), Qt::CaseInsensitive) == 0 &&
+        loaderVer.startsWith(QLatin1String("HD_U_"), Qt::CaseInsensitive) &&
+        folder == normalized(gameVersion + QLatin1Char('-') + loader + QLatin1Char('-') +
+                             loaderVer.mid(5));
+    return folder == version || folder == versionWithLoader || folder == versionWithLoaderBuild ||
+           shortOptiFineId;
 }
 
 }  // namespace VersionManagerInternals

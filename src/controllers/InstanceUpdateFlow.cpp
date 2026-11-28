@@ -15,6 +15,7 @@
 #include "InlineMessage.hpp"
 #include "LoadingState.hpp"
 #include "Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
@@ -39,6 +40,7 @@
 #include <QCompleter>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFileInfo>
@@ -46,6 +48,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLockFile>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -59,7 +62,8 @@
 
 namespace {
 struct Selection {
-    QString root, source, game, loader, loaderVersion, core, problem;
+    QString root, source, game, loader, loaderVersion, core, coreDir, coreBaseRoot, coreLockPath, problem;
+    std::unique_ptr<QLockFile> coreLock;
     bool preparing = false;
     bool executing = false;
     bool finished = false;
@@ -79,6 +83,30 @@ struct Selection {
     QString replacementReportId;
     QStringList replacementPreview;
     bool engineCancelled = false;
+
+    void clearStagedCore() {
+        const QString dir = coreDir;
+        const QString base = coreBaseRoot;
+        const QString lockPath = coreLockPath;
+        core.clear();
+        coreDir.clear();
+        coreBaseRoot.clear();
+        coreLockPath.clear();
+        if (!dir.isEmpty() && !base.isEmpty()) {
+            removeWorkDirSafely(base, dir);
+        }
+        if (coreLock) {
+            coreLock->unlock();
+            coreLock.reset();
+        }
+        if (!lockPath.isEmpty()) {
+            QFile::remove(lockPath);
+        }
+    }
+
+    ~Selection() {
+        clearStagedCore();
+    }
 };
 VersionManager::LoaderKind loaderKind(const QString &id) {
     if (id == QStringLiteral("forge")) return VersionManager::LoaderKind::Forge;
@@ -634,7 +662,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         }
         state->evaluated = true; state->game = selectedGame;
         state->loader = loader->currentData().toString(); state->loaderVersion = loaderVersion->currentData().toString();
-        state->core.clear();
+        state->clearStagedCore();
         state->problem.clear();
         dialog->setProperty("upgradeTargetLoader", state->loader);
         dialog->setProperty("upgradeTargetLoaderVersion", state->loaderVersion);
@@ -750,11 +778,12 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         const bool inPlace = mode->currentData().toBool();
         const QString name = copyName->text().trimmed();
         const auto completed = [owner, state, refreshEnabled, status](bool changed, const QString &problem) {
-            // 引擎一收尾就把下载暂存收掉：成功时它已经复制进候选目录，失败时更不该再占空间。
+            // 引擎一收尾就把下载暂存和核心暂存收掉：成功时已发布进目标实例，失败时更不该再占空间。
             if (!state->modStageDir.isEmpty()) {
                 removeTreeWithoutFollowingLinks(state->modStageDir);
                 state->modStageDir.clear();
             }
+            state->clearStagedCore();
             // 替换已经在候选目录里试过了，但事务在发布前失败：也写一份统一原因报告，
             // 说明是哪一步、哪个文件失败（引擎的 problem 已点名）。
             QString applyFailurePath;
@@ -858,12 +887,12 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (inPlace) {
                 owner->m_instanceTransferController->upgradeInPlace(
                     state->source, state->core, completed, keep, true, state->parent, parentSteps,
-                    settled, replacements);
+                    settled, replacements, state->coreDir);
             } else {
                 owner->m_instanceTransferController->upgradeToCopy(
                     state->source, name, state->core, completed, keep, true, state->parent,
                     parentSteps, settled, replacements,
-                    dialog->property("upgradeCopyRoots").toStringList());
+                    dialog->property("upgradeCopyRoots").toStringList(), state->coreDir);
             }
         };
         // 没有勾选任何适配替换：直接进文件事务。
@@ -1163,7 +1192,11 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (state->preparing || state->executing || dialog->property("upgradeAssessmentReading").toBool()
                 || dialog->property("upgradeAssessmentQuerying").toBool() || dialog->upgradePendingModCount() != 0) return;
             state->finished = false; state->problem.clear();
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || owner->m_instanceTransferController->copying()
+            // 这一路开始后还要弹替换确认（见 execute），不能排进派发器：仍是拒绝。但暂停着的
+            // 下载任务先让位（#355），不该因为它挡住更新；正在下的照旧拒绝。
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
+                || owner->m_instanceTransferController->copying()
                 || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) {
                 InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"), QObject::tr("游戏目录已改变，或当前实例/下载/文件操作正在运行。请完成后重试。")); return;
@@ -1180,7 +1213,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("请创建更新副本"),
                     QObject::tr("当前实例是共享的原版核心，不能直接替换。选择创建更新副本即可保留原版和用户文件。")); return;
             }
-            if (!state->core.isEmpty() && QFileInfo::exists(AppPaths::versionDir(state->core) + '/' + state->core + ".json")) {
+            if (!state->core.isEmpty() && !state->coreDir.isEmpty() &&
+                QFileInfo::exists(state->coreDir + QLatin1Char('/') + state->core + QStringLiteral(".json"))) {
                 beginParentTask();
                 owner->m_activityCenter->tasks()->setStepState(state->parent, 0,
                     Tasks::TaskStepState::Done);
@@ -1208,10 +1242,34 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         .arg(state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion),
                     QObject::tr("准备并继续"), QObject::tr("取消"), false)) return;
             // Confirmation runs a nested event loop: recheck ownership before any write.
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
                 || owner->m_instanceTransferController->copying() || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) return;
-            state->core = QStringLiteral("wtfml-update-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            state->clearStagedCore();
+            const QString coreBaseRoot = AppPaths::upgradeCoreStagingRootDir();
+            const QFileInfo coreBaseInfo(coreBaseRoot);
+            if (coreBaseInfo.isSymLink() || coreBaseInfo.isJunction() || !QDir().mkpath(coreBaseRoot)) {
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"),
+                    QObject::tr("无法创建升级核心暂存目录：%1").arg(QDir::toNativeSeparators(coreBaseRoot)));
+                return;
+            }
+            const QString stageUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            const QString stageDir = coreBaseRoot + QLatin1Char('/') + stageUuid;
+            const QString lockPath = coreBaseRoot + QLatin1Char('/') + stageUuid + QStringLiteral(".lock");
+            auto stageLock = std::make_unique<QLockFile>(lockPath);
+            stageLock->setStaleLockTime(0);
+            if (!stageLock->tryLock() || !QDir().mkpath(stageDir)) {
+                stageLock->unlock();
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"),
+                    QObject::tr("无法初始化升级核心暂存目录：%1").arg(QDir::toNativeSeparators(stageDir)));
+                return;
+            }
+            state->core = stageUuid;
+            state->coreDir = stageDir;
+            state->coreBaseRoot = coreBaseRoot;
+            state->coreLockPath = lockPath;
+            state->coreLock = std::move(stageLock);
             state->prepCancelled = false;
             // 父任务必须在 `setDownloadUiBusy(true)` **之前**建好：那一下会调
             // `DownloadTaskLedgerController::begin()`，它按父任务决定核心准备是挂在这一步底下
@@ -1263,12 +1321,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         }
                     };
                     if (!guard) {
+                        state->clearStagedCore();
                         failParent(cancelled, problem);
                         return;
                     }
                     if (selectors) selectors->setEnabled(true);
                     if (!ok || AppPaths::minecraftDir() != state->root) {
-                        if (!ok) state->core.clear();
+                        state->clearStagedCore();
                         state->finished = true;
                         state->problem = ok ? QObject::tr("游戏目录已改变，未继续更新。")
                             : cancelled ? QObject::tr("已取消准备核心，原实例没有改变。")
@@ -1295,9 +1354,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             QTimer::singleShot(900000, vm, [vm, core] {
                 if (vm->property("instanceUpdatePreparedId").toString() == core) vm->cancelActiveDownload();
             });
-            if (state->loader.isEmpty()) vm->installNamedVanilla(state->core, state->game);
-            else vm->installNamedLoader(state->core, state->game, loaderKind(state->loader), state->loaderVersion, installerJava);
+            if (state->loader.isEmpty()) vm->prepareStagedVanillaCore(state->core, state->coreDir, state->game);
+            else vm->prepareStagedLoaderCore(state->core, state->coreDir, state->game, loaderKind(state->loader), state->loaderVersion, installerJava);
         });
+    QObject::connect(dialog, &QObject::destroyed, owner, [state] {
+        if (!state->preparing && !state->executing) {
+            state->clearStagedCore();
+        }
+    });
     populate();
 }
 

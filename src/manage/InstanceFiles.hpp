@@ -429,6 +429,13 @@ QString importManifestFingerprint(const QByteArray &manifestJson);
 /// 没有标记 / 老版本留下的纯时间戳标记 / 读不动 ⇒ 空串（= 认不出，不拿它拦人）。
 QString importMarkerFingerprint(const QString &id);
 
+/// 读 `<实例目录>/wtfml.importing` 记录的来源类型：`"named"`（命名安装）或 `"modpack"`（整合包导入）；
+/// 没有标记时返回空串。老版本纯时间戳标记或无 `kind` 字段的 JSON 一律按 `"modpack"` 处理。
+QString importMarkerKind(const QString &id);
+
+/// 这个目录是不是"一次没装完的命名实例安装"（`wtfml.importing` 存在且 `kind == "named"`）。
+bool isUnfinishedNamedInstall(const QString &id);
+
 /// 实例改名之后，把"按目录名认人"的缓存格子搬到新名字底下
 /// （`<每个根>/<oldId>` → `<每个根>/<newId>`）。
 ///

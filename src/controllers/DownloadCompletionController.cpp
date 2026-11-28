@@ -107,6 +107,18 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
     // 分开说：账本记 Cancelled、底栏不点红点、也不弹「失败」那个框。
     const bool userCancelled = !success && m_owner.m_downloadTaskLedger->userCancelInFlight();
 
+    // 让位（#355）：暂停中的这一件让出下载器，执行器被静默拆掉。既不是失败也不是取消：
+    // 不记日志、不弹框、不动任务行（park() 自己摆回去），也不消费一键标记、静默补全这类
+    // 「这一单」的状态，继续时重跑的那一趟照常收尾。预设那一格仍要清：插进来的下一件会把它
+    // 写进自己的续装记录，而重跑开始时会按排队时记下的那份重新登记。
+    if (!success && m_owner.m_downloadTaskLedger->yieldInFlight()) {
+        clear();
+        m_owner.m_downloadTaskLedger->clearTask();
+        m_owner.setDownloadUiBusy(false);
+        m_owner.m_downloadTaskLedger->resetProgressThrottle();
+        return;
+    }
+
     // 安装任务的最后一步：把这一趟带着的那份预设落上去（那条
     // 「生成并显示 ApplyPlan → 备份 → 应用预设 → 写入实例元数据和任务结果」）。
     //

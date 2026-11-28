@@ -222,6 +222,11 @@ bool TaskManager::queueRecovery(TaskId id) {
     return true;
 }
 
+void TaskManager::holdTerminal(TaskId id, bool hold) {
+    if (hold) m_terminalHolds.insert(id);
+    else m_terminalHolds.remove(id);
+}
+
 TaskSnapshot *TaskManager::find(TaskId id) {
     if (id == invalidTaskId()) {
         return nullptr;
@@ -261,7 +266,7 @@ void TaskManager::touch(TaskId id, bool persist) {
 /// 真按第二遍再记一次，"同一件事出现两行历史""进度条上的数字比总数还大"就是从这里来的。
 bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary) {
     TaskSnapshot *task = find(id);
-    if (task == nullptr || isTerminalState(task->state)) {
+    if (task == nullptr || isTerminalState(task->state) || m_terminalHolds.contains(id)) {
         return false;
     }
     task->state = state;

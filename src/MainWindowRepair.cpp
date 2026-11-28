@@ -19,6 +19,8 @@
 #include "TextMarks.hpp"
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\MainWindowUI.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/IntegrityController.hpp"
 #include "manage/VersionManager.hpp"
@@ -43,13 +45,7 @@ void MainWindow::repairInstanceFiles(const QString &versionId) {
                 .arg(instanceDisplayName(versionId)));
         return;
     }
-    if (m_downloadInFlight || m_versionManager->isDownloading()
-        || (m_serverInstall != nullptr && m_serverInstall->ownsDownloadBatch())) {
-        InlineMessage::information(
-            m_ui->overlay(), tr("暂时无法操作"),
-            tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。"));
-        return;
-    }
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。
 
     // 读不出 json / 继承链不完整：**先说清楚**，别把忙态置上再让数据层回一句内部话。
     // 尤其继承链那一条 —— "缺文件"和"父版本整个没装"是两件事，后者补不出来。
@@ -70,12 +66,42 @@ void MainWindow::repairInstanceFiles(const QString &versionId) {
 
     // 不弹一次"确定吗"：这颗按钮自己就是那一下确认（它写着"开始检查…"，下面那句说明也把
     // 要干的事说全了），再问一遍只是让用户多点一次。真的会花时间的地方在底栏那根进度条上。
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Install;
+    // 标题与账本自己开行时（`DownloadTaskLedgerController::begin()`）同一句。
+    job.title = tr("校验并补全 %1").arg(instanceDisplayName(versionId));
+    job.target = versionId;
+    job.reservedLabel = job.title;  // 同一个实例只排一趟补全
+    job.ready = [this, versionId] { return !m_installOccupancy.modifying(versionId); };
+    const QString gameRoot = AppPaths::minecraftDir();
+    job.start = [this, versionId, gameRoot](Tasks::TaskId task) { startQueuedRepair(task, versionId, gameRoot); };
+    QString problem;
+    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+    }
+}
+
+void MainWindow::startQueuedRepair(Tasks::TaskId task, const QString &versionId, const QString &gameRoot) {
+    // 开始时只静默复核（#160）：游戏目录换了、实例被移除就记失败，不弹框。
+    QString problem;
+    if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+        problem = tr("游戏目录已切换，未开始检查。");
+    } else if (m_versionManager->getVersionJson(versionId).isEmpty()) {
+        problem = tr("未找到 version.json，无法解析文件依赖。");
+    }
+    if (!problem.isEmpty()) {
+        appendLog(tr("无法校验 %1 的文件：%2").arg(versionId, problem));
+        finishTask(task, false, problem);
+        return;
+    }
     const QStringList flagged = m_integrityController->flaggedPaths(versionId);
     appendLog(tr("正在校验「%1」的文件，跳过已存在的文件…").arg(instanceDisplayName(versionId)));
     // 顺序：**先记名字再置忙**。setDownloadUiBusy() 里那句 refreshInstalledVersions() 读的
     // 就是这个判据（正在补全的实例不该出现在启动列表里），反过来的话它漏得出那一次刷新。
+    // 号由队列发好了：先交给账本，`setDownloadUiBusy(true)` 里的 `begin()` 就认它。
     m_agentRepairQuietId.clear();  // 用户自己点的这一趟照常弹结果
     m_installOccupancy.setBatch(InstallOccupancy::Batch::Repair, versionId);
+    m_downloadTaskLedger->adopt(task);
     setDownloadUiBusy(true);
     m_versionManager->repairVersionFiles(versionId, flagged);
 }

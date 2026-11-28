@@ -612,6 +612,12 @@ public:
     bool resumeBatch(QString *problem = nullptr);
     bool restoreBatch(const QString &path, QString *problem = nullptr);
     bool batchPaused() const { return m_batchPaused; }
+    /// 已暂停、而且这一批再没有任何在飞 / 排队 / 问盘的作业：可以整批交还给恢复记录（#355）。
+    bool pausedBatchQuiescent() const;
+    /// 让位（#355）：把已暂停的这一批**卸下**，下载器回到空闲。恢复记录**不删**：继续时由
+    /// 原流程重跑（已下好的文件按校验跳过），这期间启动器被关掉，下次启动仍能按记录恢复。
+    /// 不发信号。前提不满足（见上一条）时什么都不做、回 false。
+    bool detachPausedBatch();
     QString checkpointPath() const;
     QJsonObject checkpointContext() const;
     /// 换掉恢复记录里那几格**来路信息**（`context`），并当场落盘。

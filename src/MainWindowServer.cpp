@@ -33,6 +33,7 @@
 #include "..\ui\VersionIcons.hpp"
 #include "..\ui\OverlayHost.hpp"
 #include "..\ui\Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ServerConsoleController.hpp"
@@ -636,14 +637,8 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     if (m_serverInstall == nullptr || serverId.isEmpty()) {
         return;
     }
-    // 先单任务聚合。下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错
-    // —— 所以忙的时候说清楚，而不是让它排着队（排队还没做）。
-    if (m_serverInstall->isRunning()) {
-        InlineMessage::warning(m_ui->overlay(), tr("请等待当前安装完成"),
-                               tr("同一时间只能安装一个服务端：下载共用同一条队列，"
-                                  "两批同时运行会打乱彼此的进度。"));
-        return;
-    }
+    // 下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错 —— 所以忙的时候
+    // 排进共享下载器队列（#355），排到它时共享下载器必然空闲（`sharedDownloaderIdle()`）。
     // 这一档这一轮接没接。**判据的唯一出处是 `ServerInstallRun::flavorSupported()`** ——
     // 页面上那颗「创建」的禁用读的也是它（Spigot：列出但明说暂不支持）。
     if (!ServerInstallRun::flavorSupported(request.flavor)) {
@@ -665,20 +660,39 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     }
 
     const QStringList names = ServerInstallRun::stepNames(request, plan);
-    const Tasks::TaskId id = beginTask(Tasks::TaskKind::Install,
-                                       tr("安装服务端 %1").arg(serverId), serverId,
-                                       taskStepsFromNames(names, 0));
-    m_serverInstallTaskId = id;
-    m_serverInstallStepCount = names.size();
-    // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
-    // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
-    // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
-    m_activityCenter->tasks()->setProgress(id, 0, qMax(1, names.size()));
-
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Install;
+    job.title = tr("安装服务端 %1").arg(serverId);
+    job.target = serverId;
+    job.steps = taskStepsFromNames(names, -1);
+    job.reservedLabel = job.title;  // 同一个服务端只排一趟
+    const QString gameRoot = AppPaths::minecraftDir();
+    const int stepCount = static_cast<int>(names.size());
+    job.start = [this, serverId, request, java, gameRoot, stepCount](Tasks::TaskId id) {
+        // 开始时只静默复核（#160）：游戏目录换了就记失败，不弹框。
+        if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+            const QString reason = tr("游戏目录已切换，未开始安装服务端。");
+            appendLog(reason);
+            finishTask(id, false, reason);
+            return;
+        }
+        m_serverInstallTaskId = id;
+        m_serverInstallStepCount = stepCount;
+        m_activityCenter->tasks()->setStepState(id, 0, Tasks::TaskStepState::Running);
+        // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
+        // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
+        // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
+        m_activityCenter->tasks()->setProgress(id, 0, qMax(1, stepCount));
+        m_serverInstall->start(request, serverId, java);
+    };
+    QString problem;
+    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
+    }
     // 起手先切到服务端那一页：用户刚点的就是那儿，而"装到哪个实例里"这件事在这一页上
     // （任务中心那一条也带 targetId，点「打开目标位置」就是它的目录）。
     setInstanceMode(MainWindowUI::InstanceMode::Server);
-    m_serverInstall->start(request, serverId, java);
 }
 
 bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {

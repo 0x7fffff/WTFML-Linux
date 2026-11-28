@@ -34,6 +34,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include "TaskId.hpp"
@@ -91,6 +92,9 @@ public:
     /// 运行中 ⇄ 等待用户（智能体等审批、等会话继续）。只在这两态之间切，别的状态回 false。
     bool setWaitingUser(TaskId id, bool waiting);
     bool queueRecovery(TaskId id);
+    /// 让位期间挡住收尾：执行器静默收摊时走取消那条路，号要一直停在「已暂停」。
+    void holdTerminal(TaskId id, bool hold);
+    bool terminalHeld(TaskId id) const { return m_terminalHolds.contains(id); }
 
     /// 换一句"现在在干什么"（面板里标题下面那行小字）。
     bool setDetail(TaskId id, const QString &detail);
@@ -180,6 +184,7 @@ private:
     void touch(TaskId id, bool persist);
 
     QList<TaskSnapshot> m_tasks;
+    QSet<TaskId> m_terminalHolds;
     TaskId m_nextId = 1;
     QString m_historyPath;
 };

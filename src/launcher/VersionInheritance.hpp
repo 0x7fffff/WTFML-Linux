@@ -38,6 +38,21 @@ int maxDepth();
 QJsonObject merge(const QJsonObject &child, const QJsonObject &parent);
 
 /**
+ * @brief 将加载器/子版本与原版父版本合并为单目录可用的扁平版本 JSON。
+ * @param child 子版本（加载器 profile；纯原版传空对象）。
+ * @param parent 原版父版本 JSON。
+ * @param targetId 落地实例名，写入 `id`。
+ * @param gameVersion 原版游戏版本号，写入 `clientVersion`。
+ * @return 不含 `inheritsFrom` 与 `jar`、已完成库去重的完整版本 JSON。
+ *
+ * 合并与库去重顺序完全沿用 `merge()` 与 `dedupeLibraries()`；`type` 保留原版的真实值
+ * （快照/远古版不被覆写为 `release`）；旧版 `minecraftArguments` 原样保留，不转换为
+ * `arguments.game`。
+ */
+QJsonObject flatten(const QJsonObject &child, const QJsonObject &parent,
+                    const QString &targetId, const QString &gameVersion);
+
+/**
  * @brief 去掉 classpath 中同坐标的旧库，保留最后一个声明。
  * @param libraries 版本 JSON 的 `libraries` 数组。
  *
