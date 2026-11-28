@@ -731,6 +731,12 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     }
 }
 
+bool ResourceInstallController::installDependenciesForTest(const QString &instanceId,
+                                                          const QList<ModDependencies::Resolved> &extras) {
+    const QString directory = AppPaths::versionDir(instanceId);
+    return installDependenciesNow(extras, InstallTarget{directory, instanceId, directory});
+}
+
 bool ResourceInstallController::enqueueFilesForTest(const QString &directory, const QString &label,
                                                     const QList<VersionManager::ResourceFile> &files,
                                                     const QString &modpackName) {
@@ -781,16 +787,16 @@ bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QStr
     }
     QString notice;
     if (isModpack) {
-        notice = waiting ? MainWindow::tr("「%1」已加入队列，前面的任务完成后开始安装。")
+        notice = waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
                          : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。");
         // 整合包装成一个新实例，详情页的事办完了：收掉它回列表。模组等常要连着下几个，不收。
         if (owner.m_resourcePage->state().open) owner.m_ui->overlay()->dismiss();
     } else if (dependenciesOnly) {
-        notice = waiting ? MainWindow::tr("「%1」的前置模组已加入队列，前面的任务完成后开始下载。")
+        notice = waiting ? MainWindow::tr("「%1」的前置模组已加入队列，轮到后开始下载。")
                          : MainWindow::tr("已开始下载「%1」的前置模组，可在任务中心查看进度。");
     } else {
         // 资源的 label 自己可能带书名号，不再套引号（同 `reservationProblem()`）。
-        notice = waiting ? MainWindow::tr("%1 已加入队列，前面的任务完成后开始下载。")
+        notice = waiting ? MainWindow::tr("%1 已加入队列，轮到后开始下载。")
                          : MainWindow::tr("已开始下载 %1，可在任务中心查看进度。");
     }
     owner.showStartNotice(notice.arg(subject));

@@ -549,6 +549,7 @@ SavedToast::SavedToast(QWidget *parent, QWidget *below) : QWidget(parent), m_bel
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setObjectName(QStringLiteral("settingsSavedToast"));
     setFixedSize(sizeHint());
+    if (parent != nullptr) parent->installEventFilter(this);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
     connect(m_hold, &QTimer::timeout, this, [this] { animateTo(0, 300); });
@@ -576,6 +577,13 @@ void SavedToast::anchor() {
     if (parentWidget() == nullptr) return;
     move(parentWidget()->width() - width() - 18, (m_below ? m_below->y() : 0) + 10);
     raise();
+}
+
+bool SavedToast::eventFilter(QObject *watched, QEvent *event) {
+    // 排到下一拍：parent 刚改尺寸时里面的布局（m_below）还没摆好。
+    if (watched == parentWidget() && event->type() == QEvent::Resize && !isHidden())
+        QTimer::singleShot(0, this, [this] { anchor(); });
+    return QWidget::eventFilter(watched, event);
 }
 
 void SavedToast::animateTo(qreal target, int ms) {

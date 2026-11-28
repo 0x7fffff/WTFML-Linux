@@ -1060,7 +1060,7 @@ void InstallPageController::installClicked() {
     }
     // 排进去了才收页（照 PCL）；上面任何一处取消或被拒都留在本页。
     backToVersionTree();
-    m_owner.showStartNotice((waiting ? MainWindow::tr("「%1」已加入队列，前面的任务完成后开始安装。")
+    m_owner.showStartNotice((waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
                                      : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。"))
                                 .arg(name));
 }

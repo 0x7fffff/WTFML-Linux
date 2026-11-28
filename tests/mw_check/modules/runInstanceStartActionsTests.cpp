@@ -292,7 +292,7 @@ void runInstanceStartActionsTests() {
             check(answerer.answered.isEmpty() && currentPrompt() == nullptr,
                   "T19.3 一批还在飞的时候点另一个实例：不弹框",
                   answerer.answered.isEmpty() ? QString() : answerer.answered.at(0).title);
-            check(noticeText() == QStringLiteral("「%1」已加入队列，前面的任务完成后开始校验并补全。").arg(displayB),
+            check(noticeText() == QStringLiteral("「%1」已加入队列，轮到后开始校验并补全。").arg(displayB),
                   "★ T19.3 排队的补全给出排队提示（#168）", noticeText());
             auto *queueLedger = w.findChild<ActivityCenterController *>();
             Tasks::TaskId queuedB = Tasks::invalidTaskId();

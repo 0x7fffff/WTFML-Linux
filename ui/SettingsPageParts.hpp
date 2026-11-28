@@ -189,12 +189,13 @@ public:
     void ping(const QString &message = QString());
     QString text() const;
     qreal opacity() const { return m_opacity; }
-    /// 把自己摆到 parent 右上角（parent 尺寸变了时调）。
+    /// 把自己摆到 parent 右上角（亮着时 parent 尺寸变了会自己重摆）。
     void anchor();
     QSize sizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void animateTo(qreal target, int ms);

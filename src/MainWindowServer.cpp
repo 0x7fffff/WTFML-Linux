@@ -691,7 +691,7 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
         return;
     }
-    showStartNotice((waiting ? tr("服务端「%1」已加入队列，前面的任务完成后开始安装。")
+    showStartNotice((waiting ? tr("服务端「%1」已加入队列，轮到后开始安装。")
                              : tr("已开始安装服务端「%1」，可在任务中心查看进度。"))
                         .arg(serverId));
     // 起手先切到服务端那一页：用户刚点的就是那儿，而"装到哪个实例里"这件事在这一页上

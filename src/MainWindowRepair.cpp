@@ -82,7 +82,7 @@ void MainWindow::repairInstanceFiles(const QString &versionId) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
         return;
     }
-    showStartNotice((waiting ? tr("「%1」已加入队列，前面的任务完成后开始校验并补全。")
+    showStartNotice((waiting ? tr("「%1」已加入队列，轮到后开始校验并补全。")
                              : tr("已开始校验并补全「%1」，可在任务中心查看进度。"))
                         .arg(instanceDisplayName(versionId)));
 }

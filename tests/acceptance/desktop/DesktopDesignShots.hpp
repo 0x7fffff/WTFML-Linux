@@ -20,6 +20,7 @@
 #include "Theme.hpp"
 #include "TitleBar.hpp"
 #include "auth/AccountStore.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "ToolboxPage.hpp"
 #include "GameLogWindow.hpp"
 #include "SchematicInfoDialog.hpp"
@@ -878,10 +879,18 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i150-view-instance-overview-%1-1280x800.png").arg(theme), theme, {1280, 800}, false, download,
                          QStringLiteral("i150:view-instance")});
+        // #168（FILTER=i168-）：安装页点「安装」→ 退回版本列表、右上角「已开始安装」提示 × 三主题 × 两档尺寸。
+        for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
+            for (const QSize size : {QSize(960, 620), QSize(1280, 800)})
+                list.append({QStringLiteral("i168-install-started-%1-%2x%3.png").arg(theme).arg(size.width()).arg(size.height()),
+                             theme, size, false, download, QStringLiteral("i168:install")});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
-        if (!only.isEmpty())
-            list.removeIf([&only](const Shot &shot) { return !shot.file.contains(only); });
+        if (!only.isEmpty()) {
+            const auto skipped = [&only](const Shot &shot) { return !shot.file.contains(only); };
+            list.removeIf(skipped);
+            r66.removeIf(skipped);
+        }
         list += r66;  // 未登录那组会真的退出登录：放最后
         return list;
     }();
@@ -1038,6 +1047,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             } else if (shot.page.startsWith(QStringLiteral("r2:"))) {
             } else if (shot.page == QStringLiteral("i136p:install")) {
                 window.ui()->getGameStack()->setCurrentIndex(MainWindowUI::downloadGameInstallIndex());
+            } else if (shot.page == QStringLiteral("i168:install")) {
+                // 走真路径：开安装页 → 点「安装」。提示在点击当下写好、任务下一拍才派发，
+                // 紧接着把下载器标成忙，任务停在队列里，一个字节都不下。
+                QMetaObject::invokeMethod(&window, "openInstallPage", Q_ARG(QString, QStringLiteral("1.21.4")));
+                window.ui()->getInstallNameEdit()->setText(QStringLiteral("新手生存"));
+                window.ui()->getInstallButton()->click();
+                window.seedDownloadInFlightForTest(true);
             } else if (shot.page == QStringLiteral("i136p:preset")) {
                 // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
                 // 控制器不建预设页，「预设」下面整片空白。
@@ -1590,6 +1606,25 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     if (combo->isVisible()) { openCombo = combo; break; }
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
             }
+            if (shot.page == QStringLiteral("i168:install")) {
+                // 提示与页头两颗按钮的窗口内几何：overlap=1 就是叠上了。
+                const auto rectOf = [&window](const char *name) {
+                    const auto *w = window.findChild<QWidget *>(QLatin1String(name));
+                    return w != nullptr && w->isVisible() ? QRect(w->mapTo(&window, QPoint(0, 0)), w->size()) : QRect();
+                };
+                const auto text = [](const QRect &r) {
+                    return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+                };
+                const auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"));
+                const QRect notice = rectOf("startNoticeToast");
+                const QRect source = rectOf(MainWindowUI::downloadSourceButtonName().toLatin1().constData());
+                const QRect refresh = rectOf(MainWindowUI::downloadHeaderRefreshButtonName().toLatin1().constData());
+                std::fprintf(stdout, "I168 %s toast=%s source=%s refresh=%s overlap=%d text=%s\n", qPrintable(shot.file),
+                             qPrintable(text(notice)), qPrintable(text(source)), qPrintable(text(refresh)),
+                             notice.intersects(source) || notice.intersects(refresh),
+                             toast != nullptr ? toast->accessibleName().toUtf8().constData() : "");
+                std::fflush(stdout);
+            }
             QPixmap shotImage = wizard != nullptr ? wizard->grab() : log != nullptr ? log->grab() : window.grab();
             if (openCombo != nullptr && openCombo->view() != nullptr && openCombo->view()->window()->isVisible()) {
                 QWidget *popup = openCombo->view()->window();
@@ -1657,6 +1692,16 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             if (shot.page.startsWith(QStringLiteral("i150:"))) {
                 QDir(AppPaths::versionDir(QStringLiteral("i150-atm9"))).removeRecursively();
                 window.refreshInstalledVersionsForTest();
+            }
+            if (shot.page == QStringLiteral("i168:install")) {
+                // 排着的这一趟取消并从任务中心清掉，别带进后面的样张。
+                if (auto *activity = window.findChild<ActivityCenterController *>()) {
+                    for (const Tasks::TaskSnapshot &task : activity->tasks()->active())
+                        if (task.targetId == QStringLiteral("新手生存")) activity->tasks()->cancel(task.id);
+                    activity->tasks()->clearFinished();
+                }
+                window.seedDownloadInFlightForTest(false);
+                if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) toast->hide();
             }
             if (shot.page.startsWith(QStringLiteral("toolbox"))) window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
             QTimer::singleShot(shot.page.isEmpty() ? 0 : 300, &window, step);

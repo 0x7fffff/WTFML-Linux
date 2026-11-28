@@ -1134,7 +1134,7 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
         InlineMessage::information(m_owner->m_ui->overlay(), tr("无法加入任务队列"), problem);
         return;
     }
-    m_owner->showStartNotice((waiting ? tr("「%1」已加入队列，前面的任务完成后开始导入。")
+    m_owner->showStartNotice((waiting ? tr("「%1」已加入队列，轮到后开始导入。")
                                       : tr("已开始导入「%1」，可在任务中心查看进度。"))
                                  .arg(name));
     // 临时内包交给队列那一项了（开始时登记、没开始就由 dropped 删）。
