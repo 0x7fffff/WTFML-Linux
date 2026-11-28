@@ -8,6 +8,7 @@
 
 #include <QAbstractAnimation>
 #include <QAbstractButton>
+#include <QAbstractItemModel>
 #include <QAbstractScrollArea>
 #include <QApplication>
 #include <QColor>
@@ -22,12 +23,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QScrollBar>
 #include <QSharedPointer>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTransform>
@@ -45,6 +48,10 @@ namespace {
 constexpr const char kEffectName[] = "wtfmlAnimEffect";
 /// 换页那块幕布叫什么（见 `PageCurtain`）。认它就是"我们自己那一块"。
 constexpr const char kCurtainName[] = "wtfmlPageCurtain";
+/// 树节点展开/收起自绘幕布与控制器名字。
+constexpr const char kTreeExpandCurtainName[] = "wtfmlTreeExpandCurtain";
+constexpr const char kTreeExpandAnimatorName[] = "wtfmlTreeExpandAnimator";
+constexpr const char kTreeExpandMark[] = "wtfmlExpansionAnimated";
 /// 事件过滤器装没装过的那一位（挂在 QApplication 自己身上，所以不用静态变量）。
 constexpr const char kFilterMark[] = "wtfmlAnimPressFilter";
 /// 滚动条那一份过滤器装没装过的那一位（同上）。
@@ -207,6 +214,49 @@ void dropEffect(QWidget *widget) {
  * 常是"内容还在往里灌"的时候，现照现淡的话这一发淡的每一帧都不是同一张画面。尺寸变了
  * 才重照。
  */
+/// 生成与 @p target 同 DPR 的透明 ARGB32_Premultiplied 画布。
+QImage blankImageFor(const QWidget *target, const QSize &size) {
+    if (target == nullptr || size.isEmpty()) return {};
+    const qreal dpr = target->devicePixelRatioF();
+    const QSize pixelSize = (QSizeF(size) * dpr).toSize();
+    if (pixelSize.isEmpty()) return {};
+    QImage image(pixelSize, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(dpr);
+    image.fill(Qt::transparent);
+    return image;
+}
+
+/// 渲染 @p target 的局部区域 @p localArea 底下那层真实的底（从顶层窗口一路到它父亲，每一层
+/// 只画自己那一笔，含整窗磨砂的半透明着色层与真实 alpha）。若 @p includeSelfBackground 为真
+/// 且 `target->autoFillBackground()` 开启（如未走透明主题的独立控件），再补一层它自己的底色；
+/// 透明树视口绝不刷 `palette().base()`，避免在磨砂/深色底上闪白。
+QImage underlayRegionOf(QWidget *target, const QRect &localArea, bool includeSelfBackground = false) {
+    if (target == nullptr || localArea.isEmpty()) return {};
+    QImage plate = blankImageFor(target, localArea.size());
+    if (plate.isNull()) return {};
+    QList<QWidget *> chain;
+    for (QWidget *w = target->parentWidget(); w != nullptr; w = w->parentWidget()) {
+        chain.prepend(w);
+        if (w->isWindow()) break;
+    }
+    QPainter painter(&plate);
+    QWidget *top = chain.isEmpty() ? target : chain.first();
+    if (top != nullptr && top->isWindow() &&
+        !top->testAttribute(Qt::WA_TranslucentBackground) &&
+        !top->testAttribute(Qt::WA_NoSystemBackground)) {
+        painter.fillRect(QRect(QPoint(0, 0), localArea.size()), top->palette().brush(QPalette::Window));
+    }
+    for (QWidget *w : std::as_const(chain)) {
+        const QRect area(target->mapTo(w, localArea.topLeft()), localArea.size());
+        w->render(&painter, QPoint(), QRegion(area), QWidget::RenderFlags());
+    }
+    if (includeSelfBackground && target->autoFillBackground()) {
+        painter.fillRect(QRect(QPoint(0, 0), localArea.size()),
+                         target->palette().brush(target->backgroundRole()));
+    }
+    return plate;
+}
+
 class PageCurtain : public QWidget {
 public:
     explicit PageCurtain(QWidget *parent) : QWidget(parent) {
@@ -337,34 +387,11 @@ private:
     }
 
     static QImage blankImage(const QWidget *target) {
-        const qreal dpr = target->devicePixelRatioF();
-        QImage image(target->size() * dpr, QImage::Format_ARGB32_Premultiplied);
-        image.setDevicePixelRatio(dpr);
-        image.fill(Qt::transparent);
-        return image;
+        return blankImageFor(target, target != nullptr ? target->size() : QSize());
     }
 
-    /// `target` 底下那层底：从顶层窗口往下到它父亲，每一层**只画自己那一笔**（不画孩子），
-    /// 等于把 `target` 这一整棵从画面里拿掉之后屏上那一块的样子。不透明的顶层窗口屏上
-    /// 先铺一层系统底（`QPalette::Window`），这里照样先铺；透明窗口（整窗磨砂）不铺。
     static QImage underlayOf(QWidget *target) {
-        QImage plate = blankImage(target);
-        QList<QWidget *> chain;
-        for (QWidget *w = target->parentWidget(); w != nullptr; w = w->parentWidget()) {
-            chain.prepend(w);
-            if (w->isWindow()) break;
-        }
-        QPainter painter(&plate);
-        if (!chain.isEmpty() && chain.first()->isWindow() &&
-            !chain.first()->testAttribute(Qt::WA_TranslucentBackground) &&
-            !chain.first()->testAttribute(Qt::WA_NoSystemBackground)) {
-            painter.fillRect(QRect(QPoint(0, 0), target->size()), chain.first()->palette().brush(QPalette::Window));
-        }
-        for (QWidget *w : std::as_const(chain)) {
-            const QRect area(target->mapTo(w, QPoint(0, 0)), target->size());
-            w->render(&painter, QPoint(), QRegion(area), QWidget::RenderFlags());
-        }
-        return plate;
+        return target != nullptr ? underlayRegionOf(target, target->rect(), false) : QImage();
     }
 
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
@@ -649,25 +676,128 @@ QImage compositeOf(QWidget *window, const QRect &area) {
     return image;
 }
 
+struct LayoutLayers {
+    QImage base;
+    QImage content;
+    bool split = false;
+};
+
+/// 采集整窗布局切换所需的两层快照：
+/// - `split == false`：整块拍进 `base`（兼容无局部区域的普通控件）。
+/// - `split == true`：`base` 为整窗背景（含 `Glass::Backdrop` 真实 alpha）+ `contentRegion` 之外的
+///   外围子控件（左导航栏、顶部标题条），原位不动；`content` 为 `contentRegion` 内的透明前景
+///   （若顶部有全屏覆盖层且 `wtfmlUsesBackdropBase == true`，跳过其底下被遮住的选项卡且不重复画底）。
+LayoutLayers captureLayoutLayers(QWidget *surface, const QRect &contentRegion, bool splitRegion) {
+    LayoutLayers out;
+    out.split = splitRegion;
+    if (surface == nullptr || surface->size().isEmpty()) return out;
+    if (!splitRegion) {
+        QWidget *window = surface->window();
+        out.base = compositeOf(window, QRect(surface->mapTo(window, QPoint(0, 0)), surface->size()));
+        return out;
+    }
+
+    out.base = underlayRegionOf(surface, surface->rect(), false);
+    if (!out.base.isNull()) {
+        QPainter basePainter(&out.base);
+        // `surface` 自身那一笔（例如 `Glass::Backdrop` 的整窗磨砂 / 风景层）。
+        surface->render(&basePainter, QPoint(), QRegion(surface->rect()), QWidget::RenderFlags());
+        for (QObject *obj : surface->children()) {
+            auto *child = qobject_cast<QWidget *>(obj);
+            if (child == nullptr || !child->isVisible() || child->isWindow()) continue;
+            if (child->objectName() == QLatin1String("wtfmlLayoutCurtain")) continue;
+            if (!child->geometry().isEmpty() && contentRegion.contains(child->geometry())) continue;
+            child->render(&basePainter, child->geometry().topLeft(), QRegion(), QWidget::DrawChildren);
+        }
+    }
+
+    out.content = blankImageFor(surface, contentRegion.size());
+    if (!out.content.isNull()) {
+        QList<QWidget *> regionChildren;
+        int topBackdropCover = -1;
+        for (QObject *obj : surface->children()) {
+            auto *child = qobject_cast<QWidget *>(obj);
+            if (child == nullptr || !child->isVisible() || child->isWindow()) continue;
+            if (child->objectName() == QLatin1String("wtfmlLayoutCurtain")) continue;
+            if (child->geometry().isEmpty() || !contentRegion.contains(child->geometry())) continue;
+            if (child->property("wtfmlUsesBackdropBase").toBool()) {
+                topBackdropCover = int(regionChildren.size());
+            }
+            regionChildren.append(child);
+        }
+        QPainter contentPainter(&out.content);
+        const int start = topBackdropCover >= 0 ? topBackdropCover : 0;
+        for (int i = start; i < regionChildren.size(); ++i) {
+            QWidget *child = regionChildren.at(i);
+            if (child->property("wtfmlUsesBackdropBase").toBool()) {
+                for (QObject *gcObj : child->children()) {
+                    auto *gc = qobject_cast<QWidget *>(gcObj);
+                    if (gc == nullptr || !gc->isVisible() || gc->isWindow()) continue;
+                    const QPoint offset = gc->mapTo(surface, QPoint(0, 0)) - contentRegion.topLeft();
+                    gc->render(&contentPainter, offset, QRegion(), QWidget::DrawChildren);
+                }
+            } else {
+                const QPoint offset = child->geometry().topLeft() - contentRegion.topLeft();
+                child->render(&contentPainter, offset, QRegion(), QWidget::DrawChildren);
+            }
+        }
+    }
+    return out;
+}
+
 // 布局切换只绘制两个稳定状态，避免在每帧重排列表或缩放文字。
+// 当 `contentRegion` 是 `surface` 的真子区时，幕布铺满整个 `surface`：底板与外围导航/顶条
+// 全窗原位同步插值（零直边、按钮零位移），只有 `contentRegion` 内的前景做微抬淡入淡出。
 class LayoutCurtain : public QWidget {
 public:
-    LayoutCurtain(QWidget *surface, const QRect &area, const QImage &before, const QImage &after,
+    LayoutCurtain(QWidget *surface, const QRect &contentRegion, const LayoutLayers &before,
                   bool expanding)
-        : QWidget(surface), m_before(before), m_after(after), m_expanding(expanding) {
+        : QWidget(surface), m_before(before), m_contentRegion(contentRegion), m_expanding(expanding) {
         setObjectName(QStringLiteral("wtfmlLayoutCurtain"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
         setFocusPolicy(Qt::NoFocus);
-        setGeometry(area);
+        setGeometry(surface->rect());
         surface->installEventFilter(this);
     }
     void frame(qreal progress) { m_progress = progress; update(); }
-    void captureDestination(const std::function<QImage()> &capture) {
+    void captureDestination(const std::function<LayoutLayers()> &capture) {
         // 保持幕布可见，仅在离屏抓图时跳过自身，避免抓进旧快照。
         m_capturing = true;
         m_after = capture();
         m_capturing = false;
     }
+    /// 连点折返时导出当前视觉帧对应的两层快照，作为下一段动画的起点。
+    LayoutLayers currentLayers() const {
+        if (m_after.base.isNull() || m_progress <= 0.0) return m_before;
+        if (m_progress >= 1.0) return m_after;
+        LayoutLayers out;
+        out.split = m_before.split;
+        out.base = m_before.base;
+        if (!out.base.isNull()) {
+            QPainter p(&out.base);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.setOpacity(m_progress);
+            p.drawImage(0, 0, m_after.base);
+        }
+        if (m_before.split) {
+            out.content = blankImageFor(this, m_contentRegion.size());
+            if (!out.content.isNull()) {
+                QPainter p(&out.content);
+                p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                if (!m_before.content.isNull()) {
+                    p.setOpacity(1.0 - m_progress);
+                    p.drawImage(0, 0, m_before.content);
+                }
+                if (!m_after.content.isNull()) {
+                    p.setOpacity(m_progress);
+                    p.drawImage(0, 0, m_after.content);
+                }
+            }
+        }
+        return out;
+    }
+
 protected:
     bool eventFilter(QObject *, QEvent *event) override {
         if (event->type() == QEvent::Hide || event->type() == QEvent::Resize) {
@@ -682,21 +812,549 @@ protected:
         if (m_capturing) return;
         QPainter painter(this);
         painter.setClipRect(rect());
-        // 两张都连 alpha 照（见 `compositeOf()`）：Source 写回、再按进度插值过去，
-        // 整窗磨砂那层半透明着色从头到尾原样，不会叠深也不会变实心。
+        if (!m_before.split) {
+            // 非分区模式：两张都连 alpha 照，Source 写回再按进度插值过去。
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(0, 0, m_before.base);
+            if (!m_after.base.isNull() && m_progress > 0.0) {
+                painter.setOpacity(m_progress);
+                const qreal dpr = qMax(qreal(1), m_after.base.devicePixelRatio());
+                const qreal shift = qRound((m_expanding ? 1 : -1) * Anim::pageRiseDistance() *
+                                           (1.0 - m_progress) * dpr) / dpr;
+                painter.drawImage(QPointF(0.0, shift), m_after.base);
+            }
+            return;
+        }
+        // 分区模式：
+        // 1) 整窗底板 + 顶条 + 左导航栏：以同一个 m_progress 原位线性插值（含 alpha），
+        //    确保内容区边界内外背景亮度连续无直边，且导航栏与标题栏按钮不位移。
         painter.setCompositionMode(QPainter::CompositionMode_Source);
-        painter.drawImage(0, 0, m_before);
-        painter.setOpacity(m_progress);
-        const qreal dpr = qMax(qreal(1), m_after.devicePixelRatio());
-        const qreal shift = qRound((m_expanding ? 1 : -1) * Anim::pageRiseDistance() *
-                                  (1 - m_progress) * dpr) / dpr;
-        painter.drawImage(QPointF(0, shift), m_after);
+        painter.drawImage(0, 0, m_before.base);
+        if (!m_after.base.isNull() && m_progress > 0.0) {
+            painter.setOpacity(m_progress);
+            painter.drawImage(0, 0, m_after.base);
+        }
+        // 2) 内容区透明前景：只在 contentRegion 内交叉淡化 + 微抬，绝不波及外围或错位背景。
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter.setClipRect(m_contentRegion, Qt::IntersectClip);
+        const qreal outOpacity = qBound(0.0, 1.0 - m_progress, 1.0);
+        if (!m_before.content.isNull() && outOpacity > 0.0) {
+            painter.setOpacity(outOpacity);
+            painter.drawImage(m_contentRegion.topLeft(), m_before.content);
+        }
+        if (!m_after.content.isNull() && m_progress > 0.0) {
+            painter.setOpacity(qBound(0.0, m_progress, 1.0));
+            const qreal dpr = qMax(qreal(1), m_after.content.devicePixelRatio());
+            const qreal shift = qRound((m_expanding ? 1 : -1) * Anim::pageRiseDistance() *
+                                       (1.0 - m_progress) * dpr) / dpr;
+            painter.drawImage(QPointF(m_contentRegion.topLeft()) + QPointF(0.0, shift), m_after.content);
+        }
     }
+
 private:
-    QImage m_before, m_after;
+    LayoutLayers m_before, m_after;
+    QRect m_contentRegion;
     bool m_expanding;
     bool m_capturing = false;
     qreal m_progress = 0;
+};
+
+// ---------------------------------------------------------------------------
+// 树节点自绘展开 / 收起动效（替代会刷 palette().base() 露白底的 QTreeView::setAnimated）
+// ---------------------------------------------------------------------------
+
+bool isDescendantOf(const QModelIndex &candidate, const QModelIndex &ancestor) {
+    for (QModelIndex p = candidate.parent(); p.isValid(); p = p.parent()) {
+        if (p == ancestor) return true;
+    }
+    return false;
+}
+
+int visibleDescendantSpan(const QTreeView *view, const QModelIndex &parent, int maxSpan) {
+    if (view == nullptr || !parent.isValid() || maxSpan <= 0) return 0;
+    const QRect parentRect = view->visualRect(parent);
+    if (parentRect.isEmpty()) return 0;
+    const int anchorY = parentRect.bottom() + 1;
+    int bottom = anchorY;
+    QModelIndex cur = view->indexBelow(parent);
+    while (cur.isValid() && isDescendantOf(cur, parent)) {
+        const QRect r = view->visualRect(cur);
+        if (!r.isEmpty()) bottom = qMax(bottom, r.bottom() + 1);
+        if (bottom - anchorY >= maxSpan) return maxSpan;
+        cur = view->indexBelow(cur);
+    }
+    return qBound(0, bottom - anchorY, maxSpan);
+}
+
+/// 仅把 `view->viewport()` 中 `area` 内的树行画进透明底 QImage，绝不刷 `palette().base()`。
+QImage captureTreeRows(QTreeView *view, const QRect &area) {
+    if (view == nullptr || view->viewport() == nullptr || area.isEmpty()) return {};
+    QWidget *vp = view->viewport();
+    const QRect clipped = area.intersected(vp->rect());
+    if (clipped.isEmpty()) return {};
+    QImage out = blankImageFor(vp, clipped.size());
+    if (out.isNull()) return {};
+    const bool hadAutoFill = vp->autoFillBackground();
+    if (hadAutoFill) vp->setAutoFillBackground(false);
+    {
+        QPainter p(&out);
+        vp->render(&p, QPoint(), QRegion(clipped), QWidget::DrawChildren);
+    }
+    if (hadAutoFill) vp->setAutoFillBackground(true);
+    return out;
+}
+
+class TreeExpandCurtain : public QWidget {
+public:
+    explicit TreeExpandCurtain(QWidget *viewport) : QWidget(viewport) {
+        setObjectName(QLatin1String(kTreeExpandCurtainName));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+    }
+
+    void setCapturing(bool on) { m_capturing = on; }
+    bool isSettling() const { return m_settling; }
+    void setSettling(bool on) { m_settling = on; }
+
+    void prepareDrawer(const QRect &geom, const QImage &plate, const QImage &children,
+                       const QImage &below, int fromReveal, int toReveal) {
+        m_crossfade = false;
+        m_plate = plate;
+        m_children = children;
+        m_below = below;
+        m_fromReveal = fromReveal;
+        m_toReveal = toReveal;
+        m_progress = 0.0;
+        setGeometry(geom);
+        show();
+        raise();
+        update();
+    }
+
+    void prepareCrossfade(const QRect &geom, const QImage &plate, const QImage &before,
+                          const QImage &after) {
+        m_crossfade = true;
+        m_plate = plate;
+        m_children = before;
+        m_below = after;
+        m_fromReveal = 0;
+        m_toReveal = 0;
+        m_progress = 0.0;
+        setGeometry(geom);
+        show();
+        raise();
+        update();
+    }
+
+    void setProgress(qreal progress) {
+        if (!Anim::enabled()) {
+            stopAndHide();
+            return;
+        }
+        m_progress = qBound(0.0, progress, 1.0);
+        update();
+    }
+
+    void stopAndHide() {
+        for (auto *anim : findChildren<QVariantAnimation *>()) {
+            anim->stop();
+            anim->deleteLater();
+        }
+        for (auto *timer : findChildren<QTimer *>()) {
+            timer->stop();
+            timer->deleteLater();
+        }
+        m_settling = false;
+        hide();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (m_capturing) return;
+        QPainter painter(this);
+        painter.setClipRect(rect());
+        if (!m_plate.isNull()) {
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.drawImage(0, 0, m_plate);
+        }
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        if (m_crossfade) {
+            if (!m_children.isNull() && m_progress < 1.0) {
+                painter.setOpacity(1.0 - m_progress);
+                painter.drawImage(0, 0, m_children);
+            }
+            if (!m_below.isNull() && m_progress > 0.0) {
+                painter.setOpacity(m_progress);
+                painter.drawImage(0, 0, m_below);
+            }
+            return;
+        }
+
+        const qreal dpr = qMax(qreal(1.0), devicePixelRatioF());
+        const qreal rawReveal = m_fromReveal + (m_toReveal - m_fromReveal) * m_progress;
+        const qreal reveal = qBound(0.0, qRound(rawReveal * dpr) / dpr, qreal(height()));
+        const bool expanding = m_toReveal >= m_fromReveal;
+        const qreal span = qAbs(qreal(m_toReveal - m_fromReveal));
+        const qreal maxSlide = qMin(qreal(8.0), span * 0.12);
+
+        if (reveal > 0.0 && !m_children.isNull()) {
+            painter.save();
+            painter.setClipRect(QRectF(0.0, 0.0, width(), reveal));
+            const qreal alpha = expanding ? (m_fromReveal > 0 ? 1.0 : (0.25 + 0.75 * m_progress))
+                                          : qBound(0.0, 1.0 - m_progress * 0.85, 1.0);
+            const qreal rawSlide = expanding ? (-maxSlide * (1.0 - m_progress))
+                                             : (-maxSlide * m_progress);
+            const qreal slide = m_fromReveal > 0 && expanding ? 0.0 : (qRound(rawSlide * dpr) / dpr);
+            painter.setOpacity(alpha);
+            painter.drawImage(QPointF(0.0, slide), m_children);
+            painter.restore();
+        }
+        if (reveal < height() && !m_below.isNull()) {
+            painter.save();
+            painter.setClipRect(QRectF(0.0, reveal, width(), height() - reveal));
+            painter.drawImage(QPointF(0.0, reveal), m_below);
+            painter.restore();
+        }
+    }
+
+private:
+    QImage m_plate;
+    QImage m_children;
+    QImage m_below;
+    int m_fromReveal = 0;
+    int m_toReveal = 0;
+    qreal m_progress = 0.0;
+    bool m_crossfade = false;
+    bool m_capturing = false;
+    bool m_settling = false;
+};
+
+class TreeExpansionAnimator : public QObject {
+public:
+    explicit TreeExpansionAnimator(QTreeView *view) : QObject(view), m_view(view) {
+        setObjectName(QLatin1String(kTreeExpandAnimatorName));
+        view->setProperty(kTreeExpandMark, true);
+        // 彻底关闭 Qt 原生展开动画：Qt 6.10 的 QTreeViewPrivate::renderTreeToPixmapForAnimation
+        // 会用 palette().base() 刷底，在透明磨砂树上闪白底，且时长/曲线不可定制、会吞点击。
+        view->setAnimated(false);
+
+        connect(view, &QTreeView::expanded, this, [this](const QModelIndex &index) { onExpanded(index); });
+        connect(view, &QTreeView::collapsed, this, [this](const QModelIndex &index) { onCollapsed(index); });
+        if (QScrollBar *bar = view->verticalScrollBar()) {
+            connect(bar, &QScrollBar::valueChanged, this, [this](int) {
+                if (!m_probing && m_curtain != nullptr && m_curtain->isVisible() && !m_curtain->isSettling()) {
+                    cancelActive();
+                }
+            });
+        }
+        if (QWidget *vp = view->viewport()) {
+            vp->installEventFilter(this);
+        }
+        wireModel();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (m_view != nullptr && watched == m_view->viewport()) {
+            if (event->type() == QEvent::Hide) {
+                cancelActive();
+            } else if (event->type() == QEvent::Resize) {
+                if (m_curtain != nullptr && m_curtain->isVisible() && !m_curtain->isSettling()) {
+                    cancelActive();
+                }
+            }
+        }
+        return false;
+    }
+
+private:
+    void wireModel() {
+        if (m_view == nullptr) return;
+        QAbstractItemModel *model = m_view->model();
+        if (model == m_model) return;
+        for (const auto &conn : std::as_const(m_modelConns)) QObject::disconnect(conn);
+        m_modelConns.clear();
+        m_model = model;
+        if (model == nullptr) return;
+
+        m_modelConns << connect(model, &QAbstractItemModel::modelReset, this, [this] {
+            if (!m_probing) cancelActive();
+        });
+        m_modelConns << connect(model, &QAbstractItemModel::layoutChanged, this,
+                                [this](const QList<QPersistentModelIndex> &, QAbstractItemModel::LayoutChangeHint) {
+                                    if (!m_probing) cancelActive();
+                                });
+        const auto onRowsMutating = [this](const QModelIndex &parent, int, int) {
+            handleLazyMutation(parent);
+        };
+        m_modelConns << connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, onRowsMutating);
+        m_modelConns << connect(model, &QAbstractItemModel::rowsAboutToBeInserted, this, onRowsMutating);
+    }
+
+    TreeExpandCurtain *ensureCurtain() {
+        if (m_view == nullptr || m_view->viewport() == nullptr) return nullptr;
+        if (m_curtain == nullptr) {
+            m_curtain = new TreeExpandCurtain(m_view->viewport());
+        }
+        return m_curtain;
+    }
+
+    void cancelActive() {
+        ++m_generation;
+        m_lazyPending = false;
+        m_lazyParent = QPersistentModelIndex();
+        m_lazyBeforeBelow = QImage();
+        if (m_curtain != nullptr) m_curtain->stopAndHide();
+    }
+
+    bool canAnimateNow() const {
+        return !m_probing && Anim::enabled() && m_view != nullptr && m_view->isVisible() &&
+               m_view->updatesEnabled() && m_view->viewport() != nullptr &&
+               !m_view->viewport()->size().isEmpty();
+    }
+
+    /// 懒加载续展：已展开节点（如资源树第 2 层）的占位行被替换为真实版本行时，
+    /// 合并同一事件轮里的删/插，从旧子行高度平滑揭开到新子行高度。
+    void handleLazyMutation(const QModelIndex &parent) {
+        if (!canAnimateNow() || !parent.isValid() || !m_view->isExpanded(parent)) return;
+        if (m_curtain != nullptr && m_curtain->isVisible()) {
+            // 正在为同一父节点结算展开（同轮刚插入占位行）时，让展开结算自己吸收。
+            if (m_curtain->isSettling()) return;
+            cancelActive();
+        }
+        if (m_lazyPending) return;
+        QWidget *vp = m_view->viewport();
+        const QRect parentRect = m_view->visualRect(parent);
+        if (parentRect.isEmpty() || parentRect.bottom() < 0 || parentRect.top() >= vp->height()) return;
+        const int anchorY = parentRect.bottom() + 1;
+        const int remH = vp->height() - anchorY;
+        if (remH <= 0) return;
+
+        const int oldSpan = visibleDescendantSpan(m_view, parent, remH);
+        const QRect belowRect(0, anchorY + oldSpan, vp->width(), qMax(0, remH - oldSpan));
+        m_lazyPending = true;
+        m_lazyParent = QPersistentModelIndex(parent);
+        m_lazyAnchorY = anchorY;
+        m_lazyOldSpan = oldSpan;
+        m_lazyBeforeBelow = belowRect.isEmpty() ? QImage() : captureTreeRows(m_view, belowRect);
+        const quint64 gen = ++m_generation;
+
+        QTimer::singleShot(0, this, [this, gen] {
+            if (gen != m_generation || !m_lazyPending) return;
+            m_lazyPending = false;
+            const QModelIndex idx = m_lazyParent;
+            const int savedAnchorY = m_lazyAnchorY;
+            const int savedOldSpan = m_lazyOldSpan;
+            const QImage below = m_lazyBeforeBelow;
+            m_lazyParent = QPersistentModelIndex();
+            m_lazyBeforeBelow = QImage();
+            if (!canAnimateNow() || !idx.isValid() || !m_view->isExpanded(idx)) return;
+            QWidget *nowVp = m_view->viewport();
+            const QRect nowRect = m_view->visualRect(idx);
+            if (nowRect.isEmpty() || nowRect.bottom() + 1 != savedAnchorY) return;
+            const int nowRemH = nowVp->height() - savedAnchorY;
+            if (nowRemH <= 0) return;
+            const int newSpan = visibleDescendantSpan(m_view, idx, nowRemH);
+            if (newSpan <= savedOldSpan) return;
+
+            TreeExpandCurtain *curtain = ensureCurtain();
+            if (curtain == nullptr) return;
+            const QRect curtainRect(0, savedAnchorY, nowVp->width(), nowRemH);
+            const QImage plate = underlayRegionOf(nowVp, curtainRect, true);
+            const QImage children = captureTreeRows(m_view, QRect(0, savedAnchorY, nowVp->width(), newSpan));
+            curtain->setSettling(false);
+            curtain->prepareDrawer(curtainRect, plate, children, below, savedOldSpan, newSpan);
+            runProgress(curtain, curtain, 0.0, 1.0, Anim::expandMs(), 0,
+                        [c = QPointer<TreeExpandCurtain>(curtain)] {
+                            if (c != nullptr) c->stopAndHide();
+                        },
+                        [c = QPointer<TreeExpandCurtain>(curtain)](qreal t) {
+                            if (c != nullptr) c->setProgress(t);
+                        });
+        });
+    }
+
+    void onExpanded(const QModelIndex &index) {
+        wireModel();
+        if (!canAnimateNow() || !index.isValid()) return;
+        cancelActive();
+
+        QWidget *vp = m_view->viewport();
+        const QRect expandedRect = m_view->visualRect(index);
+        if (expandedRect.isEmpty() || expandedRect.bottom() < 0 || expandedRect.top() >= vp->height()) return;
+        const int anchorY = expandedRect.bottom() + 1;
+        const int remH = vp->height() - anchorY;
+        if (remH <= 0) return;
+
+        // 同步临时收起一次以拍下「展开前紧贴组头下方的行」（不经过事件循环，屏幕上不闪烁）。
+        m_probing = true;
+        QScrollBar *bar = m_view->verticalScrollBar();
+        const int savedScroll = bar != nullptr ? bar->value() : 0;
+        QImage beforeBelow;
+        {
+            const QSignalBlocker viewBlock(m_view);
+            const QSignalBlocker barBlock(bar);
+            m_view->setExpanded(index, false);
+            if (bar != nullptr) bar->setValue(savedScroll);
+            beforeBelow = captureTreeRows(m_view, QRect(0, anchorY, vp->width(), remH));
+            m_view->setExpanded(index, true);
+            if (bar != nullptr) bar->setValue(savedScroll);
+        }
+        m_probing = false;
+
+        TreeExpandCurtain *curtain = ensureCurtain();
+        if (curtain == nullptr) return;
+        const QRect initRect(0, anchorY, vp->width(), remH);
+        curtain->setSettling(true);
+        curtain->prepareDrawer(initRect, underlayRegionOf(vp, initRect, true), QImage(), beforeBelow, 0, 0);
+
+        const QPersistentModelIndex persist(index);
+        const quint64 gen = ++m_generation;
+        // 延迟到本轮事件末尾，让同轮的 `itemExpanded` 槽（如 `fitLoaderTreeHeight`、懒加载插入占位行）先完成。
+        QTimer::singleShot(0, this, [this, persist, anchorY, beforeBelow, gen] {
+            if (gen != m_generation || m_curtain == nullptr) return;
+            if (!canAnimateNow() || !persist.isValid() || !m_view->isExpanded(persist)) {
+                m_curtain->stopAndHide();
+                return;
+            }
+            QWidget *nowVp = m_view->viewport();
+            const QRect nowRect = m_view->visualRect(persist);
+            const int nowAnchorY = nowRect.bottom() + 1;
+            const int nowRemH = nowVp->height() - nowAnchorY;
+            if (nowRect.isEmpty() || nowAnchorY != anchorY || nowRemH <= 0) {
+                m_curtain->stopAndHide();
+                return;
+            }
+            const int delta = visibleDescendantSpan(m_view, persist, nowRemH);
+            if (delta <= 0) {
+                m_curtain->stopAndHide();
+                return;
+            }
+            m_curtain->setCapturing(true);
+            const QRect curtainRect(0, nowAnchorY, nowVp->width(), nowRemH);
+            const QImage plate = underlayRegionOf(nowVp, curtainRect, true);
+            const QImage children = captureTreeRows(m_view, QRect(0, nowAnchorY, nowVp->width(), delta));
+            m_curtain->setCapturing(false);
+            m_curtain->setSettling(false);
+            m_curtain->prepareDrawer(curtainRect, plate, children, beforeBelow, 0, delta);
+            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::expandMs(), 0,
+                        [c = QPointer<TreeExpandCurtain>(m_curtain)] {
+                            if (c != nullptr) c->stopAndHide();
+                        },
+                        [c = QPointer<TreeExpandCurtain>(m_curtain)](qreal t) {
+                            if (c != nullptr) c->setProgress(t);
+                        });
+        });
+    }
+
+    void onCollapsed(const QModelIndex &index) {
+        wireModel();
+        if (!canAnimateNow() || !index.isValid()) return;
+        cancelActive();
+
+        QWidget *vp = m_view->viewport();
+        const QRect afterRect = m_view->visualRect(index);
+        if (afterRect.isEmpty() || afterRect.bottom() < 0 || afterRect.top() >= vp->height()) return;
+        const int anchorY = afterRect.bottom() + 1;
+        const int remH = vp->height() - anchorY;
+
+        QScrollBar *bar = m_view->verticalScrollBar();
+        const int afterScroll = bar != nullptr ? bar->value() : 0;
+        const QImage afterBelow = remH > 0 ? captureTreeRows(m_view, QRect(0, anchorY, vp->width(), remH)) : QImage();
+        const QImage afterFull = captureTreeRows(m_view, vp->rect());
+
+        m_probing = true;
+        QRect beforeRect;
+        int delta = 0;
+        QImage children;
+        QImage beforeFull;
+        {
+            const QSignalBlocker viewBlock(m_view);
+            const QSignalBlocker barBlock(bar);
+            m_view->setExpanded(index, true);
+            if (bar != nullptr) bar->setValue(afterScroll);
+            beforeRect = m_view->visualRect(index);
+            if (beforeRect == afterRect && remH > 0) {
+                delta = visibleDescendantSpan(m_view, index, remH);
+                if (delta > 0) children = captureTreeRows(m_view, QRect(0, anchorY, vp->width(), delta));
+            } else {
+                beforeFull = captureTreeRows(m_view, vp->rect());
+            }
+            m_view->setExpanded(index, false);
+            if (bar != nullptr) bar->setValue(afterScroll);
+        }
+        m_probing = false;
+
+        const bool crossfade = (beforeRect != afterRect);
+        if (!crossfade && (delta <= 0 || remH <= 0)) return;
+
+        TreeExpandCurtain *curtain = ensureCurtain();
+        if (curtain == nullptr) return;
+        curtain->setSettling(true);
+        if (crossfade) {
+            curtain->prepareCrossfade(vp->rect(), underlayRegionOf(vp, vp->rect(), true), beforeFull, afterFull);
+        } else {
+            const QRect initRect(0, anchorY, vp->width(), remH);
+            curtain->prepareDrawer(initRect, underlayRegionOf(vp, initRect, true), children, afterBelow, delta, 0);
+        }
+
+        const QPersistentModelIndex persist(index);
+        const quint64 gen = ++m_generation;
+        QTimer::singleShot(0, this, [this, persist, anchorY, crossfade, delta, children, beforeFull, gen] {
+            if (gen != m_generation || m_curtain == nullptr) return;
+            if (!canAnimateNow() || !persist.isValid() || m_view->isExpanded(persist)) {
+                m_curtain->stopAndHide();
+                return;
+            }
+            QWidget *nowVp = m_view->viewport();
+            m_curtain->setCapturing(true);
+            if (crossfade) {
+                const QRect full = nowVp->rect();
+                const QImage plate = underlayRegionOf(nowVp, full, true);
+                const QImage nowFull = captureTreeRows(m_view, full);
+                m_curtain->setCapturing(false);
+                m_curtain->setSettling(false);
+                m_curtain->prepareCrossfade(full, plate, beforeFull, nowFull);
+            } else {
+                const QRect nowRect = m_view->visualRect(persist);
+                const int nowAnchorY = nowRect.bottom() + 1;
+                const int nowRemH = nowVp->height() - nowAnchorY;
+                if (nowRect.isEmpty() || nowAnchorY != anchorY || nowRemH <= 0) {
+                    m_curtain->setCapturing(false);
+                    m_curtain->stopAndHide();
+                    return;
+                }
+                const int clampedDelta = qMin(delta, nowRemH);
+                const QRect curtainRect(0, nowAnchorY, nowVp->width(), nowRemH);
+                const QImage plate = underlayRegionOf(nowVp, curtainRect, true);
+                const QImage nowBelow = captureTreeRows(m_view, curtainRect);
+                m_curtain->setCapturing(false);
+                m_curtain->setSettling(false);
+                m_curtain->prepareDrawer(curtainRect, plate, children, nowBelow, clampedDelta, 0);
+            }
+            runProgress(m_curtain, m_curtain, 0.0, 1.0, Anim::collapseMs(), 0,
+                        [c = QPointer<TreeExpandCurtain>(m_curtain)] {
+                            if (c != nullptr) c->stopAndHide();
+                        },
+                        [c = QPointer<TreeExpandCurtain>(m_curtain)](qreal t) {
+                            if (c != nullptr) c->setProgress(t);
+                        });
+        });
+    }
+
+    QPointer<QTreeView> m_view;
+    QPointer<QAbstractItemModel> m_model;
+    QList<QMetaObject::Connection> m_modelConns;
+    QPointer<TreeExpandCurtain> m_curtain;
+    bool m_probing = false;
+    bool m_lazyPending = false;
+    QPersistentModelIndex m_lazyParent;
+    int m_lazyAnchorY = 0;
+    int m_lazyOldSpan = 0;
+    QImage m_lazyBeforeBelow;
+    quint64 m_generation = 0;
 };
 
 }  // namespace
@@ -982,31 +1640,62 @@ void layoutTransition(QWidget *surface, const std::function<void()> &change,
     if (!change) return;
     if (surface == nullptr) { change(); return; }
     QPointer<QWidget> guard(surface);
-    const QRect area = (region.isEmpty() ? surface->rect() : region).intersected(surface->rect());
-    const bool animate = enabled() && surface->isVisible() && !area.isEmpty();
-    const auto capture = [surface, area]() {
-        QWidget *window = surface->window();
-        return compositeOf(window, QRect(surface->mapTo(window, area.topLeft()), area.size()));
+    const QRect fullArea = surface->rect();
+    const QRect contentRegion = (region.isEmpty() ? fullArea : region).intersected(fullArea);
+    const bool splitRegion = !contentRegion.isEmpty() && contentRegion != fullArea;
+    const bool animate = enabled() && surface->isVisible() && !fullArea.isEmpty() && !contentRegion.isEmpty();
+    const auto capture = [surface, contentRegion, splitRegion]() {
+        return captureLayoutLayers(surface, contentRegion, splitRegion);
     };
-    // 连点时从当前视觉帧起步，再移除旧幕布；旧动画不会晚到一步覆盖新状态。
-    const QImage before = animate ? capture() : QImage();
+    const auto clearNestedPageCurtains = [](QWidget *root) {
+        if (root == nullptr) return;
+        for (QWidget *ancestor = root; ancestor != nullptr; ancestor = ancestor->parentWidget()) {
+            for (auto *old : ancestor->findChildren<QWidget *>(QLatin1String(kCurtainName), Qt::FindDirectChildrenOnly))
+                delete old;
+        }
+        for (auto *old : root->findChildren<QWidget *>(QLatin1String(kCurtainName)))
+            delete old;
+    };
+    const auto snapBackdrop = [](QWidget *root) {
+        if (root == nullptr) return;
+        Glass::Backdrop *backdrop = qobject_cast<Glass::Backdrop *>(root);
+        if (backdrop == nullptr) backdrop = Glass::Backdrop::of(root);
+        if (backdrop == nullptr && root->window() != nullptr)
+            backdrop = root->window()->findChild<Glass::Backdrop *>();
+        if (backdrop != nullptr) backdrop->snapHeroToTarget();
+    };
+
+    // 连点折返时从当前视觉帧起步，再移除旧幕布；旧动画不会晚到一步覆盖新状态。
+    LayoutLayers before;
+    if (animate) {
+        LayoutCurtain *running = nullptr;
+        for (QWidget *w : surface->findChildren<QWidget *>(QStringLiteral("wtfmlLayoutCurtain"),
+                                                          Qt::FindDirectChildrenOnly)) {
+            if (!w->isHidden()) {
+                running = static_cast<LayoutCurtain *>(w);
+                break;
+            }
+        }
+        before = (running != nullptr) ? running->currentLayers() : capture();
+    }
     cancelLayoutTransition(surface);
     // 主选项卡刚切换时可能仍有旧的换页快照，不能把它当作新布局的终点。
-    for (QWidget *ancestor = surface; ancestor != nullptr; ancestor = ancestor->parentWidget()) {
-        for (auto *old : ancestor->findChildren<QWidget *>(QLatin1String(kCurtainName), Qt::FindDirectChildrenOnly))
-            delete old;
-    }
-    for (auto *old : surface->findChildren<QWidget *>(QLatin1String(kCurtainName)))
-        delete old;
-    // 先遮住旧画面，再切换真实布局；延迟到下一轮事件后采集稳定终点。
+    clearNestedPageCurtains(surface);
+    // 先整窗遮住旧画面，再切换真实布局；延迟到下一轮事件后采集稳定终点。
     QPointer<LayoutCurtain> curtain;
     if (animate) {
-        curtain = new LayoutCurtain(surface, area, before, QImage(), expanding);
+        curtain = new LayoutCurtain(surface, contentRegion, before, expanding);
         curtain->show();
         curtain->raise();
     }
     change();
     if (!guard) return;
+    // `change()` 内部（如 `OverlayHost::closeOverlay()`）可能顺带起了一发 `pageAppear()`；
+    // 它会把终点快照盖成半透明起手帧，必须清掉，并把整窗背景直接落到终值由本幕布统一过渡。
+    if (curtain) {
+        clearNestedPageCurtains(guard);
+        snapBackdrop(guard);
+    }
     // openPage() 会 raise 覆盖层，动画快照必须重新位于它上方。
     if (curtain && !curtain->isHidden()) curtain->raise();
     if (surface->layout()) surface->layout()->activate();
@@ -1014,10 +1703,11 @@ void layoutTransition(QWidget *surface, const std::function<void()> &change,
         if (child->isVisible() && child->layout()) child->layout()->activate();
     if (!curtain) return;
     const int durationMs = expanding ? panelMs() : exitMs();
-    QTimer::singleShot(0, curtain, [guard, curtain, area, capture, durationMs]() {
+    QTimer::singleShot(0, curtain, [guard, curtain, contentRegion, capture, clearNestedPageCurtains,
+                                    snapBackdrop, durationMs]() {
         if (!guard || !curtain) return;
         if (!enabled() || !guard->isVisible() || curtain->isHidden() ||
-            !guard->rect().contains(area)) {
+            !guard->rect().contains(contentRegion)) {
             curtain->hide();
             curtain->deleteLater();
             return;
@@ -1029,6 +1719,8 @@ void layoutTransition(QWidget *surface, const std::function<void()> &change,
         QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::PolishRequest);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+        clearNestedPageCurtains(guard);
+        snapBackdrop(guard);
         if (guard->layout()) guard->layout()->activate();
         for (auto *child : guard->findChildren<QWidget *>()) {
             if (child->isVisible() && child->layout() != nullptr) child->layout()->activate();
@@ -1063,9 +1755,15 @@ void animateExpansion(QTreeView *view) {
     if (view == nullptr) {
         return;
     }
-    // 这一位交给 Qt 自己（`QTreeView` 的展开/折叠动画就是它）。关掉动效时关回去 ——
-    // 出厂值也是关着的，验证工程跑起来就是瞬间展开。
-    view->setAnimated(enabled());
+    // 幂等：每棵树只挂一个自绘展开/收起动效控制器，并始终关掉 Qt 自带会刷 `palette().base()` 的动画。
+    view->setAnimated(false);
+    if (view->findChild<QObject *>(QLatin1String(kTreeExpandAnimatorName), Qt::FindDirectChildrenOnly) == nullptr) {
+        new TreeExpansionAnimator(view);
+    }
+}
+
+bool hasExpansionAnimation(const QTreeView *view) {
+    return view != nullptr && view->property(kTreeExpandMark).toBool();
 }
 
 void slideUp(QWidget *window, const QPoint &target) {

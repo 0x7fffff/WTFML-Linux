@@ -26,6 +26,7 @@
 #include "Animations.hpp"
 #include "FlowLayout.hpp"
 #include "LoadingState.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
@@ -356,6 +357,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     m_list->setUniformRowHeights(true);
     m_list->setRootIsDecorated(false);
     m_list->setColumnCount(1);
+    MainWindowPageLayout::reserveTreeScrollGap(m_list);
     m_list->setItemDelegate(new VersionTreeDelegate(m_list, /*leafArrow=*/false,
                                                     ResourceDetailMarks::badgeSize()));
     // 悬停底色由代理画（`Theme::rowHoverFill()`），但那一位 `State_MouseOver` 是**视图**填的。

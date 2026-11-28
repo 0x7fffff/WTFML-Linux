@@ -19,6 +19,7 @@ int UiAnimationsChecks(QApplication &app, QFrame * &bar) {
     {
         check(Anim::pressInMs() > 0 && Anim::pressOutMs() > 0 && Anim::appearMs() > 0 &&
                   Anim::overlayMs() > 0 && Anim::panelMs() > 0 &&
+                  Anim::expandMs() > 0 && Anim::collapseMs() > 0 &&
                   Anim::panelSlideDistance() > 0 && Anim::pageRiseDistance() > 0 &&
                   Anim::pressDepthPercent() > 0 && Anim::pressDepthPercent() < 100 &&
                   Anim::pageStartOpacity() > 0.0 && Anim::pageStartOpacity() < 1.0,

@@ -113,18 +113,27 @@ class TreeGutterColumn : public QObject {
 public:
     explicit TreeGutterColumn(QTreeWidget *tree) : QObject(tree->viewport()), m_tree(tree) {
         tree->viewport()->installEventFilter(this);
+        sync();
     }
 
 protected:
     bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
-            const int width = m_tree->viewport()->width() - Theme::contentToScrollBarGap();
-            if (width > 0) m_tree->header()->resizeSection(0, width);
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+            event->type() == QEvent::LayoutRequest) {
+            sync();
         }
         return false;
     }
 
 private:
+    void sync() {
+        if (m_tree == nullptr || m_tree->viewport() == nullptr || m_tree->header() == nullptr) return;
+        const int width = m_tree->viewport()->width() - Theme::contentToScrollBarGap();
+        if (width > 0 && m_tree->header()->sectionSize(0) != width) {
+            m_tree->header()->resizeSection(0, width);
+        }
+    }
+
     QTreeWidget *m_tree;
 };
 }  // namespace

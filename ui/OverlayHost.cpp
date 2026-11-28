@@ -329,7 +329,8 @@ void OverlayHost::applyVisibility() {
     }
     const bool wasVisible = isVisible();
     setVisible(promptShown || pageShown);
-    if (isVisible() && !wasVisible && promptShown && !m_promptFullSize) {
+    const bool appearPrompt = isVisible() && !wasVisible && promptShown && !m_promptFullSize;
+    if (appearPrompt) {
         // 只有提示卡片需要整层淡入。页面必须立即出现：页面从别的主选项卡返回时若再从
         // 透明度 0 淡入，会先露出底下已禁用页面的灰色外观，看起来既像卡顿又像闪灰。
         // 页面本身已经是导航结果，不需要再用一层 0→1 的覆盖层动画重复确认。
@@ -350,6 +351,12 @@ void OverlayHost::applyVisibility() {
     retargetCoveredPage();
     relayout();
     placeVeil();
+    if (appearPrompt && m_veil != nullptr && m_veil->isVisible()) {
+        // 顶部标题条与左侧导航栏上的暗纱与内容区同步淡入，避免外圈先黑、中间后淡的 L 形割裂。
+        Anim::overlayAppear(m_veil);
+    }
+    const bool usesBackdropBase = isVisible() && (pageShown || (promptShown && m_promptFullSize));
+    setProperty("wtfmlUsesBackdropBase", usesBackdropBase);
     // 整页 / 铺满的提示盖住主页时，整窗一起换成磨砂底（轨、顶栏和这一层同一张底）。
     // 提示叠在整页上时页面只是暂时藏起来、画在底图里，主页风景照样不许回来。
     if (auto *backdrop = Glass::Backdrop::of(this)) {
@@ -364,6 +371,7 @@ void OverlayHost::placeVeil() {
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
     const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
     if (!on) {
+        Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
         return;
     }

@@ -126,28 +126,36 @@ int main(int argc, char *argv[]) {
 
     // ---------- ⑬ 动效那一层：产品有没有真的接上 ----------
     // 这一条**只能在这儿量**（搭完、`show()` 之前）。症状很轻：漏掉一处不报错、不崩、
-    // 界面上一个像素都不差，只有"那一棵树展开的时候没有动画"。量的就是展开折叠那一个
-    // 开关 —— 它是 `Anim::animateExpansion()` 唯一动的那一位。
+    // 界面上一个像素都不差，只有"那一棵树展开的时候没有动画"。
+    // 展开/收起改由 `Anim::animateExpansion()` 自绘透明底幕布接管（关闭 Qt 自带会刷
+    // `palette().base()` 闪白底的 `QTreeView::setAnimated`），所以这里同时断言已挂载自绘动效且原生开关关闭。
     {
         const QStringList resourceKeys = MainWindowUI::downloadCategoryKeys();
+        const auto wired = [](const QTreeView *tree) {
+            return tree != nullptr && Anim::hasExpansionAnimation(tree) && !tree->isAnimated();
+        };
         const int treesAnimated =
-            (ui.getInstanceList() != nullptr && ui.getInstanceList()->isAnimated() ? 1 : 0) +
-            (ui.getVersionTree() != nullptr && ui.getVersionTree()->isAnimated() ? 1 : 0) +
-            (ui.getLoaderTree() != nullptr && ui.getLoaderTree()->isAnimated() ? 1 : 0);
+            (wired(ui.getInstanceList()) ? 1 : 0) +
+            (wired(ui.getVersionTree()) ? 1 : 0) +
+            (wired(ui.getLoaderTree()) ? 1 : 0);
         check(treesAnimated == 3,
-              "★ ⑬ 界面里那三棵会展开折叠的树都接上了展开动画（组行 / 版本树 / 加载器树）",
+              "★ ⑬ 界面里那三棵会展开折叠的树都接上了自绘展开动效且关闭了 Qt 原生动画（组行 / 版本树 / 加载器树）",
               QStringLiteral("接上了 %1 棵（该是 3 棵）").arg(treesAnimated));
 
         int resourceTreesAnimated = 0;
         for (const QString &key : resourceKeys) {
             QTreeWidget *tree = ui.getDownloadResourceTree(key);
-            if (tree != nullptr && tree->isAnimated()) {
+            if (wired(tree)) {
                 ++resourceTreesAnimated;
             }
         }
         check(resourceTreesAnimated > 0,
-              "★ ⑬ 下载页那几张资源表也接上了（同一条路，见 MainWindowUI 里那个循环）",
+              "★ ⑬ 下载页那几张资源表也接上了自绘展开动效（同一条路，见 MainWindowUI 里那个循环）",
               QStringLiteral("接上了 %1 张").arg(resourceTreesAnimated));
+
+        ResourceDetailPage detailProbe;
+        check(wired(detailProbe.versionList()),
+              "★ ⑬ 资源详情页版本列表也接上了自绘展开动效且关闭了 Qt 原生动画");
     }
 
     // 量完了，关掉：下面整段都要量"界面本身长什么样"。
