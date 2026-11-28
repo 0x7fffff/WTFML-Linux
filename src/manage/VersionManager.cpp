@@ -925,8 +925,11 @@ void VersionManager::repairVersionFiles(const QString &versionId,
     // 留下的那张表。体检没跑过 / 体检的不是这个实例时这里是一张空表，等于没点名任何文件。
     downloadManager->setFlaggedPaths(flaggedPaths);
 
-    // 不写 json（见头文件里的 ②）；jar 的主人可能是父版本（见 ③）。
-    registerVersionFiles(versionJson, InstanceFiles::jarOwnerId(versionId),
+    // 不写 json（见头文件里的 ②）；镜像源客户端 jar 按游戏版本号拼地址（扁平实例的 jarOwnerId
+    // 是实例名，直接传给镜像会 404）；盘上落点仍走 InstanceFiles::jarPath()，兼容扁平与旧继承实例。
+    const QString mirrorVersion = instanceGameVersion(versionId);
+    registerVersionFiles(versionJson,
+                         mirrorVersion.isEmpty() ? InstanceFiles::jarOwnerId(versionId) : mirrorVersion,
                          InstanceFiles::jarPath(versionId));
 
     endOwnBatch();

@@ -555,5 +555,289 @@ void runLoaderInheritanceTests(const QString &sandbox) {
                                                    .filter(QStringLiteral("U段")).size(),
               "U5 沙箱恢复原样（这一节建的目录都删了）");
     }
+
+    // --- U6. VersionInheritance::flatten 与三层链启动参数等价性 --------------------
+    section("U6. VersionInheritance::flatten（7 种形态等价性 / 快照 type / rules 同坐标）");
+    {
+        const QJsonObject vanilla112 = loadJson(metaDir + "/1.12.2.json");
+        const QJsonObject vanilla262 = loadJson(metaDir + "/26.2.json");
+        const QJsonObject snapshot262 = loadJson(metaDir + "/26.2-snapshot-1.json");
+        const QJsonObject neoforge262 = loadJson(metaDir + "/neoforge-26.2.0.88.json");
+        QByteArray legacyForgeBytes;
+        {
+            QFile f(metaDir + "/forge-install-profile-1.12.2-14.23.5.2847.json");
+            if (f.open(QIODevice::ReadOnly)) {
+                legacyForgeBytes = f.readAll();
+            }
+        }
+        const LegacyForgeInstall::Plan legacyPlan = LegacyForgeInstall::planFromInstallProfile(
+            legacyForgeBytes, vanilla112, QStringLiteral("1.12.2-forge-14.23.5.2847"));
+
+        check(!vanilla112.isEmpty() && !vanilla262.isEmpty() && !snapshot262.isEmpty() &&
+                  !neoforge262.isEmpty() && legacyPlan.ok,
+              "U6 额外夹具（1.12.2 / 26.2 / 快照 / NeoForge / 老 Forge）全部就绪");
+
+        // 快照保留原版真实 type（不能被 Fabric/薄 json 覆写为 release）
+        {
+            QJsonObject snapFabric = loader;
+            snapFabric[QStringLiteral("id")] = QStringLiteral("fabric-loader-0.19.5-26.2-snapshot-1");
+            snapFabric[QStringLiteral("inheritsFrom")] = QStringLiteral("26.2-snapshot-1");
+            snapFabric[QStringLiteral("type")] = QStringLiteral("release");
+            const QJsonObject flatSnap = VersionInheritance::flatten(
+                snapFabric, snapshot262, QStringLiteral("我的快照包"), QStringLiteral("26.2-snapshot-1"));
+            check(flatSnap[QStringLiteral("id")].toString() == QStringLiteral("我的快照包"),
+                  "U6 flatten 写入实例名作为 id", flatSnap[QStringLiteral("id")].toString());
+            check(flatSnap[QStringLiteral("clientVersion")].toString() == QStringLiteral("26.2-snapshot-1"),
+                  "U6 flatten 写入原版游戏版本作为 clientVersion",
+                  flatSnap[QStringLiteral("clientVersion")].toString());
+            check(flatSnap[QStringLiteral("type")].toString() == QStringLiteral("snapshot"),
+                  "U6 flatten 保留原版快照 type（不被加载器覆写为 release）",
+                  flatSnap[QStringLiteral("type")].toString());
+            check(!flatSnap.contains(QStringLiteral("inheritsFrom")) &&
+                      !flatSnap.contains(QStringLiteral("jar")),
+                  "U6 flatten 移除 inheritsFrom 与 jar");
+            // 幂等：对已扁平 json 再次 flatten（无父对象）逐字段一致
+            const QJsonObject flatAgain = VersionInheritance::flatten(
+                flatSnap, QJsonObject(), QStringLiteral("我的快照包"), QStringLiteral("26.2-snapshot-1"));
+            check(flatJson(flatAgain) == flatJson(flatSnap),
+                  "U6 flatten 对已扁平 JSON 保持幂等");
+        }
+
+        // 老 Forge 1.12.2：保留 minecraftArguments，不转为 arguments.game，且移除 jar
+        if (legacyPlan.ok) {
+            const QJsonObject flatLegacy = VersionInheritance::flatten(
+                legacyPlan.versionJson, vanilla112, QStringLiteral("老Forge实例"), QStringLiteral("1.12.2"));
+            check(!flatLegacy.contains(QStringLiteral("jar")) &&
+                      !flatLegacy.contains(QStringLiteral("inheritsFrom")),
+                  "U6 老 Forge 扁平化后移除 jar 与 inheritsFrom");
+            check(!flatLegacy[QStringLiteral("minecraftArguments")].toString().isEmpty() &&
+                      !flatLegacy.contains(QStringLiteral("arguments")),
+                  "U6 老 Forge 保留 minecraftArguments，不转为 arguments.game");
+            check(flatLegacy[QStringLiteral("clientVersion")].toString() == QStringLiteral("1.12.2"),
+                  "U6 老 Forge 写入 clientVersion=1.12.2");
+        }
+
+        // 7 种形态启动参数等价性：三层链（实例 -> 加载器 -> 原版）vs 扁平单目录
+        struct EquivalenceCase {
+            QString label;
+            QString gameVersion;
+            QJsonObject vanillaJson;
+            QString loaderId;
+            QJsonObject loaderJson;
+            int javaMajor;
+        };
+
+        QJsonObject quiltProfile = loader;
+        quiltProfile[QStringLiteral("id")] = QStringLiteral("quilt-loader-0.26.4-1.19");
+        quiltProfile[QStringLiteral("mainClass")] =
+            QStringLiteral("org.quiltmc.loader.impl.launch.knot.KnotClient");
+        quiltProfile[QStringLiteral("libraries")] = QJsonArray{
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("org.quiltmc:quilt-loader:0.26.4")},
+                        {QStringLiteral("url"), QStringLiteral("https://maven.quiltmc.org/repository/release/")}},
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("org.ow2.asm:asm:9.7")},
+                        {QStringLiteral("url"), QStringLiteral("https://maven.quiltmc.org/repository/release/")}},
+        };
+
+        QJsonObject modernForgeProfile;
+        modernForgeProfile[QStringLiteral("id")] = QStringLiteral("1.19-forge-41.1.0");
+        modernForgeProfile[QStringLiteral("inheritsFrom")] = QStringLiteral("1.19");
+        modernForgeProfile[QStringLiteral("type")] = QStringLiteral("release");
+        modernForgeProfile[QStringLiteral("mainClass")] =
+            QStringLiteral("cpw.mods.bootstraplauncher.BootstrapLauncher");
+        modernForgeProfile[QStringLiteral("logging")] = QJsonObject();
+        modernForgeProfile[QStringLiteral("arguments")] = QJsonObject{
+            {QStringLiteral("jvm"),
+             QJsonArray{QStringLiteral("-Djava.net.preferIPv6Addresses=system"),
+                        QStringLiteral("-DignoreList=bootstraplauncher,securejarhandler,${version_name}.jar"),
+                        QStringLiteral("-DlibraryDirectory=${library_directory}")}},
+            {QStringLiteral("game"),
+             QJsonArray{QStringLiteral("--launchTarget"), QStringLiteral("forgeclient"),
+                        QStringLiteral("--fml.forgeVersion"), QStringLiteral("41.1.0"),
+                        QStringLiteral("--fml.mcVersion"), QStringLiteral("1.19")}},
+        };
+        modernForgeProfile[QStringLiteral("libraries")] = QJsonArray{
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("cpw.mods:bootstraplauncher:1.1.2")},
+                        {QStringLiteral("url"), QStringLiteral("https://maven.minecraftforge.net/")}},
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("net.minecraftforge:fmlloader:1.19-41.1.0")},
+                        {QStringLiteral("url"), QStringLiteral("https://maven.minecraftforge.net/")}},
+        };
+
+        QJsonObject optifineProfile;
+        optifineProfile[QStringLiteral("id")] = QStringLiteral("1.19-OptiFine_HD_U_H9");
+        optifineProfile[QStringLiteral("inheritsFrom")] = QStringLiteral("1.19");
+        optifineProfile[QStringLiteral("type")] = QStringLiteral("release");
+        optifineProfile[QStringLiteral("mainClass")] = QStringLiteral("net.minecraft.launchwrapper.Launch");
+        optifineProfile[QStringLiteral("arguments")] = QJsonObject{
+            {QStringLiteral("game"),
+             QJsonArray{QStringLiteral("--tweakClass"), QStringLiteral("optifine.OptiFineTweaker")}},
+        };
+        optifineProfile[QStringLiteral("libraries")] = QJsonArray{
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("optifine:OptiFine:1.19_HD_U_H9")}},
+            QJsonObject{{QStringLiteral("name"), QStringLiteral("optifine:launchwrapper-of:2.3")}},
+        };
+
+        QList<EquivalenceCase> cases{
+            {QStringLiteral("纯原版"), QStringLiteral("1.19"), vanilla, QString(), QJsonObject(), 17},
+            {QStringLiteral("Fabric"), QStringLiteral("1.19"), vanilla, loaderId, loader, 17},
+            {QStringLiteral("Quilt"), QStringLiteral("1.19"), vanilla,
+             QStringLiteral("quilt-loader-0.26.4-1.19"), quiltProfile, 17},
+            {QStringLiteral("现代Forge"), QStringLiteral("1.19"), vanilla,
+             QStringLiteral("1.19-forge-41.1.0"), modernForgeProfile, 17},
+            {QStringLiteral("NeoForge"), QStringLiteral("26.2"), vanilla262,
+             QStringLiteral("neoforge-26.2.0.88"), neoforge262, 25},
+            {QStringLiteral("OptiFine"), QStringLiteral("1.19"), vanilla,
+             QStringLiteral("1.19-OptiFine_HD_U_H9"), optifineProfile, 17},
+        };
+        if (legacyPlan.ok) {
+            cases.append({QStringLiteral("老Forge"), QStringLiteral("1.12.2"), vanilla112,
+                          QStringLiteral("1.12.2-forge-14.23.5.2847"), legacyPlan.versionJson, 8});
+        }
+
+        const QString versionsRoot = sandbox + QStringLiteral("/versions");
+        const auto writeJsonFile = [&](const QString &id, const QJsonObject &json) {
+            QDir().mkpath(versionsRoot + QLatin1Char('/') + id);
+            writeFileAt(versionsRoot + QLatin1Char('/') + id + QLatin1Char('/') + id + QStringLiteral(".json"),
+                        QJsonDocument(json).toJson(QJsonDocument::Indented));
+        };
+        const auto writeDummyJar = [&](const QString &id) {
+            QDir().mkpath(versionsRoot + QLatin1Char('/') + id);
+            writeFileAt(versionsRoot + QLatin1Char('/') + id + QLatin1Char('/') + id + QStringLiteral(".jar"),
+                        QByteArray("dummy-client-jar"));
+        };
+
+        struct ParsedLaunch {
+            QStringList jvmArgs;
+            QStringList cp;
+            QString mainClass;
+            QStringList gameArgs;
+        };
+        const auto parseArgs = [](const QStringList &args) {
+            ParsedLaunch p;
+            const int cpIdx = args.indexOf(QStringLiteral("-cp"));
+            if (cpIdx < 0 || cpIdx + 2 >= args.size()) {
+                return p;
+            }
+            p.jvmArgs = args.mid(0, cpIdx);
+            p.cp = args.at(cpIdx + 1).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+            p.mainClass = args.at(cpIdx + 2);
+            p.gameArgs = args.mid(cpIdx + 3);
+            return p;
+        };
+
+        for (qsizetype i = 0; i < cases.size(); ++i) {
+            const EquivalenceCase &tc = cases.at(i);
+            const QString instanceId = QStringLiteral("U6-实例-%1").arg(i);
+            const QString parentId = QStringLiteral("U6-原版-%1").arg(i);
+            const QString loaderDirId = QStringLiteral("U6-加载器-%1").arg(i);
+            const QString assetIndex =
+                tc.vanillaJson.value(QStringLiteral("assetIndex")).toObject().value(QStringLiteral("id")).toString();
+
+            // 1) 三层链
+            QJsonObject chainVanilla = tc.vanillaJson;
+            chainVanilla[QStringLiteral("id")] = parentId;
+            writeJsonFile(parentId, chainVanilla);
+            writeDummyJar(parentId);
+
+            QString directParent = parentId;
+            if (!tc.loaderId.isEmpty()) {
+                QJsonObject chainLoader = tc.loaderJson;
+                chainLoader[QStringLiteral("id")] = loaderDirId;
+                chainLoader[QStringLiteral("inheritsFrom")] = parentId;
+                writeJsonFile(loaderDirId, chainLoader);
+                directParent = loaderDirId;
+            }
+            QJsonObject thinInstance;
+            thinInstance[QStringLiteral("id")] = instanceId;
+            thinInstance[QStringLiteral("inheritsFrom")] = directParent;
+            thinInstance[QStringLiteral("type")] = tc.vanillaJson.value(QStringLiteral("type")).toString();
+            writeJsonFile(instanceId, thinInstance);
+
+            GlobalJavaSettings settings;
+            LauncherManager launcher;
+            VersionManager vmChain;
+            const QJsonObject chainMerged = vmChain.getVersionJson(instanceId);
+            const ParsedLaunch fromChain = parseArgs(launcher.generateJvmArguments(
+                QString(), instanceId, assetIndex, chainMerged, settings, true, tc.javaMajor));
+
+            // 清理三层链目录，同一 instanceId 写扁平单目录
+            QDir(versionsRoot + QLatin1Char('/') + instanceId).removeRecursively();
+            QDir(versionsRoot + QLatin1Char('/') + loaderDirId).removeRecursively();
+            QDir(versionsRoot + QLatin1Char('/') + parentId).removeRecursively();
+
+            // 2) 扁平单目录
+            const QJsonObject flatJsonObj = VersionInheritance::flatten(
+                tc.loaderJson, tc.vanillaJson, instanceId, tc.gameVersion);
+            writeJsonFile(instanceId, flatJsonObj);
+            writeDummyJar(instanceId);
+
+            VersionManager vmFlat;
+            const QJsonObject flatRead = vmFlat.getVersionJson(instanceId);
+            const ParsedLaunch fromFlat = parseArgs(launcher.generateJvmArguments(
+                QString(), instanceId, assetIndex, flatRead, settings, true, tc.javaMajor));
+
+            // 清理扁平目录
+            QDir(versionsRoot + QLatin1Char('/') + instanceId).removeRecursively();
+
+            check(!fromChain.mainClass.isEmpty() && fromChain.mainClass == fromFlat.mainClass,
+                  QStringLiteral("U6[%1] 主类与三层链一致").arg(tc.label),
+                  QStringLiteral("chain=%1 flat=%2").arg(fromChain.mainClass, fromFlat.mainClass));
+            check(!fromChain.cp.isEmpty() && !fromFlat.cp.isEmpty() &&
+                      fromFlat.cp.first().endsWith(instanceId + QStringLiteral(".jar")),
+                  QStringLiteral("U6[%1] 扁平 classpath 首项指向实例自身 jar").arg(tc.label),
+                  fromFlat.cp.isEmpty() ? QString() : fromFlat.cp.first());
+            check(fromChain.cp.mid(1) == fromFlat.cp.mid(1),
+                  QStringLiteral("U6[%1] 库 classpath 条目与顺序完全一致").arg(tc.label),
+                  QStringLiteral("chain=%1 flat=%2").arg(fromChain.cp.size()).arg(fromFlat.cp.size()));
+
+            // BootstrapLauncher 会在三层链的 -DignoreList 末尾追加父 jar 名，扁平实例已含自身 jar 名
+            QStringList normalizedChainJvm = fromChain.jvmArgs;
+            if (fromChain.mainClass == QLatin1String("cpw.mods.bootstraplauncher.BootstrapLauncher")) {
+                const QString suffix = QLatin1Char(',') + parentId + QStringLiteral(".jar");
+                for (QString &arg : normalizedChainJvm) {
+                    if (arg.startsWith(QStringLiteral("-DignoreList=")) && arg.endsWith(suffix)) {
+                        arg.chop(suffix.size());
+                    }
+                }
+            }
+            check(normalizedChainJvm == fromFlat.jvmArgs,
+                  QStringLiteral("U6[%1] JVM 参数与三层链一致").arg(tc.label));
+            check(fromChain.gameArgs == fromFlat.gameArgs,
+                  QStringLiteral("U6[%1] 游戏参数与三层链一致").arg(tc.label));
+        }
+
+        // 现状记录：父带 rules、子不带 rules 的同坐标库
+        // dedupeLibraries 的键包含 rulesFingerprint，因此这两条不会合并，两条都会留在 libraries 中。
+        {
+            QJsonObject parentWithRule;
+            parentWithRule[QStringLiteral("id")] = QStringLiteral("1.20.1");
+            parentWithRule[QStringLiteral("type")] = QStringLiteral("release");
+            parentWithRule[QStringLiteral("libraries")] = QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("name"), QStringLiteral("org.example:shared:1.0")},
+                    {QStringLiteral("rules"),
+                     QJsonArray{QJsonObject{
+                         {QStringLiteral("action"), QStringLiteral("allow")},
+                         {QStringLiteral("os"), QJsonObject{{QStringLiteral("name"), QStringLiteral("windows")}}},
+                     }}},
+                },
+            };
+            QJsonObject childNoRule;
+            childNoRule[QStringLiteral("id")] = QStringLiteral("loader-1.0");
+            childNoRule[QStringLiteral("inheritsFrom")] = QStringLiteral("1.20.1");
+            childNoRule[QStringLiteral("libraries")] = QJsonArray{
+                QJsonObject{{QStringLiteral("name"), QStringLiteral("org.example:shared:2.0")}},
+            };
+            const QJsonObject flatRules = VersionInheritance::flatten(
+                childNoRule, parentWithRule, QStringLiteral("rules-case"), QStringLiteral("1.20.1"));
+            const QJsonArray libs = flatRules.value(QStringLiteral("libraries")).toArray();
+            check(libs.size() == 2 &&
+                      libs.at(0).toObject().value(QStringLiteral("name")).toString() ==
+                          QStringLiteral("org.example:shared:1.0") &&
+                      libs.at(1).toObject().value(QStringLiteral("name")).toString() ==
+                          QStringLiteral("org.example:shared:2.0"),
+                  "U6 现状：父带 rules、子不带 rules 的同坐标库因 rules 指纹不同而保留两条（未擅改合并规则）",
+                  QString::number(libs.size()));
+        }
+    }
 }
 

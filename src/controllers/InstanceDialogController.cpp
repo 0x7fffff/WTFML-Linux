@@ -645,7 +645,13 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
     defaultCover.icon.clear();
     dialog.setIcon(parts.icon, MainWindowViewData::instanceCoverMark(defaultCover, previewSize), localIcon);
     {
-        const QString game = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+        QString game = parts.realVersion;
+        if (game.isEmpty()) {
+            game = m_owner->m_versionManager->instanceGameVersion(versionId);
+        }
+        if (game.isEmpty()) {
+            game = parts.id;
+        }
         // 加载器名走 `InstancePagesController::loaderName()`，**不直接读 `parts.loaderName`**：
         // 那一格只有我们自己的安装器会写，PCL / HMCL 合并出来的实例（没有 inheritsFrom、
         // 加载器只写在版本 json 的 `libraries` 里）在那儿是空的。读它的话，同一个实例在
