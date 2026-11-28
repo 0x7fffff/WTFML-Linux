@@ -107,6 +107,9 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     // ---------- 一行小字（"已下载 12 / 40  文件名"）----------
     m_detailLabel = makeMutedLabel(this, MainWindowUI::taskDetailDetailName());
     m_detailLabel->setWordWrap(true);
+    // 宽度只听这一页给的（#178）：没有断点的长串（文件名哈希 / 路径）不再按整串宽撑开整页，
+    // 在本格内收尾，全文看悬停提示（见 rebuild()）。
+    m_detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     Theme::tabularDigits(m_detailLabel);
     m_box->addWidget(m_detailLabel);
 
@@ -160,6 +163,7 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_errorLabel = error;
     m_errorLabel->setObjectName(MainWindowUI::taskDetailErrorName());
     m_errorLabel->setWordWrap(true);
+    m_errorLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 同上（#178）
     m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_box->addWidget(m_errorLabel);
 
@@ -283,6 +287,7 @@ void TaskDetailPage::rebuild() {
     m_titleLabel->setText(m_item.title.isEmpty() ? MainWindowUI::taskDetailNoTitleText()
                                                  : m_item.title);
     m_detailLabel->setText(m_item.detail);
+    m_detailLabel->setToolTip(m_item.detail);
     m_detailLabel->setVisible(!m_item.detail.isEmpty());
 
     // ---------- 进度那两样 ----------
@@ -364,6 +369,7 @@ void TaskDetailPage::rebuild() {
     m_errorTitle->setVisible(hasError);
     if (hasError) {
         m_errorLabel->setText(m_item.errorSummary);
+        m_errorLabel->setToolTip(m_item.errorSummary);
         auto *error = static_cast<GlyphLabel *>(m_errorLabel);
         error->fill = t.dangerSoft;
         error->glyphColor = danger;

@@ -884,6 +884,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QSize size : {QSize(960, 620), QSize(1280, 800)})
                 list.append({QStringLiteral("i168-install-started-%1-%2x%3.png").arg(theme).arg(size.width()).arg(size.height()),
                              theme, size, false, download, QStringLiteral("i168:install")});
+        // #178（FILTER=i178-）：默认窗口、分栏模式，右栏详情里有 64 位哈希文件名、取消受阻说明、百分比
+        // 和带长说明的运行中步骤 —— 看右侧整列不被裁、百分比露全、竖滑条不压行。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            list.append({QStringLiteral("i178-task-detail-long-name-%1-1024x620.png").arg(theme), theme, {1024, 620}, false, home,
+                         QStringLiteral("i178:detail")});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1370,6 +1375,48 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                                  qPrintable(shot.file), window.ui()->overlay()->promptOpen(),
                                  workspace->isVisible(), step != nullptr && step->isVisible());
                     std::fflush(stdout);
+                });
+            } else if (shot.page.startsWith(QStringLiteral("i178:"))) {
+                const QString hash = QStringLiteral("c106e5ef000809049ce7d56e858898255c4f1a2b3c4d5e6f7a8b9c0d1e2f3a4b");
+                window.ui()->setTaskCenterContent(
+                    [hash]() {
+                        TaskCenter::Item running;
+                        running.key = QStringLiteral("i178");
+                        running.title = QStringLiteral("安装整合包 All the Mods 9 - ATM9-2");
+                        running.detail = hash;
+                        running.percent = 100;
+                        running.bytesText = QStringLiteral("已下载 20.7 MB / 20.7 MB");
+                        running.state = TaskCenter::State::Running;
+                        running.cancelBlockedReason = QStringLiteral("当前步骤无法安全中止。请在此步骤完成后取消。");
+                        running.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString(), 100}
+                                      << TaskCenter::Step{QStringLiteral("解析清单与检查环境"), TaskCenter::StepState::Done, QString(), 100}
+                                      << TaskCenter::Step{QStringLiteral("安装原版与加载器"), TaskCenter::StepState::Running,
+                                                          QStringLiteral("正在安装 Forge 47.4.0 与原版 1.20.1"), 100}
+                                      << TaskCenter::Step{QStringLiteral("下载模组与清单文件"), TaskCenter::StepState::Pending, QString(), -1}
+                                      << TaskCenter::Step{QStringLiteral("解压覆盖文件"), TaskCenter::StepState::Pending, QString(), -1}
+                                      << TaskCenter::Step{QStringLiteral("校验文件并完成"), TaskCenter::StepState::Pending, QString(), -1};
+                        return QList<TaskCenter::Item>{running};
+                    },
+                    nullptr);
+                QTimer::singleShot(150, &window, [&window]() {
+                    if (QPushButton *summary = window.ui()->getTaskSummaryButton()) {
+                        summary->click();
+                        QApplication::processEvents();
+                        if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                            if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) openAll->click();
+                    }
+                });
+                QTimer::singleShot(350, &window, [&window]() {
+                    QWidget *panel = nullptr;
+                    for (QWidget *candidate : window.findChildren<QWidget *>(MainWindowUI::taskCenterPanelName()))
+                        if (candidate->isVisible()) panel = candidate;
+                    QWidget *row0 = panel != nullptr ? panel->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0)) : nullptr;
+                    if (row0 == nullptr) return;
+                    const QPoint local = row0->rect().center();
+                    QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), row0->mapToGlobal(QPointF(local)),
+                                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(row0, &press);
+                    QApplication::processEvents();
                 });
             } else if (shot.page.startsWith(QStringLiteral("i150:"))) {
                 // 在隔离目录里落地一份新导入的整合包实例，走真实导入收尾弹窗并点「查看实例」。

@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "TextMarks.hpp"
 #include "ActivityPopover.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -579,6 +580,101 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
         ui.setTaskCenterContent(nullptr, nullptr);
+    }
+    {
+        // ---------- #178 默认窗口、分栏模式：右栏详情的宽度永远跟着右栏，长串撑不宽它 ----------
+        // 现场照 0x7fffff 那张图摆：当前文件名是 64 位十六进制、带「取消受阻」说明、带百分比、
+        // 执行流程里有一步在跑且说明较长。改坏的样子：整栏被那串哈希撑宽，右侧一整列被裁、
+        // 百分比看不见、行内进度条伸出栏外、竖滑条压在行上。
+        const QSize oldSize = window.size();
+        window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+        QApplication::processEvents();
+        const QString hash = QStringLiteral("c106e5ef000809049ce7d56e858898255c4f1a2b3c4d5e6f7a8b9c0d1e2f3a4b");
+        ui.setTaskCenterContent(
+            [hash]() {
+                TaskCenter::Item running;
+                running.key = QStringLiteral("i178");
+                running.title = QStringLiteral("安装整合包 All the Mods 9 - ATM9-2");
+                running.detail = hash;
+                running.percent = 100;
+                running.bytesText = QStringLiteral("已下载 20.7 MB / 20.7 MB");
+                running.state = TaskCenter::State::Running;
+                running.cancelBlockedReason = QStringLiteral("当前步骤无法安全中止。请在此步骤完成后取消。");
+                running.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString(), 100}
+                              << TaskCenter::Step{QStringLiteral("安装原版与加载器"), TaskCenter::StepState::Running,
+                                                  QStringLiteral("正在安装 Forge 47.4.0 与原版 1.20.1，并写入 ") + hash + QStringLiteral(".jar"), 100}
+                              << TaskCenter::Step{QStringLiteral("校验文件并完成"), TaskCenter::StepState::Pending, QString(), -1};
+                return QList<TaskCenter::Item>{running};
+            },
+            nullptr);
+        if (QPushButton *summary = ui.getTaskSummaryButton()) {
+            summary->click();
+            QApplication::processEvents();
+            if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) openAll->click();
+        }
+        QApplication::processEvents();
+        QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+        if (panel != nullptr) {
+            if (QWidget *row0 = panel->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+                const QPoint local = row0->rect().center();
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), row0->mapToGlobal(QPointF(local)),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(row0, &press);
+                QApplication::processEvents();
+            }
+        }
+        QWidget *list = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterTaskList")) : nullptr;
+        QWidget *content = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterDetailContent")) : nullptr;
+        QWidget *viewport = content != nullptr ? content->parentWidget() : nullptr;
+        auto *scroll = viewport != nullptr ? qobject_cast<QScrollArea *>(viewport->parentWidget()) : nullptr;
+        check(list != nullptr && list->isVisible() && content != nullptr && content->isVisible()
+                  && content->property("taskKey").toString() == QStringLiteral("i178"),
+              "#178 前提：默认窗口下任务中心是分栏模式，右栏开着这件任务的详情",
+              QStringLiteral("窗口 %1×%2").arg(window.width()).arg(window.height()));
+        if (content != nullptr && viewport != nullptr && scroll != nullptr) {
+            const int edge = viewport->width();
+            const int barLeft = scroll->verticalScrollBar()->mapTo(scroll, QPoint(0, 0)).x();
+            QStringList over;
+            if (content->width() > edge) over << QStringLiteral("内容区 %1 > 视口 %2").arg(content->width()).arg(edge);
+            for (QWidget *child : content->findChildren<QWidget *>()) {
+                if (!child->isVisible() || child->width() <= 0) continue;
+                const int right = child->mapTo(viewport, QPoint(child->width(), 0)).x();
+                const int rightInScroll = child->mapTo(scroll, QPoint(child->width(), 0)).x();
+                if (right > edge || rightInScroll > barLeft)
+                    over << QStringLiteral("%1 右缘 %2（视口 %3、竖条左缘 %4）")
+                                .arg(child->objectName().isEmpty() ? QString::fromLatin1(child->metaObject()->className()) : child->objectName())
+                                .arg(right).arg(edge).arg(barLeft);
+            }
+            check(over.isEmpty(), "★ #178 详情栏里每个可见控件的右缘都不超过视口、不进竖滑条那一格（长哈希撑不宽这一栏）",
+                  over.join(QStringLiteral("；")));
+            auto *percent = content->findChild<QLabel *>(QStringLiteral("taskCenterDetailPercent"));
+            check(percent != nullptr && percent->isVisible() && percent->width() > 0
+                      && percent->width() >= percent->fontMetrics().horizontalAdvance(percent->text()),
+                  "★ #178 详情进度条右边的百分比完整露出（宽度够画下整个数）",
+                  percent != nullptr ? QStringLiteral("宽 %1 / 需要 %2").arg(percent->width())
+                                           .arg(percent->fontMetrics().horizontalAdvance(percent->text()))
+                                     : QStringLiteral("<没找到>"));
+            auto *detail = content->findChild<QLabel *>(QStringLiteral("taskCenterDetailText"));
+            check(detail != nullptr && detail->text() == hash && detail->toolTip() == hash
+                      && detail->property("elideMode").toInt() == int(Qt::ElideMiddle)
+                      && detail->height() < 2 * detail->fontMetrics().lineSpacing(),
+                  "★ #178 没有断点的文件名单行、中间省略，悬停提示是全文",
+                  detail != nullptr ? QStringLiteral("elide=%1 高 %2 提示=%3").arg(detail->property("elideMode").toInt())
+                                          .arg(detail->height()).arg(detail->toolTip())
+                                    : QStringLiteral("<没找到>"));
+            auto *stepName = content->findChild<QWidget *>(QStringLiteral("taskCenterFlowStepName_1"));
+            auto *stepNote = content->findChild<QLabel *>(QStringLiteral("taskCenterFlowStepNote_1"));
+            check(stepName != nullptr && stepNote != nullptr && stepNote->height() > stepNote->fontMetrics().lineSpacing(),
+                  "#178 运行中那一步的长说明在栏内折行（不是一整行伸出去）",
+                  stepNote != nullptr ? QString::number(stepNote->height()) : QStringLiteral("<没找到>"));
+        }
+        if (ui.overlay() != nullptr) ui.overlay()->closeOverlay();
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        ui.setTaskCenterContent(nullptr, nullptr);
+        window.resize(oldSize);
+        QApplication::processEvents();
     }
  return 0;
 }
