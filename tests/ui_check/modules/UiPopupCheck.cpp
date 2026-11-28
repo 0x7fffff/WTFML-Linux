@@ -602,6 +602,67 @@ int UiPopupCheck(QApplication &app) {
     }
 
 
+    // ---------- ③g #368 上下渐隐只在那个方向还能滚时显示 ----------
+    {
+        QWidget host;
+        auto *column = new QVBoxLayout(&host);
+        host.resize(320, 120);
+        host.show();
+        auto *twoCombo = new QComboBox(&host);
+        twoCombo->addItems({QStringLiteral("自动分配"), QStringLiteral("手动分配")});
+        auto *longCombo = new QComboBox(&host);
+        for (int i = 0; i < 45; ++i) longCombo->addItem(QStringLiteral("选项 %1").arg(i + 1));
+        column->addWidget(twoCombo);
+        column->addWidget(longCombo);
+        const auto pump = [] {
+            for (int pass = 0; pass < 3; ++pass) QApplication::processEvents();
+        };
+        pump();
+        const auto expectFades = [&expect](QComboBox *combo, bool top, bool bottom, const QString &text) {
+            const QWidget *popup = combo->view()->window();
+            const auto *up = popup->findChild<QWidget *>(QStringLiteral("wtfmlPopupFadeTop"));
+            const auto *down = popup->findChild<QWidget *>(QStringLiteral("wtfmlPopupFadeBottom"));
+            const QScrollBar *bar = combo->view()->verticalScrollBar();
+            expect(up != nullptr && down != nullptr && up->isVisible() == top && down->isVisible() == bottom &&
+                       (!top || up->geometry().top() == combo->view()->geometry().top()) &&
+                       (!bottom || down->geometry().bottom() == combo->view()->geometry().bottom()),
+                   text,
+                   QStringLiteral("上 %1 / 下 %2 / 滚动值 %3（%4..%5）")
+                       .arg(up != nullptr && up->isVisible() ? 1 : 0)
+                       .arg(down != nullptr && down->isVisible() ? 1 : 0)
+                       .arg(bar->value()).arg(bar->minimum()).arg(bar->maximum()));
+        };
+        twoCombo->showPopup();
+        pump();
+        expectFades(twoCombo, false, false, QStringLiteral("#368 两项下拉：上下渐隐都不显示"));
+        twoCombo->hidePopup();
+        pump();
+
+        longCombo->showPopup();
+        pump();
+        QScrollBar *bar = longCombo->view()->verticalScrollBar();
+        expectFades(longCombo, false, true, QStringLiteral("#368 长列表在顶端：只显示下沿渐隐"));
+        bar->setValue(bar->maximum());
+        pump();
+        expectFades(longCombo, true, false, QStringLiteral("#368 滚到底：只显示上沿渐隐"));
+        bar->setValue(bar->maximum() / 2);
+        pump();
+        expectFades(longCombo, true, true, QStringLiteral("#368 滚到中间：上下渐隐都显示"));
+        if (auto *search = longCombo->view()->window()->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))) {
+            search->setText(QStringLiteral("选项 45"));
+            pump();
+            expectFades(longCombo, false, false, QStringLiteral("#368 筛到一项（范围变了）：上下渐隐都收起"));
+            search->clear();
+            pump();
+            bar->setValue(0);
+            pump();
+            expectFades(longCombo, false, true, QStringLiteral("#368 清掉筛选回到顶端：下沿渐隐回来"));
+        }
+        longCombo->hidePopup();
+        host.hide();
+        pump();
+    }
+
     // ---------- ③c 弹层窗口：无边框 + 半透明要在 HWND 建出来之前就挂上 ----------
     // 这一条决定真机上四角透不透明：Windows 上 Qt 只给「无边框**且**半透明」的窗口建
     // WS_EX_LAYERED（逐像素 alpha）。下拉弹层是 Qt 自己造的 `QComboBoxPrivateContainer`，
