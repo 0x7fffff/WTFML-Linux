@@ -246,6 +246,18 @@ QLabel *makeSectionTitle(const QString &text, QWidget *parent) {
     return label;
 }
 
+/// 藏起一块之后当场逐级重排到窗口，让下面的内容这一刻就收上去（#174）。
+/// Qt 显示控件时会把父布局一路 activate 到窗口；隐藏只让直接父布局失效、投递一次 LayoutRequest，
+/// 再往上一层要等下一轮投递事件才传到（Qt 不在同一轮里送当轮新投的事件），页头这种套在子控件里的行
+/// 收起时整页要晚一两轮才往上收。这里照显示时的做法补齐。
+void relayoutNow(QWidget *changed) {
+    for (QWidget *p = changed->parentWidget(); p != nullptr && p->isVisible() && p->layout() != nullptr;
+         p = p->parentWidget()) {
+        p->layout()->activate();
+        if (p->isWindow()) break;
+    }
+}
+
 }  // namespace
 
 AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
@@ -790,6 +802,7 @@ void AccountSkinDialog::setAccounts(const QList<AccountRow> &rows) {
 
     // 一个账号都没有时整块收起，页签下面直接接入口；「未登录」由页头副题说一次（notLoggedInNote()）。
     m_accountList->setVisible(m_accountList->count() > 0);
+    relayoutNow(m_accountList);
     if (m_accountList->count() > 0) {
         // 选中"当前"那一条；没有当前账号（凭据被清了）就选第一条。
         int index = 0;
@@ -867,6 +880,7 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
 void AccountSkinDialog::clearOfflineNameDraft() {
     m_offlineNameEdit->clear();
     m_offlineRow->hide();  // 添加成功了：输入行收回去，下次要加再从「添加账号」里选
+    relayoutNow(m_offlineRow);
 }
 
 void AccountSkinDialog::showOfflineAddRow() {
@@ -896,12 +910,14 @@ void AccountSkinDialog::setStatusError(const QString &reason, const QString &own
     m_statusErrorLabel->setText(reason);
     m_statusErrorLabel->setToolTip(reason);
     m_statusErrorRow->setVisible(!reason.isEmpty());
+    relayoutNow(m_statusErrorRow);
 }
 
 void AccountSkinDialog::setPreviewNote(const QString &text) {
     m_previewNote->setText(text);
     m_previewNote->updateGeometry();
     m_previewNote->setVisible(!text.isEmpty());
+    relayoutNow(m_previewNote);
 }
 
 void AccountSkinDialog::setLooks(const QImage &skin, const QImage &cape, bool slim) {
@@ -942,6 +958,7 @@ void AccountSkinDialog::clearCapes() {
     m_capesOwner.clear();
     setCapes({});
     m_capeList->hide();
+    relayoutNow(m_capeList);
 }
 
 void AccountSkinDialog::setCapes(const QList<CapeRow> &capes, bool keepSelection) {
