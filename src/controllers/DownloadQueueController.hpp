@@ -21,6 +21,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -42,6 +43,8 @@ public:
         std::function<bool()> ready;
         /// 开始执行：号已是「进行中」。复核不过要自己 `finishTask(id, false, 原因)`，不弹框。
         std::function<void(Tasks::TaskId)> start;
+        /// 还没开始就收尾（取消、关闭启动器、owner 销毁）时调：清掉点击时就备好的临时文件。
+        std::function<void()> dropped;
     };
 
     static QString lane() { return QStringLiteral("shared-downloader"); }
@@ -54,6 +57,8 @@ public:
     QString reservationProblem(const QString &name, const QString &label = QString()) const;
     bool owns(Tasks::TaskId id) const { return m_jobs.contains(id); }
     bool isQueued(Tasks::TaskId id) const;
+    /// 这一趟是不是让位之后按原参数重跑的（目标目录里那份半成品是它自己的，不算重名）。
+    bool isResumedRun(Tasks::TaskId id) const { return m_resumed.contains(id); }
     /// 共享 lane 上还没收尾的任务数（排队、运行、已让位都算）：换游戏文件夹的判据。
     int pendingCount() const { return static_cast<int>(m_jobs.size()); }
     int queuedCount() const;
@@ -68,4 +73,6 @@ private:
 
     MainWindow &m_owner;
     QHash<Tasks::TaskId, Job> m_jobs;
+    QSet<Tasks::TaskId> m_resumed;
+    QSet<Tasks::TaskId> m_started;
 };

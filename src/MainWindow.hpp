@@ -2118,6 +2118,10 @@ private:
     QShortcut *m_refreshShortcut = nullptr;
     /// 「重试」那一下，同上（判据本体是 `retryWouldWork()`，和取消左右对称）。
     void retryTaskFromDetail(const QString &key);
+    /// 排到「校验并补全」那一项时执行（#355）。
+    void startQueuedRepair(Tasks::TaskId task, const QString &versionId, const QString &gameRoot);
+    /// 排到重试那一项时执行（#355）：复核失败清单仍属 @p retryId，再交给数据层。
+    void startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask);
 
     /// 「这一类活**起手**就允许什么」那张表（唯一出处，见 .cpp 里那段说明）。
     /// 会变的那几位（`canRetry`）不在这里 —— 它由 `finishTask()` 在失败那一刻补。
@@ -2886,6 +2890,9 @@ private:
         QHash<QString, UpdatedModMeta> modMetaByPath;
     };
     UpdateBatchRun m_updateBatch;
+    /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
+    struct QueuedInstanceUpdate;
+    void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
     /// 实例页那张树的**原料**：上一次 `refreshInstalledVersions()` 扫出来的那份（能启动
     /// 的实例 + 每一行前面那个图标）。**只有 `rebuildInstanceTree()` 读它**。
     ///

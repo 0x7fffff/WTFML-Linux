@@ -409,27 +409,51 @@ void MainWindow::retryTaskFromDetail(const QString &key) {
     if (!retryWouldWork(retryTask)) {
         return;
     }
-    // 忙的时候要**说一句**：`retryDownload()` 会因为
-    // 「一次只有一批」返回 false，界面一声不吭就是"点了没反应"。
-    //
-    // 判据里补上 `m_downloadInFlight`。只问 `isDownloading()` 有一个
-    // **真的窗口**：版本安装刚点下去、正在取 version.json 的那一段（元数据作业，
-    // 不计进 `DownloadManager::isBusy()`），忙态已经是 true、账本里"安装 X"那一件
-    // 也已经建好了，可这里会放行 —— 于是 `adopt(newTask)` 把安装那一件
-    // 的号**顶掉**。之后安装那一路收尾（`onVersionDetailsFetched()` 失败支 /
-    // `onAllDownloadsFinished()`）收的是**别人的号**，自己那件永远停在"进行中"。
-    // 服务端安装那一段同理：它的下载批次是共用下载器上的，正在下的那几秒 `isDownloading()`
-    // 已经为真；这里补的是"它正占着那一批"那一位（安装器跑着的那几分钟不算）。
-    if (m_downloadInFlight || m_versionManager->isDownloading()
-        || (m_serverInstall != nullptr && m_serverInstall->ownsDownloadBatch())) {
-        InlineMessage::information(
-            m_ui->overlay(), tr("暂时无法操作"),
-            tr("已有下载或安装任务正在进行，请待其结束后再重试这些文件。"));
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。原来那道闸防的是「号被顶掉」：
+    // 安装刚点下去、服务端安装正占着那一批时 `adopt(newTask)` 会把别人的号换掉 ——
+    // 现在排到这一项时共享下载器必然空闲（`sharedDownloaderIdle()`），那个窗口不存在了。
+    const QString retryLabel = m_versionManager->retryBatchLabel();
+    const auto pending = m_pendingModpackImports.constFind(retryLabel);
+    const bool retryArchive = pending != m_pendingModpackImports.cend() && pending->taskId == retryId;
+    if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
+        InlineMessage::information(m_ui->overlay(), tr("暂时无法操作"),
+                                   tr("请切换回原游戏目录后重试本次安装。"));
         return;
     }
     // 重试也要在任务中心里看得见：账本里原来那一件已经是终态了（终态只落一次），
     // 不另起一行的话，这一次重试期间看不到进度、也取消不了。名字沿用原来那一件。
-    //
+    QList<Tasks::TaskStep> steps = retryTask.steps;
+    for (Tasks::TaskStep &step : steps) {
+        if (step.state == Tasks::TaskStepState::Failed) {
+            step.state = Tasks::TaskStepState::Pending;
+            step.note.clear();
+        }
+        step.transferPercent = -1;
+    }
+    DownloadQueueController::Job job;
+    job.kind = retryTask.kind;
+    job.title = tr("重试：%1").arg(retryTask.title);
+    job.target = retryTask.targetId;
+    job.steps = steps;
+    // 同一份失败清单只排一次：原来那一行的「重试」在排队期间还点得到。
+    job.reservedLabel = job.title;
+    job.start = [this, retryId](Tasks::TaskId task) { startQueuedRetry(retryId, task); };
+    QString problem;
+    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+    }
+}
+
+void MainWindow::startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask) {
+    Tasks::TaskManager *tasks = m_activityCenter->tasks();
+    // 开始时只静默复核（#160）。失败清单只有一格：排队期间别的任务失败了，那一格就换了
+    // 主人，这一项再重试就是在重做别人的文件。
+    if (!retryWouldWork(tasks->snapshot(retryId))) {
+        const QString reason = tr("排队期间已有其他任务失败，原来的失败清单已不可用，未开始重试。");
+        appendLog(reason);
+        finishTask(newTask, false, reason);
+        return;
+    }
     // 号和名字都要在 `retryDownload()` **之前**摆好：失败清单里那几个文件要是盘上
     // 其实都已经好好的（"重下 = 校验跳过"），这一批会**同步**收尾 —— 先摆好才认领得到
     // 那一条终态。名字从数据层取（`retryBatchLabel()`），因为 retryDownload() 一进去
@@ -439,20 +463,18 @@ void MainWindow::retryTaskFromDetail(const QString &key) {
     const auto pending = m_pendingModpackImports.find(retryLabel);
     const bool retryArchive = pending != m_pendingModpackImports.end() && pending->taskId == retryId;
     if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
-        InlineMessage::information(m_ui->overlay(), tr("暂时无法操作"),
-                                   tr("请切换回原游戏目录后重试本次安装。"));
+        const QString reason = tr("游戏目录已切换，未开始重试。");
+        appendLog(reason);
+        finishTask(newTask, false, reason);
         return;
     }
-    QList<Tasks::TaskStep> steps = retryTask.steps;
-    for (Tasks::TaskStep &step : steps) {
-        if (step.state == Tasks::TaskStepState::Failed) {
-            step.state = Tasks::TaskStepState::Running;
-            step.note.clear();
+    const QList<Tasks::TaskStep> steps = tasks->snapshot(newTask).steps;
+    const QList<Tasks::TaskStep> oldSteps = tasks->snapshot(retryId).steps;
+    for (int i = 0; i < steps.size() && i < oldSteps.size(); ++i) {
+        if (oldSteps.at(i).state == Tasks::TaskStepState::Failed) {
+            tasks->setStepState(newTask, i, Tasks::TaskStepState::Running);
         }
-        step.transferPercent = -1;
     }
-    const Tasks::TaskId newTask = beginTask(
-        retryTask.kind, tr("重试：%1").arg(retryTask.title), retryTask.targetId, steps);
     m_downloadTaskLedger->adopt(newTask);
     m_downloadTaskLedger->setResourceLabel(retryLabel);
     if (retryArchive) pending->taskId = newTask;
@@ -465,7 +487,7 @@ void MainWindow::retryTaskFromDetail(const QString &key) {
     QString problem;
     if (!m_versionManager->retryDownload(&problem)) {
         if (retryArchive) m_pendingModpackImports[retryLabel].taskId = retryId;
-        m_activityCenter->tasks()->fail(newTask, problem.isEmpty() ? tr("无法重试下载。") : problem);
+        tasks->fail(newTask, problem.isEmpty() ? tr("无法重试下载。") : problem);
         m_downloadTaskLedger->clear();
         if (!resumeInstance.isEmpty()) {
             takeOneClickModpack(resumeInstance);

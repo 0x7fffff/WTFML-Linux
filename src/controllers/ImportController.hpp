@@ -61,6 +61,15 @@ private:
                                     ModpackImport::Pack pack,
                                     const QString &manifestFingerprint,
                                     const QString &preselectedInstallerJava = QString());
+    /// 上面那半截的交互部分（加载器检查、换地址、重名、挑安装器 Java）：入队之前做完。
+    bool prepareResolvedModpackImport(ModpackImport::Pack *packInOut, const QString &instanceName,
+                                      const QString &manifestFingerprint,
+                                      const QString &preselectedInstallerJava,
+                                      QString *installerJavaOut, bool *resumingOut);
+    /// 执行部分：置占用与忙态、交给数据层。排队任务开始时只走这一段，不弹框。
+    void startResolvedModpackImport(const QString &zipPath, const QString &instanceName,
+                                    const ModpackImport::Pack &pack, const QString &manifestFingerprint,
+                                    const QString &installerJava, bool resumingImport);
     MainWindow *m_owner = nullptr;
     /// 一条导入流程正在走（从读清单到 `applyModpackImport` 返回）。
     ///

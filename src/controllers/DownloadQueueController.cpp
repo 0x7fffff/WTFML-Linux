@@ -14,7 +14,14 @@ DownloadQueueController::DownloadQueueController(MainWindow &owner) : QObject(&o
     connect(m_owner.m_activityCenter->tasks(), &Tasks::TaskManager::taskFinished, this,
             [this](Tasks::TaskId id, bool) {
                 // 收尾即放占用（名称、label）；换文件夹那一列跟着重算。
-                if (m_jobs.remove(id) > 0) m_owner.updateFolderButtons();
+                m_resumed.remove(id);
+                const auto it = m_jobs.constFind(id);
+                if (it == m_jobs.cend()) return;
+                const bool started = m_started.remove(id);
+                const auto dropped = it->dropped;
+                m_jobs.erase(it);
+                if (!started && dropped) dropped();
+                m_owner.updateFolderButtons();
             });
 }
 
@@ -100,6 +107,7 @@ void DownloadQueueController::run(Tasks::TaskId id) {
     if (it == m_jobs.cend()) return;
     // 拷一份：start 可能同步收尾（taskFinished 会把这一项从表里摘掉）。
     const auto start = it->start;
+    m_started.insert(id);
     m_owner.m_activityCenter->tasks()->setDetail(id, QString());
     start(id);
 }

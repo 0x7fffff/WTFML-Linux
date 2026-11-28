@@ -29,6 +29,7 @@
 #pragma once
 
 #include "download/LoaderMeta.hpp"
+#include "tasks/TaskId.hpp"
 #include "PresetController.hpp"
 
 #include <QHash>
@@ -68,6 +69,11 @@ public:
     /// 两处调用：「安装」按钮（本层），和「实例更新」那一趟准备核心的时候
     /// （`InstanceUpdateFlow`）。**不放回 MainWindow**：参数里那个加载器下标就是这一页
     /// 那棵树的下标（`loaderKindFromIndex`），摆在别处只会多一处翻译。
+    /// 排到这一趟安装时执行（参数在点击时已定死）。
+    void startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion, int loaderIndex,
+                      const QString &pinned, const QString &installerJava,
+                      const QList<QPair<QString, bool>> &pending, const QMap<QString, QString> &fingerprints,
+                      const QString &gameRoot, bool existedAtClick);
     bool pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
 
     /// 选中某一条加载器（传「不安装（纯原版）」那个下标 = 取消加载器）。

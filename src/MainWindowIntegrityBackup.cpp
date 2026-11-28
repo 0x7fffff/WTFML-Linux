@@ -24,8 +24,11 @@
 
 #include "MainWindow.hpp"
 
+#include "..\ui\InlineMessage.hpp"
 #include "..\ui\IntegrityReportPage.hpp"
+#include "..\ui\MainWindowUI.hpp"
 #include "controllers/BackupController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/IntegrityController.hpp"
 #include "manage/VersionManager.hpp"
 #include "manage/VersionIntegrity.hpp"
@@ -43,10 +46,20 @@ bool MainWindow::integrityScanningVersion(const QString &versionId) const {
 void MainWindow::submitIntegrityCheck(const QString &versionId) {
     IntegrityController::BusyFacts busy;
     busy.targetBeingModified = m_installOccupancy.modifying(versionId);
-    busy.anotherDownloadRunning = m_downloadInFlight || m_versionManager->isDownloading()
-                                  || (m_serverInstall != nullptr
-                                      && m_serverInstall->ownsDownloadBatch());
-    m_integrityController->submit(versionId, busy);
+    if (!m_integrityController->precheck(versionId, busy)) return;
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Integrity;
+    job.title = m_integrityController->taskTitle(versionId);
+    job.target = versionId;
+    job.steps = IntegrityController::taskSteps();
+    job.reservedLabel = job.title;  // 同一个实例只排一趟
+    job.ready = [this, versionId] { return !m_installOccupancy.modifying(versionId); };
+    job.start = [this, versionId](Tasks::TaskId task) { m_integrityController->start(versionId, task); };
+    QString problem;
+    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+    }
 }
 
 void MainWindow::onIntegrityScanProgress(int checked, int total, int groupIndex) {

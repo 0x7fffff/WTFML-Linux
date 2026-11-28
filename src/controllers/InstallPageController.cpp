@@ -19,6 +19,7 @@
 #include "presets/PresetStore.hpp"
 #include "VersionIcons.hpp"
 #include "controllers/DownloadCompletionController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/PresetController.hpp"
 #include "manage/InstanceFiles.hpp"
@@ -27,6 +28,7 @@
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QJsonObject>
 #include <QLabel>
@@ -492,7 +494,8 @@ void InstallPageController::updateInstallNameState() {
     error->setVisible(!canInstall);
     // 「安装」按钮：名字不合法就点不动（省掉一次"点了才弹一句名字不对"的往返）。
     // 忙的时候也不给点（那是 setDownloadUiBusy 的活，这里只是别把它顶回来）。
-    m_owner.m_ui->getInstallButton()->setEnabled(canInstall && !m_owner.m_downloadInFlight);
+    // 下载忙时也可以点：会排进任务队列（#355）。
+    m_owner.m_ui->getInstallButton()->setEnabled(canInstall);
 }
 
 void InstallPageController::noteNameEdited() {
@@ -889,10 +892,8 @@ void InstallPageController::openPresetPicker() {
 // 预设，跟着下载走）和 `VersionManager::installNamed*()`。
 
 void InstallPageController::installClicked() {
-    if (m_owner.m_downloadInFlight) {
-        m_owner.appendLog(MainWindow::tr("已有下载任务正在进行，请待其结束后再试。"));
-        return;
-    }
+    // 共享下载器忙时不再拒绝：问完下面那几样（覆盖校验、预设计划、安装器 Java）就排进
+    // 任务队列（#355），排到它时只静默复核，不弹框。
     // NOTE: 必须写 this-> —— 局部变量在它自己的初始化式里就已经可见，裸 gameVersion() 会解析成那个变量。
     const QString gameVersion = this->gameVersion();
     if (gameVersion.isEmpty()) {
@@ -904,7 +905,9 @@ void InstallPageController::installClicked() {
     }
 
     const QString name = m_owner.m_ui->getInstallNameEdit()->text().trimmed();
-    const QString invalid = InstanceFiles::validateDirName(name);
+    QString invalid = InstanceFiles::validateDirName(name);
+    // 排队中、运行中的任务将新建（或校验）的实例名也算占用。
+    if (invalid.isEmpty()) invalid = m_owner.m_downloadQueue->reservationProblem(name);
     if (!invalid.isEmpty()) {
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("名称不可用"), invalid);
         return;
@@ -914,6 +917,8 @@ void InstallPageController::installClicked() {
     VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
     const bool withLoader = VersionManager::loaderKindFromIndex(loaderIndex, &kind);
 
+    // 点击时就已有版本 json：开始时的同名复核据此区分「本来就在」与「排队期间才出现」。
+    const bool existedAtClick = QFile::exists(AppPaths::versionJsonPath(name));
     // 未完成的命名安装可直接继续安装（复用已校验文件）；未完成的整合包导入不允许被普通安装覆盖；
     // 已安装完成的实例仍按既有规矩询问是否校验并修复。
     if (InstanceFiles::isUnfinishedNamedInstall(name)) {
@@ -933,7 +938,7 @@ void InstallPageController::installClicked() {
             MainWindow::tr("「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。")
                 .arg(name));
         return;
-    } else if (QFile::exists(AppPaths::versionJsonPath(name))) {
+    } else if (existedAtClick) {
         // 已经下过就不给"直接重下"（几 GB 白跑一趟），而是校验并补齐缺失/损坏的文件 ——
         // 这是本启动器一贯的规矩。名字和原版号一样时问的是"这个版本"，不一样时问的是
         // "这个实例"，两句话都得像人说的。
@@ -972,7 +977,9 @@ void InstallPageController::installClicked() {
     //
     // pending 在这一刻定死：从点下安装到 versionDownloadFinished 之间用户还可能去改
     // 弹窗里的选择，而那一动不该改变这一趟已经发出去的安装（见 `DownloadCompletionController` 那段）。
-    m_owner.m_downloadCompletion->clear();
+    // 排队后它要等到开始时才交给 `m_downloadCompletion`：那一格只有一份，前一趟安装还在用。
+    QList<QPair<QString, bool>> pending;
+    QMap<QString, QString> fingerprints;
     const QList<QPair<QString, QString>> presetSelections = currentPresetSelections();
     if (!presetSelections.isEmpty()) {
         if (m_owner.m_presetController == nullptr) {
@@ -985,8 +992,6 @@ void InstallPageController::installClicked() {
             PresetController::installCategories();
 
         QStringList summaryLines;
-        QList<QPair<QString, bool>> pending;
-        QMap<QString, QString> fingerprints;
         for (const QPair<QString, QString> &one : presetSelections) {
             const PresetController::InstallPreview preview =
                 m_owner.m_presetController->previewForInstall(one.second, name);
@@ -1024,7 +1029,6 @@ void InstallPageController::installClicked() {
             m_owner.appendLog(MainWindow::tr("已取消带预设的安装。"));
             return;
         }
-        m_owner.m_downloadCompletion->begin(name, pending, fingerprints);
     }
 
     QString installerJava = m_owner.m_javaSettings->javaPath();
@@ -1032,9 +1036,56 @@ void InstallPageController::installClicked() {
         return;  // 里面已经弹过窗说清原因了，界面还没进忙态，直接退出就是干净的状态
     }
 
-    // 忙要在点击这一刻就置上：版本 json / 加载器列表都是异步拉回来的，中间这段时间
-    // 按钮还能点的话，用户会重复触发（和别处同一个理由）。
-    //
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Install;
+    job.title = MainWindow::tr("安装 %1").arg(m_owner.instanceDisplayName(name));
+    job.target = name;
+    job.reservedName = name;
+    job.ready = [this, name] { return !m_owner.installingVersionIds().contains(name); };
+    const QString pinned = withLoader ? pinnedLoaderVersion(loaderIndex) : QString();
+    const QString gameRoot = AppPaths::minecraftDir();
+    const QPointer<InstallPageController> guard(this);
+    job.start = [guard, name, gameVersion, loaderIndex, pinned, installerJava, pending, fingerprints,
+                 gameRoot, existedAtClick](Tasks::TaskId task) {
+        if (guard) {
+            guard->startInstall(task, name, gameVersion, loaderIndex, pinned, installerJava, pending,
+                                fingerprints, gameRoot, existedAtClick);
+        }
+    };
+    QString problem;
+    if (m_owner.m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+    }
+}
+
+void InstallPageController::startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion,
+                                         int loaderIndex, const QString &pinned, const QString &installerJava,
+                                         const QList<QPair<QString, bool>> &pending,
+                                         const QMap<QString, QString> &fingerprints,
+                                         const QString &gameRoot, bool existedAtClick) {
+    // 开始时只做静默复核（派发器发起的流程里不能有提示框，#160）：游戏目录换了、排队期间
+    // 别处建出了同名实例，就记失败、写明原因。自己上次没装完的那份（带导入标记，或者是
+    // 让位后继续的这一件）不算重名。
+    QString problem;
+    if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+        problem = MainWindow::tr("游戏目录已切换，未开始安装。");
+    } else if (!existedAtClick && QFile::exists(AppPaths::versionJsonPath(name))
+               && !QFile::exists(InstanceFiles::importMarkerPath(name))
+               && !m_owner.m_downloadQueue->isResumedRun(task)) {
+        problem = MainWindow::tr("排队期间已出现同名实例「%1」，未开始安装。").arg(name);
+    }
+    if (!problem.isEmpty()) {
+        m_owner.appendLog(problem);
+        m_owner.finishTask(task, false, problem);
+        return;
+    }
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    const bool withLoader = VersionManager::loaderKindFromIndex(loaderIndex, &kind);
+    m_owner.m_downloadCompletion->clear();
+    if (!pending.isEmpty()) m_owner.m_downloadCompletion->begin(name, pending, fingerprints);
+    // 号由队列发好了：先交给账本，`setDownloadUiBusy(true)` 里的 `begin()` 就认它，不再另开一行。
+    m_owner.m_downloadTaskLedger->adopt(task);
+
     // NOTE: **顺序不能反**（「安装」那一档占用必须在 `setDownloadUiBusy(true)` 之前）。
     // `setDownloadUiBusy()` 内部会调 refreshInstalledVersions()，而那份"能启动的实例"
     // 列表是按这一档过滤出来的（installingVersionIds()）。反过来的
@@ -1047,8 +1098,7 @@ void InstallPageController::installClicked() {
     m_owner.setDownloadUiBusy(true);
     m_owner.m_downloadTaskLedger->resetProgressThrottle();
     if (withLoader) {
-        m_owner.m_versionManager->installNamedLoader(name, gameVersion, kind, pinnedLoaderVersion(loaderIndex),
-                                            installerJava);
+        m_owner.m_versionManager->installNamedLoader(name, gameVersion, kind, pinned, installerJava);
     } else {
         m_owner.m_versionManager->installNamedVanilla(name, gameVersion);
     }

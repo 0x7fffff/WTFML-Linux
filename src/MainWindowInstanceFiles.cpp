@@ -22,6 +22,7 @@
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\InstanceFilesPage.hpp"
 #include "..\ui\InstanceSettingsDialog.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/InstanceFileController.hpp"
@@ -58,6 +59,19 @@ bool MainWindow::removeInstanceFileUnasked(const QString &path, QString *problem
 // 第二发会被直接拒掉 —— 那一圈里只有第一条真下得动，剩下 N-1 条全是"已有下载任务正在
 // 进行"的失败框。理由写在头文件那段里。
 
+/// 排队中的一批「更新」的参数（点击时定死，开始时用）。
+struct MainWindow::QueuedInstanceUpdate {
+    QString instanceId;
+    QString instanceDir;
+    QString gameRoot;
+    QList<VersionManager::ResourceFile> files;
+    QStringList relativePaths;
+    QStringList updatedPaths;
+    QString label;
+    bool checkNewDependencies = false;
+    QHash<QString, UpdateBatchRun::UpdatedModMeta> modMetaByPath;
+};
+
 void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &pageKey,
                                      const QStringList &paths, bool checkNewDependencies) {
     if (instanceId.isEmpty() || paths.isEmpty()) {
@@ -77,23 +91,8 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     const QHash<QString, ResourceCatalog::VersionEntry> targets =
         m_instanceUpdateTargets.value(instanceId);
 
-    // 先看下载器空不空，**在摆回滚点之前**。下面那句
-    // `downloadResourceFiles()` 本来就失败得快（另一个批次开着时它返回 false），可那时
-    // 候回滚点已经摆好了 —— 这一批几百 MB 的文件会先被原样抄一份、再原样撤掉，用户
-    // 看到的是"点了更新，卡一下，然后说没能开始"。判据和「补全文件」那道闸同一个，
-    // 外加那三套安装状态机（`downloadResourceFiles()` 拒绝它们的理由见那边）和
-    // "服务端正占着共用下载器"那一位（它开的是同一批，被我们 beginBatch() 顶掉之后
-    // 它那一条任务永远等不到收尾）。
-    if (m_downloadInFlight || m_versionManager->isDownloading()
-        || m_versionManager->isLoaderInstalling() || m_versionManager->isModpackImporting()
-        || m_versionManager->isNamedInstanceInstalling()
-        || (m_serverInstall != nullptr && m_serverInstall->ownsDownloadBatch())) {
-        InlineMessage::information(
-            m_ui->overlay(), tr("暂时无法操作"),
-            tr("已有下载或安装任务正在进行，请待其结束后再更新这些文件。"));
-        return;
-    }
-
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。回滚点挪到**开始时**才摆：
+    // 排队期间用户还可能去动这几个文件，提前抄的那一份就不是更新前的样子了。
     QList<VersionManager::ResourceFile> files;
     QStringList skipped;
     /// 和 `files` **一一对应**的那两条：实例内相对路径（回滚点要它）和盘上那个绝对路径
@@ -144,30 +143,6 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
         appendLog(tr("以下项目未查到可更新的版本，未一并更新：%1").arg(skipped.join(QStringLiteral("、"))));
     }
 
-    // ---------- 回滚点（「更新前创建轻量回滚点，失败时可恢复原文件」）----------
-    //
-    // **动手之前**摆好，摆不成就**整个停下来**（见 UpdateRollback::create 那段：用户是
-    // 看着"能退回来"这句话才按下去的，抄不出来还硬更新比没有这个功能更糟）。
-    //
-    // NOTE: 相对路径就是 `files` 里那些**文件名**（四个"能下载的资源"目录都在实例目录的
-    // 下一层，所以"这个文件在实例里的相对路径"就是它自己那个名字）—— 这一点由
-    // `instanceFileDirs()` 保证（那些目录都是 `<实例目录>/<目录名>`）。
-    QString rollbackProblem;
-    const UpdateRollback::Snapshot snapshot =
-        UpdateRollback::create(instanceDir, instanceId, relativePaths, &rollbackProblem,
-                               /*keepPrevious=*/true);
-    if (!snapshot.isValid()) {
-        InlineMessage::warning(m_ui->overlay(), tr("无可用更新"),
-                               tr("无法为待更新文件创建回滚点，已取消更新。\n\n%1")
-                                   .arg(rollbackProblem));
-        appendLog(tr("「%1」未更新，创建回滚点失败（%2）。")
-                      .arg(instanceDisplayName(instanceId), rollbackProblem));
-        return;
-    }
-    appendLog(tr("更新前已保存回滚点：%1 个文件（%2）。")
-                  .arg(snapshot.fileCount())
-                  .arg(InstanceFilesPage::formatSize(snapshot.totalBytes())));
-
     // ---------- 这一批的名字 + 任务账本 ----------
     //
     // 名字里带上数量 —— 收尾那句要能自己说清是哪一批。★ 这个名字**同时是**账本认这一批的
@@ -176,10 +151,7 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     const QString label = tr("「%1」中的 %2 个更新")
                               .arg(instanceDisplayName(instanceId))
                               .arg(files.size());
-    m_updateBatch = UpdateBatchRun{};
-    m_updateBatch.label = label;
-    m_updateBatch.instanceId = instanceId;
-    m_updateBatch.checkNewDependencies = checkNewDependencies;
+    decltype(m_updateBatch.modMetaByPath) modMetaByPath;
     if (checkNewDependencies) {
         QHash<QString, ModDependencies::UpdateVerdict> byPath;
         for (const auto &entry : m_instanceUpdateResults.value(instanceId).verdicts) {
@@ -189,7 +161,7 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
             const auto verdictIt = byPath.constFind(path);
             const auto targetIt = targets.constFind(path);
             if (verdictIt != byPath.constEnd() && targetIt != targets.constEnd()) {
-                m_updateBatch.modMetaByPath.insert(
+                modMetaByPath.insert(
                     path,
                     {verdictIt->item.source, verdictIt->item.projectId, verdictIt->currentVersion,
                      targetIt.value()});
@@ -199,19 +171,86 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     // 一个资源一步（「更新任务显示每个资源的结果，不只显示总数」）。
     QList<Tasks::TaskStep> steps;
     for (int i = 0; i < files.size(); ++i) {
+        steps.append({files.at(i).filename, Tasks::TaskStepState::Pending, QString()});
+    }
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Download;
+    job.title = tr("更新「%1」的 %2 个资源").arg(instanceDisplayName(instanceId)).arg(files.size());
+    job.target = instanceId;
+    job.steps = steps;
+    // 同一批更新只排一次（排队期间「更新」按钮仍点得到）。
+    job.reservedLabel = label;
+    QueuedInstanceUpdate request;
+    request.instanceId = instanceId;
+    request.instanceDir = instanceDir;
+    request.gameRoot = AppPaths::minecraftDir();
+    request.files = files;
+    request.relativePaths = relativePaths;
+    request.updatedPaths = updatedPaths;
+    request.label = label;
+    request.checkNewDependencies = checkNewDependencies;
+    request.modMetaByPath = modMetaByPath;
+    job.start = [this, request](Tasks::TaskId task) { startInstanceUpdate(task, request); };
+    QString queueProblem;
+    if (m_downloadQueue->enqueue(std::move(job), &queueProblem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), queueProblem);
+    }
+}
+
+void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request) {
+    const QString &instanceId = request.instanceId;
+    const QString &instanceDir = request.instanceDir;
+    const QString &gameRoot = request.gameRoot;
+    const QList<VersionManager::ResourceFile> &files = request.files;
+    const QStringList &relativePaths = request.relativePaths;
+    const QStringList &updatedPaths = request.updatedPaths;
+    const QString &label = request.label;
+    // 开始时只静默复核（#160）：实例被移除、游戏目录被换了就记失败，不弹框。
+    QString problem;
+    if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+        problem = tr("游戏目录已切换，未开始更新。");
+    } else if (QDir(AppPaths::versionDir(instanceId)) != QDir(instanceDir) || !QDir(instanceDir).exists()) {
+        problem = tr("目标实例已移除，未开始更新。");
+    }
+    if (!problem.isEmpty()) {
+        appendLog(tr("「%1」未更新：%2").arg(instanceDisplayName(instanceId), problem));
+        finishTask(task, false, problem);
+        return;
+    }
+
+    // ---------- 回滚点（「更新前创建轻量回滚点，失败时可恢复原文件」）----------
+    //
+    // **动手之前**摆好，摆不成就**整个停下来**（见 UpdateRollback::create 那段：用户是
+    // 看着"能退回来"这句话才按下去的，抄不出来还硬更新比没有这个功能更糟）。
+    // 排到这里时已经没有提示框可弹（#160），原因写进任务和日志。
+    QString rollbackProblem;
+    const UpdateRollback::Snapshot snapshot =
+        UpdateRollback::create(instanceDir, instanceId, relativePaths, &rollbackProblem,
+                               /*keepPrevious=*/true);
+    if (!snapshot.isValid()) {
+        appendLog(tr("「%1」未更新，创建回滚点失败（%2）。")
+                      .arg(instanceDisplayName(instanceId), rollbackProblem));
+        finishTask(task, false, tr("无法为待更新文件创建回滚点，已取消更新。%1").arg(rollbackProblem));
+        return;
+    }
+    appendLog(tr("更新前已保存回滚点：%1 个文件（%2）。")
+                  .arg(snapshot.fileCount())
+                  .arg(InstanceFilesPage::formatSize(snapshot.totalBytes())));
+
+    m_updateBatch = UpdateBatchRun{};
+    m_updateBatch.label = label;
+    m_updateBatch.instanceId = instanceId;
+    m_updateBatch.checkNewDependencies = request.checkNewDependencies;
+    m_updateBatch.modMetaByPath = request.modMetaByPath;
+    for (int i = 0; i < files.size(); ++i) {
         const QString name = files.at(i).filename;
-        steps.append({name, Tasks::TaskStepState::Pending, QString()});
         // 文件名 → 步骤下标。★ 同名多条时按**先后**取（`takeFirst()`），所以这里 append
         // 的顺序就是它们下完报回来的顺序。
         m_updateBatch.pendingSteps[name].append(i);
         // 文件名 → 盘上那条的路径（成功之后要从「可更新」名单里摘的**就是它**）。
         m_updateBatch.pathByFileName.insert(name, updatedPaths.value(i));
     }
-    m_updateBatch.task = beginTask(
-        Tasks::TaskKind::Download, tr("更新「%1」的 %2 个资源")
-                                       .arg(instanceDisplayName(instanceId))
-                                       .arg(files.size()),
-        instanceId, steps);
+    m_updateBatch.task = task;
     m_activityCenter->tasks()->setProgress(m_updateBatch.task, 0, static_cast<qint64>(files.size()));
     // 这一批的失败清单归它（`finishUpdateBatch()` 会先把 `m_updateBatch` 清空，所以
     // "重试"资格不能等到收尾时现读，见 finishTask()）。
@@ -225,9 +264,9 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     // NOTE: 那个 `destinationDir` 形参现在只当**兜底**用（每条自己带 `dir`，见上面那段）；
     // 传第一条的目录 —— 它非空就行（那一处只判空）。
     if (!m_versionManager->downloadResourceFiles(files.first().dir, instanceId, label, files)) {
-        // 没开起来（已经有别的批次在跑 / 那三套安装状态机占着）：账本里那一条**当场收尾**，
-        // 别留一条永远"正在跑"的记录，回滚点也一起撤掉（一个字节都没动过，留着只会让
-        // 更新中心上那颗「撤销上一次更新」指向一次没发生的更新）。
+        // 没开起来：账本里那一条**当场收尾**（它占着队列，留着后面的任务就永远等它），
+        // 回滚点也一起撤掉（一个字节都没动过，留着只会让更新中心上那颗「撤销上一次更新」
+        // 指向一次没发生的更新）。
         m_activityCenter->tasks()->fail(m_updateBatch.task, tr("无法开始批量更新。"));
         m_downloadTaskLedger->clearOwnerIf(m_updateBatch.task);
         m_updateBatch = UpdateBatchRun{};

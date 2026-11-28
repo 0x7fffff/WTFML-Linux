@@ -2,6 +2,7 @@
 
 #include "manage/VersionIntegrity.hpp"
 #include "tasks/TaskId.hpp"
+#include "tasks/TaskSnapshot.hpp"
 
 #include <QAtomicInt>
 #include <QObject>
@@ -21,7 +22,6 @@ class IntegrityController final : public QObject {
 public:
     struct BusyFacts {
         bool targetBeingModified = false;
-        bool anotherDownloadRunning = false;
     };
     struct Host {
         std::function<QString(const QString &)> displayName;
@@ -38,7 +38,15 @@ public:
     ~IntegrityController() override;
 
     bool scanning(const QString &versionId) const;
-    void submit(const QString &versionId, const BusyFacts &busy);
+    /// 点击时的预检（会弹框说明原因）：过了才排进共享下载器队列（#355）。
+    /// 扫描读的是共享的 libraries / assets，和下载同时跑会把写到一半的文件报成损坏，
+    /// 所以它也占那条 lane，严格串行。
+    bool precheck(const QString &versionId, const BusyFacts &busy);
+    /// 任务中心那一行的标题与步骤（入队时用）。
+    QString taskTitle(const QString &versionId) const;
+    static QList<Tasks::TaskStep> taskSteps();
+    /// 排到它时开始扫（号由队列发好）。不弹框：清单读不出就记失败。
+    void start(const QString &versionId, Tasks::TaskId task);
     void openReport(const QString &versionId);
     void shutdown();
     void progress(int checked, int total, int groupIndex);
