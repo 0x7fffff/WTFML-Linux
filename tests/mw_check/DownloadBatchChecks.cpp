@@ -1069,8 +1069,10 @@ int runDownloadBatchChecks(QApplication &app) {
                 expect(wait([&] { return terminals == 1; }) && succeeded, "FA5 带附带文件的命名安装成功");
                 expect(read(target) == payload && requestPaths.count("/fa-extra") == 1,
                     "FA5 附带文件落到 versions/<id>/mods/<文件名>，sha1 校验通过，只请求一次");
+                // 信号带的是**落盘那个文件的名字**（`DownloadManager::downloadFinished()` 的口径，
+                // 见 VersionManager.hpp 那段），不是绝对路径 —— 所以比的是文件名，不是路径后缀。
                 bool inBatch = false;
-                for (const QString &file : finishedFiles) inBatch = inBatch || file.endsWith(QStringLiteral("/mods/fabric-api-test.jar"));
+                for (const QString &file : finishedFiles) inBatch = inBatch || file == QStringLiteral("fabric-api-test.jar");
                 expect(inBatch && watchedOnDiskAtTerminal,
                     "FA5 附带文件计入同一批次：整批结束信号发出时它已下好");
                 expect(!InstanceFiles::isUnfinishedNamedInstall(name), "FA5 装完清掉未完成标记");
