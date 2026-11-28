@@ -732,6 +732,7 @@ void ServerSettingsPageController::createUpgradeCopy() {
     info.loaderVersion = request.loaderVersion;
     info.installerVersion = request.installerVersion;
     info.buildId = request.buildId;
+    info.instanceFiles = {};  // 原服务端当初那一版 Fabric API 是旧游戏版本的，副本不照它补
     const QString copyId = ServerRegistry::uniqueServerId(ServerRegistry::sanitizeId(info.name));
     info.serverId = copyId;
     const auto task = m_owner.beginTask(Tasks::TaskKind::Other, MainWindow::tr("准备服务端升级副本"), id, {});

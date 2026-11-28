@@ -25,6 +25,8 @@ inline QString title() { return QStringLiteral("Fabric API"); }  // i18n-ignore
 
 /// 安装页问版本列表那一发的钥匙（和资源页那把分开：同一把钥匙的第二发会把第一发顶掉）。
 QString requestKey(const QString &gameVersion);
+/// 「新建服务端」那一页问版本列表那一发的钥匙（和安装页那把分开，理由同上）。
+QString serverRequestKey(const QString &gameVersion);
 
 /// 默认选哪一条：**最新正式版**；一条正式版都没有时取最新一条；空表回 -1。
 /// @p versions 按接口给的顺序（新的在前，见 `ResourceCatalog::parseVersions()`）。

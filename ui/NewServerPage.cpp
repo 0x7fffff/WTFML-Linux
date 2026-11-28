@@ -220,6 +220,16 @@ NewServerPage::NewServerPage(QWidget *parent) : QDialog(parent) {
     m_installerRow = versionRow(tr("安装器版本"), MainWindowUI::newServerInstallerEditName(),
                                 &m_installerCombo, &m_installerEdit);
     serverCardLayout->addWidget(m_installerRow);
+    // 「Fabric API」（#167）：只跟着 Fabric 露出。字照安装页那一行：默认最新正式版、
+    // 末尾那一项「不安装」就是安装页那颗 ×（这一页是表单，没有那棵树）。
+    QLineEdit *fabricApiEdit = nullptr;
+    m_fabricApiRow = versionRow(QStringLiteral("Fabric API"),  // i18n-ignore（专有名词）
+                                MainWindowUI::newServerFabricApiEditName(), &m_fabricApiCombo, &fabricApiEdit);
+    serverCardLayout->addWidget(m_fabricApiRow);
+    connect(m_fabricApiCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+        const bool declined = index >= 0 && m_fabricApiCombo->itemData(index).toInt() < 0;
+        m_fabricApiCombo->setToolTip(declined ? MainWindowUI::fabricApiDeclinedToolTip() : QString());
+    });
     m_buildRow = makeRow(serverCard, tr("构建号"), &m_buildEdit,
                          MainWindowUI::newServerBuildEditName());
     InputSizing::shortValue(m_buildEdit, 12);  // 构建号是几位数字
@@ -371,6 +381,33 @@ void NewServerPage::setVersionsLoading(bool installer) {
     emit fieldsChanged();
 }
 
+void NewServerPage::setFabricApiChoices(const QStringList &labels, int defaultIndex, const QString &status) {
+    auto *combo = m_fabricApiCombo;
+    const QSignalBlocker block(combo);
+    combo->clear();
+    for (int i = 0; i < labels.size(); ++i) combo->addItem(labels.at(i), i);
+    if (!labels.isEmpty()) {
+        combo->addItem(MainWindowUI::fabricApiDeclinedText(), -1);
+        combo->setItemData(combo->count() - 1, MainWindowUI::fabricApiDeclinedToolTip(), Qt::ToolTipRole);
+    }
+    combo->setCurrentIndex(labels.isEmpty() ? -1 : qBound(0, defaultIndex, int(labels.size()) - 1));
+    combo->setPlaceholderText(status);
+    combo->lineEdit()->setPlaceholderText(status);
+    if (labels.isEmpty()) combo->lineEdit()->clear();
+    combo->setEnabled(!labels.isEmpty());
+    combo->setToolTip(QString());
+}
+
+int NewServerPage::fabricApiIndex() const {
+    if (m_fabricApiRow->isHidden() || m_fabricApiCombo->currentIndex() < 0) return -1;
+    return m_fabricApiCombo->currentData().toInt();
+}
+
+bool NewServerPage::fabricApiDeclined() const {
+    return !m_fabricApiRow->isHidden() && m_fabricApiCombo->currentIndex() >= 0 &&
+           m_fabricApiCombo->currentData().toInt() < 0;
+}
+
 void NewServerPage::setSummary(const QString &text, const QString &problem) {
     // 有问题就先说问题（那是用户现在要解决的事），没有才说计划。两句都是翻译点给的。
     const QString shown = problem.isEmpty() ? text : problem;
@@ -388,6 +425,7 @@ void NewServerPage::applyFlavorVisibility() {
     m_loaderRow->setVisible(option.needsLoader);
     m_installerRow->setVisible(option.needsInstaller);
     m_buildRow->setVisible(option.needsBuild);
+    m_fabricApiRow->setVisible(option.offersFabricApi);
     // 换到不要这一格的档：那一发的答复会被丢掉，加载态也一起撤（别让共享时钟为藏着的框空转）。
     if (!option.needsLoader) LoadingState::finish(m_loaderCombo);
     if (!option.needsInstaller) LoadingState::finish(m_installerCombo);

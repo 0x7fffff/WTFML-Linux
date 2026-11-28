@@ -1284,6 +1284,8 @@ public:
         return QStringLiteral("newServerInstallerEdit");
     }
     static QString newServerBuildEditName() { return QStringLiteral("newServerBuildEdit"); }
+    /// 「Fabric API」那一行（#167）的输入框；下拉框本身是这个名字 + `Combo`（同另两行）。
+    static QString newServerFabricApiEditName() { return QStringLiteral("newServerFabricApiEdit"); }
     /// 「目录」那一行那个**只读**的字（`Servers/<名字>`，算出来的，不是选出来的）。
     static QString newServerTargetDirName() { return QStringLiteral("newServerTargetDir"); }
     static QString newServerMemorySpinName() { return QStringLiteral("newServerMemorySpin"); }
