@@ -82,7 +82,8 @@ public:
                         Tasks::TaskId parentTask = Tasks::invalidTaskId(),
                         const QHash<int, int> &stageParentSteps = {},
                         std::function<void(bool ok, bool cancelled)> whenSettled = {},
-                        const QList<InstanceUpgrade::ModReplacement> &replacements = {});
+                        const QList<InstanceUpgrade::ModReplacement> &replacements = {},
+                        const QString &stagedCoreDir = QString());
     /// 「创建更新副本」：**源实例保持不动**，只复制一次候选目录、完整校验后换核心并发布。
     ///
     /// 这是 2.1.1 的空间优化：不再为副本另做整份 ZIP 快照（源实例本身可回滚），
@@ -95,7 +96,8 @@ public:
                        const QHash<int, int> &stageParentSteps = {},
                        std::function<void(bool ok, bool cancelled)> whenSettled = {},
                        const QList<InstanceUpgrade::ModReplacement> &replacements = {},
-                       const QStringList &copyRoots = {});
+                       const QStringList &copyRoots = {},
+                       const QString &stagedCoreDir = QString());
     void rollbackUpgrade(QString sourceId,
                          std::function<void(bool, const QString &)> whenDone = {});
 

@@ -25,6 +25,7 @@
 #include <QSaveFile>
 #include <QStorageInfo>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QLibrary>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -528,6 +529,9 @@ bool applyCoreToCandidate(const Request &r, const Core &core, const QString &can
     }
     auto json = core.mergedJson;
     json.insert("id", r.instanceId);
+    if (!core.gameVersion.isEmpty()) {
+        json.insert("clientVersion", core.gameVersion);
+    }
     json.remove("inheritsFrom"); // Flattening prevents inheritance through the id being replaced.
     json.remove("jar");
     const QJsonObject metaFields{
@@ -1401,6 +1405,7 @@ QStringList recoverInterrupted(const QString &gameDir) {
     const QDir root(QDir(gameDir).filePath("cache/instance-upgrades"));
     if (redirected(root.absolutePath())) return {QCoreApplication::translate("InstanceUpgrade", "升级事务目录是链接，未自动恢复。")};
     for (const auto &id : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (id == QLatin1String("core-staging")) continue;
         QLockFile lock(root.filePath(id + QStringLiteral(".lock")));
         lock.setStaleLockTime(0);
         if (!lock.tryLock()) continue;
@@ -1481,6 +1486,29 @@ QStringList recoverInterrupted(const QString &gameDir) {
         messages.append(result.rolledBack ? QCoreApplication::translate("InstanceUpgrade", "中断的升级已恢复原实例：%1").arg(r.instanceId)
             : QCoreApplication::translate("InstanceUpgrade", "升级恢复需要处理：%1；%2").arg(r.instanceId, result.problem));
     }
+    // 按同一口径（UUID 目录名 + 非链接 + 非锁 + 超过 30 分钟）回收过期的核心暂存与加载器隔离工作区。
+    const auto cleanupStaleUuidRoot = [](const QString &basePath) {
+        if (redirected(basePath)) return;
+        const QFileInfo baseInfo(basePath);
+        if (!baseInfo.exists() || !baseInfo.isDir()) return;
+        static const QRegularExpression kUuid(
+            QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+        const QDir dir(basePath);
+        for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (!kUuid.match(entry).hasMatch() || QUuid::fromString(entry).isNull()) continue;
+            const QString target = dir.filePath(entry);
+            if (redirected(target)) continue;
+            QLockFile lock(dir.filePath(entry + QStringLiteral(".lock")));
+            lock.setStaleLockTime(0);
+            if (!lock.tryLock()) continue;
+            if (stagingIsStale(target)) {
+                removeTreeWithoutFollowingLinks(target);
+            }
+            lock.unlock();
+        }
+    };
+    cleanupStaleUuidRoot(QDir(gameDir).filePath(QStringLiteral("cache/instance-upgrades/core-staging")));
+    cleanupStaleUuidRoot(QDir(gameDir).filePath(QStringLiteral("cache/loader-work")));
     return messages;
 }
 

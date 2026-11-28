@@ -803,6 +803,87 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
                        instanceId, AppPaths::versionDir(instanceId), /*writeMetaOnFinish=*/false);
 }
 
+void VersionManager::prepareStagedVanillaCore(const QString &stageId, const QString &stageDir,
+                                              const QString &gameVersion) {
+    if (m_namedInstance.active() || m_loaderInstall.active() || m_modpackInstall.active() ||
+        downloadManager->isBusy()) {
+        emit instanceInstallMessage(tr("已有安装或下载正在进行，请待其结束。"));
+        emit versionDownloadFinished(stageId, false, tr("已有安装或下载正在进行，请待其结束。"));
+        return;
+    }
+    if (stageId.trimmed().isEmpty() || stageDir.trimmed().isEmpty() || gameVersion.isEmpty() ||
+        !isSafeWorkDir(AppPaths::upgradeCoreStagingRootDir(), stageDir)) {
+        emit versionDownloadFinished(stageId, false, tr("升级暂存目录参数无效，未开始准备核心。"));
+        return;
+    }
+    QString lockProblem;
+    if (!WriteDirectoryGuard::acquire(stageDir, &lockProblem)) {
+        emit instanceInstallMessage(lockProblem);
+        emit versionDownloadFinished(stageId, false, lockProblem);
+        return;
+    }
+
+    m_namedInstance = NamedInstance();
+    m_namedInstance.instanceId = stageId;
+    m_namedInstance.gameVersion = gameVersion;
+    m_namedInstance.parentId = gameVersion;
+    m_namedInstance.targetDir = stageDir;
+    m_namedInstance.stagedCore = true;
+    m_namedInstance.phase = NamedInstance::Phase::WaitingParentJson;
+
+    emit instanceInstallMessage(tr("正在准备目标原版核心 %1…").arg(gameVersion));
+    fetchVersionDetails(gameVersion);
+}
+
+void VersionManager::prepareStagedLoaderCore(const QString &stageId, const QString &stageDir,
+                                             const QString &gameVersion, LoaderKind kind,
+                                             const QString &pinnedLoaderVersion,
+                                             const QString &javaPath) {
+    if (m_namedInstance.active() || m_loaderInstall.active() || m_modpackInstall.active() ||
+        downloadManager->isBusy()) {
+        emit instanceInstallMessage(tr("已有安装或下载正在进行，请待其结束。"));
+        emit versionDownloadFinished(stageId, false, tr("已有安装或下载正在进行，请待其结束。"));
+        return;
+    }
+    if (stageId.trimmed().isEmpty() || stageDir.trimmed().isEmpty() || gameVersion.isEmpty() ||
+        !isSafeWorkDir(AppPaths::upgradeCoreStagingRootDir(), stageDir)) {
+        emit versionDownloadFinished(stageId, false, tr("升级暂存目录参数无效，未开始准备核心。"));
+        return;
+    }
+    if (!loaderInstallSupported(kind)) {
+        const QString loaderName = loaderDisplayName(kind);
+        emit instanceInstallMessage(tr("暂不支持安装 %1。").arg(loaderName));
+        emit versionDownloadFinished(stageId, false,
+                                     tr("当前版本暂不支持安装 %1。").arg(loaderName));
+        return;
+    }
+    QString lockProblem;
+    if (!WriteDirectoryGuard::acquire(stageDir, &lockProblem)) {
+        emit instanceInstallMessage(lockProblem);
+        emit versionDownloadFinished(stageId, false, lockProblem);
+        return;
+    }
+
+    const QString loaderName = loaderDisplayName(kind);
+    m_namedInstance = NamedInstance();
+    m_namedInstance.instanceId = stageId;
+    m_namedInstance.gameVersion = gameVersion;
+    m_namedInstance.loaderName = loaderName;
+    m_namedInstance.loaderVersion = pinnedLoaderVersion;
+    m_namedInstance.targetDir = stageDir;
+    m_namedInstance.stagedCore = true;
+    m_namedInstance.phase = NamedInstance::Phase::WaitingLoader;
+
+    emit instanceInstallMessage(pinnedLoaderVersion.isEmpty()
+                                    ? tr("正在准备目标核心（%1，基于原版 %2）…")
+                                          .arg(loaderName, gameVersion)
+                                    : tr("正在准备目标核心（%1 %2，基于原版 %3）…")
+                                          .arg(loaderName, pinnedLoaderVersion, gameVersion));
+
+    startLoaderInstall(gameVersion, kind, javaPath, pinnedLoaderVersion,
+                       stageId, stageDir, /*writeMetaOnFinish=*/false);
+}
+
 void VersionManager::finishNamedInstance(const QString &loaderName, const QString &loaderVersion,
                                          const QString &summaryMessage) {
     if (!m_namedInstance.active()) {
@@ -810,7 +891,9 @@ void VersionManager::finishNamedInstance(const QString &loaderName, const QStrin
     }
     const QString id = m_namedInstance.instanceId;
     const QString gameVersion = m_namedInstance.gameVersion;
-    const QString instanceDir = AppPaths::versionDir(id);
+    const bool staged = m_namedInstance.stagedCore;
+    const QString instanceDir =
+        m_namedInstance.targetDir.isEmpty() ? AppPaths::versionDir(id) : m_namedInstance.targetDir;
 
     if (loaderName.isEmpty()) {
         const QJsonObject flatJson =
@@ -821,8 +904,31 @@ void VersionManager::finishNamedInstance(const QString &loaderName, const QStrin
                                   .arg(instanceDir, writeError));
             return;
         }
-        versionJsons[id] = flatJson;
-        mergedVersionJsons.remove(id);
+        if (!staged) {
+            versionJsons[id] = flatJson;
+            mergedVersionJsons.remove(id);
+        }
+    }
+
+    if (staged) {
+        QJsonObject stagedMeta;
+        stagedMeta[QStringLiteral("gameVersion")] = gameVersion;
+        if (!loaderName.isEmpty()) {
+            stagedMeta[QStringLiteral("loaderName")] = loaderName;
+            if (!loaderVersion.isEmpty()) {
+                stagedMeta[QStringLiteral("loaderVersion")] = loaderVersion;
+            }
+        }
+        const QByteArray bytes = QJsonDocument(stagedMeta).toJson(QJsonDocument::Compact);
+        QSaveFile metaFile(instanceDir + QStringLiteral("/wtfml.staged-core.json"));
+        if (!metaFile.open(QIODevice::WriteOnly) || metaFile.write(bytes) != bytes.size() ||
+            !metaFile.commit()) {
+            failNamedInstance(tr("无法保存升级核心元数据：%1").arg(metaFile.errorString()));
+            return;
+        }
+        m_namedInstance.reset();
+        emit versionDownloadFinished(id, true, tr("目标核心已准备就绪。%1").arg(summaryMessage));
+        return;
     }
 
     QJsonObject fields;

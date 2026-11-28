@@ -101,6 +101,7 @@ QJsonObject VersionManager::downloadContinuation() const {
     }
     QString instance;
     if (m_namedInstance.active()) {
+        if (m_namedInstance.stagedCore) return {};
         instance = m_namedInstance.instanceId;
         intent.insert("instance", instance);
         if (m_loaderInstall.active()) {
@@ -2132,18 +2133,19 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
             return;
         }
 
-        // 命名纯原版实例：原版 json 仅存内存，客户端 JAR 直接下到 versions/<instanceId>/<instanceId>.jar。
+        // 命名纯原版实例（或升级暂存纯原版核心）：原版 json 仅存内存，客户端 JAR 直接下到目标目录。
         if (m_namedInstance.active() &&
             m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
             versionId == m_namedInstance.gameVersion) {
             m_namedInstance.vanillaJson = versionJson;
             m_namedInstance.phase = NamedInstance::Phase::WaitingParentFiles;
             deferNamedStep(NamedInstance::Phase::WaitingParentFiles, [this, versionJson] {
+                const QString targetDir = m_namedInstance.targetDir.isEmpty()
+                                              ? AppPaths::versionDir(m_namedInstance.instanceId)
+                                              : m_namedInstance.targetDir;
                 QString startErr;
                 if (!startFlatVanillaFiles(versionJson, m_namedInstance.gameVersion,
-                                           m_namedInstance.instanceId,
-                                           AppPaths::versionDir(m_namedInstance.instanceId),
-                                           &startErr)) {
+                                           m_namedInstance.instanceId, targetDir, &startErr)) {
                     failNamedInstance(startErr);
                 }
             });

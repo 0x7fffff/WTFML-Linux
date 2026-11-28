@@ -514,6 +514,22 @@ public:
                             const QString &pinnedLoaderVersion = QString(),
                             const QString &javaPath = QString());
 
+    /**
+     * @brief 为实例升级/换版本在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     *        准备纯原版扁平核心，全程不在 `versions/` 下新建或改动任何目录。
+     */
+    void prepareStagedVanillaCore(const QString &stageId, const QString &stageDir,
+                                  const QString &gameVersion);
+
+    /**
+     * @brief 为实例升级/换加载器在隔离暂存目录 `cache/instance-upgrades/core-staging/<uuid>/`
+     *        准备带加载器的扁平核心，全程不在 `versions/` 下新建或改动任何目录。
+     */
+    void prepareStagedLoaderCore(const QString &stageId, const QString &stageDir,
+                                 const QString &gameVersion, LoaderKind kind,
+                                 const QString &pinnedLoaderVersion = QString(),
+                                 const QString &javaPath = QString());
+
     /// 有"装一个带名字的实例"正在进行（含父版本那几段）。
     /// 和 isLoaderInstalling() / isModpackImporting() 一样，是"现在能不能点启动"那四个
     /// 判据之一（调用点在 MainWindow::onStartButtonClicked()，**不在** updateBottomBar()）。
@@ -1617,6 +1633,8 @@ private:
         QString parentId;       ///< 兼容字段：原版号或加载器标识
         QString loaderName;     ///< 加载器显示名（纯原版为空）
         QString loaderVersion;  ///< 加载器版本号（纯原版为空）
+        QString targetDir;      ///< 空 = versions/<instanceId>；非空 = 外部暂存目录（stagedCore）
+        bool stagedCore = false; ///< true = 升级暂存核心（不写 wtfml.importing / wtfml.meta，不碰 versions/）
         QJsonObject vanillaJson; ///< 纯原版命名安装仅保存在内存的原版 version.json
 
         bool active() const { return phase != Phase::Idle; }
