@@ -26,13 +26,21 @@ public:
 
     void loadHistory();
     void clearFinished();
+    /// @p ready 为空 = 随时可开始；返回 false 时这一项留在队里，后面 ready 的先跑（每秒复查）。
     Tasks::TaskId enqueue(Tasks::TaskKind kind, const QString &title, const QString &target,
         const QList<Tasks::TaskStep> &steps, const QString &lane, QObject *owner,
-        std::function<void(Tasks::TaskId)> start);
+        std::function<void(Tasks::TaskId)> start, std::function<bool()> ready = {});
     bool moveQueued(Tasks::TaskId id, int delta);
     bool isQueued(Tasks::TaskId id) const;
     void releaseLane(Tasks::TaskId id);
-    bool queueRecovery(Tasks::TaskId id, QObject *owner, std::function<void(Tasks::TaskId)> start);
+    /// @p front：用户点了「继续」的那一项插到同一条 lane 等待队列的最前，不打断正在跑的。
+    bool queueRecovery(Tasks::TaskId id, QObject *owner, std::function<void(Tasks::TaskId)> start,
+        const QString &lane = QStringLiteral("direct-download"), bool front = false,
+        std::function<bool()> ready = {});
+    /// lane 的占用者暂停、且同一条 lane 有人在等时调用 @p yield；返回 true 即放出 lane。
+    void setYield(Tasks::TaskId id, std::function<bool()> yield);
+    Tasks::TaskId laneHolder(const QString &lane) const { return m_runningLanes.value(lane, Tasks::invalidTaskId()); }
+    int queuedCount(const QString &lane) const;
     void startReady() { dispatch(); }
 
     Tasks::TaskId begin(Tasks::TaskKind kind, const QString &title,
@@ -72,11 +80,14 @@ signals:
     void historyChanged();
 
 private:
-    struct QueuedJob { Tasks::TaskId id; QString lane; QPointer<QObject> owner; std::function<void(Tasks::TaskId)> start; };
+    struct QueuedJob { Tasks::TaskId id; QString lane; QPointer<QObject> owner; std::function<void(Tasks::TaskId)> start; std::function<bool()> ready; };
     QList<QueuedJob> m_queue;
     QHash<QString, Tasks::TaskId> m_runningLanes;
-    bool m_dispatchPending = false;
+    QHash<Tasks::TaskId, std::function<bool()>> m_yields;
+    bool m_dispatchPending = false, m_retryPending = false;
     void scheduleDispatch();
+    void scheduleRetry();
+    bool laneWaiting(const QString &lane) const;
     void dispatch();
     Tasks::TaskManager m_tasks;
     Tasks::TaskId m_retryableTaskId = Tasks::invalidTaskId();

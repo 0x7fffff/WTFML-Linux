@@ -215,6 +215,69 @@ int runToolFeatureChecks() {
         "network executor follows reordered A-C-B queue, not original A-B-C order");
     expect(downloads.tasks()->snapshot(cancelled).state == Tasks::TaskState::Cancelled && !QFileInfo::exists(root.filePath(QStringLiteral("cancelled.bin"))),
         "cancelling waiting download never contacts server or creates target");
+    {
+        // #355：「可以开始」判据、占用者让位、继续插队首、取消、owner 销毁、64 项上限。
+        ActivityCenterController queue;
+        queue.tasks()->setHistoryPath(root.filePath(QStringLiteral("queue-history.json")));
+        QObject queueOwner;
+        QList<Tasks::TaskId> started;
+        bool blockedReady = false;
+        const QString lane = QStringLiteral("shared-downloader");
+        const auto job = [&](const QString &title, std::function<bool()> ready = {}) {
+            return queue.enqueue(Tasks::TaskKind::Download, title, {}, {}, lane, &queueOwner,
+                [&started](Tasks::TaskId id) { started.append(id); }, std::move(ready));
+        };
+        const auto settle = [&] { for (int i = 0; i < 20; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 5); };
+        const auto holder = job(QStringLiteral("holder"));
+        expect(pump([&] { return started.size() == 1; }) && started.value(0) == holder, "shared lane starts its first job");
+        const auto blocked = job(QStringLiteral("blocked"), [&blockedReady] { return blockedReady; });
+        const auto later = job(QStringLiteral("later"));
+        settle();
+        expect(started.size() == 1 && queue.laneHolder(lane) == holder && queue.queuedCount(lane) == 2,
+            "running lane holder keeps the rest of its lane queued");
+        queue.tasks()->succeed(holder);
+        expect(pump([&] { return started.size() == 2; }) && started.value(1) == later,
+            "a job that is not ready is skipped and the later ready job starts first");
+        queue.tasks()->succeed(later);
+        settle();
+        expect(started.size() == 2 && queue.isQueued(blocked), "a job that is not ready stays queued while the lane is free");
+        blockedReady = true;
+        expect(pump([&] { return started.size() == 3; }, 4000) && started.value(2) == blocked,
+            "a job that is not ready starts on the periodic recheck once it becomes ready");
+        int yields = 0;
+        queue.setYield(blocked, [&yields] { ++yields; return true; });
+        auto caps = queue.tasks()->snapshot(blocked).capabilities; caps.canPause = true;
+        queue.tasks()->setCapabilities(blocked, caps);
+        expect(queue.tasks()->pause(blocked), "lane holder can be paused");
+        settle();
+        expect(yields == 0 && queue.laneHolder(lane) == blocked, "paused holder does not yield while nobody waits");
+        const auto inserted = job(QStringLiteral("inserted"));
+        expect(pump([&] { return started.size() == 4; }) && started.value(3) == inserted && yields == 1,
+            "paused holder yields its lane when a job waits behind it");
+        expect(queue.tasks()->snapshot(blocked).state == Tasks::TaskState::Paused, "yielded holder stays paused");
+        const auto tail = job(QStringLiteral("tail"));
+        queue.tasks()->setRecovery(blocked, QStringLiteral("parked"), true);
+        expect(queue.queueRecovery(blocked, &queueOwner, [&started](Tasks::TaskId id) { started.append(id); }, lane, true),
+            "yielded holder requeues on resume");
+        expect(queue.tasks()->snapshot(blocked).state == Tasks::TaskState::Queued, "resumed holder shows as queued");
+        queue.tasks()->succeed(inserted);
+        expect(pump([&] { return started.size() == 5; }) && started.value(4) == blocked,
+            "resumed job goes to the front of its lane, ahead of jobs queued before it");
+        const auto cancelled = job(QStringLiteral("cancelled"));
+        expect(queue.tasks()->cancel(cancelled) && !queue.isQueued(cancelled) && queue.queuedCount(lane) == 1,
+            "cancelling a queued job removes it from the lane");
+        auto *shortOwner = new QObject;
+        const auto orphan = queue.enqueue(Tasks::TaskKind::Download, QStringLiteral("orphan"), {}, {}, lane, shortOwner,
+            [&started](Tasks::TaskId id) { started.append(id); });
+        delete shortOwner;
+        expect(queue.tasks()->snapshot(orphan).state == Tasks::TaskState::Cancelled, "owner destruction cancels its queued job");
+        int accepted = 0;
+        for (int i = 0; i < 80; ++i) if (job(QStringLiteral("fill")) != Tasks::invalidTaskId()) ++accepted;
+        expect(queue.queuedCount(lane) == 64 && accepted == 63 && job(QStringLiteral("over")) == Tasks::invalidTaskId(),
+            "queue refuses jobs beyond 64 waiting entries");
+        expect(started.size() == 5 && queue.laneHolder(lane) == blocked && tail != Tasks::invalidTaskId(),
+            "no queued job starts while the resumed holder runs");
+    }
     auto *shortLived = new ActivityCenterController;
     shortLived->tasks()->setHistoryPath(root.filePath(QStringLiteral("short-history.json")));
     DirectDownloadController survivor(shortLived, nullptr);
