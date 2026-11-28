@@ -827,6 +827,17 @@ public:
         syncIdle();
     }
 
+    /// 内容的宽度只跟视口走（横向不滚的那几处，`setWidget()` 之后调）：内容里哪怕有一段装不下，
+    /// 也只在它自己那一格里收尾，不把整栏撑宽、不压进右边竖条那一格（#178）。
+    /// 做法是内容控件水平 `Ignored`：QScrollArea 拿 `qSmartMinSize()` 定最小宽，Ignored 时为 0。
+    void followViewportWidth() {
+        if (QWidget *content = widget()) {
+            QSizePolicy policy = content->sizePolicy();
+            policy.setHorizontalPolicy(QSizePolicy::Ignored);
+            content->setSizePolicy(policy);
+        }
+    }
+
 private:
     /// 装得下（`minimum == maximum`）时把条子标成"空的"：QSS 那条 `[wtfmlIdle="true"]`
     /// 把把手画成透明 ⇒ 常驻的那一格看上去是一条留白，而不是一根永远拖不动的把手。

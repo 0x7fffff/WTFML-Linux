@@ -317,6 +317,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     javaPathLabel = new QLabel(form);
     javaPathLabel->setObjectName(javaPathLabelName());
     javaPathLabel->setWordWrap(true);
+    // 宽度只听这一行给的（#178）：没有空格的长路径不按整串宽撑开设置页。
+    javaPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     // 控件外观（淡底圆角，同输入框一族），点一下 = 点「Java 管理…」。路径仍可框选复制，
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
