@@ -2108,7 +2108,8 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
             return;
         }
         m_namedInstance.parentId = reportId;
-        finishNamedInstance(reportId, tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message));
+        finishNamedInstance(loaderName, loaderVersion,
+                            tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message));
         return;
     }
 

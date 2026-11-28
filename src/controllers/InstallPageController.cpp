@@ -914,10 +914,26 @@ void InstallPageController::installClicked() {
     VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
     const bool withLoader = VersionManager::loaderKindFromIndex(loaderIndex, &kind);
 
-    // 已经下过就不给"直接重下"（几 GB 白跑一趟），而是校验并补齐缺失/损坏的文件 ——
-    // 这是本启动器一贯的规矩。名字和原版号一样时问的是"这个版本"，不一样时问的是
-    // "这个实例"，两句话都得像人说的。
-    if (QFile::exists(AppPaths::versionJsonPath(name))) {
+    // 未完成的命名安装可直接继续安装（复用已校验文件）；未完成的整合包导入不允许被普通安装覆盖；
+    // 已安装完成的实例仍按既有规矩询问是否校验并修复。
+    if (InstanceFiles::isUnfinishedNamedInstall(name)) {
+        const auto answer = InlineMessage::question(
+            m_owner.m_ui->overlay(), MainWindow::tr("继续未完成的安装"),
+            MainWindow::tr("实例「%1」上次安装尚未完成。\n是否继续安装？（已下载的文件将自动校验并复用）")
+                .arg(name),
+            MainWindow::tr("继续安装"), MainWindow::tr("取消"), true);
+        if (!answer) {
+            m_owner.appendLog(MainWindow::tr("已取消继续安装 %1。").arg(name));
+            return;
+        }
+        m_owner.appendLog(MainWindow::tr("正在继续安装未完成的实例 %1…").arg(name));
+    } else if (InstanceFiles::isUnfinishedImport(name)) {
+        InlineMessage::warning(
+            m_owner.m_ui->overlay(), MainWindow::tr("名称不可用"),
+            MainWindow::tr("「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。")
+                .arg(name));
+        return;
+    } else if (QFile::exists(AppPaths::versionJsonPath(name))) {
         const bool sameAsVanilla = name == gameVersion;
         const auto answer = InlineMessage::question(m_owner.m_ui->overlay(), sameAsVanilla ? MainWindow::tr("版本已存在") : MainWindow::tr("实例已存在"),
             sameAsVanilla

@@ -107,7 +107,7 @@ QJsonObject VersionManager::downloadContinuation() const {
             intent.insert("kind", "named-loader"); intent.insert("game", m_loaderInstall.gameVersion);
             intent.insert("loader", int(m_loaderInstall.kind)); intent.insert("java", m_loaderInstall.javaPath);
             intent.insert("loaderVersion", m_loaderInstall.loaderVersion.isEmpty() ? m_loaderInstall.pinnedVersion : m_loaderInstall.loaderVersion);
-        } else { intent.insert("kind", "named-vanilla"); intent.insert("game", m_namedInstance.parentId); }
+        } else { intent.insert("kind", "named-vanilla"); intent.insert("game", m_namedInstance.gameVersion); }
     } else if (!m_currentVersionDownloading.isEmpty() && !m_loaderInstall.active() && !m_assetDirectorPrefetch.active) {
         instance = m_currentVersionDownloading; intent.insert("instance", instance); intent.insert("kind", "repair");
     } else return {};
@@ -219,9 +219,13 @@ QStringList scanInstalledVersions(const std::atomic_bool *cancelled, QStringList
                 // 它该由 ImportController 在同一名字上认出来（`ImportNameVerdict::OkResume`）。
                 if (InstanceFiles::isUnfinishedImport(versionDir)) {
                     if (warnings != nullptr) {
+                        const bool isNamed = InstanceFiles::isUnfinishedNamedInstall(versionDir);
                         warnings->append(
-                            VersionManager::tr("目录 %1 中的整合包尚未导入完成，缺少客户端 JAR，暂不显示在启动列表中。使用相同名称重新导入可延续下载。")
-                                .arg(versionDir));
+                            isNamed
+                                ? VersionManager::tr("目录 %1 中的实例尚未安装完成，暂不显示在启动列表中。使用相同名称重新安装可延续下载。")
+                                      .arg(versionDir)
+                                : VersionManager::tr("目录 %1 中的整合包尚未导入完成，暂不显示在启动列表中。使用相同名称重新导入可延续下载。")
+                                      .arg(versionDir));
                     }
                     continue;
                 }
@@ -2099,37 +2103,54 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
             return;
         }
 
-        versionJsons[versionId] = versionJson;
-
-        // 纯原版的整合包那一条：这次取 json 是**导入流程自己要的**，不是用户在下载这个
-        // 版本。和上面加载器那段同一个理由 —— 发 versionDetailsFetched 出去，界面会当成
-        // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。
+        // 纯原版或带启动补丁的整合包：这次取 json 是导入流程自己要的，仅存内存，不写入 versions/<mc>/。
         if (m_modpackInstall.active() &&
             m_modpackInstall.phase == ModpackInstall::Phase::WaitingParentJson &&
             versionId == m_modpackInstall.pack.gameVersion) {
-            // 纯原版包的父版本就是原版那一份 —— 实例 json 的 inheritsFrom 指它。
             m_modpackInstall.loaderId = versionId;
+            m_modpackInstall.vanillaJson = versionJson;
+            if (!m_modpackInstall.pack.patchedRuntime.isEmpty()) {
+                // patchedRuntime 包不走普通原版文件下载：直接进入 startModpackFiles()，
+                // 用内存中的 vanillaJson 校验官方客户端 SHA-1，并将客户端与专用库下到实例目录。
+                deferNextStep([this] { startModpackFiles(); });
+                return;
+            }
             m_modpackInstall.phase = ModpackInstall::Phase::WaitingParentFiles;
-            deferNextStep([this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferNextStep([this, versionJson] {
+                if (!m_modpackInstall.active() ||
+                    m_modpackInstall.phase != ModpackInstall::Phase::WaitingParentFiles) {
+                    return;
+                }
+                QString startErr;
+                if (!startFlatVanillaFiles(versionJson, m_modpackInstall.pack.gameVersion,
+                                           m_modpackInstall.instanceId,
+                                           AppPaths::versionDir(m_modpackInstall.instanceId),
+                                           &startErr)) {
+                    failModpackImport(startErr);
+                }
             });
             return;
         }
 
-        // "装一个带名字的实例"里**纯原版**那一条：父版本就是原版自己，这里接手去下它的
-        // 文件。理由同上（不能发 versionDetailsFetched）。
-        //
-        // NOTE: 父版本是**加载器**的那一条永远走不到这里 —— 那整段在 m_loaderInstall 里跑，
-        // 上面的加载器分支先认领了（那时 m_namedInstance.parentId 还空着，是装完才填的）。
+        // 命名纯原版实例：原版 json 仅存内存，客户端 JAR 直接下到 versions/<instanceId>/<instanceId>.jar。
         if (m_namedInstance.active() &&
             m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
-            versionId == m_namedInstance.parentId) {
+            versionId == m_namedInstance.gameVersion) {
+            m_namedInstance.vanillaJson = versionJson;
             m_namedInstance.phase = NamedInstance::Phase::WaitingParentFiles;
-            deferNamedStep(NamedInstance::Phase::WaitingParentFiles, [this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferNamedStep(NamedInstance::Phase::WaitingParentFiles, [this, versionJson] {
+                QString startErr;
+                if (!startFlatVanillaFiles(versionJson, m_namedInstance.gameVersion,
+                                           m_namedInstance.instanceId,
+                                           AppPaths::versionDir(m_namedInstance.instanceId),
+                                           &startErr)) {
+                    failNamedInstance(startErr);
+                }
             });
             return;
         }
+
+        versionJsons[versionId] = versionJson;
 
         emit versionDetailsFetched(versionId, versionJson);
         return;
@@ -2169,7 +2190,7 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
     // json，由上面那一小段转给 failLoaderInstall()。
     if (m_namedInstance.active() &&
         m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
-        pending == m_namedInstance.parentId) {
+        pending == m_namedInstance.gameVersion) {
         failNamedInstance(tr("无法获取原版 %1 的版本信息，安装已取消。请检查网络后重试。")
                               .arg(pending));
         return;
@@ -2455,8 +2476,20 @@ void VersionManager::onAllDownloadsFinished(bool success) {
                                       .arg(m_modpackInstall.pack.gameVersion, message));
                 return;
             }
+            const QString id = m_modpackInstall.instanceId;
+            const QString gameVersion = m_modpackInstall.pack.gameVersion;
+            const QJsonObject flatJson =
+                VersionInheritance::flatten(QJsonObject(), m_modpackInstall.vanillaJson, id, gameVersion);
+            QString writeErr;
+            if (!writeVersionJson(id, AppPaths::versionDir(id), flatJson, &writeErr)) {
+                failModpackImport(tr("无法将版本文件保存到 %1：%2\n\n导入未完成，请修复目录权限后重试。")
+                                      .arg(AppPaths::versionDir(id), writeErr));
+                return;
+            }
+            versionJsons[id] = flatJson;
+            mergedVersionJsons.remove(id);
             emit modpackImportMessage(tr("原版 %1 已就绪，正在下载整合包文件…")
-                                          .arg(m_modpackInstall.pack.gameVersion));
+                                          .arg(gameVersion));
             // 这一批是从"上一批下完"的信号栈里起来的：排到下一轮（理由同上）。
             deferNextStep([this] { startModpackFiles(); });
             return;
@@ -2483,9 +2516,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
         }
     }
 
-    // 带名字的实例（纯原版那一条）下完了：写实例那份薄 json、发终态。
-    // 排在加载器那一段之后 —— 父版本是加载器时这一段压根不参与（那整件事在
-    // m_loaderInstall 里跑，收尾在 finishLoaderInstall()）。这里只管纯原版。
+    // 命名纯原版实例下载完成：写扁平 json、写 wtfml.meta、移除 wtfml.importing 并发终态。
     if (m_namedInstance.active() &&
         m_namedInstance.phase == NamedInstance::Phase::WaitingParentFiles) {
         if (!success) {
@@ -2493,9 +2524,8 @@ void VersionManager::onAllDownloadsFinished(bool success) {
             return;
         }
         // 这一批是从"上一批下完"的信号栈里起来的：排到下一轮（理由同上面几处）。
-        const QString parentId = m_namedInstance.parentId;
         deferNamedStep(NamedInstance::Phase::WaitingParentFiles,
-                       [this, parentId, message] { finishNamedInstance(parentId, message); });
+                       [this, message] { finishNamedInstance(QString(), QString(), message); });
         return;
     }
 

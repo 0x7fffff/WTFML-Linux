@@ -269,6 +269,20 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
             check(!InstanceFiles::isUnfinishedImport(kNoParent),
                   "AA8 json 不声明父版本的不算半成品");
 
+            // ③b 未完成的普通命名安装（kind == "named"）：isUnfinishedImport() 拦启动，
+            // 但整合包导入的 checkImportTargetName() 必须判 Taken，不能把命名安装当成整合包续装。
+            const QString kNamedHalf = QStringLiteral("半成品-命名安装");
+            versionsDir.mkpath(kNamedHalf);
+            writeFileAt(InstanceFiles::importMarkerPath(kNamedHalf),
+                        QByteArrayLiteral("{\"attempt\":\"named-1\",\"kind\":\"named\","
+                                          "\"startedAt\":\"2026-01-01T00:00:00Z\",\"gameVersion\":\"1.20.1\"}"));
+            check(InstanceFiles::isUnfinishedImport(kNamedHalf) &&
+                      InstanceFiles::isUnfinishedNamedInstall(kNamedHalf),
+                  "AA8 未完成命名安装标记被识别为未完成且 kind 为 named");
+            check(InstanceFiles::checkImportTargetName(kNamedHalf, &problem) ==
+                      InstanceFiles::ImportNameVerdict::Taken,
+                  "AA8 整合包导入不把未完成命名安装当作可续装整合包", problem);
+
             // ④ 名字本身就不合法的那条路**不查盘**：`..` 这种名字拼出来的路径不可信，
             // 拿它去盘上问"是不是半成品"没有意义。
             check(InstanceFiles::checkImportTargetName(QStringLiteral(".."), &problem) ==
@@ -313,7 +327,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
             }
 
             // 收拾：这一节造的那几个目录一个都不留（AA 收尾要数目录个数）。
-            for (const QString &id : {kHalf, kDone, kJar, kNoParent}) {
+            for (const QString &id : {kHalf, kDone, kJar, kNoParent, kNamedHalf}) {
                 check(QDir(versionsDir.filePath(id)).removeRecursively(),
                       QStringLiteral("AA8 收尾：清理干净 ") + id);
             }
@@ -891,6 +905,21 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                           !g_modalText.contains(QStringLiteral("整合包「2.4.8」")),
                       "#145 AA18 完成弹窗正文显示「Sodium Plus」而非「整合包「2.4.8」」",
                       g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                check(!QDir(versionsDir.filePath(QStringLiteral("1.99.145"))).exists() &&
+                          QFileInfo::exists(versionsDir.filePath(
+                              kPackInstanceId + QLatin1Char('/') + kPackInstanceId + QStringLiteral(".jar"))),
+                      "AA18 整合包单目录输出：不新建原版 1.99.145 目录，实例目录内含同名客户端 JAR");
+                QFile packJsonFile(versionsDir.filePath(
+                    kPackInstanceId + QLatin1Char('/') + kPackInstanceId + QStringLiteral(".json")));
+                const QJsonObject packJson =
+                    packJsonFile.open(QIODevice::ReadOnly)
+                        ? QJsonDocument::fromJson(packJsonFile.readAll()).object()
+                        : QJsonObject();
+                packJsonFile.close();
+                check(packJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.145") &&
+                          !packJson.contains(QStringLiteral("inheritsFrom")) &&
+                          !packJson.contains(QStringLiteral("jar")),
+                      "AA18 整合包实例 JSON 扁平完整（含 clientVersion，无 inheritsFrom/jar）");
             }
 
             if (OverlayHost *overlay = window.ui()->overlay()) {

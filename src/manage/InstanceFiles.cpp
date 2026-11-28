@@ -283,6 +283,27 @@ QString importMarkerFingerprint(const QString &id) {
     return doc.object().value(QStringLiteral("manifestSha256")).toString();
 }
 
+QString importMarkerKind(const QString &id) {
+    QFile marker(importMarkerPath(id));
+    if (!marker.exists()) {
+        return QString();
+    }
+    if (!marker.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("modpack");
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(marker.readAll());
+    if (doc.isObject() &&
+        doc.object().value(QStringLiteral("kind")).toString() == QLatin1String("named")) {
+        return QStringLiteral("named");
+    }
+    return QStringLiteral("modpack");
+}
+
+bool isUnfinishedNamedInstall(const QString &id) {
+    return QFileInfo(AppPaths::versionDir(id)).isDir() &&
+           importMarkerKind(id) == QLatin1String("named");
+}
+
 ImportNameVerdict checkImportTargetName(const QString &rawName, QString *problemOut,
                                         const QString &manifestFingerprint) {
     const QString problem = validateRenameTarget(rawName, QString());
@@ -302,6 +323,15 @@ ImportNameVerdict checkImportTargetName(const QString &rawName, QString *problem
     }
     const QString name = rawName.trimmed();
     if (isUnfinishedImport(name)) {
+        if (importMarkerKind(name) == QLatin1String("named")) {
+            if (problemOut != nullptr) {
+                *problemOut = QCoreApplication::translate(
+                    "InstanceFiles",
+                    "「%1」中有未完成的实例安装记录，请更换名称，或先在安装页完成原安装。")
+                    .arg(name);
+            }
+            return ImportNameVerdict::Taken;
+        }
         // 同名还不够，得是**同一个包**。上一次那趟把清单指纹写在了标记里；
         // 这一趟的指纹和它对不上时不能接着下 —— 两个包的文件会混进一个目录（见 .hpp）。
         // 任何一侧认不出指纹（老标记 / 调用方没给）就照旧放行，宁可少拦一次也不锁死

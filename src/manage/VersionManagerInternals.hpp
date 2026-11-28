@@ -584,4 +584,70 @@ inline bool reuseLocalClientJarByCopy(const QJsonObject &vanillaJson, const QStr
     return copyFileReplacing(found, destJarPath);
 }
 
+/// 原子写入未完成标记 `<实例目录>/wtfml.importing`（整合包导入与命名安装共用）。
+inline bool writeImportMarker(const QString &versionId, const QString &kind,
+                              const QString &manifestFingerprint, const QString &gameVersion,
+                              const QString &loaderName, QString *errorOut) {
+    const QString dir = AppPaths::versionDir(versionId);
+    if (!QDir().mkpath(dir)) {
+        if (errorOut != nullptr) {
+            *errorOut = QObject::tr("无法创建实例目录 %1。").arg(dir);
+        }
+        return false;
+    }
+    QJsonObject markerJson;
+    markerJson[QStringLiteral("attempt")] = newInstanceId();
+    markerJson[QStringLiteral("kind")] = kind;
+    markerJson[QStringLiteral("startedAt")] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    if (!manifestFingerprint.isEmpty()) {
+        markerJson[QStringLiteral("manifestSha256")] = manifestFingerprint;
+    }
+    if (!gameVersion.isEmpty()) {
+        markerJson[QStringLiteral("gameVersion")] = gameVersion;
+    }
+    if (!loaderName.isEmpty()) {
+        markerJson[QStringLiteral("loader")] = loaderName;
+    }
+    const QByteArray markerBytes = QJsonDocument(markerJson).toJson(QJsonDocument::Compact);
+    QSaveFile marker(dir + QStringLiteral("/wtfml.importing"));
+    if (!marker.open(QIODevice::WriteOnly) || marker.write(markerBytes) != markerBytes.size() ||
+        !marker.commit()) {
+        if (errorOut != nullptr) {
+            *errorOut = marker.errorString();
+        }
+        return false;
+    }
+    return true;
+}
+
+/// 判断实例目录名是否为安装页自动生成的默认名（与 VersionDisplay::formatInstanceListRow 同一口径）。
+/// 默认名不写 `wtfml.meta` 的 `name` 字段，避免 `formatVersionName()` 拼出重复段；自定义名才写 `name`。
+inline bool isDefaultInstanceDirName(const QString &id, const QString &gameVersion,
+                                     const QString &loaderName, const QString &loaderVersion) {
+    static const QRegularExpression separators(QStringLiteral("[ _-]+"));
+    const auto normalized = [](QString text) {
+        return text.simplified().replace(separators, QStringLiteral("-")).toCaseFolded();
+    };
+    const QString folder = normalized(id);
+    const QString version = normalized(gameVersion);
+    if (folder.isEmpty() || version.isEmpty()) {
+        return false;
+    }
+    if (loaderName.isEmpty()) {
+        return folder == version;
+    }
+    const QString loader = loaderName.simplified();
+    const QString loaderVer = loaderVersion.simplified();
+    const QString loaderText = loaderVer.isEmpty() ? loader : loader + QLatin1Char(' ') + loaderVer;
+    const QString versionWithLoader = normalized(gameVersion + QLatin1Char('-') + loader);
+    const QString versionWithLoaderBuild = normalized(gameVersion + QLatin1Char('-') + loaderText);
+    const bool shortOptiFineId =
+        loader.compare(QLatin1String("OptiFine"), Qt::CaseInsensitive) == 0 &&
+        loaderVer.startsWith(QLatin1String("HD_U_"), Qt::CaseInsensitive) &&
+        folder == normalized(gameVersion + QLatin1Char('-') + loader + QLatin1Char('-') +
+                             loaderVer.mid(5));
+    return folder == version || folder == versionWithLoader || folder == versionWithLoaderBuild ||
+           shortOptiFineId;
+}
+
 }  // namespace VersionManagerInternals

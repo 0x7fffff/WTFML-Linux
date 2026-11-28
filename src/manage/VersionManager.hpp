@@ -1564,7 +1564,8 @@ private:
         qint64 archiveSize = -1;
         qint64 archiveModifiedMs = 0;
         QString instanceId; ///< 落地的实例名（= versions/<id> 那个目录名）
-        QString loaderId;   ///< 实例的父版本：加载器那个目录（纯原版包就是原版号）
+        QString loaderId;   ///< 兼容字段：加载器或原版标识
+        QJsonObject vanillaJson; ///< 纯原版或 patchedRuntime 包在内存中持有的原版 version.json
         ModpackImport::Pack pack;
         /// 这个包那份清单的指纹（`InstanceFiles::importManifestFingerprint()`）。
         /// 落进 `wtfml.importing` 标记：同名的下一次导入靠它认"是不是同一个包"。
@@ -1611,20 +1612,25 @@ private:
         };
 
         Phase phase = Phase::Idle;
-        QString instanceId;  ///< 用户起的名字 = `versions/<id>` 那个目录名
-        QString parentId;    ///< 实例薄 json 的 `inheritsFrom`
+        QString instanceId;     ///< 用户起的名字 = `versions/<id>` 那个目录名
+        QString gameVersion;    ///< 基于的原版游戏版本号
+        QString parentId;       ///< 兼容字段：原版号或加载器标识
+        QString loaderName;     ///< 加载器显示名（纯原版为空）
+        QString loaderVersion;  ///< 加载器版本号（纯原版为空）
+        QJsonObject vanillaJson; ///< 纯原版命名安装仅保存在内存的原版 version.json
 
         bool active() const { return phase != Phase::Idle; }
         void reset() { *this = NamedInstance(); }
     };
 
-    /// 写实例自己那份薄 json。`instanceId == parentId` 时**什么都不做** —— 那一支就是
-    /// "用户没改名字、装的就是原版本身"，不该在旁边多出一个同名的目录（那是同一个目录）。
-    /// @return 写成功、或者本来就不需要写 → true；写失败 → false，**此时失败终态已经发过了**
-    /// （调用方只能退出，不能再发一个信号）。
-    bool writeNamedInstanceJson();
-    /// 成功收尾：写薄 json + 发**唯一**那个终态信号（成功）。id 报的是用户的实例名。
-    void finishNamedInstance(const QString &parentId, const QString &parentMessage);
+    /// 纯原版（命名安装或整合包）直接往目标实例目录下载客户端 JAR + 共享运行库 + 共享资源，
+    /// 不向 `versions/<gameVersion>/` 写文件。
+    bool startFlatVanillaFiles(const QJsonObject &vanillaJson, const QString &gameVersion,
+                               const QString &targetId, const QString &targetDir,
+                               QString *errorOut);
+    /// 成功收尾：写扁平 json（纯原版）、写 wtfml.meta、摘掉 wtfml.importing 并发唯一终态信号。
+    void finishNamedInstance(const QString &loaderName, const QString &loaderVersion,
+                             const QString &summaryMessage);
     /// 失败收尾：清状态 + 发终态信号。加载器那条路上失败由 failLoaderInstall() 接手。
     void failNamedInstance(const QString &reason);
 

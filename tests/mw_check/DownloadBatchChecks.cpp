@@ -672,6 +672,101 @@ int runDownloadBatchChecks(QApplication &app) {
         expect(wait([&] { return terminals == 1; }) && succeeded && manager.installedVersions().contains("named-complete") &&
             !InstanceFiles::isUnfinishedImport("named-complete") && QFileInfo::exists(AppPaths::versionMetaPath("named-complete")),
             "completed named aliases publish their instance identity and are not mistaken for interrupted imports");
+        {
+            const QString namedDir = AppPaths::versionDir(QStringLiteral("named-complete"));
+            const QJsonObject flatJson =
+                QJsonDocument::fromJson(read(namedDir + QStringLiteral("/named-complete.json"))).object();
+            const QJsonObject metaObj =
+                QJsonDocument::fromJson(read(AppPaths::versionMetaPath(QStringLiteral("named-complete")))).object();
+            expect(QFileInfo::exists(namedDir + QStringLiteral("/named-complete.jar")) &&
+                       flatJson.value(QStringLiteral("id")).toString() == QStringLiteral("named-complete") &&
+                       flatJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("core-test") &&
+                       !flatJson.contains(QStringLiteral("inheritsFrom")) &&
+                       !flatJson.contains(QStringLiteral("jar")) &&
+                       metaObj.value(QStringLiteral("name")).toString() == QStringLiteral("named-complete") &&
+                       metaObj.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test"),
+                   "named vanilla installation produces a flat single-folder instance with client JAR and custom display name");
+        }
+        {
+            // 中途中断的命名安装：留下 wtfml.importing（kind=named）+ 已下载好的客户端 JAR。
+            // 用原参数重跑 installNamedVanilla 应认出自身未完成目录、按 SHA-1 复用 JAR 且不报冲突，
+            // 装完后 versions/ 下仍只有这一个目录，不产生 core-test/ 中间目录。
+            const auto resumeRoot = fixture.filePath("named-resume-root");
+            QDir().mkpath(resumeRoot);
+            AppPaths::setMinecraftDir(resumeRoot);
+            const QString resumeId = QStringLiteral("named-resume");
+            const QString resumeDir = AppPaths::versionDir(resumeId);
+            QDir().mkpath(resumeDir);
+            expect(write(InstanceFiles::importMarkerPath(resumeId),
+                         QByteArrayLiteral("{\"attempt\":\"interrupted-named\",\"kind\":\"named\","
+                                           "\"startedAt\":\"2026-01-01T00:00:00Z\",\"gameVersion\":\"core-test\"}")),
+                   "interrupted named install marker fixture written");
+            expect(write(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".jar"), payload),
+                   "pre-downloaded client JAR fixture written for SHA-1 reuse");
+
+            VersionManager resumeManager;
+            resumeManager.downloads()->setSegmentedDownloadEnabled(false);
+            resumeManager.downloads()->setUseMirror(false);
+            resumeManager.downloads()->setVersionManifestUrlOverride(
+                QString(url).replace("/file?", "/named-manifest?"));
+            resumeManager.downloads()->fetchVersionManifest();
+            expect(wait([&] { return !resumeManager.downloads()->getAvailableVersions().isEmpty(); }),
+                   "named resume metadata manifest loaded");
+            expect(InstanceFiles::isUnfinishedImport(resumeId) &&
+                       InstanceFiles::isUnfinishedNamedInstall(resumeId) &&
+                       !resumeManager.installedVersions().contains(resumeId) &&
+                       InstanceFiles::checkImportTargetName(resumeId) == InstanceFiles::ImportNameVerdict::Taken,
+                   "interrupted named install is hidden from installed list and rejected by modpack resume");
+
+            int resumeTerminals = 0;
+            bool resumeOk = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != resumeId) return;
+                    ++resumeTerminals;
+                    resumeOk = ok;
+                });
+            const int requestsBeforeResume = requests;
+            resumeManager.installNamedVanilla(resumeId, QStringLiteral("core-test"));
+            expect(wait([&] { return resumeTerminals == 1; }) && resumeOk,
+                   "re-running installNamedVanilla with original parameters finishes interrupted named install");
+            const QStringList resumeDirs =
+                QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+            const QJsonObject resumedJson =
+                QJsonDocument::fromJson(read(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".json"))).object();
+            expect(!InstanceFiles::isUnfinishedImport(resumeId) &&
+                       !QFileInfo::exists(InstanceFiles::importMarkerPath(resumeId)) &&
+                       resumeManager.installedVersions().contains(resumeId) &&
+                       resumeDirs == QStringList{resumeId} &&
+                       !QDir(AppPaths::versionDir(QStringLiteral("core-test"))).exists() &&
+                       read(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".jar")) == payload &&
+                       resumedJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("core-test") &&
+                       !resumedJson.contains(QStringLiteral("inheritsFrom")) &&
+                       requests == requestsBeforeResume + 1,
+                   "resumed named install reuses existing JAR by SHA-1, clears marker, and leaves only one folder under versions/");
+
+            // 默认名（instanceId == gameVersion）安装不写 wtfml.meta.name，避免显示名重复。
+            int defaultTerminals = 0;
+            bool defaultOk = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != QStringLiteral("core-test")) return;
+                    ++defaultTerminals;
+                    defaultOk = ok;
+                });
+            resumeManager.installNamedVanilla(QStringLiteral("core-test"), QStringLiteral("core-test"));
+            expect(wait([&] { return defaultTerminals == 1; }) && defaultOk,
+                   "default-named vanilla install succeeds");
+            const QJsonObject defaultMeta =
+                QJsonDocument::fromJson(read(AppPaths::versionMetaPath(QStringLiteral("core-test")))).object();
+            expect(!defaultMeta.contains(QStringLiteral("name")) &&
+                       defaultMeta.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test") &&
+                       VersionManager::formatVersionName(resumeManager.displayParts(QStringLiteral("core-test"))) ==
+                           QStringLiteral("core-test"),
+                   "default-named instance omits wtfml.meta name field so display name does not duplicate");
+
+            AppPaths::setMinecraftDir(root);
+        }
         id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("取消已暂停资源"));
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "cancelled",
             {{url, "cancelled.bin", sha1, payload.size(), {}}}) && controller.pause(id), "resource cancellation fixture pauses");
