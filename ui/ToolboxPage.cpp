@@ -947,8 +947,10 @@ public:
         f.setWeight(QFont::Medium);
         p->setFont(f);
         p->setPen(ink);
-        p->drawText(QRect(r.left() + 40, r.top(), r.width() - 52, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                    index.data(Qt::DisplayRole).toString());
+        // #166：浮层定宽 236，放不下的工具名带省略号，不硬切。
+        const QRect textRect(r.left() + 40, r.top(), r.width() - 52, r.height());
+        p->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+                    p->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, textRect.width()));
         p->restore();
     }
 };

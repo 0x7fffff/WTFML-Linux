@@ -454,7 +454,8 @@ public:
         : QStyledItemDelegate(parent), m_combo(combo) {}
 
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        const QFontMetrics metrics(Theme::textFont(option.font, Theme::TextRole::Body));
+        // 量宽用画字那块设备的度量（paint 里按 painter 的度量省略），两边不各算各的。
+        const QFontMetrics metrics(Theme::textFont(option.font, Theme::TextRole::Body), option.widget);
         const int textWidth = metrics.horizontalAdvance(index.data(Qt::DisplayRole).toString());
         return QSize(textWidth + 2 * kItemTextInset, kRowHeight);
     }
@@ -464,7 +465,13 @@ public:
         const Theme::Tokens tokens = Theme::tokens();
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
-        const QRect box = option.rect.adjusted(4, 1, -4, -1);  // 项之间留 2px：紧凑，但两块高亮不粘成一条
+        // #166：QListView 不把项压得比它要的窄 —— 屏幕放不下、弹层收窄时项会伸出视口。
+        // 按看得见的那一截画（高亮底收在视口里、字带省略号），不让视口边把字硬切掉。
+        QRect row = option.rect;
+        if (const auto *view = qobject_cast<const QAbstractItemView *>(option.widget)) {
+            row.setRight(qMin(row.right(), view->viewport()->rect().right()));
+        }
+        const QRect box = row.adjusted(4, 1, -4, -1);  // 项之间留 2px：紧凑，但两块高亮不粘成一条
         const bool selected = (option.state & QStyle::State_Selected) != 0;
         const bool hover = (option.state & QStyle::State_MouseOver) != 0;
         // ★ 下拉弹层里 Qt 让"选中"跟着鼠标 / ↑↓ 走，所以 State_Selected 是"指着的那一项"，
@@ -481,8 +488,10 @@ public:
         }
         painter->setFont(Theme::textFont(option.font, Theme::TextRole::Body));
         painter->setPen(current ? option.palette.color(QPalette::Link) : tokens.text);
-        painter->drawText(box.adjusted(8, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                          index.data(Qt::DisplayRole).toString());
+        const QRect textRect = box.adjusted(8, 0, -8, 0);
+        painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+                          painter->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(),
+                                                            Qt::ElideRight, textRect.width()));
         painter->restore();
     }
 
@@ -716,16 +725,25 @@ private:
             }
         }
         // 宽度：弹层是 Qt 按**外面那个下拉框**的宽摆的（它不看项有多宽），而项的文字左右
-        // 各让出 12px、弹层自己还有 6px 内边距 —— 一行放不下的时候就切字（不带省略号）。
-        // 这里按最宽那一项把弹层撑开，屏幕放不下才收。
+        // 各让出 12px、弹层自己还有 6px 内边距 —— 一行放不下的时候就切字。
+        // 这里按最宽那一项把弹层撑开，屏幕放不下才收（收窄后由 PopupItemDelegate 画省略号）。
+        //
+        // #166：视口两侧让出去的宽度（视图边框、竖条）不能靠猜。原来只在"项数多于可见行"时才
+        // 补竖条宽，可竖条按 AsNeeded 由 Qt 排队显隐（滚动范围一变隔一拍才露 / 藏），露着的时候
+        // 宽度里没算它；视图边框也没算。现在先把竖条去留钉死，再按视图实际让出来的宽补上。
+        const bool scrolls = visible > m_view->height() / kRowHeight;
+        m_view->setVerticalScrollBarPolicy(scrolls ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
         int width = qMax(m_popup->width(), anchor.width());  // 至少和框一样宽
         const int widestItem = m_view->sizeHintForColumn(0);
         if (widestItem > 0) {
-            const auto *frame = qobject_cast<QFrame *>(m_popup.data());
-            const int frameWidth = frame != nullptr ? 2 * frame->frameWidth() : 0;
-            const int scrollWidth = visible > m_view->height() / kRowHeight
-                ? m_view->verticalScrollBar()->sizeHint().width() : 0;
-            width = qMax(width, widestItem + 2 * kPopupPadding + frameWidth + scrollWidth);
+            const int outside = m_popup->width() - m_view->width();  // 容器边框 + 内边距
+            // 竖条的样式表宽度要等它头一回露面才挂上（Theme 的 ScrollBarStyler），按规格的粗细兜底。
+            const int barWidth = scrolls ? qMax(m_view->verticalScrollBar()->sizeHint().width(),
+                                                Theme::scrollBarThickness())
+                                         : 0;
+            const int inside = qMax(m_view->width() - m_view->viewport()->width(),
+                                    2 * m_view->frameWidth() + barWidth);
+            width = qMax(width, widestItem + outside + inside);
         }
         if (available.isValid()) width = qMin(width, available.width());
         if (m_popup->height() != height || m_popup->width() != width) {
@@ -914,6 +932,14 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         const QEvent::Type type = event->type();
+        if (type == QEvent::Resize) {
+            // 补全列表每次过滤 Qt 都会按输入框的宽重设一遍几何：跟着再撑一次。
+            if (auto *list = qobject_cast<QAbstractItemView *>(watched);
+                list != nullptr && list->property("wtfmlPopupList").toBool()) {
+                fitListWidthLater(list);
+            }
+            return false;
+        }
         if (type != QEvent::Polish && type != QEvent::Show && type != QEvent::Paint) {
             return false;
         }
@@ -943,12 +969,38 @@ protected:
             Popups::preparePopup(popup);
         } else if (type == QEvent::Show) {
             fadeIn(popup, kPopupFadeMs, 4);
+            if (qobject_cast<QMenu *>(watched) == nullptr) {
+                fitListWidthLater(static_cast<QAbstractItemView *>(popup));
+            }
         } else {
             QPainter painter(popup);
             painter.setRenderHint(QPainter::Antialiasing, true);
             Popups::paintSurface(painter, QRectF(popup->rect()), kPopupRadius);
         }
         return false;
+    }
+
+private:
+    /// #166：补全列表和下拉弹层同一个毛病 —— QCompleter 按输入框的宽摆列表，项里文字又左右
+    /// 各让 12px，长项就被切。按最长那一项撑开，屏幕放不下才收（收了由代理画省略号），
+    /// 右缘出屏就整块往左让。排到下一拍做：Resize 送到这里时视口还没跟着摆好，量不准。
+    static void fitListWidthLater(QAbstractItemView *list) {
+        QTimer::singleShot(0, list, [list] {
+            const int widest = list->sizeHintForColumn(0);
+            if (!list->isVisible() || widest <= 0) return;
+            // 竖条是排队显隐的：还没露的先把它的宽留出来，宁可宽几像素也不切字。
+            const QScrollBar *bar = list->verticalScrollBar();
+            const int barWidth = bar != nullptr && !bar->isVisible() ? bar->sizeHint().width() : 0;
+            QRect geometry = list->geometry();
+            geometry.setWidth(qMax(geometry.width(),
+                                   widest + list->width() - list->viewport()->width() + barWidth));
+            if (const QScreen *screen = list->screen()) {
+                const QRect available = screen->availableGeometry();
+                geometry.setWidth(qMin(geometry.width(), available.width()));
+                if (geometry.right() > available.right()) geometry.moveRight(available.right());
+            }
+            if (geometry != list->geometry()) list->setGeometry(geometry);
+        });
     }
 };
 
