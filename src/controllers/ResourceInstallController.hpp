@@ -52,6 +52,7 @@
 
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "manage/VersionManager.hpp"
 #include "tasks/TaskId.hpp"
 #include "tasks/TaskSnapshot.hpp"
 
@@ -65,6 +66,11 @@ public:
     void install(ResourceCatalog::Kind kind, QString displayTitle,
                  ResourceCatalog::VersionEntry version, ResourceCatalog::Source source,
                  const QString &projectIconId = {});
+
+    /// 验证用（#355）：跳过选落点、前置检查与加载器提示，把这一批文件直接按资源下载排进
+    /// 共享下载器队列。开始时走的是和正式入口同一条 `startQueuedDownload()`。
+    bool enqueueFilesForTest(const QString &directory, const QString &label,
+                             const QList<VersionManager::ResourceFile> &files);
 
     struct SourceModUpdates {
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;

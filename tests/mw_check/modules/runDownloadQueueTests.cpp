@@ -1,0 +1,500 @@
+// T45. 共享下载器排队与「暂停后让位」（#355）的真窗口验证。
+//
+// 整段只用本机夹具：版本清单、版本 json、库与客户端 jar、资源文件、整合包里的模组都由
+// `QueueFixtureServer` 回；`/hold/...` 那几个路径在 `stall` 为真时只回头部和一个字节、
+// 连接挂着不放，批次就停在半路上，可以从任务中心那条路暂停。
+//
+// 让位的三条（资源批次、命名安装、整合包；加载器的文件阶段在 DownloadBatchChecks 里）都断言
+// 同一组事：让位时一个框都不弹、那一行保持「已暂停」、排在后面的任务跑完、下载器随后不忙；
+// 继续后重新排队跑完，已经下好的文件不再请求。
+#include "Support.hpp"
+#include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
+#include "controllers/InstallPageController.hpp"
+#include "controllers/ResourceInstallController.hpp"
+
+#include <QCryptographicHash>
+
+namespace {
+
+QString sha1Of(const QByteArray &bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+}
+
+QByteArray readAllOf(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// 本机夹具。按路径数请求次数（「继续时已下好的文件跳过」就看它）。
+class QueueFixtureServer {
+public:
+    bool start() {
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] { acceptPending(); });
+        return m_server.listen(QHostAddress::LocalHost, 0);
+    }
+    QString url(const QString &path) const {
+        return QStringLiteral("http://127.0.0.1:%1%2").arg(m_server.serverPort()).arg(path);
+    }
+    void setBody(const QString &path, const QByteArray &body) { m_bodies.insert(path, body); }
+    int hits(const QString &path) const { return m_hits.value(path); }
+    void setStall(bool stall) { m_stall = stall; }
+
+private:
+    void acceptPending() {
+        while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { respond(socket); });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        }
+    }
+    void respond(QTcpSocket *socket) {
+        const QByteArray input = socket->property("input").toByteArray() + socket->readAll();
+        socket->setProperty("input", input);
+        if (!input.contains("\r\n\r\n") || socket->property("sent").toBool()) return;
+        socket->setProperty("sent", true);
+        const QString path =
+            QString::fromLatin1(input.split(' ').value(1)).section(QLatin1Char('?'), 0, 0);
+        m_hits[path] += 1;
+        const QByteArray body = m_bodies.value(path);
+        const QByteArray head = QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Length: ") +
+                                QByteArray::number(body.size());
+        if (m_stall && path.startsWith(QStringLiteral("/hold/"))) {
+            socket->write(head + QByteArrayLiteral("\r\n\r\n") + body.left(1));
+            return;
+        }
+        socket->write(head + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body);
+        socket->disconnectFromHost();
+    }
+
+    QTcpServer m_server;
+    QHash<QString, QByteArray> m_bodies;
+    QHash<QString, int> m_hits;
+    bool m_stall = true;
+};
+
+/// 一直开着的答题器：确认类（命名、开始导入）点第一颗，其余（完成 / 失败的报信）不选直接
+/// 收掉。每一条都记下来：「让位时有没有冒出框」就数它。
+class QueuePromptWatcher {
+public:
+    QueuePromptWatcher(QObject *context, QStringList accept) : m_accept(std::move(accept)) {
+        QObject::connect(&m_timer, &QTimer::timeout, context, [this] {
+            InlineMessageBox *box = currentPrompt();
+            if (box == nullptr) return;
+            recordPrompt(box);
+            const QString title = g_modalTitle;
+            m_shown.append(title);
+            clickPromptButton(m_accept.contains(title) ? 0 : 99);
+        });
+        m_timer.start(20);
+    }
+    qsizetype count() const { return m_shown.size(); }
+    QStringList since(qsizetype from) const { return m_shown.mid(from); }
+
+private:
+    QStringList m_accept;
+    QStringList m_shown;
+    QTimer m_timer;
+};
+
+}  // namespace
+
+void runDownloadQueueTests() {
+    const QString originalDir = AppPaths::minecraftDir();
+    QTemporaryDir sandboxRoot;
+    check(sandboxRoot.isValid(), "T45.0 临时数据根目录建出来了");
+    if (!sandboxRoot.isValid()) return;
+    const QString root = sandboxRoot.path();
+
+    QSettings sandbox;
+    const QVariant foldersBefore = sandbox.value(QStringLiteral("Launcher/Folders"));
+    const QVariant currentBefore = sandbox.value(QStringLiteral("Launcher/CurrentFolder"));
+    const QVariant sourceBefore = sandbox.value(QStringLiteral("Download/Source"));
+    sandbox.setValue(QStringLiteral("Launcher/Folders"), QStringList({root}));
+    sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), root);
+    sandbox.setValue(QStringLiteral("Download/Source"),
+                     LauncherSettings::downloadSourceKey(DownloadSource::Official));
+    sandbox.sync();
+    AppPaths::setMinecraftDir(root);
+    QDir().mkpath(AppPaths::versionsDir());
+
+    {
+        MainWindow window;
+        window.show();
+        QApplication::processEvents();
+        auto *activity = window.findChild<ActivityCenterController *>();
+        auto *queue = window.findChild<DownloadQueueController *>();
+        auto *batches = window.findChild<DownloadBatchController *>();
+        auto *versions = window.findChild<VersionManager *>();
+        auto *installPage = window.findChild<InstallPageController *>();
+        auto *installer = window.findChild<ResourceInstallController *>();
+        QListWidget *folders = window.ui()->getFolderList();
+        const bool wired = activity != nullptr && queue != nullptr && batches != nullptr && versions != nullptr &&
+                           installPage != nullptr && installer != nullptr && folders != nullptr;
+        check(wired, "T45.0 任务中心、下载队列、恢复控制器、数据层、安装页、资源安装、游戏文件夹列表都找得到");
+        QueueFixtureServer server;
+        const bool serving = wired && server.start();
+        check(serving, "T45.0 本机夹具起来了");
+        if (serving) {
+            Tasks::TaskManager *tasks = activity->tasks();
+            DownloadManager *downloads = versions->downloads();
+            downloads->setSegmentedDownloadEnabled(false);
+            versions->setUseMirror(false);
+            const QString lane = DownloadQueueController::lane();
+            QueuePromptWatcher answerer(&window, {QStringLiteral("导入整合包"), QStringLiteral("开始导入")});
+            const auto stateOf = [tasks](Tasks::TaskId id) { return tasks->snapshot(id).state; };
+            const auto rowOf = [&window](Tasks::TaskId id) {
+                for (const TaskCenter::Item &item : window.taskCenterItemsForTest()) {
+                    if (item.key == QString::number(id)) return item;
+                }
+                return TaskCenter::Item{};
+            };
+            const auto taskWhere = [tasks](const std::function<bool(const Tasks::TaskSnapshot &)> &match) {
+                for (const Tasks::TaskSnapshot &task : tasks->active()) {
+                    if (match(task)) return task.id;
+                }
+                return Tasks::invalidTaskId();
+            };
+            const auto taskTargeting = [&taskWhere](const QString &target) {
+                return taskWhere([&target](const Tasks::TaskSnapshot &task) { return task.targetId == target; });
+            };
+            const auto taskTitled = [&taskWhere](const QString &title) {
+                return taskWhere([&title](const Tasks::TaskSnapshot &task) { return task.title == title; });
+            };
+
+            // ---- 夹具内容：两个本机版本，一份资源，一份整合包要的模组 ----
+            const QByteArray bodyA(64 * 1024, 'a'), bodyB(64 * 1024, 'b'), bodyC(64 * 1024, 'c'),
+                bodyD(64 * 1024, 'd'), bodyE(16 * 1024, 'e'), libBody(48 * 1024, 'l'),
+                namedClient(96 * 1024, 'n'), packClient(32 * 1024, 'p'), modA(40 * 1024, 'x'),
+                modB(80 * 1024, 'y');
+            server.setBody(QStringLiteral("/file/res-a"), bodyA);
+            server.setBody(QStringLiteral("/hold/res-b"), bodyB);
+            server.setBody(QStringLiteral("/file/res-c"), bodyC);
+            server.setBody(QStringLiteral("/file/res-d"), bodyD);
+            server.setBody(QStringLiteral("/file/res-e"), bodyE);
+            server.setBody(QStringLiteral("/file/lib-named"), libBody);
+            server.setBody(QStringLiteral("/hold/client-named"), namedClient);
+            server.setBody(QStringLiteral("/file/client-pack"), packClient);
+            server.setBody(QStringLiteral("/file/mod-a"), modA);
+            server.setBody(QStringLiteral("/hold/mod-b"), modB);
+            const auto artifact = [&server](const QString &path, const QByteArray &body) {
+                return QJsonObject{{QStringLiteral("url"), server.url(path)},
+                                   {QStringLiteral("sha1"), sha1Of(body)},
+                                   {QStringLiteral("size"), qint64(body.size())}};
+            };
+            const auto versionJson = [&artifact](const QString &id, const QJsonArray &libraries,
+                                                 const QString &clientPath, const QByteArray &client) {
+                return QJsonDocument(QJsonObject{
+                                         {QStringLiteral("id"), id},
+                                         {QStringLiteral("type"), QStringLiteral("release")},
+                                         {QStringLiteral("mainClass"), QStringLiteral("test.Main")},
+                                         {QStringLiteral("libraries"), libraries},
+                                         {QStringLiteral("downloads"),
+                                          QJsonObject{{QStringLiteral("client"), artifact(clientPath, client)}}}})
+                    .toJson();
+            };
+            QJsonObject libraryArtifact = artifact(QStringLiteral("/file/lib-named"), libBody);
+            libraryArtifact.insert(QStringLiteral("path"), QStringLiteral("q/lib/1/lib-1.jar"));
+            const QJsonArray namedLibraries{QJsonObject{
+                {QStringLiteral("name"), QStringLiteral("q:lib:1")},
+                {QStringLiteral("downloads"), QJsonObject{{QStringLiteral("artifact"), libraryArtifact}}}}};
+            const QString namedVersion = QStringLiteral("9.0.355-named");
+            const QString packVersion = QStringLiteral("9.0.355-pack");
+            server.setBody(QStringLiteral("/meta/named"),
+                           versionJson(namedVersion, namedLibraries, QStringLiteral("/hold/client-named"), namedClient));
+            server.setBody(QStringLiteral("/meta/pack"),
+                           versionJson(packVersion, QJsonArray{}, QStringLiteral("/file/client-pack"), packClient));
+            const auto manifestEntry = [&server](const QString &id, const QString &metaPath) {
+                return QJsonObject{{QStringLiteral("id"), id},
+                                   {QStringLiteral("type"), QStringLiteral("release")},
+                                   {QStringLiteral("url"), server.url(metaPath)}};
+            };
+            server.setBody(QStringLiteral("/manifest"),
+                           QJsonDocument(QJsonObject{{QStringLiteral("versions"),
+                                                      QJsonArray{manifestEntry(namedVersion, QStringLiteral("/meta/named")),
+                                                                 manifestEntry(packVersion, QStringLiteral("/meta/pack"))}}})
+                               .toJson());
+            // 窗口启动时自己拉一趟清单（主用例里打在假外网上）：等它先落地，免得晚到的那份
+            // 盖掉下面换上的本机清单。拉不到也只是多等这几秒。
+            pumpUntil([downloads] { return !downloads->getAvailableVersions().isEmpty(); }, 3000);
+            bool manifestReady = false;
+            const auto manifestConnection = QObject::connect(
+                versions, &VersionManager::versionsFetched, &window, [&manifestReady, &namedVersion](const QStringList &ids) {
+                    if (ids.contains(namedVersion)) manifestReady = true;
+                });
+            versions->setVersionManifestUrlOverride(server.url(QStringLiteral("/manifest")));
+            versions->fetchAvailableVersions();
+            check(pumpUntil([&] { return manifestReady; }, 5000), "T45.0 本机版本清单已载入");
+            QObject::disconnect(manifestConnection);
+
+            // ---- T45.1 共享下载器忙时入队：不弹框、行停在「排队中」，空出来自动开始 ----
+            {
+                const qsizetype shownBefore = answerer.count();
+                window.seedDownloadInFlightForTest(true);
+                int startedRuns = 0;
+                DownloadQueueController::Job job;
+                job.title = QStringLiteral("排队验证 A");
+                job.reservedName = QStringLiteral("q-reserved");
+                job.start = [&startedRuns, activity](Tasks::TaskId id) {
+                    ++startedRuns;
+                    activity->finish(id, true, QString(), false);
+                };
+                QString problem;
+                const Tasks::TaskId first = queue->enqueue(std::move(job), &problem);
+                QApplication::processEvents();
+                check(first != Tasks::invalidTaskId() && stateOf(first) == Tasks::TaskState::Queued &&
+                          startedRuns == 0 && answerer.count() == shownBefore,
+                      "★ T45.1 共享下载器忙时入队：没有弹框，行停在「排队中」", problem);
+                check(!queue->reservationProblem(QStringLiteral("q-reserved")).isEmpty(),
+                      "T45.1 排队中的任务将新建的实例名算作占用");
+                DownloadQueueController::Job duplicate;
+                duplicate.title = QStringLiteral("排队验证 A2");
+                duplicate.reservedName = QStringLiteral("q-reserved");
+                duplicate.start = [](Tasks::TaskId) {};
+                QString duplicateProblem;
+                check(queue->enqueue(std::move(duplicate), &duplicateProblem) == Tasks::invalidTaskId() &&
+                          !duplicateProblem.isEmpty(),
+                      "★ T45.1 同名再入队当场被拒（两个同名的安装或整合包不会都排进去）", duplicateProblem);
+                check(!folders->isEnabled() &&
+                          folders->toolTip() == QStringLiteral("下载队列中还有任务，完成或取消后才能更换游戏文件夹。"),
+                      "★ T45.1 队列里还有任务时不能换游戏文件夹，悬停说明原因", folders->toolTip());
+                const TaskCenter::Item row = rowOf(first);
+                check(row.queueGroup == lane && row.state == TaskCenter::State::Queued,
+                      "T45.1 任务中心那一行属于共享下载器队列（可拖动调序）", row.queueGroup);
+                window.seedDownloadInFlightForTest(false);
+                activity->startReady();
+                check(pumpUntil([&] { return startedRuns == 1; }, 3000) &&
+                          stateOf(first) == Tasks::TaskState::Succeeded,
+                      "★ T45.1 下载器空出来后自动开始");
+                check(queue->reservationProblem(QStringLiteral("q-reserved")).isEmpty(),
+                      "T45.1 收尾即放出实例名，可以再用同名入队");
+                check(folders->isEnabled() && folders->toolTip().isEmpty(), "T45.1 队列清空后又能换游戏文件夹",
+                      folders->toolTip());
+            }
+
+            // ---- T45.2 调序、取消排队中的任务、关闭启动器 ----
+            {
+                window.seedDownloadInFlightForTest(true);
+                int droppedRuns = 0;
+                const auto enqueueTitled = [&](const QString &title) {
+                    DownloadQueueController::Job job;
+                    job.title = title;
+                    job.start = [activity](Tasks::TaskId id) { activity->finish(id, true, QString(), false); };
+                    job.dropped = [&droppedRuns] { ++droppedRuns; };
+                    QString problem;
+                    return queue->enqueue(std::move(job), &problem);
+                };
+                const Tasks::TaskId a = enqueueTitled(QStringLiteral("排队验证 B1"));
+                const Tasks::TaskId b = enqueueTitled(QStringLiteral("排队验证 B2"));
+                const Tasks::TaskId c = enqueueTitled(QStringLiteral("排队验证 B3"));
+                check(activity->moveQueued(c, -1) && rowOf(c).queueOrder < rowOf(b).queueOrder,
+                      "T45.2 共享下载器队列里的等待行可以调序");
+                check(queue->cancelQueued(a) && stateOf(a) == Tasks::TaskState::Cancelled && droppedRuns == 1,
+                      "★ T45.2 取消排队中的任务：记为已取消，点击时备好的临时文件随之清掉");
+                check(queue->queuedCount() == 2, "T45.2 关闭确认里报的是还没开始的那几项",
+                      QString::number(queue->queuedCount()));
+                check(queue->cancelQueuedOnClose() == 2 && stateOf(b) == Tasks::TaskState::Cancelled &&
+                          stateOf(c) == Tasks::TaskState::Cancelled &&
+                          tasks->snapshot(b).detail == QStringLiteral("启动器关闭时尚未开始，已取消。") &&
+                          droppedRuns == 3,
+                      "★ T45.2 关闭启动器：尚未开始的排队任务一律记为已取消", tasks->snapshot(b).detail);
+                window.seedDownloadInFlightForTest(false);
+            }
+
+            // ---- T45.3 安装页：忙时点安装是入队；开始时名称已被占用 ⇒ 静默记失败，整个过程不弹框 ----
+            {
+                const QString name = QStringLiteral("q-collide");
+                window.seedDownloadInFlightForTest(true);
+                installPage->openPage(namedVersion);
+                window.ui()->getInstallNameEdit()->setText(name);
+                g_modalTitle.clear();
+                const qsizetype shownBefore = answerer.count();
+                installPage->installClicked();
+                QApplication::processEvents();
+                const Tasks::TaskId id = taskTargeting(name);
+                check(id != Tasks::invalidTaskId() && stateOf(id) == Tasks::TaskState::Queued &&
+                          answerer.count() == shownBefore,
+                      "★ T45.3 下载忙时点安装：排进任务队列，没有弹框");
+                writeFileAt(AppPaths::versionJsonPath(name), QByteArrayLiteral("{\"id\":\"q-collide\"}"));
+                window.seedDownloadInFlightForTest(false);
+                activity->startReady();
+                check(id != Tasks::invalidTaskId() &&
+                          pumpUntil([&] { return stateOf(id) == Tasks::TaskState::Failed; }, 3000) &&
+                          tasks->snapshot(id).errorSummary.contains(QStringLiteral("排队期间已出现同名实例")),
+                      "★ T45.3 开始时名称已被占用：记为失败并写明原因", tasks->snapshot(id).errorSummary);
+                check(g_modalTitle.isEmpty() && answerer.count() == shownBefore,
+                      "★ T45.3 从入队到失败一个框都没有弹", g_modalTitle);
+                QDir(AppPaths::versionDir(name)).removeRecursively();
+            }
+
+            // ---- 让位那三条共用的几步 ----
+            const auto resourceFile = [&server](const QString &path, const QString &fileName, const QByteArray &body) {
+                VersionManager::ResourceFile entry;
+                entry.url = server.url(path);
+                entry.filename = fileName;
+                entry.sha1 = sha1Of(body);
+                entry.size = body.size();
+                return entry;
+            };
+            const QString resourceDir = QDir(root).filePath(QStringLiteral("q-resources"));
+            QDir().mkpath(resourceDir);
+            const auto fileReady = [](const QString &path, const QByteArray &body) {
+                return QFileInfo(path).size() == body.size();
+            };
+            // 等 @p halfway 成立（下好一部分、另一部分挂在半路上）后从任务中心那条路暂停。
+            const auto pauseHalfway = [&](const std::function<Tasks::TaskId()> &find,
+                                          const std::function<bool()> &halfway, Tasks::TaskId *out) {
+                const bool reached = pumpUntil([&] {
+                    *out = find();
+                    return *out != Tasks::invalidTaskId() && halfway() && downloads->canPauseBatch();
+                }, 20000);
+                return reached && batches->owns(*out) && batches->pause(*out) &&
+                       pumpUntil([&] { return stateOf(*out) == Tasks::TaskState::Paused; }, 5000);
+            };
+            // 暂停那一件之后排进一批资源：断言让位、不弹框、后面那批跑完、下载器随后不忙。
+            const auto yieldTo = [&](Tasks::TaskId paused, const QString &label, const QString &path,
+                                     const QByteArray &body, const QString &tag) {
+                g_modalTitle.clear();
+                const qsizetype shownAtPause = answerer.count();
+                const QString target = QDir(resourceDir).filePath(label + QStringLiteral(".bin"));
+                const bool queued = installer->enqueueFilesForTest(
+                    resourceDir, label, {resourceFile(path, label + QStringLiteral(".bin"), body)});
+                check(queued && pumpUntil([&] { return queue->isParked(paused); }, 5000),
+                      QStringLiteral("★ %1 暂停后有人排队：让出下载队列").arg(tag));
+                check(g_modalTitle.isEmpty() && answerer.count() == shownAtPause,
+                      QStringLiteral("★ %1 让位时一个框都没有弹").arg(tag),
+                      answerer.since(shownAtPause).join(QStringLiteral(" / ")));
+                check(stateOf(paused) == Tasks::TaskState::Paused,
+                      QStringLiteral("★ %1 让位后那一行仍是「已暂停」").arg(tag), tasks->snapshot(paused).detail);
+                check(pumpUntil([&] { return fileReady(target, body); }, 10000) &&
+                          pumpUntil([&] { return taskTitled(label) == Tasks::invalidTaskId(); }, 5000),
+                      QStringLiteral("★ %1 排在后面的那批接着跑完").arg(tag));
+                check(stateOf(paused) == Tasks::TaskState::Paused && !downloads->isBusy() && !versions->isDownloading(),
+                      QStringLiteral("★ %1 之后它仍暂停、下载器不忙（不会自己续上）").arg(tag));
+            };
+            const auto resumeAndFinish = [&](Tasks::TaskId id, const QString &tag) {
+                server.setStall(false);
+                const bool requeued = queue->resumeParked(id);
+                const bool done =
+                    requeued && pumpUntil([&] { return stateOf(id) == Tasks::TaskState::Succeeded; }, 20000);
+                check(done, QStringLiteral("★ %1 继续：重新排队并跑完").arg(tag),
+                      tasks->snapshot(id).errorSummary + QStringLiteral(" / ") + tasks->snapshot(id).detail);
+                server.setStall(true);
+                return done;
+            };
+
+            // ---- T45.4 资源批次让位 ----
+            {
+                const QString label = QStringLiteral("q-res-first");
+                const QString aPath = QDir(resourceDir).filePath(QStringLiteral("a.bin"));
+                check(installer->enqueueFilesForTest(
+                          resourceDir, label,
+                          {resourceFile(QStringLiteral("/file/res-a"), QStringLiteral("a.bin"), bodyA),
+                           resourceFile(QStringLiteral("/hold/res-b"), QStringLiteral("b.bin"), bodyB)}),
+                      "T45.4 第一批资源入队");
+                Tasks::TaskId id = Tasks::invalidTaskId();
+                const bool paused = pauseHalfway([&] { return taskTitled(label); },
+                                                 [&] { return fileReady(aPath, bodyA) &&
+                                                              server.hits(QStringLiteral("/hold/res-b")) >= 1; },
+                                                 &id);
+                check(paused, "T45.4 第一批下到一半（a 下好、b 挂在半路），从任务中心暂停");
+                if (paused) {
+                    yieldTo(id, QStringLiteral("q-res-c"), QStringLiteral("/file/res-c"), bodyC, QStringLiteral("T45.4"));
+                    if (resumeAndFinish(id, QStringLiteral("T45.4"))) {
+                        check(server.hits(QStringLiteral("/file/res-a")) == 1 &&
+                                  readAllOf(QDir(resourceDir).filePath(QStringLiteral("b.bin"))) == bodyB,
+                              "★ T45.4 继续时已下好的文件跳过，只补没下完的那个",
+                              QString::number(server.hits(QStringLiteral("/file/res-a"))));
+                    }
+                }
+            }
+
+            // ---- T45.5 命名安装让位（安装页那条路） ----
+            {
+                const QString name = QStringLiteral("q-named");
+                const QString libPath = QDir(root).filePath(QStringLiteral("libraries/q/lib/1/lib-1.jar"));
+                installPage->openPage(namedVersion);
+                window.ui()->getInstallNameEdit()->setText(name);
+                installPage->installClicked();
+                Tasks::TaskId id = Tasks::invalidTaskId();
+                const bool paused = pauseHalfway([&] { return taskTargeting(name); },
+                                                 [&] { return fileReady(libPath, libBody) &&
+                                                              server.hits(QStringLiteral("/hold/client-named")) >= 1; },
+                                                 &id);
+                check(paused, "T45.5 命名安装下到一半（库已下好、客户端挂在半路），暂停");
+                if (paused) {
+                    yieldTo(id, QStringLiteral("q-res-d"), QStringLiteral("/file/res-d"), bodyD, QStringLiteral("T45.5"));
+                    check(!versions->isNamedInstanceInstalling(), "T45.5 让位后数据层的命名安装已收起（不占着状态机）");
+                    if (resumeAndFinish(id, QStringLiteral("T45.5"))) {
+                        check(server.hits(QStringLiteral("/file/lib-named")) == 1 &&
+                                  readAllOf(QDir(AppPaths::versionDir(name)).filePath(name + QStringLiteral(".jar"))) ==
+                                      namedClient,
+                              "★ T45.5 继续时库文件跳过，客户端补齐",
+                              QString::number(server.hits(QStringLiteral("/file/lib-named"))));
+                    }
+                }
+            }
+
+            // ---- T45.6 整合包让位（本地导入那条路） ----
+            {
+                QTemporaryDir packDir;
+                const QString manifestPath = packDir.filePath(QStringLiteral("modrinth.index.json"));
+                const QString packPath = packDir.filePath(QStringLiteral("queue-pack.mrpack"));
+                const auto packFile = [&server](const QString &target, const QString &path, const QByteArray &body) {
+                    return QJsonObject{{QStringLiteral("path"), target},
+                                       {QStringLiteral("hashes"), QJsonObject{{QStringLiteral("sha1"), sha1Of(body)}}},
+                                       {QStringLiteral("downloads"), QJsonArray{server.url(path)}},
+                                       {QStringLiteral("fileSize"), qint64(body.size())}};
+                };
+                writeFileAt(manifestPath,
+                            QJsonDocument(QJsonObject{
+                                              {QStringLiteral("formatVersion"), 1},
+                                              {QStringLiteral("game"), QStringLiteral("minecraft")},
+                                              {QStringLiteral("versionId"), QStringLiteral("1")},
+                                              {QStringLiteral("name"), QStringLiteral("Queue pack")},
+                                              {QStringLiteral("dependencies"),
+                                               QJsonObject{{QStringLiteral("minecraft"), packVersion}}},
+                                              {QStringLiteral("files"),
+                                               QJsonArray{packFile(QStringLiteral("mods/a.jar"), QStringLiteral("/file/mod-a"), modA),
+                                                          packFile(QStringLiteral("mods/b.jar"), QStringLiteral("/hold/mod-b"), modB)}}})
+                                .toJson());
+                QString zipError;
+                const bool zipped =
+                    ZipUtil::createZip(packPath, {{QStringLiteral("modrinth.index.json"), manifestPath}}, &zipError);
+                check(zipped, "T45.6 前提：测试用 .mrpack 打出来了", zipError);
+                const QString name = QStringLiteral("q-pack");
+                const QString modAPath = QDir(AppPaths::versionDir(name)).filePath(QStringLiteral("mods/a.jar"));
+                const bool invoked = zipped && QMetaObject::invokeMethod(&window, "importModpackFromFile",
+                                                                         Qt::DirectConnection, Q_ARG(QString, packPath),
+                                                                         Q_ARG(QString, name));
+                Tasks::TaskId id = Tasks::invalidTaskId();
+                const bool paused = invoked &&
+                                    pauseHalfway([&] { return taskTargeting(name); },
+                                                 [&] { return fileReady(modAPath, modA) &&
+                                                              server.hits(QStringLiteral("/hold/mod-b")) >= 1; },
+                                                 &id);
+                check(paused, "T45.6 整合包模组下到一半（a 下好、b 挂在半路），暂停");
+                if (paused) {
+                    yieldTo(id, QStringLiteral("q-res-e"), QStringLiteral("/file/res-e"), bodyE, QStringLiteral("T45.6"));
+                    check(!versions->isModpackImporting(), "T45.6 让位后数据层的整合包导入已收起");
+                    if (resumeAndFinish(id, QStringLiteral("T45.6"))) {
+                        check(server.hits(QStringLiteral("/file/mod-a")) == 1 &&
+                                  readAllOf(QDir(AppPaths::versionDir(name)).filePath(QStringLiteral("mods/b.jar"))) == modB,
+                              "★ T45.6 继续时已下好的模组跳过，没下完的补齐",
+                              QString::number(server.hits(QStringLiteral("/file/mod-a"))));
+                    }
+                }
+            }
+
+            versions->setVersionManifestUrlOverride(QString());
+            if (window.ui()->overlay()->isOpen()) window.ui()->overlay()->closeOverlay();
+            QApplication::processEvents();
+        }
+    }
+
+    sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
+    sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
+    sandbox.setValue(QStringLiteral("Download/Source"), sourceBefore);
+    sandbox.sync();
+    AppPaths::setMinecraftDir(originalDir);
+    check(AppPaths::minecraftDir() == originalDir, "T45 收尾：数据根目录换回来了");
+}

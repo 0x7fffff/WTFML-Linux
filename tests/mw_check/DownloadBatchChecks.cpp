@@ -75,6 +75,7 @@ int runDownloadBatchChecks(QApplication &app) {
     QByteArray namedMetadata, namedManifest;
     const QString sha1 = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha1).toHex());
     int requests = 0;
+    QList<QByteArray> requestPaths;  // 按路径数次数：让位后重跑时「已下好的库不再请求」看它
     std::function<void()> beforeResponse;
     bool holdSecond = true;
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -84,6 +85,7 @@ int runDownloadBatchChecks(QApplication &app) {
                 const auto input = socket->property("input").toByteArray() + socket->readAll(); socket->setProperty("input", input);
                 if (!input.contains("\r\n\r\n") || socket->property("sent").toBool()) return;
                 socket->setProperty("sent", true); ++requests;
+                requestPaths.append(input.split(' ').value(1).split('?').first());
                 if (beforeResponse) { auto action = std::move(beforeResponse); beforeResponse = {}; action(); }
                 if (input.split(' ').value(1).startsWith("/gone")) {
                     socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -829,6 +831,53 @@ int runDownloadBatchChecks(QApplication &app) {
         expect(manager.canCancelDownload() && manager.cancelActiveDownload() && !manager.isDownloading() && !controller.owns(id) &&
             !activity.tasks()->snapshot(id).capabilities.canRecover && !QFileInfo::exists(root + "/mods/cancelled.bin"),
             "explicit cancellation retires the paused VM receipt without resurrecting a recovery action");
+        // 加载器的原版文件阶段让位（#355）：主窗口的 DownloadQueueController::park() 走的就是下面这几步
+        // （恢复控制器卸下批次 → 数据层静默收起）。卸下后既不在下载也不在装加载器、下载器不忙，
+        // 那一行仍是「已暂停」；重跑时已下好的库不再请求，到「启动 Forge 安装器」那一步为止。
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            const QString parent = QStringLiteral("loader-parent");
+            const auto artifactAt = [&](const QString &path) {
+                return QJsonObject{{"url", QString(url).replace("/file?", path + "?")}, {"sha1", sha1}, {"size", payload.size()}};
+            };
+            QJsonObject library = artifactAt("/loaderlib"); library.insert("path", "q/loaderlib/1/loaderlib-1.jar");
+            namedMetadata = QJsonDocument(QJsonObject{{"id", parent}, {"type", "release"}, {"mainClass", "test.Main"},
+                {"libraries", QJsonArray{QJsonObject{{"name", "q:loaderlib:1"}, {"downloads", QJsonObject{{"artifact", library}}}}}},
+                {"downloads", QJsonObject{{"client", artifactAt("/hold-loader")}}}}).toJson();
+            namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{{"id", parent},
+                {"url", QString(url).replace("/file?", "/named-meta?")}, {"type", "release"}}}}}).toJson();
+            manager.downloads()->fetchVersionManifest();
+            expect(wait([&] { for (const auto &v : manager.downloads()->getAvailableVersions()) if (v.id == parent) return true; return false; }),
+                "loader parent metadata is provided by the local fixture only");
+            const auto libPath = root + "/libraries/q/loaderlib/1/loaderlib-1.jar";
+            const auto clientPath = root + "/versions/" + parent + "/" + parent + ".jar";
+            bool installerReached = false;
+            const auto observe = QObject::connect(&manager, &VersionManager::loaderInstallMessage, &manager, [&](const QString &text) {
+                if (!text.contains(QStringLiteral("已就绪，正在启动 Forge 安装器"))) return;
+                installerReached = true;
+                QTimer::singleShot(0, &manager, [&manager] { manager.cancelActiveDownload(); });
+            });
+            id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("安装 Forge（让位）"));
+            manager.installLoaderVersion(parent, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
+            expect(wait([&] { return QFileInfo(libPath).size() == payload.size() && requestPaths.contains("/hold-loader") &&
+                                     controller.owns(id) && manager.downloads()->canPauseBatch(); }) &&
+                   controller.pause(id) && wait([&] { return manager.downloads()->pausedBatchQuiescent(); }) &&
+                   manager.ownsPausedBatch() && controller.canPark(id),
+                "loader parent-file stage pauses into a batch the shared queue can park");
+            activity.tasks()->holdTerminal(id, true);
+            expect(controller.park(id) && manager.suspendPausedBatch(QStringLiteral("已暂停，并让出下载队列。")) &&
+                   !manager.isDownloading() && !manager.isLoaderInstalling() && !manager.downloads()->isBusy() &&
+                   activity.tasks()->snapshot(id).state == Tasks::TaskState::Paused && !installerReached,
+                "parked loader stage leaves the downloader idle, the loader state machine clear and the row paused");
+            activity.tasks()->holdTerminal(id, false);
+            holdSecond = false;
+            manager.installLoaderVersion(parent, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
+            expect(wait([&] { return installerReached; }) && requestPaths.count("/loaderlib") == 1 && read(clientPath) == payload,
+                "re-running the yielded loader install skips the finished library and completes the parent files");
+            wait([&] { return !manager.isLoaderInstalling() && !manager.isDownloading(); });
+            QObject::disconnect(observe);
+            holdSecond = holdBefore;
+        }
         AppPaths::setMinecraftDir(previousRoot);
     }
     {

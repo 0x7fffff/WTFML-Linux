@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/ResourceInstallController.hpp"
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
@@ -523,31 +524,62 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         // ---- AA11 已经有一批下载在跑：这时候**拖一个整合包进来** ----
         //
         // 那颗按钮这时候是灰的，可是窗口的拖放**不经过按钮**（用户从资源管理器里把文件
-        // 拖进来，走的是 dropEvent）。这里必须有一道闸：没有的话「导入」那一档占用
-        // 会被第二趟直接覆盖，第一趟收尾时按那个 id 收，两趟互相把对方的忙态/目录认错。
+        // 拖进来，走的是 dropEvent）。以前这里当场拒绝；#355 起照常问名字和确认框，
+        // 然后排进任务队列 —— 「导入」那一档占用要等排到它才置，两趟不会互相覆盖。
         {
             const int startedBefore = countOccurrences(messagesSnapshot(), QStringLiteral("开始导入整合包"));
+            QTemporaryDir dropDir;
+            const QString dropManifest = dropDir.filePath(QStringLiteral("modrinth.index.json"));
+            const QString dropZip = dropDir.filePath(QStringLiteral("busy-drop.mrpack"));
+            writeFileAt(dropManifest, QByteArrayLiteral(R"({"formatVersion":1,"game":"minecraft","versionId":"1",)"
+                                                        R"("name":"排队假包","dependencies":{"minecraft":"9.0.355-aa11"},)"
+                                                        R"("files":[{"path":"mods/example.jar",)"
+                                                        R"("hashes":{"sha1":"0000000000000000000000000000000000000000"},)"
+                                                        R"("downloads":["https://example.invalid/example.jar"],"fileSize":1234}]})"));
+            QString zipErr;
+            check(ZipUtil::createZip(dropZip, {{QStringLiteral("modrinth.index.json"), dropManifest}}, &zipErr),
+                  "AA11 前提：测试用 .mrpack 打出来了", zipErr);
+            const QString dropName = QStringLiteral("aa11-queued");
             window.seedDownloadInFlightForTest(true);
             const int dirsBeforeDrop =
                 QDir(versionsDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size();
-            dismissNextPrompt();
+            QStringList shown;
+            QTimer answer;
+            QObject::connect(&answer, &QTimer::timeout, &window, [&shown] {
+                if (currentPrompt()) {
+                    clickPromptButton(0);
+                    shown.append(g_modalTitle);
+                }
+            });
+            answer.start(20);
             const bool invoked =
                 QMetaObject::invokeMethod(&window, "importModpackFromFile", Qt::DirectConnection,
-                                          Q_ARG(QString, kZip), Q_ARG(QString, QString()));
+                                          Q_ARG(QString, dropZip), Q_ARG(QString, dropName));
+            answer.stop();
             check(invoked, "AA11 importModpackFromFile 接得上（两个参数都认得）");
-            check(g_modalTitle == QStringLiteral("当前正忙"),
-                  "★★ AA11 下载还没完时拖进来的整合包被挡下，并且当场说了一句人话"
-                  "（不是默默吞掉、也不是排进队列）",
-                  g_modalTitle + QStringLiteral(" / ") + g_modalText);
-            check(g_modalText.contains(QStringLiteral("已有下载或导入任务正在进行")),
-                  "AA11 那句话说的就是「已经有一件在跑」", g_modalText);
-            check(!g_modalWasWarning,
-                  "AA11 这是报信那一类（不是错误）");
+            check(shown == QStringList{QStringLiteral("导入整合包"), QStringLiteral("开始导入")},
+                  "★★ AA11 下载还没完时拖进来的整合包照常问名字和确认，没有「当前正忙」",
+                  shown.join(QStringLiteral(" / ")));
+            auto *queueActivity = window.findChild<ActivityCenterController *>();
+            auto *queue = window.findChild<DownloadQueueController *>();
+            Tasks::TaskId queued = Tasks::invalidTaskId();
+            if (queueActivity != nullptr) {
+                for (const Tasks::TaskSnapshot &task : queueActivity->tasks()->active()) {
+                    if (task.targetId == dropName) queued = task.id;
+                }
+            }
+            check(queued != Tasks::invalidTaskId() && queueActivity != nullptr &&
+                      queueActivity->tasks()->snapshot(queued).kind == Tasks::TaskKind::Import &&
+                      queueActivity->tasks()->snapshot(queued).state == Tasks::TaskState::Queued,
+                  "★★ AA11 确认后排进任务队列，等当前下载结束再开始");
             check(countOccurrences(messagesSnapshot(), QStringLiteral("开始导入整合包")) == startedBefore,
-                  "★★ AA11 它一个导入流程都没起（按钮灰着不等于拖放也被挡住）");
+                  "★★ AA11 排队期间一个导入流程都没起");
             check(QDir(versionsDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() ==
                       dirsBeforeDrop,
                   "AA11 沙盒里也没多出半个目录");
+            check(queue != nullptr && queued != Tasks::invalidTaskId() && queue->cancelQueued(queued) &&
+                      queueActivity->tasks()->snapshot(queued).state == Tasks::TaskState::Cancelled,
+                  "AA11 排队中的那一项可以取消（取消后同样没开始）");
             window.seedDownloadInFlightForTest(false);
         }
 

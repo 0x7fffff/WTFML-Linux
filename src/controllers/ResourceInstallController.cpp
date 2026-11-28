@@ -729,6 +729,17 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     }
 }
 
+bool ResourceInstallController::enqueueFilesForTest(const QString &directory, const QString &label,
+                                                    const QList<VersionManager::ResourceFile> &files) {
+    QueuedDownload request;
+    request.destinationDir = directory;
+    request.label = label;
+    request.files = files;
+    request.target = InstallTarget{directory, {}, {}};
+    request.gameRoot = AppPaths::minecraftDir();
+    return enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+}
+
 bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QString &title,
                                                 const QString &target,
                                                 const QList<Tasks::TaskStep> &steps,
