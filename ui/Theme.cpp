@@ -5,6 +5,8 @@
 
 #include "Theme.hpp"
 
+#include "Animations.hpp"
+
 #include "DesignDefaults.hpp"
 #include "Glass.hpp"
 #include "Popups.hpp"
@@ -41,6 +43,7 @@
 #include <QPointer>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QVariantAnimation>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -2190,24 +2193,60 @@ QColor groupFill(qreal hover) {
 
 namespace {
 /// 「高级」卡片的底：在按钮自己的绘制之前铺一层 `groupFill()`（样式表在上面画边框和字）。
-/// 每次绘制现取深浅色，换主题不用重挂什么。
+/// 每次绘制现取深浅色，换主题不用重挂什么。悬停渐变与 `SettingsRow` 同一套：
+/// 进 100ms、出 160ms、OutCubic；动效关着时直接到位；按下时取悬停值。
 class FoldCardFill : public QObject {
 public:
-    using QObject::QObject;
+    explicit FoldCardFill(QPushButton *button) : QObject(button), m_button(button) {
+        m_anim = new QVariantAnimation(this);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_hover = v.toReal();
+            m_button->update();
+        });
+    }
 
 protected:
-    bool eventFilter(QObject *watched, QEvent *event) override {
-        if (event->type() == QEvent::Paint) {
-            auto *button = static_cast<QPushButton *>(watched);
-            const bool lit = button->isEnabled() && (button->underMouse() || button->isDown());
-            QPainter painter(button);
+    bool eventFilter(QObject *, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::Enter:
+            fadeTo(1.0, 100);
+            break;
+        case QEvent::Leave:
+            fadeTo(0.0, 160);
+            break;
+        case QEvent::Paint: {
+            const qreal lit = !m_button->isEnabled() ? 0.0 : m_button->isDown() ? 1.0 : m_hover;
+            QPainter painter(m_button);
             painter.setRenderHint(QPainter::Antialiasing, true);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(groupFill(lit ? 1.0 : 0.0));
-            painter.drawRoundedRect(QRectF(button->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+            painter.setBrush(groupFill(lit));
+            painter.drawRoundedRect(QRectF(m_button->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+            break;
+        }
+        default:
+            break;
         }
         return false;
     }
+
+private:
+    void fadeTo(qreal target, int ms) {
+        m_anim->stop();
+        if (Anim::enabled()) {
+            m_anim->setDuration(ms);
+            m_anim->setStartValue(m_hover);
+            m_anim->setEndValue(target);
+            m_anim->start();
+        } else {
+            m_hover = target;
+            m_button->update();
+        }
+    }
+
+    QPushButton *m_button;
+    QVariantAnimation *m_anim = nullptr;
+    qreal m_hover = 0.0;
 };
 }  // namespace
 

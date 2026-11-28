@@ -12,6 +12,7 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QEventLoop>
 #include <QMouseEvent>
 #include <QScrollArea>
@@ -163,6 +164,31 @@ void checkFoldCardLook(const QString &what, QWidget *card) {
           QStringLiteral("alpha %1 / 应为 %2").arg(got.alpha()).arg(want.alpha()));
 }
 
+/// 「高级」卡片悬停是渐变（和设置行同一套），不是一下子跳到悬停值：
+/// 进入当刻还是常态底，等过渡走完才是悬停底；离开后渐回常态。
+void checkFoldCardHover(const QString &what, QWidget *card) {
+    const auto alphaNow = [card] {
+        const QImage image = captureWidget(card);
+        return image.pixelColor(image.width() / 2, 5).alpha();
+    };
+    const int base = Theme::groupFill(0.0).alpha();
+    const int lit = Theme::groupFill(1.0).alpha();
+    const QPointF p(card->width() / 2.0, 5);
+    QEnterEvent enter(p, card->mapTo(card->window(), p), card->mapToGlobal(p));
+    QApplication::sendEvent(card, &enter);
+    const int atEnter = alphaNow();
+    wait(260);
+    const int afterEnter = alphaNow();
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(card, &leave);
+    wait(320);
+    const int afterLeave = alphaNow();
+    check(qAbs(atEnter - base) <= 2 && qAbs(afterEnter - lit) <= 2 && qAbs(afterLeave - base) <= 2,
+          what + QStringLiteral("：悬停底色渐变到设置行那份悬停值、离开后渐回常态"),
+          QStringLiteral("进入当刻 %1 / 走完 %2（应 %3）/ 离开后 %4（应 %5）")
+              .arg(atEnter).arg(afterEnter).arg(lit).arg(afterLeave).arg(base));
+}
+
 } // namespace
 
 int UiFoldMotionChecks(QApplication &app) {
@@ -267,6 +293,7 @@ int UiFoldMotionChecks(QApplication &app) {
         check(toggle != nullptr && toggle->property("wtfmlFoldCard").toBool(),
               QStringLiteral("实例设置·启动「高级选项」也是卡片式折叠行"));
         if (toggle != nullptr) checkFoldCardLook(QStringLiteral("实例设置·启动「高级选项」"), toggle);
+        if (toggle != nullptr) checkFoldCardHover(QStringLiteral("实例设置·启动「高级选项」"), toggle);
         if (toggle != nullptr && body != nullptr)
             checkFold(QStringLiteral("实例设置·启动·高级选项"), toggle, body, nullptr, dump);
     }
