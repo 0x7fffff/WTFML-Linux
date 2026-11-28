@@ -2860,6 +2860,7 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlComboTrigger=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
         // 折叠行：整行一颗按钮，不带箭头；勾上（展开着）不再铺强调色淡底，只靠右边那两个字说明。
         "QPushButton[wtfmlFoldRow=\"true\"] { background-color: transparent; border: none; padding: 0px;"
+        " text-align: left; padding-left: 14px;"
         " min-height: 34px; max-height: 34px; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:checked { background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:hover:enabled { background-color: palette(light); }"
