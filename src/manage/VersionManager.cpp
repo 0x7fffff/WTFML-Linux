@@ -2055,10 +2055,14 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
                                 [this, versionJson] { writeLegacyProfile(versionJson); });
                 return;
             }
+            // 这次取 json 是安装流程自己要的，不发 versionDetailsFetched：发出去界面会当成
+            // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。
             const LoaderInstall::Phase parentPhase =
                 m_loaderInstall.preparingInstallerParent ? LoaderInstall::Phase::WaitingParentBefore
                                                          : LoaderInstall::Phase::WaitingParentFiles;
             m_loaderInstall.phase = parentPhase;
+            // 这批原版文件是从"刚收到原版那份 json"的这条栈上起的（上面那条信号链一路都是
+            // 同步的）：排到下一轮再起。相位上面已经定好了，守卫要认的就是它。
             deferLoaderStep(parentPhase, [this, versionJson] {
                 if (m_loaderInstall.preparingInstallerParent) {
                     QString clientJarPath = loaderStagingClientJarPath();
@@ -2105,6 +2109,7 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
         }
 
         // 纯原版或带启动补丁的整合包：这次取 json 是导入流程自己要的，仅存内存，不写入 versions/<mc>/。
+        // 整合包那一条同样不发 versionDetailsFetched（理由同上）。
         if (m_modpackInstall.active() &&
             m_modpackInstall.phase == ModpackInstall::Phase::WaitingParentJson &&
             versionId == m_modpackInstall.pack.gameVersion) {
@@ -2134,6 +2139,8 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
         }
 
         // 命名纯原版实例（或升级暂存纯原版核心）：原版 json 仅存内存，客户端 JAR 直接下到目标目录。
+        // NOTE: 带加载器的命名安装走不到这里 —— 那整段在 m_loaderInstall 里跑，上面的加载器分支
+        // 先认领了。纯原版这条也不发 versionDetailsFetched（理由同上）。
         if (m_namedInstance.active() &&
             m_namedInstance.phase == NamedInstance::Phase::WaitingParentJson &&
             versionId == m_namedInstance.gameVersion) {

@@ -934,6 +934,9 @@ void InstallPageController::installClicked() {
                 .arg(name));
         return;
     } else if (QFile::exists(AppPaths::versionJsonPath(name))) {
+        // 已经下过就不给"直接重下"（几 GB 白跑一趟），而是校验并补齐缺失/损坏的文件 ——
+        // 这是本启动器一贯的规矩。名字和原版号一样时问的是"这个版本"，不一样时问的是
+        // "这个实例"，两句话都得像人说的。
         const bool sameAsVanilla = name == gameVersion;
         const auto answer = InlineMessage::question(m_owner.m_ui->overlay(), sameAsVanilla ? MainWindow::tr("版本已存在") : MainWindow::tr("实例已存在"),
             sameAsVanilla

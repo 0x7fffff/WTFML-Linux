@@ -985,6 +985,9 @@ QStringList VersionManager::forgeInstallerArguments(const QString &installerPath
 void VersionManager::runInstaller() {
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
+// NOTE: OptiFine 靠换 APPDATA 指向隔离工作区，这一招**只在 Windows 上成立**。安装器按
+// os.name 分支算游戏目录：Windows 走 `%APPDATA%/.minecraft`，Linux 走 `user.home/.minecraft`
+// —— 后者改环境变量改不动，它会跑到用户真实的 ~/.minecraft 里动手。那种平台上宁可不装。
 #ifndef Q_OS_WIN
     if (optifine) {
         failLoaderInstall(tr("OptiFine 的安装器需要 Windows 的 APPDATA 目录，当前平台暂不支持此安装方式。"));
@@ -1121,6 +1124,8 @@ void VersionManager::startLegacySelfInstall() {
                         [this] { writeLegacyProfile(m_loaderInstall.vanillaJson); });
         return;
     }
+    // 原版 json 有两个用处：安装说明里那些"没有 url、但原版自己已经带着"的库要靠它认出来
+    //（认出来就不用重下），以及"这份版本基于哪个原版"要和它核对一遍。
     // 兜底：若内存中没有原版 json，再拉一次。
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingParentJson;
     fetchVersionDetails(m_loaderInstall.gameVersion);
@@ -1243,6 +1248,7 @@ void VersionManager::writeLegacyProfile(const QJsonObject &parentJson) {
             .arg(plan.versionJson.value(QStringLiteral("libraries")).toArray().size())
             .arg(plan.droppedFromParent));
 
+    // 切换批次时从下一轮事件循环开始，避开当前元数据回调。
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingLoaderFiles;
     deferLoaderStep(LoaderInstall::Phase::WaitingLoaderFiles, [this] {
         startLegacyLoaderLibraryBatch(m_loaderInstall.loaderJson);
@@ -1812,6 +1818,7 @@ QString VersionManager::loaderStagingClientJarPath() const {
 }
 
 void VersionManager::cleanupLoaderWorkDir() {
+    // NOTE: 删不掉（比如子进程还占着文件）只记一条警告、不当安装失败。
     const QString dir = m_loaderWorkDir;
     m_loaderWorkDir.clear();
     m_loaderInstall.workDir.clear();
@@ -1894,6 +1901,8 @@ bool VersionManager::prepareLoaderWorkDir(QString *errorOut) {
         return false;
     }
 
+    // 安装器要的两样**输入**是原版的版本 json 和客户端 jar。OptiFine 把那份 jar 原样抄进新
+    // 版本目录当"这个版本的客户端 jar"，安装器按 `versions/<原版>/<原版>.jar` 这个约定去找。
     const QString srcJar = loaderStagingClientJarPath();
     const QString destJar = destVersionDir + QLatin1Char('/') + parent + QStringLiteral(".jar");
     if (srcJar.isEmpty() || !QFileInfo(srcJar).isFile()) {
@@ -2001,6 +2010,7 @@ void VersionManager::adoptOptifineProducts() {
     }
 
     // 3. 核对工作区里的版本 json。
+    // 从工作区直接读盘，不经过内存缓存（缓存里的东西和这次安装无关）。
     const QJsonObject produced = readVersionJsonAt(workMcDir +
                                                    QStringLiteral("/versions/") + id +
                                                    QLatin1Char('/') + id +
@@ -2024,9 +2034,13 @@ void VersionManager::adoptOptifineProducts() {
     }
 
     // 4. 先校验并同步运行库回共享 libraries/（不同覆盖、相同跳过、永不删除）。
+    // **先核对、后搬**：上面任何一条不过，共享目录和实例目录里一个字节都不会多出来。
+    // 而且**先搬库、后写版本 json**：那份 json 里的两个库既没有 `url` 也没有 `downloads`，
+    // 只能从本机 `libraries/` 里满足。版本 json 一落盘这个版本就"存在"了，库先搬的话，
+    // 中途失败留下的只是一份谁都看不见的库。
     const QString tmpOptifineLibs = workMcDir + QStringLiteral("/libraries/optifine");
     if (!QDir(tmpOptifineLibs).exists()) {
-        failLoaderInstall(tr("%1 %2 生成的版本目录缺少其库（工作区中无 %3），此类版本启动时会报找不到类，未安装。")
+        failLoaderInstall(tr("%1 %2 生成的版本缺少运行库（工作区中无 %3），无法启动，未安装。")
                               .arg(name, version, tmpOptifineLibs));
         return;
     }
@@ -2081,11 +2095,16 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
         if (!targetId.isEmpty() &&
             QDir::cleanPath(targetDir).compare(QDir::cleanPath(AppPaths::versionDir(targetId)),
                                                Qt::CaseInsensitive) == 0) {
+            // 装出去的这份 json 是**新的**：在这之前读到的任何缓存（合并结果那张表尤其）
+            // 都是旧的，留着会让"刚装好的版本"用回装之前的样子启动。
             versionJsons.remove(targetId);
             mergedVersionJsons.remove(targetId);
         }
     }
 
+    // 这一次安装是**整合包导入的第一步**：这里不发终态信号 —— 发了界面会先弹一句"已就绪"、
+    // 按钮中途解禁，而导入那边还有上百个模组要下。成功就接着走导入的下一步，失败就把整件事
+    // 按失败收掉（那句原因正是加载器这边给的）。
     if (m_modpackInstall.active() &&
         m_modpackInstall.phase == ModpackInstall::Phase::InstallingLoader) {
         m_loaderInstall.reset();
@@ -2096,10 +2115,13 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
         m_modpackInstall.loaderId = reportId;
         emit modpackImportMessage(tr("%1 %2 已安装，正在写入实例文件…")
                                       .arg(loaderName, loaderVersion));
+        // 排到下一轮：这里可能还在上一批下载的信号栈里。
         deferNextStep([this] { startModpackFiles(); });
         return;
     }
 
+    // 这一次加载器安装属于"装一个**带名字的实例**"：终态信号报**用户起的那个名字**
+    //（他等的是那个），由 finishNamedInstance() / failNamedInstance() 发唯一那一个。
     if (m_namedInstance.active() && m_namedInstance.phase == NamedInstance::Phase::WaitingLoader) {
         m_loaderInstall.reset();
         if (!success) {
@@ -2133,6 +2155,8 @@ void VersionManager::writeLoaderMeta() {
         fields[kInstanceIdField] = newInstanceId();
     }
 
+    // NOTE: 版本本身已经装好了、能启动 —— 写不进 meta 只是"显示名少一段"，
+    // 所以这不是失败。但也不能不说（用户会发现名字不对）。
     QString error;
     if (!updateVersionMeta(targetId, fields, &error)) {
         qWarning() << "Failed to write wtfml.meta for" << targetId << ":" << error;
@@ -2143,6 +2167,7 @@ void VersionManager::writeLoaderMeta() {
 }
 
 void VersionManager::failLoaderInstall(const QString &reason) {
+    // 不管是哪一步失败的，隔离工作区都该回收。
     cleanupLoaderWorkDir();
 
     const QString reportId = m_loaderInstall.reportId();
