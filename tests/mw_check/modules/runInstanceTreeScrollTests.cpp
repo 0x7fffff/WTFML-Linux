@@ -71,10 +71,19 @@ void runInstanceTreeScrollTests() {
         plain->show();
         pumpEvents();
         const int plainMax = plain->verticalScrollBar()->maximum();
-        check(plainMax > 0 && plain->verticalScrollBar()->value() == plainMax,
+        // 逐像素滚（#352）下补的是 QTreeView::scrollTo(EnsureVisible)，它按
+        // `value += rect.bottom() - area.height()` 算，QRect::bottom() 少 1 ⇒ 停在 maximum - 1。
+        // 所以不量"等于 maximum"，量"视口最底那一像素落在最后一条上"（Qt 哪天补上这 1 px 也照样过）。
+        const QRect viewportRect = plain->viewport()->rect();
+        QTreeWidgetItem *atBottom =
+            plain->itemAt(viewportRect.center().x(), viewportRect.bottom());
+        check(plainMax > 0 && plain->verticalScrollBar()->value() > 0
+                  && atBottom == lastItemOf(plain),
               "★★ T44 一露出来就被补滚到最底 —— 这就是「每次打开都在最底下」那一下"
               "（这条红了说明 Qt 的行为变了、restoreTreeScroll() 的前提要重看）",
-              QStringLiteral("%1 / %2").arg(plain->verticalScrollBar()->value()).arg(plainMax));
+              QStringLiteral("%1 / %2，视口最底：%3")
+                  .arg(plain->verticalScrollBar()->value()).arg(plainMax)
+                  .arg(atBottom ? atBottom->text(0) : QStringLiteral("<无>")));
         plain->hide();
         delete plain;
 

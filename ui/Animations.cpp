@@ -278,7 +278,7 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent, underlay);
         m_content = QImage();   // 这一发重新照一张
         m_plate = QImage();
-        m_snapshotSize = QSize();
+        m_snapshotRect = QRect();
         // 主页风景正在淡入 / 淡出（`Glass::Backdrop`）：底板里就有那一层，风景每变一拍就跟着重拍一次。
         // 挂在风景自己的信号上而不是幕布的节拍上 —— 幕布那一拍可能先走，拍到的是上一拍的风景，
         // 整块比四周慢一拍（亚克力 / 云母下没有糊风景垫着，看得出一个暗框）。内容那张照旧定住。
@@ -290,10 +290,7 @@ public:
                 m_plate = underlayOf(m_target);
                 update();
             });
-        if (target != nullptr && parentWidget() != nullptr) {
-            setGeometry(QRect(target->mapTo(parentWidget(), QPoint(0, 0)), target->size()));
-        }
-        // 照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
+        // 摆位置和照这一张都在 ensureSnapshot() 里；照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
         ensureSnapshot();
         show();
         raise();
@@ -303,8 +300,8 @@ public:
     void setFrame(qreal shift, qreal opacity) {
         m_shift = shift;
         m_opacity = opacity;
-        // 目标中间改了尺寸（第一拍迟到、摆版还没落定的那一下）就在这儿补照：每一拍都在
-        // paint 外面，是唯一安全的补照时机。尺寸没变时它只是一句比较，一个像素都不抓。
+        // 目标中间挪了位置或改了尺寸（第一拍迟到、摆版还没落定的那一下）就在这儿跟过去补照：
+        // 每一拍都在 paint 外面，是唯一安全的补照时机。没变时它只是一句比较，一个像素都不抓。
         ensureSnapshot();
         update();   // ★ 普通控件，这一句就是"这一帧真的会重画"的唯一出处
     }
@@ -360,12 +357,16 @@ private:
         if (m_target == nullptr || parentWidget() == nullptr) {
             return;
         }
-        if (!m_content.isNull() && m_snapshotSize == m_target->size()) {
-            return;   // 已经照好了（尺寸也没变），一个字节都不碰。
+        // 幕布跟着目标走：开窗浮入（riseIn）是首帧一画完就起的，那时业务数据还在往里灌，
+        // 目标随后会被布局挪位、改尺寸（#171：立绘幕布停在旧框里，旧底板盖住挪过去的真控件）。
+        const QRect at(m_target->mapTo(parentWidget(), QPoint(0, 0)), m_target->size());
+        if (!m_content.isNull() && m_snapshotRect == at) {
+            return;   // 已经照好了（位置和尺寸都没变），一个字节都不碰。
         }
-        if (m_target->size().isEmpty()) {
+        if (at.isEmpty()) {
             return;
         }
+        setGeometry(at);
         // NOTE: 照进 **QImage**，不用 `grab()`（QPixmap）：`Glass::Backdrop` 认"往 QPixmap 里画"
         // 为截图、按风景底画一张不透明的图（DWM 那层拍不进位图）；往 QImage 里画它走屏上那条路，
         // 只写半透明着色层 —— 照出来的就是屏上那一块真实的像素（连 alpha）。
@@ -383,7 +384,7 @@ private:
         if (captureClock.elapsed() > 32)
             qInfo() << "[UI timing] slow page snapshot" << m_target->metaObject()->className()
                     << m_target->size() << captureClock.elapsed() << "ms";
-        m_snapshotSize = m_target->size();
+        m_snapshotRect = at;
         m_grabbing = false;
     }
 
@@ -398,7 +399,7 @@ private:
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
-    QSize m_snapshotSize;
+    QRect m_snapshotRect;         ///< 照那一张时目标在父控件里的矩形（变了就跟过去重照）。
     bool m_underlay = false;
     qreal m_shift = 0.0;
     qreal m_opacity = 1.0;
@@ -765,7 +766,10 @@ public:
     void captureDestination(const std::function<LayoutLayers()> &capture) {
         // 保持幕布可见，仅在离屏抓图时跳过自身，避免抓进旧快照。
         m_capturing = true;
+        // 不透明控件会让 QWidget::render() 连它底下那块一起扣掉：抓图这一下先摘掉，否则终点是空的。
+        setAttribute(Qt::WA_OpaquePaintEvent, false);
         m_after = capture();
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
         m_capturing = false;
     }
     /// 连点折返时导出当前视觉帧对应的两层快照，作为下一段动画的起点。
@@ -1530,11 +1534,14 @@ void vanishWidget(QWidget *widget, const std::function<void()> &done) {
                 [curtain, rise](qreal t) { curtain->setFrame(rise * t, 1.0 - t); });
 }
 
-void riseIn(QWidget *widget, int delayMs, int ms, qreal rise) {
+void riseIn(QWidget *widget, int delayMs, int ms, qreal rise, const std::function<void()> &done) {
     QWidget *host = widget != nullptr ? widget->parentWidget() : nullptr;
     if (widget == nullptr) return;
     widget->show();
-    if (host == nullptr || !enabled()) return;
+    if (host == nullptr || !enabled()) {
+        if (done) done();
+        return;
+    }
     auto *curtain = new PageCurtain(host);
     curtain->start(widget, true);
     curtain->setFrame(rise, 0.0);
@@ -1551,9 +1558,10 @@ void riseIn(QWidget *widget, int delayMs, int ms, qreal rise) {
         const qreal local = qBound(0.0, (value.toReal() * total - delayMs) / qMax(1, ms), 1.0);
         curtain->setFrame(rise * (1.0 - lift.valueForProgress(local)), fade.valueForProgress(qMin(1.0, local / 0.7)));
     });
-    QObject::connect(run, &QVariantAnimation::finished, curtain, [c = QPointer<QWidget>(curtain)]() {
-        QTimer::singleShot(0, [c]() {
+    QObject::connect(run, &QVariantAnimation::finished, curtain, [c = QPointer<QWidget>(curtain), done]() {
+        QTimer::singleShot(0, [c, done]() {
             if (c != nullptr) { c->hide(); c->deleteLater(); }
+            if (done) done();
         });
     });
     run->start(QAbstractAnimation::DeleteWhenStopped);

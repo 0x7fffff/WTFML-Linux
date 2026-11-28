@@ -24,8 +24,7 @@ constexpr qreal kRise = 18.0;
 constexpr int kGroupDelay[] = {60, 100, 140, 220};  // 问候、角色、当前实例、启动行
 constexpr int kWriteDelay = 40;
 constexpr int kWriteMs = 520;
-constexpr int kGlowDelay = 440;
-constexpr int kGlowMs = 180;
+constexpr int kGlowMs = 180;  // 柔光等启动按钮那块幕布收掉才亮（#171），不另设延迟
 constexpr int kCloseMs = 120;  // 之后系统自己的关闭动画还有约 150 ms
 constexpr qreal kSink = 8.0;
 
@@ -80,39 +79,44 @@ void armOpening(QWidget *window) {
             w->hide();
         }
     }
-    QPointer<QGraphicsDropShadowEffect> glow;
-    if (QWidget *launch = window->findChild<QWidget *>(QStringLiteral("homeCurrentLaunch"))) {
-        glow = qobject_cast<QGraphicsDropShadowEffect *>(launch->graphicsEffect());
-        if (glow != nullptr) glow->setEnabled(false);  // 柔光画在按钮外面，幕布盖不住：等按钮浮到位再亮
-    }
+    QPointer<QWidget> launch = window->findChild<QWidget *>(QStringLiteral("homeCurrentLaunch"));
+    QPointer<QGraphicsDropShadowEffect> glow =
+        launch != nullptr ? qobject_cast<QGraphicsDropShadowEffect *>(launch->graphicsEffect()) : nullptr;
+    // 柔光画在按钮外面，而幕布只盖按钮那一格：幕布还在时亮，格子里是没柔光的底板、格子外是柔光，
+    // 下沿两角就缺一块（#171）。所以关到按钮那块幕布收掉再亮。
+    if (glow != nullptr) glow->setEnabled(false);
+    const auto lightGlow = [glow]() {
+        if (glow == nullptr || glow->isEnabled()) return;
+        const QColor full = glow->color();
+        glow->setEnabled(true);
+        auto *ramp = new QVariantAnimation(glow);
+        ramp->setDuration(kGlowMs);
+        ramp->setStartValue(0.0);
+        ramp->setEndValue(full.alphaF());
+        QObject::connect(ramp, &QVariantAnimation::valueChanged, glow, [glow, full](const QVariant &a) {
+            QColor c = full;
+            c.setAlphaF(a.toReal());
+            glow->setColor(c);
+        });
+        ramp->start(QAbstractAnimation::DeleteWhenStopped);
+    };
     QPointer<TitleBarButton> logo = window->findChild<TitleBarButton *>(QStringLiteral("titleBarLogo"));
     if (logo != nullptr) logo->setWriteProgress(0.0);
 
-    new FirstPaint(backdrop, [held, glow, logo]() {
+    new FirstPaint(backdrop, [held, launch, lightGlow, logo]() {
+        bool launchRising = false;
         for (const Held &h : held) {
             if (h.widget == nullptr) continue;
-            Anim::riseIn(h.widget, kGroupDelay[h.group], kRiseMs, kRise);
+            const bool isLaunch = h.widget == launch;
+            launchRising = launchRising || isLaunch;
+            Anim::riseIn(h.widget, kGroupDelay[h.group], kRiseMs, kRise,
+                         isLaunch ? std::function<void()>(lightGlow) : std::function<void()>());
             QSizePolicy policy = h.widget->sizePolicy();
             policy.setRetainSizeWhenHidden(h.retain);
             h.widget->setSizePolicy(policy);
         }
-        if (glow != nullptr) {
-            QTimer::singleShot(kGlowDelay, glow, [glow]() {
-                if (glow == nullptr) return;
-                const QColor full = glow->color();
-                glow->setEnabled(true);
-                auto *ramp = new QVariantAnimation(glow);
-                ramp->setDuration(kGlowMs);
-                ramp->setStartValue(0.0);
-                ramp->setEndValue(full.alphaF());
-                QObject::connect(ramp, &QVariantAnimation::valueChanged, glow, [glow, full](const QVariant &a) {
-                    QColor c = full;
-                    c.setAlphaF(a.toReal());
-                    glow->setColor(c);
-                });
-                ramp->start(QAbstractAnimation::DeleteWhenStopped);
-            });
-        }
+        if (!launchRising) lightGlow();  // 启动按钮没参与浮入（不可见）：柔光照常亮着
+
         if (logo != nullptr) {
             QTimer::singleShot(kWriteDelay, logo, [logo]() {
                 if (logo == nullptr) return;

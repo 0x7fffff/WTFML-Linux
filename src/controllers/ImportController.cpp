@@ -836,21 +836,21 @@ void ImportController::continueOneClickImport(PreparedModpack &prepared,
         if (InstanceFiles::validateDirName(name).isEmpty() && InstanceFiles::isUnfinishedImport(name)) {
             const int choice = InlineMessage::ask(
                 m_owner->m_ui->overlay(), MessageKind::Warning, tr("已有未完成的安装"),
-                tr("「%1」里有上一次没有装完的旧版本。\n\n清空后会按当前整合包从头安装，"
-                   "旧半成品中已下载的文件不会保留。也可以换一个实例名称。")
+                tr("「%1」中有上次未完成安装的旧版本。\n\n清空后将按当前整合包重新安装，"
+                   "旧版本已下载的文件不会保留。也可以更换实例名称。")
                     .arg(name),
                 {tr("清空并继续"), tr("更换名称"), tr("取消")},
                 /*defaultIndex=*/-1, /*destructiveIndex=*/0, false);
             if (choice == 0) {
                 QDir stale(AppPaths::versionDir(name));
                 if (stale.removeRecursively()) {
-                    m_owner->appendLog(tr("已清空未完成的「%1」，按当前整合包重新安装。").arg(name));
+                    m_owner->appendLog(tr("已清空「%1」中未完成的安装，将按当前整合包重新安装。").arg(name));
                     verdict = InstanceFiles::ImportNameVerdict::Ok;
                 } else {
                     InlineMessage::warning(
-                        m_owner->m_ui->overlay(), tr("无法清空旧安装"),
-                        tr("「%1」删不掉，可能仍有文件被占用。\n\n请关闭占用它的程序后重试，"
-                           "或换一个实例名称。")
+                        m_owner->m_ui->overlay(), tr("无法清空未完成的安装"),
+                        tr("无法删除「%1」，可能有文件正被占用。\n\n请关闭占用文件的程序后重试，"
+                           "或更换实例名称。")
                             .arg(name));
                 }
             } else if (choice == 2 || choice < 0) {
@@ -1163,7 +1163,13 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
     };
     QString problem;
     bool waiting = false;
-    if (m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+    Tasks::TaskId queued = Tasks::invalidTaskId();
+    {
+        // 交互到此做完：入队时放下「导入流程中」，否则队列判忙会把本次导入自己算进去，空闲也报排队。
+        const QScopedValueRollback<bool> asked(m_importFlow, false);
+        queued = m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting);
+    }
+    if (queued == Tasks::invalidTaskId()) {
         InlineMessage::information(m_owner->m_ui->overlay(), tr("无法加入任务队列"), problem);
         return;
     }

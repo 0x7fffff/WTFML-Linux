@@ -418,6 +418,8 @@ int UiSkinMeshChecks() {
                   .arg(SkinViewer::defaultYaw()).arg(viewer.yaw()));
         sendMouse(QEvent::MouseButtonDblClick, QPointF(90, 120));  // 复位，接着往下测
 
+        // 默认那一档已经贴着上限（#173：上限 = 任意角度都不出框），先缩小几格再测放大的往返。
+        sendWheel(-3);
         const double zoomBefore = viewer.zoom();
         sendWheel(1);
         check(viewer.zoom() > zoomBefore, "W6 往上滚一格放大",
@@ -429,8 +431,11 @@ int UiSkinMeshChecks() {
         for (int i = 0; i < 40; ++i) {
             sendWheel(1);
         }
-        check(viewer.zoom() == SkinModel::maxZoom(), "W6 一直放大到上限就停住",
-              QString::number(viewer.zoom()));
+        const double zoomCap = viewer.zoom();
+        sendWheel(1);
+        check(viewer.zoom() == zoomCap && zoomCap >= SkinViewer::defaultZoom() && zoomCap < 1.2,
+              "W6 一直放大到上限就停住（上限按预览区算，放到头也不出框，见 W6b）",
+              QString::number(zoomCap));
         for (int i = 0; i < 80; ++i) {
             sendWheel(-1);
         }
@@ -455,6 +460,36 @@ int UiSkinMeshChecks() {
                   viewer.zoom() == SkinViewer::defaultZoom(),
               "W6 双击复位（这个控件上没有任何按钮，转晕了只能靠它回去）",
               QString("%1 / %2 / %3").arg(viewer.yaw()).arg(viewer.pitch()).arg(viewer.zoom()));
+
+        // ---- W6b 最大缩放不出框（#173）：首页 / 账号页实际的预览区（留 4 边、磨砂时底下再让
+        //      落地影那一截）放到上限，代表角度 × 走路相位下投影都还在预览区里 ----
+        {
+            QStringList outside;
+            const QList<QSizeF> viewers = {{228, 322}, {228, 232}, {228, 140}, {288, 432}, {208, 312}, {180, 240}};
+            for (const QSizeF &size : viewers) {
+                const qreal below = qMin<qreal>(240.0, size.width()) / 6.0 * 0.45;
+                for (const qreal ground : {0.0, below}) {
+                    const QRectF target(4, 4, size.width() - 8, size.height() - 8 - ground);
+                    const double cap = SkinModel::maxZoom(target);
+                    for (const double yaw : {0.0, 25.0, 45.0, 90.0, 135.0, 180.0, 205.0, 270.0, 315.0})
+                        for (const double pitch : {-SkinModel::maxPitch(), -40.0, -15.0, 0.0, 12.0, 40.0, SkinModel::maxPitch()})
+                            for (const double phase : {0.0, 0.125, 0.25, 0.5, 0.75})
+                                for (const bool slim : {false, true}) {
+                                    const QRectF b = SkinModel::projectedBounds(target, yaw, pitch, cap, slim, true, phase);
+                                    if (!target.adjusted(-0.5, -0.5, 0.5, 0.5).contains(b))
+                                        outside << QString("%1x%2 yaw%3 pitch%4 相位%5")
+                                                       .arg(target.width()).arg(target.height())
+                                                       .arg(yaw).arg(pitch).arg(phase);
+                                }
+                }
+            }
+            check(outside.isEmpty(), "W6b 放到缩放上限：任意代表角度、相位下模型都在预览区里，看不见边框",
+                  QString("出框 %1 处，首处：%2").arg(outside.size()).arg(outside.value(0)));
+            check(SkinModel::maxZoom(QRectF(4, 4, 220, 314)) < 1.2 && SkinModel::maxZoom(QRectF(4, 4, 280, 424)) < 1.2,
+                  "W6b 上限按实际预览区收住，不再是放大 4 倍那一档",
+                  QString("%1 / %2").arg(SkinModel::maxZoom(QRectF(4, 4, 220, 314)))
+                      .arg(SkinModel::maxZoom(QRectF(4, 4, 280, 424))));
+        }
 
         // ---- W7 光栅化：真的把面画到像素上了 ----
         const auto renderTo = [](const SkinModel::Scene &scene) {

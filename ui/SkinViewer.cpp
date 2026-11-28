@@ -12,6 +12,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QRadialGradient>
+#include <QResizeEvent>
 #include <QShowEvent>
 #include <QWheelEvent>
 #include <QtMath>
@@ -161,7 +162,7 @@ void SkinViewer::setView(double yaw, double pitch, double zoom) {
     // 断言的数字上凭空跳一下。它只在渲染时进 sin/cos，多大都无所谓。
     const double nextYaw = yaw;
     const double nextPitch = qBound(-SkinModel::maxPitch(), pitch, SkinModel::maxPitch());
-    const double nextZoom = qBound(SkinModel::minZoom(), zoom, SkinModel::maxZoom());
+    const double nextZoom = qBound(SkinModel::minZoom(), zoom, SkinModel::maxZoom(modelTarget()));
 
     // 真的变了才重绘：滚轮滚到头之后继续滚不该一直重画。
     // （走路那点动画是定时器自己触发的重绘，跟这条无关 —— 这条管的是"视角没变就别画"。）
@@ -179,6 +180,18 @@ void SkinViewer::setView(double yaw, double pitch, double zoom) {
 
 void SkinViewer::resetView() {
     setView(defaultYaw(), defaultPitch(), defaultZoom());
+}
+
+QRectF SkinViewer::modelTarget() const {
+    // 磨砂开着：脚下垫一块落地影（设计稿 .ground，240×40，脚踩在它 55% 高处），人往上让出影子露在脚下的那一截。
+    const qreal groundH = qMin<qreal>(240.0, width()) / 6.0;
+    const qreal below = Glass::enabled() ? groundH * 0.45 : 0.0;
+    return QRectF(rect()).adjusted(kPadding, kPadding, -kPadding, -kPadding - below);
+}
+
+void SkinViewer::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    setView(m_yaw, m_pitch, m_zoom);  // 预览区变小了，缩放上限跟着收（#173）
 }
 
 namespace {
@@ -226,18 +239,18 @@ void SkinViewer::paintEvent(QPaintEvent *event) {
     // （底栏那条通栏的配色也是这么来的，见 MainWindowUI 里 bottomBar 那一段）。
     // 画一块不一样的底色是**故意的**：这个控件是个"取景框"，读起来要能和周围
     // 那层页面背景分开。
-    // 磨砂开着：取景框就是卡片那块玻璃本身，不贴不透明底；脚下垫一块落地影（设计稿 .ground，
-    // 240×40，脚踩在它 55% 高处），所以人往上让出影子露在脚下的那一截。
+    // 磨砂开着：取景框就是卡片那块玻璃本身，不贴不透明底，脚下垫落地影（让出的那一截见 modelTarget()）。
     const bool glass = Glass::enabled();
     const qreal groundW = qMin<qreal>(240.0, width());
     const qreal groundH = groundW / 6.0;
-    const qreal below = glass ? groundH * 0.45 : 0.0;
     // 立绘始终直接站在父容器的背景/卡片上；不在控件自己的矩形里补一层底色。
     // 纯色材质下 Glass::enabled() 是 false，以前这条路会画出一块可见的底框。
-    const QRectF target = QRectF(rect()).adjusted(kPadding, kPadding, -kPadding, -kPadding - below);
+    const QRectF target = modelTarget();
+    // 换了材质（落地影那一截变了）时 setView 没机会重夹：画的时候再按这一刻的预览区收一次。
+    const double zoom = qMin(m_zoom, SkinModel::maxZoom(target));
     if (glass) {
         // 脚底取立正那一帧的投影下沿：走动时人不跟着影子上下跳。
-        const QRectF rest = SkinModel::projectedBounds(target, m_yaw, m_pitch, m_zoom, m_slim, false,
+        const QRectF rest = SkinModel::projectedBounds(target, m_yaw, m_pitch, zoom, m_slim, false,
                                                        SkinModel::restWalkPhase());
         const qreal feetY = rest.isValid() ? qMin(rest.bottom(), target.bottom()) : target.bottom();
         paintGround(painter, QRectF(width() / 2.0 - groundW / 2.0, feetY - groundH * 0.55, groundW, groundH));
@@ -252,7 +265,7 @@ void SkinViewer::paintEvent(QPaintEvent *event) {
     scene.slim = m_slim;
     scene.yaw = m_yaw;
     scene.pitch = m_pitch;
-    scene.zoom = m_zoom;
+    scene.zoom = zoom;
     // 走动的那一帧由控件现算（见 walkPhase）：几何层只认"给我一个相位"。
     scene.walkPhase = walkPhase();
     SkinModel::render(painter, target, scene);

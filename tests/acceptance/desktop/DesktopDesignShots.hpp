@@ -882,7 +882,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i150-view-instance-overview-%1-1280x800.png").arg(theme), theme, {1280, 800}, false, download,
                          QStringLiteral("i150:view-instance")});
-        // #168（FILTER=i168-）：安装页点「安装」→ 退回版本列表、右上角「已开始安装」提示 × 三主题 × 两档尺寸。
+        // #168（FILTER=i168-）：安装页点「安装」→ 退回版本列表、底部居中「已开始安装」提示 × 三主题 × 两档尺寸。
         for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald"), QStringLiteral("ocean")})
             for (const QSize size : {QSize(960, 620), QSize(1280, 800)})
                 list.append({QStringLiteral("i168-install-started-%1-%2x%3.png").arg(theme).arg(size.width()).arg(size.height()),
@@ -1642,7 +1642,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
             }
             if (shot.page == QStringLiteral("i168:install")) {
-                // 提示与页头两颗按钮的窗口内几何：overlap=1 就是叠上了。
+                // 提示与页头两颗按钮、底部导航的窗口内几何：overlap=1 就是叠上了。
                 const auto rectOf = [&window](const char *name) {
                     const auto *w = window.findChild<QWidget *>(QLatin1String(name));
                     return w != nullptr && w->isVisible() ? QRect(w->mapTo(&window, QPoint(0, 0)), w->size()) : QRect();
@@ -1654,9 +1654,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 const QRect notice = rectOf("startNoticeToast");
                 const QRect source = rectOf(MainWindowUI::downloadSourceButtonName().toLatin1().constData());
                 const QRect refresh = rectOf(MainWindowUI::downloadHeaderRefreshButtonName().toLatin1().constData());
-                std::fprintf(stdout, "I168 %s toast=%s source=%s refresh=%s overlap=%d text=%s\n", qPrintable(shot.file),
-                             qPrintable(text(notice)), qPrintable(text(source)), qPrintable(text(refresh)),
-                             notice.intersects(source) || notice.intersects(refresh),
+                const QRect nav = rectOf(MainWindowUI::bottomBarName().toLatin1().constData());
+                std::fprintf(stdout, "I168 %s toast=%s source=%s refresh=%s nav=%s overlap=%d text=%s\n",
+                             qPrintable(shot.file), qPrintable(text(notice)), qPrintable(text(source)),
+                             qPrintable(text(refresh)), qPrintable(text(nav)),
+                             notice.intersects(source) || notice.intersects(refresh) || notice.intersects(nav),
                              toast != nullptr ? toast->accessibleName().toUtf8().constData() : "");
                 std::fflush(stdout);
             }

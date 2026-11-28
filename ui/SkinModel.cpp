@@ -889,6 +889,53 @@ double defaultYaw() { return 25.0; }
 double defaultPitch() { return 12.0; }
 double maxPitch() { return kMaxPitchDegrees; }
 double minZoom() { return 0.4; }
-double maxZoom() { return 4.0; }
+
+double maxZoom(const QRectF &target) {
+    if (target.width() <= 1.0 || target.height() <= 1.0) {
+        return 1.0;
+    }
+    // zoom 只乘在焦距上、绕画面中心等比放大（相机距离不变），所以 zoom=1 时模型离中心最远多少，
+    // 按焦距归一之后和画面大小无关：任意视角 × 走路任意相位里最远的那一下只算一次，
+    // 上限就是「最远那一下刚好碰到预览区的边」（#173：再大就看得见预览区那个框）。
+    // 算的是经典手臂 + 覆盖层 + 披风：渲染出来比 projectedBounds 还大一圈的都算进去，宁可保守。
+    struct Reach {
+        double x = 0.0;
+        double y = 0.0;
+    };
+    static const Reach reach = [] {
+        QVector<QVector3D> points;
+        for (int step = 0; step < 8; ++step) {  // 迈到最大（0、0.5）和立正（0.25、0.75）都在取样点上
+            QVector<Cuboid> boxes = walkingParts(false, step / 8.0);
+            boxes << walkingCape();
+            for (const Cuboid &box : boxes) {
+                for (const bool overlay : {false, true}) {
+                    if (overlay && !box.hasOverlay) continue;
+                    // 前后两面的角合起来就是长方体的 8 个角。
+                    points << faceGeometry(box, Face::Front, overlay).corners
+                           << faceGeometry(box, Face::Back, overlay).corners;
+                }
+            }
+        }
+        const QRectF unit(-1.0, -1.0, 2.0, 2.0);  // 中心在原点
+        Reach r;
+        for (int yaw = 0; yaw < 360; yaw += 10) {
+            for (int i = 0; i <= 12; ++i) {
+                const Camera cam = makeCamera(unit, yaw, -kMaxPitchDegrees + i * kMaxPitchDegrees / 6.0, 1.0);
+                for (const QVector3D &point : std::as_const(points)) {
+                    const QPointF p = project(cam, point);
+                    r.x = qMax(r.x, qAbs(p.x()) / cam.focal);
+                    r.y = qMax(r.y, qAbs(p.y()) / cam.focal);
+                }
+            }
+        }
+        return r;
+    }();
+    const double focal = makeCamera(target, 0.0, 0.0, 1.0).focal;
+    // 0.98：视角按 10° / 约 15° 取样，取样点之间的极值比取样到的最多再远 0.5%（2°×90 档加密对照过）。
+    const double fit = 0.98 * qMin(target.width() / 2.0 / (focal * reach.x),
+                                   target.height() / 2.0 / (focal * reach.y));
+    // 不低于默认的 1：默认视角那一档本身就占满了（最坏角度下约 98% 高），上限只管往上放大。
+    return qMax(1.0, fit);
+}
 
 }  // namespace SkinModel
