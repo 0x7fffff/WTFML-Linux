@@ -815,25 +815,8 @@ public:
     QHBoxLayout *row() const { return m_row; }
     QSize sizeHint() const override { return QSize(0, m_content->sizeHint().height()); }
     QSize minimumSizeHint() const override { return sizeHint(); }
-
-protected:
-    void resizeEvent(QResizeEvent *event) override {
-        QWidget::resizeEvent(event);
-        relayout();
-    }
-    bool eventFilter(QObject *watched, QEvent *event) override {
-        if (watched == m_content &&
-            (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)) {
-            // 卡片是重建的（`rebuildRow()` 里清空再塞），那一排的自然宽会变：铺满 / 让位都
-            // 得按新的数目重算。只在几何真的变了的时候动，免得 LayoutRequest 自己喂自己。
-            relayout();
-            if (event->type() == QEvent::Resize && m_content->height() != height()) updateGeometry();
-            syncFade();
-        }
-        return QWidget::eventFilter(watched, event);
-    }
-
-private:
+    /// 按当前宽度分配卡片。重建卡片后必须直接调用：页面隐藏时 m_content 的布局停在未激活状态，
+    /// 第二次起的重建不会再收到 LayoutRequest。
     void relayout() {
         QList<HeroButton *> tiles;
         int compactWidth = 0;
@@ -860,6 +843,25 @@ private:
         }
         syncFade();
     }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        relayout();
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_content &&
+            (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)) {
+            // 卡片是重建的（`rebuildRow()` 里清空再塞），那一排的自然宽会变：铺满 / 让位都
+            // 得按新的数目重算。只在几何真的变了的时候动，免得 LayoutRequest 自己喂自己。
+            relayout();
+            if (event->type() == QEvent::Resize && m_content->height() != height()) updateGeometry();
+            syncFade();
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+private:
     void syncFade() {
         const bool overflow = m_content->width() > width() && width() > 160;
         auto *effect = qobject_cast<QGraphicsOpacityEffect *>(graphicsEffect());
@@ -2656,6 +2658,8 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             card->setToolTip(subtitle.isEmpty() ? item.name : item.name + QLatin1Char('\n') + subtitle);
             row->addWidget(card);
         }
+        // row → 内容控件 → HomeStripRow。
+        static_cast<HomeStripRow *>(row->parentWidget()->parentWidget())->relayout();
     };
     rebuildRow(homeFavoriteRow, favorites);
     rebuildRow(homeQuickRecentRow, recent);

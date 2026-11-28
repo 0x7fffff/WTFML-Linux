@@ -5,6 +5,7 @@
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
 int UiUiRefreshCheck(QApplication &app) {
@@ -771,6 +772,55 @@ int UiUiRefreshCheck(QApplication &app) {
                    "four long cards fit the minimum window width with equal widths and visible version labels");
             preview.resize(previousSize);
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            settle();
+        }
+        // T46.1 / T46.2：主页隐藏时改实例带数量（增 / 减，各连改两次），回到主页后卡宽与可见时一致。
+        {
+            const auto items = [&quick](int count) {
+                QList<MainWindowUI::HomeQuickItem> list;
+                for (int i = 0; i < count; ++i) {
+                    auto item = quick;
+                    item.key = QStringLiteral("count-%1").arg(i);
+                    list.append(item);
+                }
+                return list;
+            };
+            const auto setCount = [&](int count) {
+                ui.setHomeQuickRows({quick}, items(count), items(count));
+                settle();
+            };
+            const auto widths = [&](MainWindowUI::HomeQuickMode mode) {
+                ui.setHomeQuickMode(mode);
+                settle();
+                auto *section = home->findChild<QWidget *>(mode == MainWindowUI::HomeQuickMode::Favorite
+                    ? QStringLiteral("homeFavoriteSection") : QStringLiteral("homeQuickRecentSection"));
+                QList<int> result;
+                for (auto *card : section->findChildren<QPushButton *>(
+                         QRegularExpression(QStringLiteral("^homeQuickCard_count-"))))
+                    result.append(card->width());
+                return result;
+            };
+            setCount(2);
+            const QList<int> two = widths(MainWindowUI::HomeQuickMode::Recent);
+            setCount(4);
+            const QList<int> four = widths(MainWindowUI::HomeQuickMode::Recent);
+            const auto changeWhileHidden = [&](int from, int via, int to) {
+                setCount(from);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                settle();
+                setCount(via);
+                setCount(to);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+                settle();
+            };
+            changeWhileHidden(2, 3, 4);
+            expect(four.size() == 4 && widths(MainWindowUI::HomeQuickMode::Recent) == four && widths(MainWindowUI::HomeQuickMode::Favorite) == four,
+                   "T46.1 strip cards keep the visible-state width after the count grows while home is hidden");
+            changeWhileHidden(4, 3, 2);
+            expect(two.size() == 2 && widths(MainWindowUI::HomeQuickMode::Recent) == two && widths(MainWindowUI::HomeQuickMode::Favorite) == two,
+                   "T46.2 strip cards keep the visible-state width after the count shrinks while home is hidden");
+            ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
         }
         {
