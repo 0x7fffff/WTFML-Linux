@@ -176,6 +176,7 @@
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/FileOperationRecoveryController.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstanceDialogController.hpp"
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/ImportController.hpp"
@@ -395,6 +396,7 @@ MainWindow::MainWindow(QWidget *parent)
     // 这一层负责把它们的信号翻成 begin() / setProgress() / succeed()（不把任务中心
     // 做成第二套业务逻辑）。
     m_activityCenter = new ActivityCenterController(this);
+    m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
     m_serverSettingsController = new ServerSettingsController(m_serverWorkspace);

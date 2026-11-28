@@ -30,6 +30,7 @@
 #include "controllers/BackupController.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -132,6 +133,8 @@ void MainWindow::updateBottomBarTaskSummary() {
 /// 的时候（那是个 `QProcess`，不在下载批次里）。整合包后台解压和最终校验则已有合作式取消，
 /// 由 `VersionManager::canCancelDownload()` 现问工人状态，不再仅依赖下载器是否繁忙。
 bool MainWindow::cancelWouldWork(const Tasks::TaskSnapshot &task) const {
+    // 排队中的共享下载任务还没开始，盘上什么都没有：一律可以取消（只放占用）。
+    if (m_downloadQueue != nullptr && m_downloadQueue->isQueued(task.id)) return true;
     if (task.kind == Tasks::TaskKind::Launch) {
         if (!Tasks::isActiveState(task.state)) {
             return false;
@@ -305,6 +308,10 @@ bool MainWindow::cancelLaunch(const Tasks::TaskSnapshot &task) {
 void MainWindow::cancelTaskFromDetail(const QString &key) {
     bool transferParsed = false;
     const auto transferId = key.toULongLong(&transferParsed);
+    if (transferParsed && m_downloadQueue != nullptr && m_downloadQueue->cancelQueued(transferId)) {
+        appendLog(tr("已取消排队中的任务。"));
+        return;
+    }
     if (transferParsed) {
         const auto task = m_activityCenter->tasks()->snapshot(transferId);
         if (task.kind == Tasks::TaskKind::Launch) {

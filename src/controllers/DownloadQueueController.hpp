@@ -1,0 +1,71 @@
+/**
+ * @file DownloadQueueController.hpp
+ * @brief 共享下载器排队（#355）：下载页资源、整合包、安装页、导入、重试、更新、补全、
+ *        服务端安装都进同一条 lane `shared-downloader`，严格串行。
+ *
+ * 为什么串行而不是并行：VersionManager 的几台状态机、`m_downloadInFlight`、下载账本、
+ * `m_installOccupancy`、按 label 记的 `m_pendingModpackImports` 全都只有一份。串行正好
+ * 和这些单份状态对上 —— 同一时刻只有一件任务在用它们。
+ *
+ * 约定：
+ *  * 所有交互（问名字、续装提示、选 Java、覆盖确认）都在**用户点击、入队之前**问完；
+ *  * 任务开始时只做静默复核，复核不过就记失败、写明原因，**绝不弹框**（#160 的教训：
+ *    派发器发起的流程里不能有提示）；
+ *  * 暂停的任务在有人排队时让位（见 `park()`）：执行器状态拆掉、参数留在这里，
+ *    点继续时按原参数重新入队并排到最前。
+ */
+
+#pragma once
+
+#include "tasks/TaskManager.hpp"
+
+#include <QHash>
+#include <QObject>
+#include <QString>
+
+#include <functional>
+
+class MainWindow;
+
+class DownloadQueueController final : public QObject {
+public:
+    struct Job {
+        Tasks::TaskKind kind = Tasks::TaskKind::Download;
+        QString title;
+        QString target;
+        QList<Tasks::TaskStep> steps;
+        /// 将新建的实例名：排队中、运行中、已让位的任务占着它，同名再入队直接拒绝。
+        QString reservedName;
+        /// `m_pendingModpackImports` 的键（那张表按 label 记，同一 label 只能有一单）。
+        QString reservedLabel;
+        /// 目标自己的判据（实例在运行、在搬文件…）。共享执行器空闲由这里统一加，不用重复写。
+        std::function<bool()> ready;
+        /// 开始执行：号已是「进行中」。复核不过要自己 `finishTask(id, false, 原因)`，不弹框。
+        std::function<void(Tasks::TaskId)> start;
+    };
+
+    static QString lane() { return QStringLiteral("shared-downloader"); }
+
+    explicit DownloadQueueController(MainWindow &owner);
+
+    /// 入队。失败（同名 / 同 label 已在队里、队列已满）时回 `invalidTaskId()` 并写 @p problem。
+    Tasks::TaskId enqueue(Job job, QString *problem);
+    /// 名称 / label 是否被排队、运行或已让位的任务占着；空串 = 没有冲突。
+    QString reservationProblem(const QString &name, const QString &label = QString()) const;
+    bool owns(Tasks::TaskId id) const { return m_jobs.contains(id); }
+    bool isQueued(Tasks::TaskId id) const;
+    /// 共享 lane 上还没收尾的任务数（排队、运行、已让位都算）：换游戏文件夹的判据。
+    int pendingCount() const { return static_cast<int>(m_jobs.size()); }
+    int queuedCount() const;
+    /// 取消一项还没开始的任务（盘上什么都没有，只放占用）。
+    bool cancelQueued(Tasks::TaskId id);
+    /// 启动器关闭：还没开始的任务一律记为已取消。回取消了几项。
+    int cancelQueuedOnClose();
+
+private:
+    bool ready(Tasks::TaskId id);
+    void run(Tasks::TaskId id);
+
+    MainWindow &m_owner;
+    QHash<Tasks::TaskId, Job> m_jobs;
+};

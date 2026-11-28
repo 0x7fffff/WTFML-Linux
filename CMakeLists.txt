@@ -507,6 +507,7 @@ set(SOURCE_FILES
     src/controllers/DirectDownloadController.cpp
     src/controllers/DirectDownloadRecovery.cpp
     src/controllers/DownloadBatchController.cpp
+    src/controllers/DownloadQueueController.cpp
     src/controllers/DownloadInstallContinuation.cpp
     src/controllers/BackupController.cpp
     src/controllers/ServerPingController.cpp

@@ -52,6 +52,8 @@
 
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "tasks/TaskId.hpp"
+#include "tasks/TaskSnapshot.hpp"
 
 class MainWindow;
 
@@ -100,6 +102,13 @@ private:
                     const QString &projectIconId = {});
     bool installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
                                 const InstallTarget &target);
+    /// 排队任务的参数（按值存进入队闭包，定义在 .cpp）。
+    struct QueuedDownload;
+    /// 入队；失败（同名、同 label、队列满）时弹一句原因（这是对用户点击的响应）。
+    bool enqueueDownload(Tasks::TaskKind kind, const QString &title, const QString &target,
+                         const QList<Tasks::TaskStep> &steps, QueuedDownload request);
+    /// 排到这一项时执行：静默复核目标，再登记账本 / 整合包那一单并开始下载。不弹框。
+    void startQueuedDownload(Tasks::TaskId task, const QueuedDownload &request);
 
     /// 正在跑的这一趟前置检查（**只有一趟**：用户连点两下"下载"时第二下不该再起一趟 ——
     /// 两趟会各问一遍、各弹一个框，而第一趟已经弹着的那个框正转着嵌套事件循环）。

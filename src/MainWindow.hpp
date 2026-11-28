@@ -91,6 +91,7 @@ class InstanceFileController;
 class InstanceTransferController;
 class FileOperationRecoveryController;
 class DownloadBatchController;
+class DownloadQueueController;
 class InstanceDialogController;
 class InstanceEditorController;
 class ImportController;
@@ -1381,6 +1382,7 @@ private:
     friend class ServerRunController;
     friend class DownloadCompletionController;
     friend class DownloadTaskLedgerController;
+    friend class DownloadQueueController;
     friend class ServerMenuController;
     void setupConnections();
 
@@ -2820,6 +2822,11 @@ private:
     /// 「继续未完成操作」：按 OperationReport 把没做完的文件操作补完。
     FileOperationRecoveryController *m_fileRecovery = nullptr;
     DownloadBatchController *m_downloadBatches = nullptr;
+    /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
+    DownloadQueueController *m_downloadQueue = nullptr;
+    /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
+    /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
+    bool sharedDownloaderIdle() const;
     QJsonObject snapshotDownloadContinuation() const;
     bool continueDownloadInstallation(Tasks::TaskId id, const QJsonObject &intent, bool targetsVerified = false);
     InstanceDialogController *m_instanceDialogController = nullptr;
