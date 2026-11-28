@@ -6,6 +6,7 @@
  * 2. 关窗合雾：动效关着 / 不可见 / 最小化时直接放行；正常时第一次拦下、途中再关吞掉、播完自己关窗，
  *    Done 之后不再拦。
  * 3. `PageCurtain` 放开负偏移之后，换页那一发照旧：内容顶边从不被裁掉（偏移从不为负）。
+ * 4. 浮入幕布跟着目标走（#171）：目标半路挪位、改尺寸，幕布跟到新矩形；收掉之后才回调 done。
  */
 
 #include "Support.hpp"
@@ -100,7 +101,23 @@ int UiWindowMotionCheck(QApplication &) {
               logo != nullptr ? QString::number(logo->writeProgress()) : QStringLiteral("没有品牌标"));
 
         window.show();
-        wait(1100);  // 时间线最长一条 620 ms（柔光），留足余量
+        // 时间线最长一条约 800 ms（启动行浮完 600 ms 后柔光再淡 180 ms），留足余量。
+        // 途中逐帧看：柔光亮着时，启动按钮那一格不能还压着幕布（#171：幕布格子里是没柔光的底板，
+        // 下沿两角缺一块）。
+        int glowUnderCurtain = 0;
+        {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 1400) {
+                if (glow != nullptr && glow->isEnabled() && launch != nullptr && launch->parentWidget() != nullptr)
+                    for (const QWidget *c : launch->parentWidget()->findChildren<QWidget *>(
+                             QStringLiteral("wtfmlPageCurtain"), Qt::FindDirectChildrenOnly))
+                        if (c->isVisible() && c->geometry().intersects(launch->geometry())) ++glowUnderCurtain;
+                wait(8);
+            }
+        }
+        check(glowUnderCurtain == 0, "开场 启动按钮的柔光等它那块幕布收掉才亮（#171 下沿两角）",
+              QStringLiteral("柔光亮着、幕布还在的取样 %1 次").arg(glowUnderCurtain));
 
         QStringList moved, hidden, retain;
         for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
@@ -210,6 +227,37 @@ int UiWindowMotionCheck(QApplication &) {
         Anim::setEnabled(false);
         check(frames > 0 && missing == 0, "换页 幕布负偏移放开后：每一帧内容顶边那条都在（偏移从不为负）",
               QStringLiteral("取样 %1 帧 / 顶边丢了 %2 帧").arg(frames).arg(missing));
+    }
+
+    // ---- 4) 浮入幕布跟着目标走（#171）：开窗首帧之后业务数据才灌进来，目标会被布局挪位、改尺寸；
+    //         幕布还停在旧框里的话，旧底板盖住挪过去的真控件（立绘头顶漏出一截、身子框在旧底色里）。
+    {
+        QWidget host;
+        host.resize(240, 200);
+        auto *target = new QWidget(&host);
+        target->setGeometry(20, 20, 60, 80);
+        host.show();
+        wait(50);
+
+        Anim::setEnabled(true);
+        Anim::riseIn(target, 0, 400, 18.0);
+        wait(40);
+        target->setGeometry(100, 70, 90, 110);  // 半路被布局挪走、变大
+        wait(60);
+        QWidget *curtain = nullptr;
+        for (QWidget *c : host.findChildren<QWidget *>(QStringLiteral("wtfmlPageCurtain"), Qt::FindDirectChildrenOnly))
+            if (c->isVisible()) curtain = c;
+        check(curtain != nullptr && curtain->geometry() == target->geometry(),
+              "浮入 目标半路挪位、改尺寸：幕布跟到新矩形上（不停在旧框里）",
+              curtain != nullptr ? QStringLiteral("幕布 %1,%2 %3x%4 / 目标 %5,%6 %7x%8")
+                                       .arg(curtain->x()).arg(curtain->y()).arg(curtain->width()).arg(curtain->height())
+                                       .arg(target->x()).arg(target->y()).arg(target->width()).arg(target->height())
+                                 : QStringLiteral("没有可见的幕布"));
+        bool doneCalled = false;
+        Anim::riseIn(target, 0, 60, 18.0, [&doneCalled]() { doneCalled = true; });
+        wait(300);
+        check(doneCalled && !curtainShown(&host), "浮入 幕布收掉之后才回调 done");
+        Anim::setEnabled(false);
     }
     return g_fail == 0 ? 0 : 1;
 }
