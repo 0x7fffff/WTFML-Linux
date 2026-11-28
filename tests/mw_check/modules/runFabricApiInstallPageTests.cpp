@@ -518,6 +518,11 @@ void runFabricApiInstallPageTests() {
                       answerer.since(shownBefore).join(QStringLiteral(" / ")));
                 cancelQueued(go.id);
 
+                check(window.ui()->getGameStack()->currentIndex() == MainWindowUI::downloadGameTreeIndex(),
+                      "T46.14 排进去之后照 #168 收起安装页");
+                // 收页之后重新进一次（列表仍挂着不回），再验「取消」那一颗。
+                check(openWith(FabricApiFixtureServer::Mode::Hold), "T46.14 前提：重新进页，列表仍挂着");
+                installPage->selectLoader(fabric);
                 const QString cancelled = QStringLiteral("fa-pending-cancel");
                 nameEdit->setText(cancelled);
                 answerer.answers.insert(MainWindowUI::fabricApiPendingTitle(), 1);
