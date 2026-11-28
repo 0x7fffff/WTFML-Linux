@@ -60,7 +60,8 @@ public:
     explicit DownloadQueueController(MainWindow &owner);
 
     /// 入队。失败（同名 / 同 label 已在队里、队列已满）时回 `invalidTaskId()` 并写 @p problem。
-    Tasks::TaskId enqueue(Job job, QString *problem);
+    /// 成功时 @p waiting 写这一项要不要排在别人后面（界面据此说「已开始」还是「已加入队列」）。
+    Tasks::TaskId enqueue(Job job, QString *problem, bool *waiting = nullptr);
     /// 名称 / label 是否被排队、运行或已让位的任务占着；空串 = 没有冲突。
     QString reservationProblem(const QString &name, const QString &label = QString()) const;
     bool owns(Tasks::TaskId id) const { return m_jobs.contains(id); }

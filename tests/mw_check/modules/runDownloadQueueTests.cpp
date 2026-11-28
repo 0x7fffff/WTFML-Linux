@@ -150,6 +150,12 @@ void runDownloadQueueTests() {
             downloads->setSegmentedDownloadEnabled(false);
             versions->setUseMirror(false);
             const QString lane = DownloadQueueController::lane();
+            // 「已开始 / 已排队」那条轻提示此刻写着的句子（没亮着 = 空串）。
+            const auto noticeText = [&window] {
+                const auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"));
+                return toast != nullptr && !toast->isHidden() ? toast->accessibleName() : QString();
+            };
+            const auto installPageIndex = [&window] { return window.ui()->getGameStack()->currentIndex(); };
             QueuePromptWatcher answerer(&window, {QStringLiteral("导入整合包"), QStringLiteral("开始导入")});
             const auto stateOf = [tasks](Tasks::TaskId id) { return tasks->snapshot(id).state; };
             const auto rowOf = [&window](Tasks::TaskId id) {
@@ -324,6 +330,9 @@ void runDownloadQueueTests() {
                 check(id != Tasks::invalidTaskId() && stateOf(id) == Tasks::TaskState::Queued &&
                           answerer.count() == shownBefore,
                       "★ T45.3 下载忙时点安装：排进任务队列，没有弹框");
+                check(installPageIndex() == MainWindowUI::downloadGameTreeIndex() &&
+                          noticeText() == QStringLiteral("「q-collide」已加入队列，前面的任务完成后开始安装。"),
+                      "★ T45.3 排队时收起安装页并给出排队提示（#168）", noticeText());
                 writeFileAt(AppPaths::versionJsonPath(name), QByteArrayLiteral("{\"id\":\"q-collide\"}"));
                 window.seedDownloadInFlightForTest(false);
                 activity->startReady();
@@ -333,6 +342,24 @@ void runDownloadQueueTests() {
                       "★ T45.3 开始时名称已被占用：记为失败并写明原因", tasks->snapshot(id).errorSummary);
                 check(g_modalTitle.isEmpty() && answerer.count() == shownBefore,
                       "★ T45.3 从入队到失败一个框都没有弹", g_modalTitle);
+                QDir(AppPaths::versionDir(name)).removeRecursively();
+            }
+
+            // ---- T45.10 安装页：同名提示里取消 ⇒ 不收页、不提示（#168） ----
+            {
+                const QString name = QStringLiteral("q-exists");
+                writeFileAt(AppPaths::versionJsonPath(name), QByteArrayLiteral("{\"id\":\"q-exists\"}"));
+                if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) toast->hide();
+                installPage->openPage(namedVersion);
+                window.ui()->getInstallNameEdit()->setText(name);
+                const qsizetype shownBefore = answerer.count();
+                installPage->installClicked();
+                QApplication::processEvents();
+                check(answerer.since(shownBefore) == QStringList{QStringLiteral("实例已存在")} &&
+                          taskTargeting(name) == Tasks::invalidTaskId() &&
+                          installPageIndex() == MainWindowUI::downloadGameInstallIndex() && noticeText().isEmpty(),
+                      "★ T45.10 同名提示里取消：留在安装页，不入队也不提示",
+                      answerer.since(shownBefore).join(QStringLiteral(" / ")) + noticeText());
                 QDir(AppPaths::versionDir(name)).removeRecursively();
             }
 
@@ -377,6 +404,8 @@ void runDownloadQueueTests() {
                               g_modalTitle.isEmpty() && answerer.count() == shownBefore,
                           "★ T45.9 下载忙时安装服务端：排进任务队列，没有「请等待当前安装完成」",
                           g_modalTitle + QStringLiteral(" / ") + answerer.since(shownBefore).join(QStringLiteral(" / ")));
+                    check(noticeText() == QStringLiteral("服务端「q-server」已加入队列，前面的任务完成后开始安装。"),
+                          "★ T45.9 服务端安装给出排队提示（#168）", noticeText());
                     check(id != Tasks::invalidTaskId() && rowOf(id).queueGroup == lane,
                           "T45.9 这一行属于共享下载器队列");
                     check(id != Tasks::invalidTaskId() && queue->cancelQueued(id) &&
@@ -420,6 +449,8 @@ void runDownloadQueueTests() {
                 const QString target = QDir(resourceDir).filePath(label + QStringLiteral(".bin"));
                 const bool queued = installer->enqueueFilesForTest(
                     resourceDir, label, {resourceFile(path, label + QStringLiteral(".bin"), body)});
+                check(noticeText() == QStringLiteral("%1 已加入队列，前面的任务完成后开始下载。").arg(label),
+                      QStringLiteral("★ %1 资源下载排在后面时给出排队提示（#168）").arg(tag), noticeText());
                 check(queued && pumpUntil([&] { return queue->isParked(paused); }, 5000),
                       QStringLiteral("★ %1 暂停后有人排队：让出下载队列").arg(tag));
                 // 本机夹具很快，等到「已让位」时后面那批可能已经下完、报了它自己的「下载完成」
@@ -468,6 +499,8 @@ void runDownloadQueueTests() {
                           {resourceFile(QStringLiteral("/file/res-a"), QStringLiteral("a.bin"), bodyA),
                            resourceFile(QStringLiteral("/hold/res-b"), QStringLiteral("b.bin"), bodyB)}),
                       "T45.4 第一批资源入队");
+                check(noticeText() == QStringLiteral("已开始下载 q-res-first，可在任务中心查看进度。"),
+                      "★ T45.4 资源下载当场开始时给出提示（#168）", noticeText());
                 Tasks::TaskId id = Tasks::invalidTaskId();
                 const bool paused = pauseHalfway([&] { return taskTitled(label); },
                                                  [&] { return fileReady(aPath, bodyA) &&
@@ -492,6 +525,9 @@ void runDownloadQueueTests() {
                 installPage->openPage(namedVersion);
                 window.ui()->getInstallNameEdit()->setText(name);
                 installPage->installClicked();
+                check(installPageIndex() == MainWindowUI::downloadGameTreeIndex() &&
+                          noticeText() == QStringLiteral("已开始安装「q-named」，可在任务中心查看进度。"),
+                      "★ T45.5 当场开始时收起安装页并提示已开始（#168）", noticeText());
                 Tasks::TaskId id = Tasks::invalidTaskId();
                 const bool paused = pauseHalfway([&] { return taskTargeting(name); },
                                                  [&] { return fileReady(libPath, libBody) &&
@@ -543,6 +579,8 @@ void runDownloadQueueTests() {
                 const bool invoked = zipped && QMetaObject::invokeMethod(&window, "importModpackFromFile",
                                                                          Qt::DirectConnection, Q_ARG(QString, packPath),
                                                                          Q_ARG(QString, name));
+                check(noticeText() == QStringLiteral("已开始导入「q-pack」，可在任务中心查看进度。"),
+                      "★ T45.6 本地导入整合包给出开始提示（#168）", noticeText());
                 Tasks::TaskId id = Tasks::invalidTaskId();
                 const bool paused = invoked &&
                                     pauseHalfway([&] { return taskTargeting(name); },
@@ -605,6 +643,8 @@ void runDownloadQueueTests() {
                 const bool queued = zipped && installer->enqueueFilesForTest(
                     cacheDir, label, {resourceFile(QStringLiteral("/file/oneclick-pack"), QStringLiteral("q-oneclick.mrpack"), packBytes)},
                     name);
+                check(noticeText() == QStringLiteral("已开始安装「q-oneclick」，可在任务中心查看进度。"),
+                      "★ T45.7 资源页装整合包给出开始提示（#168）", noticeText());
                 Tasks::TaskId id = Tasks::invalidTaskId();
                 const bool paused = queued &&
                                     pauseHalfway([&] { return taskTargeting(name); },

@@ -71,6 +71,7 @@
 // `QMessageBox::warning(this, 标题, 正文)`。调用点一行一行对得上，
 // 语义一个字没变 —— 变的只是"这一句说在哪"。
 #include "..\ui\InlineMessage.hpp"
+#include "..\ui\SettingsPageParts.hpp"
 // 主页右栏那个小人怎么画：几何、投影、默认外观、头像裁切全在它里面（纯函数 + 值）。
 #include "..\ui\SkinModel.hpp"
 #include "..\ui\Theme.hpp"
@@ -1244,6 +1245,16 @@ void MainWindow::appendLog(const QString &text) {
     // `InlineMessage`（`ui/InlineMessage.hpp`，全仓已无一处 `QMessageBox`）挡住
     // 操作，绝不能只写这里。
     qDebug().noquote() << QStringLiteral("[WTFML]") << SecretRedactor::redact(text);
+}
+
+void MainWindow::showStartNotice(const QString &text) {
+    if (m_startNotice == nullptr) {
+        // 挂在中央控件上（不是某一页上）：换页、开着覆盖层时都看得见。
+        QTabWidget *tabs = m_ui->getTabWidget();
+        m_startNotice = new SettingsParts::SavedToast(tabs->parentWidget(), tabs);
+        m_startNotice->setObjectName(QStringLiteral("startNoticeToast"));
+    }
+    m_startNotice->ping(text);
 }
 
 // ---------- 实例树 / 已安装版本 / «启动» 那一行 ----------

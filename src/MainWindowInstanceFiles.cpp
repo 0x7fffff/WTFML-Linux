@@ -192,9 +192,14 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     request.modMetaByPath = modMetaByPath;
     job.start = [this, request](Tasks::TaskId task) { startInstanceUpdate(task, request); };
     QString queueProblem;
-    if (m_downloadQueue->enqueue(std::move(job), &queueProblem) == Tasks::invalidTaskId()) {
+    bool waiting = false;
+    if (m_downloadQueue->enqueue(std::move(job), &queueProblem, &waiting) == Tasks::invalidTaskId()) {
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), queueProblem);
+        return;
     }
+    showStartNotice((waiting ? tr("「%1」的资源更新已加入队列，前面的任务完成后开始更新。")
+                             : tr("已开始更新「%1」的资源，可在任务中心查看进度。"))
+                        .arg(instanceDisplayName(instanceId)));
 }
 
 void MainWindow::startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request) {

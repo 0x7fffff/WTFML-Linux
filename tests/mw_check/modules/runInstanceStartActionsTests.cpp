@@ -274,6 +274,12 @@ void runInstanceStartActionsTests() {
                                       Q_ARG(QString, idA));
             check(vm->isDownloading(),
                   "T19.2 点下去那一刻批次就开起来了（这一批据此把它从「能启动的实例」里滤掉）");
+            const auto noticeText = [&w] {
+                const auto *toast = w.findChild<QWidget *>(QStringLiteral("startNoticeToast"));
+                return toast != nullptr ? toast->accessibleName() : QString();
+            };
+            check(noticeText().startsWith(QStringLiteral("已开始校验并补全「")),
+                  "★ T19.2 补全当场开始时给出提示（#168）", noticeText());
             check(combo->findData(idA) < 0,
                   "★ T19.2 补全期间它**不在**「已安装版本」下拉框里（文件正在被写，这时候"
                   "启动会读到半截 jar）");
@@ -286,6 +292,8 @@ void runInstanceStartActionsTests() {
             check(answerer.answered.isEmpty() && currentPrompt() == nullptr,
                   "T19.3 一批还在飞的时候点另一个实例：不弹框",
                   answerer.answered.isEmpty() ? QString() : answerer.answered.at(0).title);
+            check(noticeText() == QStringLiteral("「%1」已加入队列，前面的任务完成后开始校验并补全。").arg(displayB),
+                  "★ T19.3 排队的补全给出排队提示（#168）", noticeText());
             auto *queueLedger = w.findChild<ActivityCenterController *>();
             Tasks::TaskId queuedB = Tasks::invalidTaskId();
             if (queueLedger != nullptr) {

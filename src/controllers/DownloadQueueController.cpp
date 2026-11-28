@@ -55,7 +55,7 @@ QString DownloadQueueController::reservationProblem(const QString &name, const Q
     return {};
 }
 
-Tasks::TaskId DownloadQueueController::enqueue(Job job, QString *problem) {
+Tasks::TaskId DownloadQueueController::enqueue(Job job, QString *problem, bool *waiting) {
     const QString clash = reservationProblem(job.reservedName, job.reservedLabel);
     if (!clash.isEmpty()) {
         if (problem != nullptr) *problem = clash;
@@ -74,6 +74,7 @@ Tasks::TaskId DownloadQueueController::enqueue(Job job, QString *problem) {
         return id;
     }
     *slot = id;
+    if (waiting != nullptr) *waiting = behindOthers;
     const QString title = job.title;
     const bool startNow = job.startNow && !behindOthers;
     m_jobs.insert(id, std::move(job));

@@ -49,6 +49,7 @@ struct ResourceInstallController::QueuedDownload {
     QString displayTitle;
     int dependencyCount = 0;
     QString dependencyDir;
+    bool dependenciesOnly = false;  // 只补前置：提示换一句
 };
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
@@ -523,6 +524,7 @@ bool ResourceInstallController::installDependenciesNow(const QList<ModDependenci
     request.gameRoot = AppPaths::minecraftDir();
     request.dependencyCount = static_cast<int>(files.size());
     request.dependencyDir = dependencyDir;
+    request.dependenciesOnly = true;
     return enqueueDownload(Tasks::TaskKind::Download, label, instanceId, {}, std::move(request));
 }
 
@@ -761,15 +763,37 @@ bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QStr
         job.reservedName = request.confirmedName;
         job.reservedLabel = request.label;
     }
+    // 提示要用的几样在 request 被移走之前取出来。
+    const bool isModpack = !request.modpackPath.isEmpty();
+    const bool dependenciesOnly = request.dependenciesOnly;
+    const QString subject = isModpack          ? request.confirmedName
+                            : dependenciesOnly ? owner.instanceDisplayName(request.instanceId)
+                                               : request.label;
     const QPointer<ResourceInstallController> guard(this);
     job.start = [guard, request = std::move(request)](Tasks::TaskId task) {
         if (guard) guard->startQueuedDownload(task, request);
     };
     QString problem;
-    if (owner.m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+    bool waiting = false;
+    if (owner.m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
         InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
         return false;
     }
+    QString notice;
+    if (isModpack) {
+        notice = waiting ? MainWindow::tr("「%1」已加入队列，前面的任务完成后开始安装。")
+                         : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。");
+        // 整合包装成一个新实例，详情页的事办完了：收掉它回列表。模组等常要连着下几个，不收。
+        if (owner.m_resourcePage->state().open) owner.m_ui->overlay()->dismiss();
+    } else if (dependenciesOnly) {
+        notice = waiting ? MainWindow::tr("「%1」的前置模组已加入队列，前面的任务完成后开始下载。")
+                         : MainWindow::tr("已开始下载「%1」的前置模组，可在任务中心查看进度。");
+    } else {
+        // 资源的 label 自己可能带书名号，不再套引号（同 `reservationProblem()`）。
+        notice = waiting ? MainWindow::tr("%1 已加入队列，前面的任务完成后开始下载。")
+                         : MainWindow::tr("已开始下载 %1，可在任务中心查看进度。");
+    }
+    owner.showStartNotice(notice.arg(subject));
     return true;
 }
 

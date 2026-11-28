@@ -92,6 +92,9 @@ class InstanceTransferController;
 class FileOperationRecoveryController;
 class DownloadBatchController;
 class DownloadQueueController;
+namespace SettingsParts {
+class SavedToast;
+}
 class InstanceDialogController;
 class InstanceEditorController;
 class ImportController;
@@ -2071,6 +2074,8 @@ private:
     /// 界面里已经没有日志面板了 —— 必须让用户看到的消息走的是 `InlineMessage`，不靠这一条，
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
+    /// 「已开始 / 已排队」的轻提示（#168）：右上角淡入，不挡操作。
+    void showStartNotice(const QString &text);
     /// 刷新底部状态条那三格（头像/用户名、**任务摘要**、实例运行状态）。
     /// 显示规则见 .cpp；界面那边只负责把控件搭出来。
     void updateBottomBar();
@@ -2828,6 +2833,7 @@ private:
     DownloadBatchController *m_downloadBatches = nullptr;
     /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
     DownloadQueueController *m_downloadQueue = nullptr;
+    SettingsParts::SavedToast *m_startNotice = nullptr;
     /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
     /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
     bool sharedDownloaderIdle() const;
