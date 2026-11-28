@@ -7,16 +7,22 @@
 //
 // T46.16–T46.20 是第二批：新建服务端页那一行（显隐、默认、不安装、失败 / 为空、创建写记录、修复判重）；
 // T46.21 是服务端菜单摆不摆「修复」（附带文件缺着时照样摆）。
+// T46.22–T46.28 是第三批（方案 B）：实例升级切到 Fabric 时模组检查表里新增的「Fabric API」那一行
+// （默认安装、不安装、已有就不加、失败 / 为空 / 停止、非 Fabric 不加、引用排序与锁定、端到端只下锁定那一版）。
 //
 // 用例 13（预设模组去重）不需要窗口：直接拿 `PresetModInstaller` 对着同一个夹具跑一趟。
 #include "Support.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ServerMenuController.hpp"
+#include "controllers/UpgradeAssessment.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceStore.hpp"
 #include "controllers/ServerVersionPicker.hpp"
 #include "fakejar.hpp"
+#include "InstanceSettingsDialog.hpp"
+#include "MainWindowUI.hpp"
+#include "manage/VersionManager.hpp"
 #include "ListRowDelegate.hpp"
 #include "NewServerPage.hpp"
 #include "OverlayHost.hpp"
@@ -37,6 +43,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 namespace {
 
@@ -75,6 +83,8 @@ public:
     void setMode(Mode mode) { m_mode = mode; }
     void setVersionsBody(const QByteArray &body) { m_versions = body; }
     void setHashAnswer(const QByteArray &body) { m_hashAnswer = body; }
+    /// 别的路径（文件下载、别的项目的版本列表）原样回 `body`。
+    void setPath(const QString &path, const QByteArray &body) { m_paths.insert(path, body); }
     int hits(const QString &path) const { return m_hits.value(path); }
 
 private:
@@ -105,6 +115,9 @@ private:
         } else if (input.startsWith("POST /version_files ")) {
             status = 200;
             body = m_hashAnswer.isEmpty() ? QByteArray("{}") : m_hashAnswer;
+        } else if (m_paths.contains(path)) {
+            status = 200;
+            body = m_paths.value(path);
         }
         socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Length: " +
                       QByteArray::number(body.size()) +
@@ -116,6 +129,7 @@ private:
     Mode m_mode = Mode::Serve;
     QByteArray m_versions;
     QByteArray m_hashAnswer;
+    QHash<QString, QByteArray> m_paths;
     QHash<QString, int> m_hits;
 };
 
@@ -201,6 +215,258 @@ void runPresetDedupeCase(FabricApiFixtureServer &server) {
     const QStringList jars = QDir(mods).entryList({QStringLiteral("*.jar")}, QDir::Files);
     check(jars == QStringList{filename} && server.hits(QStringLiteral("/fa-preset.jar")) == downloadsBefore,
           "★ T46.13 装完 mods/ 里只有一个 Fabric API，没有再下一份", jars.join(QStringLiteral(" / ")));
+    if (task) delete task.data();
+}
+
+QByteArray fileBytes(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// 第三批（方案 B）：实例升级切到 Fabric 时模组检查表里的「Fabric API」那一行。不开主窗口：
+/// 直接拿实例设置页挂 `UpgradeAssessment::attach`（产品里也是这么挂的，见 InstanceDialogController）。
+void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions) {
+    QTemporaryDir scratch;
+    check(scratch.isValid(), "T46.22 前提：临时目录建出来了");
+    if (!scratch.isValid()) return;
+    const QString sourceId = QStringLiteral("UpSource");
+    const QString source = AppPaths::versionDir(sourceId);
+    const QString mods = source + QStringLiteral("/mods");
+    QDir().mkpath(mods);
+    QFile meta(source + QStringLiteral("/wtfml.meta"));
+    const bool wroteMeta = meta.open(QIODevice::WriteOnly) && meta.write(R"({"realVersion":"1.21.1"})") > 0;
+    meta.close();
+    check(wroteMeta, "T46.22 前提：来源是原版 1.21.1 实例，mods/ 是空的");
+
+    server.setMode(FabricApiFixtureServer::Mode::Serve);
+    server.setVersionsBody(versions);
+    const QString listPath = QStringLiteral("/project/%1/version").arg(FabricApi::modrinthProjectId());
+    const QString key = UpgradeAssessment::fabricApiRowKey();
+    {
+        VersionManager versionManager;
+        ResourceStore store;
+        store.setModrinthApiBaseOverride(server.base());
+        InstanceSettingsDialog page(sourceId, sourceId, {}, {}, {}, true);
+        page.setProperty("modernUpgradeFlow", true);
+        page.setProperty("upgradeTargetLoader", QStringLiteral("fabric"));
+        page.setTransferTargets(QStringLiteral("upgrade"),
+                                {{QStringLiteral("1.21.4"), QStringLiteral("@download:1.21.4")}});
+        UpgradeAssessment::attach(&page, &versionManager, &store, sourceId, source,
+                                  scratch.filePath(QStringLiteral("identity-cache")));
+        page.showPage(QStringLiteral("upgrade"));
+        auto *tree = page.findChild<QTreeWidget *>(QStringLiteral("instanceUpgradeModChecks"));
+        auto *target = page.findChild<QComboBox *>(
+            InstanceSettingsDialog::transferTargetComboName(QStringLiteral("upgrade")));
+        check(tree != nullptr && target != nullptr, "T46.22 前提：升级页的模组检查表和目标下拉都在");
+        if (tree == nullptr || target == nullptr) return;
+        const auto apiRow = [tree, key]() -> QTreeWidgetItem * {
+            for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == key) return *it;
+            return nullptr;
+        };
+        const auto apiText = [&] { return apiRow() == nullptr ? QString() : apiRow()->text(1); };
+        const auto apiChoice = [&]() -> QComboBox * {
+            QTreeWidgetItem *row = apiRow();
+            return row == nullptr ? nullptr : qobject_cast<QComboBox *>(tree->itemWidget(row, 3));
+        };
+        // 本地扫描（后台线程）和平台查询（本机夹具）都收完。扫描由触发那一下同步开始，
+        // 所以触发之后立刻等这两格落下就行。
+        const auto settle = [&] {
+            return pumpUntil([&] {
+                return !page.property("upgradeAssessmentReading").toBool()
+                    && !page.property("upgradeAssessmentQuerying").toBool();
+            }, 60000);
+        };
+        const auto recheck = [&] {
+            emit page.upgradeRecheckRequested();
+            return settle();
+        };
+
+        // ---- T46.22 原版 → Fabric：第一行「Fabric API」，默认安装、锁定预览那一版 ----
+        const int listBefore = server.hits(listPath);
+        target->setCurrentIndex(1);
+        const bool settled = settle();
+        QTreeWidgetItem *row = apiRow();
+        QComboBox *choice = apiChoice();
+        check(settled && row != nullptr && tree->topLevelItem(0) == row && row->text(0) == FabricApi::title(),
+              "★ T46.22 原版实例升级到 Fabric 1.21.4：检查表第一行是「Fabric API」");
+        check(apiText().contains(QStringLiteral("平台有目标发行版 0.119.4+1.21.4"))
+                  && apiText().contains(QStringLiteral("实例中没有 Fabric API")),
+              "★ T46.22 平台状态写默认那一版（最新正式版，跳过 beta），本地状态「实例中没有 Fabric API」",
+              apiText());
+        check(server.hits(listPath) == listBefore + 1, "T46.22 Fabric API 的列表只问了一次",
+              QString::number(server.hits(listPath) - listBefore));
+        check(choice != nullptr && choice->count() == 2 && choice->itemText(0) == QStringLiteral("安装")
+                  && choice->itemText(1) == MainWindowUI::fabricApiDeclinedText()
+                  && choice->itemData(1, Qt::ToolTipRole).toString() == MainWindowUI::fabricApiDeclinedToolTip()
+                  && choice->currentIndex() == 0,
+              "★ T46.22 处理方式只有「安装」/「不安装」，默认「安装」，「不安装」悬停写依赖说明");
+        check(choice != nullptr && choice->currentData().isValid() && page.upgradePendingModCount() == 0,
+              "★ T46.22 这一行总有选择：不算待确认，「未确认项全部保留 / 全部禁用」改不到它");
+        check(page.upgradeReplaceMods() == QStringList{key} && page.upgradeKeptMods().isEmpty()
+                  && tree->property("upgradeModCount").toInt() == 0,
+              "T46.22 选「安装」进替换清单；模组数不算这一行",
+              page.upgradeReplaceMods().join(QStringLiteral(" / ")));
+        const QVariantMap entry = page.upgradeModReplacements().value(key).toMap();
+        check(entry.value(QStringLiteral("versionId")).toString() == QStringLiteral("fa-v4")
+                  && entry.value(QStringLiteral("lockVersion")).toBool()
+                  && entry.value(QStringLiteral("oldFile")).toString().isEmpty()
+                  && entry.value(QStringLiteral("fileName")).toString() == QStringLiteral("fabric-api-0.119.4+1.21.4.jar"),
+              "★ T46.22 替换信息锁定预览的那一版（fa-v4），没有旧文件");
+        const QString changes = page.property("upgradeFileChanges").toStringList().join(QLatin1Char('\n'));
+        check(changes.contains(QStringLiteral("新增：mods/fabric-api-0.119.4+1.21.4.jar（Fabric API 0.119.4+1.21.4")),
+              "★ T46.22 文件变更清单写「新增：mods/…」", changes);
+
+        // ---- T46.23 不安装 ----
+        if (choice != nullptr) choice->setCurrentIndex(1);
+        check(choice != nullptr && page.upgradeReplaceMods().isEmpty() && page.upgradeKeptMods().isEmpty()
+                  && page.upgradePendingModCount() == 0,
+              "★ T46.23 选「不安装」：不进替换清单，也不算保留或待确认");
+        check(recheck() && apiChoice() != nullptr && apiChoice()->currentData().toString() == QStringLiteral("skip")
+                  && page.upgradeReplaceMods().isEmpty(),
+              "T46.23 重新检查以后仍是「不安装」（不被默认值盖回去）");
+        page.setProperty("upgradeModOverrides", QVariantMap());
+
+        // ---- T46.24 实例里已经有：改过名的 / 用户禁用了的，都不加 ----
+        const QByteArray apiDecl = R"({"schemaVersion":1,"id":"fabric-api","version":"0.100.0+1.21.1"})";
+        const int beforePresent = server.hits(listPath);
+        const QString renamed = mods + QStringLiteral("/renamed-library.jar");
+        check(makeFakeJar(renamed, {{QStringLiteral("fabric.mod.json"), apiDecl}}) && recheck() && apiRow() == nullptr
+                  && server.hits(listPath) == beforePresent,
+              "★ T46.24 实例里有改过名的 Fabric API（包内 id fabric-api）：不加这一行，也不问列表");
+        QFile::remove(renamed);
+        const QString disabled = mods + QStringLiteral("/fabric-api-0.100.0+1.21.1.jar.disabled");
+        check(makeFakeJar(disabled, {{QStringLiteral("fabric.mod.json"), apiDecl}}) && recheck() && apiRow() == nullptr
+                  && server.hits(listPath) == beforePresent,
+              "★ T46.24 用户禁用了的（.jar.disabled）也算已有：不加这一行");
+        QFile::remove(disabled);
+        check(recheck() && apiRow() != nullptr, "T46.24 对照：拿掉以后那一行回来");
+
+        // ---- T46.25 列表取不到 / 为空 / 停止查询：只剩「不安装」，不挡升级 ----
+        const auto onlyDecline = [&] {
+            QComboBox *only = apiChoice();
+            return only != nullptr && only->count() == 1 && only->currentData().toString() == QStringLiteral("skip")
+                && page.upgradeReplaceMods().isEmpty() && !page.upgradeModReplacements().contains(key)
+                && page.upgradePendingModCount() == 0;
+        };
+        server.setMode(FabricApiFixtureServer::Mode::Error);
+        check(recheck() && apiText().contains(QStringLiteral("平台查询失败：")) && onlyDecline(),
+              "★ T46.25 列表取不到：平台状态「平台查询失败：…」，只剩「不安装」", apiText());
+        server.setMode(FabricApiFixtureServer::Mode::Empty);
+        check(recheck() && apiText().contains(QStringLiteral("平台未找到目标发行版")) && onlyDecline(),
+              "★ T46.25 列表为空：平台状态「平台未找到目标发行版」，只剩「不安装」", apiText());
+        server.setMode(FabricApiFixtureServer::Mode::Hold);
+        emit page.upgradeRecheckRequested();
+        check(pumpUntil([&] { return apiText().contains(QStringLiteral("正在查询平台")); }, 60000) && onlyDecline()
+                  && page.property("upgradeAssessmentQuerying").toBool(),
+              "T46.25 列表还在路上：「正在查询平台」，暂时只有「不安装」", apiText());
+        emit page.stopUpgradeQueryRequested();
+        QApplication::processEvents();
+        check(apiText().contains(QStringLiteral("平台查询已停止，结果未确认")) && onlyDecline()
+                  && !page.property("upgradeAssessmentQuerying").toBool(),
+              "T46.25 停止平台查询：那一格写「平台查询已停止，结果未确认」", apiText());
+        server.setMode(FabricApiFixtureServer::Mode::Serve);
+
+        // ---- T46.26 目标不是 Fabric：不加、不问 ----
+        page.setProperty("upgradeTargetLoader", QStringLiteral("quilt"));
+        const int beforeQuilt = server.hits(listPath);
+        emit page.transferTargetChosen(QStringLiteral("upgrade"), QStringLiteral("@download:1.21.4"));
+        check(settle() && apiRow() == nullptr && server.hits(listPath) == beforeQuilt,
+              "★ T46.26 目标加载器是 Quilt：不加这一行，也不问列表");
+        page.setProperty("upgradeTargetLoader", QStringLiteral("fabric"));
+        emit page.transferTargetChosen(QStringLiteral("upgrade"), QStringLiteral("@download:1.21.4"));
+        check(settle() && apiText().contains(QStringLiteral("平台有目标发行版 0.119.4+1.21.4")),
+              "T46.26 再选回 Fabric：那一行回来", apiText());
+    }
+
+    // ---- T46.27 替换项 → 引用：新增那一项排第一、锁定版本；信息不全整批不开始 ----
+    const QString apiId = FabricApi::modrinthProjectId();
+    const QVariantMap info{
+        {QStringLiteral("parent.jar"), QVariantMap{
+            {QStringLiteral("title"), QStringLiteral("Parent")}, {QStringLiteral("oldFile"), QStringLiteral("parent.jar")},
+            {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), QStringLiteral("parent-mod")},
+            {QStringLiteral("projectKey"), QStringLiteral("modrinth:parent-mod")}, {QStringLiteral("versionId"), QStringLiteral("parent-2")}}},
+        {key, QVariantMap{
+            {QStringLiteral("title"), FabricApi::title()}, {QStringLiteral("oldFile"), QString()},
+            {QStringLiteral("platform"), QStringLiteral("modrinth")}, {QStringLiteral("projectId"), apiId},
+            {QStringLiteral("projectKey"), QStringLiteral("modrinth:") + apiId},
+            {QStringLiteral("versionId"), QStringLiteral("fa-v4")}, {QStringLiteral("lockVersion"), true}}},
+    };
+    QHash<QString, QVariantMap> selected;
+    QString bad;
+    const QList<Presets::ModReference> references =
+        UpgradeAssessment::replacementReferences({QStringLiteral("parent.jar"), key}, info, &selected, &bad);
+    check(bad.isEmpty() && references.size() == 2 && references.at(0).projectId == apiId
+              && references.at(0).versionId == QStringLiteral("fa-v4") && references.at(1).projectId == QStringLiteral("parent-mod")
+              && references.at(1).versionId.isEmpty() && selected.size() == 2,
+          "★ T46.27 新增的 Fabric API 排第一、锁定预览那一版；普通替换项照旧不锁");
+    QVariantMap broken = info;
+    broken.insert(QStringLiteral("parent.jar"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Parent")},
+                                                             {QStringLiteral("oldFile"), QStringLiteral("parent.jar")}});
+    check(UpgradeAssessment::replacementReferences({key, QStringLiteral("parent.jar")}, broken, nullptr, &bad).isEmpty()
+              && bad == QStringLiteral("parent.jar"),
+          "T46.27 适配信息不完整：整批不开始，指出是哪个文件", bad);
+
+    // ---- T46.28 端到端：父模组要求 Fabric API、列表里 beta 排在前面 ⇒ 只下锁定的 fa-v4 一份 ----
+    const QString jars = scratch.filePath(QStringLiteral("jars"));
+    QDir().mkpath(jars);
+    const bool madeJars =
+        makeFakeJar(jars + QStringLiteral("/fa-v4.jar"),
+            {{QStringLiteral("fabric.mod.json"), QByteArrayLiteral(R"({"schemaVersion":1,"id":"fabric-api","version":"0.119.4+1.21.4"})")}})
+        && makeFakeJar(jars + QStringLiteral("/fa-beta.jar"),
+            {{QStringLiteral("fabric.mod.json"), QByteArrayLiteral(R"({"schemaVersion":1,"id":"fabric-api","version":"0.120.0-beta.1+1.21.4"})")}})
+        && makeFakeJar(jars + QStringLiteral("/parent.jar"),
+            {{QStringLiteral("fabric.mod.json"), QByteArrayLiteral(R"({"schemaVersion":1,"id":"parent","version":"2.0"})")}});
+    const QByteArray v4 = fileBytes(jars + QStringLiteral("/fa-v4.jar"));
+    const QByteArray beta = fileBytes(jars + QStringLiteral("/fa-beta.jar"));
+    const QByteArray parentJar = fileBytes(jars + QStringLiteral("/parent.jar"));
+    check(madeJars && !v4.isEmpty() && !beta.isEmpty() && !parentJar.isEmpty(), "T46.28 前提：三个夹具 JAR 做好了");
+    const QString v4Name = QStringLiteral("fabric-api-0.119.4+1.21.4.jar");
+    server.setVersionsBody(QJsonDocument(QJsonArray{
+        modrinthVersion(QStringLiteral("fa-beta"), QStringLiteral("0.120.0-beta.1+1.21.4"), QStringLiteral("beta"),
+                        server.base() + QStringLiteral("/fa-beta.jar"),
+                        QStringLiteral("fabric-api-0.120.0-beta.1+1.21.4.jar"), sha1Of(beta), beta.size()),
+        modrinthVersion(QStringLiteral("fa-v4"), QStringLiteral("0.119.4+1.21.4"), QStringLiteral("release"),
+                        server.base() + QStringLiteral("/fa-v4.jar"), v4Name, sha1Of(v4), v4.size()),
+    }).toJson(QJsonDocument::Compact));
+    QJsonObject parent = modrinthVersion(QStringLiteral("parent-2"), QStringLiteral("2.0"), QStringLiteral("release"),
+                                         server.base() + QStringLiteral("/parent.jar"), QStringLiteral("parent-2.0.jar"),
+                                         sha1Of(parentJar), parentJar.size());
+    parent.insert(QStringLiteral("project_id"), QStringLiteral("parent-mod"));
+    parent.insert(QStringLiteral("dependencies"), QJsonArray{QJsonObject{
+        {QStringLiteral("project_id"), apiId}, {QStringLiteral("dependency_type"), QStringLiteral("required")}}});
+    server.setPath(QStringLiteral("/project/parent-mod/version"),
+                   QJsonDocument(QJsonArray{parent}).toJson(QJsonDocument::Compact));
+    server.setPath(QStringLiteral("/fa-v4.jar"), v4);
+    server.setPath(QStringLiteral("/fa-beta.jar"), beta);
+    server.setPath(QStringLiteral("/parent.jar"), parentJar);
+    server.setHashAnswer(QByteArray());
+
+    const QString root = scratch.filePath(QStringLiteral("upgrade-e2e"));
+    QDir().mkpath(root + QStringLiteral("/mods"));
+    ResourceStore store;
+    store.setModrinthApiBaseOverride(server.base());
+    // 升级流程不挂审阅（InstanceUpdateFlow 不设 review handler），这里也不挂。
+    QPointer<Presets::PresetModInstaller> task = new Presets::PresetModInstaller(&store, &store);
+    bool finished = false;
+    Presets::PresetModInstaller::Result result;
+    task->start(references, root, QStringLiteral("1.21.4"), QStringLiteral("fabric"), {}, [] { return false; },
+                [&](const Presets::PresetModInstaller::Result &value) { result = value; finished = true; });
+    check(pumpUntil([&] { return finished; }, 30000) && result.ok, "T46.28 升级里的模组替换那一趟正常收尾",
+          result.lines.join(QStringLiteral("; ")));
+    const QStringList installed = QDir(root + QStringLiteral("/mods")).entryList({QStringLiteral("*.jar")}, QDir::Files);
+    check(installed == QStringList({v4Name, QStringLiteral("parent-2.0.jar")})
+              && server.hits(QStringLiteral("/fa-v4.jar")) == 1 && server.hits(QStringLiteral("/fa-beta.jar")) == 0,
+          "★ T46.28 父模组的前置和新增那一行合成一份：mods/ 里只有锁定的 fa-v4，没下 beta",
+          installed.join(QStringLiteral(" / ")));
+    bool auditLocked = false;
+    const QJsonObject audit = QJsonDocument::fromJson(fileBytes(root + QStringLiteral("/wtfml.preset-mod-install.json"))).object();
+    for (const QJsonValue &file : audit.value(QStringLiteral("plannedFiles")).toArray()) {
+        const QJsonObject one = file.toObject();
+        if (one.value(QStringLiteral("project")).toString() == QStringLiteral("modrinth:") + apiId)
+            auditLocked = one.value(QStringLiteral("versionId")).toString() == QStringLiteral("fa-v4");
+    }
+    check(auditLocked, "T46.28 执行记录里 Fabric API 那一项是锁定的 fa-v4");
     if (task) delete task.data();
 }
 
@@ -859,6 +1125,9 @@ void runFabricApiInstallPageTests() {
 
     // ---- T46.13 预设模组里也有 Fabric API：盘点判为已装，不下第二份 ----
     if (serving) runPresetDedupeCase(server);
+
+    // ---- T46.22–T46.28 实例升级切到 Fabric：模组检查表里新增的「Fabric API」那一行 ----
+    if (serving) runUpgradeCases(server, pageVersions);
 
     sandbox.setValue(QStringLiteral("Launcher/Folders"), foldersBefore);
     sandbox.setValue(QStringLiteral("Launcher/CurrentFolder"), currentBefore);
