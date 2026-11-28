@@ -119,6 +119,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^assets/i18n/' { @('ui-history'); break }
             '^(src/download/|tools/network_diag/)|(?i:Download|RangeChecks|SegmentInstall)' { @('core','network','presets'); break }
             '^(tools/.*\.ps1|tests/test_runner/)' { @('runner'); break }
+            # 截图与验收工具（EXCLUDE_FROM_ALL，不进 ctest）：只跑 runner 那几项自检，不落进 default ⇒ 整个 full。
+            '^tests/acceptance/' { @('runner'); break }
             '^ui/Agent' { @('ui-agent'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }

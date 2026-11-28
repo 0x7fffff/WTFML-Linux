@@ -37,6 +37,8 @@ try {
     Check ((Get-CompactTestRunnerMode Standalone full $false) -eq 'OFF') 'explicit standalone fallback is available'
     $compactOwners = @([pscustomobject]@{test='one';target='mw_check_modules'}, [pscustomobject]@{test='two';target='mw_check_modules'})
     Check (@(Get-TestBuildTargets @([pscustomobject]@{name='one'}, [pscustomobject]@{name='two'}) $compactOwners).Count -eq 1) 'compact owner registry links selected runner only once'
+    $shots = Get-TestImpact @('tests/acceptance/desktop/DesktopDesignShots.hpp')
+    Check (-not $shots.full -and $shots.modules.Count -eq 1 -and $shots.modules[0] -eq 'runner') 'screenshot tool changes do not fall back to a full run'
     $docs = Get-TestImpact @('docs/features/INSTANCE_UPGRADE.md', 'README.md')
     Check ($docs.suites.Count -eq 0) 'documentation-only changes skip compiled CI partitions'
     $javaCase = Get-TestImpact @('tests/core_modules/AsciiAliasTests.cpp')
