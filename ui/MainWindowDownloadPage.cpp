@@ -605,7 +605,6 @@ void MainWindowUI::setupDownloadGamePage() {
         apiItem->setText(loaderTreeKeyColumn(), QStringLiteral("Fabric API"));  // i18n-ignore
         apiItem->setIcon(loaderTreeKeyColumn(),
                          QIcon(VersionIcons::loaderMark(0, versionTreeIconSize())));
-        apiItem->setHidden(true);
         int fabricRow = 0;
         for (int i = 0; i < loaderTree->topLevelItemCount(); ++i) {
             if (loaderTree->topLevelItem(i)->data(loaderTreeKeyColumn(), Qt::UserRole).toInt() == 0) {
@@ -614,6 +613,9 @@ void MainWindowUI::setupDownloadGamePage() {
             }
         }
         loaderTree->insertTopLevelItem(fabricRow + 1, apiItem);
+        // 藏起来这一步必须在插进树**之后**：还没挂进树时 `setHidden()` 会被丢掉（QTreeWidgetItem
+        // 此时给不出视图），插进去以后它就露着 —— 树按 7 行算高、那一行也在树上。
+        apiItem->setHidden(true);
     }
     // 这棵树的高度**跟着"现在露着几行"变**：五条全收着就是 5 行高，展开一条之后
     // 按露出来的版本数往上长，不封顶、不自己滚（整页只靠 installScroll 那一条）。
