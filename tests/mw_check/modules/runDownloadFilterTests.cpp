@@ -93,10 +93,14 @@ void runDownloadFilterTests() {
                   sourceCombo->findData(QStringLiteral("all")) >= 0,
               "ZI1 「来源」含两个单站入口和「全部来源」",
               QString::number(sourceCombo->count()));
-        check(sourceCombo->currentData().toString() ==
-                  ResourceCatalog::sourceKey(ResourceCatalog::Source::Modrinth),
-              "ZI1 默认停在 Modrinth（加这一行之前那一趟的场景，行为不变）",
+        check(sourceCombo->currentData().toString() == QStringLiteral("all"),
+              "ZI1 默认停在「全部来源」（#350：两家一起搜）",
               sourceCombo->currentData().toString());
+        // 下面几条量的是单站那一套选项（类型框只在单站时有内容），先程序拨到 Modrinth
+        // （setCurrentIndex 不发请求，见 ZI2）。
+        sourceCombo->setCurrentIndex(
+            sourceCombo->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::Modrinth)));
+        QApplication::processEvents();
         check(typeCombo->count() > 0 && typeCombo->itemData(0).toString().isEmpty() &&
                   typeCombo->currentIndex() == 0,
               "ZI1 「类型」框的第一项是「全部」（键空串 ⇒ 不筛），而且已经选中它",
