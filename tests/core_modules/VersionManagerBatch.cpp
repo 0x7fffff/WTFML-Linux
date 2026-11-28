@@ -428,16 +428,21 @@ int runVersionManagerBatch(QCoreApplication &app, const QString &sandbox) {
             {QStringLiteral("url"), vanillaDetail.url}}}}}).toJson());
     const QString vanillaJarPath = vanillaDir + "/" + vanillaId + ".jar";
     const QString vanillaJsonPath = vanillaDir + "/" + vanillaId + ".json";
-    writeFileAt(vanillaJarPath, QByteArray(vanillaJar.size, 'x'));
+    const QByteArray corruptedVanillaBody(vanillaJar.size, 'x');
+    writeFileAt(vanillaJarPath, corruptedVanillaBody);
     check(QFile::remove(vanillaJsonPath), "模拟原版 JSON 缺失与客户端 JAR 内容损坏");
+    const QString forgeTargetId = LoaderMeta::forgeLoaderId(vanillaId, QStringLiteral("52.1.20"));
+    const QString forgeTargetJar = AppPaths::versionJarPath(forgeTargetId);
     vm.setUseMirror(false);
     vm.downloads()->setVersionManifestUrlOverride(manifest.url);
     bool parentReady = false;
+    bool vanillaUntouched = false;
     const auto observe = QObject::connect(&vm, &VersionManager::loaderInstallMessage, &loop,
         [&](const QString &text) {
             if (!text.contains(QStringLiteral("已就绪，正在启动 Forge 安装器"))) return;
-            parentReady = QFile::exists(vanillaJsonPath) &&
-                          readBytes(vanillaJarPath) == QByteArrayLiteral("g5-vanilla-jar-body");
+            parentReady = readBytes(forgeTargetJar) == QByteArrayLiteral("g5-vanilla-jar-body");
+            vanillaUntouched = !QFile::exists(vanillaJsonPath) &&
+                               readBytes(vanillaJarPath) == corruptedVanillaBody;
             // 在安装器下载排队前取消。测试只使用本地夹具提供的原版文件。
             QTimer::singleShot(0, &vm, [&vm] { vm.cancelActiveDownload(); });
         });
@@ -450,8 +455,8 @@ int runVersionManagerBatch(QCoreApplication &app, const QString &sandbox) {
     vm.installLoaderVersion(vanillaId, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
     if (!finished) loop.exec();
     QObject::disconnect(observe);
-    check(finished && emissions == 1 && parentReady,
-          "Forge 开始下载安装器前，先恢复原版 JSON 及损坏的客户端 JAR", lastMessage);
+    check(finished && emissions == 1 && parentReady && vanillaUntouched,
+          "Forge 开始下载安装器前，已校验的客户端 JAR 直接落入目标目录且不改动已有原版目录", lastMessage);
 
     return g_failures == 0 ? 0 : 1;
 }

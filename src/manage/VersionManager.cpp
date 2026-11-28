@@ -48,6 +48,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QLockFile>
 #include <QMetaObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -171,10 +172,8 @@ VersionManager::~VersionManager() {
         installerProcess->kill();
         installerProcess->waitForFinished(5000);
     }
-    // 那份临时工作目录（OptiFine 那条路才有）不是 QObject 的子对象，得自己收。正常路径下
-    // 它在安装的终态里已经被删过了（finishLoaderInstall / failLoaderInstall），这里只是
-    // 兜住"装到一半程序被关掉"：不收的话系统临时目录里会积一份几 MB 的假 .minecraft。
-    delete optifineWorkDir;
+    // 回收外部安装器的隔离工作区（正常路径已在终态清理，此处兜住异常退出）。
+    cleanupLoaderWorkDir();
 }
 
 namespace {
@@ -2038,17 +2037,13 @@ void VersionManager::onVersionManifestFetched(const QList<MinecraftVersion> &ver
 void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
     if (versionJson.contains("id")) {
         QString versionId = versionJson["id"].toString();
-        versionJsons[versionId] = versionJson;
         m_pendingVersionId.clear();
 
-        // 加载器安装里"顺便把原版装好"那一步：这次取 json 是**安装流程自己要的**，不是
-        // 用户在界面上下载这个版本。不能再发 versionDetailsFetched —— 发出去界面会当成
-        // "用户点了下载原版"，于是同一个版本下两遍、两个批次互相打架。这里直接接手。
+        // 加载器安装里取原版 json：仅保存在内存（m_loaderInstall.vanillaJson），不写盘到
+        // versions/<gameVersion>/，也不放进 versionJsons 缓存避免被误判为磁盘已安装。
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingParentJson &&
             versionId == m_loaderInstall.gameVersion) {
-            // 老 Forge 那条路：这一步的原版 json 是**写我们那份版本 json 的输入**（说明里
-            // 那些"没有 url、但原版已经带着"的库要靠它认出来），所以接的是"写 profile"，
-            // 不是"下原版的文件"。
+            m_loaderInstall.vanillaJson = versionJson;
             if (m_loaderInstall.legacySelfInstall) {
                 m_loaderInstall.phase = LoaderInstall::Phase::WritingLegacyProfile;
                 deferLoaderStep(LoaderInstall::Phase::WritingLegacyProfile,
@@ -2057,15 +2052,54 @@ void VersionManager::onVersionJsonFetched(const QJsonObject &versionJson) {
             }
             const LoaderInstall::Phase parentPhase =
                 m_loaderInstall.preparingInstallerParent ? LoaderInstall::Phase::WaitingParentBefore
-                                                        : LoaderInstall::Phase::WaitingParentFiles;
+                                                         : LoaderInstall::Phase::WaitingParentFiles;
             m_loaderInstall.phase = parentPhase;
-            // 这批原版文件是从"刚收到原版那份 json"的这条栈上起的（上面那条信号链一路都是
-            // 同步的）：排到下一轮再起。相位上面已经定好了，守卫要认的就是它。
-            deferLoaderStep(parentPhase, [this, versionId] {
-                downloadVersion(versionId, AppPaths::versionDir(versionId));
+            deferLoaderStep(parentPhase, [this, versionJson] {
+                if (m_loaderInstall.preparingInstallerParent) {
+                    QString clientJarPath = loaderStagingClientJarPath();
+                    if (clientJarPath.isEmpty()) {
+                        // 独立调用 installLoaderVersion(mc, OptiFine) 且尚无目标目录名：
+                        // 先创建隔离工作区，将客户端暂存到工作区内的 client.jar。
+                        const QString baseRoot = AppPaths::loaderWorkRootDir();
+                        cleanupStaleWorkDirs(baseRoot);
+                        const QFileInfo baseInfo(baseRoot);
+                        if (baseInfo.isSymLink() || baseInfo.isJunction() || !QDir().mkpath(baseRoot)) {
+                            failLoaderInstall(tr("无法创建安装器工作区根目录 %1。")
+                                                  .arg(QDir::toNativeSeparators(baseRoot)));
+                            return;
+                        }
+                        const QString uuid = newInstanceId();
+                        auto lock = std::make_unique<QLockFile>(
+                            baseRoot + QLatin1Char('/') + uuid + QStringLiteral(".lock"));
+                        lock->setStaleLockTime(0);
+                        const QString dir = baseRoot + QLatin1Char('/') + uuid;
+                        if (!lock->tryLock() || !QDir().mkpath(dir)) {
+                            lock->unlock();
+                            failLoaderInstall(tr("无法创建安装器工作区 %1。")
+                                                  .arg(QDir::toNativeSeparators(dir)));
+                            return;
+                        }
+                        m_loaderWorkDir = dir;
+                        m_loaderWorkLock = std::move(lock);
+                        m_loaderInstall.workDir = dir;
+                        clientJarPath = dir + QStringLiteral("/client.jar");
+                    }
+                    startFlatCoreBatch(versionJson, QJsonObject(),
+                                       m_loaderInstall.effectiveTargetId(),
+                                       m_loaderInstall.effectiveTargetDir(), clientJarPath);
+                    return;
+                }
+                const QString targetId = m_loaderInstall.effectiveTargetId();
+                const QString targetDir = m_loaderInstall.effectiveTargetDir();
+                const QString clientJarPath =
+                    targetDir + QLatin1Char('/') + targetId + QStringLiteral(".jar");
+                startFlatCoreBatch(versionJson, m_loaderInstall.loaderJson, targetId, targetDir,
+                                   clientJarPath);
             });
             return;
         }
+
+        versionJsons[versionId] = versionJson;
 
         // 纯原版的整合包那一条：这次取 json 是**导入流程自己要的**，不是用户在下载这个
         // 版本。和上面加载器那段同一个理由 —— 发 versionDetailsFetched 出去，界面会当成
@@ -2374,36 +2408,37 @@ void VersionManager::onAllDownloadsFinished(bool success) {
 
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingParentFiles) {
             if (!success) {
-                failLoaderInstall(tr("原版 %1 文件不完整，未安装 %2。请先补齐原版文件再重试。\n%3")
+                failLoaderInstall(tr("原版 %1 或 %2 运行库文件不完整，未完成安装。\n%3")
                                       .arg(m_loaderInstall.gameVersion,
                                            m_loaderInstall.loaderName, message));
                 return;
             }
-            // Fabric 那条路是"加载器自己那份 json 在内存里、库还没下"，所以这里接着下；
-            // 老 Forge（legacySelfInstall）这条**也是** —— 那个年代的安装器本来会替我们把那
-            // 十几个库摆好，我们没让它跑，所以一样得下（那份 json 和 universal jar 已经摆好了）。
-            if (m_loaderInstall.kind == LoaderKind::Fabric
-                || m_loaderInstall.kind == LoaderKind::Quilt
-                || m_loaderInstall.legacySelfInstall) {
-                emit loaderInstallMessage(tr("原版 %1 已就绪，正在安装 %2 文件…")
-                                              .arg(m_loaderInstall.gameVersion,
-                                                   m_loaderInstall.loaderName));
-                // NOTE: 不能在这里直接调 startLoaderFiles()：加载器那个批次会在**上一批的
-                // 信号栈里**起来。排到下一轮，让它从干净栈上开始。
-                deferLoaderStep(LoaderInstall::Phase::WaitingParentFiles,
-                                [this] { startLoaderFiles(); });
+            // Fabric / Quilt 已经在同一批次完成客户端 JAR + 原版库 + 加载器库 + 资源；
+            // 此处原子写入扁平化版本 JSON 后直接收尾。
+            QString writeError;
+            if (!writeFlattenedLoaderJson(m_loaderInstall.loaderJson, &writeError)) {
+                failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3")
+                                      .arg(m_loaderInstall.loaderName,
+                                           m_loaderInstall.loaderVersion, writeError));
                 return;
             }
-            // Forge / NeoForge / OptiFine：加载器自己那份 json 和库**安装器已经放好了**
-            // （OptiFine 那两份是我们从临时目录里搬回来的），这一批只是把原版补齐，补完就
-            // 结束了 —— 没有"加载器自己那几个库"要再下一遍。
-            // （老 Forge 那条自己装的路走不到这儿，上面那个 legacySelfInstall 已经把它接走了。）
             finishLoaderInstall(true, message);
             return;
         }
 
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingLoaderFiles) {
-            finishLoaderInstall(success, message);
+            if (!success) {
+                finishLoaderInstall(false, message);
+                return;
+            }
+            QString writeError;
+            if (!writeFlattenedLoaderJson(m_loaderInstall.loaderJson, &writeError)) {
+                failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3")
+                                      .arg(m_loaderInstall.loaderName,
+                                           m_loaderInstall.loaderVersion, writeError));
+                return;
+            }
+            finishLoaderInstall(true, message);
             return;
         }
     }

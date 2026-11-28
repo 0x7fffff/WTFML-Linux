@@ -28,12 +28,19 @@
 #pragma once
 
 #include <QByteArray>
+#include <QByteArrayView>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QLockFile>
+#include <QObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QString>
 #include <QStringList>
@@ -41,6 +48,7 @@
 
 #include "../download/LoaderMeta.hpp"
 #include "../util/AppPaths.hpp"
+#include "FolderManager.hpp"
 
 namespace VersionManagerInternals {
 
@@ -304,6 +312,276 @@ inline QStringList modJarNames(const QString &versionId) {
         }
     }
     return names;
+}
+
+/// 过期隔离工作区的回收阈值（30 分钟，与 InstanceUpgrade::stagingIsStale() 口径一致）。
+constexpr qint64 kStaleWorkDirMs = 30LL * 60 * 1000;
+
+/// 目录名是否为无花括号的标准 UUID（`QUuid::WithoutBraces`）。
+inline bool isUuidDirName(const QString &name) {
+    static const QRegularExpression kUuidPattern(
+        QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+    return kUuidPattern.match(name).hasMatch() && !QUuid::fromString(name).isNull();
+}
+
+/// 校验 @p workDir 是否为 @p baseRoot 直接下属、非链接、UUID 命名的安全工作区目录。
+inline bool isSafeWorkDir(const QString &baseRoot, const QString &workDir) {
+    if (baseRoot.isEmpty() || workDir.isEmpty()) {
+        return false;
+    }
+    const QFileInfo baseInfo(baseRoot);
+    if (baseInfo.isSymLink() || baseInfo.isJunction()) {
+        return false;
+    }
+    const QFileInfo dirInfo(workDir);
+    if (dirInfo.isSymLink() || dirInfo.isJunction()) {
+        return false;
+    }
+    if (!isUuidDirName(dirInfo.fileName())) {
+        return false;
+    }
+    return QDir::cleanPath(QFileInfo(workDir).absolutePath())
+               .compare(QDir::cleanPath(QDir(baseRoot).absolutePath()), Qt::CaseInsensitive) == 0;
+}
+
+/// 仅删除已通过 UUID 与非链接校验的隔离工作区，一律不跟随符号链接或 junction。
+inline bool removeWorkDirSafely(const QString &baseRoot, const QString &workDir) {
+    if (!QFileInfo::exists(workDir)) {
+        return true;
+    }
+    if (!isSafeWorkDir(baseRoot, workDir)) {
+        qWarning() << "Refusing to remove unsafe work directory:" << workDir << "under" << baseRoot;
+        return false;
+    }
+    return removeTreeWithoutFollowingLinks(workDir);
+}
+
+/// 遍历目录树取最新修改时间戳（毫秒），不跟随链接。
+inline qint64 latestEntryModifiedMs(const QString &path) {
+    const QFileInfo rootInfo(path);
+    if (!rootInfo.exists() || rootInfo.isSymLink() || rootInfo.isJunction()) {
+        return 0;
+    }
+    qint64 latest = rootInfo.lastModified().isValid() ? rootInfo.lastModified().toMSecsSinceEpoch() : 0;
+    if (!rootInfo.isDir()) {
+        return latest;
+    }
+    const QFileInfoList entries = QDir(path).entryInfoList(
+        QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        if (entry.isSymLink() || entry.isJunction()) {
+            continue;
+        }
+        const qint64 entryMs = entry.isDir()
+                                   ? latestEntryModifiedMs(entry.absoluteFilePath())
+                                   : (entry.lastModified().isValid()
+                                          ? entry.lastModified().toMSecsSinceEpoch()
+                                          : 0);
+        if (entryMs > latest) {
+            latest = entryMs;
+        }
+    }
+    return latest;
+}
+
+/// 判断隔离工作区是否超过 @p maxAgeMs 未被修改（与 InstanceUpgrade::stagingIsStale() 一致）。
+inline bool workDirIsStale(const QString &path, qint64 maxAgeMs = kStaleWorkDirMs) {
+    const qint64 latest = latestEntryModifiedMs(path);
+    if (latest <= 0) {
+        return false;
+    }
+    return (QDateTime::currentMSecsSinceEpoch() - latest) >= maxAgeMs;
+}
+
+/// 回收 @p baseRoot 下超过 30 分钟且未被锁定的旧 UUID 工作区目录。
+inline int cleanupStaleWorkDirs(const QString &baseRoot, qint64 maxAgeMs = kStaleWorkDirMs) {
+    int cleaned = 0;
+    const QFileInfo baseInfo(baseRoot);
+    if (!baseInfo.exists() || !baseInfo.isDir() || baseInfo.isSymLink() || baseInfo.isJunction()) {
+        return 0;
+    }
+    const QDir root(baseRoot);
+    for (const QString &id : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (!isUuidDirName(id)) {
+            continue;
+        }
+        const QString dirPath = root.filePath(id);
+        if (!isSafeWorkDir(baseRoot, dirPath)) {
+            continue;
+        }
+        QLockFile lock(root.filePath(id + QStringLiteral(".lock")));
+        lock.setStaleLockTime(0);
+        if (!lock.tryLock()) {
+            continue;
+        }
+        if (workDirIsStale(dirPath, maxAgeMs) && removeTreeWithoutFollowingLinks(dirPath)) {
+            ++cleaned;
+        }
+        lock.unlock();
+    }
+    return cleaned;
+}
+
+/// 流式计算文件的 SHA-1 小写十六进制字符串；打开或读取失败返回空串。
+inline QString fileSha1Hex(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    while (true) {
+        const qint64 got = file.read(buffer.data(), buffer.size());
+        if (got < 0) {
+            return QString();
+        }
+        if (got == 0) {
+            break;
+        }
+        hash.addData(QByteArrayView(buffer.constData(), got));
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+/// 同步单个文件到共享目录：不存在则复制；已存在时比对大小与 SHA-1，不同则原子覆盖，相同跳过。
+inline bool syncFileIfDifferent(const QString &from, const QString &to) {
+    const QFileInfo srcInfo(from);
+    if (!srcInfo.exists() || !srcInfo.isFile() || srcInfo.isSymLink() || srcInfo.isJunction()) {
+        return false;
+    }
+    if (QFileInfo::exists(to)) {
+        const QFileInfo dstInfo(to);
+        if (dstInfo.isSymLink() || dstInfo.isJunction() || !dstInfo.isFile()) {
+            qWarning() << "Refusing to overwrite non-regular destination:" << to;
+            return false;
+        }
+        if (srcInfo.size() == dstInfo.size()) {
+            const QString srcHash = fileSha1Hex(from);
+            const QString dstHash = fileSha1Hex(to);
+            if (!srcHash.isEmpty() && srcHash.compare(dstHash, Qt::CaseInsensitive) == 0) {
+                return true;
+            }
+        }
+    }
+    const QString parent = QFileInfo(to).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        qWarning() << "Cannot create directory" << parent;
+        return false;
+    }
+    return copyFileReplacing(from, to);
+}
+
+/// 将隔离工作区中的 `libraries/` 同步回共享 `libraries/`：不同覆盖、相同跳过、永不删除。
+inline bool syncLibrariesInto(const QString &fromRoot, const QString &toRoot) {
+    const QFileInfo source(fromRoot);
+    if (source.isSymLink() || source.isJunction()) {
+        qWarning() << "Refusing to sync symlink/junction from workdir:" << fromRoot;
+        return false;
+    }
+    if (source.isFile()) {
+        return syncFileIfDifferent(fromRoot, toRoot);
+    }
+    if (source.isDir()) {
+        const QFileInfoList entries = QDir(fromRoot).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+        for (const QFileInfo &entry : entries) {
+            if (!syncLibrariesInto(entry.absoluteFilePath(),
+                                   toRoot + QLatin1Char('/') + entry.fileName())) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// 在当前游戏根及允许复用的游戏根的 `versions/` 中按大小与 SHA-1 查找已有客户端 JAR。
+inline QString findLocalClientJarBySha1(const QString &expectedSha1, qint64 expectedSize,
+                                        const QStringList &reuseRoots,
+                                        const QString &excludePath = QString()) {
+    if (expectedSha1.isEmpty()) {
+        return QString();
+    }
+    const QString cleanExclude = excludePath.isEmpty() ? QString() : QDir::cleanPath(excludePath);
+    QStringList versionRoots;
+    versionRoots.append(QDir::cleanPath(AppPaths::versionsDir()));
+    for (const QString &root : reuseRoots) {
+        if (root.isEmpty()) {
+            continue;
+        }
+        const QString candidateRoot = QDir::cleanPath(root + QStringLiteral("/versions"));
+        bool seen = false;
+        for (const QString &existing : versionRoots) {
+            if (existing.compare(candidateRoot, Qt::CaseInsensitive) == 0) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            versionRoots.append(candidateRoot);
+        }
+    }
+
+    for (const QString &versionsRoot : versionRoots) {
+        const QFileInfo rootInfo(versionsRoot);
+        if (!rootInfo.exists() || !rootInfo.isDir() || rootInfo.isSymLink() || rootInfo.isJunction()) {
+            continue;
+        }
+        const QDir dir(versionsRoot);
+        for (const QString &sub : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString subPath = dir.filePath(sub);
+            const QFileInfo subInfo(subPath);
+            if (subInfo.isSymLink() || subInfo.isJunction()) {
+                continue;
+            }
+            const QDir subDir(subPath);
+            for (const QString &fileName : subDir.entryList(QStringList{QStringLiteral("*.jar")}, QDir::Files)) {
+                const QString candidate = QDir::cleanPath(subDir.filePath(fileName));
+                if (!cleanExclude.isEmpty() && candidate.compare(cleanExclude, Qt::CaseInsensitive) == 0) {
+                    continue;
+                }
+                const QFileInfo jarInfo(candidate);
+                if (!jarInfo.isFile() || jarInfo.isSymLink() || jarInfo.isJunction() || jarInfo.size() <= 0) {
+                    continue;
+                }
+                if (expectedSize > 0 && jarInfo.size() != expectedSize) {
+                    continue;
+                }
+                if (fileSha1Hex(candidate).compare(expectedSha1, Qt::CaseInsensitive) == 0) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    return QString();
+}
+
+/// 若本机已有同 SHA-1 的客户端 JAR，则复制一份到 @p destJarPath（不使用硬链接）。
+inline bool reuseLocalClientJarByCopy(const QJsonObject &vanillaJson, const QString &destJarPath,
+                                      const QStringList &reuseRoots) {
+    const QJsonObject client = vanillaJson.value(QStringLiteral("downloads"))
+                                   .toObject()
+                                   .value(QStringLiteral("client"))
+                                   .toObject();
+    const QString sha1 = client.value(QStringLiteral("sha1")).toString();
+    const qint64 size = client.value(QStringLiteral("size")).toVariant().toLongLong();
+    if (sha1.isEmpty() || destJarPath.isEmpty()) {
+        return false;
+    }
+    const QFileInfo destInfo(destJarPath);
+    if (destInfo.exists() && destInfo.isFile() && !destInfo.isSymLink() && !destInfo.isJunction()
+        && (size <= 0 || destInfo.size() == size)
+        && fileSha1Hex(destJarPath).compare(sha1, Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+    const QString found = findLocalClientJarBySha1(sha1, size, reuseRoots, destJarPath);
+    if (found.isEmpty()) {
+        return false;
+    }
+    const QString parent = QFileInfo(destJarPath).absolutePath();
+    if (!QDir().mkpath(parent)) {
+        return false;
+    }
+    return copyFileReplacing(found, destJarPath);
 }
 
 }  // namespace VersionManagerInternals
