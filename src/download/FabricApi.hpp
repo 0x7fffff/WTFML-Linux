@@ -1,0 +1,45 @@
+/**
+ * @file FabricApi.hpp
+ * @brief 安装 Fabric 时一并装的那份 Fabric API（#167）：挑默认版、显示版本号、转成附带文件、
+ *        查实例里是不是已经有了。
+ *
+ * 这一层只是几个纯函数（`installedIn()` 例外：它读盘），界面在 `InstallPageController`，
+ * 下载走 `VersionManager` 命名安装的「附带文件」——数据层不认识「Fabric API」这个词。
+ */
+
+#pragma once
+
+#include "download/ResourceCatalog.hpp"
+#include "manage/VersionManager.hpp"
+
+#include <QList>
+#include <QString>
+
+namespace FabricApi {
+
+/// Modrinth 上 Fabric API 的项目 id（唯一出处：前置判定和安装页都读它）。
+/// 写成 inline：ModDependencies 只要这一个常量，不必把本文件的 .cpp 拖进每个测试工程。
+inline QString modrinthProjectId() { return QStringLiteral("P7dR8mSH"); }
+/// 行名与失败文案里的名字（专有名词，不翻译）。
+inline QString title() { return QStringLiteral("Fabric API"); }  // i18n-ignore
+
+/// 安装页问版本列表那一发的钥匙（和资源页那把分开：同一把钥匙的第二发会把第一发顶掉）。
+QString requestKey(const QString &gameVersion);
+
+/// 默认选哪一条：**最新正式版**；一条正式版都没有时取最新一条；空表回 -1。
+/// @p versions 按接口给的顺序（新的在前，见 `ResourceCatalog::parseVersions()`）。
+int defaultVersionIndex(const QList<ResourceCatalog::VersionEntry> &versions);
+
+/// 界面上写的版本号：`0.119.4+1.21.4` → `0.119.4`；没有 `+` 的原样返回。
+QString displayVersion(const QString &versionNumber);
+
+/// 选中的那一版 → 随实例下的附带文件（落到 `<versionDir>/mods/`）。
+/// 没有主文件、文件名不安全、sha1 不是 40 位十六进制等一律回 false，@p problem 写原因。
+bool toInstanceFile(const ResourceCatalog::VersionEntry &version, const QString &versionDir,
+                    VersionManager::ResourceFile *out, QString *problem = nullptr);
+
+/// @p modsDir 里有没有 Fabric API：按 jar 内 `fabric.mod.json` 的 `id == "fabric-api"` 认，
+/// 文件名改过的、`.disabled` 的都算。目录里没有 jar 时不起进程；有的话同步起一个 PowerShell。
+bool installedIn(const QString &modsDir);
+
+}  // namespace FabricApi

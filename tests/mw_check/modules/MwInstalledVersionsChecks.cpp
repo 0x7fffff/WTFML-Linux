@@ -128,8 +128,8 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             QApplication::processEvents();
         };
         check(loaderTree != nullptr && rows.size() == names.size() &&
-                  loaderTree->topLevelItemCount() == names.size() + 1,
-              "加载器那棵树按 objectName 找得回来：四个加载器 + 「不装」+ 一条预设行",
+                  loaderTree->topLevelItemCount() == names.size() + 2,
+              "加载器那棵树按 objectName 找得回来：五个加载器 + 「不装」+ 一条预设行 + 一条 Fabric API 行",
               QString("树 %1，条目 %2/%3")
                   .arg(loaderTree != nullptr ? QStringLiteral("有") : QStringLiteral("没有"))
                   .arg(rows.size())
@@ -267,9 +267,10 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                         }
                     }
                 }
+                // 树上排在它前面的还有一条「Fabric API」行（#167，紧贴 Fabric），所以是 +1。
                 check(presetRow != nullptr && loaderTree != nullptr &&
                           loaderTree->indexOfTopLevelItem(presetRow) ==
-                              MainWindowUI::modLoaderNoneIndex(),
+                              MainWindowUI::modLoaderNoneIndex() + 1,
                       "★ 加载器树上多了一条「预设」行，就排在「不装（纯原版）」前面"
                       "（P1：OptiFine 下预设行）",
                       QString::number(presetRow != nullptr && loaderTree != nullptr

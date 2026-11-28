@@ -129,7 +129,8 @@ int UiInstallLayoutCheck(QApplication &app) {
                        VersionTreeDelegate::arrowRect(tree->visualItemRect(row)).x() == arrowBefore.x(),
                    "expansion preserves text width and arrow/clear positions");
             scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
-            QTreeWidgetItem *lastVisibleItem = tree->topLevelItem(MainWindowUI::modLoaderNoneIndex());
+            // 最后一条露着的是「预设」（它后面只剩藏着的「不装」；前面插着藏着的「Fabric API」）。
+            QTreeWidgetItem *lastVisibleItem = tree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 1);
             tree->scrollToItem(lastVisibleItem);
             for (int pass = 0; pass < 5; ++pass) app.processEvents();
             expect(scroll->mapFromGlobal(button->mapToGlobal(QPoint())) == origin, "expansion and scrolling do not move the action");
@@ -146,6 +147,53 @@ int UiInstallLayoutCheck(QApplication &app) {
                 app.processEvents();
                 QDir().mkpath(QStringLiteral("build/install-previews"));
                 window.grab().save(QStringLiteral("build/install-previews/install-%1.png").arg(size.width()));
+            }
+        }
+        // ---- FA16（#167）：「Fabric API」那一行和 Fabric 行同左缘、同行高、同图标；显隐后树高重算 ----
+        // 显隐由 InstallPageController 管（这里不链它），按它那一处的做法：setHidden + fitLoaderTree。
+        {
+            const int column = MainWindowUI::loaderTreeKeyColumn();
+            QTreeWidgetItem *fabricRow = nullptr;
+            QTreeWidgetItem *apiRow = nullptr;
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                const int role = tree->topLevelItem(i)->data(column, Qt::UserRole).toInt();
+                if (role == 0) fabricRow = tree->topLevelItem(i);
+                if (role == MainWindowUI::installFabricApiRowRole()) apiRow = tree->topLevelItem(i);
+            }
+            expect(fabricRow != nullptr && apiRow != nullptr && apiRow->isHidden() &&
+                       tree->indexOfTopLevelItem(apiRow) == tree->indexOfTopLevelItem(fabricRow) + 1,
+                   "FA16 Fabric API row is built hidden, directly below the Fabric row");
+            if (fabricRow != nullptr && apiRow != nullptr) {
+                const auto visibleTopRows = [tree] {
+                    int rows = 0;
+                    for (int i = 0; i < tree->topLevelItemCount(); ++i) rows += tree->topLevelItem(i)->isHidden() ? 0 : 1;
+                    return rows;
+                };
+                const auto fitted = [tree](int rows) { return rows * tree->sizeHintForRow(0) + 2 * tree->frameWidth(); };
+                MainWindowUI::fitLoaderTree(tree);
+                for (int pass = 0; pass < 3; ++pass) app.processEvents();
+                const int hiddenRows = visibleTopRows();
+                expect(tree->height() == fitted(hiddenRows), "FA16 hidden Fabric API row adds no tree height");
+                apiRow->setHidden(false);
+                MainWindowUI::fitLoaderTree(tree);
+                for (int pass = 0; pass < 3; ++pass) app.processEvents();
+                const QRect fabricRect = tree->visualItemRect(fabricRow);
+                const QRect apiRect = tree->visualItemRect(apiRow);
+                expect(visibleTopRows() == hiddenRows + 1 && tree->height() == fitted(hiddenRows + 1),
+                       "FA16 showing the row grows the tree by exactly one row height");
+                expect(apiRect.left() == fabricRect.left() && apiRect.height() == fabricRect.height() &&
+                           apiRect.top() == fabricRect.bottom() + 1,
+                       "FA16 Fabric API row shares the Fabric row's left edge and height, directly beneath it");
+                const QSize iconSize(MainWindowUI::versionTreeIconSize(), MainWindowUI::versionTreeIconSize());
+                const QIcon apiIcon = apiRow->icon(column);
+                const QIcon fabricIcon = fabricRow->icon(column);
+                expect(!apiIcon.isNull() && apiIcon.actualSize(iconSize) == fabricIcon.actualSize(iconSize) &&
+                           apiIcon.pixmap(iconSize).toImage() == fabricIcon.pixmap(iconSize).toImage(),
+                       "FA16 Fabric API row reuses the Fabric mark at the same icon size");
+                apiRow->setHidden(true);
+                MainWindowUI::fitLoaderTree(tree);
+                for (int pass = 0; pass < 3; ++pass) app.processEvents();
+                expect(tree->height() == fitted(hiddenRows), "FA16 hiding the row again restores the tree height");
             }
         }
         {

@@ -23,6 +23,7 @@
 #include "VersionManager.hpp"
 #include <QCoreApplication>
 #include "VersionManagerInternals.hpp"
+#include "download/DownloadCheckpoint.hpp"
 #include "download/ResourceStore.hpp"
 #include "util/ImageDecode.hpp"
 
@@ -37,6 +38,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringList>
 #include <QUrl>
@@ -649,6 +651,65 @@ void VersionManager::failModpackImport(const QString &reason) {
 
 bool VersionManager::isNamedInstanceInstalling() const { return m_namedInstance.active(); }
 
+QString VersionManager::instanceFileProblem(const ResourceFile &file) {
+    const QString nameProblem = InstanceFiles::validateFileName(file.filename);
+    if (!nameProblem.isEmpty()) return nameProblem;
+    static const QRegularExpression sha1Pattern(QStringLiteral("^[0-9a-fA-F]{40}$"));
+    if (!sha1Pattern.match(file.sha1).hasMatch()) return tr("文件校验值无效。");
+    if (!DownloadCheckpoint::validUrl(file.url)) return tr("下载地址无效。");
+    if (file.title.size() > 64 || file.title.contains(QLatin1Char('\n')) ||
+        file.title.contains(QLatin1Char('\r')))
+        return tr("文件名称无效。");
+    return {};
+}
+
+QJsonArray VersionManager::instanceFilesToJson(const QList<ResourceFile> &files) {
+    QJsonArray rows;
+    for (const ResourceFile &file : files) {
+        rows.append(QJsonObject{{"url", file.url}, {"filename", file.filename}, {"sha1", file.sha1},
+                                {"size", QString::number(file.size)}, {"title", file.title}});
+    }
+    return rows;
+}
+
+bool VersionManager::instanceFilesFromJson(const QJsonArray &rows, QList<ResourceFile> *out) {
+    QList<ResourceFile> files;
+    for (const auto &value : rows) {
+        const QJsonObject row = value.toObject();
+        ResourceFile file;
+        file.url = row.value("url").toString();
+        file.filename = row.value("filename").toString();
+        file.sha1 = row.value("sha1").toString();
+        bool sizeOk = false;
+        file.size = row.value("size").toString().toLongLong(&sizeOk);
+        file.title = row.value("title").toString();
+        if (!sizeOk || file.size <= 0 || !instanceFileProblem(file).isEmpty()) return false;
+        files.append(file);
+    }
+    if (out != nullptr) *out = files;
+    return true;
+}
+
+QStringList VersionManager::namedInstanceFilePaths(const QString &targetDir) const {
+    QStringList paths;
+    for (const ResourceFile &file : m_namedInstance.instanceFiles) {
+        const QString dir = file.dir.isEmpty() ? targetDir + QStringLiteral("/mods") : file.dir;
+        paths.append(QDir::cleanPath(dir + QLatin1Char('/') + file.filename));
+    }
+    return paths;
+}
+
+void VersionManager::registerNamedInstanceFiles(const QString &targetDir) {
+    if (!m_namedInstance.active() || m_namedInstance.stagedCore) return;
+    const QStringList paths = namedInstanceFilePaths(targetDir);
+    for (int i = 0; i < paths.size(); ++i) {
+        const ResourceFile &file = m_namedInstance.instanceFiles.at(i);
+        QDir().mkpath(QFileInfo(paths.at(i)).absolutePath());
+        downloadManager->downloadFile(file.url, paths.at(i), file.sha1, file.size,
+                                      VerifyMode::SizeAndSha1);
+    }
+}
+
 bool VersionManager::startFlatVanillaFiles(const QJsonObject &vanillaJson,
                                            const QString &gameVersion, const QString &targetId,
                                            const QString &targetDir, QString *errorOut) {
@@ -681,11 +742,13 @@ bool VersionManager::startFlatVanillaFiles(const QJsonObject &vanillaJson,
     m_currentVersionDownloading = targetId;
     beginOwnBatch();
     registerVersionFiles(vanillaJson, gameVersion, targetJarPath);
+    registerNamedInstanceFiles(targetDir);
     endOwnBatch();
     return true;
 }
 
-void VersionManager::installNamedVanilla(const QString &instanceId, const QString &gameVersion) {
+void VersionManager::installNamedVanilla(const QString &instanceId, const QString &gameVersion,
+                                         const QList<ResourceFile> &instanceFiles) {
     if (m_namedInstance.active() || m_loaderInstall.active() || m_modpackInstall.active() ||
         downloadManager->isBusy()) {
         // NOTE: 忙的时候除了那句话，**也必须发终态信号** —— 界面在点下去那一刻就进了忙态，
@@ -702,6 +765,14 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
         emit versionDownloadFinished(instanceId, false,
                                      tr("实例名或原版版本号为空，未开始安装。"));
         return;
+    }
+    for (const ResourceFile &file : instanceFiles) {
+        if (const QString problem = instanceFileProblem(file); !problem.isEmpty()) {
+            const QString msg = tr("附带文件无效（%1）：%2\n安装已取消。").arg(file.filename, problem);
+            emit instanceInstallMessage(msg);
+            emit versionDownloadFinished(instanceId, false, msg);
+            return;
+        }
     }
 
     QString lockProblem;
@@ -738,6 +809,7 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
     m_namedInstance.instanceId = instanceId;
     m_namedInstance.gameVersion = gameVersion;
     m_namedInstance.parentId = gameVersion;
+    m_namedInstance.instanceFiles = instanceFiles;
     m_namedInstance.phase = NamedInstance::Phase::WaitingParentJson;
 
     emit instanceInstallMessage(instanceId == gameVersion
@@ -752,7 +824,8 @@ void VersionManager::installNamedVanilla(const QString &instanceId, const QStrin
 
 void VersionManager::installNamedLoader(const QString &instanceId, const QString &gameVersion,
                                         LoaderKind kind, const QString &pinnedLoaderVersion,
-                                        const QString &javaPath) {
+                                        const QString &javaPath,
+                                        const QList<ResourceFile> &instanceFiles) {
     if (m_namedInstance.active() || m_loaderInstall.active() || m_modpackInstall.active() ||
         downloadManager->isBusy()) {
         emit instanceInstallMessage(tr("已有安装或下载正在进行，请待其结束。"));
@@ -764,6 +837,14 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
         emit versionDownloadFinished(instanceId, false,
                                      tr("实例名或原版版本号为空，未开始安装。"));
         return;
+    }
+    for (const ResourceFile &file : instanceFiles) {
+        if (const QString problem = instanceFileProblem(file); !problem.isEmpty()) {
+            const QString msg = tr("附带文件无效（%1）：%2\n安装已取消。").arg(file.filename, problem);
+            emit instanceInstallMessage(msg);
+            emit versionDownloadFinished(instanceId, false, msg);
+            return;
+        }
     }
     if (!loaderInstallSupported(kind)) {
         // 和 installLoaderVersion() 里那道守卫同一个理由：界面也拦了一道，但数据层不该被
@@ -808,6 +889,7 @@ void VersionManager::installNamedLoader(const QString &instanceId, const QString
     m_namedInstance.gameVersion = gameVersion;
     m_namedInstance.loaderName = loaderName;
     m_namedInstance.loaderVersion = pinnedLoaderVersion;
+    m_namedInstance.instanceFiles = instanceFiles;
     m_namedInstance.phase = NamedInstance::Phase::WaitingLoader;
 
     emit instanceInstallMessage(pinnedLoaderVersion.isEmpty()

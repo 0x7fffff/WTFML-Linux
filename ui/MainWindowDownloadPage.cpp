@@ -597,6 +597,24 @@ void MainWindowUI::setupDownloadGamePage() {
                             installPresetSummaryText(0));
         loaderTree->insertTopLevelItem(modLoaderNoneIndex(), presetItem);
     }
+    // 「Fabric API」那一行（#167）：紧贴 Fabric 行下方，图标就是 Fabric 那个织纹。
+    // 建出来先藏着 —— 显隐、第二行小字、行尾 × 全由 InstallPageController::updateLoaderRows() 定。
+    {
+        auto *apiItem = new QTreeWidgetItem();
+        apiItem->setData(loaderTreeKeyColumn(), Qt::UserRole, installFabricApiRowRole());
+        apiItem->setText(loaderTreeKeyColumn(), QStringLiteral("Fabric API"));  // i18n-ignore
+        apiItem->setIcon(loaderTreeKeyColumn(),
+                         QIcon(VersionIcons::loaderMark(0, versionTreeIconSize())));
+        apiItem->setHidden(true);
+        int fabricRow = 0;
+        for (int i = 0; i < loaderTree->topLevelItemCount(); ++i) {
+            if (loaderTree->topLevelItem(i)->data(loaderTreeKeyColumn(), Qt::UserRole).toInt() == 0) {
+                fabricRow = i;
+                break;
+            }
+        }
+        loaderTree->insertTopLevelItem(fabricRow + 1, apiItem);
+    }
     // 这棵树的高度**跟着"现在露着几行"变**：五条全收着就是 5 行高，展开一条之后
     // 按露出来的版本数往上长，不封顶、不自己滚（整页只靠 installScroll 那一条）。
     // 不这么做的话：写死 5 行高，展开之后版本号全挤在一条一行高的缝里看不见；

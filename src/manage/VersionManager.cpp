@@ -109,6 +109,9 @@ QJsonObject VersionManager::downloadContinuation() const {
             intent.insert("loader", int(m_loaderInstall.kind)); intent.insert("java", m_loaderInstall.javaPath);
             intent.insert("loaderVersion", m_loaderInstall.loaderVersion.isEmpty() ? m_loaderInstall.pinnedVersion : m_loaderInstall.loaderVersion);
         } else { intent.insert("kind", "named-vanilla"); intent.insert("game", m_namedInstance.gameVersion); }
+        // 附带文件跟着续装走（读回那一侧见 instanceFilesFromJson()）。
+        if (!m_namedInstance.instanceFiles.isEmpty())
+            intent.insert("instanceFiles", instanceFilesToJson(m_namedInstance.instanceFiles));
     } else if (!m_currentVersionDownloading.isEmpty() && !m_loaderInstall.active() && !m_assetDirectorPrefetch.active) {
         instance = m_currentVersionDownloading; intent.insert("instance", instance); intent.insert("kind", "repair");
     } else return {};
@@ -2470,6 +2473,42 @@ void VersionManager::onAllDownloadsFinished(bool success) {
             } else if (!plainFilesOnly) {
                 m_failedBatch.reset();
             }
+        }
+    }
+
+    // 命名安装那一批只剩**附带文件**（如 Fabric API）没下来：报那个文件的名字，不报成
+    // 「加载器未能安装」—— 核心已经就绪，用户能做的是再装一次续上，或者取消勾选它。
+    // 必须排在加载器那一段前面（failLoaderInstall() 会把理由包成「…未能安装」）。
+    if (!success && m_namedInstance.active() && !m_namedInstance.instanceFiles.isEmpty() &&
+        stats.failed > 0 && stats.failedPaths.size() == stats.failed) {
+        const QString instanceDir =
+            m_loaderInstall.active() ? m_loaderInstall.effectiveTargetDir()
+            : m_namedInstance.targetDir.isEmpty() ? AppPaths::versionDir(m_namedInstance.instanceId)
+                                                  : m_namedInstance.targetDir;
+        const QStringList extraPaths = namedInstanceFilePaths(instanceDir);
+        QString title;
+        bool onlyExtras = true;
+        for (const QString &failed : stats.failedPaths) {
+            const QString cleaned = QDir::cleanPath(failed);
+            int hit = -1;
+            for (int i = 0; i < extraPaths.size() && hit < 0; ++i) {
+                if (extraPaths.at(i).compare(cleaned, Qt::CaseInsensitive) == 0) hit = i;
+            }
+            if (hit < 0) {
+                onlyExtras = false;
+                break;
+            }
+            if (title.isEmpty()) {
+                const ResourceFile &file = m_namedInstance.instanceFiles.at(hit);
+                title = file.title.isEmpty() ? file.filename : file.title;
+            }
+        }
+        if (onlyExtras) {
+            qWarning().noquote() << "Named instance attached file failed:" << stats.failedPaths;
+            failNamedInstance(
+                tr("%1 下载失败。再次安装将继续未完成的部分，也可取消选择 %1 后重试。").arg(title) +
+                QLatin1Char('\n') + stats.failedPaths.mid(0, 10).join(QLatin1Char('\n')));
+            return;
         }
     }
 

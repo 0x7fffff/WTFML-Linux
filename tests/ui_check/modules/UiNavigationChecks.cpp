@@ -107,12 +107,14 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
             // `installPresetRowRole()`，**插在「不装」前面**（于是「不装」的树上是 5、
             // 表里的下标仍旧是 4）。下面按"表里的下标 → 树上第几行"翻：
             // none 之前一对一，none 及其后整体后移一位。
+            // 树上第 1 行是「Fabric API」（紧贴 Fabric，#167），「不装」前面还有一条「预设」。
             const auto treeRowForLoader = [](int loaderIndex) {
-                return loaderIndex < MainWindowUI::modLoaderNoneIndex() ? loaderIndex
-                                                                        : loaderIndex + 1;
+                return loaderIndex == 0 ? 0
+                       : loaderIndex < MainWindowUI::modLoaderNoneIndex() ? loaderIndex + 1
+                                                                          : loaderIndex + 2;
             };
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 1,
-                  "树上 = 五条加载器 + 一条「预设」行",
+            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 2,
+                  "树上 = 五条加载器 + 一条「Fabric API」行 + 一条「预设」行",
                   loaderTree != nullptr ? QString::number(loaderTree->topLevelItemCount())
                                         : QStringLiteral("<null>"));
             for (int i = 0; i < texts.size() && loaderTree != nullptr &&
@@ -135,20 +137,20 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
             }
             // 第 5 条是「不装」：五个加载器占 0..4 是有讲究的（见上）。树上它是第 6 行
             // （「预设」那一行插在它前面）。
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == 7 &&
-                      loaderTree->topLevelItem(6)->text(MainWindowUI::loaderTreeKeyColumn()) ==
+            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == 8 &&
+                      loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn()) ==
                           QStringLiteral("不安装（纯原版）") &&
                       MainWindowUI::modLoaderNoneIndex() == 5,
                   "第 5 条是「不装（纯原版）」（0..4 留给五个加载器；树下标的映射没动，"
                   "只是树上多了一行预设）",
-                  loaderTree != nullptr && loaderTree->topLevelItemCount() == 7
-                      ? loaderTree->topLevelItem(6)->text(MainWindowUI::loaderTreeKeyColumn())
+                  loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
+                      ? loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn())
                       : QStringLiteral("<缺>"));
             // 那条「预设」行：字 / 身份 / 小字（「未选择」）三样。
             {
                 QTreeWidgetItem *presetRow = loaderTree != nullptr
                                                  ? loaderTree->topLevelItem(
-                                                       MainWindowUI::modLoaderNoneIndex())
+                                                       MainWindowUI::modLoaderNoneIndex() + 1)
                                                  : nullptr;
                 check(presetRow != nullptr &&
                           presetRow->text(MainWindowUI::loaderTreeKeyColumn()) ==

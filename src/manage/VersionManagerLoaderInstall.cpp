@@ -675,6 +675,7 @@ void VersionManager::startFlatCoreBatch(const QJsonObject &vanillaJson,
     m_currentVersionDownloading = targetId.isEmpty() ? m_loaderInstall.reportId() : targetId;
     beginOwnBatch();
     registerVersionFiles(effectiveJson, m_loaderInstall.gameVersion, clientJarPath);
+    registerNamedInstanceFiles(targetDir);
     endOwnBatch();
 }
 

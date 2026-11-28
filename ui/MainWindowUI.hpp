@@ -620,6 +620,27 @@ public:
     /// 行号不写死：摆的时候插在 `modLoaderNoneIndex()` 那一条**前面**，加载器那五条的
     /// UserRole 一个都不动（身份认的是 UserRole，不是行号）。
     static int installPresetRowRole() { return -1; }
+    /// 「Fabric API」那一行（#167）：选中 Fabric 之后紧贴 Fabric 行下方出现，未选 Fabric 时藏起来。
+    /// 和「预设」那一行一样**不是加载器**，`Qt::UserRole` 是这个哨兵（`loaderItem()` 对负数回空）。
+    static int installFabricApiRowRole() { return -2; }
+    /// 用户点了那一行的 × 之后第二行小字。
+    static QString fabricApiDeclinedText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装");
+    }
+    /// 「不安装」状态下整行的悬停提示（隐蔽副作用：多数 Fabric 模组离不开它）。
+    static QString fabricApiDeclinedToolTip() {
+        return QCoreApplication::translate("MainWindowUI", "多数 Fabric 模组依赖 Fabric API。");
+    }
+    /// 点「安装」时 Fabric API 列表还没回来：那一问的标题、正文、两颗按钮。
+    static QString fabricApiPendingTitle() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 列表获取中");
+    }
+    static QString fabricApiPendingText() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 版本列表尚未获取完成。");
+    }
+    static QString fabricApiPendingSkipText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装并继续");
+    }
     /// 那一行左边那两个字（树里没有 objectName，认这一行就靠 UserRole + 这句话）。
     static QString installPresetRowText() {
         return QCoreApplication::translate("MainWindowUI", "预设");
