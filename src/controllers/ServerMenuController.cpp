@@ -38,25 +38,27 @@ void ServerMenuController::showAt(const QPoint &pos) {
     showFor(serverId, tree->viewport()->mapToGlobal(pos));
 }
 
+bool ServerMenuController::showsRepair(const QString &serverId) {
+    if (!ServerRegistry::describe(serverId).installed) return true;
+    // 记录里随它装的附带文件（如 Fabric API，#167）没下成：服务端能启动，但仍要给「修复」
+    // 补装（下载失败那句话就指向这一项）。mods/ 里另有一份 fabric-api* 的就不算缺。
+    QList<VersionManager::ResourceFile> files;
+    if (!VersionManager::instanceFilesFromJson(ServerRegistry::readMeta(serverId).instanceFiles, &files))
+        return false;
+    const QDir mods(AppPaths::serverDir(serverId) + QStringLiteral("/mods"));
+    if (!mods.entryList({QStringLiteral("fabric-api*.jar"), QStringLiteral("fabric-api*.jar.disabled")},
+                        QDir::Files | QDir::Hidden).isEmpty())
+        return false;
+    for (const VersionManager::ResourceFile &file : files)
+        if (!QFileInfo::exists(mods.filePath(file.filename))) return true;
+    return false;
+}
+
 void ServerMenuController::showFor(const QString &serverId, const QPoint &globalPos) {
-    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
 
-    // 记录里随它装的附带文件（如 Fabric API，#167）没下成：服务端能启动，但仍要给「修复」
-    // 补装（下载失败那句话就指向这一项）。mods/ 里另有一份 fabric-api* 的就不算缺。
-    const auto attachedMissing = [&serverId] {
-        QList<VersionManager::ResourceFile> files;
-        if (!VersionManager::instanceFilesFromJson(ServerRegistry::readMeta(serverId).instanceFiles, &files))
-            return false;
-        const QDir mods(AppPaths::serverDir(serverId) + QStringLiteral("/mods"));
-        if (!mods.entryList({QStringLiteral("fabric-api*.jar"), QStringLiteral("fabric-api*.jar.disabled")},
-                            QDir::Files | QDir::Hidden).isEmpty())
-            return false;
-        for (const VersionManager::ResourceFile &file : files)
-            if (!QFileInfo::exists(mods.filePath(file.filename))) return true;
-        return false;
-    };
+    const bool repairShown = showsRepair(serverId);
 
     QMenu menu(&m_owner);
     for (int i = 0; i < MainWindowUI::serverMenuActionCount(); ++i) {
@@ -64,7 +66,7 @@ void ServerMenuController::showFor(const QString &serverId, const QPoint &global
         // 用不上的那几项**不摆**（而不是摆一颗灰的）：
         // 装好了就没有「修复」（附带文件有缺的除外）；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
         // 比不摆它更容易让人以为界面坏了。
-        if (action == MainWindowUI::ServerMenuAction::Repair && entry.installed && !attachedMissing()) {
+        if (action == MainWindowUI::ServerMenuAction::Repair && !repairShown) {
             continue;
         }
         if (action == MainWindowUI::ServerMenuAction::ForceKill && !running) {

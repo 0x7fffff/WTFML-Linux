@@ -5,12 +5,14 @@
 // 安装只验点击那一刻（带不带、日志、排不排队）：下载器标成忙，点完的任务停在队列里，验完就取消，
 // 一个文件都不下。
 //
-// T46.16–T46.20 是第二批：新建服务端页那一行（显隐、默认、不安装、失败 / 为空、创建写记录、修复判重）。
+// T46.16–T46.20 是第二批：新建服务端页那一行（显隐、默认、不安装、失败 / 为空、创建写记录、修复判重）；
+// T46.21 是服务端菜单摆不摆「修复」（附带文件缺着时照样摆）。
 //
 // 用例 13（预设模组去重）不需要窗口：直接拿 `PresetModInstaller` 对着同一个夹具跑一趟。
 #include "Support.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/ServerMenuController.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceStore.hpp"
 #include "controllers/ServerVersionPicker.hpp"
@@ -811,6 +813,37 @@ void runFabricApiInstallPageTests() {
                           "★ T46.20 记录被改坏：读回不过闸，修复只修服务端本身",
                           guarded.log.join(QStringLiteral(" / ")));
                     cancelQueued(guarded.id);
+
+                    // ---- T46.21 菜单摆不摆「修复」（ServerMenuController::showsRepair，showFor 用的就是它）----
+                    // 装好 = 根目录有 fabric-server-launch.jar（ServerRegistry::describe 的判据）。
+                    tampered.instanceFiles = VersionManager::instanceFilesToJson(saved);
+                    check(ServerRegistry::writeMeta(withApi, tampered, &writeProblem),
+                          "T46.21 前提：把记录改回默认那一版", writeProblem);
+                    check(ServerMenuController::showsRepair(withApi),
+                          "★ T46.21 服务端没装好：照旧摆「修复」");
+                    const auto markInstalled = [](const QString &id) {
+                        QFile launch(AppPaths::serverDir(id) + QStringLiteral("/fabric-server-launch.jar"));
+                        return launch.open(QIODevice::WriteOnly) && launch.write("jar") == 3;
+                    };
+                    const QString modsDir = AppPaths::serverDir(withApi) + QStringLiteral("/mods/");
+                    const QString otherApi = modsDir + QStringLiteral("fabric-api-0.118.0+1.21.4.jar");
+                    check(markInstalled(withApi) && markInstalled(without) &&
+                              ServerRegistry::describe(withApi).installed && QFileInfo::exists(otherApi) &&
+                              !QFileInfo::exists(modsDir + saved.value(0).filename),
+                          "T46.21 前提：两个服务端都装好；mods/ 里只有另一版 Fabric API，记录里那一版不在");
+                    check(!ServerMenuController::showsRepair(withApi),
+                          "★ T46.21 装好了、记录里那一版不在，但 mods/ 里另有 fabric-api*.jar：不摆「修复」");
+                    check(QFile::rename(otherApi, otherApi + QStringLiteral(".disabled")) &&
+                              !ServerMenuController::showsRepair(withApi),
+                          "★ T46.21 另一版是 .jar.disabled 也算有：不摆「修复」");
+                    check(QFile::remove(otherApi + QStringLiteral(".disabled")) &&
+                              ServerMenuController::showsRepair(withApi),
+                          "★ T46.21 装好了、记录里的附带文件在 mods/ 里缺着：摆「修复」");
+                    check(ServerRegistry::readMeta(without).instanceFiles.isEmpty() &&
+                              !ServerMenuController::showsRepair(without),
+                          "★ T46.21 装好了、记录里没有附带文件：不摆「修复」");
+                    QFile::remove(AppPaths::serverDir(withApi) + QStringLiteral("/fabric-server-launch.jar"));
+                    QFile::remove(AppPaths::serverDir(without) + QStringLiteral("/fabric-server-launch.jar"));
                     if (clientChip != nullptr) clientChip->click();
                     QApplication::processEvents();
                 }
