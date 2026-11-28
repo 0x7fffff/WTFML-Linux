@@ -338,10 +338,15 @@ void runDownloadQueueTests() {
                 if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) {
                     const QSize before = window.size();
                     window.resize(before.width() + 120, before.height());
-                    check(pumpUntil([toast] {
-                              return toast->x() == toast->parentWidget()->width() - toast->width() - 18;
+                    const QWidget *content = window.ui()->getTabWidget();
+                    check(pumpUntil([toast, content] {
+                              const QRect area = content->geometry();
+                              return qAbs(toast->geometry().center().x() - area.center().x()) <= 1 &&
+                                     toast->y() + toast->height() ==
+                                         area.y() + area.height() - MainWindowUI::pageMargin();
                           }, 2000),
-                          "★ T45.3 提示亮着时改窗口尺寸，仍贴在右上角（#168）", QString::number(toast->x()));
+                          "★ T45.3 提示亮着时改窗口尺寸，仍在内容区底部居中（#168）",
+                          QStringLiteral("%1,%2").arg(toast->x()).arg(toast->y()));
                     window.resize(before);
                     QApplication::processEvents();
                 }
@@ -396,12 +401,16 @@ void runDownloadQueueTests() {
                 auto *serverTree = byObjectName<QTreeWidget>(&window, MainWindowUI::serverListName());
                 if (serverChip != nullptr) serverChip->click();
                 QApplication::processEvents();
-                QModelIndex rowIndex;
-                for (int i = 0; serverTree != nullptr && i < serverTree->topLevelItemCount(); ++i) {
-                    if (serverTree->topLevelItem(i)->data(0, Qt::UserRole).toString() == serverId) {
-                        rowIndex = serverTree->model()->index(i, 0);
+                // 每次 emit 前现取：安装会重建服务端列表，旧 index 指着已删除的行。
+                const auto serverIndex = [serverTree, &serverId] {
+                    for (int i = 0; serverTree != nullptr && i < serverTree->topLevelItemCount(); ++i) {
+                        if (serverTree->topLevelItem(i)->data(0, Qt::UserRole).toString() == serverId) {
+                            return serverTree->model()->index(i, 0);
+                        }
                     }
-                }
+                    return QModelIndex();
+                };
+                const QModelIndex rowIndex = serverIndex();
                 auto *rowDelegate =
                     serverTree != nullptr ? qobject_cast<ListRowDelegate *>(serverTree->itemDelegate()) : nullptr;
                 check(rowIndex.isValid() && rowDelegate != nullptr, "T45.9 前提：服务端列表里有这一行");
@@ -426,7 +435,9 @@ void runDownloadQueueTests() {
                     window.seedDownloadInFlightForTest(false);
 
                     // 空闲时：提示在点击当下就写好；任务下一拍才派发，这里先取消，不联网。
-                    emit rowDelegate->actionTriggered(rowIndex, ListRowDelegate::Action::Launch);
+                    const QModelIndex rebuiltIndex = serverIndex();
+                    check(rebuiltIndex.isValid(), "T45.9 前提：列表重建后仍有这一行");
+                    emit rowDelegate->actionTriggered(rebuiltIndex, ListRowDelegate::Action::Launch);
                     check(noticeText() == QStringLiteral("已开始安装服务端「q-server」，可在任务中心查看进度。"),
                           "★ T45.9 服务端安装当场开始时给出提示（#168）", noticeText());
                     const Tasks::TaskId started = taskTitled(QStringLiteral("安装服务端 %1").arg(serverId));

@@ -544,11 +544,13 @@ void ExpandSection::setExpanded(bool expanded, bool animate) {
 // SavedToast
 // ---------------------------------------------------------------------------
 
-SavedToast::SavedToast(QWidget *parent, QWidget *below) : QWidget(parent), m_below(below) {
+SavedToast::SavedToast(QWidget *parent, QWidget *bottomOf) : QWidget(parent), m_bottomOf(bottomOf) {
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setObjectName(QStringLiteral("settingsSavedToast"));
     setFixedSize(sizeHint());
     if (parent != nullptr) parent->installEventFilter(this);
+    // 导航轨收起 / 展开只改内容区的几何，parent 尺寸不变。
+    if (bottomOf != nullptr) bottomOf->installEventFilter(this);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
     connect(m_hold, &QTimer::timeout, this, [this] { animateTo(0, 300); });
@@ -574,13 +576,20 @@ QString SavedToast::text() const {
 
 void SavedToast::anchor() {
     if (parentWidget() == nullptr) return;
-    move(parentWidget()->width() - width() - 18, (m_below ? m_below->y() : 0) + 10);
+    if (m_bottomOf) {
+        const QRect area = m_bottomOf->geometry();
+        move(area.x() + (area.width() - width()) / 2,
+             area.y() + area.height() - height() - MainWindowUI::pageMargin());
+    } else {
+        move(parentWidget()->width() - width() - 18, 10);
+    }
     raise();
 }
 
 bool SavedToast::eventFilter(QObject *watched, QEvent *event) {
-    // 排到下一拍：parent 刚改尺寸时里面的布局（m_below）还没摆好。
-    if (watched == parentWidget() && event->type() == QEvent::Resize && !isHidden())
+    // 排到下一拍：parent 刚改尺寸时里面的布局（m_bottomOf）还没摆好。
+    if ((watched == parentWidget() || watched == m_bottomOf) && !isHidden() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Move))
         QTimer::singleShot(0, this, [this] { anchor(); });
     return QWidget::eventFilter(watched, event);
 }
@@ -603,7 +612,8 @@ void SavedToast::animateTo(qreal target, int ms) {
 void SavedToast::ping(const QString &message) {
     m_text = message;
     const int wanted = sizeHint().width();
-    setFixedSize(parentWidget() != nullptr ? qMin(wanted, parentWidget()->width() - 36) : wanted, 26);
+    const QWidget *area = m_bottomOf ? m_bottomOf.data() : parentWidget();
+    setFixedSize(area != nullptr ? qMin(wanted, area->width() - 36) : wanted, 26);
     setAccessibleName(text());
     update();
     anchor();

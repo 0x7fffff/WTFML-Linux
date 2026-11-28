@@ -765,7 +765,10 @@ public:
     void captureDestination(const std::function<LayoutLayers()> &capture) {
         // 保持幕布可见，仅在离屏抓图时跳过自身，避免抓进旧快照。
         m_capturing = true;
+        // 不透明控件会让 QWidget::render() 连它底下那块一起扣掉：抓图这一下先摘掉，否则终点是空的。
+        setAttribute(Qt::WA_OpaquePaintEvent, false);
         m_after = capture();
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
         m_capturing = false;
     }
     /// 连点折返时导出当前视觉帧对应的两层快照，作为下一段动画的起点。

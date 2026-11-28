@@ -1163,7 +1163,13 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
     };
     QString problem;
     bool waiting = false;
-    if (m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+    Tasks::TaskId queued = Tasks::invalidTaskId();
+    {
+        // 交互到此做完：入队时放下「导入流程中」，否则队列判忙会把本次导入自己算进去，空闲也报排队。
+        const QScopedValueRollback<bool> asked(m_importFlow, false);
+        queued = m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting);
+    }
+    if (queued == Tasks::invalidTaskId()) {
         InlineMessage::information(m_owner->m_ui->overlay(), tr("无法加入任务队列"), problem);
         return;
     }
