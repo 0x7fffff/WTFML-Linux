@@ -65,9 +65,8 @@ InstanceFilesPage::ScrollPosition InstanceFilesPage::captureScrollPosition() con
             continue;
         }
         position.identity = identityPath(item->data(pathRole()).toString());
-        // 它当时离视口顶端多少像素。**按行滚动**（这一页用的就是 Qt 默认的
-        // `ScrollPerItem`）时行总是对齐在顶端 ⇒ 这个数恒为 0，还原走的是"摆回那一行"那条
-        // 路（见 restoreScrollAnchor 里那段 ★★）。
+        // 它当时离视口顶端多少像素。列表默认逐像素滚（#352），还原时按这个偏移摆回原处；
+        // 显式改成按行滚（`ScrollPerItem`）的话行总对齐在顶端，这个数恒为 0，还原走"摆回那一行"。
         position.delta = rect.top();
         return position;
     }
