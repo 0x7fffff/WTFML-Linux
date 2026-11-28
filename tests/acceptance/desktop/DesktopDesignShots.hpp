@@ -21,6 +21,9 @@
 #include "TitleBar.hpp"
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/InstallPageController.hpp"
+#include "download/FabricApi.hpp"
+#include "download/ResourceStore.hpp"
 #include "ToolboxPage.hpp"
 #include "GameLogWindow.hpp"
 #include "SchematicInfoDialog.hpp"
@@ -884,6 +887,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QSize size : {QSize(960, 620), QSize(1280, 800)})
                 list.append({QStringLiteral("i168-install-started-%1-%2x%3.png").arg(theme).arg(size.width()).arg(size.height()),
                              theme, size, false, download, QStringLiteral("i168:install")});
+        // #167（FILTER=i167-）：安装页「Fabric API」那一行：未选 Fabric / 选中 Fabric 带默认版 / 点了 × 不安装，浅色与深色。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("none"), QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-fabric-api-%1-%2-960x620.png").arg(state, theme), theme, {960, 620}, false,
+                             download, QStringLiteral("i167:") + state});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1054,6 +1062,33 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 window.ui()->getInstallNameEdit()->setText(QStringLiteral("新手生存"));
                 window.ui()->getInstallButton()->click();
                 window.seedDownloadInFlightForTest(true);
+            } else if (shot.page.startsWith(QStringLiteral("i167:"))) {
+                // 不联网：Modrinth 指到本机一个没人听的端口，并先断开列表回复那条线（连不上的那一下
+                // 晚到也改不了样张），手写的三版直接灌进去。线在抓完之后接回去。
+                InstallPageController *page = nullptr;
+                for (QObject *child : window.findChildren<QObject *>())
+                    if (auto *typed = dynamic_cast<InstallPageController *>(child)) page = typed;
+                auto *store = window.findChild<ResourceStore *>();
+                if (page != nullptr && store != nullptr) {
+                    store->setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:1"));
+                    QObject::disconnect(store, &ResourceStore::versionsFinished, page,
+                                        &InstallPageController::onFabricApiVersionsFinished);
+                    QMetaObject::invokeMethod(&window, "openInstallPage", Q_ARG(QString, QStringLiteral("1.21.4")));
+                    if (shot.page != QStringLiteral("i167:none")) {
+                        page->selectLoader(0);
+                        QList<ResourceCatalog::VersionEntry> versions;
+                        for (const QString &number : {QStringLiteral("0.119.4+1.21.4"), QStringLiteral("0.119.3+1.21.4"),
+                                                      QStringLiteral("0.119.2+1.21.4")}) {
+                            ResourceCatalog::VersionEntry entry;
+                            entry.id = QStringLiteral("shot-") + number;
+                            entry.versionNumber = number;
+                            entry.versionType = QStringLiteral("release");
+                            versions.append(entry);
+                        }
+                        page->onFabricApiVersionsFinished(FabricApi::requestKey(QStringLiteral("1.21.4")), versions, {});
+                        if (shot.page == QStringLiteral("i167:declined")) page->declineFabricApi();
+                    }
+                }
             } else if (shot.page == QStringLiteral("i136p:preset")) {
                 // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
                 // 控制器不建预设页，「预设」下面整片空白。
@@ -1702,6 +1737,17 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 window.seedDownloadInFlightForTest(false);
                 if (auto *toast = window.findChild<QWidget *>(QStringLiteral("startNoticeToast"))) toast->hide();
+            }
+            if (shot.page.startsWith(QStringLiteral("i167:"))) {
+                InstallPageController *page = nullptr;
+                for (QObject *child : window.findChildren<QObject *>())
+                    if (auto *typed = dynamic_cast<InstallPageController *>(child)) page = typed;
+                if (auto *store = window.findChild<ResourceStore *>(); store != nullptr && page != nullptr) {
+                    QObject::connect(store, &ResourceStore::versionsFinished, page,
+                                     &InstallPageController::onFabricApiVersionsFinished);
+                    store->setModrinthApiBaseOverride(QString());
+                    page->backToVersionTree();
+                }
             }
             if (shot.page.startsWith(QStringLiteral("toolbox"))) window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
             QTimer::singleShot(shot.page.isEmpty() ? 0 : 300, &window, step);

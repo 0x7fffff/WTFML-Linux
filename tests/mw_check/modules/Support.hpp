@@ -765,6 +765,10 @@ void runInstanceFileResourceTests();
 void runDownloadFromInstanceTests();
 void runDownloadQueueTests();
 
+/// T46. 安装页「Fabric API」那一行（#167）：显隐、默认版、×、改选、列表失败 / 为空 / 未到、
+/// 已有实例去重、预设模组去重（离线，本机夹具）。
+void runFabricApiInstallPageTests();
+
 /// T26. 「Java 管理」那一页：四行 + 两颗动作键 + 那颗「选用」（离线）
 ///
 /// 要求：「把设置里 java 版本换成一个单独的按钮 java 管理…然后里面就直接是
