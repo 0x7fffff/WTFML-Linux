@@ -771,7 +771,8 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
         problem = MainWindow::tr("目标实例已移除或游戏目录已切换，未开始下载。");
     } else if (QDir(AppPaths::minecraftDir()) != QDir(request.gameRoot)) {
         problem = MainWindow::tr("游戏目录已切换，未开始下载。");
-    } else if (!request.modpackPath.isEmpty()) {
+    } else if (!request.modpackPath.isEmpty() && !owner.m_downloadQueue->isResumedRun(task)) {
+        // 让位后重跑的这一趟：目标目录里那份半成品就是它自己的，不算重名。
         QString nameProblem;
         if (InstanceFiles::checkImportTargetName(request.confirmedName, &nameProblem, QString())
             == InstanceFiles::ImportNameVerdict::Taken) {

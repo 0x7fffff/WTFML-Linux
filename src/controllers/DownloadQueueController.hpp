@@ -45,6 +45,9 @@ public:
         std::function<void(Tasks::TaskId)> start;
         /// 还没开始就收尾（取消、关闭启动器、owner 销毁）时调：清掉点击时就备好的临时文件。
         std::function<void()> dropped;
+        /// 让位时、拆执行器之前调：交回开始时登记出去的东西（例如临时内包），免得收尾那几路
+        /// 把它当成这一趟的遗留清掉。
+        std::function<void()> parked;
     };
 
     static QString lane() { return QStringLiteral("shared-downloader"); }
@@ -59,10 +62,17 @@ public:
     bool isQueued(Tasks::TaskId id) const;
     /// 这一趟是不是让位之后按原参数重跑的（目标目录里那份半成品是它自己的，不算重名）。
     bool isResumedRun(Tasks::TaskId id) const { return m_resumed.contains(id); }
+    /// 已让位（暂停着、执行器已拆、参数还在这里）。
+    bool isParked(Tasks::TaskId id) const { return m_parked.contains(id); }
+    /// 继续一项已让位的任务：按原参数重新入队并排到最前。不是让位的任务回 false。
+    bool resumeParked(Tasks::TaskId id);
+    /// 启动前补全、智能体修复要用下载器：先请暂停着的占用者让位。回 true = 让出来了。
+    bool yieldPaused();
     /// 共享 lane 上还没收尾的任务数（排队、运行、已让位都算）：换游戏文件夹的判据。
     int pendingCount() const { return static_cast<int>(m_jobs.size()); }
     int queuedCount() const;
     /// 取消一项还没开始的任务（盘上什么都没有，只放占用）。
+    /// 也接已让位的任务（释放挡住的收尾、丢掉恢复记录）。
     bool cancelQueued(Tasks::TaskId id);
     /// 启动器关闭：还没开始的任务一律记为已取消。回取消了几项。
     int cancelQueuedOnClose();
@@ -70,9 +80,12 @@ public:
 private:
     bool ready(Tasks::TaskId id);
     void run(Tasks::TaskId id);
+    /// 让位（见文件头）。前提全在动手之前查完；任何一条不满足就不让，lane 照旧占着。
+    bool park(Tasks::TaskId id);
 
     MainWindow &m_owner;
     QHash<Tasks::TaskId, Job> m_jobs;
     QSet<Tasks::TaskId> m_resumed;
     QSet<Tasks::TaskId> m_started;
+    QSet<Tasks::TaskId> m_parked;
 };

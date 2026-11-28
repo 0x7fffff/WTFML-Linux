@@ -268,6 +268,12 @@ public:
     /// Immutable UI intent for an interrupted file phase; never serializes a running installer.
     QJsonObject downloadContinuation() const;
     bool ownsFileBatch() const { return m_ownBatchOpen; }
+    /// 自己开的这一批正暂停着（让位的前提，#355）。
+    bool ownsPausedBatch() const;
+    /// 让位（#355）：下载器那一批已由恢复控制器卸下（`DownloadManager::detachPausedBatch()`），
+    /// 这里把本批的安装状态机按取消收掉，终态信号照常发（调用方已挡住任务收尾）。
+    /// 只做这一件事，入口与对外信号不变；不清重试清单（那一格可能属于别的任务）。
+    bool suspendPausedBatch(const QString &reason);
 
     /// 上一次失败的那一批**能不能重做**（界面上那颗「重试」露不露的唯一判据）。
     bool canRetryDownload() const;

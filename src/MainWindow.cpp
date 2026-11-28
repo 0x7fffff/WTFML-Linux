@@ -811,10 +811,15 @@ MainWindow::MainWindow(QWidget *parent)
                 if (ok && m_toolboxController && m_toolboxController->ownsDownloadTask(id)) {
                     m_toolboxController->resumeDownloadTask(id); return;
                 }
+                // 已让位的那一件：按原参数重新排队（#355），不走冷恢复。
+                if (ok && m_downloadQueue && m_downloadQueue->resumeParked(id)) return;
                 if (ok && m_downloadBatches && m_downloadBatches->owns(id)) {
                     const auto task = m_activityCenter->tasks()->snapshot(id);
                     if (task.kind == Tasks::TaskKind::Import && retryWouldWork(task)) retryTaskFromDetail(key);
-                    else m_downloadBatches->resume(id);
+                    else if (!m_downloadBatches->resume(id) && !sharedDownloaderIdle()) {
+                        // 冷恢复要独占下载器：队列里还有任务时说一句，别让人以为没点上。
+                        m_activityCenter->tasks()->setDetail(id, tr("下载队列中还有任务，请待其完成后再继续。"));
+                    }
                     return;
                 }
                 if (ok && m_presetController && m_presetController->ownsModTask(id)) { m_presetController->resumeModDownload(id); return; }

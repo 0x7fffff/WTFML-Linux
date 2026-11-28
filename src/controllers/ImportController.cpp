@@ -1095,8 +1095,13 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
     job.target = name;
     job.reservedName = name;
     job.ready = [this, name] { return !m_owner->installingVersionIds().contains(name); };
-    if (!tempArchive.isEmpty()) job.dropped = [tempArchive] { QFile::remove(tempArchive); };
     const QPointer<ImportController> guard(this);
+    if (!tempArchive.isEmpty()) {
+        job.dropped = [tempArchive] { QFile::remove(tempArchive); };
+        // 让位时先收回来：拆执行器那一发 versionDownloadFinished 会清掉表里所有临时包，
+        // 而继续时重跑还要读它。重跑开始时再登记。
+        job.parked = [guard, tempArchive] { if (guard) guard->m_tempArchives.remove(tempArchive); };
+    }
     job.start = [guard, zip, name, queuedPack, fingerprint, installerJava, tempArchive, gameRoot](Tasks::TaskId task) {
         if (!guard) return;
         // 开始时只静默复核（#160）：游戏目录换了、排队期间别处建出了同名实例就记失败。

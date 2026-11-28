@@ -458,6 +458,18 @@ void VersionManager::unwindDownloadBatch(const QString &reason) {
     emit versionDownloadFinished(m_currentVersionDownloading, false, reason);
 }
 
+bool VersionManager::ownsPausedBatch() const {
+    return m_ownBatchOpen && downloadManager->batchPaused();
+}
+
+bool VersionManager::suspendPausedBatch(const QString &reason) {
+    if (!m_ownBatchOpen || downloadManager->isBusy()) return false;
+    // 顺序同 cancelActiveDownload()：先封口，再发终态。
+    cancelOwnBatch();
+    unwindDownloadBatch(reason);
+    return true;
+}
+
 bool VersionManager::canCancelDownload() const {
     if (downloadManager->isBusy() ||
         (m_modpackInstall.active() && m_modpackOverridesWork.isRunning())) {

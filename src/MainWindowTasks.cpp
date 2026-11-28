@@ -308,9 +308,12 @@ bool MainWindow::cancelLaunch(const Tasks::TaskSnapshot &task) {
 void MainWindow::cancelTaskFromDetail(const QString &key) {
     bool transferParsed = false;
     const auto transferId = key.toULongLong(&transferParsed);
-    if (transferParsed && m_downloadQueue != nullptr && m_downloadQueue->cancelQueued(transferId)) {
-        appendLog(tr("已取消排队中的任务。"));
-        return;
+    if (transferParsed && m_downloadQueue != nullptr) {
+        const bool parked = m_downloadQueue->isParked(transferId);
+        if (m_downloadQueue->cancelQueued(transferId)) {
+            appendLog(parked ? tr("已取消已暂停的任务。") : tr("已取消排队中的任务。"));
+            return;
+        }
     }
     if (transferParsed) {
         const auto task = m_activityCenter->tasks()->snapshot(transferId);

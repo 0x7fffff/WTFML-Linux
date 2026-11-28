@@ -12,6 +12,7 @@
 #include "MainWindow.hpp"
 
 #include "BackupController.hpp"
+#include "DownloadQueueController.hpp"
 
 #include "InstancePagesController.hpp"
 #include "agent/AgentInstancePaths.hpp"
@@ -247,9 +248,11 @@ bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
         return false;
     }
+    // 暂停着的下载任务先让位（#355）；仍有任务在下就照旧拒绝，原因里说明是下载队列。
+    if (m_owner->m_downloadQueue != nullptr) m_owner->m_downloadQueue->yieldPaused();
     if (m_owner->m_versionManager->downloads()->isBusy() || m_owner->m_downloadInFlight ||
         m_owner->m_versionManager->isDownloading() || m_owner->m_installOccupancy.modifying(instanceId)) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "已有下载任务正在进行，请等待其结束后再修复。");
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "下载队列中还有任务正在进行，请待其完成后再修复。");
         return false;
     }
     struct State {

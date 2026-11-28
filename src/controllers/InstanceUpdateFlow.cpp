@@ -15,6 +15,7 @@
 #include "InlineMessage.hpp"
 #include "LoadingState.hpp"
 #include "Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
@@ -1191,7 +1192,11 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (state->preparing || state->executing || dialog->property("upgradeAssessmentReading").toBool()
                 || dialog->property("upgradeAssessmentQuerying").toBool() || dialog->upgradePendingModCount() != 0) return;
             state->finished = false; state->problem.clear();
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || owner->m_instanceTransferController->copying()
+            // 这一路开始后还要弹替换确认（见 execute），不能排进派发器：仍是拒绝。但暂停着的
+            // 下载任务先让位（#355），不该因为它挡住更新；正在下的照旧拒绝。
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
+                || owner->m_instanceTransferController->copying()
                 || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) {
                 InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"), QObject::tr("游戏目录已改变，或当前实例/下载/文件操作正在运行。请完成后重试。")); return;
@@ -1237,7 +1242,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         .arg(state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion),
                     QObject::tr("准备并继续"), QObject::tr("取消"), false)) return;
             // Confirmation runs a nested event loop: recheck ownership before any write.
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
                 || owner->m_instanceTransferController->copying() || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) return;
             state->clearStagedCore();

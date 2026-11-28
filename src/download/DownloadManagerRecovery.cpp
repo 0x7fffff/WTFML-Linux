@@ -59,6 +59,18 @@ bool DownloadManager::pauseBatch() {
     emit checkpointChanged();
     return true;
 }
+bool DownloadManager::pausedBatchQuiescent() const {
+    return m_batchPaused && m_checkpoint && pendingDownloads == 0 && m_pendingJobs.isEmpty()
+           && m_segmentJobs.isEmpty() && m_reuseActive == 0 && m_reuseQueue.isEmpty()
+           && m_precheckActive == 0 && m_precheckQueue.isEmpty();
+}
+bool DownloadManager::detachPausedBatch() {
+    if (!pausedBatchQuiescent()) return false;
+    m_checkpoint.reset();  // 只放指针：记录文件留在盘上
+    m_resumeTargets.clear();
+    m_batchPaused = false;
+    return true;
+}
 bool DownloadManager::resumeBatch(QString *problem) {
     const auto reject = [problem](const QString &reason) { if (problem) *problem = reason; return false; };
     if (!m_batchPaused || !m_checkpoint || pendingDownloads > 0 || !m_segmentJobs.isEmpty() || m_reuseActive > 0

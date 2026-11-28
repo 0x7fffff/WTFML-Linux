@@ -6,6 +6,7 @@
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "launcher/AsciiPathAlias.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -307,6 +308,8 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
         }
         return result.summary() + QStringLiteral("\n\n") + files.join(QLatin1Char('\n'));
     };
+    // 暂停着的下载任务先让位（#355）：它占着下载器却不在下，不该挡住启动前补全。
+    if (m_owner->m_downloadQueue != nullptr) m_owner->m_downloadQueue->yieldPaused();
     if (m_owner->m_downloadInFlight || versions->isDownloading() ||
         m_owner->m_installOccupancy.modifying(versionId)) {
         return MainWindow::tr("已有下载或安装任务正在进行，请待其结束后再检查此实例。")
