@@ -329,6 +329,9 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         options.append(option);
     }
     m_newServerPage->setFlavors(options, ServerInstall::flavorToken(ServerInstall::Flavor::Vanilla));
+    // 这一趟是**新开的一页**：「Fabric API」那一行回到默认那一版，不留上一次选的「不安装」
+    // （用户再切到 Fabric 时选择器会判重早退，那一行不会自己重摆）。
+    if (m_serverVersionPicker != nullptr) m_serverVersionPicker->resetFabricApiForPageOpen();
     // 默认名与安装版本都来自刚选中的服务端版本。
     const QString currentVersion = selected;
     m_newServerPage->setDefaults(

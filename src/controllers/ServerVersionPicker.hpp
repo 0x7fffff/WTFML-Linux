@@ -56,6 +56,11 @@ public:
         const int index = m_apiState == FabricApiState::Ready ? m_page->fabricApiIndex() : -1;
         return index >= 0 && index < m_apiVersions.size() ? &m_apiVersions.at(index) : nullptr;
     }
+    /// 每次重新开建服务端页时调一次：页面那边把档位静默摆回原版（`setFlavors()` 带
+    /// `QSignalBlocker`，`refresh()` 一次都不跑），这里却还记得上一趟问过哪一档 ——
+    /// 用户再切到 Fabric 时 `refresh()` 的判重把它挡回去，那一行留着上一趟选的
+    /// 「不安装」。这里就地把那一行按已有列表重摆一遍（回到默认那一版）。
+    void resetFabricApiForPageOpen() { pushFabricApi(); }
     /// 测试截图用：不联网，直接按给的列表摆那一行（@p state 不是 Ready 时 @p list 不看）。
     void setFabricApiForTest(const QString &game, FabricApiState state,
                              const QList<ResourceCatalog::VersionEntry> &list) {
