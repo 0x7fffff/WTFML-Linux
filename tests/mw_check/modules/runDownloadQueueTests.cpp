@@ -29,6 +29,13 @@ QByteArray readAllOf(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+/// 那几个控制器没有 Q_OBJECT（findChild 的静态断言过不去），按现有写法走 dynamic_cast 找。
+template <typename T> T *childOf(QObject &root) {
+    for (QObject *child : root.findChildren<QObject *>())
+        if (auto *typed = dynamic_cast<T *>(child)) return typed;
+    return nullptr;
+}
+
 /// 本机夹具。按路径数请求次数（「继续时已下好的文件跳过」就看它）。
 class QueueFixtureServer {
 public:
@@ -125,11 +132,11 @@ void runDownloadQueueTests() {
         window.show();
         QApplication::processEvents();
         auto *activity = window.findChild<ActivityCenterController *>();
-        auto *queue = window.findChild<DownloadQueueController *>();
-        auto *batches = window.findChild<DownloadBatchController *>();
+        auto *queue = childOf<DownloadQueueController>(window);
+        auto *batches = childOf<DownloadBatchController>(window);
         auto *versions = window.findChild<VersionManager *>();
-        auto *installPage = window.findChild<InstallPageController *>();
-        auto *installer = window.findChild<ResourceInstallController *>();
+        auto *installPage = childOf<InstallPageController>(window);
+        auto *installer = childOf<ResourceInstallController>(window);
         QListWidget *folders = window.ui()->getFolderList();
         const bool wired = activity != nullptr && queue != nullptr && batches != nullptr && versions != nullptr &&
                            installPage != nullptr && installer != nullptr && folders != nullptr;

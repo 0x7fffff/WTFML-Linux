@@ -5,6 +5,7 @@
 #include "download/DownloadManager.hpp"
 #include "controllers/DirectDownloadController.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/VersionDisplay.hpp"
 #include "presets/PresetTargetSnapshot.hpp"
 #include "server/ServerInstallController.hpp"
 #include "server/ServerRegistry.hpp"
@@ -767,7 +768,7 @@ int runDownloadBatchChecks(QApplication &app) {
                 QJsonDocument::fromJson(read(AppPaths::versionMetaPath(QStringLiteral("core-test")))).object();
             expect(!defaultMeta.contains(QStringLiteral("name")) &&
                        defaultMeta.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test") &&
-                       VersionManager::formatVersionName(resumeManager.displayParts(QStringLiteral("core-test"))) ==
+                       formatVersionName(resumeManager.displayParts(QStringLiteral("core-test"))) ==
                            QStringLiteral("core-test"),
                    "default-named instance omits wtfml.meta name field so display name does not duplicate");
 

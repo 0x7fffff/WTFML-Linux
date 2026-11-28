@@ -31,6 +31,8 @@ public:
     void handleWindowDrop(const QStringList &paths);
 private:
     friend class ResourceInstallController;
+    // 下载队列判忙要问「导入流程是否已起」（`MainWindow::sharedDownloaderIdle()`）。
+    friend class MainWindow;
     bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }
     bool queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume);
     bool importTaskPending(Tasks::TaskId taskId) const;

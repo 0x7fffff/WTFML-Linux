@@ -26,11 +26,16 @@
 #include "Animations.hpp"
 #include "FlowLayout.hpp"
 #include "LoadingState.hpp"
-#include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionTreeDelegate.hpp"
+
+// 只用到那一份里的这一条：整份头文件在全局作用域前置声明了 `ElidedLabel`，
+// 会把下面这一页自己那个同名类挡住（编译报 "expected type-specifier before 'ElidedLabel'"）。
+namespace MainWindowPageLayout {
+void reserveTreeScrollGap(QTreeWidget *tree);
+}
 
 namespace {
 

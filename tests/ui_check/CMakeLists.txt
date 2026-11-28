@@ -485,3 +485,6 @@ set_property(TEST ${WTFML_UI_TESTS} APPEND PROPERTY LABELS ci-ui)
 
 # 账号页那一节要从窗口系统投递滚轮（qpa/qwindowsysteminterface.h）。
 target_link_libraries(ui_legacy_cases PRIVATE Qt6::GuiPrivate)
+
+# 弹层那一节（③b）同样要从窗口系统投递滚轮：它单独一个模块目标。
+target_link_libraries(ui_check_popups_case PRIVATE Qt6::GuiPrivate)

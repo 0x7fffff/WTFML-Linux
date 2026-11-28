@@ -29,6 +29,8 @@
 class MainWindow;
 
 class DownloadQueueController final : public QObject {
+    Q_OBJECT
+
 public:
     struct Job {
         Tasks::TaskKind kind = Tasks::TaskKind::Download;

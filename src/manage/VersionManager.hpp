@@ -25,6 +25,7 @@ class QTimer;
 #include "../download/DownloadManager.hpp"
 #include "../download/LoaderMeta.hpp"
 #include "../download/VersionCategory.hpp"
+#include "../util/AppPaths.hpp"
 #include "InstanceMetaFile.hpp"
 #include "ModpackExport.hpp"
 #include "ModpackImport.hpp"
