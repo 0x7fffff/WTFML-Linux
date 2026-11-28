@@ -418,6 +418,67 @@ int UiPopupCheck(QApplication &app) {
         expect(longView != nullptr && longScrollMax > 0,
                "内容超出 8 项时弹层里能滚（滚轮 / 拖动 / 键盘）",
                QStringLiteral("45 项滚动上限 %1").arg(longScrollMax));
+        // #352：逐像素滚 + 一格滚轮走一段缓动（不是整行 / 整段瞬间跳过去）。
+        if (longView != nullptr && longScrollMax > 0) {
+            expect(longView->verticalScrollMode() == QAbstractItemView::ScrollPerPixel,
+                   "#352 下拉弹层逐像素滚动（ScrollPerPixel，不按整行跳）");
+            QScrollBar *bar = longView->verticalScrollBar();
+            QWidget *viewport = longView->viewport();
+            const QPointF at(viewport->width() / 2.0, viewport->height() / 2.0);
+            const auto sendNotch = [viewport, &at] {  // 鼠标滚轮往下一格（pixelDelta 为空）
+                QWheelEvent wheel(at, viewport->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton,
+                                  Qt::NoModifier, Qt::NoScrollPhase, false);
+                QApplication::sendEvent(viewport, &wheel);
+            };
+            const int notch = QApplication::wheelScrollLines() * kPopupRowHeight;
+            // 跑一段事件循环，记下途中有没有出现过 (from, to) 之间的值、有没有往回走。
+            const auto settle = [bar](int from, int to, bool *sawMiddle, bool *backward) {
+                int last = bar->value();
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < Anim::wheelEaseMs() * 2 + 150) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    const int v = bar->value();
+                    if (v > from && v < to) *sawMiddle = true;
+                    if (v < last) *backward = true;
+                    last = v;
+                }
+            };
+            Anim::setEnabled(true);
+            bar->setValue(0);
+            const int oneTarget = qMin(notch, bar->maximum());
+            bool sawMiddle = false;
+            bool backward = false;
+            sendNotch();
+            settle(0, oneTarget, &sawMiddle, &backward);
+            auto *thumbFx = qobject_cast<QGraphicsOpacityEffect *>(bar->graphicsEffect());
+            const qreal thumbAfter = thumbFx != nullptr ? thumbFx->opacity() : -1;
+            expect(sawMiddle && !backward && bar->value() == oneTarget,
+                   "#352 动效开：一格滚轮缓动过去（途中有中间值、不回弹，最后停在目标上）",
+                   QStringLiteral("目标 %1 / 停在 %2 / 中间值 %3 / 回退 %4")
+                       .arg(oneTarget).arg(bar->value()).arg(sawMiddle ? 1 : 0).arg(backward ? 1 : 0));
+            expect(thumbAfter > 0.9, "#352 缓动刚停时右缘细滑条还露着（停 600ms 后才收）",
+                   QStringLiteral("透明度 %1").arg(thumbAfter));
+            // 连续两格：第二格在第一格的目标上续接（累加），一路往下不回弹。
+            bar->setValue(0);
+            const int twoTarget = qMin(notch * 2, bar->maximum());
+            sawMiddle = false;
+            backward = false;
+            sendNotch();
+            QApplication::processEvents(QEventLoop::AllEvents, 30);
+            sendNotch();
+            settle(0, twoTarget, &sawMiddle, &backward);
+            expect(!backward && bar->value() == twoTarget, "#352 连续两格滚轮在目标上续接（累加两格、不回弹）",
+                   QStringLiteral("目标 %1 / 停在 %2 / 回退 %3").arg(twoTarget).arg(bar->value()).arg(backward ? 1 : 0));
+            // 动效关：一步到位。
+            Anim::setEnabled(false);
+            bar->setValue(0);
+            sendNotch();
+            expect(bar->value() == oneTarget, "#352 动效关时滚轮一步到位（测试 / 截图不等缓动）",
+                   QStringLiteral("目标 %1 / 实际 %2").arg(oneTarget).arg(bar->value()));
+            bar->setValue(0);
+            QApplication::processEvents();
+        }
         // 限高按**项数**算：8 项 × 30 + 内边距，再给顶上那条搜索框留出自己那一截。
         const int longHeight = longPopup != nullptr ? longPopup->height() : -1;
         const int designHeight = kPopupRowHeight * 8 + 12;  // 项 8 个 + 上下内边距 6

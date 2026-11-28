@@ -596,6 +596,9 @@ private:
             // 不管用（45 项就是整屏）。#337 起样式已改成挂在框下方，这里照旧钉死，不依赖 Qt 那一支。
             // 弹层容器按视图的尺寸算，所以把视图按住就等于弹层按住。
             m_view->setMaximumHeight(kMaxVisibleItems * kRowHeight + 2);
+            // #352：逐像素滚 + 滚轮缓动（Qt 默认按整行跳，一格滚轮看着像"切换"不像"滚"）。
+            m_view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+            Anim::installSmoothWheel(m_view, kRowHeight);
             ensureThumb();
             ensureFades();
             hideScrollers();
@@ -624,18 +627,29 @@ private:
         if (m_thumbEffect == nullptr) {
             return;
         }
-        if (!Anim::enabled()) {
-            m_thumbEffect->setOpacity(visible ? 1.0 : 0.0);
-        } else {
-            auto *fade = new QPropertyAnimation(m_thumbEffect, "opacity", m_thumbEffect);
-            fade->setDuration(visible ? 120 : 300);
-            fade->setStartValue(m_thumbEffect->opacity());
-            fade->setEndValue(visible ? 1.0 : 0.0);
-            fade->start(QAbstractAnimation::DeleteWhenStopped);
-        }
         if (visible) {
-            m_thumbIdle.start();
+            m_thumbIdle.start();  // 滚轮缓动每一帧都进来：一直露着，最后一帧之后再计 600ms
         }
+        const qreal goal = visible ? 1.0 : 0.0;
+        if (!m_thumbFade.isNull()) {
+            if (qFuzzyCompare(m_thumbFade->endValue().toReal() + 1.0, goal + 1.0)) {
+                return;  // 正朝这一头淡着：别每帧另起一段
+            }
+            m_thumbFade->stop();  // 淡出途中又滚了：从当前透明度掉头
+        }
+        if (!Anim::enabled()) {
+            m_thumbEffect->setOpacity(goal);
+            return;
+        }
+        if (qFuzzyCompare(m_thumbEffect->opacity() + 1.0, goal + 1.0)) {
+            return;
+        }
+        auto *fade = new QPropertyAnimation(m_thumbEffect, "opacity", m_thumbEffect);
+        fade->setDuration(visible ? 120 : 300);
+        fade->setStartValue(m_thumbEffect->opacity());
+        fade->setEndValue(goal);
+        m_thumbFade = fade;
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
     }
 
     /// Qt 给装不下的弹层在上下加了两块"翻一屏"的箭头（`QComboBoxPrivateScroller`，
@@ -826,6 +840,7 @@ private:
     QPointer<QPropertyAnimation> m_slide;
     QPointer<QScrollBar> m_thumbBar;
     QPointer<QGraphicsOpacityEffect> m_thumbEffect;
+    QPointer<QPropertyAnimation> m_thumbFade;
     QPointer<QLineEdit> m_search;
     QPointer<QWidget> m_fadeTop;
     QPointer<QWidget> m_fadeBottom;
