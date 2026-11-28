@@ -817,9 +817,17 @@ MainWindow::MainWindow(QWidget *parent)
                 if (ok && m_downloadBatches && m_downloadBatches->owns(id)) {
                     const auto task = m_activityCenter->tasks()->snapshot(id);
                     if (task.kind == Tasks::TaskKind::Import && retryWouldWork(task)) retryTaskFromDetail(key);
-                    else if (!m_downloadBatches->resume(id) && !sharedDownloaderIdle()) {
-                        // 冷恢复要独占下载器：队列里还有任务时说一句，别让人以为没点上。
-                        m_activityCenter->tasks()->setDetail(id, tr("下载队列中还有任务，请待其完成后再继续。"));
+                    else {
+                        // 冷恢复要独占下载器，忙时由 resume() 说明原因（不入队；已让位的走上面的 resumeParked）。
+                        // 拒绝时**说出来**：这条路上"现在不行"的原因不止一种（下载器忙、
+                        // 别的文件操作在跑、恢复记录读不回来），而屏幕上只写一句"没反应"
+                        // 的话，用户只能反复点同一颗按钮。
+                        QString problem;
+                        if (!m_downloadBatches->resume(id, &problem)) {
+                            InlineMessage::information(
+                                m_ui->overlay(), tr("暂时无法继续"),
+                                problem.isEmpty() ? tr("请稍后重试。") : problem);
+                        }
                     }
                     return;
                 }
