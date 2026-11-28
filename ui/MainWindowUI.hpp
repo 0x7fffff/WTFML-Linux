@@ -704,6 +704,8 @@ public:
     static QString downloadGamePageName() { return QStringLiteral("downloadGamePage"); }
     /// 下载页页头那个标题（见 cpp 里 `buildTwoColumnPage()` 那段）。
     static QString downloadPageTitle() { return QCoreApplication::translate("MainWindowUI", "下载"); }
+    /// 数据包页筛选行右侧那句「放进 datapacks 文件夹」提示（文字取 `downloadHeaderSubtitle()` 数据包那一句）。
+    static QString downloadDatapackHintName() { return QStringLiteral("downloadDatapackHint"); }
     /// 页头那行说明写什么 —— **跟着当前停在哪一类变**（第 index 个分类）。
     static QString downloadHeaderSubtitle(int index) {
         if (downloadCategoryKeys().value(index) == QStringLiteral("datapack"))

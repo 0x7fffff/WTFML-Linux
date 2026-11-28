@@ -1444,6 +1444,11 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
         pctFont = Theme::textFont(pctFont, Theme::TextRole::Caption);
         taskPercentLabel->setFont(pctFont);
     }
+    // 等宽数字、按「100%」定宽右对齐：数字跳的时候这一格不伸缩。
+    Theme::tabularDigits(taskPercentLabel);
+    taskPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    taskPercentLabel->setFixedWidth(
+        taskPercentLabel->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
     taskProgressRow->addWidget(taskPercentLabel, 0, Qt::AlignVCenter);
     taskLayout->addLayout(taskProgressRow);
 

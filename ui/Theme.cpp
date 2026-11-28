@@ -5,6 +5,8 @@
 
 #include "Theme.hpp"
 
+#include "Animations.hpp"
+
 #include "DesignDefaults.hpp"
 #include "Glass.hpp"
 #include "Popups.hpp"
@@ -41,6 +43,7 @@
 #include <QPointer>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QVariantAnimation>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -2178,6 +2181,90 @@ QPushButton *makeFoldRow(QWidget *parent, const QString &title) {
     return button;
 }
 
+QColor groupFill(qreal hover) {
+    // --group：暗色 白 4.5%，浅色 白 42%；悬停 7.5% / 62%。
+    const bool dark = isDark();
+    const qreal base = dark ? 0.045 : 0.42;
+    const qreal lit = dark ? 0.075 : 0.62;
+    QColor fill(255, 255, 255);
+    fill.setAlphaF(base + (lit - base) * hover);
+    return fill;
+}
+
+namespace {
+/// 「高级」卡片的底：在按钮自己的绘制之前铺一层 `groupFill()`（样式表在上面画边框和字）。
+/// 每次绘制现取深浅色，换主题不用重挂什么。悬停渐变与 `SettingsRow` 同一套：
+/// 进 100ms、出 160ms、OutCubic；动效关着时直接到位；按下时取悬停值。
+class FoldCardFill : public QObject {
+public:
+    explicit FoldCardFill(QPushButton *button) : QObject(button), m_button(button) {
+        m_anim = new QVariantAnimation(this);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_hover = v.toReal();
+            m_button->update();
+        });
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::Enter:
+            fadeTo(1.0, 100);
+            break;
+        case QEvent::Leave:
+            fadeTo(0.0, 160);
+            break;
+        case QEvent::Paint: {
+            const qreal lit = !m_button->isEnabled() ? 0.0 : m_button->isDown() ? 1.0 : m_hover;
+            QPainter painter(m_button);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(groupFill(lit));
+            painter.drawRoundedRect(QRectF(m_button->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+            break;
+        }
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    void fadeTo(qreal target, int ms) {
+        m_anim->stop();
+        if (Anim::enabled()) {
+            m_anim->setDuration(ms);
+            m_anim->setStartValue(m_hover);
+            m_anim->setEndValue(target);
+            m_anim->start();
+        } else {
+            m_hover = target;
+            m_button->update();
+        }
+    }
+
+    QPushButton *m_button;
+    QVariantAnimation *m_anim = nullptr;
+    qreal m_hover = 0.0;
+};
+}  // namespace
+
+void tabularDigits(QWidget *widget) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    QFont f = widget->font();
+    f.setFeature(QFont::Tag("tnum"), 1);
+    widget->setFont(f);
+#else
+    Q_UNUSED(widget);
+#endif
+}
+
+void markFoldCard(QPushButton *button) {
+    button->setProperty("wtfmlFoldCard", true);
+    button->installEventFilter(new FoldCardFill(button));
+}
+
 QWidget *makeNumberStepper(QWidget *parent, QAbstractSpinBox *spin, int spinWidth) {
     auto *field = new QWidget(parent);
     auto *row = new QHBoxLayout(field);
@@ -2764,17 +2851,19 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlFoldRow=\"true\"]:checked { background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:hover:enabled { background-color: palette(light); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
-        // 「高级」这种主折叠入口再包一层卡片：浅底 + 细边框 + 强调色标题，和普通设置行区分开。
+        // 「高级」这种主折叠入口再包一层卡片：细边框 + 强调色标题，和普通设置行区分开。
+        // 底色是设置卡片那份半透明白，分深浅色，由 `markFoldCard()` 画（这份样式表必须与主题无关），
+        // 这里各档一律透明，免得落回上面折叠行的悬停 / 按下底色。
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] {"
-        " background-color: palette(base); border: 1px solid palette(mid); border-radius: 10px;"
-        " color: palette(link); padding-left: 14px; padding-right: 14px; font-weight: 600;"
+        " background-color: transparent; border: 1px solid palette(mid); border-radius: 10px;"
+        " color: palette(link); padding-left: 14px; padding-right: 14px;"
         " min-height: 42px; max-height: 42px; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:checked {"
-        " background-color: palette(base); color: palette(link); }"
+        " background-color: transparent; color: palette(link); }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:hover:enabled {"
-        " background-color: palette(light); }"
+        " background-color: transparent; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:pressed:enabled {"
-        " background-color: palette(midlight); }"
+        " background-color: transparent; }"
         "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] QLabel {"
         " background-color: transparent; color: palette(link); font-weight: 400; }"
         // 弹层里那根滚动条是 S2 那条 3px 细条：常态不显（`ComboDecorator` 用透明度动效

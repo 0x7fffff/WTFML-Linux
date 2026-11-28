@@ -349,6 +349,146 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     {
+        // ---------- #350 下载中浮动面板不抖：文件名 / 计数 / 步骤注记 / 百分比怎么换，面板 geometry 都不变 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        int percent = 5;
+        QString detail = QStringLiteral("正在准备下载…");
+        QString note = QStringLiteral("1 / 3");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("j");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.percent = percent;
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            run.transfer = true;  // 整合包导入：小字会在一行 / 两行之间换
+            run.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString()}
+                      << TaskCenter::Step{QStringLiteral("下载模组与清单文件"), TaskCenter::StepState::Running, note}
+                      << TaskCenter::Step{QStringLiteral("解压覆盖文件"), TaskCenter::StepState::Pending, QString()};
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect shortGeometry = pop->geometry();
+        percent = 100;
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        note = QStringLiteral("正在下载整合包清单文件（共 1083 个，其中 12 个来自 CurseForge 镜像）\n第二行");
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect longGeometry = pop->geometry();
+        percent = 40;
+        detail = QStringLiteral("已下载 54 / 83 个文件\nA.jar");
+        note = QString();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect midGeometry = pop->geometry();
+        const auto text = [](const QRect &r) {
+            return QStringLiteral("%1,%2 %3×%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+        };
+        check(shortGeometry == longGeometry && longGeometry == midGeometry,
+              "★ #350 文件名 / 计数 / 步骤注记 / 百分比长短差很多时，浮动面板位置与尺寸不变（不抖）",
+              text(shortGeometry) + QStringLiteral(" / ") + text(longGeometry) + QStringLiteral(" / ") + text(midGeometry));
+        check(pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("j"))) != nullptr,
+              "#350 按批下文件的任务小字固定两行（第二行文件名那一格一直在）");
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 从来只有一行小字的任务：不留空的第二行，换字时面板也不动 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        QString detail = QStringLiteral("正在启动…");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("l");
+            run.title = QStringLiteral("启动 1.21.4");
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect before = pop->geometry();
+        detail = QStringLiteral("正在等待游戏窗口出现，Java 进程已启动并加载了 312 个模组（这一句故意写得很长很长很长）");
+        pop->refresh();
+        QApplication::processEvents();
+        auto *line = pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("Detail"), QStringLiteral("l")));
+        check(line != nullptr && line->height() == line->fontMetrics().height() &&
+                  pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("l"))) == nullptr,
+              "#350 只有一行小字的任务：小字单行，没有空白的第二行");
+        check(pop->geometry() == before, "#350 只有一行小字的任务换成长句时面板也不动",
+              QStringLiteral("%1 → %2").arg(before.height()).arg(pop->geometry().height()));
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 整页任务中心：进行中下载任务的说明长短、字节行有无数据怎么换，行高不变、下面的行不挪 ----------
+        QString detail = QStringLiteral("正在准备下载…");
+        QString bytes;
+        const auto provider = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("r");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.detail = detail;
+            run.bytesText = bytes;
+            run.percent = 40;
+            run.transfer = true;
+            run.state = TaskCenter::State::Running;
+            TaskCenter::Item done;
+            done.key = QStringLiteral("d");
+            done.title = QStringLiteral("下载光影包");
+            done.detail = QStringLiteral("已完成");
+            done.state = TaskCenter::State::Succeeded;
+            done.finishedAt = QDateTime::currentDateTime();
+            return QList<TaskCenter::Item>{run, done};
+        };
+        TaskCenterPanel panel(nullptr, provider, {}, {}, nullptr, true);
+        panel.resize(1000, 500);
+        panel.showEmbedded();
+        QApplication::processEvents();
+        const auto measure = [&panel] {
+            QWidget *first = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
+            QWidget *second = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(1));
+            return first == nullptr || second == nullptr
+                       ? QPoint(-1, -1)
+                       : QPoint(first->height(), second->mapTo(&panel, QPoint(0, 0)).y());
+        };
+        const QPoint shortLayout = measure();
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        bytes = QStringLiteral("已下载 123.4 MB / 456.7 MB / 12.3 MB/s");
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint longLayout = measure();
+        detail = QStringLiteral("正在解析清单与检查环境，这一句写得很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长"
+                                "很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长");
+        bytes.clear();
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint wrapLayout = measure();
+        check(shortLayout.x() > 0 && shortLayout == longLayout && longLayout == wrapLayout,
+              "★ #350 整页任务中心：进行中任务的说明长短、字节行有无数据怎么换，这一行高度不变、下一行不挪",
+              QStringLiteral("行高 / 下一行 y：%1,%2 → %3,%4 → %5,%6")
+                  .arg(shortLayout.x()).arg(shortLayout.y())
+                  .arg(longLayout.x()).arg(longLayout.y())
+                  .arg(wrapLayout.x()).arg(wrapLayout.y()));
+        panel.hide();
+    }
+    {
         // ---------- #149 任务中心叠在覆盖页之上时，点击详情里的执行步骤不能把任务中心关掉 ----------
         ui.setTaskCenterContent(
             []() {

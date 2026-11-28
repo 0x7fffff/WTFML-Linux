@@ -301,6 +301,8 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     };
     result.detail = displayText(task.detail);
     result.percent = Tasks::percentOf(task);
+    result.transfer = task.kind == Tasks::TaskKind::Install || task.kind == Tasks::TaskKind::Download ||
+                      task.kind == Tasks::TaskKind::Import;
     result.state = presentationState(task.state);
     for (int i = 0; i < m_queue.size(); ++i) if (m_queue[i].id == task.id && isQueued(task.id)) {
         result.queueGroup = m_queue[i].lane; result.queueOrder = i; break;

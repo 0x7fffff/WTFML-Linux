@@ -311,6 +311,10 @@ public:
             auto *percent = new QLabel(MainWindowUI::taskCenterPercentText(item.percent), this);
             percent->setObjectName(MainWindowUI::taskCenterPanelRowPercentName(index));
             applyMutedFont(percent, -1);
+            // 等宽数字、按「100%」定宽右对齐：9% → 40% → 100% 时标题和「取消」不左右挪。
+            Theme::tabularDigits(percent);
+            percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            percent->setFixedWidth(percent->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
             titleRow->addWidget(percent, 0, Qt::AlignVCenter);
         } else if (!active && item.finishedAt.isValid()) {
             auto *when = new QLabel(TaskCenter::timeText(item.finishedAt), this);
@@ -321,7 +325,22 @@ public:
         column->addLayout(titleRow);
 
         // ---------- 第二行：小字（"已下载 12 / 40  文件名"；收了尾的写原因 / 结局） ----------
-        if (!item.detail.isEmpty()) {
+        if (active && (item.transfer || !item.detail.isEmpty())) {
+            // 进行中的说明一直在变（阶段说明 / 计数 + 文件名 / 长短不一的句子）：固定占两行高，
+            // 原文里的换行照样换行，放不下第二行末尾省略号、全文进悬停提示（TwoLineTitle 管）。
+            // 按批下文件的任务没字时也占着这两行，行高不跟着内容伸缩，下面的行不挪。
+            QString text = item.detail;
+            text.replace(QLatin1Char('\n'), QChar(QChar::LineSeparator));
+            auto *detail = new TwoLineTitle(text, this);
+            detail->setObjectName(MainWindowUI::taskCenterPanelRowDetailName(index));
+            detail->setTextFormat(Qt::PlainText);
+            detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            applyMutedFont(detail, -1);
+            Theme::tabularDigits(detail);
+            detail->setFixedHeight(2 * detail->fontMetrics().lineSpacing());
+            column->addWidget(detail);
+        } else if (!item.detail.isEmpty()) {
+            // 已结束的说明不会再变：保持最多折三行的预览。
             auto *detail = new QLabel(item.detail.section(QLatin1Char('\n'), 0, 0), this);
             detail->setObjectName(MainWindowUI::taskCenterPanelRowDetailName(index));
             detail->setTextFormat(Qt::PlainText);
@@ -330,6 +349,7 @@ public:
             detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             detail->setToolTip(item.detail);
             applyMutedFont(detail, -1);
+            Theme::tabularDigits(detail);
             detail->setMaximumHeight(3 * detail->fontMetrics().lineSpacing());
             column->addWidget(detail);
         } else if (!active) {
@@ -345,11 +365,14 @@ public:
             }
             column->addWidget(subtitle);
         }
-        if (active && !item.bytesText.isEmpty()) {
+        // 字节那一行：按批下文件的任务一直占位（批与批之间没数据时留空），行高不跳。
+        if (active && (item.transfer || !item.bytesText.isEmpty())) {
             auto *bytes = makeTextLabel(this, QStringLiteral("taskCenterRowBytes_%1").arg(index));
             bytes->setText(item.bytesText);
             bytes->setToolTip(item.bytesText);
             applyMutedFont(bytes, -1);
+            Theme::tabularDigits(bytes);
+            bytes->setFixedHeight(bytes->fontMetrics().height());
             column->addWidget(bytes);
         }
 
@@ -362,6 +385,9 @@ public:
             bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
             column->addSpacing(2);
             column->addWidget(bar);
+        } else if (active) {
+            // 不摆条，但把条那一截的高度留着：批与批之间百分比时有时无，行高不跟着一伸一缩。
+            column->addSpacing(2 + MainWindowUI::taskCenterPanelBarHeight());
         }
 
         // ---------- 第四样：走到第几步（一句话，不再拿 √ ● ○ 拼一串） ----------
