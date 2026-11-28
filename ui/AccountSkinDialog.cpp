@@ -556,7 +556,24 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->setContentsMargins(0, 0, 0, 0);
         capeHeader->setSpacing(8);
         capeHeader->addWidget(makeSectionTitle(capeSectionTitle(), this));
-        capeHeader->addStretch(1);
+        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新外观时
+        // 它一出一收，下面的披风格子跟着上下跳。这一行的高由「应用」定，字出来不改行高；
+        // 窄栏里放不下就省略（悬停看全句），不把「应用」挤出去。
+        auto *capeLoading = new ElidedLabel(this);
+        capeLoading->setObjectName(QStringLiteral("accountCapeLoading"));
+        capeLoading->setFont(Theme::textFont(capeLoading->font(), Theme::TextRole::Caption));
+        capeLoading->setMinimumWidth(1);
+        const auto tintLoading = [label = capeLoading] {
+            QPalette palette = label->palette();
+            palette.setColor(QPalette::WindowText, Theme::tokens().secondary);
+            label->setPalette(palette);
+        };
+        tintLoading();
+        Theme::follow(capeLoading, tintLoading);
+        capeLoading->hide();
+        m_capeLoadingLabel = capeLoading;
+        capeHeader->addWidget(capeLoading, 1);
+        capeHeader->addStretch(0);
         m_applyCapeButton = new QPushButton(tr("应用"), this);
         m_applyCapeButton->setObjectName(applyCapeButtonName());
         m_applyCapeButton->setToolTip(applyCapeButtonText());
@@ -564,13 +581,6 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->addWidget(m_applyCapeButton);
         controls->addLayout(capeHeader);
     }
-
-    m_capeLoadingLabel = new QLabel(this);
-    m_capeLoadingLabel->setObjectName(QStringLiteral("accountCapeLoading"));
-    m_capeLoadingLabel->setFont(Theme::textFont(m_capeLoadingLabel->font(), Theme::TextRole::Caption));
-    m_capeLoadingLabel->setWordWrap(true);
-    m_capeLoadingLabel->hide();
-    controls->addWidget(m_capeLoadingLabel);
 
     m_capeList = new QListWidget(this);
     m_capeList->setObjectName(capeListName());
@@ -881,7 +891,8 @@ void AccountSkinDialog::setStatusText(const QString &text) {
     m_statusLabel->setToolTip(text);
 }
 
-void AccountSkinDialog::setStatusError(const QString &reason) {
+void AccountSkinDialog::setStatusError(const QString &reason, const QString &owner) {
+    m_statusErrorOwner = reason.isEmpty() ? QString() : owner;
     m_statusErrorLabel->setText(reason);
     m_statusErrorLabel->setToolTip(reason);
     m_statusErrorRow->setVisible(!reason.isEmpty());
@@ -923,6 +934,7 @@ void AccountSkinDialog::setLooks(const QImage &skin, const QImage &cape, bool sl
 
 void AccountSkinDialog::setCapeLoading(const QString &text) {
     m_capeLoadingLabel->setText(text);
+    m_capeLoadingLabel->setToolTip(text);
     m_capeLoadingLabel->setVisible(!text.isEmpty());
 }
 

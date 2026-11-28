@@ -83,8 +83,10 @@ public:
     /// "还没登录"）。正文由调用方给（它才知道当前账号是哪种），这里只负责显示。
     void setStatusText(const QString &text);
     /// 请求失败的原因：写在身份那一句下面另起一行（次要文字色，后面跟「重试」），不动身份那一句。
-    /// 空串 = 收起这一行。
-    void setStatusError(const QString &reason);
+    /// 空串 = 收起这一行。@p owner = 这次失败属于哪个账号（uuid）：同一账号再刷新时这一行留到
+    /// 结果回来再改，换了账号才清（#174：刷新途中不收起，页头不一高一矮）。
+    void setStatusError(const QString &reason, const QString &owner = QString());
+    QString statusErrorOwner() const { return m_statusErrorOwner; }
     /// 3D 预览下面那一行次要文字（离线账号的皮肤说明）。空串 = 不显示。
     void setPreviewNote(const QString &text);
 
@@ -348,6 +350,7 @@ private:
     QLabel *m_previewNote = nullptr;
     QPushButton *m_copyUuidButton = nullptr;
     QString m_capesOwner;
+    QString m_statusErrorOwner;
     SkinViewer *m_viewer = nullptr;
     QPushButton *m_uploadButton = nullptr;
     /// 离线账号那一档的两颗（默认都藏着，见 setOfflineSkinState()）。
