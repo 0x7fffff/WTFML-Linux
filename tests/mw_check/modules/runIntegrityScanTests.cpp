@@ -153,6 +153,10 @@ void runIntegrityScanTests() {
 
             // ---------- ② 闸口一：正在体检的实例**不许改名** ----------
             {
+                // 这一节凡是可能弹框的地方都用它收：99 = 哪颗按钮都不点、直接关掉（确认删除
+                // 那一问也不会被答成「删除」），守卫失效时只会红、不会把整个套件挂住。
+                PromptAnswerer rejections({99});
+                rejections.start();
                 QMetaObject::invokeMethod(&w, "submitIntegrityCheck", Qt::DirectConnection,
                                           Q_ARG(QString, idScan));
                 bool scanning = false;
@@ -161,10 +165,6 @@ void runIntegrityScanTests() {
                 check(scanning,
                       "★ T33.2 点下去那一刻「正在体检这个实例」就是真的（不 pump 事件 ⇒ 确定）");
 
-                // 这一节凡是可能弹框的地方都用它收：99 = 哪颗按钮都不点、直接关掉（确认删除
-                // 那一问也不会被答成「删除」），守卫失效时只会红、不会把整个套件挂住。
-                PromptAnswerer rejections({99});
-                rejections.start();
                 bool renamed = true;
                 const bool invoked =
                     QMetaObject::invokeMethod(&w, "applyRename", Qt::DirectConnection,
