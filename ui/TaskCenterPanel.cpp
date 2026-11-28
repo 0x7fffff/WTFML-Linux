@@ -173,11 +173,15 @@ constexpr int kSectionSpacing = 18;
 constexpr int kRowInnerSpacing = 6;
 /// 三列工作区的宽度；窄屏会自动退回单列任务列表。
 constexpr int kCompactWidth = 520;
-constexpr int kWorkspaceMinWidth = 820;
-constexpr int kWorkspaceMaxWidth = 1120;
 /// 右栏宽度的**下限 / 上限**。真正用多少按工作区宽度算（见 `kDetailWidthPercent`），
 /// 窗口再宽也不停在 260。
 constexpr int kDetailWidth = 260;
+/// 分栏时中列至少这么宽：一行的标题、进度条和行尾「取消」还摆得开。
+constexpr int kListMinWidth = 400;
+/// 分栏的门槛按两栏真要的宽度算（= 702）。默认窗口 1024 下任务中心实宽 790，
+/// 中列分到约 480，仍是分栏（#178：内容不再撑宽面板后，旧门槛 820 把它挤进了窄栏）。
+constexpr int kWorkspaceMinWidth = 2 * kPanelPadding + kListMinWidth + kSectionSpacing + kDetailWidth;
+constexpr int kWorkspaceMaxWidth = 1120;
 constexpr int kDetailWidthPercent = 27;
 /// 高度上限 = 窗口可用高度的百分之多少（60%）。
 constexpr int kHeightPercent = 72;

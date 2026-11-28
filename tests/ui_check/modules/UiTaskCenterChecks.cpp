@@ -670,6 +670,8 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   stepNote != nullptr ? QString::number(stepNote->height()) : QStringLiteral("<没找到>"));
         }
         if (ui.overlay() != nullptr) ui.overlay()->closeOverlay();
+        // closeOverlay() 不走「返回」那条路，面板不会被删：留着的话后面 findChild 先找到这块藏起来的旧面板（I6）。
+        if (panel != nullptr) panel->deleteLater();
         QApplication::processEvents();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         ui.setTaskCenterContent(nullptr, nullptr);
