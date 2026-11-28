@@ -102,7 +102,6 @@ private:
     QComboBox *m_targetVersion = nullptr;
     QComboBox *m_targetLoader = nullptr;
     QComboBox *m_targetLoaderVersion = nullptr;
-    QWidget *m_fabricApiRow = nullptr;
     QComboBox *m_fabricApi = nullptr;
     QStringList m_fabricApiLabels;  // 上一次摆的那一份：同一份就不重摆（重摆会收起展开着的列表）
     QString m_fabricApiStatus;

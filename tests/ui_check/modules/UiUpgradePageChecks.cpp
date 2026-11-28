@@ -129,6 +129,16 @@ int UiUpgradePageChecks(QApplication &app) {
     // 依赖说明；取列表中 / 失败 / 为空时不可点、只写那一句；用户改选原样发出去（-1 = 不安装）。
     auto *api = page.findChild<QComboBox *>(InstanceUpgradePage::fabricApiComboName());
     check(api != nullptr && !api->isVisibleTo(&page), "UG12 默认不露「Fabric API」那一格");
+    // 上面「游戏版本 / 加载器 / 加载器版本」三颗都不带标签：这一格也不单独多一个，和它们同一列、左沿对齐，
+    // 是什么由悬停提示和读屏名说明。
+    auto *loaderVersionBox = page.findChild<QComboBox *>(InstanceUpgradePage::targetLoaderVersionName());
+    bool apiTag = false;
+    for (QLabel *label : page.findChildren<QLabel *>())
+        apiTag |= label->text() == QStringLiteral("Fabric API");
+    check(api != nullptr && loaderVersionBox != nullptr && api->parentWidget() == loaderVersionBox->parentWidget()
+              && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
+              && api->accessibleName() == QStringLiteral("Fabric API"),
+          "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
     if (api != nullptr) {
         int chosen = -2;
         int chosenCount = 0;
@@ -144,14 +154,15 @@ int UiUpgradePageChecks(QApplication &app) {
                   && api->itemText(0).endsWith(MainWindowUI::loaderVersionBetaSubText())
                   && api->itemText(3) == MainWindowUI::fabricApiDeclinedText()
                   && api->itemData(3, Qt::ToolTipRole).toString() == MainWindowUI::fabricApiDeclinedToolTip()
-                  && api->toolTip().isEmpty() && chosenCount == 0,
+                  && api->toolTip() == QStringLiteral("Fabric API") && chosenCount == 0,
               "★ UG12 有列表：露出、停在默认那一版（跳过测试版）、末尾「不安装」带依赖说明；摆的时候不发信号",
               api->currentText());
         page.setFabricApiChoices(true, labels, int(labels.size()), QString());
         check(api->currentIndex() == 3 && api->toolTip() == MainWindowUI::fabricApiDeclinedToolTip() && chosenCount == 0,
               "★ UG12 记着「不安装」：停在末尾那一项，悬停写依赖说明", api->currentText());
         api->setCurrentIndex(2);
-        check(chosen == 2 && chosenCount == 1 && api->toolTip().isEmpty(), "★ UG12 用户改选别的版本：原样发出下标",
+        check(chosen == 2 && chosenCount == 1 && api->toolTip() == QStringLiteral("Fabric API"),
+              "★ UG12 用户改选别的版本：原样发出下标",
               QString::number(chosen));
         api->setCurrentIndex(3);
         check(chosen == -1 && chosenCount == 2, "★ UG12 用户选「不安装」：发 -1", QString::number(chosen));

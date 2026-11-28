@@ -493,6 +493,12 @@ struct State {
     QList<ResourceCatalog::VersionEntry> apiVersions;
     QString apiPickedId;
     QPointer<InstanceUpgradePage> apiPage;  // 已接上 fabricApiChosen 的那一页
+    // 上一趟扫描的结论：来源实例里没有 Fabric API。这是实例自己的属性，同一个对话框里重新检查
+    // 不会变 ⇒ 重新检查进行中沿用它，升级页那一格不先藏再露（下面的名称框和按钮不跳）。
+    bool sourceLacksApi = false;
+    bool apiRowWanted() const {
+        return sourceLacksApi && loader == QStringLiteral("fabric") && !game.isEmpty();
+    }
     bool apiFetching() const { return api == Api::Fetching; }
     int apiPick() const {
         for (int i = 0; i < int(apiVersions.size()); ++i)
@@ -534,11 +540,12 @@ void paintApiPage(InstanceSettingsDialog *dialog, const std::shared_ptr<State> &
                               : QStringLiteral("%1 %2").arg(shown, MainWindowUI::loaderVersionBetaSubText()));
         }
     }
-    const QString status = state->api == State::Api::Fetching ? MainWindowUI::loaderVersionFetchingText()
-                           : state->api == State::Api::Failed ? MainWindowUI::loaderVersionFailedText()
+    // 露着但列表还没到手（含重新检查时本地还在读、还没开始问）一律「正在获取…」。
+    const QString status = state->api == State::Api::Failed ? MainWindowUI::loaderVersionFailedText()
                            : state->api == State::Api::Empty  ? MainWindowUI::loaderVersionUnavailableText()
-                                                              : QString();
-    page->setFabricApiChoices(state->ready && state->api != State::Api::None, labels,
+                           : state->api == State::Api::Ready  ? QString()
+                                                              : MainWindowUI::loaderVersionFetchingText();
+    page->setFabricApiChoices(state->apiRowWanted(), labels,
                               apiDeclined(dialog) ? int(labels.size()) : state->apiPick(), status);
 }
 QString localState(const Mod &mod, const QString &game, const QString &loader,
@@ -1175,6 +1182,7 @@ void UpgradeAssessment::attach(InstanceSettingsDialog *dialog, VersionManager *v
                          [watcher, dialog, state, select, setRefreshEnabled] {
             const auto result = watcher->result();
             state->scan = result.first;
+            state->sourceLacksApi = !state->scan.fabricApiPresent;
             dialog->setProperty("upgradeRuntimeJavaMajor", result.second);
             state->ready = true; state->target = QStringLiteral("@invalid");
             dialog->setProperty("upgradeAssessmentReading", false);

@@ -9,7 +9,8 @@
 // T46.21 是服务端菜单摆不摆「修复」（附带文件缺着时照样摆）。
 // T46.29 是零模组实例升 Fabric 时检查能结束（不一直「正在检查兼容性…」）。
 // T46.30–T46.33 是升级页目标栏那一格「Fabric API」：显隐与三种状态、页面上「不安装」、页面上改选
-// 版本（和检查表那一行双向同步）、挑的那一版真的被下载。
+// 版本（和检查表那一行双向同步）、挑的那一版真的被下载。T46.34 是那一格不跳位：重新检查、换到
+// 另一个 Fabric 目标时一直露着（「正在获取…」），只在确实要变时才收起。
 // T46.22–T46.28 是第三批（方案 B）：实例升级切到 Fabric 时模组检查表里新增的「Fabric API」那一行
 // （默认安装、不安装、已有就不加、失败 / 为空 / 停止、非 Fabric 不加、引用排序与锁定、端到端只下锁定那一版）。
 //
@@ -480,12 +481,44 @@ void runUpgradeCases(FabricApiFixtureServer &server, const QByteArray &versions)
         check(pageApi != nullptr && pageApi->currentIndex() == 2 && entryVersion() == QStringLiteral("fa-v3")
                   && page.upgradeReplaceMods() == QStringList{key},
               "★ T46.32 检查表改回「安装」：升级页那一格回到挑的 0.119.3，版本没被默认值盖回去");
-        check(recheck() && pageApi != nullptr && pageApi->currentIndex() == 2 && entryVersion() == QStringLiteral("fa-v3"),
-              "T46.32 重新检查以后仍是挑的那一版");
+
+        // ---- T46.34 重新检查：那一格一直露着、先是「正在获取…」，收完回到列表，选中项不变 ----
+        bool alwaysShown = true;
+        const auto sample = [&] { alwaysShown &= pageApi != nullptr && pageApi->isVisibleTo(upgradePage); };
+        emit page.upgradeRecheckRequested();
+        sample();
+        const bool fetchingWhileReading = page.property("upgradeAssessmentReading").toBool()
+            && pageShows(MainWindowUI::loaderVersionFetchingText());
+        const bool rechecked = pumpUntil([&] { sample(); return !page.property("upgradeAssessmentReading").toBool()
+                                                    && !page.property("upgradeAssessmentQuerying").toBool(); }, 60000);
+        sample();
+        check(fetchingWhileReading, "★ T46.34 重新检查一开始（本地还在读）：那一格照旧露着，写「正在获取…」、不可选",
+              pageApi != nullptr ? pageApi->placeholderText() : QString());
+        check(rechecked && alwaysShown && pageApi->isEnabled() && pageApi->currentIndex() == 2
+                  && entryVersion() == QStringLiteral("fa-v3"),
+              "★★ T46.34 重新检查全程没收起（下面的名称框不跳），收完回到列表，仍是挑的 0.119.3",
+              pageApi != nullptr ? pageApi->currentText() : QString());
         pagePicked = UpgradeAssessment::replacementReferences(page.upgradeReplaceMods(), page.upgradeModReplacements(),
                                                               nullptr, &bad);
         check(pagePicked.size() == 1 && pagePicked.at(0).versionId == QStringLiteral("fa-v3") && bad.isEmpty(),
               "★ T46.32 交给下载阶段的引用锁定 fa-v3");
+
+        // ---- T46.34 换到另一个 Fabric 目标：一直露着；夹具里没有 1.21.5 的版本 ⇒ 落在「无可用版本」 ----
+        alwaysShown = true;
+        emit page.transferTargetChosen(QStringLiteral("upgrade"), QStringLiteral("@download:1.21.5"));
+        sample();
+        const bool fetchingOnSwitch = pageShows(MainWindowUI::loaderVersionFetchingText());
+        const bool switched = pumpUntil([&] { sample(); return !page.property("upgradeAssessmentQuerying").toBool(); }, 60000);
+        sample();
+        check(fetchingOnSwitch && switched && alwaysShown && pageShows(MainWindowUI::loaderVersionUnavailableText()),
+              "★ T46.34 换到 Fabric 1.21.5：那一格没收起，先「正在获取…」，再落在「无可用版本」",
+              pageApi != nullptr ? pageApi->placeholderText() : QString());
+        alwaysShown = true;
+        emit page.transferTargetChosen(QStringLiteral("upgrade"), QStringLiteral("@download:1.21.4"));
+        const bool back = pumpUntil([&] { sample(); return !page.property("upgradeAssessmentQuerying").toBool(); }, 60000);
+        check(back && alwaysShown && pageDefault(),
+              "T46.34 换回 1.21.4：一直露着，回到列表；换过游戏版本，挑的那一版清掉、回到默认 0.119.4",
+              pageApi != nullptr ? pageApi->currentText() : QString());
     }
 
     // ---- T46.27 替换项 → 引用：新增那一项排第一、锁定版本；信息不全整批不开始 ----

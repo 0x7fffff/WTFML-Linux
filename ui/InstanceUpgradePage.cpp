@@ -35,6 +35,11 @@ QLabel *mutedLabel(QWidget *parent, const QString &objectName) {
     return label;
 }
 
+// 「Fabric API」那一格和上面几颗下拉一样不带标签：悬停时说明它是什么，选了「不安装」时写依赖说明。
+QString fabricApiToolTip(bool declined) {
+    return declined ? MainWindowUI::fabricApiDeclinedToolTip() : QStringLiteral("Fabric API");  // i18n-ignore（专有名词）
+}
+
 QString categoryDescription(const QString &key) {
     if (key == QStringLiteral("saves")) return QCoreApplication::translate("InstanceUpgradePage", "完整复制世界目录");
     if (key == QStringLiteral("mods")) return QCoreApplication::translate("InstanceUpgradePage", "按兼容性结果替换或跳过");
@@ -134,19 +139,13 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
         layout->addWidget(m_targetLoaderVersion);
         // 「Fabric API」（#167）：形状照新建服务端页那一行 —— 默认最新正式版、beta 标「测试版」、
         // 末尾那一项「不安装」。只跟着 Fabric 露出，评估层摆上来（见 setFabricApiChoices()）。
-        m_fabricApiRow = new QWidget(target);
-        auto *apiLayout = new QHBoxLayout(m_fabricApiRow);
-        apiLayout->setContentsMargins(0, 0, 0, 0);
-        apiLayout->setSpacing(8);
-        auto *apiTag = mutedLabel(m_fabricApiRow, QStringLiteral("upgradeFabricApiTag"));
-        apiTag->setWordWrap(false);
-        apiTag->setText(QStringLiteral("Fabric API"));  // i18n-ignore（专有名词）
-        apiLayout->addWidget(apiTag);
-        m_fabricApi = new QComboBox(m_fabricApiRow);
+        // 和上面三颗一样不带标签（左沿对齐），是什么由悬停提示和读屏名说明。
+        m_fabricApi = new QComboBox(target);
         m_fabricApi->setObjectName(fabricApiComboName());
-        apiLayout->addWidget(m_fabricApi, 1);
-        m_fabricApiRow->setVisible(false);
-        layout->addWidget(m_fabricApiRow);
+        m_fabricApi->setAccessibleName(QStringLiteral("Fabric API"));  // i18n-ignore（专有名词）
+        m_fabricApi->setToolTip(fabricApiToolTip(false));
+        m_fabricApi->setVisible(false);
+        layout->addWidget(m_fabricApi);
         m_instanceName = new QLineEdit(target);
         m_instanceName->setObjectName(instanceNameEditName());
         m_instanceName->setPlaceholderText(QCoreApplication::translate("InstanceUpgradePage", "新实例名称"));
@@ -238,7 +237,7 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
     connect(m_fabricApi, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index < 0) return;
         const int choice = m_fabricApi->itemData(index).toInt();
-        m_fabricApi->setToolTip(choice < 0 ? MainWindowUI::fabricApiDeclinedToolTip() : QString());
+        m_fabricApi->setToolTip(fabricApiToolTip(choice < 0));
         emit fabricApiChosen(choice);
     });
 
@@ -318,7 +317,7 @@ void InstanceUpgradePage::setState(const UpgradePageState::State &state) {
 
 void InstanceUpgradePage::setFabricApiChoices(bool visible, const QStringList &labels, int currentIndex,
                                               const QString &status) {
-    m_fabricApiRow->setVisible(visible);
+    m_fabricApi->setVisible(visible);
     const QSignalBlocker blocker(m_fabricApi);
     if (labels != m_fabricApiLabels || status != m_fabricApiStatus) {
         m_fabricApiLabels = labels;
@@ -335,7 +334,7 @@ void InstanceUpgradePage::setFabricApiChoices(bool visible, const QStringList &l
     }
     m_fabricApi->setCurrentIndex(labels.isEmpty() ? -1 : qBound(0, currentIndex, int(labels.size())));
     const bool declined = m_fabricApi->currentIndex() >= 0 && m_fabricApi->currentData().toInt() < 0;
-    m_fabricApi->setToolTip(declined ? MainWindowUI::fabricApiDeclinedToolTip() : QString());
+    m_fabricApi->setToolTip(fabricApiToolTip(declined));
 }
 
 void InstanceUpgradePage::setCheckPending(bool pending) {
