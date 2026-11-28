@@ -46,6 +46,7 @@
 #include "VersionIcons.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceUpdateWizard.hpp"
+#include "InstanceUpgradePage.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "manage/ServerListFile.hpp"
 #include "NewServerPage.hpp"
@@ -63,6 +64,7 @@
 #include <QMouseEvent>
 #include <QStyle>
 #include <QComboBox>
+#include <QSignalBlocker>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -908,6 +910,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
             for (const QString &state : {QStringLiteral("api"), QStringLiteral("failed")})
                 list.append({QStringLiteral("i167-upgrade-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
                              false, manage, QStringLiteral("i167-upgrade:") + state});
+        // #167 第三批返工（FILTER=i167-upgrade-page-）：新版升级页目标栏「加载器版本」下面那一格「Fabric API」：
+        // 默认最新正式版 / 选了「不安装」。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const QString &state : {QStringLiteral("api"), QStringLiteral("declined")})
+                list.append({QStringLiteral("i167-upgrade-page-%1-%2-960x620.png").arg(state, theme), theme, {960, 620},
+                             false, manage, QStringLiteral("i167-upgrade-page:") + state});
         // 只出名字含这段字的几张（逐页精修时不必每次跑满 56 张）。
         const QString only = qEnvironmentVariable("WTFML_DESIGN_SHOT_FILTER");
         if (!only.isEmpty()) {
@@ -1048,7 +1056,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
                 dialog->setObjectName(QStringLiteral("designShotGameLog"));
                 dialog->show();
-            } else if (shot.page.startsWith(QStringLiteral("wizard:")) || shot.page.startsWith(QStringLiteral("i167-upgrade:"))) {
+            } else if (shot.page.startsWith(QStringLiteral("wizard:")) || shot.page.startsWith(QStringLiteral("i167-upgrade:"))
+                       || shot.page.startsWith(QStringLiteral("i167-upgrade-page:"))) {
                 // 实例更新向导（兜底那扇独立窗）：开「机械动力 Create」的「版本升级」页，拿页里那只真向导翻到第 n 步。
                 // 翻页、显示放到下面抓图那一拍里同步做（见那边）。
                 QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
@@ -1561,6 +1570,37 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     update->next();
                     update->resize(shot.size);
                     update->show();
+                    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+                }
+            }
+            if (shot.page.startsWith(QStringLiteral("i167-upgrade-page:"))) {
+                // 只认此刻露着的那一份设置页里的升级页。先停掉真评估（它不再重摆那一格），再把目标那几颗
+                // 下拉只在显示上摆成 Fabric 1.21.4（挡着信号，不触发真检查），最后直接摆演示列表。
+                InstanceSettingsDialog *dialog = nullptr;
+                for (auto *one : window.findChildren<InstanceSettingsDialog *>())
+                    if (one->isVisible()) dialog = one;
+                auto *upgradePage = dialog != nullptr ? dialog->findChild<InstanceUpgradePage *>() : nullptr;
+                if (upgradePage != nullptr) {
+                    emit dialog->stopUpgradeQueryRequested();
+                    const auto display = [upgradePage](const QString &name, const QString &value, bool byData) {
+                        auto *combo = upgradePage->findChild<QComboBox *>(name);
+                        if (combo == nullptr) return;
+                        const QSignalBlocker block(combo);
+                        int index = byData ? combo->findData(value) : combo->findText(value);
+                        if (index < 0 && !byData) {
+                            combo->addItem(value);
+                            index = combo->count() - 1;
+                        }
+                        if (index >= 0) combo->setCurrentIndex(index);
+                    };
+                    display(InstanceUpgradePage::targetVersionName(), QStringLiteral("1.21.4"), false);
+                    display(InstanceUpgradePage::targetLoaderName(), QStringLiteral("fabric"), true);
+                    display(InstanceUpgradePage::targetLoaderVersionName(), QStringLiteral("0.16.9"), false);
+                    const QStringList labels{QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
+                                             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
+                    upgradePage->setFabricApiChoices(true, labels,
+                                                     shot.page.endsWith(QStringLiteral(":declined")) ? int(labels.size()) : 1,
+                                                     QString());
                     for (int i = 0; i < 5; ++i) QApplication::processEvents();
                 }
             }
