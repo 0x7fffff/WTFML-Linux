@@ -611,5 +611,95 @@ void runModpackCompletionTests(const QString &sandbox) {
                   "ZG14 索引经联接落在共享目录里，内容与 version.json 记的一致");
         }
     }
+    section("ZG15. 数据根 assets 是目录联接时「完成安装」重验也放行（#197）");
+    {
+        // 与 ZG14 同一条现场，只是这次包里带一项缺项：导入先停在未完成，用户补齐缺项
+        // 后在补齐窗口点「完成安装」，ModpackCompletion::finish() 重验凭据里那几条
+        // data 条目（资源索引/资源对象）时不能再被 assets 的目录联接拦住。
+        const QString partRoot = sandbox + QStringLiteral("/link-partial");
+        const QString partShared = sandbox + QStringLiteral("/link-partial-shared");
+        QDir().mkpath(partRoot);
+        QDir().mkpath(partShared + QStringLiteral("/objects"));
+        const QByteArray partClient("client-fixture-link-partial");
+        const QByteArray partObject("link-partial-object");
+        const QString partObjectHash = hash(partObject);
+        const QJsonObject partIndexDocument{{"objects", QJsonObject{
+            {QStringLiteral("minecraft/sounds/partial.ogg"),
+             QJsonObject{{"hash", partObjectHash}, {"size", partObject.size()}}}}}};
+        const QByteArray partIndexBytes = QJsonDocument(partIndexDocument).toJson();
+        writeFileAt(partRoot + "/client.bin", partClient);
+        writeFileAt(partShared + "/17-source.json", partIndexBytes);
+        writeFileAt(partShared + "/objects/" + partObjectHash.left(2) + QLatin1Char('/') + partObjectHash,
+                    partObject);
+        const QJsonObject partClientJson{
+            {"url", QUrl::fromLocalFile(partRoot + "/client.bin").toString()},
+            {"sha1", hash(partClient)}, {"size", partClient.size()}};
+        QJsonObject partBase{{"id", "1.99.83"}, {"type", "release"},
+            {"mainClass", "net.minecraft.client.main.Main"}, {"libraries", QJsonArray{}},
+            {"downloads", QJsonObject{{"client", partClientJson}}}};
+        partBase.insert(QStringLiteral("assetIndex"), QJsonObject{
+            {"id", "17"}, {"sha1", hash(partIndexBytes)}, {"size", partIndexBytes.size()},
+            {"url", QUrl::fromLocalFile(partShared + "/17-source.json").toString()}});
+        writeFileAt(partRoot + "/base.json", QJsonDocument(partBase).toJson());
+        writeFileAt(partRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
+            QJsonObject{{"id", "1.99.83"}, {"type", "release"},
+                        {"url", QUrl::fromLocalFile(partRoot + "/base.json").toString()}}}}}).toJson());
+        QProcess partLink;
+        partLink.start(QStringLiteral("cmd"),
+                       {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
+                        QDir::toNativeSeparators(partRoot + "/assets"),
+                        QDir::toNativeSeparators(partShared)});
+        partLink.waitForFinished(15000);
+        const QFileInfo partAssets(partRoot + "/assets");
+        check(partAssets.isJunction() || partAssets.isSymLink(), "ZG15 造出 assets 目录联接");
+        const QString partArchive = partRoot + "/pack.zip";
+        check(ZipUtil::createZip(partArchive,
+                                 {{"overrides/config/test.txt", root + "/config.txt"}}, &error),
+              "ZG15 准备覆盖内容测试包", error);
+        ModpackImport::Pack partPack;
+        partPack.format = ModpackImport::Format::CurseForge;
+        partPack.gameVersion = QStringLiteral("1.99.83");
+        partPack.name = QStringLiteral("联接且缺项的包");
+        partPack.overridesDir = QStringLiteral("overrides");
+        partPack.declaredFileCount = 1;
+        partPack.filesNotDistributable = 1;
+        partPack.fileIssues.append({{123, 456}, QStringLiteral("manual.jar"),
+            QStringLiteral("mods/manual.jar"), hash(modBytes), modBytes.size(),
+            QStringLiteral("平台标记不可用")});
+        AppPaths::setMinecraftDir(partRoot);
+        {
+            VersionManager manager;
+            manager.setUseMirror(false);
+            manager.setVersionManifestUrlOverride(
+                QUrl::fromLocalFile(partRoot + "/index.json").toString());
+            QEventLoop loop;
+            bool done = false, succeeded = true;
+            QString text;
+            QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
+                [&](const QString &finished, bool ok, const QString &message) {
+                    if (finished != QStringLiteral("link-partial")) return;
+                    done = true; succeeded = ok; text = message; loop.quit();
+                });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(0, &manager, [&] {
+                manager.importModpack(partArchive, QStringLiteral("link-partial"), partPack, {},
+                                      fingerprint);
+            });
+            loop.exec();
+            const QString partTarget = AppPaths::versionDir(QStringLiteral("link-partial"));
+            check(done && !succeeded && QFileInfo::exists(partTarget + "/wtfml.importing"),
+                  "ZG15 缺一项时导入停成未完成并保留 importing 标记", text);
+            writeFileAt(partRoot + "/manual-source.bin", modBytes);
+            QString partError;
+            check(ModpackInstallReport::supply(partTarget, partPack.fileIssues.first(),
+                                               partRoot + "/manual-source.bin", &partError),
+                  "ZG15 手动补齐缺项", partError);
+            check(ModpackCompletion::finish(partTarget, &partError, {}),
+                  "ZG15 assets 是目录联接时「完成安装」重验成功", partError);
+            check(!QFileInfo::exists(partTarget + "/wtfml.importing") &&
+                      !InstanceFiles::isUnfinishedImport("link-partial"),
+                  "ZG15 完成安装后 importing 标记被移除");
+        }
+    }
     AppPaths::setMinecraftDir(previousRoot);
 }

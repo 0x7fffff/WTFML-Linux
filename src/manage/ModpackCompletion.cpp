@@ -34,6 +34,12 @@ bool safe(const QString &root, const QString &relative) {
     }
     return true;
 }
+// 判据只有这一条，capture 与 finish 共用：instance 范围照旧拒绝路径上任何链接；
+// data 范围的路径由我们按固定形状拼出，内容由大小 + SHA-1 兜住，穿过 junction 验的
+// 仍是游戏回头要读的那一份，所以只判形状（#197，见 ZG13/ZG14/ZG15）。
+bool acceptable(const QString &root, const QString &relative, bool allowLinks) {
+    return allowLinks ? ModpackImport::isSafeRelativePath(relative) : safe(root, relative);
+}
 QByteArray bounded(const QString &path, qint64 limit = 16 * 1024 * 1024) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return {};
@@ -100,7 +106,7 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
     auto add = [&](const QString &root, const QString &relative, const QString &expectedHash,
                    qint64 expectedSize, bool allowLinks = false) {
         if (stop && stop()) { lastProblem = QStringLiteral("cancelled"); return false; }
-        if (!(allowLinks ? ModpackImport::isSafeRelativePath(relative) : safe(root, relative))) {
+        if (!acceptable(root, relative, allowLinks)) {
             lastProblem = QStringLiteral("unsafe path: ") + relative;
             return false;
         }
@@ -246,7 +252,9 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
     // “要么真正收尾（移除 importing 标记），要么让报告如实说没完成”。收尾中途取消
     // （包括在完成报告已发布之后才收到取消）都要把报告退回未完成；否则用户和补齐全流程
     // 都会看到一份 complete=true 却仍然无法启动的实例。
+    QString lastProblem;
     const auto abort = [&](const QString &message) {
+        if (!lastProblem.isEmpty()) qWarning() << "Modpack completion finish failed:" << lastProblem;
         if (!partial && safe(instance, reportName) && QFileInfo::exists(reportPath)) {
             QString ignored;
             ModpackInstallReport::write(instance, pack, issues, false, &ignored, message);
@@ -262,11 +270,27 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
         bool sizeOk = false;
         const auto size = entry.value("size").toString().toLongLong(&sizeOk);
         const auto expected = entry.value("sha1").toString();
-        if ((stop && stop()) || (scope != "instance" && scope != "data") || !safe(root, relative) ||
-            !sizeOk || size < 0 || !QFileInfo(path).isFile() || QFileInfo(path).size() != size ||
-            !QRegularExpression(QStringLiteral("^[a-f0-9]{40}$")).match(expected).hasMatch() ||
-            digest(path, stop) != expected)
+        const auto reject = [&](const QString &reason) {
+            lastProblem = reason;
             return abort(QObject::tr("文件已改变、缺失或校验被取消：%1").arg(relative));
+        };
+        if (stop && stop()) return reject(QStringLiteral("cancelled"));
+        if (scope != "instance" && scope != "data")
+            return reject(QStringLiteral("unknown scope: ") + scope);
+        if (!acceptable(root, relative, scope == "data"))
+            return reject(QStringLiteral("unsafe path: ") + relative);
+        if (!sizeOk || size < 0)
+            return reject(QStringLiteral("bad size field: ") + entry.value("size").toString());
+        const QFileInfo info(path);
+        if (!info.isFile()) return reject(QStringLiteral("missing or not a regular file: ") + path);
+        if (info.size() != size)
+            return reject(QStringLiteral("size %1, expected %2: %3").arg(info.size()).arg(size).arg(path));
+        if (!QRegularExpression(QStringLiteral("^[a-f0-9]{40}$")).match(expected).hasMatch())
+            return reject(QStringLiteral("bad sha1 field: ") + expected);
+        const auto sha1 = digest(path, stop);
+        if (sha1 != expected)
+            return reject((stop && stop()) ? QStringLiteral("cancelled")
+                                           : QStringLiteral("sha1 mismatch: ") + path);
     }
     const auto verified = ModpackInstallReport::verifyExisting(instance, issues, stop);
     if (verified.cancelled || !verified.problems.isEmpty() || verified.suppliedPaths.size() != issues.size())
