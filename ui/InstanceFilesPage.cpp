@@ -239,6 +239,8 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
                 button->setObjectName(stateButtonName(filter));
                 button->setCheckable(true);
                 button->setAutoExclusive(true);
+                // 横向不许被挤到 sizeHint 以下：旁边那颗正在过渡变宽时（#183），挤的是搜索框，不是这颗的字。
+                button->setSizePolicy(QSizePolicy::Fixed, button->sizePolicy().verticalPolicy());
                 button->setText(stateFilterButtonText(filter, 0));
                 button->setToolTip(tr("仅显示%1。").arg(stateFilterText(filter)));
                 // 一般性那一档（黑字黑边）：这一排是"筛成什么样"，不是这一页的主语，

@@ -1960,6 +1960,9 @@ void fitWidth(QAbstractButton *button, bool visible, const QString &text) {
                             guard->setProperty(kOpacity, value);
                         } else {
                             guard->setFixedWidth(qRound(value));
+                            // 外层布局本来要等排队的 LayoutRequest 才跟上，这一刻同排的兄弟（「全部」那颗）会先被
+                            // 内层挤窄、裁字；同步排一遍，让同一帧里整排都按新宽度摆好。
+                            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
                         }
                     });
     };
