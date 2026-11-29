@@ -775,6 +775,59 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
         }
     }
 
+    // ---- #182 回归：单击改成切换以后，批量四页上右键点行仍是进详情（PCL 同），且不改当前选择 ----
+    {
+        QTemporaryDir scratch;
+        const QString root = scratch.path();
+        const QStringList keys{QStringLiteral("mod"), QStringLiteral("resourcepack"), QStringLiteral("datapack"),
+                               QStringLiteral("shader")};
+        QHash<QString, QString> dirs;
+        for (const QString &key : keys) {
+            const QString dir = root + QLatin1Char('/') + key;
+            QDir().mkpath(dir);
+            const QString ext = key == QStringLiteral("mod") ? QStringLiteral(".jar") : QStringLiteral(".zip");
+            for (const char *name : {"甲", "乙"}) {
+                QFile file(dir + QLatin1Char('/') + QString::fromUtf8(name) + ext);
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'r'));
+            }
+            dirs.insert(key, dir);
+        }
+        Dlg dlg(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
+        dlg.setInstanceDir(root);
+        dlg.setFileDirs(dirs);
+        dlg.show();
+        for (const QString &key : keys) {
+            dlg.showPage(key);
+            QApplication::processEvents();
+            InstanceFilesPage *page = dlg.filesPage(key);
+            QListWidget *list = page != nullptr ? page->list() : nullptr;
+            if (page == nullptr || list == nullptr || list->count() < 2 || !page->batchMode()) {
+                check(false, QStringLiteral("#182 前提：「%1」页是开了批量的两行列表").arg(key));
+                continue;
+            }
+            const QString pathA = list->item(0)->data(InstanceFilesPage::pathRole()).toString();
+            const QString pathB = list->item(1)->data(InstanceFilesPage::pathRole()).toString();
+            page->setResourceForPath(pathA, QStringLiteral("甲的资源"));
+            list->clearSelection();
+            list->item(1)->setSelected(true);
+            QStringList requested;
+            const QMetaObject::Connection conn = QObject::connect(
+                page, &InstanceFilesPage::detailRequested, page, [&requested](const QString &path) { requested << path; });
+            const QPoint at = page->rowGeometry(0).name.center();
+            const QPointF global = list->viewport()->mapToGlobal(QPointF(at));
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), global, Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(list->viewport(), &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), global, Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(list->viewport(), &release);
+            QObject::disconnect(conn);
+            const auto selected = list->selectedItems();
+            check(requested == QStringList{pathA} && selected.size() == 1
+                      && selected.first()->data(InstanceFilesPage::pathRole()).toString() == pathB,
+                  QStringLiteral("★ #182「%1」页：右键点行发这一条的 detailRequested，选择仍只有原来那一条").arg(key),
+                  QStringLiteral("请求 %1，选中 %2 条").arg(requested.join(QStringLiteral(" | "))).arg(selected.size()));
+        }
+    }
+
     return 0;
 }
 
