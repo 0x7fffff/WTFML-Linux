@@ -1601,12 +1601,12 @@ This server runs with your Windows user privileges and can access local files an
             <translation>The loader install never reported a final state (it may have been interrupted).</translation>
         </message>
         <message>
-            <source>认不出这个实例的 Minecraft 版本，无法查加载器列表。</source>
-            <translation>This instance's Minecraft version can't be determined, so the loader list can't be queried.</translation>
+            <source>无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>查加载器版本超时（20 秒）。</source>
-            <translation>Querying loader versions timed out (20 s).</translation>
+            <source>获取加载器版本列表超时（20 秒）。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>实例目录不存在。</source>
@@ -1666,6 +1666,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>读崩溃报告全文</source>
             <translation>Read full crash report</translation>
+        </message>
+        <message>
+            <source>列出加载器版本</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>会话还没有锁定实例。</source>
@@ -1754,10 +1758,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>升级检查</source>
             <translation>Check upgrade</translation>
-        </message>
-        <message>
-            <source>列加载器版本</source>
-            <translation>List loader versions</translation>
         </message>
         <message>
             <source>安装加载器版本</source>
@@ -1972,20 +1972,20 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Loader versions</translation>
         </message>
         <message>
-            <source>可用加载器版本 %1 个，最新 %2</source>
-            <translation>Available loader versions: %1; newest %2</translation>
-        </message>
-        <message>
             <source>加载器升级检查</source>
             <translation>Loader upgrade check</translation>
         </message>
         <message>
-            <source>加载器 %1 可装（列表里在）</source>
-            <translation>Loader %1 can be installed (it's listed)</translation>
+            <source>共 %1 个可用加载器版本，最新为 %2</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>加载器 %1 不在可用列表里</source>
-            <translation>Loader %1 isn't in the available list</translation>
+            <source>加载器 %1 在可用列表中，可以安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器 %1 不在可用列表中</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
@@ -2679,8 +2679,8 @@ Location: %4
             <translation>Declared loader (%1) doesn't match instance (%2)</translation>
         </message>
         <message>
-            <source>实例的 Minecraft 版本认不出来，跳过版本兼容性判断（声明要求 %1）</source>
-            <translation>The instance's Minecraft version is unknown; version compatibility is skipped (declared range %1)</translation>
+            <source>无法识别实例的 Minecraft 版本，已跳过版本兼容性检查（模组声明要求 %1）</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>声明不支持 Minecraft %1（要求 %2）</source>
@@ -4327,54 +4327,6 @@ Location: %4
     </context>
     <context>
         <name>AgentToolRegistry</name>
-        <message>
-            <source>%1 必须是字符串。</source>
-            <translation>%1 must be a string.</translation>
-        </message>
-        <message>
-            <source>%1 超过允许的最大长度。</source>
-            <translation>%1 exceeds the maximum length.</translation>
-        </message>
-        <message>
-            <source>%1 必须是数字。</source>
-            <translation>%1 must be a number.</translation>
-        </message>
-        <message>
-            <source>%1 必须是整数。</source>
-            <translation>%1 must be an integer.</translation>
-        </message>
-        <message>
-            <source>%1 超过允许的最大值。</source>
-            <translation>%1 exceeds the maximum value.</translation>
-        </message>
-        <message>
-            <source>%1 必须是数组。</source>
-            <translation>%1 must be an array.</translation>
-        </message>
-        <message>
-            <source>%1 最多 %2 项，实际 %3 项。</source>
-            <translation>%1 allows at most %2 entries; got %3.</translation>
-        </message>
-        <message>
-            <source>%1 至少需要 %2 项，实际 %3 项。</source>
-            <translation>%1 needs at least %2 entries; got %3.</translation>
-        </message>
-        <message>
-            <source>%1 必须是对象。</source>
-            <translation>%1 must be an object.</translation>
-        </message>
-        <message>
-            <source>%1 缺少必需字段 %2。</source>
-            <translation>%1 is missing required field %2.</translation>
-        </message>
-        <message>
-            <source>%1 里有未知字段 %2（该工具不接受这个参数）。</source>
-            <translation>%1 contains unknown field %2 (this tool doesn't accept it).</translation>
-        </message>
-        <message>
-            <source>%1 只接受这几个值之一：%2。</source>
-            <translation>%1 accepts only one of: %2.</translation>
-        </message>
         <message>
             <source>查看目录概况</source>
             <translation>Inspect folder summary</translation>
