@@ -285,7 +285,12 @@ private:
      * 和键盘走的顺序正好拧着。每一处"插了一行"之后都调它一次，位置变了就重排。
      */
     void relinkTabOrder();
+    /// 按钮行按 @p width 排成一到几排（放不下就换排，每排靠右，默认那颗在最后一排最右）。
+    void packButtons(int width);
 
+    QList<QPushButton *> m_rowButtons;  ///< 按看得见的顺序：非默认的按下标，默认那颗最后
+    QWidget *m_actionsLead = nullptr;   ///< setContent 挪过来、摆在按钮左边的那一格
+    int m_packWidth = 0;
     int m_clicked = -1;
     bool m_shown = false;
     MessageKind m_kind = MessageKind::Information;
