@@ -32,6 +32,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 namespace ResourceCatalog {
 
@@ -97,7 +98,7 @@ QString modrinthApiRoot();
 // | 筛游戏版本 | facets `versions:1.21.1` | 查询参数 `gameVersion=1.21.1` |
 // | 筛加载器 | facets `categories:fabric`（**不是** `loaders:`） | `modLoaderType=1`（**数字**） |
 // | 筛类型 | facets `categories:optimization` | `categoryId=6814`（**数字**） |
-// | 接口排序 | `index=relevance` / `downloads` | `sortField=6&sortOrder=desc`，关键词结果由 ResourceStore 按匹配度分组 |
+// | 接口排序 | `index=relevance` / `downloads` | `sortField=6&sortOrder=desc` |
 // | 要不要 key | 不要 | 官方那份要（默认走一台不要 key 的社区镜像，见 curseForgeApiBase） |
 // | 答复根 | `{"hits":[…]}` | `{"data":[…],"pagination":{…}}` |
 //
@@ -249,6 +250,18 @@ struct Hit {
     QString iconCacheId() const;
 };
 
+enum class SearchMatch { Exact, Prefix, Contains, Other };
+
+struct SearchRank {
+    SearchMatch match;
+    qint64 downloads;
+    Source source;
+
+    bool operator<(const SearchRank &other) const;
+};
+
+SearchRank searchRank(const Hit &hit, QStringView query);
+
 struct SearchResult {
     bool ok = false;
     QString problem; ///< 给用户看的中文话术（空 = 没问题）
@@ -256,6 +269,7 @@ struct SearchResult {
     int offset = 0;
     int limit = 0;
     QList<Hit> hits;
+    QString modSearchText; ///< 模组关键词排序使用的实际查询词（已处理版本前缀和别名）
 };
 
 /// 搜索请求的地址。`limit` 由调用方定（界面上是一页 20 条，`offset` 用于"加载更多"）。

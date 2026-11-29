@@ -21,6 +21,25 @@
 
 namespace ResourceCatalog {
 
+bool SearchRank::operator<(const SearchRank &other) const {
+    if (match != other.match) return match < other.match;
+    if (downloads != other.downloads) return downloads > other.downloads;
+    return source < other.source;
+}
+
+SearchRank searchRank(const Hit &hit, QStringView query) {
+    const QStringView title(hit.title);
+    const QStringView slug(hit.slug);
+    constexpr auto insensitive = Qt::CaseInsensitive;
+    if (title.compare(query, insensitive) == 0 || slug.compare(query, insensitive) == 0)
+        return {SearchMatch::Exact, hit.downloads, hit.source};
+    if (title.startsWith(query, insensitive) || slug.startsWith(query, insensitive))
+        return {SearchMatch::Prefix, hit.downloads, hit.source};
+    if (title.contains(query, insensitive) || slug.contains(query, insensitive))
+        return {SearchMatch::Contains, hit.downloads, hit.source};
+    return {SearchMatch::Other, hit.downloads, hit.source};
+}
+
 namespace {
 
 /// 接口的根地址。Modrinth 官方那一个 —— mcimirror 那个镜像也认 `/modrinth/v2/...`，

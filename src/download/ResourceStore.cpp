@@ -396,7 +396,7 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
     startResourceGet(requestKey,
         resourceRequest(url, isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                                           : QList<QPair<QByteArray, QByteArray>>()),
-        [this, requestKey, source, searchText](QNetworkReply *reply, const QString &jobError) {
+         [this, requestKey, kind, source, searchText](QNetworkReply *reply, const QString &jobError) {
             ResourceCatalog::SearchResult result;
             if (reply == nullptr) {
                 // 排队到点 / 被掐 / 管理器先没：这一发没成，得让界面收场（不能一直转圈）。
@@ -417,27 +417,28 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
                 result = source == ResourceCatalog::Source::CurseForge
                              ? ResourceCatalog::parseCurseForgeSearch(body)
                              : ResourceCatalog::parseSearch(body);
-                if (!searchText.isEmpty()) {
-                    const auto exactMatch = [&searchText](const ResourceCatalog::Hit &hit) {
-                        return hit.title.compare(searchText, Qt::CaseInsensitive) == 0 ||
-                               hit.slug.compare(searchText, Qt::CaseInsensitive) == 0;
-                    };
-                    const auto firstPartial = std::stable_partition(
-                        result.hits.begin(), result.hits.end(), exactMatch);
-                    if (source == ResourceCatalog::Source::CurseForge) {
-                        // CurseForge 的接口排序不提供相关度。同一匹配档内保留平台返回的顺序。
-                        const auto firstNonPrefix = std::stable_partition(
-                            firstPartial, result.hits.end(), [&searchText](const ResourceCatalog::Hit &hit) {
-                                return hit.title.startsWith(searchText, Qt::CaseInsensitive) ||
-                                       hit.slug.startsWith(searchText, Qt::CaseInsensitive);
-                            });
-                        std::stable_partition(
-                            firstNonPrefix, result.hits.end(), [&searchText](const ResourceCatalog::Hit &hit) {
-                                return hit.title.contains(searchText, Qt::CaseInsensitive) ||
-                                       hit.slug.contains(searchText, Qt::CaseInsensitive);
-                            });
-                    }
-                }
+                 if (!searchText.isEmpty()) {
+                     using ResourceCatalog::SearchMatch;
+                     if (kind == ResourceCatalog::Kind::Mod) {
+                         result.modSearchText = searchText;
+                         std::stable_sort(result.hits.begin(), result.hits.end(),
+                             [&searchText](const auto &left, const auto &right) {
+                                 return ResourceCatalog::searchRank(left, searchText) <
+                                        ResourceCatalog::searchRank(right, searchText);
+                             });
+                     } else if (source == ResourceCatalog::Source::CurseForge) {
+                         std::stable_sort(result.hits.begin(), result.hits.end(),
+                             [&searchText](const auto &left, const auto &right) {
+                                 return ResourceCatalog::searchRank(left, searchText).match <
+                                        ResourceCatalog::searchRank(right, searchText).match;
+                             });
+                     } else {
+                         std::stable_partition(result.hits.begin(), result.hits.end(),
+                             [&searchText](const auto &hit) {
+                                 return ResourceCatalog::searchRank(hit, searchText).match == SearchMatch::Exact;
+                             });
+                     }
+                 }
             } else {
                 result.problem = failureText(reply, body, QCoreApplication::translate("ResourceStore", "搜索"), source,
                                              !m_curseForgeApiKey.isEmpty());

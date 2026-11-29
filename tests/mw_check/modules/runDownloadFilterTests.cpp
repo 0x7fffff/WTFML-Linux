@@ -495,6 +495,46 @@ void runDownloadFilterTests() {
                          tree->topLevelItem(1)->data(0, LoadingState::rowLoadingRole()).toLongLong() == -1;
               }, 10000), "ZI11 一站失败时保留另一站结果和单独的重试提示");
         api.searchStatus = 200;
+
+        // ZI12 用 #186 的两站数据验证先后回包的合并顺序。
+        api.searchBody = QByteArrayLiteral(R"search({"data":[
+            {"id":201,"name":"MrCrayfish's Gun Mod","slug":"mrcrayfish-gun-mod","downloadCount":35029000},
+            {"id":202,"name":"MrCrayfish's Furniture Mod (Legacy)","slug":"mrcrayfish-furniture-legacy","downloadCount":120000000},
+            {"id":203,"name":"MrCrayfish's Furniture Mod: Refurbished","slug":"mrcrayfish-furniture-refurbished","downloadCount":60700000}
+        ]})search");
+        modrinth.searchBody = QByteArrayLiteral(R"({"hits":[
+            {"project_id":"mr-contains","title":"Epic Compat: MrCrayfish's Gun Mod","slug":"epic-compat-mrcrayfish","downloads":21000},
+            {"project_id":"mr-vehicle","title":"MrCrayfish's Vehicle Unofficial","slug":"mrcrayfish-vehicle","downloads":40000},
+            {"project_id":"mr-tools","title":"MrCrayfish's Furniture Mod Tools: Refurbished","slug":"mrcrayfish-tools","downloads":143000}
+        ]})");
+        const auto resultIds = [&] {
+            QStringList ids;
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                const QString id = tree->topLevelItem(i)->data(column, Qt::UserRole).toString();
+                if (!id.isEmpty()) ids.append(id);
+            }
+            return ids;
+        };
+        const QStringList cfOrder{QStringLiteral("202"), QStringLiteral("203"), QStringLiteral("201")};
+        const QStringList mrOrder{QStringLiteral("mr-tools"), QStringLiteral("mr-vehicle"),
+                                  QStringLiteral("mr-contains")};
+        nameEdit->setText(QStringLiteral("mrcray"));
+        for (const auto firstSource : ResourceCatalog::allSources()) {
+            const bool cfFirst = firstSource == ResourceCatalog::Source::CurseForge;
+            api.searchDelayMs = cfFirst ? 0 : 1000;
+            modrinth.searchDelayMs = cfFirst ? 1000 : 0;
+            searchButton->click();
+            const bool firstArrived = pumpUntil([&] { return resultIds().size() >= 3; }, 5000);
+            check(firstArrived && resultIds() == (cfFirst ? cfOrder : mrOrder),
+                  "ZI12 先返回的平台即时显示，按匹配档和下载量排序", resultIds().join(u','));
+            auto *firstRow = firstArrived ? rowForSource(firstSource) : nullptr;
+            if (firstRow) firstRow->setExpanded(true);
+            const bool bothArrived = pumpUntil([&] { return resultIds().size() == 6; }, 5000);
+            check(bothArrived && resultIds() == cfOrder + mrOrder,
+                  "ZI12 两种回包顺序得到相同的六条结果", resultIds().join(u','));
+            check(firstRow && rowForSource(firstSource) == firstRow && firstRow->isExpanded(),
+                  "ZI12 后到结果插入时，保留已有的条目和展开状态");
+        }
     }
 
     // 还回去：产品自己从不写这个键，验证工程也不能给它留在沙盒的 ini 里
