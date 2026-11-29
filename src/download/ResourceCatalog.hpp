@@ -269,7 +269,7 @@ struct SearchResult {
     int offset = 0;
     int limit = 0;
     QList<Hit> hits;
-    QString modSearchText; ///< 模组关键词排序使用的实际查询词（已处理版本前缀和别名）
+    QString searchText; ///< 关键词排序使用的实际查询词（已处理版本前缀和别名）
 };
 
 /// 搜索请求的地址。`limit` 由调用方定（界面上是一页 20 条，`offset` 用于"加载更多"）。

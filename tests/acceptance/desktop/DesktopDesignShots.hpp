@@ -1917,7 +1917,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         prompt->box()->buttonAt(1)->click();
                     if (shot.page == QStringLiteral("i184:failed"))
                         QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection,
-                                                  Q_ARG(QString, QStringLiteral("登录代码已过期，请重新登录。")));
+                                                  Q_ARG(QString, QCoreApplication::translate("AuthManager", "登录代码已过期，请重新登录。")));  // 英文样张也取译文
                 }
                 // 卡片淡入走完再拍。
                 QEventLoop loop;
