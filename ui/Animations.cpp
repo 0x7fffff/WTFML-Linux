@@ -412,7 +412,14 @@ private:
 struct StepRun {
     QPointer<QVariantAnimation> animation;
     QElapsedTimer clock;
+    qint64 manualStart = 0;
 };
+
+/// 只给测试：手动时钟（`Anim::setManualClockForTest`）。开着时步进器不自己触发，
+/// 由 `Anim::advanceForTest` 推时间并逐个采样，逐帧断言不再受机器负载影响。
+bool g_manualClock = false;
+qint64 g_manualNow = 0;
+QList<QPair<QPointer<QTimer>, std::function<void()>>> g_manualRuns;
 
 /**
  * 跑一发进度动画，每一帧交给 `apply()` 去摆那个效果 / 那块幕布上的几个数。
@@ -492,14 +499,14 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
     stepper->setObjectName(QLatin1String(kStepperName));
     stepper->setTimerType(Qt::PreciseTimer);
     stepper->setInterval(stepMs);
-    QObject::connect(stepper, &QTimer::timeout, owner, [state, stepper, finishLater]() {
+    const auto tick = [state, stepper, finishLater]() {
         QVariantAnimation *animation = state->animation.data();
         if (animation == nullptr) {
             stepper->stop();
             stepper->deleteLater();
             return;
         }
-        const qint64 elapsed = state->clock.elapsed();
+        const qint64 elapsed = g_manualClock ? g_manualNow - state->manualStart : state->clock.elapsed();
         const int duration = animation->duration();
         const int current = int(qMin(elapsed, qint64(duration)));
         animation->setCurrentTime(current);
@@ -510,8 +517,16 @@ void runProgress(QObject *owner, QWidget *repaintTarget, qreal from, qreal to, i
         stepper->deleteLater();
         finishLater();
         animation->deleteLater();
-    });
+    };
+    QObject::connect(stepper, &QTimer::timeout, owner, tick);
     state->clock.start();
+    if (g_manualClock) {
+        // 定时器照样起（被同一 owner 上的下一发停掉时据 isActive 作废），但间隔长到不会自己触发。
+        state->manualStart = g_manualNow;
+        g_manualRuns.append({QPointer<QTimer>(stepper), tick});
+        stepper->start(3600 * 1000);
+        return;
+    }
     stepper->start();
 }
 
@@ -1404,6 +1419,23 @@ bool enabled() {
 
 void setEnabled(bool on) {
     g_enabled = on;
+}
+
+void setManualClockForTest(bool on) {
+    g_manualClock = on;
+    g_manualNow = 0;
+    g_manualRuns.clear();
+}
+
+void advanceForTest(int ms) {
+    g_manualNow += ms;
+    const auto runs = g_manualRuns;
+    for (const auto &run : runs)
+        if (run.first != nullptr && run.first->isActive()) run.second();
+    g_manualRuns.removeIf([](const auto &run) { return run.first == nullptr || !run.first->isActive(); });
+    // 跑完一段的收尾挂在 0 ms 定时器上（见 runProgress），接下一段要在这里让它落地。
+    QCoreApplication::sendPostedEvents();
+    QCoreApplication::processEvents();
 }
 
 bool installPressAnimation(QApplication &app) {
