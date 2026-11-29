@@ -130,6 +130,7 @@ class InstanceSettingsDialog;
 // 「账号与皮肤」那个对话框（多账号 + 换皮肤披风）。这里**只按指针**持有它，所以
 // 前置声明就够 —— 它在 MainWindow 的构造函数之后才懒建（第一次点那个入口才建）。
 class AccountSkinDialog;
+class MicrosoftLoginPrompt;
 // 「资源详情」那一整页（下载页点一个模组进去看的那一页）。同上：只按指针持有，
 // 懒建（第一次点开才建）。
 class ResourceDetailPage;
@@ -3048,6 +3049,8 @@ private:
     // setupAccountSkinDialog()）。它是 this 的子对象、也没开 WA_DeleteOnClose，所以关掉
     // 之后指针照样有效 —— 再点一次是把它 show 回来，不是重建。
     AccountSkinDialog *m_accountSkinDialog = nullptr;
+    /// 微软登录那张卡片（#184），第一次收到设备代码时建。
+    MicrosoftLoginPrompt *m_loginPrompt = nullptr;
     /// 换披风是一秒内连点就重复发请求的重灾区：短时间只放一次。
     QElapsedTimer m_lastCapeAction;
     QString m_capeTokenRefreshUuid;

@@ -432,6 +432,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceGroupDelegate.cpp
     ${REPO_ROOT}/ui/OverlayHost.cpp
     ${REPO_ROOT}/ui/InlineMessage.cpp
+    ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
     ${REPO_ROOT}/ui/SkinViewer.cpp
     # 顶上那条自己画的标题栏 + 外框挂件：
     # MainWindowUI.cpp 直接 new 它们两个，少了这两行会在链接那一步报
