@@ -5,6 +5,7 @@
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
 int UiUiRefreshCheck(QApplication &app) {
@@ -318,6 +319,12 @@ int UiUiRefreshCheck(QApplication &app) {
             longItem.state = TaskCenter::State::Running;
             longItem.capabilities.cancel = true;
             longTasks << longItem;
+            TaskCenter::Item doneItem = longItem;  // 同一份长说明，已结束那一档
+            doneItem.key = QStringLiteral("longDone");
+            doneItem.state = TaskCenter::State::Succeeded;
+            doneItem.capabilities.cancel = false;
+            doneItem.finishedAt = QDateTime::currentDateTime();
+            longTasks << doneItem;
             TaskCenterPanel longPanel(nullptr, [&longTasks] { return longTasks; }, {},
                                       {}, nullptr, true);
             longPanel.setRowActionHandler(
@@ -329,11 +336,27 @@ int UiUiRefreshCheck(QApplication &app) {
                 longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
             auto *longCancel = longPanel.findChild<QPushButton *>(
                 MainWindowUI::taskCenterPanelRowCancelName(0));
-            auto *preview = longPanel.findChild<QLabel *>(MainWindowUI::taskCenterPanelRowDetailName(0));
-            expect(preview && preview->wordWrap() && preview->text() == summary &&
-                       preview->toolTip() == longItem.detail && preview->height() > preview->fontMetrics().height() &&
-                       preview->height() <= 3 * preview->fontMetrics().lineSpacing(),
-                   "long task details have a wrapped, bounded preview and preserve the full report");
+            // 行号 → 那一行的说明（按 key 认行，不假定进行中 / 已结束谁排前面）。
+            const auto previewOf = [&longPanel](const QString &key) -> QLabel * {
+                for (int i = 0; i < 4; ++i) {
+                    QWidget *row = longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(i));
+                    if (row != nullptr && row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key)
+                        return longPanel.findChild<QLabel *>(MainWindowUI::taskCenterPanelRowDetailName(i));
+                }
+                return nullptr;
+            };
+            // 进行中：固定两行高，放不下省略号收尾、全文进悬停提示（说明一直在变，行高不能跟着伸缩）。
+            auto *preview = previewOf(QStringLiteral("long"));
+            expect(preview && preview->height() == 2 * preview->fontMetrics().lineSpacing() &&
+                       preview->text().startsWith(summary) && preview->toolTip().startsWith(summary),
+                   "running task details take a fixed two-line preview and keep the full report in the tooltip");
+            // 已结束：说明不会再变，保持最多折三行的预览。
+            auto *donePreview = previewOf(QStringLiteral("longDone"));
+            expect(donePreview && donePreview->wordWrap() && donePreview->text() == summary &&
+                       donePreview->toolTip() == doneItem.detail &&
+                       donePreview->height() > donePreview->fontMetrics().height() &&
+                       donePreview->height() <= 3 * donePreview->fontMetrics().lineSpacing(),
+                   "finished task details keep a wrapped, bounded preview and preserve the full report");
             auto *list = longPanel.findChild<QScrollArea *>(QStringLiteral("taskCenterTaskList"));
             expect(longRow && longCancel && list && list->viewport(),
                    "long task name still shows the row and its cancel button");
@@ -524,10 +547,20 @@ int UiUiRefreshCheck(QApplication &app) {
             QWidget *page = host->openPage(QStringLiteral("任务工具栏测试"));
             expect(page != nullptr, "header actions can be attached to an open page");
             if (page) {
+                auto *crumb = host->findChild<QLabel *>(OverlayHost::overlayTitleLabelName())->parentWidget();
+                expect(crumb->height() == 30, "page without header widget keeps the 30px breadcrumb row");
                 host->setPageHeaderWidget(panel.headerActions());
                 expect(panel.headerActions()->parentWidget() != &panel, "task toolbar occupies the page title row");
+                app.processEvents();
+                for (QWidget *control : {static_cast<QWidget *>(filter), static_cast<QWidget *>(search),
+                                         static_cast<QWidget *>(clear)}) {
+                    expect(control && control->height() == 36 && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
+                               control->mapTo(crumb, QPoint(0, 0)).y() + control->height() <= crumb->height(),
+                           "36px header control fits inside the breadcrumb row");
+                }
                 host->closeOverlay();
                 expect(panel.headerActions()->parentWidget() == &panel, "closing the page returns toolbar ownership safely");
+                expect(crumb->height() == 30, "breadcrumb row returns to 30px once the header widget leaves");
             }
         }
         Anim::setEnabled(true);
@@ -741,6 +774,55 @@ int UiUiRefreshCheck(QApplication &app) {
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
             settle();
         }
+        // T46.1 / T46.2：主页隐藏时改实例带数量（增 / 减，各连改两次），回到主页后卡宽与可见时一致。
+        {
+            const auto items = [&quick](int count) {
+                QList<MainWindowUI::HomeQuickItem> list;
+                for (int i = 0; i < count; ++i) {
+                    auto item = quick;
+                    item.key = QStringLiteral("count-%1").arg(i);
+                    list.append(item);
+                }
+                return list;
+            };
+            const auto setCount = [&](int count) {
+                ui.setHomeQuickRows({quick}, items(count), items(count));
+                settle();
+            };
+            const auto widths = [&](MainWindowUI::HomeQuickMode mode) {
+                ui.setHomeQuickMode(mode);
+                settle();
+                auto *section = home->findChild<QWidget *>(mode == MainWindowUI::HomeQuickMode::Favorite
+                    ? QStringLiteral("homeFavoriteSection") : QStringLiteral("homeQuickRecentSection"));
+                QList<int> result;
+                for (auto *card : section->findChildren<QPushButton *>(
+                         QRegularExpression(QStringLiteral("^homeQuickCard_count-"))))
+                    result.append(card->width());
+                return result;
+            };
+            setCount(2);
+            const QList<int> two = widths(MainWindowUI::HomeQuickMode::Recent);
+            setCount(4);
+            const QList<int> four = widths(MainWindowUI::HomeQuickMode::Recent);
+            const auto changeWhileHidden = [&](int from, int via, int to) {
+                setCount(from);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                settle();
+                setCount(via);
+                setCount(to);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+                settle();
+            };
+            changeWhileHidden(2, 3, 4);
+            expect(four.size() == 4 && widths(MainWindowUI::HomeQuickMode::Recent) == four && widths(MainWindowUI::HomeQuickMode::Favorite) == four,
+                   "T46.1 strip cards keep the visible-state width after the count grows while home is hidden");
+            changeWhileHidden(4, 3, 2);
+            expect(two.size() == 2 && widths(MainWindowUI::HomeQuickMode::Recent) == two && widths(MainWindowUI::HomeQuickMode::Favorite) == two,
+                   "T46.2 strip cards keep the visible-state width after the count shrinks while home is hidden");
+            ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
+            settle();
+        }
         {
             auto *toggle = home->findChild<QPushButton *>(QStringLiteral("homeQuickToggle"));
             auto *cards = home->findChild<QWidget *>(QStringLiteral("homeQuickCards"));
@@ -818,6 +900,8 @@ int UiUiRefreshCheck(QApplication &app) {
                 QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
                 app.sendEvent(row, &press);
                 app.sendEvent(row, &release);
+                // 行点击要等这一轮事件派发完才关面板（回调里会析构这一行）。
+                QApplication::processEvents();
             }
             const auto *detail = preview.findChild<QLabel *>(MainWindowUI::taskDetailTitleName());
             expect(preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) &&
@@ -833,10 +917,86 @@ int UiUiRefreshCheck(QApplication &app) {
                "task center open starts a bounded content transition");
         auto *curtain = preview.findChild<QWidget *>(QStringLiteral("wtfmlLayoutCurtain"));
         expect(curtain && curtain->testAttribute(Qt::WA_TransparentForMouseEvents) &&
-                   curtain->geometry() == ui.getTabWidget()->geometry(),
-               "task center transition excludes top navigation and bottom bar and does not intercept input");
+                   curtain->geometry() == ui.overlay()->parentWidget()->rect(),
+               "task center transition covers the full window surface for seamless backdrop fade without intercepting input");
         expect(curtain && curtain->parentWidget()->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly).last()==curtain,
                "task center opening snapshot is stacked above the page overlay");
+        // 打开 / 收起任务中心中间帧：整窗背景一起过渡，内容区上边界与左边界内外两侧亮度不出现 L 形阶跃。
+        {
+            const auto sampleRowGray = [](const QImage &img, int x0, int x1, int y) {
+                const qreal dpr = qMax(qreal(1.0), img.devicePixelRatio());
+                const int py = qBound(0, qRound(y * dpr), img.height() - 1);
+                const int px0 = qBound(0, qRound(x0 * dpr), img.width() - 1);
+                const int px1 = qBound(px0, qRound(x1 * dpr), img.width() - 1);
+                double sum = 0.0;
+                int count = 0;
+                for (int px = px0; px <= px1; ++px) {
+                    sum += qGray(img.pixel(px, py));
+                    ++count;
+                }
+                return count > 0 ? sum / count : 0.0;
+            };
+            const auto sampleColGray = [](const QImage &img, int x, int y0, int y1) {
+                const qreal dpr = qMax(qreal(1.0), img.devicePixelRatio());
+                const int px = qBound(0, qRound(x * dpr), img.width() - 1);
+                const int py0 = qBound(0, qRound(y0 * dpr), img.height() - 1);
+                const int py1 = qBound(py0, qRound(y1 * dpr), img.height() - 1);
+                double sum = 0.0;
+                int count = 0;
+                for (int py = py0; py <= py1; ++py) {
+                    sum += qGray(img.pixel(px, py));
+                    ++count;
+                }
+                return count > 0 ? sum / count : 0.0;
+            };
+            const auto checkMidFrameContinuity = [&](const char *label) {
+                QEventLoop waitReady;
+                QTimer::singleShot(35, &waitReady, &QEventLoop::quit);
+                waitReady.exec();
+                auto *activeCurtain = preview.findChild<QWidget *>(QStringLiteral("wtfmlLayoutCurtain"));
+                auto anims = activeCurtain ? activeCurtain->findChildren<QVariantAnimation *>()
+                                           : QList<QVariantAnimation *>();
+                if (!anims.isEmpty()) {
+                    anims.first()->setCurrentTime(anims.first()->duration() / 2);
+                    if (activeCurtain) activeCurtain->repaint();
+                }
+                const QImage mid = preview.grab().toImage();
+                const QRect tabRect(ui.getTabWidget()->mapTo(&preview, QPoint(0, 0)),
+                                    ui.getTabWidget()->size());
+                const int topX0 = tabRect.left() + tabRect.width() * 35 / 100;
+                const int topX1 = tabRect.left() + tabRect.width() * 55 / 100;
+                const double topOut = sampleRowGray(mid, topX0, topX1, tabRect.top() - 3);
+                const double topIn = sampleRowGray(mid, topX0, topX1, tabRect.top() + 3);
+                const int leftY0 = tabRect.top() + tabRect.height() * 48 / 100;
+                const int leftY1 = tabRect.top() + tabRect.height() * 68 / 100;
+                const double leftOut = sampleColGray(mid, tabRect.left() - 3, leftY0, leftY1);
+                const double leftIn = sampleColGray(mid, tabRect.left() + 3, leftY0, leftY1);
+                const double topDiff = qAbs(topOut - topIn);
+                const double leftDiff = qAbs(leftOut - leftIn);
+                expect(activeCurtain != nullptr && !anims.isEmpty() && topDiff <= 12.0 && leftDiff <= 12.0, label);
+            };
+            checkMidFrameContinuity("task center open mid-frame has no luminance step across top or left content boundary");
+            settle();
+            ui.overlay()->dismiss();
+            checkMidFrameContinuity("task center close mid-frame has no luminance step across top or left content boundary");
+            settle();
+            expect(!preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) && curtainCount() == 0,
+                   "task center closes cleanly after mid-frame boundary check");
+        }
+        // 小提示弹窗打开时，外圈暗纱（overlayScrimVeil）与内容覆盖层同步淡入。
+        {
+            if (QWidget *prompt = ui.overlay()->openPrompt(true, false)) {
+                Q_UNUSED(prompt);
+                auto *veil = preview.findChild<QWidget *>(QStringLiteral("overlayScrimVeil"));
+                expect(veil != nullptr && veil->isVisible() && veil->graphicsEffect() != nullptr &&
+                           ui.overlay()->graphicsEffect() != nullptr,
+                       "small prompt fades outer scrim veil together with the overlay content");
+                ui.overlay()->closeOverlay();
+                settle();
+            }
+        }
+        ui.getTaskSummaryButton()->click();
+        ActivityPopover::openAllIn(ui.getTaskSummaryButton()->window());
         ui.getTaskSummaryButton()->click();
         settle();
         expect(!preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) && curtainCount() == 0,

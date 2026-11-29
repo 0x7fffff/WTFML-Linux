@@ -34,6 +34,27 @@ class LauncherSettings;
 /// 一个家 —— 实现和那段最细的注释在 FolderManager.cpp。
 bool removeTreeWithoutFollowingLinks(const QString &path);
 
+// ---- UUID 工作区（`<固定根>/<uuid>/`，同级 `<uuid>.lock`）----
+// 加载器隔离工作区和升级核心暂存都是这个形状，删除与过期回收只走下面这几个函数。
+
+/// 过期工作区的回收阈值（30 分钟）。
+constexpr qint64 kStaleWorkDirMs = 30LL * 60 * 1000;
+
+/// 目录名是否为无花括号的标准 UUID（`QUuid::WithoutBraces`）。
+bool isUuidDirName(const QString &name);
+
+/// @p workDir 是否为 @p baseRoot 的直接子目录、名字是 UUID，且两者都不是链接。
+bool isSafeWorkDir(const QString &baseRoot, const QString &workDir);
+
+/// 只删通过 isSafeWorkDir() 的目录；目录本就不存在返回 true。调用方须持有它的 `<uuid>.lock`。
+bool removeWorkDirSafely(const QString &baseRoot, const QString &workDir);
+
+/// @p path 这棵树超过 @p maxAgeMs 没有任何改动。不顺着链接走，拿不到时间不算过期。
+bool workDirIsStale(const QString &path, qint64 maxAgeMs = kStaleWorkDirMs);
+
+/// 回收 @p baseRoot 下拿得到锁且已过期的 UUID 工作区，返回删掉的个数。
+int cleanupStaleWorkDirs(const QString &baseRoot, qint64 maxAgeMs = kStaleWorkDirMs);
+
 /// 把 @p path **移进 Windows 回收站**（文件、目录、整棵树都行），移不进去就**失败返回
 /// false**，绝不"删不动就干脆永久删掉"。@p error 失败时写一句可以直接弹给用户的话；可以传空。
 ///

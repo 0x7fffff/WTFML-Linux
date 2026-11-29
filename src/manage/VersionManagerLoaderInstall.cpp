@@ -32,17 +32,17 @@
 #include "VersionManager.hpp"
 #include "VersionManagerInternals.hpp"
 
-#include <QDateTime>
 #include <QDebug>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QIODevice>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QLockFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -51,14 +51,15 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringList>
-#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 
 #include "../download/InstallerFailure.hpp"
 #include "../download/LegacyForgeInstall.hpp"
 #include "../download/LoaderMeta.hpp"
+#include "../download/LocalFileReuse.hpp"
 #include "../download/ResourceCatalog.hpp"
+#include "../launcher/LibraryRules.hpp"
 #include "../launcher/VersionInheritance.hpp"
 #include "../net/HttpClient.hpp"
 #include "../settings/GlobalJavaSettings.hpp"
@@ -366,6 +367,14 @@ VersionManager::LoaderVersionParse VersionManager::parseLoaderVersions(
 void VersionManager::installLoaderVersion(const QString &gameVersion, LoaderKind kind,
                                          const QString &javaPath,
                                          const QString &pinnedLoaderVersion) {
+    startLoaderInstall(gameVersion, kind, javaPath, pinnedLoaderVersion, QString(), QString(), true);
+}
+
+void VersionManager::startLoaderInstall(const QString &gameVersion, LoaderKind kind,
+                                        const QString &javaPath,
+                                        const QString &pinnedLoaderVersion,
+                                        const QString &targetId, const QString &targetDir,
+                                        bool writeMetaOnFinish) {
     if (m_loaderInstall.active()) {
         qWarning() << "A loader install is already running, refusing to start another.";
         emit loaderInstallMessage(tr("已有加载器正在安装，请待其结束后再试。"));
@@ -388,7 +397,11 @@ void VersionManager::installLoaderVersion(const QString &gameVersion, LoaderKind
         return;
     }
 
+    cleanupLoaderWorkDir();
     m_loaderInstall.reset();
+    m_installerSourceOverrideSet = false;
+    m_installerSourceSwitched = false;
+    m_installerClasspathAddon.clear();
     if (installerProcess) {
         installerProcess->setProperty("wtfmlCertificateRetried", false);
         // 卡死重起只给一次（见 kInstallerStallTimeoutMs）；这两个计数每次新安装都从零开始。
@@ -399,6 +412,9 @@ void VersionManager::installLoaderVersion(const QString &gameVersion, LoaderKind
     m_loaderInstall.gameVersion = gameVersion;
     m_loaderInstall.loaderName = loaderDisplayName(kind);
     m_loaderInstall.javaPath = javaPath;
+    m_loaderInstall.targetId = targetId;
+    m_loaderInstall.targetDir = targetDir;
+    m_loaderInstall.writeMetaOnFinish = writeMetaOnFinish;
     // 界面那一格可能是三种东西（见 LoaderMeta::loaderRequestFromChoice）：一个具体版本号、
     // `@latest` / `@stable` 两个频道键、或者空串（没挑过）。在这里**一次**解码成
     // （要钉的版本号 / 按哪一档挑），后面几条路都只读那两个字段，不再回头看那个字符串 ——
@@ -615,10 +631,9 @@ void VersionManager::onFabricProfileReply(QNetworkReply *reply, const QString &j
     }
     const QString id = check.id;
 
-    // 落盘由 downloadVersion() 做（它写的正是 versionJsons 里这一份，原样、不合并）。
-    versionJsons[id] = profile;
+    // profile 仅保留在内存，后续与原版 json 扁平合并后直接写入目标实例目录，不再落盘 versions/<loaderId>/。
+    m_loaderInstall.loaderJson = profile;
     m_loaderInstall.loaderId = id;
-    // 这一步在"原版已经装好"时**直接起加载器那个批次**，而这里还在网络回复的槽里。
     deferLoaderStep(LoaderInstall::Phase::FetchingProfile,
                     [this] { startParentOrLoaderFiles(); });
 }
@@ -626,21 +641,85 @@ void VersionManager::onFabricProfileReply(QNetworkReply *reply, const QString &j
 void VersionManager::startParentOrLoaderFiles() {
     const QString parent = m_loaderInstall.gameVersion;
     emit loaderInstallMessage(
-        tr("正在安装原版 %1 的客户端 JAR、运行库和资源…").arg(parent));
+        tr("正在准备原版 %1 的客户端 JAR、运行库和资源…").arg(parent));
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingParentJson;
     fetchVersionDetails(parent);
 }
 
-void VersionManager::startLoaderFiles() {
-    const QString id = m_loaderInstall.loaderId;
-    if (id.isEmpty() || !versionJsons.contains(id)) {
-        failLoaderInstall(tr("%1 的 profile 未就绪，安装中止。").arg(m_loaderInstall.loaderName));
+void VersionManager::startFlatCoreBatch(const QJsonObject &vanillaJson,
+                                        const QJsonObject &loaderJson, const QString &targetId,
+                                        const QString &targetDir, const QString &clientJarPath) {
+    if (downloadManager->isBusy()) {
+        failLoaderInstall(tr("已有下载任务正在进行，请待其结束后再试。"));
+        return;
+    }
+    const QString checkDir = targetDir.isEmpty() ? AppPaths::minecraftDir() : targetDir;
+    const QString storageProblem = StorageAvailability::unavailableReason(checkDir);
+    if (!storageProblem.isEmpty()) {
+        failLoaderInstall(tr("目标磁盘当前不可用，本次未下载任何文件：\n%1").arg(storageProblem));
+        return;
+    }
+    if (!QDir().mkpath(QFileInfo(clientJarPath).absolutePath())) {
+        failLoaderInstall(tr("无法创建目标目录 %1。").arg(QFileInfo(clientJarPath).absolutePath()));
+        return;
+    }
+
+    const QJsonObject effectiveJson =
+        loaderJson.isEmpty()
+            ? vanillaJson
+            : VersionInheritance::flatten(loaderJson, vanillaJson, targetId,
+                                          m_loaderInstall.gameVersion);
+
+    // 本机已有同 SHA-1 的客户端 JAR 时先复制一份到目标位置（不用硬链接），下载器校验后直接跳过。
+    reuseLocalClientJarByCopy(vanillaJson, clientJarPath, downloadManager->reuseSourceFolders());
+
+    m_currentVersionDownloading = targetId.isEmpty() ? m_loaderInstall.reportId() : targetId;
+    beginOwnBatch();
+    registerVersionFiles(effectiveJson, m_loaderInstall.gameVersion, clientJarPath);
+    registerNamedInstanceFiles(targetDir);
+    endOwnBatch();
+}
+
+void VersionManager::startLegacyLoaderLibraryBatch(const QJsonObject &loaderJson) {
+    if (downloadManager->isBusy()) {
+        failLoaderInstall(tr("已有下载任务正在进行，请待其结束后再试。"));
+        return;
+    }
+    const QString storageProblem = StorageAvailability::unavailableReason(AppPaths::libraryDir());
+    if (!storageProblem.isEmpty()) {
+        failLoaderInstall(tr("目标磁盘当前不可用，本次未下载任何文件：\n%1").arg(storageProblem));
         return;
     }
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingLoaderFiles;
-    emit loaderInstallMessage(tr("正在下载 %1 %2 的 Maven 依赖…")
+    emit loaderInstallMessage(tr("正在下载 %1 %2 的运行库…")
                                   .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion));
-    downloadVersion(id, AppPaths::versionDir(id));
+    m_currentVersionDownloading = m_loaderInstall.reportId();
+    beginOwnBatch();
+    const QList<Library> libraries = downloadManager->extractLibraries(loaderJson);
+    downloadManager->downloadLibraries(libraries, AppPaths::libraryDir());
+    endOwnBatch();
+}
+
+bool VersionManager::writeFlattenedLoaderJson(const QJsonObject &loaderJson, QString *errorOut) {
+    const QString targetId = m_loaderInstall.effectiveTargetId();
+    const QString targetDir = m_loaderInstall.effectiveTargetDir();
+    if (targetId.isEmpty() || targetDir.isEmpty()) {
+        if (errorOut != nullptr) {
+            *errorOut = tr("未确定目标实例目录，无法保存版本清单。");
+        }
+        return false;
+    }
+    const QJsonObject flatJson = VersionInheritance::flatten(
+        loaderJson, m_loaderInstall.vanillaJson, targetId, m_loaderInstall.gameVersion);
+    if (!writeVersionJson(targetId, targetDir, flatJson, errorOut)) {
+        return false;
+    }
+    if (QDir::cleanPath(targetDir).compare(QDir::cleanPath(AppPaths::versionDir(targetId)),
+                                           Qt::CaseInsensitive) == 0) {
+        versionJsons[targetId] = flatJson;
+        mergedVersionJsons.remove(targetId);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -905,44 +984,37 @@ QStringList VersionManager::forgeInstallerArguments(const QString &installerPath
     return args;
 }
 
+bool VersionManager::switchInstallerSource() {
+    // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
+    if (m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
+        m_loaderInstall.kind == LoaderKind::OptiFine) {
+        return false;
+    }
+    m_installerSourceSwitched = true;
+    m_installerSourceOverrideSet = true;
+    m_installerUseMirrorSource = !m_installerCurrentSourceIsMirror;
+    if (installerProcess != nullptr) {
+        installerProcess->setProperty("wtfmlStallRestartPending", false);
+    }
+    emit loaderInstallMessage(
+        m_installerUseMirrorSource
+            ? tr("安装器的下载源没有响应，改用镜像源重试…")
+            : tr("安装器的镜像源没有响应，改用官方源重试…"));
+    return true;
+}
+
 void VersionManager::runInstaller() {
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
-    // 往哪个目录装：Forge/NeoForge 直接装进真游戏目录（它们的安装器认 `--installClient`
-    // 给的那个目录）；OptiFine 装进**我们自己建的一个临时目录**，因为它的安装器参数整个
-    // 丢掉、只从 APPDATA 算（见 LoaderMeta.hpp 里 OptiFine 那一节）。
-    //
-    // NOTE: 换 APPDATA 这一招**只在 Windows 上成立**。安装器是按 os.name 分支算游戏目录的：
-    // Windows 走 `%APPDATA%/.minecraft`，Linux 走 `user.home/.minecraft` —— 后者改
-    // 环境变量根本改不动（Java 是从系统里取的，不是从环境变量里读的），于是它会跑到
-    // 用户真实的 ~/.minecraft 里去动手。那种平台上宁可不装，也不能这么干。
-    QString targetDir = AppPaths::minecraftDir();
+// NOTE: OptiFine 靠换 APPDATA 指向隔离工作区，这一招**只在 Windows 上成立**。安装器按
+// os.name 分支算游戏目录：Windows 走 `%APPDATA%/.minecraft`，Linux 走 `user.home/.minecraft`
+// —— 后者改环境变量改不动，它会跑到用户真实的 ~/.minecraft 里动手。那种平台上宁可不装。
+#ifndef Q_OS_WIN
     if (optifine) {
-#ifdef Q_OS_WIN
-        QString error;
-        if (!prepareOptifineWorkDir(&error)) {
-            failLoaderInstall(error);
-            return;
-        }
-        targetDir = optifineWorkMinecraftDir();
-#else
         failLoaderInstall(tr("OptiFine 的安装器需要 Windows 的 APPDATA 目录，当前平台暂不支持此安装方式。"));
         return;
+    }
 #endif
-    }
-
-    bool created = false;
-    QString error;
-    if (!ensureLauncherProfiles(targetDir, &created, &error)) {
-        failLoaderInstall(error);
-        return;
-    }
-    // OptiFine 那一份是补给我们自己的临时目录的（每次装必然是新建），用户没必要知道。
-    if (created && !optifine) {
-        emit loaderInstallMessage(
-            tr("正在创建 %2 安装器所需的 %1，仅写入安装所需的内容。")
-                .arg(LoaderMeta::launcherProfilesFileName(), m_loaderInstall.loaderName));
-    }
 
     const QString program = m_loaderInstall.javaPath.isEmpty() ? QStringLiteral("java")
                                                                : m_loaderInstall.javaPath;
@@ -972,13 +1044,14 @@ void VersionManager::runInstaller() {
                 });
         installerTimer = new QTimer(this);
         installerTimer->setInterval(kInstallerTickMs);
+        installerTimer->setTimerType(Qt::PreciseTimer);
         connect(installerTimer, &QTimer::timeout, this, &VersionManager::onInstallerTick);
     }
 
-    // 这一次用的 Java 和目录存成成员：探完 `--help` 之后还要用同一份起真正的安装（见
-    // probeInstallerOptions / startInstallerProcess）。
+    // 这一次用的 Java 存成成员：探完 `--help` 之后还要用同一份起真正的安装。
+    // 隔离工作区在确认要跑外部安装器时（startInstallerProcess）统一建立，老 Forge 走自装不会建工作区。
     m_installerProgram = program;
-    m_installerTargetDir = targetDir;
+    m_installerTargetDir.clear();
     m_installerOptions = InstallerOptions();
 
     // 先探一次安装器的命令行开关（只有 Forge/NeoForge 探：OptiFine 那个入口是类名，
@@ -992,7 +1065,7 @@ void VersionManager::runInstaller() {
 
 void VersionManager::probeInstallerOptions() {
     m_probeOutput.clear();
-    m_installerStartedAt = QDateTime::currentMSecsSinceEpoch();
+    m_installerClock.start();
     // phase 要在 start() **之前**设：进程起不来时 errorOccurred 会回来，那条路要靠
     // phase 认出"这次是探针"（见 onInstallerError）。
     m_loaderInstall.phase = LoaderInstall::Phase::ProbingInstallerOptions;
@@ -1008,7 +1081,7 @@ void VersionManager::probeInstallerOptions() {
     // 里写一个 `<jar 名>.log`，扔在缓存目录里比扔进用户的游戏目录干净。
     installerProcess->setWorkingDirectory(
         QFileInfo(m_loaderInstall.installerPath).absolutePath());
-    installerProcess->setProperty("wtfmlLastOutputMs", QDateTime::currentMSecsSinceEpoch());
+    installerProcess->setProperty("wtfmlLastOutputMs", 0);
     installerProcess->start();
     installerTimer->start();
 }
@@ -1047,7 +1120,98 @@ void VersionManager::onProbeFinished(int exitCode, bool crashed) {
         downloadManager->mirrorPreferred()) {
         emit loaderInstallMessage(tr("安装器不支持 --mirror，将从官方源下载其依赖。启动器负责的下载仍使用当前镜像。"));
     }
-    startInstallerProcess();
+    if (!prefetchNeoForgeInstallerLibraries()) startInstallerProcess();
+}
+
+bool VersionManager::prefetchNeoForgeInstallerLibraries() {
+    if (m_loaderInstall.kind != LoaderKind::NeoForge || m_loaderInstall.triedInstallerLibraryPrefetch)
+        return false;
+    m_loaderInstall.triedInstallerLibraryPrefetch = true;
+
+    const auto readProfile = [this](const QString &name) {
+        QByteArray contents;
+        if (ZipUtil::readEntry(m_loaderInstall.installerPath, name, &contents) != ZipUtil::EntryStatus::Ok)
+            return QJsonObject();
+        return QJsonDocument::fromJson(contents).object();
+    };
+    const auto installProfile = readProfile(QStringLiteral("install_profile.json"));
+    const auto launchProfile = readProfile(QStringLiteral("version.json"));
+    if (installProfile.value("minecraft").toString() != m_loaderInstall.gameVersion ||
+        !LoaderMeta::checkInstallerResult(launchProfile, m_loaderInstall.gameVersion, m_loaderInstall.loaderId).ok())
+        return false;
+
+    static const QRegularExpression sha1Pattern(QStringLiteral("^[0-9a-fA-F]{40}$"));
+    const QUrl repository(LoaderMeta::neoForgeMavenRoot());
+    QMap<QString, Library> libraries;
+    for (const auto &profile : {installProfile, launchProfile}) {
+        for (const auto &library : downloadManager->extractLibraries(profile)) {
+            const QUrl url(library.url);
+            if (url.scheme() != repository.scheme() || url.host() != repository.host() ||
+                url.port() != -1 || !url.userInfo().isEmpty() || !url.path().startsWith(repository.path()) ||
+                !sha1Pattern.match(library.sha1).hasMatch() || library.size <= 0)
+                continue;
+            const QString pathKey = library.path.toCaseFolded();
+            const auto previous = libraries.constFind(pathKey);
+            if (previous != libraries.constEnd() &&
+                (previous->size != library.size ||
+                 previous->sha1.compare(library.sha1, Qt::CaseInsensitive) != 0)) return false;
+            libraries.insert(pathKey, library);
+        }
+    }
+
+    // NeoForge 安装器在跑 processor 时会自己请求 Mojang 的映射表。那条 Java
+    // HttpURLConnection 这条链在日志里会 SSL 握手断掉，官方和镜像的 Maven 库却都正常。
+    // 安装器优先从自己的 classpath 里找 `maven/minecraft/<版本>/client_mappings.txt`，
+    // 所以把同一份官方映射按 SHA-1 和字节数预取到旁路目录，启动时接到 classpath 上。
+    const QJsonObject mappingObject = getVersionJson(m_loaderInstall.gameVersion)
+                                          .value(QStringLiteral("downloads"))
+                                          .toObject()
+                                          .value(QStringLiteral("client_mappings"))
+                                          .toObject();
+    const QUrl mappingUrl(mappingObject.value(QStringLiteral("url")).toString());
+    const QString mappingSha1 = mappingObject.value(QStringLiteral("sha1")).toString();
+    const qint64 mappingSize =
+        mappingObject.value(QStringLiteral("size")).toVariant().toLongLong();
+    const bool mappingsUsable =
+        LoaderMeta::isSafeVersionId(m_loaderInstall.gameVersion) &&
+        mappingUrl.scheme() == QLatin1String("https") &&
+        mappingUrl.host() == QLatin1String("piston-data.mojang.com") &&
+        sha1Pattern.match(mappingSha1).hasMatch() && mappingSize > 0;
+    if (mappingsUsable) {
+        m_installerClasspathAddon = AppPaths::installerCacheDir() +
+                                    QStringLiteral("/neoforge-mappings-") +
+                                    m_loaderInstall.gameVersion;
+        const QString mappingPath =
+            QDir(m_installerClasspathAddon)
+                .filePath(QStringLiteral("maven/minecraft/") + m_loaderInstall.gameVersion +
+                          QStringLiteral("/client_mappings.txt"));
+        if (!QDir().mkpath(QFileInfo(mappingPath).absolutePath())) return false;
+        beginOwnBatch();
+        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
+        m_installerClock.start();
+        installerTimer->start();
+        downloadManager->downloadFile(mappingUrl.toString(), mappingPath, mappingSha1.toLower(),
+                                      mappingSize, VerifyMode::SizeAndSha1);
+    }
+    if (libraries.isEmpty() && !mappingsUsable) return false;
+
+    emit loaderInstallMessage(tr("正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…")
+                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
+    if (!mappingsUsable) {
+        beginOwnBatch();
+        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
+        m_installerClock.start();
+        installerTimer->start();
+    }
+    const QString libraryRoot = AppPaths::libraryDir();
+    for (const auto &library : libraries) {
+        const QString primary = downloadManager->endpoint(library.url);
+        const QString fallback = primary != library.url ? library.url : DownloadManager::mirrorUrl(library.url);
+        downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
+                                      library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
+    }
+    endOwnBatch();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,8 +1231,15 @@ void VersionManager::startLegacySelfInstall() {
         tr("%1 %2 安装器仅提供图形客户端安装入口。启动器将根据 JAR 中的 install_profile.json 安装客户端文件。")
             .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion));
 
-    // 先取原版那份 json。它有两个用处：安装说明里那些"没有 url、但原版自己已经带着"的库
-    // 要靠它认出来（认出来就不用下重），以及"这份版本基于哪个原版"要和它核对一遍。
+    if (!m_loaderInstall.vanillaJson.isEmpty()) {
+        m_loaderInstall.phase = LoaderInstall::Phase::WritingLegacyProfile;
+        deferLoaderStep(LoaderInstall::Phase::WritingLegacyProfile,
+                        [this] { writeLegacyProfile(m_loaderInstall.vanillaJson); });
+        return;
+    }
+    // 原版 json 有两个用处：安装说明里那些"没有 url、但原版自己已经带着"的库要靠它认出来
+    //（认出来就不用重下），以及"这份版本基于哪个原版"要和它核对一遍。
+    // 兜底：若内存中没有原版 json，再拉一次。
     m_loaderInstall.phase = LoaderInstall::Phase::WaitingParentJson;
     fetchVersionDetails(m_loaderInstall.gameVersion);
 }
@@ -1179,37 +1350,37 @@ void VersionManager::writeLegacyProfile(const QJsonObject &parentJson) {
         }
     }
 
-    // 版本 json 落盘（id 是**我们的**那个，见 LegacyForgeInstall.hpp 里那条 NOTE）。
-    if (!writeVersionJson(m_loaderInstall.loaderId, AppPaths::versionDir(m_loaderInstall.loaderId),
-                          plan.versionJson, &error)) {
-        failWithProblem(error);
-        return;
-    }
-    // 内存里那份也要摆好：下一步 startLoaderFiles() 走的就是它（它只认 versionJsons 里那张
-    // 表，不是盘上那份）。
-    versionJsons[m_loaderInstall.loaderId] = plan.versionJson;
+    // 仅在内存中保存老 Forge profile，不向 versions/<loaderId>/ 落盘；
+    // 原版客户端与资源已在 WaitingParentBefore 阶段就绪，此处只补齐加载器自身运行库，
+    // 下完后与 vanillaJson 扁平合并写入目标目录。
+    m_loaderInstall.loaderJson = plan.versionJson;
 
     emit loaderInstallMessage(
-        tr("已保存 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐原版 %5 及加载器的运行库…")
+        tr("已解析 %1 %2 的版本清单（%3 项运行库，其中 %4 项由原版提供）。正在补齐加载器运行库…")
             .arg(m_loaderInstall.loaderName, m_loaderInstall.loaderVersion)
             .arg(plan.versionJson.value(QStringLiteral("libraries")).toArray().size())
-            .arg(plan.droppedFromParent)
-            .arg(m_loaderInstall.gameVersion));
+            .arg(plan.droppedFromParent));
 
     // 切换批次时从下一轮事件循环开始，避开当前元数据回调。
-    const QString parent = m_loaderInstall.gameVersion;
-    m_loaderInstall.phase = LoaderInstall::Phase::WaitingParentFiles;
-    deferLoaderStep(LoaderInstall::Phase::WaitingParentFiles, [this, parent] {
-        downloadVersion(parent, AppPaths::versionDir(parent));
+    m_loaderInstall.phase = LoaderInstall::Phase::WaitingLoaderFiles;
+    deferLoaderStep(LoaderInstall::Phase::WaitingLoaderFiles, [this] {
+        startLegacyLoaderLibraryBatch(m_loaderInstall.loaderJson);
     });
 }
 
 void VersionManager::startInstallerProcess() {
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
+    QString workError;
+    if (!prepareLoaderWorkDir(&workError)) {
+        failLoaderInstall(workError);
+        return;
+    }
+    m_installerTargetDir = loaderWorkMinecraftDir();
+
     m_installerOutput.clear();
     m_installerTicks = 0;
-    m_installerStartedAt = QDateTime::currentMSecsSinceEpoch();
+    m_installerClock.start();
 
     // phase 要在 start() **之前**设：进程起不来时 errorOccurred 会回来，那条路要靠
     // phase 认出"这次是安装器的事"。
@@ -1243,8 +1414,8 @@ void VersionManager::startInstallerProcess() {
         // 而且**一个参数都不用给**（版本号它自己从自己那份 jar 里读）。
         // * -Djava.awt.headless=true 是**必须**的：它出错时会弹一个框等人点，不设这个的话
         // 进程永不退出，只能等我们那个半小时的超时把它杀掉。
-        // * APPDATA 指到临时目录：它只认这一个地方，命令行里给目录它看都不看。
-        env.insert(QStringLiteral("APPDATA"), optifineWorkRoot());
+        // * APPDATA 指到隔离工作区根目录：它只认这一个地方，命令行里给目录它看都不看。
+        env.insert(QStringLiteral("APPDATA"), loaderWorkRoot());
         installerProcess->setArguments({QStringLiteral("-Djava.awt.headless=true"),
                                         QStringLiteral("-cp"), m_loaderInstall.installerPath,
                                         QStringLiteral("optifine.Installer")});
@@ -1255,18 +1426,34 @@ void VersionManager::startInstallerProcess() {
         // 拨到它那边去 —— 降级的判据是"这条链子慢到 10 秒给不出 64 KB"，和走的是哪条
         // 路由无关（maven 那一支实测快，但真慢起来也不该硬塞）。
         // 但**官方模式不是"不给 --mirror"**：不给它就会去 creeperhost（见函数里那条 ★）。
+        m_installerCurrentSourceIsMirror = m_installerSourceOverrideSet
+                                               ? m_installerUseMirrorSource
+                                               : downloadManager->mirrorPreferred();
         const QString mavenRoot =
-            downloadManager->mirrorPreferred()
+            m_installerCurrentSourceIsMirror
                 ? DownloadManager::mirrorMavenRootUrl()
                 : (m_loaderInstall.kind == LoaderKind::NeoForge ? LoaderMeta::neoForgeMavenRoot()
                                                                 : LoaderMeta::forgeMavenRoot());
-        installerProcess->setArguments(forgeInstallerArguments(
+        QStringList arguments = forgeInstallerArguments(
             m_loaderInstall.installerPath, m_installerTargetDir, mavenRoot,
-            m_installerOptions.supportsMirror));
+            m_installerOptions.supportsMirror);
+        // `-jar` 只能带一个归档；装上映射旁路时改用 `-cp`，让安装器按它自己的
+        // `Downloader.LOCAL` 只读查找本项目预取的那份映射，避免 Java 再直连 Mojang。
+        if (m_loaderInstall.kind == LoaderKind::NeoForge &&
+            !m_installerClasspathAddon.isEmpty() && arguments.size() >= 4 &&
+            arguments.at(0) == QLatin1String("-jar")) {
+            QStringList classpathArguments{
+                QStringLiteral("-cp"),
+                m_loaderInstall.installerPath + QDir::listSeparator() + m_installerClasspathAddon,
+                QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
+            classpathArguments.append(arguments.mid(4));
+            arguments = classpathArguments;
+        }
+        installerProcess->setArguments(arguments);
     }
     installerProcess->setProcessEnvironment(env);
     installerProcess->setWorkingDirectory(m_installerTargetDir);
-    installerProcess->setProperty("wtfmlLastOutputMs", QDateTime::currentMSecsSinceEpoch());
+    installerProcess->setProperty("wtfmlLastOutputMs", 0);
     installerProcess->start();
     installerTimer->start();
 }
@@ -1287,8 +1474,7 @@ void VersionManager::onInstallerOutput() {
     const QByteArray standardError = installerProcess->readAllStandardError();
     if (!standardOutput.isEmpty() || !standardError.isEmpty()) {
         // 卡死看门狗（onInstallerTick）就问这一个时刻：有字节出来 = 它还活着。
-        installerProcess->setProperty("wtfmlLastOutputMs",
-                                      QDateTime::currentMSecsSinceEpoch());
+        installerProcess->setProperty("wtfmlLastOutputMs", m_installerClock.elapsed());
     }
     *sink += standardOutput;
     *sink += standardError;
@@ -1309,9 +1495,18 @@ QString VersionManager::installerLastOutputLine() const {
 }
 
 void VersionManager::onInstallerTick() {
+    const qint64 elapsed = m_installerClock.elapsed();
+    if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
+        if (elapsed >= kNeoForgeAttemptTimeoutMs) {
+            installerTimer->stop();
+            cancelOwnBatch();
+            failLoaderInstall(tr("NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。")
+                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
+        }
+        return;
+    }
     if (m_loaderInstall.phase == LoaderInstall::Phase::ProbingInstallerOptions) {
-        const qint64 probeElapsed = QDateTime::currentMSecsSinceEpoch() - m_installerStartedAt;
-        if (probeElapsed >= kInstallerProbeTimeoutMs) {
+        if (elapsed >= kInstallerProbeTimeoutMs) {
             // 探针挂住了（它本该打一段帮助就退出）：杀掉它，**不报错** —— finished 那一路会
             // 把结论落成"宁可信其有"然后接着跑真正的安装（见 onProbeFinished）。
             qWarning() << "Installer option probe timed out, going with permissive defaults";
@@ -1322,28 +1517,37 @@ void VersionManager::onInstallerTick() {
     if (m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) {
         return;
     }
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 elapsed = now - m_installerStartedAt;
+    if (m_loaderInstall.kind == LoaderKind::NeoForge && elapsed >= kNeoForgeAttemptTimeoutMs) {
+        if (switchInstallerSource()) {
+            installerProcess->setProperty("wtfmlStallRestarts", 1);
+            installerProcess->setProperty("wtfmlStallRestartPending", true);
+            installerTimer->stop();
+            installerProcess->kill();
+            return;
+        }
+        abortInstaller(tr("NeoForge 安装器达到 %1 秒上限，已停止。已下载的依赖会保留。\n最后输出：%2")
+                           .arg(kNeoForgeAttemptTimeoutMs / 1000)
+                           .arg(installerLastOutputLine()));
+        return;
+    }
 
     // 先看"还活不活"，再看"跑了多久"：前者是真正的卡死（死连接），后者只是慢。
     const qint64 lastOutput = installerProcess->property("wtfmlLastOutputMs").toLongLong();
-    const qint64 silentMs = lastOutput > 0 ? now - lastOutput : 0;
+    const qint64 silentMs = elapsed - lastOutput;
     if (silentMs >= kInstallerStallTimeoutMs) {
         const QString last = installerLastOutputLine();
         const int restarts = installerProcess->property("wtfmlStallRestarts").toInt();
-        if (restarts < 1) {
+        // 卡住的第一反应不是原样重起，而是换一条下载源；老安装器没有 --mirror 时
+        // 仍保留原来的“同源重起一次”，两条源都不动才结束。
+        if (restarts < 1 && (switchInstallerSource() || !m_installerOptions.supportsMirror)) {
             installerProcess->setProperty("wtfmlStallRestarts", restarts + 1);
             installerProcess->setProperty("wtfmlStallRestartPending", true);
             qWarning() << "Installer produced no output for" << silentMs / 1000
-                       << "seconds; restarting it once. Last line:" << last;
-            emit loaderInstallMessage(
-                tr("%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…")
-                    .arg(m_loaderInstall.loaderName)
-                    .arg(silentMs / 1000));
+                       << "seconds; switching source and restarting once. Last line:" << last;
             installerTimer->stop();
             installerProcess->kill();
         } else {
-            abortInstaller(tr("%1 安装器重试后仍连续 %2 秒未输出，已停止安装。\n最后输出：%3\n请检查网络后重试。若仍失败，可提供安装日志。")
+            abortInstaller(tr("%1 安装器连续 %2 秒未输出，切换下载源后仍未完成，已停止安装。\n最后输出：%3\n请检查网络后重试。若仍失败，可提供安装日志。")
                                .arg(m_loaderInstall.loaderName)
                                .arg(silentMs / 1000)
                                .arg(last));
@@ -1352,6 +1556,14 @@ void VersionManager::onInstallerTick() {
     }
 
     if (elapsed >= kInstallerTimeoutMs) {
+        if (switchInstallerSource()) {
+            // 和卡死重启走同一条收尾：kill 之后由 finished 统一排下一趟。
+            installerProcess->setProperty("wtfmlStallRestarts", 1);
+            installerProcess->setProperty("wtfmlStallRestartPending", true);
+            installerTimer->stop();
+            installerProcess->kill();
+            return;
+        }
         abortInstaller(tr("%1 的安装器运行超过 %2 分钟，已停止。\n安装器的最后一条输出：%3\n网络连接超时。请稍后重试，或在反复失败时导出日志。")
                            .arg(m_loaderInstall.loaderName)
                            .arg(elapsed / 60000)
@@ -1432,7 +1644,7 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
             installerTimer->stop();
         }
         onInstallerOutput();  // 被杀之前最后那点输出也读干净
-        deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { runInstaller(); });
+        deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { startInstallerProcess(); });
         return;
     }
     if (installerTimer != nullptr) {
@@ -1445,8 +1657,14 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
 
     // 一些旧 Forge 安装器遇到过期 Java 证书仍返回 0；只有没有成功产物时才恢复。
     // 仅更换本次安装器 JVM，不修改全局/实例游戏 Java，不关闭 TLS 校验，最多恢复一次。
+    const QString workMcDir = loaderWorkMinecraftDir();
+    const QString id = m_loaderInstall.loaderId;
+    const QString producedJsonPath =
+        id.isEmpty() ? QString()
+                     : workMcDir + QStringLiteral("/versions/") + id + QLatin1Char('/') + id +
+                           QStringLiteral(".json");
     const bool badCertificate = InstallerFailure::certificateFailure(m_installerOutput);
-    const bool missingProfile = !QFileInfo::exists(InstanceFiles::jsonPath(m_loaderInstall.loaderId));
+    const bool missingProfile = producedJsonPath.isEmpty() || !QFileInfo::exists(producedJsonPath);
     if (!crashed && badCertificate && (exitCode != 0 || missingProfile)) {
         QString replacement, reason;
         if (!installerProcess->property("wtfmlCertificateRetried").toBool() &&
@@ -1470,6 +1688,11 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
         return;
     }
     if (exitCode != 0) {
+        // 安装器自己退出 1 也可能是它那条下载源已经坏了；和卡死一样，给另一条源一次机会。
+        if (switchInstallerSource()) {
+            deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { startInstallerProcess(); });
+            return;
+        }
         failLoaderInstall(tr("%1 %2 安装失败，安装器退出码为 %3。\n安装器的最后一条输出：\n%4")
                               .arg(name, version)
                               .arg(exitCode)
@@ -1477,25 +1700,18 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
         return;
     }
 
-    // OptiFine 的版本目录**叫什么名字我们算不出来**（安装器按自己那份 jar 里的版本号拼的），
-    // 所以它那一套是"先去临时目录里认、核对、搬回来"，出口和下面这段一样：成功就接着补
-    // 原版，失败就收尾。核对仍然做，只是搬到了 adoptOptifineProducts() 里 —— 而且那一步
-    // 做到"核对通过"之前，用户的游戏目录里一个字节都不会多。
+    // OptiFine 的版本目录由安装器命名，统一在 adoptOptifineProducts() 中识别、校验、同步库并扁平落盘。
     if (m_loaderInstall.kind == LoaderKind::OptiFine) {
         adoptOptifineProducts();
         return;
     }
 
-    // 退出码 0 **还不算**装好：核对它真的把那份 json 放在我们算出来的目录里、而且那份
-    // json 认的父版本就是我们打算装的那个。Forge 哪天改了目录名约定的话，这两条里至少
-    // 有一条会亮 —— 报出来的是"装是装了、但不在预期的地方"，而不是静默把 wtfml.meta
-    // 写到一个不存在的 id 上。
-    const QString id = m_loaderInstall.loaderId;
-    const QJsonObject produced = readVersionJsonAt(InstanceFiles::jsonPath(id));
+    // 退出码 0 仍须在隔离工作区内核对产物 JSON，再同步 libraries 并扁平落盘到目标目录。
+    const QJsonObject produced = readVersionJsonAt(producedJsonPath);
     if (produced.isEmpty()) {
-        failLoaderInstall(tr("%1 %2 的安装器已运行结束（退出码 0），但 %3 中未出现 %4，无法定位安装目录。"
+        failLoaderInstall(tr("%1 %2 的安装器已运行结束（退出码 0），但工作区 %3 中未出现 %4，无法定位安装产物。"
                              "\n其最后输出：\n%5")
-                              .arg(name, version, AppPaths::versionDir(id),
+                              .arg(name, version, workMcDir + QStringLiteral("/versions/") + id,
                                    id + QStringLiteral(".json"),
                                    installerOutputTail(m_installerOutput)));
         return;
@@ -1513,7 +1729,21 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
         return;
     }
 
-    finishLoaderInstall(true, tr("%1 %2 安装完成（%3）。").arg(name, version, id));
+    const QString workLibs = workMcDir + QStringLiteral("/libraries");
+    if (QDir(workLibs).exists() && !syncLibrariesInto(workLibs, AppPaths::libraryDir())) {
+        failLoaderInstall(tr("无法将 %1 %2 生成的运行库同步至共享目录（%3），安装已取消。")
+                              .arg(name, version, AppPaths::libraryDir()));
+        return;
+    }
+
+    QString writeError;
+    if (!writeFlattenedLoaderJson(produced, &writeError)) {
+        failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3").arg(name, version, writeError));
+        return;
+    }
+
+    finishLoaderInstall(true, tr("%1 %2 安装完成（%3）。")
+                                  .arg(name, version, m_loaderInstall.effectiveTargetId()));
 }
 
 // ---------------------------------------------------------------------------
@@ -1731,74 +1961,173 @@ void VersionManager::prepareInstallerParent() {
     startParentOrLoaderFiles();
 }
 
-QString VersionManager::optifineWorkRoot() const {
-    return optifineWorkDir != nullptr ? optifineWorkDir->path() : QString();
+QString VersionManager::loaderWorkRoot() const { return m_loaderWorkDir; }
+
+QString VersionManager::loaderWorkMinecraftDir() const {
+    return m_loaderWorkDir.isEmpty() ? QString() : m_loaderWorkDir + QStringLiteral("/.minecraft");
 }
 
-QString VersionManager::optifineWorkMinecraftDir() const {
-    return optifineWorkRoot() + QStringLiteral("/.minecraft");
-}
-
-void VersionManager::cleanupOptifineWorkDir() {
-    if (optifineWorkDir == nullptr) {
-        return;
+QString VersionManager::loaderStagingClientJarPath() const {
+    const QString targetId = m_loaderInstall.effectiveTargetId();
+    const QString targetDir = m_loaderInstall.effectiveTargetDir();
+    if (!targetId.isEmpty() && !targetDir.isEmpty()) {
+        return targetDir + QLatin1Char('/') + targetId + QStringLiteral(".jar");
     }
-    // 递归删。那底下全是我们自己刚建的东西（见 .hpp 里那个成员的 NOTE），所以这是安全的
-    // —— 换来的正是"真游戏目录一个字节都不删"。
-    //
-    // NOTE: 删不掉（比如子进程还占着文件）也不报错、不当失败：最坏的结果是系统临时目录里
-    // 多留一份几 MB 的假 .minecraft，不值得为这个去打扰用户。
-    if (!optifineWorkDir->remove()) {
-        qWarning() << "Could not remove the OptiFine work dir" << optifineWorkDir->path();
-    }
-    delete optifineWorkDir;
-    optifineWorkDir = nullptr;
+    return m_loaderWorkDir.isEmpty() ? QString() : m_loaderWorkDir + QStringLiteral("/client.jar");
 }
 
-bool VersionManager::prepareOptifineWorkDir(QString *errorOut) {
-    // 先清一次：正常路径下不该有残留（两条终态都会清），这里是保险 —— 万一将来某条新加的
-    // 失败路径漏了清，下一次安装不该装进一个脏目录里。
-    cleanupOptifineWorkDir();
+void VersionManager::cleanupLoaderWorkDir() {
+    // NOTE: 删不掉（比如子进程还占着文件）只记一条警告、不当安装失败。
+    const QString dir = m_loaderWorkDir;
+    m_loaderWorkDir.clear();
+    m_loaderInstall.workDir.clear();
+    if (!dir.isEmpty()) {
+        if (!removeWorkDirSafely(AppPaths::loaderWorkRootDir(), dir)) {
+            qWarning() << "Could not remove loader work dir" << dir;
+        }
+    }
+    if (m_loaderWorkLock) {
+        m_loaderWorkLock->unlock();
+        m_loaderWorkLock.reset();
+    }
+}
 
-    optifineWorkDir =
-        new QTemporaryDir(QDir::tempPath() + QStringLiteral("/wtfml-optifine-XXXXXX"));
-    if (!optifineWorkDir->isValid()) {
+bool VersionManager::prepareLoaderWorkDir(QString *errorOut) {
+    const QString baseRoot = AppPaths::loaderWorkRootDir();
+    cleanupStaleWorkDirs(baseRoot);
+
+    const QFileInfo baseInfo(baseRoot);
+    if (baseInfo.isSymLink() || baseInfo.isJunction()) {
         if (errorOut != nullptr) {
-            *errorOut = tr("无法创建临时工作目录（%1）。%2 安装器需要可用的 APPDATA 路径。")
-                            .arg(optifineWorkDir->errorString(), m_loaderInstall.loaderName);
+            *errorOut = tr("工作区根目录 %1 是链接，拒绝创建安装器工作区。")
+                            .arg(QDir::toNativeSeparators(baseRoot));
+        }
+        return false;
+    }
+    if (!QDir().mkpath(baseRoot)) {
+        if (errorOut != nullptr) {
+            *errorOut = tr("无法创建安装器工作区根目录 %1。")
+                            .arg(QDir::toNativeSeparators(baseRoot));
         }
         return false;
     }
 
-    // 搬运安装器要的两样**输入**：原版的版本 json 和客户端 jar。它把那份 jar 原样抄进新
-    // 版本目录当"这个版本的客户端 jar"（不往里写补丁），所以它得先在盘上、还得叫那个名字
-    // —— 安装器是按 `versions/<原版>/<原版>.jar` 这个约定去找的。
+    if (m_loaderWorkDir.isEmpty() || !QFileInfo(m_loaderWorkDir).isDir()) {
+        const QString uuid = newInstanceId();
+        auto lock = std::make_unique<QLockFile>(baseRoot + QLatin1Char('/') + uuid +
+                                                QStringLiteral(".lock"));
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock()) {
+            if (errorOut != nullptr) {
+                *errorOut = tr("无法锁定安装器工作区 %1。").arg(uuid);
+            }
+            return false;
+        }
+        const QString dir = baseRoot + QLatin1Char('/') + uuid;
+        if (!QDir().mkpath(dir)) {
+            lock->unlock();
+            if (errorOut != nullptr) {
+                *errorOut = tr("无法创建安装器工作区 %1。").arg(QDir::toNativeSeparators(dir));
+            }
+            return false;
+        }
+        m_loaderWorkDir = dir;
+        m_loaderWorkLock = std::move(lock);
+        m_loaderInstall.workDir = dir;
+    }
+
+    const QString workMc = loaderWorkMinecraftDir();
+    if (!ensureLauncherProfiles(workMc, nullptr, errorOut)) {
+        return false;
+    }
+
     const QString parent = m_loaderInstall.gameVersion;
-    const QString destDir = optifineWorkMinecraftDir() + QStringLiteral("/versions/") + parent;
-    if (!QDir().mkpath(destDir)) {
+    const QString destVersionDir = workMc + QStringLiteral("/versions/") + parent;
+    if (!QDir().mkpath(destVersionDir) || !QDir().mkpath(workMc + QStringLiteral("/libraries"))) {
         if (errorOut != nullptr) {
-            *errorOut = tr("无法创建临时版本目录 versions/%1（%2）。").arg(parent, destDir);
+            *errorOut = tr("无法创建隔离工作区目录 versions/%1。").arg(parent);
         }
         return false;
     }
 
-    const QString jsonFrom = InstanceFiles::jsonPath(parent);
-    const QString jarFrom = InstanceFiles::jarPath(parent);
-    if (!QFile::exists(jsonFrom) || !QFile::exists(jarFrom)) {
+    if (m_loaderInstall.vanillaJson.isEmpty()) {
         if (errorOut != nullptr) {
-            *errorOut = tr("原版 %1 的文件不完整（安装器需要将 %2 / %3 复制到临时目录），未安装。")
-                            .arg(parent, jsonFrom, jarFrom);
+            *errorOut = tr("缺少原版 %1 的版本清单，无法准备安装器工作区。").arg(parent);
         }
         return false;
     }
-    if (!QFile::copy(jsonFrom, destDir + QLatin1Char('/') + parent + QStringLiteral(".json")) ||
-        !QFile::copy(jarFrom, destDir + QLatin1Char('/') + parent + QStringLiteral(".jar"))) {
+    if (!writeVersionJson(parent, destVersionDir, m_loaderInstall.vanillaJson, errorOut)) {
+        return false;
+    }
+
+    // 安装器要的两样**输入**是原版的版本 json 和客户端 jar。OptiFine 把那份 jar 原样抄进新
+    // 版本目录当"这个版本的客户端 jar"，安装器按 `versions/<原版>/<原版>.jar` 这个约定去找。
+    const QString srcJar = loaderStagingClientJarPath();
+    const QString destJar = destVersionDir + QLatin1Char('/') + parent + QStringLiteral(".jar");
+    if (srcJar.isEmpty() || !QFileInfo(srcJar).isFile()) {
         if (errorOut != nullptr) {
-            *errorOut = tr("复制原版 %1 的版本 json / 客户端 jar 到临时目录失败，未安装。")
-                            .arg(parent);
+            *errorOut = tr("原版 %1 的客户端 JAR 未就绪，无法启动安装器。").arg(parent);
         }
         return false;
     }
+    if (!QFileInfo::exists(destJar)) {
+        QString matErr;
+        if (LocalFileReuse::materialize(srcJar, destJar, QString(), false, nullptr,
+                                        /*allowHardLink=*/true, &matErr) ==
+            LocalFileReuse::Method::None) {
+            if (errorOut != nullptr) {
+                *errorOut = tr("准备隔离工作区客户端 JAR 失败：%1").arg(matErr);
+            }
+            return false;
+        }
+    }
+
+    // 仅对 install_profile.json / version.json / 原版 json 中带 SHA-1 的不可变运行库做同卷硬链接
+    // （跨卷自动退回复制，绝不使用 junction），让安装器复用已有共享库且不污染共享目录。
+    if (m_loaderInstall.kind != LoaderKind::OptiFine && !m_loaderInstall.installerPath.isEmpty()) {
+        QList<QJsonArray> libArrays;
+        libArrays.append(m_loaderInstall.vanillaJson.value(QStringLiteral("libraries")).toArray());
+        for (const QString &entry :
+             {QStringLiteral("install_profile.json"), QStringLiteral("version.json")}) {
+            QByteArray bytes;
+            if (ZipUtil::readEntry(m_loaderInstall.installerPath, entry, &bytes, nullptr,
+                                   QString(), 16LL * 1024 * 1024) == ZipUtil::EntryStatus::Ok) {
+                const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+                if (doc.isObject()) {
+                    libArrays.append(doc.object().value(QStringLiteral("libraries")).toArray());
+                }
+            }
+        }
+        const QString sharedLibRoot = AppPaths::libraryDir();
+        const QString workLibRoot = workMc + QStringLiteral("/libraries");
+        for (const QJsonArray &libs : libArrays) {
+            for (const QJsonValue &val : libs) {
+                const LibraryRules::Artifact artifact = LibraryRules::artifactFor(val.toObject());
+                if (!artifact.hasPath() || artifact.sha1.isEmpty()) {
+                    continue;
+                }
+                const QString workPath = workLibRoot + QLatin1Char('/') + artifact.path;
+                if (QFileInfo::exists(workPath)) {
+                    continue;
+                }
+                const QString sharedPath = sharedLibRoot + QLatin1Char('/') + artifact.path;
+                const QFileInfo sharedInfo(sharedPath);
+                if (!sharedInfo.exists() || !sharedInfo.isFile() || sharedInfo.isSymLink() ||
+                    sharedInfo.isJunction()) {
+                    continue;
+                }
+                if (artifact.size > 0 && sharedInfo.size() != artifact.size) {
+                    continue;
+                }
+                if (fileSha1Hex(sharedPath).compare(artifact.sha1, Qt::CaseInsensitive) != 0) {
+                    continue;
+                }
+                LocalFileReuse::materialize(sharedPath, workPath, QString(), false, nullptr,
+                                            /*allowHardLink=*/true);
+            }
+        }
+    }
+
     return true;
 }
 
@@ -1807,10 +2136,10 @@ void VersionManager::adoptOptifineProducts() {
     const QString version = m_loaderInstall.loaderVersion;
     const QString prefix = m_loaderInstall.gameVersion + QStringLiteral("-OptiFine_");
 
-    // 1. 认它装到哪去了。那个临时目录是全新的，我们只往里放了一份**原版**，所以
-    // `versions/` 底下除了原版之外多出来的**那一个**目录就是它装的。多了、少了都不猜
-    // —— 猜错就是把 wtfml.meta 写到一个不存在的 id 上。
-    const QString versionsRoot = optifineWorkMinecraftDir() + QStringLiteral("/versions");
+    // 1. 认它装到哪去了。隔离工作区里我们只放了一份原版，所以 versions/ 底下多出来的
+    // 那一个目录就是安装器生成的。
+    const QString workMcDir = loaderWorkMinecraftDir();
+    const QString versionsRoot = workMcDir + QStringLiteral("/versions");
     QString id;
     const QFileInfoList entries =
         QDir(versionsRoot).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
@@ -1819,7 +2148,7 @@ void VersionManager::adoptOptifineProducts() {
             continue;  // 我们自己放进去的原版
         }
         if (!id.isEmpty()) {
-            failLoaderInstall(tr("%1 安装器在临时目录生成多个版本（%2、%3），无法确定安装目标。\n最后输出：\n%4")
+            failLoaderInstall(tr("%1 安装器在工作区生成多个版本（%2、%3），无法确定安装目标。\n最后输出：\n%4")
                                   .arg(name, id, entry.fileName(),
                                        installerOutputTail(m_installerOutput)));
             return;
@@ -1827,24 +2156,21 @@ void VersionManager::adoptOptifineProducts() {
         id = entry.fileName();
     }
     if (id.isEmpty()) {
-        failLoaderInstall(tr("%1 %2 的安装器已结束（退出码 0），但临时目录中未新增版本目录，无法定位安装目录。\n安装器输出：\n%3")
+        failLoaderInstall(tr("%1 %2 的安装器已结束（退出码 0），但工作区中未新增版本目录，无法定位安装产物。\n安装器输出：\n%3")
                               .arg(name, version, installerOutputTail(m_installerOutput)));
         return;
     }
 
-    // 2. 名字得能当目录名（它来自安装器，我们拿它拼路径），而且得是 `<原版>-OptiFine_<版本>`
-    // 这个形状 —— 那是它自己拼目录名的约定，对不上就说明装的不是我们要的那个原版。
+    // 2. 核对目录名格式。
     if (!LoaderMeta::isSafeVersionId(id) || !id.startsWith(prefix)) {
         failLoaderInstall(tr("%1 %2 的安装器生成了「%3」，不符合「%4…」的命名格式，未将其识别为已安装版本。")
                               .arg(name, version, id, prefix));
         return;
     }
 
-    // 3. 核对那份 json。**从临时目录读**（不经过内存缓存 —— 走缓存就等于拿一份跟这次安装
-    // 无关的东西去核对）。NOTE: checkInstallerResult() 的 id 那一半在这里是**退化的**
-    // （id 就是我们刚从盘上认出来的那个，必然相等），真正在查的是 inheritsFrom 是不是
-    // 我们选的那个原版、以及 id 能当目录名 —— 上面那两步已经把这两条查过了。
-    const QJsonObject produced = readVersionJsonAt(optifineWorkMinecraftDir() +
+    // 3. 核对工作区里的版本 json。
+    // 从工作区直接读盘，不经过内存缓存（缓存里的东西和这次安装无关）。
+    const QJsonObject produced = readVersionJsonAt(workMcDir +
                                                    QStringLiteral("/versions/") + id +
                                                    QLatin1Char('/') + id +
                                                    QStringLiteral(".json"));
@@ -1866,66 +2192,78 @@ void VersionManager::adoptOptifineProducts() {
         return;
     }
 
-    // 4. 搬回真游戏目录。**先核对、后搬**：上面任何一条不过，用户的游戏目录里一个字节都
-    // 不会多出来 —— 这正是"对着临时目录装"换来的东西。
-    // NOTE: 那句话管的是**核对**。搬回**中途**失败是另一回事：先搬成的那一半会留着、
-    // 不自动回滚（下面两条失败文案各自说清了留下的是什么），而两样东西都是 maven
-    // 式带版本号的子目录（`libraries/optifine/OptiFine/<版本>/…`），所以留下的
-    // 那半份不会影响别的 OptiFine 版本。
-    //
-    // 两样都要搬，而且**先搬库、后搬版本目录**：
-    // * 那份 json 里的两个库既没有 `url` 也没有 `downloads`，只能从本机那份
-    // `libraries/` 里满足。只搬版本目录会得到一个启动就 NoClassDefFound 的版本。
-    // * 顺序是刻意的：版本目录一出现，这个版本在启动器的版本列表里就"存在"了。库先搬
-    // 的话，中途失败留下的是一份谁都看不见的库；反过来留下的会是一个半成品版本。
-    const QString tmpLibs = optifineWorkMinecraftDir() + QStringLiteral("/libraries/optifine");
-    if (!QDir(tmpLibs).exists()) {
-        failLoaderInstall(tr("%1 %2 生成的版本目录缺少其库（临时目录中无 %3），此类版本启动时会报找不到类，未安装。")
-                              .arg(name, version, tmpLibs));
+    // 4. 先校验并同步运行库回共享 libraries/（不同覆盖、相同跳过、永不删除）。
+    // **先核对、后搬**：上面任何一条不过，共享目录和实例目录里一个字节都不会多出来。
+    // 而且**先搬库、后写版本 json**：那份 json 里的两个库既没有 `url` 也没有 `downloads`，
+    // 只能从本机 `libraries/` 里满足。版本 json 一落盘这个版本就"存在"了，库先搬的话，
+    // 中途失败留下的只是一份谁都看不见的库。
+    const QString tmpOptifineLibs = workMcDir + QStringLiteral("/libraries/optifine");
+    if (!QDir(tmpOptifineLibs).exists()) {
+        failLoaderInstall(tr("%1 %2 生成的版本缺少运行库（工作区中无 %3），无法启动，未安装。")
+                              .arg(name, version, tmpOptifineLibs));
         return;
     }
-    if (!copyTreeInto(tmpLibs, AppPaths::libraryDir() + QStringLiteral("/optifine"))) {
-        failLoaderInstall(tr("无法将 %1 %2 的库（libraries/optifine/）移至游戏目录（%3），安装已取消。")
-                              .arg(name, version, AppPaths::libraryDir() + QStringLiteral("/optifine")));
-        return;
-    }
-    if (!copyTreeInto(QDir(versionsRoot).absoluteFilePath(id), AppPaths::versionDir(id))) {
-        failLoaderInstall(tr("%1 %2 的库已复制，但版本目录无法移至 %3。请重新安装以补齐文件。")
-                              .arg(name, version, AppPaths::versionDir(id)));
+    if (!syncLibrariesInto(workMcDir + QStringLiteral("/libraries"), AppPaths::libraryDir())) {
+        failLoaderInstall(tr("无法将 %1 %2 的库（libraries/optifine/）同步至游戏目录（%3），安装已取消。")
+                              .arg(name, version, AppPaths::libraryDir()));
         return;
     }
 
-    // 5. 版本号以**盘上那个目录名**为准：目录名是安装器拼的（我们算不出来），而 wtfml.meta
-    // 里记的东西必须和真实装出来的那个版本一致。挑版本时报的那个（从安装器文件名切的）
-    // 正常情况下和它一样。
+    // 5. 确定真实版本号并写入目标目录（扁平 json + 客户端 jar）。
     m_loaderInstall.loaderId = id;
     m_loaderInstall.loaderVersion = id.mid(prefix.size());
 
-    finishLoaderInstall(true, tr("%1 %2 安装完成（%3）。").arg(name, m_loaderInstall.loaderVersion, id));
+    if (m_loaderInstall.targetId.isEmpty()) {
+        const QString stagedJar = m_loaderWorkDir + QStringLiteral("/client.jar");
+        const QString destJar = m_loaderInstall.effectiveTargetDir() + QLatin1Char('/') +
+                                m_loaderInstall.effectiveTargetId() + QStringLiteral(".jar");
+        if (!QDir().mkpath(m_loaderInstall.effectiveTargetDir()) ||
+            !copyFileReplacing(stagedJar, destJar)) {
+            failLoaderInstall(tr("无法将客户端 JAR 写入 %1。").arg(destJar));
+            return;
+        }
+    }
+
+    QString writeError;
+    if (!writeFlattenedLoaderJson(produced, &writeError)) {
+        failLoaderInstall(tr("无法保存 %1 %2 的版本清单：%3").arg(name, version, writeError));
+        return;
+    }
+
+    finishLoaderInstall(true, tr("%1 %2 安装完成（%3）。")
+                                  .arg(name, m_loaderInstall.loaderVersion,
+                                       m_loaderInstall.effectiveTargetId()));
 }
 
 void VersionManager::finishLoaderInstall(bool success, const QString &message) {
-    // 那份临时工作目录（OptiFine 那条路才有）到这里就没人要了：产物已经搬回真游戏目录，
-    // 剩下的只是一份几 MB 的假 .minecraft。成功和失败两条终态都清，不留垃圾。
-    cleanupOptifineWorkDir();
+    // 回收隔离工作区（成功与失败均清）。
+    cleanupLoaderWorkDir();
 
-    // 先把要用的字段取出来：reset() 会把它们清掉，忘了取的表现是消息里那个名字变空的
-    // （不崩，但话就说不清了）。
+    // 先把要用的字段取出来：reset() 会把它们清掉。
     const QString loaderName = m_loaderInstall.loaderName;
     const QString loaderVersion = m_loaderInstall.loaderVersion;
-    const QString loaderId = m_loaderInstall.reportId();
+    const QString targetId = m_loaderInstall.effectiveTargetId();
+    const QString targetDir = m_loaderInstall.effectiveTargetDir();
+    const QString reportId = m_loaderInstall.reportId();
+    const bool writeMeta = m_loaderInstall.writeMetaOnFinish;
 
     if (success) {
-        writeLoaderMeta();
-        // 装出去的这份 json 是**新的**：在这之前读到的任何缓存（合并结果那张表尤其）
-        // 都是旧的，留着会让"刚装好的版本"用回装之前的样子启动。
-        versionJsons.remove(m_loaderInstall.loaderId);
-        mergedVersionJsons.remove(m_loaderInstall.loaderId);
+        if (writeMeta) {
+            writeLoaderMeta();
+        }
+        if (!targetId.isEmpty() &&
+            QDir::cleanPath(targetDir).compare(QDir::cleanPath(AppPaths::versionDir(targetId)),
+                                               Qt::CaseInsensitive) == 0) {
+            // 装出去的这份 json 是**新的**：在这之前读到的任何缓存（合并结果那张表尤其）
+            // 都是旧的，留着会让"刚装好的版本"用回装之前的样子启动。
+            versionJsons.remove(targetId);
+            mergedVersionJsons.remove(targetId);
+        }
     }
 
-    // 这一次安装是**整合包导入的第一步**（不是用户单独要装加载器）：这里不发终态信号 ——
-    // 发了界面会先弹一句"Fabric 已就绪"、按钮中途解禁，而导入那边还有上百个模组要下。
-    // 成功就接着走导入的下一步，失败就把整件事按失败收掉（那句原因正是加载器这边给的）。
+    // 这一次安装是**整合包导入的第一步**：这里不发终态信号 —— 发了界面会先弹一句"已就绪"、
+    // 按钮中途解禁，而导入那边还有上百个模组要下。成功就接着走导入的下一步，失败就把整件事
+    // 按失败收掉（那句原因正是加载器这边给的）。
     if (m_modpackInstall.active() &&
         m_modpackInstall.phase == ModpackInstall::Phase::InstallingLoader) {
         m_loaderInstall.reset();
@@ -1933,20 +2271,16 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
             failModpackImport(tr("%1 安装失败，整合包未导入。%2").arg(loaderName, message));
             return;
         }
-        m_modpackInstall.loaderId = loaderId;
+        m_modpackInstall.loaderId = reportId;
         emit modpackImportMessage(tr("%1 %2 已安装，正在写入实例文件…")
                                       .arg(loaderName, loaderVersion));
-        // 这一步是从"加载器那批文件下完"的信号栈里回来的（allDownloadsFinished 一路同步
-        // 到这儿）：排到下一轮，让它从干净栈上开始。
+        // 排到下一轮：这里可能还在上一批下载的信号栈里。
         deferNextStep([this] { startModpackFiles(); });
         return;
     }
 
-    // 这一次加载器安装是"装一个**带名字的实例**"的第一步：加载器装完不算完，还得写实例
-    // 自己那份薄 json，而终态信号报的该是**用户起的那个名字**（他等的是那个）。
-    //
-    // NOTE: 这一支和上面整合包那一支是**互斥**的（两条入口都会在对方 active 时拒绝开局），
-    // 所以谁先谁后不影响行为；放在后面只是因为整合包那条路多一步。
+    // 这一次加载器安装属于"装一个**带名字的实例**"：终态信号报**用户起的那个名字**
+    //（他等的是那个），由 finishNamedInstance() / failNamedInstance() 发唯一那一个。
     if (m_namedInstance.active() && m_namedInstance.phase == NamedInstance::Phase::WaitingLoader) {
         m_loaderInstall.reset();
         if (!success) {
@@ -1954,31 +2288,37 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
                                   .arg(loaderName, loaderVersion, message));
             return;
         }
-        // 父版本到这一刻才知道是谁（加载器那个目录名是安装器自己拼的）。
-        m_namedInstance.parentId = loaderId;
-        finishNamedInstance(loaderId, tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message));
+        m_namedInstance.parentId = reportId;
+        finishNamedInstance(loaderName, loaderVersion,
+                            tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message));
         return;
     }
 
-    // 收尾：既结束这次安装，也结束这次点击 —— 它是**唯一**的终态。
     m_loaderInstall.reset();
     emit versionDownloadFinished(
-        loaderId, success,
+        reportId, success,
         success ? tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message)
                 : tr("%1 %2 安装失败。%3").arg(loaderName, loaderVersion, message));
 }
 
 void VersionManager::writeLoaderMeta() {
+    const QString targetId = m_loaderInstall.effectiveTargetId();
+    if (targetId.isEmpty()) {
+        return;
+    }
     QJsonObject fields;
     fields[QStringLiteral("realVersion")] = m_loaderInstall.gameVersion;
     fields[QStringLiteral("loaderName")] = m_loaderInstall.loaderName;
     fields[QStringLiteral("loaderVersion")] = m_loaderInstall.loaderVersion;
+    if (instanceId(targetId).isEmpty()) {
+        fields[kInstanceIdField] = newInstanceId();
+    }
 
+    // NOTE: 版本本身已经装好了、能启动 —— 写不进 meta 只是"显示名少一段"，
+    // 所以这不是失败。但也不能不说（用户会发现名字不对）。
     QString error;
-    if (!updateVersionMeta(m_loaderInstall.loaderId, fields, &error)) {
-        // NOTE: 版本本身已经装好了、能启动 —— 写不进 meta 只是"显示名少一段"，
-        // 所以这不是失败，不该把它算进失败里。但也不能不说（用户会发现名字不对）。
-        qWarning() << "Failed to write wtfml.meta for" << m_loaderInstall.loaderId << ":" << error;
+    if (!updateVersionMeta(targetId, fields, &error)) {
+        qWarning() << "Failed to write wtfml.meta for" << targetId << ":" << error;
         emit loaderInstallMessage(tr("安装已完成，但无法保存 wtfml.meta（%1）。显示的版本名称将缺少「%2 %3」。")
                                       .arg(error, m_loaderInstall.loaderName,
                                            m_loaderInstall.loaderVersion));
@@ -1986,14 +2326,10 @@ void VersionManager::writeLoaderMeta() {
 }
 
 void VersionManager::failLoaderInstall(const QString &reason) {
-    // 同上：不管是哪一步失败的，那个临时目录都该消失。
-    cleanupOptifineWorkDir();
+    if (installerTimer != nullptr) installerTimer->stop();
+    // 不管是哪一步失败的，隔离工作区都该回收。
+    cleanupLoaderWorkDir();
 
-    // 那份 profile 还在内存缓存里、磁盘上却没有对应的目录：留着的话 getVersionJson()
-    // 会给出一个"磁盘上并不存在"的合并结果（它先查缓存）。清掉它。
-    if (!m_loaderInstall.loaderId.isEmpty()) {
-        versionJsons.remove(m_loaderInstall.loaderId);
-    }
     const QString reportId = m_loaderInstall.reportId();
     qWarning() << "Loader install failed for" << reportId << ":" << reason;
 

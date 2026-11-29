@@ -721,6 +721,10 @@ void runLoaderInheritanceTests(const QString &sandbox);
 // 不进默认模式。
 void runLoaderInstallTests();
 
+// FA. 安装 Fabric 时一并装 Fabric API（#167，方案 7.2 用例 1–4）：默认版、显示版本号、
+// 转附带文件、实例里已有的检测。夹具 meta/modrinth-versions-fabric-api-1.21.4.json。
+void runFabricApiTests();
+
 // ---------------------------------------------------------------------------
 // loader-install 模式：**联网**真装一次带加载器的版本，装进沙箱。
 //

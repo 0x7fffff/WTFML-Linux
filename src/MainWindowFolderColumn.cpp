@@ -19,6 +19,7 @@
 #include "MainWindow.hpp"
 
 #include "..\ui\MainWindowUI.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/BackupFiles.hpp"
@@ -102,9 +103,17 @@ void MainWindow::updateFolderButtons() {
     // · `m_downloadInFlight`：下载期间换文件夹会把这一批文件写进另一份 .minecraft，
     //   半批在里面半批在外面，比"这次下不了"难查得多（见 setDownloadUiBusy）。
     // · `m_folderSwitchHold`：非下载类长流程举的牌子（见 beginFolderSwitchHold()）。
+    // · 任务队列里还有没收尾的共享下载器任务（#355）：排队的那几件在点击时记下了游戏目录，
+    //   换过去它们开始时只会因「游戏目录已切换」失败；已让位的那件续上时也一样。
     // 以前列表本体是在 setDownloadUiBusy() 里单独 setEnabled 的 —— 那样任何"还没进忙态"
     // 的长流程都留着一个能点的窗口，而且两处各判一次迟早会漏一处。
-    const bool locked = m_downloadInFlight || m_folderSwitchHold > 0;
+    const bool queueLocked = m_downloadQueue != nullptr && m_downloadQueue->pendingCount() > 0;
+    const bool locked = m_downloadInFlight || m_folderSwitchHold > 0 || queueLocked;
+    const QString hint = queueLocked
+                             ? tr("下载队列中还有任务，完成或取消后才能更换游戏目录。")
+                             : QString();
+    m_ui->getFolderList()->setToolTip(hint);
+    m_ui->getAddFolderButton()->setToolTip(hint);
     m_ui->getFolderList()->setEnabled(!locked);
     // NOTE: 「移除」不在这儿管：齿轮菜单里那一项的灰/亮由它自己按"这颗齿轮属于哪一行"
     // 算（见 FolderMenu 里那段 protectedFolder）—— 菜单是照着**哪一行那颗齿轮**弹的，

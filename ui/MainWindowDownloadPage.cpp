@@ -72,7 +72,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
         const QStringList categoryKeys = downloadCategoryKeys();
         const QStringList categoryTexts = downloadCategoryTexts();
 
-        // ---- 页头：标题「下载」+ 说明（当前停在哪一类、那一类能干什么）+ 右上角那颗刷新 ----
+        // ---- 页头：标题「下载」+ 右上角那颗刷新（说明那行各类都收着，见 setDownloadHeaderRow()）----
         fillPageHeader(download.right, downloadPageTitle(),
                        downloadHeaderSubtitle(downloadCategoryGameIndex()));
         downloadHeaderSubtitleLabel = download.right.subtitle;
@@ -596,6 +596,26 @@ void MainWindowUI::setupDownloadGamePage() {
         presetItem->setData(loaderTreeKeyColumn(), rowSubTextRole(),
                             installPresetSummaryText(0));
         loaderTree->insertTopLevelItem(modLoaderNoneIndex(), presetItem);
+    }
+    // 「Fabric API」那一行（#167）：紧贴 Fabric 行下方，图标就是 Fabric 那个织纹。
+    // 建出来先藏着 —— 显隐、第二行小字、行尾 × 全由 InstallPageController::updateLoaderRows() 定。
+    {
+        auto *apiItem = new QTreeWidgetItem();
+        apiItem->setData(loaderTreeKeyColumn(), Qt::UserRole, installFabricApiRowRole());
+        apiItem->setText(loaderTreeKeyColumn(), QStringLiteral("Fabric API"));  // i18n-ignore
+        apiItem->setIcon(loaderTreeKeyColumn(),
+                         QIcon(VersionIcons::loaderMark(0, versionTreeIconSize())));
+        int fabricRow = 0;
+        for (int i = 0; i < loaderTree->topLevelItemCount(); ++i) {
+            if (loaderTree->topLevelItem(i)->data(loaderTreeKeyColumn(), Qt::UserRole).toInt() == 0) {
+                fabricRow = i;
+                break;
+            }
+        }
+        loaderTree->insertTopLevelItem(fabricRow + 1, apiItem);
+        // 藏起来这一步必须在插进树**之后**：还没挂进树时 `setHidden()` 会被丢掉（QTreeWidgetItem
+        // 此时给不出视图），插进去以后它就露着 —— 树按 7 行算高、那一行也在树上。
+        apiItem->setHidden(true);
     }
     // 这棵树的高度**跟着"现在露着几行"变**：五条全收着就是 5 行高，展开一条之后
     // 按露出来的版本数往上长，不封顶、不自己滚（整页只靠 installScroll 那一条）。
@@ -1135,7 +1155,21 @@ void MainWindowUI::setupDownloadResourcePages() {
         typeLayout->addWidget(typeCombo);
         filterBottom->addWidget(typeBox);
 
-        filterBottom->addStretch(1);
+        if (categoryKey == QStringLiteral("datapack")) {
+            // 数据包那句「放进 datapacks 文件夹」挪到这一行右侧空白处（原在页头，只这一页页头
+            // 多一行，换页时版面跳一下）：单行、次要色、右对齐，装不下省略号收尾、全文进悬停提示；
+            // 宽度忽略自身字长只吃剩余空间，高度是一行字，不撑高这一行。
+            auto *hint = new ElidedLabel(filterRow);
+            hint->setObjectName(downloadDatapackHintName());
+            hint->setText(downloadHeaderSubtitle(i));
+            hint->setToolTip(hint->text());
+            hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            markTextRole(hint, Theme::secondaryTextRoleValue());
+            hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            filterBottom->addWidget(hint, 1);
+        } else {
+            filterBottom->addStretch(1);
+        }
 
         // 「搜索」和「清空条件」两颗键（一颗搜索键 + 一颗清空条件键）。
         // 这一层只把它们摆上；点下去干什么、以及"名字/版本那两个框里按回车"这条，
@@ -1226,9 +1260,9 @@ void MainWindowUI::setDownloadHeaderRow(int row) {
         return;
     }
     downloadHeaderSubtitleLabel->setText(downloadHeaderSubtitle(row));
-    // 说明是**这一页的状态**，永远露着（`fillPageHeader()` 那套"空串就收起来"在这儿
-    // 用不上：它管的是"这一页有没有说明"，而这里每一类都有一句）。
-    downloadHeaderSubtitleLabel->setVisible(downloadCategoryKeys().value(row) == QStringLiteral("datapack"));
+    // 页头说明在每一类都收着：各类页头一样高，换页时版面不跳。数据包那句提示改放在
+    // 那一页的筛选行右侧（见 `downloadDatapackHintName()`）。
+    downloadHeaderSubtitleLabel->setVisible(false);
     if (downloadHeaderRefreshButton != nullptr) {
         downloadHeaderRefreshButton->setVisible(true);
     }

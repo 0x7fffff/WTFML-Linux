@@ -115,7 +115,7 @@ void MainWindow::setupAccountSkinDialog() {
                     return;
                 }
                 m_accountSkinDialog->setCapeLoading({});
-                m_accountSkinDialog->setStatusError(error);
+                m_accountSkinDialog->setStatusError(error, uuid);  // 结果回来才改：成功收起、失败换成新原因
                 if (error.isEmpty()) {
                     applyCachedCapes(uuid);
                 } else {
@@ -188,7 +188,11 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
     const bool offline = offlineIdentity();
     m_accountSkinDialog->setBusy(false);
     m_accountSkinDialog->setStatusText(accountSkinStatusText());
-    m_accountSkinDialog->setStatusError({});
+    // 失败原因那一行：换了账号（或不在线）才清；同一账号再刷新时留着，等结果回来再改（#174：
+    // 刷新途中先收起、失败再亮出来的话，页头一高一矮，下面的皮肤、披风格子跟着跳两次）。
+    if (!online || m_accountSkinDialog->statusErrorOwner() != uuid) {
+        m_accountSkinDialog->setStatusError({});
+    }
     m_accountSkinDialog->setCapeLoading({});
     m_accountSkinDialog->setOfflineSkinState(offline, OfflineSkin::hasSkin(uuid));
     if (!online || m_accountSkinDialog->capesOwner() != uuid) {
@@ -207,7 +211,7 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
     QString token = m_authManager->savedAccessToken();
     if (token.isEmpty() || m_authManager->tokenSecondsLeft() <= 0) {
         if (!forceCapeRefresh || (!m_capeTokenRefreshUuid.isEmpty() && m_capeTokenRefreshUuid != uuid)) {
-            m_accountSkinDialog->setStatusError(tr("登录凭据已过期，披风列表未更新。"));
+            m_accountSkinDialog->setStatusError(tr("登录凭据已过期，披风列表未更新。"), uuid);
             return;
         }
         m_accountSkinDialog->setCapeLoading(tr("正在获取披风列表…"));
@@ -222,11 +226,12 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
         }
         if (token.isEmpty()) {
             m_accountSkinDialog->setCapeLoading({});
-            m_accountSkinDialog->setStatusError(error);
+            m_accountSkinDialog->setStatusError(error, uuid);
             return;
         }
     }
     if (!forceCapeRefresh && m_skinApi->cachedCapes(uuid, /*freshOnly=*/true)) {
+        m_accountSkinDialog->setStatusError({});  // 列表刚取到过、这一趟不再请求：没有结果可等，旧原因已过时
         return;
     }
     m_accountSkinDialog->setCapeLoading(tr("正在获取披风列表…"));

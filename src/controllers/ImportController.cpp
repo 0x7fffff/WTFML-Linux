@@ -9,7 +9,9 @@
 #include "OverlayHost.hpp"
 #include "download/ResourceCatalog.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/DroppedResource.hpp"
@@ -62,6 +64,8 @@ ImportController::ImportController(MainWindow *owner) : QObject(owner), m_owner(
                         it = m_tempArchives.erase(it);
                     }
                     if (!ok && versionId == m_owner->m_versionManager->retryModpackInstance()) return;
+                    // 让位（#355）不算收尾：特殊包来源留给继续后重跑的那一趟。
+                    if (!ok && m_owner->m_downloadTaskLedger->yieldInFlight()) return;
                     const QString special = m_specialPackSources.take(versionId);
                     if (ok && !special.isEmpty()) {
                         preservePackSource(versionId, special);
@@ -105,10 +109,7 @@ private:
 }
 
 void ImportController::onImportModpackClicked() {
-    if (m_owner->m_downloadInFlight) {
-        m_owner->appendLog(tr("已有下载任务正在进行，请待其结束后再试。"));
-        return;
-    }
+    // 共享下载器忙时不再拒绝：问完名字和确认框就排进任务队列（#355）。
     // 另一条导入流程还没走完（多半正卡在 CurseForge 预览那一发网络请求上，见
     // `m_importFlow`）：别开第二个文件选择框，直接说清楚。
     if (importFlowActive()) {
@@ -206,6 +207,8 @@ bool ImportController::queueImportPrompt(Tasks::TaskId taskId, std::function<voi
     // 也可能是一条已经收在别的选项卡上的整页提示：按它排队，用户会看到任务一直
     // 停在“解析清单”，却找不到任何可关的提示。
     if (!overlay || !overlay->promptVisible()) return false;
+    // 任务中心开着时，需要作答的提示会叠在任务中心卡片内部，不需要先关掉它。
+    if (InlineMessage::isTaskCenterPrompt(overlay)) return false;
     const QPointer<ImportController> guard(this);
     if (!overlay->queueNotification([guard, taskId, resume = std::move(resume)] {
             if (!guard) return;
@@ -603,7 +606,11 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
         };
         updateDetails(selected);
         QObject::connect(list, &QListWidget::currentRowChanged, &box, updateDetails);
-        m_owner->m_ui->overlay()->execPrompt(&box);
+        if (InlineMessage::isTaskCenterPrompt(m_owner->m_ui->overlay())) {
+            m_owner->m_ui->overlay()->execPromptOverTaskCenter(&box);
+        } else {
+            m_owner->m_ui->overlay()->execPrompt(&box);
+        }
         if (!box.wasShown()) {
             // 覆盖层正忙（例如任务中心还开着），提示根本没摆出来。以前这里会把
             // `clickedIndex() == -1` 当成用户点了「取消」，于是任务静默变成 cancelled，
@@ -835,21 +842,21 @@ void ImportController::continueOneClickImport(PreparedModpack &prepared,
         if (InstanceFiles::validateDirName(name).isEmpty() && InstanceFiles::isUnfinishedImport(name)) {
             const int choice = InlineMessage::ask(
                 m_owner->m_ui->overlay(), MessageKind::Warning, tr("已有未完成的安装"),
-                tr("「%1」里有上一次没有装完的旧版本。\n\n清空后会按当前整合包从头安装，"
-                   "旧半成品中已下载的文件不会保留。也可以换一个实例名称。")
+                tr("「%1」中有上次未完成安装的旧版本。\n\n清空后将按当前整合包重新安装，"
+                   "旧版本已下载的文件不会保留。也可以更换实例名称。")
                     .arg(name),
                 {tr("清空并继续"), tr("更换名称"), tr("取消")},
                 /*defaultIndex=*/-1, /*destructiveIndex=*/0, false);
             if (choice == 0) {
                 QDir stale(AppPaths::versionDir(name));
                 if (stale.removeRecursively()) {
-                    m_owner->appendLog(tr("已清空未完成的「%1」，按当前整合包重新安装。").arg(name));
+                    m_owner->appendLog(tr("已清空「%1」中未完成的安装，将按当前整合包重新安装。").arg(name));
                     verdict = InstanceFiles::ImportNameVerdict::Ok;
                 } else {
                     InlineMessage::warning(
-                        m_owner->m_ui->overlay(), tr("无法清空旧安装"),
-                        tr("「%1」删不掉，可能仍有文件被占用。\n\n请关闭占用它的程序后重试，"
-                           "或换一个实例名称。")
+                        m_owner->m_ui->overlay(), tr("无法清空未完成的安装"),
+                        tr("无法删除「%1」，可能有文件正被占用。\n\n请关闭占用文件的程序后重试，"
+                           "或更换实例名称。")
                             .arg(name));
                 }
             } else if (choice == 2 || choice < 0) {
@@ -944,20 +951,8 @@ void ImportController::continueOneClickImport(PreparedModpack &prepared,
 }
 
 void ImportController::importModpackFromFile(const QString &zipPath, const QString &namePrefill) {
-    // 拖进来的这一路也得过忙态这道闸。上面那颗「导入整合包…」按钮在忙的
-    // 时候是灰的（`setDownloadUiBusy()`），但主窗口的拖放照收不误（`dropEvent()` 不看
-    // 忙态）。不拦的话：导入 A 的过程中再拖进来一个 B，B 会从问名字那一步一路走到下面
-    // 把「导入」那一档占用改成 B —— A 的 id 被顶掉（A 下完时 `clearFor()` 对不上它，
-    // 连忙态都不收）、任务中心当前那条任务还是 A 的，而两条
-    // 导入同时在往 versions 下面写。判据和按钮那一处**是同一句话**（`m_downloadInFlight`），
-    // 不另立一个。
-    if (m_owner->m_downloadInFlight) {
-        m_owner->appendLog(tr("已有下载或导入任务正在进行，未导入 %1。")
-                               .arg(QFileInfo(zipPath).fileName()));
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"),
-                                   tr("已有下载或导入任务正在进行，请待其结束后再试。"));
-        return;
-    }
+    // 共享下载器忙时（`m_downloadInFlight`）不再拒绝：问完名字和确认框就排进任务队列
+    // （#355），排到它时才置「导入」那一档占用，所以不会再出现两趟同时写的情况。
     // 另一条导入流程还没走完（`m_downloadInFlight` 管不到这一段：CurseForge 预览在
     // 真正开始下载**之前**）。拖放 / 再点一次按钮都会走到这里 —— 两趟同时问名字、
     // 同时写「导入」那一档占用的后果见头文件里 `m_importFlow` 那段。
@@ -1028,8 +1023,16 @@ void ImportController::nameLocalImport(const std::shared_ptr<PreparedModpack> &p
         name = input.trimmed();
         // currentId 传空串 = "这是个新实例，盘上没有它"（见 checkImportTargetName）。
         QString problem;
-        const InstanceFiles::ImportNameVerdict verdict =
+        InstanceFiles::ImportNameVerdict verdict =
             InstanceFiles::checkImportTargetName(name, &problem, prepared->manifestFingerprint);
+        // 排队中、运行中的任务将新建的实例名也算占用。
+        if (verdict != InstanceFiles::ImportNameVerdict::Taken) {
+            const QString reserved = m_owner->m_downloadQueue->reservationProblem(name);
+            if (!reserved.isEmpty()) {
+                problem = reserved;
+                verdict = InstanceFiles::ImportNameVerdict::Taken;
+            }
+        }
         if (verdict == InstanceFiles::ImportNameVerdict::Ok) {
             break;
         }
@@ -1062,12 +1065,7 @@ void ImportController::nameLocalImport(const std::shared_ptr<PreparedModpack> &p
 }
 
 void ImportController::confirmLocalImport(PreparedModpack &prepared, const QString &name) {
-    if (m_owner->m_downloadInFlight) {
-        const QString reason = tr("已有下载或导入任务正在进行，请待其结束后再试。");
-        m_owner->appendLog(reason);
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), reason);
-        return;
-    }
+    // 共享下载器忙时不再拒绝：确认后排进任务队列（#355）。
     const auto &pack = prepared.pack;
     // 确认摘要。点下去就是几百 MB 和十几分钟，这是用户**最后**能反悔的地方，
     // 所以四件事都要说全：装的是哪个包、基于哪个版本、带什么加载器、装到哪去。
@@ -1112,17 +1110,80 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
         return;
     }
 
-    if (!prepared.tempArchive.isEmpty()) {
-        m_tempArchives.insert(prepared.tempArchive);
+    // 交互（加载器检查、换地址、重名、挑安装器 Java）全在入队之前做完。
+    QString installerJava;
+    bool resuming = false;
+    ModpackImport::Pack queuedPack = pack;
+    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, QString(), &installerJava,
+                                      &resuming)) {
+        return;
     }
-    const bool started = applyResolvedModpackImport(prepared.sourceZip, name, pack, prepared.manifestFingerprint);
-    if (started && !prepared.tempArchive.isEmpty()) {
-        // 壳里那一份解出来的临时包要留到导入结束（数据层还在读它）。
-        // 谁删：构造函数里接的 versionDownloadFinished（见 .hpp）。
-        prepared.releaseTempArchive();
-    } else if (!started) {
-        m_tempArchives.remove(prepared.tempArchive);
+    // 排进共享下载器队列（#355）。临时内包排到它时才交给 `m_tempArchives`：那张表在
+    // **任何**一次 versionDownloadFinished 时都会被清，排队期间前一趟收尾就会把它删掉。
+    const QString tempArchive = prepared.tempArchive;
+    const QString zip = prepared.sourceZip;
+    const QString fingerprint = prepared.manifestFingerprint;
+    const QString gameRoot = AppPaths::minecraftDir();
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Import;
+    // 标题和步骤与账本自己开行时（`DownloadTaskLedgerController::begin()`）同一份，
+    // 用 MainWindow 的翻译上下文，沿用已有译文。
+    job.title = MainWindow::tr("导入整合包 %1").arg(m_owner->instanceDisplayName(name));
+    job.steps = MainWindowViewData::taskStepsFromNames(
+        {MainWindow::tr("安装原版与加载器"), MainWindow::tr("下载整合包文件"),
+         MainWindow::tr("解压覆盖文件"), MainWindow::tr("校验文件并完成")},
+        -1);
+    job.target = name;
+    job.reservedName = name;
+    job.ready = [this, name] { return !m_owner->installingVersionIds().contains(name); };
+    const QPointer<ImportController> guard(this);
+    if (!tempArchive.isEmpty()) {
+        job.dropped = [tempArchive] { QFile::remove(tempArchive); };
+        // 让位时先收回来：拆执行器那一发 versionDownloadFinished 会清掉表里所有临时包，
+        // 而继续时重跑还要读它。重跑开始时再登记。
+        job.parked = [guard, tempArchive] { if (guard) guard->m_tempArchives.remove(tempArchive); };
     }
+    job.start = [guard, zip, name, queuedPack, fingerprint, installerJava, tempArchive, gameRoot](Tasks::TaskId task) {
+        if (!guard) return;
+        // 开始时只静默复核（#160）：游戏目录换了、排队期间别处建出了同名实例就记失败。
+        // 自己上次没装完的那份（带导入标记，指纹相同）判为续装，不算重名。
+        QString problem;
+        InstanceFiles::ImportNameVerdict verdict = InstanceFiles::ImportNameVerdict::Ok;
+        if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+            problem = tr("游戏目录已切换，未开始导入。");
+        } else {
+            verdict = InstanceFiles::checkImportTargetName(name, &problem, fingerprint);
+            if (verdict != InstanceFiles::ImportNameVerdict::Taken) problem.clear();
+        }
+        if (!problem.isEmpty()) {
+            if (!tempArchive.isEmpty()) QFile::remove(tempArchive);
+            guard->m_owner->appendLog(tr("未开始导入 %1：%2").arg(name, problem));
+            guard->m_owner->finishTask(task, false, problem);
+            return;
+        }
+        if (!tempArchive.isEmpty()) guard->m_tempArchives.insert(tempArchive);
+        guard->m_owner->m_activityCenter->tasks()->setStepState(task, 0, Tasks::TaskStepState::Running);
+        guard->m_owner->m_downloadTaskLedger->adopt(task);
+        guard->startResolvedModpackImport(zip, name, queuedPack, fingerprint, installerJava,
+                                          verdict == InstanceFiles::ImportNameVerdict::OkResume);
+    };
+    QString problem;
+    bool waiting = false;
+    Tasks::TaskId queued = Tasks::invalidTaskId();
+    {
+        // 交互到此做完：入队时放下「导入流程中」，否则队列判忙会把本次导入自己算进去，空闲也报排队。
+        const QScopedValueRollback<bool> asked(m_importFlow, false);
+        queued = m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting);
+    }
+    if (queued == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
+    }
+    m_owner->showStartNotice((waiting ? tr("「%1」已加入队列，轮到后开始导入。")
+                                      : tr("已开始导入「%1」，可在任务中心查看进度。"))
+                                 .arg(name));
+    // 临时内包交给队列那一项了（开始时登记、没开始就由 dropped 删）。
+    prepared.releaseTempArchive();
 }
 
 void ImportController::openImportReport(const QString &instanceId) {
@@ -1285,6 +1346,22 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
                                                   ModpackImport::Pack pack,
                                                   const QString &manifestFingerprint,
                                                   const QString &preselectedInstallerJava) {
+    QString installerJava;
+    bool resumingImport = false;
+    if (!prepareResolvedModpackImport(&pack, instanceName, manifestFingerprint, preselectedInstallerJava,
+                                      &installerJava, &resumingImport)) {
+        return false;
+    }
+    startResolvedModpackImport(zipPath, instanceName, pack, manifestFingerprint, installerJava, resumingImport);
+    return true;
+}
+
+bool ImportController::prepareResolvedModpackImport(ModpackImport::Pack *packInOut,
+                                                    const QString &instanceName,
+                                                    const QString &manifestFingerprint,
+                                                    const QString &preselectedInstallerJava,
+                                                    QString *installerJavaOut, bool *resumingOut) {
+    ModpackImport::Pack &pack = *packInOut;
     const QString loaderProblem =
         ModpackImport::unsupportedLoaderText(pack.loaderKey, pack.loaderVersion);
     if (!loaderProblem.isEmpty()) {
@@ -1320,8 +1397,7 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("更换名称"), nameProblem);
         return false;
     }
-    const bool resumingImport =
-        nameVerdict == InstanceFiles::ImportNameVerdict::OkResume;
+    *resumingOut = nameVerdict == InstanceFiles::ImportNameVerdict::OkResume;
 
     // 安装器（Forge/NeoForge）自己就是个 Java 程序（`java -jar <安装器>.jar ...`），所以
     // 要的运行环境和"这个版本要的 Java"是同一件事：版本 json 里的 javaVersion。这一段和
@@ -1331,7 +1407,14 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
     if (installerJava.isEmpty() && !resolveInstallerJavaForPack(pack, false, &installerJava, nullptr, nullptr)) {
         return false;  // 还没进忙态，直接退出就是干净的状态
     }
+    *installerJavaOut = installerJava;
+    return true;
+}
 
+void ImportController::startResolvedModpackImport(const QString &zipPath, const QString &instanceName,
+                                                  const ModpackImport::Pack &pack,
+                                                  const QString &manifestFingerprint,
+                                                  const QString &installerJava, bool resumingImport) {
     // 忙要在**点击这一刻**置上：导入的头两步（拉版本表 / 拉 profile）是异步的，中间那段
     // 时间按钮还能点的话用户会重复触发（和下载、装加载器两条路同一个理由）。
     m_owner->m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, instanceName);
@@ -1349,7 +1432,6 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
     }
     m_owner->m_versionManager->importModpack(zipPath, instanceName, pack, installerJava,
                                              manifestFingerprint);
-    return true;
 }
 
 bool ImportController::installLocalResourceFile(const QString &versionId,

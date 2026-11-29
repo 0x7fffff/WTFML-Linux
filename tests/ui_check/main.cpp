@@ -126,28 +126,36 @@ int main(int argc, char *argv[]) {
 
     // ---------- ⑬ 动效那一层：产品有没有真的接上 ----------
     // 这一条**只能在这儿量**（搭完、`show()` 之前）。症状很轻：漏掉一处不报错、不崩、
-    // 界面上一个像素都不差，只有"那一棵树展开的时候没有动画"。量的就是展开折叠那一个
-    // 开关 —— 它是 `Anim::animateExpansion()` 唯一动的那一位。
+    // 界面上一个像素都不差，只有"那一棵树展开的时候没有动画"。
+    // 展开/收起改由 `Anim::animateExpansion()` 自绘透明底幕布接管（关闭 Qt 自带会刷
+    // `palette().base()` 闪白底的 `QTreeView::setAnimated`），所以这里同时断言已挂载自绘动效且原生开关关闭。
     {
         const QStringList resourceKeys = MainWindowUI::downloadCategoryKeys();
+        const auto wired = [](const QTreeView *tree) {
+            return tree != nullptr && Anim::hasExpansionAnimation(tree) && !tree->isAnimated();
+        };
         const int treesAnimated =
-            (ui.getInstanceList() != nullptr && ui.getInstanceList()->isAnimated() ? 1 : 0) +
-            (ui.getVersionTree() != nullptr && ui.getVersionTree()->isAnimated() ? 1 : 0) +
-            (ui.getLoaderTree() != nullptr && ui.getLoaderTree()->isAnimated() ? 1 : 0);
+            (wired(ui.getInstanceList()) ? 1 : 0) +
+            (wired(ui.getVersionTree()) ? 1 : 0) +
+            (wired(ui.getLoaderTree()) ? 1 : 0);
         check(treesAnimated == 3,
-              "★ ⑬ 界面里那三棵会展开折叠的树都接上了展开动画（组行 / 版本树 / 加载器树）",
+              "★ ⑬ 界面里那三棵会展开折叠的树都接上了自绘展开动效且关闭了 Qt 原生动画（组行 / 版本树 / 加载器树）",
               QStringLiteral("接上了 %1 棵（该是 3 棵）").arg(treesAnimated));
 
         int resourceTreesAnimated = 0;
         for (const QString &key : resourceKeys) {
             QTreeWidget *tree = ui.getDownloadResourceTree(key);
-            if (tree != nullptr && tree->isAnimated()) {
+            if (wired(tree)) {
                 ++resourceTreesAnimated;
             }
         }
         check(resourceTreesAnimated > 0,
-              "★ ⑬ 下载页那几张资源表也接上了（同一条路，见 MainWindowUI 里那个循环）",
+              "★ ⑬ 下载页那几张资源表也接上了自绘展开动效（同一条路，见 MainWindowUI 里那个循环）",
               QStringLiteral("接上了 %1 张").arg(resourceTreesAnimated));
+
+        ResourceDetailPage detailProbe;
+        check(wired(detailProbe.versionList()),
+              "★ ⑬ 资源详情页版本列表也接上了自绘展开动效且关闭了 Qt 原生动画");
     }
 
     // 量完了，关掉：下面整段都要量"界面本身长什么样"。
@@ -297,12 +305,12 @@ int main(int argc, char *argv[]) {
         // "Forge 那条上画着 NeoForge 的狐狸"，图标这东西没人会去逐条核对，只能靠这条钉住。
         const int iconSize = MainWindowUI::versionTreeIconSize();
         bool iconsWired = loaderTree != nullptr &&
-                          loaderTree->topLevelItemCount() == 7;
+                          loaderTree->topLevelItemCount() == 8;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             QTreeWidgetItem *row = loaderTree->topLevelItem(i);
             const int id = row->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
             if (id < 0 || id == MainWindowUI::modLoaderNoneIndex()) {
-                continue;  // 「预设」和「不装」各自有自己的图（下面分开验）
+                continue;  // 「预设」「Fabric API」和「不装」各自有自己的图（分开验）
             }
             const QIcon icon = row->icon(MainWindowUI::loaderTreeKeyColumn());
             iconsWired = iconsWired && !icon.isNull() &&
@@ -312,8 +320,8 @@ int main(int argc, char *argv[]) {
         check(iconsWired, "五条加载器上各是自己那个加载器的标志（图标和下标一一对应，没串行）",
               QStringLiteral("size=%1").arg(iconSize));
         const QIcon noneIcon =
-            loaderTree != nullptr && loaderTree->topLevelItemCount() == 7
-                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 1)
+            loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
+                ? loaderTree->topLevelItem(MainWindowUI::modLoaderNoneIndex() + 2)
                       ->icon(MainWindowUI::loaderTreeKeyColumn())
                 : QIcon();
         check(!noneIcon.isNull() &&
@@ -1180,12 +1188,12 @@ int main(int argc, char *argv[]) {
     // 那棵树刚搭好时**一个子条目都没有**：版本列表要点开某一条加载器才去拉
     // （拉的过程和结果都由 MainWindow 灌，见 mw_check 那几节）。
     {
-        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == 7;
+        bool noChildren = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             noChildren = noChildren && loaderTree->topLevelItem(i)->childCount() == 0;
         }
-        check(noChildren, "开局七条（五条加载器 + 预设行 + 隐藏的不装行）底下都是空的"
-                          "（版本列表要点开那条才去拉）");
+        check(noChildren, "开局八条（五条加载器 + 隐藏的 Fabric API 行 + 预设行 + 隐藏的不装行）"
+                          "底下都是空的（版本列表要点开那条才去拉）");
     }
     // 两个占位串必须**都非空**：空串会让 QComboBox 在往空模型里插第一批数据时
     // 静默选中第 0 项（qcombobox.cpp:1753-1759）。界面初始值用"一个都没装"那一个。
@@ -1218,11 +1226,11 @@ int main(int argc, char *argv[]) {
         // 六条都点得动：这一组里没有"灰着不让人点"的条目 —— 用户点到哪条
         // 就是改用哪条（本启动器一次只装一个加载器，"不兼容"说的是不能同时装，
         // 不是这一条点不得）。「预设」那一行点它开的是弹窗（P1），一样要可点。
-        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == 7;
+        bool allEnabled = loaderTree != nullptr && loaderTree->topLevelItemCount() == 8;
         for (int i = 0; loaderTree != nullptr && i < loaderTree->topLevelItemCount(); ++i) {
             allEnabled = allEnabled && loaderTree->topLevelItem(i)->flags().testFlag(Qt::ItemIsEnabled);
         }
-        check(allEnabled, "七条顶层条目一律可点（没有灰着的那一条）");
+        check(allEnabled, "八条顶层条目一律可点（没有灰着的那一条）");
     }
 
     std::printf("===== E2. 滚轮防护（行为验证） =====\n");

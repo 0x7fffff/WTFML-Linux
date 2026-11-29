@@ -338,8 +338,10 @@ double defaultPitch();
 /// 俯仰角的绝对值上限。**正好 90° 是不行的**（见 makeCamera 里的说明），
 /// 所以这个上限是硬性的、不是审美选择。控件那一层夹的是同一个值。
 double maxPitch();
-/// 缩放范围。
+/// 缩放范围。下限是常数；上限按**实际预览区** @p target（模型画在里面的那块矩形）算：
+/// 放到上限时，任意视角、走路任意相位下模型（含覆盖层、披风）都完整落在 target 里，
+/// 看不见预览区的边（#173）。首页和账号页的预览区比例不同，所以不能只给一个常数。
 double minZoom();
-double maxZoom();
+double maxZoom(const QRectF &target);
 
 }  // namespace SkinModel

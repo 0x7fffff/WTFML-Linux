@@ -1,8 +1,8 @@
 #include "Support.hpp"
 int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QWidget * &downloadPage, const std::function<QRect(QWidget *)> &rectInPage) {
 
-    // 左栏从"挑加载器 + 挑版本"换成 PCL 那种**一列分类**：游戏 / 整合包 / 模组 /
-    // 数据包 / 资源包 / 光影。点哪个、右栏那份 QStackedWidget 就翻到哪一页。
+    // 左栏从"挑加载器 + 挑版本"换成 PCL 那种**一列分类**：游戏 / 服务端 / 模组 /
+    // 整合包 / 数据包 / 资源包 / 光影包。点哪个、右栏那份 QStackedWidget 就翻到哪一页。
     //
     // NOTE: 这一节钉的是**结构本身**（条数、对应关系、只有哪一页有内容）；
     // "点一下真的会翻页"是接线的活，钉在 mw_check 那边（那边才搭 MainWindow）。
@@ -34,16 +34,17 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
               "第 0 个是「游戏」（唯一现在就有内容的那个分类）",
               QStringLiteral("%1 / %2").arg(keys.value(0), texts.value(0)));
 
-        // 「数据包」那一条的**位置**是用户点名的（要求：「下载那一栏少了个数据包
-        // 类型，把它放在模组和资源包中间加上」）—— 所以钉的不是"表里有 datapack 这个键"
-        // （那件事 kindFromCategoryKey 那条已经管了），而是它**夹在模组和资源包之间**。
-        // 少了这一条，哪天有人顺手把新的一条追加到表尾、或者按字母重排一下，谁也不会发现。
+        // 用户点名的顺序：游戏 / 服务端 / 模组 / 整合包 / 数据包 / 资源包 / 光影包。
+        // 这里钉住「模组」和「整合包」对调后的相对位置，以及数据包仍夹在整合包和资源包之间。
         const int dataPackIndex = keys.indexOf(QStringLiteral("datapack"));
-        check(dataPackIndex >= 0 && dataPackIndex == keys.indexOf(QStringLiteral("mod")) + 1 &&
+        check(dataPackIndex >= 0 &&
+                  keys.indexOf(QStringLiteral("modpack")) == keys.indexOf(QStringLiteral("mod")) + 1 &&
+                  dataPackIndex == keys.indexOf(QStringLiteral("modpack")) + 1 &&
                   keys.indexOf(QStringLiteral("resourcepack")) == dataPackIndex + 1,
-              "「数据包」夹在「模组」和「资源包」中间（用户点名要的位置）",
-              QStringLiteral("mod=%1 datapack=%2 resourcepack=%3")
+              "「模组」在「整合包」前，数据包夹在整合包和资源包之间",
+              QStringLiteral("mod=%1 modpack=%2 datapack=%3 resourcepack=%4")
                   .arg(keys.indexOf(QStringLiteral("mod")))
+                  .arg(keys.indexOf(QStringLiteral("modpack")))
                   .arg(dataPackIndex)
                   .arg(keys.indexOf(QStringLiteral("resourcepack"))));
         check(texts.value(dataPackIndex) == QStringLiteral("数据包"),
@@ -429,6 +430,49 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                       : QStringLiteral("服务端上藏着=%1 游戏上藏着=%2")
                             .arg(visibleOnServer)
                             .arg(headerRefresh->isHidden()));
+        }
+
+        // 页头说明在每一类都收着（以前只有数据包那页多一行，换页时版面跳一下）；
+        // 数据包那句「放进 datapacks 文件夹」改在那一页筛选行右侧：单行、右对齐、省略号收尾、不撑高那一行。
+        {
+            const QStringList keys = MainWindowUI::downloadCategoryKeys();
+            QStackedWidget *stack = ui.getDownloadStack();
+            auto *subtitle = stack == nullptr ? nullptr
+                                              : stack->window()->findChild<QLabel *>(
+                                                    MainWindowUI::pageSubtitleName(QStringLiteral("download")));
+            QStringList shownOn;
+            for (int row = 0; row < keys.size(); ++row) {
+                ui.setDownloadHeaderRow(row);
+                if (subtitle != nullptr && !subtitle->isHidden()) shownOn << keys.value(row);
+            }
+            ui.setDownloadHeaderRow(MainWindowUI::downloadCategoryGameIndex());
+            check(subtitle != nullptr && shownOn.isEmpty(), "★ 下载页页头说明在每一类都不显示（各类页头一样高）",
+                  subtitle == nullptr ? QStringLiteral("<没找到页头说明>") : shownOn.join(QLatin1Char(',')));
+
+            const QList<QWidget *> hints =
+                stack == nullptr ? QList<QWidget *>()
+                                 : stack->findChildren<QWidget *>(MainWindowUI::downloadDatapackHintName());
+            const int datapackIndex = keys.indexOf(QStringLiteral("datapack"));
+            auto *hint = hints.size() == 1 ? qobject_cast<QLabel *>(hints.first()) : nullptr;
+            QComboBox *source = ui.getDownloadFilterSourceCombo(QStringLiteral("datapack"));
+            QWidget *datapackPage = stack == nullptr ? nullptr : stack->widget(datapackIndex);
+            check(hint != nullptr && datapackPage != nullptr && datapackPage->isAncestorOf(hint),
+                  "★ 数据包提示只有一处，在数据包页的筛选行里（别的分类没有）",
+                  QStringLiteral("找到 %1 处").arg(hints.size()));
+            if (hint != nullptr) {
+                check(hint->text() == MainWindowUI::downloadHeaderSubtitle(datapackIndex) &&
+                          hint->text().contains(QStringLiteral("datapacks")),
+                      "数据包提示文案沿用原句", hint->text());
+                check(!hint->wordWrap() && hint->alignment().testFlag(Qt::AlignRight) &&
+                          hint->property("elideMode").toInt() == int(Qt::ElideRight) &&
+                          hint->sizePolicy().horizontalPolicy() == QSizePolicy::Ignored,
+                      "数据包提示单行、右对齐、过长省略号收尾、只吃剩余宽度");
+                check(source != nullptr && hint->sizeHint().height() <= source->sizeHint().height(),
+                      "数据包提示不比同一行的下拉框高（不撑高筛选行）",
+                      QStringLiteral("hint.h=%1 combo.h=%2")
+                          .arg(hint->sizeHint().height())
+                          .arg(source == nullptr ? -1 : source->sizeHint().height()));
+            }
         }
 
         // 「游戏」那页**不在**那几页里：它的形状是另外一套（版本树 + 安装页），

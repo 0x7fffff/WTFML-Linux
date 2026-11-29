@@ -77,21 +77,6 @@ private:
     QPoint m_press;
 };
 
-/// 页面尺寸变化时把「已保存」贴回右上角。
-class AnchorFilter : public QObject {
-public:
-    AnchorFilter(QObject *parent, SettingsParts::SavedToast *toast) : QObject(parent), m_toast(toast) {}
-
-protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::Resize && m_toast != nullptr) QTimer::singleShot(0, m_toast, [t = m_toast] { t->anchor(); });
-        return false;
-    }
-
-private:
-    QPointer<SettingsParts::SavedToast> m_toast;
-};
-
 struct SettingsPanel {
     QScrollArea *scroll = nullptr;
     QWidget *form = nullptr;
@@ -252,12 +237,11 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页里的折叠行（「高级」和高级配色那一行）：标题靠左、整行 44 高。
-    // 应用级样式表没写 text-align，这里用实例级样式只作用于折叠行按钮。
+    // 设置页里的折叠行（「高级」和高级配色那一行）：整行 44 高（靠左由应用级规则管）。
     for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
         if (!fold->property("wtfmlFoldRow").toBool()) continue;
         fold->setStyleSheet(QStringLiteral(
-            "QPushButton[wtfmlFoldRow=\"true\"] { text-align: left; padding-left: 14px; min-height: 44px; max-height: 44px; }"));
+            "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
         fold->setFixedHeight(44);
     }
 
@@ -269,7 +253,6 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
 
     // ---- 「已保存」：页面右上角；任一设置被用户改过后淡入 ----
     settingsSavedToast = new SettingsParts::SavedToast(page);
-    page->installEventFilter(new AnchorFilter(page, settingsSavedToast));
     SettingsParts::watchSaved(settingsCategoryStack, [toast = QPointer<SettingsParts::SavedToast>(settingsSavedToast)] {
         if (toast) toast->ping();
     });
@@ -334,6 +317,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     javaPathLabel = new QLabel(form);
     javaPathLabel->setObjectName(javaPathLabelName());
     javaPathLabel->setWordWrap(true);
+    // 宽度只听这一行给的（#178）：没有空格的长路径不按整串宽撑开设置页。
+    javaPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     // 控件外观（淡底圆角，同输入框一族），点一下 = 点「Java 管理…」。路径仍可框选复制，
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);

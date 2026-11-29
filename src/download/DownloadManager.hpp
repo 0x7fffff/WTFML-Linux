@@ -380,9 +380,7 @@ public:
     /// 撞上它的 10 次/分钟，和这条闸无关（429 冷却另有处理）。
     static constexpr int kMaxConcurrentPerHost = 24;
 
-    /// 同时最多几个作业走安全分段（每个作业内部固定 4 路）。上限只是别让几十个大文件
-    /// 一起抢带宽/连接；满了的作业**不排队等待**，当场按普通单连接下载发出去，避免
-    /// 队头的大文件把后面几千个小文件卡住。
+    /// 同时最多几个作业走安全分段。每个作业内部固定 4 路，较大的文件等待名额时小文件可先发。
     static constexpr int kMinSegmentedJobs = 2;
     static constexpr int kMaxSegmentedJobs = 6;
     static int maxSegmentedJobsFor(int concurrency) {
@@ -612,6 +610,12 @@ public:
     bool resumeBatch(QString *problem = nullptr);
     bool restoreBatch(const QString &path, QString *problem = nullptr);
     bool batchPaused() const { return m_batchPaused; }
+    /// 已暂停、而且这一批再没有任何在飞 / 排队 / 问盘的作业：可以整批交还给恢复记录（#355）。
+    bool pausedBatchQuiescent() const;
+    /// 让位（#355）：把已暂停的这一批**卸下**，下载器回到空闲。恢复记录**不删**：继续时由
+    /// 原流程重跑（已下好的文件按校验跳过），这期间启动器被关掉，下次启动仍能按记录恢复。
+    /// 不发信号。前提不满足（见上一条）时什么都不做、回 false。
+    bool detachPausedBatch();
     QString checkpointPath() const;
     QJsonObject checkpointContext() const;
     /// 换掉恢复记录里那几格**来路信息**（`context`），并当场落盘。

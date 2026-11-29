@@ -77,6 +77,7 @@ class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
 class ThemeSettingsController;
+class ServerVersionPicker;
 class JavaSettingsController;
 class PresetController;
 class LauncherPreferencesController;
@@ -91,6 +92,10 @@ class InstanceFileController;
 class InstanceTransferController;
 class FileOperationRecoveryController;
 class DownloadBatchController;
+class DownloadQueueController;
+namespace SettingsParts {
+class SavedToast;
+}
 class InstanceDialogController;
 class InstanceEditorController;
 class ImportController;
@@ -1381,6 +1386,7 @@ private:
     friend class ServerRunController;
     friend class DownloadCompletionController;
     friend class DownloadTaskLedgerController;
+    friend class DownloadQueueController;
     friend class ServerMenuController;
     void setupConnections();
 
@@ -2069,6 +2075,8 @@ private:
     /// 界面里已经没有日志面板了 —— 必须让用户看到的消息走的是 `InlineMessage`，不靠这一条，
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
+    /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
+    void showStartNotice(const QString &text);
     /// 刷新底部状态条那三格（头像/用户名、**任务摘要**、实例运行状态）。
     /// 显示规则见 .cpp；界面那边只负责把控件搭出来。
     void updateBottomBar();
@@ -2116,6 +2124,10 @@ private:
     QShortcut *m_refreshShortcut = nullptr;
     /// 「重试」那一下，同上（判据本体是 `retryWouldWork()`，和取消左右对称）。
     void retryTaskFromDetail(const QString &key);
+    /// 排到「校验并补全」那一项时执行（#355）。
+    void startQueuedRepair(Tasks::TaskId task, const QString &versionId, const QString &gameRoot);
+    /// 排到重试那一项时执行（#355）：复核失败清单仍属 @p retryId，再交给数据层。
+    void startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask);
 
     /// 「这一类活**起手**就允许什么」那张表（唯一出处，见 .cpp 里那段说明）。
     /// 会变的那几位（`canRetry`）不在这里 —— 它由 `finishTask()` 在失败那一刻补。
@@ -2413,7 +2425,10 @@ private:
      * ③ 让它开跑。真正的四段（取元数据 / 下载 / 跑安装器 / 核对）在
      * `ServerInstallRun::ServerInstallController` 里。
      */
-    void installServer(const QString &serverId, const ServerInstall::Request &request);
+    /// @param instanceFiles 随服务端一起下进 `mods/` 的附带文件（如 Fabric API，#167）；
+    /// `mods/` 里已经有 Fabric API 时不再下（日志说一句）。
+    void installServer(const QString &serverId, const ServerInstall::Request &request,
+                       QList<VersionManager::ResourceFile> instanceFiles = {});
     /// 跑安装器要哪个 java（**判据和装加载器那条路同一套**：版本 json 说要哪个主版本，
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
@@ -2774,6 +2789,8 @@ private:
     /// 「新建服务端」那张表单（懒建一次、之后复用）。它嵌在「下载 → 服务端」那一栏的
     /// 第二层里（`MainWindowUI::getServerFormHost()`），**不是**浮在覆盖层上的独立一页。
     NewServerPage *m_newServerPage = nullptr;
+    /// 那张表单的版本列表接线（跟着表单一起懒建；「Fabric API」那一行的选择在它手上）。
+    ServerVersionPicker *m_serverVersionPicker = nullptr;
     QNetworkAccessManager *m_serverProbeNetwork = nullptr;
     QPointer<QObject> m_serverProbeRequest;
     int m_serverProbeGeneration = 0;
@@ -2820,6 +2837,12 @@ private:
     /// 「继续未完成操作」：按 OperationReport 把没做完的文件操作补完。
     FileOperationRecoveryController *m_fileRecovery = nullptr;
     DownloadBatchController *m_downloadBatches = nullptr;
+    /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
+    DownloadQueueController *m_downloadQueue = nullptr;
+    SettingsParts::SavedToast *m_startNotice = nullptr;
+    /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
+    /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
+    bool sharedDownloaderIdle() const;
     QJsonObject snapshotDownloadContinuation() const;
     bool continueDownloadInstallation(Tasks::TaskId id, const QJsonObject &intent, bool targetsVerified = false);
     InstanceDialogController *m_instanceDialogController = nullptr;
@@ -2879,6 +2902,9 @@ private:
         QHash<QString, UpdatedModMeta> modMetaByPath;
     };
     UpdateBatchRun m_updateBatch;
+    /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
+    struct QueuedInstanceUpdate;
+    void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
     /// 实例页那张树的**原料**：上一次 `refreshInstalledVersions()` 扫出来的那份（能启动
     /// 的实例 + 每一行前面那个图标）。**只有 `rebuildInstanceTree()` 读它**。
     ///

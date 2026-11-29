@@ -329,7 +329,8 @@ void OverlayHost::applyVisibility() {
     }
     const bool wasVisible = isVisible();
     setVisible(promptShown || pageShown);
-    if (isVisible() && !wasVisible && promptShown && !m_promptFullSize) {
+    const bool appearPrompt = isVisible() && !wasVisible && promptShown && !m_promptFullSize;
+    if (appearPrompt) {
         // 只有提示卡片需要整层淡入。页面必须立即出现：页面从别的主选项卡返回时若再从
         // 透明度 0 淡入，会先露出底下已禁用页面的灰色外观，看起来既像卡顿又像闪灰。
         // 页面本身已经是导航结果，不需要再用一层 0→1 的覆盖层动画重复确认。
@@ -350,6 +351,12 @@ void OverlayHost::applyVisibility() {
     retargetCoveredPage();
     relayout();
     placeVeil();
+    if (appearPrompt && m_veil != nullptr && m_veil->isVisible()) {
+        // 顶部标题条与左侧导航栏上的暗纱与内容区同步淡入，避免外圈先黑、中间后淡的 L 形割裂。
+        Anim::overlayAppear(m_veil);
+    }
+    const bool usesBackdropBase = isVisible() && (pageShown || (promptShown && m_promptFullSize));
+    setProperty("wtfmlUsesBackdropBase", usesBackdropBase);
     // 整页 / 铺满的提示盖住主页时，整窗一起换成磨砂底（轨、顶栏和这一层同一张底）。
     // 提示叠在整页上时页面只是暂时藏起来、画在底图里，主页风景照样不许回来。
     if (auto *backdrop = Glass::Backdrop::of(this)) {
@@ -364,6 +371,7 @@ void OverlayHost::placeVeil() {
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
     const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
     if (!on) {
+        Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
         return;
     }
@@ -471,7 +479,11 @@ void OverlayHost::retargetCoveredPage() {
 }
 
 void OverlayHost::setPageHeaderWidget(QWidget *widget) {
-    if (m_headerWidget == widget) return;
+    if (m_headerWidget == widget) {
+        // 页头控件在页开着时被主人销毁：指针已空，收页仍要把行高收回来。
+        if (widget == nullptr) updatePageMargins();
+        return;
+    }
     if (m_headerWidget) {
         auto *old = m_headerWidget.data();
         old->hide();
@@ -486,6 +498,7 @@ void OverlayHost::setPageHeaderWidget(QWidget *widget) {
         m_titleLabel->parentWidget()->layout()->addWidget(widget);
         widget->show();
     }
+    updatePageMargins();
 }
 
 const char *OverlayHost::disposesOnCloseProperty() { return kDisposesOnCloseProperty; }
@@ -503,7 +516,13 @@ void OverlayHost::updatePageMargins() {
     const int left = Theme::pageInsetLeft() + extra;
     const int right = Theme::pageInsetRight() + extra;
     if (m_breadcrumb != nullptr) {
-        m_breadcrumb->setFixedHeight(kOverlayBreadcrumbHeight);
+        // 带页头控件时行高随控件走（任务中心那排高 36），没有就是 30。
+        int height = kOverlayBreadcrumbHeight;
+        if (m_headerWidget != nullptr) {
+            height = qMax(height, m_headerWidget->sizeHint().height() + kOverlayBreadcrumbTop +
+                                      kOverlayBreadcrumbBottom);
+        }
+        m_breadcrumb->setFixedHeight(height);
         if (QLayout *bl = m_breadcrumb->layout()) {
             bl->setContentsMargins(qMax(0, left - 10), kOverlayBreadcrumbTop, right,
                                    kOverlayBreadcrumbBottom);
@@ -950,6 +969,50 @@ int OverlayHost::execPrompt(QDialog *dialog, bool dismissOnOutsideClick) {
             return local->execPrompt(dialog, dismissOnOutsideClick);
     }
     return execEmbedded(dialog, QString(), false, dismissOnOutsideClick);
+}
+
+int OverlayHost::execPromptOverTaskCenter(QDialog *dialog) {
+    if (dialog == nullptr || !promptOpen() || m_promptCard == nullptr) {
+        return QDialog::Rejected;
+    }
+    QWidget *card = m_promptCard;
+    if (card->findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace")) == nullptr) {
+        return QDialog::Rejected;
+    }
+
+    // 在任务中心卡片内部再铺一层遮罩和对话框；任务中心本身不关、不重建。
+    auto *layer = new QWidget(card);
+    layer->setObjectName(QStringLiteral("taskCenterPromptLayer"));
+    layer->setAttribute(Qt::WA_StyledBackground, true);
+    layer->setStyleSheet(QStringLiteral("QWidget#taskCenterPromptLayer { background: rgba(0, 0, 0, 120); }"));
+    layer->setGeometry(card->rect());
+    auto *layout = new QVBoxLayout(layer);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->addStretch(1);
+    dialog->hide();
+    dialog->setParent(layer, Qt::Widget);
+    layout->addWidget(dialog, 0, Qt::AlignCenter);
+    layout->addStretch(1);
+    layer->show();
+    layer->raise();
+    dialog->show();
+    dialog->setFocus();
+
+    QEventLoop loop;
+    const QMetaObject::Connection finished =
+        connect(dialog, &QDialog::finished, &loop, &QEventLoop::quit);
+    const QMetaObject::Connection dismissed =
+        connect(this, &OverlayHost::promptDismissed, &loop, &QEventLoop::quit);
+    loop.exec();
+    disconnect(finished);
+    disconnect(dismissed);
+
+    const int result = dialog->result();
+    dialog->hide();
+    // dialog 是调用方的栈对象，不能跟着 layer 一起删。
+    dialog->setParent(m_parking, Qt::Widget);
+    layer->deleteLater();
+    return result;
 }
 
 int OverlayHost::execEmbedded(QDialog *dialog, const QString &title, bool asPage,

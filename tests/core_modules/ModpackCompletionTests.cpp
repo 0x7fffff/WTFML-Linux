@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/ModpackInstallReport.hpp"
 #ifdef Q_OS_WIN
@@ -82,6 +83,21 @@ void runModpackCompletionTests(const QString &sandbox) {
             check(!importedCover.isNull() && importedCover.pixelColor(8, 8) == Qt::blue &&
                       !QFileInfo::exists(AppPaths::versionIconPath(QStringLiteral("completion-test"))),
                   "ZG8 导入自动使用包内封面，独立于用户选的图标");
+            const QStringList dirs =
+                QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+            check(dirs == QStringList{QStringLiteral("completion-test")} &&
+                      !QDir(AppPaths::versionDir(QStringLiteral("1.99.76"))).exists(),
+                  "ZG8 整合包导入后 versions/ 下仅保留目标实例一个目录，不生成原版中间目录",
+                  dirs.join(QLatin1Char(',')));
+            check(QFileInfo::exists(target + QStringLiteral("/completion-test.jar")),
+                  "ZG8 扁平单目录实例包含同名客户端 JAR");
+            const QJsonObject flatJson =
+                QJsonDocument::fromJson(readBytesAt(target + QStringLiteral("/completion-test.json"))).object();
+            check(flatJson.value(QStringLiteral("id")).toString() == QStringLiteral("completion-test") &&
+                      flatJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.76") &&
+                      !flatJson.contains(QStringLiteral("inheritsFrom")) &&
+                      !flatJson.contains(QStringLiteral("jar")),
+                  "ZG8 整合包实例 JSON 为扁平完整结构（含 clientVersion，无 inheritsFrom/jar）");
         }
         QFile report(target + QStringLiteral("/wtfml.import-report.json"));
         check(report.open(QIODevice::ReadOnly), "ZG8 每次收尾都有持久报告");
@@ -187,6 +203,16 @@ void runModpackCompletionTests(const QString &sandbox) {
                   "ZG9 中断恢复合并元数据，保留已有用户启动参数");
             recoveredMeta.close();
             check(!finish(), "ZG9 已提交凭据不能重复提交");
+            check(InstanceMetaFile::mergeWrite(metaPath, {{"instanceId", "partial-import-fixture"}}, &error),
+                  "ZG9 记录已按缺件状态发布的实例身份", error);
+            auto otherIssues = pack.fileIssues;
+            otherIssues.first().ref.fileId++;
+            check(ModpackInstallReport::write(target, pack, otherIssues, false, &error) && !finish(),
+                  "ZG9 缺件实例的报告与凭据编号不同，拒绝完成", error);
+            check(ModpackInstallReport::write(target, pack, pack.fileIssues, false, &error) &&
+                      !finish([] { return true; }) && finish() && !QFileInfo::exists(markerPath),
+                  "ZG9 已按缺件状态发布的实例可以取消并重新校验收尾", error);
+            check(!finish(), "ZG9 缺件实例收尾也只提交一次");
             check(QFile::rename(archive + ".away", archive), "ZG9 恢复原包夹具");
         }
         if (attempt == 1) {
@@ -328,6 +354,47 @@ void runModpackCompletionTests(const QString &sandbox) {
                   "ZG11 只重试失败文件，随后在同一实例解压并提交完整安装",
                   QStringLiteral("requests=%1; %2 %3").arg(server.requests).arg(resultText, error));
         }
+    }
+    {
+        // 预设已有原版目录与无关目录时，整合包单目录导入绝不删除或改动已有目录。
+        const QString preserveRoot = sandbox + QStringLiteral("/completion-preserve");
+        QDir().mkpath(preserveRoot);
+        const QString existingVanilla = preserveRoot + QStringLiteral("/versions/1.99.76");
+        const QString unrelatedDir = preserveRoot + QStringLiteral("/versions/user-old-pack");
+        writeFileAt(existingVanilla + QStringLiteral("/sentinel.txt"), QByteArrayLiteral("keep-vanilla"));
+        writeFileAt(unrelatedDir + QStringLiteral("/keep.txt"), QByteArrayLiteral("keep-unrelated"));
+        AppPaths::setMinecraftDir(preserveRoot);
+        ModpackImport::Pack cleanPack = pack;
+        cleanPack.filesNotDistributable = 0;
+        cleanPack.fileIssues.clear();
+        // CurseForge 包 files 为空会在入口被「取不到下载地址」拦下；给一条本地文件源，全程离线。
+        writeFileAt(root + QStringLiteral("/clean-mod.bin"), modBytes);
+        cleanPack.files = {{QStringLiteral("mods/clean.jar"),
+                            {QUrl::fromLocalFile(root + QStringLiteral("/clean-mod.bin")).toString()},
+                            hash(modBytes), modBytes.size()}};
+        VersionManager manager;
+        manager.setUseMirror(false);
+        manager.setVersionManifestUrlOverride(QUrl::fromLocalFile(root + QStringLiteral("/index.json")).toString());
+        QEventLoop loop;
+        bool done = false, ok = false;
+        QString msg;
+        QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
+            [&](const QString &finished, bool succeeded, const QString &text) {
+                if (finished != QStringLiteral("fresh-pack")) return;
+                done = true; ok = succeeded; msg = text; loop.quit();
+            });
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        QTimer::singleShot(0, &manager, [&] {
+            manager.importModpack(archive, QStringLiteral("fresh-pack"), cleanPack, {}, fingerprint);
+        });
+        loop.exec();
+        check(done && ok, "ZG12 存在已有原版/无关目录时整合包仍单目录导入成功", msg);
+        check(readBytesAt(existingVanilla + QStringLiteral("/sentinel.txt")) == QByteArrayLiteral("keep-vanilla") &&
+                  readBytesAt(unrelatedDir + QStringLiteral("/keep.txt")) == QByteArrayLiteral("keep-unrelated"),
+              "ZG12 整合包导入绝不删除或修改已有 versions/<mc>/ 与无关目录");
+        check(QFileInfo::exists(preserveRoot + QStringLiteral("/versions/fresh-pack/fresh-pack.jar")) &&
+                  QFileInfo::exists(preserveRoot + QStringLiteral("/versions/fresh-pack/fresh-pack.json")),
+              "ZG12 新整合包在独立单目录中产出完整客户端 JAR 与扁平 JSON");
     }
     AppPaths::setMinecraftDir(previousRoot);
 }

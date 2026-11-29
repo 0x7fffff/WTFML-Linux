@@ -36,59 +36,34 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
         return;
     }
 
-    // ① 候选文件（四个"能下载的资源"目录，不含存档/原理图 —— 那两样没有"更新"这回事）。
+    // ① 候选文件只有 `mods/`。资源包、数据包、光影包**不查**：这几类的文件玩家多半
+    // 自己也说不清来源，问出来大多是「读取版本列表失败」「当前文件版本不在兼容版本列表
+    // 中」，没有用处，还把详情挤满（#175 定下的方向）。存档 / 原理图本来就没有"更新"这回事。
+    // `selectedPaths` 那一拨（模组页里"检查选中的几条"）在这一份候选里按文件筛。
     QStringList paths;
     const QSet<QString> selectedScope(selectedPaths.begin(), selectedPaths.end());
-    QHash<QString, ResourceCatalog::Kind> pathKinds;
-    const QHash<QString, QString> dirs = m_owner.instanceFileDirs(instanceId);
-    const QStringList wantedDirs = {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                                    QStringLiteral("datapack"), QStringLiteral("shader")};
-    // **从哪个列表发起，就只查哪一类**。这一发有两个来路：概览那颗「检查更新」，和
-    // 「模组」页进入时自动发的那一条（两者发的是同一个信号，见
-    // `InstanceSettingsDialog::checkUpdatesRequested()`）—— 区分它们只看发起这一刻对话框
-    // **停在哪儿**：停在四个资源列表页之一 ⇒ 只查那一页的目录；停在别的页（概览）⇒ 整个
-    // 实例。页键和 `instanceFileDirs()` 的键是同一套字面量（`mod` / `resourcepack` …）。
-    // 带了 `selectedPaths` 的那一拨（模组页里"检查选中的几条"）按文件筛，不走这一条。
-    QSet<QString> kindScope;
-    if (selectedPaths.isEmpty() && dialog != nullptr) {
-        const QString pageKey = dialog->currentPageKey();
-        if (wantedDirs.contains(pageKey)) {
-            kindScope.insert(pageKey);
-        }
-    }
-    for (const QString &kindKey : wantedDirs) {
-        if (!kindScope.isEmpty() && !kindScope.contains(kindKey)) continue;
-        ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
-        if (!ResourceCatalog::kindFromCategoryKey(kindKey, &kind)) {
-            continue;  // 页键认不回类别 = 这张表改了名，那一类这一趟不查（宁可少一类）
-        }
-        const QString dir = dirs.value(kindKey);
-        if (dir.isEmpty()) {
+    const QString modDir = m_owner.instanceFileDirs(instanceId).value(QStringLiteral("mod"));
+    const QFileInfoList entries = modDir.isEmpty()
+        ? QFileInfoList()
+        : QDir(modDir).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
+    for (const QFileInfo &info : entries) {
+        if (!selectedScope.isEmpty() && !selectedScope.contains(info.absoluteFilePath())) continue;
+        // 禁用中的文件（`X.jar.disabled`）这一趟跳过 —— 不是因为认不出（后缀不改
+        // 文件内容，sha1 照样能判），而是：那一行在屏幕上是被**划掉**的（名字一道
+        // 删除线、开关关着，见 InstanceFilesPage::makeRow），游戏根本不加载它 ⇒ 替它
+        // 问一趟"有没有新版本"是替一个**用不到的东西**问：真答了也只是让那一行多出
+        // 一个 ↑，而用户按不下去（更新那一发是要**装进这个实例**的，装一个被禁用的
+        // 文件没有意义）。
+        // 顺带这一趟也小一截（少读几个 jar、少发几发反查）。
+        //
+        // NOTE: 判据就是盘上那个名字的后缀 —— 和文件页"这一条是不是禁用着"**逐字同一
+        // 个**（`disabledSuffix()`，大小写不敏感，和 InstanceFilesPage 里那处一样）。
+        // NOTE: **不是**用 `identityPath()` 去重 —— 被跳过的那一条压根不进这份名单。
+        if (info.fileName().endsWith(InstanceFilesPage::disabledSuffix(),
+                                     Qt::CaseInsensitive)) {
             continue;
         }
-        QDir folder(dir);
-        const QFileInfoList entries =
-            folder.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
-        for (const QFileInfo &info : entries) {
-            if (!selectedScope.isEmpty() && !selectedScope.contains(info.absoluteFilePath())) continue;
-            // 禁用中的文件（`X.jar.disabled`）这一趟跳过 —— 不是因为认不出（后缀不改
-            // 文件内容，sha1 照样能判），而是：那一行在屏幕上是被**划掉**的（名字一道
-            // 删除线、开关关着，见 InstanceFilesPage::makeRow），游戏根本不加载它 ⇒ 替它
-            // 问一趟"有没有新版本"是替一个**用不到的东西**问：真答了也只是让那一行多出
-            // 一个 ↑，而用户按不下去（更新那一发是要**装进这个实例**的，装一个被禁用的
-            // 文件没有意义）。
-            // 顺带这一趟也小一截（少读几个 jar、少发几发反查）。
-            //
-            // NOTE: 判据就是盘上那个名字的后缀 —— 和文件页"这一条是不是禁用着"**逐字同一
-            // 个**（`disabledSuffix()`，大小写不敏感，和 InstanceFilesPage 里那处一样）。
-            // NOTE: **不是**用 `identityPath()` 去重 —— 被跳过的那一条压根不进这份名单。
-            if (info.fileName().endsWith(InstanceFilesPage::disabledSuffix(),
-                                         Qt::CaseInsensitive)) {
-                continue;
-            }
-            paths.append(info.absoluteFilePath());
-            pathKinds.insert(info.absoluteFilePath(), kind);
-        }
+        paths.append(info.absoluteFilePath());
     }
     if (paths.isEmpty()) {
         return;
@@ -96,9 +71,7 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
 
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
-    m_updateCheck.kindScope = kindScope;
     m_updateCheck.instanceId = instanceId;
-    m_updateCheck.pathKinds = pathKinds;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
     m_updateCheck.dialog = dialog;
     m_owner.appendLog(MainWindow::tr("正在检查「%1」的资源更新（%2 个文件）…")
@@ -175,8 +148,8 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
         item.currentVersion = found.currentVersion;
         item.projectId = found.hit.projectId;
         item.source = found.hit.source;
-        item.loaderApplies = ModDependencies::kindUsesLoader(
-            m_updateCheck.pathKinds.value(found.path, ResourceCatalog::Kind::Mod));
+        // 候选只有 `mods/` 里的 jar，加载器这一格恒为真（见 `checkInstanceUpdates()` ①）。
+        item.loaderApplies = true;
         // NOTE: 只有 Modrinth 有这个接口 —— CurseForge 那些照旧一项目一发（它们通常
         // 只占一小撮，几发不成气候；而"两家的号不是一套"这件事在下面那把钥匙上
         // 已经带着来源了）。
@@ -423,49 +396,22 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
         }
     }
 
-    // 这一趟查出来的"哪几条有新版本"**必须留下来**：文件管理那几页状态栏里那一格
+    // 这一趟查出来的"哪几条有新版本"**必须留下来**：文件管理那一页状态栏里那一格
     // 「可更新」要的就是它 —— 不留的话，那趟检测只在弹框里活了几秒钟，
     // "筛出可更新的那几条"一次都做不到。
-    // 只查了一部分（选中的几个文件、或者某一页的那一类目录）时，范围之外的那些结论
-    // **照旧留着**：这一趟没问过它们，旧答案比没有强；整实例那一趟才整份换掉。
-    const bool scoped = !run.selectedScope.isEmpty() || !run.kindScope.isEmpty();
-    const QHash<QString, QString> scopedDirs =
-        run.kindScope.isEmpty() ? QHash<QString, QString>() : m_owner.instanceFileDirs(instanceId);
-    const auto inKindScope = [&run, &scopedDirs](const QString &path) {
-        for (auto it = scopedDirs.cbegin(); it != scopedDirs.cend(); ++it) {
-            if (!run.kindScope.contains(it.key()) || it.value().isEmpty()) continue;
-            const QString relative = QDir(it.value()).relativeFilePath(path);
-            if (!relative.isEmpty() && !relative.startsWith(QLatin1String("..")) &&
-                !QDir::isAbsolutePath(relative)) {
-                return true;
-            }
-        }
-        return false;
-    };
-    const QList<ModDependencies::UpdateVerdict> previousVerdicts =
-        m_owner.m_instanceUpdateResults.value(instanceId).verdicts;
-    QList<ModDependencies::UpdateVerdict> merged = run.verdicts;
-    if (!run.selectedScope.isEmpty()) {
-        merged = ModDependencies::mergeScopedUpdates(previousVerdicts, run.verdicts, run.selectedScope);
-    } else if (!run.kindScope.isEmpty()) {
-        for (const ModDependencies::UpdateVerdict &entry : previousVerdicts)
-            if (!inKindScope(entry.item.path)) merged.append(entry);
-    }
+    // 只查了**选中的几个文件**时范围之外的结论照旧留着（这一趟没问过它们，旧答案比
+    // 没有强）；不带 `selectedScope` 的那一趟整份换掉。
     MainWindow::UpdateCheckResult raw;
-    raw.verdicts = merged;
+    raw.verdicts = ModDependencies::mergeScopedUpdates(
+        m_owner.m_instanceUpdateResults.value(instanceId).verdicts, run.verdicts,
+        run.selectedScope);
     raw.lookupNote = run.lookupNote;
     m_owner.m_instanceUpdateResults.insert(instanceId, raw);
-    // 目标版本那一格：**按文件筛**（`selectedScope`）才整份换掉；按类查只去掉这一类里的
-    // 旧目标，别的类那几条照旧留着（不然在模组页查过一趟，资源包「更新到哪一版」就没了）。
+    // 目标版本那一格同理：整份查换掉，按文件筛只动筛到的那几条。
     auto targets = run.selectedScope.isEmpty()
-        ? m_owner.m_instanceUpdateTargets.value(instanceId)
-        : QHash<QString, ResourceCatalog::VersionEntry>();
+        ? QHash<QString, ResourceCatalog::VersionEntry>()
+        : m_owner.m_instanceUpdateTargets.value(instanceId);
     for (const auto &path : run.selectedScope) targets.remove(path);
-    if (!run.kindScope.isEmpty()) {
-        for (auto it = targets.begin(); it != targets.end();) {
-            if (inKindScope(it.key())) it = targets.erase(it); else ++it;
-        }
-    }
     for (auto it = run.latestByPath.cbegin(); it != run.latestByPath.cend(); ++it)
         targets.insert(it.key(), it.value());
     m_owner.m_instanceUpdateTargets.insert(instanceId, targets);
@@ -480,7 +426,8 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
             }
         }
         // Missing keys in a partial scan are not evidence of removed files.
-        if (!scoped && UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
+        if (run.selectedScope.isEmpty() &&
+            UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
             m_owner.saveUpdatePolicy();
         }
     }

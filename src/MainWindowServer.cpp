@@ -33,6 +33,7 @@
 #include "..\ui\VersionIcons.hpp"
 #include "..\ui\OverlayHost.hpp"
 #include "..\ui\Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ServerConsoleController.hpp"
@@ -42,6 +43,7 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "download/DownloadManager.hpp"
+#include "download/FabricApi.hpp"
 #include "download/ServerInstall.hpp"
 #include "net/ControlGet.hpp"
 #include "net/HttpClient.hpp"
@@ -158,7 +160,7 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     if (!entry.installed) {
         kind = ListRowDelegate::LaunchKind::Repair;
         text = MainWindowUI::serverRepairText();
-        launchTip = MainWindow::tr("实例尚未安装完成。请选择补装以下载缺失文件。");
+        launchTip = MainWindow::tr("实例尚未安装完成。请点击「修复」下载缺失的文件。");
     } else if (running) {
         const bool stopping = status == ServerModel::Status::Stopping;
         kind = stopping ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Stop;
@@ -283,7 +285,7 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         // 第二层里（产品要求"服务端下载和游戏下载一个样，不要搞独立的新界面"）。
         // 降成普通控件嵌进去之后，它的 accepted / rejected 只当"这一层该干什么"的通知。
         m_newServerPage = new NewServerPage(formHost);
-        new ServerVersionPicker(m_newServerPage, m_versionManager);
+        m_serverVersionPicker = new ServerVersionPicker(m_newServerPage, m_versionManager, m_resourceStore);
         m_newServerPage->setWindowFlags(Qt::Widget);
         m_newServerPage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         formHost->layout()->addWidget(m_newServerPage);
@@ -311,6 +313,7 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         case ServerInstall::Flavor::Fabric:
             option.needsLoader = true;
             option.needsInstaller = true;
+            option.offersFabricApi = true;
             break;
         case ServerInstall::Flavor::Quilt:
             option.needsInstaller = true;
@@ -326,6 +329,9 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         options.append(option);
     }
     m_newServerPage->setFlavors(options, ServerInstall::flavorToken(ServerInstall::Flavor::Vanilla));
+    // 这一趟是**新开的一页**：「Fabric API」那一行回到默认那一版，不留上一次选的「不安装」
+    // （用户再切到 Fabric 时选择器会判重早退，那一行不会自己重摆）。
+    if (m_serverVersionPicker != nullptr) m_serverVersionPicker->resetFabricApiForPageOpen();
     // 默认名与安装版本都来自刚选中的服务端版本。
     const QString currentVersion = selected;
     m_newServerPage->setDefaults(
@@ -591,11 +597,36 @@ void MainWindow::createServerFromNewServerPage() {
     info.installerVersion = m_newServerPage->installerVersion();
     info.buildId = m_newServerPage->buildId();
     info.memoryMb = m_newServerPage->memoryMb();
+    // 「Fabric API」那一行（#167），判法和安装页那一行同一套：列表没回来先问一句；
+    // 选了一版就随这一趟一起下进 mods/，并记进这个服务端的记录（「修复」时照它补上）。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    QString fabricApiLog;  // 建成之后再写：建不成时日志不该先说「要装」
+    if (info.flavorKnown && info.flavor == ServerInstall::Flavor::Fabric && m_serverVersionPicker != nullptr &&
+        !m_newServerPage->fabricApiDeclined()) {
+        if (m_serverVersionPicker->fabricApiState() == ServerVersionPicker::FabricApiState::Fetching) {
+            if (!InlineMessage::question(m_ui->overlay(), MainWindowUI::fabricApiPendingTitle(),
+                                         MainWindowUI::fabricApiPendingText(),
+                                         MainWindowUI::fabricApiPendingSkipText(), tr("取消"), true)) {
+                return;
+            }
+        } else if (const ResourceCatalog::VersionEntry *choice = m_serverVersionPicker->fabricApiChoice()) {
+            VersionManager::ResourceFile file;
+            QString why;
+            if (!FabricApi::toInstanceFile(*choice, AppPaths::serverDir(serverId), &file, &why)) {
+                InlineMessage::warning(m_ui->overlay(), tr("无法安装 Fabric API"), why);
+                return;
+            }
+            instanceFiles.append(file);
+            fabricApiLog = tr("将同时安装 Fabric API %1。").arg(FabricApi::displayVersion(choice->versionNumber));
+        }
+    }
+    info.instanceFiles = VersionManager::instanceFilesToJson(instanceFiles);
     QString problem;
     if (!ServerRegistry::createServer(serverId, info, &problem)) {
         InlineMessage::critical(m_ui->overlay(), tr("无法创建此服务端"), problem);
         return;
     }
+    if (!fabricApiLog.isEmpty()) appendLog(fabricApiLog);
     // 建好了：表单那一层退回去（下次进来从版本列表开始），并切到「管理 → 服务端」——
     // 用户刚建的那一行就在那儿。
     leaveNewServerPage();
@@ -615,7 +646,7 @@ void MainWindow::createServerFromNewServerPage() {
     request.loaderVersion = info.loaderVersion;
     request.installerVersion = info.installerVersion;
     request.buildId = info.buildId;
-    installServer(serverId, request);
+    installServer(serverId, request, instanceFiles);
 }
 
 void MainWindow::leaveNewServerPage() {
@@ -632,18 +663,13 @@ void MainWindow::leaveNewServerPage() {
     }
 }
 
-void MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request) {
+void MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request,
+                               QList<VersionManager::ResourceFile> instanceFiles) {
     if (m_serverInstall == nullptr || serverId.isEmpty()) {
         return;
     }
-    // 先单任务聚合。下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错
-    // —— 所以忙的时候说清楚，而不是让它排着队（排队还没做）。
-    if (m_serverInstall->isRunning()) {
-        InlineMessage::warning(m_ui->overlay(), tr("请等待当前安装完成"),
-                               tr("同一时间只能安装一个服务端：下载共用同一条队列，"
-                                  "两批同时运行会打乱彼此的进度。"));
-        return;
-    }
+    // 下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错 —— 所以忙的时候
+    // 排进共享下载器队列（#355），排到它时共享下载器必然空闲（`sharedDownloaderIdle()`）。
     // 这一档这一轮接没接。**判据的唯一出处是 `ServerInstallRun::flavorSupported()`** ——
     // 页面上那颗「创建」的禁用读的也是它（Spigot：列出但明说暂不支持）。
     if (!ServerInstallRun::flavorSupported(request.flavor)) {
@@ -663,22 +689,51 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     if (!pickServerInstallerJava(request, &java)) {
         return;  // 已经弹过窗说清楚为什么了
     }
+    // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
+    // 也不替用户换版本。
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
+        appendLog(tr("实例中已有 Fabric API，未重复安装。"));
+        instanceFiles.clear();
+    }
 
     const QStringList names = ServerInstallRun::stepNames(request, plan);
-    const Tasks::TaskId id = beginTask(Tasks::TaskKind::Install,
-                                       tr("安装服务端 %1").arg(serverId), serverId,
-                                       taskStepsFromNames(names, 0));
-    m_serverInstallTaskId = id;
-    m_serverInstallStepCount = names.size();
-    // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
-    // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
-    // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
-    m_activityCenter->tasks()->setProgress(id, 0, qMax(1, names.size()));
-
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Install;
+    job.title = tr("安装服务端 %1").arg(serverId);
+    job.target = serverId;
+    job.steps = taskStepsFromNames(names, -1);
+    job.reservedLabel = job.title;  // 同一个服务端只排一趟
+    const QString gameRoot = AppPaths::minecraftDir();
+    const int stepCount = static_cast<int>(names.size());
+    job.start = [this, serverId, request, java, gameRoot, stepCount, instanceFiles](Tasks::TaskId id) {
+        // 开始时只静默复核（#160）：游戏目录换了就记失败，不弹框。
+        if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+            const QString reason = tr("游戏目录已切换，未开始安装服务端。");
+            appendLog(reason);
+            finishTask(id, false, reason);
+            return;
+        }
+        m_serverInstallTaskId = id;
+        m_serverInstallStepCount = stepCount;
+        m_activityCenter->tasks()->setStepState(id, 0, Tasks::TaskStepState::Running);
+        // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
+        // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
+        // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
+        m_activityCenter->tasks()->setProgress(id, 0, qMax(1, stepCount));
+        m_serverInstall->start(request, serverId, java, nullptr, instanceFiles);
+    };
+    QString problem;
+    bool waiting = false;
+    if (m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
+    }
+    showStartNotice((waiting ? tr("服务端「%1」已加入队列，轮到后开始安装。")
+                             : tr("已开始安装服务端「%1」，可在任务中心查看进度。"))
+                        .arg(serverId));
     // 起手先切到服务端那一页：用户刚点的就是那儿，而"装到哪个实例里"这件事在这一页上
     // （任务中心那一条也带 targetId，点「打开目标位置」就是它的目录）。
     setInstanceMode(MainWindowUI::InstanceMode::Server);
-    m_serverInstall->start(request, serverId, java);
 }
 
 bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {
@@ -789,7 +844,11 @@ void MainWindow::repairServer(const QString &serverId) {
     request.loaderVersion = info.loaderVersion;
     request.installerVersion = info.installerVersion;
     request.buildId = info.buildId;
-    installServer(serverId, request);
+    // 当初随它选的附带文件（如 Fabric API）一起补；记录是盘上的文件，读回来过一遍闸口，
+    // 读不懂就只修服务端本身。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (!VersionManager::instanceFilesFromJson(info.instanceFiles, &instanceFiles)) instanceFiles.clear();
+    installServer(serverId, request, instanceFiles);
 }
 
 void MainWindow::removeServer(const QString &serverId) {

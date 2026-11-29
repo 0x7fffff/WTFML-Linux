@@ -18,6 +18,7 @@
  *    没有父任务时它就是独立的一行；
  *  * `resourceLabel` —— 下载页那几类资源按名字认领终态信号（`resourceDownloadFinished`）；
  *  * `userCancelInFlight` —— 这一发终态是不是用户自己按的取消（取消与真失败同一条信号）；
+ *  * `yieldInFlight` —— 这一发终态是不是暂停中的任务让出下载队列（既不是失败也不是取消）；
  *  * `progressThrottle` —— 进度按网络分片到达，200 ms 才刷一次界面。
  *
  * 【名字为什么不是 `DownloadBatchController`】
@@ -106,6 +107,13 @@ public:
     bool userCancelInFlight() const { return m_userCancelInFlight; }
     void setUserCancelInFlight(bool inFlight) { m_userCancelInFlight = inFlight; }
 
+    // ---------- 暂停中让出下载队列 ----------
+    /// `DownloadQueueController::park()` 静默拆执行器时，那一发终态同样是 success=false。
+    /// 收尾的槽见到它就直接放下忙态返回：不记日志、不收任务行，也不消费这一单的一键标记、
+    /// 待导入登记 —— 继续时重跑的那一趟照常收尾。同步收尾，置真—调用—还原。
+    bool yieldInFlight() const { return m_yieldInFlight; }
+    void setYieldInFlight(bool inFlight) { m_yieldInFlight = inFlight; }
+
     // ---------- 进度节流 ----------
     /// 进度按网络分片到达（5000 多个 asset）：距上一次刷新不到 200 ms 就不刷（返回 false）。
     /// 不这么做的话界面会疯狂重排状态栏，反而卡住。
@@ -139,6 +147,8 @@ private:
     /// 「下载失败」—— 用户刚点完取消。账本里本来就有一档 `Cancelled`（服务端安装那条路
     /// 就是这么收的），这里只是补上"哪一发是取消"这个**只有主窗口知道**的事实。
     bool m_userCancelInFlight = false;
+    /// 这一发终态是不是让位（见 `yieldInFlight()`）。
+    bool m_yieldInFlight = false;
     /// 进度节流（见 `takeProgressTick()`）。
     QElapsedTimer m_progressThrottle;
 };

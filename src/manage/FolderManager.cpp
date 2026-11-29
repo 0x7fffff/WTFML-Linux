@@ -9,12 +9,16 @@
 #include <QCoreApplication>
 #include <QThread>
 
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
+#include <QRegularExpression>
 #include <QUuid>
 
+#include <algorithm>
 #include <string>
 
 #include "../settings/LauncherSettings.hpp"
@@ -138,6 +142,90 @@ bool removeTreeWithoutFollowingLinks(const QString &path) {
     }
 #endif
     return false;
+}
+
+bool isUuidDirName(const QString &name) {
+    static const QRegularExpression kUuidPattern(
+        QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"));
+    return kUuidPattern.match(name).hasMatch() && !QUuid::fromString(name).isNull();
+}
+
+bool isSafeWorkDir(const QString &baseRoot, const QString &workDir) {
+    if (baseRoot.isEmpty() || workDir.isEmpty()) {
+        return false;
+    }
+    const QFileInfo dirInfo(workDir);
+    if (isLinkToElsewhere(QFileInfo(baseRoot)) || isLinkToElsewhere(dirInfo) ||
+        !isUuidDirName(dirInfo.fileName())) {
+        return false;
+    }
+    return QDir::cleanPath(dirInfo.absolutePath())
+               .compare(QDir::cleanPath(QDir(baseRoot).absolutePath()), Qt::CaseInsensitive) == 0;
+}
+
+bool removeWorkDirSafely(const QString &baseRoot, const QString &workDir) {
+    if (!QFileInfo::exists(workDir)) {
+        return true;
+    }
+    if (!isSafeWorkDir(baseRoot, workDir)) {
+        qWarning() << "Refusing to remove unsafe work directory:" << workDir << "under" << baseRoot;
+        return false;
+    }
+    return removeTreeWithoutFollowingLinks(workDir);
+}
+
+namespace {
+
+/// 目录树里最新的修改时间（毫秒），链接一律跳过；取不到时为 0。
+qint64 latestEntryModifiedMs(const QString &path) {
+    const QFileInfo rootInfo(path);
+    if (!rootInfo.exists() || isLinkToElsewhere(rootInfo)) {
+        return 0;
+    }
+    qint64 latest = rootInfo.lastModified().isValid() ? rootInfo.lastModified().toMSecsSinceEpoch() : 0;
+    if (!rootInfo.isDir()) {
+        return latest;
+    }
+    const QFileInfoList entries = QDir(path).entryInfoList(
+        QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        if (!isLinkToElsewhere(entry)) {
+            latest = std::max(latest, latestEntryModifiedMs(entry.absoluteFilePath()));
+        }
+    }
+    return latest;
+}
+
+}  // namespace
+
+bool workDirIsStale(const QString &path, qint64 maxAgeMs) {
+    const qint64 latest = latestEntryModifiedMs(path);
+    return latest > 0 && QDateTime::currentMSecsSinceEpoch() - latest >= maxAgeMs;
+}
+
+int cleanupStaleWorkDirs(const QString &baseRoot, qint64 maxAgeMs) {
+    const QFileInfo baseInfo(baseRoot);
+    if (!baseInfo.exists() || !baseInfo.isDir() || isLinkToElsewhere(baseInfo)) {
+        return 0;
+    }
+    int cleaned = 0;
+    const QDir root(baseRoot);
+    for (const QString &id : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString dirPath = root.filePath(id);
+        if (!isSafeWorkDir(baseRoot, dirPath)) {
+            continue;
+        }
+        QLockFile lock(root.filePath(id + QStringLiteral(".lock")));
+        lock.setStaleLockTime(0);
+        if (!lock.tryLock()) {
+            continue;
+        }
+        if (workDirIsStale(dirPath, maxAgeMs) && removeTreeWithoutFollowingLinks(dirPath)) {
+            ++cleaned;
+        }
+        lock.unlock();
+    }
+    return cleaned;
 }
 
 #if defined(Q_OS_WIN)

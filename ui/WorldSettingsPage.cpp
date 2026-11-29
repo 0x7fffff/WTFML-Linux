@@ -295,9 +295,6 @@ WorldSettingsPage::WorldSettingsPage(QWidget *parent) : QWidget(parent) {
     // 折叠行：整行一颗按钮，右边「展开 / 收起」，不放 ▸ 方框钮（8 号反馈）。
     m_fileToggle = Theme::makeFoldRow(m_body, fileToggleText());
     m_fileToggle->setObjectName(fileToggleName());
-    // 标题靠左（应用级样式表没写 text-align，设置页那几颗折叠行也是各自补这一句）。
-    m_fileToggle->setStyleSheet(QStringLiteral(
-        "QPushButton[wtfmlFoldRow=\"true\"] { text-align: left; padding-left: 14px; }"));
     m_fileToggle->setChecked(false);
     m_fileToggle->setToolTip(tr("世界名、难度、游戏规则等写在存档文件里，修改前会先确认。"));
     body->addWidget(m_fileToggle, 0);

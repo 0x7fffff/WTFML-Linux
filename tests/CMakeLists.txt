@@ -576,7 +576,10 @@ endif()
 # **它只依赖 ResourceCatalog**（不含 QNetwork 那一套），所以放在这里不会把网络拖进来。
 if(EXISTS ${REPO_ROOT}/src/download/ModDependencies.cpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/download/ModDependencies.cpp
-                                ${REPO_ROOT}/src/download/ModDependencies.hpp)
+                                ${REPO_ROOT}/src/download/ModDependencies.hpp
+                                # Fabric API 那几个纯函数（#167，verify_install 的 FA 节）。
+                                ${REPO_ROOT}/src/download/FabricApi.cpp
+                                ${REPO_ROOT}/src/download/FabricApi.hpp)
 endif()
 
 # ResourceStore 是"下载页取数 + 图标缓存"那一层。这里**只链、不构造**：它一构造就建

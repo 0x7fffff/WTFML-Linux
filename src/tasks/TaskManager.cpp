@@ -222,6 +222,11 @@ bool TaskManager::queueRecovery(TaskId id) {
     return true;
 }
 
+void TaskManager::holdTerminal(TaskId id, bool hold) {
+    if (hold) m_terminalHolds.insert(id);
+    else m_terminalHolds.remove(id);
+}
+
 TaskSnapshot *TaskManager::find(TaskId id) {
     if (id == invalidTaskId()) {
         return nullptr;
@@ -265,7 +270,7 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
 
 bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary, bool keepDetail) {
     TaskSnapshot *task = find(id);
-    if (task == nullptr || isTerminalState(task->state)) {
+    if (task == nullptr || isTerminalState(task->state) || m_terminalHolds.contains(id)) {
         return false;
     }
     task->state = state;
@@ -394,7 +399,8 @@ bool TaskManager::succeed(TaskId id) {
 
 bool TaskManager::succeed(TaskId id, const QString &resultDetail) {
     TaskSnapshot *task = find(id);
-    if (task == nullptr || isTerminalState(task->state)) {
+    // 让位期间挡住收尾的那几件（m_terminalHolds）也不改详情：finish() 会拒，详情不能先被换掉。
+    if (task == nullptr || isTerminalState(task->state) || m_terminalHolds.contains(id)) {
         return false;  // 终态只落一次：迟到的那一发连详情都不改
     }
     task->detail = resultDetail;

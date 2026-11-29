@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/ResourceInstallController.hpp"
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
@@ -269,6 +270,20 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
             check(!InstanceFiles::isUnfinishedImport(kNoParent),
                   "AA8 json 不声明父版本的不算半成品");
 
+            // ③b 未完成的普通命名安装（kind == "named"）：isUnfinishedImport() 拦启动，
+            // 但整合包导入的 checkImportTargetName() 必须判 Taken，不能把命名安装当成整合包续装。
+            const QString kNamedHalf = QStringLiteral("半成品-命名安装");
+            versionsDir.mkpath(kNamedHalf);
+            writeFileAt(InstanceFiles::importMarkerPath(kNamedHalf),
+                        QByteArrayLiteral("{\"attempt\":\"named-1\",\"kind\":\"named\","
+                                          "\"startedAt\":\"2026-01-01T00:00:00Z\",\"gameVersion\":\"1.20.1\"}"));
+            check(InstanceFiles::isUnfinishedImport(kNamedHalf) &&
+                      InstanceFiles::isUnfinishedNamedInstall(kNamedHalf),
+                  "AA8 未完成命名安装标记被识别为未完成且 kind 为 named");
+            check(InstanceFiles::checkImportTargetName(kNamedHalf, &problem) ==
+                      InstanceFiles::ImportNameVerdict::Taken,
+                  "AA8 整合包导入不把未完成命名安装当作可续装整合包", problem);
+
             // ④ 名字本身就不合法的那条路**不查盘**：`..` 这种名字拼出来的路径不可信，
             // 拿它去盘上问"是不是半成品"没有意义。
             check(InstanceFiles::checkImportTargetName(QStringLiteral(".."), &problem) ==
@@ -313,7 +328,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
             }
 
             // 收拾：这一节造的那几个目录一个都不留（AA 收尾要数目录个数）。
-            for (const QString &id : {kHalf, kDone, kJar, kNoParent}) {
+            for (const QString &id : {kHalf, kDone, kJar, kNoParent, kNamedHalf}) {
                 check(QDir(versionsDir.filePath(id)).removeRecursively(),
                       QStringLiteral("AA8 收尾：清理干净 ") + id);
             }
@@ -509,31 +524,62 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         // ---- AA11 已经有一批下载在跑：这时候**拖一个整合包进来** ----
         //
         // 那颗按钮这时候是灰的，可是窗口的拖放**不经过按钮**（用户从资源管理器里把文件
-        // 拖进来，走的是 dropEvent）。这里必须有一道闸：没有的话「导入」那一档占用
-        // 会被第二趟直接覆盖，第一趟收尾时按那个 id 收，两趟互相把对方的忙态/目录认错。
+        // 拖进来，走的是 dropEvent）。以前这里当场拒绝；#355 起照常问名字和确认框，
+        // 然后排进任务队列 —— 「导入」那一档占用要等排到它才置，两趟不会互相覆盖。
         {
             const int startedBefore = countOccurrences(messagesSnapshot(), QStringLiteral("开始导入整合包"));
+            QTemporaryDir dropDir;
+            const QString dropManifest = dropDir.filePath(QStringLiteral("modrinth.index.json"));
+            const QString dropZip = dropDir.filePath(QStringLiteral("busy-drop.mrpack"));
+            writeFileAt(dropManifest, QByteArrayLiteral(R"({"formatVersion":1,"game":"minecraft","versionId":"1",)"
+                                                        R"("name":"排队假包","dependencies":{"minecraft":"9.0.355-aa11"},)"
+                                                        R"("files":[{"path":"mods/example.jar",)"
+                                                        R"("hashes":{"sha1":"0000000000000000000000000000000000000000"},)"
+                                                        R"("downloads":["https://example.invalid/example.jar"],"fileSize":1234}]})"));
+            QString zipErr;
+            check(ZipUtil::createZip(dropZip, {{QStringLiteral("modrinth.index.json"), dropManifest}}, &zipErr),
+                  "AA11 前提：测试用 .mrpack 打出来了", zipErr);
+            const QString dropName = QStringLiteral("aa11-queued");
             window.seedDownloadInFlightForTest(true);
             const int dirsBeforeDrop =
                 QDir(versionsDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size();
-            dismissNextPrompt();
+            QStringList shown;
+            QTimer answer;
+            QObject::connect(&answer, &QTimer::timeout, &window, [&shown] {
+                if (currentPrompt()) {
+                    clickPromptButton(0);
+                    shown.append(g_modalTitle);
+                }
+            });
+            answer.start(20);
             const bool invoked =
                 QMetaObject::invokeMethod(&window, "importModpackFromFile", Qt::DirectConnection,
-                                          Q_ARG(QString, kZip), Q_ARG(QString, QString()));
+                                          Q_ARG(QString, dropZip), Q_ARG(QString, dropName));
+            answer.stop();
             check(invoked, "AA11 importModpackFromFile 接得上（两个参数都认得）");
-            check(g_modalTitle == QStringLiteral("当前正忙"),
-                  "★★ AA11 下载还没完时拖进来的整合包被挡下，并且当场说了一句人话"
-                  "（不是默默吞掉、也不是排进队列）",
-                  g_modalTitle + QStringLiteral(" / ") + g_modalText);
-            check(g_modalText.contains(QStringLiteral("已有下载或导入任务正在进行")),
-                  "AA11 那句话说的就是「已经有一件在跑」", g_modalText);
-            check(!g_modalWasWarning,
-                  "AA11 这是报信那一类（不是错误）");
+            check(shown == QStringList{QStringLiteral("导入整合包"), QStringLiteral("开始导入")},
+                  "★★ AA11 下载还没完时拖进来的整合包照常问名字和确认，没有「当前正忙」",
+                  shown.join(QStringLiteral(" / ")));
+            auto *queueActivity = window.findChild<ActivityCenterController *>();
+            auto *queue = window.findChild<DownloadQueueController *>();
+            Tasks::TaskId queued = Tasks::invalidTaskId();
+            if (queueActivity != nullptr) {
+                for (const Tasks::TaskSnapshot &task : queueActivity->tasks()->active()) {
+                    if (task.targetId == dropName) queued = task.id;
+                }
+            }
+            check(queued != Tasks::invalidTaskId() && queueActivity != nullptr &&
+                      queueActivity->tasks()->snapshot(queued).kind == Tasks::TaskKind::Import &&
+                      queueActivity->tasks()->snapshot(queued).state == Tasks::TaskState::Queued,
+                  "★★ AA11 确认后排进任务队列，等当前下载结束再开始");
             check(countOccurrences(messagesSnapshot(), QStringLiteral("开始导入整合包")) == startedBefore,
-                  "★★ AA11 它一个导入流程都没起（按钮灰着不等于拖放也被挡住）");
+                  "★★ AA11 排队期间一个导入流程都没起");
             check(QDir(versionsDir).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() ==
                       dirsBeforeDrop,
                   "AA11 沙盒里也没多出半个目录");
+            check(queue != nullptr && queued != Tasks::invalidTaskId() && queue->cancelQueued(queued) &&
+                      queueActivity->tasks()->snapshot(queued).state == Tasks::TaskState::Cancelled,
+                  "AA11 排队中的那一项可以取消（取消后同样没开始）");
             window.seedDownloadInFlightForTest(false);
         }
 
@@ -892,6 +938,21 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                           !g_modalText.contains(QStringLiteral("整合包「2.4.8」")),
                       "#145 AA18 完成弹窗正文显示「Sodium Plus」而非「整合包「2.4.8」」",
                       g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                check(!QDir(versionsDir.filePath(QStringLiteral("1.99.145"))).exists() &&
+                          QFileInfo::exists(versionsDir.filePath(
+                              kPackInstanceId + QLatin1Char('/') + kPackInstanceId + QStringLiteral(".jar"))),
+                      "AA18 整合包单目录输出：不新建原版 1.99.145 目录，实例目录内含同名客户端 JAR");
+                QFile packJsonFile(versionsDir.filePath(
+                    kPackInstanceId + QLatin1Char('/') + kPackInstanceId + QStringLiteral(".json")));
+                const QJsonObject packJson =
+                    packJsonFile.open(QIODevice::ReadOnly)
+                        ? QJsonDocument::fromJson(packJsonFile.readAll()).object()
+                        : QJsonObject();
+                packJsonFile.close();
+                check(packJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.145") &&
+                          !packJson.contains(QStringLiteral("inheritsFrom")) &&
+                          !packJson.contains(QStringLiteral("jar")),
+                      "AA18 整合包实例 JSON 扁平完整（含 clientVersion，无 inheritsFrom/jar）");
             }
 
             if (OverlayHost *overlay = window.ui()->overlay()) {

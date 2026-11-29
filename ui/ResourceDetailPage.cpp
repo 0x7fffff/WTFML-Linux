@@ -26,6 +26,7 @@
 #include "Animations.hpp"
 #include "FlowLayout.hpp"
 #include "LoadingState.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
@@ -46,11 +47,11 @@ constexpr int kChipRowSpacing = 6;
 /// 这条标签**现在会画出来的字**（截断之后的那一串）。paintEvent 和验证工程读的那个读数
 /// 都走这一份 —— 两处各算一遍的话，"量到的那串"和"屏幕上的那串"迟早不是一回事。
 ///
-/// NOTE: 它得摆在 ElidedLabel **前面**：成员函数的函数体是按"类定义之后"那一处编译的，
+/// NOTE: 它得摆在 ShrinkingLabel **前面**：成员函数的函数体是按"类定义之后"那一处编译的，
 /// 但名字查找只认**写在类前面**的那些声明。
 QString elidedFor(const QLabel *label);
 
-/// 放不下时把尾巴截成省略号的 QLabel。
+/// 放不下时把尾巴截成省略号、并且可以被压窄的 QLabel（别叫 ElidedLabel：和 ElidedLabel.hpp 的类重名）。
 ///
 /// **为什么非它不可**：资源名和简介都能长过这一格（CurseForge 上的简介常常是整段话），
 /// 而 QLabel 在控件比文字窄的时候是**硬裁**的 —— 最后一个字被切掉半个、右边什么都没有，
@@ -60,9 +61,9 @@ QString elidedFor(const QLabel *label);
 /// NOTE: 和 `MainWindowUI.cpp` 里底栏用的那一个**是同一种东西、不是同一份代码**（那个在
 /// 它的匿名命名空间里，这一层看不见）。这边只留了这两行字需要的那两档：字号与字重
 /// 由外面设，截哪一头固定是尾巴。
-class ElidedLabel : public QLabel {
+class ShrinkingLabel : public QLabel {
 public:
-    explicit ElidedLabel(QWidget *parent = nullptr) : QLabel(parent) {}
+    explicit ShrinkingLabel(QWidget *parent = nullptr) : QLabel(parent) {}
 
     /// 宽度报 **0**：这一格**可以被压窄**，压窄之后字被截成省略号（见 paintEvent）。
     ///
@@ -219,7 +220,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     textColumn->setContentsMargins(0, 0, 0, 0);
     textColumn->setSpacing(4);
 
-    m_title = new ElidedLabel(card);
+    m_title = new ShrinkingLabel(card);
     m_title->setObjectName(titleLabelName());
     QFont titleFont = m_title->font();
     titleFont.setBold(true);
@@ -227,7 +228,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     m_title->setFont(titleFont);
     textColumn->addWidget(m_title);
 
-    m_description = new ElidedLabel(card);
+    m_description = new ShrinkingLabel(card);
     m_description->setObjectName(descriptionLabelName());
     // 按钮挪到右上之后，窄窗下别把简介挤成 0 宽（至少留得下几个字 + 省略号）。
     m_description->setMinimumWidth(120);
@@ -235,7 +236,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     // CurseForge 那种整段的简介会把这张卡撑成半屏高 —— 而这一页的主角是下面那份版本列表。
     textColumn->addWidget(m_description);
 
-    m_meta = new ElidedLabel(card);
+    m_meta = new ShrinkingLabel(card);
     m_meta->setObjectName(metaLabelName());
     QFont metaFont = m_meta->font();
     metaFont = Theme::textFont(metaFont, Theme::TextRole::Caption);
@@ -356,6 +357,7 @@ ResourceDetailPage::ResourceDetailPage(QWidget *parent) : QDialog(parent) {
     m_list->setUniformRowHeights(true);
     m_list->setRootIsDecorated(false);
     m_list->setColumnCount(1);
+    MainWindowPageLayout::reserveTreeScrollGap(m_list);
     m_list->setItemDelegate(new VersionTreeDelegate(m_list, /*leafArrow=*/false,
                                                     ResourceDetailMarks::badgeSize()));
     // 悬停底色由代理画（`Theme::rowHoverFill()`），但那一位 `State_MouseOver` 是**视图**填的。

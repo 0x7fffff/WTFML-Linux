@@ -83,17 +83,22 @@ bool versionMatches(const ResourceCatalog::VersionEntry &version, const QString 
     return true;
 }
 
-/// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。
+/// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。@p lockedId 非空时只认那一版。
 bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
-                   const QString &gameVersion, const QString &loader,
+                   const QString &gameVersion, const QString &loader, const QString &lockedId,
                    ResourceCatalog::VersionEntry *out, QString *why) {
     if (versions.isEmpty()) {
         *why = QCoreApplication::translate("Presets", "平台未提供可用版本。");
         return false;
     }
     bool sawMatch = false;
+    bool sawLocked = false;
     QString fileWhy;
     for (const ResourceCatalog::VersionEntry &version : versions) {
+        if (!lockedId.isEmpty()) {
+            if (version.id != lockedId) continue;
+            sawLocked = true;
+        }
         if (!versionMatches(version, gameVersion, loader)) {
             continue;
         }
@@ -114,7 +119,9 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
         *out = version;
         return true;
     }
-    if (sawMatch && !fileWhy.isEmpty()) {
+    if (!lockedId.isEmpty() && !sawLocked) {
+        *why = QCoreApplication::translate("Presets", "版本列表中没有指定的发行版（%1）。").arg(lockedId);
+    } else if (sawMatch && !fileWhy.isEmpty()) {
         *why = fileWhy;
     } else {
         const QString context = contextText(gameVersion, loader);
@@ -303,7 +310,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         const QString loader = effectiveLoader(request, reference);
         ResourceCatalog::VersionEntry chosen;
         QString why;
-        if (!chooseVersion(input->versions, gameVersion, loader, &chosen, &why)) {
+        if (!chooseVersion(input->versions, gameVersion, loader, reference.versionId, &chosen, &why)) {
             // ---------- 缺失：先看有没有用户确认过的替代 ----------
             const QList<ModReference> alternatives = request.alternativesByKey.value(key);
             ModReference confirmed;

@@ -90,6 +90,11 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
     if (kind == "named-loader" && (loader < 0 || loader > int(VersionManager::LoaderKind::Quilt) ||
         !VersionManager::loaderInstallSupported(VersionManager::LoaderKind(loader)))) return false;
 
+    // 附带文件（如 Fabric API）：恢复记录是盘上的文件，读回来的每一条都重新过一遍闸口。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (kind != "repair" &&
+        !VersionManager::instanceFilesFromJson(intent.value("instanceFiles").toArray(), &instanceFiles)) return false;
+
     QList<QPair<QString, bool>> presets;
     for (const auto &value : intent.value("presets").toArray()) {
         const auto row = value.toObject();
@@ -105,8 +110,8 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
     setDownloadUiBusy(true);
     m_downloadTaskLedger->resetProgressThrottle();
     if (kind == "repair") m_versionManager->repairVersionFiles(instance);
-    else if (kind == "named-vanilla") m_versionManager->installNamedVanilla(instance, game);
+    else if (kind == "named-vanilla") m_versionManager->installNamedVanilla(instance, game, instanceFiles);
     else m_versionManager->installNamedLoader(instance, game, VersionManager::LoaderKind(loader),
-        intent.value("loaderVersion").toString(), intent.value("java").toString());
+        intent.value("loaderVersion").toString(), intent.value("java").toString(), instanceFiles);
     return true;
 }

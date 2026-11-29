@@ -620,6 +620,27 @@ public:
     /// 行号不写死：摆的时候插在 `modLoaderNoneIndex()` 那一条**前面**，加载器那五条的
     /// UserRole 一个都不动（身份认的是 UserRole，不是行号）。
     static int installPresetRowRole() { return -1; }
+    /// 「Fabric API」那一行（#167）：选中 Fabric 之后紧贴 Fabric 行下方出现，未选 Fabric 时藏起来。
+    /// 和「预设」那一行一样**不是加载器**，`Qt::UserRole` 是这个哨兵（`loaderItem()` 对负数回空）。
+    static int installFabricApiRowRole() { return -2; }
+    /// 用户点了那一行的 × 之后第二行小字。
+    static QString fabricApiDeclinedText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装");
+    }
+    /// 「不安装」状态下整行的悬停提示（隐蔽副作用：多数 Fabric 模组离不开它）。
+    static QString fabricApiDeclinedToolTip() {
+        return QCoreApplication::translate("MainWindowUI", "多数 Fabric 模组依赖 Fabric API。");
+    }
+    /// 点「安装」时 Fabric API 列表还没回来：那一问的标题、正文、两颗按钮。
+    static QString fabricApiPendingTitle() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 列表获取中");
+    }
+    static QString fabricApiPendingText() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 版本列表尚未获取完成。");
+    }
+    static QString fabricApiPendingSkipText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装并继续");
+    }
     /// 那一行左边那两个字（树里没有 objectName，认这一行就靠 UserRole + 这句话）。
     static QString installPresetRowText() {
         return QCoreApplication::translate("MainWindowUI", "预设");
@@ -704,6 +725,8 @@ public:
     static QString downloadGamePageName() { return QStringLiteral("downloadGamePage"); }
     /// 下载页页头那个标题（见 cpp 里 `buildTwoColumnPage()` 那段）。
     static QString downloadPageTitle() { return QCoreApplication::translate("MainWindowUI", "下载"); }
+    /// 数据包页筛选行右侧那句「放进 datapacks 文件夹」提示（文字取 `downloadHeaderSubtitle()` 数据包那一句）。
+    static QString downloadDatapackHintName() { return QStringLiteral("downloadDatapackHint"); }
     /// 页头那行说明写什么 —— **跟着当前停在哪一类变**（第 index 个分类）。
     static QString downloadHeaderSubtitle(int index) {
         if (downloadCategoryKeys().value(index) == QStringLiteral("datapack"))
@@ -731,16 +754,16 @@ public:
     /// 分类的键（进条目的 userData，也是那几张资源表的 objectName 前缀）。
     /// **顺序就是界面上从上到下的顺序**，第 0 个是「游戏」（它没有资源表，有别的两张）。
     ///
-    /// 「服务端」补在**表尾**（补上「下载页里没有『服务端』入口栏」那条缺口）。
+    /// 顺序：游戏 / 服务端 / 模组 / 整合包 / 数据包 / 资源包 / 光影包。
     /// Categories and stacked pages share this order; identify special pages via the helpers below.
     static QStringList downloadCategoryKeys() {
-        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("modpack"),
-                QStringLiteral("mod"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
+        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("mod"),
+                QStringLiteral("modpack"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
     }
     /// 条目上写的字。和上面那张表**一一对应**，顺序不能各排各的。
     static QStringList downloadCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "整合包"), QCoreApplication::translate("MainWindowUI", "模组"),
-                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影")};
+        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "模组"), QCoreApplication::translate("MainWindowUI", "整合包"),
+                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影包")};
     }
     /// 有内容的那个分类的下标（「游戏」）。写死数字的地方一律用它。
     static int downloadCategoryGameIndex() { return 0; }
@@ -751,8 +774,8 @@ public:
     /// 判据用**下标**（和 downloadCategoryGameIndex() 一个规矩），不在这里再写一遍分类键的
     /// 字面量：键只在 downloadCategoryKeys() 那张表里写一次，两处各写一份迟早会写歪，
     /// 而写歪的症状是"那一页多长了一个控件/少长了一个控件"。表里现在这两条的位子见那张表。
-    static int downloadCategoryModpackIndex() { return 2; }
-    static int downloadCategoryModIndex() { return 3; }
+    static int downloadCategoryModpackIndex() { return 3; }
+    static int downloadCategoryModIndex() { return 2; }
     /// Server selection follows game selection and uses the same fetched version metadata.
     static int downloadCategoryServerIndex() { return 1; }
     /// 「服务端」那一栏那一页（外层：里面是两层，和「游戏」一个形状）。
@@ -1261,6 +1284,8 @@ public:
         return QStringLiteral("newServerInstallerEdit");
     }
     static QString newServerBuildEditName() { return QStringLiteral("newServerBuildEdit"); }
+    /// 「Fabric API」那一行（#167）的输入框；下拉框本身是这个名字 + `Combo`（同另两行）。
+    static QString newServerFabricApiEditName() { return QStringLiteral("newServerFabricApiEdit"); }
     /// 「目录」那一行那个**只读**的字（`Servers/<名字>`，算出来的，不是选出来的）。
     static QString newServerTargetDirName() { return QStringLiteral("newServerTargetDir"); }
     static QString newServerMemorySpinName() { return QStringLiteral("newServerMemorySpin"); }

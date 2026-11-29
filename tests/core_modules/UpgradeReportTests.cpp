@@ -140,6 +140,24 @@ int runUpgradeReportTests(const QString &) {
               "UR10 依据原样带过去");
     }
 
+    // UR11：新增的「Fabric API」那一行（第 9 格 "add"，#167）可以不装 ⇒ 列表取不到时它是
+    // 「无法确认」，但不算「必要内容需处理」；已有模组照旧算。
+    {
+        const QList<QStringList> raw = {
+            {QStringLiteral("Fabric API"), QStringLiteral("平台查询失败：x\n实例中没有 Fabric API"), QString(),
+             QStringLiteral(":fabric-api"), QStringLiteral("skip"), QString(), QString(),
+             QStringLiteral("unknown"), QStringLiteral("add")},
+            {QStringLiteral("Old Mod"), QStringLiteral("平台未找到目标发行版\n本地声明不支持"), QString(),
+             QStringLiteral("old.jar"), QStringLiteral("disable"), QString(), QString(),
+             QStringLiteral("incompatible")},
+        };
+        const QList<UpgradeReport::Row> rows = UpgradeReport::fromAssessmentRows(raw);
+        check(rows.size() == 2 && !rows.at(0).required && rows.at(1).required,
+              "UR11 新增行不算必要内容，已有模组照旧算");
+        check(UpgradeReport::unresolvedRequired(rows) == 1, "UR11 待处理只数已有模组那一项",
+              QString::number(UpgradeReport::unresolvedRequired(rows)));
+    }
+
     return g_failures == 0 ? 0 : 1;
 }
 

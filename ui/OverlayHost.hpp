@@ -174,6 +174,10 @@ public:
 QWidget *promptCardWidget() const { return m_promptCard; }
     bool promptFullSize() const { return m_promptFullSize; }
 
+    /// 在任务中心这条全尺寸提示**内部**叠一条需要用户作答的小提示，不关闭任务中心。
+    /// 只用于任务中心；普通提示仍然不叠。
+    int execPromptOverTaskCenter(QDialog *dialog);
+
     /**
      * @brief ★ **提示开着的时候要按住的那一块**（现在的调用方是底栏）。
      *

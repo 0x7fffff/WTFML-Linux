@@ -219,6 +219,7 @@ public:
         m_list->setMouseTracking(true);
         m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        Theme::applyViewportScrollGutter(m_list);
         m_list->setItemDelegate(new PickerDelegate(m_list));
         m_list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"
                                              "QListWidget::item { background: transparent; border: none; }"));

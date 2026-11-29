@@ -271,6 +271,20 @@ void runServerModelTests() {
                   back.gameVersion == info.gameVersion &&
                   back.loaderVersion == info.loaderVersion && back.memoryMb == 4096,
               "ZW8 逐字一样地回来了", back.name);
+        check(!ServerModel::toJson(info).contains("instanceFiles") && back.instanceFiles.isEmpty(),
+              "ZW8 #167 没带附带文件 ⇒ 不写 instanceFiles 这一键");
+        // #167：随服务端装的 Fabric API 那一行原样存、原样回（「修复」靠它补装与判重）。
+        ServerModel::Info withApi = info;
+        withApi.instanceFiles = QJsonArray{QJsonObject{
+            {QStringLiteral("filename"), QStringLiteral("fabric-api-0.119.4+1.21.4.jar")},
+            {QStringLiteral("url"), QStringLiteral("https://cdn.modrinth.com/fabric-api.jar")}}};
+        bool apiOk = false;
+        const ServerModel::Info apiBack =
+            ServerModel::fromJson(ServerModel::toJson(withApi), &apiOk);
+        check(apiOk && apiBack.instanceFiles == withApi.instanceFiles,
+              "★ ZW8 #167 instanceFiles 原样写进记录、原样读回");
+        check(ServerModel::ownedMetaKeys().contains(QStringLiteral("instanceFiles")),
+              "ZW8 #167 instanceFiles 归我们管（别的字段改写时不被当外来键留着）");
         // 空字节 = 真读懂了（这个服务端什么设置都没有），**不是**读不懂。
         bool emptyOk = false;
         check(ServerModel::fromJson(QByteArray(), &emptyOk).isEmpty() && emptyOk,

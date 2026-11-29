@@ -419,10 +419,8 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
             showPage(dialog, QStringLiteral("mod"));
         }
 
-        // ---- U10P-7 哪几页有「可更新」：判据和「下载新 X」同一张表 ----
-        const QStringList withUpdate = {
-            QStringLiteral("mod"), QStringLiteral("resourcepack"),
-            QStringLiteral("datapack"), QStringLiteral("shader")};
+        // ---- U10P-7 「可更新」只有模组页有（#175：更新检查只查模组）----
+        const QStringList withUpdate = {QStringLiteral("mod")};
         bool updateOk = true;
         QString updateNote;
         for (const QString &key : Dlg::filePageKeys()) {
@@ -448,8 +446,8 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
             }
         }
         check(updateOk,
-              "★ U10P 「可更新」只有下载页里真有那一栏的那四页有（模组/资源包/数据包/光影）"
-              "—— 原理图 / 存档 / 配置文件那几页上，多一格永远筛不出东西的选项等于摆一个坏键",
+              "★ U10P 「可更新」只有模组页有 —— 资源包 / 数据包 / 光影包 / 原理图 / 存档 / "
+              "配置文件那几页上，多一格永远筛不出东西的选项等于摆一个坏键",
               updateNote);
         // 选着「可更新」的时候把那一档拿掉（`setCanFilterUpdates(false)`）：条件必须
         // **退回「全部」** —— 留着的话屏幕上是一条都不剩的列表，而那一栏里没有任何

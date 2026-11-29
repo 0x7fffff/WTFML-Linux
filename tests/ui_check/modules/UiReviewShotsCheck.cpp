@@ -1189,9 +1189,17 @@ int shootLoading(QApplication &app, QMainWindow &window, MainWindowUI &ui, const
              child = child->parentWidget()) {
             if (auto *stack = qobject_cast<QStackedWidget *>(child->parentWidget())) stack->setCurrentWidget(child);
         }
-        if (loaders->topLevelItemCount() > 2) {
-            QTreeWidgetItem *waiting = loaders->topLevelItem(1);
-            QTreeWidgetItem *failed = loaders->topLevelItem(2);
+        // 按身份找 Forge / NeoForge（树上第 1 行是藏着的「Fabric API」）。
+        const auto loaderRow = [loaders](int index) -> QTreeWidgetItem * {
+            for (int i = 0; i < loaders->topLevelItemCount(); ++i) {
+                QTreeWidgetItem *item = loaders->topLevelItem(i);
+                if (item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt() == index) return item;
+            }
+            return nullptr;
+        };
+        if (loaderRow(1) != nullptr && loaderRow(2) != nullptr) {
+            QTreeWidgetItem *waiting = loaderRow(1);
+            QTreeWidgetItem *failed = loaderRow(2);
             qDeleteAll(waiting->takeChildren());
             qDeleteAll(failed->takeChildren());
             LoadingState::beginRow(waiting, MainWindowUI::loaderVersionFetchingText());

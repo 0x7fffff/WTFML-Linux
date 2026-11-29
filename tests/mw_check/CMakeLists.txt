@@ -306,6 +306,8 @@ set(SOURCE_FILES
     # 前置模组 / 更新检测那两套判据：MainWindow.cpp 直接调它们。少了这一个
     # 文件，链接期报的是一串 `ModDependencies::…` 的 undefined reference。
     ${REPO_ROOT}/src/download/ModDependencies.cpp
+    # 安装页「Fabric API」那一行（#167）：InstallPageController 直接调它。
+    ${REPO_ROOT}/src/download/FabricApi.cpp
     # ResourceStore 现在按内容解图（webp 走系统 WIC），所以也链它 —— 这里正是
     # icon-live 那条真网络探针要验的那条路（见 main.cpp）。
     ${REPO_ROOT}/src/util/ImageDecode.cpp
@@ -331,6 +333,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/DirectDownloadController.cpp
     ${REPO_ROOT}/src/controllers/DirectDownloadRecovery.cpp
     ${REPO_ROOT}/src/controllers/DownloadBatchController.cpp
+    ${REPO_ROOT}/src/controllers/DownloadQueueController.cpp
     ${REPO_ROOT}/src/controllers/DownloadInstallContinuation.cpp
     ${REPO_ROOT}/src/controllers/ToolboxController.hpp
     ${REPO_ROOT}/ui/ToolboxPage.cpp

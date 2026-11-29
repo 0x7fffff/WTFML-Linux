@@ -538,6 +538,14 @@ void ConnectionsController::setup() {
                 m_owner->openInstallPresetPicker();
                 return;
             }
+            // 「Fabric API」那一行：和加载器行一样只展开 / 收起；列表没到或没有时底下没有
+            // 子条目，点了什么都不做。
+            if (index == MainWindowUI::installFabricApiRowRole()) {
+                if (item->childCount() > 0) {
+                    item->setExpanded(!item->isExpanded());
+                }
+                return;
+            }
             if (index == MainWindowUI::modLoaderNoneIndex()) {
                 m_owner->m_installPage->selectLoader(index);
                 return;
@@ -553,6 +561,14 @@ void ConnectionsController::setup() {
         QTreeWidgetItem *loader = item->parent();
         const int index =
             loader->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
+        // 「Fabric API」底下的一条：钉住这一版（userData 是 Modrinth 版本 id），收起。
+        // 必须排在加载器那条路前面 —— 哨兵值进 selectLoader() 会被当成「不安装」。
+        if (index == MainWindowUI::installFabricApiRowRole()) {
+            m_owner->m_installPage->pinFabricApiVersion(
+                item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toString());
+            loader->setExpanded(false);
+            return;
+        }
         // userData 里可能是那两档的键、也可能是一个具体版本号（见
         // MainWindowUI::loaderVersionLatestText 上面那段）—— 这里原样存下来，认它的是
         // 数据层（LoaderMeta::loaderRequestFromChoice，安装那条路开头解码一次）。
@@ -580,6 +596,10 @@ void ConnectionsController::setup() {
             // 哨兵那一行（「预设」）是**做事**（开弹窗），不是开关：双击不能补第二发。
             if (role == MainWindowUI::installPresetRowRole()) {
                 return false;
+            }
+            // 「Fabric API」那一行没有子条目时点了什么都不做，不算开关。
+            if (role == MainWindowUI::installFabricApiRowRole()) {
+                return item->childCount() > 0;
             }
             return role != MainWindowUI::modLoaderNoneIndex();
         });
@@ -844,6 +864,9 @@ void ConnectionsController::setup() {
             m_owner->m_resourceInstall, &ResourceInstallController::onVersionsFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner,
             &MainWindow::onUpdateCheckVersionsFinished);
+    // 安装页「Fabric API」那一行的版本列表（按它自己那把钥匙认，见 FabricApi::requestKey）。
+    connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner->m_installPage,
+            &InstallPageController::onFabricApiVersionsFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::latestVersionsFinished, m_owner,
             &MainWindow::onUpdateCheckLatestFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::projectsFinished,

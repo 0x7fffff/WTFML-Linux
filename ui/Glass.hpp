@@ -122,6 +122,9 @@ public:
     /// 主页风景这一刻画多不透（0 = 只剩磨砂，1 = 清晰风景）。进出主页时按 `kHeroFadeMs` 淡变，
     /// 动效关着 / 还没上屏时直接落到终值。
     qreal heroOpacity() const { return m_heroOpacity; }
+    /// 立即将主页风景停到当前目标值（0 或 1），并同步发射 `heroOpacityChanged`。
+    /// 供整窗过渡幕布在盖住旧画面后立刻落定新状态，避免背景淡变与整窗幕布各跑一条时间线。
+    void snapHeroToTarget();
     static constexpr int kHeroFadeMs = 250;
     /// 开程序「雾散开」：首帧只画磨砂（风景停在 0），首帧画完的下一轮事件循环再把风景淡上来。
     /// 只在第一次上屏前调才有用。

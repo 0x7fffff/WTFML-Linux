@@ -3314,10 +3314,11 @@ void runInstanceFilesPagesTests() {
                 }
                 selectOnly(list, {shotNames.value(1)});
                 QScrollBar *bar = list->verticalScrollBar();
-                // QListWidget 默认按**行**滚（`ScrollPerItem`），这个数是行号不是像素。
+                // 列表逐像素滚（#352），这个数是像素：停在半中间，删掉一行（列表短一行高）
+                // 之后旧位置仍在新范围里，量的是"放回原处"而不是"夹到底"。
                 scrollable = bar != nullptr && bar->maximum() >= 4;
                 if (scrollable) {
-                    bar->setValue(bar->maximum() - 2);
+                    bar->setValue(bar->maximum() / 2);
                     scrollBefore = bar->value();
                 }
                 scrollable = scrollable && scrollBefore > 0 && scrollBefore < bar->maximum();

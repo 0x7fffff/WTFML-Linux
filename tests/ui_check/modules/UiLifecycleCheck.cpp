@@ -718,10 +718,11 @@ int UiLifecycleCheck(QApplication &app) {
                 if (auto *item = goneRow >= 0 ? list->item(goneRow) : nullptr) item->setSelected(true);
                 app.processEvents();
                 QScrollBar *bar = list->verticalScrollBar();
-                // QListWidget 默认按**行**滚（`ScrollPerItem`），所以这个数是行号，不是像素。
+                // 列表逐像素滚（#352），这个数是像素：停在半中间，删掉一行（列表短一行高）
+                // 之后旧位置仍在新范围里，量的是"放回原处"而不是"夹到底"。
                 const bool scrollable = bar != nullptr && bar->maximum() >= 4;
                 expect(scrollable, "the screenshot list is tall enough to scroll");
-                const int before = scrollable ? bar->maximum() - 2 : 0;
+                const int before = scrollable ? bar->maximum() / 2 : 0;
                 if (bar) bar->setValue(before);
                 expect(scrollable && before > 0 && bar->value() == before,
                        "scroll position moved away from the top");

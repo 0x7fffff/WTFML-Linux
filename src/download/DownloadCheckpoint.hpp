@@ -41,6 +41,12 @@ public:
     static constexpr char plainMagic[] = "WTFML-PROTECTED-1\n";
     static constexpr char compressedMagic[] = "WTFML-PROTECTED-2\n";
 
+    /// 恢复记录里的下载地址能不能信：http / https、有主机、不带用户名密码。
+    /// 命名安装续装意图里的附带文件地址也走这一道（VersionManager::instanceFileProblem）。
+    static bool validUrl(const QString &text) {
+        QUrl url(text, QUrl::StrictMode);
+        return url.isValid() && (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty() && url.userInfo().isEmpty();
+    }
     static bool safePath(const QString &path) {
         if (!QDir::isAbsolutePath(path)) return false;
         for (QString p = path;;) {
@@ -189,10 +195,6 @@ public:
             !object.value("files").isArray() || object.value("files").toArray().size() > maximumFiles) return false;
         QList<File> parsed;
         QSet<QString> paths;
-        const auto validUrl = [](const QString &text) {
-            QUrl url(text, QUrl::StrictMode);
-            return url.isValid() && (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty() && url.userInfo().isEmpty();
-        };
         for (const auto &value : object.value("files").toArray()) {
             if (!value.isObject()) return false;
             const auto row = value.toObject(); bool sizeOk = false;

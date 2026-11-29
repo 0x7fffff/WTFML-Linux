@@ -107,11 +107,16 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     // ---------- 一行小字（"已下载 12 / 40  文件名"）----------
     m_detailLabel = makeMutedLabel(this, MainWindowUI::taskDetailDetailName());
     m_detailLabel->setWordWrap(true);
+    // 宽度只听这一页给的（#178）：没有断点的长串（文件名哈希 / 路径）不再按整串宽撑开整页，
+    // 在本格内收尾，全文看悬停提示（见 rebuild()）。
+    m_detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    Theme::tabularDigits(m_detailLabel);
     m_box->addWidget(m_detailLabel);
 
     // ---------- 进度：条 + 右边那个数 ----------
-    // 测不出总量（percent < 0）的时候**整行收起来**，不画一根不确定态的条，也不编一个
-    // 百分比出来 —— 和面板那一行同一条规矩。
+    // 测不出总量（percent < 0）的时候条和数都不露，不画一根不确定态的条，也不编一个
+    // 百分比出来 —— 和面板那一行同一条规矩。但位置留着：下载时批与批之间百分比时有时无，
+    // 整行收起会让下面的步骤清单上下跳。
     auto *barRow = new QHBoxLayout;
     barRow->setContentsMargins(0, 10, 0, 0);
     barRow->setSpacing(14);
@@ -121,11 +126,21 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
     barRow->addWidget(m_bar, 1);
     auto *percent = makeMutedLabel(this, MainWindowUI::taskDetailPercentName());
+    // 等宽数字、按「100%」定宽右对齐：数变了条的长度不变。
+    Theme::tabularDigits(percent);
+    percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    percent->setFixedWidth(percent->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
+    for (QWidget *keep : {static_cast<QWidget *>(m_bar), static_cast<QWidget *>(percent)}) {
+        QSizePolicy policy = keep->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        keep->setSizePolicy(policy);
+    }
     barRow->addWidget(percent, 0, Qt::AlignVCenter);
     m_box->addLayout(barRow);
 
     // ---------- 字节那一句（按字节记账的任务才有）----------
     m_bytesLabel = makeMutedLabel(this, MainWindowUI::taskDetailBytesName());
+    Theme::tabularDigits(m_bytesLabel);
     m_box->addWidget(m_bytesLabel);
 
     // ---------- 「到了哪一步」：步骤清单 ----------
@@ -148,6 +163,7 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_errorLabel = error;
     m_errorLabel->setObjectName(MainWindowUI::taskDetailErrorName());
     m_errorLabel->setWordWrap(true);
+    m_errorLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 同上（#178）
     m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_box->addWidget(m_errorLabel);
 
@@ -271,6 +287,7 @@ void TaskDetailPage::rebuild() {
     m_titleLabel->setText(m_item.title.isEmpty() ? MainWindowUI::taskDetailNoTitleText()
                                                  : m_item.title);
     m_detailLabel->setText(m_item.detail);
+    m_detailLabel->setToolTip(m_item.detail);
     m_detailLabel->setVisible(!m_item.detail.isEmpty());
 
     // ---------- 进度那两样 ----------
@@ -352,6 +369,7 @@ void TaskDetailPage::rebuild() {
     m_errorTitle->setVisible(hasError);
     if (hasError) {
         m_errorLabel->setText(m_item.errorSummary);
+        m_errorLabel->setToolTip(m_item.errorSummary);
         auto *error = static_cast<GlyphLabel *>(m_errorLabel);
         error->fill = t.dangerSoft;
         error->glyphColor = danger;

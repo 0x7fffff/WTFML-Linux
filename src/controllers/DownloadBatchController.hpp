@@ -29,6 +29,13 @@ public:
     /// 界面拿它说一句，否则用户看到的只是"按钮没反应"。
     bool resume(Tasks::TaskId id, QString *problemOut = nullptr);
     bool cancel(Tasks::TaskId id);
+    /// 让位（#355）：这一批已暂停、下载器上再没有作业时，把它从下载器上卸下。记录与任务行
+    /// 都留着（任务仍是「已暂停」），之后的继续由调用方决定怎么重跑。
+    bool canPark(Tasks::TaskId id) const;
+    bool park(Tasks::TaskId id);
+    /// 冷恢复（`m_restoring`）那一批暂停着时卸下它：它不在共享下载器队列里，卸下后点继续
+    /// 照旧走冷恢复那条路。
+    bool parkRestoring() { return m_restoring && park(m_current); }
     void shutdown();
     bool isRestoring() const { return (m_restoring && m_current != Tasks::invalidTaskId()) || m_verifying != Tasks::invalidTaskId(); }
     void setRestoreAllowed(std::function<bool()> check) { m_restoreAllowed = std::move(check); }

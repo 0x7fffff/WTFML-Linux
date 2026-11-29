@@ -709,6 +709,18 @@ void markColorSwatch(QPushButton *button, const QColor &color);
  */
 QPushButton *makeFoldRow(QWidget *parent, const QString &title);
 
+/// 设置卡片的半透明白底（设置行 `SettingsRow` 与「高级」卡片共用这一处数字）。
+/// `hover`：0 = 常态，1 = 悬停，中间值供悬停渐变插值。按当前深浅色取值。
+QColor groupFill(qreal hover = 0.0);
+
+/// 把 `makeFoldRow()` 做的那一行包成「高级」卡片：样式表管边框、圆角和字色，
+/// 底色（`groupFill()`，悬停 / 按下取悬停值）由这里挂的绘制钩子按当前深浅色画。
+void markFoldCard(QPushButton *button);
+
+/// 实时在变的数字（百分比、计数、字节、速度）用等宽数字（OpenType `tnum`）：
+/// 数字变了字宽不变，旁边的东西不跟着挪。在控件最后一次 setFont 之后调。
+void tabularDigits(QWidget *widget);
+
 /**
  * @brief 数字框外套一层「− 值 +」：小整数（0–5 那种）用它，大范围仍用滑块 + 小框。
  *
@@ -813,6 +825,17 @@ public:
         QScrollBar *bar = verticalScrollBar();
         connect(bar, &QScrollBar::rangeChanged, this, [this] { syncIdle(); });
         syncIdle();
+    }
+
+    /// 内容的宽度只跟视口走（横向不滚的那几处，`setWidget()` 之后调）：内容里哪怕有一段装不下，
+    /// 也只在它自己那一格里收尾，不把整栏撑宽、不压进右边竖条那一格（#178）。
+    /// 做法是内容控件水平 `Ignored`：QScrollArea 拿 `qSmartMinSize()` 定最小宽，Ignored 时为 0。
+    void followViewportWidth() {
+        if (QWidget *content = widget()) {
+            QSizePolicy policy = content->sizePolicy();
+            policy.setHorizontalPolicy(QSizePolicy::Ignored);
+            content->setSizePolicy(policy);
+        }
     }
 
 private:

@@ -71,6 +71,7 @@
 // `QMessageBox::warning(this, 标题, 正文)`。调用点一行一行对得上，
 // 语义一个字没变 —— 变的只是"这一句说在哪"。
 #include "..\ui\InlineMessage.hpp"
+#include "..\ui\SettingsPageParts.hpp"
 // 主页右栏那个小人怎么画：几何、投影、默认外观、头像裁切全在它里面（纯函数 + 值）。
 #include "..\ui\SkinModel.hpp"
 #include "..\ui\Theme.hpp"
@@ -176,6 +177,7 @@
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/FileOperationRecoveryController.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstanceDialogController.hpp"
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/ImportController.hpp"
@@ -395,6 +397,7 @@ MainWindow::MainWindow(QWidget *parent)
     // 这一层负责把它们的信号翻成 begin() / setProgress() / succeed()（不把任务中心
     // 做成第二套业务逻辑）。
     m_activityCenter = new ActivityCenterController(this);
+    m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
     m_serverSettingsController = new ServerSettingsController(m_serverWorkspace);
@@ -809,10 +812,13 @@ MainWindow::MainWindow(QWidget *parent)
                 if (ok && m_toolboxController && m_toolboxController->ownsDownloadTask(id)) {
                     m_toolboxController->resumeDownloadTask(id); return;
                 }
+                // 已让位的那一件：按原参数重新排队（#355），不走冷恢复。
+                if (ok && m_downloadQueue && m_downloadQueue->resumeParked(id)) return;
                 if (ok && m_downloadBatches && m_downloadBatches->owns(id)) {
                     const auto task = m_activityCenter->tasks()->snapshot(id);
                     if (task.kind == Tasks::TaskKind::Import && retryWouldWork(task)) retryTaskFromDetail(key);
                     else {
+                        // 冷恢复要独占下载器，忙时由 resume() 说明原因（不入队；已让位的走上面的 resumeParked）。
                         // 拒绝时**说出来**：这条路上"现在不行"的原因不止一种（下载器忙、
                         // 别的文件操作在跑、恢复记录读不回来），而屏幕上只写一句"没反应"
                         // 的话，用户只能反复点同一颗按钮。
@@ -1247,6 +1253,16 @@ void MainWindow::appendLog(const QString &text) {
     // `InlineMessage`（`ui/InlineMessage.hpp`，全仓已无一处 `QMessageBox`）挡住
     // 操作，绝不能只写这里。
     qDebug().noquote() << QStringLiteral("[WTFML]") << SecretRedactor::redact(text);
+}
+
+void MainWindow::showStartNotice(const QString &text) {
+    if (m_startNotice == nullptr) {
+        // 挂在中央控件上（不是某一页上）：换页、开着覆盖层时都看得见。
+        QTabWidget *tabs = m_ui->getTabWidget();
+        m_startNotice = new SettingsParts::SavedToast(tabs->parentWidget(), tabs);
+        m_startNotice->setObjectName(QStringLiteral("startNoticeToast"));
+    }
+    m_startNotice->ping(text);
 }
 
 // ---------- 实例树 / 已安装版本 / «启动» 那一行 ----------

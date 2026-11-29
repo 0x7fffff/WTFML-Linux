@@ -22,6 +22,9 @@ DownloadBatchController::DownloadBatchController(ActivityCenterController *activ
         const auto intent = m_continuationSnapshot ? m_continuationSnapshot() : QJsonObject();
         if (m_downloads->enableCheckpoint(path, {{"title", task.title}, {"task", QString::number(id)},
             {"target", task.targetId}, {"filesOnly", true}, {"continuation", intent}})) {
+            // 让位后重跑的同一件任务会开新记录：旧的那份（让位时留下的）作废。
+            const auto stale = m_records.value(id);
+            if (!stale.isEmpty() && stale != path) { DownloadCheckpoint old; if (old.load(stale)) old.discard(); }
             m_current = id; m_records.insert(id, path);
             requestContinuationTargets(id, path, intent);
         }
@@ -154,6 +157,17 @@ bool DownloadBatchController::pause(Tasks::TaskId id) {
     if (!m_activity->tasks()->pause(id)) return false;
     m_activity->tasks()->setRecovery(id, QFileInfo(m_records.value(id)).fileName(), true);
     m_activity->tasks()->setDetail(id, tr("已暂停文件下载。已保存完整分段；继续前会检查目标变化，安装器和提交阶段不可暂停。"));
+    return true;
+}
+bool DownloadBatchController::canPark(Tasks::TaskId id) const {
+    return !m_stopping && m_downloads && m_activity && owns(id) && id == m_current
+           && m_verifying == Tasks::invalidTaskId() && m_downloads->pausedBatchQuiescent();
+}
+bool DownloadBatchController::park(Tasks::TaskId id) {
+    if (!canPark(id)) return false;
+    stopContinuationTargets();
+    if (!m_downloads->detachPausedBatch()) return false;
+    m_current = Tasks::invalidTaskId(); m_restoring = false;
     return true;
 }
 bool DownloadBatchController::resume(Tasks::TaskId id, QString *problemOut) {

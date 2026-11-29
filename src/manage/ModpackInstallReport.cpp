@@ -112,6 +112,7 @@ bool read(const QString &instanceDir, Report *report, QString *problem) {
             (!issue.path.isEmpty() && !ModpackImport::isSafeRelativePath(issue.path)) ||
             (!issue.sha1.isEmpty() && !hash.match(issue.sha1).hasMatch()))
             return fail(QObject::tr("缺项路径或校验信息错误"));
+        ModpackImport::fillKnownCurseForgeIssue(issue);
         parsed.issues.append(issue);
     }
     if (parsed.complete && !parsed.issues.isEmpty()) return fail(QObject::tr("报告完成状态与缺项冲突"));

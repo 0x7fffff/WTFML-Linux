@@ -24,12 +24,16 @@ int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QS
         auto *loaderTree = byObjectName<QTreeWidget>(&window, MainWindowUI::loaderTreeName());
         const int kForgeRow = 1;  // Y1 段钉过：第 1 条是 Forge
         const int kNoneRow = MainWindowUI::modLoaderNoneIndex();
-        const auto loaderRow = [loaderTree](int index) {
-            const int row = index >= 0 && index < MainWindowUI::modLoaderNoneIndex() ? index
-                                                                                      : index + 1;
-            return loaderTree != nullptr && index >= 0 && row < loaderTree->topLevelItemCount()
-                       ? loaderTree->topLevelItem(row)
-                       : nullptr;
+        // 按身份（UserRole）找，不按行号：树上还插着「Fabric API」和「预设」两条哨兵行。
+        const auto loaderRow = [loaderTree](int index) -> QTreeWidgetItem * {
+            for (int row = 0; loaderTree != nullptr && index >= 0 &&
+                              row < loaderTree->topLevelItemCount(); ++row) {
+                QTreeWidgetItem *item = loaderTree->topLevelItem(row);
+                if (item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt() == index) {
+                    return item;
+                }
+            }
+            return nullptr;
         };
         const auto loaderSubText = [](QTreeWidgetItem *item) {
             return item != nullptr

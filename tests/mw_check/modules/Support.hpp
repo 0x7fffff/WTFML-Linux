@@ -763,6 +763,11 @@ void runInstanceFileResourceTests();
 // 「点下去到底发生了什么事」只有把真的 MainWindow 拿起来才量得到 —— 中间任何一段断了，
 // 屏幕上的样子都是"按了那颗键没反应"，而那既不像崩溃也不像报错，只是**没动**。
 void runDownloadFromInstanceTests();
+void runDownloadQueueTests();
+
+/// T46. 安装页「Fabric API」那一行（#167）：显隐、默认版、×、改选、列表失败 / 为空 / 未到、
+/// 已有实例去重、预设模组去重（离线，本机夹具）。
+void runFabricApiInstallPageTests();
 
 /// T26. 「Java 管理」那一页：四行 + 两颗动作键 + 那颗「选用」（离线）
 ///
