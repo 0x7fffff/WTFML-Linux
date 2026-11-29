@@ -1,0 +1,40 @@
+name: Discord
+
+# Posts English updates to Discord. Dev digests are written by hand when pushing
+# (.github/discord/YYYY-MM-DD.md, only newly added files are posted); releases post
+# only the <!-- en --> block of the release notes. See tools/discord_post.py.
+on:
+  push:
+    branches: [dev]
+    paths: [".github/discord/**"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discord
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Post new dev digests
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          mapfile -t files < <(git diff --name-only --diff-filter=A "$BEFORE" HEAD -- .github/discord)
+          python3 tools/discord_post.py digest "${files[@]}"
+
+      - name: Post release
+        if: github.event_name == 'release'
+        run: python3 tools/discord_post.py release
