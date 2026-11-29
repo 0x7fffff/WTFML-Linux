@@ -50,7 +50,7 @@
   "OfflineSkinTests.cpp": "accounts",
   "DefaultSkinTests.cpp": "accounts",
   "AccountSkinTests.cpp": "accounts",
-  "OAuthEndpointTests.cpp": "accounts",
+  "MicrosoftLoginTests.cpp": "accounts",
   "SettingsSyncRetryTests.cpp": "accounts",
   "ModpackImportTests.cpp": "resources",
   "MultiMCPatchImportTests.cpp": "resources",
