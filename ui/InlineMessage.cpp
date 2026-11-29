@@ -148,10 +148,10 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
     QWidget *row = new QWidget(this);
     row->setObjectName(buttonRowName());
     row->setProperty("wtfmlDialogActions", true);  // 一排一样高（Theme 里那条规则）
-    auto *rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(0, 0, 0, 0);
-    rowLayout->setSpacing(10);
-    rowLayout->addStretch(1);
+    // 竖排里装一到几排横排：一排放得下就一排（和以前一样），放不下按 packButtons() 换排。
+    auto *lines = new QVBoxLayout(row);
+    lines->setContentsMargins(0, 0, 0, 0);
+    lines->setSpacing(10);
     // 一颗都没给 = "就说一句"，补一颗「确定」。**默认按钮也是它**（回车 = 知道了我走了）。
     const QStringList labels = buttons.isEmpty() ? QStringList{tr("确定")} : buttons;
     QPushButton *defaultButton = nullptr;
@@ -183,11 +183,11 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
             button->setDefault(true);
             defaultButton = button;  // 默认那颗摆到最右（设计稿：主动作在最右，带焦点环）
         } else {
-            rowLayout->addWidget(button);
+            m_rowButtons.append(button);
         }
     }
     if (defaultButton != nullptr) {
-        rowLayout->addWidget(defaultButton);
+        m_rowButtons.append(defaultButton);
     }
     if (destructiveIndex >= 0 && destructiveIndex < actions.size() && actions.size() > 1) {
         int actionWidth = 0;
@@ -198,8 +198,34 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
             button->setFixedWidth(actionWidth);
         }
     }
+    packButtons(OverlayHost::promptContentWidth());
     layout->addWidget(row);
     relinkTabOrder();
+}
+
+void InlineMessageBox::packButtons(int width) {
+    m_packWidth = width;
+    auto *lines = static_cast<QVBoxLayout *>(findChild<QWidget *>(buttonRowName())->layout());
+    while (QLayoutItem *line = lines->takeAt(0)) delete line;  // 只拆旧的几排，按钮本身留着
+    // 从左往右逐颗排，这一排再放一颗会超宽就另起一排；每排前面一根弹簧 = 靠右。
+    // 默认那颗在 m_rowButtons 最后 ⇒ 落在最后一排最右；顺序不变 ⇒ Tab 顺序也不变。
+    QHBoxLayout *line = nullptr;
+    int used = 0;
+    for (QPushButton *button : std::as_const(m_rowButtons)) {
+        const int w = qMax(button->sizeHint().width(), button->minimumWidth());  // 统一宽时是那个统一宽
+        if (line == nullptr || used + lines->spacing() + w > width) {
+            line = new QHBoxLayout;
+            line->setContentsMargins(0, 0, 0, 0);
+            line->setSpacing(lines->spacing());
+            line->addStretch(1);
+            lines->addLayout(line);
+            used = w;
+        } else {
+            used += lines->spacing() + w;
+        }
+        line->addWidget(button);
+    }
+    if (m_actionsLead != nullptr && line != nullptr) line->insertWidget(0, m_actionsLead, 1);
 }
 
 namespace {
@@ -255,6 +281,10 @@ void InlineMessageBox::setResponsiveSize(double widthRatio, double heightRatio, 
     setProperty("wtfmlPromptMinHeight", minHeight);
     setProperty("wtfmlPromptMaxHeight", maxHeight);
     setProperty("wtfmlPromptMargin", margin);
+    // 卡片至少有 minWidth 宽：按钮照这个宽排（OverlayHost 夹得更窄时仍按最小宽，同以前）。
+    packButtons(qMax(OverlayHost::promptContentWidth(),
+                     minWidth - 2 * OverlayHost::promptPadding() - 2 * OverlayHost::promptFrameWidth()));
+    relinkTabOrder();
     if (m_textScroll != nullptr) {
         m_textScroll->setMinimumWidth(0);
         m_textScroll->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -592,12 +622,11 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
     layout->insertWidget(layout->count() - 1, m_content, m_responsiveSize ? 1 : 0);
     // 那块里挂了 `wtfmlPromptActionsLead` 的一格（如预设弹窗的「本次应用」汇总）挪到按钮行左边。
     // shortcut: 换内容时不把它还回旧那块；今天挂它的只有 PresetInstallPicker，且只 setContent 一次。
-    if (auto *row = findChild<QWidget *>(buttonRowName()); row != nullptr) {
-        for (QWidget *lead : m_content->findChildren<QWidget *>()) {
-            if (!lead->property("wtfmlPromptActionsLead").toBool()) continue;
-            static_cast<QHBoxLayout *>(row->layout())->insertWidget(0, lead, 1);
-            break;
-        }
+    for (QWidget *lead : m_content->findChildren<QWidget *>()) {
+        if (!lead->property("wtfmlPromptActionsLead").toBool()) continue;
+        m_actionsLead = lead;  // 摆在最后一排最左（packButtons 里放）
+        packButtons(m_packWidth);
+        break;
     }
     relinkTabOrder();  // 调用方那块里可能有好几格能 Tab 到，一起按看得见的顺序排。
     return m_content;

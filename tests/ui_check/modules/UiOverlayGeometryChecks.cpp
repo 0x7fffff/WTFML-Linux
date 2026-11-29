@@ -226,6 +226,88 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         overlay->closeOverlay();
         QApplication::processEvents();
 
+        // ②b #197：按钮一排放不下就换行（补齐框六颗，中英各一次）。每颗不窄于 sizeHint、
+        // 都在框里、默认那颗在最后一排最右、点第 i 颗回 i；两颗的框仍是一排。
+        const auto checkButtonRows = [&](const QString &tag, const QStringList &labels, int defaultIndex,
+                                         int destructiveIndex, bool expectOneRow) {
+            InlineMessageBox box(MessageKind::Information, QStringLiteral("补齐"), QStringLiteral("选择缺项。"),
+                                 labels, defaultIndex, destructiveIndex);
+            overlay->openPrompt(false)->layout()->addWidget(&box);
+            for (int i = 0; i < 3; ++i) QApplication::processEvents();
+            QWidget *rowCard = cardOf();
+            QWidget *row = box.findChild<QWidget *>(InlineMessageBox::buttonRowName());
+            QList<QPushButton *> buttons;
+            for (int i = 0; i < labels.size(); ++i) buttons.append(box.buttonAt(i));
+            if (rowCard == nullptr || row == nullptr || buttons.contains(nullptr)) {
+                check(false, tag + QStringLiteral("：框、按钮行和每颗按钮都找得到"));
+                overlay->closeOverlay();
+                QApplication::processEvents();
+                return;
+            }
+            QStringList narrow, outside;
+            int lastY = 0;
+            for (QPushButton *b : buttons) {
+                if (b->width() < b->sizeHint().width())
+                    narrow << QStringLiteral("%1 %2<%3").arg(b->text()).arg(b->width()).arg(b->sizeHint().width());
+                const QRect r(b->mapTo(rowCard, QPoint(0, 0)), b->size());
+                if (!rowCard->rect().contains(r))
+                    outside << QStringLiteral("%1 x%2..%3/%4").arg(b->text()).arg(r.left()).arg(r.right()).arg(rowCard->width());
+                lastY = qMax(lastY, b->mapTo(&box, QPoint(0, 0)).y());
+            }
+            check(narrow.isEmpty(), tag + QStringLiteral("：每颗按钮都不窄于 sizeHint（文字不裁）"), narrow.join(QStringLiteral("；")));
+            check(outside.isEmpty(), tag + QStringLiteral("：每颗按钮都在框里"), outside.join(QStringLiteral("；")));
+            if (defaultIndex >= 0) {
+                QPushButton *def = buttons.at(defaultIndex);
+                const QPoint defPos = def->mapTo(&box, QPoint(0, 0));
+                bool rightmost = defPos.y() == lastY;
+                for (QPushButton *b : buttons)
+                    if (b != def && b->mapTo(&box, QPoint(0, 0)).y() == lastY && b->mapTo(&box, QPoint(0, 0)).x() > defPos.x())
+                        rightmost = false;
+                check(rightmost, tag + QStringLiteral("：默认那颗在最后一排最右"),
+                      QStringLiteral("default y=%1 x=%2 lastY=%3").arg(defPos.y()).arg(defPos.x()).arg(lastY));
+            }
+            if (expectOneRow) {
+                bool oneRow = true;
+                for (QPushButton *b : buttons) oneRow = oneRow && b->mapTo(row, QPoint(0, 0)).y() == 0;
+                check(oneRow && row->height() == buttons.first()->height(), tag + QStringLiteral("：放得下时仍是一排、行高不变"),
+                      QStringLiteral("row %1 button %2 card %3").arg(row->height()).arg(buttons.first()->height()).arg(rowCard->height()));
+            }
+            overlay->closeOverlay();
+            QApplication::processEvents();
+            QStringList wrong;
+            for (int i = 0; i < buttons.size(); ++i) {
+                buttons.at(i)->click();
+                if (box.clickedIndex() != i) wrong << QStringLiteral("%1→%2").arg(i).arg(box.clickedIndex());
+            }
+            check(wrong.isEmpty(), tag + QStringLiteral("：点第 i 颗回 i（clickedIndex 不随换行变）"), wrong.join(QLatin1Char(' ')));
+        };
+        checkButtonRows(QStringLiteral("补齐框六颗（中文）"),
+                        {QStringLiteral("选择文件"), QStringLiteral("批量匹配"), QStringLiteral("文件网页"),
+                         QStringLiteral("重新校验"), QStringLiteral("完成安装"), QStringLiteral("关闭")}, 5, -1, false);
+        checkButtonRows(QStringLiteral("补齐框六颗（英文）"),
+                        {QStringLiteral("Select file"), QStringLiteral("Match files"), QStringLiteral("File page"),
+                         QStringLiteral("Re-verify"), QStringLiteral("Complete installation"), QStringLiteral("Close")}, 5, -1, false);
+        checkButtonRows(QStringLiteral("预设未保存四颗带危险统一宽（英文）"),
+                        {QStringLiteral("Save as draft"), QStringLiteral("Save as preset"), QStringLiteral("Don't save"),
+                         QStringLiteral("Cancel")}, 3, 3, false);
+        // 其余按钮数 ≥4 的框（CrashReportController / BackupController / PresetControllerEditor），中英各一。
+        checkButtonRows(QStringLiteral("预设未保存四颗（中文）"),
+                        {QStringLiteral("保存为草稿"), QStringLiteral("保存为预设"), QStringLiteral("不保存"),
+                         QStringLiteral("取消")}, 3, 3, false);
+        checkButtonRows(QStringLiteral("崩溃四颗（中文）"),
+                        {QStringLiteral("确定"), QStringLiteral("导出错误报告"), QStringLiteral("导出完整日志"),
+                         QStringLiteral("使用智能体询问")}, 0, -1, false);
+        checkButtonRows(QStringLiteral("崩溃四颗（英文）"),
+                        {QStringLiteral("OK"), QStringLiteral("Export error report"), QStringLiteral("Export full log"),
+                         QStringLiteral("Ask Agent")}, 0, -1, false);
+        checkButtonRows(QStringLiteral("还原事务四颗（中文）"),
+                        {QStringLiteral("打开所在目录"), QStringLiteral("用旧目录替换（两份都保留）"),
+                         QStringLiteral("保留两份，标记已检查"), QStringLiteral("关闭")}, 3, -1, false);
+        checkButtonRows(QStringLiteral("还原事务四颗（英文）"),
+                        {QStringLiteral("Open folder"), QStringLiteral("Replace with old folder (keep both)"),
+                         QStringLiteral("Keep both, mark checked"), QStringLiteral("Close")}, 3, -1, false);
+        checkButtonRows(QStringLiteral("两颗的框"), {QStringLiteral("删除"), QStringLiteral("取消")}, 1, 0, true);
+
         // ③ `execPrompt` 是**同步**的（和 QMessageBox::exec() 一个形状）—— 九十来处调用点
         // 就是照这个形状换过去的。等真框开出来时用 QTimer 点 —— 在自己的 processEvents
         // 里点 = 死锁（这条坑 mw_check 里踩过）。

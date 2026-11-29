@@ -912,6 +912,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const char *values : {"99-100", "100-99"})
             list.append({QStringLiteral("i195-preset-sliders-%1-emerald-960x620.png").arg(QLatin1String(values)), QStringLiteral("emerald"),
                          {960, 620}, false, manage, QStringLiteral("i195:") + QLatin1String(values)});
+        // #197（FILTER=i197-）：按钮行放不下换排——补齐框六颗、预设「未保存的修改」四颗（危险统一宽）。
+        // 英文另起一趟带 WTFML_SHOT_LANG=en。
+        for (const char *box : {"repair", "preset"})
+            list.append({QStringLiteral("i197-%1-emerald-960x620.png").arg(QLatin1String(box)), QStringLiteral("emerald"),
+                         {960, 620}, false, home, QStringLiteral("i197:") + QLatin1String(box)});
         // #141（FILTER=i141-）：崩溃 → 询问智能体 → Auto-safe 询问框，框背后智能体还在流式输出。
         list.append({QStringLiteral("i141-autosafe-ask-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, home,
                      QStringLiteral("i141")});
@@ -1112,6 +1117,27 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
             } else if (shot.page == QStringLiteral("r2:home-A-switch")) {
                 if (auto *picker = window.findChild<QAbstractButton *>(MainWindowUI::homeCurrentPickerName())) picker->click();
+            } else if (shot.page.startsWith(QStringLiteral("i197:"))) {
+                // #197：照 ImportController::repairFromReport / PresetControllerEditor 的按钮表摆一个提示框（不走真流程）。
+                const auto t = [](const char *context, const char *text) { return QCoreApplication::translate(context, text); };
+                QWidget *host = window.ui()->overlay()->openPrompt(false);
+                InlineMessageBox *box = nullptr;
+                if (shot.page == QStringLiteral("i197:repair")) {
+                    box = new InlineMessageBox(MessageKind::Information, t("ImportController", "补齐：%1").arg(QStringLiteral("All the Mods 9")),
+                        t("ImportController", "选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。"),
+                        {t("ImportController", "选择文件"), t("ImportController", "批量匹配"), t("ImportController", "文件网页"),
+                         t("ImportController", "重新校验"), t("ImportController", "完成安装"), t("ImportController", "关闭")}, 5, -1, host);
+                    box->setList({QStringLiteral("Create (create-1.20.1-0.5.1.f.jar)"), QStringLiteral("JEI (jei-1.20.1-forge-15.3.0.4.jar)"),
+                                  QStringLiteral("Jade (jade-11.8.0.jar)")}, 0);
+                } else {
+                    const QStringList buttons{t("PresetController", "保存为草稿"), t("PresetController", "保存为预设"),
+                                              t("PresetController", "不保存"), t("PresetController", "取消")};
+                    box = new InlineMessageBox(MessageKind::Question, t("PresetController", "未保存的修改"),
+                                               t("PresetController", "当前修改的处理方式"), buttons, 3, 3, host);
+                }
+                box->setParent(host, Qt::Widget);  // 照 MicrosoftLoginPrompt：先摘掉窗口身份再塞进提示卡
+                host->layout()->addWidget(box);
+                box->setVisible(true);
             } else if (shot.page.startsWith(QStringLiteral("i194:"))) {
                 // #194：当前实例为短名 / 长名时各开一次实例切换弹层，两张弹层同宽，长名那块收省略号不露出。
                 auto items = fixtureItems();
