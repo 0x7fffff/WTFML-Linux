@@ -396,5 +396,332 @@ void runModpackCompletionTests(const QString &sandbox) {
                   QFileInfo::exists(preserveRoot + QStringLiteral("/versions/fresh-pack/fresh-pack.json")),
               "ZG12 新整合包在独立单目录中产出完整客户端 JAR 与扁平 JSON");
     }
+    section("ZG13. 资源索引：镜像 /indexes/<id>.json 404 → 退官方后核心校验必须通过（#197）");
+    {
+        // #197 的那条链：整合包导入时镜像的资源索引地址返回 404，下载器退回 version.json
+        // 里登记的官方地址重取一次，然后收尾的核心校验（ModpackCompletion::capture）必须
+        // 认下这份索引。镜像用本地假服务器冒充（127.0.0.1），全程不碰外网。
+        const QString indexedRoot = sandbox + QStringLiteral("/index-import");
+        QDir().mkpath(indexedRoot);
+        const QByteArray clientBytes("client-fixture-indexed");
+        const QByteArray objectBytes("asset-object-bytes");
+        const QString objectHash = hash(objectBytes);
+        // 这一行不能写成 QJsonDocument(QJsonObject{...})：那条会被读成函数声明
+        // （最令人烦恼的解析，见 DownloadManager.cpp 里那段 NOTE），所以先落到具名对象上。
+        const QJsonObject indexDocument{{"objects", QJsonObject{
+            {QStringLiteral("minecraft/sounds/example.ogg"),
+             QJsonObject{{"hash", objectHash}, {"size", objectBytes.size()}}}}}};
+        const QByteArray indexBytes = QJsonDocument(indexDocument).toJson();
+        writeFileAt(indexedRoot + "/client.bin", clientBytes);
+        // 资源对象预先放好：ExistsOnly 会跳过它，这一节不发任何资源对象请求。
+        const QString objectPath =
+            indexedRoot + "/assets/objects/" + objectHash.left(2) + QLatin1Char('/') + objectHash;
+        QDir().mkpath(QFileInfo(objectPath).absolutePath());
+        writeFileAt(objectPath, objectBytes);
+
+        const QJsonObject indexedClient{
+            {"url", QUrl::fromLocalFile(indexedRoot + "/client.bin").toString()},
+            {"sha1", hash(clientBytes)}, {"size", clientBytes.size()}};
+        const QJsonObject indexedBase{{"id", "1.99.81"}, {"type", "release"},
+            {"mainClass", "net.minecraft.client.main.Main"}, {"libraries", QJsonArray{}},
+            {"downloads", QJsonObject{{"client", indexedClient}}}};
+        // 填在假镜像起来之后：assetIndex.url 里要带那个端口，镜像那条 /version/<id>/json
+        // 也必须回**同一份**（带 assetIndex 的）json，否则下载器会认为这个版本没有资源索引。
+        QByteArray indexedBaseBytes;
+
+        // 假镜像：/indexes/<id>.json 一律 404，其余按 200 答（版本 json、客户端 jar），
+        // /official/17.json 是「官方」那条资源索引地址。
+        QTcpServer mirrorServer;
+        int indexHits = 0;
+        int officialHits = 0;
+        QString mirrorBase;
+        if (mirrorServer.listen(QHostAddress::LocalHost, 0)) {
+            mirrorBase = QStringLiteral("http://127.0.0.1:%1").arg(mirrorServer.serverPort());
+        }
+        check(!mirrorBase.isEmpty(), "ZG13 本地假镜像起得来");
+        QObject::connect(&mirrorServer, &QTcpServer::newConnection, &mirrorServer, [&]() {
+            while (QTcpSocket *socket = mirrorServer.nextPendingConnection()) {
+                socket->setParent(&mirrorServer);
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket]() {
+                    const QByteArray buffer =
+                        socket->property("buffer").toByteArray() + socket->readAll();
+                    const int headerEnd = buffer.indexOf("\r\n\r\n");
+                    if (headerEnd < 0) {
+                        socket->setProperty("buffer", buffer);
+                        return;
+                    }
+                    socket->setProperty("buffer", QByteArray());
+                    const QByteArray requestLine = buffer.left(buffer.indexOf("\r\n"));
+                    const QByteArray target = requestLine.split(' ').value(1);
+                    QByteArray status = QByteArrayLiteral("404 Not Found");
+                    QByteArray body;
+                    if (target.startsWith("/indexes/")) {
+                        ++indexHits;  // 镜像的资源索引路由：当下就是 404
+                        body = QByteArrayLiteral("Not Found");
+                    } else if (target == "/official/17.json") {
+                        ++officialHits;
+                        status = QByteArrayLiteral("200 OK");
+                        body = indexBytes;
+                    } else if (target.startsWith("/version/1.99.81/json")) {
+                        status = QByteArrayLiteral("200 OK");
+                        body = indexedBaseBytes;
+                    } else if (target.startsWith("/version/1.99.81/client")) {
+                        status = QByteArrayLiteral("200 OK");
+                        body = clientBytes;
+                    }
+                    socket->write("HTTP/1.1 " + status + "\r\nContent-Length: " +
+                                  QByteArray::number(body.size()) +
+                                  "\r\nConnection: close\r\n\r\n" + body);
+                    socket->flush();
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        QJsonObject indexedJson = indexedBase;
+        indexedJson.insert(QStringLiteral("assetIndex"), QJsonObject{
+            {"id", "17"}, {"sha1", hash(indexBytes)}, {"size", indexBytes.size()},
+            {"url", mirrorBase + QStringLiteral("/official/17.json")}});
+        indexedBaseBytes = QJsonDocument(indexedJson).toJson();
+        writeFileAt(indexedRoot + "/base.json", QJsonDocument(indexedJson).toJson());
+        writeFileAt(indexedRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
+            QJsonObject{{"id", "1.99.81"}, {"type", "release"},
+                        {"url", QUrl::fromLocalFile(indexedRoot + "/base.json").toString()}}}}}).toJson());
+        const QString indexedArchive = indexedRoot + "/pack.zip";
+        check(ZipUtil::createZip(indexedArchive,
+                                 {{"overrides/config/test.txt", root + "/config.txt"}}, &error),
+              "ZG13 准备覆盖内容测试包", error);
+
+        ModpackImport::Pack indexedPack;
+        indexedPack.format = ModpackImport::Format::Modrinth;
+        indexedPack.gameVersion = QStringLiteral("1.99.81");
+        indexedPack.name = QStringLiteral("索引回退的包");
+        indexedPack.overridesDir = QStringLiteral("overrides");
+        AppPaths::setMinecraftDir(indexedRoot);
+        const QString indexedInstance = QStringLiteral("index-fallback");
+        {
+            VersionManager manager;
+            manager.setUseMirror(true);
+            manager.downloads()->setMirrorBaseOverride(mirrorBase);
+            manager.setVersionManifestUrlOverride(
+                QUrl::fromLocalFile(indexedRoot + "/index.json").toString());
+            QEventLoop loop;
+            bool done = false, succeeded = false;
+            QString text;
+            QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
+                [&](const QString &finished, bool ok, const QString &message) {
+                    if (finished != indexedInstance) return;
+                    done = true; succeeded = ok; text = message; loop.quit();
+                });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(0, &manager, [&] {
+                manager.importModpack(indexedArchive, indexedInstance, indexedPack, {}, fingerprint);
+            });
+            loop.exec();
+            check(done && succeeded, "ZG13 镜像索引 404 退回官方后整合包导入成功", text);
+            check(indexHits >= 1 && officialHits >= 1,
+                  QStringLiteral("ZG13 镜像的索引地址被请求 %1 次、官方地址 %2 次")
+                      .arg(indexHits).arg(officialHits));
+            const QString landed = AppPaths::assetsDir() + QStringLiteral("/indexes/17.json");
+            check(QFileInfo(landed).isFile() && QFileInfo(landed).size() == indexBytes.size() &&
+                      DownloadManager::calculateFileSha1(landed) == hash(indexBytes),
+                  "ZG13 退回官方取回的索引按 version.json 记的 sha1/size 落盘",
+                  QString::number(QFileInfo(landed).size()));
+            check(QFileInfo::exists(AppPaths::versionDir(indexedInstance) +
+                                    QStringLiteral("/config/test.txt")),
+                  "ZG13 覆盖文件照常解压");
+        }
+        DownloadManager::setMirrorBaseOverride(QString());
+    }
+    section("ZG14. 数据根的 assets 是目录联接时，核心校验不能把索引判成失败（#197）");
+    {
+        // 真机上 assets 常被用户用 `mklink /J` 挪到别的盘（省 C 盘）。那种目录对读写完全
+        // 透明，下载和游戏都正常，只有收尾的 safe() 会拒绝穿过联接 —— 于是导入在
+        // 「资源索引」这一项报「核心文件校验失败」，而同一个文件在体检里是「完好」的。
+        const QString linkRoot = sandbox + QStringLiteral("/link-root");
+        const QString sharedRoot = sandbox + QStringLiteral("/link-shared");
+        QDir().mkpath(linkRoot);
+        QDir().mkpath(sharedRoot + "/objects");
+        const QByteArray linkClient("client-fixture-linked");
+        const QByteArray linkObject("linked-object-bytes");
+        const QString linkObjectHash = hash(linkObject);
+        const QJsonObject linkIndexDocument{{"objects", QJsonObject{
+            {QStringLiteral("minecraft/sounds/linked.ogg"),
+             QJsonObject{{"hash", linkObjectHash}, {"size", linkObject.size()}}}}}};
+        const QByteArray linkIndexBytes = QJsonDocument(linkIndexDocument).toJson();
+        writeFileAt(linkRoot + "/client.bin", linkClient);
+        writeFileAt(sharedRoot + "/17-source.json", linkIndexBytes);
+        writeFileAt(sharedRoot + "/objects/" + linkObjectHash.left(2) + QLatin1Char('/') + linkObjectHash,
+                    linkObject);
+        const QJsonObject linkClientJson{
+            {"url", QUrl::fromLocalFile(linkRoot + "/client.bin").toString()},
+            {"sha1", hash(linkClient)}, {"size", linkClient.size()}};
+        QJsonObject linkBase{{"id", "1.99.82"}, {"type", "release"},
+            {"mainClass", "net.minecraft.client.main.Main"}, {"libraries", QJsonArray{}},
+            {"downloads", QJsonObject{{"client", linkClientJson}}},
+            {"assetIndex", QJsonObject{{"id", "17"}, {"sha1", hash(linkIndexBytes)},
+                                       {"size", linkIndexBytes.size()},
+                                       {"url", QUrl::fromLocalFile(sharedRoot + "/17-source.json").toString()}}}};
+        writeFileAt(linkRoot + "/base.json", QJsonDocument(linkBase).toJson());
+        writeFileAt(linkRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
+            QJsonObject{{"id", "1.99.82"}, {"type", "release"},
+                        {"url", QUrl::fromLocalFile(linkRoot + "/base.json").toString()}}}}}).toJson());
+        // 造联接：`mklink /J` 不需要管理员权限。
+        QDir().mkpath(sharedRoot + "/indexes");
+        QProcess mklink;
+        mklink.start(QStringLiteral("cmd"),
+                     {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
+                      QDir::toNativeSeparators(linkRoot + "/assets"),
+                      QDir::toNativeSeparators(sharedRoot)});
+        mklink.waitForFinished(15000);
+        const QFileInfo assetsLink(linkRoot + "/assets");
+        check(assetsLink.isJunction() || assetsLink.isSymLink(), "ZG14 造出 assets 目录联接");
+        const QString linkArchive = linkRoot + "/pack.zip";
+        check(ZipUtil::createZip(linkArchive,
+                                 {{"overrides/config/test.txt", root + "/config.txt"}}, &error),
+              "ZG14 准备覆盖内容测试包", error);
+        ModpackImport::Pack linkPack;
+        linkPack.format = ModpackImport::Format::Modrinth;
+        linkPack.gameVersion = QStringLiteral("1.99.82");
+        linkPack.name = QStringLiteral("assets 落在别处的包");
+        linkPack.overridesDir = QStringLiteral("overrides");
+        AppPaths::setMinecraftDir(linkRoot);
+        {
+            VersionManager manager;
+            manager.setUseMirror(false);
+            manager.setVersionManifestUrlOverride(
+                QUrl::fromLocalFile(linkRoot + "/index.json").toString());
+            QEventLoop loop;
+            bool done = false, succeeded = false;
+            QString text;
+            QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
+                [&](const QString &finished, bool ok, const QString &message) {
+                    if (finished != QStringLiteral("link-assets")) return;
+                    done = true; succeeded = ok; text = message; loop.quit();
+                });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(0, &manager, [&] {
+                manager.importModpack(linkArchive, QStringLiteral("link-assets"), linkPack, {},
+                                      fingerprint);
+            });
+            loop.exec();
+            check(done && succeeded, "ZG14 assets 是目录联接时整合包导入成功", text);
+            const QString landedIndex = AppPaths::assetsDir() + QStringLiteral("/indexes/17.json");
+            check(QFileInfo(landedIndex).isFile() &&
+                      DownloadManager::calculateFileSha1(landedIndex) == hash(linkIndexBytes),
+                  "ZG14 索引经联接落在共享目录里，内容与 version.json 记的一致");
+        }
+    }
+    section("ZG15. 数据根 assets 是目录联接时「完成安装」重验也放行（#197）");
+    {
+        // 与 ZG14 同一条现场，只是这次包里带一项缺项：导入先停在未完成，用户补齐缺项
+        // 后在补齐窗口点「完成安装」，ModpackCompletion::finish() 重验凭据里那几条
+        // data 条目（资源索引/资源对象）时不能再被 assets 的目录联接拦住。
+        const QString partRoot = sandbox + QStringLiteral("/link-partial");
+        const QString partShared = sandbox + QStringLiteral("/link-partial-shared");
+        QDir().mkpath(partRoot);
+        QDir().mkpath(partShared + QStringLiteral("/objects"));
+        const QByteArray partClient("client-fixture-link-partial");
+        const QByteArray partObject("link-partial-object");
+        const QString partObjectHash = hash(partObject);
+        const QJsonObject partIndexDocument{{"objects", QJsonObject{
+            {QStringLiteral("minecraft/sounds/partial.ogg"),
+             QJsonObject{{"hash", partObjectHash}, {"size", partObject.size()}}}}}};
+        const QByteArray partIndexBytes = QJsonDocument(partIndexDocument).toJson();
+        writeFileAt(partRoot + "/client.bin", partClient);
+        writeFileAt(partShared + "/17-source.json", partIndexBytes);
+        writeFileAt(partShared + "/objects/" + partObjectHash.left(2) + QLatin1Char('/') + partObjectHash,
+                    partObject);
+        const QJsonObject partClientJson{
+            {"url", QUrl::fromLocalFile(partRoot + "/client.bin").toString()},
+            {"sha1", hash(partClient)}, {"size", partClient.size()}};
+        QJsonObject partBase{{"id", "1.99.83"}, {"type", "release"},
+            {"mainClass", "net.minecraft.client.main.Main"}, {"libraries", QJsonArray{}},
+            {"downloads", QJsonObject{{"client", partClientJson}}}};
+        partBase.insert(QStringLiteral("assetIndex"), QJsonObject{
+            {"id", "17"}, {"sha1", hash(partIndexBytes)}, {"size", partIndexBytes.size()},
+            {"url", QUrl::fromLocalFile(partShared + "/17-source.json").toString()}});
+        writeFileAt(partRoot + "/base.json", QJsonDocument(partBase).toJson());
+        writeFileAt(partRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
+            QJsonObject{{"id", "1.99.83"}, {"type", "release"},
+                        {"url", QUrl::fromLocalFile(partRoot + "/base.json").toString()}}}}}).toJson());
+        QProcess partLink;
+        partLink.start(QStringLiteral("cmd"),
+                       {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
+                        QDir::toNativeSeparators(partRoot + "/assets"),
+                        QDir::toNativeSeparators(partShared)});
+        partLink.waitForFinished(15000);
+        const QFileInfo partAssets(partRoot + "/assets");
+        check(partAssets.isJunction() || partAssets.isSymLink(), "ZG15 造出 assets 目录联接");
+        const QString partArchive = partRoot + "/pack.zip";
+        check(ZipUtil::createZip(partArchive,
+                                 {{"overrides/config/test.txt", root + "/config.txt"}}, &error),
+              "ZG15 准备覆盖内容测试包", error);
+        ModpackImport::Pack partPack;
+        partPack.format = ModpackImport::Format::CurseForge;
+        partPack.gameVersion = QStringLiteral("1.99.83");
+        partPack.name = QStringLiteral("联接且缺项的包");
+        partPack.overridesDir = QStringLiteral("overrides");
+        partPack.declaredFileCount = 1;
+        partPack.filesNotDistributable = 1;
+        partPack.fileIssues.append({{123, 456}, QStringLiteral("manual.jar"),
+            QStringLiteral("mods/manual.jar"), hash(modBytes), modBytes.size(),
+            QStringLiteral("平台标记不可用")});
+        AppPaths::setMinecraftDir(partRoot);
+        {
+            VersionManager manager;
+            manager.setUseMirror(false);
+            manager.setVersionManifestUrlOverride(
+                QUrl::fromLocalFile(partRoot + "/index.json").toString());
+            QEventLoop loop;
+            bool done = false, succeeded = true;
+            QString text;
+            QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
+                [&](const QString &finished, bool ok, const QString &message) {
+                    if (finished != QStringLiteral("link-partial")) return;
+                    done = true; succeeded = ok; text = message; loop.quit();
+                });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(0, &manager, [&] {
+                manager.importModpack(partArchive, QStringLiteral("link-partial"), partPack, {},
+                                      fingerprint);
+            });
+            loop.exec();
+            const QString partTarget = AppPaths::versionDir(QStringLiteral("link-partial"));
+            check(done && !succeeded && QFileInfo::exists(partTarget + "/wtfml.importing"),
+                  "ZG15 缺一项时导入停成未完成并保留 importing 标记", text);
+            writeFileAt(partRoot + "/manual-source.bin", modBytes);
+            QString partError;
+            check(ModpackInstallReport::supply(partTarget, partPack.fileIssues.first(),
+                                               partRoot + "/manual-source.bin", &partError),
+                  "ZG15 手动补齐缺项", partError);
+            check(ModpackCompletion::finish(partTarget, &partError, {}),
+                  "ZG15 assets 是目录联接时「完成安装」重验成功", partError);
+            const QJsonArray partProofFiles =
+                QJsonDocument::fromJson(readBytesAt(partTarget + "/wtfml.import-ready.json"))
+                    .object().value("files").toArray();
+            int assetsEntries = 0, strictEntries = 0;
+            bool assetsTagged = true, strictUntagged = true;
+            for (const auto &value : partProofFiles) {
+                const auto entry = value.toObject();
+                const auto path = entry.value("path").toString();
+                if (path.startsWith(QStringLiteral("assets/"))) {
+                    ++assetsEntries;
+                    assetsTagged &= entry.value("links").toBool();
+                } else if (path.endsWith(QStringLiteral("link-partial.jar")) ||
+                           path.endsWith(QStringLiteral("link-partial.json"))) {
+                    ++strictEntries;
+                    strictUntagged &= !entry.contains(QStringLiteral("links"));
+                }
+            }
+            check(assetsEntries > 0 && assetsTagged,
+                  "ZG15 凭据里 assets 下的条目标了 links，finish 才按条目放行链接");
+            check(strictEntries == 2 && strictUntagged,
+                  "ZG15 客户端 JAR 与版本 JSON 的条目不带 links，重验照旧严格",
+                  QStringLiteral("entries=%1").arg(strictEntries));
+            check(!QFileInfo::exists(partTarget + "/wtfml.importing") &&
+                      !InstanceFiles::isUnfinishedImport("link-partial"),
+                  "ZG15 完成安装后 importing 标记被移除");
+        }
+    }
     AppPaths::setMinecraftDir(previousRoot);
 }
