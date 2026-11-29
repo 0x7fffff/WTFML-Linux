@@ -15,6 +15,7 @@
 #include "auth/AuthManager.hpp"
 #include "auth/TokenStore.hpp"
 
+#include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
 
@@ -36,6 +37,11 @@ struct MockLoginServer {
     QList<QByteArray> tokenBodies;
     QList<int> tokenStatuses;  ///< 与 tokenBodies 一一对应；缺省 400
     int deviceCodeHits = 0;
+    /// `/devicecode` 的答复延迟多少毫秒（默认 0 = 立刻答）。
+    ///
+    /// 用它演"申请代码的那一发还在路上，这一轮就被取消 / 被新一轮替换"：那一发是**同步**
+    /// 等的（sendJson 里是内嵌事件循环），所以等待期间定时器和别的信号照样跑得到。
+    int deviceCodeDelayMs = 0;
     int tokenHits = 0;
     int totalHits = 0;                     ///< 每一发请求（不管哪条路径）都算一次
     QList<QByteArray> deviceCodeRequests;  ///< 每一发申请代码的请求体（原样字节）
@@ -101,6 +107,17 @@ struct MockLoginServer {
         if (path == "/devicecode") {
             ++deviceCodeHits;
             deviceCodeRequests << body;
+            if (deviceCodeDelayMs > 0) {
+                // 晚点再答。socket 用 QPointer 看着：调用方可能在等待期间就把连接放掉了。
+                QPointer<QTcpSocket> socket(sock);
+                const QByteArray payload = deviceCodeBody;
+                QTimer::singleShot(deviceCodeDelayMs, &server, [socket, payload] {
+                    if (socket) {
+                        reply(socket, 200, payload);
+                    }
+                });
+                return;
+            }
             reply(sock, 200, deviceCodeBody);
             return;
         }
@@ -665,6 +682,42 @@ void runMicrosoftLoginTests() {
                 QByteArrayLiteral("{\"device_code\":\"dc-1\",\"user_code\":\"ABCD-1234\","
                                   "\"verification_uri\":\"https://example.invalid/device\","
                                   "\"expires_in\":900,\"interval\":5}");
+        }
+
+        // 8) 申请代码那一发还在等的时候被取消：回来之后什么都不做
+        //
+        // 申请代码是**同步**等结果的（sendJson 里是内嵌事件循环），所以"等它的这 300 ms"
+        // 里用户照样点得到取消。答复回来时这一轮已经作废：不许写 device_code、不许发
+        // deviceCodeReady、不许排轮询，也不许发成功/失败。
+        {
+            mock.deviceCodeHits = 0;
+            mock.tokenHits = 0;
+            mock.deviceCodeDelayMs = 300;
+            setRepeatedTokenScript(mock, pendingBody(), 400, 40);
+            AuthManager::setEndpointOverridesForTest(mock.overrides(40, 40));
+
+            AuthManager auth;
+            LoginProbe probe;
+            probe.attach(auth);
+            // 50 ms 时取消：那时 devicecode 那一发还没回来（服务端 300 ms 后才答）。
+            QTimer::singleShot(50, &auth, [&auth] { auth.cancelLogin(); });
+            const bool started = auth.loginMicrosoft();
+            check(!started, "ZC11 申请代码期间被取消：loginMicrosoft() 返回 false");
+            check(mock.deviceCodeHits == 1 && mock.tokenHits == 0,
+                  "ZC11 只问了那一发申请代码，令牌端点一次都没问",
+                  QStringLiteral("devicecode=%1 token=%2")
+                      .arg(mock.deviceCodeHits)
+                      .arg(mock.tokenHits));
+            check(probe.deviceCodes.isEmpty() && probe.failed.isEmpty() &&
+                      probe.succeeded.isEmpty(),
+                  "ZC11 取消之后不发 deviceCodeReady，也不发成功或失败",
+                  probe.deviceCodes.join(QLatin1Char(',')) + QStringLiteral("|") +
+                      probe.failed.join(QLatin1Char(',')));
+            check(!auth.loginInFlight(), "ZC11 答复回来之后不再是等待状态");
+            spinFor(200);  // 再等一会儿：万一有人偷偷排了轮询，这里会露出请求
+            check(mock.tokenHits == 0, "ZC11 之后也没有任何轮询发出去",
+                  QString::number(mock.tokenHits));
+            mock.deviceCodeDelayMs = 0;
         }
 
         AuthManager::setEndpointOverridesForTest({});

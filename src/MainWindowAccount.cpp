@@ -684,7 +684,7 @@ void MainWindow::onLoginStarted() {
     // onLoginFailed() 松开。
     if (m_accountSkinDialog != nullptr) {
         m_accountSkinDialog->setCapeLoading({});
-        m_accountSkinDialog->setBusy(true, tr("正在等待浏览器完成登录…"));
+        m_accountSkinDialog->setBusy(true, tr("正在等待网页登录完成…"));
     }
 }
 

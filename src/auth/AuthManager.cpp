@@ -252,6 +252,7 @@ bool AuthManager::loginMicrosoft() {
     }
 
     ++m_loginGeneration;
+    const quint64 generation = m_loginGeneration;
     m_loginInFlight = true;
     // 新的一趟开始了，上一趟留下的"覆盖过微软槽"这一笔不许跟过来（见 finishLoginFailure()）。
     m_microsoftTokenOverwritten = false;
@@ -268,6 +269,14 @@ bool AuthManager::loginMicrosoft() {
         sendJson(m_networkManager, QUrl(effectiveOAuthDeviceCodeUrl()), true,
                  body.query(QUrl::FullyEncoded).toUtf8(), "application/x-www-form-urlencoded",
                  QByteArray());
+    // 上面这一发是**同步**的（sendJson 里是内嵌事件循环），等它的这段时间里这一轮可能
+    // 已经作废：用户点了取消，或者又点了一次登录（新一轮）。
+    // NOTE: 这里**不调 resetLoginAttempt()** —— 被新一轮替换时，那几个成员已经是新那一轮的
+    // 了，清掉等于把新一轮的代码也扔了。也不发任何信号：作废的那一轮不该再说一句话
+    // （取消那条路的承诺见 cancelLogin()）。
+    if (generation != m_loginGeneration) {
+        return false;
+    }
     if (!result.ok()) {
         const QString failure = oauthFailureText(result, tr("获取微软登录代码失败"));
         resetLoginAttempt();
