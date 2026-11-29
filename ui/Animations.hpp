@@ -264,6 +264,16 @@ void rowAppear(QWidget *row);
 constexpr int rowAppearLimit() { return 20; }
 
 /**
+ * @brief 按状态出现 / 消失、或换字后变宽变窄的小控件（筛选胶囊这类）：宽度与不透明度一起过渡。
+ *
+ * 出现：宽 0 → `sizeHint()`、淡入（`expandMs()`）；消失：当前宽 → 0、淡出（`collapseMs()`），收尾才真隐藏；
+ * 都在而 `sizeHint()` 变了：旧宽 → 新宽。改的是真几何，同一排里的搜索框等跟着布局一起变宽变窄。
+ * 连续调用（连点）从当前宽度与不透明度掉头，不跳、不叠；收尾清掉宽度约束与效果。
+ * 控件不在屏幕上或动效关着时直接落到终态。不吃鼠标、不挡点击。
+ */
+void fitWidth(QWidget *widget, bool visible);
+
+/**
  * @brief 进度条**追值**：把 `bar` 的一格一格往 `value` 追过去（`progressMs()`）。
  *
  * 「下载进度使用平滑追值，**但任务真实进度倒退或总量变化时必须

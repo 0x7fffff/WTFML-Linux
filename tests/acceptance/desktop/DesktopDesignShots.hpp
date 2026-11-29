@@ -865,6 +865,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const char *state : {"before", "after"})
             list.append({QStringLiteral("i143-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false, manage,
                          QStringLiteral("i143:") + QLatin1String(state)});
+        // #183（FILTER=i183-）：模组页全部启用 → 禁用一个：筛选胶囊出现的过渡中间帧（expandMs/2）与终态，浅色。
+        for (const char *state : {"mid", "end"})
+            list.append({QStringLiteral("i183-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false, manage,
+                         QStringLiteral("i183:") + QLatin1String(state)});
         // 左栏选中项「模组」的字色（旧版主题色，见下面 i143: 那一支），浅色 / 深色。
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i143-nav-mods-%1-960x620.png").arg(theme), theme, {960, 620}, false, manage,
@@ -1423,6 +1427,25 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     files->selectionButtonAt(static_cast<int>(InstanceFilesPage::SelectionAction::SelectAll))->click();
                     if (updated) dialog->setFileUpdates({}, true);  // 全部更新成功：收尾递来的就是空名单
                 });
+            } else if (shot.page.startsWith(QStringLiteral("i183:"))) {
+                // 摆一页全部启用的模组（上一张禁用过的先改回来），拍前再禁用第一个（见下面 i183 那一支）。
+                const QString mods = AppPaths::versionDir(QStringLiteral("create")) + QStringLiteral("/mods/");
+                QDir().mkpath(mods);
+                for (const char *name : {"appleskin-forge-2.5.1.jar", "create-1.20.1-0.5.1.f.jar", "iris-1.8.1+1.20.1.jar",
+                                         "jade-11.8.0.jar", "jei-1.20.1-forge-15.3.0.4.jar", "journeymap-5.9.18.jar"}) {
+                    const QString path = mods + QLatin1String(name);
+                    if (QFile::exists(path + InstanceFilesPage::disabledSuffix())) QFile::rename(path + InstanceFilesPage::disabledSuffix(), path);
+                    QFile file(path);
+                    if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
+                }
+                QMetaObject::invokeMethod(&window, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")));
+                QTimer::singleShot(350, &window, [&window]() {
+                    for (auto *one : window.findChildren<InstanceSettingsDialog *>())
+                        if (one->isVisible()) {
+                            QObject::disconnect(one, &InstanceSettingsDialog::checkUpdatesRequested, nullptr, nullptr);
+                            one->showPage(QStringLiteral("mod"));
+                        }
+                });
             } else if (shot.page.startsWith(QStringLiteral("i149:"))) {
                 // 在已打开的覆盖页（实例概览）之上打开任务中心，点开任务详情并点击执行流程中的步骤。
                 window.ui()->setTaskCenterContent(
@@ -1839,6 +1862,23 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 for (QComboBox *combo : window.findChildren<QComboBox *>(QStringLiteral("taskCenterFilter")))
                     if (combo->isVisible()) { openCombo = combo; break; }
                 for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page.startsWith(QStringLiteral("i183:"))) {
+                // 开着动效禁用第一个模组：mid 停在过渡一半时拍，end 等过渡走完再拍。
+                for (auto *dialog : window.findChildren<InstanceSettingsDialog *>()) {
+                    InstanceFilesPage *files = dialog->isVisible() ? dialog->filesPage(QStringLiteral("mod")) : nullptr;
+                    if (files == nullptr || files->list() == nullptr || files->list()->count() == 0) continue;
+                    const QString first = files->list()->item(0)->data(InstanceFilesPage::pathRole()).toString();
+                    QFile::rename(first, first + InstanceFilesPage::disabledSuffix());
+                    Anim::setEnabled(true);
+                    files->refresh();
+                    QEventLoop loop;
+                    QTimer::singleShot(shot.page == QStringLiteral("i183:mid") ? Anim::expandMs() / 2 : Anim::expandMs() + 250,
+                                       &loop, &QEventLoop::quit);
+                    loop.exec();
+                    Anim::setEnabled(false);
+                    break;
+                }
             }
             if (shot.page == QStringLiteral("i168:install")) {
                 // 提示与页头两颗按钮、底部导航的窗口内几何：overlap=1 就是叠上了。

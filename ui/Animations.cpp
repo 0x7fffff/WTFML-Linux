@@ -1873,6 +1873,48 @@ void rowAppear(QWidget *row) {
                 [effect](qreal progress) { effect->setOpacity(progress); });
 }
 
+void fitWidth(QWidget *widget, bool visible) {
+    if (widget == nullptr) return;
+    static constexpr char kHint[] = "wtfmlFitWidthHint";
+    static constexpr char kGen[] = "wtfmlFitWidthGen";  // 非 0 = 有一发在跑；过期的回调凭它作废
+    const int target = visible ? widget->sizeHint().width() : 0;
+    const int lastHint = widget->property(kHint).toInt();
+    widget->setProperty(kHint, target);
+    const bool animating = widget->property(kGen).toInt() != 0;
+    const bool shown = !widget->isHidden();
+    if (!animating && shown == visible && (!visible || lastHint == target)) return;
+    static int generation = 0;
+    const int gen = ++generation;
+    widget->setProperty(kGen, gen);
+    const auto settle = [gen](QWidget *w, bool on) {
+        if (w == nullptr || w->property(kGen).toInt() != gen) return;
+        w->setProperty(kGen, 0);
+        w->setMinimumWidth(0);
+        w->setMaximumWidth(QWIDGETSIZE_MAX);
+        dropEffect(w);
+        w->setVisible(on);
+    };
+    QWidget *parent = widget->parentWidget();
+    AnimEffect *effect = enabled() && parent != nullptr && parent->isVisible() ? ensureEffect(widget) : nullptr;
+    if (effect == nullptr) {
+        settle(widget, visible);
+        return;
+    }
+    // 连点折返：从此刻的宽度与不透明度起步，不跳回起点。
+    const int fromWidth = shown ? widget->width() : 0;
+    const qreal fromOpacity = animating ? effect->opacity() : (shown ? 1.0 : 0.0);
+    effect->setOpacity(fromOpacity);
+    widget->setFixedWidth(fromWidth);
+    widget->show();
+    runProgress(effect, widget, 0.0, 1.0, visible ? expandMs() : collapseMs(), stepMs(),
+                [w = QPointer<QWidget>(widget), visible, settle]() { settle(w, visible); },
+                [w = QPointer<QWidget>(widget), effect, fromWidth, target, fromOpacity, visible, gen](qreal t) {
+                    if (w == nullptr || w->property(kGen).toInt() != gen) return;
+                    w->setFixedWidth(qRound(fromWidth + (target - fromWidth) * t));
+                    effect->setOpacity(fromOpacity + ((visible ? 1.0 : 0.0) - fromOpacity) * t);
+                });
+}
+
 void smoothProgress(QProgressBar *bar, int value) {
     if (bar == nullptr) {
         return;

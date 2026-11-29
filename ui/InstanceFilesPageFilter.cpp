@@ -24,6 +24,7 @@
  */
 
 #include "InstanceFilesPage.hpp"
+#include "Animations.hpp"
 
 #include <QComboBox>
 #include <QLineEdit>
@@ -185,7 +186,8 @@ void InstanceFilesPage::fillStateButtons() {
         button->setText(stateFilterButtonText(filter, stateFilterCount(filter)));
         // 露不露：一条都没有的那一档收起来、不能筛更新的页上「可更新」那一颗不摆。
         // 判据只有 stateFilterVisible() 一处（见 .hpp 里那段）—— 别在这儿再判一遍。
-        button->setVisible(stateFilterVisible(filter));
+        // 出现 / 消失 / 条数变宽都过渡（#183），旁边的搜索框跟着布局一起变，不是一下子跳。
+        Anim::fitWidth(button, stateFilterVisible(filter));
         // 哪一颗亮着 = "现在筛的是哪一档"，唯一的判据是 m_stateFilter。
         // 挡信号：`setChecked` 在**同一组里**会把别的那几颗顶下去，而这一趟本来就要
         // 逐颗摆对；不挡的话"摆第一颗"会绕回 setStateFilter() → 又一次 rebuildRows()。

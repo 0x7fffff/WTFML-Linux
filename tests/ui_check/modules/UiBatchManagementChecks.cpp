@@ -630,6 +630,90 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
 
     }
 
+    // ---- #183 开关一个模组时，筛选胶囊「启用(N)」「禁用(N)」出现 / 消失有过渡，搜索框跟着平滑变宽变窄 ----
+    {
+        QTemporaryDir scratch;
+        const QString root = scratch.path();
+        for (const QString &name : {QStringLiteral("甲.jar"), QStringLiteral("乙.jar"), QStringLiteral("丙.jar")}) {
+            QDir().mkpath(root + QStringLiteral("/mods"));
+            QFile file(root + QStringLiteral("/mods/") + name);
+            if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+        }
+        QHash<QString, QString> dirs;
+        dirs.insert(QStringLiteral("mod"), root + QStringLiteral("/mods"));
+        Dlg dlg(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
+        dlg.setInstanceDir(root);
+        dlg.setFileDirs(dirs);
+        dlg.showPage(QStringLiteral("mod"));
+        dlg.resize(1100, 720);
+        dlg.show();
+        const auto pump = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        pump(60);
+        InstanceFilesPage *page = dlg.filesPage(QStringLiteral("mod"));
+        QPushButton *enabledPill = page != nullptr ? page->stateButtonAt(InstanceFilesPage::StateFilter::Enabled) : nullptr;
+        QPushButton *disabledPill = page != nullptr ? page->stateButtonAt(InstanceFilesPage::StateFilter::Disabled) : nullptr;
+        QLineEdit *search = page != nullptr ? page->searchEdit() : nullptr;
+        check(enabledPill != nullptr && disabledPill != nullptr && search != nullptr && search->isVisible()
+                  && !enabledPill->isVisible() && !disabledPill->isVisible(),
+              "#183 前提：全部启用时「启用」「禁用」两颗收着，搜索框露着");
+        if (enabledPill != nullptr && disabledPill != nullptr && search != nullptr) {
+            const QString first = root + QStringLiteral("/mods/甲.jar");
+            const QString suffix = InstanceFilesPage::disabledSuffix();
+            const auto setDisabled = [&](bool off) {
+                QFile::rename(off ? first : first + suffix, off ? first + suffix : first);
+                page->refresh();
+            };
+            const auto clean = [](QWidget *w) {
+                return w->graphicsEffect() == nullptr && w->minimumWidth() == 0 && w->maximumWidth() == QWIDGETSIZE_MAX;
+            };
+            const int searchStart = search->width();
+            Anim::setEnabled(true);
+            setDisabled(true);
+            pump(Anim::expandMs() / 2);
+            const int midPill = disabledPill->isVisible() ? disabledPill->width() : -1;
+            const int midSearch = search->width();
+            const bool midFading = disabledPill->graphicsEffect() != nullptr;  // 淡入效果此刻挂着
+            pump(Anim::expandMs() + 200);
+            const int endPill = disabledPill->width();
+            const int endSearch = search->width();
+            check(midPill > 0 && midPill < endPill && endSearch < searchStart && midSearch < searchStart
+                      && midSearch > endSearch && midFading,
+                  "★ #183 禁用一个模组：中间帧「禁用」胶囊宽度介于 0 与终宽之间、带淡入，搜索框宽度介于起止之间",
+                  QStringLiteral("胶囊 %1/%2，搜索框 %3 → %4 → %5").arg(midPill).arg(endPill)
+                      .arg(searchStart).arg(midSearch).arg(endSearch));
+            check(enabledPill->isVisible() && disabledPill->isVisible() && clean(enabledPill) && clean(disabledPill)
+                      && disabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Disabled, 1),
+                  "★ #183 终态：「启用」「禁用」两颗露着、文字带条数，宽度约束与淡入效果都已清掉");
+
+            // 反向：全部重新启用 → 两颗淡出收窄，中途也是过渡。
+            setDisabled(false);
+            pump(Anim::collapseMs() / 2);
+            const int backPill = disabledPill->isVisible() ? disabledPill->width() : -1;
+            const int backSearch = search->width();
+            pump(Anim::collapseMs() + 200);
+            check(backPill > 0 && backPill < endPill && backSearch > endSearch && backSearch < search->width()
+                      && !disabledPill->isVisible() && !enabledPill->isVisible() && search->width() == searchStart,
+                  "★ #183 全部重新启用：两颗收窄淡出（中间帧在起止之间），终态收起、搜索框回到原宽",
+                  QStringLiteral("胶囊中间 %1，搜索框 %2 → %3 → %4").arg(backPill).arg(endSearch).arg(backSearch).arg(search->width()));
+
+            // 连点往返：中途掉头，终态正确，不留效果和宽度约束。
+            for (int i = 0; i < 5; ++i) {
+                setDisabled(i % 2 == 0);
+                pump(30);
+            }
+            pump(Anim::expandMs() + 250);
+            check(disabledPill->isVisible() && enabledPill->isVisible() && clean(disabledPill) && clean(enabledPill)
+                      && search->width() == endSearch,
+                  "★ #183 连点往返 5 次（停在禁用一个）：终态两颗露着、搜索框宽度与单次禁用一致，无残留效果 / 宽度约束",
+                  QStringLiteral("搜索框 %1（应为 %2）").arg(search->width()).arg(endSearch));
+            Anim::setEnabled(false);
+        }
+    }
+
     return 0;
 }
 
