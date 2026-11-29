@@ -270,8 +270,10 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         outside->setGeometry(600, 20, 100, 30);
         host.show();
         QList<QPair<QString, TaskCenter::RowAction>> actions;
+        QString activatedKey;
         int clears = 0;
         ActivityPopover::Handlers handlers;
+        handlers.rowActivated = [&activatedKey](const QString &key) { activatedKey = key; };
         handlers.items = [] {
             QList<TaskCenter::Item> items;
             TaskCenter::Item run;
@@ -332,6 +334,18 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   actions.at(2) == qMakePair(QStringLiteral("f"), TaskCenter::RowAction::Retry) && clears == 1,
               "★ I2b 下移 / 移除 / 重试 / 清除各自转成对应的动作，一次一发",
               QString::number(actions.size()) + QStringLiteral(" / clear ") + QString::number(clears));
+        // 小窗里点“进度条”本身也要打开对应任务；只给文字挂点击是不够的。
+        if (auto *bar = pop->findChild<QWidget *>(
+                ActivityPopover::partName(QStringLiteral("Bar"), QStringLiteral("r")))) {
+            const QPoint barLocal = bar->rect().center();
+            QMouseEvent openRow(QEvent::MouseButtonPress, QPointF(barLocal),
+                                bar->mapToGlobal(QPointF(barLocal)), Qt::LeftButton,
+                                Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(bar, &openRow);
+            QApplication::processEvents();
+        }
+        check(activatedKey == QStringLiteral("r") && !pop->isVisible(),
+              "I2b 点小窗里的进度条也能打开对应任务", activatedKey);
         QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(pop, &esc);
         QApplication::processEvents();
@@ -392,11 +406,15 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   "#149 任务中心作为全尺寸提示层叠在覆盖页之上打开");
             if (workspace != nullptr) {
                 if (QWidget *row0 = workspace->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
-                    const QPoint rowLocal = row0->rect().center();
-                    QMouseEvent openDetail(QEvent::MouseButtonPress, QPointF(rowLocal),
-                                           row0->mapToGlobal(QPointF(rowLocal)), Qt::LeftButton,
+                    // 点在**进度条**上：这是最容易被子控件接走 press 的位置。
+                    QWidget *target = row0->findChild<QWidget *>(
+                        MainWindowUI::taskCenterPanelRowBarName(0));
+                    if (target == nullptr) target = row0;
+                    const QPoint targetLocal = target->rect().center();
+                    QMouseEvent openDetail(QEvent::MouseButtonPress, QPointF(targetLocal),
+                                           target->mapToGlobal(QPointF(targetLocal)), Qt::LeftButton,
                                            Qt::LeftButton, Qt::NoModifier);
-                    QApplication::sendEvent(row0, &openDetail);
+                    QApplication::sendEvent(target, &openDetail);
                     QApplication::processEvents();
                 }
                 QWidget *stepLabel = workspace->findChild<QWidget *>(QStringLiteral("taskCenterFlowStepName_0"));

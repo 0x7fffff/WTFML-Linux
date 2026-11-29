@@ -2012,6 +2012,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体因重复调用已停止。可基于现有结果继续提问。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>超过最大工具步数，已停止。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3879,6 +3883,13 @@
         </message>
     </context>
     <context>
+        <name>AgentTestLaunchRunner</name>
+        <message>
+            <source>测试启动的进程清理配置失败。重启启动器后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
@@ -4212,10 +4223,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>注意：批准计划不等于批准所有写入，每个写步骤仍需单独审批。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>用户拒绝了修复计划。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4291,7 +4298,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>批准计划仅表示同意该方案；每个写步骤执行时仍需单独确认。</source>
+            <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划已批准（%1 步），按顺序执行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4312,10 +4323,6 @@
         </message>
         <message>
             <source>用户拒绝了修复计划；计划已作废，停止执行写操作。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>计划已批准（%1 步），按顺序执行；每个写步骤仍需单独确认。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -18406,10 +18413,6 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>搜索整合包名称</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18624,6 +18627,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>启动实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>光影包</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -27872,10 +27879,6 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>资源包</source>
             <translation type="unfinished"></translation>
         </message>
@@ -28177,6 +28180,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>%1 亿</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>光影包</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -30837,6 +30844,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>TaskCenterPanel</name>
+        <message>
+            <source>已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>第 %1 / %2 步 · %3</source>
             <translation type="unfinished"></translation>
@@ -33644,13 +33655,12 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…</source>
+            <source>NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 安装器重试后仍连续 %2 秒未输出，已停止安装。
-最后输出：%3
-请检查网络后重试。若仍失败，可提供安装日志。</source>
+            <source>NeoForge 安装器达到 %1 秒上限，已停止。已下载的依赖会保留。
+最后输出：%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33785,8 +33795,20 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>安装器的下载源没有响应，改用镜像源重试…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装器的镜像源没有响应，改用官方源重试…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未找到 Java 可执行文件（%1），无法启动 %2 的安装器。
 请在「设置」中指定 Java，或确保系统 PATH 中包含 java。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -33827,6 +33849,12 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>正在运行 %1 %2 的安装器…（此步骤耗时最长：需下载十余个库，并对原版客户端 jar 打两遍补丁）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 安装器连续 %2 秒未输出，切换下载源后仍未完成，已停止安装。
+最后输出：%3
+请检查网络后重试。若仍失败，可提供安装日志。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

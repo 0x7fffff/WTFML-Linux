@@ -2043,6 +2043,10 @@ Location: %4
             <translation>Tool isn't registered.</translation>
         </message>
         <message>
+            <source>智能体因重复调用已停止。可基于现有结果继续提问。</source>
+            <translation>The agent stopped after repeated identical calls. You can continue from the current results.</translation>
+        </message>
+        <message>
             <source>超过最大工具步数，已停止。</source>
             <translation>Stopped after reaching maximum tool steps.</translation>
         </message>
@@ -3911,6 +3915,13 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentTestLaunchRunner</name>
+        <message>
+            <source>测试启动的进程清理配置失败。重启启动器后重试。</source>
+            <translation>Could not configure cleanup for the test-launch process. Restart the launcher and try again.</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
@@ -4245,10 +4256,6 @@ Location: %4
             <translation> (verify)</translation>
         </message>
         <message>
-            <source>注意：批准计划不等于批准所有写入，每个写步骤仍需单独审批。</source>
-            <translation>Note: approving the plan doesn't approve writes; each write step still requires separate approval.</translation>
-        </message>
-        <message>
             <source>用户拒绝了修复计划。</source>
             <translation>User denied the repair plan.</translation>
         </message>
@@ -4324,8 +4331,12 @@ Location: %4
             <translation>Repair plan</translation>
         </message>
         <message>
-            <source>批准计划仅表示同意该方案；每个写步骤执行时仍需单独确认。</source>
-            <translation>Approving the plan only confirms the approach; each write step still requires separate confirmation.</translation>
+            <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation>With Auto-safe enabled, steps within the authorized scope run automatically. Other actions remain limited by permissions and approval.</translation>
+        </message>
+        <message>
+            <source>计划已批准（%1 步），按顺序执行。</source>
+            <translation>Plan approved (%1 steps); executing in order.</translation>
         </message>
         <message>
             <source>待批准计划：%1（%2 步）</source>
@@ -4346,10 +4357,6 @@ Location: %4
         <message>
             <source>用户拒绝了修复计划；计划已作废，停止执行写操作。</source>
             <translation>User denied the repair plan; plan discarded and write actions stopped.</translation>
-        </message>
-        <message>
-            <source>计划已批准（%1 步），按顺序执行；每个写步骤仍需单独确认。</source>
-            <translation>Plan approved (%1 steps); execute in order and confirm each write step individually.</translation>
         </message>
     </context>
     <context>
@@ -18865,10 +18872,6 @@ You can undo the last update in "Update center".</translation>
             <translation>Resource packs</translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation>Shaders</translation>
-        </message>
-        <message>
             <source>搜索整合包名称</source>
             <translation>Search modpacks…</translation>
         </message>
@@ -19084,6 +19087,10 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>启动实例</source>
             <translation>Launch instance</translation>
+        </message>
+        <message>
+            <source>光影包</source>
+            <translation>Shaders</translation>
         </message>
         <message>
             <source>安装完成后可在「管理 → 服务端」中启动、使用控制台和修改设置。</source>
@@ -28436,10 +28443,6 @@ Wait a minute or two and retry.</translation>
             <translation>Data packs</translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation>Shaders</translation>
-        </message>
-        <message>
             <source>资源包</source>
             <translation>Resource packs</translation>
         </message>
@@ -28742,6 +28745,10 @@ Wait a minute or two and retry.</translation>
         <message>
             <source>%1 亿</source>
             <translation>%1 x 100M</translation>
+        </message>
+        <message>
+            <source>光影包</source>
+            <translation>Shaders</translation>
         </message>
         <message>
             <source>%1 万</source>
@@ -31418,6 +31425,10 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>TaskCenterPanel</name>
+        <message>
+            <source>已取消。</source>
+            <translation>Canceled.</translation>
+        </message>
         <message>
             <source>第 %1 / %2 步 · %3</source>
             <translation>Step %1 / %2 · %3</translation>
@@ -34306,16 +34317,14 @@ You can install %5 in the official launcher or PCL, then launch it here.</transl
             <translation>Saved %1 %2 manifest (%3 libraries, %4 from vanilla). Downloading remaining vanilla %5 and loader libraries…</translation>
         </message>
         <message>
-            <source>%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…</source>
-            <translation>%1 installer had no output for %2s; restarting (downloaded libraries are kept)…</translation>
+            <source>NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。</source>
+            <translation>NeoForge dependency downloads stopped after %1 seconds. Downloaded dependencies are kept.</translation>
         </message>
         <message>
-            <source>%1 安装器重试后仍连续 %2 秒未输出，已停止安装。
-最后输出：%3
-请检查网络后重试。若仍失败，可提供安装日志。</source>
-            <translation>%1 installer stalled after restart (%2s without output); stopped.
-Last output: %3
-Check your network and retry, or export the install log.</translation>
+            <source>NeoForge 安装器达到 %1 秒上限，已停止。已下载的依赖会保留。
+最后输出：%2</source>
+            <translation>The NeoForge installer stopped after %1 seconds. Downloaded dependencies are kept.
+Last output: %2</translation>
         </message>
         <message>
             <source>%1 的安装器运行超过 %2 分钟，已停止。
@@ -34460,10 +34469,22 @@ Installer output:
             <translation>Couldn't get %1 installer filename; install aborted.</translation>
         </message>
         <message>
+            <source>安装器的下载源没有响应，改用镜像源重试…</source>
+            <translation>The installer download source is not responding; retrying with the mirror source…</translation>
+        </message>
+        <message>
+            <source>安装器的镜像源没有响应，改用官方源重试…</source>
+            <translation>The installer mirror source is not responding; retrying with the official source…</translation>
+        </message>
+        <message>
             <source>未找到 Java 可执行文件（%1），无法启动 %2 的安装器。
 请在「设置」中指定 Java，或确保系统 PATH 中包含 java。</source>
             <translation>Java executable (%1) not found; can't run %2 installer.
 Set a Java path in Settings or add java to PATH.</translation>
+        </message>
+        <message>
+            <source>正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…</source>
+            <translation>Downloading and verifying NeoForge dependencies and Mojang mappings in parallel, waiting up to %1 s…</translation>
         </message>
         <message>
             <source>读取 %1 的安装说明</source>
@@ -34504,6 +34525,14 @@ Set a Java path in Settings or add java to PATH.</translation>
         <message>
             <source>正在运行 %1 %2 的安装器…（此步骤耗时最长：需下载十余个库，并对原版客户端 jar 打两遍补丁）</source>
             <translation>Running %1 %2 installer (downloading libraries and patching client JAR may take a while)</translation>
+        </message>
+        <message>
+            <source>%1 安装器连续 %2 秒未输出，切换下载源后仍未完成，已停止安装。
+最后输出：%3
+请检查网络后重试。若仍失败，可提供安装日志。</source>
+            <translation>The %1 installer produced no output for %2 seconds and still did not finish after switching sources; installation stopped.
+Last output: %3
+Check your network and try again. If it keeps failing, provide the installation log.</translation>
         </message>
         <message>
             <source>%1 的安装器仍在运行（%2 秒）：%3</source>

@@ -305,6 +305,10 @@ private:
 
 namespace InlineMessage {
 
+/// 当前那条全尺寸提示是不是任务中心。任务中心里需要作答的小提示会叠在它内部，
+/// 不关闭任务中心。
+bool isTaskCenterPrompt(OverlayHost *host);
+
 /// 报一句就走（`QMessageBox::information` 的替身）。
 void information(OverlayHost *host, const QString &title, const QString &text);
 /// 同上，warning 那一档。

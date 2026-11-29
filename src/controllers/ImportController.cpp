@@ -206,6 +206,8 @@ bool ImportController::queueImportPrompt(Tasks::TaskId taskId, std::function<voi
     // 也可能是一条已经收在别的选项卡上的整页提示：按它排队，用户会看到任务一直
     // 停在“解析清单”，却找不到任何可关的提示。
     if (!overlay || !overlay->promptVisible()) return false;
+    // 任务中心开着时，需要作答的提示会叠在任务中心卡片内部，不需要先关掉它。
+    if (InlineMessage::isTaskCenterPrompt(overlay)) return false;
     const QPointer<ImportController> guard(this);
     if (!overlay->queueNotification([guard, taskId, resume = std::move(resume)] {
             if (!guard) return;
@@ -603,7 +605,11 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
         };
         updateDetails(selected);
         QObject::connect(list, &QListWidget::currentRowChanged, &box, updateDetails);
-        m_owner->m_ui->overlay()->execPrompt(&box);
+        if (InlineMessage::isTaskCenterPrompt(m_owner->m_ui->overlay())) {
+            m_owner->m_ui->overlay()->execPromptOverTaskCenter(&box);
+        } else {
+            m_owner->m_ui->overlay()->execPrompt(&box);
+        }
         if (!box.wasShown()) {
             // 覆盖层正忙（例如任务中心还开着），提示根本没摆出来。以前这里会把
             // `clickedIndex() == -1` 当成用户点了「取消」，于是任务静默变成 cancelled，

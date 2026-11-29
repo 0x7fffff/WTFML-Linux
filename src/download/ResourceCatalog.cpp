@@ -348,7 +348,7 @@ QString kindLabel(Kind kind) {
     case Kind::DataPack:
         return QCoreApplication::translate("ResourceCatalog", "数据包");
     case Kind::Shader:
-        return QCoreApplication::translate("ResourceCatalog", "光影");
+        return QCoreApplication::translate("ResourceCatalog", "光影包");
     case Kind::ResourcePack:
         return QCoreApplication::translate("ResourceCatalog", "资源包");
     }

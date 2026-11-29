@@ -1126,7 +1126,7 @@ QString InstanceSettingsDialog::datapackUnavailableText() {
 
 QString InstanceSettingsDialog::filesDownloadText(const QString &key) {
     // 「光影包」那一页上写的是「下载新光影」—— 这四个字要和
-    // **落地那一栏**对得上：下载页左栏那一栏叫「光影」（MainWindowUI::downloadCategoryTexts()），
+    // **落地那一栏**对得上：下载页左栏那一栏叫「光影包」（MainWindowUI::downloadCategoryTexts()），
     // 而实例设置左边那一列里这一页仍旧叫「光影包」。
     if (key == QStringLiteral("mod")) {
         return tr("下载新模组");

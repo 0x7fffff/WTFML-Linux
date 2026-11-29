@@ -731,16 +731,16 @@ public:
     /// 分类的键（进条目的 userData，也是那几张资源表的 objectName 前缀）。
     /// **顺序就是界面上从上到下的顺序**，第 0 个是「游戏」（它没有资源表，有别的两张）。
     ///
-    /// 「服务端」补在**表尾**（补上「下载页里没有『服务端』入口栏」那条缺口）。
+    /// 顺序：游戏 / 服务端 / 模组 / 整合包 / 数据包 / 资源包 / 光影包。
     /// Categories and stacked pages share this order; identify special pages via the helpers below.
     static QStringList downloadCategoryKeys() {
-        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("modpack"),
-                QStringLiteral("mod"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
+        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("mod"),
+                QStringLiteral("modpack"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
     }
     /// 条目上写的字。和上面那张表**一一对应**，顺序不能各排各的。
     static QStringList downloadCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "整合包"), QCoreApplication::translate("MainWindowUI", "模组"),
-                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影")};
+        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "模组"), QCoreApplication::translate("MainWindowUI", "整合包"),
+                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影包")};
     }
     /// 有内容的那个分类的下标（「游戏」）。写死数字的地方一律用它。
     static int downloadCategoryGameIndex() { return 0; }
@@ -751,8 +751,8 @@ public:
     /// 判据用**下标**（和 downloadCategoryGameIndex() 一个规矩），不在这里再写一遍分类键的
     /// 字面量：键只在 downloadCategoryKeys() 那张表里写一次，两处各写一份迟早会写歪，
     /// 而写歪的症状是"那一页多长了一个控件/少长了一个控件"。表里现在这两条的位子见那张表。
-    static int downloadCategoryModpackIndex() { return 2; }
-    static int downloadCategoryModIndex() { return 3; }
+    static int downloadCategoryModpackIndex() { return 3; }
+    static int downloadCategoryModIndex() { return 2; }
     /// Server selection follows game selection and uses the same fetched version metadata.
     static int downloadCategoryServerIndex() { return 1; }
     /// 「服务端」那一栏那一页（外层：里面是两层，和「游戏」一个形状）。
