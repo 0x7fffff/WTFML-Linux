@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "controllers/InstanceUpdateCheckController.hpp"
+#include <functional>
 void runUpdateCheckSourceFallbackTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -127,8 +128,8 @@ void runUpdateCheckSourceFallbackTests() {
     // · 9001（那个双认的）：**两条** —— 最新那条的文件不是盘上这一份，第二条才正好是
     // ⇒ 判得出"有新版本"（只有一条的话判出来是"说不清"，而屏幕上和坏了一个样）。
     // · 9002（只有 CF 认得的）：**一条，就是盘上这一份** ⇒ "已是最新"。
-    api.curseForgeVersionListByMod.insert(
-        QString::number(dualModId),
+    // （存成一份：后面第 ③ 段「部分资源没查成」要再用这份完整列表。）
+    const QByteArray dualVersionList =
         QByteArrayLiteral("{\"data\":[{\"id\":90011,\"displayName\":\"2.0 for Fabric 1.96.3\","
                           "\"fileName\":\"双认模组-2.0.jar\",\"fileDate\":\"2026-09-01T00:00:00Z\","
                           "\"releaseType\":1,\"downloadCount\":100,"
@@ -143,7 +144,8 @@ void runUpdateCheckSourceFallbackTests() {
                           "\"hashes\":[{\"algo\":1,\"value\":\"") +
             hDual.sha1.toUtf8() +
             QByteArrayLiteral("\"}],"
-                              "\"downloadUrl\":\"https://edge.forgecdn.net/files/dual-1.0.jar\"}]}"));
+                              "\"downloadUrl\":\"https://edge.forgecdn.net/files/dual-1.0.jar\"}]}");
+    api.curseForgeVersionListByMod.insert(QString::number(dualModId), dualVersionList);
     api.curseForgeVersionListByMod.insert(
         QString::number(cfOnlyModId),
         QByteArrayLiteral("{\"data\":[{\"id\":90021,\"displayName\":\"1.0 for Fabric 1.96.3\","
@@ -329,6 +331,177 @@ void runUpdateCheckSourceFallbackTests() {
         });
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
         QApplication::processEvents();
+    }
+
+    // ---------- ③ 部分资源没能检查：任务记「完成」，详情里列出没查成的那条 ----------
+    //
+    // 判据是任务**完成**还是**失败**：以前只要有任何一条没查成，任务中心里就挂一条红色的
+    // 「更新检查结果可能不完整」—— 整合包里几个被作者改过的 jar 每次进模组页都再红一次
+    // （#175）。现在：查成了一些、个别没查成 ⇒ 完成，详情写摘要（多一句「K 个资源未能
+    // 检查」）+ 没查成的那几条；一条都没查成才是失败（第 ② 段那一种）。
+    {
+        // 那个双认的照旧判得出「有新版本」（批量不答 ⇒ 退回问 CurseForge，列表是全的）；
+        // 只有 CurseForge 认得的那一个**取不到版本列表** ⇒ 这一条没查成。
+        api.modrinthVersionFilesUpdateDelayMs = 0;
+        api.modrinthVersionFilesUpdateReply = QByteArrayLiteral("{}");
+        api.curseForgeVersionListByMod[QString::number(dualModId)] = dualVersionList;
+        api.curseForgeVersionListByMod[QString::number(cfOnlyModId)] = QByteArrayLiteral("{\"data\":[]}");
+        MainWindow w;
+        w.show();
+        QApplication::processEvents();
+        auto *activity = w.findChild<ActivityCenterController *>();
+        activity->tasks()->clearFinished();
+        InstanceUpdateCheckController *controller = nullptr;
+        for (auto *child : w.children())
+            if (auto *candidate = dynamic_cast<InstanceUpdateCheckController *>(child)) controller = candidate;
+        QTimer::singleShot(0, [&] {
+            auto *host = currentPageOverlay();
+            auto *page = host ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+            if (!page || !controller) return;
+            page->showPage(QStringLiteral("mod"));
+            auto *mods = page->filesPage(QStringLiteral("mod"));
+            check(pumpUntil([&] { return mods->updateChecked() && !controller->findChild<QThread *>(); }, 20000),
+                  "partially unchecked update checks finish before notification");
+            const auto records = activity->tasks()->finished();
+            const QString detail = records.isEmpty() ? QString() : records.first().detail;
+            const bool completed = records.size() == 1 &&
+                                   records.first().state == Tasks::TaskState::Succeeded &&
+                                   records.first().errorSummary.isEmpty();
+            check(completed,
+                  "★★ T32.3 一个查成、一个没查成 ⇒ 任务记为**完成**（不挂失败摘要）",
+                  QStringLiteral("%1 条任务，状态 %2").arg(records.size()).arg(
+                      records.isEmpty() ? -1 : static_cast<int>(records.first().state)));
+            check(completed && detail.contains(ModDependencies::updateSummaryText(2, 1)) &&
+                      detail.contains(QStringLiteral("1 个资源未能检查。")) &&
+                      detail.contains(cfOnlyTitle) && !detail.contains(dualTitle),
+                  "★★ T32.3 完成的那一条详情 = 摘要（后面多一句「1 个资源未能检查。」）+ "
+                  "没查成的那一条（查成了的那条不列）",
+                  detail);
+            host->closeOverlay();
+        });
+        QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
+        QApplication::processEvents();
+    }
+
+    // ---------- ④ 从哪个列表发起，就只查哪一类（#175）----------
+    //
+    // 盘上多放一个**只有 Modrinth 认得**的资源包。以前进模组页那一趟是整实例检查（资源包、
+    // 光影包一起查）；现在停在模组页只查 `mods/`，停在资源包页只查 `resourcepacks/`，
+    // 两趟的结论**合在一起**（后一趟不把前一趟冲掉）。
+    {
+        const QString packZip = dirV + QStringLiteral("/resourcepacks/测试材质包.zip");
+        writeFileAt(packZip, QByteArrayLiteral("T32-RESOURCE-PACK"));
+        ModpackExport::FileHashes hPack;
+        QString packHashError;
+        const bool packHashed =
+            ModpackExport::hashFile(packZip, true, &hPack, &packHashError) && !hPack.sha1.isEmpty();
+        check(packHashed, "T32.4 资源包的 sha1 算出来了", packHashError);
+        if (packHashed) {
+            const QString packTitle = QStringLiteral("测试材质包");
+            const QByteArray packSha = hPack.sha1.toUtf8();
+            // Modrinth 的指纹表里**只认那个资源包**（两个模组在这一段里由 CurseForge 认）。
+            api.modrinthReply =
+                QByteArrayLiteral("{\"") + packSha +
+                QByteArrayLiteral("\":{\"project_id\":\"TESTPACK\",\"version_number\":\"1.0\","
+                                  "\"files\":[{\"hashes\":{\"sha1\":\"") +
+                packSha +
+                QByteArrayLiteral("\",\"sha512\":\"cafe\"},\"url\":\"https://cdn.modrinth.com/data/"
+                                  "pack.zip\",\"filename\":\"测试材质包.zip\",\"size\":10}]}}");
+            api.modrinthProjectsReply =
+                QByteArrayLiteral("[{\"id\":\"TESTPACK\",\"title\":\"") + packTitle.toUtf8() +
+                QByteArrayLiteral("\",\"slug\":\"testpack\",\"description\":\"#175 用的资源包\","
+                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"]}]");
+            // 批量那一发答得出它，而且就是盘上这一份 ⇒ 「已是最新」。
+            api.modrinthVersionFilesUpdateReply =
+                QByteArrayLiteral("{\"") + packSha +
+                QByteArrayLiteral("\":{\"id\":\"PACKV1\",\"version_number\":\"1.0\","
+                                  "\"date_published\":\"2025-01-01T00:00:00Z\","
+                                  "\"game_versions\":[\"1.96.3\"],\"loaders\":[\"minecraft\"],"
+                                  "\"files\":[{\"hashes\":{\"sha1\":\"") +
+                packSha +
+                QByteArrayLiteral("\",\"sha512\":\"cafe\"},\"url\":\"https://cdn.modrinth.com/data/"
+                                  "pack.zip\",\"filename\":\"测试材质包.zip\",\"size\":10,"
+                                  "\"primary\":true}]}}");
+            MainWindow w;
+            w.show();
+            QApplication::processEvents();
+            QTimer::singleShot(0, [&] {
+                auto *host = currentPageOverlay();
+                auto *page = host ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+                if (!page) return;
+                // 发起一趟，等到收尾那一行「更新检测（…）」写出来，把这趟新写的日志交回去。
+                const auto runCheck = [&](const std::function<void()> &start) {
+                    const int before = messagesSnapshot().size();
+                    start();
+                    check(pumpUntil([&] {
+                             return countOccurrences(messagesSnapshot().mid(before),
+                                                     QStringLiteral("更新检测（")) > 0;
+                         }, 20000),
+                          "T32.4 这一趟检查收尾（写出「更新检测（…）」那一行）");
+                    return messagesSnapshot().mid(before);
+                };
+                // 某个 sha1 有没有被哪一发请求带出去过（只看这一趟新发的那几发）。
+                const auto askedFor = [&](int from, const QByteArray &sha) {
+                    for (int i = from; i < api.requests.size() && i < api.bodies.size(); ++i) {
+                        if (api.bodies.at(i).toLower().contains(sha.toLower())) return true;
+                    }
+                    return false;
+                };
+
+                // ① 停在模组页发起 ⇒ 只查 `mods/`（盘上两个模组）。
+                int from = api.requests.size();
+                QStringList lines = runCheck([&] { page->showPage(QStringLiteral("mod")); });
+                check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("（2 个文件）")),
+                      "★★ T32.4 从模组页发起 ⇒ 只查了 2 个文件（模组那两个）", lines.join(QStringLiteral(" / ")));
+                check(!askedFor(from, packSha),
+                      "★★ T32.4 从模组页发起 ⇒ 资源包**一次都没被问过**");
+                InstanceFilesPage *mods = page->filesPage(QStringLiteral("mod"));
+                QPushButton *modChip =
+                    mods ? mods->stateButtonAt(InstanceFilesPage::StateFilter::Update) : nullptr;
+                check(modChip && !modChip->isHidden() &&
+                          modChip->text() == InstanceFilesPage::stateFilterButtonText(
+                                                 InstanceFilesPage::StateFilter::Update, 1),
+                      "T32.4 模组页那一趟照旧判出了「可更新(1)」",
+                      modChip ? modChip->text() : QStringLiteral("(没有那一颗)"));
+
+                // ② 切到资源包页 ⇒ 只查 `resourcepacks/`；模组那两条结论**还在**。
+                from = api.requests.size();
+                const int modAsks = api.count(QStringLiteral("curseforge-mod-files"));
+                lines = runCheck([&] { page->showPage(QStringLiteral("resourcepack")); });
+                check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("（1 个文件）")),
+                      "★★ T32.4 从资源包页发起 ⇒ 只查了 1 个文件（那个资源包）",
+                      lines.join(QStringLiteral(" / ")));
+                check(askedFor(from, packSha), "★★ T32.4 从资源包页发起 ⇒ 资源包被问了");
+                check(api.count(QStringLiteral("curseforge-mod-files")) == modAsks,
+                      "★★ T32.4 从资源包页发起 ⇒ 模组**没有被再问一遍**",
+                      QStringLiteral("模组版本列表那一发多发了一次"));
+                check(modChip && !modChip->isHidden() &&
+                          modChip->text() == InstanceFilesPage::stateFilterButtonText(
+                                                 InstanceFilesPage::StateFilter::Update, 1),
+                      "★★ T32.4 资源包页那一趟收尾之后，模组页顶上还是「可更新(1)」（两趟结论合在一起）",
+                      modChip ? modChip->text() : QStringLiteral("(没有那一颗)"));
+                check(page->filesPage(QStringLiteral("resourcepack")) &&
+                          page->filesPage(QStringLiteral("resourcepack"))->updateChecked(),
+                      "T32.4 资源包页自己那一格「查过了」");
+
+                // ③ 停在概览页发起 ⇒ 整个实例（2 个模组 + 1 个资源包）。
+                from = api.requests.size();
+                const int modAsksBeforeFull = api.count(QStringLiteral("curseforge-mod-files"));
+                page->showPage(InstanceSettingsDialog::overviewCategoryKey());
+                lines = runCheck([&] { QMetaObject::invokeMethod(page, "checkUpdatesRequested", Qt::DirectConnection); });
+                check(lines.join(QLatin1Char('\n')).contains(QStringLiteral("（3 个文件）")),
+                      "★★ T32.4 不在资源列表页上发起 ⇒ 整个实例（3 个文件）",
+                      lines.join(QStringLiteral(" / ")));
+                check(askedFor(from, packSha) &&
+                          api.count(QStringLiteral("curseforge-mod-files")) == modAsksBeforeFull + 2,
+                      "★★ T32.4 整实例那一趟模组和资源包都问了",
+                      QStringLiteral("模组版本列表多发了一次"));
+                host->closeOverlay();
+            });
+            QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
+            QApplication::processEvents();
+            QFile::remove(packZip);
+        }
     }
     restoreSettings();
     check(AppPaths::minecraftDir() == originalDir, "T32.9 数据根目录换回来了");

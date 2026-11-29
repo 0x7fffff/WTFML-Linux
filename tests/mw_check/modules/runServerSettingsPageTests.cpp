@@ -530,7 +530,28 @@ void runServerSettingsPageTests() {
         row.data(Qt::UserRole).toString() == serverId && ServerRegistry::acceptEula(serverId);
     check(startFixtureReady, "T42.12 服务端列表有一份已同意 EULA 的启动夹具");
     if (startFixtureReady) {
-        const auto toggleServer = [&] { delegate->actionTriggered(row, ListRowDelegate::Action::Launch); };
+        // **每次点击之前重新找那一行**。服务端启停会让 `refreshServerList()` 把整棵树
+        // `clear()` 掉再重建 ⇒ 上面那个 `row`（以及任何存下来的 QModelIndex）到那时指向的
+        // `QTreeWidgetItem` 已经释放；接的人第一句 `index.data(Qt::UserRole)` 就在读那块
+        // 内存。多数时候没崩只是因为那块内存还没被别人用走（2026-11-28 在 ctest 里崩过一次：
+        // `mw_check.exe.45268.dmp`，`0xc0000005`，栈在 `QModelIndex::data` → `QTreeModel::data`）。
+        const auto serverIndex = [&] {
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                if (QTreeWidgetItem *item = tree->topLevelItem(i);
+                    item->data(0, Qt::UserRole).toString() == serverId) {
+                    return tree->indexFromItem(item);
+                }
+            }
+            return QModelIndex();
+        };
+        const auto toggleServer = [&] {
+            const QModelIndex current = serverIndex();
+            if (current.isValid()) {
+                delegate->actionTriggered(current, ListRowDelegate::Action::Launch);
+            } else {
+                check(false, "T42.12 服务端列表里找不到那个服务端的那一行");
+            }
+        };
         auto *tasks = activity->tasks();
         const auto activeLaunch = [&] {
             for (const auto &task : tasks->active()) {

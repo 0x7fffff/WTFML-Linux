@@ -726,15 +726,23 @@ void runInstanceUpdateFilterTests() {
                         confirm.start();
                         undo->click();
                         confirm.stop();
+                        // 撤销那一问有没有真的弹出来、点的是哪颗：没弹出来的话这次断言红在
+                        // "撤销没发生"上，光看下面那几行分不出是"没问"还是"问了没点对"。
+                        QStringList asked;
+                        for (const PromptAnswerer::Answered &one : confirm.answered) {
+                            asked.append(one.title + QStringLiteral("：") + one.buttons.join(QLatin1Char('/')));
+                        }
                         const QString centreAfter = centreRows();
                         closePage();
                         page = openSettings();
                         mods = page->filesPage(QStringLiteral("mod"));
                         state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
                         const bool listed = listRows();
-                        const QString diag = QStringLiteral("乙丙两行都列出来了=%1 | %2 | 更新中心撤销前：%3 | 撤销后：%4")
+                        const QString diag = QStringLiteral("乙丙两行都列出来了=%1 | %2 | 更新中心撤销前：%3 | 撤销后：%4 | 撤销那一问：%5")
                                                  .arg(int(listed))
-                                                 .arg(updateDiag(), centreBefore, centreAfter);
+                                                 .arg(updateDiag(), centreBefore, centreAfter,
+                                                      asked.isEmpty() ? QStringLiteral("（没弹出来）")
+                                                                      : asked.join(QStringLiteral("；")));
                         const bool shown = !state->isHidden() && state->text() == chipText(1);
                         if (shown) state->click();
                         check(shown && mods->list()->count() == 1 &&

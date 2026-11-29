@@ -364,6 +364,30 @@ void runTaskLedgerTests() {
             check(after.canExportReport && after.canOpenCrashDir && after.canOpenLog,
                   "★★ AM1 崩溃项收尾之后「导出错误报告 / 打开崩溃报告目录 / 打开日志」都还在");
         }
+        {
+            // 成功收尾默认把那句"此刻在干什么"清掉；带结果详情的那一个重载把它留下
+            // （任务中心列表和详情页读的就是这一位）。
+            const Tasks::TaskId plain = manager.begin(Tasks::TaskKind::Other, QStringLiteral("资源更新检查"));
+            manager.setDetail(plain, QStringLiteral("正在检查…"));
+            const Tasks::TaskId withResult =
+                manager.begin(Tasks::TaskKind::Other, QStringLiteral("资源更新检查 2"));
+            const QString result =
+                QStringLiteral("已检查 2 个资源，1 个有新版本。1 个资源未能检查。\n甲：无法获取版本列表。");
+            check(manager.succeed(withResult, result), "AM1 带结果详情的成功收尾");
+            check(manager.snapshot(withResult).state == Tasks::TaskState::Succeeded &&
+                      manager.snapshot(withResult).errorSummary.isEmpty() &&
+                      manager.snapshot(withResult).detail == result,
+                  "★★ AM1 带结果详情的成功收尾：状态是成功、不挂错因、详情原样留着",
+                  manager.snapshot(withResult).detail);
+            check(!manager.succeed(withResult, QStringLiteral("晚了")) &&
+                      manager.snapshot(withResult).detail == result,
+                  "AM1 收过尾之后再 succeed 也是 false，详情没被改");
+            manager.succeed(plain);
+            check(manager.snapshot(plain).state == Tasks::TaskState::Succeeded &&
+                      manager.snapshot(plain).detail.isEmpty(),
+                  "★★ AM1 不带详情的成功收尾照旧把那句「正在…」清掉",
+                  manager.snapshot(plain).detail);
+        }
     }
 
     section("AM2. TaskManager：一模一样的一帧不用再喊一遍 / 无效号什么都不做");

@@ -43,7 +43,21 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
     const QHash<QString, QString> dirs = m_owner.instanceFileDirs(instanceId);
     const QStringList wantedDirs = {QStringLiteral("mod"), QStringLiteral("resourcepack"),
                                     QStringLiteral("datapack"), QStringLiteral("shader")};
+    // **从哪个列表发起，就只查哪一类**。这一发有两个来路：概览那颗「检查更新」，和
+    // 「模组」页进入时自动发的那一条（两者发的是同一个信号，见
+    // `InstanceSettingsDialog::checkUpdatesRequested()`）—— 区分它们只看发起这一刻对话框
+    // **停在哪儿**：停在四个资源列表页之一 ⇒ 只查那一页的目录；停在别的页（概览）⇒ 整个
+    // 实例。页键和 `instanceFileDirs()` 的键是同一套字面量（`mod` / `resourcepack` …）。
+    // 带了 `selectedPaths` 的那一拨（模组页里"检查选中的几条"）按文件筛，不走这一条。
+    QSet<QString> kindScope;
+    if (selectedPaths.isEmpty() && dialog != nullptr) {
+        const QString pageKey = dialog->currentPageKey();
+        if (wantedDirs.contains(pageKey)) {
+            kindScope.insert(pageKey);
+        }
+    }
     for (const QString &kindKey : wantedDirs) {
+        if (!kindScope.isEmpty() && !kindScope.contains(kindKey)) continue;
         ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
         if (!ResourceCatalog::kindFromCategoryKey(kindKey, &kind)) {
             continue;  // 页键认不回类别 = 这张表改了名，那一类这一趟不查（宁可少一类）
@@ -82,6 +96,7 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
 
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
+    m_updateCheck.kindScope = kindScope;
     m_updateCheck.instanceId = instanceId;
     m_updateCheck.pathKinds = pathKinds;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
@@ -122,11 +137,13 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
     // **不算失败**：认出来的那些照样判（那是真的）。
     if (!result.problem.isEmpty()) {
         m_updateCheck.lookupNote = result.problem;
+        m_updateCheck.lookupFailed = true;
     } else if (result.unreadable > 0) {
         m_updateCheck.lookupNote =
             MainWindow::tr("无法读取 %1 个文件，相关资源未完成检查。")
                 .arg(result.unreadable);
     }
+    m_updateCheck.unreadable = result.unreadable;
 
     const ModDependencies::Target target =
         m_owner.dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth);
@@ -409,14 +426,46 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     // 这一趟查出来的"哪几条有新版本"**必须留下来**：文件管理那几页状态栏里那一格
     // 「可更新」要的就是它 —— 不留的话，那趟检测只在弹框里活了几秒钟，
     // "筛出可更新的那几条"一次都做不到。
+    // 只查了一部分（选中的几个文件、或者某一页的那一类目录）时，范围之外的那些结论
+    // **照旧留着**：这一趟没问过它们，旧答案比没有强；整实例那一趟才整份换掉。
+    const bool scoped = !run.selectedScope.isEmpty() || !run.kindScope.isEmpty();
+    const QHash<QString, QString> scopedDirs =
+        run.kindScope.isEmpty() ? QHash<QString, QString>() : m_owner.instanceFileDirs(instanceId);
+    const auto inKindScope = [&run, &scopedDirs](const QString &path) {
+        for (auto it = scopedDirs.cbegin(); it != scopedDirs.cend(); ++it) {
+            if (!run.kindScope.contains(it.key()) || it.value().isEmpty()) continue;
+            const QString relative = QDir(it.value()).relativeFilePath(path);
+            if (!relative.isEmpty() && !relative.startsWith(QLatin1String("..")) &&
+                !QDir::isAbsolutePath(relative)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const QList<ModDependencies::UpdateVerdict> previousVerdicts =
+        m_owner.m_instanceUpdateResults.value(instanceId).verdicts;
+    QList<ModDependencies::UpdateVerdict> merged = run.verdicts;
+    if (!run.selectedScope.isEmpty()) {
+        merged = ModDependencies::mergeScopedUpdates(previousVerdicts, run.verdicts, run.selectedScope);
+    } else if (!run.kindScope.isEmpty()) {
+        for (const ModDependencies::UpdateVerdict &entry : previousVerdicts)
+            if (!inKindScope(entry.item.path)) merged.append(entry);
+    }
     MainWindow::UpdateCheckResult raw;
-    raw.verdicts = ModDependencies::mergeScopedUpdates(
-        m_owner.m_instanceUpdateResults.value(instanceId).verdicts, run.verdicts, run.selectedScope);
+    raw.verdicts = merged;
     raw.lookupNote = run.lookupNote;
     m_owner.m_instanceUpdateResults.insert(instanceId, raw);
+    // 目标版本那一格：**按文件筛**（`selectedScope`）才整份换掉；按类查只去掉这一类里的
+    // 旧目标，别的类那几条照旧留着（不然在模组页查过一趟，资源包「更新到哪一版」就没了）。
     auto targets = run.selectedScope.isEmpty()
-        ? QHash<QString, ResourceCatalog::VersionEntry>() : m_owner.m_instanceUpdateTargets.value(instanceId);
+        ? m_owner.m_instanceUpdateTargets.value(instanceId)
+        : QHash<QString, ResourceCatalog::VersionEntry>();
     for (const auto &path : run.selectedScope) targets.remove(path);
+    if (!run.kindScope.isEmpty()) {
+        for (auto it = targets.begin(); it != targets.end();) {
+            if (inKindScope(it.key())) it = targets.erase(it); else ++it;
+        }
+    }
     for (auto it = run.latestByPath.cbegin(); it != run.latestByPath.cend(); ++it)
         targets.insert(it.key(), it.value());
     m_owner.m_instanceUpdateTargets.insert(instanceId, targets);
@@ -431,7 +480,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
             }
         }
         // Missing keys in a partial scan are not evidence of removed files.
-        if (run.selectedScope.isEmpty() && UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
+        if (!scoped && UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
             m_owner.saveUpdatePolicy();
         }
     }
@@ -473,29 +522,47 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     }
 
     const int checked = run.verdicts.size();
-    const QString summary = ModDependencies::updateSummaryText(checked, outdated.size());
+    // 未能检查的 = 判不出结论的那几条 + 反查那一趟读不动的文件（后者连结论都没有）。
+    const int unchecked = unknown.size() + run.unreadable;
+    QString summary = ModDependencies::updateSummaryText(checked, outdated.size());
+    if (unchecked > 0) {
+        summary += QCoreApplication::translate("InstanceUpdateCheckController", "%1 个资源未能检查。")
+                       .arg(unchecked);
+    }
 
     m_owner.appendLog(MainWindow::tr("更新检测（%1）：%2").arg(m_owner.instanceDisplayName(instanceId), summary));
     for (const QString &line : lines) {
         m_owner.appendLog(QStringLiteral("  ") + line);
     }
-    if (!run.lookupNote.isEmpty() || !unknown.isEmpty()) {
-        QStringList problems;
-        if (!run.lookupNote.isEmpty()) problems.append(run.lookupNote);
-        for (const auto &verdict : unknown)
-            problems.append(QStringLiteral("%1：%2").arg(displayName(verdict), verdict.reason));
-        problems.removeDuplicates();
-        problems.sort();
-        const QString details = problems.join(QLatin1Char('\n'));
-        if (m_lastIncompleteReports.value(instanceId) == details) return;
-        m_lastIncompleteReports.insert(instanceId, details);
-        const auto task = m_owner.m_activityCenter->begin(
-            Tasks::TaskKind::Other,
-            MainWindow::tr("资源更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
-            instanceId);
+    if (run.lookupNote.isEmpty() && unchecked == 0) {
+        m_lastIncompleteReports.remove(instanceId);
+        return;
+    }
+    QStringList problems;
+    if (!run.lookupNote.isEmpty()) problems.append(run.lookupNote);
+    for (const auto &verdict : unknown)
+        problems.append(QStringLiteral("%1：%2").arg(displayName(verdict), verdict.reason));
+    problems.removeDuplicates();
+    problems.sort();
+    const QString details = problems.join(QLatin1Char('\n'));
+    if (m_lastIncompleteReports.value(instanceId) == details) return;
+    m_lastIncompleteReports.insert(instanceId, details);
+    const auto task = m_owner.m_activityCenter->begin(
+        Tasks::TaskKind::Other,
+        MainWindow::tr("资源更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
+        instanceId);
+    // **有查成的就记完成**：个别资源没查成（认不出来、那一发没回来、这一版不在列表里）是
+    // 这趟结果里的一条事实，写在详情里就够；记成失败会让「查了 80 个、1 个没查成」和
+    // 「一个都没查成」在任务中心里长得一模一样。
+    // 记失败只有一种情形：有东西没查成，而**一条都没查成**（或者反查整趟没跑完、一条结论
+    // 都没有）—— 那才是检查本身没进行下去。
+    const int succeeded = outdated.size() + current.size();
+    const bool wholeFailure = (unchecked > 0 && succeeded == 0) || (run.lookupFailed && checked == 0);
+    if (wholeFailure) {
         m_owner.m_activityCenter->finish(task, false,
             MainWindow::tr("更新检查结果可能不完整") + QLatin1Char('\n') + summary + QLatin1Char('\n') + details, false);
     } else {
-        m_lastIncompleteReports.remove(instanceId);
+        // 详情走**带结果详情的那一个**成功收尾：不带详情的 `succeed(id)` 会把它清掉。
+        m_owner.m_activityCenter->tasks()->succeed(task, summary + QLatin1Char('\n') + details);
     }
 }

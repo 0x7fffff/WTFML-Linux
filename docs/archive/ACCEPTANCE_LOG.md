@@ -334,3 +334,11 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-28｜核对下载失败后「继续未完成操作」没反应与日志里反复出现的版本 json 读取失败｜失败批次收尾时下载器不再攥着恢复记录（修前 `resume()` 在 `DownloadCheckpoint::load()` 处因锁被占返回 false，新用例先红后绿），拒绝时给出原因；父版本缺失的那份 json 每次会话只读一遍、只告警一遍，父版本装好后下一次询问即可见。`mw_check_high_speed_download`、`verify_instances` 新增回归，core-downloads、core-install、core-instances、network、window、workspace、presets、mods 共 13 项通过｜未复跑真机 26.4-pre-2-Fabric 安装（缺当时那条网络失败），英文译文按新增条目补齐。
 
 2026-11-28｜修设置页两处交互：未聚焦的滑条被滚轮改值（文字不透明度、背景图不透明度、预设选项滑条）、切到等效界面语言仍弹重启提示｜应用级 `WheelFocusFilter` 加 `QSlider`（不含滚动条）；`onLanguageChanged()` 按 `UiLanguage::needsRestart()` 比较新档位与当前运行语言，相同只落盘。`ui` 等 30 项测试通过；新增滑条滚轮三条与 `needsRestart` 六条断言，去掉滑条判断时新断言先红（值 47、页面未滚）｜滚动条继续吃滚轮；真机未逐页点验。
+
+2026-11-28｜排查 #175 的资源更新检查：部分资源未能检查时任务记完成并列出未检查项；从哪个资源列表页发起只查本页那一类｜本地按模块跑 core、core-activity、workspace、window、mods、resources、theme、ui、ui-history、agent-window 共 40 项，全部通过；`main-window` 的 T32.3 验证一个查成、一个没查成时任务为完成且详情含「1 个资源未能检查。」，T32.4 验证模组页只查 2 个模组、资源包页只查 1 个资源包且模组结论保留、概览页发起查 3 个文件｜任务账本成功收尾时会清空详情，新增 `TaskManager::succeed(id, resultDetail)` 保留结果详情。概览页的手动「检查更新」按钮在产品里不存在，进入列表页是唯一检查入口，自动检查因此从模组页扩到四个资源列表页。两家平台都没认出的文件不计入未能检查。
+
+2026-11-28｜排查 `wtfml.main-window` 在 ctest 中的一次 SEGFAULT（T42.12 服务端启动任务）｜系统转储 `mw_check.exe.45268.dmp`：主线程，`runServerSettingsPageTests` 的 `toggleServer` → `ListRowDelegate::actionTriggered` → 服务端行处理函数里 `index.data(Qt::UserRole)` 读已释放内存（`0xc0000005`）。测试存了一次 `QModelIndex` 反复使用，而服务端每次启停都会 `refreshServerList()` 清空并重建整棵树。改为每次点击前按服务端 ID 重新取行｜gdb 连跑 4 遍均 3288/3288，未复现；该崩溃取决于已释放内存是否被复用。这种写法自 `ef69f3e0`（2026-11-21）起存在。
+
+2026-11-28｜`mw_check` 在本机重复运行中的两次未复现失败｜T28.7「撤销之后模组乙回到可更新」失败一次（失败信息显示撤销根本没有执行：文件内容仍是新版、没有撤销日志），T31.1b / T31.2「内置选择器默认选中详情页所属实例」失败一次（四条断言，同一次运行）。两次分别出现在 14 遍里的第 3 遍（重跑前）和第 10 遍，其余各遍通过；失败信息已补上「撤销那一问弹没弹、点了哪颗」的记录，补完之后 6 遍里 T28.7 全过｜两处都不在 #175 的改动路径上：撤销的文件复制发生在结论记账之前，T31 走的是资源详情页与安装落点。现场留在 `build/issue-175/`。
+
+2026-11-29｜`5aaba7c2` 之上三笔改动（#175 与 T42.12 测试修复）的全量验证｜`ctest --preset verification` 59 项里 58 项通过，唯一失败是 `wtfml.core-instances` 的 `ZU3 rejected retry after interrupted copy preserves last good rollback`（1891/1892）。单独重跑 `verify_instances` 5 遍：4 遍 1892/1892，1 遍复现同一条｜该断言在测试刚建出半份回滚目录后立刻删除/改名，Windows 上遇到文件占用或扫描会短暂失败（产品按设计返回「未创建新快照」）；`UpdateRollback` 与这条测试自 2026-10-21 起未改，和本次改动没有交集。未改这条测试。
