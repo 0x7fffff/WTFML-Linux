@@ -16,6 +16,7 @@
 #include "LoadingState.hpp"
 #include "Theme.hpp"
 #include "controllers/DownloadQueueController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
@@ -1184,6 +1185,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (state->preparing || state->executing || dialog->property("upgradeAssessmentReading").toBool()
                 || dialog->property("upgradeAssessmentQuerying").toBool() || dialog->upgradePendingModCount() != 0) return;
             state->finished = false; state->problem.clear();
+            const auto notifyImportBlock = [owner] {
+                const QString reason = owner->m_importController->downloadBlockReason();
+                if (reason.isEmpty()) return false;
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"), reason);
+                return true;
+            };
+            if (notifyImportBlock()) return;
             // 这一路开始后还要弹替换确认（见 execute），不能排进派发器：仍是拒绝。但暂停着的
             // 下载任务先让位（#355），不该因为它挡住更新；正在下的照旧拒绝。
             if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
@@ -1234,6 +1242,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         .arg(state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion),
                     QObject::tr("准备并继续"), QObject::tr("取消"), false)) return;
             // Confirmation runs a nested event loop: recheck ownership before any write.
+            if (notifyImportBlock()) return;
             if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
             if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
                 || owner->m_instanceTransferController->copying() || owner->installingVersionIds().contains(state->source)

@@ -22,6 +22,7 @@
 namespace {
 constexpr int kVersionsRequestKeyRole = Qt::UserRole + 41;
 constexpr int kSearchSourceRankRole = Qt::UserRole + 42;
+constexpr int kModSearchRankRole = Qt::UserRole + 43;
 
 /// 新版本号（26.1 / 26.2 …）在下载树里归成 `26.x` 一行；1.21 这类旧写法保持原样。
 QString downloadVersionRowKey(const QString &version)
@@ -122,8 +123,18 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
     int position = 0;
     for (const ResourceCatalog::Hit &hit : result.hits) {
         auto *item = new QTreeWidgetItem;
-        if (combined) {
-            // 交错摆放两站同名次的结果，保留先显示的行及其展开状态。
+        if (combined && !result.modSearchText.isEmpty()) {
+            const auto order = ResourceCatalog::searchRank(hit, result.modSearchText);
+            // 只插入新行，先显示的行保持相对位置和展开状态。
+            while (position < tree->topLevelItemCount()) {
+                const QVariant existing = tree->topLevelItem(position)->data(column, kModSearchRankRole);
+                if (!existing.isValid() || order < existing.value<ResourceCatalog::SearchRank>()) break;
+                ++position;
+            }
+            item->setData(column, kModSearchRankRole, QVariant::fromValue(order));
+            tree->insertTopLevelItem(position++, item);
+        } else if (combined) {
+            // 浏览和其他资源按平台名次交错。
             while (position < tree->topLevelItemCount() &&
                    tree->topLevelItem(position)->data(column, kSearchSourceRankRole).toInt() <= rank) {
                 ++position;

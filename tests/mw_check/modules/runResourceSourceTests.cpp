@@ -61,12 +61,31 @@ void runResourceSourceTests() {
 
     // ---- ZH2. 搜索排序和自定义 key --------------------------------------------
     {
+        using ResourceCatalog::SearchMatch;
+        const QString query = QStringLiteral("Create");
+        ResourceCatalog::Hit hit;
+        hit.title = QStringLiteral("Workshop");
+        hit.slug = QStringLiteral("CREATE");
+        check(ResourceCatalog::searchRank(hit, query).match == SearchMatch::Exact,
+              "ZH2 只有短名命中且大小写不同时仍属精确匹配");
+        hit.slug = QStringLiteral("create-workshop");
+        check(ResourceCatalog::searchRank(hit, query).match == SearchMatch::Prefix,
+              "ZH2 短名前缀属于开头匹配");
+        hit.slug = QStringLiteral("workshop");
+        hit.title = QStringLiteral("Extras for Create");
+        check(ResourceCatalog::searchRank(hit, query).match == SearchMatch::Contains,
+              "ZH2 标题中部命中属于包含匹配");
+        hit.title = QStringLiteral("Workshop");
+        check(ResourceCatalog::searchRank(hit, query).match == SearchMatch::Other,
+              "ZH2 名称和短名都未命中属于其余");
+
         const auto savedBody = api.searchBody;
         api.searchBody = QByteArrayLiteral(R"({"data":[
             {"id":101,"name":"Xaero's Minimap","slug":"xaeros-minimap","downloadCount":260000000},
             {"id":102,"name":"Extras for Create","slug":"extras","downloadCount":45000},
             {"id":103,"name":"Create Addon","slug":"addon","downloadCount":40000},
-            {"id":104,"name":"Workshop","slug":"create-workshop","downloadCount":30000},
+            {"id":104,"name":"Workshop","slug":"create-workshop","downloadCount":50000},
+            {"id":107,"name":"Create Tools","slug":"tools","downloadCount":40000},
             {"id":105,"name":"Tools","slug":"tools-create","downloadCount":20000},
             {"id":106,"name":"CREATE","slug":"create","downloadCount":10000}
         ]})");
@@ -84,13 +103,13 @@ void runResourceSourceTests() {
         for (const auto &hit : found.hits) {
             order.append(hit.projectId);
         }
-        check(order.join(QLatin1Char(',')) == QStringLiteral("106,103,104,102,105,101"),
-              "ZH2 名称或短名按精确、前缀、包含匹配排序，同档保留来源顺序",
+        check(order.join(QLatin1Char(',')) == QStringLiteral("106,104,103,107,102,105,101"),
+              "ZH2 名称或短名按匹配档和下载量排序，同档同下载量保留来源顺序",
               order.join(QLatin1Char(',')));
 
         store.search(key, ResourceCatalog::Kind::Mod, ResourceCatalog::Source::CurseForge,
                      QStringLiteral("  "), QStringLiteral("1.21.1"), QStringLiteral("1"), {});
-        check(waitForSearch(store, key, &found) && found.hits.size() == 6 &&
+        check(waitForSearch(store, key, &found) && found.hits.size() == 7 &&
                   found.hits.first().projectId == QStringLiteral("101") &&
                   api.lastRequest().contains(QStringLiteral("sortField=6&sortOrder=desc")),
               "ZH2 空白搜索词按平台下载量顺序浏览");
