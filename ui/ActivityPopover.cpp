@@ -107,22 +107,58 @@ public:
         if (m_onClick) setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
     }
+
+    /// 真正点下去：延迟到事件派发完，回调里关闭面板不会把当前行析构在半路。
+    void activateNow() {
+        if (!m_onClick) return;
+        QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+    }
+
+    /// 这一行摆完子控件之后调：文字 / 进度条保持自己的光标，但按下事件统一
+    /// 转成整行点击；按钮（以及按钮内部的标签）保留自己的点击。
+    void prepareChildren() {
+        for (QWidget *child : findChildren<QWidget *>()) {
+            bool insideButton = false;
+            for (QWidget *p = child; p != nullptr && p != this; p = p->parentWidget()) {
+                if (qobject_cast<QPushButton *>(p)) { insideButton = true; break; }
+            }
+            if (insideButton) continue;
+            child->setCursor(Qt::PointingHandCursor);
+            child->installEventFilter(this);
+        }
+    }
+
 protected:
     void mousePressEvent(QMouseEvent *event) override {
         if (m_onClick && event->button() == Qt::LeftButton) {
             event->accept();
+            // 按下就排进下一轮；回调会关掉/删掉整块浮动面板，不能在这一下事件
+            // 还没派发完的时候析构自己。
+            QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
             return;
         }
         QWidget::mousePressEvent(event);
     }
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (m_onClick && event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())) {
-            const auto fn = m_onClick;  // 回调里可能把整块面板删掉：先拷一份
+        // 点击已在 press 里排好；release 只负责把这一下收掉，避免面板被当成
+        // “点在外面”而提前关闭。
+        if (m_onClick && event->button() == Qt::LeftButton) {
             event->accept();
-            fn();
             return;
         }
         QWidget::mouseReleaseEvent(event);
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::MouseButtonPress && m_onClick &&
+            !qobject_cast<QPushButton *>(watched)) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                mouse->accept();
+                QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
     }
     void paintEvent(QPaintEvent *) override {
         if (!m_onClick || !underMouse()) return;
@@ -319,6 +355,7 @@ void ActivityPopover::rebuild() {
             }
             col->addLayout(line);
         }
+        row->prepareChildren();
         m_bodyLayout->addWidget(row);
     }
 
@@ -353,6 +390,7 @@ void ActivityPopover::rebuild() {
                 connect(remove, &QPushButton::clicked, this, act(item.key, TaskCenter::RowAction::Cancel));
                 layout->addWidget(remove);
             }
+            row->prepareChildren();
             m_bodyLayout->addWidget(row);
         }
     }
@@ -395,6 +433,7 @@ void ActivityPopover::rebuild() {
                 connect(retry, &QPushButton::clicked, this, act(item.key, TaskCenter::RowAction::Retry));
                 layout->addWidget(retry);
             }
+            row->prepareChildren();
             m_bodyLayout->addWidget(row);
         }
     }

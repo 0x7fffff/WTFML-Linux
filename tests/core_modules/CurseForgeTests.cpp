@@ -46,6 +46,12 @@ void runCurseForgeTests() {
               "ZG0 越界路径不读取、不算补齐");
         ModpackImport::Pack pack; pack.name = QStringLiteral("报告测试包");
         QString error;
+        ModpackImport::FileIssue missingJei{{238222, 7037120}, {}, {}, {}, -1, QStringLiteral("missing")};
+        ModpackImport::fillKnownCurseForgeIssue(missingJei);
+        check(missingJei.path == QStringLiteral("mods/jei-1.20.1-forge-15.20.0.116.jar") &&
+                  missingJei.sha1 == QStringLiteral("ebb8d9033c29538824281b3ac651c49135aba78e") &&
+                  missingJei.size == 1387236 && !ModpackImport::knownCurseForgeFile({238222, 7037121}),
+              "CF 恢复 JEI 精确文件编号对应的校验信息");
         check(ModpackInstallReport::write(root, pack, {issue}, false, &error),
               "ZG0 缺项报告原子写入", error);
         QFile report(root + QStringLiteral("/wtfml.import-report.json"));

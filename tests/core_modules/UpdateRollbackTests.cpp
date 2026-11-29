@@ -161,6 +161,38 @@ void runUpdateRollbackTests() {
         UpdateRollback::discard(instanceId);
     }
 
+    // ---------- ZU6. 恢复时目标目录里还有一个打开的文件 ----------
+    // Windows 上删除刚写完的半份目录后，句柄可能还没放干净；恢复要么重试成功，
+    // 要么明确报错并保留 `.previous` 那份。两种结果都不能丢旧回滚点。
+    {
+        const QString dir = UpdateRollback::snapshotDir(instanceId);
+        const QString previous = dir + QStringLiteral(".previous");
+        QDir(dir).removeRecursively();
+        writeAt(instanceDir + QStringLiteral("/mods/jei.jar"), QByteArrayLiteral("JEI-ZU6"));
+        const auto base = UpdateRollback::create(instanceDir, instanceId,
+                                                 QStringList{QStringLiteral("mods/jei.jar")});
+        check(base.isValid(), "ZU6 前提：先摆一份可恢复的回滚点");
+        if (base.isValid()) {
+            check(QDir().rename(dir, previous), "ZU6 前提：把它移成中断留下的 .previous");
+            QDir().mkpath(dir + QStringLiteral("/files"));
+            const QString heldPath = dir + QStringLiteral("/files/incomplete");
+            writeAt(heldPath, QByteArrayLiteral("partial"));
+            QFile held(heldPath);
+            const bool heldOpen = held.open(QIODevice::ReadOnly);
+            QString problem;
+            const auto retried = UpdateRollback::create(
+                instanceDir, instanceId, QStringList{QStringLiteral("mods/jei.jar")}, &problem, true);
+            check(retried.isValid() || (!problem.isEmpty() && QFileInfo::exists(previous)),
+                  "★ ZU6 句柄占用时：恢复成功，或明确报错且 .previous 仍在",
+                  problem);
+            held.close();
+            UpdateRollback::discard(instanceId);
+            QDir(dir).removeRecursively();
+            QDir(previous).removeRecursively();
+            (void)heldOpen;
+        }
+    }
+
     // ---------- ZU5. 路径的合法性（我们自己算错的那些） ----------
     //
     // 清单里的路径是我们按目录走出来的；真出现一个不合法的，那是**上面那一层算错了**，

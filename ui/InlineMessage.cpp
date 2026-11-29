@@ -626,6 +626,13 @@ void InlineMessageBox::showEvent(QShowEvent *event) {
 
 namespace InlineMessage {
 
+bool isTaskCenterPrompt(OverlayHost *host) {
+    if (host == nullptr || !host->promptOpen()) return false;
+    QWidget *card = host->promptCardWidget();
+    return card != nullptr &&
+           card->findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace")) != nullptr;
+}
+
 int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString &text,
         const QStringList &buttons, int defaultIndex, int destructiveIndex,
         bool dismissOnOutsideClick, const QString &note, const QString &checkBoxText,
@@ -639,7 +646,9 @@ int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString
         qWarning("InlineMessage: 没有 OverlayHost，这条提示没有显示（%s）", qUtf8Printable(title));  // i18n-ignore
         return -1;
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    // 任务中心开着时，需要用户作答的提示叠在它内部；纯报信仍排队。
+    if (host->promptOpen() && !(overTaskCenter && !buttons.isEmpty())) {
         // 纯报信的那一档（一颗按钮都没给 —— `warning()` / `information()` /
         // `critical()` 全走这儿）**排着，不当场丢**。后台任务收尾最常撞上这一格：用户
         // 正开着一个「要不要…」的提示，下载失败那句话不该只留一行 qWarning 就丢掉。
@@ -672,7 +681,11 @@ int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString
     if (!checkBoxText.isEmpty()) {
         box.setCheckBox(checkBoxText);
     }
-    host->execPrompt(&box, dismissOnOutsideClick);
+    if (overTaskCenter && !buttons.isEmpty()) {
+        host->execPromptOverTaskCenter(&box);
+    } else {
+        host->execPrompt(&box, dismissOnOutsideClick);
+    }
     if (checkBoxChecked != nullptr) {
         *checkBoxChecked = box.checkBoxChecked();
     }
@@ -712,7 +725,8 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
                  qUtf8Printable(title));
         return QString();
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    if (host->promptOpen() && !overTaskCenter) {
         // 提示叠提示不做（见 OverlayHost::openPrompt 里那段）。理由同 ask()。
         qWarning("InlineMessage: 已经有一条提示开着，这个「问一句名字」没有显示（%s）",  // i18n-ignore
                  qUtf8Printable(title));
@@ -727,7 +741,8 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
     InlineMessageBox box(MessageKind::Question, title, label,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
     box.setLineEdit(initial);
-    host->execPrompt(&box, false);
+    if (overTaskCenter) host->execPromptOverTaskCenter(&box);
+    else host->execPrompt(&box, false);
     const bool accepted = box.clickedIndex() == 0;
     if (ok != nullptr) {
         *ok = accepted;
@@ -751,7 +766,8 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
                  qUtf8Printable(title));
         return false;
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    if (host->promptOpen() && !overTaskCenter) {
         qWarning("InlineMessage: 已经有一条提示开着，这个「挑一个」没有显示（%s）",  // i18n-ignore
                  qUtf8Printable(title));
         return false;
@@ -761,7 +777,8 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
     InlineMessageBox box(MessageKind::Question, title, text,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
     box.setList(items, initialRow);
-    host->execPrompt(&box, false);
+    if (overTaskCenter) host->execPromptOverTaskCenter(&box);
+    else host->execPrompt(&box, false);
     if (box.clickedIndex() != 0) {
         return false;
     }

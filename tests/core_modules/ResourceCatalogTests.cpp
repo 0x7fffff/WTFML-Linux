@@ -75,7 +75,7 @@ void runResourceCatalogTests() {
                   QStringLiteral("整合包") &&
               ResourceCatalog::kindLabel(ResourceCatalog::Kind::DataPack) ==
                   QStringLiteral("数据包") &&
-              ResourceCatalog::kindLabel(ResourceCatalog::Kind::Shader) == QStringLiteral("光影") &&
+              ResourceCatalog::kindLabel(ResourceCatalog::Kind::Shader) == QStringLiteral("光影包") &&
               ResourceCatalog::kindLabel(ResourceCatalog::Kind::ResourcePack) ==
                   QStringLiteral("资源包"),
           "Z1 五个名字（和下载页左栏那几个字一样）");

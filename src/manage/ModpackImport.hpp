@@ -332,6 +332,9 @@ struct CurseForgeFile {
     int fileId = 0;
 };
 
+std::optional<CurseForgeFile> knownCurseForgeFile(const PackRef &ref);
+void fillKnownCurseForgeIssue(FileIssue &issue);
+
 /// CurseForge 公开文件列表里的一页。批量文件接口偶尔漏掉仍能下载的文件
 /// （例如 ATM9 的 JEI 7037120）；这一页只用来补文件名和字节数。
 struct CurseForgeWebFile {

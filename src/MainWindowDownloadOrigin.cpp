@@ -263,9 +263,27 @@ void MainWindow::onNavigationApplied(int sourceIndex, int index, bool reselected
     // `tabs->currentIndex() == index`：上面那条 MainWindowUI 的槽先跑，它自己就会把
     // 选项卡翻过来，于是"切去了主页再点下载"走到这里时 `currentIndex()` 早就是下载页了
     // ⇒ 判据永远为真，等于没有这一条（那个症状照样发生，只有 `mw_check` T25.8 量得出来）。
-    if (index != MainWindowUI::downloadTabIndex()
-        || !reselected
-        || !m_downloadReturn.valid()) {
+    if (index != MainWindowUI::downloadTabIndex() || !reselected) {
+        return;
+    }
+
+    // 正常的下载页（不是从实例设置进来的）没有 m_downloadReturn。此时再点一次
+    // 左栏「下载」应当是回下载主页，而不是停在安装表单里；只翻内层，不动筛选。
+    if (!m_downloadReturn.valid()) {
+        QListWidget *categories = m_ui->getDownloadCategoryList();
+        QStackedWidget *stack = m_ui->getGameStack();
+        if (categories != nullptr && stack != nullptr &&
+            categories->currentRow() == MainWindowUI::downloadCategoryGameIndex() &&
+            stack->currentIndex() == MainWindowUI::downloadGameInstallIndex()) {
+            backToVersionTree();
+        } else if (categories != nullptr &&
+                   categories->currentRow() == MainWindowUI::downloadCategoryServerIndex()) {
+            if (QStackedWidget *serverStack = m_ui->getServerStack();
+                serverStack != nullptr &&
+                serverStack->currentIndex() == MainWindowUI::downloadServerFormIndex()) {
+                serverStack->setCurrentIndex(MainWindowUI::downloadServerListIndex());
+            }
+        }
         return;
     }
 

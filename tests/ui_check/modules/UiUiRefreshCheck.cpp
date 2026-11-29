@@ -900,6 +900,8 @@ int UiUiRefreshCheck(QApplication &app) {
                 QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
                 app.sendEvent(row, &press);
                 app.sendEvent(row, &release);
+                // 行点击要等这一轮事件派发完才关面板（回调里会析构这一行）。
+                QApplication::processEvents();
             }
             const auto *detail = preview.findChild<QLabel *>(MainWindowUI::taskDetailTitleName());
             expect(preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) &&

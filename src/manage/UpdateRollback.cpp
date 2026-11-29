@@ -16,6 +16,7 @@
 #include <QJsonValue>
 #include <QObject>
 #include <QSaveFile>
+#include <QThread>
 
 #include "manage/FolderManager.hpp"
 #include "util/AppPaths.hpp"
@@ -35,6 +36,19 @@ const QString kPathField = QStringLiteral("path");
 const QString kExistedField = QStringLiteral("existed");
 const QString kSizeField = QStringLiteral("size");
 const QString kSha1Field = QStringLiteral("sha1");
+
+/// Windows 上刚删掉的目录可能还处在待删除状态（杀毒 / 索引还捏着里面某个句柄），
+/// 紧接着同名改回原处会偶发失败。短重试几次，总共不超过一秒；失败时调用方仍按
+/// 原逻辑报错并保留两份目录。
+bool renameWithRetry(const QString &from, const QString &to) {
+    constexpr int kAttempts = 20;
+    constexpr unsigned long kDelayMs = 50;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        if (QDir().rename(from, to)) return true;
+        if (attempt + 1 < kAttempts) QThread::msleep(kDelayMs);
+    }
+    return false;
+}
 
 /// 一份文件的 sha1（小写十六进制）。读不动时回空串 —— **调用方必须把空串当失败**。
 ///
@@ -244,14 +258,14 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
             return Snapshot{};
         }
         if ((QFileInfo::exists(dir) && !removeTreeWithoutFollowingLinks(dir))
-            || !QDir().rename(previous, dir)) {
+            || !renameWithRetry(previous, dir)) {
             if (problemOut) *problemOut = QObject::tr("无法恢复中断前的回滚点，未创建新快照。");
             return Snapshot{};
         }
     }
     const auto restorePrevious = [&] {
         removeTreeWithoutFollowingLinks(dir);  // 这一趟抄的半份不要
-        if (keepPrevious && QFileInfo::exists(previous) && !QDir().rename(previous, dir)
+        if (keepPrevious && QFileInfo::exists(previous) && !renameWithRetry(previous, dir)
             && problemOut != nullptr) {
             // 半份已清掉、旧回滚点却没能搬回来：两份都还在盘上，必须说清楚旧的在哪儿，
             // 否则用户只看到"没创建新快照"，下一次更新又会把 `.previous` 清掉。
@@ -267,7 +281,7 @@ Snapshot create(const QString &instanceDir, const QString &instanceId,
             }
             return Snapshot{};
         }
-        if (QFileInfo::exists(dir) && !QDir().rename(dir, previous)) {
+        if (QFileInfo::exists(dir) && !renameWithRetry(dir, previous)) {
             if (problemOut != nullptr) {
                 *problemOut = QObject::tr("无法暂存上一次的回滚点（%1）。")
                                   .arg(QDir::toNativeSeparators(dir));
@@ -413,7 +427,7 @@ bool discard(const QString &instanceId) {
         if (QFileInfo::exists(dir) && !removeTreeWithoutFollowingLinks(dir)) {
             return false;
         }
-        return QDir().rename(previous, dir);
+        return renameWithRetry(previous, dir);
     }
     if (!QFileInfo::exists(dir)) {
         return true;

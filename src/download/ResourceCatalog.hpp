@@ -70,7 +70,7 @@ bool kindFromCategoryKey(const QString &key, Kind *out);
 /// 存档里那份（`<存档>/datapacks/`），所以这里的产物**不会自动生效**，得用户自己搬进
 /// 某个存档（或者用 Modrinth 那类"全局数据包"的模组）。做"挑一个存档再放进去"那条路
 /// 要先有存档列表（`<实例>/saves/`）和一次选择，这一轮不做 —— 但界面上那句提示不能
-/// 撒谎，见 downloadSearchHints() 里数据包那一条。
+/// 撒谎，见 downloadSearchHint() 里数据包那一条。
 QString folderForKind(Kind kind);
 
 /// 人看的名字（「模组」「整合包」…）。界面上那几个字从这里取，免得两处各写一份。

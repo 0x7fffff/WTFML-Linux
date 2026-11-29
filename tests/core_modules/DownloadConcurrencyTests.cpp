@@ -411,9 +411,9 @@ void runDownloadConcurrencyTests() {
         manager.downloadFile(origin.toString(), path, sha1, payload.size(), VerifyMode::SizeAndSha1);
         QTimer::singleShot(5000, &loop, &QEventLoop::quit);
         loop.exec();
-        check(success && requests == QList<QUrl>{origin, origin, origin, mirror, direct} &&
+        check(success && requests == QList<QUrl>{direct, origin, origin, mirror, direct} &&
               QFileInfo(path).size() == payload.size(),
-              "分段探测不支持 Range 时沿用文件级换源顺序，整个文件只提交一次");
+              "ForgeCDN 分段先探测直连节点，回退完整下载时保留原换源顺序");
     }
 
     for (int status : {200, 404, 503}) {
