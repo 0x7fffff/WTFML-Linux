@@ -85,6 +85,7 @@
 
 - 构建、运行与目录结构：[docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - 测试怎么跑：[docs/dev/TESTING.md](docs/dev/TESTING.md)
+- 发版说明（中英两版）与 Discord 更新：[docs/dev/RELEASE_NOTES.md](docs/dev/RELEASE_NOTES.md)
 - 文档索引：[docs/README.md](docs/README.md)
 - 仓库规则（目录布局、文档、提交）：[AGENTS.md](AGENTS.md)
 

@@ -58,6 +58,12 @@ WTFML 是 C++23 + Qt 6 Widgets 写的 Minecraft 启动器，目前只有 Windows
 - 紧急修复如果直接改了 `main`，随即把 `main` 合回 `dev`。
 - 不 force push，不改写已推送的历史。
 
+## 发版说明与 Discord 更新
+
+- 发版说明写中英两段：`## 中文` 和 `## English` 都要有内容，两段都显示在发版页面上。工作流只把英文段发到 Discord，缺任何一段就变红、不发。
+- dev 的英文更新汇总放在 `.github/discord/YYYY-MM-DD.md`，推到 `dev` 后自动发到 Discord。全文英文，只写用户看得见的改动；已经发出的文件再改不会重发。
+- 格式、例子和自查命令见 [docs/dev/RELEASE_NOTES.md](docs/dev/RELEASE_NOTES.md)。
+
 ## 验证规则
 
 - 往 `dev` 提交：改了 `src/`、`ui/`、`tests/` 里的代码，只增量编改到的目标、跑对应的测试，不跑全量。命令是 `pwsh tools/test.ps1 -BaseRef origin/dev`；它退回全部测试时，用 `-Modules` 挑相关模块。用法见 [docs/dev/TESTING.md](docs/dev/TESTING.md)，新增用例按那里的约定放。

@@ -42,6 +42,7 @@
 | [PERFORMANCE.md](dev/PERFORMANCE.md) | 性能基线：构建耗时、启动/就绪、CI 分片缓存、界面交互与并发下载的量法与数字 |
 | [REFACTORING.md](dev/REFACTORING.md) | 当前代码布局速览（主窗口/页面/控制器/下载与版本管理怎么拆的）、按状态所有权拆分的依据与新增文件规则、拆分历史附录 |
 | [UI_MODERNIZE.md](dev/UI_MODERNIZE.md) | `tools/ui_modernize.py` 用法：audit/apply/verify、`ui-modernize.json` 配置档、截图迭代法 |
+| [RELEASE_NOTES.md](dev/RELEASE_NOTES.md) | 发版说明中英两段的格式、dev 英文更新汇总怎么写、两者怎样自动发到 Discord、自查命令 |
 | [NETWORK_DIAGNOSTICS.md](dev/NETWORK_DIAGNOSTICS.md) | `WTFMLNetworkDiag.exe` 的测试员用法（`package.ps1` 会把它复制成压缩包里的“使用说明.md”，文件名不能改） |
 
 ### dev/perf-notes/ 性能专项记录

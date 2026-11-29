@@ -85,6 +85,7 @@ Issues and pull requests are welcome. When reporting a problem, attaching `logs/
 
 - Building, running and source layout: [docs/dev/BUILDING.md](docs/dev/BUILDING.md)
 - Running the tests: [docs/dev/TESTING.md](docs/dev/TESTING.md)
+- Release notes (Chinese and English) and Discord updates: [docs/dev/RELEASE_NOTES.md](docs/dev/RELEASE_NOTES.md)
 - Documentation index: [docs/README.md](docs/README.md)
 - Repository rules (layout, docs, commits): [AGENTS.md](AGENTS.md)
 

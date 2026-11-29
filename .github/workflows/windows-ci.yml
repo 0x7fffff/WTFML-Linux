@@ -67,6 +67,11 @@ jobs:
           # 界面中文必须包在 tr() 里才翻得出来；基线见 tools/i18n-baseline.txt
           ./tools/check-i18n.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Discord 英文更新汇总的格式，见 docs/dev/RELEASE_NOTES.md
+          python tools/discord_post.py selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/discord_post.py check @(Get-ChildItem .github/discord/*.md | ForEach-Object FullName)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   verify:
     needs: plan
