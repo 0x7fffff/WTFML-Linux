@@ -117,8 +117,9 @@ public:
     /// 头卡那一块。**在 showPage 之前调**（页面开着的时候再换整块卡没人这么用）。
     void setHeader(const ResourceDetail::Header &header);
 
-    /// 资源图标（异步来的，走 ResourceStore 那一套）。传空的 QPixmap = 这个资源没有图标，
-    /// 那一格留白（**留着同样大的位置**，不然图回来的时候整张卡会往左跳一下）。
+    /// 资源图标（异步来的，走 ResourceStore 那一套）。传空的 QPixmap = 图还没到：那一格摆同尺寸的
+    /// 中性占位块（**位置一直留着**，图回来时整张卡不跳）；真图到了在原位淡入换上（#188）。
+    /// 取不到图时由调用方传默认图标（拼图），不让占位块一直留着。
     void setIcon(const QPixmap &icon);
 
     /// 顶排的大版本 chip（「全部」、1.21、1.20……、「其他」）。`preselectedKey` 是要**按下去**的
@@ -264,6 +265,7 @@ private:
     void keyPressEvent(QKeyEvent *event) override;
 
     QLabel *m_icon = nullptr;
+    bool m_iconPending = false;  ///< 页头那一格此刻是不是占位块（图到了才淡入）
     QLabel *m_title = nullptr;
     QLabel *m_description = nullptr;
     QLabel *m_meta = nullptr;

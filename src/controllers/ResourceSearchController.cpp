@@ -5,6 +5,9 @@
 #include "ResourceDetailPage.hpp"
 #include "InlineMessage.hpp"
 #include "LoadingState.hpp"
+#include "Theme.hpp"
+#include "VersionIcons.hpp"
+#include <QDateTime>
 #include "controllers/ResourcePageController.hpp"
 #include "controllers/InstanceIconController.hpp"
 #include "controllers/MainWindowViewData.hpp"
@@ -186,6 +189,8 @@ void ResourceSearchController::fillResourceHitRows(QTreeWidget *tree, ResourceCa
         // 条目上那四个角色装不下简介 / slug / 更新时间，而点开详情页三样都要
         // （见 m_owner.m_resourceHits 那段 NOTE）。
         m_owner.m_resourceHits.insert(hit.iconCacheId(), hit);
+        // 图标位从一开始就留着（#188）：没到之前代理画中性占位块，到了原位换上，文字不动。
+        item->setData(column, MainWindowUI::rowIconPendingRole(), true);
         // 图标**最后**要：ResourceStore 命中内存缓存时是同步发 iconReady 的，那一行得先在
         // 那儿（见 requestIcon 的 NOTE）—— 所以这一句必须排在最后。
         // 收的是整条 hit 不是 id：要挑地址（能用 webp 就走那条小 7 倍的，见 requestIcon）。
@@ -253,16 +258,13 @@ void ResourceSearchController::onResourceSearchFinished(const QString &requestKe
 }
 
 void ResourceSearchController::onResourceIconReady(const QString &iconId, const QPixmap &icon) {
-    // 没有图标（作者没传过 / 这次没取到 / 被限流）也**要**给这一行挂上东西：一个全透明的
-    // 方块。为什么：代理是"条目给了图标，文字才让出前面那一格"的（见 VersionTreeDelegate
-    // 里 iconRect 那段），什么都不挂的话这一行的字会顶到最左边，和上下那些有图标的行
-    // 参差不齐 —— 而"这一列没对齐"在用户眼里是"这软件做得很糙"，不是"这个模组没图标"。
-    // 全透明是为了不再多画一个"没有图标"的形状（那个形状本身也是要设计的东西）。
+    // 图标位从建行起就留着（rowIconPendingRole，图没到时代理画占位块，#188），这里只把图换上。
+    // 没有图标（作者没传过 / 这次没取到 / 被限流）换成这一族的默认图标（拼图，和文件管理那几页
+    // 同一个字形，见 VersionIcons::puzzleMark），不留一块空着的占位块。
     // NOTE: **不是错误**、不弹窗：项目没上传过图标是完全正常的一件事。
     QPixmap mark = icon;
     if (mark.isNull()) {
-        mark = QPixmap(MainWindowUI::resourceTreeIconSize(), MainWindowUI::resourceTreeIconSize());
-        mark.fill(Qt::transparent);
+        mark = VersionIcons::puzzleMark(MainWindowUI::resourceTreeIconSize(), Theme::tokens().secondary);
     }
     const int column = MainWindowUI::versionTreeKeyColumn();
     // 按**图标身份**（`Hit::iconCacheId()`，见 resourceIconIdRole）找回**现在**树上那一行 ——
@@ -280,6 +282,8 @@ void ResourceSearchController::onResourceIconReady(const QString &iconId, const 
                 continue;
             }
             item->setData(column, MainWindowUI::rowIconRole(), mark);
+            item->setData(column, MainWindowUI::rowIconPendingRole(), false);
+            item->setData(column, MainWindowUI::rowIconArrivedRole(), QDateTime::currentMSecsSinceEpoch());
         }
     }
     // 详情页正开着、回来的又正好是它那一张 → 换上头卡那一格。
@@ -290,7 +294,9 @@ void ResourceSearchController::onResourceIconReady(const QString &iconId, const 
     const auto &pageState = m_owner.m_resourcePage->state();
     if (pageState.open && iconId == pageState.iconKey
         && m_owner.m_resourcePage->page() != nullptr) {
-        m_owner.m_resourcePage->page()->setIcon(icon);
+        // 没取到就换默认图标（拼图），不让占位块一直留着（#188）。
+        m_owner.m_resourcePage->page()->setIcon(
+            icon.isNull() ? VersionIcons::puzzleMark(MainWindowUI::resourceTreeIconSize() * 2, Theme::tokens().secondary) : icon);
     }
 
     // ---------- 「文件管理」那几页----------

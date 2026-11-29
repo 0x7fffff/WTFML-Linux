@@ -131,13 +131,21 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                 triggerRowAction(path, pressed);
             return true;
         }
-        case QEvent::MouseButtonDblClick:
-            // 连点两下开关 / 垃圾桶不该顺带「打开」这一条（itemActivated）。
-            if (actionAt(static_cast<QMouseEvent *>(event)->position().toPoint()) != RowAction::None) {
+        case QEvent::MouseButtonDblClick: {
+            // 点得快时第二下到的是 DblClick 而不是 Press：视图的 mouseDoubleClickEvent 不切换选择，
+            // 行尾那几格也收不到按下 —— 这一下就被吞了（#182「卡手」）。行尾格子（任何页）和批量页
+            // 的行身都把它当成一次普通按下，后面那一发松开照常算一次点击；也不再顺带「打开」这一条。
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton
+                && (m_batchMode || actionAt(mouse->position().toPoint()) != RowAction::None)) {
+                QMouseEvent press(QEvent::MouseButtonPress, mouse->position(), mouse->globalPosition(),
+                                  Qt::LeftButton, mouse->buttons(), mouse->modifiers());
+                eventFilter(watched, &press);
                 event->accept();
                 return true;
             }
             break;
+        }
         default:
             break;
         }
@@ -169,12 +177,18 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                 for (const QListWidgetItem *selectedItem : m_list->selectedItems())
                     m_pressSelection.append(selectedItem->data(pathRole()).toString());
                 if (!m_pressPath.isEmpty()) m_bandToggledIdentities.insert(identityPath(m_pressPath));
-                // 已选行的普通点击延迟到 release：单选可取消，多选可收缩，拖拽则保留原选择。
+                // 批量页（照 PCL）：行身的每一下按下都收走，松开时只切换这一行 —— 一次点击只改
+                // 一次选择，计数直接从 N 走到 N±1；拖出 / Ctrl+框选仍由下面的 MouseMove 接手。
+                // 不交给视图按 MultiSelection 处理，也不走下面那套「松开时收缩成这一条」（那是给
+                // 资源管理器式多选的：批量页上选着几条时再点其中一条，会变成只剩这一条，计数乱跳）。
+                // 其余页：已选行的普通点击延迟到 release，多选可收缩，拖拽则保留原选择。
                 bool pathSelected = false;
                 for (const QString &selectedPath : m_pressSelection)
                     if (selectedPath == path) pathSelected = true;
-                m_swallowPress = pathSelected && (m_batchMode || m_pressSelection.size() > 1)
-                    && !(mouse->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier));
+                m_swallowPress = m_batchMode
+                    ? !path.isEmpty()
+                    : pathSelected && m_pressSelection.size() > 1
+                          && !(mouse->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier));
                 if (m_swallowPress) {
                     if (QListWidgetItem *pressedItem = m_list->itemAt(pos))
                         m_list->setCurrentItem(pressedItem, QItemSelectionModel::NoUpdate);
@@ -220,7 +234,10 @@ bool InstanceFilesPage::eventFilter(QObject *watched, QEvent *event) {
                 const bool dragged = m_dragStarted;
                 const bool handledClick = m_swallowPress && !dragged && !m_pressPath.isEmpty();
                 if (handledClick) {
-                    {
+                    if (m_batchMode) {
+                        const QSignalBlocker blocker(m_list);
+                        if (QListWidgetItem *item = itemForPath(m_pressPath)) item->setSelected(!item->isSelected());
+                    } else {
                         const QSignalBlocker blocker(m_list);
                         m_list->clearSelection();
                         if (m_pressSelection.size() > 1) {

@@ -696,6 +696,58 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         window.resize(oldSize);
         QApplication::processEvents();
     }
+
+    // ---------- #401 右栏详情里的 '\n' 是强制换行：每条「资源名：原因」各占一行 ----------
+    {
+        const QSize oldSize = window.size();
+        window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+        QApplication::processEvents();
+        const QStringList names{QStringLiteral("Sodium"), QStringLiteral("Iris"), QStringLiteral("Lithium")};
+        ui.setTaskCenterContent(
+            [names]() {
+                TaskCenter::Item check401;
+                check401.key = QStringLiteral("i401");
+                check401.title = QStringLiteral("检查资源更新");
+                check401.detail = names.at(0) + QStringLiteral("：已是最新\n") + names.at(1) +
+                                  QStringLiteral("：网络错误\n") + names.at(2) + QStringLiteral("：已跳过");
+                check401.state = TaskCenter::State::Running;
+                return QList<TaskCenter::Item>{check401};
+            },
+            nullptr);
+        if (QPushButton *summary = ui.getTaskSummaryButton()) {
+            summary->click();
+            QApplication::processEvents();
+            if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) openAll->click();
+        }
+        QApplication::processEvents();
+        QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+        if (panel != nullptr) {
+            if (QWidget *row0 = panel->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+                const QPoint local = row0->rect().center();
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), row0->mapToGlobal(QPointF(local)),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(row0, &press);
+                QApplication::processEvents();
+            }
+        }
+        QWidget *content = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterDetailContent")) : nullptr;
+        auto *detail = content != nullptr ? content->findChild<QLabel *>(QStringLiteral("taskCenterDetailText")) : nullptr;
+        const QStringList shown = detail != nullptr ? detail->property("shownLines").toStringList() : QStringList();
+        bool eachStarts = shown.size() >= names.size();
+        for (int i = 0; eachStarts && i < names.size(); ++i) eachStarts = shown.at(i).startsWith(names.at(i));
+        check(detail != nullptr && eachStarts && detail->height() >= 3 * detail->fontMetrics().lineSpacing(),
+              "★ #401 右栏详情多行原文照原样分行：至少 3 行，每行以对应资源名开头",
+              QStringLiteral("排出 %1 行：%2；高 %3").arg(shown.size()).arg(shown.join(QStringLiteral(" | ")))
+                  .arg(detail != nullptr ? detail->height() : -1));
+        if (ui.overlay() != nullptr) ui.overlay()->closeOverlay();
+        if (panel != nullptr) panel->deleteLater();
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        ui.setTaskCenterContent(nullptr, nullptr);
+        window.resize(oldSize);
+        QApplication::processEvents();
+    }
  return 0;
 }
 

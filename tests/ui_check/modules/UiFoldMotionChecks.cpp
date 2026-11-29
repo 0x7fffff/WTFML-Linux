@@ -10,9 +10,11 @@
 #include "ResourceDetailPage.hpp"
 #include "SettingsPageParts.hpp"
 #include "ThemeAdvancedEditor.hpp"
+#include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
 #include "WorldSettingsPage.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -473,6 +475,124 @@ int UiFoldMotionChecks(QApplication &app) {
             wait(30);
         }
 
+        // 1b) 资源详情页只剩一个版本组（#399）：组头下方没有别的行，点开也要有幕布按进度揭开，不能一步到位。
+        {
+            ResourceDetailPage detail;
+            ResourceDetail::Header hdr;
+            hdr.title = QStringLiteral("Zombie Invade 100 Days");
+            detail.setHeader(hdr);
+            ResourceDetail::Group g;
+            g.title = QStringLiteral("Forge 1.20.1");
+            g.expanded = false;
+            for (int i = 0; i < 5; ++i) {
+                ResourceDetail::Row r;
+                r.key = QStringLiteral("s%1").arg(i);
+                r.title = QStringLiteral("v%1").arg(5 - i);
+                r.subText = QStringLiteral("Forge 1.20.1");
+                g.rows.append(r);
+            }
+            detail.setGroups({g});
+            Anim::setEnabled(false);
+            ui.overlay()->showPage(&detail, hdr.title);
+            wait(40);
+            QTreeWidget *list = detail.versionList();
+            QTreeWidgetItem *only = list != nullptr ? list->topLevelItem(0) : nullptr;
+            if (list != nullptr && only != nullptr) {
+                Anim::setEnabled(true);
+                int curtainFrames = 0;
+                QImage firstShot;
+                QImage lastShot;
+                only->setExpanded(true);
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < 340) {
+                    wait(14);
+                    auto *curtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                    if (curtain != nullptr && curtain->isVisible()) {
+                        ++curtainFrames;
+                        const QImage shot = grabViewport(win, list->viewport());
+                        if (firstShot.isNull()) firstShot = shot;
+                        lastShot = shot;
+                    } else if (clock.elapsed() > 60) {
+                        break;
+                    }
+                }
+                auto *afterCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                check(curtainFrames >= 2 && !firstShot.isNull() && firstShot != lastShot,
+                      QStringLiteral("资源详情页只有一个版本组：展开时幕布出现并按进度揭开，不一步到位"),
+                      QStringLiteral("幕布帧 %1，首末帧%2").arg(curtainFrames).arg(firstShot != lastShot ? "不同" : "相同"));
+                check(only->isExpanded() && (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                      QStringLiteral("资源详情页只有一个版本组：展开终态正确且幕布收起"));
+                Anim::setEnabled(false);
+            }
+            ui.overlay()->closeOverlay();
+            wait(30);
+        }
+
+        // 1c) #187 CurseForge 有的文件显示名以 '\n' 开头（MrCrayfish's Furniture Mod: Refurbished 1.0.25）：
+        // 同一个标题带不带开头换行，画出来的标题墨迹上缘、高度都要一样（不被推低、不被裁掉下半截），且与小字分开。
+        {
+            ResourceDetailPage detail;
+            ResourceDetail::Header hdr;
+            hdr.title = QStringLiteral("MrCrayfish's Furniture Mod: Refurbished");
+            detail.setHeader(hdr);
+            ResourceDetail::Group g;
+            g.title = QStringLiteral("Fabric 26.2");
+            g.expanded = true;
+            const QString name = QStringLiteral("MrCrayfish's Furniture Mod: Refurbished 1.0.25");
+            for (const QString &title : {QStringLiteral("\n") + name, name}) {
+                ResourceDetail::Row r;
+                r.key = title;
+                r.title = title;
+                r.subText = QStringLiteral("Fabric, refurbished_furniture-fabric-26.2-1.0.25.jar, 更新于 4 个月前");
+                g.rows.append(r);
+            }
+            detail.setGroups({g});
+            Anim::setEnabled(false);
+            ui.overlay()->showPage(&detail, hdr.title);
+            wait(40);
+            QTreeWidget *list = detail.versionList();
+            QTreeWidgetItem *grp = list != nullptr ? list->topLevelItem(0) : nullptr;
+            if (grp != nullptr && grp->childCount() == 2) {
+                const QImage shot = grabViewport(win, list->viewport());
+                const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
+                // 一行里文字那一列的墨迹：逐像素行比对同一行最右边的底色，返回各段 [上, 下)。
+                const auto bands = [&](const QRect &row) {
+                    QList<QPair<int, int>> out;
+                    int start = -1;
+                    for (int y = qRound(row.top() * dpr); y < qRound((row.bottom() + 1) * dpr) && y < shot.height(); ++y) {
+                        const QColor bg = shot.pixelColor(qMin(shot.width() - 1, qRound((row.right() - 20) * dpr)), y);
+                        bool ink = false;
+                        for (int x = qRound((row.left() + 120) * dpr); x < qRound((row.left() + 380) * dpr) && x < shot.width(); ++x) {
+                            const QColor c = shot.pixelColor(x, y);
+                            if (qAbs(c.lightness() - bg.lightness()) > 60) { ink = true; break; }
+                        }
+                        if (ink && start < 0) start = y;
+                        if (!ink && start >= 0) { out.append({start, y}); start = -1; }
+                    }
+                    if (start >= 0) out.append({start, qRound((row.bottom() + 1) * dpr)});
+                    return out;
+                };
+                const QRect rowA = list->visualItemRect(grp->child(0));
+                const QRect rowB = list->visualItemRect(grp->child(1));
+                const auto a = bands(rowA);
+                const auto b = bands(rowB);
+                const bool same = a.size() == 2 && b.size() == 2
+                    && a.at(0).first - qRound(rowA.top() * dpr) == b.at(0).first - qRound(rowB.top() * dpr)
+                    && a.at(0).second - a.at(0).first == b.at(0).second - b.at(0).first;
+                check(same, "★ #187 标题以换行开头的版本行：标题完整可见、位置与高度和正常标题一致，与第二行小字分开不重叠",
+                      QStringLiteral("带换行 %1 段，首段 %2–%3；正常 %4 段，首段 %5–%6")
+                          .arg(a.size()).arg(a.isEmpty() ? -1 : a.at(0).first - qRound(rowA.top() * dpr))
+                          .arg(a.isEmpty() ? -1 : a.at(0).second - qRound(rowA.top() * dpr))
+                          .arg(b.size()).arg(b.isEmpty() ? -1 : b.at(0).first - qRound(rowB.top() * dpr))
+                          .arg(b.isEmpty() ? -1 : b.at(0).second - qRound(rowB.top() * dpr)));
+            } else {
+                check(false, "#187 前提：版本组展开且有两行");
+            }
+            ui.overlay()->closeOverlay();
+            wait(30);
+        }
+
         // 2) 下载页版本树 & 资源树（含懒加载）：行尾 x 不跳 + 懒加载延迟插行不卡住
         {
             Anim::setEnabled(false);
@@ -577,6 +697,53 @@ int UiFoldMotionChecks(QApplication &app) {
                 check(xBefore == xAfter,
                       QStringLiteral("下载页资源树：懒加载撑出纵向滚动条后，行尾「展开/收起」x 坐标不变"),
                       QStringLiteral("x: %1 -> %2").arg(xBefore).arg(xAfter));
+
+                // #188 网络图标未到 / 已到 / 失败（换默认图标）三种状态下，标题文字的 x 相同（图标位一直留着）。
+                Anim::setEnabled(false);
+                QTreeWidget hitTree;  // 与下载页资源树同配置：同一个委托、资源行那一档
+                hitTree.setHeaderHidden(true);
+                hitTree.setRootIsDecorated(false);
+                auto *hitDelegate = new VersionTreeDelegate(&hitTree, /*leafArrow=*/true, MainWindowUI::resourceTreeIconSize());
+                hitDelegate->setResourceRows(true);
+                hitTree.setItemDelegate(hitDelegate);
+                hitTree.resize(520, 260);
+                hitTree.show();
+                QTreeWidget *rtree188 = &hitTree;
+                QPixmap green(MainWindowUI::resourceTreeIconSize(), MainWindowUI::resourceTreeIconSize());
+                green.fill(QColor(0, 200, 0));
+                const qint64 longAgo = QDateTime::currentMSecsSinceEpoch() - 60000;
+                for (int state = 0; state < 3; ++state) {
+                    auto *hit = new QTreeWidgetItem(rtree188);
+                    hit->setText(0, QStringLiteral("Fabric API"));
+                    hit->setData(0, MainWindowUI::rowIconPendingRole(), state == 0);
+                    if (state > 0) {
+                        hit->setData(0, MainWindowUI::rowIconRole(),
+                                     state == 1 ? green : VersionIcons::puzzleMark(MainWindowUI::resourceTreeIconSize(),
+                                                                                   QColor(0, 0, 230)));
+                        hit->setData(0, MainWindowUI::rowIconArrivedRole(), longAgo);
+                    }
+                }
+                QApplication::processEvents();
+                const QImage shot = rtree188->viewport()->grab().toImage();
+                const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
+                QList<int> textX;
+                for (int i = 0; i < 3; ++i) {
+                    const QRect row = rtree188->visualItemRect(rtree188->topLevelItem(i));
+                    // 正文 = 与这一行底色明度差大、几乎不带颜色的像素（测试里的两种图标是高饱和的绿和蓝，占位块是浅色块）。
+                    int minX = -1;
+                    for (int y = qRound(row.top() * dpr); y <= qRound(row.bottom() * dpr) && y < shot.height(); ++y) {
+                        const QColor bg = shot.pixelColor(shot.width() - 2, y);
+                        for (int x = 0; x < shot.width() && (minX < 0 || x < minX); ++x) {
+                            const QColor c = shot.pixelColor(x, y);
+                            if (qAbs(c.lightness() - bg.lightness()) > 90 && c.hslSaturation() < 60) { minX = x; break; }
+                        }
+                    }
+                    textX << minX;
+                }
+                check(textX.at(0) > 0 && textX.at(0) == textX.at(1) && textX.at(1) == textX.at(2),
+                      "★ #188 网络图标未到 / 已到 / 失败三种状态下，资源行标题文字的 x 坐标相同",
+                      QStringLiteral("未到 %1，已到 %2，失败 %3").arg(textX.at(0)).arg(textX.at(1)).arg(textX.at(2)));
+                hitTree.hide();
             }
         }
 
