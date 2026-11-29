@@ -1436,7 +1436,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate(
                                "AgentLauncherTools",
-                               "认不出这个实例的 Minecraft 版本，不能装加载器。"));
+                               "无法识别此实例的 Minecraft 版本，不能安装加载器。"));
     }
     // 先确认这个版本真的在可用列表里：装一个不存在的版本只会得到一句安装器报错。
     QStringList versions;
@@ -1448,7 +1448,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
     if (!versions.contains(version)) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
-                                                       "%1 不在 %2 %3 的可用加载器版本里。")
+                                                       "%1 不在 %2（Minecraft %3）的可用版本列表中。")
                                .arg(version, loaderKind, minecraftVersion));
     }
 

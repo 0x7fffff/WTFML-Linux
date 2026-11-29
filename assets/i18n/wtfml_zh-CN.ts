@@ -1949,6 +1949,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法识别此实例的 Minecraft 版本，不能安装加载器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 不在 %2（Minecraft %3）的可用版本列表中。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>共 %1 个可用加载器版本，最新为 %2</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1962,14 +1970,6 @@
         </message>
         <message>
             <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>认不出这个实例的 Minecraft 版本，不能装加载器。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>%1 不在 %2 %3 的可用加载器版本里。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2605,7 +2605,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>一次启动没有跑起来</source>
+            <source>本次启动未能完成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认时有一次未能复现，追加一轮测试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确认时未能复现，追加一轮测试</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2617,19 +2625,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>确认时有一次没有复现，加跑一轮</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>重复确认结果不一致（flaky），不给出责任模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>只在 %1 个模组同时启用时复现，没有缩到单个或两个</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>确认时没有复现，加跑一轮</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
