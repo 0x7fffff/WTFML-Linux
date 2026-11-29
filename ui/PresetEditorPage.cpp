@@ -245,8 +245,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     m_icon = new QLineEdit(state.value("icon").toString(), overview);
     m_icon->setReadOnly(true);
     m_icon->setObjectName("presetEditorIcon");
+    m_icon->hide();
     InputSizing::longValue(m_icon, "只读：图标文件路径，旁边是「选择图片」");  // i18n-ignore
-    iconRow->addWidget(m_icon, 1);
+    iconRow->addStretch(1);
     auto *choose = new QPushButton(QCoreApplication::translate("PresetEditorPage", "选择图片"), overview);
     Theme::markButton(choose, Theme::ButtonKind::Neutral);
     iconRow->addWidget(choose);

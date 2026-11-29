@@ -3,10 +3,12 @@
 #include "InputSizing.hpp"
 #include "FlowLayout.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
+#include <QIcon>
 #include <QInputDialog>
 #include <QLabel>
 #include <QPushButton>
@@ -76,9 +78,15 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setAlternatingRowColors(false);
+    m_table->setShowGrid(false);
+    m_table->setIconSize(QSize(28, 28));
+    // 名称是主列，给它吃余宽；平台 / ID / 版本等按内容收窄。
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);  // 末列收余宽，英文不出横滚条
+    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+    // 视觉顺序：名称（带图标）在前，平台 / 项目 ID 往后；内部列号不变。
+    m_table->horizontalHeader()->moveSection(2, 0);
     m_table->verticalHeader()->hide();  // 行号没有用处（顺序不影响安装），和预设选项表一样不显示
     layout->addWidget(m_table, 1);
     for (const auto &entry : entries) append(entry);
@@ -234,8 +242,14 @@ void PresetModEditor::append(const Entry &entry) {
     }
     platform->setCurrentIndex(index);
     m_table->setCellWidget(row, 0, platform);
-    for (const auto &pair : {qMakePair(1, entry.projectId), qMakePair(2, entry.name), qMakePair(4, entry.gameVersion), qMakePair(5, entry.loader)})
+    for (const auto &pair : {qMakePair(1, entry.projectId), qMakePair(4, entry.gameVersion), qMakePair(5, entry.loader)})
         m_table->setItem(row, pair.first, new QTableWidgetItem(pair.second));
+    auto *name = new QTableWidgetItem(entry.name.isEmpty() ? entry.projectId : entry.name);
+    // 模组页的观感：先看见图标和名字，平台 / ID 退到后面的列。
+    const int iconKind = VersionIcons::isoBlockKindFor(entry.name.isEmpty() ? entry.projectId : entry.name);
+    name->setIcon(QIcon(VersionIcons::isoBlock(iconKind, 28)));
+    m_table->setItem(row, 2, name);
+    m_table->setRowHeight(row, 44);
     auto *required = new QTableWidgetItem;
     required->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
     required->setCheckState(entry.required ? Qt::Checked : Qt::Unchecked);
