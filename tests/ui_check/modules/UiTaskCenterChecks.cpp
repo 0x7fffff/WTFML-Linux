@@ -345,6 +345,8 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
               "★ I2b 下移 / 移除 / 重试 / 清除各自转成对应的动作，一次一发",
               QString::number(actions.size()) + QStringLiteral(" / clear ") + QString::number(clears));
         // 小窗里点“进度条”本身也要打开对应任务；只给文字挂点击是不够的。
+        // 打开任务会 close() 掉面板（DeleteOnClose，可能在 processEvents 里就删了），之后只经 QPointer 访问。
+        QPointer<ActivityPopover> opened(pop);
         if (auto *bar = pop->findChild<QWidget *>(
                 ActivityPopover::partName(QStringLiteral("Bar"), QStringLiteral("r")))) {
             const QPoint barLocal = bar->rect().center();
@@ -354,8 +356,16 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
             QApplication::sendEvent(bar, &openRow);
             QApplication::processEvents();
         }
-        check(activatedKey == QStringLiteral("r") && !pop->isVisible(),
+        check(activatedKey == QStringLiteral("r") && (opened.isNull() || !opened->isVisible()),
               "I2b 点小窗里的进度条也能打开对应任务", activatedKey);
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        if (opened.isNull()) {
+            pop = new ActivityPopover(anchor, handlers);
+            pop->show();
+            QApplication::processEvents();
+        } else {
+            pop->show();
+        }
         QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(pop, &esc);
         QApplication::processEvents();
