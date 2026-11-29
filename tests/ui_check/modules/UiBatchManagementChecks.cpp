@@ -82,28 +82,42 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                   QString::number(list->count()));
 
 
-            // ---- ①b 单击 = 替换选择（ExtendedSelection：单击一条、Ctrl+单击增减）----
-            //
-            // 这一发**合成真鼠标事件**（`QApplication::sendEvent` 直接发给 viewport：
-            // 行控件是 viewport 的孩子、盖在行上面，走真命中测试的话事件会落到那个
-            // `QWidget` 上而不是视图）。
-            //
-            // NOTE: 拖出 / Ctrl+框选那一套仍在 `InstanceFilesPageEventFilter.cpp`。
+            // ---- ① 多选那一档：开了批量的页是 MultiSelection（照 PCL：点一下切换）----
+            check(list->selectionMode() == QAbstractItemView::MultiSelection,
+                  "★★ U10Q 开了批量的页是**多选**（MultiSelection：「点一下切换」那一种，"
+                  "不是「按住 Ctrl 那一种」）",
+                  QString::number(static_cast<int>(list->selectionMode())));
 
-            const auto clickRow = [list, &rowOf](const QString &path) {
+            // ---- ①b 单击切换（#182，照 PCL）：点一条选中、再点取消、点别的追加 ----
+            //
+            // 这一发**合成真鼠标事件**（`QApplication::sendEvent` 直接发给 viewport）。
+            // 每发一个事件后采一次计数那句话：用户看得见的是事件之间画出来的那一帧。
+            const auto rowCenter = [list, &rowOf](const QString &path) {
                 const int row = rowOf(path);
-                if (row < 0 || list->item(row) == nullptr) {
-                    return;
-                }
-                const QPoint at = list->visualItemRect(list->item(row)).center();
-                const QPointF local(at);
-                const QPointF global = list->viewport()->mapToGlobal(at);
-                QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton,
-                                  Qt::LeftButton, Qt::NoModifier);
-                QApplication::sendEvent(list->viewport(), &press);
-                QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton,
-                                    Qt::NoButton, Qt::NoModifier);
-                QApplication::sendEvent(list->viewport(), &release);
+                return row >= 0 && list->item(row) != nullptr
+                    ? list->visualItemRect(list->item(row)).center() : QPoint(-1, -1);
+            };
+            const auto sendMouse = [list](QEvent::Type type, const QPoint &at, Qt::MouseButtons buttons,
+                                          Qt::KeyboardModifiers mods = Qt::NoModifier) {
+                QMouseEvent e(type, QPointF(at), list->viewport()->mapToGlobal(QPointF(at)),
+                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, mods);
+                QApplication::sendEvent(list->viewport(), &e);
+            };
+            QStringList countTrail;
+            const auto sampleCount = [mods, &countTrail] {
+                const QString now = mods->selectionCountLabel() != nullptr && mods->selectionBar()->isVisible()
+                    ? mods->selectionCountLabel()->text() : QString();
+                if (countTrail.isEmpty() || countTrail.last() != now) countTrail << now;
+            };
+            // 手点一下：按下、手抖 2 像素、松开（都在拖动阈值以内）。
+            const auto clickRow = [&](const QString &path) {
+                const QPoint at = rowCenter(path);
+                sendMouse(QEvent::MouseButtonPress, at, Qt::LeftButton);
+                sampleCount();
+                sendMouse(QEvent::MouseMove, at + QPoint(2, 1), Qt::LeftButton);
+                sampleCount();
+                sendMouse(QEvent::MouseButtonRelease, at + QPoint(2, 1), Qt::NoButton);
+                sampleCount();
             };
             list->clearSelection();
             clickRow(firstMod);
@@ -114,19 +128,102 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                   QString::number(list->selectedItems().size()));
             clickRow(firstMod);
             check(list->selectedItems().isEmpty() && !mods->selectionBar()->isVisible(),
-                  "U10Q 再点唯一选中行：取消选择并收起操作面板",
+                  "★★ U10Q 在**同一条**上再点一发：**取消了**",
                   QString::number(list->selectedItems().size()));
             clickRow(firstMod);
+            countTrail.clear();
+            sampleCount();
             clickRow(secondMod);
+            check(list->selectedItems().size() == 2 && mods->selectionCountLabel() != nullptr &&
+                      mods->selectionCountLabel()->text() == InstanceFilesPage::selectionCountText(2),
+                  "★★ U10Q 点另一条：**两个都在选中里**，计数写 2（用户原话「点一次即可，不需要同时按 ctrl」）",
+                  QString::number(list->selectedItems().size()));
+            check(countTrail == QStringList{InstanceFilesPage::selectionCountText(1),
+                                            InstanceFilesPage::selectionCountText(2)},
+                  "★★ U10Q 点甲再点乙：计数那句话依次只出现 1 → 2，中途不跳到别的值（不抽搐）",
+                  countTrail.join(QStringLiteral(" → ")));
+            // 选着两条时再点其中一条：只取消这一条（不是资源管理器那样收缩成只剩这一条）。
+            countTrail.clear();
+            sampleCount();
+            clickRow(firstMod);
             check(list->selectedItems().size() == 1 &&
-                      list->selectedItems().first()->data(InstanceFilesPage::pathRole())
-                              .toString() == secondMod &&
-                      mods->selectionCountLabel() != nullptr &&
-                      mods->selectionCountLabel()->text() ==
-                          InstanceFilesPage::selectionCountText(1),
-                  "★★ U10Q 点另一条：**选择换成了这一条**（单击替换），计数写 1",
-                  mods->selectionCountLabel() != nullptr ? mods->selectionCountLabel()->text()
-                                                         : QString());
+                      list->selectedItems().first()->data(InstanceFilesPage::pathRole()).toString() == secondMod &&
+                      countTrail == QStringList{InstanceFilesPage::selectionCountText(2),
+                                                InstanceFilesPage::selectionCountText(1)},
+                  "★★ U10Q 选着甲乙时再点甲：只取消甲、乙还在，计数 2 → 1",
+                  countTrail.join(QStringLiteral(" → ")));
+
+            // ---- ①c 连点（#182「卡手」）：快点时第二下到的是 DblClick，每一下都要算 ----
+            const auto burst = [&](const QPoint &at, int clicks, const std::function<void()> &afterEach) {
+                for (int i = 0; i < clicks; ++i) {
+                    sendMouse(i % 2 == 0 ? QEvent::MouseButtonPress : QEvent::MouseButtonDblClick, at, Qt::LeftButton);
+                    sendMouse(QEvent::MouseButtonRelease, at, Qt::NoButton);
+                    afterEach();
+                }
+            };
+            list->clearSelection();
+            int selectionFlips = 0;
+            bool lastSelected = false;
+            burst(rowCenter(secondMod), 4, [&] {
+                const int row = rowOf(secondMod);
+                const bool now = row >= 0 && list->item(row)->isSelected();
+                if (now != lastSelected) ++selectionFlips;
+                lastSelected = now;
+            });
+            check(selectionFlips == 4 && !lastSelected,
+                  "★★ U10Q 在同一行上连点 4 下（按下 / 双击交替）：选择切换 4 次，一下都不丢",
+                  QString::number(selectionFlips));
+
+            // 行尾开关连点 4 下：每一下都改一次盘，最终盘上状态与最后一下一致。
+            const QString switchBase = bRoot + QStringLiteral("/mods/甲.jar");
+            const QMetaObject::Connection renameConn = QObject::connect(
+                &batch, &Dlg::toggleInstanceFileRequested, &batch, [&batch](const QString &path) {
+                    const QString suffix = InstanceFilesPage::disabledSuffix();
+                    QFile::rename(path, path.endsWith(suffix) ? path.chopped(suffix.size()) : path + suffix);
+                    batch.refreshFilePages();
+                });
+            const auto switchRow = [list, &switchBase] {
+                for (int row = 0; row < list->count(); ++row)
+                    if (list->item(row)->data(InstanceFilesPage::pathRole()).toString().startsWith(switchBase)) return row;
+                return -1;
+            };
+            const int switchAt = switchRow();
+            const QPoint switchPoint = switchAt >= 0 ? mods->rowActionRect(switchAt, InstanceFilesPage::RowAction::Toggle).center()
+                                                     : QPoint(-1, -1);
+            int diskFlips = 0;
+            bool diskMatches = true;
+            bool enabledOnDisk = QFileInfo::exists(switchBase);
+            burst(switchPoint, 4, [&] {
+                const bool now = QFileInfo::exists(switchBase);
+                if (now != enabledOnDisk) ++diskFlips;
+                enabledOnDisk = now;
+                const int row = switchRow();
+                // 开关画的是勾选位：和盘上一致才算界面立刻跟上。
+                diskMatches = diskMatches && row >= 0 &&
+                              (list->item(row)->checkState() == Qt::Checked) == now;
+            });
+            QObject::disconnect(renameConn);
+            check(diskFlips == 4 && enabledOnDisk && diskMatches,
+                  "★★ U10Q 行尾开关连点 4 下：翻转 4 次，每一下开关与盘上一致，最终盘上状态与最后一下一致",
+                  QStringLiteral("翻转 %1 次，最终启用=%2，逐次一致=%3").arg(diskFlips).arg(enabledOnDisk).arg(diskMatches));
+
+            // ---- ①d Ctrl+拖动 = 框选扫过即取反（新模式下仍然成立）----
+            list->clearSelection();
+            list->item(rowOf(firstMod))->setSelected(true);
+            {
+                const QPoint from = rowCenter(firstMod);
+                const QPoint to = rowCenter(secondMod);
+                sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::ControlModifier);
+                sendMouse(QEvent::MouseMove, from + QPoint(0, QApplication::startDragDistance() + 2), Qt::LeftButton,
+                          Qt::ControlModifier);
+                sendMouse(QEvent::MouseMove, to, Qt::LeftButton, Qt::ControlModifier);
+                sendMouse(QEvent::MouseButtonRelease, to, Qt::NoButton, Qt::ControlModifier);
+                QApplication::processEvents();
+            }
+            check(!list->item(rowOf(firstMod))->isSelected() && list->item(rowOf(secondMod))->isSelected()
+                      && list->selectedItems().size() == 1,
+                  "★★ U10Q Ctrl+拖动扫过甲乙：各自取反（甲原选中 → 取消，乙原未选 → 选中）",
+                  QString::number(list->selectedItems().size()));
             list->clearSelection();
 
             // ---- ② 什么都没选时那条**不露** ----

@@ -26,8 +26,8 @@
  *
  * 四件事，全由 `setBatchMode(true)` 这一只开关说了算：
  * - 行尾**详情按钮在开关前面**（见下面【行尾三格的次序】①）；
- * - **多选**（`ExtendedSelection`：单击单选、Ctrl+单击切换、Shift+单击选一段、
- *   Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
+ * - **多选**（`MultiSelection`，照 PCL：单击切换这一条、点别的追加，不用修饰键，没有 Shift 选段；
+ *   空格切换当前行、Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
  *
  * 开关的判据不在这儿：哪几页该开这套东西由 `InstanceSettingsDialog` 说
  * （`filesNameOpensResource(key)`），这一层不自己猜"哪几页算模组页"。那四页之外

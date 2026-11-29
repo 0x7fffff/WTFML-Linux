@@ -1205,7 +1205,7 @@ QString InstanceSettingsDialog::filesResourceTip(const QString &title) {
 
 // 那几页底下不挂说明文字，所以这里也没有一段讲"行尾那颗 ⓘ"的小字。要再挂说明，写的时候
 // **照着 `setBatchMode()` 里那段**写，别照抄记忆里的版本 —— 多选是 `MultiSelection`
-// （点一下切换，一个修饰键都不用），写成"按住 Ctrl"就是错的。
+// （照 PCL：点一下切换、点别的追加，一个修饰键都不用），写成"按住 Ctrl"就是错的。
 
 QString InstanceSettingsDialog::pageUnavailableText(const QString &key) {
     // **唯一分发处**：页里那句「用不上」和勾选表的悬停提示都走它。

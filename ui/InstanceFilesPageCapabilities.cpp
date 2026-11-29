@@ -60,10 +60,11 @@ void InstanceFilesPage::setBatchMode(bool batchMode) {
     // "`SingleSelection` 什么都不做" —— 单选的视图上那一发就是**什么都不发生**，这正是
     // 不开批量的那几页该有的样子。
     //
-    // **用 `ExtendedSelection`（资源管理器那一套）**：单击替换为这一条、Ctrl+单击增减、
-    // Ctrl+A 全选、Ctrl+拖动框选取反；拖动那半边见 `InstanceFilesPageEventFilter.cpp`：
-    // 项上直接拖动 = 拖出文件，Ctrl+拖动 = 框选扫过即取反。
-    m_list->setSelectionMode(batchMode ? QAbstractItemView::ExtendedSelection
+    // **用 `MultiSelection`（照 PCL：点一下切换，不用修饰键）**：单击选中、再点取消、点别的追加，
+    // 连点每一下都算（DblClick 也当一次点击），没有 Shift 选段（PCL 也没有）；空格切换当前行、
+    // Ctrl+A 全选。行身的鼠标点击由 `InstanceFilesPageEventFilter.cpp` 自己切换（视图不经手）；
+    // 那里还管拖动：项上直接拖动 = 拖出文件，Ctrl+拖动 = 框选扫过即取反。
+    m_list->setSelectionMode(batchMode ? QAbstractItemView::MultiSelection
                                        : QAbstractItemView::SingleSelection);
     if (!batchMode) {
         // 关掉的时候把选择清干净：不清的话 `m_selectedPaths` 里压着一份"用户根本看不见的
