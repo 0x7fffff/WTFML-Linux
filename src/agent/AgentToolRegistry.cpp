@@ -31,38 +31,38 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
     const QString type = schema.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("string")) {
         if (!value.isString()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是字符串。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be a string.").arg(path);
             return false;
         }
         const int maxLength = schema.value(QStringLiteral("maxLength")).toInt(-1);
         if (maxLength >= 0 && value.toString().size() > maxLength) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 超过允许的最大长度。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 exceeds maxLength.").arg(path);
             return false;
         }
     } else if (type == QStringLiteral("integer") || type == QStringLiteral("number")) {
         if (!value.isDouble()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是数字。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be a number.").arg(path);
             return false;
         }
         if (type == QStringLiteral("integer") && value.toDouble() != double(value.toInt())) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是整数。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be an integer.").arg(path);
             return false;
         }
         const int maximum = schema.value(QStringLiteral("maximum")).toInt(-1);
         if (maximum >= 0 && value.toDouble() > maximum) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 超过允许的最大值。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 exceeds maximum.").arg(path);
             return false;
         }
     } else if (type == QStringLiteral("array")) {
         if (!value.isArray()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是数组。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be an array.").arg(path);
             return false;
         }
         const QJsonArray array = value.toArray();
         const int maxItems = schema.value(QStringLiteral("maxItems")).toInt(-1);
         if (maxItems >= 0 && array.size() > maxItems) {
             if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 最多 %2 项，实际 %3 项。")
+                *problem = QStringLiteral("%1 allows at most %2 items, got %3.")
                                .arg(path)
                                .arg(maxItems)
                                .arg(array.size());
@@ -72,7 +72,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         const int minItems = schema.value(QStringLiteral("minItems")).toInt(-1);
         if (minItems >= 0 && array.size() < minItems) {
             if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 至少需要 %2 项，实际 %3 项。")
+                *problem = QStringLiteral("%1 needs at least %2 items, got %3.")
                                .arg(path)
                                .arg(minItems)
                                .arg(array.size());
@@ -90,7 +90,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         }
     } else if (type == QStringLiteral("object")) {
         if (!value.isObject()) {
-            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是对象。").arg(path);
+            if (problem != nullptr) *problem = QStringLiteral("%1 must be an object.").arg(path);
             return false;
         }
         const QJsonObject object = value.toObject();
@@ -98,7 +98,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         for (const QJsonValue &required : schema.value(QStringLiteral("required")).toArray()) {
             if (!object.contains(required.toString())) {
                 if (problem != nullptr) {
-                    *problem = QCoreApplication::translate("AgentToolRegistry", "%1 缺少必需字段 %2。")
+                    *problem = QStringLiteral("%1 is missing required field %2.")
                                    .arg(path, required.toString());
                 }
                 return false;
@@ -109,7 +109,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (!properties.contains(it.key())) {
                 if (!allowAdditional) {
                     if (problem != nullptr) {
-                        *problem = QCoreApplication::translate("AgentToolRegistry", "%1 里有未知字段 %2（该工具不接受这个参数）。")
+                        *problem = QStringLiteral("%1 contains unknown field %2 (this tool does not accept it).")
                                        .arg(path, it.key());
                     }
                     return false;
@@ -132,7 +132,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (problem != nullptr) {
                 QStringList names;
                 for (const QJsonValue &candidate : allowed) names.append(candidate.toVariant().toString());
-                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 只接受这几个值之一：%2。")
+                *problem = QStringLiteral("%1 must be one of: %2.")
                                .arg(path, names.join(QStringLiteral(", ")));
             }
             return false;

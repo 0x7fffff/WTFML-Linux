@@ -218,12 +218,13 @@ QJsonArray AgentExecutionController::schemas() const {
         result.append(toolSchemaShape(spec));
     };
     append(budgetToolName(),
-           QStringLiteral("为某个工具的调用预算申请追加次数；必须写清理由。"  // i18n-ignore
-                          "只在确实需要再查一次同一个东西时用。"),  // i18n-ignore
+           QStringLiteral("Request extra calls for a tool's call budget and state the reason. "
+                          "Use it only when you really need to look up the same thing again."),
            budgetSchema());
     append(blockedToolName(),
-           QStringLiteral("把当前子任务标记为阻塞：缺工具能力、缺权限、缺信息，或上次是硬错误。"  // i18n-ignore
-                          "标记之后不要再反复尝试同一条路。"),  // i18n-ignore
+           QStringLiteral("Mark the current subtask as blocked: a missing tool capability, missing permission, "
+                          "missing information, or a hard error on the last attempt. "
+                          "After marking it, do not keep retrying the same approach."),
            blockedSchema());
     return result;
 }
