@@ -32,10 +32,8 @@
 #include "VersionManager.hpp"
 #include "VersionManagerInternals.hpp"
 
-#include <QDateTime>
 #include <QDebug>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -401,6 +399,9 @@ void VersionManager::startLoaderInstall(const QString &gameVersion, LoaderKind k
 
     cleanupLoaderWorkDir();
     m_loaderInstall.reset();
+    m_installerSourceOverrideSet = false;
+    m_installerSourceSwitched = false;
+    m_installerClasspathAddon.clear();
     if (installerProcess) {
         installerProcess->setProperty("wtfmlCertificateRetried", false);
         // 卡死重起只给一次（见 kInstallerStallTimeoutMs）；这两个计数每次新安装都从零开始。
@@ -983,6 +984,25 @@ QStringList VersionManager::forgeInstallerArguments(const QString &installerPath
     return args;
 }
 
+bool VersionManager::switchInstallerSource() {
+    // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
+    if (m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
+        m_loaderInstall.kind == LoaderKind::OptiFine) {
+        return false;
+    }
+    m_installerSourceSwitched = true;
+    m_installerSourceOverrideSet = true;
+    m_installerUseMirrorSource = !m_installerCurrentSourceIsMirror;
+    if (installerProcess != nullptr) {
+        installerProcess->setProperty("wtfmlStallRestartPending", false);
+    }
+    emit loaderInstallMessage(
+        m_installerUseMirrorSource
+            ? tr("安装器的下载源没有响应，改用镜像源重试…")
+            : tr("安装器的镜像源没有响应，改用官方源重试…"));
+    return true;
+}
+
 void VersionManager::runInstaller() {
     const bool optifine = m_loaderInstall.kind == LoaderKind::OptiFine;
 
@@ -1024,6 +1044,7 @@ void VersionManager::runInstaller() {
                 });
         installerTimer = new QTimer(this);
         installerTimer->setInterval(kInstallerTickMs);
+        installerTimer->setTimerType(Qt::PreciseTimer);
         connect(installerTimer, &QTimer::timeout, this, &VersionManager::onInstallerTick);
     }
 
@@ -1044,7 +1065,7 @@ void VersionManager::runInstaller() {
 
 void VersionManager::probeInstallerOptions() {
     m_probeOutput.clear();
-    m_installerStartedAt = QDateTime::currentMSecsSinceEpoch();
+    m_installerClock.start();
     // phase 要在 start() **之前**设：进程起不来时 errorOccurred 会回来，那条路要靠
     // phase 认出"这次是探针"（见 onInstallerError）。
     m_loaderInstall.phase = LoaderInstall::Phase::ProbingInstallerOptions;
@@ -1060,7 +1081,7 @@ void VersionManager::probeInstallerOptions() {
     // 里写一个 `<jar 名>.log`，扔在缓存目录里比扔进用户的游戏目录干净。
     installerProcess->setWorkingDirectory(
         QFileInfo(m_loaderInstall.installerPath).absolutePath());
-    installerProcess->setProperty("wtfmlLastOutputMs", QDateTime::currentMSecsSinceEpoch());
+    installerProcess->setProperty("wtfmlLastOutputMs", 0);
     installerProcess->start();
     installerTimer->start();
 }
@@ -1099,7 +1120,98 @@ void VersionManager::onProbeFinished(int exitCode, bool crashed) {
         downloadManager->mirrorPreferred()) {
         emit loaderInstallMessage(tr("安装器不支持 --mirror，将从官方源下载其依赖。启动器负责的下载仍使用当前镜像。"));
     }
-    startInstallerProcess();
+    if (!prefetchNeoForgeInstallerLibraries()) startInstallerProcess();
+}
+
+bool VersionManager::prefetchNeoForgeInstallerLibraries() {
+    if (m_loaderInstall.kind != LoaderKind::NeoForge || m_loaderInstall.triedInstallerLibraryPrefetch)
+        return false;
+    m_loaderInstall.triedInstallerLibraryPrefetch = true;
+
+    const auto readProfile = [this](const QString &name) {
+        QByteArray contents;
+        if (ZipUtil::readEntry(m_loaderInstall.installerPath, name, &contents) != ZipUtil::EntryStatus::Ok)
+            return QJsonObject();
+        return QJsonDocument::fromJson(contents).object();
+    };
+    const auto installProfile = readProfile(QStringLiteral("install_profile.json"));
+    const auto launchProfile = readProfile(QStringLiteral("version.json"));
+    if (installProfile.value("minecraft").toString() != m_loaderInstall.gameVersion ||
+        !LoaderMeta::checkInstallerResult(launchProfile, m_loaderInstall.gameVersion, m_loaderInstall.loaderId).ok())
+        return false;
+
+    static const QRegularExpression sha1Pattern(QStringLiteral("^[0-9a-fA-F]{40}$"));
+    const QUrl repository(LoaderMeta::neoForgeMavenRoot());
+    QMap<QString, Library> libraries;
+    for (const auto &profile : {installProfile, launchProfile}) {
+        for (const auto &library : downloadManager->extractLibraries(profile)) {
+            const QUrl url(library.url);
+            if (url.scheme() != repository.scheme() || url.host() != repository.host() ||
+                url.port() != -1 || !url.userInfo().isEmpty() || !url.path().startsWith(repository.path()) ||
+                !sha1Pattern.match(library.sha1).hasMatch() || library.size <= 0)
+                continue;
+            const QString pathKey = library.path.toCaseFolded();
+            const auto previous = libraries.constFind(pathKey);
+            if (previous != libraries.constEnd() &&
+                (previous->size != library.size ||
+                 previous->sha1.compare(library.sha1, Qt::CaseInsensitive) != 0)) return false;
+            libraries.insert(pathKey, library);
+        }
+    }
+
+    // NeoForge 安装器在跑 processor 时会自己请求 Mojang 的映射表。那条 Java
+    // HttpURLConnection 这条链在日志里会 SSL 握手断掉，官方和镜像的 Maven 库却都正常。
+    // 安装器优先从自己的 classpath 里找 `maven/minecraft/<版本>/client_mappings.txt`，
+    // 所以把同一份官方映射按 SHA-1 和字节数预取到旁路目录，启动时接到 classpath 上。
+    const QJsonObject mappingObject = getVersionJson(m_loaderInstall.gameVersion)
+                                          .value(QStringLiteral("downloads"))
+                                          .toObject()
+                                          .value(QStringLiteral("client_mappings"))
+                                          .toObject();
+    const QUrl mappingUrl(mappingObject.value(QStringLiteral("url")).toString());
+    const QString mappingSha1 = mappingObject.value(QStringLiteral("sha1")).toString();
+    const qint64 mappingSize =
+        mappingObject.value(QStringLiteral("size")).toVariant().toLongLong();
+    const bool mappingsUsable =
+        LoaderMeta::isSafeVersionId(m_loaderInstall.gameVersion) &&
+        mappingUrl.scheme() == QLatin1String("https") &&
+        mappingUrl.host() == QLatin1String("piston-data.mojang.com") &&
+        sha1Pattern.match(mappingSha1).hasMatch() && mappingSize > 0;
+    if (mappingsUsable) {
+        m_installerClasspathAddon = AppPaths::installerCacheDir() +
+                                    QStringLiteral("/neoforge-mappings-") +
+                                    m_loaderInstall.gameVersion;
+        const QString mappingPath =
+            QDir(m_installerClasspathAddon)
+                .filePath(QStringLiteral("maven/minecraft/") + m_loaderInstall.gameVersion +
+                          QStringLiteral("/client_mappings.txt"));
+        if (!QDir().mkpath(QFileInfo(mappingPath).absolutePath())) return false;
+        beginOwnBatch();
+        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
+        m_installerClock.start();
+        installerTimer->start();
+        downloadManager->downloadFile(mappingUrl.toString(), mappingPath, mappingSha1.toLower(),
+                                      mappingSize, VerifyMode::SizeAndSha1);
+    }
+    if (libraries.isEmpty() && !mappingsUsable) return false;
+
+    emit loaderInstallMessage(tr("正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…")
+                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
+    if (!mappingsUsable) {
+        beginOwnBatch();
+        m_loaderInstall.phase = LoaderInstall::Phase::PrefetchingInstallerLibraries;
+        m_installerClock.start();
+        installerTimer->start();
+    }
+    const QString libraryRoot = AppPaths::libraryDir();
+    for (const auto &library : libraries) {
+        const QString primary = downloadManager->endpoint(library.url);
+        const QString fallback = primary != library.url ? library.url : DownloadManager::mirrorUrl(library.url);
+        downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
+                                      library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
+    }
+    endOwnBatch();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1268,7 +1380,7 @@ void VersionManager::startInstallerProcess() {
 
     m_installerOutput.clear();
     m_installerTicks = 0;
-    m_installerStartedAt = QDateTime::currentMSecsSinceEpoch();
+    m_installerClock.start();
 
     // phase 要在 start() **之前**设：进程起不来时 errorOccurred 会回来，那条路要靠
     // phase 认出"这次是安装器的事"。
@@ -1314,18 +1426,34 @@ void VersionManager::startInstallerProcess() {
         // 拨到它那边去 —— 降级的判据是"这条链子慢到 10 秒给不出 64 KB"，和走的是哪条
         // 路由无关（maven 那一支实测快，但真慢起来也不该硬塞）。
         // 但**官方模式不是"不给 --mirror"**：不给它就会去 creeperhost（见函数里那条 ★）。
+        m_installerCurrentSourceIsMirror = m_installerSourceOverrideSet
+                                               ? m_installerUseMirrorSource
+                                               : downloadManager->mirrorPreferred();
         const QString mavenRoot =
-            downloadManager->mirrorPreferred()
+            m_installerCurrentSourceIsMirror
                 ? DownloadManager::mirrorMavenRootUrl()
                 : (m_loaderInstall.kind == LoaderKind::NeoForge ? LoaderMeta::neoForgeMavenRoot()
                                                                 : LoaderMeta::forgeMavenRoot());
-        installerProcess->setArguments(forgeInstallerArguments(
+        QStringList arguments = forgeInstallerArguments(
             m_loaderInstall.installerPath, m_installerTargetDir, mavenRoot,
-            m_installerOptions.supportsMirror));
+            m_installerOptions.supportsMirror);
+        // `-jar` 只能带一个归档；装上映射旁路时改用 `-cp`，让安装器按它自己的
+        // `Downloader.LOCAL` 只读查找本项目预取的那份映射，避免 Java 再直连 Mojang。
+        if (m_loaderInstall.kind == LoaderKind::NeoForge &&
+            !m_installerClasspathAddon.isEmpty() && arguments.size() >= 4 &&
+            arguments.at(0) == QLatin1String("-jar")) {
+            QStringList classpathArguments{
+                QStringLiteral("-cp"),
+                m_loaderInstall.installerPath + QDir::listSeparator() + m_installerClasspathAddon,
+                QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
+            classpathArguments.append(arguments.mid(4));
+            arguments = classpathArguments;
+        }
+        installerProcess->setArguments(arguments);
     }
     installerProcess->setProcessEnvironment(env);
     installerProcess->setWorkingDirectory(m_installerTargetDir);
-    installerProcess->setProperty("wtfmlLastOutputMs", QDateTime::currentMSecsSinceEpoch());
+    installerProcess->setProperty("wtfmlLastOutputMs", 0);
     installerProcess->start();
     installerTimer->start();
 }
@@ -1346,8 +1474,7 @@ void VersionManager::onInstallerOutput() {
     const QByteArray standardError = installerProcess->readAllStandardError();
     if (!standardOutput.isEmpty() || !standardError.isEmpty()) {
         // 卡死看门狗（onInstallerTick）就问这一个时刻：有字节出来 = 它还活着。
-        installerProcess->setProperty("wtfmlLastOutputMs",
-                                      QDateTime::currentMSecsSinceEpoch());
+        installerProcess->setProperty("wtfmlLastOutputMs", m_installerClock.elapsed());
     }
     *sink += standardOutput;
     *sink += standardError;
@@ -1368,9 +1495,18 @@ QString VersionManager::installerLastOutputLine() const {
 }
 
 void VersionManager::onInstallerTick() {
+    const qint64 elapsed = m_installerClock.elapsed();
+    if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
+        if (elapsed >= kNeoForgeAttemptTimeoutMs) {
+            installerTimer->stop();
+            cancelOwnBatch();
+            failLoaderInstall(tr("NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。")
+                                  .arg(kNeoForgeAttemptTimeoutMs / 1000));
+        }
+        return;
+    }
     if (m_loaderInstall.phase == LoaderInstall::Phase::ProbingInstallerOptions) {
-        const qint64 probeElapsed = QDateTime::currentMSecsSinceEpoch() - m_installerStartedAt;
-        if (probeElapsed >= kInstallerProbeTimeoutMs) {
+        if (elapsed >= kInstallerProbeTimeoutMs) {
             // 探针挂住了（它本该打一段帮助就退出）：杀掉它，**不报错** —— finished 那一路会
             // 把结论落成"宁可信其有"然后接着跑真正的安装（见 onProbeFinished）。
             qWarning() << "Installer option probe timed out, going with permissive defaults";
@@ -1381,28 +1517,37 @@ void VersionManager::onInstallerTick() {
     if (m_loaderInstall.phase != LoaderInstall::Phase::RunningInstaller) {
         return;
     }
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const qint64 elapsed = now - m_installerStartedAt;
+    if (m_loaderInstall.kind == LoaderKind::NeoForge && elapsed >= kNeoForgeAttemptTimeoutMs) {
+        if (switchInstallerSource()) {
+            installerProcess->setProperty("wtfmlStallRestarts", 1);
+            installerProcess->setProperty("wtfmlStallRestartPending", true);
+            installerTimer->stop();
+            installerProcess->kill();
+            return;
+        }
+        abortInstaller(tr("NeoForge 安装器达到 %1 秒上限，已停止。已下载的依赖会保留。\n最后输出：%2")
+                           .arg(kNeoForgeAttemptTimeoutMs / 1000)
+                           .arg(installerLastOutputLine()));
+        return;
+    }
 
     // 先看"还活不活"，再看"跑了多久"：前者是真正的卡死（死连接），后者只是慢。
     const qint64 lastOutput = installerProcess->property("wtfmlLastOutputMs").toLongLong();
-    const qint64 silentMs = lastOutput > 0 ? now - lastOutput : 0;
+    const qint64 silentMs = elapsed - lastOutput;
     if (silentMs >= kInstallerStallTimeoutMs) {
         const QString last = installerLastOutputLine();
         const int restarts = installerProcess->property("wtfmlStallRestarts").toInt();
-        if (restarts < 1) {
+        // 卡住的第一反应不是原样重起，而是换一条下载源；老安装器没有 --mirror 时
+        // 仍保留原来的“同源重起一次”，两条源都不动才结束。
+        if (restarts < 1 && (switchInstallerSource() || !m_installerOptions.supportsMirror)) {
             installerProcess->setProperty("wtfmlStallRestarts", restarts + 1);
             installerProcess->setProperty("wtfmlStallRestartPending", true);
             qWarning() << "Installer produced no output for" << silentMs / 1000
-                       << "seconds; restarting it once. Last line:" << last;
-            emit loaderInstallMessage(
-                tr("%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…")
-                    .arg(m_loaderInstall.loaderName)
-                    .arg(silentMs / 1000));
+                       << "seconds; switching source and restarting once. Last line:" << last;
             installerTimer->stop();
             installerProcess->kill();
         } else {
-            abortInstaller(tr("%1 安装器重试后仍连续 %2 秒未输出，已停止安装。\n最后输出：%3\n请检查网络后重试。若仍失败，可提供安装日志。")
+            abortInstaller(tr("%1 安装器连续 %2 秒未输出，切换下载源后仍未完成，已停止安装。\n最后输出：%3\n请检查网络后重试。若仍失败，可提供安装日志。")
                                .arg(m_loaderInstall.loaderName)
                                .arg(silentMs / 1000)
                                .arg(last));
@@ -1411,6 +1556,14 @@ void VersionManager::onInstallerTick() {
     }
 
     if (elapsed >= kInstallerTimeoutMs) {
+        if (switchInstallerSource()) {
+            // 和卡死重启走同一条收尾：kill 之后由 finished 统一排下一趟。
+            installerProcess->setProperty("wtfmlStallRestarts", 1);
+            installerProcess->setProperty("wtfmlStallRestartPending", true);
+            installerTimer->stop();
+            installerProcess->kill();
+            return;
+        }
         abortInstaller(tr("%1 的安装器运行超过 %2 分钟，已停止。\n安装器的最后一条输出：%3\n网络连接超时。请稍后重试，或在反复失败时导出日志。")
                            .arg(m_loaderInstall.loaderName)
                            .arg(elapsed / 60000)
@@ -1491,7 +1644,7 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
             installerTimer->stop();
         }
         onInstallerOutput();  // 被杀之前最后那点输出也读干净
-        deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { runInstaller(); });
+        deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { startInstallerProcess(); });
         return;
     }
     if (installerTimer != nullptr) {
@@ -1535,6 +1688,11 @@ void VersionManager::onInstallerFinished(int exitCode, bool crashed) {
         return;
     }
     if (exitCode != 0) {
+        // 安装器自己退出 1 也可能是它那条下载源已经坏了；和卡死一样，给另一条源一次机会。
+        if (switchInstallerSource()) {
+            deferLoaderStep(LoaderInstall::Phase::RunningInstaller, [this] { startInstallerProcess(); });
+            return;
+        }
         failLoaderInstall(tr("%1 %2 安装失败，安装器退出码为 %3。\n安装器的最后一条输出：\n%4")
                               .arg(name, version)
                               .arg(exitCode)
@@ -2168,6 +2326,7 @@ void VersionManager::writeLoaderMeta() {
 }
 
 void VersionManager::failLoaderInstall(const QString &reason) {
+    if (installerTimer != nullptr) installerTimer->stop();
     // 不管是哪一步失败的，隔离工作区都该回收。
     cleanupLoaderWorkDir();
 

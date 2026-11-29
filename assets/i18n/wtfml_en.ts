@@ -13705,6 +13705,10 @@ Full snapshot: %1</translation>
             <source>• %1 —— %2：%3</source>
             <translation>• %1 - %2: %3</translation>
         </message>
+        <message>
+            <source>%1 个资源未能检查。</source>
+            <translation>Couldn't check %1 resources.</translation>
+        </message>
     </context>
     <context>
         <name>InstanceUpdateWizard</name>
@@ -19085,10 +19089,6 @@ You can undo the last update in "Update center".</translation>
             <translation>Resource packs</translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation>Shaders</translation>
-        </message>
-        <message>
             <source>搜索整合包名称</source>
             <translation>Search modpacks…</translation>
         </message>
@@ -19324,6 +19324,10 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>不安装并继续</source>
             <translation>Install without it</translation>
+        </message>
+        <message>
+            <source>光影包</source>
+            <translation>Shaders</translation>
         </message>
         <message>
             <source>安装完成后可在「管理 → 服务端」中启动、使用控制台和修改设置。</source>
@@ -28700,10 +28704,6 @@ Wait a minute or two and retry.</translation>
             <translation>Data packs</translation>
         </message>
         <message>
-            <source>光影</source>
-            <translation>Shaders</translation>
-        </message>
-        <message>
             <source>资源包</source>
             <translation>Resource packs</translation>
         </message>
@@ -29006,6 +29006,10 @@ Wait a minute or two and retry.</translation>
         <message>
             <source>%1 亿</source>
             <translation>%1 x 100M</translation>
+        </message>
+        <message>
+            <source>光影包</source>
+            <translation>Shaders</translation>
         </message>
         <message>
             <source>%1 万</source>
@@ -31686,6 +31690,10 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>TaskCenterPanel</name>
+        <message>
+            <source>已取消。</source>
+            <translation>Canceled.</translation>
+        </message>
         <message>
             <source>第 %1 / %2 步 · %3</source>
             <translation>Step %1 / %2 · %3</translation>
@@ -34580,16 +34588,14 @@ You can install %5 in the official launcher or PCL, then launch it here.</transl
             <translation>Can't write %1 (%2)</translation>
         </message>
         <message>
-            <source>%1 安装器已连续 %2 秒未输出，正在重启安装器。已下载的库会保留…</source>
-            <translation>%1 installer had no output for %2s; restarting (downloaded libraries are kept)…</translation>
+            <source>NeoForge 依赖下载达到 %1 秒上限，已停止。已下载的依赖会保留。</source>
+            <translation>NeoForge dependency downloads stopped after %1 seconds. Downloaded dependencies are kept.</translation>
         </message>
         <message>
-            <source>%1 安装器重试后仍连续 %2 秒未输出，已停止安装。
-最后输出：%3
-请检查网络后重试。若仍失败，可提供安装日志。</source>
-            <translation>%1 installer stalled after restart (%2s without output); stopped.
-Last output: %3
-Check your network and retry, or export the install log.</translation>
+            <source>NeoForge 安装器达到 %1 秒上限，已停止。已下载的依赖会保留。
+最后输出：%2</source>
+            <translation>The NeoForge installer stopped after %1 seconds. Downloaded dependencies are kept.
+Last output: %2</translation>
         </message>
         <message>
             <source>%1 的安装器运行超过 %2 分钟，已停止。
@@ -34734,10 +34740,22 @@ Its last output:
             <translation>Couldn't get %1 installer filename; install aborted.</translation>
         </message>
         <message>
+            <source>安装器的下载源没有响应，改用镜像源重试…</source>
+            <translation>The installer download source is not responding; retrying with the mirror source…</translation>
+        </message>
+        <message>
+            <source>安装器的镜像源没有响应，改用官方源重试…</source>
+            <translation>The installer mirror source is not responding; retrying with the official source…</translation>
+        </message>
+        <message>
             <source>未找到 Java 可执行文件（%1），无法启动 %2 的安装器。
 请在「设置」中指定 Java，或确保系统 PATH 中包含 java。</source>
             <translation>Java executable (%1) not found; can't run %2 installer.
 Set a Java path in Settings or add java to PATH.</translation>
+        </message>
+        <message>
+            <source>正在并行下载并校验 NeoForge 依赖与 Mojang 映射，最多等待 %1 秒…</source>
+            <translation>Downloading and verifying NeoForge dependencies and Mojang mappings in parallel, waiting up to %1 s…</translation>
         </message>
         <message>
             <source>读取 %1 的安装说明</source>
@@ -34782,6 +34800,14 @@ Set a Java path in Settings or add java to PATH.</translation>
         <message>
             <source>正在运行 %1 %2 的安装器…（此步骤耗时最长：需下载十余个库，并对原版客户端 jar 打两遍补丁）</source>
             <translation>Running %1 %2 installer (downloading libraries and patching client JAR may take a while)</translation>
+        </message>
+        <message>
+            <source>%1 安装器连续 %2 秒未输出，切换下载源后仍未完成，已停止安装。
+最后输出：%3
+请检查网络后重试。若仍失败，可提供安装日志。</source>
+            <translation>The %1 installer produced no output for %2 seconds and still did not finish after switching sources; installation stopped.
+Last output: %3
+Check your network and try again. If it keeps failing, provide the installation log.</translation>
         </message>
         <message>
             <source>%1 的安装器仍在运行（%2 秒）：%3</source>

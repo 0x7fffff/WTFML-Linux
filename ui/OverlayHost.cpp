@@ -971,6 +971,50 @@ int OverlayHost::execPrompt(QDialog *dialog, bool dismissOnOutsideClick) {
     return execEmbedded(dialog, QString(), false, dismissOnOutsideClick);
 }
 
+int OverlayHost::execPromptOverTaskCenter(QDialog *dialog) {
+    if (dialog == nullptr || !promptOpen() || m_promptCard == nullptr) {
+        return QDialog::Rejected;
+    }
+    QWidget *card = m_promptCard;
+    if (card->findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace")) == nullptr) {
+        return QDialog::Rejected;
+    }
+
+    // 在任务中心卡片内部再铺一层遮罩和对话框；任务中心本身不关、不重建。
+    auto *layer = new QWidget(card);
+    layer->setObjectName(QStringLiteral("taskCenterPromptLayer"));
+    layer->setAttribute(Qt::WA_StyledBackground, true);
+    layer->setStyleSheet(QStringLiteral("QWidget#taskCenterPromptLayer { background: rgba(0, 0, 0, 120); }"));
+    layer->setGeometry(card->rect());
+    auto *layout = new QVBoxLayout(layer);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->addStretch(1);
+    dialog->hide();
+    dialog->setParent(layer, Qt::Widget);
+    layout->addWidget(dialog, 0, Qt::AlignCenter);
+    layout->addStretch(1);
+    layer->show();
+    layer->raise();
+    dialog->show();
+    dialog->setFocus();
+
+    QEventLoop loop;
+    const QMetaObject::Connection finished =
+        connect(dialog, &QDialog::finished, &loop, &QEventLoop::quit);
+    const QMetaObject::Connection dismissed =
+        connect(this, &OverlayHost::promptDismissed, &loop, &QEventLoop::quit);
+    loop.exec();
+    disconnect(finished);
+    disconnect(dismissed);
+
+    const int result = dialog->result();
+    dialog->hide();
+    // dialog 是调用方的栈对象，不能跟着 layer 一起删。
+    dialog->setParent(m_parking, Qt::Widget);
+    layer->deleteLater();
+    return result;
+}
+
 int OverlayHost::execEmbedded(QDialog *dialog, const QString &title, bool asPage,
                               bool dismissOnOutsideClick, int ownerTab) {
     if (dialog == nullptr) {

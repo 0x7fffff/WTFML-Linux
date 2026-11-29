@@ -42,6 +42,15 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     const QString targetUrl =
         effectiveDownloadUrl(job.url, job.officialUrl, mirrorDemotedFor(job.host));
     const bool rerouted = (targetUrl != job.url);
+    QString probeUrl = targetUrl;
+    if (job.resourceRoute && targetUrl == job.resourceRoute->originalUrl) {
+        // ForgeCDN 的入口可能拒绝 Range，文件节点本身仍能分段。
+        const auto &alternates = job.resourceRoute->remainingUrls;
+        const QString direct = alternates.isEmpty() ? QString() : alternates.last();
+        if (QUrl(direct).host() == QLatin1String("mediafilez.forgecdn.net")) {
+            probeUrl = direct;
+        }
+    }
 
     auto *task = new ResumableDownload(this, m_networkFactory);
     task->setCommitGuard(checkpointGuard(job.destinationPath));
@@ -96,7 +105,7 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("segment start gen=%1 url=%2 dest=%3 sha1=%4 size=%5 parts=%6 official=%7")
                                .arg(m_batchGeneration)
-                               .arg(DownloadDiag::safeUrl(targetUrl),
+                               .arg(DownloadDiag::safeUrl(probeUrl),
                                     QDir::toNativeSeparators(job.destinationPath),
                                     job.expectedSha1.isEmpty() ? QStringLiteral("-")
                                                                : job.expectedSha1)
@@ -109,7 +118,7 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
 
     // ResumableDownload 要求绝对路径；记录里仍保留调用方原来那条（信号/失败清单用它）。
     m_startingSegment = true;
-    task->start(QUrl(targetUrl), QFileInfo(job.destinationPath).absoluteFilePath(),
+    task->start(QUrl(probeUrl), QFileInfo(job.destinationPath).absoluteFilePath(),
                 job.expectedSha1, job.expectedSize, m_allowOverwrite,
                 m_rangeCacheRoot.isEmpty() ? DownloadCache::root() : m_rangeCacheRoot);
     m_startingSegment = false;

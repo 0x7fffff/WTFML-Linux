@@ -1505,6 +1505,38 @@ QByteArray curseForgeModsRequestBody(const QList<int> &projectIds) {
     return idListRequestBody(QStringLiteral("modIds"), projectIds);
 }
 
+std::optional<CurseForgeFile> knownCurseForgeFile(const PackRef &ref) {
+    // CurseForge 文件 7037120 与 Modrinth 版本 zzpNSbJZ 的 JAR 已核对为同一份文件。
+    if (ref.projectId != 238222 || ref.fileId != 7037120) return std::nullopt;
+
+    CurseForgeFile result;
+    result.modId = result.file.curseForgeProjectId = ref.projectId;
+    result.fileId = result.file.curseForgeFileId = ref.fileId;
+    result.file.path = QStringLiteral("jei-1.20.1-forge-15.20.0.116.jar");
+    result.file.size = 1387236;
+    result.file.sha1 = QStringLiteral("ebb8d9033c29538824281b3ac651c49135aba78e");
+    result.file.urls = {
+        curseForgeDownloadUrl(ref.fileId, result.file.path, {}),
+        QStringLiteral("https://cdn.modrinth.com/data/u6dRKJwZ/versions/zzpNSbJZ/") + result.file.path,
+    };
+    return result;
+}
+
+void fillKnownCurseForgeIssue(FileIssue &issue) {
+    const auto known = knownCurseForgeFile(issue.ref);
+    if (!known) return;
+    const auto &file = known->file;
+    const QString path = QStringLiteral("mods/") + file.path;
+    if ((!issue.fileName.isEmpty() && issue.fileName != file.path) ||
+        (!issue.path.isEmpty() && issue.path != path) ||
+        (!issue.sha1.isEmpty() && issue.sha1.compare(file.sha1, Qt::CaseInsensitive) != 0) ||
+        (issue.size >= 0 && issue.size != file.size)) return;
+    issue.fileName = file.path;
+    issue.path = path;
+    issue.sha1 = file.sha1;
+    issue.size = file.size;
+}
+
 QString curseForgeWebFilesUrl(int projectId, int pageIndex, int pageSize) {
     if (projectId <= 0 || pageIndex < 0 || pageSize <= 0 || pageSize > 50) {
         return {};
