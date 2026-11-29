@@ -30,6 +30,7 @@
 #include "MainWindowUI.hpp"
 #include "RowActivation.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
 
 namespace {
@@ -449,11 +450,15 @@ void ResourceDetailPage::setHeader(const Header &header) {
 
 void ResourceDetailPage::setIcon(const QPixmap &icon) {
     if (icon.isNull()) {
-        m_icon->clear();
+        // 图还没到（#188）：摆同尺寸的中性占位块，不留空白；到了在原位淡入换上。
+        m_icon->setPixmap(VersionIcons::iconPlaceholder(kIconSize, Theme::tokens().subtle));
+        m_iconPending = true;
         return;
     }
     m_icon->setPixmap(icon.scaled(kIconSize, kIconSize, Qt::KeepAspectRatio,
                                   Qt::SmoothTransformation));
+    if (m_iconPending && m_icon->isVisible()) Anim::rowAppear(m_icon);
+    m_iconPending = false;
 }
 
 QString ResourceDetailPage::openButtonText() const { return m_open->text(); }

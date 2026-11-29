@@ -10,9 +10,11 @@
 #include "ResourceDetailPage.hpp"
 #include "SettingsPageParts.hpp"
 #include "ThemeAdvancedEditor.hpp"
+#include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
 #include "WorldSettingsPage.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -695,6 +697,53 @@ int UiFoldMotionChecks(QApplication &app) {
                 check(xBefore == xAfter,
                       QStringLiteral("下载页资源树：懒加载撑出纵向滚动条后，行尾「展开/收起」x 坐标不变"),
                       QStringLiteral("x: %1 -> %2").arg(xBefore).arg(xAfter));
+
+                // #188 网络图标未到 / 已到 / 失败（换默认图标）三种状态下，标题文字的 x 相同（图标位一直留着）。
+                Anim::setEnabled(false);
+                QTreeWidget hitTree;  // 与下载页资源树同配置：同一个委托、资源行那一档
+                hitTree.setHeaderHidden(true);
+                hitTree.setRootIsDecorated(false);
+                auto *hitDelegate = new VersionTreeDelegate(&hitTree, /*leafArrow=*/true, MainWindowUI::resourceTreeIconSize());
+                hitDelegate->setResourceRows(true);
+                hitTree.setItemDelegate(hitDelegate);
+                hitTree.resize(520, 260);
+                hitTree.show();
+                QTreeWidget *rtree188 = &hitTree;
+                QPixmap green(MainWindowUI::resourceTreeIconSize(), MainWindowUI::resourceTreeIconSize());
+                green.fill(QColor(0, 200, 0));
+                const qint64 longAgo = QDateTime::currentMSecsSinceEpoch() - 60000;
+                for (int state = 0; state < 3; ++state) {
+                    auto *hit = new QTreeWidgetItem(rtree188);
+                    hit->setText(0, QStringLiteral("Fabric API"));
+                    hit->setData(0, MainWindowUI::rowIconPendingRole(), state == 0);
+                    if (state > 0) {
+                        hit->setData(0, MainWindowUI::rowIconRole(),
+                                     state == 1 ? green : VersionIcons::puzzleMark(MainWindowUI::resourceTreeIconSize(),
+                                                                                   QColor(0, 0, 230)));
+                        hit->setData(0, MainWindowUI::rowIconArrivedRole(), longAgo);
+                    }
+                }
+                QApplication::processEvents();
+                const QImage shot = rtree188->viewport()->grab().toImage();
+                const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
+                QList<int> textX;
+                for (int i = 0; i < 3; ++i) {
+                    const QRect row = rtree188->visualItemRect(rtree188->topLevelItem(i));
+                    // 正文 = 与这一行底色明度差大、几乎不带颜色的像素（测试里的两种图标是高饱和的绿和蓝，占位块是浅色块）。
+                    int minX = -1;
+                    for (int y = qRound(row.top() * dpr); y <= qRound(row.bottom() * dpr) && y < shot.height(); ++y) {
+                        const QColor bg = shot.pixelColor(shot.width() - 2, y);
+                        for (int x = 0; x < shot.width() && (minX < 0 || x < minX); ++x) {
+                            const QColor c = shot.pixelColor(x, y);
+                            if (qAbs(c.lightness() - bg.lightness()) > 90 && c.hslSaturation() < 60) { minX = x; break; }
+                        }
+                    }
+                    textX << minX;
+                }
+                check(textX.at(0) > 0 && textX.at(0) == textX.at(1) && textX.at(1) == textX.at(2),
+                      "★ #188 网络图标未到 / 已到 / 失败三种状态下，资源行标题文字的 x 坐标相同",
+                      QStringLiteral("未到 %1，已到 %2，失败 %3").arg(textX.at(0)).arg(textX.at(1)).arg(textX.at(2)));
+                hitTree.hide();
             }
         }
 

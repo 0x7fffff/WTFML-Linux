@@ -796,6 +796,23 @@ QPixmap VersionIcons::infoMark(int size, const QColor &color) {
     });
 }
 
+QPixmap VersionIcons::iconPlaceholder(int size, const QColor &fill) {
+    if (size <= 0) {
+        return QPixmap();
+    }
+    return cached(QStringLiteral("slot/%1/%2").arg(size).arg(fill.name(QColor::HexArgb)), [size, fill]() {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        const qreal radius = qMax(qreal(3.0), size / 6.0);
+        p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), radius, radius);
+        return pixmap;
+    });
+}
+
 QPixmap VersionIcons::puzzleMark(int size, const QColor &color) {
     if (size <= 0) {
         return QPixmap();
