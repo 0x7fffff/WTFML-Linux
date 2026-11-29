@@ -480,6 +480,13 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             }
             check(fits, "background controls reflow vertically without horizontal scrolling", QString::number(width));
         }
+        // #195：设置页「滑条 + 百分比」那格定宽 44，最宽的「100%」也装得下。
+        if (auto *percent = page->findChild<QLabel *>(
+                MainWindowUI::themeImagePercentName(Theme::partKey(Theme::Part::PageBackground)))) {
+            const int widest = percent->fontMetrics().horizontalAdvance(MainWindowUI::themeImagePercentText(100));
+            check(percent->minimumWidth() == percent->maximumWidth() && percent->width() >= widest,
+                  "settings slider readout is fixed-width and fits 100%", QString::number(widest));
+        } else check(false, "settings slider readout exists", QString());
         window->resize(oldSize);
         categories->setCurrentIndex(oldCategory);
         QApplication::processEvents();

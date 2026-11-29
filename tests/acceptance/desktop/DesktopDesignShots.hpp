@@ -85,6 +85,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSlider>
+#include <QTableWidget>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -907,6 +908,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const char *name : {"short", "long"})
             list.append({QStringLiteral("i194-home-picker-%1-emerald-960x620.png").arg(QLatin1String(name)), QStringLiteral("emerald"),
                          {960, 620}, false, home, QStringLiteral("i194:") + QLatin1String(name)});
+        // #195（FILTER=i195-）：预设「游戏选项」里「视场角效果」「受伤抖动效果」一根 99%、一根 100%（两种摆法），圆钮应上下对齐。
+        for (const char *values : {"99-100", "100-99"})
+            list.append({QStringLiteral("i195-preset-sliders-%1-emerald-960x620.png").arg(QLatin1String(values)), QStringLiteral("emerald"),
+                         {960, 620}, false, manage, QStringLiteral("i195:") + QLatin1String(values)});
         // #141（FILTER=i141-）：崩溃 → 询问智能体 → Auto-safe 询问框，框背后智能体还在流式输出。
         list.append({QStringLiteral("i141-autosafe-ask-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, home,
                      QStringLiteral("i141")});
@@ -1224,14 +1229,14 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         if (shot.page == QStringLiteral("i167:declined")) page->declineFabricApi();
                     }
                 }
-            } else if (shot.page == QStringLiteral("i136p:preset")) {
+            } else if (shot.page == QStringLiteral("i136p:preset") || shot.page.startsWith(QStringLiteral("i195:"))) {
                 // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
                 // 控制器不建预设页，「预设」下面整片空白。
                 if (QPushButton *mode = window.ui()->getInstanceModeButton(MainWindowUI::InstanceMode::Preset)) mode->click();
                 // 等控制器把（隔离目录里的空）目录读完再摆演示预设，免得读完那一下把它冲掉；最多等 1 秒。
                 auto *poll = new QTimer(&window);
                 poll->setInterval(50);
-                QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, tries = 0]() mutable {
+                QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, shotPage = shot.page, tries = 0]() mutable {
                     auto *page = window.findChild<PresetManagePage *>();
                     if ((page == nullptr || page->isBusy()) && ++tries < 20) return;
                     poll->deleteLater();
@@ -1249,6 +1254,23 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     page->embedEditor(editor);
                     // 左栏高亮跟到「游戏选项」（编辑器分段插在「概览」之后，第 1 段在第 2 行）。
                     if (auto *nav = page->findChild<QListWidget *>(QStringLiteral("presetDetailNav"))) nav->setCurrentRow(2);
+                    // #195：「视场角效果」「受伤抖动效果」两根条摆成 99% / 100%（i195:<视场角>-<受伤>），滚到那一行。
+                    if (!shotPage.startsWith(QStringLiteral("i195:"))) return;
+                    const QStringList percents = shotPage.mid(5).split(QLatin1Char('-'));
+                    const char *keys[] = {"fovEffectScale", "damageTiltStrength"};
+                    for (int i = 0; i < 2 && i < percents.size(); ++i) {
+                        auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_") + QLatin1String(keys[i]));
+                        if (auto *slider = cell ? cell->findChild<QSlider *>() : nullptr) slider->setValue(percents.at(i).toInt() * 10);
+                    }
+                    if (auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_fovEffectScale")))
+                        for (QWidget *w = cell->parentWidget(); w != nullptr; w = w->parentWidget())
+                            if (auto *table = qobject_cast<QTableWidget *>(w)) {
+                                for (int r = 0; r < table->rowCount(); ++r)
+                                    for (int c = 0; c < table->columnCount(); ++c)
+                                        if (QWidget *host = table->cellWidget(r, c); host != nullptr && host->isAncestorOf(cell))
+                                            table->scrollTo(table->model()->index(r, c), QAbstractItemView::PositionAtCenter);
+                                break;
+                            }
                 });
                 poll->start();
             } else if (shot.page == QStringLiteral("final:expand")) {
