@@ -98,7 +98,7 @@ void LaunchHistoryController::recordStart(const QString &instanceId, const QStri
 }
 
 void LaunchHistoryController::recordFinish(qint64 startedAtMs, LaunchHistory::Result result,
-                                           qint64 finishedAtMs) {
+                                           qint64 finishedAtMs, qint64 durationMs) {
     if (startedAtMs <= 0) {
         return;  // 没记过这一趟（账上那条本该在），什么都不用改
     }
@@ -111,7 +111,10 @@ void LaunchHistoryController::recordFinish(qint64 startedAtMs, LaunchHistory::Re
             continue;
         }
         record.result = result;
-        if (finishedAtMs >= startedAtMs) {
+        if (durationMs >= 0) {
+            // 优先用**游戏进程**的实际计时；启动前的登录/准备时间不计入「上次游玩」。
+            record.durationSeconds = durationMs / 1000;
+        } else if (finishedAtMs >= startedAtMs) {
             record.durationSeconds = (finishedAtMs - startedAtMs) / 1000;
         }
         if (!LaunchHistory::save(LaunchHistory::historyPath(), m_records)) {

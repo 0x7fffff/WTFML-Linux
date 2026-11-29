@@ -563,10 +563,12 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
     // · 那个判据本身只有一个出处（`GameExitDiagnosis::isAbnormal()`），下面
     // 「异常退出补一项」那一支读的也是**同一个值**，不重算第二遍（两处各算一次的话，
     // 以后改判据就会有一处漏改）。
+    const auto played = m_launchHistory->completedPlayTime(sessionLaunch.instanceId);
+    const bool neverStarted = m_launchingSessions.contains(sessionId);
     m_launchHistory->recordFinish(
         sessionLaunch.startedAtMs,
-        LaunchHistoryController::resultFor(abnormalExit, m_launchingSessions.contains(sessionId)),
-        QDateTime::currentMSecsSinceEpoch());
+        LaunchHistoryController::resultFor(abnormalExit, neverStarted),
+        QDateTime::currentMSecsSinceEpoch(), neverStarted ? -1 : played.lastMs);
 
     // 进程没了，它那一份的"启动中"要收掉；左下角那条"实例运行中"由 runningGames() 现算，
     // 这里只管重画（那一份在 LauncherManager 里已经从表里摘掉了）。
