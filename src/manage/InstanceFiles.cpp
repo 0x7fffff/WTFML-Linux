@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QLatin1Char>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <iterator>
@@ -255,6 +256,44 @@ bool isUnfinishedImport(const QString &id) {
         }
     }
     return true;
+}
+
+namespace {
+
+/// 整串看起来就是一个版本号：`1.21.4` / `26.2` / `1.20.1-rc1` / `1.21.4+build`。
+/// `1.21.4-Fabric 0.19.5` 这种（目录名里揉了加载器）**不算** —— 那是实例名，不是版本。
+bool looksLikeMinecraftVersion(const QString &text) {
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(^\d+(\.\d+)+([-+][0-9A-Za-z._-]+)?$)"));
+    return pattern.match(text.trimmed()).hasMatch();
+}
+
+}  // namespace
+
+QString minecraftVersionOf(const QString &versionId) {
+    if (versionId.isEmpty()) return QString();
+    QString current = versionId;
+    for (int depth = 0; depth < 8; ++depth) {
+        const Resolved resolved = resolveInstance(current);
+        if (resolved.inheritsFrom.trimmed().isEmpty()) {
+            // 链底：先看这一层的 json 里写的 id（用户重命名过的原版实例就靠它），
+            // 再看目录名本身像不像版本号；都不像就认不出来。
+            QString fromJson;
+            const QString jsonName = resolved.jsonName.isEmpty()
+                                         ? current + QStringLiteral(".json")
+                                         : resolved.jsonName;
+            QFile file(AppPaths::versionDir(current) + QLatin1Char('/') + jsonName);
+            if (file.open(QIODevice::ReadOnly)) {
+                const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
+                const QString id = object.value(QStringLiteral("id")).toString();
+                if (looksLikeMinecraftVersion(id)) fromJson = id.trimmed();
+            }
+            if (!fromJson.isEmpty()) return fromJson;
+            return looksLikeMinecraftVersion(current) ? current : QString();
+        }
+        current = resolved.inheritsFrom.trimmed();
+    }
+    return QString();
 }
 
 QString importMarkerPath(const QString &id) {

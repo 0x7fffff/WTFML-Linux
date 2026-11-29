@@ -40,6 +40,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSaveFile>
+#include <QEventLoop>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -167,7 +168,7 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
     query.projectId = projectId;
     query.versionId = versionId;
     query.expectedSha1 = expectedSha1;
-    query.gameVersion = factsFor(instanceId).gameVersion;
+    query.gameVersion = factsFor(instanceId).minecraftVersion;
     query.loader = factsFor(instanceId).loaderName.toLower();
     query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
     QPointer<MainWindow> owner(m_owner);
@@ -304,7 +305,10 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     if (instanceId.isEmpty() || m_owner == nullptr) return facts;
     facts.instanceName = m_owner->instanceDisplayName(instanceId);
     const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
-    facts.gameVersion = parts.realVersion.isEmpty() ? parts.id : parts.realVersion;
+    // 这一格**只**放 Minecraft 版本，而且认不出来就留空 —— 绝不能拿 instanceId 兜底
+    // （r138：实例 `hyperlands` 的 id 被当成 Minecraft 版本，兼容性分析器报出成片的
+    // 「声明不支持 Minecraft hyperlands」）。见 `VersionManager::instanceMinecraftVersion()`。
+    facts.minecraftVersion = m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
     QString loaderVersion;
     facts.loaderName = InstancePagesController::loaderName(parts, m_owner->m_versionManager,
                                                           &loaderVersion);
@@ -838,6 +842,96 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
         *preRestoreBackupId =
             restored.safetyZip.isEmpty() ? QString() : QFileInfo(restored.safetyZip).fileName();
     }
+    return true;
+}
+
+bool AgentLauncherHostImpl::loaderVersions(const QString &instanceId, const QString &loader,
+                                           const QString &minecraftVersion,
+                                           QStringList *versionsOut, QList<bool> *stableOut,
+                                           QString *problem) {
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "版本管理未接入。");
+        }
+        return false;
+    }
+    if (versionsOut != nullptr) versionsOut->clear();
+    if (stableOut != nullptr) stableOut->clear();
+
+    // 加载器没指定就用实例当前那个；Minecraft 版本没指定就从实例查（**不用实例 id 兜底**）。
+    QString kindKey = loader.trimmed().toLower();
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
+    QString targetGame = minecraftVersion.trimmed();
+    if (targetGame.isEmpty()) {
+        targetGame = m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
+    }
+    if (kindKey.isEmpty()) kindKey = parts.loaderName.trimmed().toLower();
+    const VersionManager::LoaderKind kind =
+        kindKey.contains(QLatin1String("neoforge")) ? VersionManager::LoaderKind::NeoForge
+        : kindKey.contains(QLatin1String("quilt"))  ? VersionManager::LoaderKind::Quilt
+        : kindKey.contains(QLatin1String("forge"))  ? VersionManager::LoaderKind::Forge
+        : kindKey.contains(QLatin1String("fabric")) ? VersionManager::LoaderKind::Fabric
+                                                    : VersionManager::LoaderKind::Fabric;
+    if (targetGame.isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                "AgentLauncherHostImpl",
+                "认不出这个实例的 Minecraft 版本，无法查加载器列表。");
+        }
+        return false;
+    }
+
+    // 一次性等这一次请求的结果（`requestLoaderVersions` 每次必回一发）。
+    QStringList versions;
+    QList<bool> stable;
+    QString failure;
+    bool answered = false;
+    const QMetaObject::Connection connection = QObject::connect(
+        m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, m_owner,
+        [&](const QString &gameVersion, VersionManager::LoaderKind fetched, bool ok,
+            const LoaderMeta::LoaderVersionList &list, const QString &errorMessage) {
+            if (answered || fetched != kind || gameVersion != targetGame) return;
+            answered = true;
+            if (!ok) {
+                failure = errorMessage;
+                return;
+            }
+            for (const LoaderMeta::LoaderVersionEntry &entry : list) {
+                versions.append(entry.version);
+                stable.append(entry.stable);
+            }
+        },
+        Qt::DirectConnection);
+    m_owner->m_versionManager->requestLoaderVersions(targetGame, kind);
+    // 网络请求是异步的：上面那次等待用事件循环推进，直到有结果或超时。
+    if (!answered) {
+        QEventLoop loop;
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        const QMetaObject::Connection wake = QObject::connect(
+            m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, &loop,
+            [&](const QString &, VersionManager::LoaderKind, bool, const LoaderMeta::LoaderVersionList &,
+                const QString &) { loop.quit(); },
+            Qt::DirectConnection);
+        timer.start(20000);
+        if (!answered) loop.exec();
+        QObject::disconnect(wake);
+    }
+    QObject::disconnect(connection);
+    if (!answered) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "查加载器版本超时（20 秒）。");
+        }
+        return false;
+    }
+    if (!failure.isEmpty()) {
+        if (problem != nullptr) *problem = failure;
+        return false;
+    }
+    if (versionsOut != nullptr) *versionsOut = versions;
+    if (stableOut != nullptr) *stableOut = stable;
     return true;
 }
 

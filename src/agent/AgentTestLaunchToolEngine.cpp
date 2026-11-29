@@ -218,14 +218,28 @@ QJsonObject AgentTestLaunchToolEngine::summaryJson(const AgentTestLaunchSummary 
             {QStringLiteral("durationMs"), run.durationMs},
             {QStringLiteral("detail"), run.detail},
             {QStringLiteral("logRefs"), refs},
+            // 日志尾与 artifact 直接给：模型不用猜工作区路径。
+            {QStringLiteral("logTail"), run.logTail},
+            {QStringLiteral("logArtifactId"), run.logArtifactId},
         });
     }
+    // 顶层给一份"一眼能读"的结论：最后一次运行的结果 + 它那一轮日志的 artifact。
+    const AgentTestLaunchRunResult last = summary.runs.isEmpty()
+                                              ? AgentTestLaunchRunResult{}
+                                              : summary.runs.constLast();
     return QJsonObject{
         {QStringLiteral("ok"), summary.ok},
+        {QStringLiteral("success"), summary.ok},
         {QStringLiteral("launchId"), summary.launchId},
         {QStringLiteral("workspaceId"), summary.workspaceId},
         {QStringLiteral("workspaceKept"), summary.workspaceKept},
         {QStringLiteral("problem"), summary.problem},
+        {QStringLiteral("milestone"), last.startupPhase},
+        {QStringLiteral("milestoneReached"), last.milestoneReached},
+        {QStringLiteral("exitCode"), last.exitCode},
+        {QStringLiteral("crashDetected"), last.crashed || last.newCrashReport},
+        {QStringLiteral("logArtifactId"), last.logArtifactId},
+        {QStringLiteral("logTail"), last.logTail},
         {QStringLiteral("runs"), runs},
         {QStringLiteral("evidence"), evidence},
     };
@@ -347,8 +361,11 @@ AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approv
     m_activeCall = pending.call;
     const Agent::ToolCall activeCall = pending.call;
     QString problem;
+    // 会话 id 塞进 options：日志 artifact 要落到这条会话下面，模型才能用 artifact.read 看。
+    AgentTestLaunchOptions options = pending.options;
+    options.sessionId = pending.context.sessionId;
     const bool started = m_host->startTestLaunch(
-        pending.context.instanceId, pending.workspaceId, pending.options,
+        pending.context.instanceId, pending.workspaceId, options,
         [this, activeCall](const AgentTestLaunchSummary &summary) {
             if (!m_active) return;  // 已取消/换代  // i18n-ignore
             m_active = false;

@@ -65,6 +65,9 @@ public:
     bool restoreBackup(const QString &sessionId, const QString &backupId,
                        QString *preRestoreBackupId, QString *problem) override;
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool loaderVersions(const QString &instanceId, const QString &loader,
+                        const QString &minecraftVersion, QStringList *versionsOut,
+                        QList<bool> *stableOut, QString *problem) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
 
     // ---------- 测试启动（异步） ----------

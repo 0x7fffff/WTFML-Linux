@@ -48,7 +48,7 @@ If validation fails, read the exact message, fix that field, and submit once mor
 - Dependency metadata and loader resolution errors are primary evidence; prefer updating to a compatible version over disabling mods.
 - Get project ids, version ids, download URLs, and hashes from platform tools, and verify downloaded files before installing.
 - Disabling a mod is a fallback, not an equivalent replacement. Report every disabled or removed mod.
-- For a loader upgrade, check available versions for this Minecraft version and compatibility with installed mods first. If no tool can install the required loader, call `workflow.reportBlocked` with `requiredCapability` and stop; do not keep asking for a version that does not exist.
+- Installer version mismatches are a distinct fault class: when the loader resolution says `fabricloader @ [>=0.20.1,)` and the instance runs `0.19.5`, the fix is a loader upgrade, not a mod change. Check the candidate list with `loader.listVersions` and compare with `loader.inspect` **before** planning anything else; do not call `upgrade.inspect` twice hoping for a different answer. If the required version is not installable in this mode, call `workflow.reportBlocked` with `requiredCapability` (`loader.install`) and stop — the mods are fine, the loader is old.
 
 ## 5. Verification
 

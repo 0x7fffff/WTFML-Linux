@@ -10,6 +10,7 @@
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 
 #include <QDir>
@@ -219,6 +220,25 @@ public:
         *preRestoreBackupId = QStringLiteral("snapshot-1");
         return true;
     }
+    QStringList loaderVersionList{QStringLiteral("0.20.1"), QStringLiteral("0.19.5"),
+                                  QStringLiteral("0.18.0")};
+    bool loaderVersions(const QString &instanceId, const QString &loader,
+                        const QString &minecraftVersion, QStringList *versionsOut,
+                        QList<bool> *stableOut, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(problem);
+        lastLoaderKind = loader;
+        lastLoaderGame = minecraftVersion;
+        if (versionsOut != nullptr) *versionsOut = loaderVersionList;
+        if (stableOut != nullptr) {
+            stableOut->clear();
+            for (int i = 0; i < loaderVersionList.size(); ++i) stableOut->append(i != 1);
+        }
+        return true;
+    }
+    QString lastLoaderKind;
+    QString lastLoaderGame;
+
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
@@ -255,7 +275,7 @@ void runAgentLauncherToolsTests() {
     AgentDiagnosticProjection::InstanceFacts facts;
     facts.instanceId = QStringLiteral("1.20.1-Fabric");
     facts.instanceName = QStringLiteral("我的整合包");
-    facts.gameVersion = QStringLiteral("1.20.1");
+    facts.minecraftVersion = QStringLiteral("1.20.1");
     facts.loaderName = QStringLiteral("Fabric");
     facts.modCount = 2;
     host.instances.append(facts);
@@ -399,6 +419,83 @@ void runAgentLauncherToolsTests() {
                                               {QStringLiteral("enabled"), true}}));
     check(result.status == AgentToolResult::Status::Error,
           "启动器工具：状态没变时拒绝（已经是启用）");
+
+    // ---------- 回归：工作区里重新启用模组必须回到 `.jar`（r138 的 `.jar.dis` 事故） ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = contextFor().instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString modsInWorkspace = workspace.rootPath + QStringLiteral("/versions/") +
+                                        workspace.versionId + QStringLiteral("/mods");
+        QDir().mkpath(modsInWorkspace);
+        const QString disabledPath = modsInWorkspace + QStringLiteral("/sodium.jar.disabled");
+        QFile disabled(disabledPath);
+        const bool made = disabled.open(QIODevice::WriteOnly);
+        if (made) disabled.write("jar");
+        disabled.close();
+        QString problem;
+        const bool created = made && workspaces.create(workspace, &problem);
+        check(created, "启动器工具：建一个带 `.jar.disabled` 的工作区", problem);
+        if (created) {
+            AgentToolResult toggle = tools.invoke(callFor(
+                QStringLiteral("mods.setEnabled"),
+                QJsonObject{{QStringLiteral("fileName"), QStringLiteral("sodium.jar.disabled")},
+                            {QStringLiteral("enabled"), true},
+                            {QStringLiteral("workspaceId"), workspace.id}}));
+            check(toggle.status == AgentToolResult::Status::ApprovalRequired,
+                  "启动器工具：工作区启停也要审批", toggle.summary);
+            toggle = tools.resolveApproval(approvalIdOf(toggle), true);
+            check(toggle.status == AgentToolResult::Status::Ok,
+                  "启动器工具：工作区里重新启用模组", toggle.summary);
+            check(QFileInfo::exists(modsInWorkspace + QStringLiteral("/sodium.jar")),
+                  "★★★★ 启用之后文件名回到 `.jar`（不是 `.jar.dis`）");
+            check(!QFileInfo::exists(modsInWorkspace + QStringLiteral("/sodium.jar.dis")),
+                  "★★★★ 不会留下 `.jar.dis` 这种残缺文件名");
+            check(toggle.data.value(QStringLiteral("fileName")).toString() ==
+                      QStringLiteral("sodium.jar"),
+                  "启动器工具：结果里写的是新文件名",
+                  toggle.data.value(QStringLiteral("fileName")).toString());
+            workspaces.cleanup(workspace.id, nullptr);
+        }
+    }
+
+    // ---------- 加载器：列版本 / 检查升级（只读、不装） ----------
+    {
+        AgentToolResult listed = tools.invoke(callFor(QStringLiteral("loader.listVersions"),
+                                                      QJsonObject{{QStringLiteral("loader"),
+                                                                   QStringLiteral("fabric")}}));
+        check(listed.status == AgentToolResult::Status::Ok, "启动器工具：loader.listVersions 可读",
+              listed.summary);
+        check(listed.data.value(QStringLiteral("count")).toInt() == 3,
+              "启动器工具：列出 3 个加载器版本",
+              QString::number(listed.data.value(QStringLiteral("count")).toInt()));
+        check(listed.data.value(QStringLiteral("newest")).toString() == QStringLiteral("0.20.1"),
+              "启动器工具：最新版本是新到旧的第一条",
+              listed.data.value(QStringLiteral("newest")).toString());
+
+        AgentToolResult inspected = tools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("0.20.1")}}));
+        check(inspected.status == AgentToolResult::Status::Ok, "启动器工具：loader.inspect 可读",
+              inspected.summary);
+        check(inspected.data.value(QStringLiteral("available")).toBool(),
+              "启动器工具：0.20.1 在可用列表里");
+        check(!inspected.data.value(QStringLiteral("canInstall")).toBool() &&
+                  inspected.data.value(QStringLiteral("requiredCapability")).toString() ==
+                      QStringLiteral("loader.install"),
+              "启动器工具：只读模式如实说装不了、缺哪个能力");
+
+        AgentToolResult missing = tools.invoke(callFor(
+            QStringLiteral("loader.inspect"),
+            QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
+        check(missing.status == AgentToolResult::Status::Ok &&
+                  !missing.data.value(QStringLiteral("available")).toBool(),
+              "启动器工具：不存在的版本如实报不可用");
+    }
 
     // ---------- 设置：读不外发路径、写要审批 ----------
     result = tools.invoke(callFor(QStringLiteral("settings.get")));

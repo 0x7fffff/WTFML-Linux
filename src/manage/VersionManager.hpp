@@ -827,6 +827,18 @@ public:
     QString instanceGameVersion(const QString &instanceId);
 
     /**
+     * @brief 这个实例跑的是哪个 **Minecraft 版本**（`26.2` / `1.21.4`）。
+     *
+     * 和 `instanceGameVersion()` 的区别：那一个是从**目录名**里抠版本号的（给导出清单用，
+     * 那个场景里目录名就是唯一线索）；这一个只认可信来源，**绝不用实例 id 兜底** ——
+     * 智能体拿它做兼容性分析，把 `hyperlands` 当 Minecraft 版本会报出成片的假问题。
+     *
+     * 顺序：meta 的 `realVersion` → `inheritsFrom` 链底那一层 → 那个 id 在在线清单里（或
+     * 清单没取到时它是纯版本号形状）。都认不出来返回空串 = 不知道。
+     */
+    QString instanceMinecraftVersion(const QString &instanceId) const;
+
+    /**
      * @brief 那个游戏版本**有没有数据包这个东西** —— 纯函数那一半，不碰盘。
      * @param versionId 版本号（也可以是实例的目录名，判据自己会过滤）。
      * @param releaseTime 盘上那份 json 里的 `releaseTime`（`T15:11:46+00:00` 这种）；

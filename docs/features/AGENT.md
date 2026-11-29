@@ -264,6 +264,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `logs.tail` | ≤500 行（默认 120），读盘 ≤256 KB；实例 `logs/latest.log` → 数据根 `latest.log` → `wtfml.log`；路径换 `<path>` |
 | `crash.list` | 实例 `crash-reports/` 优先 + 数据根兜底，同名去重，≤20 份；每份读头 8 KB；`detail=full` 要确认 |
 | `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
+| `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>` |
 | `logs.readRange` | 行号从 1 开始；≤500 行、≤256 KB；起点越界回空表并标 `truncated` |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
@@ -292,6 +293,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 #### 9.4.1 诊断结果字段白名单
 
+**实例版本字段分三样写**（r138 事故后固定下来）：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
+
 `diagnostics.startup`、`diagnostics.crash`、`instance.integrity` 自动执行，但结果先经 `AgentDiagnosticProjection`：只留实例名/版本/加载器、Java 主版本、Xmx/Xms、模组数、退出码、崩溃分类、OOM/缺前置等布尔事实、发现的 severity/code/title/hint 与证据 id；Java 路径、数据根、日志/崩溃报告绝对路径、账户、环境变量、原始 stack trace 一律剔除。空结果不报成功。
 
 #### 9.4.2 测试启动（Stage 5.1，`AgentLaunchHost`）
@@ -315,7 +318,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- | --- |
 | `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId`；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符） | 每次 |
 | `repair.diff` | 比较工作区与基线，列新增/修改/删除、哈希和配置预览 | 自动 |
-| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务 | 事务内自动 |
+| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径 | 事务内自动 |
 | `repair.finish` | `commit` 先核对源文件哈希、备份、原子重放差异；`rollback` 只丢弃工作区 | commit 每次；rollback 自动 |
 | `repair.status` | 列活动/中断事务、状态、验证结果；不返回本机路径 | 自动 |
 
@@ -415,6 +418,15 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 审计 | 事务结束写 `agent/transactions/<id>/audit.json`：范围、限制、实际操作、启动次数、验证、最终状态、回滚结果；同时挂进 `repair.finish` 的结果数据 |
 
 限制：Auto-safe 只跳过"写操作逐次确认"，不跳过外发确认（D11）与审批矩阵里的其它类别；`mods.bisect` 的一次授权按它的启动上限占预算，不做更细的逐轮记账。
+
+#### 9.4.8 加载器（只读部分）
+
+| 工具 | 审批 | 说明 |
+| --- | --- | --- |
+| `loader.listVersions` | 自动（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
+| `loader.inspect` | 自动（元数据） | 对比实例当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`；只读模式下如实写"装要走安装流程" |
+
+限制：安装、验证、回滚（`loader.install` / `loader.verify` / `loader.rollback`）尚未实现，工具会明确报 `requiredCapability=loader.install` 而不是让模型反复重试；见 ROADMAP。
 
 ### 9.5 联网与固定诊断命令
 

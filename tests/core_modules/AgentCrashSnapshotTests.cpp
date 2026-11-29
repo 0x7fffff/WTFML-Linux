@@ -11,6 +11,7 @@
 #include "fakejar.hpp"
 
 #include "agent/AgentCrashSnapshot.hpp"
+#include "agent/AgentFabricResolution.hpp"
 #include "agent/AgentKnowledgeRules.hpp"
 #include "agent/AgentMixinOwnership.hpp"
 
@@ -403,4 +404,86 @@ void runAgentCrashSnapshotTests() {
                   .isEmpty() &&
               !problem.isEmpty(),
           "mixin 归属：目录不存在时回空表并给原因");
+
+    // ---------------------------------------------------------------- Fabric 依赖解析失败
+    {
+        // 真机那段文本（r138）：Fabric 把"谁要什么、缺什么、怎么补"都写在这几行里。
+        const QStringList lines{
+            QStringLiteral("[07:15:43] [main/ERROR]: Mod resolution failed"),
+            QStringLiteral("[07:15:43] [main/ERROR]: Immediate reason: [HARD_DEP fabric-api "
+                           "0.92.2+1.20.1 {depends minecraft @ [26.2,)}, HARD_DEP sodium-extra "
+                           "0.5.4 {depends fabricloader @ [>=0.20.1,)}]"),
+            QStringLiteral("[07:15:43] [main/ERROR]: Reason: [HARD_DEP fabric-api 0.92.2+1.20.1 "
+                           "{depends minecraft @ [26.2,)}]"),
+            QStringLiteral("[07:15:43] [main/ERROR]: Fix: add [add:fabric-api 0.92.2+1.20.1], "
+                           "remove [remove:sodium-extra 0.5.4]")};
+        const QString log = lines.join(QChar(10));  // 换行符用码点写，避开转义
+
+        const AgentFabricResolution::Result parsed = AgentFabricResolution::parse(log);
+        check(parsed.detected, "Fabric 解析：认出 Mod resolution failed");
+        check(parsed.immediateReason.contains(QStringLiteral("HARD_DEP")),
+              "Fabric 解析：拿到 Immediate reason", parsed.immediateReason);
+        check(!parsed.problems.isEmpty(), "Fabric 解析：拆出依赖问题条目",
+              QStringLiteral("[%1] ir=%2 | reason=%3 | fix=%4")
+                  .arg(parsed.problems.size())
+                  .arg(parsed.immediateReason.left(120), parsed.reason.left(80),
+                       parsed.fixLine.left(80)));
+        bool sawHardDep = false;
+        bool sawMinecraftTarget = false;
+        bool sawLoaderTarget = false;
+        for (const AgentFabricResolution::Problem &item : parsed.problems) {
+            if (item.relation == QStringLiteral("HARD_DEP")) sawHardDep = true;
+            if (item.targetId == QStringLiteral("minecraft") &&
+                item.targetConstraint.contains(QStringLiteral("26.2"))) {
+                sawMinecraftTarget = true;
+            }
+            if (item.targetId == QStringLiteral("fabricloader") &&
+                item.targetConstraint.contains(QStringLiteral("0.20.1"))) {
+                sawLoaderTarget = true;
+            }
+        }
+        check(sawHardDep, "Fabric 解析：relation 认成 HARD_DEP");
+        check(sawMinecraftTarget, "Fabric 解析：读出 depends minecraft @ [26.2,)");
+        check(sawLoaderTarget, "Fabric 解析：读出 depends fabricloader @ [>=0.20.1,)");
+        check(parsed.modIds().contains(QStringLiteral("sodium-extra")),
+              "Fabric 解析：涉及模组里有 sodium-extra", parsed.modIds().join(QStringLiteral(",")));
+        check(!parsed.modIds().contains(QStringLiteral("minecraft")),
+              "Fabric 解析：minecraft / fabricloader 不算模组");
+        check(!parsed.fixes.isEmpty(), "Fabric 解析：拆出 Fix 动作",
+              QString::number(parsed.fixes.size()));
+        check(parsed.requiredIds().contains(QStringLiteral("fabric-api")),
+              "Fabric 解析：add 那几条就是要补的",
+              parsed.requiredIds().join(QStringLiteral(",")));
+
+        // 进快照：不能再是 phase unknown / matchedRules 空。
+        const AgentCrashSnapshot::Snapshot snapshot = build(log);
+        const QJsonObject json = snapshot.json;
+        check(json.value(QStringLiteral("crash")).toObject().value(QStringLiteral("phase")).toString() ==
+                  QStringLiteral("mod_initialization"),
+              "Fabric 快照：phase 认成 mod_initialization",
+              json.value(QStringLiteral("crash")).toObject().value(QStringLiteral("phase")).toString());
+        check(snapshot.matchedRuleIds.contains(QStringLiteral("FABRIC_MOD_RESOLUTION")),
+              "Fabric 快照：matchedRules 里有 FABRIC_MOD_RESOLUTION",
+              snapshot.matchedRuleIds.join(QStringLiteral(",")));
+        const QJsonObject fabric = json.value(QStringLiteral("fabricResolution")).toObject();
+        check(fabric.value(QStringLiteral("detected")).toBool(),
+              "Fabric 快照：输出里带结构化解析结果");
+        const QJsonArray suspects = json.value(QStringLiteral("suspects")).toArray();
+        check(!suspects.isEmpty(), "Fabric 快照：给出嫌疑模组",
+              QString::number(suspects.size()));
+        bool topIsHighConfidence = false;
+        if (!suspects.isEmpty()) {
+            const QJsonObject first = suspects.at(0).toObject();
+            topIsHighConfidence =
+                first.value(QStringLiteral("confidence")).toDouble() > 0.6 &&
+                first.value(QStringLiteral("role")).toString() != QStringLiteral("related");
+        }
+        check(topIsHighConfidence, "Fabric 快照：第一条嫌疑是候选而不是只是提到");
+
+        // 没有这段话时不能凭空"识别"。
+        const AgentFabricResolution::Result none =
+            AgentFabricResolution::parse(QStringLiteral("[main/INFO]: Loading Minecraft 26.2"));
+        check(!none.detected && none.problems.isEmpty(),
+              "Fabric 解析：没有 Mod resolution failed 就不报");
+    }
 }

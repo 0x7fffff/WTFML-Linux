@@ -507,10 +507,10 @@ void runDownloadFilterTests() {
             {"project_id":"mr-vehicle","title":"MrCrayfish's Vehicle Unofficial","slug":"mrcrayfish-vehicle","downloads":40000},
             {"project_id":"mr-tools","title":"MrCrayfish's Furniture Mod Tools: Refurbished","slug":"mrcrayfish-tools","downloads":143000}
         ]})");
-        const auto resultIds = [&] {
+        const auto resultIds = [column](const QTreeWidget *results) {
             QStringList ids;
-            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-                const QString id = tree->topLevelItem(i)->data(column, Qt::UserRole).toString();
+            for (int i = 0; i < results->topLevelItemCount(); ++i) {
+                const QString id = results->topLevelItem(i)->data(column, Qt::UserRole).toString();
                 if (!id.isEmpty()) ids.append(id);
             }
             return ids;
@@ -518,23 +518,43 @@ void runDownloadFilterTests() {
         const QStringList cfOrder{QStringLiteral("202"), QStringLiteral("203"), QStringLiteral("201")};
         const QStringList mrOrder{QStringLiteral("mr-tools"), QStringLiteral("mr-vehicle"),
                                   QStringLiteral("mr-contains")};
-        nameEdit->setText(QStringLiteral("mrcray"));
-        for (const auto firstSource : ResourceCatalog::allSources()) {
-            const bool cfFirst = firstSource == ResourceCatalog::Source::CurseForge;
-            api.searchDelayMs = cfFirst ? 0 : 1000;
-            modrinth.searchDelayMs = cfFirst ? 1000 : 0;
-            searchButton->click();
-            const bool firstArrived = pumpUntil([&] { return resultIds().size() >= 3; }, 5000);
-            check(firstArrived && resultIds() == (cfFirst ? cfOrder : mrOrder),
-                  "ZI12 先返回的平台即时显示，按匹配档和下载量排序", resultIds().join(u','));
-            auto *firstRow = firstArrived ? rowForSource(firstSource) : nullptr;
-            if (firstRow) firstRow->setExpanded(true);
-            const bool bothArrived = pumpUntil([&] { return resultIds().size() == 6; }, 5000);
-            check(bothArrived && resultIds() == cfOrder + mrOrder,
-                  "ZI12 两种回包顺序得到相同的六条结果", resultIds().join(u','));
-            check(firstRow && rowForSource(firstSource) == firstRow && firstRow->isExpanded(),
-                  "ZI12 后到结果插入时，保留已有的条目和展开状态");
-        }
+        const auto checkMergedSearch = [&](ResourceCatalog::Kind kind, const QString &label) {
+            const QString kindKey = ResourceCatalog::kindKey(kind);
+            auto *results = ui->getDownloadResourceTree(kindKey);
+            auto *search = ui->getDownloadFilterSearchButton(kindKey);
+            auto *searchBox = ui->getDownloadSearchEdit(kindKey);
+            auto *sources = ui->getDownloadFilterSourceCombo(kindKey);
+            const int allSources = sources ? sources->findData(QStringLiteral("all")) : -1;
+            check(results && search && searchBox && allSources >= 0, label + QStringLiteral(" 搜索控件可用"));
+            if (!results || !search || !searchBox || allSources < 0) return;
+            sources->setCurrentIndex(allSources);
+            searchBox->setText(QStringLiteral("mrcray"));
+
+            for (const auto firstSource : ResourceCatalog::allSources()) {
+                const bool cfFirst = firstSource == ResourceCatalog::Source::CurseForge;
+                api.searchDelayMs = cfFirst ? 0 : 1000;
+                modrinth.searchDelayMs = cfFirst ? 1000 : 0;
+                search->click();
+                const bool firstArrived = pumpUntil([&] { return resultIds(results).size() >= 3; }, 5000);
+                check(firstArrived && resultIds(results) == (cfFirst ? cfOrder : mrOrder),
+                      label + QStringLiteral(" 先返回的平台即时显示，按匹配档和下载量排序"),
+                      resultIds(results).join(u','));
+                auto *firstRow = firstArrived ? results->topLevelItem(0) : nullptr;
+                if (firstRow) firstRow->setExpanded(true);
+                const bool bothArrived = pumpUntil([&] { return resultIds(results).size() == 6; }, 5000);
+                check(bothArrived && resultIds(results) == cfOrder + mrOrder,
+                      label + QStringLiteral(" 两种回包顺序得到相同的六条结果"), resultIds(results).join(u','));
+                check(firstRow && results->topLevelItem(cfFirst ? 0 : int(cfOrder.size())) == firstRow &&
+                          firstRow->isExpanded(),
+                      label + QStringLiteral(" 后到结果插入时，保留已有的条目和展开状态"));
+            }
+        };
+        checkMergedSearch(ResourceCatalog::Kind::Mod, QStringLiteral("ZI12 模组"));
+        checkMergedSearch(ResourceCatalog::Kind::Modpack, QStringLiteral("ZI13 整合包"));
+        const QString modpackRequest = QUrl::fromPercentEncoding(modrinth.lastRequest().toUtf8());
+        check(api.lastRequest().contains(QStringLiteral("classId=4471")) &&
+                  modpackRequest.contains(QStringLiteral("project_type:modpack")),
+              "ZI13 两站都实际请求整合包分类");
     }
 
     // 还回去：产品自己从不写这个键，验证工程也不能给它留在沙盒的 ini 里

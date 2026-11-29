@@ -5,6 +5,9 @@
 
 #include "AgentTestLaunchRunner.hpp"
 
+#include "agent/AgentArtifactStore.hpp"
+#include "agent/AgentDiagnosticProjection.hpp"
+
 #include "MainWindow.hpp"
 
 #include "agent/AgentPaths.hpp"
@@ -453,6 +456,28 @@ void AgentTestLaunchRunner::finishRun(bool ok, const QString &phase, const QStri
     run.detail = detail.isEmpty() ? m_detail : detail;
     run.logRefs = {m_launchId + QStringLiteral("/latest.log"),
                    m_launchId + QStringLiteral(".log")};
+    // 把日志尾直接摆进结果里（已脱敏）：模型不必再去猜工作区路径。
+    {
+        QFile log(m_logPath);
+        if (log.open(QIODevice::ReadOnly)) {
+            const qint64 limit = 512 * 1024;
+            log.seek(qMax<qint64>(0, log.size() - limit));
+            const QString text =
+                AgentDiagnosticProjection::scrubLogText(QString::fromUtf8(log.readAll()));
+            const QStringList lines = text.split(QChar(10));
+            constexpr int kTailLines = 60;
+            run.logTail =
+                lines.mid(qMax(0, int(lines.size()) - kTailLines)).join(QChar(10));
+            if (!m_sessionId.isEmpty()) {
+                AgentArtifactStore artifacts;
+                QString artifactId;
+                QString artifactProblem;
+                if (artifacts.putModelReadable(m_sessionId, text, &artifactId, &artifactProblem)) {
+                    run.logArtifactId = artifactId;
+                }
+            }
+        }
+    }
     m_runs.append(run);
 
     stopProcess([this, cancelFlag = m_cancelFlag] {
@@ -526,6 +551,7 @@ bool AgentTestLaunchRunner::start(const QString &instanceId, const QString &work
     m_instanceId = instanceId;
     m_workspaceId.clear();
     m_options = options;
+    m_sessionId = options.sessionId;
     m_done = done;
     m_launchId = newLaunchId();
     m_cancelFlag = std::make_shared<std::atomic_bool>(false);
