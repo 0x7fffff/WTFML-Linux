@@ -1883,7 +1883,8 @@ static QList<VersionEntry> parseCurseForgeDocument(const QJsonDocument &document
                 ? static_cast<qint64>(rawFileId) : 0;
         entry.id = QString::number(fileId);
         const QString fileName = object.value(QStringLiteral("fileName")).toString();
-        entry.versionNumber = object.value(QStringLiteral("displayName")).toString();
+        // 显示名是作者手填的，有的以换行开头（#187）：只留一行。
+        entry.versionNumber = object.value(QStringLiteral("displayName")).toString().simplified();
         entry.name = entry.versionNumber;
         entry.versionType =
             curseForgeReleaseType(object.value(QStringLiteral("releaseType")).toInt());

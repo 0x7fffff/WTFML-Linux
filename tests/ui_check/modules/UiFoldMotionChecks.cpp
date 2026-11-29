@@ -527,6 +527,70 @@ int UiFoldMotionChecks(QApplication &app) {
             wait(30);
         }
 
+        // 1c) #187 CurseForge 有的文件显示名以 '\n' 开头（MrCrayfish's Furniture Mod: Refurbished 1.0.25）：
+        // 同一个标题带不带开头换行，画出来的标题墨迹上缘、高度都要一样（不被推低、不被裁掉下半截），且与小字分开。
+        {
+            ResourceDetailPage detail;
+            ResourceDetail::Header hdr;
+            hdr.title = QStringLiteral("MrCrayfish's Furniture Mod: Refurbished");
+            detail.setHeader(hdr);
+            ResourceDetail::Group g;
+            g.title = QStringLiteral("Fabric 26.2");
+            g.expanded = true;
+            const QString name = QStringLiteral("MrCrayfish's Furniture Mod: Refurbished 1.0.25");
+            for (const QString &title : {QStringLiteral("\n") + name, name}) {
+                ResourceDetail::Row r;
+                r.key = title;
+                r.title = title;
+                r.subText = QStringLiteral("Fabric, refurbished_furniture-fabric-26.2-1.0.25.jar, 更新于 4 个月前");
+                g.rows.append(r);
+            }
+            detail.setGroups({g});
+            Anim::setEnabled(false);
+            ui.overlay()->showPage(&detail, hdr.title);
+            wait(40);
+            QTreeWidget *list = detail.versionList();
+            QTreeWidgetItem *grp = list != nullptr ? list->topLevelItem(0) : nullptr;
+            if (grp != nullptr && grp->childCount() == 2) {
+                const QImage shot = grabViewport(win, list->viewport());
+                const qreal dpr = qMax(qreal(1.0), shot.devicePixelRatio());
+                // 一行里文字那一列的墨迹：逐像素行比对同一行最右边的底色，返回各段 [上, 下)。
+                const auto bands = [&](const QRect &row) {
+                    QList<QPair<int, int>> out;
+                    int start = -1;
+                    for (int y = qRound(row.top() * dpr); y < qRound((row.bottom() + 1) * dpr) && y < shot.height(); ++y) {
+                        const QColor bg = shot.pixelColor(qMin(shot.width() - 1, qRound((row.right() - 20) * dpr)), y);
+                        bool ink = false;
+                        for (int x = qRound((row.left() + 120) * dpr); x < qRound((row.left() + 380) * dpr) && x < shot.width(); ++x) {
+                            const QColor c = shot.pixelColor(x, y);
+                            if (qAbs(c.lightness() - bg.lightness()) > 60) { ink = true; break; }
+                        }
+                        if (ink && start < 0) start = y;
+                        if (!ink && start >= 0) { out.append({start, y}); start = -1; }
+                    }
+                    if (start >= 0) out.append({start, qRound((row.bottom() + 1) * dpr)});
+                    return out;
+                };
+                const QRect rowA = list->visualItemRect(grp->child(0));
+                const QRect rowB = list->visualItemRect(grp->child(1));
+                const auto a = bands(rowA);
+                const auto b = bands(rowB);
+                const bool same = a.size() == 2 && b.size() == 2
+                    && a.at(0).first - qRound(rowA.top() * dpr) == b.at(0).first - qRound(rowB.top() * dpr)
+                    && a.at(0).second - a.at(0).first == b.at(0).second - b.at(0).first;
+                check(same, "★ #187 标题以换行开头的版本行：标题完整可见、位置与高度和正常标题一致，与第二行小字分开不重叠",
+                      QStringLiteral("带换行 %1 段，首段 %2–%3；正常 %4 段，首段 %5–%6")
+                          .arg(a.size()).arg(a.isEmpty() ? -1 : a.at(0).first - qRound(rowA.top() * dpr))
+                          .arg(a.isEmpty() ? -1 : a.at(0).second - qRound(rowA.top() * dpr))
+                          .arg(b.size()).arg(b.isEmpty() ? -1 : b.at(0).first - qRound(rowB.top() * dpr))
+                          .arg(b.isEmpty() ? -1 : b.at(0).second - qRound(rowB.top() * dpr)));
+            } else {
+                check(false, "#187 前提：版本组展开且有两行");
+            }
+            ui.overlay()->closeOverlay();
+            wait(30);
+        }
+
         // 2) 下载页版本树 & 资源树（含懒加载）：行尾 x 不跳 + 懒加载延迟插行不卡住
         {
             Anim::setEnabled(false);

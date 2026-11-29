@@ -328,13 +328,15 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         textRight -= refreshBox.width() + 6;
     }
     const QRect textRect(textLeft, row.top(), qMax(0, textRight - textLeft), row.height());
-    const QString mainText = index.data(Qt::DisplayRole).toString();
+    // 两行都压成单行再画（#187）：网上来的名字可能带换行（CurseForge 有文件显示名以换行开头），
+    // 多行字交给 drawText(rect, AlignVCenter) 会按两行居中，正文被推到下半、又被一行高的框裁掉下半截。
+    const QString mainText = index.data(Qt::DisplayRole).toString().simplified();
 
     painter->save();
     painter->setOpacity(rowOpacity);
     // 第二行小字（rowSubTextRole）：版本树上是发布时间，加载器那棵树上是「与 X 不兼容」
     // 或者选中的版本号。两种行**都**看这个角色 —— 空串就是不画。
-    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString();
+    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString().simplified();
     // 服务器那一行的 MOTD（rowMotdRawRole()）：**照游戏里的样子画** ——
     // 带颜色、带字形、还是两行。
     //
@@ -374,7 +376,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 版本名和加载器名都能长过这一格（自定义名更长），资源表那几张也一样 ——
     // 四张表都用这一个代理，截断也走同一份 `elidedText`。
     painter->drawText(QRect(textRect.left(), y, textRect.width(), mainMetrics.height()),
-                      Qt::AlignLeft | Qt::AlignVCenter,
+                      Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                       mainMetrics.elidedText(mainText, Qt::ElideRight, textRect.width()));
     y += mainMetrics.height() + gap;
     if (motdLines > 0) {
@@ -433,7 +435,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->setFont(subFont);
         painter->setPen(palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(textRect.left(), y, textRect.width(), subMetrics.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter,
+                          Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                           subMetrics.elidedText(subText, Qt::ElideRight, textRect.width()));
     }
     if (!mark.isNull()) {
