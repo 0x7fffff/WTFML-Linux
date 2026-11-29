@@ -164,7 +164,6 @@ try {
     if (-not $NoBuild -and -not $ListOnly) {
         $compact = Get-CompactTestRunnerMode $RunnerMode $Suite ($moduleTests.Count -gt 0)
         $runnerOption = "-DWTFML_COMPACT_TEST_RUNNERS=$compact"
-        Get-Process WTFMinecraftLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
         if (-not (Test-Path -LiteralPath (Join-Path $build 'CMakeCache.txt'))) {
             Invoke-Stage 'configure' $cmake @('--preset', $ConfigurePreset, '-B', $build, $runnerOption) $BuildTimeoutSeconds
         }
@@ -183,6 +182,17 @@ try {
             $null = $targetList.Add('WTFMLNetworkDiag')
         }
         $targets = @($targetList | Sort-Object)
+        if ('WTFMinecraftLauncher' -in $targets) {
+            # 链接时 exe 不能被占用，但只认本构建目录里的进程：别的工作树、用户自己开着的启动器都不动。
+            # 主仓库的构建目录是日常在用的那份，也不停，直接报错让人先关。
+            $buildPrefix = $build.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            $running = @(Get-Process WTFMinecraftLauncher -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -and $_.Path.StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase) })
+            if ($running.Count -gt 0 -and (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) {
+                throw "主仓库构建目录里的启动器正在运行（PID $($running.Id -join ', ')），请先关闭再编译。"
+            }
+            $running | Stop-Process -Force
+        }
         foreach ($runtime in @(Get-TestRuntimeTargets $targets)) {
             Invoke-Stage "build-$runtime" $cmake @('--build', $build, '--target', $runtime, '--parallel', "$BuildJobs") $BuildTimeoutSeconds
         }

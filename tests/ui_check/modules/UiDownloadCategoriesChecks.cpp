@@ -1,8 +1,8 @@
 #include "Support.hpp"
 int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QWidget * &downloadPage, const std::function<QRect(QWidget *)> &rectInPage) {
 
-    // 左栏从"挑加载器 + 挑版本"换成 PCL 那种**一列分类**：游戏 / 整合包 / 模组 /
-    // 数据包 / 资源包 / 光影。点哪个、右栏那份 QStackedWidget 就翻到哪一页。
+    // 左栏从"挑加载器 + 挑版本"换成 PCL 那种**一列分类**：游戏 / 服务端 / 模组 /
+    // 整合包 / 数据包 / 资源包 / 光影包。点哪个、右栏那份 QStackedWidget 就翻到哪一页。
     //
     // NOTE: 这一节钉的是**结构本身**（条数、对应关系、只有哪一页有内容）；
     // "点一下真的会翻页"是接线的活，钉在 mw_check 那边（那边才搭 MainWindow）。
@@ -34,16 +34,17 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
               "第 0 个是「游戏」（唯一现在就有内容的那个分类）",
               QStringLiteral("%1 / %2").arg(keys.value(0), texts.value(0)));
 
-        // 「数据包」那一条的**位置**是用户点名的（要求：「下载那一栏少了个数据包
-        // 类型，把它放在模组和资源包中间加上」）—— 所以钉的不是"表里有 datapack 这个键"
-        // （那件事 kindFromCategoryKey 那条已经管了），而是它**夹在模组和资源包之间**。
-        // 少了这一条，哪天有人顺手把新的一条追加到表尾、或者按字母重排一下，谁也不会发现。
+        // 用户点名的顺序：游戏 / 服务端 / 模组 / 整合包 / 数据包 / 资源包 / 光影包。
+        // 这里钉住「模组」和「整合包」对调后的相对位置，以及数据包仍夹在整合包和资源包之间。
         const int dataPackIndex = keys.indexOf(QStringLiteral("datapack"));
-        check(dataPackIndex >= 0 && dataPackIndex == keys.indexOf(QStringLiteral("mod")) + 1 &&
+        check(dataPackIndex >= 0 &&
+                  keys.indexOf(QStringLiteral("modpack")) == keys.indexOf(QStringLiteral("mod")) + 1 &&
+                  dataPackIndex == keys.indexOf(QStringLiteral("modpack")) + 1 &&
                   keys.indexOf(QStringLiteral("resourcepack")) == dataPackIndex + 1,
-              "「数据包」夹在「模组」和「资源包」中间（用户点名要的位置）",
-              QStringLiteral("mod=%1 datapack=%2 resourcepack=%3")
+              "「模组」在「整合包」前，数据包夹在整合包和资源包之间",
+              QStringLiteral("mod=%1 modpack=%2 datapack=%3 resourcepack=%4")
                   .arg(keys.indexOf(QStringLiteral("mod")))
+                  .arg(keys.indexOf(QStringLiteral("modpack")))
                   .arg(dataPackIndex)
                   .arg(keys.indexOf(QStringLiteral("resourcepack"))));
         check(texts.value(dataPackIndex) == QStringLiteral("数据包"),

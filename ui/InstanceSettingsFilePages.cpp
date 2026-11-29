@@ -288,11 +288,10 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             // 一行都在 MainWindow 那一层 —— 这一层够不着选项卡，也不该知道下载页左栏
             // 有几栏（见 browseDownloadsRequested() 那段）。
             files->setDownloadText(filesDownloadText(key), filesDownloadTip(key));
-            // 状态那一栏里要不要有「可更新」——**判据和上面那颗「下载新 X」
-            // 是同一个**（下载页里真有对应一栏的那四页）：只有那四页上的文件查得动更新，
-            // 别的几页（原理图 / 存档 / 配置文件）里的东西根本不在任何平台的清单里。
-            // 多一格永远筛不出东西的选项，用户只会以为"筛坏了"。
-            files->setCanFilterUpdates(!filesDownloadText(key).isEmpty());
+            // 状态那一栏里要不要有「可更新」——只有**模组页**有。更新检查只查 `mods/`
+            // （见 `InstanceUpdateCheckController::checkInstanceUpdates()`），资源包、数据包、
+            // 光影包那三页不会有检查结论；摆一格永远筛不出东西的选项只会让用户以为"筛坏了"。
+            files->setCanFilterUpdates(key == QStringLiteral("mod"));
             // **那四页**再开一套「批量管理」（行尾的详情按钮 + 多选 + 底层
             // 那条悬浮操作条 + 顶上四颗横向筛选按钮）。判据**就是上面那个** ——
             // `filesNameOpensResource()` 说的正是"这一条认得出是哪个资源"，而详情按钮
@@ -330,18 +329,21 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(files, &InstanceFilesPage::detailRequested, this,
                         [this, key](const QString &path) { emit fileResourceRequested(key, path); });
                 // 这里**不转** `updateCheckRequested`：那一页顶上「可更新」在没查过的
-                // 时候根本不摆出来（**没检查的时候先隐藏可更新按钮**）。这几页的结论来自
-                // 进入本页时自动发的那一趟（`checkUpdatesRequested()` 那条线）—— 它**只查
-                // 本页这一类目录**，范围由接的人按发起时停在哪一页定（见
-                // `InstanceUpdateCheckController::checkInstanceUpdates()`）。
+                // 时候根本不摆出来（**没检查的时候先隐藏可更新按钮**），而更新检查只在
+                // 进入「模组」页时发、范围固定是 `mods/`（见
+                // `InstanceUpdateCheckController::checkInstanceUpdates()`）。这几页没有
+                // 检查结论，所以状态那一栏里也没有「可更新」那一档。
 
                 // 批量那三发：**判据同上**（这三件事只在那四页上谈得上）。
                 // NOTE: 转发上去的三个动作全**不改盘** —— 问不问那句、怎么落盘、落完要不要
                 // 重列，都是 MainWindow 的事（这一层连 AppPaths 都够不着）。
-                connect(files, &InstanceFilesPage::batchUpdateRequested, this,
-                        [this, key](const QStringList &paths) {
-                            emit fileBatchUpdateRequested(key, paths);
-                        });
+                // 「更新」那一发只接模组页：更新检查只查模组，别的页上那颗按钮已经藏起来了。
+                if (key == QStringLiteral("mod")) {
+                    connect(files, &InstanceFilesPage::batchUpdateRequested, this,
+                            [this, key](const QStringList &paths) {
+                                emit fileBatchUpdateRequested(key, paths);
+                            });
+                }
                 connect(files, &InstanceFilesPage::batchToggleRequested, this,
                         [this, key](const QStringList &paths, bool disable) {
                             emit fileBatchToggleRequested(key, paths, disable);

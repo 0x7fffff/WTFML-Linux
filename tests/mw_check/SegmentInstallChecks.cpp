@@ -407,22 +407,28 @@ int runSegmentInstallChecks() {
         partDelayMs = 0;
     }
 
-    // 8. 同一批两个大文件：两个分段作业都能拿到名额，整批只报一次完成。
-    {
+    // 8. 分段名额满时，第二个大文件等下一轮，小文件仍可先发。
+    for (const int concurrency : {24, 5}) {
         resetCounters();
+        partDelayMs = 400;
         DownloadManager downloads;
+        downloads.setMaxConcurrentDownloads(concurrency);
         downloads.setUseMirror(false);
         downloads.setRangeCacheRoot(cache);
-        const QString first = fixture.filePath(QStringLiteral("parallel-a.bin"));
-        const QString second = fixture.filePath(QStringLiteral("parallel-b.bin"));
+        const QString first = fixture.filePath(QStringLiteral("parallel-%1-a.bin").arg(concurrency));
+        const QString second = fixture.filePath(QStringLiteral("parallel-%1-b.bin").arg(concurrency));
+        const QString smallTarget = fixture.filePath(QStringLiteral("parallel-%1-small.bin").arg(concurrency));
         QEventLoop loop;
         QTimer deadline;
         deadline.setSingleShot(true);
         QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
         int results = 0, batchResults = 0;
         bool batchSuccess = false;
+        QString firstFinished;
         QObject::connect(&downloads, &DownloadManager::downloadFinished, &downloads,
-                         [&results](const QString &, bool, const QString &) { ++results; });
+                         [&results, &firstFinished](const QString &name, bool, const QString &) {
+                             if (++results == 1) firstFinished = name;
+                         });
         QObject::connect(&downloads, &DownloadManager::allDownloadsFinished, &loop,
                          [&batchResults, &batchSuccess, &loop](bool ok) {
                              ++batchResults;
@@ -435,16 +441,20 @@ int runSegmentInstallChecks() {
                                VerifyMode::SizeAndSha1);
         downloads.downloadFile(url(QStringLiteral("/file")).toString(), second, bodySha1, body.size(),
                                VerifyMode::SizeAndSha1);
+        downloads.downloadFile(url(QStringLiteral("/small")).toString(), smallTarget, smallSha1, small.size(),
+                               VerifyMode::SizeAndSha1);
         downloads.endBatch();
         loop.exec();
         const auto stats = downloads.stats();
-        expect(deadline.isActive() && read(first) == body && read(second) == body,
-               "two concurrent segmented install downloads both complete");
-        expect(probes == 2 && parts == 8 && full == 0,
+        expect(deadline.isActive() && read(first) == body && read(second) == body && read(smallTarget) == small,
+               "both segmented install downloads and the small file complete");
+        expect(probes == 2 && parts == 8 && full == 1,
                "two segmented jobs each get their own probe and four ranges");
-        expect(results == 2 && batchResults == 1 && batchSuccess,
-               "a batch with two segmented jobs emits two file results and one batch result");
-        expect(stats.total == 2 && stats.done == 2 && stats.failed == 0,
+        expect(firstFinished == QFileInfo(smallTarget).fileName(),
+               "a small file can finish while large files are waiting for ranges");
+        expect(results == 3 && batchResults == 1 && batchSuccess,
+               "the batch emits three file results and one batch result");
+        expect(stats.total == 3 && stats.done == 3 && stats.failed == 0,
                "two segmented jobs keep total/done/failed consistent");
     }
 

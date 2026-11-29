@@ -109,12 +109,12 @@ int runLoaderInstallLive(QCoreApplication &app, const QString &sandbox,
     if (!finished) {
         // 超时兜底：卡住时也要退出来，不然是个永远不返回的验证。
         //
-        // NOTE: 这个数**必须**比产品自己的硬超时（VersionManager 里那个 30 分钟）长。
+        // NOTE: 这个数**必须**比产品自己的硬超时（VersionManager 里那个 10 分钟）长。
         // 短于它的话会出现"产品还在正常跑，验证先放弃了"——Forge 40.3.0 在 1.18.2 上
-        // 装一次，光从 creeperhost 那个镜像下十几个库就超过 300 秒。留 35 分钟：比产品
-        // 的 30 分钟多 5 分钟，这样"真卡住了"报出来的是产品那句中文（带它最后的输出），
+        // 装一次，光从 creeperhost 那个镜像下十几个库就超过 300 秒。留 15 分钟：比产品
+        // 的 10 分钟多 5 分钟，这样"真卡住了"报出来的是产品那句中文（带它最后的输出），
         // 而不是这里一句光秃秃的"超时"。
-        constexpr int kLiveWaitMs = 35 * 60 * 1000;
+        constexpr int kLiveWaitMs = 15 * 60 * 1000;
         QTimer::singleShot(kLiveWaitMs, &loop, [&] {
             out() << "  超时 " << kLiveWaitMs << " ms，结束等待（产品自己那条硬超时早该报了）\n";
             out().flush();

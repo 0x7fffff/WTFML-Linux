@@ -354,6 +354,11 @@ public:
         column->addLayout(titleRow);
 
         // ---------- 第二行：小字（"已下载 12 / 40  文件名"；收了尾的写原因 / 结局） ----------
+        // 取消后 `item.detail` 仍是取消前最后一句进度；左侧列表写“已取消”，
+        // 右侧详情继续用原 detail / 步骤，让用户能看见是在哪一步取消的。
+        const QString rowDetail = item.state == TaskCenter::State::Cancelled
+                                      ? QCoreApplication::translate("TaskCenterPanel", "已取消。")
+                                      : item.detail;
         if (active && (item.transfer || !item.detail.isEmpty())) {
             // 进行中的说明一直在变（阶段说明 / 计数 + 文件名 / 长短不一的句子）：固定占两行高，
             // 原文里的换行照样换行，放不下第二行末尾省略号、全文进悬停提示（TwoLineTitle 管）。
@@ -368,15 +373,15 @@ public:
             Theme::tabularDigits(detail);
             detail->setFixedHeight(2 * detail->fontMetrics().lineSpacing());
             column->addWidget(detail);
-        } else if (!item.detail.isEmpty()) {
+        } else if (!rowDetail.isEmpty()) {
             // 已结束的说明不会再变：保持最多折三行的预览。
-            auto *detail = new QLabel(item.detail.section(QLatin1Char('\n'), 0, 0), this);
+            auto *detail = new QLabel(rowDetail.section(QLatin1Char('\n'), 0, 0), this);
             detail->setObjectName(MainWindowUI::taskCenterPanelRowDetailName(index));
             detail->setTextFormat(Qt::PlainText);
             detail->setAlignment(Qt::AlignLeft | Qt::AlignTop);
             detail->setWordWrap(true);
             detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            detail->setToolTip(item.detail);
+            detail->setToolTip(rowDetail);
             applyMutedFont(detail, -1);
             Theme::tabularDigits(detail);
             detail->setMaximumHeight(3 * detail->fontMetrics().lineSpacing());
@@ -433,6 +438,16 @@ public:
                 applyMutedFont(step, -1);
                 column->addWidget(step);
             }
+        }
+
+        // 文字和进度条只负责显示：让它们不接鼠标，点击直接落到整行；
+        // 同时保留事件过滤器，覆盖 sendEvent / 样式自行接走 press 的情况。
+        // 取消按钮、拖动柄跳过。
+        for (QWidget *child : findChildren<QWidget *>()) {
+            if (qobject_cast<QPushButton *>(child) || dynamic_cast<TaskDragHandle *>(child)) continue;
+            child->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            child->setCursor(Qt::PointingHandCursor);
+            child->installEventFilter(this);
         }
     }
 
@@ -508,6 +523,22 @@ protected:
             return;
         }
         QWidget::mousePressEvent(event);
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // 标题 / 说明 / 进度条都是行的子控件。QProgressBar 和部分 QLabel 会先把
+        // press 接走，用户点在进度条上就“点不进去”。统一转成整行点击；
+        // 取消按钮、拖动柄保留自己的行为。
+        if (event->type() == QEvent::MouseButtonPress && m_onActivate &&
+            !qobject_cast<QPushButton *>(watched) && !dynamic_cast<TaskDragHandle *>(watched)) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                mouse->accept();
+                m_onActivate();
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
     }
 
 private:

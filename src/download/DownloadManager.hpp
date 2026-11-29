@@ -380,9 +380,7 @@ public:
     /// 撞上它的 10 次/分钟，和这条闸无关（429 冷却另有处理）。
     static constexpr int kMaxConcurrentPerHost = 24;
 
-    /// 同时最多几个作业走安全分段（每个作业内部固定 4 路）。上限只是别让几十个大文件
-    /// 一起抢带宽/连接；满了的作业**不排队等待**，当场按普通单连接下载发出去，避免
-    /// 队头的大文件把后面几千个小文件卡住。
+    /// 同时最多几个作业走安全分段。每个作业内部固定 4 路，较大的文件等待名额时小文件可先发。
     static constexpr int kMinSegmentedJobs = 2;
     static constexpr int kMaxSegmentedJobs = 6;
     static int maxSegmentedJobsFor(int concurrency) {

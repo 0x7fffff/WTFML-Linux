@@ -72,8 +72,9 @@ inline const QString kDisplayNameField = QStringLiteral("name");
 inline QString newInstanceId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 
 /// Forge / NeoForge 的安装器那个 Java 进程最多跑多久。**不是**"失败得快一点"，
-/// 是"别让界面永远停在忙态"（那个进程不结束，界面就一直禁着按钮）。
-constexpr int kInstallerTimeoutMs = 30 * 60 * 1000;
+/// 是"别让界面永远停在忙态"（那个进程不结束，界面就一直禁着按钮）。10 分钟够一次
+/// 正常安装；超时后会先切另一条下载源重试一次，再结束。
+constexpr int kInstallerTimeoutMs = 10 * 60 * 1000;
 
 /// 探 `--help` 那一次最多等多久。它本该打一段帮助就退出（实测两个安装器都在 1 秒内回来），
 /// 所以给得短：探不出来就按"宁可信其有"往下走，不能为它耽误真正的安装。
@@ -86,14 +87,17 @@ constexpr int kInstallerProbeTimeoutMs = 60 * 1000;
 /// 折中是：一行都不逐条转，但每 20 秒报一次"还在跑 + 它最后打的那一行"。
 constexpr int kInstallerHeartbeatSeconds = 20;
 
-/// 安装器连续这么久**一个字节都没往外打**，就当它卡在一条死连接上了：杀掉重起一次。
+/// 安装器连续这么久**一个字节都没往外打**，就当它卡在一条死连接上了：先换源重试一次。
 ///
 /// 依据：Forge 1.20.1 / 47.4.0 的安装器在 `DOWNLOAD_MOJMAPS`
 /// 那一步一声不吭停了 580 秒（最后一行永远是 `Skip: false`），而同一个映射地址用 curl
 /// 4.5 秒就拿完 —— Java 那边是一条既不超时也不报错的死连接（`setTransferTimeout` 那套
 /// 只管我们自己的 QNetworkReply，管不到安装器内部的 HttpURLConnection）。安装器每下一次
-/// 库、每跑一个 processor 都会先打一行，所以静默三分钟是"卡住"而不是"在慢慢算"。
-constexpr int kInstallerStallTimeoutMs = 3 * 60 * 1000;
+/// 库、每跑一个 processor 都会先打一行；90 秒没有动静时先切源，而不是让界面干等三分钟。
+constexpr int kInstallerStallTimeoutMs = 90 * 1000;
+
+/// NeoForge 的依赖预取批次与每次安装器尝试各有一个截止时间。
+constexpr int kNeoForgeAttemptTimeoutMs = 60 * 1000;
 
 /// 安装器输出的尾巴留多少字节。失败时要报"卡在哪一行"，但没必要把几万行都攥在内存里。
 constexpr int kInstallerOutputKeepBytes = 64 * 1024;
