@@ -1,5 +1,7 @@
 #include "PresetController.hpp"
 #include "PresetEditorPage.hpp"
+#include "download/ResourceCatalog.hpp"
+#include "download/ResourceStore.hpp"
 #include "manage/ModpackExport.hpp"
 #include "manage/VersionManager.hpp"
 #include "presets/GenericFiles.hpp"
@@ -78,6 +80,15 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
                                 ref.required});
             }
             return choices;
+        });
+        editor->setModIconProvider([](const PresetModEditor::Entry &entry) {
+            ResourceCatalog::Hit hit;
+            hit.projectId = entry.projectId;
+            hit.source = entry.platform == QStringLiteral("curseforge")
+                             ? ResourceCatalog::Source::CurseForge
+                             : ResourceCatalog::Source::Modrinth;
+            const QString path = ResourceStore::iconCachePath(hit.iconCacheId());
+            return QFileInfo::exists(path) ? path : QString();
         });
     }
     editor->saveRequested = [this](bool draft) { saveEditor(draft); };

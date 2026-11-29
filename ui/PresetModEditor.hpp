@@ -13,7 +13,8 @@ public:
         bool required = true;
     };
     explicit PresetModEditor(const QList<Entry> &entries, QWidget *parent = nullptr,
-                             std::function<QList<Entry>()> installedProvider = {});
+                             std::function<QList<Entry>()> installedProvider = {},
+                             std::function<QString(const Entry &)> iconProvider = {});
     QList<Entry> entries() const;
 private:
     void append(const Entry &entry);
@@ -25,4 +26,5 @@ private:
     QLabel *m_problem;
     QCheckBox *m_onlyUnknown = nullptr;
     std::function<QList<Entry>()> m_installedProvider;
+    std::function<QString(const Entry &)> m_iconProvider;
 };

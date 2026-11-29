@@ -71,6 +71,20 @@ const auto skinRows = {
     Pair{"modelPart_left_pants_leg", "modelPart_right_pants_leg"}, Pair{"modelPart_hat", "mainHand"},
 };
 
+class PlainOptionsItemDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option,
+                         const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        // 这是表单，不是可选择列表：单元格永远按普通文字画，选中/悬停都不换底。
+        option->state &= ~(QStyle::State_Selected | QStyle::State_MouseOver |
+                           QStyle::State_HasFocus);
+    }
+};
+
 class PairedOptionsTable final : public QTableWidget {
 public:
     explicit PairedOptionsTable(QWidget *parent) : QTableWidget(0, 4, parent) {
@@ -79,6 +93,12 @@ public:
         setSelectionMode(QAbstractItemView::NoSelection);
         setMouseTracking(false);
         setFocusPolicy(Qt::NoFocus);
+        setItemDelegate(new PlainOptionsItemDelegate(this));
+        // 样式表这一层也把选中/悬停的格子底清掉：PE_PanelItemViewItem 是视图在代理
+        // 之前画的，单靠代理清 state 管不到那一笔。
+        setStyleSheet(QStringLiteral(
+            "QTableWidget { selection-background-color: transparent; }"
+            "QTableWidget::item:selected, QTableWidget::item:hover { background: transparent; }"));
     }
 
     void fitLabels(int viewportWidth) {

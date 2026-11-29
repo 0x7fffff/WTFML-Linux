@@ -36,6 +36,8 @@ class PresetEditorPage final : public QDialog {
     void setOverviewExtra(QWidget *widget);
     /// 「从实例选择」模组时的候选项提供者。
     void setInstalledModProvider(std::function<QList<PresetModEditor::Entry>()> provider);
+    /// 按平台 + 项目 ID 给真实图标路径（本地缓存）；返回空则不画图标。
+    void setModIconProvider(std::function<QString(const PresetModEditor::Entry &)> provider);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -50,6 +52,7 @@ class PresetEditorPage final : public QDialog {
     QLabel *m_iconPreview = nullptr;
     QWidget *m_overviewExtra = nullptr;
     std::function<QList<PresetModEditor::Entry>()> m_installedModProvider;
+    std::function<QString(const PresetModEditor::Entry &)> m_modIconProvider;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;

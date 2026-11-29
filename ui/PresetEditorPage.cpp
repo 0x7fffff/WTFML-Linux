@@ -217,6 +217,12 @@ void PresetEditorPage::setInstalledModProvider(
     if (m_mods != nullptr) setDocument(document());
 }
 
+void PresetEditorPage::setModIconProvider(
+    std::function<QString(const PresetModEditor::Entry &)> provider) {
+    m_modIconProvider = std::move(provider);
+    if (m_mods != nullptr) setDocument(document());
+}
+
 void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     // 概览页每次重建都会删掉旧页；先把外部内容摘出来，免得跟着旧页一起析构。
     if (m_overviewExtra != nullptr && m_overviewExtra->parentWidget() != this) {
@@ -245,17 +251,22 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     m_icon = new QLineEdit(state.value("icon").toString(), overview);
     m_icon->setReadOnly(true);
     m_icon->setObjectName("presetEditorIcon");
+    m_icon->hide();
     InputSizing::longValue(m_icon, "只读：图标文件路径，旁边是「选择图片」");  // i18n-ignore
-    iconRow->addWidget(m_icon, 1);
+    iconRow->addSpacing(8);
     auto *choose = new QPushButton(QCoreApplication::translate("PresetEditorPage", "选择图片"), overview);
     Theme::markButton(choose, Theme::ButtonKind::Neutral);
-    iconRow->addWidget(choose);
+    iconRow->addWidget(choose, 0, Qt::AlignVCenter);
+    iconRow->addStretch(1);
     layout->addLayout(iconRow);
     const auto updateIconPreview = [this] {
         if (m_iconPreview == nullptr) return;
         const QPixmap pixmap(m_icon->text());
         if (pixmap.isNull()) {
-            m_iconPreview->setPixmap(VersionIcons::isoBlock(0, m_iconPreview->width()));
+            // 没选自定义图标时，预览跟页头同一个默认封面（按预设 id 取那一档），
+            // 不再拿固定 0 号方块，避免页头黄、预览绿。
+            const int kind = VersionIcons::isoBlockKindFor(m_base.value("id").toString());
+            m_iconPreview->setPixmap(VersionIcons::isoBlock(kind, m_iconPreview->width()));
             return;
         }
         m_iconPreview->setPixmap(pixmap.scaled(m_iconPreview->size(), Qt::KeepAspectRatio,
@@ -338,7 +349,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
                      r.value("name").toString(), r.value("gameVersion").toString(),
                      r.value("loader").toString(), r.value("required").toBool(true)});
     }
-    m_mods = new PresetModEditor(refs, m_pages, m_installedModProvider);
+    m_mods = new PresetModEditor(refs, m_pages, m_installedModProvider, m_modIconProvider);
     embed(m_mods);
     m_pages->addWidget(m_mods);
     for (const auto &part : QStringList{"resourcePacks", "dataPacks", "shaderPacks"}) {
