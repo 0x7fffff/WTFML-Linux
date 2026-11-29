@@ -135,6 +135,10 @@ constexpr int pressDepthPercent() { return 12; }
 bool enabled();
 /// 仅用于测试与验收截图跳到终态；产品流程始终保持开启。
 void setEnabled(bool on);
+/// 只给测试：开启后按 `stepMs()` 采样的动画不再按真实时间走，改由 `advanceForTest(ms)` 推进
+/// （每推一次按新时间 `setCurrentTime` 采一帧，并让段尾接力落地）。关掉时清空登记。
+void setManualClockForTest(bool on);
+void advanceForTest(int ms);
 
 /// 给整个应用装上"按下按钮"那个事件过滤器。**幂等**（`Theme::apply()` 会被调好几次，
 /// 这里也一样可能被调好几次）。`src/main.cpp` 调它一次，验证工程不调（它们不要动效）。
