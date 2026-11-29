@@ -499,8 +499,19 @@ void AuthManager::finishLoginWithToken(const QJsonObject &tokenData, quint64 gen
         chained = runMinecraftChain(microsoftToken, &failure);
     }
     if (generation != m_loginGeneration) {
-        // 链在走的时候这一轮被取消了：链上已经发出去的请求收不回来，但这一趟的结果
-        // 不再往外交（见 cancelLogin()）。
+        // 链在走的时候这一轮被取消了（取消那个条件是在内嵌事件循环里排进来的，所以链
+        // 跑完了才知道）。链上已经发出去的请求收不回来，可**盘不能停在半路**：
+        // adoptMicrosoftToken() 已经把微软槽换成新账号的、minecraft 槽清空，链又把
+        // minecraft 槽写上了 —— 而这次登录一个信号都没发。照 finishLoginFailure() 那一套
+        // 把它退回"没登录"：两个槽都清掉（上一个账号的凭据在列表里，切回来一键的事），
+        // 内存跟着盘走。**一个信号都不发** —— 取消之后不许再冒出一句成功或失败。
+        TokenStore::clear(TokenStore::microsoftKey());
+        TokenStore::clear(TokenStore::minecraftKey());
+        m_microsoftTokenOverwritten = false;
+        resetLoginAttempt();
+        if (!AccountStore::isOffline(AccountStore::activeUuid())) {
+            reloadStoredAccount();
+        }
         return;
     }
     if (!chained) {
