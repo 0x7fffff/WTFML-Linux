@@ -61,7 +61,8 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return;
     }
     auto *editor = new PresetEditorPage(state, embedded ? m_page.data() : nullptr,
-        embedded ? PresetEditorPage::Presentation::Embedded : PresetEditorPage::Presentation::FullPage);
+        embedded ? PresetEditorPage::Presentation::Embedded : PresetEditorPage::Presentation::FullPage,
+        embedded && section == 0);
     editor->saveRequested = [this](bool draft) { saveEditor(draft); };
     editor->backRequested = [this] { leaveEditor(); };
     editor->confirmReset = [this](const QString &text) {

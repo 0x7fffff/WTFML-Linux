@@ -31,38 +31,38 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
     const QString type = schema.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("string")) {
         if (!value.isString()) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 必须是字符串。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是字符串。").arg(path);
             return false;
         }
         const int maxLength = schema.value(QStringLiteral("maxLength")).toInt(-1);
         if (maxLength >= 0 && value.toString().size() > maxLength) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 超过允许的最大长度。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 超过允许的最大长度。").arg(path);
             return false;
         }
     } else if (type == QStringLiteral("integer") || type == QStringLiteral("number")) {
         if (!value.isDouble()) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 必须是数字。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是数字。").arg(path);
             return false;
         }
         if (type == QStringLiteral("integer") && value.toDouble() != double(value.toInt())) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 必须是整数。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是整数。").arg(path);
             return false;
         }
         const int maximum = schema.value(QStringLiteral("maximum")).toInt(-1);
         if (maximum >= 0 && value.toDouble() > maximum) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 超过允许的最大值。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 超过允许的最大值。").arg(path);
             return false;
         }
     } else if (type == QStringLiteral("array")) {
         if (!value.isArray()) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 必须是数组。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是数组。").arg(path);
             return false;
         }
         const QJsonArray array = value.toArray();
         const int maxItems = schema.value(QStringLiteral("maxItems")).toInt(-1);
         if (maxItems >= 0 && array.size() > maxItems) {
             if (problem != nullptr) {
-                *problem = QStringLiteral("%1 最多 %2 项，实际 %3 项。")
+                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 最多 %2 项，实际 %3 项。")
                                .arg(path)
                                .arg(maxItems)
                                .arg(array.size());
@@ -72,7 +72,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         const int minItems = schema.value(QStringLiteral("minItems")).toInt(-1);
         if (minItems >= 0 && array.size() < minItems) {
             if (problem != nullptr) {
-                *problem = QStringLiteral("%1 至少需要 %2 项，实际 %3 项。")
+                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 至少需要 %2 项，实际 %3 项。")
                                .arg(path)
                                .arg(minItems)
                                .arg(array.size());
@@ -90,7 +90,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         }
     } else if (type == QStringLiteral("object")) {
         if (!value.isObject()) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 必须是对象。").arg(path);
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentToolRegistry", "%1 必须是对象。").arg(path);
             return false;
         }
         const QJsonObject object = value.toObject();
@@ -98,7 +98,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         for (const QJsonValue &required : schema.value(QStringLiteral("required")).toArray()) {
             if (!object.contains(required.toString())) {
                 if (problem != nullptr) {
-                    *problem = QStringLiteral("%1 缺少必需字段 %2。")
+                    *problem = QCoreApplication::translate("AgentToolRegistry", "%1 缺少必需字段 %2。")
                                    .arg(path, required.toString());
                 }
                 return false;
@@ -109,7 +109,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (!properties.contains(it.key())) {
                 if (!allowAdditional) {
                     if (problem != nullptr) {
-                        *problem = QStringLiteral("%1 里有未知字段 %2（该工具不接受这个参数）。")
+                        *problem = QCoreApplication::translate("AgentToolRegistry", "%1 里有未知字段 %2（该工具不接受这个参数）。")
                                        .arg(path, it.key());
                     }
                     return false;
@@ -132,7 +132,7 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (problem != nullptr) {
                 QStringList names;
                 for (const QJsonValue &candidate : allowed) names.append(candidate.toVariant().toString());
-                *problem = QStringLiteral("%1 只接受这几个值之一：%2。")
+                *problem = QCoreApplication::translate("AgentToolRegistry", "%1 只接受这几个值之一：%2。")
                                .arg(path, names.join(QStringLiteral(", ")));
             }
             return false;
@@ -158,7 +158,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     QList<AgentToolSpec> list;
     list.append(AgentToolSpec{
         QStringLiteral("fs.list"), QCoreApplication::translate("AgentToolRegistry", "查看目录概况"),
-        QStringLiteral("只返回锁定实例内的目录元数据（数量/大小），不返回文件名。"),
+        QStringLiteral("只返回锁定实例内的目录元数据（数量/大小），不返回文件名。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -166,7 +166,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maxLength"), 1024}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.listNames"), QCoreApplication::translate("AgentToolRegistry", "查看完整文件名"),
-        QStringLiteral("返回目录内完整文件名；每次都需要用户确认，截断到 2000 项。"),
+        QStringLiteral("返回目录内完整文件名；每次都需要用户确认，截断到 2000 项。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -177,7 +177,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maximum"), 2000}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.read"), QCoreApplication::translate("AgentToolRegistry", "读取文本文件"),
-        QStringLiteral("读取锁定实例内的文本；默认 256 KB，最大 1 MB；二进制拒绝。"),
+        QStringLiteral("读取锁定实例内的文本；默认 256 KB，最大 1 MB；二进制拒绝。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -188,8 +188,8 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maximum"), 1048576}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.write"), QCoreApplication::translate("AgentToolRegistry", "写入文本配置"),
-        QStringLiteral("只允许 config/**、defaultconfigs/**、options.txt；必须带旧内容哈希与身份 token；"
-                       "每次审批，写前备份，原子写，写后校验。"),
+        QStringLiteral("只允许 config/**、defaultconfigs/**、options.txt；必须带旧内容哈希与身份 token；"  // i18n-ignore
+                       "每次审批，写前备份，原子写，写后校验。"),  // i18n-ignore
         AgentRisk::Write,
         objectSchema({QStringLiteral("path"), QStringLiteral("content")},
                      {{QStringLiteral("path"),
@@ -209,7 +209,7 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maxLength"), 80}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("artifact.read"), QCoreApplication::translate("AgentToolRegistry", "读取模型 artifact"),
-        QStringLiteral("只读本会话模型可读 artifact；每次重新脱敏；本地原始存档不可读。"),
+        QStringLiteral("只读本会话模型可读 artifact；每次重新脱敏；本地原始存档不可读。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("artifactId")},
                      {{QStringLiteral("artifactId"),

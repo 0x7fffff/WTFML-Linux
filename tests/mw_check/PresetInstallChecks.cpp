@@ -1019,9 +1019,8 @@ int runPresetInstallChecks() {
         check(enableGame && !enableGame->isChecked() && !enableGame->isEnabled(),
               "legacy presets without game data keep the empty group grayed out");
         const auto disabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
-        check(disabled.ok && disabled.manifest.sections.isEmpty() &&
-                  !disabled.manifest.editorState.value("sections").toArray().isEmpty(),
-              "an empty group is excluded from application and retains its editable values");
+        check(!disabled.ok && !disabled.problem.isEmpty(),
+              "an empty preset cannot be saved while every part is grayed out");
     }
     const QString preview = qEnvironmentVariable("WTFML_PRESET_PREVIEW_DIR");
     if (!preview.isEmpty()) {
