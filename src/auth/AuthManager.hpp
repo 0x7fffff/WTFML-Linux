@@ -13,10 +13,9 @@
 #include <QString>
 #include <QUrl>
 
-class QTcpServer;
-class QTcpSocket;
 class QTimer;
 class QNetworkAccessManager;
+class QNetworkReply;
 
 class AuthManager : public QObject {
     Q_OBJECT
@@ -33,11 +32,19 @@ public:
     /// 测试用端点覆盖（与 SkinApi::setBaseUrlOverride 同形）：空串表示使用官方地址。
     struct EndpointOverrides {
         QString oauthTokenUrl;
+        QString oauthDeviceCodeUrl;
         QString xboxLiveAuthUrl;
         QString xstsAuthUrl;
         QString minecraftLoginUrl;
         QString minecraftProfileUrl;
         QString clientId;
+        /// 测试用：设备代码的轮询基准间隔（毫秒）。<= 0 表示按服务端给的 `interval` 秒算。
+        ///
+        /// NOTE: 真的按 5 秒轮询的话，一轮"等代码 → 成功"的用例要跑好几秒；这里压到毫秒
+        /// 只是给验证工程开口子，产品路径永远读服务端那个值。
+        int deviceCodePollIntervalMs = -1;
+        /// 测试用：`slow_down` 之后间隔加多少毫秒。<= 0 表示按 RFC 8628 的 5 秒。
+        int deviceCodeSlowDownStepMs = -1;
     };
 
     /**
@@ -47,27 +54,38 @@ public:
     explicit AuthManager(QObject *parent = nullptr);
 
     /**
-     * @brief 启动微软登录流：起回调服务器，再把浏览器打开到登录页。
-     * @return 回调服务器起得来、浏览器也打开成功时才返回 true；已经有一个流程在走时返回
-     * false（见 loginInFlight()），**这种 false 不发信号**。
+     * @brief 启动微软登录：向设备代码端点申请一组用户代码，发出 deviceCodeReady()，
+     * 随后按 RFC 8628 的节奏轮询令牌端点。
+     * @return 代码拿到、流程开了头返回 true。配置缺失、申请代码失败、或者调用方在
+     * deviceCodeReady() 里当场取消（浏览器打不开就是那条路）都返回 false ——
+     * 那几条路都会先发一次 loginFailed()。
      *
-     * NOTE: 返回 true 只代表**流程开了头**：登录真正成功还是失败是异步的，靠下面那三个
-     * 信号。配置、监听或浏览器失败时都会先发一次 loginFailed() —— 也就是说调用方
-     * 不需要自己处理失败，**更不要**在那边再写一句日志当提示（那就成了两份说法）。
+     * NOTE: 登录进行中再调一次会**先把旧的一轮停掉**：旧 device_code 当场作废，它的轮询
+     * 一个请求都不会再发出去，也不发任何信号；然后按新的一轮走。
      */
     bool loginMicrosoft();
 
-    /// 空串表示已配置；只检查构建配置，不连接网络或打开浏览器。
+    /**
+     * @brief 取消正在走的那一轮登录：停掉轮询、丢掉 device_code。
+     * 之后不再发任何请求，也不再发 loginSucceeded() / loginFailed()。
+     *
+     * NOTE: 重复调用、没在登录时调用都安全。
+     * NOTE: 如果此刻令牌已经到手、正在走 Xbox/Minecraft 那条**同步**链，链上已经发出去的
+     * 请求收不回来；这一趟的结果在收尾时被丢掉，不对外发信号。
+     */
+    void cancelLogin();
+
+    /// 空串表示已配置；只检查构建配置，不连接网络、不打开浏览器。
     static QString loginConfigurationError();
 
     /**
-     * @brief 登录流程是不是正在走（点了按钮、浏览器那头还没回来）。
+     * @brief 登录流程是不是正在走（点了按钮、用户代码还没换成令牌）。
      * @return 是则 true.
      *
      * NOTE: 界面拿它决定登录按钮的样子（灰掉 +「正在登录…」），**不自己再存一个副本** ——
      * 两边各存一个就会出现"按钮说在登录、实际早就不等了"这种状态。
-     * 它由超时兜底（kLoginTimeoutMinutes）：用户点了登录就去干别的、把浏览器关了，
-     * 按钮不能永远灰着 —— 到点会发一次 loginFailed() 说明超时了。
+     * 它由设备代码自己的有效期兜底：代码过期（或用户拒绝、账号被拦）时这一趟会发一次
+     * loginFailed()，按钮不会永远灰着。
      */
     bool loginInFlight() const;
 
@@ -96,7 +114,7 @@ public:
     static RefreshFailureKind classifyRefreshFailure(int status, const QString &networkError,
                                                      const QString &oauthError = QString());
 
-    /// 测试专用：把令牌刷新链的地址与客户端 ID 指到本机模拟服务端（默认全部为空 = 官方配置）。
+    /// 测试专用：把登录链、设备代码与令牌端点指到本机模拟服务端（默认全部为空 = 官方配置）。
     static void setEndpointOverridesForTest(const EndpointOverrides &overrides);
 
     /// 盘上那张 Minecraft 令牌**离到期还有多少秒**。
@@ -224,35 +242,54 @@ public:
                                   const QString &what);
 
 signals:
-    // NOTE: 三个信号在 MainWindow 里都接上了：登录失败不能只在浏览器那个页面里
-    // 看得见，启动器界面上也得有反应。
+    // NOTE: 这几条在 MainWindow 里都接上了：登录失败不能只写进日志，启动器界面上也得有反应。
     // loginFailed 的正文是**给用户看的**，接收方要拿它弹窗（产品约定：挡住操作的
     // 错误必须弹窗，不能只写日志）。
     void loginStarted();
+    /// 用户代码拿到了。接收方要把它摆给用户（复制到剪贴板）并打开 verificationUri 那个
+    /// 验证页。@param expiresInSecs 这组代码还能用多少秒。
+    void deviceCodeReady(const QString &userCode, const QUrl &verificationUri, int expiresInSecs);
     void loginSucceeded(const QString &playerName);
     void loginFailed(const QString &errorMessage);
     /// 某个账号的「需要重新登录」标记变了（打上或清掉）。账号页据此刷新列表。
     void needsReloginChanged();
 
-private slots:
-    void handleNewConnection();
-
 private:
-    /// 回调套接字上**已经把 HTTP 请求头收全**之后才进来。
-    ///
-    /// NOTE: 拆出来是因为 `handleNewConnection()` 不再阻塞等字节（见那里的说明）：
-    /// 它只负责收，收全了才交给这里走令牌链。解析失败的分支自己断开连接。
-    void processCallbackRequest(QTcpSocket *socket, const QByteArray &requestData);
-
     /// 改账号列表里的「需要重新登录」标记；标记真的变了才发 needsReloginChanged()。
     void persistNeedsRelogin(const QString &uuid, bool required);
 
-    QUrl buildAuthUrl() const;
+    /// 把一轮登录的临时状态收干净：停轮询、丢掉 device_code、复位忙态。
+    /// **不发任何信号** —— 成功和失败两条收尾各自决定说什么。
     void resetLoginAttempt();
 
-    /// 授权码 → 微软令牌。成功时把微软那份落盘，并把新的 access_token 交给 *accessToken。
-    bool exchangeAuthorizationCode(const QString &code, QString *accessToken,
-                                   QString *errorMessage);
+    /// 停掉轮询定时器，并放弃手里那一发还没回来的轮询请求。
+    void stopPolling();
+
+    /// 安排下一次轮询（单次定时器，不阻塞线程）。
+    void schedulePoll(int delayMs);
+
+    /// 往令牌端点发一发设备代码轮询。
+    void pollDeviceToken();
+
+    /// 轮询答复回来之后的全部判断：pending / slow_down / 拒绝 / 过期 / 成功 / 网络错误。
+    void handlePollReply(QNetworkReply *reply, quint64 generation);
+
+    /// 网络错误或认不出来的答复：连续 3 次以内退避重试，超过就把 reason 拼进定稿那句话。
+    void retryDeviceCodePoll(const QString &reason);
+
+    /// 轮询拿到了令牌：落盘，然后走 Xbox → XSTS → Minecraft 那条链，最后发结果。
+    void finishLoginWithToken(const QJsonObject &tokenData, quint64 generation);
+
+    /// 这一趟登录的失败收尾（清换人留下的微软槽、把内存退回与盘一致、发 loginFailed()）。
+    void finishLoginFailure(const QString &failureMessage);
+
+    /// 微软令牌响应 → 落盘。成功时把 access_token 交给 *accessToken。
+    ///
+    /// 设备代码这一版和原来回调那一版**这一段是同一个做法**：覆盖微软槽之前先把当前账号
+    /// 收进列表（凭据留一份），再把 minecraft 槽清掉（两个槽不再可能错配），然后写微软槽。
+    bool adoptMicrosoftToken(const QJsonObject &tokenData, QString *accessToken,
+                             QString *errorMessage);
+
     /// 微软令牌过期时用 refresh_token 换一份新的。写回盘上时保住旧的 refresh_token
     /// （响应里没带新的那种情况）。**不会**顺手把 Minecraft 那条链也走一遍。
     bool requestMicrosoftTokenRefresh(const QString &refreshToken, QString *accessToken,
@@ -265,7 +302,7 @@ private:
     /// （半截的登录状态比没登录更难查）。
     ///
     /// NOTE: 这条链**不清**微软那份令牌：refresh_token / access_token 在链之前就已经落盘
-    /// （见 exchangeAuthorizationCode()，同文件实现里那段 NOTE 也记着）。它单独用不了
+    /// （见 adoptMicrosoftToken()，同文件实现里那段 NOTE 也记着）。它单独用不了
     /// （是"下次续期用的凭据"、不是"已登录"），但盘上确实有它。
     bool runMinecraftChain(const QString &microsoftAccessToken, QString *errorMessage,
                            const QString &expectedActiveUuid = QString(),
@@ -296,28 +333,35 @@ private:
     // NOTE: refresh_token **不在这里存一份** —— 刷新时直接用 loadMicrosoftTokenData() 从盘上
     // 读（见 refreshMinecraftToken()），多一个成员就是多一份会和盘上失配的副本。
     QDateTime m_tokenExpiry;  // 比 expires_in 提前 30 秒到期，见 applyMinecraftTokenData()
-    QString m_codeVerifier;
-    /// 当前 OAuth 请求的一次性关联值；回调必须逐字匹配，完成后立即清空。
-    QString m_oauthState;
-    /// 绑定回环端口后确定的完整 URI，授权与换取令牌共用。
-    QUrl m_oauthRedirectUri;
-    QTcpServer *m_callbackServer;
     QNetworkAccessManager *m_networkManager;
-    // 登录流程在走：从 loginMicrosoft() 起，到回调处理完（或超时）为止。见 loginInFlight()。
+    // 设备代码流程的三个成员：手里那组代码、它的到期时刻、当前轮询间隔（毫秒）。
+    // NOTE: device_code 是**密钥材料**（拿着它就能把令牌换走），只在内存里活着、
+    // 取消或收尾时立刻清掉，也不进日志（登记进 SecretRedactor）。
+    QString m_deviceCode;
+    qint64 m_deviceCodeDeadlineMs = 0;
+    int m_pollIntervalMs = 0;
+    /// 连续多少次轮询没拿到有用的答复（网络错误或认不出来的错误）。见 retryDeviceCodePoll()。
+    int m_consecutivePollFailures = 0;
+    // 登录流程在走：从 loginMicrosoft() 起，到拿到令牌走完那条链、或失败、或取消为止。
+    // 见 loginInFlight()。
     bool m_loginInFlight = false;
-    // 只有 exchangeAuthorizationCode() 会把它点起来（不是 requestMicrosoftTokenRefresh() ——
+    // 令牌已经到手、正在走那条同步链。这一位挡的是"链走到一半又从外面开一轮登录"：
+    // 旧代码靠回调处理函数的同一个判据挡重入，回调没了之后这条链是唯一的阻塞段。
+    bool m_finishingLogin = false;
+    // 只有 adoptMicrosoftToken() 会把它点起来（不是 requestMicrosoftTokenRefresh() ——
     // 那条路刷新的是**同一个**账号的令牌，覆盖了也是它自己的，清掉等于把好好的凭据扔了）。
     // 用它把两种失败分开：**换了别人**的那种失败收尾时得把微软槽一起清掉，否则下一次启动
-    // 会拿这份"没头没尾"的凭据把登录悄悄补完，人不知鬼不觉地换成新账号（见 handleNewConnection()
-    // 里失败那一支的 NOTE）。登录开始时复位。
+    // 会拿这份"没头没尾"的凭据把登录悄悄补完，人不知鬼不觉地换成新账号（见
+    // finishLoginFailure() 里失败那一支的 NOTE）。登录开始时复位。
     bool m_microsoftTokenOverwritten = false;
-    // 超时兜底计时器（单次，懒创建）。它保证"浏览器那边再也不回来了"不会把界面卡在
-    // 「正在登录…」上 —— 到点关掉回调服务器、发一次 loginFailed()。
-    QTimer *m_loginTimeout = nullptr;
-    // 正在处理一次回调。浏览器会顺手来要 /favicon.ico，而处理真回调那条路上有网络请求
-    // （内嵌事件循环），favicon 那一下会**重入**到这里来 —— 它没有授权码，会当成"登录失败"
-    // 弹个窗，把好好的登录搅黄。这一位就是用来把重入的那次挡在外面的。
-    bool m_handlingCallback = false;
+    // 轮询的单次定时器（懒创建）。不阻塞线程：等用户去别处输代码的那段时间里，
+    // 事件循环照常转。
+    QTimer *m_pollTimer = nullptr;
+    // 还在路上的那一发轮询。取消时要能把它丢掉（见 stopPolling()）。
+    QNetworkReply *m_pollReply = nullptr;
+    // 第几轮登录。取消或重开都会 +1：答复回来时对不上号就直接丢掉，一句话都不说
+    // （abort 之后 still 可能已经排进事件队列，这是最后一道闸）。
+    quint64 m_loginGeneration = 0;
     RefreshFailureKind m_lastRefreshFailureKind = RefreshFailureKind::None;
     bool m_needsRelogin = false;
 };
