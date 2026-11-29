@@ -10530,6 +10530,22 @@ Minecraft：%2%3
             <source>保存包身份</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>没有需要补齐的文件，但安装尚未完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原因：导入时未记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原因：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>

@@ -10722,6 +10722,22 @@ Instance folder: %1</translation>
             <source>保存包身份</source>
             <translation>Save pack identity</translation>
         </message>
+        <message>
+            <source>没有需要补齐的文件，但安装尚未完成。</source>
+            <translation>No files need to be completed, but the installation is not finished.</translation>
+        </message>
+        <message>
+            <source>原因：导入时未记录。</source>
+            <translation>Reason: not recorded during import.</translation>
+        </message>
+        <message>
+            <source>原因：%1</source>
+            <translation>Reason: %1</translation>
+        </message>
+        <message>
+            <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
+            <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified are not downloaded again.</translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
