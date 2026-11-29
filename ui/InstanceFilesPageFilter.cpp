@@ -183,11 +183,11 @@ void InstanceFilesPage::fillStateButtons() {
         // 文字一律是「那些字 + (条数)」——**有没有依据这一层不在这儿管**：没查过更新的时候
         // 「可更新」这一颗整颗收着（见 stateFilterVisible() 里那段），屏幕上根本读不到这个
         // 数，所以不必也不该在这儿再分一种写法。
-        button->setText(stateFilterButtonText(filter, stateFilterCount(filter)));
         // 露不露：一条都没有的那一档收起来、不能筛更新的页上「可更新」那一颗不摆。
         // 判据只有 stateFilterVisible() 一处（见 .hpp 里那段）—— 别在这儿再判一遍。
         // 出现 / 消失 / 条数变宽都过渡（#183），旁边的搜索框跟着布局一起变，不是一下子跳。
-        Anim::fitWidth(button, stateFilterVisible(filter));
+        // 文字也交给它换：变宽时先让位再换字、变窄时先换字再收宽，任何一帧都不裁字。
+        Anim::fitWidth(button, stateFilterVisible(filter), stateFilterButtonText(filter, stateFilterCount(filter)));
         // 哪一颗亮着 = "现在筛的是哪一档"，唯一的判据是 m_stateFilter。
         // 挡信号：`setChecked` 在**同一组里**会把别的那几颗顶下去，而这一趟本来就要
         // 逐颗摆对；不挡的话"摆第一颗"会绕回 setStateFilter() → 又一次 rebuildRows()。

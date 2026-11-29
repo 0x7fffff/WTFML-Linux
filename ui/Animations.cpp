@@ -41,6 +41,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <memory>
 
 namespace {
 
@@ -1873,46 +1874,96 @@ void rowAppear(QWidget *row) {
                 [effect](qreal progress) { effect->setOpacity(progress); });
 }
 
-void fitWidth(QWidget *widget, bool visible) {
-    if (widget == nullptr) return;
-    static constexpr char kHint[] = "wtfmlFitWidthHint";
+void fitWidth(QAbstractButton *button, bool visible, const QString &text) {
+    if (button == nullptr) return;
     static constexpr char kGen[] = "wtfmlFitWidthGen";  // 非 0 = 有一发在跑；过期的回调凭它作废
-    const int target = visible ? widget->sizeHint().width() : 0;
-    const int lastHint = widget->property(kHint).toInt();
-    widget->setProperty(kHint, target);
-    const bool animating = widget->property(kGen).toInt() != 0;
-    const bool shown = !widget->isHidden();
-    if (!animating && shown == visible && (!visible || lastHint == target)) return;
+    static constexpr char kOpacity[] = "wtfmlFitWidthOpacity";  // 此刻的不透明度（测试读）
+    const bool animating = button->property(kGen).toInt() != 0;
+    const bool shown = !button->isHidden();
+    const QString oldText = button->text();
+    if (!animating && shown == visible && oldText == text) return;
+    button->setText(text);
+    const int target = visible ? button->sizeHint().width() : 0;
+    button->setText(oldText);
     static int generation = 0;
     const int gen = ++generation;
-    widget->setProperty(kGen, gen);
-    const auto settle = [gen](QWidget *w, bool on) {
+    button->setProperty(kGen, gen);
+    const auto settle = [gen, text](QAbstractButton *w, bool on) {
         if (w == nullptr || w->property(kGen).toInt() != gen) return;
         w->setProperty(kGen, 0);
+        w->setProperty(kOpacity, QVariant());
+        w->setText(text);
         w->setMinimumWidth(0);
         w->setMaximumWidth(QWIDGETSIZE_MAX);
         dropEffect(w);
         w->setVisible(on);
     };
-    QWidget *parent = widget->parentWidget();
-    AnimEffect *effect = enabled() && parent != nullptr && parent->isVisible() ? ensureEffect(widget) : nullptr;
+    QWidget *parent = button->parentWidget();
+    AnimEffect *effect = enabled() && parent != nullptr && parent->isVisible() ? ensureEffect(button) : nullptr;
     if (effect == nullptr) {
-        settle(widget, visible);
+        settle(button, visible);
         return;
     }
-    // 连点折返：从此刻的宽度与不透明度起步，不跳回起点。
-    const int fromWidth = shown ? widget->width() : 0;
-    const qreal fromOpacity = animating ? effect->opacity() : (shown ? 1.0 : 0.0);
-    effect->setOpacity(fromOpacity);
-    widget->setFixedWidth(fromWidth);
-    widget->show();
-    runProgress(effect, widget, 0.0, 1.0, visible ? expandMs() : collapseMs(), stepMs(),
-                [w = QPointer<QWidget>(widget), visible, settle]() { settle(w, visible); },
-                [w = QPointer<QWidget>(widget), effect, fromWidth, target, fromOpacity, visible, gen](qreal t) {
-                    if (w == nullptr || w->property(kGen).toInt() != gen) return;
-                    w->setFixedWidth(qRound(fromWidth + (target - fromWidth) * t));
-                    effect->setOpacity(fromOpacity + ((visible ? 1.0 : 0.0) - fromOpacity) * t);
-                });
+    // 规则「放大先让位、缩小先收字」：任何一帧都不出现被裁的字。
+    // 出现 = 透明着长宽度 → 宽度到位再淡入；消失 = 先淡出 → 再收宽度；只换条数 = 变宽先长宽再换字、
+    // 变窄先换字再收宽。连点折返从此刻的宽度与不透明度起步，不跳。
+    const int width = shown ? button->width() : 0;
+    const qreal opacity = !shown ? 0.0 : animating ? effect->opacity() : 1.0;
+    enum class Kind { Fade, Width, Text };
+    struct Step { Kind kind; qreal to; };
+    QList<Step> steps;
+    if (visible) {
+        if (!animating && shown && width != target) {
+            if (target > width) steps << Step{Kind::Width, qreal(target)} << Step{Kind::Text, 0};
+            else steps << Step{Kind::Text, 0} << Step{Kind::Width, qreal(target)};
+        } else if (width != target) {
+            if (opacity > 0.0) steps << Step{Kind::Fade, 0.0};
+            steps << Step{Kind::Text, 0} << Step{Kind::Width, qreal(target)} << Step{Kind::Fade, 1.0};
+        } else {
+            steps << Step{Kind::Text, 0};
+            if (opacity < 1.0) steps << Step{Kind::Fade, 1.0};
+        }
+    } else {
+        if (opacity > 0.0) steps << Step{Kind::Fade, 0.0};
+        if (width > 0) steps << Step{Kind::Width, 0.0};
+    }
+    int animated = 0;
+    for (const Step &step : std::as_const(steps)) animated += step.kind != Kind::Text;
+    // 两段分走原来一段的时长，手感不变慢。
+    const int stepDuration = qMax(1, (visible ? expandMs() : collapseMs()) / qMax(1, animated));
+    effect->setOpacity(opacity);
+    button->setProperty(kOpacity, opacity);
+    button->setFixedWidth(width);
+    button->show();
+    const QPointer<QAbstractButton> guard(button);
+    auto run = std::make_shared<std::function<void(int)>>();
+    *run = [guard, effect, steps, text, visible, gen, settle, stepDuration,
+            weak = std::weak_ptr<std::function<void(int)>>(run)](int index) {
+        if (guard == nullptr || guard->property(kGen).toInt() != gen) return;
+        while (index < steps.size() && steps.at(index).kind == Kind::Text) {
+            guard->setText(text);
+            ++index;
+        }
+        if (index >= steps.size()) {
+            settle(guard, visible);
+            return;
+        }
+        const Step step = steps.at(index);
+        const qreal from = step.kind == Kind::Fade ? effect->opacity() : qreal(guard->width());
+        runProgress(effect, guard, 0.0, 1.0, stepDuration, stepMs(),
+                    [next = weak.lock(), index]() { if (next) (*next)(index + 1); },
+                    [guard, effect, step, from, gen](qreal t) {
+                        if (guard == nullptr || guard->property(kGen).toInt() != gen) return;
+                        const qreal value = from + (step.to - from) * t;
+                        if (step.kind == Kind::Fade) {
+                            effect->setOpacity(value);
+                            guard->setProperty(kOpacity, value);
+                        } else {
+                            guard->setFixedWidth(qRound(value));
+                        }
+                    });
+    };
+    (*run)(0);
 }
 
 void smoothProgress(QProgressBar *bar, int value) {

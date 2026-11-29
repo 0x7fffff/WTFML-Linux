@@ -50,6 +50,7 @@
 #include <QRect>
 #include <functional>
 
+class QAbstractButton;
 class QAbstractScrollArea;
 class QApplication;
 class QColor;
@@ -264,14 +265,16 @@ void rowAppear(QWidget *row);
 constexpr int rowAppearLimit() { return 20; }
 
 /**
- * @brief 按状态出现 / 消失、或换字后变宽变窄的小控件（筛选胶囊这类）：宽度与不透明度一起过渡。
+ * @brief 按状态出现 / 消失、或换字后变宽变窄的小按钮（筛选胶囊这类）：宽度与不透明度分段过渡，
+ * 并由这里换上 @p text。
  *
- * 出现：宽 0 → `sizeHint()`、淡入（`expandMs()`）；消失：当前宽 → 0、淡出（`collapseMs()`），收尾才真隐藏；
- * 都在而 `sizeHint()` 变了：旧宽 → 新宽。改的是真几何，同一排里的搜索框等跟着布局一起变宽变窄。
- * 连续调用（连点）从当前宽度与不透明度掉头，不跳、不叠；收尾清掉宽度约束与效果。
- * 控件不在屏幕上或动效关着时直接落到终态。不吃鼠标、不挡点击。
+ * 规则「放大先让位、缩小先收字」，任何一帧都不出现被裁的字（#183）：
+ * 出现 = 透明着从 0 长到 `sizeHint()` 宽，到位再淡入；消失 = 先淡出，再收宽到 0，收尾才真隐藏；
+ * 都在而只换条数 = 变宽先长宽再换字，变窄先换字再收宽（换字不淡）。两段合计仍是 `expandMs()` / `collapseMs()`。
+ * 改的是真几何，同一排里的搜索框等跟着布局一起变宽变窄。连续调用（连点）从当前宽度与不透明度
+ * 掉头，不跳、不叠；收尾清掉宽度约束与效果。控件不在屏幕上或动效关着时直接落到终态。不挡点击。
  */
-void fitWidth(QWidget *widget, bool visible);
+void fitWidth(QAbstractButton *button, bool visible, const QString &text);
 
 /**
  * @brief 进度条**追值**：把 `bar` 的一格一格往 `value` 追过去（`progressMs()`）。

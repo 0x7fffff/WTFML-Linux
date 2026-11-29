@@ -670,35 +670,64 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             const auto clean = [](QWidget *w) {
                 return w->graphicsEffect() == nullptr && w->minimumWidth() == 0 && w->maximumWidth() == QWIDGETSIZE_MAX;
             };
+            // 逐帧采样（约 4ms 一帧）：胶囊宽、此刻不透明度（fitWidth 记在属性上）、字放不放得下、搜索框宽。
+            struct Frame { bool shown; int width; qreal opacity; bool textFits; int search; };
+            const auto opacityOf = [](QPushButton *b) {
+                const QVariant v = b->property("wtfmlFitWidthOpacity");
+                return v.isValid() ? v.toReal() : (b->isVisible() ? 1.0 : 0.0);
+            };
+            const auto record = [&](QPushButton *pill, int ms) {
+                QList<Frame> frames;
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < ms) {
+                    pump(4);
+                    frames.append({pill->isVisible(), pill->width(), opacityOf(pill),
+                                   pill->width() >= pill->sizeHint().width(), search->width()});
+                }
+                return frames;
+            };
+            // 可见（不透明度 > 0）的每一帧宽度都等于目标宽；且确有「透明着变宽」和「宽度到位后半透明」的帧。
+            const auto staged = [](const QList<Frame> &frames, int full, QString *why) {
+                bool widthPhase = false, fadePhase = false, ok = true;
+                for (const Frame &f : frames) {
+                    if (!f.shown) continue;
+                    if (f.opacity > 0.0 && f.width != full) { ok = false; *why += QStringLiteral(" 可见帧宽%1≠%2(α%3)").arg(f.width).arg(full).arg(f.opacity, 0, 'f', 2); }
+                    if (f.opacity == 0.0 && f.width > 0 && f.width < full) widthPhase = true;
+                    if (f.opacity > 0.0 && f.opacity < 1.0 && f.width == full) fadePhase = true;
+                }
+                if (!widthPhase) *why += QStringLiteral(" 没有透明着变宽的帧");
+                if (!fadePhase) *why += QStringLiteral(" 没有宽度到位后的淡变帧");
+                return ok && widthPhase && fadePhase;
+            };
+            const auto searchBetween = [](const QList<Frame> &frames, int from, int to) {
+                for (const Frame &f : frames)
+                    if (f.search > qMin(from, to) && f.search < qMax(from, to)) return true;
+                return false;
+            };
             const int searchStart = search->width();
             Anim::setEnabled(true);
             setDisabled(true);
-            pump(Anim::expandMs() / 2);
-            const int midPill = disabledPill->isVisible() ? disabledPill->width() : -1;
-            const int midSearch = search->width();
-            const bool midFading = disabledPill->graphicsEffect() != nullptr;  // 淡入效果此刻挂着
-            pump(Anim::expandMs() + 200);
+            const QList<Frame> appear = record(disabledPill, Anim::expandMs() + 200);
             const int endPill = disabledPill->width();
             const int endSearch = search->width();
-            check(midPill > 0 && midPill < endPill && endSearch < searchStart && midSearch < searchStart
-                      && midSearch > endSearch && midFading,
-                  "★ #183 禁用一个模组：中间帧「禁用」胶囊宽度介于 0 与终宽之间、带淡入，搜索框宽度介于起止之间",
-                  QStringLiteral("胶囊 %1/%2，搜索框 %3 → %4 → %5").arg(midPill).arg(endPill)
-                      .arg(searchStart).arg(midSearch).arg(endSearch));
+            QString why;
+            check(staged(appear, endPill, &why) && endSearch < searchStart && searchBetween(appear, searchStart, endSearch),
+                  "★ #183 禁用一个模组：「禁用」胶囊先透明着长到终宽、到位后再淡入（可见帧宽度恒为终宽），搜索框宽度有中间值",
+                  QStringLiteral("终宽 %1，搜索框 %2 → %3；%4").arg(endPill).arg(searchStart).arg(endSearch).arg(why));
             check(enabledPill->isVisible() && disabledPill->isVisible() && clean(enabledPill) && clean(disabledPill)
                       && disabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Disabled, 1),
                   "★ #183 终态：「启用」「禁用」两颗露着、文字带条数，宽度约束与淡入效果都已清掉");
 
-            // 反向：全部重新启用 → 两颗淡出收窄，中途也是过渡。
+            // 反向：全部重新启用 → 先淡出、再收宽，可见帧宽度恒为原宽。
             setDisabled(false);
-            pump(Anim::collapseMs() / 2);
-            const int backPill = disabledPill->isVisible() ? disabledPill->width() : -1;
-            const int backSearch = search->width();
-            pump(Anim::collapseMs() + 200);
-            check(backPill > 0 && backPill < endPill && backSearch > endSearch && backSearch < search->width()
-                      && !disabledPill->isVisible() && !enabledPill->isVisible() && search->width() == searchStart,
-                  "★ #183 全部重新启用：两颗收窄淡出（中间帧在起止之间），终态收起、搜索框回到原宽",
-                  QStringLiteral("胶囊中间 %1，搜索框 %2 → %3 → %4").arg(backPill).arg(endSearch).arg(backSearch).arg(search->width()));
+            const QList<Frame> vanish = record(disabledPill, Anim::collapseMs() + 200);
+            why.clear();
+            check(staged(vanish, endPill, &why) && searchBetween(vanish, endSearch, searchStart)
+                      && !disabledPill->isVisible() && !enabledPill->isVisible() && search->width() == searchStart
+                      && clean(disabledPill),
+                  "★ #183 全部重新启用：两颗先淡出再收宽（可见帧宽度恒为原宽），终态收起、搜索框回到原宽",
+                  QStringLiteral("搜索框 %1 → %2；%3").arg(endSearch).arg(search->width()).arg(why));
 
             // 连点往返：中途掉头，终态正确，不留效果和宽度约束。
             for (int i = 0; i < 5; ++i) {
@@ -710,6 +739,38 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                       && search->width() == endSearch,
                   "★ #183 连点往返 5 次（停在禁用一个）：终态两颗露着、搜索框宽度与单次禁用一致，无残留效果 / 宽度约束",
                   QStringLiteral("搜索框 %1（应为 %2）").arg(search->width()).arg(endSearch));
+
+            // 只换条数：启用(9) → 启用(10) 变宽先让位再换字，变回来先换字再收宽；任一帧字都放得下。
+            Anim::setEnabled(false);
+            for (const char *name : {"丁", "戊", "己", "庚", "辛", "壬"}) {
+                QFile file(root + QStringLiteral("/mods/") + QString::fromUtf8(name) + QStringLiteral(".jar"));
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+            }
+            const QString spare = root + QStringLiteral("/mods/癸.jar");
+            for (const QString &off : {root + QStringLiteral("/mods/子.jar"), spare}) {
+                QFile file(off + suffix);
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+            }
+            QFile::rename(first + suffix, first);  // 甲回到启用：启用 9、禁用 2
+            page->refresh();
+            pump(30);
+            const bool nineBefore = enabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Enabled, 9);
+            Anim::setEnabled(true);
+            QFile::rename(spare + suffix, spare);
+            page->refresh();
+            const QList<Frame> grow = record(enabledPill, Anim::expandMs() + 150);
+            QFile::rename(spare, spare + suffix);
+            page->refresh();
+            const QList<Frame> shrink = record(enabledPill, Anim::collapseMs() + 150);
+            bool fits = true, grew = false;
+            for (const Frame &f : grow + shrink) {
+                fits = fits && f.textFits;
+                grew = grew || (f.width > grow.first().width && f.width < grow.last().width);
+            }
+            check(nineBefore && fits && grew && enabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Enabled, 9)
+                      && clean(enabledPill),
+                  "★ #183 只换条数（启用 9 ↔ 10）：宽度有过渡，任一帧文字宽都不超过胶囊内宽，终态无残留",
+                  QStringLiteral("前提 %1，字放得下 %2，有中间宽 %3").arg(nineBefore).arg(fits).arg(grew));
             Anim::setEnabled(false);
         }
     }
