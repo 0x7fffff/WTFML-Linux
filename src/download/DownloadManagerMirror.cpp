@@ -44,7 +44,24 @@ bool unreachableError(QNetworkReply::NetworkError error) {
     }
 }
 
+QString &mirrorBaseOverride()
+{
+    static QString base;
+    return base;
+}
+
 }  // namespace
+
+QString DownloadManager::mirrorBase() {
+    const QString override = mirrorBaseOverride();
+    return override.isEmpty() ? QString::fromLatin1(kMirrorBase) : override;
+}
+
+void DownloadManager::setMirrorBaseOverride(const QString &base) {
+    // 只给验证工程用：`/indexes/<id>.json` 在镜像上全是 404，「镜像 404 → 退官方」这条
+    // 链要一台本地假服务器冒充镜像才测得到（和 setVersionManifestUrlOverride 同一个口子）。
+    mirrorBaseOverride() = base.trimmed();
+}
 
 QString DownloadManager::mirrorUrl(const QString &officialUrl) {
     const QUrl url(officialUrl);
@@ -53,24 +70,24 @@ QString DownloadManager::mirrorUrl(const QString &officialUrl) {
 
     // 版本清单：BMCLAPI 的路径形状和官方**完全一样**，换 host 即可。
     if (host == QLatin1String("launchermeta.mojang.com")) {
-        return QLatin1String(kMirrorBase) + path;
+        return mirrorBase() + path;
     }
     // 资源对象：官方 /ab/abcdef...（前两位是子目录名）→ 镜像 /assets/ab/abcdef...
     if (host == QLatin1String("resources.download.minecraft.net")) {
-        return QLatin1String(kMirrorBase) + QStringLiteral("/assets") + path;
+        return mirrorBase() + QStringLiteral("/assets") + path;
     }
     // 库文件：官方就是标准 maven 布局 /com/foo/bar/1.0/bar-1.0.jar → 镜像 /maven/...
     if (host == QLatin1String("libraries.minecraft.net") ||
         host == QLatin1String("maven.minecraftforge.net") ||
         host == QLatin1String("files.minecraftforge.net")) {
-        return QLatin1String(kMirrorBase) + QStringLiteral("/maven") + path;
+        return mirrorBase() + QStringLiteral("/maven") + path;
     }
     // NeoForge 的 maven：官方把 releases / snapshots 分成两支，而镜像只收了 releases ——
     // 所以**只认这一支**，snapshots 那边原样返回。拼一个镜像上不存在的地址，症状是
     // "下载失败"，还会让人以为是我们的地址拼错了，比老老实实走官方难查得多。
     if (host == QLatin1String("maven.neoforged.net") &&
         path.startsWith(QLatin1String("/releases/"))) {
-        return QLatin1String(kMirrorBase) + QStringLiteral("/maven/") + path.mid(10);
+        return mirrorBase() + QStringLiteral("/maven/") + path.mid(10);
     }
     // 认不出来就原样返回（理由见头文件）。
     return officialUrl;
@@ -80,23 +97,23 @@ QString DownloadManager::mirrorMavenRootUrl() {
     // 结尾那个斜杠**不能省**：这个字符串是原样交给 Forge / NeoForge 安装器的 `--mirror` 的，
     // 而安装器拿它直接拼路径。漏了斜杠的表现：它会去要 `.../mavennet/minecraftforge/...`，
     // 镜像上 404，然后它自己退回官方 —— 看着像"镜像没起作用"，其实是我们给错了。
-    return QLatin1String(kMirrorBase) + QStringLiteral("/maven/");
+    return mirrorBase() + QStringLiteral("/maven/");
 }
 
 QString DownloadManager::mirrorVersionJsonUrl(const QString &versionId) {
-    return QLatin1String(kMirrorBase) + QStringLiteral("/version/") + versionId +
+    return mirrorBase() + QStringLiteral("/version/") + versionId +
            QStringLiteral("/json");
 }
 
 QString DownloadManager::mirrorClientJarUrl(const QString &versionId) {
     // NOTE: 官方地址里的那个 sha1 在这里用不上 —— 镜像不按 sha1 存，按版本号。
     // 文件本身的校验没丢：downloadFile() 照样拿 version.json 里的 sha1 比。
-    return QLatin1String(kMirrorBase) + QStringLiteral("/version/") + versionId +
+    return mirrorBase() + QStringLiteral("/version/") + versionId +
            QStringLiteral("/client");
 }
 
 QString DownloadManager::mirrorAssetIndexUrl(const QString &assetIndexId) {
-    return QLatin1String(kMirrorBase) + QStringLiteral("/indexes/") + assetIndexId +
+    return mirrorBase() + QStringLiteral("/indexes/") + assetIndexId +
            QStringLiteral(".json");
 }
 
@@ -122,7 +139,7 @@ bool DownloadManager::mirrorPreferred() const {
 
 bool DownloadManager::isMirrorDemoted() const {
     // 镜像源在本类里就是 BMCLAPI 那一个主机（调用点全是自拼镜像地址的那几处，见头文件）。
-    return mirrorDemotedFor(QUrl(QString::fromLatin1(kMirrorBase)).host());
+    return mirrorDemotedFor(QUrl(mirrorBase()).host());
 }
 
 bool DownloadManager::mirrorDemotedFor(const QString &host) const {

@@ -70,7 +70,14 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
              const QString &fingerprint, const QList<VersionIntegrity::ExpectedFile> &core,
              QString *error, const Stop &stop) {
     if (error) error->clear();
-    const auto abort = [&](const QString &message) { return fail(error, message); };
+    // 这一条只进日志：用户那边看到的是「核心文件校验失败或已取消：资源索引 17」这种话，
+    // 分不出是缺文件、大小不符、SHA-1 不符，还是路径里有链接 —— #197 就是卡在这一步，
+    // 车轱辘话重复了三轮才拿到现场。日志里留一句英文原文，下次一眼能看出来。
+    QString lastProblem;
+    const auto abort = [&](const QString &message) {
+        if (!lastProblem.isEmpty()) qWarning() << "Modpack completion check failed:" << lastProblem;
+        return fail(error, message);
+    };
     const QString id = QFileInfo(instance).fileName();
     if (InstanceFiles::canonicalPath(instance) != InstanceFiles::canonicalPath(QDir(dataRoot).filePath("versions/" + id)) ||
         !QRegularExpression(QStringLiteral("^[0-9a-fA-F]{64}$")).match(fingerprint).hasMatch() ||
@@ -83,14 +90,39 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
     QSet<QString> seen;
     QSet<QString> repairPaths;
     for (const auto &issue : pack.fileIssues) repairPaths.insert(issue.path);
-    auto add = [&](const QString &root, const QString &relative, const QString &expectedHash, qint64 expectedSize) {
-        if (stop && stop()) return false;
-        if (!safe(root, relative)) return false;
+    // @param allowLinks  数据根下那几样（客户端 jar、库、资源索引、资源对象）传 true。
+    //   理由两条：① 它们的路径是我们自己按固定形状拼出来的，内容由大小 + SHA-1 兜住，
+    //   穿过链接验的仍是游戏回头要读的那一份；② `assets` 被用户用 `mklink /J` 挪到别的盘
+    //   （和官方启动器共用那 800 MB 资源）是常见做法，而体检（VersionIntegrity::check）
+    //   对同一条路径本来就只判存在 / 大小 / SHA-1 —— 两处判据不一致的结果是"体检完好、
+    //   导入失败"，而且失败那一句只说得出「资源索引 17」（#197，见 ZG14）。
+    //   实例目录里那一圈链接照旧拒绝：那几条是"凭据声称了这个实例的内容"，不穿过链接才说得清。
+    auto add = [&](const QString &root, const QString &relative, const QString &expectedHash,
+                   qint64 expectedSize, bool allowLinks = false) {
+        if (stop && stop()) { lastProblem = QStringLiteral("cancelled"); return false; }
+        if (!(allowLinks ? ModpackImport::isSafeRelativePath(relative) : safe(root, relative))) {
+            lastProblem = QStringLiteral("unsafe path: ") + relative;
+            return false;
+        }
         const QString path = QDir(root).filePath(relative);
         const QFileInfo info(path);
-        if (!info.isFile() || (expectedSize >= 0 && info.size() != expectedSize)) return false;
+        if (!info.isFile()) {
+            lastProblem = QStringLiteral("missing or not a regular file: ") + path;
+            return false;
+        }
+        if (expectedSize >= 0 && info.size() != expectedSize) {
+            lastProblem = QStringLiteral("size %1, expected %2: %3").arg(info.size()).arg(expectedSize).arg(path);
+            return false;
+        }
         const auto sha1 = digest(path, stop);
-        if (sha1.isEmpty() || (!expectedHash.isEmpty() && sha1.compare(expectedHash, Qt::CaseInsensitive) != 0)) return false;
+        if (sha1.isEmpty()) {
+            lastProblem = QStringLiteral("unreadable: ") + path;
+            return false;
+        }
+        if (!expectedHash.isEmpty() && sha1.compare(expectedHash, Qt::CaseInsensitive) != 0) {
+            lastProblem = QStringLiteral("sha1 %1, expected %2: %3").arg(sha1, expectedHash, path);
+            return false;
+        }
         const QString key = InstanceFiles::canonicalPath(path);
         if (seen.contains(key)) return true;
         seen.insert(key);
@@ -100,7 +132,7 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
     };
     for (const auto &file : core) {
         const auto relative = QDir(dataRoot).relativeFilePath(file.path);
-        if (!add(dataRoot, relative, file.sha1, file.size > 0 ? file.size : -1))
+        if (!add(dataRoot, relative, file.sha1, file.size > 0 ? file.size : -1, true))
             return abort(QObject::tr("核心文件校验失败或已取消：%1").arg(file.label));
     }
     if (!add(dataRoot, QDir(dataRoot).relativeFilePath(InstanceFiles::jarPath(id)), {}, -1))
