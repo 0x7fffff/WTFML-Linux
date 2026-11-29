@@ -696,6 +696,28 @@ void runModpackCompletionTests(const QString &sandbox) {
                   "ZG15 手动补齐缺项", partError);
             check(ModpackCompletion::finish(partTarget, &partError, {}),
                   "ZG15 assets 是目录联接时「完成安装」重验成功", partError);
+            const QJsonArray partProofFiles =
+                QJsonDocument::fromJson(readBytesAt(partTarget + "/wtfml.import-ready.json"))
+                    .object().value("files").toArray();
+            int assetsEntries = 0, strictEntries = 0;
+            bool assetsTagged = true, strictUntagged = true;
+            for (const auto &value : partProofFiles) {
+                const auto entry = value.toObject();
+                const auto path = entry.value("path").toString();
+                if (path.startsWith(QStringLiteral("assets/"))) {
+                    ++assetsEntries;
+                    assetsTagged &= entry.value("links").toBool();
+                } else if (path.endsWith(QStringLiteral("link-partial.jar")) ||
+                           path.endsWith(QStringLiteral("link-partial.json"))) {
+                    ++strictEntries;
+                    strictUntagged &= !entry.contains(QStringLiteral("links"));
+                }
+            }
+            check(assetsEntries > 0 && assetsTagged,
+                  "ZG15 凭据里 assets 下的条目标了 links，finish 才按条目放行链接");
+            check(strictEntries == 2 && strictUntagged,
+                  "ZG15 客户端 JAR 与版本 JSON 的条目不带 links，重验照旧严格",
+                  QStringLiteral("entries=%1").arg(strictEntries));
             check(!QFileInfo::exists(partTarget + "/wtfml.importing") &&
                       !InstanceFiles::isUnfinishedImport("link-partial"),
                   "ZG15 完成安装后 importing 标记被移除");
