@@ -349,3 +349,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-11-29｜#184 微软登录改设备代码流程（后端，分支 tongxi/dsh-win-f93bc09b）｜`wtfml.core-accounts` 全过、`wtfml.main-window` 3539/3539、`wtfml.ui` 与十二个 ui 专项 15/15 通过；check-i18n / check-test-modules / check-doc-links / check-repo-layout PASS｜设备代码那几节的轮询间隔靠 EndpointOverrides 压到毫秒级，生产路径仍按服务端 interval 走；真机授权未跑（本单不做真实登录）。
 
+2026-11-30｜#184 返工（申请代码那一发回来先认代次；忙态文字改「正在等待网页登录完成…」）并合入 origin/dev（58c0880c）｜`wtfml.core-accounts` 454/454（含新 ZC11）、`wtfml.main-window` 3540/3540、`wtfml.ui` 3409/3409；check-i18n PASS｜合并只冲突了 `docs/archive/ACCEPTANCE_LOG.md`（两边都在末尾追加），保留双方条目。真机授权仍未跑，留给 405 登录框做完后由用户验。
