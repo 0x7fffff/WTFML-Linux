@@ -1147,6 +1147,77 @@
         </message>
     </context>
     <context>
+        <name>AgentExecutionController</name>
+        <message>
+            <source>阶段：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>证据 %1 条</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少能力</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 本来就不限次，不需要申请。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已为 %1 追加 %2 次（理由：%3）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已记为阻塞（%1）；不要再重复尝试同一条路。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知工具：%1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前模式（%1）不允许调用 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>参数无效：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按这条错误改正参数后重新提交；不要原样重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与上次调用完全相同且状态未变，已直接复用上次结果（没有重新执行）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 在当前状态下已经调用 %2 次（预算 %3）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>确实还需要再查，就用 %1 申请追加并写明理由；否则请换一条诊断路径。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须带 workspaceId（写操作只能落到事务工作区）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentFileToolEngine</name>
         <message>
             <source>未知工具。</source>
@@ -5298,23 +5369,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>此版本的微软登录配置有误。可使用离线账号进入游戏。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法打开默认浏览器。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>等待浏览器返回授权结果超过 %1 分钟，登录已超时。
-请重新登录，或检查网络和代理设置。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法启动本地登录回调：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>未找到完整的登录信息，请重新登录。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5359,27 +5413,43 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>&lt;html&gt;&lt;body&gt;&lt;h1&gt;登录成功&lt;/h1&gt;&lt;p&gt;可关闭此窗口。&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>&lt;html&gt;&lt;body&gt;&lt;h1&gt;登录失败&lt;/h1&gt;&lt;p&gt;%1&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未收到授权码。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>&lt;html&gt;&lt;body&gt;&lt;h1&gt;登录回调无效&lt;/h1&gt;&lt;p&gt;%1&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>账号切换未完成。已清除本次登录获取的微软令牌，请重新登录。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>获取微软登录令牌失败</source>
+            <source>获取微软登录代码失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>微软登录服务未返回登录代码。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>登录代码已过期，请重新登录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该账号因安全原因无法登录，请前往微软账户页面查看详情。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该账号已被微软封禁，无法登录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已拒绝授权，登录已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>HTTP %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>响应无法识别。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法连接微软登录服务：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16533,6 +16603,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在等待网页登录完成…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开默认浏览器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>取消披风失败</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16598,10 +16676,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>已取消披风（不显示）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在等待浏览器完成登录…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22656,10 +22730,6 @@ SHA-256：%2
         </message>
         <message>
             <source>从实例提取</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>预设设置</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35140,6 +35210,26 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>打包失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>main</name>
+        <message>
+            <source>删除锁文件并重试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>退出</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法删除锁文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>锁文件仍被系统占用，未能删除：
+%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
