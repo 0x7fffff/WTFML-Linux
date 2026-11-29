@@ -1035,6 +1035,67 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         window.refreshInstalledVersionsForTest();
         QApplication::processEvents();
     }
+    // ---- #197 / 424：补齐框里没有缺项时写明原因与下一步，不摆空列表 ----
+    for (const bool withReason : {true, false}) {
+        const QString id = QStringLiteral("i424-pack");
+        versionsDir.mkpath(id);
+        const QString reportPath = versionsDir.filePath(id + QStringLiteral("/wtfml.import-report.json"));
+        writeFileAt(reportPath,
+                    QByteArrayLiteral("{\"schemaVersion\":1,\"packName\":\"Pack424\",\"complete\":false,\"issues\":[],"
+                                      "\"failureReason\":\"") +
+                        (withReason ? QStringLiteral("资源索引 17 校验失败 <b>").toUtf8() : QByteArray()) +
+                        QByteArrayLiteral("\"}"));
+        QString body;
+        QStringList buttons;
+        QString failureNote;
+        bool hasList = true;
+        bool finishClicked = false;
+        bool finishIsDefault = false;
+        QTimer probe;
+        QObject::connect(&probe, &QTimer::timeout, &window, [&] {
+            InlineMessageBox *box = currentPrompt();
+            if (box == nullptr) return;
+            auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+            if (title == nullptr || !title->text().startsWith(QStringLiteral("补齐："))) return;  // 进度框自己会收
+            if (finishClicked) {
+                // 「完成安装」失败后回到同一个框，附注写着失败原因。
+                if (auto *note = box->findChild<QLabel *>(InlineMessageBox::noteLabelName())) failureNote = note->text();
+                probe.stop();
+                clickPromptButton(1);
+                return;
+            }
+            finishClicked = true;
+            buttons.clear();
+            hasList = box->findChild<QListWidget *>(InlineMessageBox::listName()) != nullptr;
+            if (auto *label = box->findChild<QLabel *>(InlineMessageBox::textLabelName())) body = label->text();
+            int count = 0;
+            while (auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(count))) {
+                buttons.append(button->text());
+                ++count;
+            }
+            if (auto *finish = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0)))
+                finishIsDefault = finish->isDefault();
+            clickPromptButton(0);
+        });
+        probe.start(20);
+        QMetaObject::invokeMethod(&window, "importModpackFromFile", Qt::DirectConnection,
+                                  Q_ARG(QString, reportPath), Q_ARG(QString, QString()));
+        probe.stop();
+        check(!hasList, "424 补齐框无缺项时不摆列表");
+        check(buttons == QStringList{QStringLiteral("完成安装"), QStringLiteral("关闭")},
+              "424 补齐框无缺项时只有「完成安装」「关闭」", buttons.join(QLatin1Char('/')));
+        const QString reason = withReason ? QStringLiteral("原因：资源索引 17 校验失败 <b>")
+                                          : QStringLiteral("原因：导入时未记录。");
+        check(body.startsWith(QStringLiteral("没有需要补齐的文件，但安装尚未完成。")) && body.contains(reason) &&
+                  body.contains(QStringLiteral("请使用原整合包重新导入，实例名称仍填「i424-pack」")),
+              "424 补齐框无缺项时写明原因与重新导入", body);
+        check(failureNote.contains(QStringLiteral("核对未通过，安装仍未完成。")) &&
+                  !failureNote.contains(QStringLiteral("本次校验通过")),
+              "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
+        check(finishIsDefault, "424 两颗按钮时默认按钮是「完成安装」");
+        QDir(versionsDir.filePath(id)).removeRecursively();
+        QApplication::processEvents();
+    }
     return 0;
 }
 

@@ -1225,10 +1225,23 @@ void ImportController::repairFromReport(const QString &reportPath) {
             names.append((checked.contains(index) ? TextMarks::done(tr("已校验 / ")) : QString()) +
                 (issue.fileName.isEmpty() ? tr("文件 %1").arg(issue.ref.fileId) : issue.fileName));
         }
-        InlineMessageBox box(MessageKind::Information, tr("补齐：%1").arg(report.packName),
-            tr("选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。"),
-            {tr("选择文件"), tr("批量匹配"), tr("文件网页"), tr("重新校验"), tr("完成安装"), tr("关闭")}, 5, -1, m_owner);
-        auto *list = box.setList(names, selected);
+        // 424：没有缺项时（如核心校验失败）不摆空列表，写明原因与下一步，只留「完成安装」「关闭」。
+        const bool nothingMissing = report.issues.isEmpty();
+        const QString body = nothingMissing
+            ? tr("没有需要补齐的文件，但安装尚未完成。") + QLatin1Char('\n') +
+                  (report.failureReason.isEmpty() ? tr("原因：导入时未记录。") : tr("原因：%1").arg(report.failureReason)) +
+                  QLatin1Char('\n') +
+                  tr("可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。").arg(id)
+            : tr("选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。");
+        const QStringList buttons = nothingMissing
+            ? QStringList{tr("完成安装"), tr("关闭")}
+            : QStringList{tr("选择文件"), tr("批量匹配"), tr("文件网页"), tr("重新校验"), tr("完成安装"), tr("关闭")};
+        InlineMessageBox box(MessageKind::Information, tr("补齐：%1").arg(report.packName), body, buttons,
+                             nothingMissing ? 0 : static_cast<int>(buttons.size()) - 1, -1, m_owner);
+        // 失败原因来自报告文件，按纯文本显示。
+        if (auto *label = box.findChild<QLabel *>(InlineMessageBox::textLabelName()))
+            label->setTextFormat(Qt::PlainText);
+        auto *list = nothingMissing ? nullptr : box.setList(names, selected);
         auto show = [&](int row) {
             QString note = lastResult;
             if (row >= 0 && row < report.issues.size())
@@ -1237,18 +1250,20 @@ void ImportController::repairFromReport(const QString &reportPath) {
             if (auto *label = box.findChild<QLabel *>(InlineMessageBox::noteLabelName()))
                 label->setTextFormat(Qt::PlainText);
         };
-        connect(list, &QListWidget::currentRowChanged, &box, show);
-        show(list->currentRow());
+        if (list) connect(list, &QListWidget::currentRowChanged, &box, show);
+        show(list ? list->currentRow() : -1);
         overlay->execPrompt(&box);
         selected = box.listRow();
-        if (box.clickedIndex() < 0 || box.clickedIndex() == 5) return;
-        const bool batch = box.clickedIndex() == 1;
-        const bool verify = box.clickedIndex() == 3;
-        const bool finish = box.clickedIndex() == 4;
+        // 两颗钮的框对应六颗框的下标 4（完成安装）、5（关闭）。
+        const int clicked = box.clickedIndex() < 0 || !nothingMissing ? box.clickedIndex() : box.clickedIndex() + 4;
+        if (clicked < 0 || clicked == 5) return;
+        const bool batch = clicked == 1;
+        const bool verify = clicked == 3;
+        const bool finish = clicked == 4;
         if (!batch && !verify && !finish && (selected < 0 || selected >= report.issues.size())) continue;
         const auto issue = selected >= 0 && selected < report.issues.size()
             ? report.issues.at(selected) : ModpackImport::FileIssue{};
-        if (box.clickedIndex() == 2) {
+        if (clicked == 2) {
             const auto url = ModpackImport::curseForgeFileWebUrl(issue);
             if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
             else lastResult = tr("报告缺少可用的项目链接。请按项目编号和文件编号查找，或重新导入整合包以更新记录。");
@@ -1312,14 +1327,20 @@ void ImportController::repairFromReport(const QString &reportPath) {
         if (verify) checked.clear(); // 外部删除/修改后，不沿用旧的已校验状态。
         for (int index = 0; index < report.issues.size(); ++index)
             if (result.suppliedPaths.contains(report.issues.at(index).path)) checked.insert(index);
-        QStringList sentences;
-        sentences << tr("本次校验通过 %1 项，未处理/失败 %2 项。")
-                         .arg(result.suppliedPaths.size())
-                         .arg(result.problems.size());
-        if (result.cancelled) sentences << tr("已取消或超时，未改变安装状态。");
-        lastResult = joinSentences(sentences) + QLatin1Char('\n')
-            + tr("补齐后可点击「完成安装」；无安装凭据的旧安装仍需原包。");
-        if (!result.problems.isEmpty()) lastResult += QLatin1Char('\n') + result.problems.mid(0, 5).join(QLatin1Char('\n'));
+        if (nothingMissing) {
+            // 没有缺项时下一步正文已经写了，这里只报结果。
+            lastResult = result.cancelled ? tr("已取消或超时，未改变安装状态。") : tr("核对未通过，安装仍未完成。");
+        } else {
+            QStringList sentences;
+            sentences << tr("本次校验通过 %1 项，未处理/失败 %2 项。")
+                             .arg(result.suppliedPaths.size())
+                             .arg(result.problems.size());
+            if (result.cancelled) sentences << tr("已取消或超时，未改变安装状态。");
+            lastResult = joinSentences(sentences) + QLatin1Char('\n')
+                + tr("补齐后可点击「完成安装」；无安装凭据的旧安装仍需原包。");
+        }
+        if (!result.problems.isEmpty() && !(nothingMissing && result.cancelled))
+            lastResult += QLatin1Char('\n') + result.problems.mid(0, 5).join(QLatin1Char('\n'));
         m_owner->appendLog(lastResult);
         for (const auto &error : result.problems) m_owner->appendLog(error);
     }

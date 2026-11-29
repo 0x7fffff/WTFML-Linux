@@ -116,6 +116,19 @@ QString AgentExecutionController::phaseName() const {
     return QStringLiteral("collecting");
 }
 
+QString AgentExecutionController::phaseLabel() const {
+    switch (m_phase) {
+    case Phase::Collecting: return QCoreApplication::translate("AgentExecutionController", "收集信息");
+    case Phase::Diagnosing: return QCoreApplication::translate("AgentExecutionController", "诊断问题");
+    case Phase::SolutionReady: return QCoreApplication::translate("AgentExecutionController", "方案就绪");
+    case Phase::Blocked: return QCoreApplication::translate("AgentExecutionController", "受阻");
+    case Phase::Verifying: return QCoreApplication::translate("AgentExecutionController", "验证结果");
+    case Phase::Completed: return QCoreApplication::translate("AgentExecutionController", "已完成");
+    case Phase::Failed: return QCoreApplication::translate("AgentExecutionController", "已失败");
+    }
+    return {};
+}
+
 void AgentExecutionController::noteStateChange(const QString &reason) {
     ++m_epoch;
     m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
@@ -162,13 +175,15 @@ QJsonObject AgentExecutionController::statusJson() const {
         {QStringLiteral("lastStateChange"), m_lastStateChange}};
 }
 
-QString AgentExecutionController::statusLine() const {
-    QString line = QCoreApplication::translate("AgentExecutionController", "阶段：%1")
-                       .arg(phaseName());
-    if (!m_evidence.isEmpty()) {
-        line += QStringLiteral(" · ") + QCoreApplication::translate("AgentExecutionController",
-                                                                    "证据 %1 条")
-                                        .arg(m_evidence.size());
+QString AgentExecutionController::statusLine(const QString &workflowLine) const {
+    QString line = workflowLine;
+    if (line.isEmpty()) {
+        line = QCoreApplication::translate("AgentExecutionController", "阶段：%1").arg(phaseLabel());
+        if (!m_evidence.isEmpty()) {
+            line += QStringLiteral(" · ") + QCoreApplication::translate("AgentExecutionController",
+                                                                        "证据 %1 条")
+                                                .arg(m_evidence.size());
+        }
     }
     if (!m_blocked.isEmpty()) {
         line += QStringLiteral(" · ") +

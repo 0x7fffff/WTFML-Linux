@@ -1216,6 +1216,34 @@
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>收集信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>诊断问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>方案就绪</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>受阻</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已完成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentFileToolEngine</name>
@@ -4662,6 +4690,30 @@
         </message>
         <message>
             <source> · 证据 %1 条</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>收集信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>等待确认计划</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>执行计划</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>汇总报告</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已失败</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -9951,7 +10003,7 @@ Minecraft：%2%3
         </message>
         <message>
             <source>选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。
-补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
+补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10530,6 +10582,26 @@ Minecraft：%2%3
             <source>保存包身份</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>没有需要补齐的文件，但安装尚未完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>核对未通过，安装仍未完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原因：导入时未记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>原因：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -10825,7 +10897,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目标实例“%1”已创建，正在迁移文件。</source>
+            <source>目标实例「%1」已创建，正在迁移文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22550,7 +22622,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。</source>
+            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -1242,6 +1242,34 @@ This server runs with your Windows user privileges and can access local files an
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
             <translation>Call repair.begin to get a workspaceId, then pass it with every step.</translation>
         </message>
+        <message>
+            <source>收集信息</source>
+            <translation>Collecting information</translation>
+        </message>
+        <message>
+            <source>诊断问题</source>
+            <translation>Diagnosing issue</translation>
+        </message>
+        <message>
+            <source>方案就绪</source>
+            <translation>Solution ready</translation>
+        </message>
+        <message>
+            <source>受阻</source>
+            <translation>Blocked</translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation>Verifying results</translation>
+        </message>
+        <message>
+            <source>已完成</source>
+            <translation>Completed</translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation>Failed</translation>
+        </message>
     </context>
     <context>
         <name>AgentFileToolEngine</name>
@@ -4696,6 +4724,30 @@ Location: %4
         <message>
             <source> · 证据 %1 条</source>
             <translation> · Evidence: %1</translation>
+        </message>
+        <message>
+            <source>收集信息</source>
+            <translation>Collecting information</translation>
+        </message>
+        <message>
+            <source>等待确认计划</source>
+            <translation>Awaiting plan approval</translation>
+        </message>
+        <message>
+            <source>执行计划</source>
+            <translation>Executing plan</translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation>Verifying results</translation>
+        </message>
+        <message>
+            <source>汇总报告</source>
+            <translation>Summarizing report</translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation>Failed</translation>
         </message>
     </context>
     <context>
@@ -10114,7 +10166,7 @@ Start import?</translation>
         </message>
         <message>
             <source>选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。
-补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
+补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
             <translation>Select a missing entry, then choose the downloaded local file. Verified files are placed without overwriting existing ones.
 Once finished, click "Complete installation" to re-verify core, loader, and overrides. Legacy installs without install records still require the original archive.</translation>
         </message>
@@ -10722,6 +10774,26 @@ Instance folder: %1</translation>
             <source>保存包身份</source>
             <translation>Save pack identity</translation>
         </message>
+        <message>
+            <source>没有需要补齐的文件，但安装尚未完成。</source>
+            <translation>No files need to be completed, but the installation is not finished.</translation>
+        </message>
+        <message>
+            <source>核对未通过，安装仍未完成。</source>
+            <translation>Verification did not pass. The installation is still not finished.</translation>
+        </message>
+        <message>
+            <source>原因：导入时未记录。</source>
+            <translation>Reason: not recorded during import.</translation>
+        </message>
+        <message>
+            <source>原因：%1</source>
+            <translation>Reason: %1</translation>
+        </message>
+        <message>
+            <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
+            <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified are not downloaded again.</translation>
+        </message>
     </context>
     <context>
         <name>InlineMessageBox</name>
@@ -11026,7 +11098,7 @@ Base version in target game directory: %1</translation>
             <translation>Unfinished migration can be resumed; completed files will be skipped.</translation>
         </message>
         <message>
-            <source>目标实例“%1”已创建，正在迁移文件。</source>
+            <source>目标实例「%1」已创建，正在迁移文件。</source>
             <translation>Target instance "%1" created; migrating files.</translation>
         </message>
         <message>
@@ -23054,7 +23126,7 @@ Not supported by this preset category: %1.</translation>
             <translation>Captures shader packs only.</translation>
         </message>
         <message>
-            <source>模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。</source>
+            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
             <translation>Use "Edit mod list" to add platform mods to a mod preset; local JARs aren't captured.</translation>
         </message>
         <message>
