@@ -235,6 +235,7 @@
 | 综合预设 | Composite presets | 预设分类与筛选 |
 | 草稿 | Draft | 预设草稿 |
 | 完成安装 | Complete installation | 整合包补齐弹窗按钮，与「补齐」Complete import 区分 |
+| 安装凭据 | install record | 整合包导入后记录的核对清单（wtfml.import-ready.json）；不写 credentials |
 | 继续未完成操作 / 继续未完成 | Resume unfinished operation / Resume unfinished | 二次确认写 `Click again to resume` |
 | 原因报告 | Report | 操作失败原因报告，不写 Cause report |
 | 资源索引 / 资源对象 | Asset index / Asset object | 游戏资产校验与下载（`assets/`），不写 Resource index |
