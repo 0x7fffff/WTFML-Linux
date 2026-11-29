@@ -133,6 +133,7 @@ public:
         layout->addWidget(m_label);
         setFocusProxy(m_slider);
         connect(m_slider, &QSlider::valueChanged, this, [this] { updateLabel(); });
+        fitLabelWidth();
     }
 
     void load(const QString &value) {
@@ -150,24 +151,46 @@ public:
 
     QSlider *slider() const { return m_slider; }
 
+protected:
+    void changeEvent(QEvent *event) override {
+        QWidget::changeEvent(event);
+        // 子控件的字体先于这里更新（QWidgetPrivate::updateFont），量的是新字。
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::LanguageChange) {
+            fitLabelWidth();
+            updateLabel();
+        }
+    }
+
 private:
     int sliderPosition(double value) const {
         return qRound((m_logarithmic ? std::log10(value) : value) * m_scale);
     }
 
-    double displayValue() const {
-        const double position = m_slider->value() / m_scale;
+    double displayValue() const { return displayValue(m_slider->value()); }
+    double displayValue(int sliderValue) const {
+        const double position = sliderValue / m_scale;
         return m_logarithmic ? std::pow(10.0, position) : position;
     }
 
-    void updateLabel() {
-        const double position = displayValue();
+    void updateLabel() { m_label->setText(labelText(m_slider->value())); }
+
+    /// 数值标签按这一项所有取值里最宽的那句定宽（#195）：数字变宽不挤短滑条。逐格量，对数 / 分数类与「无限制」这类特殊文字都在内。
+    void fitLabelWidth() {
+        const QFontMetrics metrics = m_label->fontMetrics();
+        int widest = 0;
+        for (int v = m_slider->minimum(); v <= m_slider->maximum(); ++v)
+            widest = qMax(widest, metrics.horizontalAdvance(labelText(v)));
+        m_label->setFixedWidth(widest);
+    }
+
+    QString labelText(int sliderValue) const {
+        const double position = displayValue(sliderValue);
         QString text = QString::number(position);
         if (m_spec.key == "fov") {
             if (position == 70) text = QCoreApplication::translate("OptionValueDelegate", "中");
             if (position == 110) text = QCoreApplication::translate("OptionValueDelegate", "广角");
         } else if (m_spec.key == "gamma") {
-            const int brightness = m_slider->value() / 10;
+            const int brightness = sliderValue / 10;
             text = QString::number(brightness);
             if (brightness == 0) text = QCoreApplication::translate("OptionValueDelegate", "昏暗");
             if (brightness == 50) text = QCoreApplication::translate("OptionValueDelegate", "默认");
@@ -190,7 +213,7 @@ private:
             text = QCoreApplication::translate("OptionValueDelegate", "%1像素").arg(int(position * (width ? 280 : 160) + (width ? 40 : 20)));
         } else if (m_spec.key == "chatOpacity") {
             // 游戏将 0–1 的保存值显示为 10%–100%。
-            text = QString::number(10 + m_slider->value() * 9 / 100) + '%';
+            text = QString::number(10 + sliderValue * 9 / 100) + '%';
         } else if (m_spec.kind == Kind::Fraction) {
             const bool sensitivity = m_spec.key == "mouseSensitivity";
             const int percent = qRound(position * (sensitivity ? 200 : 100));
@@ -200,7 +223,7 @@ private:
             if (position == 0 && m_spec.key.startsWith("soundCategory_"))
                 text = QCoreApplication::translate("OptionValueDelegate", "关");
         }
-        m_label->setText(text);
+        return text;
     }
 
     const Option &m_spec;

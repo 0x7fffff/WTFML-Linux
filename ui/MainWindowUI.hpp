@@ -1705,6 +1705,8 @@ public:
     static QString homeCurrentPickerName() { return QStringLiteral("homeCurrentPicker"); }
     /// 实例切换弹层（毛玻璃，盖在实例名那一块上展开）。
     static QString homeInstancePickerName() { return QStringLiteral("homeInstancePicker"); }
+    /// 实例切换弹层的定宽（窗口放不下时收到窗宽 - 16）；它贴着的名字块最宽为此值 - 12，弹层盖得住。
+    static constexpr int kHomeInstancePickerWidth = 560;
     /// 账号弹层（毛玻璃，从主页右上那颗账号胶囊下面弹出、右边对齐）。
     static QString accountPopoverName() { return QStringLiteral("accountPopover"); }
 

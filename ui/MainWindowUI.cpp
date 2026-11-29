@@ -2382,6 +2382,8 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
                 block = picker;
             }
             block->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+            // 实例切换弹层盖在这块上（左右各多 6）：长名在这里收省略号，右边不从弹层下露出来（#194）。
+            block->setMaximumWidth(kHomeInstancePickerWidth - 12);
             auto *blockColumn = new QVBoxLayout(block);
             // 左边只留 kHomeHeroInset：文字和上面的大标题对齐，悬停底往左多出这一截（样张是 14）。
             blockColumn->setContentsMargins(kHomeHeroInset, 6, 14, 10);

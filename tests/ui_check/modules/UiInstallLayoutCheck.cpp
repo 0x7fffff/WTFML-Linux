@@ -659,6 +659,33 @@ int UiInstallLayoutCheck(QApplication &app) {
             if (opacitySlider) opacitySlider->setValue(0);
             expect(opacityLabel && opacityLabel->text() == "10%" && values(detailed).value("chatOpacity") == "0",
                    "chat opacity uses the vanilla readout and stores the original normalized value");
+            {
+                // #195：数值标签按最宽取值定宽，0% / 99% / 100% 来回变时滑条长度不变。
+                // 编辑器上面量完排版就 hide() 了，这里重新摆出来；再滚到这一行（视口外的单元格控件是藏着的），
+                // 不摆出来就不真排版，修前修后宽度都一样，断言就判不出红。
+                detailed.resize(760, 500);
+                detailed.show();
+                app.processEvents();
+                if (auto *row = itemFor("fovEffectScale")) table->scrollToItem(row);
+                app.processEvents();
+                auto *effect = detailed.findChild<QWidget *>("presetValue_fovEffectScale");
+                auto *effectSlider = effect ? effect->findChild<QSlider *>() : nullptr;
+                QStringList widths;
+                if (effectSlider) {
+                    for (const int v : {990, effectSlider->maximum(), 990, effectSlider->minimum(), effectSlider->maximum()}) {
+                        effectSlider->setValue(v);
+                        app.processEvents();
+                        widths << QString::number(effectSlider->width());
+                    }
+                }
+                const QString shown = widths.join(QLatin1Char('/'));
+                const bool visible = effectSlider && effectSlider->isVisible();
+                widths.removeDuplicates();
+                expect(visible && widths.size() == 1,
+                       QStringLiteral("option slider keeps its length while the readout changes (%1, visible=%2)")
+                           .arg(shown).arg(visible).toUtf8().constData());
+                detailed.hide();
+            }
             PresetOptionsEditor bindings({}, nullptr, PresetOptionsEditor::Mode::Keys);
             auto *keyTable = bindings.findChild<QTableWidget *>("presetOptionsEditorTable");
             const auto bindingDefaults = values(bindings);

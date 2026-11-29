@@ -85,6 +85,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSlider>
+#include <QTableWidget>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -903,6 +904,14 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                      QStringLiteral("i136p:install")});
         list.append({QStringLiteral("i136-preset-options-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, manage,
                      QStringLiteral("i136p:preset")});
+        // #194（FILTER=i194-）：主页实例切换弹层，当前实例短名 / 长名各一张，弹层应同宽。
+        for (const char *name : {"short", "long"})
+            list.append({QStringLiteral("i194-home-picker-%1-emerald-960x620.png").arg(QLatin1String(name)), QStringLiteral("emerald"),
+                         {960, 620}, false, home, QStringLiteral("i194:") + QLatin1String(name)});
+        // #195（FILTER=i195-）：预设「游戏选项」里「视场角效果」「受伤抖动效果」一根 99%、一根 100%（两种摆法），圆钮应上下对齐。
+        for (const char *values : {"99-100", "100-99"})
+            list.append({QStringLiteral("i195-preset-sliders-%1-emerald-960x620.png").arg(QLatin1String(values)), QStringLiteral("emerald"),
+                         {960, 620}, false, manage, QStringLiteral("i195:") + QLatin1String(values)});
         // #141（FILTER=i141-）：崩溃 → 询问智能体 → Auto-safe 询问框，框背后智能体还在流式输出。
         list.append({QStringLiteral("i141-autosafe-ask-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, home,
                      QStringLiteral("i141")});
@@ -1103,6 +1112,31 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
             } else if (shot.page == QStringLiteral("r2:home-A-switch")) {
                 if (auto *picker = window.findChild<QAbstractButton *>(MainWindowUI::homeCurrentPickerName())) picker->click();
+            } else if (shot.page.startsWith(QStringLiteral("i194:"))) {
+                // #194：当前实例为短名 / 长名时各开一次实例切换弹层，两张弹层同宽，长名那块收省略号不露出。
+                auto items = fixtureItems();
+                MainWindowUI::HomeQuickItem longItem = items.last();
+                longItem.key = QStringLiteral("atm10");
+                longItem.name = QStringLiteral("All the Mods 10 - ATM10-2-1.21.1-NeoForge");
+                longItem.detail = QStringLiteral("Minecraft 1.21.1 / NeoForge 21.1.77\n上次启动：今天");
+                longItem.current = longItem.favorite = false;
+                items.append(longItem);
+                const bool useLong = shot.page == QStringLiteral("i194:long");
+                for (auto &item : items) item.current = item.key == (useLong ? longItem.key : items.first().key);
+                window.ui()->setHomeQuickRows({useLong ? items.last() : items.first()}, {}, items);
+                QList<MainWindowUI::HomePickerInstance> rows;
+                for (int i = 0; i < items.size(); ++i) {
+                    MainWindowUI::HomePickerInstance row;
+                    row.id = items.at(i).key;
+                    row.title = items.at(i).name;
+                    row.subtitle = items.at(i).detail.section(QLatin1Char('\n'), 0, 0).section(QStringLiteral(" / "), 0, 0);
+                    row.current = items.at(i).current;
+                    row.recent = true;
+                    row.recentRank = i;
+                    rows.append(row);
+                }
+                // 排版走一拍，锚点那块按新名字定宽之后再开。
+                QTimer::singleShot(50, &window, [&window, rows]() { window.ui()->openHomeInstancePicker({}, rows, {}, {}); });
             } else if (shot.page == QStringLiteral("r2:home-acct-rail")) {
                 window.ui()->getAccountSkinButton()->click();
             } else if (shot.page.startsWith(QStringLiteral("r2:agent-"))) {
@@ -1195,14 +1229,14 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                         if (shot.page == QStringLiteral("i167:declined")) page->declineFabricApi();
                     }
                 }
-            } else if (shot.page == QStringLiteral("i136p:preset")) {
+            } else if (shot.page == QStringLiteral("i136p:preset") || shot.page.startsWith(QStringLiteral("i195:"))) {
                 // 点真按钮（走 MainWindow::setInstanceMode → PresetController::open）：只切 ui 那一档时
                 // 控制器不建预设页，「预设」下面整片空白。
                 if (QPushButton *mode = window.ui()->getInstanceModeButton(MainWindowUI::InstanceMode::Preset)) mode->click();
                 // 等控制器把（隔离目录里的空）目录读完再摆演示预设，免得读完那一下把它冲掉；最多等 1 秒。
                 auto *poll = new QTimer(&window);
                 poll->setInterval(50);
-                QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, tries = 0]() mutable {
+                QObject::connect(poll, &QTimer::timeout, &window, [&window, poll, shotPage = shot.page, tries = 0]() mutable {
                     auto *page = window.findChild<PresetManagePage *>();
                     if ((page == nullptr || page->isBusy()) && ++tries < 20) return;
                     poll->deleteLater();
@@ -1220,6 +1254,23 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     page->embedEditor(editor);
                     // 左栏高亮跟到「游戏选项」（编辑器分段插在「概览」之后，第 1 段在第 2 行）。
                     if (auto *nav = page->findChild<QListWidget *>(QStringLiteral("presetDetailNav"))) nav->setCurrentRow(2);
+                    // #195：「视场角效果」「受伤抖动效果」两根条摆成 99% / 100%（i195:<视场角>-<受伤>），滚到那一行。
+                    if (!shotPage.startsWith(QStringLiteral("i195:"))) return;
+                    const QStringList percents = shotPage.mid(5).split(QLatin1Char('-'));
+                    const char *keys[] = {"fovEffectScale", "damageTiltStrength"};
+                    for (int i = 0; i < 2 && i < percents.size(); ++i) {
+                        auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_") + QLatin1String(keys[i]));
+                        if (auto *slider = cell ? cell->findChild<QSlider *>() : nullptr) slider->setValue(percents.at(i).toInt() * 10);
+                    }
+                    if (auto *cell = editor->findChild<QWidget *>(QStringLiteral("presetValue_fovEffectScale")))
+                        for (QWidget *w = cell->parentWidget(); w != nullptr; w = w->parentWidget())
+                            if (auto *table = qobject_cast<QTableWidget *>(w)) {
+                                for (int r = 0; r < table->rowCount(); ++r)
+                                    for (int c = 0; c < table->columnCount(); ++c)
+                                        if (QWidget *host = table->cellWidget(r, c); host != nullptr && host->isAncestorOf(cell))
+                                            table->scrollTo(table->model()->index(r, c), QAbstractItemView::PositionAtCenter);
+                                break;
+                            }
                 });
                 poll->start();
             } else if (shot.page == QStringLiteral("final:expand")) {

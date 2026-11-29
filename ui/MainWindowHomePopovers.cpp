@@ -12,12 +12,15 @@
 #include "InlineMessage.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QCoreApplication>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -126,7 +129,7 @@ QPixmap roundedFace(const QPixmap &face, int side, int radius) {
 // 实例切换弹层（设计稿 .swpop）
 // ---------------------------------------------------------------------------
 
-constexpr int kPickerWidth = 320;
+constexpr int kPickerWidth = MainWindowUI::kHomeInstancePickerWidth;
 constexpr int kPickerRowHeight = 34;
 constexpr int kPickerHeadHeight = 28;
 constexpr int kPickerRecentLimit = 5;
@@ -136,6 +139,7 @@ constexpr int kRoleFolder = Qt::UserRole + 1;
 constexpr int kRoleKind = Qt::UserRole + 2;    ///< 0 = 小节标题，1 = 实例
 constexpr int kRoleCurrent = Qt::UserRole + 3;
 constexpr int kRoleSub = Qt::UserRole + 4;
+constexpr int kRoleTip = Qt::UserRole + 5;  ///< 名字被截断时才出的全名提示（不放 ToolTipRole：全局提示会无条件出它）
 
 /// 列表里一行（设计稿 .pop .it / .mh）：小节标题是 12 号次要字；实例行 = 26 封面 + 名字 + 右边版本。
 class PickerDelegate final : public QStyledItemDelegate {
@@ -143,6 +147,35 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override {
         return QSize(0, index.data(kRoleKind).toInt() == 0 ? kPickerHeadHeight : kPickerRowHeight);
+    }
+    /// 实例行名字那一格（paint 和 helpEvent 共用）：12 边距 + 26 封面 + 11 间隔之后，右边让出版本小字。
+    static QRect nameRect(const QRect &r, const QFont &small, const QString &sub) {
+        const int subWidth = sub.isEmpty() ? 0 : QFontMetrics(small).horizontalAdvance(sub);
+        const int textLeft = r.left() + 48;
+        const int right = r.right() - 12;
+        return QRect(textLeft, r.top(), qMax(0, right - textLeft - (subWidth > 0 ? subWidth + 12 : 0)), r.height());
+    }
+    static QFont nameFont(QFont f) {
+        f.setPixelSize(14);
+        f.setWeight(QFont::Normal);
+        return f;
+    }
+    static QFont subFont(const QFont &base) {
+        QFont small = nameFont(base);
+        small.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
+        return small;
+    }
+    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option,
+                   const QModelIndex &index) override {
+        if (event == nullptr || event->type() != QEvent::ToolTip || index.data(kRoleKind).toInt() != 1)
+            return QStyledItemDelegate::helpEvent(event, view, option, index);
+        const QRect box = nameRect(option.rect, subFont(option.font), index.data(kRoleSub).toString());
+        if (QFontMetrics(nameFont(option.font)).horizontalAdvance(index.data(Qt::DisplayRole).toString()) <= box.width()) {
+            Popups::hideTooltip();  // 名字放得下就不出提示（从被截断的那行挪过来时把旧提示收掉）
+            return true;
+        }
+        Popups::showTooltip(index.data(kRoleTip).toString(), event->globalPos(), view);
+        return true;
     }
     void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         const Theme::Tokens t = Theme::tokens();
@@ -174,17 +207,14 @@ public:
         } else {
             p->drawPixmap(cover, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(index.data(Qt::DisplayRole).toString()), 26));
         }
-        f.setPixelSize(14);
-        f.setWeight(QFont::Normal);
-        QFont small = f;
-        small.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
+        f = nameFont(f);
+        const QFont small = subFont(f);
         const QString sub = index.data(kRoleSub).toString();
         const int subWidth = sub.isEmpty() ? 0 : QFontMetrics(small).horizontalAdvance(sub);
-        const int textLeft = cover.right() + 11;
         const int right = r.right() - 12;
         p->setFont(f);
         p->setPen(ink);
-        const QRect nameBox(textLeft, r.top(), qMax(0, right - textLeft - (subWidth > 0 ? subWidth + 12 : 0)), r.height());
+        const QRect nameBox = nameRect(r, small, sub);
         p->drawText(nameBox, Qt::AlignLeft | Qt::AlignVCenter,
                     QFontMetrics(f).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, nameBox.width()));
         if (!sub.isEmpty()) {
@@ -321,7 +351,7 @@ private:
         item->setData(kRoleFolder, instance.folderPath);
         item->setData(kRoleCurrent, instance.current && !m_confirmSelection);
         item->setData(kRoleSub, instance.subtitle);
-        item->setToolTip(instance.subtitle.isEmpty() ? instance.title
+        item->setData(kRoleTip, instance.subtitle.isEmpty() ? instance.title
             : instance.title + QLatin1Char('\n') + instance.subtitle);
     }
     void rebuild();
@@ -406,7 +436,8 @@ protected:
         QWidget *host = parentWidget();
         if (host == nullptr || m_anchor == nullptr) return;
         const QPoint a = m_anchor->mapTo(host, QPoint(0, 0));
-        const int width = qMax(kPickerWidth, m_anchor->width() + 12);
+        // 定宽：不随当前实例名变（#194）；锚点那块由 kHomeInstancePickerWidth - 12 封顶，盖得住。
+        const int width = qMin(kPickerWidth, host->width() - 16);
         const int top = qMax(48, a.y() - 6);
         const int x = qBound(8, a.x() - 6, qMax(8, host->width() - width - 8));
         // 想要的高 = 搜索 + 列表全部行 + 底栏；下面放不下就收到窗底留 16。
