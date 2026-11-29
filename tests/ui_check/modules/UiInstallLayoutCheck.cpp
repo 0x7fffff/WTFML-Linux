@@ -289,16 +289,16 @@ int UiInstallLayoutCheck(QApplication &app) {
             expect(header && action && header->isAncestorOf(action) && title && title->text() == preset.name &&
                        nav && nav->width() == InstanceSettingsDialog::fittedNavigationTreeWidth(nav),
                    "preset details put the preset name and apply action above an instance-width sidebar");
-            auto *settings = nav ? nav->topLevelItem(1) : nullptr;
-            auto *gameGroup = nav ? nav->topLevelItem(2) : nullptr;
-            auto *resourceGroup = nav ? nav->topLevelItem(3) : nullptr;
-            auto *transferGroup = nav ? nav->topLevelItem(4) : nullptr;
-            expect(nav && nav->topLevelItemCount() == 5 && nav->topLevelItem(0)->text(0) == "概览" &&
-                       settings && settings->text(0) == "预设设置" && settings->childCount() == 0 &&
+            auto *overviewTab = nav ? nav->topLevelItem(0) : nullptr;
+            auto *gameGroup = nav ? nav->topLevelItem(1) : nullptr;
+            auto *resourceGroup = nav ? nav->topLevelItem(2) : nullptr;
+            auto *transferGroup = nav ? nav->topLevelItem(3) : nullptr;
+            expect(nav && nav->topLevelItemCount() == 4 && overviewTab && overviewTab->text(0) == "概览" &&
+                       overviewTab->childCount() == 0 &&
                        gameGroup && gameGroup->text(0) == "游戏设置" && gameGroup->childCount() == 2 &&
                        resourceGroup && resourceGroup->text(0) == "内容管理" && resourceGroup->childCount() == 3 &&
                        transferGroup && transferGroup->text(0) == "实例操作" && transferGroup->childCount() == 2,
-                   "preset navigation keeps preset settings separate from game, content and instance groups");
+                   "preset navigation merges overview and preset settings, then keeps game, content and instance groups");
             if (nav && gameGroup) {
                 const auto groupClick = [&] {
                     const QPoint pos = nav->visualItemRect(gameGroup).center();

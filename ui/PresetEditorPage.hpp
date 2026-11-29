@@ -30,6 +30,8 @@ class PresetEditorPage final : public QDialog {
     bool isDirty() const;
     void markSaved(const QJsonObject &document);
     void showProblem(const QString &text);
+    /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
+    void setOverviewExtra(QWidget *widget);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -40,6 +42,8 @@ class PresetEditorPage final : public QDialog {
     QJsonObject m_original, m_base;
     QLineEdit *m_name = nullptr;
     QLineEdit *m_icon = nullptr;
+    QLabel *m_iconPreview = nullptr;
+    QWidget *m_overviewExtra = nullptr;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;

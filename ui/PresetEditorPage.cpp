@@ -6,6 +6,7 @@
 #include "PresetModEditor.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -17,8 +18,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QUuid>
@@ -189,7 +192,23 @@ void PresetEditorPage::setDocument(const QJsonObject &document) {
     selectSection(page);
     showProblem({});
 }
+void PresetEditorPage::setOverviewExtra(QWidget *widget) {
+    if (m_overviewExtra == widget) return;
+    if (m_overviewExtra != nullptr) {
+        m_overviewExtra->setParent(this);
+        m_overviewExtra->hide();
+    }
+    m_overviewExtra = widget;
+    if (m_overviewExtra != nullptr) m_overviewExtra->hide();
+    setDocument(document());
+}
+
 void PresetEditorPage::rebuildPages(const QJsonObject &state) {
+    // 概览页每次重建都会删掉旧页；先把外部内容摘出来，免得跟着旧页一起析构。
+    if (m_overviewExtra != nullptr && m_overviewExtra->parentWidget() != this) {
+        m_overviewExtra->setParent(this);
+        m_overviewExtra->hide();
+    }
     while (m_pages->count())
         delete m_pages->widget(0);
     m_enabled.clear();
@@ -204,6 +223,11 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     layout->addWidget(m_name);
     layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "图标"), overview));
     auto *iconRow = new QHBoxLayout;
+    m_iconPreview = new QLabel(overview);
+    m_iconPreview->setObjectName("presetEditorIconPreview");
+    m_iconPreview->setFixedSize(44, 44);
+    m_iconPreview->setAlignment(Qt::AlignCenter);
+    iconRow->addWidget(m_iconPreview);
     m_icon = new QLineEdit(state.value("icon").toString(), overview);
     m_icon->setReadOnly(true);
     m_icon->setObjectName("presetEditorIcon");
@@ -213,20 +237,34 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     Theme::markButton(choose, Theme::ButtonKind::Neutral);
     iconRow->addWidget(choose);
     layout->addLayout(iconRow);
+    const auto updateIconPreview = [this] {
+        if (m_iconPreview == nullptr) return;
+        const QPixmap pixmap(m_icon->text());
+        if (pixmap.isNull()) {
+            m_iconPreview->clear();
+            return;
+        }
+        m_iconPreview->setPixmap(pixmap.scaled(m_iconPreview->size(), Qt::KeepAspectRatio,
+                                               Qt::SmoothTransformation));
+    };
+    connect(m_icon, &QLineEdit::textChanged, this, updateIconPreview);
     connect(choose, &QPushButton::clicked, this, [this] {
         auto path =
             QFileDialog::getOpenFileName(this, QCoreApplication::translate("PresetEditorPage", "选择图标"), {}, QCoreApplication::translate("PresetEditorPage", "图片 (*.png *.jpg *.webp)"));
         if (!path.isEmpty())
             m_icon->setText(path);
     });
+    updateIconPreview();
     layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "启用部分"), overview));
     const auto enabled = state.value("enabledParts").toObject();
     const auto sections = state.value("sections").toArray();
-    // 旧预设可能在没有游戏设置内容时也记录了启用。补齐默认值后需要让用户主动选择覆盖。
-    const bool hasGameSettings = std::any_of(sections.cbegin(), sections.cend(), [](const auto &value) {
+    // 每一部分只有真有内容才允许勾选；清空 / 从未编辑过的部分置灰。
+    QSet<QString> presentParts;
+    for (const auto &value : sections) {
         const auto section = value.toObject();
-        return partFor(section) == "gameSettings" && !section.value("items").toArray().isEmpty();
-    });
+        const QString part = partFor(section);
+        if (!part.isEmpty() && !section.value("items").toArray().isEmpty()) presentParts.insert(part);
+    }
     const QStringList titles{
         QCoreApplication::translate("PresetEditorPage", "游戏设置"),
         QCoreApplication::translate("PresetEditorPage", "模组"),
@@ -240,14 +278,23 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         const bool legacyShaderDisabled = parts[i] == QStringLiteral("shaderPacks") &&
             !enabled.contains(parts[i]) && enabled.contains(QStringLiteral("resourcePacks")) &&
             !enabled.value(QStringLiteral("resourcePacks")).toBool();
-        const bool canEnable = parts[i] != QStringLiteral("gameSettings") || hasGameSettings;
+        const bool canEnable = presentParts.contains(parts[i]);
         check->setChecked(canEnable && !legacyShaderDisabled &&
                           (!enabled.contains(parts[i]) || enabled.value(parts[i]).toBool()));
+        check->setEnabled(canEnable);
         m_enabled[parts[i]] = check;
         layout->addWidget(check);
     }
+    if (m_overviewExtra != nullptr) {
+        layout->addWidget(m_overviewExtra);
+        m_overviewExtra->show();
+    }
     layout->addStretch();
-    m_pages->addWidget(overview);
+    auto *overviewScroll = new QScrollArea(m_pages);
+    overviewScroll->setWidgetResizable(true);
+    overviewScroll->setFrameShape(QFrame::NoFrame);
+    overviewScroll->setWidget(overview);
+    m_pages->addWidget(overviewScroll);
     QList<PresetOptionsEditor::Entry> options, keys;
     for (const auto &value : sections) {
         auto section = value.toObject();

@@ -365,10 +365,13 @@ public:
     }
 private slots:
     void onStartButtonClicked();
-    // 登录三态（AuthManager 的三个信号）。登录是异步的：点完按钮到浏览器回调回来之间
-    // 可能有几十秒（用户还得输账号密码），所以这三条都得在界面上有反应 ——
-    // 尤其 loginFailed：不接它，失败只在浏览器那个页面里看得见。
+    // 登录这几态（AuthManager 的信号）。登录是异步的：点完按钮到用户在验证页输完代码之间
+    // 可能有几十秒，所以每一条都得在界面上有反应 —— 尤其 loginFailed：不接它，
+    // 失败只在日志里看得见。
     void onLoginStarted();
+    // 设备代码到手：复制到剪贴板、打开验证页。打不开浏览器时按登录失败处理。
+    // NOTE: 这是**临时的接线**，登录框由后续那一单重做。
+    void onDeviceCodeReady(const QString &userCode, const QUrl &verificationUri, int expiresInSecs);
     void onLoginSucceeded(const QString &playerName);
     void onLoginFailed(const QString &errorMessage);
 

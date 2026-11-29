@@ -302,8 +302,15 @@ int main(int argc, char *argv[]) {
     LauncherSettings startupSettings;
     FolderManager startupFolders(&startupSettings);
     QString lockProblem;
-    if (!DirectorySessionLock::acquire(startupFolders.currentFolder(), &lockProblem) ||
-        !DirectorySessionLock::acquire(FolderManager::defaultFolder(), &lockProblem)) {
+    for (;;) {
+        QString failedRoot;
+        if (!DirectorySessionLock::acquire(startupFolders.currentFolder(), &lockProblem)) {
+            failedRoot = startupFolders.currentFolder();
+        } else if (!DirectorySessionLock::acquire(FolderManager::defaultFolder(), &lockProblem)) {
+            failedRoot = FolderManager::defaultFolder();
+        } else {
+            break;
+        }
         Theme::setSpec(Theme::load());
         Theme::apply(app);
         StartupAcceptance::dismissRefusal(acceptance);
@@ -311,11 +318,25 @@ int main(int argc, char *argv[]) {
         // 提示卡摆在条下面那块，条上的 × 和拖动照常能用）。
         ChromeDialog host;  // surface-registry-ignore: 主窗建不起来时的拒开提示小窗，进程随即退出，sweep 够不到
         host.setWindowTitle(QStringLiteral("启动器已在运行或目录不可用"));
-        host.resize(OverlayHost::promptWidth() + 80, 320 + ChromeDialog::stripHeight());
+        host.resize(OverlayHost::promptWidth() + 80, 340 + ChromeDialog::stripHeight());
         auto *overlay = new OverlayHost(host.body(), host.body());
         host.show();
-        InlineMessage::information(overlay, QStringLiteral("启动器已在运行或目录不可用"), lockProblem);
-        return 1;
+        const int choice = InlineMessage::ask(
+            overlay, MessageKind::Warning, QStringLiteral("启动器已在运行或目录不可用"), lockProblem,
+            {QCoreApplication::translate("main", "删除锁文件并重试"),
+             QCoreApplication::translate("main", "退出")},
+            1, -1, true);
+        if (choice != 0) return 1;
+        if (!DirectorySessionLock::removeLockFileFor(failedRoot)) {
+            InlineMessage::warning(
+                overlay, QCoreApplication::translate("main", "无法删除锁文件"),
+                QCoreApplication::translate("main",
+                    "锁文件仍被系统占用，未能删除：\n%1")
+                    .arg(DirectorySessionLock::lockFilePath(DirectorySessionLock::keyFor(failedRoot))));
+            return 1;
+        }
+        // 删除成功后回到循环里重新取锁；如果另一份启动器还在跑，
+        // 下一次 acquire 会再次失败并重新显示这条提示。
     }
 
     // 主题（背景 / 字色 / 文字不透明度 / 语义色）从盘上读回来铺开。

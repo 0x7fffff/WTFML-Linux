@@ -90,7 +90,7 @@ int runPresetManifestChecks() {
           "grouped preset list lists every catalog entry as a row");
     auto *name = page->findChild<QLineEdit *>(PresetManagePage::nameEditName());
     auto *tabs = page->findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
-    const auto *editTab = tabs ? tabs->topLevelItem(1) : nullptr;
+    const auto *editTab = tabs ? tabs->topLevelItem(0) : nullptr;
     check(editTab != nullptr, "preset details offer an editing tab");
     const auto canEdit = [editTab] { return editTab && editTab->flags().testFlag(Qt::ItemIsEnabled); };
     auto *create = page->findChild<QPushButton *>(PresetManagePage::newButtonName());

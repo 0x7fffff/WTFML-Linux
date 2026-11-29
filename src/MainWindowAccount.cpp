@@ -44,8 +44,11 @@
 #include "server/ServerRegistry.hpp"
 #include "util/ImageDecode.hpp"
 
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QScopedValueRollback>
 
@@ -672,16 +675,34 @@ void MainWindow::changeCape(const QString &capeId) {
 }
 
 void MainWindow::onLoginStarted() {
-    // 从这一刻到浏览器回调回来可能有几十秒（用户要输账号密码、可能还要过二次验证）。
+    // 从这一刻到用户在验证页输完代码可能有几十秒（他还要登微软账号、可能还要过二次验证）。
     // 界面上要说明自己在等什么的地方是**那个窗**：按钮一起变灰、状态行写清在等什么。
     //
     // NOTE: 写在这里（信号）而不是点下去那一下（槽）：「在登录中」就只有一个来源
     // （AuthManager 自己），以后再多一个入口起这个流程，界面照样跟得上。
-    // 超时兜底也在那边 —— 浏览器再也不回来时它会发一次 loginFailed()，
-    // 忙态由 onLoginFailed() 松开。
+    // 收尾（成功 / 失败 / 代码过期 / 用户拒绝）都在那边，忙态由 onLoginSucceeded() /
+    // onLoginFailed() 松开。
     if (m_accountSkinDialog != nullptr) {
         m_accountSkinDialog->setCapeLoading({});
-        m_accountSkinDialog->setBusy(true, tr("正在等待浏览器完成登录…"));
+        m_accountSkinDialog->setBusy(true, tr("正在等待网页登录完成…"));
+    }
+}
+
+void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verificationUri,
+                                   int expiresInSecs) {
+    // 设备代码流程的第一步：用户要把这组代码填到验证页上。复制到剪贴板、再把验证页打开，
+    // 用户就不用照着一个八位码抄。
+    //
+    // NOTE: 这是**临时接线**：登录框由后续那一单重做，这里不新增任何控件，只保证流程走得通。
+    // 代码还有多久过期（expiresInSecs）现在没地方摆，那一单会在登录框里显示倒计时。
+    Q_UNUSED(expiresInSecs);
+    QGuiApplication::clipboard()->setText(userCode);
+    if (!QDesktopServices::openUrl(verificationUri)) {
+        // 打不开浏览器 = 用户拿不到验证页，这一趟再等下去也不会成。先停掉轮询
+        // （那会把 device_code 一起丢掉），再按登录失败走原来那套：忙态随之松开、
+        // 弹窗里是同一句话。
+        m_authManager->cancelLogin();
+        onLoginFailed(tr("无法打开默认浏览器。"));
     }
 }
 
@@ -720,8 +741,8 @@ void MainWindow::onLoginFailed(const QString &errorMessage) {
     }
     // 登录失败还可能是"**上一个在线账号已经不在盘上了**"。
     // 登录那一趟开头会把活动槽里的 Minecraft 凭据清掉（防"旧 uuid 配新刷新令牌"的错配，
-    // 见 AuthManager::exchangeAuthorizationCode），而 AuthManager 在失败那条路上已经把
-    // 内存里那份身份跟着盘清了（见 handleNewConnection 里那段）。**界面得跟着画一遍**：
+    // 见 AuthManager::adoptMicrosoftToken），而 AuthManager 在失败那条路上已经把
+    // 内存里那份身份跟着盘清了（见 finishLoginFailure 里那段）。**界面得跟着画一遍**：
     // 底栏那个名字是上一次 updateBottomBar() 摆上去的，不重画就会一直停在上一个人的名字
     // 上，而底栏第二行"未登录"的判断（offlineIdentity()，读盘）与启动那句判据都说"没人"。
     //

@@ -303,11 +303,11 @@ int runPresetPreviewChecks() {
             auto *tabs = embeddedManager->findChild<QTreeWidget *>("presetDetailNav");
             auto *detailPages = embeddedManager->findChild<QStackedWidget *>("presetDetailPages");
             auto *headerAction = embeddedManager->findChild<QPushButton *>(PresetManagePage::saveDetailsButtonName());
-            auto *settings = tabs ? tabs->topLevelItem(1) : nullptr;
-            auto *game = tabs ? tabs->topLevelItem(2) : nullptr;
-            auto *resources = tabs ? tabs->topLevelItem(3) : nullptr;
-            auto *transfer = tabs ? tabs->topLevelItem(4) : nullptr;
-            const bool grouped = tabs && tabs->topLevelItemCount() == 5 && settings && game && game->childCount() == 2 &&
+            auto *settings = tabs ? tabs->topLevelItem(0) : nullptr;
+            auto *game = tabs ? tabs->topLevelItem(1) : nullptr;
+            auto *resources = tabs ? tabs->topLevelItem(2) : nullptr;
+            auto *transfer = tabs ? tabs->topLevelItem(3) : nullptr;
+            const bool grouped = tabs && tabs->topLevelItemCount() == 4 && settings && game && game->childCount() == 2 &&
                 resources && resources->childCount() == 3 && transfer && transfer->childCount() == 2;
             check(grouped && headerAction && headerAction->isHidden(),
                   "existing preset opens with editor tabs in its detail sidebar and no editor button");
