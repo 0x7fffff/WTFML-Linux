@@ -64,6 +64,11 @@ int UiDownloadCategoriesChecks(MainWindowUI &ui, QStackedWidget * &gameStack, QW
                          item->data(Qt::UserRole).toString() == keys.value(i);
         }
         check(itemsMatch, "每个条目的字和键都对着表（身份在那个键上，不在文字上）");
+        check(MainWindowUI::downloadSearchHint(keys.indexOf(QStringLiteral("mod"))) ==
+                      QStringLiteral("搜索模组名称") &&
+                  MainWindowUI::downloadSearchHint(keys.indexOf(QStringLiteral("modpack"))) ==
+                      QStringLiteral("搜索整合包名称"),
+              "搜索提示按分类键取：模组页/整合包页不会跟着下标顺序对调");
 
         // 右栏页数 == 分类数，而且第 0 页就是「游戏」那一页 —— 这两条合起来才是
         // "第 i 个分类 = 第 i 页"。少一条，接线那边 setCurrentIndex(row) 就会翻错页。

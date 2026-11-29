@@ -824,18 +824,22 @@ public:
     /// `<存档>/datapacks/`，而这一层做的就是"和三个兄弟类一样下进实例目录"
     /// （见 ResourceCatalog::folderForKind 那段）。不写的话，用户装完进游戏找不到，
     /// 只会当成装坏了 —— 那句话是这一页唯一说得出这件事的地方。
-    static QStringList downloadSearchHints() {
-        return {QString(), QString(),
-                QCoreApplication::translate("MainWindowUI", "搜索整合包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索模组名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索数据包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索资源包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索光影包名称")};
-    }
     /// 第 index 个分类那一页搜索框里提示什么（「游戏」那页没有搜索框，返回空串）。
+    /// 按**分类键**取，不跟 keys/texts 的下标平行排列：以后调整分类顺序不会把两页的
+    /// 提示文字对调。
     static QString downloadSearchHint(int index) {
-        const QStringList hints = downloadSearchHints();
-        return index >= 0 && index < hints.size() ? hints.at(index) : QString();
+        const QString key = downloadCategoryKeys().value(index);
+        if (key == QStringLiteral("modpack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索整合包名称");
+        if (key == QStringLiteral("mod"))
+            return QCoreApplication::translate("MainWindowUI", "搜索模组名称");
+        if (key == QStringLiteral("datapack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索数据包名称");
+        if (key == QStringLiteral("resourcepack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索资源包名称");
+        if (key == QStringLiteral("shader"))
+            return QCoreApplication::translate("MainWindowUI", "搜索光影包名称");
+        return {};
     }
 
     // ---- 后面那几页的那几张资源表（整合包 / 模组 / 数据包 / 资源包 / 光影）----

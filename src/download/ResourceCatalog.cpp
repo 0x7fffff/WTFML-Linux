@@ -325,7 +325,7 @@ QString folderForKind(Kind kind) {
         return QStringLiteral("mods");
     case Kind::DataPack:
         // 和三个兄弟类一样下进实例自己的目录。原版只认存档里那份（`<存档>/datapacks/`）——
-        // 这件事写在头文件那段里，界面上那句提示也得说清楚（见 downloadSearchHints）。
+        // 这件事写在头文件那段里，界面上那句提示也得说清楚（见 downloadSearchHint）。
         return QStringLiteral("datapacks");
     case Kind::ResourcePack:
         return QStringLiteral("resourcepacks");

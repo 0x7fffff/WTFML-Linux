@@ -305,8 +305,14 @@ void PresetManagePage::buildDetailLayer() {
     Theme::markButton(m_saveDetailsButton, Theme::ButtonKind::Neutral);
     identity.line->addWidget(m_saveDetailsButton);
     connect(m_backButton, &QPushButton::clicked, this, [this] {
-        if (m_embeddedEditor) m_embeddedEditor->reject();
-        else showDetailLayer(false);
+        if (m_embeddedEditor) {
+            // 编辑页收起后要回到预设列表；只关编辑器会把详情层留在屏幕上，
+            // 而它右侧可能已经随着编辑器一起被收空了。
+            m_embeddedEditor->reject();
+            if (m_embeddedEditor == nullptr) showDetailLayer(false);
+            return;
+        }
+        showDetailLayer(false);
     });
     connect(m_saveDetailsButton, &QPushButton::clicked, this, [this] {
         const QString id = currentPresetId();
