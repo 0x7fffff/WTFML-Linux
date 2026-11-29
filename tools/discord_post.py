@@ -13,8 +13,12 @@ Digest format (written in English when pushing to dev; only newly added files ar
   ## New / ## Improvements / ## Fixes one embed field per section, "- " bullets
   #123 becomes a link to issue 123.
 
-Release notes are bilingual. Only the block between <!-- en --> and <!-- /en --> is posted;
-a release without that block is skipped. Headings inside it work like the digest (## or ###).
+Release notes are bilingual and both halves stay visible on GitHub, so readers pick one:
+
+  ## 中文                              Chinese notes, ### per category
+  ## English                           English notes, ### per category (only this half is posted)
+
+A release without an "## English" section is skipped.
 """
 import json
 import os
@@ -30,7 +34,7 @@ SHA = os.environ.get('GITHUB_SHA', 'dev')
 ICON = f'https://raw.githubusercontent.com/{REPO}/{SHA}/assets/app/wtfml-256.png'
 # Discord limits: title 256, description 4096, field name 256, value 1024, 25 fields, 6000 per message.
 FIELD_MAX, DESC_MAX, MSG_MAX, FIELDS_MAX = 1024, 4096, 5800, 25
-EN_BLOCK = re.compile(r'<!--\s*en\s*-->(.*?)<!--\s*/en\s*-->', re.S | re.I)
+EN_HEADING = re.compile(r'(#{1,2})\s+English\s*$', re.I)
 
 
 def linkify(text):
@@ -108,11 +112,27 @@ def digest_messages(path, md):
     return build_messages(head, to_fields(sections))
 
 
+def english_section(body):
+    """Text under the "## English" heading, up to the next heading of the same or higher level."""
+    lines = body.splitlines()
+    for i, line in enumerate(lines):
+        m = EN_HEADING.match(line.strip())
+        if m:
+            out = []
+            for rest in lines[i + 1:]:
+                h = re.match(r'(#{1,6})\s', rest)
+                if h and len(h.group(1)) <= len(m.group(1)):
+                    break
+                out.append(rest)
+            return '\n'.join(out)
+    return None
+
+
 def release_messages(release):
-    m = EN_BLOCK.search(release.get('body') or '')
-    if not m:
+    english = english_section(release.get('body') or '')
+    if english is None:
         return []
-    _, intro, sections = parse(m.group(1))
+    _, intro, sections = parse(english)
     fields = to_fields(sections)
     exe = [a for a in release.get('assets', []) if a['name'].lower().endswith('.exe')]
     sums = [a for a in release.get('assets', []) if a['name'].upper().startswith('SHA256')]
@@ -176,12 +196,14 @@ def selftest():
         assert embed_size(e) <= 6000 and len(e['fields']) <= FIELDS_MAX
         assert all(len(f['value']) <= FIELD_MAX and f['value'] for f in e['fields'])
     assert release_messages({'body': '只有中文', 'tag_name': 'v1', 'html_url': 'u'}) == []
-    rel = {'body': '中文\n<!-- en -->\n## 0.6.3\n### Launch\n- Faster\n<!-- /en -->', 'tag_name': 'v0.6.3',
+    rel = {'body': '## 中文\n### 启动\n- 更快\n\n## English\n### Launch\n- Faster\n', 'tag_name': 'v0.6.3',
            'html_url': 'https://x', 'assets': [{'name': 'W.exe', 'size': 2 * 1048576, 'browser_download_url': 'd'}]}
     e = release_messages(rel)[0]['embeds'][0]
     assert [f['name'] for f in e['fields']] == ['Launch', 'Download'], e['fields']
     assert e['fields'][1]['value'] == '[W.exe](d) · 2.0 MB'
-    assert '中文' not in json.dumps(e, ensure_ascii=False)
+    assert '更快' not in json.dumps(e, ensure_ascii=False)
+    rel['body'] = '## English\n### Launch\n- Faster\n\n## 中文\n### 启动\n- 更快\n'  # English first works too
+    assert '更快' not in json.dumps(release_messages(rel), ensure_ascii=False)
     print('selftest ok')
 
 
@@ -204,7 +226,7 @@ def main(argv):
         with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as fh:
             msgs = release_messages(json.load(fh)['release'])
         if not msgs:
-            print('::notice::Release body has no <!-- en --> block; nothing posted.')
+            print('::notice::Release body has no "## English" section; nothing posted.')
         send(msgs, dry)
     else:
         sys.exit(__doc__)

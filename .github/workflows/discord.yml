@@ -2,7 +2,7 @@ name: Discord
 
 # Posts English updates to Discord. Dev digests are written by hand when pushing
 # (.github/discord/YYYY-MM-DD.md, only newly added files are posted); releases post
-# only the <!-- en --> block of the release notes. See tools/discord_post.py.
+# only the "## English" section of the bilingual release notes. See tools/discord_post.py.
 on:
   push:
     branches: [dev]
