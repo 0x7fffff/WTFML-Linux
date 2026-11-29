@@ -144,15 +144,39 @@ int UiAgentCheck() {
     auto *stop = qobject_cast<QPushButton *>(find("agentStopButton"));
     check(send != nullptr && !send->isEnabled(), "智能体 UI：未配置 API 时发送禁用");
     check(stop != nullptr && !stop->isVisible(), "智能体 UI：空闲时停止按钮不露头");
-    // 101：未配置时空态只给一句说明 + 「配置 API」主按钮，不摆打不了字的输入岛。
+    // 427：未配置时输入岛照常摆着（只读），发送位换成「配置 API」主按钮；空态只留标题和说明。
     auto *composerRow = find("agentComposerRow");
-    auto *configure = find("agentEmptyConfigureButton");
-    check(composerRow != nullptr && !composerRow->isVisible() && configure != nullptr && configure->isVisible(),
-          "智能体 UI：未配置 API 时收起输入岛，空态露「配置 API」");
+    auto *configure = qobject_cast<QPushButton *>(find("agentConfigureButton"));
+    check(composerRow != nullptr && composerRow->isVisible() && page->composer()->isReadOnly() &&
+              configure != nullptr && configure->isVisible() && send != nullptr && !send->isVisible(),
+          "智能体 UI：未配置 API 时输入岛可见、输入框只读、发送位是「配置 API」");
+    {
+        int settingsHits = 0;
+        const QMetaObject::Connection hit =
+            QObject::connect(page, &AgentPage::settingsRequested, page, [&settingsHits] { ++settingsHits; });
+        if (configure != nullptr) configure->click();
+        QObject::disconnect(hit);
+        check(settingsHits == 1, "智能体 UI：点「配置 API」发出 settingsRequested",
+              QStringLiteral("次数 %1").arg(settingsHits));
+    }
+    check(find("agentEmptyConfigureButton") == nullptr, "智能体 UI：空态不再另放一颗「配置 API」");
+    // 427：有过对话后 API 失效，空态不出，输入岛和「配置 API」也得还在；胶囊提示写具体原因。
+    page->setMessages({messageFor(true, QStringLiteral("启动就崩溃"), AgentView::MessageStatus::Complete)});
+    page->setConfigured(false, QStringLiteral("API 未配置（缺少 API Key）"));
+    QApplication::processEvents();
+    auto *apiWarn = find("agentApiWarnChip");
+    check(empty != nullptr && !empty->isVisible() && composerRow != nullptr && composerRow->isVisible() &&
+              configure != nullptr && configure->isVisible(),
+          "智能体 UI：已有对话且未配置时，输入岛与「配置 API」仍可见");
+    check(apiWarn != nullptr && apiWarn->isVisible() && apiWarn->toolTip().contains(QStringLiteral("缺少 API Key")),
+          "智能体 UI：「API 未配置」胶囊提示写出具体原因",
+          apiWarn != nullptr ? apiWarn->toolTip() : QString());
+    page->clearMessages();
 
     page->setConfigured(true, QStringLiteral("API 已配置"));
-    check(composerRow != nullptr && composerRow->isVisible() && configure != nullptr && !configure->isVisible(),
-          "智能体 UI：配置好后输入岛回来，「配置 API」收起");
+    check(composerRow != nullptr && composerRow->isVisible() && !page->composer()->isReadOnly() &&
+              configure != nullptr && !configure->isVisible() && send != nullptr && send->isVisible(),
+          "智能体 UI：配置好后「配置 API」收起，变回发送钮");
     page->composer()->setPlainText(QStringLiteral("你好"));
     QApplication::processEvents();
     check(send != nullptr && send->isEnabled(), "智能体 UI：配置 + 有文字后发送可用");

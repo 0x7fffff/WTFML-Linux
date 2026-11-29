@@ -623,14 +623,6 @@ void AgentController::updateHeader() {
     updateInstanceChip();
 }
 
-void AgentController::updateConfiguredState() {
-    refreshApiState();
-    if (m_page != nullptr) {
-        m_page->setConfigured(m_configured, m_configured ? QCoreApplication::translate("AgentController", "API 已配置")
-                                                        : QCoreApplication::translate("AgentController", "API 未配置"));
-    }
-}
-
 void AgentController::scheduleSave() {
     m_savePending = true;
     if (m_saveTimer != nullptr && !m_saveTimer->isActive()) m_saveTimer->start();

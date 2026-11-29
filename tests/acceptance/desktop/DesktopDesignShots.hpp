@@ -532,7 +532,7 @@ public:
 };
 
 /// r2 智能体页对照（设计稿 r2/png/agent-A-*）：直接往页上灌会话 / 消息 / 状态，不经控制器、不发请求。
-/// @p state：chat / empty / noapi / sys / menu / inst。
+/// @p state：chat / empty / noapi / noapi-chat（有对话、API 未配置，#427）/ sys / menu / inst。
 inline void seedAgent(AgentPage &page, const QString &state) {
     const QDateTime now = QDateTime::currentDateTime();
     QList<AgentView::SessionMeta> sessions;
@@ -551,10 +551,10 @@ inline void seedAgent(AgentPage &page, const QString &state) {
     add("s5", QStringLiteral("存档备份放哪里比较好"), now.addDays(-3), false);
     add("s6", QStringLiteral("模组冲突排查"), now.addDays(-6), false);
     page.setSessions(sessions);
-    const bool noApi = state == QStringLiteral("noapi");
+    const bool noApi = state.startsWith(QStringLiteral("noapi"));
     page.setConfigured(!noApi, noApi ? QStringLiteral("API 未配置") : QString());
     page.setModelLabel(QStringLiteral("deepseek-chat"));
-    if (noApi || state == QStringLiteral("empty")) {
+    if (state == QStringLiteral("noapi") || state == QStringLiteral("empty")) {
         page.setCurrentSession(QString());
         page.setInstanceChip(QStringLiteral("机械动力 Create"), false);
         page.showEmptyState(true);
@@ -788,7 +788,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     list.append({QStringLiteral("r2-%1-%2-%3x%4.png").arg(QLatin1String(state), theme).arg(size.width()).arg(size.height()),
                                  theme, size, false, home, QStringLiteral("r2:") + QLatin1String(state)});
         // r2 智能体页方案 A 对照（设计稿 r2/png/agent-A-*）：对话、空、未配置 API、系统提示、⋯ 菜单、实例下拉。
-        for (const char *state : {"chat", "empty", "noapi", "sys", "menu", "inst"})
+        for (const char *state : {"chat", "empty", "noapi", "noapi-chat", "sys", "menu", "inst"})
             for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald")})
                 for (const QSize size : {QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight), QSize(1280, 800)})
                     list.append({QStringLiteral("r2-agent-%1-%2-%3x%4.png").arg(QLatin1String(state), theme).arg(size.width()).arg(size.height()),

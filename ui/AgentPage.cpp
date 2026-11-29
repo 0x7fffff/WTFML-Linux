@@ -670,12 +670,6 @@ AgentPage::AgentPage(QWidget *parent)
         m_emptyText->setFont(pxFont(m_emptyText->font(), 13));
         m_emptyText->setForegroundRole(QPalette::PlaceholderText);
         v->addWidget(m_emptyText);
-        m_emptyAction = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), m_emptyState);
-        m_emptyAction->setObjectName(QStringLiteral("agentEmptyConfigureButton"));
-        m_emptyAction->setCursor(Qt::PointingHandCursor);
-        Theme::markButton(m_emptyAction, Theme::ButtonKind::Primary);
-        v->addSpacing(18);
-        v->addWidget(m_emptyAction, 0, Qt::AlignHCenter);
         v->addStretch(1);
     }
     m_messageLayout->addWidget(m_emptyState, 1);
@@ -830,6 +824,12 @@ AgentPage::AgentPage(QWidget *parent)
     markRoundButton(m_stop, QStringLiteral("stop"), QCoreApplication::translate("AgentPage", "停止"), Theme::ButtonKind::Neutral);
     m_stop->setEnabled(false);
     m_stop->hide();
+    // 427：未配置时发送位换成这颗「配置 API」，有没有历史对话都在同一处。
+    m_configure = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), composerRow);
+    m_configure->setObjectName(QStringLiteral("agentConfigureButton"));
+    m_configure->setCursor(Qt::PointingHandCursor);
+    Theme::markButton(m_configure, Theme::ButtonKind::Primary);
+    composerBar->addWidget(m_configure);
     composerBar->addWidget(m_send);
     composerBar->addWidget(m_stop);
     composerLayout->addLayout(composerBar);
@@ -909,7 +909,7 @@ AgentPage::AgentPage(QWidget *parent)
         if (m_drawerOpen) closeSessionDrawer(false);
         emit settingsRequested();
     });
-    connect(m_emptyAction, &QPushButton::clicked, this, [this] {
+    connect(m_configure, &QPushButton::clicked, this, [this] {
         if (m_drawerOpen) closeSessionDrawer(false);
         emit settingsRequested();
     });
@@ -1359,21 +1359,18 @@ void AgentPage::setStreaming(bool streaming) {
     m_streaming = streaming;
     m_stop->setVisible(streaming);
     m_stop->setEnabled(streaming);
-    m_send->setVisible(!streaming);
     updateSendEnabled();
 }
 
 void AgentPage::setConfigured(bool configured, const QString &statusText) {
     m_configured = configured;
     if (!statusText.isEmpty()) m_statusText = statusText;
-    // 未配置：顶上一颗警示胶囊（点了开 API 设置），空状态换成「请先配置 API」，输入岛停用。
+    // 未配置：顶上一颗警示胶囊（点了开 API 设置），空状态换成「请先配置 API」；输入岛照摆、只读，发送位换成「配置 API」。
     m_apiWarn->setVisible(!configured);
     m_apiWarn->setText(m_statusText.startsWith(QCoreApplication::translate("AgentPage", "配置无效")) ? QCoreApplication::translate("AgentPage", "API 配置无效")
                                                                         : QCoreApplication::translate("AgentPage", "API 未配置"));
     m_apiWarn->setToolTip(m_statusText);
     m_composer->setReadOnly(!configured);
-    // 没配好就不摆输入岛：一块打不了字的框 + 灰掉的发送钮只会让人以为坏了；空状态那颗「配置 API」就是唯一入口。
-    m_composer->parentWidget()->setVisible(configured);
     setModelLabel(m_modelLabel);
     updateEmptyState();
     updateComposerHint();
@@ -1556,7 +1553,6 @@ void AgentPage::updateEmptyState() {
     m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
     m_emptyText->setText(m_configured ? QCoreApplication::translate("AgentPage", "可查看关联实例的文件；写入文件前会先征得确认。")
                                       : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
-    m_emptyAction->setVisible(!m_configured);
     if (!m_configured) m_composer->setPlaceholderText(QCoreApplication::translate("AgentPage", "配置 API 后可输入"));
     else m_composer->setPlaceholderText(empty ? QCoreApplication::translate("AgentPage", "描述遇到的问题…") : QCoreApplication::translate("AgentPage", "继续追问…"));
 }
@@ -1569,6 +1565,9 @@ void AgentPage::updateComposerHint() {
 void AgentPage::updateSendEnabled() {
     const bool hasText = !m_composer->toPlainText().trimmed().isEmpty();
     m_send->setEnabled(m_configured && hasText && !m_streaming);
+    // 生成中只露停止；否则配好了是发送、没配好是「配置 API」。
+    m_send->setVisible(m_configured && !m_streaming);
+    m_configure->setVisible(!m_configured && !m_streaming);
 }
 
 bool AgentPage::atBottom() const {

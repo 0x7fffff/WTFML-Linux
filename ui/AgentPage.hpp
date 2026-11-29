@@ -191,7 +191,7 @@ private:
     QWidget *m_emptyState = nullptr;
     QLabel *m_emptyTitle = nullptr;
     QLabel *m_emptyText = nullptr;
-    QPushButton *m_emptyAction = nullptr;
+    QPushButton *m_configure = nullptr;
     QWidget *m_notice = nullptr;
     QLabel *m_noticeText = nullptr;
     QWidget *m_skillBar = nullptr;

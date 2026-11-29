@@ -127,7 +127,6 @@ private:
     void discardBlankCurrent(const QString &nextId);
     void updateHeader();
     void refreshApiState();
-    void updateConfiguredState();
     void scheduleSave();
     void flushSave(bool snapshot);
     void upsertAssistant(const Agent::Message &message);
