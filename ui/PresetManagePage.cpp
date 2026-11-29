@@ -1238,6 +1238,15 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
     }
     clearPlan();
     refreshActions();
+    // 概览第一次打开时编辑页还没嵌进来；先请求第 0 段，让名称 / 图标 / 启用部分
+    // 和下面的预设内容一起出现。否则用户看到的只有内容列表，切走再回来才正常。
+    if (!m_embeddedEditor && m_detailNav != nullptr && !id.isEmpty()) {
+        const QTreeWidgetItem *current = m_detailNav->currentItem();
+        if (current != nullptr && current->data(0, kEditorSectionRole).toInt() == 0 &&
+            current->data(0, kEditorSectionRole).isValid()) {
+            emit editSectionRequested(id, 0);
+        }
+    }
 }
 
 void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem> &instances,
