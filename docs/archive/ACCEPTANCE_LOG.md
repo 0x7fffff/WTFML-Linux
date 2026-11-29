@@ -361,3 +361,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-11-29｜#186 按审查意见统一五类资源的关键词排序｜`window`、`core-resources`、`resources` 共 4 项通过。ZI12 模组及 ZI13 整合包在两种回包顺序下结果一致，先显示行保持展开，两站确实请求了整合包分类｜空关键词继续沿用平台顺序，界面文案无改动。
 2026-11-29｜预设管理的分类按钮改为单行｜`wtfml.preset-install` 通过。离屏验证中，980 px 宽时九个分类与搜索框同排，680 px 宽时可以横向滚动并选中「草稿」，恢复宽度后滚动条收起｜受限沙箱拒绝了网络夹具的本机回环连接，允许回环连接后通过。
+
+2026-11-29｜#193 精简命名实例安装完成提示｜`core-install`、`window`、`network` 共 7 项通过，变基后 `network` 4 项复验通过。离线 NeoForge 夹具确认一次成功终态，完整正文与预期单句一致｜Fabric、Quilt 与旧版 Forge 保留批次统计。未运行联网真实安装器验收。

@@ -1071,7 +1071,7 @@ void VersionManager::finishNamedInstance(const QString &loaderName, const QStrin
             : (loaderVersion.isEmpty() ? QStringLiteral("%1 %2").arg(gameVersion, loaderName)
                                        : QStringLiteral("%1 %2 %3").arg(gameVersion, loaderName, loaderVersion));
     emit versionDownloadFinished(
-        id, true, tr("实例「%1」安装完成（基于 %2）。%3").arg(id, baseLabel, summaryMessage));
+        id, true, tr("实例「%1」安装完成（基于 %2）。%3").arg(id, baseLabel, summaryMessage).trimmed());
 }
 
 void VersionManager::failNamedInstance(const QString &reason) {

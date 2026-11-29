@@ -9,6 +9,7 @@
 #include "presets/PresetTargetSnapshot.hpp"
 #include "server/ServerInstallController.hpp"
 #include "server/ServerRegistry.hpp"
+#include <QScopeGuard>
 #include <QThread>
 
 int runDownloadBatchChecks(QApplication &app) {
@@ -793,6 +794,72 @@ int runDownloadBatchChecks(QApplication &app) {
                        metaObj.value(QStringLiteral("name")).toString() == QStringLiteral("named-complete") &&
                        metaObj.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test"),
                    "named vanilla installation produces a flat single-folder instance with client JAR and custom display name");
+        }
+        // #193 复用命名安装的本地版本清单，由测试子进程写出 NeoForge 安装器的版本清单。
+        {
+            const auto savedMetadata = namedMetadata;
+            const auto savedManifest = namedManifest;
+            const auto savedRoot = AppPaths::minecraftDir();
+            const auto restore = qScopeGuard([&] {
+                namedMetadata = savedMetadata;
+                namedManifest = savedManifest;
+                AppPaths::setMinecraftDir(savedRoot);
+            });
+            AppPaths::setMinecraftDir(fixture.filePath("nf193-root"));
+            const QString installers = AppPaths::installerCacheDir();
+            const QString entryPath = fixture.filePath("nf193-readme.txt");
+            const QString jarPath = installers + QStringLiteral("/neoforge-26.3.0.118-installer.jar");
+            // 缓存中的安装器不含任何依赖清单，避免启动下载或预取。
+            QString zipError;
+            const bool cached = QDir().mkpath(installers) && write(entryPath, "fixture") &&
+                                ZipUtil::createZip(jarPath, {{QStringLiteral("README.txt"), entryPath}}, &zipError);
+            const QJsonObject marker{{"format", "wtfml-neoforge-installer-test/1"},
+                                     {"root", QDir::cleanPath(installers)}};
+            const bool ready = cached && write(installers + QStringLiteral("/.watchdog-fixture.json"),
+                                               QJsonDocument(marker).toJson(QJsonDocument::Compact));
+            expect(ready, "#193 installer archive and subprocess fixture are cached");
+            if (ready) {
+                const QString game = QStringLiteral("26.3");
+                const QString loader = QStringLiteral("26.3.0.118");
+                const QString target = QStringLiteral("26.3-NeoForge");
+                QJsonObject parent = json;
+                parent.insert(QStringLiteral("id"), game);
+                namedMetadata = QJsonDocument(parent).toJson();
+                namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{
+                    {"id", game}, {"url", metaUrl}, {"type", "release"}}}}}).toJson();
+
+                VersionManager named;
+                named.downloads()->setSegmentedDownloadEnabled(false);
+                named.downloads()->setUseMirror(false);
+                named.downloads()->setVersionManifestUrlOverride(
+                    QString(url).replace("/file?", "/named-manifest?"));
+                named.downloads()->fetchVersionManifest();
+                const bool manifestReady = wait([&] {
+                    const auto versions = named.downloads()->getAvailableVersions();
+                    return !versions.isEmpty() && versions.first().id == game;
+                });
+                expect(manifestReady, "#193 vanilla manifest loaded from the local fixture");
+                if (manifestReady) {
+                    int completions = 0;
+                    bool installed = false;
+                    QString message;
+                    QObject::connect(&named, &VersionManager::versionDownloadFinished, &named,
+                        [&](const QString &id, bool ok, const QString &result) {
+                            if (id != target) return;
+                            ++completions;
+                            installed = ok;
+                            message = result;
+                        });
+                    named.installNamedLoader(target, game, VersionManager::LoaderKind::NeoForge,
+                                             loader, QCoreApplication::applicationFilePath());
+                    const bool finished = wait([&] { return completions > 0; });
+                    if (!installed) std::fprintf(stderr, "#193 install result: %s\n", qUtf8Printable(message));
+                    expect(finished && completions == 1 && installed && named.installedVersions().contains(target),
+                           "#193 named NeoForge install publishes one successful completion");
+                    expect(message == QStringLiteral("实例「26.3-NeoForge」安装完成（基于 26.3 NeoForge 26.3.0.118）。"),
+                           "#193 named NeoForge reports the instance and its versions once");
+                }
+            }
         }
         {
             // 中途中断的命名安装：留下 wtfml.importing（kind=named）+ 已下载好的客户端 JAR。
