@@ -919,7 +919,12 @@ public:
         hide();
     }
 
-    void setCapturing(bool on) { m_capturing = on; }
+    void setCapturing(bool on) {
+        m_capturing = on;
+        // 不透明控件会让 QWidget::render(DrawChildren) 把它底下那块树行扣掉：截图期间摘掉，
+        // 否则展开时子行截成空图，幕布揭开的是空白、收尾才一下子冒出来（#399）。
+        setAttribute(Qt::WA_OpaquePaintEvent, !on);
+    }
     bool isSettling() const { return m_settling; }
     void setSettling(bool on) { m_settling = on; }
 

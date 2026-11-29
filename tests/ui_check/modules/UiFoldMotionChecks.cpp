@@ -473,6 +473,60 @@ int UiFoldMotionChecks(QApplication &app) {
             wait(30);
         }
 
+        // 1b) 资源详情页只剩一个版本组（#399）：组头下方没有别的行，点开也要有幕布按进度揭开，不能一步到位。
+        {
+            ResourceDetailPage detail;
+            ResourceDetail::Header hdr;
+            hdr.title = QStringLiteral("Zombie Invade 100 Days");
+            detail.setHeader(hdr);
+            ResourceDetail::Group g;
+            g.title = QStringLiteral("Forge 1.20.1");
+            g.expanded = false;
+            for (int i = 0; i < 5; ++i) {
+                ResourceDetail::Row r;
+                r.key = QStringLiteral("s%1").arg(i);
+                r.title = QStringLiteral("v%1").arg(5 - i);
+                r.subText = QStringLiteral("Forge 1.20.1");
+                g.rows.append(r);
+            }
+            detail.setGroups({g});
+            Anim::setEnabled(false);
+            ui.overlay()->showPage(&detail, hdr.title);
+            wait(40);
+            QTreeWidget *list = detail.versionList();
+            QTreeWidgetItem *only = list != nullptr ? list->topLevelItem(0) : nullptr;
+            if (list != nullptr && only != nullptr) {
+                Anim::setEnabled(true);
+                int curtainFrames = 0;
+                QImage firstShot;
+                QImage lastShot;
+                only->setExpanded(true);
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < 340) {
+                    wait(14);
+                    auto *curtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                    if (curtain != nullptr && curtain->isVisible()) {
+                        ++curtainFrames;
+                        const QImage shot = grabViewport(win, list->viewport());
+                        if (firstShot.isNull()) firstShot = shot;
+                        lastShot = shot;
+                    } else if (clock.elapsed() > 60) {
+                        break;
+                    }
+                }
+                auto *afterCurtain = list->viewport()->findChild<QWidget *>(QStringLiteral("wtfmlTreeExpandCurtain"));
+                check(curtainFrames >= 2 && !firstShot.isNull() && firstShot != lastShot,
+                      QStringLiteral("资源详情页只有一个版本组：展开时幕布出现并按进度揭开，不一步到位"),
+                      QStringLiteral("幕布帧 %1，首末帧%2").arg(curtainFrames).arg(firstShot != lastShot ? "不同" : "相同"));
+                check(only->isExpanded() && (afterCurtain == nullptr || !afterCurtain->isVisible()),
+                      QStringLiteral("资源详情页只有一个版本组：展开终态正确且幕布收起"));
+                Anim::setEnabled(false);
+            }
+            ui.overlay()->closeOverlay();
+            wait(30);
+        }
+
         // 2) 下载页版本树 & 资源树（含懒加载）：行尾 x 不跳 + 懒加载延迟插行不卡住
         {
             Anim::setEnabled(false);
