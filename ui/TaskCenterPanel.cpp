@@ -80,7 +80,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override {
         QLabel::resizeEvent(event);
         bool clipped = false;
-        lines(contentsRect().width(), &clipped);
+        setProperty("shownLines", lines(contentsRect().width(), &clipped));  // 测试读排出来的每一行
         setToolTip(clipped ? text() : QString());
     }
     void paintEvent(QPaintEvent *) override {
@@ -95,7 +95,8 @@ protected:
 
 private:
     QStringList lines(int width, bool *clipped = nullptr) const {
-        const QString full = text();
+        // QTextLayout 只认 LineSeparator 为强制换行，'\n' 会被当成空白连成一段。
+        const QString full = QString(text()).replace(QLatin1Char('\n'), QChar::LineSeparator);
         QStringList out;
         if (width <= 0 || full.isEmpty()) return {full};
         QTextLayout layout(full, font());
@@ -109,7 +110,9 @@ private:
             line.setLineWidth(width);
             if (m_maxLines > 0 && out.size() == m_maxLines - 1) {  // 最后一行：剩下的全塞进来，放不下就省略
                 const QString rest = full.mid(start).trimmed();
-                out << fontMetrics().elidedText(rest, Qt::ElideRight, width);
+                const int cut = rest.indexOf(QChar::LineSeparator);
+                const QString shown = cut < 0 ? rest : rest.left(cut).trimmed() + QChar(0x2026);
+                out << fontMetrics().elidedText(shown, Qt::ElideRight, width);
                 if (clipped) *clipped = out.last() != rest;
                 break;
             }
