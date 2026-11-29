@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QLockFile>
@@ -68,6 +69,15 @@ inline QString keyFor(const QString &root) {
     path = path.toCaseFolded();
 #endif
     return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+/// 删掉某个数据目录对应的锁文件。只在用户确认“没有另一份启动器在跑”后调用；
+/// 删完再由调用方重新 acquire，不能在这里直接当成已拿到锁。
+inline bool removeLockFileFor(const QString &root) {
+    if (root.trimmed().isEmpty()) return false;
+    const QString path = lockFilePath(keyFor(root));
+    if (!QFileInfo::exists(path)) return true;
+    return QFile::remove(path);
 }
 
 inline bool acquire(const QString &root, QString *problem = nullptr) {
