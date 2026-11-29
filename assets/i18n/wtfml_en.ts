@@ -1244,7 +1244,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>收集信息</source>
-            <translation>Collecting information</translation>
+            <translation>Collecting info</translation>
         </message>
         <message>
             <source>诊断问题</source>
@@ -1602,7 +1602,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。</source>
-            <translation>This instance's Minecraft version can't be determined, so the loader version list can't be fetched.</translation>
+            <translation>Can't determine this instance's Minecraft version, so the loader version list wasn't fetched.</translation>
         </message>
         <message>
             <source>获取加载器版本列表超时（20 秒）。</source>
@@ -1981,11 +1981,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>加载器 %1 在可用列表中，可以安装</source>
-            <translation>Loader %1 is in the available list and can be installed.</translation>
+            <translation>Loader %1 is available to install</translation>
         </message>
         <message>
             <source>加载器 %1 不在可用列表中</source>
-            <translation>Loader %1 isn't in the available list.</translation>
+            <translation>Loader %1 isn't available to install</translation>
         </message>
         <message>
             <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
@@ -4679,7 +4679,7 @@ Location: %4
         </message>
         <message>
             <source>收集信息</source>
-            <translation>Collecting information</translation>
+            <translation>Collecting info</translation>
         </message>
         <message>
             <source>等待确认计划</source>
@@ -4695,7 +4695,7 @@ Location: %4
         </message>
         <message>
             <source>汇总报告</source>
-            <translation>Summarizing report</translation>
+            <translation>Writing report</translation>
         </message>
         <message>
             <source>已失败</source>
@@ -10200,7 +10200,7 @@ Checking size and SHA-1 (up to 900 s; cancelable anytime).</translation>
         </message>
         <message>
             <source>补齐后可点击「完成安装」；无安装凭据的旧安装仍需原包。</source>
-            <translation>Once resolved, click "Complete installation". Legacy installs without install credentials still require the original archive.</translation>
+            <translation>Once resolved, click "Complete installation". Legacy installs without install records still require the original archive.</translation>
         </message>
         <message>
             <source>开始导入整合包 %1…</source>
@@ -10728,11 +10728,11 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>没有需要补齐的文件，但安装尚未完成。</source>
-            <translation>No files need to be completed, but the installation is not finished.</translation>
+            <translation>No files need to be added, but the installation isn't finished.</translation>
         </message>
         <message>
             <source>核对未通过，安装仍未完成。</source>
-            <translation>Verification did not pass. The installation is still not finished.</translation>
+            <translation>Verification didn't pass. The installation still isn't finished.</translation>
         </message>
         <message>
             <source>原因：导入时未记录。</source>
@@ -10744,7 +10744,7 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。</source>
-            <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified are not downloaded again.</translation>
+            <translation>Click "Complete installation" to verify again. If it still fails, import the original modpack again with the same instance name, "%1". Files already downloaded and verified aren't downloaded again.</translation>
         </message>
     </context>
     <context>
@@ -28282,7 +28282,7 @@ Handle that record or mark it checked before swapping folders.</translation>
         </message>
         <message>
             <source>无法建立与当前实例和完整文件清单绑定的安装凭据</source>
-            <translation>Can't create install credentials bound to this instance and full file manifest</translation>
+            <translation>Can't create an install record bound to this instance and full file manifest</translation>
         </message>
         <message>
             <source>导入标记与当前清单不一致</source>
@@ -28322,19 +28322,19 @@ Handle that record or mark it checked before swapping folders.</translation>
         </message>
         <message>
             <source>无法保存安装凭据，本次未安装</source>
-            <translation>Can't save install credentials; nothing was installed</translation>
+            <translation>Can't save the install record; nothing was installed</translation>
         </message>
         <message>
             <source>安装凭据的保存路径不安全</source>
-            <translation>Unsafe save path for install credentials</translation>
+            <translation>Unsafe save path for the install record</translation>
         </message>
         <message>
             <source>缺少有效的安装凭据，或实例与文件清单已改变，请使用原包继续导入</source>
-            <translation>Valid install credentials missing, or instance and file manifest changed; continue importing using the original package</translation>
+            <translation>Valid install record missing, or instance and file manifest changed; continue importing using the original package</translation>
         </message>
         <message>
             <source>补齐项的安装凭据已损坏</source>
-            <translation>Install credentials for completion items are corrupted</translation>
+            <translation>The install record for completion items is corrupted</translation>
         </message>
         <message>
             <source>文件已改变、缺失或校验被取消：%1</source>
