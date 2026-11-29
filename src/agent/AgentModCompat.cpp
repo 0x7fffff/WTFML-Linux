@@ -180,8 +180,8 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                     if (target.gameVersion.isEmpty()) {
                         addIssue(&analysis, QStringLiteral("unknown"), QStringLiteral("warning"),
                                  modIdOf(file), file.fileName,
-                                 tr("实例的 Minecraft 版本认不出来，跳过版本兼容性判断"
-                                    "（声明要求 %1）")
+                                 tr("无法识别实例的 Minecraft 版本，已跳过版本兼容性检查"
+                                    "（模组声明要求 %1）")
                                      .arg(rangeText(chosen->game)));
                         continue;
                     }

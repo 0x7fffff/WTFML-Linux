@@ -1051,7 +1051,7 @@ bool AgentLauncherHostImpl::loaderVersions(const QString &instanceId, const QStr
         if (problem != nullptr) {
             *problem = QCoreApplication::translate(
                 "AgentLauncherHostImpl",
-                "认不出这个实例的 Minecraft 版本，无法查加载器列表。");
+                "无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。");
         }
         return false;
     }
@@ -1097,7 +1097,7 @@ bool AgentLauncherHostImpl::loaderVersions(const QString &instanceId, const QStr
     if (!answered) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentLauncherHostImpl",
-                                                   "查加载器版本超时（20 秒）。");
+                                                   "获取加载器版本列表超时（20 秒）。");
         }
         return false;
     }

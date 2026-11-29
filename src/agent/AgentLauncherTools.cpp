@@ -328,7 +328,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("loader.listVersions"),
-                     QCoreApplication::translate("AgentLauncherTools", "列加载器版本"),
+                     QCoreApplication::translate("AgentLauncherTools", "列出加载器版本"),
                      QStringLiteral("只读：列出这个 Minecraft 版本可装的加载器版本（新到旧），"
                                     "标出稳定档；不装任何东西。"),
                      AgentRisk::ReadOnly,
@@ -1361,7 +1361,7 @@ AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCa
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
                        QCoreApplication::translate("AgentLauncherTools", "加载器版本列表"),
                        QCoreApplication::translate("AgentLauncherTools",
-                                                   "可用加载器版本 %1 个，最新 %2")
+                                                   "共 %1 个可用加载器版本，最新为 %2")
                            .arg(versions.size())
                            .arg(newest),
                        newest, data);
@@ -1403,10 +1403,10 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
                        QCoreApplication::translate("AgentLauncherTools", "加载器升级检查"),
                        available
                            ? QCoreApplication::translate("AgentLauncherTools",
-                                                         "加载器 %1 可装（列表里在）")
+                                                         "加载器 %1 在可用列表中，可以安装")
                                  .arg(target)
                            : QCoreApplication::translate("AgentLauncherTools",
-                                                         "加载器 %1 不在可用列表里")
+                                                         "加载器 %1 不在可用列表中")
                                  .arg(target),
                        target, data);
 }
