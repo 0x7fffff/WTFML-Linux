@@ -201,6 +201,11 @@ void InstanceFilesPage::setCanFilterUpdates(bool canFilterUpdates) {
         return;
     }
     m_canFilterUpdates = canFilterUpdates;
+    // 「更新」那一颗跟着这一位摆：没有检查结论的页上不该露一颗永远灰着的更新按钮
+    // （见构造里建那七颗那一段；操作面板那一版只有模组页用，不受影响）。
+    if (QPushButton *update = selectionButtonAt(static_cast<int>(SelectionAction::Update))) {
+        update->setVisible(canFilterUpdates);
+    }
     // 那一档没了、而条件正好是它 ⇒ 退回「全部」。
     // 判据收到 `stateFilterVisible()` 一处了（"这一档摆不摆得出来"现在有
     // 三条：全部恒在 / 这一页能不能筛更新 / 一条都没有就收起来），退档那一发跟着它走。

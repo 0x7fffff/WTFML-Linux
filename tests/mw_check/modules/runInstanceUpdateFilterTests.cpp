@@ -345,7 +345,7 @@ void runInstanceUpdateFilterTests() {
               "正好开出一页「更新中心」）",
               QStringLiteral("开了 %1 页：%2").arg(centerPageCount).arg(centerPageTitle));
         check(comboCount == 4,
-              "★ T28.2 模组那一页有「可更新」这一档（下载页里真有那一栏的四页之一）—— "
+              "★ T28.2 模组那一页有「可更新」这一档（更新检查只查模组，所以只有它有）—— "
               "★ 量的是 `canFilterUpdates()`（那一档在不在），不是「露着几颗」",
               QStringLiteral("%1 档").arg(comboCount));
         // 这一条就是这一节的正题：那一趟查出来"有新版本"的那一条**必须已经递到这一页上**。

@@ -381,8 +381,7 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     // 左栏那一列灌第一遍（内容和第一页都归它管）。**排在 watchEditors() 之后**：它会在
     // 那一列上挑一条（程序化 setCurrentRow()），接上接线之后才走"选中 → 换页"那条正常路。
     rebuildEntryList();
-    // 默认页（概览）已经摆完。之后用户/调用方切到资源列表页（模组 / 资源包 / 数据包 /
-    // 光影包）才允许自动检查更新，各查各的那一类。
+    // 默认页（概览）已经摆完。之后用户/调用方切到「模组」页才允许自动检查更新。
     m_autoCheckArmed = true;
     // 起点 = 现在这一份（灌值那一串 setChecked/setText 都已经跑完）。不记这一笔的话，
     // 打开页面之后的第一次交互会把"整份值"当成一次改动写一遍盘。
@@ -800,11 +799,9 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     if (InstanceFilesPage *page = m_filesPages.value(key)) {
         page->refresh();
     }
-    // 构造期先把默认页摆好（m_autoCheckArmed 还是 false），这一步可能经过资源列表页，
-    // 但那时不跑检查；构造结束之后用户真正切进去才发。**四个资源列表页各查各的那一类**
-    // （判据和「这一页认不认得出是哪个资源」是同一句，见 filesNameOpensResource()）：
-    // 范围由接的人按发起时停在哪一页定。
-    if (filesNameOpensResource(key) && !alreadyHere && m_autoCheckArmed) {
+    // 构造期先把默认页摆好（m_autoCheckArmed 还是 false），这一步可能经过「模组」页，
+    // 但那时不跑检查；构造结束之后用户真正切到「模组」页才发。
+    if (key == QStringLiteral("mod") && !alreadyHere && m_autoCheckArmed) {
         QTimer::singleShot(0, this, [this] { emit checkUpdatesRequested(); });
     }
     if (key == serverPageKey() && !alreadyHere) {
@@ -1454,16 +1451,16 @@ void InstanceSettingsDialog::refreshFilePages() {
 }
 
 void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked) {
-    // 只有**开得了「可更新」那一格**的那几页接（判据逐字同构造里那一条：下载页里真有
-    // 对应一栏的那四页）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的
-    // 名单（而有名单就会有"下一次刷新之后它还在"这类问题）。
+    // 只有**开得了「可更新」那一格**的页接（现在只有模组页，见构造里 setCanFilterUpdates
+    // 那一条）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的名单
+    // （而有名单就会有"下一次刷新之后它还在"这类问题）。
     if (filePagesPending()) {
         m_pendingOutdatedPaths = outdatedPaths;
         m_pendingUpdatesChecked = checked;
         m_hasPendingUpdates = true;
     }
     for (auto it = m_filesPages.constBegin(); it != m_filesPages.constEnd(); ++it) {
-        if (it.value() == nullptr || filesDownloadText(it.key()).isEmpty()) {
+        if (it.value() == nullptr || !it.value()->canFilterUpdates()) {
             continue;
         }
         it.value()->setUpdateResult(outdatedPaths, checked);

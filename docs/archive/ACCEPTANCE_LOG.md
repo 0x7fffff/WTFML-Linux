@@ -343,3 +343,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-11-29｜`5aaba7c2` 之上三笔改动（#175 与 T42.12 测试修复）的全量验证｜`ctest --preset verification` 59 项里 58 项通过，唯一失败是 `wtfml.core-instances` 的 `ZU3 rejected retry after interrupted copy preserves last good rollback`（1891/1892）。单独重跑 `verify_instances` 5 遍：4 遍 1892/1892，1 遍复现同一条｜该断言在测试刚建出半份回滚目录后立刻删除/改名，Windows 上遇到文件占用或扫描会短暂失败（产品按设计返回「未创建新快照」）；`UpdateRollback` 与这条测试自 2026-10-21 起未改，和本次改动没有交集。未改这条测试。
 2026-11-28｜修复 ATM9 的 JEI 缺项与大文件下载拖尾｜`core-downloads`、`core-resources`、`segment-install` 和 Windows 构建、隔离启动通过｜JEI 两站副本 SHA-1 一致，旧实例凭据中的 5469 个文件只读核对一致，Cataclysm 直连节点支持 Range。整包重装耗时待测。
+
+2026-11-29｜按 #175 的新方向把资源更新检查收回只查模组｜`window` + `ui-history` 4 项、`ui` 15 项全部通过（`main-window` 3289/3289）。T32.4 验证从模组页和概览页发起都只查 2 个模组、资源包页不发起检查且资源包一次都没被问；T32.5 验证模组页 → 资源包页 → 模组页，任务中心只多一件｜资源包、数据包、光影包三页撤掉了「可更新」筛选和批量操作里的「更新」，其余批量操作不变；界面文字没有增删。
