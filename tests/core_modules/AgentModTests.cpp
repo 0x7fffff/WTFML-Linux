@@ -108,7 +108,7 @@ public:
         Q_UNUSED(problem);
         facts->instanceId = instanceId;
         facts->instanceName = QStringLiteral("测试实例");
-        facts->gameVersion = QStringLiteral("1.20.1");
+        facts->minecraftVersion = QStringLiteral("1.20.1");
         facts->loaderName = QStringLiteral("Fabric");
         facts->loaderVersion = QStringLiteral("0.15.11");
         facts->usedJavaMajor = 17;
@@ -232,6 +232,17 @@ public:
         Q_UNUSED(preRestoreBackupId);
         Q_UNUSED(problem);
         return false;
+    }
+    bool loaderVersions(const QString &instanceId, const QString &loader,
+                        const QString &minecraftVersion, QStringList *versionsOut,
+                        QList<bool> *stableOut, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(loader);
+        Q_UNUSED(minecraftVersion);
+        Q_UNUSED(problem);
+        if (versionsOut != nullptr) *versionsOut = QStringList{QStringLiteral("0.20.1")};
+        if (stableOut != nullptr) *stableOut = QList<bool>{true};
+        return true;
     }
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);

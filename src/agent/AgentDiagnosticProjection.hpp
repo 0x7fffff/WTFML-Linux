@@ -27,7 +27,15 @@ namespace AgentDiagnosticProjection {
 struct InstanceFacts {
     QString instanceId;
     QString instanceName;
-    QString gameVersion;
+    /// 这个实例跑的是哪个 **Minecraft 版本**（例如 `26.2`）。空串 = 认不出来。
+    ///
+    /// 注意：**绝不能拿 instanceId 兜底**（r138 真机事故：实例 `hyperlands` 的 id 被当成
+    /// Minecraft 版本，兼容性分析器于是报「声明不支持 Minecraft hyperlands」）。
+    /// 取值只认这三处，按顺序：meta 的 `realVersion`、版本 json 的 `inheritsFrom` 链底、
+    /// id 本身**当且仅当**它长得像版本号（以数字开头且带点）。
+    QString minecraftVersion;
+    /// 加载器：类型（`fabric` / `forge` / `neoforge` / `quilt` / 空 = 原版或认不出）
+    /// 与版本号分开存，不和 Minecraft 版本混在一个字段里。
     QString loaderName;
     QString loaderVersion;
     int requiredJavaMajor = -1;   ///< -1 = 不知道

@@ -33,6 +33,8 @@ QStringList readOnlyTools() {
             QStringLiteral("backup.list"),
             QStringLiteral("upgrade.inspect"),
             QStringLiteral("upgrade.openWizard"),
+            QStringLiteral("loader.listVersions"),
+            QStringLiteral("loader.inspect"),
             QStringLiteral("launcher.openPage"),
             QStringLiteral("fs.list"),
             QStringLiteral("fs.read"),
@@ -153,7 +155,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, QStringList(readOnlyTools() + repairTools()), false,
          true, {QStringLiteral("diagnostics.crash")},
          QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-         7));
+         8));
 
     list.append(make(
         QStringLiteral("upgrade"), QCoreApplication::translate("AgentSkill", "版本升级 / 移植"),

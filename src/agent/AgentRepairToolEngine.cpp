@@ -392,6 +392,11 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     m_activeCall = call;
     const Agent::ToolCall activeCall = call;
     const QString transactionId = record.id;
+    // 会话 id 跟着走：验证日志要落成这条会话能读的 artifact。
+    if (m_provider != nullptr) {
+        QString contextProblem;
+        options.sessionId = m_provider(&contextProblem).sessionId;
+    }
     const bool started = m_launchHost->startTestLaunch(
         record.instanceId, record.workspaceId, options,
         [this, activeCall, transactionId](const AgentTestLaunchSummary &summary) {
@@ -411,11 +416,23 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                                         : (summary.problem.isEmpty()
                                                ? QStringLiteral("事务验证没有达到目标。")  // i18n-ignore
                                                : summary.problem);
+            // 顶层给一份能直接读的结论（`verification` 里那份保留全部细节）：
+            // 模型不需要自己去工作区里找日志，也不需要从 runs[] 里挑字段。
             result.data = QJsonObject{
                 {QStringLiteral("transactionId"), transactionId},
                 {QStringLiteral("verification"), verification},
                 {QStringLiteral("launchId"), summary.launchId},
                 {QStringLiteral("workspaceId"), summary.workspaceId},
+                {QStringLiteral("success"), summary.ok},
+                {QStringLiteral("milestone"),
+                 verification.value(QStringLiteral("milestone"))},
+                {QStringLiteral("exitCode"),
+                 verification.value(QStringLiteral("exitCode"))},
+                {QStringLiteral("crashDetected"),
+                 verification.value(QStringLiteral("crashDetected"))},
+                {QStringLiteral("logArtifactId"),
+                 verification.value(QStringLiteral("logArtifactId"))},
+                {QStringLiteral("logTail"), verification.value(QStringLiteral("logTail"))},
                 {QStringLiteral("evidence"), verification.value(QStringLiteral("evidence"))},
             };
             if (!summary.ok) {

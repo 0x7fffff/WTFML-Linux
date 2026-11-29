@@ -81,6 +81,8 @@ private:
     QString m_workspaceRoot;
     QString m_launchId;
     AgentTestLaunchOptions m_options;
+    /// 会话 id：日志 artifact 落到哪个会话目录（空 = 不写 artifact）。
+    QString m_sessionId;
     AgentLaunchHost::Completion m_done;
     QList<AgentTestLaunchRunResult> m_runs;
     QJsonObject m_versionJson;

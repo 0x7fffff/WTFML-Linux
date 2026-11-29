@@ -31,7 +31,7 @@ AgentDiagnosticProjection::InstanceFacts sampleFacts() {
     AgentDiagnosticProjection::InstanceFacts facts;
     facts.instanceId = QStringLiteral("1.20.1-Fabric");
     facts.instanceName = QStringLiteral("我的整合包");
-    facts.gameVersion = QStringLiteral("1.20.1");
+    facts.minecraftVersion = QStringLiteral("1.20.1");
     facts.loaderName = QStringLiteral("Fabric");
     facts.loaderVersion = QStringLiteral("0.15.11");
     facts.requiredJavaMajor = 17;

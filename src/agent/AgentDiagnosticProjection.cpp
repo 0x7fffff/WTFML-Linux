@@ -50,9 +50,13 @@ namespace AgentDiagnosticProjection {
 QJsonObject InstanceFacts::toJson() const {
     QJsonObject object{{QStringLiteral("instanceId"), instanceId},
                        {QStringLiteral("instanceName"), instanceName},
-                       {QStringLiteral("gameVersion"), gameVersion},
-                       {QStringLiteral("loaderName"), loaderName},
-                       {QStringLiteral("loaderVersion"), loaderVersion},
+                       // 三样分开写：`minecraftVersion` 只放 Minecraft 版本，认不出来就是空串；
+                       // `loader` 是类型 + 版本；`instanceId` 永远只是目录名。
+                       {QStringLiteral("minecraftVersion"), minecraftVersion},
+                       {QStringLiteral("minecraftVersionKnown"), !minecraftVersion.isEmpty()},
+                       {QStringLiteral("loader"),
+                        QJsonObject{{QStringLiteral("type"), loaderName},
+                                    {QStringLiteral("version"), loaderVersion}}},
                        {QStringLiteral("xmxMb"), xmxMb},
                        {QStringLiteral("xmsMb"), xmsMb},
                        {QStringLiteral("autoMemory"), autoMemory},

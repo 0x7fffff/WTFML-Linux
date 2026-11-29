@@ -126,6 +126,14 @@ public:
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
                                QString *preRestoreBackupId, QString *problem) = 0;
 
+    // ---------- 加载器 ----------
+    /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。
+    /// @param loader 加载器键（fabric / forge / neoforge / quilt）；空 = 用实例当前那个。
+    /// @param versionsOut 载器版本号，新到旧；@p stableOut 同一顺序的稳定档标。
+    virtual bool loaderVersions(const QString &instanceId, const QString &loader,
+                                const QString &minecraftVersion, QStringList *versionsOut,
+                                QList<bool> *stableOut, QString *problem) = 0;
+
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,
                                 QString *problem) = 0;

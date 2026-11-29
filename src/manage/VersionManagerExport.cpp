@@ -422,6 +422,22 @@ bool loaderEvidenceFromJson(const QJsonObject &json, QString *keyOut, QString *v
 
 }  // namespace
 
+QString VersionManager::instanceMinecraftVersion(const QString &instanceId) const {
+    if (instanceId.isEmpty()) return QString();
+    // ① 用户/导入流程写在 meta 里的真实版本优先（那是唯一一处人工确认过的答案）。
+    const VersionDisplayParts parts = displayParts(instanceId);
+    if (!parts.realVersion.isEmpty()) return parts.realVersion;
+    // ② 顺着 inheritsFrom 链走到底（`InstanceFiles::minecraftVersionOf()` 做这件事，
+    //    不碰网络、只看 json）。链底是原版那一层，它的 id 就是 Minecraft 版本。
+    const QString fromChain = InstanceFiles::minecraftVersionOf(instanceId);
+    if (fromChain.isEmpty()) return QString();
+    // ③ 在线清单在手就以它为准：`26.2hyperland` 这种"长得像但不存在的"会被挡掉。
+    //    清单没取到（离线首启）时退回形状判据，那已经由 ② 做过一遍了。
+    const QStringList known = availableVersions();
+    if (!known.isEmpty() && !known.contains(fromChain)) return QString();
+    return fromChain;
+}
+
 bool VersionManager::isKnownGameVersion(const QString &id,
                                         const QList<MinecraftVersion> &knownVersions) {
     const QString text = id.trimmed();

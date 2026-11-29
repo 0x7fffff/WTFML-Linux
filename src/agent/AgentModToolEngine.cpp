@@ -342,7 +342,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             pending.mods.append(file);
         }
         pending.modsDir = modsDir;
-        pending.target.gameVersion = facts.gameVersion;
+        pending.target.gameVersion = facts.minecraftVersion;
         pending.target.loader = ModDeclarations::loaderKey(
             ModDeclarations::loaderFromKey(facts.loaderName));
         pending.target.loaderVersion = facts.loaderVersion;
@@ -359,7 +359,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             const QString summary =
                 QCoreApplication::translate("AgentModToolEngine", "分析模组兼容性：%1 个文件（%2 %3）")
                     .arg(pending.mods.size())
-                    .arg(facts.gameVersion.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "版本未知") : facts.gameVersion,
+                    .arg(facts.minecraftVersion.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "版本未知") : facts.minecraftVersion,
                          facts.loaderName.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "原版") : facts.loaderName);
             const QString preview =
                 QCoreApplication::translate("AgentModToolEngine", "本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，"

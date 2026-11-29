@@ -5,6 +5,8 @@
 
 #include "AgentCrashSnapshot.hpp"
 
+#include "AgentFabricResolution.hpp"
+
 #include "AgentMixinOwnership.hpp"
 
 #include <QCryptographicHash>
@@ -127,6 +129,14 @@ bool isPlatformModId(const QString &modId) {
         QStringLiteral("quilt_loader"),  QStringLiteral("mixinextras"),
         QStringLiteral("java"),          QStringLiteral("mcp")};
     return ids.contains(modId.toLower());
+}
+
+/// `ruleIds` 里有没有这条（结构化解析器塞进去的那条判据用）。
+bool containsRuleId(const QJsonArray &ids, const QString &id) {
+    for (const QJsonValue &value : ids) {
+        if (value.toString() == id) return true;
+    }
+    return false;
 }
 
 struct SuspectDraft {
@@ -406,6 +416,10 @@ Snapshot build(const SnapshotInput &input) {
         environment.javaMajor = input.fallback.javaMajor;
     }
 
+    // Fabric 依赖求解失败是**高度结构化**的一段文本：先结构化解析，别让模型从一大段
+    // 普通文本里读。命中时它就是这一份快照的主结论（phase / 规则 / 嫌疑 / 建议都按它定）。
+    const AgentFabricResolution::Result fabric = AgentFabricResolution::parse(parsed.rawText);
+
     const QList<AgentKnowledge::CrashRule> hits = input.rules.match(parsed.rawText);
     QString phase = QStringLiteral("unknown");
     QString suggestedAction;
@@ -426,15 +440,41 @@ Snapshot build(const SnapshotInput &input) {
             if (!recommendedTests.contains(test)) recommendedTests.append(test);
         }
     }
+    // ---- 嫌疑模组 ----
+    QHash<QString, SuspectDraft> drafts;
+    QList<QString> order;
+    if (fabric.detected) {
+        // 规则表里没有这一条也不要紧：解析器自己就是判据。
+        if (ruleIds.size() < kMaxRulesInReport &&
+            !containsRuleId(ruleIds, QStringLiteral("FABRIC_MOD_RESOLUTION"))) {
+            ruleIds.prepend(QStringLiteral("FABRIC_MOD_RESOLUTION"));
+        }
+        if (phase == QLatin1String("unknown")) phase = QStringLiteral("mod_initialization");
+        if (suggestedAction.isEmpty()) suggestedAction = QStringLiteral("install_compatible_version");
+        if (recommendedTests.size() < kMaxRecommendations &&
+            !recommendedTests.contains(QStringLiteral("inspect_mod_declarations"))) {
+            recommendedTests.append(QStringLiteral("inspect_mod_declarations"));
+        }
+        const QStringList ids = fabric.modIds();
+        if (!ids.isEmpty()) {
+            baseConfidence = qMax(baseConfidence, 0.82);
+            const QString required = fabric.requiredIds().join(QStringLiteral(", "));
+            addSuspect(&drafts, &order, ids.constFirst(), 1,
+                       required.isEmpty()
+                           ? QStringLiteral("Fabric 依赖解析失败（Immediate reason）")  // i18n-ignore
+                           : QStringLiteral("Fabric 依赖解析失败，要求补 %1").arg(required));  // i18n-ignore
+            for (int i = 1; i < ids.size() && i < 4; ++i) {
+                addSuspect(&drafts, &order, ids.at(i), 2,
+                           QStringLiteral("同一份依赖解析失败里点名"));  // i18n-ignore
+            }
+        }
+    }
     snapshot.matchedRuleIds = [&ruleIds] {
         QStringList ids;
         for (const QJsonValue &value : ruleIds) ids.append(value.toString());
         return ids;
     }();
 
-    // ---- 嫌疑模组 ----
-    QHash<QString, SuspectDraft> drafts;
-    QList<QString> order;
     const QString stackText = [&parsed] {
         QString text;
         for (const QString &frame : parsed.stackClasses) {
@@ -601,6 +641,8 @@ Snapshot build(const SnapshotInput &input) {
         {QStringLiteral("matchedRules"), ruleIds},
         {QStringLiteral("recommendedTests"), recommended},
         {QStringLiteral("suggestedAction"), suggestedAction},
+        // 结构化解析结果：`detected=false` 时不出现，免得让模型以为"没解析到"也是结论。
+        {QStringLiteral("fabricResolution"), fabric.toJson()},
         {QStringLiteral("knowledgeVersion"), input.rules.version},
         {QStringLiteral("truncated"), parsed.truncated},
         {QStringLiteral("evidence"), evidence}};

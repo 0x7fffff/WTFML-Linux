@@ -164,10 +164,20 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                          modIdOf(file), file.fileName, chosen->problem);
             } else {
                 if (chosen->game.isNull() || chosen->game.isUndefined()) {
-                    addIssue(&analysis, QStringLiteral("unknown"), QStringLiteral("warning"),
-                             modIdOf(file), file.fileName,
-                             tr("声明里没有 Minecraft 版本范围"));
+                    // 没有声明 game 范围**不是问题**：Fabric 依赖只有 `depends minecraft` 才写范围，
+                    // 大多数模组干脆不写，而加载器会照常放行。以前这里报一条 warning，
+                    // 真机上 87 个模组里能刷出几十条 "unknown"（r138 记录），全是噪音。
                 } else {
+                    // 实例的 Minecraft 版本认不出来时**不判**兼容性：拿实例 id 去比会报出
+                    // 「声明不支持 Minecraft hyperlands」这种假问题（r138 真机事故）。
+                    if (target.gameVersion.isEmpty()) {
+                        addIssue(&analysis, QStringLiteral("unknown"), QStringLiteral("warning"),
+                                 modIdOf(file), file.fileName,
+                                 tr("实例的 Minecraft 版本认不出来，跳过版本兼容性判断"
+                                    "（声明要求 %1）")
+                                     .arg(rangeText(chosen->game)));
+                        continue;
+                    }
                     const QString game = matchText(*chosen, chosen->game, target.gameVersion);
                     if (game == QStringLiteral("no")) {
                         addIssue(&analysis, QStringLiteral("incompatible_version"),
@@ -254,6 +264,20 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                 disabledFiles.append(item.first);
             }
             if (satisfied) continue;
+            // Fabric API 的模块（`fabric-api-base`、`fabric-rendering-v1`…）由 `fabric-api`
+            // 这一个 JAR 里的嵌套 jar 提供。只看顶层 mod id 会把这些依赖全判成"缺前置"。
+            if (required.startsWith(QStringLiteral("fabric-")) ||
+                required.startsWith(QStringLiteral("fabric_"))) {
+                const auto api = providers.value(QStringLiteral("fabric-api"));
+                bool apiEnabled = false;
+                for (const auto &item : api) {
+                    if (item.second) {
+                        apiEnabled = true;
+                        break;
+                    }
+                }
+                if (apiEnabled) continue;
+            }
             const QString detail = disabledFiles.isEmpty()
                                        ? tr("缺少前置 %1（未安装）").arg(required)
                                        : tr("缺少前置 %1（只有停用文件：%2）")

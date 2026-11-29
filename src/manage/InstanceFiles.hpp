@@ -119,6 +119,15 @@ Resolved resolve(const DirListing &listing);
 DirListing scanDir(const QString &versionId);
 
 /**
+ * @brief 这个实例实际跑的是哪个 Minecraft 版本（`26.2` / `1.21.4`）。
+ *
+ * 判定顺序：`inheritsFrom` 链走到最底那一层的 id；链底认不出来时看它自己像不像一个版本号。
+ * **空串表示不知道** —— 绝不拿实例 id 兜底：`hyperlands` 这种目录名被当成 Minecraft 版本
+ * 会让兼容性分析报出「声明不支持 Minecraft hyperlands」这种假问题（r138 真机事故）。
+ */
+QString minecraftVersionOf(const QString &versionId);
+
+/**
  * @brief scanDir() + resolve()。
  * @param versionId 实例 id（= 目录名）。
  */

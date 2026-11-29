@@ -110,6 +110,10 @@ private:
                                         const AgentToolContext &context);
     AgentToolResult handleUpgradeInspect(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
+    AgentToolResult handleLoaderListVersions(const Agent::ToolCall &call,
+                                             const AgentToolContext &context);
+    AgentToolResult handleLoaderInspect(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
     AgentToolResult handleOpenPage(const Agent::ToolCall &call, const AgentToolContext &context);
 
     /// 只读类的统一出口：D11 auto → 直接返回；confirm → 审批卡；block → 拒绝。

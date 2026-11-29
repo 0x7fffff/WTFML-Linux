@@ -20,6 +20,8 @@ struct AgentTestLaunchOptions {
     int repeat = 1;             ///< 1–3
     QString quickPlayWorld;     ///< 工作区 saves/ 里的世界名；空 = 不进世界
     bool captureLogs = true;
+    /// 会话 id（日志 artifact 落盘用）；空 = 不写 artifact。
+    QString sessionId;
     bool expectCrash = false;   ///< true = 成功复现崩溃才算 ok
 };
 
@@ -35,6 +37,11 @@ struct AgentTestLaunchRunResult {
     qint64 durationMs = 0;
     QString detail;
     QStringList logRefs;
+    /// 这次启动的游戏日志尾（已脱敏、已截断）。**模型不需要自己去找日志**：
+    /// 猜工作区路径读文件是 r138 记录里最费时间的几轮之一。
+    QString logTail;
+    /// 整份日志的 artifact（会话内可读，走 `artifact.read`）；失败时为空。
+    QString logArtifactId;
 };
 
 struct AgentTestLaunchSummary {
@@ -44,6 +51,8 @@ struct AgentTestLaunchSummary {
     bool workspaceKept = false;
     QList<AgentTestLaunchRunResult> runs;
     QString problem;
+    /// 会话 id（决定日志 artifact 落哪个目录）；空 = 不写 artifact。
+    QString sessionId;
 };
 
 class AgentTestLaunchMilestones {
