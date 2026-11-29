@@ -3,7 +3,6 @@
 #include "InputSizing.hpp"
 #include "FlowLayout.hpp"
 #include "Theme.hpp"
-#include "VersionIcons.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -40,8 +39,10 @@ bool normalizeProject(QString *platform, QString *id) {
 }
 
 PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
-                                 std::function<QList<Entry>()> installedProvider)
-    : QDialog(parent), m_installedProvider(std::move(installedProvider)) {
+                                 std::function<QList<Entry>()> installedProvider,
+                                 std::function<QString(const Entry &)> iconProvider)
+    : QDialog(parent), m_installedProvider(std::move(installedProvider)),
+      m_iconProvider(std::move(iconProvider)) {
     setWindowTitle(QCoreApplication::translate("PresetModEditor", "编辑模组预设"));
     resize(760, 440);
     auto *layout = new QVBoxLayout(this);
@@ -245,9 +246,9 @@ void PresetModEditor::append(const Entry &entry) {
     for (const auto &pair : {qMakePair(1, entry.projectId), qMakePair(4, entry.gameVersion), qMakePair(5, entry.loader)})
         m_table->setItem(row, pair.first, new QTableWidgetItem(pair.second));
     auto *name = new QTableWidgetItem(entry.name.isEmpty() ? entry.projectId : entry.name);
-    // 模组页的观感：先看见图标和名字，平台 / ID 退到后面的列。
-    const int iconKind = VersionIcons::isoBlockKindFor(entry.name.isEmpty() ? entry.projectId : entry.name);
-    name->setIcon(QIcon(VersionIcons::isoBlock(iconKind, 28)));
+    // 只画真实的本地缓存图；没有缓存就不画，不拿颜色随机的方块冒充模组图标。
+    const QString iconPath = m_iconProvider ? m_iconProvider(entry) : QString();
+    if (!iconPath.isEmpty()) name->setIcon(QIcon(iconPath));
     m_table->setItem(row, 2, name);
     m_table->setRowHeight(row, 44);
     auto *required = new QTableWidgetItem;

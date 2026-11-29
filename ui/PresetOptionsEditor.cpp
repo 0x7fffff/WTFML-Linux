@@ -94,6 +94,11 @@ public:
         setMouseTracking(false);
         setFocusPolicy(Qt::NoFocus);
         setItemDelegate(new PlainOptionsItemDelegate(this));
+        // 样式表这一层也把选中/悬停的格子底清掉：PE_PanelItemViewItem 是视图在代理
+        // 之前画的，单靠代理清 state 管不到那一笔。
+        setStyleSheet(QStringLiteral(
+            "QTableWidget { selection-background-color: transparent; }"
+            "QTableWidget::item:selected, QTableWidget::item:hover { background: transparent; }"));
     }
 
     void fitLabels(int viewportWidth) {
