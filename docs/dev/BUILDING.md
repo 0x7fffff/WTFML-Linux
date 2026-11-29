@@ -62,13 +62,12 @@ Windows 系统 DLL。
 
 ### 微软正版登录
 
-构建默认使用 WTFML 的 Microsoft Entra 客户端 ID。应用注册的「身份验证 → 移动和桌面应用程序」
-注册 `http://localhost`。每次登录的端口由系统分配，启动器把实际端口用于授权和令牌交换。
+构建默认使用 WTFML 的 Microsoft Entra 客户端 ID。登录走 OAuth 2.0 设备代码流程（RFC 8628），
+应用注册只需要启用「允许公共客户端流」；启动器不开本机监听，也没有回调地址要注册。
 沿用旧构建目录时，配置命令加 `-U WTFML_CLIENT_ID` 可清除旧缓存并采用项目默认值。
 自定义应用用 `-DWTFML_CLIENT_ID=<客户端ID>`，离线专用构建用 `-DWTFML_CLIENT_ID=`。
-自定义回调路径时，用 `-DWTFML_REDIRECT_URI=http://localhost/<路径>`，并在 Entra 中注册相同路径。
-旧配置中的端口采用系统分配值。回调基址使用 HTTP 和 `localhost`。
-旧构建若显式设置过回调，配置时加 `-U WTFML_REDIRECT_URI` 恢复默认值。
+旧构建里那个 `WTFML_REDIRECT_URI` 缓存项已经没用（设备代码流程不需要回调地址），
+配置时加 `-U WTFML_REDIRECT_URI` 清掉它。
 
 ## 跑起来之后
 

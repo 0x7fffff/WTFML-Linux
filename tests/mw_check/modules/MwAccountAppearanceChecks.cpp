@@ -653,7 +653,7 @@ int MwAccountAppearanceChecks() {
 
         // ---- Z11b 登录失败那一趟：盘上清空了，内存和底栏都得跟着 ----
         // 复现的是"用着账号 A 去登另一个微软账号、登录没成"那一刻：登录那一趟开头的
-        // exchangeAuthorizationCode() 已经把活动槽里那份 Minecraft 凭据清掉了（那是
+        // adoptMicrosoftToken() 已经把活动槽里那份 Minecraft 凭据清掉了（那是
         // 有意的一步，为的是不让"旧 uuid 配新刷新令牌"的错配留在盘上），而
         // m_uuid / m_playerName 是**另一份**，不跟着清 —— 于是盘上写着"没登录"、
         // 内存和底栏还登着上一个人；接着点启动，loadSavedToken() 会拿 microsoft 槽里那份
@@ -678,14 +678,14 @@ int MwAccountAppearanceChecks() {
                           accountType->text() == MainWindowUI::accountTypeOnlineText(),
                       "Z11b 开窗时是「正版登录」+ 盘上那个真名",
                       accountType->text());
-                // 登录那一趟开头那一步（AuthManager::exchangeAuthorizationCode）。
+                // 登录那一趟开头那一步（AuthManager::adoptMicrosoftToken）。
                 TokenStore::clear(TokenStore::minecraftKey());
                 QApplication::processEvents();
                 check(accountType->text() == MainWindowUI::accountTypeOnlineText() &&
                           accountName->text() == QStringLiteral("Alice"),
                       "Z11b 盘上清空了，界面这会儿还停在原来的样子上（底栏那两行是上一次"
                       "updateBottomBar() 摆的）");
-                // 失败分支那两步，顺序照抄 handleNewConnection：先让内存跟着盘走、再发信号。
+                // 失败分支那两步，顺序照抄 finishLoginFailure()：先让内存跟着盘走、再发信号。
                 auth->reloadStoredAccount();
                 check(!auth->loggedIn(), "Z11b 内存里那份身份跟着盘走（退回未登录）");
                 dismissNextPrompt();

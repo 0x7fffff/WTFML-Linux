@@ -188,7 +188,6 @@ set(HEADER_FILES
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
     src/auth/AccountStore.hpp
-    src/auth/OAuthEndpoints.hpp
     src/auth/SkinApi.hpp
     src/auth/TokenStore.hpp
     src/util/SecretProtector.hpp
@@ -972,15 +971,13 @@ if(WTFML_DIAG_DOWNLOAD)
 endif()
 
 # 正版登录默认使用 WTFML 自己的 Microsoft Entra 应用。客户端 ID 是 OAuth 的公开标识。
+# 登录走 OAuth 2.0 设备代码流程（RFC 8628）：没有回调地址、没有本机监听，
+# 所以这里只有客户端 ID 一个配置项。
 set(WTFML_CLIENT_ID "b24d0030-cedb-454a-96f4-690ba85fcf98" CACHE STRING
     "Microsoft OAuth 客户端 ID（空 = 禁用在线授权）")
-set(WTFML_REDIRECT_URI "" CACHE STRING "OAuth 本地回调基址（空 = http://localhost/，端口由系统分配）")
 
 if(WTFML_CLIENT_ID)
     target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_CLIENT_ID="${WTFML_CLIENT_ID}")
-endif()
-if(WTFML_REDIRECT_URI)
-    target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_REDIRECT_URI="${WTFML_REDIRECT_URI}")
 endif()
 
 # MainWindow.cpp is still large while its controllers are being extracted.  A

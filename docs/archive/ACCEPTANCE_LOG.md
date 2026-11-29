@@ -342,8 +342,13 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-28｜`mw_check` 在本机重复运行中的两次未复现失败｜T28.7「撤销之后模组乙回到可更新」失败一次（失败信息显示撤销根本没有执行：文件内容仍是新版、没有撤销日志），T31.1b / T31.2「内置选择器默认选中详情页所属实例」失败一次（四条断言，同一次运行）。两次分别出现在 14 遍里的第 3 遍（重跑前）和第 10 遍，其余各遍通过；失败信息已补上「撤销那一问弹没弹、点了哪颗」的记录，补完之后 6 遍里 T28.7 全过｜两处都不在 #175 的改动路径上：撤销的文件复制发生在结论记账之前，T31 走的是资源详情页与安装落点。现场留在 `build/issue-175/`。
 
 2026-11-29｜`5aaba7c2` 之上三笔改动（#175 与 T42.12 测试修复）的全量验证｜`ctest --preset verification` 59 项里 58 项通过，唯一失败是 `wtfml.core-instances` 的 `ZU3 rejected retry after interrupted copy preserves last good rollback`（1891/1892）。单独重跑 `verify_instances` 5 遍：4 遍 1892/1892，1 遍复现同一条｜该断言在测试刚建出半份回滚目录后立刻删除/改名，Windows 上遇到文件占用或扫描会短暂失败（产品按设计返回「未创建新快照」）；`UpdateRollback` 与这条测试自 2026-10-21 起未改，和本次改动没有交集。未改这条测试。
+
 2026-11-28｜修复 ATM9 的 JEI 缺项与大文件下载拖尾｜`core-downloads`、`core-resources`、`segment-install` 和 Windows 构建、隔离启动通过｜JEI 两站副本 SHA-1 一致，旧实例凭据中的 5469 个文件只读核对一致，Cataclysm 直连节点支持 Range。整包重装耗时待测。
 
 2026-11-29｜按 #175 的新方向把资源更新检查收回只查模组｜`window` + `ui-history` 4 项、`ui` 15 项全部通过（`main-window` 3289/3289）。T32.4 验证从模组页和概览页发起都只查 2 个模组、资源包页不发起检查且资源包一次都没被问；T32.5 验证模组页 → 资源包页 → 模组页，任务中心只多一件｜资源包、数据包、光影包三页撤掉了「可更新」筛选和批量操作里的「更新」，其余批量操作不变；界面文字没有增删。
 
 2026-11-29｜加执行控制器（状态机/校验/预算/去重/事务/证据）并重写五个模式提示词｜affected 59/59（668 s），`core-agent` 含新增的 `AgentExecutionControllerTests`（去重与状态失效、写操作 workspaceId 闸、按故障事件/按状态的预算与追加、计划自动纠错只给一次、硬错误封口、阻塞上报与阶段推进、白名单与未知工具），`check-agent-release`（含「提示词不许出现崩溃签名」）/`check-i18n`/`check-doc-links`/`check-repo-layout`/`check-test-modules` PASS｜`AgentLoop → AgentExecutionController → AgentCompositeToolEngine` 三层层级落地；`workflow.requestBudget` / `workflow.reportBlocked` 两个新工具进全部模式白名单；提示词：common 加执行纪律（信息增益/不重复读/预算/阻塞），crash_rescue 加故障分类表与停止条件，repair_protocol 补字段契约（arguments 不叫 args、repair.begin 为第一步、验证步规则、纠错一次）；真实模型下的表现与真机修复未验。
+
+2026-11-29｜#184 微软登录改设备代码流程（后端，分支 tongxi/dsh-win-f93bc09b）｜`wtfml.core-accounts` 全过、`wtfml.main-window` 3539/3539、`wtfml.ui` 与十二个 ui 专项 15/15 通过；check-i18n / check-test-modules / check-doc-links / check-repo-layout PASS｜设备代码那几节的轮询间隔靠 EndpointOverrides 压到毫秒级，生产路径仍按服务端 interval 走；真机授权未跑（本单不做真实登录）。
+
+2026-11-29｜#184 返工（申请代码那一发回来先认代次；忙态文字改「正在等待网页登录完成…」）并合入 origin/dev（58c0880c）｜`wtfml.core-accounts` 454/454（含新 ZC11）、`wtfml.main-window` 3540/3540、`wtfml.ui` 3409/3409；check-i18n PASS｜合并只冲突了 `docs/archive/ACCEPTANCE_LOG.md`（两边都在末尾追加），保留双方条目。真机授权仍未跑，留给 405 登录框做完后由用户验。

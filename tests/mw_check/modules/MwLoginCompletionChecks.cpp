@@ -1,7 +1,7 @@
 #include "Support.hpp"
 int MwLoginCompletionChecks() {
     // ------------------------------------------------------------------
-    // 对应一次真实的用户报告：「浏览器里显示登录成功，启动器一点反应都没有」。
+    // 对应一次真实的用户报告：「网页上显示登录成功，启动器一点反应都没有」。
     // 根因有两条：那条链只走了一半（只拿了微软令牌，没接着换 Minecraft 令牌和档案 ——
     // 所以既没有能启动游戏的令牌，也没有玩家名），而界面上只有 loginSucceeded 接了、
     // 刷出来的还是那个占位名 "Player"，于是三处都是死的。
@@ -146,7 +146,7 @@ int MwLoginCompletionChecks() {
                       "设置页那格是「账号与外观…」的入口，一直点得动", entry->text());
 
                 // 下面的三个信号就是 AuthManager 在真实流程里发的那三个（真实发点见
-                // AuthManager::handleNewConnection）。手工触发它们，验的是**界面收下之后
+                // AuthManager::loginMicrosoft() 那一套）。手工触发它们，验的是**界面收下之后
                 // 做了什么** —— 那正是"启动器没反应"这句话指的东西。
                 QMetaObject::invokeMethod(auth, "loginStarted", Qt::DirectConnection);
                 // 中间态（那个窗上的忙态）只有真的点一次才看得见 —— loginInFlight() 要真
@@ -180,7 +180,7 @@ int MwLoginCompletionChecks() {
                       account->text() + QStringLiteral(" / ") + accountType->text());
 
                 // 失败：必须让用户看见 —— 没有接收方时用户在启动器上一个字都看不到，
-                // 只有浏览器里那个页面说了句"登录失败"。
+                // 界面上一个字都没有。
                 dismissNextPrompt();
                 QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection,
                                           Q_ARG(QString, QStringLiteral("这个微软账户还没有注册过 Xbox 账户。")));

@@ -1931,12 +1931,12 @@ runToolboxExtraTests();
 #endif
 
     // -----------------------------------------------------------------
-    // 正版登录那两格随构建配置走的常数，见上面 ZA 节。
-    // **纯函数**：一串地址进去、端口出来（不联网、不开监听；真绑端口那一半在 AuthManager
-    // 里，归 mw_check）。
+    // 微软登录：构建配置、刷新策略和设备代码流程（见上面 ZA–ZC 节）。
+    // 设备代码那一段在本机模拟服务端上跑：申请代码、轮询、失败分类、取消 —— 不联网，
+    // 也不打开浏览器（那是 MainWindow 那一侧的事）。
 
 #ifndef WTFML_CORE_BASELINE
-runOAuthEndpointTests();
+runMicrosoftLoginTests();
 #endif
 
 #ifndef WTFML_CORE_BASELINE

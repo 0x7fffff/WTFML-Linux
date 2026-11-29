@@ -1043,7 +1043,12 @@ void ConnectionsController::setup() {
     // 登录三态都要在界面上有反应 —— 少接一条，「登录成功」这件事就在启动器上
     // 一点痕迹都没有：用户点完登录、在浏览器里看到「登录成功」，回到启动器还是原样，
     // 像什么都没发生。
+    //
+    // deviceCodeReady 是设备代码流程的第一步：那一头拿到的是一组用户代码，得摆到用户
+    // 眼前（复制到剪贴板）再把验证页打开 —— 这一步不做，用户看见的只是"正在登录…"。
     connect(m_owner->m_authManager, &AuthManager::loginStarted, m_owner, &MainWindow::onLoginStarted);
+    connect(m_owner->m_authManager, &AuthManager::deviceCodeReady, m_owner,
+            &MainWindow::onDeviceCodeReady);
     connect(m_owner->m_authManager, &AuthManager::loginSucceeded, m_owner, &MainWindow::onLoginSucceeded);
     connect(m_owner->m_authManager, &AuthManager::loginFailed, m_owner, &MainWindow::onLoginFailed);
     // 刷新令牌失效 / 重新登录成功会改「需要重新登录」标记；账号页开着时列表要跟着变。
