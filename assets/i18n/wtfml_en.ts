@@ -1602,11 +1602,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>无法识别此实例的 Minecraft 版本，未能获取加载器版本列表。</source>
-            <translation type="unfinished"></translation>
+            <translation>This instance's Minecraft version can't be determined, so the loader version list can't be fetched.</translation>
         </message>
         <message>
             <source>获取加载器版本列表超时（20 秒）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Fetching the loader version list timed out (20 s).</translation>
         </message>
         <message>
             <source>实例目录不存在。</source>
@@ -1669,7 +1669,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>列出加载器版本</source>
-            <translation type="unfinished"></translation>
+            <translation>List loader versions</translation>
         </message>
         <message>
             <source>会话还没有锁定实例。</source>
@@ -1977,15 +1977,15 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>共 %1 个可用加载器版本，最新为 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>Available loader versions: %1; newest %2</translation>
         </message>
         <message>
             <source>加载器 %1 在可用列表中，可以安装</source>
-            <translation type="unfinished"></translation>
+            <translation>Loader %1 is in the available list and can be installed.</translation>
         </message>
         <message>
             <source>加载器 %1 不在可用列表中</source>
-            <translation type="unfinished"></translation>
+            <translation>Loader %1 isn't in the available list.</translation>
         </message>
         <message>
             <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
@@ -2680,7 +2680,7 @@ Location: %4
         </message>
         <message>
             <source>无法识别实例的 Minecraft 版本，已跳过版本兼容性检查（模组声明要求 %1）</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't determine the instance's Minecraft version; version compatibility check skipped (mod metadata requires %1)</translation>
         </message>
         <message>
             <source>声明不支持 Minecraft %1（要求 %2）</source>
