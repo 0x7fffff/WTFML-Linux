@@ -1557,6 +1557,18 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Instance is running or busy with another operation; restore blocked. Wait for it to finish and try again.</translation>
         </message>
         <message>
+            <source>版本管理未接入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出这个实例的 Minecraft 版本，无法查加载器列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查加载器版本超时（20 秒）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>实例目录不存在。</source>
             <translation>Instance folder doesn't exist.</translation>
         </message>
@@ -1702,6 +1714,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>升级检查</source>
             <translation>Check upgrade</translation>
+        </message>
+        <message>
+            <source>列加载器版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查加载器升级</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>打开升级向导</source>
@@ -1892,6 +1912,26 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Maintenance backups: %1</translation>
         </message>
         <message>
+            <source>加载器版本列表</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可用加载器版本 %1 个，最新 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器升级检查</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器 %1 可装（列表里在）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器 %1 不在可用列表里</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>升级检查：%1 个候选目标</source>
             <translation>Upgrade check: %1 candidate targets</translation>
         </message>
@@ -2034,6 +2074,10 @@ Location: %4
         <message>
             <source>已写入设置 %1（旧值 %2）。</source>
             <translation>Saved setting %1 (previous: %2).</translation>
+        </message>
+        <message>
+            <source>模组文件名异常（%1），未修改任何文件。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>工作区中的模组重命名失败。</source>
@@ -2428,8 +2472,8 @@ Location: %4
             <translation>Declared loader (%1) doesn't match instance (%2)</translation>
         </message>
         <message>
-            <source>声明里没有 Minecraft 版本范围</source>
-            <translation>No Minecraft version range in metadata</translation>
+            <source>实例的 Minecraft 版本认不出来，跳过版本兼容性判断（声明要求 %1）</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>声明不支持 Minecraft %1（要求 %2）</source>
@@ -23710,6 +23754,10 @@ Not captured: %1</translation>
             <translation>Add</translation>
         </message>
         <message>
+            <source>从实例选择</source>
+            <translation>Choose from instance</translation>
+        </message>
+        <message>
             <source>平台</source>
             <translation>Platform</translation>
         </message>
@@ -23772,6 +23820,22 @@ Not captured: %1</translation>
         <message>
             <source>请输入 Modrinth 链接或项目 ID；CurseForge 只能填数字 ID。</source>
             <translation>Enter a Modrinth URL or project ID; CurseForge accepts numeric IDs only.</translation>
+        </message>
+        <message>
+            <source>当前没有可读取的实例；请先在「从实例提取」里选择实例。</source>
+            <translation>No readable instance is selected; choose one in "Extract from instance" first.</translation>
+        </message>
+        <message>
+            <source>这个实例的 mods/ 里没有识别出可用的模组。</source>
+            <translation>No usable mods were identified in this instance's mods/ folder.</translation>
+        </message>
+        <message>
+            <source>从实例选择模组</source>
+            <translation>Choose mods from instance</translation>
+        </message>
+        <message>
+            <source>选择已启用的模组：</source>
+            <translation>Choose an enabled mod:</translation>
         </message>
         <message>
             <source>保存</source>

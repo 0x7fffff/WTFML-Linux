@@ -1294,6 +1294,10 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
     }
 }
 
+QString PresetManagePage::captureInstanceId() const {
+    return comboInstanceId(m_captureInstanceCombo);
+}
+
 void PresetManagePage::setInstances(const QList<InstanceItem> &instances,
                                     const QString &selectId) {
     fillInstances(m_captureInstanceCombo, instances, selectId);

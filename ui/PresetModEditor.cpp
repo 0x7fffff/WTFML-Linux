@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
@@ -15,6 +16,7 @@
 #include <QRegularExpression>
 #include <QLineEdit>
 #include <QUrl>
+#include <utility>
 
 namespace {
 bool normalizeProject(QString *platform, QString *id) {
@@ -35,7 +37,9 @@ bool normalizeProject(QString *platform, QString *id) {
 }
 }
 
-PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent) : QDialog(parent) {
+PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
+                                 std::function<QList<Entry>()> installedProvider)
+    : QDialog(parent), m_installedProvider(std::move(installedProvider)) {
     setWindowTitle(QCoreApplication::translate("PresetModEditor", "编辑模组预设"));
     resize(760, 440);
     auto *layout = new QVBoxLayout(this);
@@ -52,6 +56,11 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent) :
     quickAdd->setObjectName(QStringLiteral("presetModQuickAddButton"));
     quickAdd->setAutoDefault(false);
     Theme::markButton(quickAdd, Theme::ButtonKind::Primary);
+    auto *fromInstance = new QPushButton(QCoreApplication::translate("PresetModEditor", "从实例选择"), this);
+    fromInstance->setObjectName(QStringLiteral("presetModFromInstanceButton"));
+    fromInstance->setAutoDefault(false);
+    Theme::markButton(fromInstance, Theme::ButtonKind::Neutral);
+    quickRow->addWidget(fromInstance);
     quickRow->addWidget(link, 1); quickRow->addWidget(quickAdd);
     layout->addLayout(quickRow);
     m_table = new QTableWidget(0, 6, this);
@@ -141,6 +150,46 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent) :
     };
     connect(quickAdd, &QPushButton::clicked, this, addLink);
     connect(link, &QLineEdit::returnPressed, this, addLink);
+    connect(fromInstance, &QPushButton::clicked, this, [this] {
+        if (!m_installedProvider) {
+            m_problem->setText(QCoreApplication::translate(
+                "PresetModEditor", "当前没有可读取的实例；请先在「从实例提取」里选择实例。"));
+            return;
+        }
+        const QList<Entry> choices = m_installedProvider();
+        if (choices.isEmpty()) {
+            m_problem->setText(QCoreApplication::translate(
+                "PresetModEditor", "这个实例的 mods/ 里没有识别出可用的模组。"));
+            return;
+        }
+        QStringList names;
+        for (const Entry &entry : choices)
+            names.append(entry.name.isEmpty() ? entry.projectId : entry.name);
+        bool ok = false;
+        const QString picked = QInputDialog::getItem(
+            this, QCoreApplication::translate("PresetModEditor", "从实例选择模组"),
+            QCoreApplication::translate("PresetModEditor", "选择已启用的模组："), names, 0, false, &ok);
+        if (!ok) return;
+        const int index = names.indexOf(picked);
+        if (index < 0 || index >= choices.size()) return;
+        const Entry &entry = choices.at(index);
+        for (int row = 0; row < m_table->rowCount(); ++row) {
+            auto *source = qobject_cast<QComboBox *>(m_table->cellWidget(row, 0));
+            if (source && source->currentData().toString() == entry.platform &&
+                m_table->item(row, 1)->text().trimmed() == entry.projectId) {
+                if (m_onlyUnknown->isChecked()) m_onlyUnknown->setChecked(false);
+                m_table->selectRow(row);
+                m_table->scrollToItem(m_table->item(row, 1));
+                m_problem->clear();
+                return;
+            }
+        }
+        append(entry);
+        applyUnknownFilter();
+        m_table->selectRow(m_table->rowCount() - 1);
+        m_table->scrollToBottom();
+        m_problem->clear();
+    });
     // 不用标准钮（QDialogButtonBox::Save/Cancel/…）：它的字在 LanguageChange 时会被 Qt 刷回自带的英文，
     // 装没装 Qt 中文翻译都一样不稳。自己 addButton(字, 角色)，accepted/rejected 照常发。
     auto *buttons = new QDialogButtonBox(this);

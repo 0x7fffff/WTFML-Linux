@@ -1071,11 +1071,27 @@ int runPresetInstallChecks() {
             {"enabledParts", QJsonObject{{"gameSettings", true}}},
             {"modReferences", QJsonArray{QJsonObject{{"platform", "modrinth"}, {"projectId", "test-mod"}}}}});
         auto *enableGame = fresh.findChild<QCheckBox *>("presetEditorEnabled_gameSettings");
-        check(enableGame && !enableGame->isChecked() && !enableGame->isEnabled(),
-              "legacy presets without game data keep the empty group grayed out");
+        check(enableGame && !enableGame->isChecked() && enableGame->isEnabled(),
+              "legacy presets without game data keep the empty group unchecked but usable");
         const auto disabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
-        check(!disabled.ok && !disabled.problem.isEmpty(),
-              "an empty preset cannot be saved while every part is grayed out");
+        check(disabled.ok && disabled.manifest.sections.isEmpty() &&
+                  !disabled.manifest.editorState.value("sections").toArray().isEmpty(),
+              "an empty group is excluded from application and retains its editable values");
+        if (enableGame) enableGame->setChecked(true);
+        const auto enabled = Presets::saveEditorDocument(presetRoot, fresh.document(), false);
+        auto withGameSettings = enabled.manifest;
+        withGameSettings.modReferences.clear();
+        const auto overwritten = Presets::applyPresetToInstance(presetRoot, withGameSettings, apply);
+        const bool reopened = config.open(QIODevice::ReadOnly);
+        const auto after = config.readAll(); config.close();
+        check(enableGame && enabled.ok && overwritten.ok && reopened && after.contains("fov:0.0") &&
+                  after.contains("renderDistance:12") && after.contains("key_key.jump:key.keyboard.space") &&
+                  after.contains("sprintWindow:7") && after.contains("key_key.friends:key.keyboard.o") &&
+                  after.contains("unknownPreserved:yes"),
+              "enabling the group overwrites settings and key bindings even when their controls were untouched");
+        check(Presets::optionsConflicts(Presets::parseOptions(after), {},
+                                      Presets::defaultSelection(Presets::parseOptions(after))).isEmpty(),
+              "original shared or unassigned bindings are not reported as conflicts");
     }
     const QString preview = qEnvironmentVariable("WTFML_PRESET_PREVIEW_DIR");
     if (!preview.isEmpty()) {

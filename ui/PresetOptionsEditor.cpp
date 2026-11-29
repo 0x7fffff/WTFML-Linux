@@ -73,7 +73,13 @@ const auto skinRows = {
 
 class PairedOptionsTable final : public QTableWidget {
 public:
-    explicit PairedOptionsTable(QWidget *parent) : QTableWidget(0, 4, parent) {}
+    explicit PairedOptionsTable(QWidget *parent) : QTableWidget(0, 4, parent) {
+        // 选项表是“表单”，不是可选列表：默认的单元格选中/悬停底色会把标签画成
+        // 一颗颗灰按钮。关掉选择与鼠标跟踪，标签保持纯文字。
+        setSelectionMode(QAbstractItemView::NoSelection);
+        setMouseTracking(false);
+        setFocusPolicy(Qt::NoFocus);
+    }
 
     void fitLabels(int viewportWidth) {
         // 长标签允许省略，给每个值控件和重置按钮留出宽度。

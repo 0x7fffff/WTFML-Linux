@@ -1,4 +1,5 @@
 #pragma once
+#include "PresetModEditor.hpp"
 #include <QHash>
 #include <QJsonObject>
 #include <QDialog>
@@ -33,6 +34,8 @@ class PresetEditorPage final : public QDialog {
     void showProblem(const QString &text);
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
+    /// 「从实例选择」模组时的候选项提供者。
+    void setInstalledModProvider(std::function<QList<PresetModEditor::Entry>()> provider);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -46,6 +49,7 @@ class PresetEditorPage final : public QDialog {
     QLineEdit *m_icon = nullptr;
     QLabel *m_iconPreview = nullptr;
     QWidget *m_overviewExtra = nullptr;
+    std::function<QList<PresetModEditor::Entry>()> m_installedModProvider;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;

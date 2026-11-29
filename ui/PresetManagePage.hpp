@@ -192,6 +192,8 @@ public:
     void showPresetReadError(const QString &reason);
     /// 两个下拉框里的实例列表。@param selectId 空则保留各自原来的选择。
     void setInstances(const QList<InstanceItem> &instances, const QString &selectId = QString());
+    /// 「从实例提取」当前选中的实例（空 = 没选）。编辑器用它列实例里已启用的模组。
+    QString captureInstanceId() const;
     /// 计划表。`canApply` 决定「应用」亮不亮；`needsConfirm` 决定它是不是要走"点两次"。
     void showPlan(const PlanView &plan);
     void setPlanLoading(bool loading);
