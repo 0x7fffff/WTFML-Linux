@@ -291,7 +291,7 @@ void runAgentModBisectTests() {
         const AgentModBisect::Result result = bisect.result();
         check(result.flaky, "二分：确认阶段不一致标 flaky");
         check(result.result == QStringLiteral("inconclusive"),
-              "二分：加跑一轮仍不一致回 inconclusive", result.result);
+              "二分：追加一轮仍不一致回 inconclusive", result.result);
         check(result.launches >= 4, "二分：不一致时多跑了一轮",
               QString::number(result.launches));
     }

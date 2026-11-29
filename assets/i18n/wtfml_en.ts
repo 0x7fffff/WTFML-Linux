@@ -1976,6 +1976,14 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Loader upgrade check</translation>
         </message>
         <message>
+            <source>无法识别此实例的 Minecraft 版本，不能安装加载器。</source>
+            <translation>Can't determine this instance's Minecraft version, so a loader can't be installed.</translation>
+        </message>
+        <message>
+            <source>%1 不在 %2（Minecraft %3）的可用版本列表中。</source>
+            <translation>%1 isn't an available %2 loader version for Minecraft %3.</translation>
+        </message>
+        <message>
             <source>共 %1 个可用加载器版本，最新为 %2</source>
             <translation>Available loader versions: %1; newest %2</translation>
         </message>
@@ -1990,14 +1998,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
             <translation>Which loader version? Check loader.listVersions first.</translation>
-        </message>
-        <message>
-            <source>认不出这个实例的 Minecraft 版本，不能装加载器。</source>
-            <translation>This instance's Minecraft version can't be determined, so a loader can't be installed.</translation>
-        </message>
-        <message>
-            <source>%1 不在 %2 %3 的可用加载器版本里。</source>
-            <translation>%1 isn't an available %2 loader version for Minecraft %3.</translation>
         </message>
         <message>
             <source>安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例</source>
@@ -2636,8 +2636,16 @@ Location: %4
             <translation>Exceeded %1 min time budget</translation>
         </message>
         <message>
-            <source>一次启动没有跑起来</source>
-            <translation>A launch didn't start</translation>
+            <source>本次启动未能完成</source>
+            <translation>The launch didn't complete</translation>
+        </message>
+        <message>
+            <source>确认时有一次未能复现，追加一轮测试</source>
+            <translation>Didn't reproduce once during confirmation; running one more round</translation>
+        </message>
+        <message>
+            <source>确认时未能复现，追加一轮测试</source>
+            <translation>Didn't reproduce during confirmation; running one more round</translation>
         </message>
         <message>
             <source>连续 3 次启动失败，停止二分</source>
@@ -2648,20 +2656,12 @@ Location: %4
             <translation>No crash with all mods enabled: issue can't be isolated by bisect</translation>
         </message>
         <message>
-            <source>确认时有一次没有复现，加跑一轮</source>
-            <translation>Didn't reproduce once during confirmation; running one more round</translation>
-        </message>
-        <message>
             <source>重复确认结果不一致（flaky），不给出责任模组</source>
             <translation>Inconsistent confirmation results (flaky); no culprit mod reported</translation>
         </message>
         <message>
             <source>只在 %1 个模组同时启用时复现，没有缩到单个或两个</source>
             <translation>Reproduces only with %1 mods enabled together; couldn't narrow to one or two</translation>
-        </message>
-        <message>
-            <source>确认时没有复现，加跑一轮</source>
-            <translation>Didn't reproduce during confirmation; running one more round</translation>
         </message>
     </context>
     <context>

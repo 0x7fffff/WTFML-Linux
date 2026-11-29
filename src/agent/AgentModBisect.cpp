@@ -341,7 +341,7 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     }
     if (!outcome.completed) {
         ++m_consecutiveFailures;
-        note(outcome.detail.isEmpty() ? tr("一次启动没有跑起来") : outcome.detail);
+        note(outcome.detail.isEmpty() ? tr("本次启动未能完成") : outcome.detail);
         if (m_consecutiveFailures >= 3) {
             finish(QStringLiteral("inconclusive"), {},
                    {tr("连续 3 次启动失败，停止二分")});
@@ -396,7 +396,7 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
                 m_extraRepeatUsed = true;
                 m_result.flaky = true;
                 m_confirmationLeft = 1;
-                note(tr("确认时有一次没有复现，加跑一轮"));
+                note(tr("确认时有一次未能复现，追加一轮测试"));
                 if (m_result.launches >= m_options.maxLaunches) finishForBudget();
                 return;
             }
@@ -425,7 +425,7 @@ void Bisect::report(const LaunchOutcome &outcome, qint64 elapsedMs) {
     if (!m_extraRepeatUsed) {
         m_extraRepeatUsed = true;
         m_confirmationLeft = 1;
-        note(tr("确认时没有复现，加跑一轮"));
+        note(tr("确认时未能复现，追加一轮测试"));
         return;
     }
     finish(QStringLiteral("inconclusive"), {},
