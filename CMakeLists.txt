@@ -837,6 +837,7 @@ set(SOURCE_FILES
     ui/GameRuleNames.cpp
     ui/ConfigEntries.cpp
     ui/InlineMessage.cpp
+    ui/MicrosoftLoginPrompt.cpp
     ui/JavaMismatchDialog.cpp
     ui/JavaManageDialog.cpp
     ui/PresetEditorPage.cpp

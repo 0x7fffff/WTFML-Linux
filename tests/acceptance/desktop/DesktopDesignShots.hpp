@@ -36,6 +36,9 @@
 #include "InstanceFilesPage.hpp"
 #include "ResourcePackPage.hpp"
 #include "ResourceDetailPage.hpp"
+#include "MicrosoftLoginPrompt.hpp"
+#include "auth/AuthManager.hpp"
+#include <QDesktopServices>
 #include "LoadingState.hpp"
 #include "VersionIcons.hpp"
 #include <QDateTime>
@@ -881,6 +884,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const char *state : {"pending", "loaded"})
             list.append({QStringLiteral("i188-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false,
                          download, QStringLiteral("i188:") + QLatin1String(state)});
+        // #184（FILTER=i184-）：微软登录卡片 等待态 / 已复制态 / 失败态 × 浅色 / 深色，主页上，960×620。
+        for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
+            for (const char *state : {"wait", "copied", "failed"})
+                list.append({QStringLiteral("i184-%1-%2-960x620.png").arg(QLatin1String(state), theme), theme, {960, 620}, false,
+                             home, QStringLiteral("i184:") + QLatin1String(state)});
         // 左栏选中项「模组」的字色（旧版主题色，见下面 i143: 那一支），浅色 / 深色。
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i143-nav-mods-%1-960x620.png").arg(theme), theme, {960, 620}, false, manage,
@@ -1894,6 +1902,27 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     Anim::setEnabled(false);
                     break;
                 }
+            }
+            if (shot.page.startsWith(QStringLiteral("i184:"))) {
+                // 上一张的卡片 / 覆盖层先收掉；打开网页那一发拦成失败（处理函数不存在），拍图不真开浏览器。
+                if (auto *previous = window.findChild<MicrosoftLoginPrompt *>()) previous->close();
+                window.ui()->overlay()->closeOverlay();
+                QDesktopServices::setUrlHandler(QStringLiteral("https"), &window, "wtfmlShotNoBrowser");
+                for (int i = 0; i < 3; ++i) QApplication::processEvents();
+                if (auto *auth = window.findChild<AuthManager *>()) {
+                    QMetaObject::invokeMethod(auth, "deviceCodeReady", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("K7QX-M2PD")),
+                                              Q_ARG(QUrl, QUrl(QStringLiteral("https://www.microsoft.com/link"))), Q_ARG(int, 900));
+                    auto *prompt = window.findChild<MicrosoftLoginPrompt *>();
+                    if (prompt != nullptr && prompt->isOpen() && shot.page == QStringLiteral("i184:copied"))
+                        prompt->box()->buttonAt(1)->click();
+                    if (shot.page == QStringLiteral("i184:failed"))
+                        QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection,
+                                                  Q_ARG(QString, QStringLiteral("登录代码已过期，请重新登录。")));
+                }
+                // 卡片淡入走完再拍。
+                QEventLoop loop;
+                QTimer::singleShot(Anim::overlayMs() + 150, &loop, &QEventLoop::quit);
+                loop.exec();
             }
             if (shot.page.startsWith(QStringLiteral("i187:")) || shot.page.startsWith(QStringLiteral("i188:"))) {
                 // 前一张（i183）留下的实例设置覆盖层先收掉，回到下载页。

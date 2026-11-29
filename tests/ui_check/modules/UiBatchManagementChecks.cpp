@@ -670,7 +670,8 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             const auto clean = [](QWidget *w) {
                 return w->graphicsEffect() == nullptr && w->minimumWidth() == 0 && w->maximumWidth() == QWIDGETSIZE_MAX;
             };
-            // 逐帧采样（约 4ms 一帧）：胶囊宽、此刻不透明度（fitWidth 记在属性上）、字放不放得下、搜索框宽。
+            // 逐帧采样（手动时钟每推 4ms 一帧，不看真实时间，CI 负载高也采得到每一段）：
+            // 胶囊宽、此刻不透明度（fitWidth 记在属性上）、字放不放得下、搜索框宽。
             struct Frame { bool shown; int width; qreal opacity; bool textFits; int search; };
             const auto opacityOf = [](QPushButton *b) {
                 const QVariant v = b->property("wtfmlFitWidthOpacity");
@@ -678,10 +679,8 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             };
             const auto record = [&](QPushButton *pill, int ms) {
                 QList<Frame> frames;
-                QElapsedTimer clock;
-                clock.start();
-                while (clock.elapsed() < ms) {
-                    pump(4);
+                for (int t = 0; t < ms; t += 4) {
+                    Anim::advanceForTest(4);
                     frames.append({pill->isVisible(), pill->width(), opacityOf(pill),
                                    pill->width() >= pill->sizeHint().width(), search->width()});
                 }
@@ -707,6 +706,7 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             };
             const int searchStart = search->width();
             Anim::setEnabled(true);
+            Anim::setManualClockForTest(true);
             setDisabled(true);
             const QList<Frame> appear = record(disabledPill, Anim::expandMs() + 200);
             const int endPill = disabledPill->width();
@@ -732,9 +732,9 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             // 连点往返：中途掉头，终态正确，不留效果和宽度约束。
             for (int i = 0; i < 5; ++i) {
                 setDisabled(i % 2 == 0);
-                pump(30);
+                for (int t = 0; t < 30; t += 4) Anim::advanceForTest(4);
             }
-            pump(Anim::expandMs() + 250);
+            for (int t = 0; t < Anim::expandMs() + 250; t += 4) Anim::advanceForTest(4);
             check(disabledPill->isVisible() && enabledPill->isVisible() && clean(disabledPill) && clean(enabledPill)
                       && search->width() == endSearch,
                   "★ #183 连点往返 5 次（停在禁用一个）：终态两颗露着、搜索框宽度与单次禁用一致，无残留效果 / 宽度约束",
@@ -742,6 +742,7 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
 
             // 只换条数：启用(9) → 启用(10) 变宽先让位再换字，变回来先换字再收宽；任一帧字都放得下。
             Anim::setEnabled(false);
+            Anim::setManualClockForTest(false);
             for (const char *name : {"丁", "戊", "己", "庚", "辛", "壬"}) {
                 QFile file(root + QStringLiteral("/mods/") + QString::fromUtf8(name) + QStringLiteral(".jar"));
                 if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
@@ -756,6 +757,7 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             pump(30);
             const bool nineBefore = enabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Enabled, 9);
             Anim::setEnabled(true);
+            Anim::setManualClockForTest(true);
             QFile::rename(spare + suffix, spare);
             page->refresh();
             const QList<Frame> grow = record(enabledPill, Anim::expandMs() + 150);
@@ -772,6 +774,7 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                   "★ #183 只换条数（启用 9 ↔ 10）：宽度有过渡，任一帧文字宽都不超过胶囊内宽，终态无残留",
                   QStringLiteral("前提 %1，字放得下 %2，有中间宽 %3").arg(nineBefore).arg(fits).arg(grew));
             Anim::setEnabled(false);
+            Anim::setManualClockForTest(false);
         }
     }
 

@@ -28,6 +28,7 @@
 #include "..\ui\AccountSkinDialog.hpp"
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\MainWindowUI.hpp"
+#include "..\ui\MicrosoftLoginPrompt.hpp"
 #include "..\ui\OverlayHost.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
@@ -690,17 +691,28 @@ void MainWindow::onLoginStarted() {
 
 void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verificationUri,
                                    int expiresInSecs) {
-    // 设备代码流程的第一步：用户要把这组代码填到验证页上。复制到剪贴板、再把验证页打开，
-    // 用户就不用照着一个八位码抄。
-    //
-    // NOTE: 这是**临时接线**：登录框由后续那一单重做，这里不新增任何控件，只保证流程走得通。
-    // 代码还有多久过期（expiresInSecs）现在没地方摆，那一单会在登录框里显示倒计时。
+    // 设备代码流程的第一步：用户要把这组代码填到验证页上。登录卡片摆出代码、复制到剪贴板、
+    // 稍后打开验证页（#184，交互照 PCL 的 MyMsgLogin）。这一单不做倒计时。
     Q_UNUSED(expiresInSecs);
+    if (m_loginPrompt == nullptr) {
+        m_loginPrompt = new MicrosoftLoginPrompt(this);
+        connect(m_loginPrompt, &MicrosoftLoginPrompt::cancelled, this, [this] {
+            m_authManager->cancelLogin();
+            // cancelLogin() 不发信号：那个窗的忙态在这里松开。
+            if (m_accountSkinDialog != nullptr) {
+                m_accountSkinDialog->setBusy(false);
+                m_accountSkinDialog->setStatusText(accountSkinStatusText());
+            }
+        });
+        connect(m_loginPrompt, &MicrosoftLoginPrompt::retryRequested, this,
+                [this] { m_authManager->loginMicrosoft(); });
+    }
+    if (m_loginPrompt->show(m_ui->overlay(), userCode, verificationUri)) {
+        return;
+    }
+    // 覆盖层被别的提示占着、卡片摆不上：退回只复制、开网页，流程照样走得通。
     QGuiApplication::clipboard()->setText(userCode);
     if (!QDesktopServices::openUrl(verificationUri)) {
-        // 打不开浏览器 = 用户拿不到验证页，这一趟再等下去也不会成。先停掉轮询
-        // （那会把 device_code 一起丢掉），再按登录失败走原来那套：忙态随之松开、
-        // 弹窗里是同一句话。
         m_authManager->cancelLogin();
         onLoginFailed(tr("无法打开默认浏览器。"));
     }
@@ -727,6 +739,7 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         m_accountSkinDialog->clearCapes();
         refreshAccountSkin();
     }
+    if (m_loginPrompt != nullptr) m_loginPrompt->close();
     // 用户刚在浏览器里看到过「登录成功」，这里再说一声是为了把**登录到的是哪个账户**
     // 摆出来：拿错微软账户登录（家里共用的机器上很常见）只有这句话能看出来。
     InlineMessage::information(m_ui->overlay(), tr("登录成功"), tr("已登录为「%1」。").arg(playerName));
@@ -752,6 +765,11 @@ void MainWindow::onLoginFailed(const QString &errorMessage) {
     if (!offlineIdentity() && !m_authManager->loggedIn()) {
         updateBottomBar();
         refreshAccountSkin();
+    }
+    // 登录卡片开着：原因写在卡片里、给「重试」，不再另弹一层（提示也叠不上去）。
+    if (m_loginPrompt != nullptr && m_loginPrompt->isOpen()) {
+        m_loginPrompt->showFailure(errorMessage);
+        return;
     }
     // 登录失败是**挡住启动**的错误（没有令牌就点不动「启动游戏」），按产品约定必须弹窗。
     // 正文是 AuthManager 那边给的、能直接给用户看的话（"这个微软账户还没注册过 Xbox 账户，
