@@ -1242,6 +1242,34 @@ This server runs with your Windows user privileges and can access local files an
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
             <translation>Call repair.begin to get a workspaceId, then pass it with every step.</translation>
         </message>
+        <message>
+            <source>收集信息</source>
+            <translation>Collecting information</translation>
+        </message>
+        <message>
+            <source>诊断问题</source>
+            <translation>Diagnosing issue</translation>
+        </message>
+        <message>
+            <source>方案就绪</source>
+            <translation>Solution ready</translation>
+        </message>
+        <message>
+            <source>受阻</source>
+            <translation>Blocked</translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation>Verifying results</translation>
+        </message>
+        <message>
+            <source>已完成</source>
+            <translation>Completed</translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation>Failed</translation>
+        </message>
     </context>
     <context>
         <name>AgentFileToolEngine</name>
@@ -4696,6 +4724,30 @@ Location: %4
         <message>
             <source> · 证据 %1 条</source>
             <translation> · Evidence: %1</translation>
+        </message>
+        <message>
+            <source>收集信息</source>
+            <translation>Collecting information</translation>
+        </message>
+        <message>
+            <source>等待确认计划</source>
+            <translation>Awaiting plan approval</translation>
+        </message>
+        <message>
+            <source>执行计划</source>
+            <translation>Executing plan</translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation>Verifying results</translation>
+        </message>
+        <message>
+            <source>汇总报告</source>
+            <translation>Summarizing report</translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation>Failed</translation>
         </message>
     </context>
     <context>

@@ -42,6 +42,8 @@ public:
 
     AgentWorkflowStage stage() const { return m_stage; }
     QString stageName() const;
+    /// 只供界面显示的阶段名；`stageName()` 是给模型和记录用的内部名。
+    QString stageLabel() const;
     bool active() const { return m_skill.id != QStringLiteral("general"); }
     bool readOnly() const { return m_skill.readOnly; }
     bool requiresPlan() const { return m_skill.requiresPlan; }

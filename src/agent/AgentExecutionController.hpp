@@ -82,8 +82,11 @@ public:
 
     Phase phase() const { return m_phase; }
     QString phaseName() const;
+    /// 只供界面显示的阶段名；`phaseName()` 是给模型和记录用的内部名。
+    QString phaseLabel() const;
     QJsonObject statusJson() const;
-    QString statusLine() const;
+    /// @p workflowLine 非空（工作流进行中）时整行用它，受阻时补「缺少能力」；否则出本控制器自己的阶段与证据。
+    QString statusLine(const QString &workflowLine = {}) const;
 
     /// 状态变了（写盘、启动、事务开合、用户改了实例）：清重复缓存、重置按状态计的预算。
     void noteStateChange(const QString &reason);

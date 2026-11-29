@@ -52,6 +52,18 @@ QString AgentWorkflow::stageName() const {
     return QStringLiteral("collect");
 }
 
+QString AgentWorkflow::stageLabel() const {
+    switch (m_stage) {
+    case AgentWorkflowStage::Collect: return QCoreApplication::translate("AgentWorkflow", "收集信息");
+    case AgentWorkflowStage::AwaitPlanApproval: return QCoreApplication::translate("AgentWorkflow", "等待确认计划");
+    case AgentWorkflowStage::Execute: return QCoreApplication::translate("AgentWorkflow", "执行计划");
+    case AgentWorkflowStage::Verify: return QCoreApplication::translate("AgentWorkflow", "验证结果");
+    case AgentWorkflowStage::Report: return QCoreApplication::translate("AgentWorkflow", "汇总报告");
+    case AgentWorkflowStage::Failed: return QCoreApplication::translate("AgentWorkflow", "已失败");
+    }
+    return {};
+}
+
 void AgentWorkflow::reset(const QString &reason) {
     m_stage = AgentWorkflowStage::Collect;
     m_goal.clear();
@@ -281,7 +293,7 @@ QJsonObject AgentWorkflow::statusJson() const {
 
 QString AgentWorkflow::statusLine() const {
     if (!active()) return QString();
-    QString line = QCoreApplication::translate("AgentWorkflow", "模式：%1 · 阶段：%2").arg(m_skill.name, stageName());
+    QString line = QCoreApplication::translate("AgentWorkflow", "模式：%1 · 阶段：%2").arg(m_skill.name, stageLabel());
     if (!m_steps.isEmpty()) {
         line += QCoreApplication::translate("AgentWorkflow", " · 计划 %1/%2 步").arg(m_executedSteps).arg(m_steps.size());
     }

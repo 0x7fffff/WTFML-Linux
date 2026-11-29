@@ -346,6 +346,15 @@ void runAgentExecutionControllerTests() {
               "执行控制器：阻塞里记下缺的能力");
         check(controller.statusLine().contains(QStringLiteral("缺少能力")),
               "执行控制器：状态行写清缺能力", controller.statusLine());
+        // 428：工作流进行中时整行只有一个「阶段：」，且不露内部名。
+        const QString shown = controller.statusLine(workflow.statusLine());
+        check(shown.count(QStringLiteral("阶段：")) == 1 && shown.contains(QStringLiteral("缺少能力")),
+              "执行控制器：工作流进行中状态行只有一个「阶段：」", shown);
+        check(!shown.contains(QStringLiteral("collect")) && !shown.contains(QStringLiteral("blocked")),
+              "执行控制器：状态行不露英文阶段名", shown);
+        const AgentExecutionController idle;
+        check(idle.statusLine() == QStringLiteral("阶段：收集信息"),
+              "执行控制器：没有工作流时阶段用显示名", idle.statusLine());
 
         // 阻塞之后再跑诊断也不会把阶段拉回 diagnosing。
         const int before = inner.invokes;

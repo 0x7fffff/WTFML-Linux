@@ -1216,6 +1216,34 @@
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>收集信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>诊断问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>方案就绪</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>受阻</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已完成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已失败</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentFileToolEngine</name>
@@ -4662,6 +4690,30 @@
         </message>
         <message>
             <source> · 证据 %1 条</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>收集信息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>等待确认计划</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>执行计划</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>验证结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>汇总报告</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已失败</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

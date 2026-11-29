@@ -1679,12 +1679,8 @@ void AgentController::refreshAutoSafeUi() {
 
 void AgentController::refreshExecutionUi() {
     if (m_page == nullptr) return;
-    QString line = m_workflow.statusLine();
-    if (m_execution != nullptr) {
-        const QString phase = m_execution->statusLine();
-        line = line.isEmpty() ? phase : line + QStringLiteral(" · ") + phase;
-    }
-    m_page->setWorkflowStatus(line);
+    const QString workflow = m_workflow.statusLine();
+    m_page->setWorkflowStatus(m_execution != nullptr ? m_execution->statusLine(workflow) : workflow);
 }
 
 void AgentController::onSessionApproval() {
