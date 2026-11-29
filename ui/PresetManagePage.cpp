@@ -375,8 +375,10 @@ void PresetManagePage::buildDetailLayer() {
         return scroll;
     };
     m_detailPages->addWidget(makePage([this](QVBoxLayout *body) {
+        m_detailOverviewLayout = body;
         body->addWidget(buildDetailsFields(body->parentWidget()));
-        body->addWidget(buildPresetContentSection(body->parentWidget()));
+        m_presetContentSection = buildPresetContentSection(body->parentWidget());
+        body->addWidget(m_presetContentSection);
         body->addStretch(1);
     }));
     m_detailPages->addWidget(makePage([this](QVBoxLayout *body) {
@@ -433,13 +435,17 @@ void PresetManagePage::enableEditorTabs() {
     m_nameEdit->hide();
     m_nameEdit->parentWidget()->hide();
     const auto titles = PresetEditorPage::sectionTitles();
-    auto *settings = detailNavItem(tr("预设设置"), true);
-    settings->setData(0, kEditorSectionRole, 0);
+    // 概览就是原来的「预设设置」页：名称、图标、启用部分和预设内容放在同一页，
+    // 不再单列一条「预设设置」。
+    if (auto *overview = m_detailNav->topLevelItem(0)) {
+        overview->setData(0, kEditorSectionRole, 0);
+        overview->setData(0, kDetailPageRole, QVariant());
+    }
     auto *game = detailNavItem(tr("游戏设置"), true);
     auto *resources = detailNavItem(tr("内容管理"), true);
     game->setFlags(Qt::ItemIsEnabled);
     resources->setFlags(Qt::ItemIsEnabled);
-    m_detailNav->insertTopLevelItems(1, {settings, game, resources});
+    m_detailNav->insertTopLevelItems(1, {game, resources});
     for (int section = 1; section < titles.size(); ++section) {
         auto *item = detailNavItem(titles.at(section));
         item->setData(0, kEditorSectionRole, section);
@@ -453,6 +459,7 @@ void PresetManagePage::enableEditorTabs() {
 
 void PresetManagePage::embedEditor(PresetEditorPage *editor) {
     m_embeddedEditor = editor;
+    if (m_presetContentSection != nullptr) editor->setOverviewExtra(m_presetContentSection);
     m_detailPages->addWidget(editor);
     m_detailPages->setCurrentWidget(editor);
     m_applyButton->hide();
@@ -461,6 +468,14 @@ void PresetManagePage::embedEditor(PresetEditorPage *editor) {
 void PresetManagePage::removeEmbeddedEditor() {
     auto *editor = m_embeddedEditor;
     m_embeddedEditor = nullptr;
+    if (m_presetContentSection != nullptr && editor != nullptr &&
+        editor->isAncestorOf(m_presetContentSection)) {
+        m_presetContentSection->setParent(m_detailPages->widget(0));
+        if (m_detailOverviewLayout != nullptr) {
+            m_detailOverviewLayout->addWidget(m_presetContentSection);
+        }
+        m_presetContentSection->show();
+    }
     m_detailPages->removeWidget(editor);
     const QSignalBlocker blocker(m_detailNav);
     auto *active = m_detailNav->currentItem();

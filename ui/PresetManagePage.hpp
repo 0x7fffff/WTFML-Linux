@@ -51,6 +51,7 @@ class PresetEditorPage;
 class QPushButton;
 class QStackedWidget;
 class QTreeWidget;
+class QVBoxLayout;
 class QTreeWidgetItem;
 
 class PresetManagePage : public QDialog {
@@ -371,6 +372,8 @@ private:
     QPushButton *m_saveDetailsButton = nullptr;
     QLabel *m_presetMeta = nullptr;
     QListWidget *m_sectionList = nullptr;
+    QWidget *m_presetContentSection = nullptr;
+    QVBoxLayout *m_detailOverviewLayout = nullptr;
     /// 顶上那块图标（这份预设自带的图标；没有就是拼图）——和实例设置页那块同一个位置。
     QLabel *m_identityIcon = nullptr;
     /// 详情和编辑共用左栏导航，右侧随标签切换。
