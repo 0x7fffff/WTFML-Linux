@@ -1236,7 +1236,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>%1 必须带 workspaceId（写操作只能落到事务工作区）。</source>
-            <translation>%1 must include workspaceId (writes can only land in the transaction workspace).</translation>
+            <translation>%1 must include workspaceId (writes are allowed only in the transaction workspace).</translation>
         </message>
         <message>
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
@@ -20526,7 +20526,7 @@ File ID: %1</translation>
         <name>MicrosoftLoginPrompt</name>
         <message>
             <source>登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。</source>
-            <translation>The sign-in page opens automatically. Enter this code on that page (already copied to the clipboard).</translation>
+            <translation>The sign-in page opens automatically. Enter this code there (copied to clipboard).</translation>
         </message>
         <message>
             <source>也可以在其他设备上打开 %1 并输入此代码。</source>
