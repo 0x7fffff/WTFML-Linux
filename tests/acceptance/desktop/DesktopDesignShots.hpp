@@ -1124,7 +1124,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 InlineMessageBox *box = nullptr;
                 if (shot.page == QStringLiteral("i197:repair")) {
                     box = new InlineMessageBox(MessageKind::Information, t("ImportController", "补齐：%1").arg(QStringLiteral("All the Mods 9")),
-                        t("ImportController", "选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。"),
+                        t("ImportController", "选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。"),
                         {t("ImportController", "选择文件"), t("ImportController", "批量匹配"), t("ImportController", "文件网页"),
                          t("ImportController", "重新校验"), t("ImportController", "完成安装"), t("ImportController", "关闭")}, 5, -1, host);
                     box->setList({QStringLiteral("Create (create-1.20.1-0.5.1.f.jar)"), QStringLiteral("JEI (jei-1.20.1-forge-15.3.0.4.jar)"),
@@ -1135,7 +1135,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                             t("ImportController", "原因：%1").arg(QStringLiteral("资源索引 17 核心校验失败")) + QLatin1Char('\n') +
                             t("ImportController", "可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。")
                                 .arg(QStringLiteral("atm9")),
-                        {t("ImportController", "完成安装"), t("ImportController", "关闭")}, 1, -1, host);
+                        {t("ImportController", "完成安装"), t("ImportController", "关闭")}, 0, -1, host);
                 } else {
                     const QStringList buttons{t("PresetController", "保存为草稿"), t("PresetController", "保存为预设"),
                                               t("PresetController", "不保存"), t("PresetController", "取消")};

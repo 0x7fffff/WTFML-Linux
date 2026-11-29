@@ -1050,6 +1050,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         QString failureNote;
         bool hasList = true;
         bool finishClicked = false;
+        bool finishIsDefault = false;
         QTimer probe;
         QObject::connect(&probe, &QTimer::timeout, &window, [&] {
             InlineMessageBox *box = currentPrompt();
@@ -1072,6 +1073,8 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                 buttons.append(button->text());
                 ++count;
             }
+            if (auto *finish = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0)))
+                finishIsDefault = finish->isDefault();
             clickPromptButton(0);
         });
         probe.start(20);
@@ -1086,7 +1089,10 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         check(body.startsWith(QStringLiteral("没有需要补齐的文件，但安装尚未完成。")) && body.contains(reason) &&
                   body.contains(QStringLiteral("请使用原整合包重新导入，实例名称仍填「i424-pack」")),
               "424 补齐框无缺项时写明原因与重新导入", body);
-        check(failureNote.contains(QStringLiteral("失败 1 项")), "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
+        check(failureNote.contains(QStringLiteral("核对未通过，安装仍未完成。")) &&
+                  !failureNote.contains(QStringLiteral("本次校验通过")),
+              "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
+        check(finishIsDefault, "424 两颗按钮时默认按钮是「完成安装」");
         QDir(versionsDir.filePath(id)).removeRecursively();
         QApplication::processEvents();
     }

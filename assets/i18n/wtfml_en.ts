@@ -10166,7 +10166,7 @@ Start import?</translation>
         </message>
         <message>
             <source>选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。
-补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
+补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
             <translation>Select a missing entry, then choose the downloaded local file. Verified files are placed without overwriting existing ones.
 Once finished, click "Complete installation" to re-verify core, loader, and overrides. Legacy installs without install records still require the original archive.</translation>
         </message>
@@ -10779,6 +10779,10 @@ Instance folder: %1</translation>
             <translation>No files need to be completed, but the installation is not finished.</translation>
         </message>
         <message>
+            <source>核对未通过，安装仍未完成。</source>
+            <translation>Verification did not pass. The installation is still not finished.</translation>
+        </message>
+        <message>
             <source>原因：导入时未记录。</source>
             <translation>Reason: not recorded during import.</translation>
         </message>
@@ -11094,7 +11098,7 @@ Base version in target game directory: %1</translation>
             <translation>Unfinished migration can be resumed; completed files will be skipped.</translation>
         </message>
         <message>
-            <source>目标实例“%1”已创建，正在迁移文件。</source>
+            <source>目标实例「%1」已创建，正在迁移文件。</source>
             <translation>Target instance "%1" created; migrating files.</translation>
         </message>
         <message>
@@ -23122,7 +23126,7 @@ Not supported by this preset category: %1.</translation>
             <translation>Captures shader packs only.</translation>
         </message>
         <message>
-            <source>模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。</source>
+            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
             <translation>Use "Edit mod list" to add platform mods to a mod preset; local JARs aren't captured.</translation>
         </message>
         <message>

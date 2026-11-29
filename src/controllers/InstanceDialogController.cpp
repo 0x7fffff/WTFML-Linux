@@ -1510,7 +1510,7 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                                 ledger->setStepState(taskId, 0, Tasks::TaskStepState::Done);
                                 ledger->setDetail(
                                     taskId,
-                                    tr("目标实例“%1”已创建，正在迁移文件。").arg(newName));
+                                    tr("目标实例「%1」已创建，正在迁移文件。").arg(newName));
                                 // 列表已经在本函数开头刷过一次（摘忙标记之后），这里别重复刷。
                             }
 

@@ -10003,7 +10003,7 @@ Minecraft：%2%3
         </message>
         <message>
             <source>选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。
-补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
+补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10587,6 +10587,10 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>核对未通过，安装仍未完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>原因：导入时未记录。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -10893,7 +10897,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>目标实例“%1”已创建，正在迁移文件。</source>
+            <source>目标实例「%1」已创建，正在迁移文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22618,7 +22622,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。</source>
+            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

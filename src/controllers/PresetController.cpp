@@ -454,7 +454,7 @@ QString PresetController::captureNoteFor(Presets::PresetCategory category) {
     case Presets::PresetCategory::ShaderPacks:
         return tr("仅提取光影包。");
     case Presets::PresetCategory::Mods:
-        return tr("模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。");
+        return tr("模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。");
     case Presets::PresetCategory::DataPacks:
         return tr("数据包按存档应用；目标中无同名存档时标记为「待应用」。");
     }
