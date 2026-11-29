@@ -603,7 +603,7 @@ public:
     void updateConfigUpButton();
 
     /// 某一趟更新检测的结果（见 InstanceFilesPage::setUpdateResult）—— 转给**开得了
-    /// 「可更新」那一格**的那几页（判据同构造里那一条）。
+    /// 「可更新」那一格**的页（现在只有模组页，见构造里 setCanFilterUpdates 那一条）。
     ///
     /// 收在这一层的原因和 setFileIcon() 逐字相同（哪一页有这个路径只有这几页自己知道），
     /// 外加一条：**哪几页有「可更新」这一格也只有这一层知道**。
@@ -1677,13 +1677,12 @@ signals:
     void exportPresetRequested();
 
     /**
-     * @brief 检查资源更新：用户切进四个资源列表页（模组 / 资源包 / 数据包 / 光影包）时自动触发。
+     * @brief 检查模组更新：用户切进「模组」页时自动触发。
      *
-     * 打开设置时默认停在概览，构造期不会发；只有真正切进那四页才发。
+     * 打开设置时默认停在概览，构造期不会发；只有真正切进「模组」页才发。
      *
-     * 查多大范围由接的人按**发起这一刻停在哪一页**定（见
-     * `InstanceUpdateCheckController::checkInstanceUpdates()`）：停在资源列表页就只查那一页
-     * 的目录（模组页那一趟只查模组），停在别的页就是整个实例。
+     * 检查范围**固定是 `mods/`**（资源包、数据包、光影包不查，见
+     * `InstanceUpdateCheckController::checkInstanceUpdates()`），所以别的页面进来也不会发。
      *
      * NOTE: **不传实例 id** —— 这一页就是某个实例的设置页（`setInstanceDir()` / 那一份
      * wtfml.meta 都是它的），接的人从自己那边认（MainWindow 在 openInstanceSettings
@@ -2223,8 +2222,8 @@ private:
     // / 左栏**唯一**那一列。当前行 = 界面上当前摆着的那一页。
     QListWidget *m_pageList = nullptr;
     QTreeWidget *m_navigationTree = nullptr;
-    /// 构造期把默认页（概览）摆好之前不许自动跑更新检查；之后用户切到四个资源列表页
-    /// 才发（各查各的那一类）。只在构造末尾置真。
+    /// 构造期把默认页（概览）摆好之前不许自动跑更新检查；之后用户切到「模组」页
+    /// 才发。只在构造末尾置真。
     bool m_autoCheckArmed = false;
     QHash<QString, QListWidget *> m_lifecycleLists;
     /// 「Replay」/「结构」选中一行之后底下那一格（键 → 标签），以及它现在讲的是哪一条。

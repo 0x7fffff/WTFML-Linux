@@ -17,8 +17,8 @@ public:
     explicit InstanceUpdateCheckController(MainWindow *owner);
     ~InstanceUpdateCheckController() override;
     void waitForLookup();
-    /// @param selectedPaths 只查这几个文件；空 = 按发起时对话框停在哪一页定范围
-    /// （四个资源列表页之一 ⇒ 只查那一类，见 `UpdateCheckRun::kindScope`；其余 ⇒ 整个实例）。
+    /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
+    /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。
     void checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths);
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
@@ -34,14 +34,8 @@ public:
 private:
     MainWindow &m_owner;
     struct UpdateCheckRun {
-        /// 这一趟只查选中的那几个文件。空 = 不按文件筛（范围另看 `kindScope`）。
+        /// 这一趟只查选中的那几个文件。空 = 整个 `mods/`。
         QSet<QString> selectedScope;
-        /// 这一趟只查哪几类目录（`instanceFileDirs()` 的页键，如 `mod`）。
-        ///
-        /// **从哪个文件列表页发起，就只查那一类**：用户停在「模组」页时发起的检查只问
-        /// `mods/`，不顺带把资源包、数据包、光影包查一遍。空的 = 整个实例（概览页那颗
-        /// 「检查更新」、以及没有对话框可问的那些调用）。
-        QSet<QString> kindScope;
         /// 反查那一趟读不动的文件数（这几条没有结论可判，收尾时算进「未能检查」）。
         int unreadable = 0;
         /// 反查那一趟自己没跑完（整趟失败，一条结论都没有）。
@@ -73,10 +67,6 @@ private:
         /// 批量分了几发之后，单看某一发的回复就判不全了，见 `onUpdateCheckLatestFinished()`
         /// 里那两段。
         QSet<QString> batchAnswered;
-        /// 这一个文件的路径在哪一类目录下（`kindUsesLoader()` / 后面那些按类分岔的判据的
-        /// 输入）。**反查那一趟回来时按它认回类别** —— 那趟只回一个路径，而"这个路径属于
-        /// 哪一类"是**收集候选文件那一步**就已经知道的事（目录就是按类走出来的）。
-        QHash<QString, ResourceCatalog::Kind> pathKinds;
         /// 现在**一个文件只查一家**：两家都有时走 Modrinth（这一栏就是等它先答），只有
         /// CurseForge 认出来的照旧直接问 CurseForge。而 Modrinth 那一发**没给出
         /// 这个 sha1 的答案**时（作者只往 CF 传过那一版 / 这个哈希不在 Modrinth 的表里），

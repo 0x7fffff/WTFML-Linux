@@ -763,10 +763,9 @@ public:
     /// 选着「可更新」、但**这个实例还没查过更新**（见 setUpdateResult 的 checked）。
     /// 这句话得说清下一步去哪儿按 —— 不说的话用户只会以为"筛坏了"。
     ///
-    /// NOTE: 开了批量那四页上现在**够不着它**了（「可更新」那一颗在没查过的时候整颗收着，
-    /// 条件也就落不到这一档上，见 stateFilterVisible() 里那段）；摆下拉框的那几页
-    /// 还走得到（下拉框不收空档、也不写条数）。所以这句话现在照旧是"你上别处按一颗
-    /// 去"那一路。
+    /// NOTE: 现在只有模组页有「可更新」那一档，而它开着批量 —— 没查过的时候那一颗整颗
+    /// 收着、条件也落不到这一档上（见 stateFilterVisible() 里那段），所以这句话目前
+    /// 走不到；留着它是因为下拉框那一版（别的页）还认这一句。
     static QString updateNotCheckedText() {
         return QCoreApplication::translate("InstanceFilesPage", "尚无更新检查结果。");
     }
