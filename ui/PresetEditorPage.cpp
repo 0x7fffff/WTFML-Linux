@@ -100,8 +100,8 @@ QStringList PresetEditorPage::sectionTitles() {
 }
 
 PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent,
-                                   Presentation presentation)
-    : QDialog(parent) {
+                                   Presentation presentation, bool lazySections)
+    : QDialog(parent), m_lazySections(lazySections) {
     setObjectName("presetEditorPage");
     if (presentation == Presentation::Embedded) setWindowFlags(Qt::Widget);
     auto *outer = new QHBoxLayout(this);
@@ -182,6 +182,12 @@ void PresetEditorPage::reject() {
 }
 
 void PresetEditorPage::selectSection(int section) {
+    // 概览先只建本身；真正点进某个分节时才把后面的编辑器一次性建出来。
+    if (m_lazySections && !m_fullBuilt && section > 0) {
+        m_lazySections = false;
+        m_fullBuilt = true;
+        rebuildPages(m_base);
+    }
     if (m_navigation) m_navigation->setCurrentRow(section);
     m_pages->setCurrentIndex(section);
 }
@@ -295,6 +301,12 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     overviewScroll->setFrameShape(QFrame::NoFrame);
     overviewScroll->setWidget(overview);
     m_pages->addWidget(overviewScroll);
+    if (m_lazySections && !m_fullBuilt) {
+        // 概览之外先放空占位页；用户点进哪一节时再一次性建完整编辑器。
+        // 页数必须和完整版一致，否则 setCurrentIndex(section) 会落到空栈。
+        for (int i = 1; i < 7; ++i) m_pages->addWidget(new QWidget(m_pages));
+        return;
+    }
     QList<PresetOptionsEditor::Entry> options, keys;
     for (const auto &value : sections) {
         auto section = value.toObject();
@@ -443,6 +455,8 @@ QJsonObject PresetEditorPage::document() const {
     for (const auto &part : parts)
         enabled[part] = m_enabled[part]->isChecked();
     state["enabledParts"] = enabled;
+    // 懒构建时后面的分节编辑器还没建；它们的内容保持 m_base 里原样，不能被当成空。
+    if (m_lazySections && !m_fullBuilt) return state;
     QJsonArray sections;
     // Preserve supported server-list sections and unsupported legacy content without silently
     // applying it.

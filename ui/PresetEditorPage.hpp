@@ -20,7 +20,8 @@ class PresetEditorPage final : public QDialog {
   public:
     enum class Presentation { FullPage, Embedded };
     explicit PresetEditorPage(const QJsonObject &document, QWidget *parent = nullptr,
-                              Presentation presentation = Presentation::FullPage);
+                              Presentation presentation = Presentation::FullPage,
+                              bool lazySections = false);
     static QStringList sectionTitles();
     void selectSection(int section);
     /// 返回箭头 / Esc：由控制器统一检查未保存的修改。
@@ -38,6 +39,7 @@ class PresetEditorPage final : public QDialog {
 
   private:
     void rebuildPages(const QJsonObject &document);
+    void buildSectionPages(const QJsonObject &document);
     void addPack(const QString &part);
     QJsonObject m_original, m_base;
     QLineEdit *m_name = nullptr;
@@ -52,4 +54,6 @@ class PresetEditorPage final : public QDialog {
     PresetModEditor *m_mods = nullptr;
     QHash<QString, QCheckBox *> m_enabled;
     QHash<QString, QTableWidget *> m_packs;
+    bool m_lazySections = false;
+    bool m_fullBuilt = false;
 };

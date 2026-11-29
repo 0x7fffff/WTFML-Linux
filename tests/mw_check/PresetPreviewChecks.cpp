@@ -335,6 +335,9 @@ int runPresetPreviewChecks() {
                 tabs->setCurrentItem(keys);
                 check(sections && sections->currentIndex() == 2 && visibleEditor() == inlineEditor,
                       "Keys tab reuses the same editor document");
+                // 第一次进入分节时编辑器才会补建后面的页，概览里的名称框会换新；
+                // 重新取一次，别拿已经析构的旧指针写字。
+                inlineName = inlineEditor ? inlineEditor->findChild<QLineEdit *>("presetEditorName") : nullptr;
                 if (inlineName) inlineName->setText("Unsaved inline change");
                 choice = 3;
                 tabs->setCurrentItem(extract);
