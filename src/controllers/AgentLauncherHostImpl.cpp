@@ -13,6 +13,7 @@
 
 #include "BackupController.hpp"
 #include "DownloadQueueController.hpp"
+#include "ImportController.hpp"
 
 #include "InstancePagesController.hpp"
 #include "agent/AgentInstancePaths.hpp"
@@ -246,6 +247,10 @@ bool AgentLauncherHostImpl::repairCoreFiles(const QString &instanceId,
                                             const RepairCompletion &done, QString *problem) {
     if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        return false;
+    }
+    if (const QString reason = m_owner->m_importController->downloadBlockReason(); !reason.isEmpty()) {
+        if (problem != nullptr) *problem = reason;
         return false;
     }
     // 暂停着的下载任务先让位（#355）；仍有任务在下就照旧拒绝，原因里说明是下载队列。

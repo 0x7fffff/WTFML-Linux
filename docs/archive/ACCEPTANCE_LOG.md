@@ -354,3 +354,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-29｜#184 返工（申请代码那一发回来先认代次；忙态文字改「正在等待网页登录完成…」）并合入 origin/dev（58c0880c）｜`wtfml.core-accounts` 454/454（含新 ZC11）、`wtfml.main-window` 3540/3540、`wtfml.ui` 3409/3409；check-i18n PASS｜合并只冲突了 `docs/archive/ACCEPTANCE_LOG.md`（两边都在末尾追加），保留双方条目。真机授权仍未跑，留给 405 登录框做完后由用户验。
 
 2026-11-29｜#186 模组搜索按匹配度和下载量排序｜ZH2 四档、大小写、短名命中、同下载量保序和空词浏览通过。ZI12 两种回包顺序均得到 1.2 亿、6070 万、3502.9 万、14.3 万、4 万、2.1 万，先显示行保持展开｜同档同下载量的跨站结果按来源顺序合并，搜索页当前查询各站首页。
+
+2026-11-29｜#190 导入等待提示期间预留共享下载器｜旧代码在本机夹具中开始补全，关闭提示后待导入任务因忙态失败。修复后 T45.12 验证补全和智能体修复被拒、库文件零请求、关闭提示后同一任务成功导入并写入实例。`window`、`agent-window`、`upgrade`、`core-launch`、`core-agent`、`core-resources`、`mods`、`resources` 共 9 项通过｜补全仍保留缺失文件明细。实例更新原有空闲检查已涵盖导入，现补充导入期间的明确提示。

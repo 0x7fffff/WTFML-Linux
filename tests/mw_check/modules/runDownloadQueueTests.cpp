@@ -9,8 +9,10 @@
 // 「已由用户取消」、那一行保持「已暂停」、排在后面的任务跑完、下载器随后不忙；继续后重新排队
 // 跑完、不再问一次，已经下好的文件不再请求。
 #include "Support.hpp"
+#include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/DownloadQueueController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ResourcePageController.hpp"
 #include "OverlayHost.hpp"
@@ -51,6 +53,7 @@ public:
     void setBody(const QString &path, const QByteArray &body) { m_bodies.insert(path, body); }
     int hits(const QString &path) const { return m_hits.value(path); }
     void setStall(bool stall) { m_stall = stall; }
+    void delayReply(const QString &path) { m_delayedPath = path; }
 
 private:
     void acceptPending() {
@@ -74,13 +77,18 @@ private:
             socket->write(head + QByteArrayLiteral("\r\n\r\n") + body.left(1));
             return;
         }
-        socket->write(head + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body);
-        socket->disconnectFromHost();
+        const auto reply = [socket, head, body] {
+            socket->write(head + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body);
+            socket->disconnectFromHost();
+        };
+        if (path == m_delayedPath) QTimer::singleShot(700, socket, reply);
+        else reply();
     }
 
     QTcpServer m_server;
     QHash<QString, QByteArray> m_bodies;
     QHash<QString, int> m_hits;
+    QString m_delayedPath;
     bool m_stall = true;
 };
 
@@ -648,6 +656,7 @@ void runDownloadQueueTests() {
                 }
             }
 
+            const QString deferredPackPath = QDir(root).filePath(QStringLiteral("deferred.mrpack"));
             // ---- T45.7 整合包一键安装让位（资源页那条路：先下 .mrpack，再导入） ----
             //
             // 让位那一发终态不能消费「一键安装」标记：继续后跑完，收尾照样选中新实例，只弹
@@ -682,6 +691,7 @@ void runDownloadQueueTests() {
                     ZipUtil::createZip(zipPath, {{QStringLiteral("modrinth.index.json"), manifestPath}}, &zipError);
                 check(zipped, "T45.7 前提：测试用 .mrpack 打出来了", zipError);
                 const QByteArray packBytes = readAllOf(zipPath);
+                writeFileAt(deferredPackPath, packBytes);
                 server.setBody(QStringLiteral("/file/oneclick-pack"), packBytes);
                 const QString name = QStringLiteral("q-oneclick");
                 const QString label = QStringLiteral("q-oneclick 1.0");
@@ -800,6 +810,64 @@ void runDownloadQueueTests() {
                               server.hits(QStringLiteral("/file/res-g")) == 1,
                           "★ T45.8 继续后那一批跑完，已下好的文件不再请求",
                           QString::number(server.hits(QStringLiteral("/file/res-g"))));
+                }
+            }
+
+            // T45.12 关闭占位提示的时机落在启动前补全请求等待期间，复现 #190 的抢占。
+            {
+                OverlayHost *overlay = window.ui()->overlay();
+                pumpUntil([overlay] { return !overlay->promptOpen(); }, 3000);
+                const QString launchId = QStringLiteral("q-named");
+                const QString importId = QStringLiteral("q-deferred-import");
+                const QString libPath = QDir(root).filePath(QStringLiteral("libraries/q/lib/1/lib-1.jar"));
+                const QString libUrlPath = QStringLiteral("/file/lib-named");
+                QComboBox *combo = window.ui()->getInstalledVersionCombo();
+                const int launchIndex = combo ? combo->findData(launchId) : -1;
+                auto *imports = window.findChild<ImportController *>();
+                const bool ready = imports && launchIndex >= 0 && QFileInfo(deferredPackPath).size() > 0 &&
+                                   QFile::remove(libPath) && overlay->openPrompt();
+                check(ready, "T45.12 前提：整合包已下载，启动实例缺少库，并有一个可见提示");
+                if (ready) {
+                    combo->setCurrentIndex(launchIndex);
+                    const Tasks::TaskId task = activity->begin(Tasks::TaskKind::Import, importId, importId);
+                    imports->importModpackOneClick(deferredPackPath, importId, task);
+                    const bool waiting = imports->importFlowActive() && stateOf(task) == Tasks::TaskState::WaitingUser;
+                    check(waiting, "T45.12 一键导入等原提示关闭");
+
+                    const int libHits = server.hits(libUrlPath);
+                    server.delayReply(libUrlPath);
+                    QTimer closeDuringRepair;
+                    QObject::connect(&closeDuringRepair, &QTimer::timeout, overlay, [&] {
+                        if (server.hits(libUrlPath) > libHits) {
+                            closeDuringRepair.stop();
+                            overlay->closeOverlay();
+                        }
+                    });
+                    closeDuringRepair.start(10);
+                    QMetaObject::invokeMethod(&window, "onStartButtonClicked", Qt::DirectConnection);
+                    closeDuringRepair.stop();
+                    server.delayReply({});
+                    const QString expected = QStringLiteral("整合包正在导入，请待其完成后再试。");
+                    const auto launchTasks = tasks->finished();
+                    const bool refused = std::any_of(launchTasks.cbegin(), launchTasks.cend(), [&](const auto &item) {
+                        return item.kind == Tasks::TaskKind::Launch && item.state == Tasks::TaskState::Failed &&
+                               item.targetId == launchId && item.errorSummary.startsWith(expected);
+                    });
+                    check(refused && server.hits(libUrlPath) == libHits && stateOf(task) == Tasks::TaskState::WaitingUser,
+                          "T45.12 启动前补全因导入等待被拒，未请求库文件，导入仍在等待",
+                          tasks->snapshot(task).detail);
+                    if (stateOf(task) == Tasks::TaskState::WaitingUser) {
+                        AgentLauncherHostImpl host(&window);
+                        QString problem;
+                        check(!host.repairCoreFiles(launchId, {libPath}, {}, &problem) && problem == expected,
+                              "T45.12 智能体修复也保留导入的下载器占用", problem);
+                    }
+                    server.setStall(false);
+                    overlay->closeOverlay();
+                    check(pumpUntil([&] { return Tasks::isTerminalState(stateOf(task)); }, 15000) &&
+                              stateOf(task) == Tasks::TaskState::Succeeded &&
+                              QFileInfo::exists(QDir(AppPaths::versionDir(importId)).filePath(importId + QStringLiteral(".json"))),
+                          "T45.12 原提示关闭后，同一任务继续导入并写入实例", tasks->snapshot(task).errorSummary);
                 }
             }
 

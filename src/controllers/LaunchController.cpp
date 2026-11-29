@@ -7,6 +7,7 @@
 #include "auth/AuthManager.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "launcher/AsciiPathAlias.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -308,6 +309,9 @@ QString LaunchController::verifyStartupFiles(const QString &versionId, const QJs
         }
         return result.summary() + QStringLiteral("\n\n") + files.join(QLatin1Char('\n'));
     };
+    if (const QString reason = m_owner->m_importController->downloadBlockReason(); !reason.isEmpty()) {
+        return reason + QStringLiteral("\n\n") + summary(report);
+    }
     // 暂停着的下载任务先让位（#355）：它占着下载器却不在下，不该挡住启动前补全。
     if (m_owner->m_downloadQueue != nullptr) m_owner->m_downloadQueue->yieldPaused();
     if (m_owner->m_downloadInFlight || versions->isDownloading() ||

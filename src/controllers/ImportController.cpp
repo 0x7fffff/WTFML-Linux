@@ -108,6 +108,10 @@ private:
 };
 }
 
+QString ImportController::downloadBlockReason() const {
+    return importFlowActive() ? tr("整合包正在导入，请待其完成后再试。") : QString();
+}
+
 void ImportController::onImportModpackClicked() {
     // 共享下载器忙时不再拒绝：问完名字和确认框就排进任务队列（#355）。
     // 另一条导入流程还没走完（多半正卡在 CurseForge 预览那一发网络请求上，见
