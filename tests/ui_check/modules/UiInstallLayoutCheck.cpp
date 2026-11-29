@@ -7,6 +7,8 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include <QStyleOptionViewItem>
 #include "PresetInstallPicker.hpp"
@@ -268,10 +270,12 @@ int UiInstallLayoutCheck(QApplication &app) {
             window.resize(900, 590);
             app.processEvents();
             if (presetFilterRow && presetSearch && firstChip && lastChip) {
-                const QRect lastRect(lastChip->mapTo(presetFilterRow, QPoint()), lastChip->size());
-                expect(lastRect.top() > firstChip->mapTo(presetFilterRow, QPoint()).y() &&
-                           presetFilterRow->rect().contains(lastRect) && lastRect.right() < presetSearch->x(),
-                       "preset categories wrap inside the left side at minimum width");
+                const QPoint first = firstChip->mapTo(presetFilterRow, QPoint());
+                const QPoint last = lastChip->mapTo(presetFilterRow, QPoint());
+                auto *scroll = presetFilterRow->findChild<QScrollArea *>();
+                expect(last.y() == first.y() && scroll != nullptr &&
+                           scroll->horizontalScrollBar()->maximum() > 0,
+                       "preset categories stay on one row with horizontal scrolling at minimum width");
             }
             window.resize(1150, 720);
             auto *instancePage = ui.getTabWidget()->widget(MainWindowUI::instancesTabIndex());
