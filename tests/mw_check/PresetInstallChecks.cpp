@@ -28,6 +28,8 @@
 #include <QSortFilterProxyModel>
 #include <QPersistentModelIndex>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include "presets/PresetStore.hpp"
 #include "presets/PresetCatalog.hpp"
@@ -895,6 +897,59 @@ int runPresetInstallChecks() {
         auto *toggle = manage.findChild<QPushButton *>(QStringLiteral("presetCaptureToggle"));
         check(body && body->isHidden(), "advanced extraction starts collapsed");
         toggle->click(); check(!body->isHidden(), "extraction remains accessible with one click");
+    }
+    {
+        PresetManagePage manage;
+        manage.setStyleSheet(Theme::widgetStyleSheet());
+        const QList<PresetManagePage::CategoryOption> categories{
+            {QString(), QStringLiteral("全部"), true},
+            {QStringLiteral("settings"), QStringLiteral("游戏设置"), false},
+            {QStringLiteral("mods"), QStringLiteral("模组"), false},
+            {QStringLiteral("resources"), QStringLiteral("资源包"), false},
+            {QStringLiteral("data"), QStringLiteral("数据包"), false},
+            {QStringLiteral("shaders"), QStringLiteral("光影包"), false},
+            {QStringLiteral("legacy"), QStringLiteral("旧版"), true},
+            {QStringLiteral("composite"), QStringLiteral("综合预设"), true},
+            {QStringLiteral("draft"), QStringLiteral("草稿"), true},
+        };
+        manage.setCategories(categories);
+        auto *filter = manage.findChild<QWidget *>(QStringLiteral("presetFilterRow"));
+        auto *search = manage.findChild<QLineEdit *>(QStringLiteral("presetSearchEdit"));
+        auto *scroll = filter ? filter->findChild<QScrollArea *>() : nullptr;
+        auto *draft = manage.findChild<QPushButton *>(PresetManagePage::categoryChipName(QStringLiteral("draft")));
+        const auto staysInOneRow = [&] {
+            if (!filter || !search) return false;
+            for (const auto &category : categories) {
+                auto *chip = filter->findChild<QPushButton *>(PresetManagePage::categoryChipName(category.key));
+                if (!chip || chip->mapTo(filter, QPoint()).y() != search->y()) return false;
+            }
+            return true;
+        };
+        const auto fitsWithoutScrolling = [&] {
+            return staysInOneRow() && scroll && !scroll->horizontalScrollBar()->isVisible() &&
+                   scroll->horizontalScrollBar()->maximum() == 0 && filter->height() == search->height();
+        };
+
+        manage.resize(980, 640);
+        manage.show();
+        check(pump(fitsWithoutScrolling),
+              "all nine preset filters fit on the same row as search at the standard width");
+        if (scroll && draft) {
+            auto *bar = scroll->horizontalScrollBar();
+            manage.resize(680, manage.height());
+            QApplication::processEvents();
+            check(staysInOneRow() && bar->isVisible() && bar->maximum() > 0 &&
+                      scroll->viewport()->height() >= draft->height(),
+                  "narrow preset filters keep one full-height row with horizontal scrolling");
+            bar->setValue(bar->maximum());
+            const QRect draftRect(draft->mapTo(scroll->viewport(), QPoint()), draft->size());
+            check(scroll->viewport()->rect().contains(draftRect), "scrolling exposes the entire draft filter");
+            draft->click();
+            check(draft->isChecked(), "the scrolled draft filter can still be selected");
+            manage.resize(980, manage.height());
+            check(pump(fitsWithoutScrolling),
+                  "widening the preset page reclaims the horizontal scrollbar space");
+        }
     }
     {
         int selectedCalls = 0;

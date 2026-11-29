@@ -39,7 +39,6 @@
 #include <QStringList>
 
 class QCheckBox;
-class FlowLayout;
 class QComboBox;
 class QFrame;
 class QGridLayout;
@@ -335,8 +334,8 @@ private:
     QStackedWidget *m_layers = nullptr;
     QWidget *m_listLayer = nullptr;
     QWidget *m_detailLayer = nullptr;
-    /// 分类按钮用左侧空间，窄窗或较长译文下可以折行。
-    FlowLayout *m_chipRow = nullptr;
+    /// 分类按钮在左侧保持一行，窄窗或较长译文下可横向滚动。
+    QHBoxLayout *m_chipRow = nullptr;
     /// 「没有符合筛选条件的预设」那一句（筛空了才露）。
     QLabel *m_noMatchLabel = nullptr;
     /// 类别 chip（第一颗是「全部」，钥匙空串）。点哪一颗就把哪一颗点亮 —— 单选。
