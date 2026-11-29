@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QIcon>
+#include <QImageReader>
 #include <QInputDialog>
 #include <QLabel>
 #include <QPushButton>
@@ -88,6 +89,9 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
     m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     // 视觉顺序：名称（带图标）在前，平台 / 项目 ID 往后；内部列号不变。
     m_table->horizontalHeader()->moveSection(2, 0);
+    // 平台和项目 ID 只用于数据 / 识别，不占界面宽度；否则末列会被挤出去。
+    m_table->setColumnHidden(0, true);
+    m_table->setColumnHidden(1, true);
     m_table->verticalHeader()->hide();  // 行号没有用处（顺序不影响安装），和预设选项表一样不显示
     layout->addWidget(m_table, 1);
     for (const auto &entry : entries) append(entry);
@@ -248,7 +252,15 @@ void PresetModEditor::append(const Entry &entry) {
     auto *name = new QTableWidgetItem(entry.name.isEmpty() ? entry.projectId : entry.name);
     // 只画真实的本地缓存图；没有缓存就不画，不拿颜色随机的方块冒充模组图标。
     const QString iconPath = m_iconProvider ? m_iconProvider(entry) : QString();
-    if (!iconPath.isEmpty()) name->setIcon(QIcon(iconPath));
+    if (!iconPath.isEmpty()) {
+        // 缓存后缀是 `.icon`，字节可能是 PNG / WebP；按内容认格式，不能按后缀让 QIcon 猜。
+        QImageReader reader(iconPath);
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        const QImage image = reader.read();
+        if (!image.isNull()) name->setIcon(QIcon(QPixmap::fromImage(image)));
+    }
+    name->setToolTip(QStringLiteral("%1 / %2").arg(entry.platform, entry.projectId));
     m_table->setItem(row, 2, name);
     m_table->setRowHeight(row, 44);
     auto *required = new QTableWidgetItem;

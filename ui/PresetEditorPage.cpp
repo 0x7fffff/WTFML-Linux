@@ -263,8 +263,10 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         if (m_iconPreview == nullptr) return;
         const QPixmap pixmap(m_icon->text());
         if (pixmap.isNull()) {
-            // 没有选图标就留空；不拿一个颜色随机的方块冒充“当前图标”。
-            m_iconPreview->clear();
+            // 没选自定义图标时，预览跟页头同一个默认封面（按预设 id 取那一档），
+            // 不再拿固定 0 号方块，避免页头黄、预览绿。
+            const int kind = VersionIcons::isoBlockKindFor(m_base.value("id").toString());
+            m_iconPreview->setPixmap(VersionIcons::isoBlock(kind, m_iconPreview->width()));
             return;
         }
         m_iconPreview->setPixmap(pixmap.scaled(m_iconPreview->size(), Qt::KeepAspectRatio,
