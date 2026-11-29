@@ -1144,21 +1144,24 @@ void DownloadManager::pumpDownloadQueue() {
         const bool hostHttp2 = m_http2Hosts.contains(targetHost);
         bool segmented = candidate.segmented && m_segmentEnabled;
         if (segmented) {
-            // 分段作业的 4 条连接走 ResumableDownload 自己的 QNAM，不占外层这个 QNAM 的
-            // 每主机额度（kMaxConcurrentPerHost 守的是 Qt 内部那个会超时的队列），所以
-            // 这里只按全局连接预算判断。名额/预算不够就**当场按普通下载发出去**：
-            // 让队头的大文件干等，会把后面几千个小文件一起卡住。
-            // 名额跟着并发档位走（见 maxSegmentedJobsFor）；另加一条下限保护：
-            // 全局只有 4~7 条连接时最多放一个分段作业，否则一条大文件就把整条队列占满。
+            // 分段使用自己的 QNAM，连接仍计入全局下载额度。
+            constexpr int partConnections = ResumableDownload::kPartConcurrency;
             const int maxSegments = qMin(
                 maxSegmentedJobsFor(m_maxConcurrentDownloads),
-                qMax(1, m_maxConcurrentDownloads / ResumableDownload::kPartConcurrency));
-            const bool budget = m_segmentJobs.size() < maxSegments
-                                && streamActive + ResumableDownload::kPartConcurrency
-                                       <= m_maxConcurrentDownloads;
+                m_maxConcurrentDownloads / partConnections);
             const auto scheme = QUrl(targetUrl).scheme();
             const bool schemeOk = scheme == QStringLiteral("http") || scheme == QStringLiteral("https");
-            segmented = budget && schemeOk;
+            const bool slotAvailable = m_segmentJobs.size() < maxSegments;
+            const bool connectionsAvailable = streamActive + partConnections <= m_maxConcurrentDownloads;
+            segmented = slotAvailable && connectionsAvailable && schemeOk;
+            constexpr qint64 waitForSegmentsBytes = 2 * ResumableDownload::kMinimumBytes;
+            if (!segmented && schemeOk && maxSegments > 0 &&
+                candidate.expectedSize >= waitForSegmentsBytes) {
+                // 名额已满时让小文件先发。名额空出后留够连接，避免被新来的小文件一直占住。
+                if (slotAvailable) break;
+                ++i;
+                continue;
+            }
         }
         // 降级成普通下载（候选是分段作业、但名额/预算不够）**也要过每主机那道闸**：
         // 它走的是外层这个 QNAM，多出来的会进 Qt 内部那个会超时的队列 —— 正是

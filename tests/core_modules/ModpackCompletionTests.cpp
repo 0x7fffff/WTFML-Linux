@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "manage/InstanceMetaFile.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/ModpackInstallReport.hpp"
 #ifdef Q_OS_WIN
@@ -187,6 +188,16 @@ void runModpackCompletionTests(const QString &sandbox) {
                   "ZG9 中断恢复合并元数据，保留已有用户启动参数");
             recoveredMeta.close();
             check(!finish(), "ZG9 已提交凭据不能重复提交");
+            check(InstanceMetaFile::mergeWrite(metaPath, {{"instanceId", "partial-import-fixture"}}, &error),
+                  "ZG9 记录已按缺件状态发布的实例身份", error);
+            auto otherIssues = pack.fileIssues;
+            otherIssues.first().ref.fileId++;
+            check(ModpackInstallReport::write(target, pack, otherIssues, false, &error) && !finish(),
+                  "ZG9 缺件实例的报告与凭据编号不同，拒绝完成", error);
+            check(ModpackInstallReport::write(target, pack, pack.fileIssues, false, &error) &&
+                      !finish([] { return true; }) && finish() && !QFileInfo::exists(markerPath),
+                  "ZG9 已按缺件状态发布的实例可以取消并重新校验收尾", error);
+            check(!finish(), "ZG9 缺件实例收尾也只提交一次");
             check(QFile::rename(archive + ".away", archive), "ZG9 恢复原包夹具");
         }
         if (attempt == 1) {

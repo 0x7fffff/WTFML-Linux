@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QFuture>
@@ -1417,6 +1418,7 @@ private:
             FetchingInstallerToken, ///< OptiFine（官方源）：正在从广告页里抠下载地址
             WaitingInstallerJar,    ///< 三个都要跑安装器的：安装器 jar 正在下
             ProbingInstallerOptions, ///< Forge/NeoForge：先跑一次 `--help`，看它认哪些开关
+            PrefetchingInstallerLibraries,
             RunningInstaller,       ///< 三个都要跑安装器的：那个 Java 进程正在跑
             WaitingParentJson,      ///< 正在取原版的 version.json（走 fetchVersionDetails）
             WaitingParentBefore,    ///< 为加载器安装器校验和补全原版文件
@@ -1427,6 +1429,7 @@ private:
 
         Phase phase = Phase::Idle;
         bool preparingInstallerParent = false;
+        bool triedInstallerLibraryPrefetch = false;
         LoaderKind kind = LoaderKind::Fabric;
         QString gameVersion;
         QString loaderName;     ///< wtfml.meta 的 loaderName
@@ -1504,6 +1507,7 @@ private:
     // universal jar，最后才轮到"补原版 + 下加载器自己的库"（前者走 WaitingParentJson，
     // 后者复用 startLoaderFiles()）。
     void startLegacySelfInstall();
+    bool prefetchNeoForgeInstallerLibraries();
     void writeLegacyProfile(const QJsonObject &parentJson);
 
     // ---- 整合包导入的内部状态机 ----
@@ -1920,8 +1924,16 @@ private:
     /// 安装器输出的尾巴（stdout + stderr 混在一起）。只留最后 64 KB：失败时要报"卡在哪
     /// 一行"，但没必要把几万行 "Patching xxx 1/1" 都攥在内存里。
     QByteArray m_installerOutput;
-    qint64 m_installerStartedAt = 0;  ///< QDateTime::currentMSecsSinceEpoch()，算超时用
+    QElapsedTimer m_installerClock;
     int m_installerTicks = 0;         ///< 定时器跳了几次，用来决定该不该报心跳
+    /// 安装器自己的下载源：一次安装只允许在失败/卡死后切到另一条源重试一次。
+    bool m_installerSourceOverrideSet = false;
+    bool m_installerUseMirrorSource = false;
+    bool m_installerSourceSwitched = false;
+    bool m_installerCurrentSourceIsMirror = false;
+    /// NeoForge 安装器要直连 Mojang 的映射表；非空时把它接到安装器 classpath。
+    QString m_installerClasspathAddon;
+    bool switchInstallerSource();
     // versionId -> versionJson。mutable 是因为 getVersionJson() 是 const 的，
     // 但它在回读磁盘后要顺手填充这个缓存。
     mutable QMap<QString, QJsonObject> versionJsons;

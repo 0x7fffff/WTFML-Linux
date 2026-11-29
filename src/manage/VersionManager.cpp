@@ -42,6 +42,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <memory>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -469,6 +470,9 @@ bool VersionManager::canCancelDownload() const {
         case LoaderInstall::Phase::FetchingInstallerList:
         case LoaderInstall::Phase::FetchingInstallerToken:
         case LoaderInstall::Phase::WaitingInstallerJar:
+        case LoaderInstall::Phase::PrefetchingInstallerLibraries:
+        case LoaderInstall::Phase::ProbingInstallerOptions:
+        case LoaderInstall::Phase::RunningInstaller:
         case LoaderInstall::Phase::WaitingParentJson:
         case LoaderInstall::Phase::WaitingParentBefore:
         case LoaderInstall::Phase::WaitingParentFiles:
@@ -493,12 +497,17 @@ bool VersionManager::cancelActiveDownload() {
         case LoaderInstall::Phase::FetchingInstallerList:
         case LoaderInstall::Phase::FetchingInstallerToken:
         case LoaderInstall::Phase::WaitingInstallerJar:
+        case LoaderInstall::Phase::PrefetchingInstallerLibraries:
+        case LoaderInstall::Phase::ProbingInstallerOptions:
+        case LoaderInstall::Phase::RunningInstaller:
         case LoaderInstall::Phase::WaitingParentJson:
         case LoaderInstall::Phase::WaitingParentBefore:
         case LoaderInstall::Phase::WaitingParentFiles:
         case LoaderInstall::Phase::WaitingLoaderFiles: {
             const QString loaderName = m_loaderInstall.loaderName;
-            failLoaderInstall(tr("已取消安装 %1。").arg(loaderName));
+            // 安装器进程是异步 Java 进程，取消时真的把它杀掉；只改状态会让它继续
+            // 往游戏目录里写文件。abortInstaller() 会先摘掉 phase，再 kill。
+            abortInstaller(tr("已取消安装 %1。").arg(loaderName));
             return true;
         }
         default:
@@ -668,6 +677,7 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
     }
     const QString base =
         ModpackImport::curseForgeApiBase(settings.apiKey, settings.apiBaseOverride);
+    const bool allowWebFilesFallback = settings.apiBaseOverride.trimmed().isEmpty();
     const bool hasKey = !settings.apiKey.isEmpty();
     QList<QPair<QByteArray, QByteArray>> headers;
     if (hasKey) {
@@ -712,11 +722,14 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
             QByteArrayLiteral("application/json"), QByteArray(), HttpClient::kDefaultTimeoutMs,
             headers);
         if (!reply.ok()) {
-            // **整件事停下**：一条地址都没换回来的话，"导入"就是装一个没有 mod 的实例，
-            // 而用户看到的是"导入好了"。这里是"会挡住用户操作"的那一类，如实报。
-            return failureText(reply);
+            // 社区镜像在整批都查不到时会返回 404。只有整个分块都有确切的已知文件才能继续。
+            if (!allowWebFilesFallback || reply.status != 404 ||
+                !std::all_of(chunk.cbegin(), chunk.cend(), [](const ModpackImport::PackRef &ref) {
+                    return ModpackImport::knownCurseForgeFile(ref).has_value();
+                })) return failureText(reply);
         }
-        const ModpackImport::CurseForgeFiles part = ModpackImport::parseCurseForgeFileInfo(reply.raw, chunk);
+        const ModpackImport::CurseForgeFiles part = ModpackImport::parseCurseForgeFileInfo(
+            reply.ok() ? reply.raw : QByteArrayLiteral("{\"data\":[]}"), chunk);
         if (!part.problem.isEmpty()) {
             return part.problem;
         }
@@ -773,20 +786,19 @@ QString VersionManager::resolveCurseForgeFiles(ModpackImport::Pack *pack,
         }
     }
 
-    // ---- 批量接口漏掉、但公开文件页仍在的文件：补文件名、字节数和官方 CDN 地址 ----
-    //
-    // JEI 的 7037120 是真实样本：镜像的批量文件接口不返回它，公开文件页和 CDN 都正常。
-    // 公开文件列表不提供 SHA-1，所以它只回落到「字节数 + 官方 HTTPS」这一档；原接口
-    // 已经给出 SHA-1 的那些文件一个字段都不改。
+    // 批量接口漏项时，先用已核验的固定版本，再查公开文件页。公开文件页不提供 SHA-1。
     QList<ModpackImport::FileIssue> unresolvedIssues;
-    // 测试/自定义接口地址是替代源，公开网页上的文件页不一定属于同一个目录；
-    // 只在默认 CurseForge 入口上做网页回查，避免把验证用的假接口带进真实网络。
-    const bool allowWebFilesFallback = settings.apiBaseOverride.trimmed().isEmpty();
     for (const ModpackImport::FileIssue &issue : files.issues) {
         const bool metadataMissing = issue.fileName.isEmpty() &&
                                      issue.ref.projectId > 0 && issue.ref.fileId > 0;
         if (!allowWebFilesFallback || !metadataMissing) {
             unresolvedIssues.append(issue);
+            continue;
+        }
+        if (const auto known = ModpackImport::knownCurseForgeFile(issue.ref)) {
+            files.resolved.append(*known);
+            classIds.insert(known->modId, 6);
+            --files.missing;
             continue;
         }
         const int projectId = issue.ref.projectId;
@@ -2437,6 +2449,16 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     // NOTE）。这一段**必须排在下面那条信号之前**：用户点的是"安装 Forge"，中间那批原版
     // 文件不该单独报一次"下载完成"（日志里会多一句莫名其妙的原版、按钮也会中途解禁）。
     if (m_loaderInstall.active()) {
+        if (m_loaderInstall.phase == LoaderInstall::Phase::PrefetchingInstallerLibraries) {
+            installerTimer->stop();
+            if (!success) {
+                emit loaderInstallMessage(message);
+                m_failedBatch.reset();
+            }
+            deferLoaderStep(LoaderInstall::Phase::PrefetchingInstallerLibraries,
+                            [this] { startInstallerProcess(); });
+            return;
+        }
         if (m_loaderInstall.phase == LoaderInstall::Phase::WaitingInstallerJar) {
             if (!success) {
                 // Forge 有两种 maven 坐标，老的游戏版本只有第二种（实测表见
