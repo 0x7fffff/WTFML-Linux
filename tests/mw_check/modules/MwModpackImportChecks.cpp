@@ -1047,12 +1047,24 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                         QByteArrayLiteral("\"}"));
         QString body;
         QStringList buttons;
+        QString failureNote;
         bool hasList = true;
+        bool finishClicked = false;
         QTimer probe;
         QObject::connect(&probe, &QTimer::timeout, &window, [&] {
             InlineMessageBox *box = currentPrompt();
             if (box == nullptr) return;
-            probe.stop();
+            auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+            if (title == nullptr || !title->text().startsWith(QStringLiteral("补齐："))) return;  // 进度框自己会收
+            if (finishClicked) {
+                // 「完成安装」失败后回到同一个框，附注写着失败原因。
+                if (auto *note = box->findChild<QLabel *>(InlineMessageBox::noteLabelName())) failureNote = note->text();
+                probe.stop();
+                clickPromptButton(1);
+                return;
+            }
+            finishClicked = true;
+            buttons.clear();
             hasList = box->findChild<QListWidget *>(InlineMessageBox::listName()) != nullptr;
             if (auto *label = box->findChild<QLabel *>(InlineMessageBox::textLabelName())) body = label->text();
             int count = 0;
@@ -1060,7 +1072,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                 buttons.append(button->text());
                 ++count;
             }
-            clickPromptButton(count - 1);
+            clickPromptButton(0);
         });
         probe.start(20);
         QMetaObject::invokeMethod(&window, "importModpackFromFile", Qt::DirectConnection,
@@ -1074,6 +1086,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         check(body.startsWith(QStringLiteral("没有需要补齐的文件，但安装尚未完成。")) && body.contains(reason) &&
                   body.contains(QStringLiteral("请使用原整合包重新导入，实例名称仍填「i424-pack」")),
               "424 补齐框无缺项时写明原因与重新导入", body);
+        check(failureNote.contains(QStringLiteral("失败 1 项")), "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
         QDir(versionsDir.filePath(id)).removeRecursively();
         QApplication::processEvents();
     }
