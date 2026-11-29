@@ -35,6 +35,11 @@
 #include "ConfigFileEditorPage.hpp"
 #include "InstanceFilesPage.hpp"
 #include "ResourcePackPage.hpp"
+#include "ResourceDetailPage.hpp"
+#include "LoadingState.hpp"
+#include "VersionIcons.hpp"
+#include <QDateTime>
+#include <QTreeWidget>
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QPlainTextEdit>
@@ -865,10 +870,17 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         for (const char *state : {"before", "after"})
             list.append({QStringLiteral("i143-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false, manage,
                          QStringLiteral("i143:") + QLatin1String(state)});
-        // #183（FILTER=i183-）：模组页全部启用 → 禁用一个：筛选胶囊出现的过渡中间帧（expandMs/2）与终态，浅色。
-        for (const char *state : {"mid", "end"})
+        // #183（FILTER=i183-）：模组页全部启用 → 禁用一个：胶囊宽度过渡中（透明着变宽）/ 淡入中 / 终态，浅色。
+        for (const char *state : {"width", "fade", "end"})
             list.append({QStringLiteral("i183-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false, manage,
                          QStringLiteral("i183:") + QLatin1String(state)});
+        // #187（FILTER=i187-）：资源详情页，版本显示名以换行开头的两组单行，标题完整、不被第二行压住。
+        list.append({QStringLiteral("i187-detail-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, download,
+                     QStringLiteral("i187:detail")});
+        // #188（FILTER=i188-）：下载页模组搜索结果，图标未到（占位块）/ 已到（第五条取不到换默认图标），文字不动。
+        for (const char *state : {"pending", "loaded"})
+            list.append({QStringLiteral("i188-%1-960x620.png").arg(QLatin1String(state)), QStringLiteral("emerald"), {960, 620}, false,
+                         download, QStringLiteral("i188:") + QLatin1String(state)});
         // 左栏选中项「模组」的字色（旧版主题色，见下面 i143: 那一支），浅色 / 深色。
         for (const QString &theme : {QStringLiteral("emerald"), QStringLiteral("dark")})
             list.append({QStringLiteral("i143-nav-mods-%1-960x620.png").arg(theme), theme, {960, 620}, false, manage,
@@ -1873,12 +1885,81 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                     Anim::setEnabled(true);
                     files->refresh();
                     QEventLoop loop;
-                    QTimer::singleShot(shot.page == QStringLiteral("i183:mid") ? Anim::expandMs() / 2 : Anim::expandMs() + 250,
-                                       &loop, &QEventLoop::quit);
+                    // 两段各占 expandMs/2：width 停在第一段（透明着变宽）中间，fade 停在第二段（淡入）中间。
+                    const int at = shot.page == QStringLiteral("i183:width") ? Anim::expandMs() / 4
+                                 : shot.page == QStringLiteral("i183:fade")  ? Anim::expandMs() * 3 / 4
+                                                                             : Anim::expandMs() + 250;
+                    QTimer::singleShot(at, &loop, &QEventLoop::quit);
                     loop.exec();
                     Anim::setEnabled(false);
                     break;
                 }
+            }
+            if (shot.page.startsWith(QStringLiteral("i187:")) || shot.page.startsWith(QStringLiteral("i188:"))) {
+                // 前一张（i183）留下的实例设置覆盖层先收掉，回到下载页。
+                window.ui()->overlay()->closeOverlay();
+                window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page == QStringLiteral("i187:detail")) {
+                // CurseForge 上 MrCrayfish's Furniture Mod: Refurbished 26.2 的两个文件：显示名以换行开头。
+                auto *detail = new ResourceDetailPage(&window);
+                ResourceDetail::Header header;
+                header.title = QStringLiteral("MrCrayfish's Furniture Mod: Refurbished");
+                header.description = QStringLiteral("The next generation of MrCrayfish's Furniture Mod, redesigned from the ground up.");
+                detail->setHeader(header);
+                detail->setIcon(QPixmap());  // 开页那一刻图还没到：页头摆占位块（#188）
+                QList<ResourceDetail::Group> groups;
+                for (const QString &loader : {QStringLiteral("Fabric"), QStringLiteral("NeoForge")}) {
+                    ResourceDetail::Group group;
+                    group.title = loader + QStringLiteral(" 26.2");
+                    group.expanded = true;
+                    ResourceDetail::Row row;
+                    row.key = loader;
+                    row.title = QStringLiteral("\nMrCrayfish's Furniture Mod: Refurbished 1.0.25");
+                    row.subText = loader + QStringLiteral(", refurbished_furniture-") + loader.toLower()
+                                  + QStringLiteral("-26.2-1.0.25.jar, 更新于 4 个月前");
+                    group.rows.append(row);
+                    groups.append(group);
+                }
+                detail->setGroups(groups);
+                window.ui()->overlay()->showPage(detail, header.title);
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            }
+            if (shot.page.startsWith(QStringLiteral("i188:"))) {
+                // 下载页模组搜索结果：pending = 图标都还没到（占位块），loaded = 都到了（文字不动）。
+                const int modRow = MainWindowUI::downloadCategoryKeys().indexOf(QStringLiteral("mod"));
+                if (window.ui()->getDownloadCategoryList() != nullptr && modRow >= 0)
+                    window.ui()->getDownloadCategoryList()->setCurrentRow(modRow);
+                for (int i = 0; i < 3; ++i) QApplication::processEvents();
+                if (QTreeWidget *tree = window.ui()->getDownloadResourceTree(QStringLiteral("mod"))) {
+                    LoadingState::finish(tree);
+                    tree->clear();
+                    const bool loaded = shot.page == QStringLiteral("i188:loaded");
+                    const QList<QPair<QString, QString>> hits{
+                        {QStringLiteral("Fabric API"), QStringLiteral("modmuss50 / 2.9 亿")},
+                        {QStringLiteral("Sodium"), QStringLiteral("jellysquid3 / 2.6 亿")},
+                        {QStringLiteral("Iris Shaders"), QStringLiteral("coderbot / 2.0 亿")},
+                        {QStringLiteral("Entity Culling"), QStringLiteral("tr7zw / 1.9 亿")},
+                        {QStringLiteral("Cloth Config API"), QStringLiteral("shedaniel / 1.9 亿")},
+                        {QStringLiteral("FerriteCore"), QStringLiteral("malte0811 / 1.7 亿")}};
+                    const int column = MainWindowUI::versionTreeKeyColumn();
+                    for (int i = 0; i < hits.size(); ++i) {
+                        auto *item = new QTreeWidgetItem(tree);
+                        item->setText(column, hits.at(i).first);
+                        item->setData(column, MainWindowUI::rowSubTextRole(), hits.at(i).second);
+                        new QTreeWidgetItem(item);  // 有孩子才画「展开」
+                        item->setData(column, MainWindowUI::rowIconPendingRole(), !loaded);
+                        if (loaded) {
+                            // 第五条模拟取不到图标：换成默认图标（拼图）。
+                            item->setData(column, MainWindowUI::rowIconRole(),
+                                          i == 4 ? VersionIcons::puzzleMark(MainWindowUI::resourceTreeIconSize(), Theme::tokens().secondary)
+                                                 : VersionIcons::isoBlock(i, MainWindowUI::resourceTreeIconSize()));
+                            item->setData(column, MainWindowUI::rowIconArrivedRole(), QDateTime::currentMSecsSinceEpoch() - 60000);
+                        }
+                    }
+                }
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
             }
             if (shot.page == QStringLiteral("i168:install")) {
                 // 提示与页头两颗按钮、底部导航的窗口内几何：overlap=1 就是叠上了。
