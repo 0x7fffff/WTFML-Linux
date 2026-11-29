@@ -3993,6 +3993,54 @@
     <context>
         <name>AgentToolRegistry</name>
         <message>
+            <source>%1 必须是字符串。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大长度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数字。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是整数。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 最多 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 至少需要 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是对象。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 缺少必需字段 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 里有未知字段 %2（该工具不接受这个参数）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 只接受这几个值之一：%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>查看目录概况</source>
             <translation type="unfinished"></translation>
         </message>
@@ -9502,6 +9550,10 @@
         </message>
         <message>
             <source>更换名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包正在导入，请待其完成后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -19996,6 +20048,49 @@ SHA-256：%2
         <message>
             <source>
 文件 ID：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>MicrosoftLoginPrompt</name>
+        <message>
+            <source>登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>也可以在其他设备上打开 %1 并输入此代码。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开默认浏览器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>登录 Minecraft</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在等待网页登录完成…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制代码</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开网页</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

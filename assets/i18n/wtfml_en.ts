@@ -1176,71 +1176,71 @@ This server runs with your Windows user privileges and can access local files an
         <name>AgentExecutionController</name>
         <message>
             <source>阶段：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Phase: %1</translation>
         </message>
         <message>
             <source>证据 %1 条</source>
-            <translation type="unfinished"></translation>
+            <translation>Evidence: %1</translation>
         </message>
         <message>
             <source>缺少能力</source>
-            <translation type="unfinished"></translation>
+            <translation>Missing capability</translation>
         </message>
         <message>
             <source>%1 本来就不限次，不需要申请。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 has no call limit; no request needed.</translation>
         </message>
         <message>
             <source>已为 %1 追加 %2 次（理由：%3）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Granted %2 more calls for %1 (reason: %3).</translation>
         </message>
         <message>
             <source>已记为阻塞（%1）；不要再重复尝试同一条路。</source>
-            <translation type="unfinished"></translation>
+            <translation>Recorded as blocked (%1); don't try the same path again.</translation>
         </message>
         <message>
             <source>未知工具：%1。</source>
-            <translation type="unfinished"></translation>
+            <translation>Unknown tool: %1.</translation>
         </message>
         <message>
             <source>当前模式（%1）不允许调用 %2。</source>
-            <translation type="unfinished">Current mode (%1) doesn't allow calling %2.</translation>
+            <translation>Current mode (%1) doesn't allow calling %2.</translation>
         </message>
         <message>
             <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
-            <translation type="unfinished"></translation>
+            <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Use workflow.finish to state what's missing, or gather more information with read-only tools first.</translation>
         </message>
         <message>
             <source>参数无效：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Invalid arguments: %1</translation>
         </message>
         <message>
             <source>按这条错误改正参数后重新提交；不要原样重试。</source>
-            <translation type="unfinished"></translation>
+            <translation>Fix the arguments based on this error and submit again; don't retry unchanged.</translation>
         </message>
         <message>
             <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
-            <translation type="unfinished"></translation>
+            <translation>This call failed last time and can't be retried, so it wasn't executed. Change the arguments or take a different approach.</translation>
         </message>
         <message>
             <source>与上次调用完全相同且状态未变，已直接复用上次结果（没有重新执行）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Identical to the last call with no state change; reused the previous result instead of running it again.</translation>
         </message>
         <message>
             <source>%1 在当前状态下已经调用 %2 次（预算 %3）。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 has been called %2 times in this state (budget %3).</translation>
         </message>
         <message>
             <source>确实还需要再查，就用 %1 申请追加并写明理由；否则请换一条诊断路径。</source>
-            <translation type="unfinished"></translation>
+            <translation>If another check is needed, use %1 to request more calls and state why; otherwise take a different diagnostic path.</translation>
         </message>
         <message>
             <source>%1 必须带 workspaceId（写操作只能落到事务工作区）。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 must include workspaceId (writes can only land in the transaction workspace).</translation>
         </message>
         <message>
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
-            <translation type="unfinished"></translation>
+            <translation>Call repair.begin to get a workspaceId, then pass it with every step.</translation>
         </message>
     </context>
     <context>
@@ -4025,6 +4025,54 @@ Location: %4
     <context>
         <name>AgentToolRegistry</name>
         <message>
+            <source>%1 必须是字符串。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大长度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数字。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是整数。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 最多 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 至少需要 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是对象。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 缺少必需字段 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 里有未知字段 %2（该工具不接受这个参数）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 只接受这几个值之一：%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>查看目录概况</source>
             <translation>Inspect folder summary</translation>
         </message>
@@ -5459,39 +5507,39 @@ Have the app administrator submit the application (client) ID at https://aka.ms/
         </message>
         <message>
             <source>获取微软登录代码失败</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't get the Microsoft sign-in code</translation>
         </message>
         <message>
             <source>微软登录服务未返回登录代码。</source>
-            <translation type="unfinished"></translation>
+            <translation>Microsoft sign-in service didn't return a sign-in code.</translation>
         </message>
         <message>
             <source>登录代码已过期，请重新登录。</source>
-            <translation type="unfinished"></translation>
+            <translation>Sign-in code expired; sign in again.</translation>
         </message>
         <message>
             <source>该账号因安全原因无法登录，请前往微软账户页面查看详情。</source>
-            <translation type="unfinished"></translation>
+            <translation>This account can't sign in for security reasons. Check the Microsoft account page for details.</translation>
         </message>
         <message>
             <source>该账号已被微软封禁，无法登录。</source>
-            <translation type="unfinished"></translation>
+            <translation>This account is banned by Microsoft and can't sign in.</translation>
         </message>
         <message>
             <source>已拒绝授权，登录已取消。</source>
-            <translation type="unfinished"></translation>
+            <translation>Authorization denied; sign-in canceled.</translation>
         </message>
         <message>
             <source>HTTP %1</source>
-            <translation type="unfinished"></translation>
+            <translation>HTTP %1</translation>
         </message>
         <message>
             <source>响应无法识别。</source>
-            <translation type="unfinished"></translation>
+            <translation>Unrecognized response.</translation>
         </message>
         <message>
             <source>无法连接微软登录服务：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't connect to the Microsoft sign-in service: %1</translation>
         </message>
         <message>
             <source>无法写入启动器设置，登录信息未保存。</source>
@@ -9656,6 +9704,10 @@ Enter a new instance name.</translation>
         <message>
             <source>更换名称</source>
             <translation>Choose another name</translation>
+        </message>
+        <message>
+            <source>整合包正在导入，请待其完成后再试。</source>
+            <translation>A modpack import is in progress. Wait for it to finish and try again.</translation>
         </message>
         <message>
             <source>「%1」中有上次未完成安装的旧版本。
@@ -17004,11 +17056,11 @@ The rollback point is kept so you can retry.</translation>
         </message>
         <message>
             <source>正在等待网页登录完成…</source>
-            <translation type="unfinished"></translation>
+            <translation>Waiting for browser sign-in to finish…</translation>
         </message>
         <message>
             <source>无法打开默认浏览器。</source>
-            <translation type="unfinished">Can't open the default browser.</translation>
+            <translation>Can't open the default browser.</translation>
         </message>
         <message>
             <source>取消披风失败</source>
@@ -20468,6 +20520,49 @@ Modified: %1</translation>
 文件 ID：%1</source>
             <translation>
 File ID: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>MicrosoftLoginPrompt</name>
+        <message>
+            <source>登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。</source>
+            <translation>The sign-in page opens automatically. Enter this code on that page (already copied to the clipboard).</translation>
+        </message>
+        <message>
+            <source>也可以在其他设备上打开 %1 并输入此代码。</source>
+            <translation>You can also open %1 on another device and enter this code.</translation>
+        </message>
+        <message>
+            <source>无法打开默认浏览器。</source>
+            <translation>Can't open the default browser.</translation>
+        </message>
+        <message>
+            <source>登录 Minecraft</source>
+            <translation>Sign in to Minecraft</translation>
+        </message>
+        <message>
+            <source>正在等待网页登录完成…</source>
+            <translation>Waiting for browser sign-in to finish…</translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation>Retry</translation>
+        </message>
+        <message>
+            <source>已复制</source>
+            <translation>Copied</translation>
+        </message>
+        <message>
+            <source>复制代码</source>
+            <translation>Copy code</translation>
+        </message>
+        <message>
+            <source>打开网页</source>
+            <translation>Open page</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
         </message>
     </context>
     <context>
