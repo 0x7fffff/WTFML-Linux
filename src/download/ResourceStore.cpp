@@ -396,7 +396,7 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
     startResourceGet(requestKey,
         resourceRequest(url, isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                                           : QList<QPair<QByteArray, QByteArray>>()),
-         [this, requestKey, source, searchText](QNetworkReply *reply, const QString &jobError) {
+        [this, requestKey, source, searchText](QNetworkReply *reply, const QString &jobError) {
             ResourceCatalog::SearchResult result;
             if (reply == nullptr) {
                 // 排队到点 / 被掐 / 管理器先没：这一发没成，得让界面收场（不能一直转圈）。
@@ -417,14 +417,14 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
                 result = source == ResourceCatalog::Source::CurseForge
                              ? ResourceCatalog::parseCurseForgeSearch(body)
                              : ResourceCatalog::parseSearch(body);
-                 if (!searchText.isEmpty()) {
-                     result.searchText = searchText;
-                     std::stable_sort(result.hits.begin(), result.hits.end(),
-                         [&searchText](const auto &left, const auto &right) {
-                             return ResourceCatalog::searchRank(left, searchText) <
-                                    ResourceCatalog::searchRank(right, searchText);
-                         });
-                 }
+                if (!searchText.isEmpty()) {
+                    result.searchText = searchText;
+                    std::stable_sort(result.hits.begin(), result.hits.end(),
+                        [&searchText](const auto &left, const auto &right) {
+                            return ResourceCatalog::searchRank(left, searchText) <
+                                   ResourceCatalog::searchRank(right, searchText);
+                        });
+                }
             } else {
                 result.problem = failureText(reply, body, QCoreApplication::translate("ResourceStore", "搜索"), source,
                                              !m_curseForgeApiKey.isEmpty());
