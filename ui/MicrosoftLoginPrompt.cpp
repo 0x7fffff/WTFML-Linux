@@ -2,7 +2,7 @@
 
 #include <QClipboard>
 #include <QDesktopServices>
-#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLayout>
@@ -31,9 +31,9 @@ QLabel *MicrosoftLoginPrompt::statusLabel() const { return m_status; }
 bool MicrosoftLoginPrompt::show(OverlayHost *host, const QString &userCode, const QUrl &verificationUri) {
     if (!isOpen()) {
         if (host == nullptr) return false;
+        const QString description = tr("登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。");
         auto *box = new InlineMessageBox(
-            MessageKind::Information, titleText(),
-            tr("登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。"),
+            MessageKind::Information, titleText(), description,
             {openText(), copyText(), cancelText()}, Open, -1);
         // 这三颗都不收卡片（只有取消收），把基类「点了就 accept」那条摘掉，换成自己的。
         for (int i = Open; i <= Cancel; ++i) QObject::disconnect(box->buttonAt(i), &QPushButton::clicked, box, nullptr);
@@ -64,7 +64,8 @@ bool MicrosoftLoginPrompt::show(OverlayHost *host, const QString &userCode, cons
         layout->setSpacing(10);
         auto *code = new QLabel(content);
         code->setObjectName(QStringLiteral("microsoftLoginCode"));
-        QFont codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        QFont codeFont(QStringLiteral("Cascadia Mono"));  // 同设置页 JVM 参数框；系统等宽在 Windows 上是带衬线的 Courier New
+        codeFont.setStyleHint(QFont::Monospace);
         codeFont.setPixelSize(30);
         codeFont.setWeight(QFont::DemiBold);
         codeFont.setLetterSpacing(QFont::AbsoluteSpacing, 6);
@@ -86,11 +87,18 @@ bool MicrosoftLoginPrompt::show(OverlayHost *host, const QString &userCode, cons
         status->setTextInteractionFlags(Qt::TextSelectableByMouse);
         auto *progress = new TaskProgressBar(content);
         progress->setRange(0, 0);  // 等多久说不清：来回滚的那一档
+        progress->setFixedHeight(4);  // 同任务中心小窗那根细条，粗了像输入框
         layout->addWidget(code);
         layout->addWidget(alternative);
         layout->addWidget(status);
         layout->addWidget(progress);
         box->setContent(content);
+        // 卡片宽到两句说明各占一行（量实际字宽，英文同样量）；OverlayHost 再按可用宽度夹住，放不下照常换行。
+        const QLabel *body = box->findChild<QLabel *>(InlineMessageBox::textLabelName());
+        const int textWidth = qMax(QFontMetrics(body != nullptr ? body->font() : box->font()).horizontalAdvance(description),
+                                   QFontMetrics(alternative->font()).horizontalAdvance(alternativeText(verificationUri)));
+        const int cardWidth = textWidth + 8 + 2 * OverlayHost::promptPadding() + 2 * OverlayHost::promptFrameWidth();
+        box->setResponsiveSize(0.01, 0.0, cardWidth, cardWidth, 0, 0);
 
         // 摆上去：照 OverlayHost::execEmbedded() 前两步（先摘掉窗口身份，再塞进提示卡），不等它。
         box->hide();
@@ -114,7 +122,7 @@ bool MicrosoftLoginPrompt::show(OverlayHost *host, const QString &userCode, cons
     }
     m_uri = verificationUri;
     m_code->setText(userCode);
-    m_alternative->setText(tr("也可以在其他设备上打开 %1 并输入此代码。").arg(verificationUri.toString()));
+    m_alternative->setText(alternativeText(verificationUri));
     m_box->buttonAt(Open)->setEnabled(true);
     m_box->buttonAt(Copy)->setEnabled(true);
     setFailed(false);
@@ -145,6 +153,15 @@ void MicrosoftLoginPrompt::setFailed(bool failed) {
     palette.setColor(QPalette::WindowText,
                      failed ? Theme::dangerColor(palette) : m_box->palette().color(QPalette::WindowText));
     m_status->setPalette(palette);
+    // 失败了代码就作废：调暗到占位字那一档，别让人以为还能用。
+    QPalette codePalette = m_code->palette();
+    codePalette.setColor(QPalette::WindowText, failed ? m_box->palette().color(QPalette::PlaceholderText)
+                                                      : m_box->palette().color(QPalette::WindowText));
+    m_code->setPalette(codePalette);
+}
+
+QString MicrosoftLoginPrompt::alternativeText(const QUrl &uri) {
+    return tr("也可以在其他设备上打开 %1 并输入此代码。").arg(uri.toString());
 }
 
 void MicrosoftLoginPrompt::openPage() {

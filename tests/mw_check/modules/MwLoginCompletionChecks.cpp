@@ -2,6 +2,7 @@
 #include "MicrosoftLoginPrompt.hpp"
 
 #include <QClipboard>
+#include <QProgressBar>
 #include <QTcpServer>
 #include <QTcpSocket>
 int MwLoginCompletionChecks() {
@@ -231,8 +232,10 @@ int MwLoginCompletionChecks() {
         UrlSpy spy;  // 截下打开网页那一发，不在测试机上真开浏览器
         QDesktopServices::setUrlHandler(QStringLiteral("https"), &spy, "handle");
         MainWindow w;
+        w.resize(960, 620);
         w.show();
         QApplication::processEvents();
+        QColor waitingCodeColor;
         AuthManager *auth = w.findChild<AuthManager *>();
         OverlayHost *overlay = w.findChild<OverlayHost *>();
         const auto pump = [](int ms) {
@@ -262,6 +265,24 @@ int MwLoginCompletionChecks() {
                 check(spy.urls.size() == 1 && waited.elapsed() >= MicrosoftLoginPrompt::autoOpenDelayMs() - 100,
                       "★ #184 约 1.5 秒后自动打开验证页一次",
                       QStringLiteral("%1 发，等了 %2 ms").arg(spy.urls.size()).arg(waited.elapsed()));
+                // 加宽：两句说明在 960×620 下各占一行（按标签实际宽度折行量出来只有一行高）。
+                const auto lines = [](const QLabel *label) {
+                    if (label == nullptr) return -1;
+                    const QFontMetrics fm(label->font());
+                    const int h = fm.boundingRect(QRect(0, 0, label->contentsRect().width(), 100000), Qt::TextWordWrap,
+                                                  label->text()).height();
+                    return (h + fm.lineSpacing() / 2) / fm.lineSpacing();
+                };
+                const QLabel *body = prompt->box()->findChild<QLabel *>(InlineMessageBox::textLabelName());
+                const QLabel *alt = prompt->box()->findChild<QLabel *>(QStringLiteral("microsoftLoginAlternative"));
+                check(lines(body) == 1 && lines(alt) == 1,
+                      "★ #184 960×620 下说明、次说明各占一行（卡片按字宽加宽）",
+                      QStringLiteral("说明 %1 行 / 次说明 %2 行，卡片宽 %3")
+                          .arg(lines(body)).arg(lines(alt)).arg(prompt->box()->width()));
+                const QProgressBar *bar = prompt->box()->findChild<QProgressBar *>();
+                check(bar != nullptr && bar->height() == 4, "#184 等待进度条是 4 px 细条",
+                      QString::number(bar != nullptr ? bar->height() : -1));
+                waitingCodeColor = prompt->codeLabel()->palette().color(QPalette::WindowText);
                 QGuiApplication::clipboard()->clear();
                 QPushButton *copy = prompt->box()->buttonAt(1);
                 copy->click();
@@ -288,6 +309,12 @@ int MwLoginCompletionChecks() {
             const QString reason = QStringLiteral("登录代码已过期，请重新登录。");
             QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection, Q_ARG(QString, reason));
             const bool failedShown = prompt != nullptr && prompt->isOpen();
+            check(failedShown && waitingCodeColor.isValid()
+                      && prompt->codeLabel()->palette().color(QPalette::WindowText) != waitingCodeColor,
+                  "#184 失败态代码调暗（颜色与等待态不同）",
+                  failedShown ? prompt->codeLabel()->palette().color(QPalette::WindowText).name() + QStringLiteral(" vs ")
+                                    + waitingCodeColor.name()
+                              : QStringLiteral("卡片没开着"));
             check(failedShown && prompt->statusLabel()->text() == reason
                       && prompt->box()->buttonAt(0)->text() == MicrosoftLoginPrompt::retryText()
                       && prompt->box()->buttonAt(1)->isHidden() && g_modalTitle.isEmpty(),
