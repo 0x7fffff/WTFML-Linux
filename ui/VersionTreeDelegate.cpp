@@ -14,6 +14,9 @@
 #include "MotdText.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "Animations.hpp"
+#include <QDateTime>
+#include <QTimer>
 
 VersionTreeDelegate::VersionTreeDelegate(QObject *parent, bool leafArrow, int iconSize,
                                          bool navRow)
@@ -277,6 +280,12 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     if (mark.isNull() && !isChannel && !m_resourceRows) {
         mark = VersionIcons::grassBlock(iconSize);
     }
+    // 等网上图标的那一行（#188）：图没到也一直留着图标位、画中性占位块，图到了在原位换上，文字不动。
+    const QPixmap slot = index.data(MainWindowUI::rowIconPendingRole()).isValid()
+        ? VersionIcons::iconPlaceholder(iconSize, Theme::tokens().subtle) : QPixmap();
+    if (mark.isNull() && index.data(MainWindowUI::rowIconPendingRole()).toBool()) {
+        mark = slot;
+    }
 
     // 视图可以用 `wtfmlRowLeftPad` 属性把图标和文字整体再往里推一截（高亮底色仍铺满整行）：
     // 下载安装页的加载器列表左缘和上面「版本名称」框齐平，行内内容要退到框内文字那条线上。
@@ -328,13 +337,15 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         textRight -= refreshBox.width() + 6;
     }
     const QRect textRect(textLeft, row.top(), qMax(0, textRight - textLeft), row.height());
-    const QString mainText = index.data(Qt::DisplayRole).toString();
+    // 两行都压成单行再画（#187）：网上来的名字可能带换行（CurseForge 有文件显示名以换行开头），
+    // 多行字交给 drawText(rect, AlignVCenter) 会按两行居中，正文被推到下半、又被一行高的框裁掉下半截。
+    const QString mainText = index.data(Qt::DisplayRole).toString().simplified();
 
     painter->save();
     painter->setOpacity(rowOpacity);
     // 第二行小字（rowSubTextRole）：版本树上是发布时间，加载器那棵树上是「与 X 不兼容」
     // 或者选中的版本号。两种行**都**看这个角色 —— 空串就是不画。
-    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString();
+    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString().simplified();
     // 服务器那一行的 MOTD（rowMotdRawRole()）：**照游戏里的样子画** ——
     // 带颜色、带字形、还是两行。
     //
@@ -374,7 +385,7 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
     // 版本名和加载器名都能长过这一格（自定义名更长），资源表那几张也一样 ——
     // 四张表都用这一个代理，截断也走同一份 `elidedText`。
     painter->drawText(QRect(textRect.left(), y, textRect.width(), mainMetrics.height()),
-                      Qt::AlignLeft | Qt::AlignVCenter,
+                      Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                       mainMetrics.elidedText(mainText, Qt::ElideRight, textRect.width()));
     y += mainMetrics.height() + gap;
     if (motdLines > 0) {
@@ -433,11 +444,26 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->setFont(subFont);
         painter->setPen(palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(textRect.left(), y, textRect.width(), subMetrics.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter,
+                          Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                           subMetrics.elidedText(subText, Qt::ElideRight, textRect.width()));
     }
     if (!mark.isNull()) {
-        painter->drawPixmap(iconRect.topLeft(), mark);
+        // 刚到的图在占位块上淡入（rowAppearMs），淡完之前每帧再请视口重画这一格。
+        const QVariant arrived = index.data(MainWindowUI::rowIconArrivedRole());
+        const qint64 since = arrived.isValid() ? QDateTime::currentMSecsSinceEpoch() - arrived.toLongLong() : -1;
+        if (!slot.isNull() && since >= 0 && since < Anim::rowAppearMs() && Anim::enabled()) {
+            painter->drawPixmap(iconRect.topLeft(), slot);
+            const qreal base = painter->opacity();
+            painter->setOpacity(base * qreal(since) / Anim::rowAppearMs());
+            painter->drawPixmap(iconRect.topLeft(), mark);
+            painter->setOpacity(base);
+            if (view != nullptr && view->viewport() != nullptr) {
+                QTimer::singleShot(Anim::stepMs(), view->viewport(),
+                                   [vp = view->viewport(), rect = iconRect]() { vp->update(rect); });
+            }
+        } else {
+            painter->drawPixmap(iconRect.topLeft(), mark);
+        }
     }
     // 行尾那个刷新按钮（见 refreshRect()）。画在**这个** save/restore 里（不是下面画箭头
     // 那一块）：下面那一块对"没有孩子的顶层"会整块 return 掉（分类条目正是那种行），
@@ -569,7 +595,7 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
     } else if (decoration.canConvert<QPixmap>()) {
         hasIcon = !qvariant_cast<QPixmap>(decoration).isNull();
     }
-    if (index.parent().isValid() || hasIcon) {
+    if (index.parent().isValid() || hasIcon || index.data(MainWindowUI::rowIconPendingRole()).isValid()) {
         width += rowIconSize() + 8;
     }
     width += 2 * MainWindowUI::versionTreeRowPadding() + MainWindowUI::versionTreeTrailWidth() + 6;

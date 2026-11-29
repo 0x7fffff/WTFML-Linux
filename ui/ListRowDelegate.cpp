@@ -165,23 +165,24 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     titleFont.setWeight(QFont::DemiBold);
     QFont subFont = option.font;
     subFont.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
-    const QString title = index.data(Qt::DisplayRole).toString();
-    const QString sub = index.data(SubtitleRole).toString();
+    // 压成单行再画（#187）：网上来的标题 / 简介可能带换行，多行字按框居中会被推低、裁掉半截。
+    const QString title = index.data(Qt::DisplayRole).toString().simplified();
+    const QString sub = index.data(SubtitleRole).toString().simplified();
     const int titleH = 20;
     const int subH = sub.isEmpty() ? 0 : 18;
     const int top = r.top() + (r.height() - titleH - subH) / 2;
     painter->setFont(titleFont);
     painter->setPen(t.text);
     const QString shownTitle = painter->fontMetrics().elidedText(title, Qt::ElideRight, textBox.width());
-    painter->drawText(QRect(textBox.left(), top, textBox.width(), titleH), Qt::AlignVCenter | Qt::AlignLeft, shownTitle);
+    painter->drawText(QRect(textBox.left(), top, textBox.width(), titleH), Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, shownTitle);
     if (shownTitle != title) m_elidedTitles.insert(index);
     else m_elidedTitles.remove(index);
     if (!sub.isEmpty()) {
         painter->setFont(subFont);
         painter->setPen(t.secondary);
         const QString shownSub = painter->fontMetrics().elidedText(sub, Qt::ElideRight, textBox.width());
-        painter->drawText(QRect(textBox.left(), top + titleH, textBox.width(), subH), Qt::AlignVCenter | Qt::AlignLeft,
-                          shownSub);
+        painter->drawText(QRect(textBox.left(), top + titleH, textBox.width(), subH),
+                          Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, shownSub);
         if (shownSub != sub) m_elidedSubs.insert(index);
         else m_elidedSubs.remove(index);
     } else {

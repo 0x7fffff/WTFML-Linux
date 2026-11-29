@@ -242,6 +242,10 @@ QPixmap infoMark(int size, const QColor &color);
 /// @param color 拼图的颜色（用次要那一档：这一列是配角，别和名字抢眼睛）。
 QPixmap puzzleMark(int size, const QColor &color);
 
+/// 网上的图标**还没到**时那一格的中性占位（#188）：同尺寸的圆角浅色块，颜色由调用方给
+/// （用主题的次要面色 `Theme::tokens().subtle`，不另造颜色）。图标位因此一直留着，图到了原位换上，文字不动。
+QPixmap iconPlaceholder(int size, const QColor &fill);
+
 /// 一颗**实心圆点**：轨底"实例运行状态"那一格的状态点（颜色由调用方按状态给）。
 /// 画图而不是摆一个 ● 字，像素确定、能对着圆心断言颜色。
 QPixmap runStateMark(int size, const QColor &color);

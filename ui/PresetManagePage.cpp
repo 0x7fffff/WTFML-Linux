@@ -1244,7 +1244,12 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
         const QTreeWidgetItem *current = m_detailNav->currentItem();
         if (current != nullptr && current->data(0, kEditorSectionRole).toInt() == 0 &&
             current->data(0, kEditorSectionRole).isValid()) {
-            emit editSectionRequested(id, 0);
+            // 先让详情页完成这一帧的排版/淡入，再构建编辑页；否则第一次打开预设时
+            // 会在页面切换的同一帧里同步建完整个编辑器，明显卡一下。
+            QTimer::singleShot(0, this, [this, id] {
+                if (m_embeddedEditor || m_currentId != id) return;
+                emit editSectionRequested(id, 0);
+            });
         }
     }
 }
