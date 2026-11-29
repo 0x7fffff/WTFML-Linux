@@ -1,6 +1,7 @@
 #pragma once
 #include <QDialog>
 #include <QList>
+#include <functional>
 class QTableWidget;
 class QLabel;
 class QCheckBox;
@@ -11,7 +12,8 @@ public:
         QString platform, projectId, name, gameVersion, loader;
         bool required = true;
     };
-    explicit PresetModEditor(const QList<Entry> &entries, QWidget *parent = nullptr);
+    explicit PresetModEditor(const QList<Entry> &entries, QWidget *parent = nullptr,
+                             std::function<QList<Entry>()> installedProvider = {});
     QList<Entry> entries() const;
 private:
     void append(const Entry &entry);
@@ -22,4 +24,5 @@ private:
     QTableWidget *m_table;
     QLabel *m_problem;
     QCheckBox *m_onlyUnknown = nullptr;
+    std::function<QList<Entry>()> m_installedProvider;
 };

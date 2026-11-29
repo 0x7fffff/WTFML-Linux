@@ -23985,6 +23985,10 @@ Not captured: %1</translation>
             <translation>Add</translation>
         </message>
         <message>
+            <source>从实例选择</source>
+            <translation>Choose from instance</translation>
+        </message>
+        <message>
             <source>平台</source>
             <translation>Platform</translation>
         </message>
@@ -24047,6 +24051,22 @@ Not captured: %1</translation>
         <message>
             <source>请输入 Modrinth 链接或项目 ID；CurseForge 只能填数字 ID。</source>
             <translation>Enter a Modrinth URL or project ID; CurseForge accepts numeric IDs only.</translation>
+        </message>
+        <message>
+            <source>当前没有可读取的实例；请先在「从实例提取」里选择实例。</source>
+            <translation>No readable instance is selected; choose one in "Extract from instance" first.</translation>
+        </message>
+        <message>
+            <source>这个实例的 mods/ 里没有识别出可用的模组。</source>
+            <translation>No usable mods were identified in this instance's mods/ folder.</translation>
+        </message>
+        <message>
+            <source>从实例选择模组</source>
+            <translation>Choose mods from instance</translation>
+        </message>
+        <message>
+            <source>选择已启用的模组：</source>
+            <translation>Choose an enabled mod:</translation>
         </message>
         <message>
             <source>保存</source>

@@ -9,7 +9,6 @@
  */
 
 #include "PresetManagePage.hpp"
-#include "FlowLayout.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
 #include "ElidedLabel.hpp"
@@ -44,6 +43,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <functional>
@@ -60,6 +60,7 @@ namespace {
 /// 单独开出来时的大小（内嵌到覆盖层里时由那一层给整个内容区，见 OverlayHost）。
 constexpr int kDialogWidth = 980;
 constexpr int kDialogHeight = 640;
+constexpr int kCategoryChipSpacing = 4;
 /// 段表 / 计划表的最小高度（给空态和加载态留位置）；内容更多就撑高，由右侧分页滚动。
 constexpr int kSectionListHeight = 118;
 constexpr int kPlanListHeight = 132;
@@ -169,7 +170,7 @@ void PresetManagePage::buildUi() {
 
 /// 第 0 层：搜索 + 类别 + 一棵按类别分组的树 + 底下那颗「新建预设…」。
 ///
-/// 类别筛选和搜索共用一行，窄窗时左侧类别可以折行。树的组头和预设行沿用实例列表的尺寸。
+/// 类别筛选和搜索共用一行，窄窗时可横向滚动左侧类别。
 void PresetManagePage::buildListLayer() {
     m_listLayer = new QWidget(m_layers);
     m_listLayer->setObjectName(QStringLiteral("presetListPage"));
@@ -177,18 +178,33 @@ void PresetManagePage::buildListLayer() {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kFilterRowSpacing);
 
-    // 与客户端列表对齐。宽度不够时只折分类按钮，搜索框始终在右上方。
     auto *filterBox = new QWidget(m_listLayer);
     filterBox->setObjectName(QStringLiteral("presetFilterRow"));
     auto *filterLayout = new QHBoxLayout(filterBox);
     filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     filterLayout->setSpacing(kFilterRowSpacing);
 
-    auto *chipRow = new QWidget(filterBox);
-    m_chipRow = new FlowLayout(kFilterRowSpacing, kFilterRowSpacing);
-    chipRow->setLayout(m_chipRow);
-    filterLayout->addWidget(chipRow, 1);
+    auto *chipScroll = new QScrollArea(filterBox);
+    chipScroll->setFrameShape(QFrame::NoFrame);
+    chipScroll->setFocusPolicy(Qt::NoFocus);
+    chipScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    chipScroll->setFixedHeight(Theme::chipHeight());
+    auto *chipRow = new QWidget;
+    m_chipRow = new QHBoxLayout(chipRow);
+    m_chipRow->setContentsMargins(0, 0, 0, 0);
+    m_chipRow->setSpacing(kCategoryChipSpacing);
+    m_chipRow->setSizeConstraint(QLayout::SetFixedSize);
+    chipScroll->setWidget(chipRow);
+    filterLayout->addWidget(chipScroll, 1);
+
+    // 横向有溢出时才给滚动条留高度，分类按钮和搜索框仍在同一水平线上。
+    auto *chipBar = chipScroll->horizontalScrollBar();
+    connect(chipBar, &QScrollBar::rangeChanged, chipScroll, [chipScroll, chipBar](int min, int max) {
+        chipScroll->setFixedHeight(Theme::chipHeight() + (max > min ? chipBar->sizeHint().height() : 0));
+    });
+
     m_searchEdit = makeListFilterSearch(filterBox, QStringLiteral("presetSearchEdit"), tr("搜索名称或说明"));
+    fitSearchWidth(m_searchEdit, 0, m_searchEdit->maximumWidth());
     filterLayout->addWidget(m_searchEdit, 0, Qt::AlignTop);
     layout->addWidget(filterBox);
     connect(m_searchEdit, &QLineEdit::textChanged, this,
@@ -1276,6 +1292,10 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
     if (selectRow >= 0) {
         combo->setCurrentIndex(selectRow);
     }
+}
+
+QString PresetManagePage::captureInstanceId() const {
+    return comboInstanceId(m_captureInstanceCombo);
 }
 
 void PresetManagePage::setInstances(const QList<InstanceItem> &instances,

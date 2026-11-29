@@ -23479,6 +23479,10 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>从实例选择</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>平台</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23540,6 +23544,22 @@ SHA-256：%2
         </message>
         <message>
             <source>请输入 Modrinth 链接或项目 ID；CurseForge 只能填数字 ID。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前没有可读取的实例；请先在「从实例提取」里选择实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个实例的 mods/ 里没有识别出可用的模组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>从实例选择模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择已启用的模组：</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

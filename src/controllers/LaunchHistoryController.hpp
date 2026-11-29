@@ -92,7 +92,8 @@ public:
     ///
     /// 认的是**启动时刻**这个键：退出那一刻会话已经从 LauncherManager 的表里摘掉了
     /// （见 `MainWindow::onGameFinished()` 那段 NOTE），追回"启动那一刻记的那一条"只有它。
-    void recordFinish(qint64 startedAtMs, LaunchHistory::Result result, qint64 finishedAtMs);
+    void recordFinish(qint64 startedAtMs, LaunchHistory::Result result, qint64 finishedAtMs,
+                      qint64 durationMs = -1);
 
     struct RunningPlayTime {
         qint64 currentMs;

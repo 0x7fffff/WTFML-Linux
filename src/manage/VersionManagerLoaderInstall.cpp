@@ -2246,6 +2246,8 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
     const QString targetDir = m_loaderInstall.effectiveTargetDir();
     const QString reportId = m_loaderInstall.reportId();
     const bool writeMeta = m_loaderInstall.writeMetaOnFinish;
+    const LoaderKind kind = m_loaderInstall.kind;
+    const bool legacySelfInstall = m_loaderInstall.legacySelfInstall;
 
     if (success) {
         if (writeMeta) {
@@ -2289,8 +2291,15 @@ void VersionManager::finishLoaderInstall(bool success, const QString &message) {
             return;
         }
         m_namedInstance.parentId = reportId;
-        finishNamedInstance(loaderName, loaderVersion,
-                            tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message));
+        // 暂存核心沿用就绪提示。普通实例正文由 finishNamedInstance() 生成，
+        // Fabric、Quilt 和旧版 Forge 的下载批次统计作为补充。
+        const bool batchDetail = kind == LoaderKind::Fabric || kind == LoaderKind::Quilt ||
+                                 legacySelfInstall;
+        const QString summary =
+            m_namedInstance.stagedCore
+                ? tr("%1 %2 已就绪。%3").arg(loaderName, loaderVersion, message)
+                : (batchDetail ? message : QString());
+        finishNamedInstance(loaderName, loaderVersion, summary);
         return;
     }
 

@@ -21,7 +21,6 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QSet>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QUuid>
@@ -184,6 +183,9 @@ void PresetEditorPage::reject() {
 void PresetEditorPage::selectSection(int section) {
     // 概览先只建本身；真正点进某个分节时才把后面的编辑器一次性建出来。
     if (m_lazySections && !m_fullBuilt && section > 0) {
+        // 先收下概览里已经改过的名称 / 图标 / 勾选，再用它重建后面的分节；
+        // 直接拿旧的 m_base 重建会把用户刚选的图标和名称丢掉。
+        m_base = document();
         m_lazySections = false;
         m_fullBuilt = true;
         rebuildPages(m_base);
@@ -207,6 +209,12 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     m_overviewExtra = widget;
     if (m_overviewExtra != nullptr) m_overviewExtra->hide();
     setDocument(document());
+}
+
+void PresetEditorPage::setInstalledModProvider(
+    std::function<QList<PresetModEditor::Entry>()> provider) {
+    m_installedModProvider = std::move(provider);
+    if (m_mods != nullptr) setDocument(document());
 }
 
 void PresetEditorPage::rebuildPages(const QJsonObject &state) {
@@ -247,7 +255,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         if (m_iconPreview == nullptr) return;
         const QPixmap pixmap(m_icon->text());
         if (pixmap.isNull()) {
-            m_iconPreview->clear();
+            m_iconPreview->setPixmap(VersionIcons::isoBlock(0, m_iconPreview->width()));
             return;
         }
         m_iconPreview->setPixmap(pixmap.scaled(m_iconPreview->size(), Qt::KeepAspectRatio,
@@ -264,13 +272,11 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "启用部分"), overview));
     const auto enabled = state.value("enabledParts").toObject();
     const auto sections = state.value("sections").toArray();
-    // 每一部分只有真有内容才允许勾选；清空 / 从未编辑过的部分置灰。
-    QSet<QString> presentParts;
-    for (const auto &value : sections) {
+    // 勾选框始终可操作；只有「游戏设置」在没有内容时默认不勾（其余分节沿用原来的默认）。
+    const bool hasGameSettings = std::any_of(sections.cbegin(), sections.cend(), [](const auto &value) {
         const auto section = value.toObject();
-        const QString part = partFor(section);
-        if (!part.isEmpty() && !section.value("items").toArray().isEmpty()) presentParts.insert(part);
-    }
+        return partFor(section) == "gameSettings" && !section.value("items").toArray().isEmpty();
+    });
     const QStringList titles{
         QCoreApplication::translate("PresetEditorPage", "游戏设置"),
         QCoreApplication::translate("PresetEditorPage", "模组"),
@@ -284,10 +290,10 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         const bool legacyShaderDisabled = parts[i] == QStringLiteral("shaderPacks") &&
             !enabled.contains(parts[i]) && enabled.contains(QStringLiteral("resourcePacks")) &&
             !enabled.value(QStringLiteral("resourcePacks")).toBool();
-        const bool canEnable = presentParts.contains(parts[i]);
-        check->setChecked(canEnable && !legacyShaderDisabled &&
+        const bool checkedByDefault = parts[i] != QStringLiteral("gameSettings") || hasGameSettings;
+        check->setChecked(checkedByDefault && !legacyShaderDisabled &&
                           (!enabled.contains(parts[i]) || enabled.value(parts[i]).toBool()));
-        check->setEnabled(canEnable);
+        // 不置灰：空分节也让用户能主动勾选。
         m_enabled[parts[i]] = check;
         layout->addWidget(check);
     }
@@ -332,7 +338,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
                      r.value("name").toString(), r.value("gameVersion").toString(),
                      r.value("loader").toString(), r.value("required").toBool(true)});
     }
-    m_mods = new PresetModEditor(refs, m_pages);
+    m_mods = new PresetModEditor(refs, m_pages, m_installedModProvider);
     embed(m_mods);
     m_pages->addWidget(m_mods);
     for (const auto &part : QStringList{"resourcePacks", "dataPacks", "shaderPacks"}) {

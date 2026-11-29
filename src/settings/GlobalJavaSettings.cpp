@@ -61,7 +61,7 @@ static constexpr int kBuiltinXmsMb = 1024;
 /// 用户手动能填的更激进），而界面手动档的上限是 MainWindowUI::memoryLimitMaxMb()
 /// = 65536。
 static constexpr int kAutoXmxMinMb = 1024;
-static constexpr int kAutoXmxMaxMb = 8192;
+static constexpr int kAutoXmxMaxMb = 12288;
 static constexpr int kAutoXmsMinMb = 512;
 static constexpr int kAutoXmsMaxMb = 8192;
 static constexpr int kAutoStepMb = 256;
@@ -73,7 +73,7 @@ static constexpr int kAutoStepMb = 256;
 /// "原版和 200 模组拿到一样的建议值"。
 ///
 /// 三个数都是**加在 total/4 那一步上的**，所以上面那两条机器侧的硬顶（available/2、
-/// total/2）和 [1024, 8192] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
+/// total/2）和 [1024, 12288] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
 /// 抬不过这台机器的物理现实。这也是它不设成"直接返回一个定值"的理由。
 static constexpr int kAutoXmxModsPerStep = 64;   ///< 多少模组算一档
 static constexpr int kAutoXmxMbPerModStep = 512; ///< 每一档加多少 MB

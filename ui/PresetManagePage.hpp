@@ -39,7 +39,6 @@
 #include <QStringList>
 
 class QCheckBox;
-class FlowLayout;
 class QComboBox;
 class QFrame;
 class QGridLayout;
@@ -193,6 +192,8 @@ public:
     void showPresetReadError(const QString &reason);
     /// 两个下拉框里的实例列表。@param selectId 空则保留各自原来的选择。
     void setInstances(const QList<InstanceItem> &instances, const QString &selectId = QString());
+    /// 「从实例提取」当前选中的实例（空 = 没选）。编辑器用它列实例里已启用的模组。
+    QString captureInstanceId() const;
     /// 计划表。`canApply` 决定「应用」亮不亮；`needsConfirm` 决定它是不是要走"点两次"。
     void showPlan(const PlanView &plan);
     void setPlanLoading(bool loading);
@@ -335,8 +336,8 @@ private:
     QStackedWidget *m_layers = nullptr;
     QWidget *m_listLayer = nullptr;
     QWidget *m_detailLayer = nullptr;
-    /// 分类按钮用左侧空间，窄窗或较长译文下可以折行。
-    FlowLayout *m_chipRow = nullptr;
+    /// 分类按钮在左侧保持一行，窄窗或较长译文下可横向滚动。
+    QHBoxLayout *m_chipRow = nullptr;
     /// 「没有符合筛选条件的预设」那一句（筛空了才露）。
     QLabel *m_noMatchLabel = nullptr;
     /// 类别 chip（第一颗是「全部」，钥匙空串）。点哪一颗就把哪一颗点亮 —— 单选。

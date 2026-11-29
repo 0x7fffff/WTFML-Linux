@@ -63,6 +63,23 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
     auto *editor = new PresetEditorPage(state, embedded ? m_page.data() : nullptr,
         embedded ? PresetEditorPage::Presentation::Embedded : PresetEditorPage::Presentation::FullPage,
         embedded && section == 0);
+    if (m_page) {
+        editor->setInstalledModProvider([this] {
+            QList<PresetModEditor::Entry> choices;
+            const QString instanceId = m_page ? m_page->captureInstanceId() : QString();
+            if (instanceId.isEmpty()) return choices;
+            int unidentified = 0;
+            QString problem;
+            const auto refs = Presets::captureInstalledModReferences(
+                instanceRoot(instanceId), &unidentified, &problem);
+            if (!problem.isEmpty()) return choices;
+            for (const auto &ref : refs) {
+                choices.append({ref.platform, ref.projectId, ref.name, ref.gameVersion, ref.loader,
+                                ref.required});
+            }
+            return choices;
+        });
+    }
     editor->saveRequested = [this](bool draft) { saveEditor(draft); };
     editor->backRequested = [this] { leaveEditor(); };
     editor->confirmReset = [this](const QString &text) {

@@ -932,9 +932,17 @@ QList<MainWindowUI::PanelRow> runningGamePanelRows(QList<RunningProcesses::Entry
         row.subtitle = playTimeText(proc.sessionId);
         if (row.subtitle.isEmpty()) {
             row.subtitle = MainWindowUI::runningDurationText(proc.startedAtMs, nowMs);
-        } else {
-            row.liveSubtitle = [playTimeText, sessionId = proc.sessionId] {
-                return playTimeText(sessionId);
+        }
+        // 即使第一次取不到游玩计时（会话还没登记），这一行也挂上每秒刷新：
+        // 等计时可用后自动切换过去，而不是把“已运行”冻在第一秒。
+        if (proc.startedAtMs > 0) {
+            row.liveSubtitle = [playTimeText, sessionId = proc.sessionId,
+                                startedAtMs = proc.startedAtMs] {
+                const QString text = playTimeText(sessionId);
+                return text.isEmpty()
+                           ? MainWindowUI::runningDurationText(startedAtMs,
+                                                              QDateTime::currentMSecsSinceEpoch())
+                           : text;
             };
         }
         row.actions = runningPanelActions(ink);
