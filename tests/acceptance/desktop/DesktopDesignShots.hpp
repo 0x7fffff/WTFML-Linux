@@ -903,6 +903,10 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                      QStringLiteral("i136p:install")});
         list.append({QStringLiteral("i136-preset-options-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, manage,
                      QStringLiteral("i136p:preset")});
+        // #194（FILTER=i194-）：主页实例切换弹层，当前实例短名 / 长名各一张，弹层应同宽。
+        for (const char *name : {"short", "long"})
+            list.append({QStringLiteral("i194-home-picker-%1-emerald-960x620.png").arg(QLatin1String(name)), QStringLiteral("emerald"),
+                         {960, 620}, false, home, QStringLiteral("i194:") + QLatin1String(name)});
         // #141（FILTER=i141-）：崩溃 → 询问智能体 → Auto-safe 询问框，框背后智能体还在流式输出。
         list.append({QStringLiteral("i141-autosafe-ask-emerald-960x620.png"), QStringLiteral("emerald"), {960, 620}, false, home,
                      QStringLiteral("i141")});
@@ -1103,6 +1107,31 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 }
             } else if (shot.page == QStringLiteral("r2:home-A-switch")) {
                 if (auto *picker = window.findChild<QAbstractButton *>(MainWindowUI::homeCurrentPickerName())) picker->click();
+            } else if (shot.page.startsWith(QStringLiteral("i194:"))) {
+                // #194：当前实例为短名 / 长名时各开一次实例切换弹层，两张弹层同宽，长名那块收省略号不露出。
+                auto items = fixtureItems();
+                MainWindowUI::HomeQuickItem longItem = items.last();
+                longItem.key = QStringLiteral("atm10");
+                longItem.name = QStringLiteral("All the Mods 10 - ATM10-2-1.21.1-NeoForge");
+                longItem.detail = QStringLiteral("Minecraft 1.21.1 / NeoForge 21.1.77\n上次启动：今天");
+                longItem.current = longItem.favorite = false;
+                items.append(longItem);
+                const bool useLong = shot.page == QStringLiteral("i194:long");
+                for (auto &item : items) item.current = item.key == (useLong ? longItem.key : items.first().key);
+                window.ui()->setHomeQuickRows({useLong ? items.last() : items.first()}, {}, items);
+                QList<MainWindowUI::HomePickerInstance> rows;
+                for (int i = 0; i < items.size(); ++i) {
+                    MainWindowUI::HomePickerInstance row;
+                    row.id = items.at(i).key;
+                    row.title = items.at(i).name;
+                    row.subtitle = items.at(i).detail.section(QLatin1Char('\n'), 0, 0).section(QStringLiteral(" / "), 0, 0);
+                    row.current = items.at(i).current;
+                    row.recent = true;
+                    row.recentRank = i;
+                    rows.append(row);
+                }
+                // 排版走一拍，锚点那块按新名字定宽之后再开。
+                QTimer::singleShot(50, &window, [&window, rows]() { window.ui()->openHomeInstancePicker({}, rows, {}, {}); });
             } else if (shot.page == QStringLiteral("r2:home-acct-rail")) {
                 window.ui()->getAccountSkinButton()->click();
             } else if (shot.page.startsWith(QStringLiteral("r2:agent-"))) {

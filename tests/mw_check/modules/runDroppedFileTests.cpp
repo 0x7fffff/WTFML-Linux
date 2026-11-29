@@ -334,7 +334,7 @@ void runDroppedFileTests() {
                 QString tooltip;
                 for (int row = 0; row < list->count(); ++row) {
                     if (list->item(row)->data(Qt::UserRole).toString() == idV)
-                        tooltip = list->item(row)->toolTip();
+                        tooltip = list->item(row)->data(Qt::UserRole + 4).toString();  // 行右侧小字（kRoleSub），一直完整显示
                 }
                 check(tooltip.contains(QStringLiteral("版本不符")) && tooltip.contains(QStringLiteral("加载器不符")),
                       "T30.11 拖入声明不兼容的模组时，实例行同时标出两个原因", tooltip);

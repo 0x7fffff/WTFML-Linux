@@ -1,9 +1,11 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QHelpEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QThread>
@@ -139,6 +141,59 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(!ui.homeInstancePickerOpen(), "escape closes home picker");
         ui.closeHomeInstancePicker();
+        {
+            // #194：弹层定宽，不随当前实例名变；长名那块收省略号、右边不从弹层下露出来；
+            // 列表里名字被截断的行才出全名提示。
+            MainWindowUI::HomePickerInstance longInstance = instance;
+            longInstance.id = QStringLiteral("long-instance");
+            longInstance.title = QStringLiteral("All the Mods 10 - ATM10-2-1.21.1-NeoForge（为检查截断提示而加长的一段整合包名称）");
+            longInstance.current = false;
+            struct Shot { int width = -1; bool covered = false; QListWidget *list = nullptr; };
+            const auto openWith = [&](const MainWindowUI::HomePickerInstance &cur) {
+                ui.closeHomeInstancePicker();
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                MainWindowUI::HomeQuickItem current;
+                current.key = cur.id;
+                current.name = cur.title;
+                ui.setHomeQuickRows({current}, {}, {});
+                app.processEvents();
+                ui.openHomeInstancePicker({}, {instance, longInstance}, {}, {});
+                app.processEvents();
+                Shot shot;
+                auto *picker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+                auto *anchor = preview.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName());
+                if (picker == nullptr || anchor == nullptr || picker->parentWidget() == nullptr) return shot;
+                shot.width = picker->width();
+                const int anchorRight = anchor->mapTo(picker->parentWidget(), QPoint(anchor->width(), 0)).x();
+                shot.covered = anchorRight <= picker->geometry().right() + 1;
+                shot.list = picker->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+                return shot;
+            };
+            const Shot shortShot = openWith(instance);
+            const Shot longShot = openWith(longInstance);
+            expect(shortShot.width > 0 && shortShot.width == longShot.width,
+                   QStringLiteral("home picker width stays fixed across short/long current names (%1 vs %2)")
+                       .arg(shortShot.width).arg(longShot.width).toUtf8().constData());
+            expect(shortShot.covered && longShot.covered, "the name block never pokes out from under the picker");
+            if (QListWidget *list = longShot.list) {
+                const QString sentinel = QStringLiteral("哨兵");
+                const auto tipFor = [list, &sentinel](const QString &id) {
+                    for (int i = 0; i < list->count(); ++i) {
+                        if (list->item(i)->data(Qt::UserRole).toString() != id) continue;
+                        const QPoint pos = list->visualItemRect(list->item(i)).center();
+                        Popups::showTooltip(sentinel, list->viewport()->mapToGlobal(pos), list->viewport());
+                        QHelpEvent event(QEvent::ToolTip, pos, list->viewport()->mapToGlobal(pos));
+                        QApplication::sendEvent(list->viewport(), &event);
+                        return Popups::tooltipText();
+                    }
+                    return QString();
+                };
+                expect(tipFor(longInstance.id) == longInstance.title, "a truncated picker row shows its full name on hover");
+                expect(tipFor(instance.id) != instance.title, "a picker row whose name fits shows no tooltip");
+                Popups::hideTooltip();
+            } else expect(false, "home picker list exists");
+            ui.closeHomeInstancePicker();
+        }
         auto *button = ui.getToolboxButton();
         // 7a：工具箱是左导航轨底部的一项，和导航项一样铺满轨宽（不再按字宽收缩）。
         expect(button->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding &&
