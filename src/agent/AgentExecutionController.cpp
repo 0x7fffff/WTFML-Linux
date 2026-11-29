@@ -502,8 +502,12 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
     if (isWriteRisk(spec.risk) && m_workflow != nullptr && m_workflow->active()) {
         const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
-        if (internal == QStringLiteral("fs.write") || internal == QStringLiteral("mods.setEnabled") ||
-            internal == QStringLiteral("mods.installFix")) {
+        // 加载器三兄弟是**受控的真实写入**（有自己的快照与回滚），不属于工作区那一类，
+        // 所以不要求 workspaceId；它们的审批与 Auto-safe 拒绝在别处（见 AgentAutoSafe）。
+        const bool workspaceBound = internal == QStringLiteral("fs.write") ||
+                                    internal == QStringLiteral("mods.setEnabled") ||
+                                    internal == QStringLiteral("mods.installFix");
+        if (workspaceBound) {
             if (workspaceId.trimmed().isEmpty()) {
                 return fail(QCoreApplication::translate(
                                 "AgentExecutionController",

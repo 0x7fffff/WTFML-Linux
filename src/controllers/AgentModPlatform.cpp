@@ -96,6 +96,35 @@ LookupResult lookupModrinth(const LookupQuery &query) {
     return result;
 }
 
+VersionListResult listModrinthVersions(const VersionQuery &query) {
+    VersionListResult result;
+    QNetworkAccessManager network;
+    const QString root = apiRoot(query.apiBase);
+    const QList<QPair<QByteArray, QByteArray>> headers{
+        {QByteArrayLiteral("User-Agent"), userAgent()}};
+    const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
+                                                ResourceCatalog::Source::Modrinth, root));
+    const HttpClient::Reply reply = HttpClient::send(
+        &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
+        HttpClient::kDefaultTimeoutMs, headers);
+    if (!reply.ok()) {
+        result.problem = reply.networkError.isEmpty()
+                             ? tr("Modrinth 版本列表回了 HTTP %1。").arg(reply.status)
+                             : tr("Modrinth 版本列表没连上：%1").arg(reply.networkError);
+        return result;
+    }
+    result.versions = ResourceCatalog::parseVersions(reply.raw);
+    if (result.versions.isEmpty()) {
+        result.problem = tr("这个项目在 %1 / %2 下没有可用版本。")
+                             .arg(query.gameVersion, query.loader);
+        return result;
+    }
+    if (query.limit > 0 && result.versions.size() > query.limit) {
+        result.versions = result.versions.mid(0, query.limit);
+    }
+    return result;
+}
+
 TargetResult resolveModrinth(const TargetQuery &query) {
     TargetResult result;
     QNetworkAccessManager network;

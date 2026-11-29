@@ -16,6 +16,7 @@
 
 #include "AgentModCompat.hpp"
 
+#include <QJsonArray>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -54,6 +55,14 @@ public:
                                    const QString &loaderVersion, const QString &loader,
                                    const QStringList &sha1s, const PlatformCompletion &done,
                                    QString *problem) = 0;
+
+    /// 列出一个项目在给定 Minecraft/加载器下的可用版本（**不含下载地址**）。
+    /// 给 `mods.listVersions` 用：让模型挑版本，而不是自己猜 versionId。
+    using VersionListCompletion =
+        std::function<void(const QJsonArray &versions, const QString &problem)>;
+    virtual bool listModVersions(const QString &instanceId, const QString &projectId,
+                                 int limit, const VersionListCompletion &done,
+                                 QString *problem) = 0;
 
     /// 按项目号/版本号找下载目标（本地解析出地址、大小、哈希与必需前置）。
     using ResolveCompletion =

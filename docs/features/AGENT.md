@@ -287,6 +287,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙时拒绝；恢复前先做备份，失败回滚；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
+| `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本（≤100 条）：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析 |
+| `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
@@ -419,14 +421,26 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 限制：Auto-safe 只跳过"写操作逐次确认"，不跳过外发确认（D11）与审批矩阵里的其它类别；`mods.bisect` 的一次授权按它的启动上限占预算，不做更细的逐轮记账。
 
-#### 9.4.8 加载器（只读部分）
+#### 9.4.8 加载器
 
-| 工具 | 审批 | 说明 |
+| 工具 | 风险/审批 | 说明 |
 | --- | --- | --- |
-| `loader.listVersions` | 自动（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
-| `loader.inspect` | 自动（元数据） | 对比实例当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`；只读模式下如实写"装要走安装流程" |
+| `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
+| `loader.inspect` | 只读（元数据） | 对比实例当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability` |
+| `loader.install` | 写，每次审批，**Auto-safe 硬拒绝** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在 |
+| `loader.attach` | 写，每次审批，**Auto-safe 硬拒绝** | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
+| `loader.verify` | 只读 | 实例挂在哪，目录在不在，与期望版本是否一致 |
+| `loader.rollback` | 写，每次审批 | 只恢复那一份 json；幂等 |
 
-限制：安装、验证、回滚（`loader.install` / `loader.verify` / `loader.rollback`）尚未实现，工具会明确报 `requiredCapability=loader.install` 而不是让模型反复重试；见 ROADMAP。
+设计要点（r138 复盘后的产品决定）：
+
+- **不覆盖旧加载器目录**：新版本装成新目录，切换是单独一步。旧目录与 `libraries/` 都可能被别的实例共享。
+- **先快照再写**：`AgentLoaderTransaction::prepare()` 把旧 json 原字节写进 `agent/transactions/loader-<id>/snapshots/`，**回读核对 sha256 之后**才允许动真实文件；清单记 `{instanceId, relativeJsonPath, oldSha256, oldLoaderId, newLoaderId, state}`。
+- **原子写 + 回读**：`QSaveFile` 写实例 json，写完再读一次确认 `inheritsFrom` 就是目标。
+- **回滚不承担垃圾回收**：只恢复 json、把档案标 `rolled_back`；新装目录与共享库保留，报 `cleanupRequired: false`。重复回滚是"已经一致"，不报错。
+- **Auto-safe 绕不过去**：三兄弟在 `AgentAutoSafe::authorize()` 里直接 Deny（换参数也没用），也不要求 `workspaceId` —— 它们是受控的真实写入，不属于工作区事务那一类。
+
+限制：没有 `loader.cleanup`（无人引用的加载器目录清理还没做，回滚只报"目录留着"）；`loader.install` 等 `versionDownloadFinished`，最长 15 分钟。
 
 ### 9.5 联网与固定诊断命令
 

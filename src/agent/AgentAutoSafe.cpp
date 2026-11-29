@@ -235,7 +235,11 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
         return m_tools.contains(tool) ? Decision::Allow
                                       : require(tr("备份不在已批准的计划里"));
     }
-    if (tool == QStringLiteral("backup.restore") || tool == QStringLiteral("instance.repairCore")) {
+    if (tool == QStringLiteral("backup.restore") || tool == QStringLiteral("instance.repairCore") ||
+        tool == QStringLiteral("loader.install") || tool == QStringLiteral("loader.attach") ||
+        tool == QStringLiteral("loader.rollback")) {
+        // 加载器三兄弟直接改真实 versions/ 与共享 libraries/，不属于"按计划重放差异"那一类
+        // 事务，也撤不干净（别的实例可能已经引用）。Auto-safe 一律拒绝，模型换参数也没用。
         return deny(tr("这个操作不在 Auto-safe 范围（会动原实例或共享库）"));
     }
     if (tool == QStringLiteral("instance.testLaunch") || tool == QStringLiteral("repair.verify") ||

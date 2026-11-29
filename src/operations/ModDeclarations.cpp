@@ -5,6 +5,11 @@
 
 #include "ModDeclarations.hpp"
 
+#include "util/ZipUtil.hpp"
+
+#include <QFile>
+#include <QFileInfo>
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -209,6 +214,20 @@ bool parseEntry(const QString &entryName, const QByteArray &bytes, Declaration *
             object.value(QStringLiteral("breaks")).toObject().value(QStringLiteral("minecraft"));
         if (requiredModIds != nullptr) collectObjectDependencies(depends, requiredModIds);
         if (requiredLoaderIds != nullptr) requiredLoaderIds->append(QStringLiteral("fabricloader"));
+        // `provides`：别名 id，不是依赖。依赖判定要认它，否则"提供了但没装"会被误报成缺前置。
+        for (const QJsonValue &value : object.value(QStringLiteral("provides")).toArray()) {
+            const QString id = value.toString().trimmed();
+            if (!id.isEmpty() && !declaration->providedIds.contains(id)) {
+                declaration->providedIds.append(id);
+            }
+        }
+        // `jars[].file`：嵌套 JAR 的**声明路径**（规范里就靠它，不扫全包）。
+        for (const QJsonValue &value : object.value(QStringLiteral("jars")).toArray()) {
+            const QString path = value.toObject().value(QStringLiteral("file")).toString().trimmed();
+            if (!path.isEmpty() && !declaration->nestedJarEntries.contains(path)) {
+                declaration->nestedJarEntries.append(path);
+            }
+        }
         return true;
     }
 
@@ -407,6 +426,85 @@ void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
     if (mod->declarations.isEmpty()) mod->problem = tr("JAR 里没有可识别的模组声明");
     mod->requiredModIds.removeDuplicates();
     mod->requiredLoaderIds.removeDuplicates();
+    // 这个文件**提供**哪些 id：自己的 id + 各条声明的 `provides`。
+    // 嵌套 JAR 里的 id 由 `collectEmbeddedIds()` 另行补进来（它要解包，不在这里做）。
+    if (!mod->modId.isEmpty()) mod->providedIds.append(mod->modId);
+    for (const Declaration &declaration : mod->declarations) {
+        for (const QString &id : declaration.providedIds) {
+            if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);
+        }
+    }
+}
+
+QStringList nestedJarEntries(const Mod &mod) {
+    QStringList entries;
+    for (const Declaration &declaration : mod.declarations) {
+        for (const QString &entry : declaration.nestedJarEntries) {
+            if (!entries.contains(entry)) entries.append(entry);
+        }
+    }
+    return entries;
+}
+
+void collectEmbeddedIds(Mod *mod, const QString &archivePath, int maxDepth, int maxJars,
+                        qint64 maxBytes, const QString &stagingDir) {
+    if (mod == nullptr || archivePath.isEmpty() || stagingDir.isEmpty()) return;
+    struct Level {
+        QString archive;
+        int depth = 0;
+    };
+    QList<Level> queue;
+    for (const QString &entry : nestedJarEntries(*mod)) {
+        queue.append({archivePath + QLatin1Char('#') + entry, 1});
+    }
+    int read = 0;
+    qint64 bytes = 0;
+    while (!queue.isEmpty() && read < maxJars) {
+        const Level item = queue.takeFirst();
+        if (item.depth > maxDepth) continue;
+        const int hash = item.archive.indexOf(QLatin1Char('#'));
+        const QString outer = item.archive.left(hash);
+        const QString entry = item.archive.mid(hash + 1);
+        // 只解声明过的那一个条目到一个临时文件；路径穿越由 ZipUtil 的条目名解析挡住
+        // （`extractEntryToFile` 只写 targetPath，不会按条目名在盘上建路径）。
+        const QString target = stagingDir + QStringLiteral("/nested-%1-%2.jar")
+                                                .arg(read)
+                                                .arg(QString::number(qHash(entry)));
+        QString problem;
+        if (ZipUtil::extractEntryToFile(outer, entry, target, &problem) != ZipUtil::EntryStatus::Ok) {
+            continue;  // 读不出来就跳过：调用方按"认不出"处理，不据此报缺前置
+        }
+        const qint64 size = QFileInfo(target).size();
+        bytes += size;
+        if (bytes > maxBytes) {
+            QFile::remove(target);
+            break;
+        }
+        ++read;
+        const QHash<QString, ZipUtil::ArchiveMetadata> batch =
+            ZipUtil::readMetadataBatch({target}, metadataEntries(), &problem);
+        const ZipUtil::ArchiveMetadata metadata = batch.value(target);
+        if (!problem.isEmpty() || metadata.entries.isEmpty()) {
+            QFile::remove(target);
+            continue;
+        }
+        Mod nested;
+        parse(QFileInfo(target).fileName(), metadata.entries, metadata.entryProblems, &nested);
+        if (!nested.modId.isEmpty() && !mod->embeddedIds.contains(nested.modId)) {
+            mod->embeddedIds.append(nested.modId);
+        }
+        if (!nested.modId.isEmpty() && !mod->providedIds.contains(nested.modId)) {
+            mod->providedIds.append(nested.modId);
+        }
+        for (const QString &id : nested.providedIds) {
+            if (!id.isEmpty() && !mod->providedIds.contains(id)) mod->providedIds.append(id);
+        }
+        // 嵌套 JAR 还可以再嵌套（官方规范允许）：继续排队，深度与条数都有上限。
+        for (const QString &deeper : nestedJarEntries(nested)) {
+            queue.append({target + QLatin1Char('#') + deeper, item.depth + 1});
+        }
+        QFile::remove(target);
+    }
 }
 
 }  // namespace ModDeclarations

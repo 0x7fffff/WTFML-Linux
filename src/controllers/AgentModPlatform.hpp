@@ -15,6 +15,8 @@
 #include "agent/AgentModCompat.hpp"
 #include "agent/AgentModHost.hpp"
 
+#include "download/ResourceCatalog.hpp"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -53,5 +55,25 @@ struct TargetResult {
 
 /// 阻塞：`GET {root}/project/{id}/version` → 按版本/哈希挑文件。
 TargetResult resolveModrinth(const TargetQuery &query);
+
+/// 列出一个项目的可用版本（按平台筛选后的元数据，**不含下载地址**）。
+///
+/// 和 `resolveModrinth()` 同一条请求，但用途相反：那边只要"最终那一个文件"，这边要
+/// "有哪些版本可选" —— 给模型挑版本用，因此返回结构里刻意**没有 URL**（地址只在工具侧
+/// 本地解析，不进模型上下文）。
+struct VersionQuery {
+    QString projectId;
+    QString gameVersion;
+    QString loader;
+    QString apiBase;
+    int limit = 20;   ///< 只回前 N 条（新到旧）；平台按时间倒序给
+};
+
+struct VersionListResult {
+    QList<ResourceCatalog::VersionEntry> versions;
+    QString problem;
+};
+
+VersionListResult listModrinthVersions(const VersionQuery &query);
 
 }  // namespace AgentModPlatform

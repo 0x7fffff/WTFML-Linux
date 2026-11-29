@@ -233,6 +233,28 @@ public:
         Q_UNUSED(problem);
         return false;
     }
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(problem);
+        *data = QJsonObject{{QStringLiteral("loaderId"), QStringLiteral("fabric-loader-0.19.5-26.2")},
+                            {QStringLiteral("loaderType"), QStringLiteral("fabric")},
+                            {QStringLiteral("loaderVersion"), QStringLiteral("0.19.5")},
+                            {QStringLiteral("minecraftVersion"), QStringLiteral("26.2")},
+                            {QStringLiteral("jsonExists"), true},
+                            {QStringLiteral("loaderDirExists"), true}};
+        return true;
+    }
+    bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                              const QString &loaderVersion, const LoaderInstallCompletion &done,
+                              QString *problem) override {
+        Q_UNUSED(minecraftVersion);
+        Q_UNUSED(loaderKind);
+        Q_UNUSED(problem);
+        installedLoader = loaderVersion;
+        if (done) done(true, QStringLiteral("fabric-loader-%1-26.2").arg(loaderVersion), QString());
+        return true;
+    }
+    QString installedLoader;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem) override {
@@ -264,6 +286,16 @@ public:
     QString platformProblem;
     QStringList platformSha1s;
     int platformCalls = 0;
+    QJsonArray versionList;
+    bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
+                         const VersionListCompletion &done, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(projectId);
+        Q_UNUSED(limit);
+        Q_UNUSED(problem);
+        queue([done, list = versionList] { done(list, QString()); });
+        return true;
+    }
     AgentHostModTarget resolvedTarget;
     QString resolveProblem;
     int resolveCalls = 0;
@@ -881,6 +913,81 @@ displayName="Forge Example"
     check(collector.result.status == AgentToolResult::Status::Ok,
           "模组工具：核心修复成功", collector.result.summary);
     check(modHost.repairCalls == 1, "模组工具：宿主被要求修核心文件");
+
+    // ---------------------------------------------------------------- 依赖图
+    {
+        const AgentToolResult graphCall = engine.invoke(
+            callFor(QStringLiteral("mods.dependencyGraph"),
+                    QJsonObject{{QStringLiteral("modIds"),
+                                 QJsonArray{QStringLiteral("examplemod")}},
+                                {QStringLiteral("depth"), 2}}));
+        check(graphCall.status == AgentToolResult::Status::Ok,
+              "模组工具：mods.dependencyGraph 只读执行", graphCall.summary);
+        check(graphCall.data.value(QStringLiteral("graphRef")).toString().startsWith(
+                  QStringLiteral("graph-")),
+              "模组工具：图带 graphRef",
+              graphCall.data.value(QStringLiteral("graphRef")).toString());
+        check(!graphCall.data.value(QStringLiteral("graphHash")).toString().isEmpty(),
+              "模组工具：图带清单指纹");
+        check(graphCall.data.value(QStringLiteral("nodeCount")).toInt() >= 1,
+              "模组工具：图里有节点",
+              QString::number(graphCall.data.value(QStringLiteral("nodeCount")).toInt()));
+
+        // 指纹变旧：拿一个假的 graphRef 来问，必须拒绝而不是拿旧图凑合。
+        const AgentToolResult stale = engine.invoke(
+            callFor(QStringLiteral("mods.dependencyGraph"),
+                    QJsonObject{{QStringLiteral("graphRef"), QStringLiteral("graph-deadbeef0000")}}));
+        check(stale.status == AgentToolResult::Status::Error &&
+                  stale.summary.contains(QStringLiteral("过期")),
+              "模组工具：旧 graphRef 被拒", stale.summary);
+    }
+
+    // ---------------------------------------------------------------- 版本列表（不含下载地址）
+    {
+        modHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("ver-2")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("2.0.0")},
+                        {QStringLiteral("files"),
+                         QJsonArray{QJsonObject{{QStringLiteral("fileName"),
+                                                 QStringLiteral("example-2.0.0.jar")},
+                                                {QStringLiteral("primary"), true},
+                                                {QStringLiteral("sha1"),
+                                                 QStringLiteral("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}}}},
+                        {QStringLiteral("dependencies"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("required-lib")},
+                                                {QStringLiteral("dependencyType"),
+                                                 QStringLiteral("required")}}}}}};
+        collector.done = false;
+        collector.result = {};
+        AgentToolResult listed = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")}}));
+        check(listed.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：查版本列表要确认", listed.summary);
+        listed = engine.resolveApproval(approvalIdOf(listed), true);
+        check(listed.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步查询", listed.summary);
+        check(waitFor(collector), "模组工具：版本列表在时限内交付");
+        check(collector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：版本列表成功", collector.result.summary);
+        const QJsonArray versions =
+            collector.result.data.value(QStringLiteral("versions")).toArray();
+        check(versions.size() == 1, "模组工具：回一条版本",
+              QString::number(versions.size()));
+        const QJsonObject first = versions.at(0).toObject();
+        check(first.value(QStringLiteral("versionId")).toString() == QStringLiteral("ver-2"),
+              "模组工具：版本 id 原样给出");
+        const QJsonObject file = first.value(QStringLiteral("files")).toArray().at(0).toObject();
+        check(!file.contains(QStringLiteral("url")),
+              "★★★★ 版本列表**不返回下载地址**（地址只在 installFix 里本地解析）");
+        check(file.value(QStringLiteral("primary")).toBool() &&
+                  !file.value(QStringLiteral("sha1")).toString().isEmpty(),
+              "模组工具：文件带主文件标记与哈希");
+        const QJsonObject dep = first.value(QStringLiteral("dependencies")).toArray().at(0).toObject();
+        check(dep.value(QStringLiteral("dependencyType")).toString() == QStringLiteral("required"),
+              "模组工具：依赖带类型");
+    }
 
     // ---------------------------------------------------------------- 安装修复
     AgentWorkspaceStore workspaces;

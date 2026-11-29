@@ -68,6 +68,10 @@ public:
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem) override;
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                              const QString &loaderVersion,
+                              const LoaderInstallCompletion &done, QString *problem) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
 
     // ---------- 测试启动（异步） ----------
@@ -90,6 +94,8 @@ public:
     bool resolveModTarget(const QString &instanceId, const QString &projectId,
                           const QString &versionId, const QString &expectedSha1,
                           const ResolveCompletion &done, QString *problem) override;
+    bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
+                         const VersionListCompletion &done, QString *problem) override;
     bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
                          const DownloadCompletion &done, QString *problem) override;
     bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,

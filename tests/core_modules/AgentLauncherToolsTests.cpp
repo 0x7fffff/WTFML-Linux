@@ -222,6 +222,28 @@ public:
     }
     QStringList loaderVersionList{QStringLiteral("0.20.1"), QStringLiteral("0.19.5"),
                                   QStringLiteral("0.18.0")};
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
+        Q_UNUSED(instanceId);
+        Q_UNUSED(problem);
+        *data = QJsonObject{{QStringLiteral("loaderId"), QStringLiteral("fabric-loader-0.19.5-26.2")},
+                            {QStringLiteral("loaderType"), QStringLiteral("fabric")},
+                            {QStringLiteral("loaderVersion"), QStringLiteral("0.19.5")},
+                            {QStringLiteral("minecraftVersion"), QStringLiteral("26.2")},
+                            {QStringLiteral("jsonExists"), true},
+                            {QStringLiteral("loaderDirExists"), true}};
+        return true;
+    }
+    bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                              const QString &loaderVersion, const LoaderInstallCompletion &done,
+                              QString *problem) override {
+        Q_UNUSED(minecraftVersion);
+        Q_UNUSED(loaderKind);
+        Q_UNUSED(problem);
+        installedLoader = loaderVersion;
+        if (done) done(true, QStringLiteral("fabric-loader-%1-26.2").arg(loaderVersion), QString());
+        return true;
+    }
+    QString installedLoader;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
                         QList<bool> *stableOut, QString *problem) override {

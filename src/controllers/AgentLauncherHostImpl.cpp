@@ -187,6 +187,75 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
     return true;
 }
 
+bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QString &projectId,
+                                            int limit, const VersionListCompletion &done,
+                                            QString *problem) {
+    if (m_owner == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "主窗口未接入。");  // i18n-ignore
+        }
+        return false;
+    }
+    if (projectId.trimmed().isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "缺少项目号。");
+        }
+        return false;
+    }
+    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
+    AgentModPlatform::VersionQuery query;
+    query.projectId = projectId;
+    query.gameVersion = facts.minecraftVersion;
+    query.loader = facts.loaderName.toLower();
+    query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
+    query.limit = qBound(1, limit, 100);
+    QPointer<MainWindow> owner(m_owner);
+    (void)QtConcurrent::run([this, owner, query, done]() {
+        const AgentModPlatform::VersionListResult result =
+            AgentModPlatform::listModrinthVersions(query);
+        MainWindow *window = owner.data();
+        if (window == nullptr) return;
+        QMetaObject::invokeMethod(
+            window,
+            [this, result, done]() {
+                QJsonArray versions;
+                for (const ResourceCatalog::VersionEntry &entry : result.versions) {
+                    QJsonArray files;
+                    for (const ResourceCatalog::FileEntry &file : entry.files) {
+                        // 地址**不进结果**：模型只挑版本，下载地址由工具侧本地解析。
+                        files.append(QJsonObject{
+                            {QStringLiteral("fileName"), file.filename},
+                            {QStringLiteral("primary"), file.primary},
+                            {QStringLiteral("sha1"), file.sha1},
+                            {QStringLiteral("size"), double(file.size)},
+                            {QStringLiteral("available"), file.unavailableNote.isEmpty()}});
+                    }
+                    QJsonArray dependencies;
+                    for (const ResourceCatalog::Dependency &dependency : entry.dependencies) {
+                        dependencies.append(QJsonObject{
+                            {QStringLiteral("projectId"), dependency.projectId},
+                            {QStringLiteral("versionId"), dependency.versionId},
+                            {QStringLiteral("dependencyType"), dependency.type}});
+                    }
+                    versions.append(QJsonObject{
+                        {QStringLiteral("versionId"), entry.id},
+                        {QStringLiteral("versionNumber"), entry.versionNumber},
+                        {QStringLiteral("name"), entry.name},
+                        {QStringLiteral("versionType"), entry.versionType},
+                        {QStringLiteral("publishedAt"), entry.datePublished},
+                        {QStringLiteral("gameVersions"),
+                         QJsonArray::fromStringList(entry.gameVersions)},
+                        {QStringLiteral("loaders"), QJsonArray::fromStringList(entry.loaders)},
+                        {QStringLiteral("files"), files},
+                        {QStringLiteral("dependencies"), dependencies}});
+                }
+                if (done) done(versions, result.problem);
+            },
+            Qt::QueuedConnection);
+    });
+    return true;
+}
+
 bool AgentLauncherHostImpl::downloadModFile(const AgentHostModTarget &target,
                                             const QString &stagingDir,
                                             const DownloadCompletion &done, QString *problem) {
@@ -841,6 +910,112 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
     if (preRestoreBackupId != nullptr) {
         *preRestoreBackupId =
             restored.safetyZip.isEmpty() ? QString() : QFileInfo(restored.safetyZip).fileName();
+    }
+    return true;
+}
+
+bool AgentLauncherHostImpl::loaderStatus(const QString &instanceId, QJsonObject *data,
+                                         QString *problem) {
+    if (data == nullptr || m_owner == nullptr || m_owner->m_versionManager == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "版本管理未接入。");
+        }
+        return false;
+    }
+    const VersionDisplayParts parts = m_owner->m_versionManager->displayParts(instanceId);
+    // 实例 json 的 `inheritsFrom` 就是它挂在哪一个加载器目录上（自立的原版实例为空）。
+    const QString relative =
+        QStringLiteral("versions/%1/%1.json").arg(instanceId);
+    QString loaderId;
+    QFile json(AppPaths::minecraftDir() + QLatin1Char('/') + relative);
+    const bool jsonExists = json.open(QIODevice::ReadOnly);
+    if (jsonExists) {
+        const QJsonObject object = QJsonDocument::fromJson(json.readAll()).object();
+        loaderId = object.value(QStringLiteral("inheritsFrom")).toString();
+    }
+    *data = QJsonObject{{QStringLiteral("instanceId"), instanceId},
+                        {QStringLiteral("loaderId"), loaderId},
+                        {QStringLiteral("loaderType"), parts.loaderName.toLower()},
+                        {QStringLiteral("loaderVersion"), parts.loaderVersion},
+                        {QStringLiteral("minecraftVersion"),
+                         m_owner->m_versionManager->instanceMinecraftVersion(instanceId)},
+                        {QStringLiteral("relativeJsonPath"), relative},
+                        {QStringLiteral("jsonExists"), jsonExists},
+                        {QStringLiteral("loaderDirExists"),
+                         !loaderId.isEmpty() &&
+                             QFileInfo::exists(AppPaths::versionDir(loaderId))}};
+    return true;
+}
+
+bool AgentLauncherHostImpl::installLoaderVersion(const QString &minecraftVersion,
+                                                 const QString &loaderKind,
+                                                 const QString &loaderVersion,
+                                                 const LoaderInstallCompletion &done,
+                                                 QString *problem) {
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "版本管理未接入。");
+        }
+        return false;
+    }
+    const QString kindKey = loaderKind.trimmed().toLower();
+    const VersionManager::LoaderKind kind =
+        kindKey.contains(QLatin1String("neoforge")) ? VersionManager::LoaderKind::NeoForge
+        : kindKey.contains(QLatin1String("quilt"))  ? VersionManager::LoaderKind::Quilt
+        : kindKey.contains(QLatin1String("forge"))  ? VersionManager::LoaderKind::Forge
+                                                    : VersionManager::LoaderKind::Fabric;
+    if (minecraftVersion.trimmed().isEmpty() || loaderVersion.trimmed().isEmpty()) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "Minecraft 版本或加载器版本为空。");
+        }
+        return false;
+    }
+    // 目录名先算出来：`installLoaderVersion` 装的就是这个 id（Fabric/Quilt 由 profile 决定，
+    // Forge/NeoForge 是 `1.20.1-forge-47.x` 那种形状）。这里只用于 Fabric/Quilt 的框架 id。
+    QString expectedId;
+    if (kind == VersionManager::LoaderKind::Fabric) {
+        expectedId = LoaderMeta::fabricLoaderId(minecraftVersion, loaderVersion);
+    } else if (kind == VersionManager::LoaderKind::Quilt) {
+        expectedId = LoaderMeta::quiltLoaderId(minecraftVersion, loaderVersion);
+    }
+    if (!expectedId.isEmpty() && QFileInfo::exists(AppPaths::versionDir(expectedId))) {
+        // 已经装过同一版本：直接算成功（幂等，不重复下载）。
+        if (done) done(true, expectedId, QString());
+        return true;
+    }
+
+    // 一次性等这一发安装的终态；`versionDownloadFinished` 是公共收尾信号。
+    auto finished = std::make_shared<bool>(false);
+    auto loaderIdOut = std::make_shared<QString>(expectedId);
+    const QMetaObject::Connection connection = QObject::connect(
+        m_owner->m_versionManager, &VersionManager::versionDownloadFinished, m_owner,
+        [finished, loaderIdOut, done](const QString &id, bool ok, const QString &message) {
+            if (*finished) return;
+            *finished = true;
+            if (done) done(ok, id, ok ? QString() : message);
+        },
+        Qt::DirectConnection);
+    m_owner->m_versionManager->installLoaderVersion(minecraftVersion, kind, QString(),
+                                                   loaderVersion);
+    if (!*finished) {
+        QEventLoop loop;
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        QObject::connect(m_owner->m_versionManager, &VersionManager::versionDownloadFinished, &loop,
+                         [&](const QString &, bool, const QString &) { loop.quit(); },
+                         Qt::DirectConnection);
+        timer.start(15 * 60 * 1000);  // 装加载器要下库和资源，给足 15 分钟
+        if (!*finished) loop.exec();
+    }
+    QObject::disconnect(connection);
+    if (!*finished) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
+                                                   "加载器安装没有回报终态（可能已中断）。");
+        }
+        return false;
     }
     return true;
 }

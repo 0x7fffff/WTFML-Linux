@@ -16,6 +16,7 @@
 #include "AgentLaunchHost.hpp"
 #include "AgentLauncherHost.hpp"
 #include "AgentModBisect.hpp"
+#include "AgentModGraph.hpp"
 #include "AgentModHost.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkspaceStore.hpp"
@@ -73,22 +74,29 @@ public:
     static int platformHashLimit();
 
 private:
-    enum class Job { Analyze, Verify, Install, RepairCore, Bisect };
+    enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph };
 
     struct Pending {
         Job job = Job::Analyze;
         Agent::ToolCall call;
         AgentToolContext context;
         AgentModCompat::Target target;
+        /// `mods.dependencyGraph` 的参数。
+        QStringList graphRoots;
+        int graphDepth = 2;
         QStringList sha1s;
         bool platform = false;
         bool installDependencies = true;
         AgentWorkspaceRecord workspace;
         QString transactionId;
         QList<AgentHostModFile> mods;
+        /// 最近一次分析算出来的图（`mods.dependencyGraph` 直接复用，不再重新扫盘）。
+        AgentModGraph::Graph graph;
         QString modsDir;
         bool modsTruncated = false;
         QString projectId;
+        int limit = 20;
+        QJsonObject egress;
         QString versionId;
         QString expectedSha1;
         QStringList flaggedPaths;
@@ -139,6 +147,8 @@ private:
 
     AgentToolResult startAnalyzeOrVerify(const Pending &pending);
     void startInstall(const Pending &pending);
+    /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
+    AgentToolResult startVersionList(const Pending &pending);
     void startRepairCore(const Pending &pending);
     void startBisect(const Pending &pending);
     void bisectNext();
@@ -176,6 +186,8 @@ private:
     AgentLaunchHost *m_launchHost = nullptr;
     std::unique_ptr<AgentModBisect::Bisect> m_bisect;
     BisectState m_bisectState;
+    /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
+    AgentModGraph::Graph m_graph;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;

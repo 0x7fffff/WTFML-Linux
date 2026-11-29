@@ -20,6 +20,8 @@
 #include <QJsonValue>
 #include <QList>
 #include <QString>
+
+#include <functional>
 #include <QStringList>
 
 struct AgentHostModEntry {
@@ -133,6 +135,18 @@ public:
     virtual bool loaderVersions(const QString &instanceId, const QString &loader,
                                 const QString &minecraftVersion, QStringList *versionsOut,
                                 QList<bool> *stableOut, QString *problem) = 0;
+
+    /// 装一个**独立的**加载器版本目录（`versions/<loaderId>/`），不碰任何实例的 json。
+    /// @param loaderVersion 钉死的加载器版本号（不是频道键）。
+    /// @param done 终态回调（装成 / 失败）；成功时给出装载器目录名。
+    /// 实例当前的加载器状态（只读）：`{loaderId, loaderType, loaderVersion, minecraftVersion, jsonExists}`。
+    virtual bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) = 0;
+
+    using LoaderInstallCompletion =
+        std::function<void(bool ok, const QString &loaderId, const QString &problem)>;
+    virtual bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                                      const QString &loaderVersion,
+                                      const LoaderInstallCompletion &done, QString *problem) = 0;
 
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,

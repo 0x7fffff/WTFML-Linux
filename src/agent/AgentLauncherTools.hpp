@@ -51,6 +51,12 @@ private:
             ModToggle,
             BackupCreate,
             BackupRestore,
+            /// 装一个独立的加载器版本目录（不碰实例 json）。
+            LoaderInstall,
+            /// 把实例切到某个加载器目录（先快照再原子改 json）。
+            LoaderAttach,
+            /// 恢复最近一次加载器改动的 pre-image（只恢复 json）。
+            LoaderRollback,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -69,6 +75,12 @@ private:
         QString fileName;
         bool enable = true;
         QString workspaceId;
+        /// 加载器三兄弟共用。
+        QString loaderId;
+        QString loaderKind;
+        QString loaderVersion;
+        QString minecraftVersion;
+        QString recordId;
         QString transactionId;
         // BackupCreate / BackupRestore
         AgentHostBackupPlan plan;
@@ -114,6 +126,16 @@ private:
                                              const AgentToolContext &context);
     AgentToolResult handleLoaderInspect(const Agent::ToolCall &call,
                                         const AgentToolContext &context);
+    AgentToolResult handleLoaderInstall(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
+    AgentToolResult handleLoaderAttach(const Agent::ToolCall &call,
+                                       const AgentToolContext &context);
+    AgentToolResult handleLoaderVerify(const Agent::ToolCall &call,
+                                       const AgentToolContext &context);
+    AgentToolResult handleLoaderRollback(const Agent::ToolCall &call,
+                                         const AgentToolContext &context);
+    /// `loader.attach` 真正落盘的那一段（调用前必须已有审批与快照）。
+    bool attachLoaderToInstance(const Pending &pending, AgentToolResult *result, QString *problem);
     AgentToolResult handleOpenPage(const Agent::ToolCall &call, const AgentToolContext &context);
 
     /// 只读类的统一出口：D11 auto → 直接返回；confirm → 审批卡；block → 拒绝。

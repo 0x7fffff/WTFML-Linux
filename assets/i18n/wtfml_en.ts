@@ -1176,71 +1176,71 @@ This server runs with your Windows user privileges and can access local files an
         <name>AgentExecutionController</name>
         <message>
             <source>阶段：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Phase: %1</translation>
         </message>
         <message>
             <source>证据 %1 条</source>
-            <translation type="unfinished"></translation>
+            <translation>evidence entries: %1</translation>
         </message>
         <message>
             <source>缺少能力</source>
-            <translation type="unfinished"></translation>
+            <translation>missing capability</translation>
         </message>
         <message>
             <source>%1 本来就不限次，不需要申请。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 isn't budget-limited; no request needed.</translation>
         </message>
         <message>
             <source>已为 %1 追加 %2 次（理由：%3）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Granted extra calls for %1: %2 (reason: %3).</translation>
         </message>
         <message>
             <source>已记为阻塞（%1）；不要再重复尝试同一条路。</source>
-            <translation type="unfinished"></translation>
+            <translation>Recorded as blocked (%1); don't retry the same path.</translation>
         </message>
         <message>
             <source>未知工具：%1。</source>
-            <translation type="unfinished"></translation>
+            <translation>Unknown tool: %1.</translation>
         </message>
         <message>
             <source>当前模式（%1）不允许调用 %2。</source>
-            <translation type="unfinished">Current mode (%1) doesn't allow calling %2.</translation>
+            <translation>Current mode (%1) doesn't allow calling %2.</translation>
         </message>
         <message>
             <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
-            <translation type="unfinished"></translation>
+            <translation>The plan failed local validation %1 times; further submissions are refused. Explain what's missing via workflow.finish, or gather more with read-only tools.</translation>
         </message>
         <message>
             <source>参数无效：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Invalid arguments: %1</translation>
         </message>
         <message>
             <source>按这条错误改正参数后重新提交；不要原样重试。</source>
-            <translation type="unfinished"></translation>
+            <translation>Fix the argument named in this error and resubmit; don't retry it unchanged.</translation>
         </message>
         <message>
             <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
-            <translation type="unfinished"></translation>
+            <translation>This call already failed with a non-retryable error and won't run again. Change the arguments or the approach.</translation>
         </message>
         <message>
             <source>与上次调用完全相同且状态未变，已直接复用上次结果（没有重新执行）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Identical to the previous call and the state is unchanged; reused that result instead of running again.</translation>
         </message>
         <message>
             <source>%1 在当前状态下已经调用 %2 次（预算 %3）。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 has been called %2 times in this state (budget %3).</translation>
         </message>
         <message>
             <source>确实还需要再查，就用 %1 申请追加并写明理由；否则请换一条诊断路径。</source>
-            <translation type="unfinished"></translation>
+            <translation>If you genuinely need another read, request more calls via %1 with a reason; otherwise change the diagnostic path.</translation>
         </message>
         <message>
             <source>%1 必须带 workspaceId（写操作只能落到事务工作区）。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 must carry a workspaceId (writes only land in the transaction workspace).</translation>
         </message>
         <message>
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
-            <translation type="unfinished"></translation>
+            <translation>Call repair.begin to get a workspaceId, then pass it on every step.</translation>
         </message>
     </context>
     <context>
@@ -1493,6 +1493,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Previous URL lookup is still running.</translation>
         </message>
         <message>
+            <source>缺少项目号。</source>
+            <translation>Missing project ID.</translation>
+        </message>
+        <message>
             <source>上一次下载尚未结束。</source>
             <translation>Previous download is still running.</translation>
         </message>
@@ -1555,6 +1559,26 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>实例正在运行或正被其他操作占用，已拒绝还原。请等待结束后再试。</source>
             <translation>Instance is running or busy with another operation; restore blocked. Wait for it to finish and try again.</translation>
+        </message>
+        <message>
+            <source>版本管理未接入。</source>
+            <translation>Version management isn't wired up.</translation>
+        </message>
+        <message>
+            <source>Minecraft 版本或加载器版本为空。</source>
+            <translation>Minecraft version or loader version is empty.</translation>
+        </message>
+        <message>
+            <source>加载器安装没有回报终态（可能已中断）。</source>
+            <translation>The loader install never reported a final state (it may have been interrupted).</translation>
+        </message>
+        <message>
+            <source>认不出这个实例的 Minecraft 版本，无法查加载器列表。</source>
+            <translation>Can't tell which Minecraft version this instance runs, so the loader list can't be queried.</translation>
+        </message>
+        <message>
+            <source>查加载器版本超时（20 秒）。</source>
+            <translation>Querying loader versions timed out (20 s).</translation>
         </message>
         <message>
             <source>实例目录不存在。</source>
@@ -1702,6 +1726,30 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>升级检查</source>
             <translation>Check upgrade</translation>
+        </message>
+        <message>
+            <source>列加载器版本</source>
+            <translation>List loader versions</translation>
+        </message>
+        <message>
+            <source>安装加载器版本</source>
+            <translation>Install loader version</translation>
+        </message>
+        <message>
+            <source>切换实例加载器</source>
+            <translation>Switch instance loader</translation>
+        </message>
+        <message>
+            <source>核对加载器状态</source>
+            <translation>Check loader state</translation>
+        </message>
+        <message>
+            <source>回滚加载器切换</source>
+            <translation>Roll back loader switch</translation>
+        </message>
+        <message>
+            <source>检查加载器升级</source>
+            <translation>Inspect loader upgrade</translation>
         </message>
         <message>
             <source>打开升级向导</source>
@@ -1892,6 +1940,122 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Maintenance backups: %1</translation>
         </message>
         <message>
+            <source>加载器版本列表</source>
+            <translation>Loader versions</translation>
+        </message>
+        <message>
+            <source>可用加载器版本 %1 个，最新 %2</source>
+            <translation>Loader versions available: %1; newest %2</translation>
+        </message>
+        <message>
+            <source>加载器升级检查</source>
+            <translation>Loader upgrade check</translation>
+        </message>
+        <message>
+            <source>加载器 %1 可装（列表里在）</source>
+            <translation>Loader %1 can be installed (it's in the list)</translation>
+        </message>
+        <message>
+            <source>加载器 %1 不在可用列表里</source>
+            <translation>Loader %1 isn't in the available list</translation>
+        </message>
+        <message>
+            <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
+            <translation>Which loader version should be installed? Check with loader.listVersions first.</translation>
+        </message>
+        <message>
+            <source>认不出这个实例的 Minecraft 版本，不能装加载器。</source>
+            <translation>Can't tell which Minecraft version this instance runs; the loader can't be installed.</translation>
+        </message>
+        <message>
+            <source>%1 不在 %2 %3 的可用加载器版本里。</source>
+            <translation>%1 isn't an available %2 loader version for Minecraft %3.</translation>
+        </message>
+        <message>
+            <source>安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例</source>
+            <translation>Install %1 %2 (Minecraft %3): a new standalone version folder, existing instances untouched</translation>
+        </message>
+        <message>
+            <source>安装加载器</source>
+            <translation>Install loader</translation>
+        </message>
+        <message>
+            <source>会写入 versions/ 与共享 libraries/；旧加载器目录保留。Auto-safe 不覆盖这一类操作。</source>
+            <translation>Writes into versions/ and the shared libraries/; the old loader folder is kept. Auto-safe never covers this.</translation>
+        </message>
+        <message>
+            <source>安装失败不会改动任何实例配置。</source>
+            <translation>A failed install leaves every instance configuration untouched.</translation>
+        </message>
+        <message>
+            <source>缺少 loaderId。</source>
+            <translation>Missing loaderId.</translation>
+        </message>
+        <message>
+            <source>加载器目录 %1 里没有版本 json，先用 loader.install 装好。</source>
+            <translation>The loader folder %1 has no version JSON; install it with loader.install first.</translation>
+        </message>
+        <message>
+            <source>实例已经挂在这个加载器上，无需切换。</source>
+            <translation>The instance already uses this loader; nothing to switch.</translation>
+        </message>
+        <message>
+            <source>把实例切到加载器 %1（现在挂在 %2 上）</source>
+            <translation>Switch the instance to loader %1 (currently on %2)</translation>
+        </message>
+        <message>
+            <source>只改实例那一份版本 json 的 inheritsFrom；改之前先存可校验快照，旧加载器目录与 libraries 都保留。</source>
+            <translation>Only the instance's own version JSON changes (inheritsFrom); a verifiable snapshot is written first, and the old loader folder plus libraries are kept.</translation>
+        </message>
+        <message>
+            <source>快照存好并校验通过之后才会动文件。</source>
+            <translation>Nothing is written until the snapshot is stored and verified.</translation>
+        </message>
+        <message>
+            <source>读不到加载器版本（实例没有 wtfml.meta），只能按目录名核对。</source>
+            <translation>The loader version can't be read (the instance has no wtfml.meta); only the folder name can be checked.</translation>
+        </message>
+        <message>
+            <source>加载器状态</source>
+            <translation>Loader state</translation>
+        </message>
+        <message>
+            <source>加载器目录在：%1</source>
+            <translation>Loader folder present: %1</translation>
+        </message>
+        <message>
+            <source>实例没有可用的加载器目录（原版或目录丢失）</source>
+            <translation>The instance has no usable loader folder (vanilla, or the folder is gone)</translation>
+        </message>
+        <message>
+            <source>这个实例没有可回滚的加载器改动。</source>
+            <translation>This instance has no loader change to roll back.</translation>
+        </message>
+        <message>
+            <source>把实例 json 恢复成切换之前（%1 → %2）</source>
+            <translation>Restore the instance JSON to its state before the switch (%1 → %2)</translation>
+        </message>
+        <message>
+            <source>回滚加载器</source>
+            <translation>Roll back loader</translation>
+        </message>
+        <message>
+            <source>只恢复那一份版本 json；新装的加载器目录、libraries、存档与模组都不动。</source>
+            <translation>Only that one version JSON is restored; the newly installed loader folder, libraries, saves and mods stay untouched.</translation>
+        </message>
+        <message>
+            <source>写实例 json 失败：%1</source>
+            <translation>Couldn't write the instance JSON: %1</translation>
+        </message>
+        <message>
+            <source>写入后回读不一致（%1），记录 %2</source>
+            <translation>Read-back after writing doesn't match (%1); record %2</translation>
+        </message>
+        <message>
+            <source>已切到加载器 %1（快照 %2）</source>
+            <translation>Switched to loader %1 (snapshot %2)</translation>
+        </message>
+        <message>
             <source>升级检查：%1 个候选目标</source>
             <translation>Upgrade check: %1 candidate targets</translation>
         </message>
@@ -2036,6 +2200,10 @@ Location: %4
             <translation>Saved setting %1 (previous: %2).</translation>
         </message>
         <message>
+            <source>模组文件名异常（%1），未修改任何文件。</source>
+            <translation>Unexpected mod file name (%1); nothing was modified.</translation>
+        </message>
+        <message>
             <source>工作区中的模组重命名失败。</source>
             <translation>Couldn't rename mod in workspace.</translation>
         </message>
@@ -2056,8 +2224,63 @@ Location: %4
             <translation>Restored backup %1 (pre-restore snapshot: %2)</translation>
         </message>
         <message>
+            <source>加载器安装没能开始。</source>
+            <translation>The loader install couldn't start.</translation>
+        </message>
+        <message>
+            <source>加载器安装失败。</source>
+            <translation>The loader install failed.</translation>
+        </message>
+        <message>
+            <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
+            <translation>Loader %1 %2 is installed; call loader.attach to start using it.</translation>
+        </message>
+        <message>
+            <source>已经恢复过了（状态一致，无需再改）。</source>
+            <translation>Already restored (state matches; nothing to change).</translation>
+        </message>
+        <message>
+            <source>已恢复原加载器配置；共享文件未删除。</source>
+            <translation>Original loader configuration restored; shared files were not deleted.</translation>
+        </message>
+        <message>
             <source>未知审批类型。</source>
             <translation>Unknown approval type.</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentLoaderTransaction</name>
+        <message>
+            <source>写入失败：%1</source>
+            <translation>Write failed: %1</translation>
+        </message>
+        <message>
+            <source>实例或路径为空。</source>
+            <translation>Instance or path is empty.</translation>
+        </message>
+        <message>
+            <source>建不了快照目录。</source>
+            <translation>Couldn't create the snapshot folder.</translation>
+        </message>
+        <message>
+            <source>快照回读校验不一致，已中止（未改动任何文件）。</source>
+            <translation>The snapshot read-back didn't verify; aborted (nothing was modified).</translation>
+        </message>
+        <message>
+            <source>找不到这条加载器记录。</source>
+            <translation>That loader record can't be found.</translation>
+        </message>
+        <message>
+            <source>删除改动后新建的文件失败。</source>
+            <translation>Couldn't delete the file created by the change.</translation>
+        </message>
+        <message>
+            <source>快照读不出来，拒绝回滚。</source>
+            <translation>The snapshot can't be read; rollback refused.</translation>
+        </message>
+        <message>
+            <source>快照哈希对不上，拒绝回滚。</source>
+            <translation>The snapshot hash doesn't match; rollback refused.</translation>
         </message>
     </context>
     <context>
@@ -2428,8 +2651,8 @@ Location: %4
             <translation>Declared loader (%1) doesn't match instance (%2)</translation>
         </message>
         <message>
-            <source>声明里没有 Minecraft 版本范围</source>
-            <translation>No Minecraft version range in metadata</translation>
+            <source>实例的 Minecraft 版本认不出来，跳过版本兼容性判断（声明要求 %1）</source>
+            <translation>The instance's Minecraft version is unknown; version compatibility is skipped (declared range %1)</translation>
         </message>
         <message>
             <source>声明不支持 Minecraft %1（要求 %2）</source>
@@ -2513,6 +2736,10 @@ Location: %4
         <message>
             <source>Modrinth 版本列表没连上：%1</source>
             <translation>Couldn't reach Modrinth version list: %1</translation>
+        </message>
+        <message>
+            <source>这个项目在 %1 / %2 下没有可用版本。</source>
+            <translation>This project has no versions for %1 / %2.</translation>
         </message>
         <message>
             <source>这个项目没有可用的版本。</source>
@@ -2668,6 +2895,42 @@ Location: %4
         <message>
             <source>校验模组文件</source>
             <translation>Verify mod files</translation>
+        </message>
+        <message>
+            <source>模组依赖图</source>
+            <translation>Mod dependency graph</translation>
+        </message>
+        <message>
+            <source>查询模组版本</source>
+            <translation>List mod versions</translation>
+        </message>
+        <message>
+            <source>这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。请重新用返回的图。</source>
+            <translation>That graph is stale (the mod list changed; the current graphRef is %1). Use the graph just returned.</translation>
+        </message>
+        <message>
+            <source>依赖图：%1 个模组、%2 条边%3</source>
+            <translation>Dependency graph: mods %1, edges %2%3</translation>
+        </message>
+        <message>
+            <source>（子图：%1）</source>
+            <translation> (subgraph: %1)</translation>
+        </message>
+        <message>
+            <source>需要 projectId（先用 mods.verifyFiles 或平台记录拿到）。</source>
+            <translation>A projectId is required (get one from mods.verifyFiles or a platform record).</translation>
+        </message>
+        <message>
+            <source>模组平台未接入。</source>
+            <translation>The mod platform isn't wired up.</translation>
+        </message>
+        <message>
+            <source>向 Modrinth 查这个项目的版本列表（只发项目号与版本筛选条件，不发文件名与哈希）</source>
+            <translation>Query Modrinth for this project's version list (sends only the project ID and version filters, no file names or hashes)</translation>
+        </message>
+        <message>
+            <source>列出项目 %1 的可用版本（最多 %2 条）</source>
+            <translation>List available versions for project %1 (up to %2)</translation>
         </message>
         <message>
             <source>共享库/资源不保留旧副本；失败时按官方哈希重下。</source>
@@ -2860,6 +3123,18 @@ Location: %4
         <message>
             <source>正在修复核心文件…</source>
             <translation>Repairing game core files…</translation>
+        </message>
+        <message>
+            <source>可用版本 %1 个；挑一个 versionId 交给 mods.installFix。</source>
+            <translation>Versions available: %1; pick a versionId for mods.installFix.</translation>
+        </message>
+        <message>
+            <source>版本列表没能开始查询。</source>
+            <translation>The version list query couldn't start.</translation>
+        </message>
+        <message>
+            <source>正在查询版本列表…</source>
+            <translation>Querying the version list…</translation>
         </message>
         <message>
             <source>这次模组任务已取消。</source>
@@ -4024,6 +4299,54 @@ Location: %4
     </context>
     <context>
         <name>AgentToolRegistry</name>
+        <message>
+            <source>%1 必须是字符串。</source>
+            <translation>%1 must be a string.</translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大长度。</source>
+            <translation>%1 exceeds the maximum length.</translation>
+        </message>
+        <message>
+            <source>%1 必须是数字。</source>
+            <translation>%1 must be a number.</translation>
+        </message>
+        <message>
+            <source>%1 必须是整数。</source>
+            <translation>%1 must be an integer.</translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大值。</source>
+            <translation>%1 exceeds the maximum value.</translation>
+        </message>
+        <message>
+            <source>%1 必须是数组。</source>
+            <translation>%1 must be an array.</translation>
+        </message>
+        <message>
+            <source>%1 最多 %2 项，实际 %3 项。</source>
+            <translation>%1 allows at most %2 entries; got %3.</translation>
+        </message>
+        <message>
+            <source>%1 至少需要 %2 项，实际 %3 项。</source>
+            <translation>%1 needs at least %2 entries; got %3.</translation>
+        </message>
+        <message>
+            <source>%1 必须是对象。</source>
+            <translation>%1 must be an object.</translation>
+        </message>
+        <message>
+            <source>%1 缺少必需字段 %2。</source>
+            <translation>%1 is missing required field %2.</translation>
+        </message>
+        <message>
+            <source>%1 里有未知字段 %2（该工具不接受这个参数）。</source>
+            <translation>%1 contains unknown field %2 (this tool doesn't accept it).</translation>
+        </message>
+        <message>
+            <source>%1 只接受这几个值之一：%2。</source>
+            <translation>%1 accepts only one of: %2.</translation>
+        </message>
         <message>
             <source>查看目录概况</source>
             <translation>Inspect folder summary</translation>
@@ -9656,6 +9979,10 @@ Enter a new instance name.</translation>
         <message>
             <source>更换名称</source>
             <translation>Choose another name</translation>
+        </message>
+        <message>
+            <source>整合包正在导入，请待其完成后再试。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>「%1」中有上次未完成安装的旧版本。
@@ -20468,6 +20795,49 @@ Modified: %1</translation>
 文件 ID：%1</source>
             <translation>
 File ID: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>MicrosoftLoginPrompt</name>
+        <message>
+            <source>登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>也可以在其他设备上打开 %1 并输入此代码。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开默认浏览器。</source>
+            <translation type="unfinished">Can't open the default browser.</translation>
+        </message>
+        <message>
+            <source>登录 Minecraft</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在等待网页登录完成…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation type="unfinished">Retry</translation>
+        </message>
+        <message>
+            <source>已复制</source>
+            <translation type="unfinished">Copied</translation>
+        </message>
+        <message>
+            <source>复制代码</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开网页</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished">Cancel</translation>
         </message>
     </context>
     <context>

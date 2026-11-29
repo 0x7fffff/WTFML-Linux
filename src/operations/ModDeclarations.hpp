@@ -42,6 +42,11 @@ struct Declaration {
     QString javaBasis;
     QJsonValue javaRange;
     QJsonValue breaks;
+    /// Fabric 的 `provides`：这个模组还**声明提供**哪些 id（别名，不等于依赖）。
+    QStringList providedIds;
+    /// Fabric 的 `jars[].file`：声明的嵌套 JAR 条目名（`META-INF/jars/x.jar` 这种）。
+    /// 按声明读，不扫整个包 —— 官方规范里嵌套 JAR 的位置由这个字段决定。
+    QStringList nestedJarEntries;
     QString problem;      ///< 非空 = 这条声明不可用
 };
 
@@ -53,6 +58,11 @@ struct Mod {
     QList<Declaration> declarations;
     QStringList requiredModIds; ///< required 的模组前置（已去掉游戏/加载器/java）
     QStringList requiredLoaderIds;
+    /// 这个文件**提供**哪些 mod id：自己的 id + 声明里的 `provides` + 嵌套 JAR 里的 id。
+    /// 依赖判定按这一份算 —— 只看顶层 id 会把 fabric-api 那些模块判成"缺前置"。
+    QStringList providedIds;
+    /// 嵌套 JAR 里认出来的 id（`providedIds` 已包含，单独留一份给依赖图标注 `nested`）。
+    QStringList embeddedIds;
     QString problem;            ///< 读不到/读不懂声明
 
     bool hasUsableDeclaration() const;
@@ -62,6 +72,20 @@ struct Mod {
 /// @param entryProblems `ZipUtil::readMetadataBatch()` 回读不动的条目（条目名 → 原因）。
 void parse(const QString &fileName, const QHash<QString, QByteArray> &entries,
            const QHash<QString, QString> &entryProblems, Mod *mod);
+
+/// 这份声明里点名的嵌套 JAR 条目（去重，按声明顺序）。
+QStringList nestedJarEntries(const Mod &mod);
+
+/**
+ * @brief 读**声明的**嵌套 JAR，把它们自带的 id / provides 并进 @p mod->providedIds。
+ *
+ * 只按 `fabric.mod.json` 的 `jars[].file` 走，不扫整个包 —— 规范里位置由这个字段决定。
+ * 有界：最多 @p maxJars 个文件、@p maxDepth 层递归、累计 @p maxBytes 字节；读不出来就跳过
+ * （调用方按"认不出"处理，**不能**据此报缺前置）。
+ * @param stagingDir 解包用的临时目录（调用方建/清）。
+ */
+void collectEmbeddedIds(Mod *mod, const QString &archivePath, int maxDepth, int maxJars,
+                        qint64 maxBytes, const QString &stagingDir);
 
 /// 解析单个声明条目（嵌套 JAR 与旧版注解那两条路也用它）。
 /// @param requiredModIds 可选：这一条声明里的 required 前置。

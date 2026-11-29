@@ -1466,6 +1466,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>缺少项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>上一次下载尚未结束。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1527,6 +1531,26 @@
         </message>
         <message>
             <source>实例正在运行或正被其他操作占用，已拒绝还原。请等待结束后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本管理未接入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Minecraft 版本或加载器版本为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器安装没有回报终态（可能已中断）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出这个实例的 Minecraft 版本，无法查加载器列表。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查加载器版本超时（20 秒）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1674,6 +1698,30 @@
         </message>
         <message>
             <source>升级检查</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>列加载器版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装加载器版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>切换实例加载器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>核对加载器状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>回滚加载器切换</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查加载器升级</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1865,6 +1913,122 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>加载器版本列表</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可用加载器版本 %1 个，最新 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器升级检查</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器 %1 可装（列表里在）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器 %1 不在可用列表里</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>要装哪个加载器版本？先用 loader.listVersions 查。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出这个实例的 Minecraft 版本，不能装加载器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 不在 %2 %3 的可用加载器版本里。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装加载器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会写入 versions/ 与共享 libraries/；旧加载器目录保留。Auto-safe 不覆盖这一类操作。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装失败不会改动任何实例配置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少 loaderId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器目录 %1 里没有版本 json，先用 loader.install 装好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例已经挂在这个加载器上，无需切换。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>把实例切到加载器 %1（现在挂在 %2 上）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只改实例那一份版本 json 的 inheritsFrom；改之前先存可校验快照，旧加载器目录与 libraries 都保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>快照存好并校验通过之后才会动文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读不到加载器版本（实例没有 wtfml.meta），只能按目录名核对。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器目录在：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例没有可用的加载器目录（原版或目录丢失）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个实例没有可回滚的加载器改动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>把实例 json 恢复成切换之前（%1 → %2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>回滚加载器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只恢复那一份版本 json；新装的加载器目录、libraries、存档与模组都不动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>写实例 json 失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>写入后回读不一致（%1），记录 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已切到加载器 %1（快照 %2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>升级检查：%1 个候选目标</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2005,6 +2169,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组文件名异常（%1），未修改任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>工作区中的模组重命名失败。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2025,7 +2193,62 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>加载器安装没能开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器安装失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已经恢复过了（状态一致，无需再改）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已恢复原加载器配置；共享文件未删除。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未知审批类型。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentLoaderTransaction</name>
+        <message>
+            <source>写入失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例或路径为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>建不了快照目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>快照回读校验不一致，已中止（未改动任何文件）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>找不到这条加载器记录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除改动后新建的文件失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>快照读不出来，拒绝回滚。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>快照哈希对不上，拒绝回滚。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -2397,7 +2620,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>声明里没有 Minecraft 版本范围</source>
+            <source>实例的 Minecraft 版本认不出来，跳过版本兼容性判断（声明要求 %1）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2481,6 +2704,10 @@
         </message>
         <message>
             <source>Modrinth 版本列表没连上：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个项目在 %1 / %2 下没有可用版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2636,6 +2863,42 @@
         </message>
         <message>
             <source>校验模组文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组依赖图</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查询模组版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。请重新用返回的图。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>依赖图：%1 个模组、%2 条边%3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（子图：%1）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>需要 projectId（先用 mods.verifyFiles 或平台记录拿到）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组平台未接入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>向 Modrinth 查这个项目的版本列表（只发项目号与版本筛选条件，不发文件名与哈希）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>列出项目 %1 的可用版本（最多 %2 条）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2828,6 +3091,18 @@
         </message>
         <message>
             <source>正在修复核心文件…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可用版本 %1 个；挑一个 versionId 交给 mods.installFix。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本列表没能开始查询。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在查询版本列表…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3992,6 +4267,54 @@
     </context>
     <context>
         <name>AgentToolRegistry</name>
+        <message>
+            <source>%1 必须是字符串。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大长度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数字。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是整数。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 超过允许的最大值。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是数组。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 最多 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 至少需要 %2 项，实际 %3 项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 必须是对象。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 缺少必需字段 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 里有未知字段 %2（该工具不接受这个参数）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 只接受这几个值之一：%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>查看目录概况</source>
             <translation type="unfinished"></translation>
@@ -9502,6 +9825,10 @@
         </message>
         <message>
             <source>更换名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包正在导入，请待其完成后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -19996,6 +20323,49 @@ SHA-256：%2
         <message>
             <source>
 文件 ID：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>MicrosoftLoginPrompt</name>
+        <message>
+            <source>登录网页将自动打开，请在网页中输入以下代码（已复制到剪贴板）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>也可以在其他设备上打开 %1 并输入此代码。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开默认浏览器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>登录 Minecraft</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在等待网页登录完成…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重试</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>复制代码</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开网页</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

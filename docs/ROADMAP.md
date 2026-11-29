@@ -44,9 +44,9 @@
 - [ ] **A1–A8 人工验证**（清单见 [AGENT](features/AGENT.md) §13.3）：真实模型、真实实例的体检/急救/备份、真实 MCP、真实联网与代理/证书、诊断命令清理、凭据与换用户、干净机器启动与高 DPI/读屏。
 - [ ] **Stage 3 剩余**：资源搜索/安装/更新工具、Brave/Tavily provider、HTTP/SSE MCP（若批准）。
 - [ ] **智能体剩余边界**：病例库跨实例迁移、日志自造字段名与显卡/音频型号的遮挡（清单见 [AGENT](features/AGENT.md) §14）。
-- [ ] **加载器安装与回滚**：`loader.install` / `loader.verify` / `loader.rollback`（复用 `installLoaderVersion` 装新版本目录、改实例薄 json 的 `inheritsFrom`、失败恢复原 json）。现在只有 `loader.listVersions` / `loader.inspect` 两个只读工具，诊断到"加载器太旧"时会如实报缺能力。
-- [ ] **模组版本查询与原子替换**：把 `mods.installFix` 拆成「列可用版本 → 按 MC/加载器/依赖过滤 → 取下载地址与哈希 → 下载 → 校验 → 原子替换」，模型不再自己挑 versionId/SHA-1。
-- [ ] **依赖图**：兼容性分析输出依赖图（谁依赖谁、谁被谁破坏），而不只是一份 Problem 列表；SemVer / Fabric 扩展版本区间改用独立求解模块，不再自己写字符串比较。
+- [ ] **`loader.cleanup`**：按引用检查（还有谁 `inheritsFrom` 它、`libraries/` 是否还在用）清理无人使用的加载器目录；必须逐次审批。`loader.rollback` 只恢复 json、不做垃圾回收。
+- [ ] **依赖求解器**：现在只到"图 + 三态判定"，还没有"算出满足全部约束的一组版本"。图在 `AgentModGraph`，求解器要在这之上做（含 fabric `provides` 别名与嵌套模块）。
+- [ ] **模组文件级选择**：`mods.listVersions` 已给 `files[].fileName/sha1`，`mods.installFix` 仍按 `expectedSha1` 挑；下一步是让 installFix 接受 `fileName` 并在多文件版本里按它挑。
 - [ ] **订阅制 / plan 入口**：Claude Code、ChatGPT plan 这类 OAuth 登录的入口暂不进厂商目录（`ui/AgentProviderCatalog` 现在只收 API Key 的服务）；要做先定认证与凭据存储方案。
 
 ## 5. P2：性能与体验

@@ -124,11 +124,18 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
     analysis.scanned = int(files.size());
 
     // mod id → 提供它的文件（启用与停用都算，用来区分"没装"和"只有停用文件"）。
+    // **按 `providedIds` 建**（自己的 id + 声明的 provides + 嵌套 JAR 的 id）：只看顶层
+    // modId 会把 fabric-api 那些模块判成"缺前置"（真机上一片假问题）。
     QHash<QString, QList<QPair<QString, bool>>> providers;
     for (const InstalledFile &file : files) {
-        const QString id = modIdOf(file).toLower();
-        if (id.isEmpty()) continue;
-        providers[id].append({file.fileName, file.enabled});
+        QStringList ids = file.declaration.providedIds;
+        const QString own = modIdOf(file).toLower();
+        if (!own.isEmpty() && !ids.contains(own)) ids.append(own);
+        for (const QString &raw : std::as_const(ids)) {
+            const QString id = raw.toLower().trimmed();
+            if (id.isEmpty()) continue;
+            providers[id].append({file.fileName, file.enabled});
+        }
     }
 
     QSet<QString> duplicateReported;
@@ -264,20 +271,6 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
                 disabledFiles.append(item.first);
             }
             if (satisfied) continue;
-            // Fabric API 的模块（`fabric-api-base`、`fabric-rendering-v1`…）由 `fabric-api`
-            // 这一个 JAR 里的嵌套 jar 提供。只看顶层 mod id 会把这些依赖全判成"缺前置"。
-            if (required.startsWith(QStringLiteral("fabric-")) ||
-                required.startsWith(QStringLiteral("fabric_"))) {
-                const auto api = providers.value(QStringLiteral("fabric-api"));
-                bool apiEnabled = false;
-                for (const auto &item : api) {
-                    if (item.second) {
-                        apiEnabled = true;
-                        break;
-                    }
-                }
-                if (apiEnabled) continue;
-            }
             const QString detail = disabledFiles.isEmpty()
                                        ? tr("缺少前置 %1（未安装）").arg(required)
                                        : tr("缺少前置 %1（只有停用文件：%2）")

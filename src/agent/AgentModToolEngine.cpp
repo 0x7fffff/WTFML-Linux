@@ -8,6 +8,7 @@
 #include "AgentApprovalPolicy.hpp"
 #include "AgentPaths.hpp"
 #include "AgentDiagnosticProjection.hpp"
+#include "AgentModGraph.hpp"
 #include "AgentRepairTransaction.hpp"
 
 #include "../operations/ModDeclarations.hpp"
@@ -127,6 +128,36 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                        "后按哈希在 Modrinth 找回候选版本。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({}, {{QStringLiteral("platform"), boolField()}})));
+    list.append(spec(
+        QStringLiteral("mods.dependencyGraph"),
+        QCoreApplication::translate("AgentModToolEngine", "模组依赖图"),
+        QStringLiteral("按需取依赖图：节点是哪个文件提供哪些 id（自己的 id + provides + 嵌套 JAR），"  // i18n-ignore
+                       "边带语义（depends / breaks / provides / nested）、声明原文的版本区间与本地判定"  // i18n-ignore
+                       "（yes / no / unknown）。可传 modIds + depth 只取子图。"  // i18n-ignore
+                       "graphRef 绑清单指纹：模组变了旧图就作废。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({}, {{QStringLiteral("modIds"),
+                           QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                                       {QStringLiteral("maxItems"), 20}}},
+                          {QStringLiteral("depth"),
+                           QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                       {QStringLiteral("minimum"), 1},
+                                       {QStringLiteral("maximum"), 6}}},
+                          {QStringLiteral("graphRef"), stringField(QStringLiteral("string"), 40)}})));
+    list.append(spec(
+        QStringLiteral("mods.listVersions"),
+        QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
+        QStringLiteral("列出这个项目在当前 Minecraft 版本与加载器下的可用版本（新到旧，最多 100 条）："  // i18n-ignore
+                       "versionId / 版本号 / 支持的游戏版本与加载器 / 文件（主文件、sha1、大小）/"  // i18n-ignore
+                       "依赖（required / optional / incompatible / embedded）。**不返回下载地址**，"  // i18n-ignore
+                       "地址由 mods.installFix 本地解析。"),  // i18n-ignore
+        AgentRisk::NetworkRead,
+        objectSchema({QStringLiteral("projectId")},
+                     {{QStringLiteral("projectId"), stringField(QStringLiteral("string"), 64)},
+                      {QStringLiteral("limit"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                   {QStringLiteral("minimum"), 1},
+                                   {QStringLiteral("maximum"), 100}}}})));
     list.append(spec(
         QStringLiteral("mods.installFix"), QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
         QStringLiteral("只接受 projectId/versionId/expectedSha1：本地解析下载地址，下载到暂存目录，"  // i18n-ignore
@@ -312,6 +343,126 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     Pending pending;
     pending.call = call;
     pending.context = context;
+
+    if (internal == QStringLiteral("mods.dependencyGraph")) {
+        // 按需取图：优先用最近一次分析缓存的那份；没有就现场扫一遍（只读本地声明）。
+        const QStringList roots =
+            [&call] {
+                QStringList list;
+                for (const QJsonValue &value :
+                     call.arguments.value(QStringLiteral("modIds")).toArray()) {
+                    const QString id = value.toString().trimmed();
+                    if (!id.isEmpty()) list.append(id);
+                }
+                return list;
+            }();
+        const int depth = qBound(1, call.arguments.value(QStringLiteral("depth")).toInt(2), 6);
+        const QString wantedRef =
+            call.arguments.value(QStringLiteral("graphRef")).toString().trimmed();
+        QString problem;
+        AgentDiagnosticProjection::InstanceFacts facts;
+        if (!m_launcherHost->instanceFacts(context.instanceId, &facts, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        QList<AgentHostModEntry> entries;
+        if (!m_launcherHost->mods(context.instanceId, &entries, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        QString modsDir;
+        QString modsProblem;
+        m_launcherHost->modsDirectory(context.instanceId, &modsDir, &modsProblem);
+        QList<AgentHostModFile> modFiles;
+        for (const AgentHostModEntry &entry : entries) {
+            if (modFiles.size() >= kMaxModFiles) break;
+            AgentHostModFile file;
+            file.fileName = entry.fileName;
+            file.enabled = entry.enabled;
+            file.bytes = entry.bytes;
+            file.path = entry.path.isEmpty() && !modsDir.isEmpty()
+                            ? modsDir + QLatin1Char('/') + entry.fileName
+                            : entry.path;
+            modFiles.append(file);
+        }
+        AgentModCompat::Target target;
+        target.gameVersion = facts.minecraftVersion;
+        target.loader = ModDeclarations::loaderKey(ModDeclarations::loaderFromKey(facts.loaderName));
+        target.loaderVersion = facts.loaderVersion;
+        target.javaMajor = facts.usedJavaMajor;
+        const LocalScan scan = scanMods(modsDir, modFiles, target, 15000);
+        const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, target);
+        // 指纹绑清单：模型拿旧 graphRef 来问时直接说"图作废"，不拿旧图制定方案。
+        if (!wantedRef.isEmpty() && wantedRef != AgentModGraph::refFor(graph.hash)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate(
+                                   "AgentModToolEngine",
+                                   "这张图已经过期（模组清单变了，现在的 graphRef 是 %1）。"
+                                   "请重新用返回的图。")
+                                   .arg(AgentModGraph::refFor(graph.hash)));
+        }
+        QJsonObject data = graph.subgraph(roots, depth);
+        QJsonArray evidence;
+        evidence.append(QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("E1")},
+            {QStringLiteral("kind"), QStringLiteral("tool")},
+            {QStringLiteral("source"), QStringLiteral("mods.dependencyGraph")},
+            {QStringLiteral("capturedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+            {QStringLiteral("excerpt"),
+             QStringLiteral("%1 node(s), %2 edge(s)")
+                 .arg(graph.nodes.size())
+                 .arg(graph.edges.size())}});
+        data.insert(QStringLiteral("evidence"), evidence);
+        data.insert(QStringLiteral("truncated"), scan.truncated);
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.summary = QCoreApplication::translate(
+                          "AgentModToolEngine", "依赖图：%1 个模组、%2 条边%3")
+                          .arg(graph.nodes.size())
+                          .arg(graph.edges.size())
+                          .arg(roots.isEmpty()
+                                   ? QString()
+                                   : QCoreApplication::translate("AgentModToolEngine",
+                                                                 "（子图：%1）")
+                                         .arg(roots.join(QStringLiteral(", "))));
+        out.data = data;
+        return out;
+    }
+
+    if (internal == QStringLiteral("mods.listVersions")) {
+        // 只读的版本列表：给模型挑 versionId 用，**不返回下载地址**（地址只在
+        // mods.installFix 里本地解析）。这一步走网络，属"按内容判定"的元数据读取。
+        const QString projectId =
+            call.arguments.value(QStringLiteral("projectId")).toString().trimmed();
+        if (projectId.isEmpty()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "需要 projectId（先用 mods.verifyFiles "
+                                                           "或平台记录拿到）。"));
+        }
+        if (m_modHost == nullptr) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentModToolEngine",
+                                                           "模组平台未接入。"));
+        }
+        const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(20), 100);
+        const QJsonObject egress =
+            QJsonObject{{QStringLiteral("decision"), QStringLiteral("confirm")},
+                        {QStringLiteral("kind"), QStringLiteral("platform-query")},
+                        {QStringLiteral("reason"),
+                         QCoreApplication::translate(
+                             "AgentModToolEngine",
+                             "向 Modrinth 查这个项目的版本列表（只发项目号与版本筛选条件，不发文件名与哈希）")},
+                        {QStringLiteral("redactionHits"), 0}};
+        pending.job = Job::VersionList;
+        pending.projectId = projectId;
+        pending.limit = limit;
+        pending.egress = egress;
+        const QString summary =
+            QCoreApplication::translate("AgentModToolEngine", "列出项目 %1 的可用版本（最多 %2 条）")
+                .arg(projectId)
+                .arg(limit);
+        return approvalRequired(pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
+                                summary, summary, QString(), egress);
+    }
 
     if (internal == QStringLiteral("mods.analyzeCompatibility") ||
         internal == QStringLiteral("mods.verifyFiles")) {
@@ -572,6 +723,14 @@ AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDi
         } else {
             ModDeclarations::parse(mod.fileName, record->entries, record->entryProblems,
                                    &file.declaration);
+            // 嵌套 JAR：只读声明里点名的那些条目，有界递归；读不到的跳过（不据此报缺前置）。
+            // 解包落在 agent 的暂存目录里，读完即删。
+            if (!ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) {
+                const QString staging = AgentPaths::dataDir() + QStringLiteral("/staging/nested");
+                QDir().mkpath(staging);
+                ModDeclarations::collectEmbeddedIds(&file.declaration, mod.path, 3, 32,
+                                                    64 * 1024 * 1024, staging);
+            }
         }
         if (file.readProblem.isEmpty() && file.bytes > 0) {
             if (file.bytes > kMaxHashBytes) {
@@ -692,7 +851,15 @@ void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                          {QStringLiteral("complete"), platformComplete},
                          {QStringLiteral("entries"), int(entries.size())}};
     if (!platformProblem.isEmpty()) platform.insert(QStringLiteral("problem"), platformProblem);
+    // 依赖图单独缓存：这里只放引用与指纹，边表走 mods.dependencyGraph 按需取。
+    // 指纹绑这份清单（文件名 + 大小 + 启用状态），改了模组旧图就作废。
+    const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, run.pending.target);
+    m_graph = graph;
     const QJsonObject data{{QStringLiteral("issues"), issues},
+                           {QStringLiteral("graphRef"), AgentModGraph::refFor(graph.hash)},
+                           {QStringLiteral("graphHash"), graph.hash},
+                           {QStringLiteral("graphNodes"), graph.nodes.size()},
+                           {QStringLiteral("graphEdges"), graph.edges.size()},
                            {QStringLiteral("counts"), countsJson(analysis)},
                            {QStringLiteral("unknown"), analysis.unknownCount},
                            {QStringLiteral("scanned"), analysis.scanned},
@@ -1379,6 +1546,9 @@ AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, b
         result.summary = QCoreApplication::translate("AgentModToolEngine", "正在准备二分…");  // i18n-ignore
         return result;
     }
+    if (pending.job == Job::VersionList) {
+        return startVersionList(pending);
+    }
     if (pending.job == Job::Install) {
         startInstall(pending);
         AgentToolResult result;
@@ -1390,6 +1560,66 @@ AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, b
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
     result.summary = QCoreApplication::translate("AgentModToolEngine", "正在修复核心文件…");
+    return result;
+}
+
+AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
+    if (m_modHost == nullptr) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
+    }
+    const QString instanceId = pending.context.instanceId;
+    const int limit = pending.limit;
+    AgentToolSink sink = m_sink;
+    m_active = true;
+    const bool started = m_modHost->listModVersions(
+        instanceId, pending.projectId, limit,
+        [this, sink, instanceId](const QJsonArray &versions, const QString &problem) {
+            m_active = false;
+            AgentToolResult out;
+            if (!problem.isEmpty() && versions.isEmpty()) {
+                out.status = AgentToolResult::Status::Error;
+                out.summary = problem;
+                out.error.kind = Agent::ErrorKind::ToolError;
+                out.error.message = problem;
+            } else {
+                out.status = AgentToolResult::Status::Ok;
+                out.summary = problem.isEmpty()
+                                  ? QCoreApplication::translate(
+                                        "AgentModToolEngine",
+                                        "可用版本 %1 个；挑一个 versionId 交给 mods.installFix。")
+                                        .arg(versions.size())
+                                  : problem;
+                QJsonArray evidence;
+                evidence.append(QJsonObject{
+                    {QStringLiteral("id"), QStringLiteral("E1")},
+                    {QStringLiteral("kind"), QStringLiteral("network")},
+                    {QStringLiteral("source"), QStringLiteral("mods.listVersions")},
+                    {QStringLiteral("capturedAt"),
+                     QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+                    {QStringLiteral("excerpt"),
+                     QStringLiteral("%1 version(s)").arg(versions.size())}});
+                out.data = QJsonObject{{QStringLiteral("count"), versions.size()},
+                                       {QStringLiteral("versions"), versions},
+                                       {QStringLiteral("evidence"), evidence}};
+            }
+            if (sink) {
+                Agent::ToolCall call;
+                call.name = QStringLiteral("mods.listVersions");
+                call.id = QStringLiteral("versions-%1").arg(instanceId);
+                sink(call, out);
+            }
+        },
+        nullptr);
+    if (!started) {
+        m_active = false;
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentModToolEngine",
+                                                       "版本列表没能开始查询。"));
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Pending;
+    result.summary = QCoreApplication::translate("AgentModToolEngine", "正在查询版本列表…");
     return result;
 }
 
