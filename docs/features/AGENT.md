@@ -170,6 +170,26 @@ agent/
 
 ## 8. 运行时
 
+### 8.0 执行控制器（模型的命令与被执行的工具之间的那一层）
+
+`AgentLoop` → **`AgentExecutionController`** → `AgentCompositeToolEngine` → 各工具引擎。模型只说"下一步要做什么"，"这一步此刻能不能做"由这一层判：
+
+| 管什么 | 行为 |
+| --- | --- |
+| 状态机 | `collecting → diagnosing → solution_ready → (verifying) → completed`，另有 `blocked`（模型显式上报缺能力/权限/信息）与 `failed`；状态行跟着对话显示 |
+| 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判 |
+| 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝 |
+| 追加预算 | `workflow.requestBudget({tool, reason, extraCalls})`：写明理由才批，批多少记进审计 |
+| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行 |
+| 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
+| 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
+| 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
+| 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告 |
+| 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；记进状态与报告 |
+| 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
+
+限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。
+
 ### 8.1 状态机
 
 `Idle → Preparing → Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
@@ -466,6 +486,14 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 - **崩溃卡片转发**：游戏异常退出那张卡片上的「使用智能体询问」另起一条会话、切到崩溃急救、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定），发出去的第一句要求先取证据再修、做完再汇报；发完弹一次问话要不要打开 Auto-safe，默认落在「逐步确认」。任务中心里那一项详情页底条的「询问智能体」是同一个入口的第二个落点（`CrashReportController::agentHandoff()` 供同一份摘要与实例 id），点了先收页再排到下一轮转发。
 - **版本升级 / 移植**：`upgrade.inspect` 只读检查 + 解释风险；执行一律打开现有升级向导。
 - **模组维护**：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚。核心文件损坏走 `instance.repairCore`；说不清是哪几个模组时用 `mods.bisect` 在工作区二分（嫌疑来自 `diagnostics.crashSnapshot`）。
+
+### 11.2.1 修复协议（模型侧契约，写在 `repair_protocol.md`）
+
+字段名与顺序是契约，不靠模型猜：`workflow.submitPlan({goal≤500, steps[{tool, arguments, reason, verify?, rollback?}]})`；`arguments` 不叫 `args`；`tool` 用点号规范名；写类计划里 `repair.begin` 必须是第一步执行步；至少一个修复步 + 一个只读验证步（或 `verify: true`）；步数不限。
+
+校验失败只给一次自动纠错；再失败就要求改走 `workflow.finish`。事务规则（唯一活动事务、`workspaceId`、提交前核对哈希、失败回滚）、Auto-safe 越界禁止、追加预算、阻塞上报、续跑与硬错误封口都写在同一份文件里，`mods` 模式复用。
+
+报告维度分开写：根因、实际改动、验证里程碑、仍然禁用/未升级/未恢复的部分、回退方式、未验证场景。
 
 ### 11.3 工作流状态机
 

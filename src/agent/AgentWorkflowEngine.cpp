@@ -43,8 +43,33 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                    {QStringLiteral("maxLength"), 500}}},
                       {QStringLiteral("steps"),
-                       QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
-                                   {QStringLiteral("maxItems"), 20}}}})});
+                       // 不再卡 20 步（2026-11-27 产品确认）：模组多的整合包要能一次列完。
+                       QJsonObject{
+                           {QStringLiteral("type"), QStringLiteral("array")},
+                           {QStringLiteral("minItems"), 1},
+                           {QStringLiteral("items"),
+                            QJsonObject{
+                                {QStringLiteral("type"), QStringLiteral("object")},
+                                {QStringLiteral("required"),
+                                 QJsonArray::fromStringList({QStringLiteral("tool"),
+                                                             QStringLiteral("arguments"),
+                                                             QStringLiteral("reason")})},
+                                {QStringLiteral("properties"),
+                                 QJsonObject{
+                                     {QStringLiteral("tool"),
+                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                  {QStringLiteral("maxLength"), 64}}},
+                                     {QStringLiteral("arguments"),
+                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
+                                     {QStringLiteral("reason"),
+                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                  {QStringLiteral("maxLength"), 300}}},
+                                     {QStringLiteral("verify"),
+                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+                                     {QStringLiteral("rollback"),
+                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                  {QStringLiteral("maxLength"), 300}}}}},
+                                {QStringLiteral("additionalProperties"), false}}}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
         QStringLiteral("提交报告前本地核对：计划是否批准、有没有验证步、有没有证据。缺一项就拒绝。"),

@@ -241,7 +241,11 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
     syncAutoSafeContext();
-    m_loop->setToolEngine(m_compositeEngine);
+    // 模型 → 执行控制器 → 复合引擎 → 各工具。状态机、参数校验、预算、去重都在中间这一层。
+    m_execution = new AgentExecutionController();
+    m_execution->setEngine(m_compositeEngine);
+    m_execution->setWorkflow(&m_workflow);
+    m_loop->setToolEngine(m_execution);
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(2000);
@@ -394,7 +398,7 @@ void AgentController::wirePage() {
             });
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
-                if (m_page != nullptr) m_page->setWorkflowStatus(m_workflow.statusLine());
+                refreshExecutionUi();
                 const QString tool = AgentToolRegistry::internalName(call.name);
                 if (tool == QStringLiteral("repair.begin") &&
                     result.status == AgentToolResult::Status::Ok && m_autoSafeUserOn) {
@@ -447,6 +451,8 @@ void AgentController::shutdown() {
     if (m_toolEngine != nullptr) {
         m_toolEngine->cancelPending();
         if (m_loop != nullptr) m_loop->setToolEngine(nullptr);
+        delete m_execution;
+        m_execution = nullptr;
         delete m_compositeEngine;
         m_compositeEngine = nullptr;
         delete m_launcherTools;
@@ -595,6 +601,7 @@ void AgentController::selectSession(const QString &sessionId) {
     disableAutoSafe(QStringLiteral("切换会话"));  // i18n-ignore
     m_workflow.setSkill(usableSkill(m_session.meta.skill));
     m_taskLedger->onWorkflowReset();
+    if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
     m_lastContextPercent = 0;
     m_pendingCarryOver.clear();
     refreshSkillUi();
@@ -1534,6 +1541,7 @@ void AgentController::setLauncherHost(AgentLauncherHost *host) {
 }
 
 void AgentController::applySkillToLoop() {
+    if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
     config.profile = m_profile;
     config.apiKey = currentApiKey();
@@ -1552,6 +1560,7 @@ void AgentController::refreshSkillUi() {
     m_page->setSkills(options, m_workflow.skill().id);
     refreshReasoningUi();
     refreshAutoSafeUi();
+    refreshExecutionUi();
 }
 
 void AgentController::refreshReasoningUi() {
@@ -1587,6 +1596,7 @@ void AgentController::onSkillChosen(const QString &skillId) {
     if (m_workflow.skill().id == skill.id) return;
     disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
     m_workflow.setSkill(skill);
+    if (m_execution != nullptr) m_execution->beginIncident();  // 换模式也是新的一次处置
     m_taskLedger->onWorkflowReset();
     if (!m_session.meta.id.isEmpty()) {
         m_session.meta.skill = skill.id;
@@ -1673,6 +1683,16 @@ void AgentController::refreshAutoSafeUi() {
             .arg(tx.isEmpty() ? QCoreApplication::translate("AgentController", "等待事务")
                               : tx,
                  QString::number(m_autoSafe.launchesUsed())));
+}
+
+void AgentController::refreshExecutionUi() {
+    if (m_page == nullptr) return;
+    QString line = m_workflow.statusLine();
+    if (m_execution != nullptr) {
+        const QString phase = m_execution->statusLine();
+        line = line.isEmpty() ? phase : line + QStringLiteral(" · ") + phase;
+    }
+    m_page->setWorkflowStatus(line);
 }
 
 void AgentController::onSessionApproval() {

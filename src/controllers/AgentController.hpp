@@ -11,6 +11,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentExecutionController.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -187,6 +188,8 @@ private:
     /// 把当前模式的系统提示与工具闸同步给 Loop（切模式、换会话、发消息前都走它）。
     void applySkillToLoop();
     void refreshSkillUi();
+    /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
+    void refreshExecutionUi();
     /// 「思考强度」那颗胶囊：当前模型支持推理时才给 low/medium/high 三档。
     void refreshReasoningUi();
     AgentToolContext toolContext(QString *problem);
@@ -210,6 +213,8 @@ private:
     AgentAutoSafe::Authorizer m_autoSafe;
     bool m_autoSafeUserOn = false;
     AgentCompositeToolEngine *m_compositeEngine = nullptr;
+    /// 模型与工具之间那一层（状态机/校验/预算/去重/事务与证据）；Loop 直接接它。
+    AgentExecutionController *m_execution = nullptr;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;

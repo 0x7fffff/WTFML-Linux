@@ -218,6 +218,7 @@ set(HEADER_FILES
     src/agent/AgentRepairCases.hpp
     src/agent/AgentWinPath.hpp
     src/agent/AgentEgressPolicy.hpp
+    src/agent/AgentExecutionController.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
     src/agent/AgentInstanceLock.hpp
@@ -585,6 +586,7 @@ set(SOURCE_FILES
     src/agent/AgentRepairCases.cpp
     src/agent/AgentWinPath.cpp
     src/agent/AgentEgressPolicy.cpp
+    src/agent/AgentExecutionController.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp

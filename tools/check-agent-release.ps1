@@ -56,9 +56,10 @@ $endpointPatterns = @(
     '(?i)https?://[A-Za-z0-9.-]*example\.com',
     '(?i)api\.fake-'
 )
+# 厂商目录里 Ollama / LM Studio 的默认地址就是本机回环端口 —— 那是产品默认值，不是测试端点。
 $allowFileNames = @('AgentSecretStore.cpp', 'AgentSecretStore.hpp', 'SecretProtector.cpp',
                     'SecretProtector.hpp', 'OpenAiCompatibleClient.cpp', 'AgentProviderAdapters.cpp',
-                    'AgentSseParser.cpp')
+                    'AgentSseParser.cpp', 'AgentProviderCatalog.cpp')
 
 foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
     $lines = Get-Content -LiteralPath $file.FullName

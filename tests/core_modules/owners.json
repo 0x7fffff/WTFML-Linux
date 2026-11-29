@@ -145,6 +145,7 @@
   "AgentModTests.cpp": "agent",
   "AgentModBisectTests.cpp": "agent",
   "AgentAutoSafeTests.cpp": "agent",
+  "AgentExecutionControllerTests.cpp": "agent",
   "AgentPathLayoutTests.cpp": "agent",
   "DailyQuoteTests.cpp": "resources",
   "HomeGreetingTests.cpp": "resources"

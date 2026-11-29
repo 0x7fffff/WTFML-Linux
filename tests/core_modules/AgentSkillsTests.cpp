@@ -111,7 +111,8 @@ void runAgentSkillsTests() {
     check(mods.requiredTools.contains(QStringLiteral("mods.list")),
           "技能：模组维护必须先列清单");
     check(mods.promptId == QStringLiteral("mods"), "提示词：模组维护的资源 id");
-    check(mods.systemPrompt.contains(QStringLiteral("workflow.submitPlan")),
+    check(mods.systemPrompt.contains(QStringLiteral("repair.begin")) &&
+              mods.systemPrompt.contains(QStringLiteral("repair.finish")),
           "提示词：模组维护带修复协议");
 
     for (const AgentSkill &skill : skills) {
@@ -126,7 +127,7 @@ void runAgentSkillsTests() {
     {
         const AgentSkill crashV2 = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
         // 六类条款：执行优先、验证、回滚、证据、禁止猜测、审批边界。
-        check(crashV2.systemPrompt.contains(QStringLiteral("act directly")),
+        check(crashV2.systemPrompt.contains(QStringLiteral("Act directly")),
               "提示词 V2：崩溃急救写了执行优先", crashV2.id);
         check(crashV2.systemPrompt.contains(QStringLiteral("repair.verify")) ||
                   crashV2.systemPrompt.contains(QStringLiteral("verify")),
@@ -149,7 +150,7 @@ void runAgentSkillsTests() {
                   crashV2.systemPrompt.contains(QStringLiteral("needs_user")),
               "提示词 V2：崩溃急救写清五个报告状态");
         check(crashV2.systemPrompt.contains(
-                  QStringLiteral("whether a tool, permission, or external information is missing")),
+                  QStringLiteral("whether a tool, a permission, or external information is missing")),
               "提示词 V2：需要用户时说清缺什么");
         check(crashV2.systemPrompt.contains(QStringLiteral("mods.bisect")),
               "提示词 V2：崩溃急救指向二分工具");
@@ -227,8 +228,14 @@ void runAgentSkillsTests() {
         AgentPromptLibrary::compose(QStringLiteral("crash_rescue"), false, &composeProblem);
     check(withoutProtocol.ok() && composeProblem.isEmpty(),
           "提示词：组合技能不带协议");
-    check(!withoutProtocol.text.contains(QStringLiteral("workflow.submitPlan")),
-          "提示词：不带协议时不出现计划工具");
+    // 模式本体会说「计划里放 repair.begin、写操作带 workspaceId」；协议那一段补的是
+    // 事务/预算/阻塞/续跑这四条**行为规则**，不带协议时不该出现。
+    check(!withoutProtocol.text.contains(QStringLiteral("at most 1 active transaction")),
+          "提示词：不带协议时不出现事务唯一性规则");
+    check(!withoutProtocol.text.contains(QStringLiteral("audit summary")),
+          "提示词：不带协议时不出现 Auto-safe 审计规则");
+    check(!withoutProtocol.text.contains(QStringLiteral("non-retryable tool error")),
+          "提示词：不带协议时不出现硬错误封口规则");
     const AgentPrompt withProtocol =
         AgentPromptLibrary::compose(QStringLiteral("crash_rescue"), true, &composeProblem);
     check(withProtocol.ok() && composeProblem.isEmpty(),

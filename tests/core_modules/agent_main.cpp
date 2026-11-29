@@ -56,6 +56,7 @@ void runAgentLogIndexTests();
 void runAgentModTests();
 void runAgentModBisectTests();
 void runAgentAutoSafeTests();
+void runAgentExecutionControllerTests();
 void runAgentPathLayoutTests();
 
 
@@ -246,6 +247,7 @@ int main(int argc, char **argv) {
     runAgentModTests();
     runAgentModBisectTests();
     runAgentAutoSafeTests();
+    runAgentExecutionControllerTests();
     runAgentPathLayoutTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";

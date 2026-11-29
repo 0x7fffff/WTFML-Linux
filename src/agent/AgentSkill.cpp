@@ -40,7 +40,10 @@ QStringList readOnlyTools() {
             QStringLiteral("workflow.submitPlan"),
             QStringLiteral("workflow.finish"),
             QStringLiteral("repair.diff"),
-            QStringLiteral("repair.status")};
+            QStringLiteral("repair.status"),
+            // 执行控制器自己的两个工具：每个模式都能用（申请追加预算 / 上报阻塞）。
+            QStringLiteral("workflow.requestBudget"),
+            QStringLiteral("workflow.reportBlocked")};
 }
 
 /// 自由对话：Stage 1B/2/2A/3 的工具都能用，Stage 5 的修复工具（事务、启动测试、二分、
@@ -78,6 +81,8 @@ QStringList generalTools() {
             QStringLiteral("launcher.openPage"),
             QStringLiteral("web.fetch"),
             QStringLiteral("web.search"),
+            QStringLiteral("workflow.requestBudget"),
+            QStringLiteral("workflow.reportBlocked"),
             QStringLiteral("command.diagnose"),
             QStringLiteral("mcp__*")};
 }
@@ -132,7 +137,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     list.append(make(
         QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
         QCoreApplication::translate("AgentSkill", "对话及锁定实例内的受控文件与诊断工具，不含修复事务、测试启动与二分定位。"),
-        QStringLiteral("general"), false, generalTools(), false, false, {}, {}, 3));
+        QStringLiteral("general"), false, generalTools(), false, false, {}, {}, 4));
 
     list.append(make(
         QStringLiteral("inspection"), QCoreApplication::translate("AgentSkill", "实例诊断"),
@@ -140,7 +145,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("inspection"), false, readOnlyTools(), true, false,
         {QStringLiteral("diagnostics.startup")},
         QStringLiteral("At least one evidence item; severity-ranked findings and next steps; strictly read-only."),  // i18n-ignore
-        3));
+        4));
 
     list.append(make(
         QStringLiteral("crash-rescue"), QCoreApplication::translate("AgentSkill", "崩溃急救"),
@@ -148,7 +153,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, QStringList(readOnlyTools() + repairTools()), false,
          true, {QStringLiteral("diagnostics.crash")},
          QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-         6));
+         7));
 
     list.append(make(
         QStringLiteral("upgrade"), QCoreApplication::translate("AgentSkill", "版本升级 / 移植"),
@@ -157,7 +162,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringList(readOnlyTools() + QStringList{QStringLiteral("backup.create")}), false, true,
         {QStringLiteral("upgrade.inspect")},
         QStringLiteral("Compatibility verdict and risks provided; execution handed off to native wizard; backed by evidence."),  // i18n-ignore
-        3));
+        4));
 
     list.append(make(
         QStringLiteral("mods"), QCoreApplication::translate("AgentSkill", "模组维护"),
@@ -165,7 +170,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("mods"), true, QStringList(readOnlyTools() + repairTools()), false, true,
          {QStringLiteral("mods.list")},
          QStringLiteral("Mod inventory backed by evidence; outcomes for every change; uncertainties explicitly noted."),  // i18n-ignore
-         7));
+         8));
 
     return list;
 }
