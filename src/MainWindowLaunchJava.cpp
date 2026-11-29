@@ -124,11 +124,14 @@ void MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaS
     // 谁也说不清的数字。对话框那边是同一件事的另一半 —— 自动档下那两行整行
     // 禁用，点确定时也不把它们写进 meta。
     if (!override.autoMemory.has_value()) {
-        // 自动这一档来自**全局**：refreshSuggestedMemory() 会按当前系统内存
-        // 重算并更新全局那份值（落盘由设置页 / 下次 save() 负责）。
+        // 自动这一档来自**全局**：先刷新全局那份基础值（设置页显示它），但**这次启动**
+        // 还要按这个实例启用的模组数再抬一档。否则全局自动档下，200 个模组的整合包
+        // 和原版会拿到同一个 Xmx —— 这正是自动档"不认整合包规模"的那条。
         m_javaSettings->refreshSuggestedMemory();
-        io.xmx = m_javaSettings->xmx();
-        io.xms = m_javaSettings->xms();
+        const SystemMemory::Usage usage = SystemMemory::read();
+        io.xmx = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb,
+                                                  instanceModCount(versionId));
+        io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
         return;
     }
 
