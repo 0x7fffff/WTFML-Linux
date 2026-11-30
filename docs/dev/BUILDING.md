@@ -4,7 +4,7 @@
 
 ## 构建
 
-需要 **Qt 6.10 + MinGW 13.1**。动态那份（开发用）：
+需要 **Qt 6.10 + MinGW 13.1**。两台开发机的 Qt 安装根不一样，“两台机器的 Qt 布局”一节有对照表；下面的命令按 `D:/Qt` 那一种写。动态那份（开发用）：
 
 ```bash
 cmake -S . -B build -G "MinGW Makefiles" \
@@ -13,6 +13,19 @@ cmake -S . -B build -G "MinGW Makefiles" \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
+
+### 两台机器的 Qt 布局
+
+Qt 6.10.1 的安装根在两台机器上不一样，两种都得能编：
+
+| Qt 根 | Qt 前缀 | MinGW |
+| --- | --- | --- |
+| `D:/Qt` | `D:/Qt/6.10.1/mingw_64` | `D:/Qt/Tools/mingw1310_64/bin` |
+| `D:/Qt/Qt` | `D:/Qt/Qt/6.10.1/mingw_64` | `D:/Qt/Qt/Tools/mingw1310_64/bin` |
+
+`tools/*.ps1` 自己探：先看环境变量 `WTFML_QT_ROOT`（设了但不完整会直接报错，不悄悄退回探测），没设就依次试 `D:/Qt`、`D:/Qt/Qt`，选第一个编译器和 Qt 前缀都在的。规则只有一份，在 [tools/qt-layout.ps1](../../tools/qt-layout.ps1)；各脚本共用，别在脚本里再写死路径。
+
+新建构建目录时，`test.ps1` / `dev-build.ps1` 会把探到的两个路径以 `-DCMAKE_CXX_COMPILER` / `-DCMAKE_PREFIX_PATH` 传给 `cmake --preset`（命令行优先于预设；`CMakePresets.json` 里写的是 `D:/Qt` 那一种）。手动跑 cmake 就按上表换成自己机器的路径，或者设 `WTFML_QT_ROOT` 交给脚本。
 
 产物 `build/WTFMinecraftLauncher.exe`。它是 **GUI 子系统**（跑起来不弹控制台），所以要
 Qt 的 dll 在 `PATH` 上。
@@ -28,7 +41,7 @@ Qt 的 dll 在 `PATH` 上。
 CMakeLists 一个字都不用改：
 
 ```powershell
-$env:PATH = 'D:\Qt\Qt\Tools\mingw1310_64\bin;D:\Qt\wtfml-tools\ninja;D:\Qt\Qt\Tools\CMake_64\bin;C:\Windows\system32;C:\Windows'
+$env:PATH = 'D:\Qt\Tools\mingw1310_64\bin;D:\Qt\wtfml-tools\ninja;D:\Qt\Tools\CMake_64\bin;C:\Windows\system32;C:\Windows'
 cmake -S . -B build/static-release -G Ninja `
       -DCMAKE_BUILD_TYPE=Release `
       -DCMAKE_PREFIX_PATH=D:/Qt/static-6.10.1-mingw13/install `
@@ -39,14 +52,15 @@ cmake --build build/static-release --target WTFMinecraftLauncher -j 8
 静态 Qt 是 `D:/Qt/static-6.10.1-mingw13/install`：qtbase 6.10.1，用开发同一套 MinGW 13.1
 编（`-static -static-runtime`，TLS 走 schannel），配置脚本与踩过的坑在
 `D:/Qt/static-6.10.1-mingw13/README.txt`。窗口、图片格式、TLS 这些插件由 Qt 的 CMake
-自动链进来，不用写 `Q_IMPORT_PLUGIN`。
+自动链进来，不用写 `Q_IMPORT_PLUGIN`。这一段 PATH 与静态 Qt 的路径按 `D:/Qt` 那一种布局写，换机器时按上表把根目录换掉。
 
 ★ **PATH 先按上面那行重写**：只留 MinGW 13.1、ninja、CMake 和系统目录。混进 Git / MSYS
 的 `mingw64/bin` 或 `sh.exe`，CMake 会挑错编译器。编译器也显式指定，不靠 PATH 的运气。
 
 **英文翻译在构建时生成**：`assets/i18n/wtfml_en.ts` 由 `lrelease` 编成 `wtfml_en.qm`、
 再编进 exe 的资源（路径 `:/i18n/wtfml_en.qm`）。有 Qt6LinguistTools 就用它的 `lrelease`；
-静态 Qt 只编了 qtbase、没有那一包，默认到 `D:/Qt/6.10.1/mingw_64/bin` 找动态 Qt 那份，
+静态 Qt 只编了 qtbase、没有那一包，默认到当前 Qt 的 bin、`QTDIR`、以及两种布局的动态 Qt
+bin（`D:/Qt/6.10.1/mingw_64/bin` 与 `D:/Qt/Qt/6.10.1/mingw_64/bin`）里找，
 找不到就 `-DWTFML_LRELEASE=<lrelease.exe>` 指一个。两个都找不到时**配置阶段直接失败**，
 只有显式 `-DWTFML_I18N=OFF` 才跳过（那一份 exe 没有英文界面）。改文案与刷新 .ts 的流程见
 [I18N.md](I18N.md)。

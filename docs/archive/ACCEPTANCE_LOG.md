@@ -382,3 +382,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-30｜无损压缩两套内嵌文楷资源｜相对已有发布副本减少 1,478,144 字节，Windows 隔离启动通过，主窗口截图一致｜保留原始 TTF 和两套字重。
 
 2026-11-30｜试验只读整合包更新预览｜从实例菜单进入预览的主窗口验收未通过，已回退功能及测试改动｜实验版 EXE 已移出发布副本目录。
+2026-11-30｜Qt 布局改为脚本现探，两台开发机的 `D:/Qt` 与 `D:/Qt/Qt` 都能从零配置｜`tools/qt-layout.ps1` 统一探测（`WTFML_QT_ROOT` 优先，其次 `D:/Qt`、`D:/Qt/Qt`）；`test.ps1` / `dev-build.ps1` 新建构建目录时显式传 `-DCMAKE_CXX_COMPILER` / `-DCMAKE_PREFIX_PATH`，`dev-run` / `i18n-update` / `perf-build` / `perf-startup` / `symbolize-stalls` / `defocus-glass` / `network_diag` 共用同一函数。两种布局各删一个构建目录重配：`wtfml.test-runner` 等 4 项通过（43 s / 41 s）；`dev-build.ps1` 从零构建产品成功（205.7 s）；`network_diag/build.ps1` 配置并构建成功；`dev-run.ps1` 两种布局的 PATH 与 `QT_PLUGIN_PATH` 正确；仓库四项检查 PASS｜第二套布局用指向本机 Qt 的目录联接 + `WTFML_QT_ROOT` 模拟（本机没有 `D:/Qt/Qt`），B 布局真机未实测。

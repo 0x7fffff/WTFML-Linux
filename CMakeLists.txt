@@ -46,9 +46,9 @@ if(WTFML_I18N)
             endif()
             find_program(_wtfml_lrelease_found NAMES lrelease lrelease.exe
                 HINTS "${_wtfml_qt_bin}" "${QT6_INSTALL_PREFIX}/bin" "$ENV{QTDIR}/bin"
-                # 兜底位置只列**这台开发机实际有**的那一处；换机器用 -DWTFML_LRELEASE=<路径>
-                # 或者把 Qt 的 bin 放进 PATH（find_program 先看 HINTS 再看 PATHS）。
-                PATHS "D:/Qt/6.10.1/mingw_64/bin")
+                # 兜底位置：两台开发机的 Qt 布局不同（D:/Qt 与 D:/Qt/Qt），两处都列上；
+                # 都对不上就用 -DWTFML_LRELEASE=<路径> 或把 Qt 的 bin 放进 PATH。
+                PATHS "D:/Qt/6.10.1/mingw_64/bin" "D:/Qt/Qt/6.10.1/mingw_64/bin")
             if(_wtfml_lrelease_found)
                 set(_wtfml_lrelease "${_wtfml_lrelease_found}")
             endif()

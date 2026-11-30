@@ -199,8 +199,10 @@ $outDir = [IO.Path]::GetFullPath($Out, $repo)
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 $buildDir = Split-Path $exePath -Parent
-$qtPrefix = 'D:/Qt/6.10.1/mingw_64'
-$mingwBin = 'D:/Qt/Tools/mingw1310_64/bin'
+# Qt / MinGW 路径：优先读构建缓存；缺的按本机布局现探（两台机器分别是 D:/Qt 与 D:/Qt/Qt）。
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
+$qtPrefix = ''
+$mingwBin = ''
 $cachePath = Join-Path $buildDir 'CMakeCache.txt'
 if (Test-Path -LiteralPath $cachePath) {
     $cache = @{}
@@ -210,6 +212,11 @@ if (Test-Path -LiteralPath $cachePath) {
     if ($cache['CMAKE_PREFIX_PATH']) { $qtPrefix = ($cache['CMAKE_PREFIX_PATH'] -split ';')[0] }
     elseif ($cache['Qt6Core_DIR']) { $qtPrefix = [IO.Path]::GetFullPath((Join-Path $cache['Qt6Core_DIR'] '../../..')) }
     if ($cache['CMAKE_CXX_COMPILER']) { $mingwBin = Split-Path -Parent $cache['CMAKE_CXX_COMPILER'] }
+}
+if (-not $qtPrefix -or -not $mingwBin) {
+    $qt = Get-WtfmlQtLayout
+    if (-not $qtPrefix) { $qtPrefix = $qt.QtPrefix }
+    if (-not $mingwBin) { $mingwBin = $qt.MinGwBin }
 }
 
 $themeKey = 'HKCU:\Software\WTFML\WTFML\Theme'

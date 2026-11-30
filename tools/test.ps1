@@ -118,6 +118,7 @@ try {
     $ctest = (Get-Command ctest -ErrorAction Stop).Source
     . (Join-Path $PSScriptRoot 'test-impact.ps1')
     . (Join-Path $PSScriptRoot 'test-build-plan.ps1')
+    . (Join-Path $PSScriptRoot 'qt-layout.ps1')
     $explicitModules = -not [string]::IsNullOrWhiteSpace($Modules)
     $impact = $null
     if ($Suite -eq 'affected' -and -not $explicitModules) {
@@ -165,7 +166,20 @@ try {
         $compact = Get-CompactTestRunnerMode $RunnerMode $Suite ($moduleTests.Count -gt 0)
         $runnerOption = "-DWTFML_COMPACT_TEST_RUNNERS=$compact"
         if (-not (Test-Path -LiteralPath (Join-Path $build 'CMakeCache.txt'))) {
-            Invoke-Stage 'configure' $cmake @('--preset', $ConfigurePreset, '-B', $build, $runnerOption) $BuildTimeoutSeconds
+            # 本机那三套预设里写的是其中一种 Qt 布局（D:/Qt）；另一台机器是 D:/Qt/Qt。
+            # 新建的工作树 / 删掉重建的构建目录走到这里时，编译器和 Qt 前缀都不在预设写的
+            # 位置上，所以在命令行上把现探到的路径显式传进去（-D 优先于 preset 的 cacheVariables）。
+            # CI 用 ci-verification（工具链取自 PATH），不参与探测。
+            $configureArgs = @('--preset', $ConfigurePreset, '-B', $build, $runnerOption)
+            if ($ConfigurePreset -in @('verification', 'dev-debug', 'release')) {
+                $qt = Get-WtfmlQtLayout
+                Write-Host "Qt 根：$($qt.Root)"
+                $configureArgs += (Get-WtfmlQtConfigureArgs $qt)
+                # 跑测试也要 Qt 的 DLL 和插件：把它们前置进本进程的 PATH（子进程继承）。
+                $env:PATH = (@($qt.QtBin, $qt.MinGwBin, $env:PATH) -join ';')
+                if (-not $env:QT_PLUGIN_PATH) { $env:QT_PLUGIN_PATH = $qt.Plugins }
+            }
+            Invoke-Stage 'configure' $cmake $configureArgs $BuildTimeoutSeconds
         }
         # CTest is the source of truth for selection, including future registered tests.
         Invoke-Stage 'refresh-test-graph' $cmake @('-S', $repo, '-B', $build, $runnerOption) $BuildTimeoutSeconds

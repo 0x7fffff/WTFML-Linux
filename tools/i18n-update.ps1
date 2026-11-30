@@ -11,7 +11,8 @@
     脚本在它之后折回仓库的格式，这样刷新只留下条目本身的增删，不会出现几万行格式差异。
 
     找不到 lupdate 时按顺序试：-Lupdate 参数、Qt6LinguistTools 的 lupdate（若在 PATH 里）、
-    本机那份动态 Qt 的 bin（静态 Qt 只编了 qtbase，里面没有 lupdate）。
+    按本机 Qt 布局现探的那份动态 Qt 的 bin（静态 Qt 只编了 qtbase，里面没有 lupdate）。
+    布局探测见 tools/qt-layout.ps1（D:/Qt 与 D:/Qt/Qt 两种都认，WTFML_QT_ROOT 可指定）。
 
 .PARAMETER Lupdate
     lupdate.exe 的完整路径。
@@ -32,6 +33,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = Split-Path $PSScriptRoot -Parent }
 $RepoRoot = [IO.Path]::GetFullPath($RepoRoot)
+# Qt 装在哪由探测器说（见 tools/qt-layout.ps1）；这里不再写死某一个布局。
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
 
 $textTags = 'source|translation|comment|numerusform'
 
@@ -137,7 +140,13 @@ if (-not $Lupdate) {
         $found = Get-Command $name -ErrorAction SilentlyContinue
         if ($found) { $candidates.Add($found.Source) }
     }
-    $candidates.Add('D:/Qt/6.10.1/mingw_64/bin/lupdate.exe')
+    # 本机动态 Qt 的 lupdate：按本机布局现探（两台机器分别是 D:/Qt 与 D:/Qt/Qt）。
+    # 探不到不算错 —— 上面 PATH 那一份还能兜住；下面那句会给 -Lupdate 的指引。
+    try {
+        $candidates.Add((Get-WtfmlQtLayout).Lupdate)
+    } catch {
+        Write-Verbose "未能探测本机 Qt 布局：$($_.Exception.Message)"
+    }
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { $Lupdate = $candidate; break }
     }

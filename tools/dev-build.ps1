@@ -37,11 +37,11 @@ $target = 'WTFMinecraftLauncher'
 if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [Environment]::ProcessorCount - 2) }
 
 $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
-if (-not $cmake) { throw '找不到 cmake。把 Qt 自带的 CMake（D:/Qt/Tools/CMake_64/bin）加进 PATH 再试。' }
+if (-not $cmake) { throw '找不到 cmake。把 Qt 自带的 CMake 加进 PATH 再试（两种布局的探测见 docs/dev/BUILDING.md）。' }
 
-# ---- Qt / MinGW 路径：优先进已有的构建缓存，其次用本机默认 ----
-$defaultQt = 'D:/Qt/6.10.1/mingw_64'
-$defaultMinGw = 'D:/Qt/Tools/mingw1310_64/bin'
+# ---- Qt / MinGW 路径：优先进已有的构建缓存，其次现探本机布局 ----
+# 探测规则只在 tools/qt-layout.ps1 里（两台开发机的布局不同：D:/Qt 与 D:/Qt/Qt）。
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
 $cachePath = Join-Path $build 'CMakeCache.txt'
 $qtPrefix = ''
 $minGwBin = ''
@@ -56,9 +56,13 @@ if (Test-Path -LiteralPath $cachePath) {
         else { '' }
     if ($cache['CMAKE_CXX_COMPILER']) { $minGwBin = Split-Path -Parent $cache['CMAKE_CXX_COMPILER'] }
 }
-if (-not $qtPrefix) { $qtPrefix = $defaultQt }
-if (-not $minGwBin) { $minGwBin = $defaultMinGw }
+if (-not $qtPrefix -or -not $minGwBin) {
+    $qt = Get-WtfmlQtLayout
+    if (-not $qtPrefix) { $qtPrefix = $qt.QtPrefix }
+    if (-not $minGwBin) { $minGwBin = $qt.MinGwBin }
+}
 $qtBin = Join-Path $qtPrefix 'bin'
+$compiler = Join-Path $minGwBin 'g++.exe'
 
 # ---- 测试在跑就别编：抢 CPU，还可能踩同一个 build 目录 ----
 if (-not $DryRun -and -not $Force) {
@@ -78,7 +82,9 @@ $env:QT_PLUGIN_PATH = Join-Path $qtPrefix 'plugins'
 # 'Makefile'"，看着像环境坏了。
 $needConfigure = -not (Test-Path -LiteralPath $cachePath) -or
     -not (Test-Path -LiteralPath (Join-Path $build 'Makefile'))
-$configureArgs = @('--preset', 'verification', '-B', $build, '-DWTFML_BUILD_NETWORK_DIAG=ON')
+# 配置时把编译器与 Qt 前缀显式传进去：preset 里写死的是另一台机器的布局（命令行 -D 优先）。
+$configureArgs = @('--preset', 'verification', '-B', $build, '-DWTFML_BUILD_NETWORK_DIAG=ON',
+    "-DCMAKE_CXX_COMPILER=$compiler", "-DCMAKE_PREFIX_PATH=$qtPrefix")
 $cmdArgs = @('--build', $build, '--target', $target, '--parallel', $Jobs)
 if ($needConfigure) {
     Write-Host "先配置（$build 还没配置过）："
