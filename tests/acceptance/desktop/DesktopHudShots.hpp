@@ -19,6 +19,11 @@
 #include "Theme.hpp"
 #include "TitleBar.hpp"
 #include "VersionIcons.hpp"
+#include "agent/AgentModelClient.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentController.hpp"
+#include "controllers/PlayAfterInstall.hpp"
+#include "tasks/TaskManager.hpp"
 
 #include <QAbstractItemView>
 #include <QClipboard>
@@ -26,6 +31,8 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -34,6 +41,36 @@
 #include <QTimer>
 
 namespace HudShots {
+
+/// B7 样张用的假模型：流出 `reply`；`hold` 时停在半路不收尾（给「停止」用）。
+class B7Model final : public AgentModelClient {
+public:
+    using AgentModelClient::AgentModelClient;
+    void start(const Agent::ModelRequest &request) override {
+        QTimer::singleShot(200, this, [this, request, text = reply, held = hold] {
+            emit textDelta(request.requestId, text);
+            if (held) return;
+            Agent::ModelReply done;
+            done.message.role = Agent::Role::Assistant;
+            done.message.content = text;
+            done.message.status = Agent::MessageStatus::Complete;
+            emit finished(request.requestId, done);
+        });
+    }
+    void cancel(const QString &) override {}
+    void testConnection(const Agent::ModelRequest &) override {}
+    QString reply;
+    bool hold = false;
+};
+
+/// 在真 HUD 的输入框里打一句回车（走 HudWindow 自己的提交路径）。
+inline void submitOnHud(HudWindow *hud, const QString &text) {
+    auto *input = hud->findChild<QLineEdit *>(QStringLiteral("hudInput"));
+    if (input == nullptr) return;
+    input->setText(text);
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(input, &press);
+}
 
 inline QList<HudWindow::Instance> demoInstances() {
     const auto row = [](const QString &id, const QString &title, const QString &subtitle) {
@@ -322,7 +359,62 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         {700, [=, &window]() { grabGlobal(screen->geometry(), QStringLiteral("tray-menu-fullscreen"));
                                if (QSystemTrayIcon *tray = window.trayIcon())
                                    if (QMenu *menu = tray->contextMenu()) menu->hide();
-                               cover->hide(); }},
+                               cover->hide();
+                               // ---- B7：真 HUD + 真控制器（假模型）+ 真任务账本，深色、风景底 ----
+                               QPalette pal = desk->palette();
+                               pal.setBrush(QPalette::Window, QBrush(QPixmap(QStringLiteral(":/assets/scenes/ocean.jpg"))
+                                                                         .scaled(avail.size(), Qt::KeepAspectRatioByExpanding,
+                                                                                 Qt::SmoothTransformation)));
+                               desk->setPalette(pal);
+                               desk->setGeometry(avail); desk->show();
+                               AgentController *agent = window.agentController();
+                               auto *model = new B7Model(&window);
+                               model->setObjectName(QStringLiteral("b7Model"));
+                               model->reply = QStringLiteral("好的，我先找一下机械动力的整合包。");
+                               model->hold = true;
+                               agent->setModelClientForTest(model);
+                               AgentProviderProfile profile;
+                               profile.id = QStringLiteral("shot");
+                               profile.name = QStringLiteral("示例服务");
+                               profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+                               profile.model = QStringLiteral("example-model");
+                               agent->applyProfileForTest(profile, QStringLiteral("sk-example"));
+                               HudWindow *real = window.hudWindow();
+                               real->raise(); real->activateWindow();
+                               submitOnHud(real, QStringLiteral("想玩机械动力，整合包那种")); }},
+        {900, [=, &window]() { emit window.agentController()->hudToolStatus(QStringLiteral("搜索整合包")); }},
+        {500, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-tool"));
+                               if (auto *play = window.hudWindow()->findChild<QAbstractButton *>(QStringLiteral("hudPlay")))
+                                   play->click(); }},
+        {600, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-stop-notice"));
+                               if (auto *model = window.findChild<B7Model *>(QStringLiteral("b7Model"))) {
+                                   model->hold = false;
+                                   model->reply = QStringLiteral("好的，安装前请确认：");
+                               }
+                               submitOnHud(window.hudWindow(), QStringLiteral("就装飞升之上")); }},
+        {900, [=, &window]() { emit window.agentController()->hudApproval(playCard); }},
+        {600, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-confirm"));
+                               // 「安装并启动」：之后的进度从任务账本经 PlayAfterInstall 来。
+                               window.hudWindow()->conversation()->answerApproval(true);
+                               auto *activity = window.findChild<ActivityCenterController *>();
+                               auto *after = window.findChild<PlayAfterInstall *>();
+                               if (activity == nullptr || after == nullptr) return;
+                               Tasks::TaskManager *tasks = activity->tasks();
+                               const Tasks::TaskId id = tasks->begin(
+                                   Tasks::TaskKind::Install, QStringLiteral("安装 %1").arg(packName), packName,
+                                   {Tasks::TaskStep{QStringLiteral("下载整合包"), Tasks::TaskStepState::Done, QString()},
+                                    Tasks::TaskStep{QStringLiteral("下载模组"), Tasks::TaskStepState::Running, QString()}});
+                               after->watch(id, packName);
+                               tasks->setProgress(id, 42, 100);
+                               window.setProperty("b7InstallTask", QVariant::fromValue(id)); }},
+        {600, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-install-progress"));
+                               // 装完那一刻 PlayAfterInstall 发的那一发（真装完会去启动一个不存在的实例，这里只发信号）。
+                               if (auto *after = window.findChild<PlayAfterInstall *>())
+                                   emit after->launchProgress(packName, QStringLiteral("检查启动文件"), 50); }},
+        {600, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-launching"));
+                               if (auto *activity = window.findChild<ActivityCenterController *>())
+                                   activity->tasks()->cancel(window.property("b7InstallTask").value<Tasks::TaskId>());
+                               desk->hide(); }},
     };
     auto *at = new int(0);
     auto *next = new std::function<void()>;
