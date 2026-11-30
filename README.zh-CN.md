@@ -89,6 +89,17 @@
 - 文档索引：[docs/README.md](docs/README.md)
 - 仓库规则（目录布局、文档、提交）：[AGENTS.md](AGENTS.md)
 
+## <img src="assets/readme/h-contributors.svg" alt="贡献者" height="40">
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/mydosu"><img src="https://github.com/mydosu.png?size=160" width="80" alt="mydosu"><br><sub><b>mydosu</b></sub></a></td>
+    <td align="center"><a href="https://github.com/0x7fffff"><img src="https://github.com/0x7fffff.png?size=160" width="80" alt="0x7fffff"><br><sub><b>0x7fffff</b></sub></a></td>
+  </tr>
+</table>
+</div>
+
 ## <img src="assets/readme/h-license.svg" alt="许可" height="40">
 
 WTFML 以 [GNU GPL v3](LICENSE) 发布。界面里的 Dancing Script 与霞鹜文楷遵循 SIL Open Font License；三套主题的风景照来自 Wikimedia Commons，作者与许可见 [assets/scenes/README.md](assets/scenes/README.md)。
