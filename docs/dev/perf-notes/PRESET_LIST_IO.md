@@ -84,7 +84,7 @@ ctest --test-dir build/verification-mingw13 -R core-presets --output-on-failure
 ```powershell
 # 1) 编探针
 cmake -S . -B build/tmp-wtfml-probe -G "MinGW Makefiles" `
-  -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe `
+  -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe `
   -DCMAKE_BUILD_TYPE=Release -DWTFML_PERF_PROBE=ON -DWTFML_BUILD_TESTS=OFF
 cmake --build build/tmp-wtfml-probe --target WTFMinecraftLauncher -j 8
 

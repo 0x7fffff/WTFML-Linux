@@ -41,8 +41,8 @@ if (-not (Test-Path -LiteralPath $exe)) {
 }
 
 # ---- Qt / MinGW 路径：优先读构建缓存，缓存里一般只有 Qt6Core_DIR ----
-$defaultQt = 'D:/Qt/Qt/6.10.1/mingw_64'
-$defaultMinGw = 'D:/Qt/Qt/Tools/mingw1310_64/bin'
+$defaultQt = 'D:/Qt/6.10.1/mingw_64'
+$defaultMinGw = 'D:/Qt/Tools/mingw1310_64/bin'
 $cachePath = Join-Path $build 'CMakeCache.txt'
 if (-not $QtPrefix -or -not $MinGwBin) {
     $cache = @{}

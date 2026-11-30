@@ -8,8 +8,8 @@
 
 ```bash
 cmake -S . -B build -G "MinGW Makefiles" \
-      -DCMAKE_PREFIX_PATH=D:/Qt/Qt/6.10.1/mingw_64 \
-      -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe \
+      -DCMAKE_PREFIX_PATH=D:/Qt/6.10.1/mingw_64 \
+      -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
@@ -32,7 +32,7 @@ $env:PATH = 'D:\Qt\Qt\Tools\mingw1310_64\bin;D:\Qt\wtfml-tools\ninja;D:\Qt\Qt\To
 cmake -S . -B build/static-release -G Ninja `
       -DCMAKE_BUILD_TYPE=Release `
       -DCMAKE_PREFIX_PATH=D:/Qt/static-6.10.1-mingw13/install `
-      -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe
+      -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe
 cmake --build build/static-release --target WTFMinecraftLauncher -j 8
 ```
 
@@ -46,7 +46,7 @@ cmake --build build/static-release --target WTFMinecraftLauncher -j 8
 
 **英文翻译在构建时生成**：`assets/i18n/wtfml_en.ts` 由 `lrelease` 编成 `wtfml_en.qm`、
 再编进 exe 的资源（路径 `:/i18n/wtfml_en.qm`）。有 Qt6LinguistTools 就用它的 `lrelease`；
-静态 Qt 只编了 qtbase、没有那一包，默认到 `D:/Qt/Qt/6.10.1/mingw_64/bin` 找动态 Qt 那份，
+静态 Qt 只编了 qtbase、没有那一包，默认到 `D:/Qt/6.10.1/mingw_64/bin` 找动态 Qt 那份，
 找不到就 `-DWTFML_LRELEASE=<lrelease.exe>` 指一个。两个都找不到时**配置阶段直接失败**，
 只有显式 `-DWTFML_I18N=OFF` 才跳过（那一份 exe 没有英文界面）。改文案与刷新 .ts 的流程见
 [I18N.md](I18N.md)。

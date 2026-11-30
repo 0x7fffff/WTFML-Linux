@@ -69,7 +69,7 @@ param(
     # 跑完整个删掉；设置 / 游戏目录 / 智能体数据都在这一份里。
     [string]$Sandbox,
     [string]$ReportDir,
-    [string]$QtBin = 'D:/Qt/Qt/6.10.1/mingw_64',
+    [string]$QtBin = 'D:/Qt/6.10.1/mingw_64',
     [switch]$KeepSandbox
 )
 

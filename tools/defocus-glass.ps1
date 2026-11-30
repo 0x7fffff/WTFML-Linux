@@ -199,8 +199,8 @@ $outDir = [IO.Path]::GetFullPath($Out, $repo)
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
 $buildDir = Split-Path $exePath -Parent
-$qtPrefix = 'D:/Qt/Qt/6.10.1/mingw_64'
-$mingwBin = 'D:/Qt/Qt/Tools/mingw1310_64/bin'
+$qtPrefix = 'D:/Qt/6.10.1/mingw_64'
+$mingwBin = 'D:/Qt/Tools/mingw1310_64/bin'
 $cachePath = Join-Path $buildDir 'CMakeCache.txt'
 if (Test-Path -LiteralPath $cachePath) {
     $cache = @{}

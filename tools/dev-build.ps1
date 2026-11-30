@@ -37,11 +37,11 @@ $target = 'WTFMinecraftLauncher'
 if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [Environment]::ProcessorCount - 2) }
 
 $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
-if (-not $cmake) { throw '找不到 cmake。把 Qt 自带的 CMake（D:/Qt/Qt/Tools/CMake_64/bin）加进 PATH 再试。' }
+if (-not $cmake) { throw '找不到 cmake。把 Qt 自带的 CMake（D:/Qt/Tools/CMake_64/bin）加进 PATH 再试。' }
 
 # ---- Qt / MinGW 路径：优先进已有的构建缓存，其次用本机默认 ----
-$defaultQt = 'D:/Qt/Qt/6.10.1/mingw_64'
-$defaultMinGw = 'D:/Qt/Qt/Tools/mingw1310_64/bin'
+$defaultQt = 'D:/Qt/6.10.1/mingw_64'
+$defaultMinGw = 'D:/Qt/Tools/mingw1310_64/bin'
 $cachePath = Join-Path $build 'CMakeCache.txt'
 $qtPrefix = ''
 $minGwBin = ''
@@ -73,7 +73,11 @@ if (-not $DryRun -and -not $Force) {
 $env:PATH = (@($qtBin, $minGwBin, $env:PATH) -join ';')
 $env:QT_PLUGIN_PATH = Join-Path $qtPrefix 'plugins'
 
-$needConfigure = -not (Test-Path -LiteralPath $cachePath)
+# 缓存和 Makefile 都得在才算配置过。只判 CMakeCache.txt 会踩一个坑：构建被中断/超时杀掉时
+# 目录里可能只剩缓存、Makefile 没了，于是这里跳过配置直接 make，报 "No rule to make target
+# 'Makefile'"，看着像环境坏了。
+$needConfigure = -not (Test-Path -LiteralPath $cachePath) -or
+    -not (Test-Path -LiteralPath (Join-Path $build 'Makefile'))
 $configureArgs = @('--preset', 'verification', '-B', $build, '-DWTFML_BUILD_NETWORK_DIAG=ON')
 $cmdArgs = @('--build', $build, '--target', $target, '--parallel', $Jobs)
 if ($needConfigure) {

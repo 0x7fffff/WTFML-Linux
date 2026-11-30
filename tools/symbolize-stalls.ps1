@@ -27,7 +27,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProbeJson,
     [string]$Exe = '',
-    [string]$Addr2Line = 'D:/Qt/Qt/Tools/mingw1310_64/bin/addr2line.exe'
+    [string]$Addr2Line = 'D:/Qt/Tools/mingw1310_64/bin/addr2line.exe'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

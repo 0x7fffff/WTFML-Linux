@@ -24,10 +24,10 @@ def main():
     report.mkdir(exist_ok=False)
     deadline = time.monotonic()+args.timeout
     env = dict(os.environ)
-    env['PATH'] = ';'.join(('D:/Qt/Qt/Tools/CMake_64/bin', 'D:/Qt/Qt/Tools/mingw1310_64/bin',
-                           'D:/Qt/Qt/6.10.1/mingw_64/bin', env.get('PATH','')))
+    env['PATH'] = ';'.join(('D:/Qt/Tools/CMake_64/bin', 'D:/Qt/Tools/mingw1310_64/bin',
+                           'D:/Qt/6.10.1/mingw_64/bin', env.get('PATH','')))
     exe = 'build/verification-mingw13/tests/verify_instances.exe'
-    qt = 'D:/Qt/Qt/6.10.1/mingw_64/bin'
+    qt = 'D:/Qt/6.10.1/mingw_64/bin'
     python = os.sys.executable
     stages, evidence = [], []
     def stage(name, command, limit):

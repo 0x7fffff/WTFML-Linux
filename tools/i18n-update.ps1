@@ -137,7 +137,7 @@ if (-not $Lupdate) {
         $found = Get-Command $name -ErrorAction SilentlyContinue
         if ($found) { $candidates.Add($found.Source) }
     }
-    $candidates.Add('D:/Qt/Qt/6.10.1/mingw_64/bin/lupdate.exe')
+    $candidates.Add('D:/Qt/6.10.1/mingw_64/bin/lupdate.exe')
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { $Lupdate = $candidate; break }
     }

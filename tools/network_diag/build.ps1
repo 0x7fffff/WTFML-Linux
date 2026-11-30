@@ -18,5 +18,5 @@ function Invoke-BoundedCMake([string[]]$Arguments, [string]$Phase, [int]$Limit) 
     Get-Content -LiteralPath $taskErr -Tail 24
     if ($taskRun.ExitCode -ne 0) { throw "$Phase failed ($($taskRun.ExitCode))." }
 }
-Invoke-BoundedCMake @('-S', ('"' + $taskRepo + '"'), '-B', ('"' + $taskBuild + '"'), '-G', '"MinGW Makefiles"', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_PREFIX_PATH=D:/Qt/Qt/6.10.1/mingw_64', '-DWTFML_BUILD_TESTS=ON', '-DWTFML_BUILD_NETWORK_DIAG=ON') 'configure' 180
+Invoke-BoundedCMake @('-S', ('"' + $taskRepo + '"'), '-B', ('"' + $taskBuild + '"'), '-G', '"MinGW Makefiles"', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_PREFIX_PATH=D:/Qt/6.10.1/mingw_64', '-DWTFML_BUILD_TESTS=ON', '-DWTFML_BUILD_NETWORK_DIAG=ON') 'configure' 180
 Invoke-BoundedCMake @('--build', ('"' + $taskBuild + '"'), '--target', 'WTFMLNetworkDiag', '-j', '4') 'build' 600

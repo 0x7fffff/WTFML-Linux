@@ -375,3 +375,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-30｜修正综合预设类别、实例选择排序和筛选，优先读取模组 JAR 图标｜`wtfml.preset-install` 通过，覆盖详情页眉、收藏与启动排序、模组与数据包兼容筛选、占位图和分批换图、从文件添加文案｜分类筛选按类别键匹配，列表预读详情时延后创建概览编辑器。
 
 2026-11-30｜补齐预设模组的 CurseForge 识别与名称缓存，调整实例选择搜索框｜`wtfml.preset-install`、`wtfml.popups`、`wtfml.popups-scale` 通过，覆盖查询中状态、指纹命中、未匹配状态及不保存即重开时读回名称｜平台使用本机模拟接口，搜索框高度在默认和缩放环境均通过。
+2026-11-30｜修正 CMakePresets 与脚本里写错的 Qt/MinGW 路径｜三套 preset（dev-debug / release / verification）各自独立配置成功，`dev-build.ps1` 在 Makefile 丢失时能自动重新配置并构建通过（13.6 s 增量），`check-doc-links`/`check-repo-layout`/`check-i18n`/`check-agent-release` 与 runner 套件 PASS｜原来的路径是 `D:/Qt/Qt/...`（多一层），本机实际是 `D:/Qt/...`，所以 `cmake --preset` 直接失败；顺带修 `dev-build.ps1` 只判 CMakeCache.txt 的问题（构建被中断后目录里只剩缓存、没有 Makefile，脚本会跳过配置然后 make 报错）。docs/archive 里的历史命令行按规矩不改。

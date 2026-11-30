@@ -39,8 +39,8 @@ param(
     # 这一档用来分清楚"冷构建那 450 秒里有多少是产品的、多少是验证工程的"。
     [switch]$ProductOnly,
     [string]$CMake = 'cmake',
-    [string]$QtPrefix = 'D:/Qt/Qt/6.10.1/mingw_64',
-    [string]$Compiler = 'D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe'
+    [string]$QtPrefix = 'D:/Qt/6.10.1/mingw_64',
+    [string]$Compiler = 'D:/Qt/Tools/mingw1310_64/bin/g++.exe'
 )
 
 $ErrorActionPreference = 'Stop'
