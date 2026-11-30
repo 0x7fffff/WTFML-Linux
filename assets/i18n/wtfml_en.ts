@@ -1542,11 +1542,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>实例的 Minecraft 版本来源互相矛盾，已停止解析下载地址。</source>
-            <translation>The instance's Minecraft version sources conflict; stopped resolving download URLs.</translation>
+            <translation>The instance's Minecraft version sources conflict, so download URLs weren't resolved.</translation>
         </message>
         <message>
             <source>无法识别此实例的 Minecraft 版本，已停止解析下载地址。</source>
-            <translation>Can't identify this instance's Minecraft version; stopped resolving download URLs.</translation>
+            <translation>Can't determine this instance's Minecraft version, so download URLs weren't resolved.</translation>
         </message>
         <message>
             <source>缺少项目号。</source>
@@ -1554,11 +1554,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。</source>
-            <translation>The instance's Minecraft version sources conflict; stopped querying the version list.</translation>
+            <translation>The instance's Minecraft version sources conflict, so the version list wasn't queried.</translation>
         </message>
         <message>
             <source>无法识别此实例的 Minecraft 版本，已停止查询版本列表。</source>
-            <translation>Can't identify this instance's Minecraft version; stopped querying the version list.</translation>
+            <translation>Can't determine this instance's Minecraft version, so the version list wasn't queried.</translation>
         </message>
         <message>
             <source>上一次下载尚未结束。</source>
@@ -1650,11 +1650,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>mods 目录中没有该文件。</source>
-            <translation>File not found in mods folder.</translation>
+            <translation>The file isn't in the mods folder.</translation>
         </message>
         <message>
             <source>目标文件名已存在（%1），未修改任何文件。请先确认保留哪一份，再重试。</source>
-            <translation>Target file name already exists (%1); nothing was modified. Decide which copy to keep, then try again.</translation>
+            <translation>The target file name already exists (%1); nothing was modified. Decide which copy to keep, then try again.</translation>
         </message>
         <message>
             <source>未读取到可备份的文件。</source>
@@ -2189,7 +2189,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>工作区的 mods 目录中没有该文件。</source>
-            <translation>File not found in workspace mods folder.</translation>
+            <translation>The file isn't in the workspace mods folder.</translation>
         </message>
         <message>
             <source>修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。</source>
@@ -2197,7 +2197,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>mods 目录中没有该文件。</source>
-            <translation>File not found in mods folder.</translation>
+            <translation>The file isn't in the mods folder.</translation>
         </message>
         <message>
             <source>启用模组：%1</source>
@@ -2328,7 +2328,7 @@ Location: %4
         <name>AgentLoaderInstall</name>
         <message>
             <source>写入失败：%1</source>
-            <translation>Write failed: %1</translation>
+            <translation>Couldn't write the file: %1</translation>
         </message>
         <message>
             <source>加载器种类、版本或 Minecraft 版本为空。</source>
@@ -2340,7 +2340,7 @@ Location: %4
         </message>
         <message>
             <source>安装记录回读失败，已中止（未开始下载）。</source>
-            <translation>Couldn't read back the install record; stopped before downloading.</translation>
+            <translation>Couldn't verify the saved install record, so nothing was downloaded.</translation>
         </message>
         <message>
             <source>找不到这条安装记录。</source>
@@ -2372,7 +2372,7 @@ Location: %4
         </message>
         <message>
             <source>还缺 %1 个库文件：%2</source>
-            <translation>%1 library files missing: %2</translation>
+            <translation>Missing library files (%1): %2</translation>
         </message>
     </context>
     <context>
@@ -3486,7 +3486,7 @@ Location: %4
         </message>
         <message>
             <source>第 %1 步的结果里没有 %2（引用 %3），未执行这一步。请先确认那一步成功并带出了该字段，或改用已存在的值。</source>
-            <translation>Step %1's result has no %2 (reference %3); this step wasn't executed. Check that step succeeded and returned that field, or use a value that exists.</translation>
+            <translation>Step %1's result has no %2 (reference %3); this step wasn't executed. Check that the earlier step succeeded and returned that field, or use a value that exists.</translation>
         </message>
     </context>
     <context>
@@ -10377,7 +10377,7 @@ Restore defaults?</translation>
         <name>HudWindow</name>
         <message>
             <source>打开完整界面</source>
-            <translation>Open full interface</translation>
+            <translation>Open full window</translation>
         </message>
         <message>
             <source>Enter 发送</source>
@@ -19505,7 +19505,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>完整界面</source>
-            <translation>Full interface</translation>
+            <translation>Full window</translation>
         </message>
         <message>
             <source>HUD</source>
@@ -19513,7 +19513,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>启动时打开</source>
-            <translation>Open at launch</translation>
+            <translation>Startup view</translation>
         </message>
         <message>
             <source>每天从 hitokoto 和 ZenQuotes（zenquotes.io）获取一句，不附带个人信息；关闭后不发起请求。</source>
@@ -24746,7 +24746,7 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
-            <translation>Existing file has an ambiguous or duplicate project or release identity; not overwritten automatically.</translation>
+            <translation>The existing file has an ambiguous or duplicate project or release identity, so it wasn't overwritten automatically.</translation>
         </message>
         <message>
             <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
