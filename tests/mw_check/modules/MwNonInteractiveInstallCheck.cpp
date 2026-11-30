@@ -61,6 +61,12 @@ public:
                         QString::fromLatin1(input.split(' ').value(1)).section(QLatin1Char('?'), 0, 0);
                     const bool wanted =
                         path == QStringLiteral("/project/%1/version").arg(FabricApi::modrinthProjectId());
+                    if (m_fail) {
+                        socket->write("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n"
+                                      "Connection: close\r\n\r\n");
+                        socket->disconnectFromHost();
+                        return;
+                    }
                     const QByteArray body = wanted ? m_body : QByteArrayLiteral("[]");
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) +
                                   "\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + body);
@@ -73,10 +79,13 @@ public:
     }
     QString base() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
     void setBody(const QByteArray &body) { m_body = body; }
+    /// 下一发（以及之后每一发，直到再 setFail(false)）回 500，模拟网络失败。
+    void setFail(bool fail) { m_fail = fail; }
 
 private:
     QTcpServer m_server;
     QByteArray m_body = QByteArrayLiteral("[]");
+    bool m_fail = false;
 };
 
 /// 这一节自己收一段日志：`appendLog()` 走的是 `qDebug()`（界面里没有日志面板，见
@@ -524,6 +533,65 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                               !withoutApi.contains(QStringLiteral("fabricApi")),
                           "★ T47.11 列表为空时审批卡不写 Fabric API 那一行",
                           QString::fromUtf8(QJsonDocument(withoutApi).toJson(QJsonDocument::Compact)));
+
+                    // 列表请求失败一次：这一发不写那一行、照样装；同一游戏版本再问一次（这次
+                    // 成功）要重新去查 —— 网络抖一下不该让这一轮都不带 Fabric API。
+                    api.setBody(QJsonDocument(QJsonArray{
+                        fabricApiVersion(QStringLiteral("fa-v5"), QStringLiteral("0.121.0+1.21.2"),
+                                         QStringLiteral("release")),
+                    }).toJson(QJsonDocument::Compact));
+                    api.setFail(true);
+                    bool failedOk = false;
+                    const QJsonObject afterFailure = validate(
+                        loaderArgs(QStringLiteral("t47-hud-fa-fail"), QStringLiteral("1.21.2")),
+                        &failedOk);
+                    check(failedOk &&
+                              afterFailure.value(QStringLiteral("error")).toString().isEmpty() &&
+                              !afterFailure.contains(QStringLiteral("fabricApi")),
+                          "★ T47.11 列表请求失败时审批卡不写 Fabric API 那一行、照样装",
+                          QString::fromUtf8(
+                              QJsonDocument(afterFailure).toJson(QJsonDocument::Compact)));
+
+                    api.setFail(false);
+                    bool retryOk = false;
+                    const QJsonObject afterRetry = validate(
+                        loaderArgs(QStringLiteral("t47-hud-fa-retry"), QStringLiteral("1.21.2")),
+                        &retryOk);
+                    check(retryOk &&
+                              afterRetry.value(QStringLiteral("fabricApi")).toString() ==
+                                  QStringLiteral("Fabric API 0.121.0"),
+                          "★ T47.11 失败之后同一游戏版本重新查：审批卡带上「Fabric API 0.121.0」",
+                          QString::fromUtf8(
+                              QJsonDocument(afterRetry).toJson(QJsonDocument::Compact)));
+
+                    window.seedDownloadInFlightForTest(true);
+                    g_capturedLog.clear();
+                    const QtMessageHandler retryHandler = qInstallMessageHandler(captureLog);
+                    QJsonObject retryInstallResult;
+                    bool retryInstalled = false;
+                    QString retryInstallProblem;
+                    const bool retryInstallStarted = host.install(
+                        loaderArgs(QStringLiteral("t47-hud-fa-retry"), QStringLiteral("1.21.2")),
+                        [&](const QJsonObject &value) {
+                            retryInstallResult = value;
+                            retryInstalled = true;
+                        },
+                        &retryInstallProblem);
+                    check(retryInstallStarted, "T47.11 重新查回来之后安装开得起来",
+                          retryInstallProblem);
+                    check(pumpUntil([&] { return retryInstalled; }, 8000),
+                          "T47.11 重新查回来之后安装的结果回来了");
+                    qInstallMessageHandler(retryHandler);
+                    const Tasks::TaskId retryTask =
+                        Tasks::TaskId(retryInstallResult.value(QStringLiteral("taskId")).toDouble());
+                    check(retryTask != Tasks::invalidTaskId() &&
+                              countOccurrences(g_capturedLog,
+                                               QStringLiteral("将同时安装 Fabric API 0.121.0。")) == 1,
+                          "★ T47.11 重新查回来的那一版真的进了安装请求",
+                          g_capturedLog.join(QStringLiteral(" / ")));
+                    if (retryTask != Tasks::invalidTaskId()) queue->cancelQueued(retryTask);
+                    window.seedDownloadInFlightForTest(false);
+                    QApplication::processEvents();
                 }
             }
 
