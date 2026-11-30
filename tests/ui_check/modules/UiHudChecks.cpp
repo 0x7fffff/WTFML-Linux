@@ -665,6 +665,11 @@ int UiHudChecks(QApplication &app) {
         AgentApprovalCard *card = conv->approvalCard();
         check(hud.agentState() == State::Confirming && card->isVisible() && card->isPlayMode(), "Confirming：确认卡出现");
         check(play->toolTip() == stopTip, "Confirming：▷ 是「停止」");
+        {
+            QScrollBar *fits = conv->scrollArea()->verticalScrollBar();
+            check(panel->height() >= HudWindow::kPanelMaxHeight || (!fits->isVisible() && fits->maximum() == 0),
+                  "内容由矮变高、仍放得下：不出滚动条", QStringLiteral("panel=%1 max=%2").arg(panel->height()).arg(fits->maximum()));
+        }
         auto *allow = card->findChild<QPushButton *>(QStringLiteral("agentApprovalAllow"));
         auto *deny = card->findChild<QPushButton *>(QStringLiteral("agentApprovalDeny"));
         check(label(card, "agentApprovalTitle") == AgentApprovalCard::tr("安装并启动"), "play 卡标题「安装并启动」",
@@ -767,12 +772,20 @@ int UiHudChecks(QApplication &app) {
 
         // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
         submit(QStringLiteral("长对话"));
+        QScrollBar *bar = conv->scrollArea()->verticalScrollBar();
+        // 同一轮里连来几句（每句用户的话都新建一行）：量高度时这几行都要算上。
+        for (int i = 0; i < 3; ++i) {
+            hud.showAgentMessage(msg(QStringLiteral("short-u%1").arg(i), true, QStringLiteral("问 %1").arg(i)));
+            hud.showAgentMessage(msg(QStringLiteral("short-a%1").arg(i), false, QStringLiteral("答 %1").arg(i)));
+        }
+        pump();
+        check(panel->height() < HudWindow::kPanelMaxHeight && bar->maximum() == 0, "同一轮连来几句、放得下：高度量全、不用滚",
+              QStringLiteral("panel=%1 max=%2").arg(panel->height()).arg(bar->maximum()));
         for (int i = 0; i < 24; ++i)
             hud.showAgentMessage(msg(QStringLiteral("long%1").arg(i), i % 2 == 0,
                                      QStringLiteral("第 %1 段：这是一段比较长的对话内容，用来把浮层撑到上限以上。").arg(i)));
         hud.setAgentStreaming(false);
         pump();
-        QScrollBar *bar = conv->scrollArea()->verticalScrollBar();
         check(panel->height() <= HudWindow::kPanelMaxHeight && panel->height() >= HudWindow::kPanelMaxHeight - 24,
               "长对话：浮层高度封顶 420", QString::number(panel->height()));
         check(bar->maximum() > 0 && bar->value() == bar->maximum(), "长对话：滚动区可滚、停在最底",

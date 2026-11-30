@@ -222,6 +222,11 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       say(QStringLiteral("u5"), true, QStringLiteral("哪个对新手最友好？"));
                       say(QStringLiteral("a5"), false,
                           QStringLiteral("**机械动力：飞升之上**。任务书一步步带着走，不用先懂电力系统。"));
+                      say(QStringLiteral("u6"), true, QStringLiteral("它要多大内存？"));
+                      say(QStringLiteral("a6"), false,
+                          QStringLiteral("建议给 6 GB。装好后可以在实例设置的「最大内存」里调。"));
+                      say(QStringLiteral("u7"), true, QStringLiteral("好，装它"));
+                      say(QStringLiteral("a7"), false, QStringLiteral("好的，正在准备安装。"));
                       chat->setAgentStreaming(false); }},
         {700, [=]() { shotOf(chat, QStringLiteral("a3-long")); chat->hide(); desk->hide();
                       reset(true); hud->show(); hud->raise(); hud->activateWindow();

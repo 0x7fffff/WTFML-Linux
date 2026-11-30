@@ -250,6 +250,7 @@ void HudConversation::upsertMessage(const AgentView::Message &message) {
             bubble->setParent(row);
             rowLayout->addWidget(bubble);
             m_messagesLayout->addWidget(row);
+            row->show();  // addWidget 只排了个异步 show：赶在它之前量高度会把这一行漏掉
         } else {
             m_messagesLayout->addWidget(bubble);
         }
@@ -445,7 +446,11 @@ int HudConversation::fitHeight(int width, int maxHeight) {
     const int gap = progressH > 0 && flowContent ? kSpacing : 0;
     const int avail = qMax(0, maxHeight - progressH - gap);
     int flowH = flowContent ? flowHeight(width) : 0;
-    if (flowH > avail) flowH = flowHeight(width - m_scroll->verticalScrollBar()->sizeHint().width());
+    const bool over = flowH > avail;
+    if (over) flowH = flowHeight(width - m_scroll->verticalScrollBar()->sizeHint().width());
+    // 滚动条按这里量的结果定死：交给 AsNeeded 的话，内容由矮变高时旧高度先逼出滚动条、正文变窄折行变多，
+    // 放得下也收不回去。
+    m_scroll->setVerticalScrollBarPolicy(over ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
     const int scrollH = qMin(flowH, avail);
     m_scroll->setVisible(flowContent);
     m_scroll->setFixedHeight(scrollH);
