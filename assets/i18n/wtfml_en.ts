@@ -412,6 +412,14 @@ Select "Sign out" to try again.</translation>
             <translation>Deny</translation>
         </message>
         <message>
+            <source>安装并启动</source>
+            <translation>Install and launch</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
             <source>需要确认：%1</source>
             <translation>Approval required: %1</translation>
         </message>
@@ -422,6 +430,30 @@ Select "Sign out" to try again.</translation>
         <message>
             <source>外发：%1 · %2</source>
             <translation>External transfer: %1 · %2</translation>
+        </message>
+        <message>
+            <source>实例名称</source>
+            <translation>Instance name</translation>
+        </message>
+        <message>
+            <source>游戏版本</source>
+            <translation>Game version</translation>
+        </message>
+        <message>
+            <source>加载器</source>
+            <translation>Loader</translation>
+        </message>
+        <message>
+            <source>整合包</source>
+            <translation>Modpack</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation>Source</translation>
+        </message>
+        <message>
+            <source>下载大小</source>
+            <translation>Download size</translation>
         </message>
         <message>
             <source>收起</source>
@@ -1203,6 +1235,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Fix the arguments based on this error and submit again; don't retry unchanged.</translation>
         </message>
         <message>
+            <source>第 %1 步的参数还没法填：%2。先确认被引用的那一步成功了，或把该字段改成具体值。</source>
+            <translation>Can't fill the arguments for step %1: %2. Check that the referenced step succeeded, or set that field to a concrete value.</translation>
+        </message>
+        <message>
             <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
             <translation>This call failed last time and can't be retried, so it wasn't executed. Change the arguments or take a different approach.</translation>
         </message>
@@ -1505,8 +1541,24 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Previous URL lookup is still running.</translation>
         </message>
         <message>
+            <source>实例的 Minecraft 版本来源互相矛盾，已停止解析下载地址。</source>
+            <translation>The instance's Minecraft version sources conflict; stopped resolving download URLs.</translation>
+        </message>
+        <message>
+            <source>无法识别此实例的 Minecraft 版本，已停止解析下载地址。</source>
+            <translation>Can't identify this instance's Minecraft version; stopped resolving download URLs.</translation>
+        </message>
+        <message>
             <source>缺少项目号。</source>
             <translation>Missing project ID.</translation>
+        </message>
+        <message>
+            <source>实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。</source>
+            <translation>The instance's Minecraft version sources conflict; stopped querying the version list.</translation>
+        </message>
+        <message>
+            <source>无法识别此实例的 Minecraft 版本，已停止查询版本列表。</source>
+            <translation>Can't identify this instance's Minecraft version; stopped querying the version list.</translation>
         </message>
         <message>
             <source>上一次下载尚未结束。</source>
@@ -1539,18 +1591,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>该实例没有 mods 目录。</source>
             <translation>This instance has no mods folder.</translation>
-        </message>
-        <message>
-            <source>该文件未被禁用。</source>
-            <translation>This file isn't disabled.</translation>
-        </message>
-        <message>
-            <source>该文件未启用。</source>
-            <translation>This file isn't enabled.</translation>
-        </message>
-        <message>
-            <source>目标文件名已存在，未修改任何文件。</source>
-            <translation>Target filename already exists; nothing changed.</translation>
         </message>
         <message>
             <source>重命名失败，文件可能被占用。</source>
@@ -1599,6 +1639,22 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
             <translation>A download is still running in the queue. Wait for it to finish before repairing.</translation>
+        </message>
+        <message>
+            <source>只能处理 .jar 和 .jar.disabled 文件。</source>
+            <translation>Only .jar and .jar.disabled files are supported.</translation>
+        </message>
+        <message>
+            <source>模组文件名异常（%1），未修改任何文件。</source>
+            <translation>Unexpected mod file name (%1); nothing was modified.</translation>
+        </message>
+        <message>
+            <source>mods 目录中没有该文件。</source>
+            <translation>File not found in mods folder.</translation>
+        </message>
+        <message>
+            <source>目标文件名已存在（%1），未修改任何文件。请先确认保留哪一份，再重试。</source>
+            <translation>Target file name already exists (%1); nothing was modified. Decide which copy to keep, then try again.</translation>
         </message>
         <message>
             <source>未读取到可备份的文件。</source>
@@ -1956,6 +2012,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Loader versions</translation>
         </message>
         <message>
+            <source>实例不存在或读不出它的版本信息。</source>
+            <translation>The instance doesn't exist or its version information can't be read.</translation>
+        </message>
+        <message>
             <source>加载器升级检查</source>
             <translation>Loader upgrade check</translation>
         </message>
@@ -1966,6 +2026,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>%1 不在 %2（Minecraft %3）的可用版本列表中。</source>
             <translation>%1 isn't an available %2 loader version for Minecraft %3.</translation>
+        </message>
+        <message>
+            <source>加载器安装没能开始或中途失败。</source>
+            <translation>The loader install didn't start or failed partway.</translation>
         </message>
         <message>
             <source>共 %1 个可用加载器版本，最新为 %2</source>
@@ -2112,20 +2176,20 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Only .jar and .jar.disabled files are supported.</translation>
         </message>
         <message>
+            <source>该模组本来就已经启用：%1</source>
+            <translation>That mod was already enabled: %1</translation>
+        </message>
+        <message>
+            <source>该模组本来就已经禁用：%1</source>
+            <translation>That mod was already disabled: %1</translation>
+        </message>
+        <message>
             <source>工作区与当前实例不匹配。</source>
             <translation>Workspace doesn't match the current instance.</translation>
         </message>
         <message>
             <source>工作区的 mods 目录中没有该文件。</source>
             <translation>File not found in workspace mods folder.</translation>
-        </message>
-        <message>
-            <source>该模组已启用。</source>
-            <translation>Mod is already enabled.</translation>
-        </message>
-        <message>
-            <source>该模组已禁用。</source>
-            <translation>Mod is already disabled.</translation>
         </message>
         <message>
             <source>修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。</source>
@@ -2236,12 +2300,12 @@ Location: %4
             <translation>Restored backup %1 (pre-restore snapshot: %2)</translation>
         </message>
         <message>
-            <source>加载器安装没能开始。</source>
-            <translation>The loader install couldn't start.</translation>
-        </message>
-        <message>
             <source>加载器安装失败。</source>
             <translation>The loader install failed.</translation>
+        </message>
+        <message>
+            <source>加载器安装完但核对未通过。</source>
+            <translation>The loader install finished but verification failed.</translation>
         </message>
         <message>
             <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
@@ -2258,6 +2322,57 @@ Location: %4
         <message>
             <source>未知审批类型。</source>
             <translation>Unknown approval type.</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentLoaderInstall</name>
+        <message>
+            <source>写入失败：%1</source>
+            <translation>Write failed: %1</translation>
+        </message>
+        <message>
+            <source>加载器种类、版本或 Minecraft 版本为空。</source>
+            <translation>Loader type, loader version, or Minecraft version is empty.</translation>
+        </message>
+        <message>
+            <source>建不了安装记录目录。</source>
+            <translation>Can't create the install record folder.</translation>
+        </message>
+        <message>
+            <source>安装记录回读失败，已中止（未开始下载）。</source>
+            <translation>Couldn't read back the install record; stopped before downloading.</translation>
+        </message>
+        <message>
+            <source>找不到这条安装记录。</source>
+            <translation>Can't find this install record.</translation>
+        </message>
+        <message>
+            <source>不知道装出来的版本 id，无法核对。</source>
+            <translation>The installed version ID is unknown, so the install can't be verified.</translation>
+        </message>
+        <message>
+            <source>版本目录不存在：%1</source>
+            <translation>Version folder doesn't exist: %1</translation>
+        </message>
+        <message>
+            <source>版本 json 不存在：%1</source>
+            <translation>Version JSON doesn't exist: %1</translation>
+        </message>
+        <message>
+            <source>版本 json 无法解析：%1</source>
+            <translation>Can't parse the version JSON: %1</translation>
+        </message>
+        <message>
+            <source>版本 json 里的 id（%1）与目录名（%2）不一致。</source>
+            <translation>The ID in the version JSON (%1) doesn't match the folder name (%2).</translation>
+        </message>
+        <message>
+            <source>版本 json 没有 inheritsFrom，不算装好。</source>
+            <translation>The version JSON has no inheritsFrom, so the install isn't complete.</translation>
+        </message>
+        <message>
+            <source>还缺 %1 个库文件：%2</source>
+            <translation>%1 library files missing: %2</translation>
         </message>
     </context>
     <context>
@@ -2339,6 +2454,10 @@ Location: %4
         <message>
             <source>上下文预算不足以容纳当前消息。</source>
             <translation>Context budget isn't enough for the current message.</translation>
+        </message>
+        <message>
+            <source>这一轮已结束，该调用没有执行。</source>
+            <translation>This turn has ended; the call wasn't executed.</translation>
         </message>
         <message>
             <source>本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。</source>
@@ -3353,6 +3472,21 @@ Location: %4
         <message>
             <source>无法创建智能体数据目录：%1</source>
             <translation>Can't create Agent data folder: %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentPlanArguments</name>
+        <message>
+            <source>参数 %1 的引用过长，未执行这一步。</source>
+            <translation>The reference in argument %1 is too long; this step wasn't executed.</translation>
+        </message>
+        <message>
+            <source>参数 %1 的引用写法不对（%2），未执行这一步。</source>
+            <translation>The reference in argument %1 is malformed (%2); this step wasn't executed.</translation>
+        </message>
+        <message>
+            <source>第 %1 步的结果里没有 %2（引用 %3），未执行这一步。请先确认那一步成功并带出了该字段，或改用已存在的值。</source>
+            <translation>Step %1's result has no %2 (reference %3); this step wasn't executed. Check that step succeeded and returned that field, or use a value that exists.</translation>
         </message>
     </context>
     <context>
@@ -4854,6 +4988,10 @@ Location: %4
     <context>
         <name>AgentWorkflow</name>
         <message>
+            <source>受阻</source>
+            <translation>Blocked</translation>
+        </message>
+        <message>
             <source>自由对话模式无需提交计划。</source>
             <translation>Free chat mode doesn't require a plan.</translation>
         </message>
@@ -4896,6 +5034,14 @@ Location: %4
         <message>
             <source>%1 为写操作，当前模式仅限只读。</source>
             <translation>%1 is a write action; current mode is read-only.</translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。</source>
+            <translation>In %1, argument %2 references step %3 or a later step; only earlier steps can be referenced.</translation>
         </message>
         <message>
             <source>%1 的参数无效：%2</source>
@@ -4980,6 +5126,10 @@ Location: %4
             <translation>Collecting info</translation>
         </message>
         <message>
+            <source>参数 %1 的引用写法不对（%2）；只支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
+            <translation>The reference in argument %1 is malformed (%2); only step:&lt;step number&gt;.result.data.&lt;field&gt; is supported.</translation>
+        </message>
+        <message>
             <source>等待确认计划</source>
             <translation>Awaiting plan approval</translation>
         </message>
@@ -5029,6 +5179,10 @@ Location: %4
         <message>
             <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
             <translation>With Auto-safe on, steps within the granted scope run automatically. Other actions are still subject to permissions and approval.</translation>
+        </message>
+        <message>
+            <source>已提交受阻报告（等待用户处理）。</source>
+            <translation>Blocked report submitted (waiting for the user).</translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -10201,22 +10355,45 @@ Restore defaults?</translation>
         </message>
     </context>
     <context>
+        <name>HudConversation</name>
+        <message>
+            <source>排队中</source>
+            <translation>Queued</translation>
+        </message>
+        <message>
+            <source>安装 %1</source>
+            <translation>Installing %1</translation>
+        </message>
+        <message>
+            <source>启动 %1</source>
+            <translation>Launching %1</translation>
+        </message>
+        <message>
+            <source>已取消安装。</source>
+            <translation>Installation canceled.</translation>
+        </message>
+    </context>
+    <context>
         <name>HudWindow</name>
         <message>
             <source>打开完整界面</source>
-            <translation type="unfinished"></translation>
+            <translation>Open full interface</translation>
         </message>
         <message>
             <source>Enter 发送</source>
-            <translation type="unfinished"></translation>
+            <translation>Enter to send</translation>
         </message>
         <message>
             <source>描述想玩的版本或整合包…</source>
-            <translation type="unfinished"></translation>
+            <translation>Describe the version or modpack you want to play…</translation>
+        </message>
+        <message>
+            <source>停止</source>
+            <translation>Stop</translation>
         </message>
         <message>
             <source>正在启动</source>
-            <translation type="unfinished">Launching</translation>
+            <translation>Launching</translation>
         </message>
     </context>
     <context>
@@ -16718,7 +16895,7 @@ Verify and repair missing or corrupted files?</translation>
         </message>
         <message>
             <source>实例「%1」已存在。</source>
-            <translation type="unfinished"></translation>
+            <translation>An instance named "%1" already exists.</translation>
         </message>
         <message>
             <source>游戏目录已切换，未开始安装。</source>
@@ -19062,11 +19239,11 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>打开 HUD</source>
-            <translation type="unfinished"></translation>
+            <translation>Open HUD</translation>
         </message>
         <message>
             <source>退出</source>
-            <translation type="unfinished">Exit</translation>
+            <translation>Exit</translation>
         </message>
     </context>
     <context>
@@ -19328,15 +19505,15 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>完整界面</source>
-            <translation type="unfinished"></translation>
+            <translation>Full interface</translation>
         </message>
         <message>
             <source>HUD</source>
-            <translation type="unfinished"></translation>
+            <translation>HUD</translation>
         </message>
         <message>
             <source>启动时打开</source>
-            <translation type="unfinished"></translation>
+            <translation>Open at launch</translation>
         </message>
         <message>
             <source>每天从 hitokoto 和 ZenQuotes（zenquotes.io）获取一句，不附带个人信息；关闭后不发起请求。</source>
@@ -23869,7 +24046,7 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>更改图标</source>
-            <translation type="unfinished">Change icon</translation>
+            <translation>Change icon</translation>
         </message>
         <message>
             <source>光影包</source>
@@ -24569,11 +24746,11 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
-            <translation type="unfinished">Existing file has ambiguous or duplicate project/release ID; not overwritten automatically.</translation>
+            <translation>Existing file has an ambiguous or duplicate project or release identity; not overwritten automatically.</translation>
         </message>
         <message>
             <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
-            <translation type="unfinished">Installed release's dependency identity isn't confirmed; can't treat dependency as satisfied.</translation>
+            <translation>The installed release's dependency identity isn't confirmed, so dependencies can't be treated as satisfied.</translation>
         </message>
     </context>
     <context>
@@ -31962,15 +32139,15 @@ Close the app using the port, or change the port in General.</translation>
         </message>
         <message>
             <source>名称</source>
-            <translation type="unfinished">Name</translation>
+            <translation>Name</translation>
         </message>
         <message>
             <source>图标</source>
-            <translation type="unfinished">Icon</translation>
+            <translation>Icon</translation>
         </message>
         <message>
             <source>更改图标</source>
-            <translation type="unfinished">Change icon</translation>
+            <translation>Change icon</translation>
         </message>
         <message>
             <source>Java 路径</source>
@@ -33152,7 +33329,7 @@ Close the app using the port, or change the port in General.</translation>
         </message>
         <message>
             <source>切换到 HUD</source>
-            <translation type="unfinished"></translation>
+            <translation>Switch to HUD</translation>
         </message>
         <message>
             <source>关闭</source>
