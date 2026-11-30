@@ -773,7 +773,10 @@ int UiHudChecks(QApplication &app) {
         // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
         submit(QStringLiteral("长对话"));
         QScrollBar *bar = conv->scrollArea()->verticalScrollBar();
-        // 同一轮里连来几句（每句用户的话都新建一行）：量高度时这几行都要算上。
+        // 浮层已经开着时同一轮里连来几句（每句用户的话都新建一行，addWidget 只给它排了异步 show）：
+        // 量高度时这几行都要算上。
+        hud.showAgentMessage(msg(QStringLiteral("short-head"), false, QStringLiteral("好的。")));
+        pump();
         for (int i = 0; i < 3; ++i) {
             hud.showAgentMessage(msg(QStringLiteral("short-u%1").arg(i), true, QStringLiteral("问 %1").arg(i)));
             hud.showAgentMessage(msg(QStringLiteral("short-a%1").arg(i), false, QStringLiteral("答 %1").arg(i)));
