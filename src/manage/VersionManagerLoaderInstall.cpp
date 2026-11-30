@@ -984,6 +984,25 @@ QStringList VersionManager::forgeInstallerArguments(const QString &installerPath
     return args;
 }
 
+QStringList VersionManager::installerArgumentsWithClasspath(
+    const QString &installerPath, const QString &classpathAddon,
+    const QStringList &baseArguments) {
+    if (classpathAddon.isEmpty() || baseArguments.size() < 4 ||
+        baseArguments.at(0) != QLatin1String("-jar") ||
+        baseArguments.at(2) != QLatin1String("--installClient")) {
+        return baseArguments;
+    }
+    QStringList arguments{
+        QStringLiteral("-cp"),
+        installerPath + QDir::listSeparator() + classpathAddon,
+        QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
+    // 前两项是 `-jar <installer>`；从第 3 项起才是 `--installClient <目录>` 和
+    // `--mirror <根>`。切 `mid(4)` 会把 `--installClient <目录>` 整段丢掉，安装器
+    // 就退回图形界面并去 `%APPDATA%/.minecraft` 找 launcher profile。
+    arguments.append(baseArguments.mid(2));
+    return arguments;
+}
+
 bool VersionManager::switchInstallerSource() {
     // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
     if (m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
@@ -1440,14 +1459,9 @@ void VersionManager::startInstallerProcess() {
         // `-jar` 只能带一个归档；装上映射旁路时改用 `-cp`，让安装器按它自己的
         // `Downloader.LOCAL` 只读查找本项目预取的那份映射，避免 Java 再直连 Mojang。
         if (m_loaderInstall.kind == LoaderKind::NeoForge &&
-            !m_installerClasspathAddon.isEmpty() && arguments.size() >= 4 &&
-            arguments.at(0) == QLatin1String("-jar")) {
-            QStringList classpathArguments{
-                QStringLiteral("-cp"),
-                m_loaderInstall.installerPath + QDir::listSeparator() + m_installerClasspathAddon,
-                QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
-            classpathArguments.append(arguments.mid(4));
-            arguments = classpathArguments;
+            !m_installerClasspathAddon.isEmpty()) {
+            arguments = installerArgumentsWithClasspath(
+                m_loaderInstall.installerPath, m_installerClasspathAddon, arguments);
         }
         installerProcess->setArguments(arguments);
     }
