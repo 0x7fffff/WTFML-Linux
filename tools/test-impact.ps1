@@ -127,6 +127,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^(tools/.*\.ps1|tests/test_runner/)' { @('runner'); break }
             # 截图与验收工具（EXCLUDE_FROM_ALL，不进 ctest）：只跑 runner 那几项自检，不落进 default ⇒ 整个 full。
             '^tests/acceptance/' { @('runner'); break }
+            # 确认卡也摆在 HUD 浮层里（#447 A3）。
+            '^ui/AgentApprovalCard' { @('ui-agent', 'ui-hud', 'hud-window'); break }
             '^ui/Agent' { @('ui-agent'); break }
             '^ui/Hud' { @('ui-hud', 'hud-window'); break }
             # HUD 与托盘的 MainWindow 接线：真主窗口那一套 + 完整界面回归。

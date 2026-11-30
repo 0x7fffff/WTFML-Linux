@@ -1,17 +1,22 @@
 // HUD 小窗（#432）：只测 HudWindow 本身，不立主窗口（接线在 MwHudChecks）。
 // 覆盖方案 §8 UiHudChecks 第 1、2、3、4、6 条（按 §12.2 的新结构：窗口只是一条输入条、实例列表是下拉弹层、
 // 登录卡和失败原因在下方浮层），以及 §12 P2 改的最小化按钮（只发信号）与关窗；
-// 第 5 条（对话态）归 A3，第 7 条（表面登记）由 wtfml.surface-registry 和 sweep 验。
+// 第 5 条（对话态，#447 A3）见块 5，第 7 条（表面登记）由 wtfml.surface-registry 和 sweep 验。
 #include "Support.hpp"
+#include "AgentApprovalCard.hpp"
 #include "AgentPage.hpp"
+#include "HudConversation.hpp"
 #include "HudWindow.hpp"
 #include "MicrosoftLoginPrompt.hpp"
 #include "OverlayHost.hpp"
+#include "TaskProgressBar.hpp"
+#include "Theme.hpp"
 
 #include <QAbstractButton>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QImage>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QScreen>
 #include <QEventLoop>
@@ -363,7 +368,7 @@ int UiHudChecks(QApplication &app) {
         int settings = 0;
         QStringList prompts;
         QObject::connect(&hud, &HudWindow::apiSettingsRequested, [&]() { ++settings; });
-        QObject::connect(&hud, &HudWindow::promptSubmitted, [&](const QString &text) { prompts.append(text); });
+        QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { prompts.append(text); });
         auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
         auto *hint = hud.findChild<QLabel *>(QStringLiteral("hudEnterHint"));
         check(input != nullptr && input->isReadOnly(), "未配置：输入框只读");
@@ -383,9 +388,9 @@ int UiHudChecks(QApplication &app) {
             check(settings == 3, "未配置：空格发 apiSettingsRequested", QString::number(settings));
             check(input->text().isEmpty(), "未配置：空格不进输入框");
         }
-        check(prompts.isEmpty(), "未配置：从不发 promptSubmitted");
+        check(prompts.isEmpty(), "未配置：从不发 submitted");
 
-        // ---- 4. 已配置：回车发 promptSubmitted(text)，空白不发 ----
+        // ---- 4. 已配置：回车发 submitted(text)，空白不发 ----
         hud.setAgentConfigured(true);
         pump();
         check(input != nullptr && !input->isReadOnly(), "已配置：输入框可写");
@@ -529,5 +534,293 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(drags == 1, "按一下没拖动不发 dragFinished()", QString::number(drags));
     }
+    // ---- 5. 对话态（#447 A3，方案 §6.3）：每个状态、420 上限滚动、Esc 收起再展开、▷ / 停止、确认卡两个可选字段 ----
+    {
+        using State = HudAgentState;
+        const auto msg = [](const QString &id, bool user, const QString &content,
+                            AgentView::MessageStatus status = AgentView::MessageStatus::Complete) {
+            AgentView::Message m;
+            m.id = id;
+            m.user = user;
+            m.content = content;
+            m.status = status;
+            return m;
+        };
+        const auto label = [](QWidget *root, const char *name) {
+            QLabel *found = root->findChild<QLabel *>(QString::fromLatin1(name));
+            return found != nullptr ? found->text() : QStringLiteral("<无>");
+        };
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        auto *play = hud.findChild<QAbstractButton *>(QStringLiteral("hudPlay"));
+        QWidget *panel = hud.belowPanel();
+        check(conv != nullptr && input != nullptr && play != nullptr && panel != nullptr, "A3：对话、输入框、▷、浮层都在");
+        if (conv == nullptr || input == nullptr || play == nullptr || panel == nullptr) return 1;
+        QStringList sent;
+        QList<bool> answers;
+        int stops = 0;
+        int launches = 0;
+        int expands = 0;
+        QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { sent.append(text); });
+        QObject::connect(&hud, &HudWindow::approvalAnswered, [&](bool ok) { answers.append(ok); });
+        QObject::connect(&hud, &HudWindow::stopRequested, [&]() { ++stops; });
+        QObject::connect(&hud, &HudWindow::launchRequested, [&]() { ++launches; });
+        QObject::connect(&hud, &HudWindow::expandRequested, [&]() { ++expands; });
+        const QString launchTip = QCoreApplication::translate("MainWindowUI", "启动游戏");
+        const QString stopTip = HudWindow::tr("停止");
+        const auto submit = [&](const QString &text) {
+            input->setText(text);
+            key(input, Qt::Key_Return);
+            pump();
+        };
+
+        // Idle
+        check(hud.agentState() == State::Idle && !panel->isVisible(), "Idle：没有浮层");
+        check(play->toolTip() == launchTip, "Idle：▷ 是「启动游戏」", play->toolTip());
+
+        // Thinking：提交 → 清空输入框、发 submitted、▷ 换「停止」；流式内容逐段更新
+        submit(QStringLiteral("  装一个 1.21.1 的 Fabric  "));
+        check(sent == QStringList{QStringLiteral("装一个 1.21.1 的 Fabric")} && input->text().isEmpty(),
+              "提交：发 submitted(去空白文字)、输入框清空", sent.join('|'));
+        check(hud.agentState() == State::Thinking, "提交后 Thinking");
+        check(play->toolTip() == stopTip && play->isEnabled(), "Thinking：▷ 换成「停止」（悬停「停止」）", play->toolTip());
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u1"), true, QStringLiteral("装一个 1.21.1 的 Fabric")));
+        hud.showAgentMessage(msg(QStringLiteral("a1"), false, QStringLiteral("好的，"), AgentView::MessageStatus::Streaming));
+        pump();
+        check(panel->isVisible() && conv->isVisible(), "Thinking：有内容浮层出现");
+        hud.showAgentMessage(msg(QStringLiteral("a1"), false, QStringLiteral("好的，先看看 **Fabric** 有哪些版本。"),
+                                 AgentView::MessageStatus::Streaming));
+        pump();
+        const QList<QLabel *> assistants = conv->findChildren<QLabel *>(QStringLiteral("hudAssistantLine"));
+        const QString rendered = assistants.size() == 1 ? assistants.first()->text() : QString();
+        check(assistants.size() == 1 && rendered.contains(QStringLiteral("Fabric")) && !rendered.contains(QStringLiteral("**")),
+              "流式：同一条助手消息原地更新，Markdown 渲染掉标记", rendered);
+        check(label(conv, "hudUserLine") == QStringLiteral("装一个 1.21.1 的 Fabric"), "用户那句显示在对话里");
+        hud.showToolStatus(QStringLiteral("搜索整合包"));
+        pump();
+        check(conv->toolLine()->isVisible() && conv->toolLine()->text() == QStringLiteral("搜索整合包…"),
+              "工具状态行：displayName 加「…」", conv->toolLine()->text());
+        check(conv->findChildren<QWidget *>(QStringLiteral("agentToolCard")).isEmpty(), "不画工具卡");
+        // 停止：Thinking 时点 ▷ 发 stopRequested，不发 launchRequested；模型停下后 Cancelled
+        play->click();
+        pump();
+        check(stops == 1 && launches == 0, "Thinking：点「停止」发 stopRequested、不启动",
+              QStringLiteral("stops=%1 launches=%2").arg(stops).arg(launches));
+        hud.setAgentStreaming(false);
+        pump();
+        check(hud.agentState() == State::Cancelled && !conv->toolLine()->isVisible(), "停止后流结束：Cancelled，工具行收起");
+        check(play->toolTip() == launchTip, "Cancelled：▷ 换回启动", play->toolTip());
+        play->click();
+        check(launches == 1, "非 Thinking：▷ 照旧启动");
+
+        // 下一次提交另起一段：旧对话清掉
+        submit(QStringLiteral("来个科技整合包"));
+        check(hud.agentState() == State::Thinking && conv->findChildren<QLabel *>(QStringLiteral("hudUserLine")).isEmpty(),
+              "Cancelled 后再提交：另起一段（旧对话清掉）");
+        hud.setAgentStreaming(true);
+        hud.showAgentMessage(msg(QStringLiteral("u2"), true, QStringLiteral("来个科技整合包")));
+        hud.showAgentMessage(msg(QStringLiteral("a2"), false, QStringLiteral("想要哪个版本？")));
+        hud.setAgentStreaming(false);
+        pump();
+        check(hud.agentState() == State::Asking, "只回文字：Asking");
+        check(play->toolTip() == launchTip, "Asking：▷ 是启动");
+
+        // Esc：输入框为空时收起浮层（不发 stop），新内容到了再展开
+        key(input, Qt::Key_Escape);
+        pump();
+        check(!panel->isVisible() && stops == 1 && hud.agentState() == State::Asking, "Esc：收起浮层，不取消请求");
+        hud.showAgentMessage(msg(QStringLiteral("a2"), false, QStringLiteral("想要哪个版本？1.20.1 还是 1.21.1？")));
+        pump();
+        check(panel->isVisible() && conv->isVisible(), "收起后来了新内容：浮层再展开");
+        input->setText(QStringLiteral("x"));
+        key(input, Qt::Key_Escape);
+        pump();
+        check(panel->isVisible(), "输入框有字时 Esc 不收起");
+        input->clear();
+
+        // Confirming：play 卡
+        submit(QStringLiteral("1.20.1"));
+        hud.setAgentStreaming(true);
+        const QJsonObject playInfo{
+            {QStringLiteral("instanceName"), QStringLiteral("机械动力 1.20.1")},
+            {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+            {QStringLiteral("loader"),
+             QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")}, {QStringLiteral("version"), QStringLiteral("47.3.0")}}},
+            {QStringLiteral("modpack"), QStringLiteral("Create: Above and Beyond")},
+            {QStringLiteral("source"), QStringLiteral("Modrinth")},
+            {QStringLiteral("downloadSize"), 524288000.0}};
+        const auto playRequest = [](const QString &id, const QJsonObject &info) {
+            return QJsonObject{{QStringLiteral("approvalId"), id}, {QStringLiteral("play"), info}};
+        };
+        hud.showApproval(playRequest(QStringLiteral("ap1"), playInfo));
+        hud.setAgentStreaming(false);
+        pump();
+        AgentApprovalCard *card = conv->approvalCard();
+        check(hud.agentState() == State::Confirming && card->isVisible() && card->isPlayMode(), "Confirming：确认卡出现");
+        check(play->toolTip() == stopTip, "Confirming：▷ 是「停止」");
+        auto *allow = card->findChild<QPushButton *>(QStringLiteral("agentApprovalAllow"));
+        auto *deny = card->findChild<QPushButton *>(QStringLiteral("agentApprovalDeny"));
+        check(label(card, "agentApprovalTitle") == AgentApprovalCard::tr("安装并启动"), "play 卡标题「安装并启动」",
+              label(card, "agentApprovalTitle"));
+        check(allow != nullptr && allow->text() == AgentApprovalCard::tr("安装并启动") &&
+                  allow->property("wtfmlButtonKind").toString() == Theme::buttonKindKey(Theme::ButtonKind::Primary),
+              "play 卡：「安装并启动」是主按钮");
+        check(deny != nullptr && deny->text() == AgentApprovalCard::tr("取消"), "play 卡：「取消」");
+        check(label(card, "agentApprovalPlay_instanceName") == QStringLiteral("机械动力 1.20.1") &&
+                  label(card, "agentApprovalPlay_minecraftVersion") == QStringLiteral("1.20.1") &&
+                  label(card, "agentApprovalPlay_loader") == QStringLiteral("Forge 47.3.0") &&
+                  label(card, "agentApprovalPlay_source") == QStringLiteral("Modrinth"),
+              "play 卡：几行名称 / 值（加载器写「类型 版本」）", label(card, "agentApprovalPlay_loader"));
+        check(!label(card, "agentApprovalPlay_downloadSize").isEmpty() &&
+                  label(card, "agentApprovalPlay_downloadSize") != QStringLiteral("<无>"),
+              "play 卡：下载大小格式化", label(card, "agentApprovalPlay_downloadSize"));
+        QJsonObject sparse = playInfo;
+        sparse.remove(QStringLiteral("modpack"));
+        hud.showApproval(playRequest(QStringLiteral("ap1"), sparse));
+        pump();
+        check(label(card, "agentApprovalPlay_modpack") == QStringLiteral("<无>") &&
+                  label(card, "agentApprovalPlay_source") == QStringLiteral("Modrinth"),
+              "play 卡：没值的行（整合包）不显示");
+        // Confirming 时 Esc = 取消
+        key(input, Qt::Key_Escape);
+        pump();
+        check(answers == QList<bool>{false} && hud.agentState() == State::Thinking && !card->isVisible(),
+              "Confirming 时 Esc = 取消：approvalAnswered(false)，回 Thinking");
+        hud.showApproval(playRequest(QStringLiteral("ap2"), playInfo));
+        pump();
+        play->click();
+        pump();
+        check(answers == (QList<bool>{false, false}) && stops == 1, "Confirming 时「停止」= 取消，不发 stopRequested");
+        hud.showApproval(playRequest(QStringLiteral("ap3"), playInfo));
+        pump();
+        if (allow != nullptr) allow->click();
+        pump();
+        // Installing：先「排队中」不确定进度，再标题 + 百分比
+        check(answers.size() == 3 && answers.last() && hud.agentState() == State::Installing, "安装并启动：Installing",
+              QString::number(answers.size()));
+        check(conv->progressBlock()->isVisible() && conv->progressBar()->maximum() == 0 &&
+                  label(conv, "hudProgressTitle") == HudConversation::tr("排队中"),
+              "Installing 等待中：第一行「排队中」、进度条不确定态", label(conv, "hudProgressTitle"));
+        hud.setInstallProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("下载模组 (37/212)"), 42);
+        pump();
+        check(label(conv, "hudProgressTitle") == HudConversation::tr("安装 %1").arg(QStringLiteral("机械动力 1.20.1")) &&
+                  label(conv, "hudProgressPercent") == QStringLiteral("42%") &&
+                  label(conv, "hudProgressStep") == QStringLiteral("下载模组 (37/212)") && conv->progressBar()->value() == 42,
+              "Installing：标题「安装 名称」、副行步骤、右边百分比");
+        check(conv->progressBlock()->y() < conv->scrollArea()->y(), "进度条在浮层最上");
+        hud.setAgentStreaming(true);
+        hud.setAgentStreaming(false);
+        check(hud.agentState() == State::Installing, "安装中模型那一轮结束：仍是 Installing");
+        hud.setLaunchProgress(QStringLiteral("机械动力 1.20.1"), QString(), 10);
+        pump();
+        check(hud.agentState() == State::Launching &&
+                  label(conv, "hudProgressTitle") == HudConversation::tr("启动 %1").arg(QStringLiteral("机械动力 1.20.1")),
+              "Launching：标题「启动 名称」");
+        hud.setLaunchResult(true);
+        pump();
+        check(hud.agentState() == State::Done && !conv->progressBlock()->isVisible(), "启动成功：Done，进度条收起");
+
+        // Failed：一行原因 +「打开完整界面」
+        submit(QStringLiteral("再装一个"));
+        hud.setInstallProgress(QStringLiteral("A"), QString(), 0, true);
+        hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
+        pump();
+        auto *expand = conv->findChild<QPushButton *>(QStringLiteral("hudEndExpand"));
+        check(hud.agentState() == State::Failed && conv->endLine()->isVisible() &&
+                  conv->endLine()->text() == QStringLiteral("下载失败：网络超时") && expand != nullptr && expand->isVisible(),
+              "Failed：一行原因 +「打开完整界面」");
+        check(!conv->progressBlock()->isVisible(), "Failed：进度条收起");
+        if (expand != nullptr) expand->click();
+        check(expands == 1, "Failed 的「打开完整界面」发 expandRequested");
+        // 启动失败也是 Failed
+        submit(QStringLiteral("启动它"));
+        hud.setLaunchProgress(QStringLiteral("A"), QString(), -1);
+        hud.setLaunchResult(false, QStringLiteral("Java 版本不对"));
+        pump();
+        check(hud.agentState() == State::Failed && conv->endLine()->text() == QStringLiteral("Java 版本不对"), "启动失败：Failed");
+        // 模型出错也是 Failed
+        submit(QStringLiteral("再来"));
+        hud.setAgentStreaming(true);
+        AgentView::Message broken = msg(QStringLiteral("a9"), false, QString(), AgentView::MessageStatus::Error);
+        broken.errorText = QStringLiteral("API 返回 401");
+        hud.showAgentMessage(broken);
+        hud.setAgentStreaming(false);
+        pump();
+        check(hud.agentState() == State::Failed && conv->endLine()->text() == QStringLiteral("API 返回 401"), "模型出错：Failed",
+              conv->endLine()->text());
+
+        // Cancelled（任务中心取消安装）
+        submit(QStringLiteral("装"));
+        hud.setInstallProgress(QStringLiteral("A"), QString(), 5);
+        hud.setInstallCancelled();
+        pump();
+        check(hud.agentState() == State::Cancelled && conv->endLine()->text() == HudConversation::tr("已取消安装。") &&
+                  expand != nullptr && !expand->isVisible(),
+              "Cancelled：「已取消安装。」，不带按钮", conv->endLine()->text());
+
+        // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
+        submit(QStringLiteral("长对话"));
+        for (int i = 0; i < 24; ++i)
+            hud.showAgentMessage(msg(QStringLiteral("long%1").arg(i), i % 2 == 0,
+                                     QStringLiteral("第 %1 段：这是一段比较长的对话内容，用来把浮层撑到上限以上。").arg(i)));
+        hud.setAgentStreaming(false);
+        pump();
+        QScrollBar *bar = conv->scrollArea()->verticalScrollBar();
+        check(panel->height() <= HudWindow::kPanelMaxHeight && panel->height() >= HudWindow::kPanelMaxHeight - 24,
+              "长对话：浮层高度封顶 420", QString::number(panel->height()));
+        check(bar->maximum() > 0 && bar->value() == bar->maximum(), "长对话：滚动区可滚、停在最底",
+              QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+        bar->setValue(0);
+        hud.showAgentMessage(msg(QStringLiteral("long-tail"), false, QStringLiteral("新的一段")));
+        pump();
+        check(bar->value() == bar->maximum(), "新内容到了滚到底", QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+    }
+
+    // ---- 确认卡两个可选字段；智能体页那张（不带 play、不带字段）外观行为不变 ----
+    {
+        AgentApprovalCard card;
+        const auto generic = [](const QString &id) {
+            return QJsonObject{{QStringLiteral("approvalId"), id},
+                               {QStringLiteral("displayName"), QStringLiteral("写入文件")},
+                               {QStringLiteral("target"), QStringLiteral("config/a.toml")},
+                               {QStringLiteral("summary"), QStringLiteral("改一行")}};
+        };
+        card.setRequest(generic(QStringLiteral("x")));
+        auto *title = card.findChild<QLabel *>(QStringLiteral("agentApprovalTitle"));
+        auto *target = card.findChild<QLabel *>(QStringLiteral("agentApprovalTarget"));
+        auto *allow = card.findChild<QPushButton *>(QStringLiteral("agentApprovalAllow"));
+        auto *deny = card.findChild<QPushButton *>(QStringLiteral("agentApprovalDeny"));
+        auto *rows = card.findChild<QWidget *>(QStringLiteral("agentApprovalPlayRows"));
+        check(title != nullptr && target != nullptr && allow != nullptr && deny != nullptr && rows != nullptr, "确认卡控件都在");
+        if (title == nullptr || target == nullptr || allow == nullptr || deny == nullptr || rows == nullptr) return 1;
+        const QString genericTitle = AgentApprovalCard::tr("需要确认：%1").arg(QStringLiteral("写入文件"));
+        check(!card.isPlayMode() && title->text() == genericTitle, "智能体页卡：标题照旧「需要确认：…」", title->text());
+        check(!target->isHidden() && rows->isHidden(), "智能体页卡：目标行在、没有 play 行");
+        check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝"),
+              "智能体页卡：默认字「允许本次」「拒绝」");
+        check(deny->isDefault() && !allow->property("wtfmlButtonKind").isValid(), "智能体页卡：拒绝是默认钮、允许不挂按钮档");
+        QJsonObject custom = generic(QStringLiteral("y"));
+        custom.insert(QStringLiteral("approveText"), QStringLiteral("写入"));
+        custom.insert(QStringLiteral("denyText"), QStringLiteral("不写"));
+        card.setRequest(custom);
+        check(allow->text() == QStringLiteral("写入") && deny->text() == QStringLiteral("不写"), "approveText / denyText 覆盖按钮字");
+        card.setRequest(QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("z")},
+                                    {QStringLiteral("play"), QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("A")}}},
+                                    {QStringLiteral("approveText"), QStringLiteral("装")}});
+        check(allow->text() == QStringLiteral("装") && deny->text() == AgentApprovalCard::tr("取消"),
+              "play 卡也认 approveText，没给 denyText 用「取消」");
+        card.setRequest(generic(QStringLiteral("w")));
+        check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝") &&
+                  deny->isDefault() && rows->isHidden() && !target->isHidden() && title->text() == genericTitle,
+              "play 卡之后再来通用请求：恢复原样");
+    }
+
     return 0;
 }

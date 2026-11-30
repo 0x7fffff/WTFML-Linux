@@ -19,10 +19,20 @@
  * 退出：HUD 上没有 ✕（方案 §12 P2 改）。Alt+F4 进 `closeEvent`，这里不关窗，
  * 只发 `closeRequested()`，由 MainWindow 走自己那条 `close()`（要确认时它会展开完整界面）。
  * 弹层或浮层在当前位置放不下（胶囊伸出屏幕、上下都没地方）时整窗临时往里挪，都收起后回原处。
+ *
+ * 对话（#447 A3，方案 §4.2、§6.2、§6.3）：住在下方浮层里（`HudConversation`），整块浮层最高 `kPanelMaxHeight`，
+ * 超出就滚。智能体这一段在 Thinking / Confirming 时 ▷ 换成「停止」；输入框为空时 Esc 收起浮层
+ * （不取消正在跑的请求，有新内容再展开），Confirming 时 Esc 等于「取消」。
+ * 给 B7 直连的入口：`showAgentMessage` / `showToolStatus` / `showApproval` / `hideApproval` / `setAgentStreaming`
+ * 对应 AgentController 的 hud* 信号；进度和启动结果另有 setter；出口是 `submitted` / `approvalAnswered` / `stopRequested`。
  */
 #pragma once
 
+#include "AgentViewTypes.hpp"
+#include "HudAgentState.hpp"
+
 #include <QIcon>
+#include <QJsonObject>
 #include <QList>
 #include <QPointer>
 #include <QString>
@@ -30,6 +40,7 @@
 
 #include <functional>
 
+class HudConversation;
 class OverlayHost;
 class QLabel;
 class QLineEdit;
@@ -65,6 +76,8 @@ public:
     static constexpr int kWidth = 540;
     static constexpr int kHeight = 52;
     static constexpr int kMaxVisibleRows = 6;
+    /// 下方浮层（含内边距）最高多少，对话超出就在里面滚。
+    static constexpr int kPanelMaxHeight = 420;
 
     void setInstances(const QList<Instance> &instances, const QString &currentId);
     QString currentInstanceId() const { return m_currentId; }
@@ -106,10 +119,35 @@ public:
     void setPinned(bool pinned);
     bool isPinned() const { return windowFlags().testFlag(Qt::WindowStaysOnTopHint); }
 
+    /// 智能体这一段走到哪了。
+    HudAgentState agentState() const;
+    /// 浮层里的对话（验证工程用）。
+    HudConversation *conversation() const { return m_conv; }
+
     /// 显示并播开窗动效：输入条从下方 12 px 浮上、淡入（220 ms）。
     void showAnimated();
     /// 退出前自己淡出（120 ms），跑完调 @p done。
     void fadeOut(const std::function<void()> &done);
+
+public slots:
+    // ---- B7 直连 AgentController 的 hud* 信号（一一对应） ----
+    void showAgentMessage(const AgentView::Message &message);
+    /// 工具状态行：`displayName` 加「…」；空串收起。
+    void showToolStatus(const QString &displayName);
+    /// 确认卡：带 `play` 对象是「安装并启动」卡，否则是通用审批卡。
+    void showApproval(const QJsonObject &request);
+    void hideApproval();
+    void setAgentStreaming(bool streaming);
+    // ---- 进度、启动结果 ----
+    /// 安装进度：@p waiting 时第一行「排队中」；@p percent < 0 是不确定进度。
+    void setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting = false);
+    void setLaunchProgress(const QString &instanceName, const QString &step, int percent);
+    /// 启动有结果了：成功 → Done；失败 → Failed，一行 @p reason +「打开完整界面」。
+    void setLaunchResult(bool started, const QString &reason = QString());
+    /// 安装失败等：Failed。
+    void showAgentFailure(const QString &reason);
+    /// 任务中心里取消了安装：Cancelled，「已取消安装。」。
+    void setInstallCancelled();
 
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。
@@ -126,8 +164,12 @@ signals:
     void launchRequested(const QString &id);
     /// 空态「下载游戏」。
     void downloadRequested();
-    /// 已配置时回车，文字已去掉首尾空白，不会是空的。
-    void promptSubmitted(const QString &text);
+    /// 已配置时回车，文字已去掉首尾空白，不会是空的（输入框随即清空）。
+    void submitted(const QString &text);
+    /// 确认卡的回答（卡上按钮；Confirming 时 Esc、「停止」都是 false）。
+    void approvalAnswered(bool approved);
+    /// Thinking 时点了 ▷ 位的「停止」。
+    void stopRequested();
     /// 未配置时点输入框（鼠标、回车、空格）。
     void apiSettingsRequested();
 
@@ -157,6 +199,10 @@ private:
     void nudgeInside(int extra);
     /// 弹层、浮层都收了：临时挪过的话回原处。
     void settleBack();
+    /// 合并同一轮里的多次重摆。
+    void queueFitPanel();
+    /// ▷ 现在是不是「停止」。
+    bool stopMode() const;
 
     TitleBarButton *m_brand = nullptr;
     HudParts::PlayButton *m_play = nullptr;
@@ -176,6 +222,9 @@ private:
     HudParts::NoticeRow *m_failRow = nullptr;
     QWidget *m_overlayArea = nullptr;
     OverlayHost *m_overlay = nullptr;
+    HudConversation *m_conv = nullptr;
+    bool m_convCollapsed = false;  ///< Esc 收起了对话（新内容到了再展开）
+    bool m_fitQueued = false;
     QPointer<QWidget> m_watchedCard;  ///< 盯着它的 LayoutRequest：内容后填、换行重排时卡片会变高
 
     QList<Instance> m_instances;

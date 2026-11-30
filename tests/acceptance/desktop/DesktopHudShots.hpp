@@ -6,7 +6,10 @@
 // 另拍收起态叠在纯白、纯黑两块底上（HUD 后面垫一块白 / 黑窗），看透明边缘和胶囊面在亮、暗桌面上的样子。
 // 之后换真主窗口拍 B3 那几张：标题栏「切换到 HUD」、设置页「启动时打开」那一行、HUD 默认位置整屏、
 // 托盘右键菜单整屏（整屏那两张在 HUD 后面垫一块铺满可用区的纯色窗，不拍到桌面上别的东西，任务栏照常露着）。
+// 对话态（#447 A3）另起一个 HudWindow、垫一整块暗色桌面底拍：Thinking（流式 + 停止）/ 工具状态行 / Asking /
+// Confirming（另一张浅色底）/ Installing 排队中、百分比 / Failed / Cancelled / 长对话封顶滚动。对话是演示数据。
 // 实例行、登录码是写进界面的演示数据。开发工具，不进启动器。
+#include "HudConversation.hpp"
 #include "HudWindow.hpp"
 #include "MainWindow.hpp"
 #include "MicrosoftLoginPrompt.hpp"
@@ -20,6 +23,7 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QGuiApplication>
+#include <QJsonObject>
 #include <QMenu>
 #include <QScrollArea>
 #include <QScreen>
@@ -55,15 +59,16 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
     // 默认位置（§12.1，B3 定）：主屏水平居中、胶囊中线在约三分之一高处。
     const QPoint anchor = HudWindow::defaultAnchor(avail);
     const QPoint topAnchor(avail.center().x(), avail.top() + HudWindow::kHeight);  // 贴屏幕上缘：列表上方放不下
-    const auto shot = [hud, root](const QString &name) {
+    const auto shotOf = [root](HudWindow *w, const QString &name) {
         QApplication::processEvents();
-        QRect area = hud->geometry();
-        for (QWidget *extra : {hud->instancePopup(), hud->belowPanel()})
+        QRect area = w->geometry();
+        for (QWidget *extra : {w->instancePopup(), w->belowPanel()})
             if (extra != nullptr && extra->isVisible()) area |= extra->geometry();
         area.adjust(-24, -24, 24, 24);
-        hud->screen()->grabWindow(0, area.x(), area.y(), area.width(), area.height())
+        w->screen()->grabWindow(0, area.x(), area.y(), area.width(), area.height())
             .save(QStringLiteral("%1/i-hud-%2.png").arg(root, name));
     };
+    const auto shot = [hud, shotOf](const QString &name) { shotOf(hud, name); };
     const auto theme = [&app](const QString &id) {
         Theme::setSpec(Theme::presetSpec(id));
         Theme::apply(app);
@@ -113,6 +118,46 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
     cover->setAttribute(Qt::WA_ShowWithoutActivating, true);
     cover->setAutoFillBackground(true);
     QObject::connect(hud, &QObject::destroyed, cover, &QObject::deleteLater);
+    // ---- 对话态（A3）：单独一个 HUD，垫一整块桌面底（暗色；确认卡另拍一张浅色） ----
+    auto *chat = new HudWindow;
+    chat->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    chat->belowPanel()->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    QObject::connect(hud, &QObject::destroyed, chat, &QObject::deleteLater);
+    auto *desk = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                                          Qt::WindowStaysOnTopHint);
+    desk->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    desk->setAutoFillBackground(true);
+    QObject::connect(hud, &QObject::destroyed, desk, &QObject::deleteLater);
+    const auto deskColor = [desk](const QColor &color) {
+        QPalette pal = desk->palette();
+        pal.setColor(QPalette::Window, color);
+        desk->setPalette(pal);
+        desk->update();
+    };
+    const auto say = [chat](const QString &id, bool user, const QString &text, bool streaming = false) {
+        AgentView::Message m;
+        m.id = id;
+        m.user = user;
+        m.content = text;
+        m.status = streaming ? AgentView::MessageStatus::Streaming : AgentView::MessageStatus::Complete;
+        chat->showAgentMessage(m);
+    };
+    const auto ask = [chat, say](const QString &id, const QString &text) {
+        chat->conversation()->beginTurn();  // 等同回车提交（演示不走输入框）
+        chat->setAgentStreaming(true);
+        say(id, true, text);
+    };
+    const QString packName = QStringLiteral("机械动力：飞升之上");
+    const QJsonObject playCard{
+        {QStringLiteral("approvalId"), QStringLiteral("demo")},
+        {QStringLiteral("play"),
+         QJsonObject{{QStringLiteral("instanceName"), packName},
+                     {QStringLiteral("minecraftVersion"), QStringLiteral("1.18.2")},
+                     {QStringLiteral("loader"), QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")},
+                                                            {QStringLiteral("version"), QStringLiteral("40.2.4")}}},
+                     {QStringLiteral("modpack"), QStringLiteral("Create: Above and Beyond 1.3")},
+                     {QStringLiteral("source"), QStringLiteral("CurseForge")},
+                     {QStringLiteral("downloadSize"), 412000000.0}}}};
     struct Stage { int delay; std::function<void()> work; };
     auto *stages = new QList<Stage>{
         {100, [=]() { theme(QStringLiteral("dark")); reset(true); hud->show(); hud->raise(); hud->activateWindow(); }},
@@ -126,7 +171,60 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         {600, [=]() { shot(QStringLiteral("emerald-collapsed")); hud->expandList(); }},
         {500, [=]() { shot(QStringLiteral("emerald-dropdown")); theme(QStringLiteral("dark")); reset(true); backWith(Qt::white); }},
         {500, [=]() { shot(QStringLiteral("dark-on-light")); backWith(Qt::black); }},
-        {500, [=]() { shot(QStringLiteral("dark-on-dark")); backing->hide(); reset(true);
+        {500, [=]() { shot(QStringLiteral("dark-on-dark")); backing->hide(); hud->hide();
+                      deskColor(QColor(24, 28, 36)); desk->setGeometry(avail); desk->show();
+                      chat->setAgentConfigured(true);
+                      chat->setInstances(demoInstances(), QStringLiteral("spring"));
+                      chat->setAnchor(anchor);
+                      chat->show(); chat->raise(); chat->activateWindow();
+                      ask(QStringLiteral("u1"), QStringLiteral("想玩机械动力，整合包那种"));
+                      say(QStringLiteral("a1"), false,
+                          QStringLiteral("好的。机械动力的整合包里，**飞升之上**（Create: Above and Beyond）最适合入门："),
+                          true); }},
+        // ---- 对话态（A3） ----
+        {800, [=]() { shotOf(chat, QStringLiteral("a3-thinking"));
+                      chat->showToolStatus(QStringLiteral("搜索整合包")); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-tool"));
+                      chat->showToolStatus(QString());
+                      say(QStringLiteral("a1"), false,
+                          QStringLiteral("好的。机械动力的整合包里，**飞升之上**（Create: Above and Beyond）最适合入门，"
+                                         "流程有引导、配方围绕机械动力展开。\n\n"
+                                         "它只有 1.18.2 的版本，下载约 400 MB。要装这个吗？"));
+                      chat->setAgentStreaming(false); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-asking"));
+                      ask(QStringLiteral("u2"), QStringLiteral("就装这个"));
+                      say(QStringLiteral("a2"), false, QStringLiteral("好的，安装前请确认："));
+                      chat->showApproval(playCard);
+                      chat->setAgentStreaming(false); }},
+        {700, [=]() { shotOf(chat, QStringLiteral("a3-confirm")); deskColor(QColor(240, 242, 245)); }},
+        {400, [=]() { shotOf(chat, QStringLiteral("a3-confirm-on-light")); deskColor(QColor(24, 28, 36));
+                      chat->conversation()->answerApproval(true); }},
+        {600, [=]() { shotOf(chat, QStringLiteral("a3-install-waiting"));
+                      chat->setInstallProgress(packName, QStringLiteral("下载模组 (87/212)"), 42); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-install-progress"));
+                      chat->showAgentFailure(QStringLiteral("下载失败：连接 edge.forgecdn.net 超时。")); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-failed"));
+                      ask(QStringLiteral("u3"), QStringLiteral("那换 All the Mods 10"));
+                      say(QStringLiteral("a3"), false, QStringLiteral("好的，已开始安装 All the Mods 10。"));
+                      chat->setAgentStreaming(false);
+                      chat->setInstallProgress(QStringLiteral("All the Mods 10"), QStringLiteral("下载游戏本体"), 12);
+                      chat->setInstallCancelled(); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-cancelled"));
+                      ask(QStringLiteral("u4"), QStringLiteral("帮我比较几个科技整合包"));
+                      const QStringList packs{QStringLiteral("机械动力：飞升之上"), QStringLiteral("All the Mods 10"),
+                                              QStringLiteral("格雷科技：新视野"), QStringLiteral("Enigmatica 9"),
+                                              QStringLiteral("FTB Skies"), QStringLiteral("Create: Astral")};
+                      QString body = QStringLiteral("下面几个都偏科技向，按上手难度排：\n\n");
+                      for (int i = 0; i < packs.size(); ++i)
+                          body += QStringLiteral("%1. **%2**：玩法以自动化产线为主，前期引导较完整，"
+                                                 "后期需要规划电力与物流。\n").arg(i + 1).arg(packs.at(i));
+                      say(QStringLiteral("a4"), false, body);
+                      say(QStringLiteral("u5"), true, QStringLiteral("哪个对新手最友好？"));
+                      say(QStringLiteral("a5"), false,
+                          QStringLiteral("**机械动力：飞升之上**。任务书一步步带着走，不用先懂电力系统。"));
+                      chat->setAgentStreaming(false); }},
+        {700, [=]() { shotOf(chat, QStringLiteral("a3-long")); chat->hide(); desk->hide();
+                      reset(true); hud->show(); hud->raise(); hud->activateWindow();
                       hud->showLaunchFailure(QCoreApplication::translate("MainWindow", "版本不完整")); }},
         // 失败行要 6 秒才自己收，放最后拍，免得混进别的样张。
         // 主窗口这几张临时置顶：后台进程抢不到前台，raise() 压不过桌面上别的窗口（下拉框弹层要一起露出来）。

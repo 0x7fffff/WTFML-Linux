@@ -14,8 +14,10 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QJsonValue>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -25,6 +27,7 @@
 #include <QWheelEvent>
 
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -60,6 +63,16 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_summary->setObjectName(QStringLiteral("agentApprovalSummary"));
     m_summary->setWordWrap(true);
     layout->addWidget(m_summary);
+    // play 模式的几行「名称 值」（HUD「安装并启动」）；平时藏着。
+    m_playRows = new QWidget(this);
+    m_playRows->setObjectName(QStringLiteral("agentApprovalPlayRows"));
+    m_playForm = new QFormLayout(m_playRows);
+    m_playForm->setContentsMargins(0, 2, 0, 2);
+    m_playForm->setHorizontalSpacing(16);
+    m_playForm->setVerticalSpacing(4);
+    m_playForm->setLabelAlignment(Qt::AlignLeft);
+    m_playRows->hide();
+    layout->addWidget(m_playRows);
     m_preview = new PreviewEdit(this);
     m_preview->setObjectName(QStringLiteral("agentEgressPreviewCard"));
     m_preview->setReadOnly(true);
@@ -130,6 +143,32 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
 
 void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_approvalId = request.value(QStringLiteral("approvalId")).toString();
+    const QJsonObject play = request.value(QStringLiteral("play")).toObject();
+    const bool playMode = !play.isEmpty();
+    if (playMode != m_playMode) {
+        // 只在 play 和普通之间换时才动按钮档位：智能体页的卡从来不是 play，按钮一点不变。
+        m_playMode = playMode;
+        Theme::markButton(m_allow, playMode ? Theme::ButtonKind::Primary : Theme::ButtonKind::Accent);
+        m_deny->setDefault(!playMode);
+    }
+    const QString approveText = request.value(QStringLiteral("approveText")).toString();
+    const QString denyText = request.value(QStringLiteral("denyText")).toString();
+    m_allow->setText(!approveText.isEmpty() ? approveText : playMode ? tr("安装并启动") : tr("允许本次"));
+    m_deny->setText(!denyText.isEmpty() ? denyText : playMode ? tr("取消") : tr("拒绝"));
+    m_playRows->setVisible(playMode);
+    m_target->setVisible(!playMode);
+    m_summary->setVisible(!playMode);
+    m_egress->setVisible(!playMode);
+    if (playMode) {
+        setPlayRows(play);
+        m_title->setText(tr("安装并启动"));
+        m_preview->clear();
+        m_preview->hide();
+        updatePreviewHeight();
+        m_backup->hide();
+        m_sessionAllow->hide();
+        return;
+    }
     m_title->setText(tr("需要确认：%1")
                          .arg(request.value(QStringLiteral("displayName")).toString()));
     m_target->setText(tr("目标：%1").arg(
@@ -152,6 +191,34 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
                                egress.value(QStringLiteral("reason")).toString()));
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
+}
+
+void AgentApprovalCard::setPlayRows(const QJsonObject &play) {
+    while (m_playForm->rowCount() > 0) m_playForm->removeRow(0);
+    // 值可以是字符串；加载器也可以是 {type, version}；下载大小也可以是字节数。
+    const auto valueText = [](const QJsonValue &value) {
+        if (value.isObject()) {
+            const QJsonObject object = value.toObject();
+            return QStringLiteral("%1 %2").arg(object.value(QStringLiteral("type")).toString(),
+                                               object.value(QStringLiteral("version")).toString()).trimmed();
+        }
+        if (value.isDouble()) return QLocale().formattedDataSize(qint64(value.toDouble()));
+        return value.toString().trimmed();
+    };
+    const std::pair<const char *, QString> rows[] = {
+        {"instanceName", tr("实例名称")}, {"minecraftVersion", tr("游戏版本")}, {"loader", tr("加载器")},
+        {"modpack", tr("整合包")},        {"source", tr("来源")},           {"downloadSize", tr("下载大小")},
+    };
+    for (const auto &[key, name] : rows) {
+        const QString value = valueText(play.value(QLatin1String(key)));
+        if (value.isEmpty()) continue;  // 没有的行不显示
+        auto *label = new QLabel(name, m_playRows);
+        label->setForegroundRole(QPalette::PlaceholderText);
+        auto *text = new QLabel(value, m_playRows);
+        text->setObjectName(QStringLiteral("agentApprovalPlay_%1").arg(QLatin1String(key)));
+        text->setWordWrap(true);
+        m_playForm->addRow(label, text);
+    }
 }
 
 void AgentApprovalCard::updatePreviewToggleStyle() {

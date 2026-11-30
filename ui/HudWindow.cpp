@@ -3,6 +3,7 @@
 #include "AgentPage.hpp"
 #include "Animations.hpp"
 #include "GlassPopover.hpp"
+#include "HudConversation.hpp"
 #include "OverlayHost.hpp"
 #include "PopupPlacement.hpp"
 #include "Popups.hpp"
@@ -234,7 +235,7 @@ private:
     bool m_keyHot = false;
 };
 
-/// ▷：主题色实心圆 + 实心三角；启动中换成环形进度。
+/// ▷：主题色实心圆 + 实心三角；启动中换成环形进度；智能体在想 / 等确认时换成「停止」（圆里一个圆角方块）。
 class PlayButton final : public RoundButton {
 public:
     explicit PlayButton(QWidget *parent) : RoundButton(36, parent) {
@@ -251,9 +252,15 @@ public:
     void setStarting(bool on) {
         m_starting = on;
         on ? m_spin->start() : m_spin->stop();
-        setCursor(on ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        syncCursor();
         update();
     }
+    void setStop(bool on) {
+        m_stop = on;
+        syncCursor();
+        update();
+    }
+    bool isStop() const { return m_stop; }
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -261,7 +268,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-        if (m_starting) {
+        if (m_starting && !m_stop) {
             const QRectF ring = r.adjusted(4, 4, -4, -4);
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(t.fillPress, 3));
@@ -280,6 +287,12 @@ protected:
         p.setPen(Qt::NoPen);
         p.setBrush(fill);
         p.drawEllipse(r);
+        if (m_stop) {
+            p.setBrush(t.onPrimary);
+            p.drawRoundedRect(QRectF(0, 0, 11, 11).translated(r.center() - QPointF(5.5, 5.5)), 2.5, 2.5);
+            paintFocus(p);
+            return;
+        }
         // 三角形视觉重心偏左，往右挪 1.5 px 才看着居中。
         const QPointF c = r.center() + QPointF(1.5, 0);
         QPainterPath tri;
@@ -294,9 +307,12 @@ protected:
     }
 
 private:
+    void syncCursor() { setCursor(m_starting && !m_stop ? Qt::ArrowCursor : Qt::PointingHandCursor); }
+
     QVariantAnimation *m_spin = nullptr;
     qreal m_angle = 0.0;
     bool m_starting = false;
+    bool m_stop = false;
 };
 
 /// 输入条右端的小圆钮（最小化）：无底，悬停 / 按下走中性灰。
@@ -560,13 +576,23 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     }
     popupLayout->addWidget(m_empty);
 
-    // ---- 下方浮层：失败原因、登录卡（之后还有对话） ----
+    // ---- 下方浮层：对话（进度条在最上）、失败原因、登录卡 ----
     m_panel = new BelowPanel(this);
     m_panel->setFixedWidth(kWidth);
     auto *panelLayout = new QVBoxLayout(m_panel);
     panelLayout->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
     panelLayout->setSpacing(kPanelPadding);
     panelLayout->setSizeConstraint(QLayout::SetNoConstraint);
+    m_conv = new HudConversation(m_panel);
+    m_conv->hide();
+    connect(m_conv, &HudConversation::contentChanged, this, [this]() {
+        m_convCollapsed = false;
+        queueFitPanel();
+    });
+    connect(m_conv, &HudConversation::stateChanged, this, [this]() { syncState(); });
+    connect(m_conv, &HudConversation::approvalAnswered, this, &HudWindow::approvalAnswered);
+    connect(m_conv, &HudConversation::expandRequested, this, &HudWindow::expandRequested);
+    panelLayout->addWidget(m_conv);
     m_failRow = new NoticeRow(m_panel);
     m_failRow->hide();
     m_failRow->onGone = [this]() { fitPanel(); };
@@ -651,8 +677,11 @@ void HudWindow::syncState() {
     m_chip->setAccessibleName(chipTip);
     for (InstanceRow *row : std::as_const(m_rows)) row->setCurrent(row->id() == m_currentId);
     const bool empty = m_instances.isEmpty();
-    m_play->setEnabled(!empty);
-    m_play->setToolTip(m_starting ? tr("正在启动")
+    const bool stop = stopMode();
+    m_play->setStop(stop);
+    m_play->setEnabled(!empty || stop);
+    m_play->setToolTip(stop         ? tr("停止")
+                       : m_starting ? tr("正在启动")
                        : empty    ? QCoreApplication::translate("MainWindowUI", "暂无实例")
                                   : QCoreApplication::translate("MainWindowUI", "启动游戏"));
     m_play->setAccessibleName(m_play->toolTip());
@@ -776,7 +805,23 @@ void HudWindow::setStarting(bool starting) {
     syncState();
 }
 
+bool HudWindow::stopMode() const {
+    const HudAgentState state = m_conv->state();
+    return state == HudAgentState::Thinking || state == HudAgentState::Confirming;
+}
+
+HudAgentState HudWindow::agentState() const { return m_conv->state(); }
+
 void HudWindow::triggerLaunch() {
+    if (stopMode()) {
+        if (m_conv->state() == HudAgentState::Confirming) {
+            m_conv->answerApproval(false);  // 等确认时「停止」= 取消
+        } else {
+            m_conv->markStopRequested();
+            emit stopRequested();
+        }
+        return;
+    }
     if (m_starting || m_currentId.isEmpty()) return;
     emit launchRequested(m_currentId);
 }
@@ -812,7 +857,16 @@ void HudWindow::fitPanel() {
         }
     }
     m_overlayArea->setVisible(prompt);
-    const bool content = prompt || !m_failRow->isHidden();
+    const bool conv = m_conv->hasContent() && !m_convCollapsed;
+    m_conv->setVisible(conv);
+    if (conv) {
+        // 浮层整块不超过 kPanelMaxHeight：先扣掉内边距和别的行，剩下的给对话（超出它自己滚）。
+        int others = 0;
+        if (!m_failRow->isHidden()) others += m_failRow->sizeHint().height() + kPanelPadding;
+        if (prompt) others += m_overlayArea->height() + kPanelPadding;
+        m_conv->fitHeight(kWidth - 2 * kPanelPadding, kPanelMaxHeight - 2 * kPanelPadding - others);
+    }
+    const bool content = conv || prompt || !m_failRow->isHidden();
     if (!content || !isVisible() || isMinimized()) {
         m_panel->hide();
         settleBack();
@@ -832,6 +886,39 @@ void HudWindow::fitPanel() {
     m_panel->raise();
     if (appearing) popIn(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
 }
+
+void HudWindow::queueFitPanel() {
+    if (m_fitQueued) return;
+    m_fitQueued = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_fitQueued = false;
+        fitPanel();
+    });
+}
+
+void HudWindow::showAgentMessage(const AgentView::Message &message) { m_conv->upsertMessage(message); }
+
+void HudWindow::showToolStatus(const QString &displayName) { m_conv->setToolStatus(displayName); }
+
+void HudWindow::showApproval(const QJsonObject &request) { m_conv->showApproval(request); }
+
+void HudWindow::hideApproval() { m_conv->hideApproval(); }
+
+void HudWindow::setAgentStreaming(bool streaming) { m_conv->setStreaming(streaming); }
+
+void HudWindow::setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting) {
+    m_conv->setInstallProgress(instanceName, step, percent, waiting);
+}
+
+void HudWindow::setLaunchProgress(const QString &instanceName, const QString &step, int percent) {
+    m_conv->setLaunchProgress(instanceName, step, percent);
+}
+
+void HudWindow::setLaunchResult(bool started, const QString &reason) { m_conv->setLaunchResult(started, reason); }
+
+void HudWindow::showAgentFailure(const QString &reason) { m_conv->setFailed(reason); }
+
+void HudWindow::setInstallCancelled() { m_conv->setInstallCancelled(); }
 
 void HudWindow::showAnimated() {
     show();
@@ -1016,7 +1103,21 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
             const int key = static_cast<QKeyEvent *>(event)->key();
             if (key == Qt::Key_Return || key == Qt::Key_Enter) {
                 const QString text = m_input->text().trimmed();
-                if (!text.isEmpty()) emit promptSubmitted(text);
+                if (text.isEmpty()) return true;
+                m_conv->beginTurn();
+                m_convCollapsed = false;
+                m_input->clear();
+                queueFitPanel();  // 上一段走完时 beginTurn 清了浮层
+                emit submitted(text);
+                return true;
+            }
+            if (key == Qt::Key_Escape && m_input->text().isEmpty()) {
+                if (m_conv->state() == HudAgentState::Confirming) {
+                    m_conv->answerApproval(false);  // 等确认时 Esc = 取消
+                } else if (!m_convCollapsed && m_conv->hasContent()) {
+                    m_convCollapsed = true;  // 只收起浮层，正在跑的请求不动
+                    fitPanel();
+                }
                 return true;
             }
         }
