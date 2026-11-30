@@ -95,6 +95,7 @@ void AgentExecutionController::beginIncident() {
     m_planRejects = 0;
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
+    m_stepResults.clear();
     m_lastStateChange.clear();
     // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
 }
@@ -377,6 +378,8 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     }
 
     // reportBlocked：记下来，阶段转 Blocked，让后面的重复尝试直接吃闭门羹。
+    // 同时告诉工作流“这一路走不通”：否则 `canFinish()` 还要求已批准的计划、步骤全执行、
+    // 验证过，于是“受阻后提交报告”必然失败，模型只能反复重提计划（P0 那一条的根因）。
     m_blocked = QJsonObject{
         {QStringLiteral("task"), call.arguments.value(QStringLiteral("task")).toString().left(200)},
         {QStringLiteral("reason"), call.arguments.value(QStringLiteral("reason")).toString()},
@@ -385,6 +388,9 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
         {QStringLiteral("detail"),
          call.arguments.value(QStringLiteral("detail")).toString().left(500)}};
     m_phase = Phase::Blocked;
+    if (m_workflow != nullptr) {
+        m_workflow->markBlocked(call.arguments.value(QStringLiteral("task")).toString().left(200));
+    }
     result.status = AgentToolResult::Status::Ok;
     result.summary = QCoreApplication::translate(
                          "AgentExecutionController", "已记为阻塞（%1）；不要再重复尝试同一条路。")
@@ -474,8 +480,33 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         }
     }
 
+    // 3b. 计划里带执行期引用（`$from`）：现在就把它们换成真值，换不出来就不派发。
+    //     典型场景：`workspaceId` 由 `repair.begin` 生成，提交计划时它还不存在。
+    Agent::ToolCall routed = call;
+    const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
+    if (m_workflow != nullptr && planIndex >= 0 &&
+        planIndex < m_workflow->planSteps().size()) {
+        const AgentPlanStep planned = m_workflow->planSteps().at(planIndex);
+        if (!planned.deferredArguments.isEmpty() &&
+            AgentToolRegistry::internalName(planned.tool) == internal) {
+            const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
+                planned.arguments, planned.deferredArguments, m_stepResults);
+            if (!resolved.ok) {
+                return fail(resolved.problem,
+                            QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "第 %1 步的参数还没法填：%2。先确认被引用的那一步成功了，"
+                                "或把该字段改成具体值。")
+                                .arg(planIndex + 1)
+                                .arg(resolved.failedReference),
+                            false);
+            }
+            routed.arguments = resolved.arguments;
+        }
+    }
+
     // 4. 硬错误封口：同一次调用（含参数）上次回的是不可重试的错，就不再执行。
-    const QString signature = signatureOf(call);
+    const QString signature = signatureOf(routed);
     if (m_hardFailures.contains(signature)) {
         return fail(QCoreApplication::translate(
                         "AgentExecutionController",
@@ -495,7 +526,11 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                          (reused.summary.isEmpty() ? QString()
                                                    : QLatin1Char('\n') + reused.summary);
         reused.data.insert(QStringLiteral("reusedRepeat"), true);
-        recordOperation(call, reused, QStringLiteral("reused"));
+        recordOperation(routed, reused, QStringLiteral("reused"));
+        // 复用的结果也是“这一步的结果”：后面的 `$from` 可能指向它。
+        if (planIndex >= 0) {
+            m_stepResults.append(AgentPlanArguments::StepResult{planIndex, reused.data});
+        }
         return reused;
     }
 
@@ -516,8 +551,9 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
+    //    这里看的是**解析后**的参数：`workspaceId` 可能来自上一步的 `$from` 引用。
     if (isWriteRisk(spec.risk) && m_workflow != nullptr && m_workflow->active()) {
-        const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+        const QString workspaceId = routed.arguments.value(QStringLiteral("workspaceId")).toString();
         // 加载器三兄弟是**受控的真实写入**（有自己的快照与回滚），不属于工作区那一类，
         // 所以不要求 workspaceId；它们的审批与 Auto-safe 拒绝在别处（见 AgentAutoSafe）。
         const bool workspaceBound = internal == QStringLiteral("fs.write") ||
@@ -538,7 +574,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
 
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
     const bool wasBlocked = m_phase == Phase::Blocked;
-    AgentToolResult result = m_inner->invoke(call);
+    AgentToolResult result = m_inner->invoke(routed);
     if (result.status == AgentToolResult::Status::Pending) {
         // 异步工具：结果从 sink 回来时再记账。
         countUse(internal);
@@ -552,6 +588,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             // 状态变了：旧证据与旧缓存不再可靠，按状态计的预算放回。
             noteStateChange(internal);
         }
+        // 计划步骤的结果也按步号存一份：后面步骤的 `$from` 从这里取值。
+        if (planIndex >= 0) {
+            m_stepResults.append(AgentPlanArguments::StepResult{planIndex, result.data});
+        }
     } else if (result.status == AgentToolResult::Status::Error && !result.error.retryable &&
                internal == QStringLiteral("workflow.submitPlan")) {
         ++m_planRejects;
@@ -560,7 +600,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);
-    recordOperation(call, result);
+    recordOperation(routed, result);
     return result;
 }
 

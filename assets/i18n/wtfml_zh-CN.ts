@@ -15655,6 +15655,54 @@ Minecraft %2 / %3 %4</source>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>必需前置</source>
+            <translation>必需前置</translation>
+        </message>
+        <message>
+            <source>请选择此模组的必需前置。</source>
+            <translation>请选择此模组的必需前置。</translation>
+        </message>
+        <message>
+            <source>按所选下载</source>
+            <translation>按所选下载</translation>
+        </message>
+        <message>
+            <source>保留已安装版本（%1）</source>
+            <translation>保留已安装版本（%1）</translation>
+        </message>
+        <message>
+            <source>保留现有版本（兼容性未确认）</source>
+            <translation>保留现有版本（兼容性未确认）</translation>
+        </message>
+        <message>
+            <source>未能确认已安装版本，暂不下载</source>
+            <translation>未能确认已安装版本，暂不下载</translation>
+        </message>
+        <message>
+            <source>暂不下载</source>
+            <translation>暂不下载</translation>
+        </message>
+        <message>
+            <source>未能确认已安装模组：%1</source>
+            <translation>未能确认已安装模组：%1</translation>
+        </message>
+        <message>
+            <source>下载 %1</source>
+            <translation>下载 %1</translation>
+        </message>
+        <message>
+            <source>%1：%2 已存在，已跳过同名下载。</source>
+            <translation>%1：%2 已存在，已跳过同名下载。</translation>
+        </message>
+        <message>
+            <source>原文件将保留。同一模组的多个版本同时启用可能导致游戏无法启动。</source>
+            <translation>原文件将保留。同一模组的多个版本同时启用可能导致游戏无法启动。</translation>
+        </message>
+        <message>
+            <source>目标文件 %1 已存在，已跳过同名下载。</source>
+            <translation>目标文件 %1 已存在，已跳过同名下载。</translation>
+        </message>
+        <message>
             <source>请先保存或放弃存档修改。</source>
             <translation type="unfinished"></translation>
         </message>

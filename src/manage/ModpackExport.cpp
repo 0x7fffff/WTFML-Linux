@@ -341,6 +341,7 @@ QHash<QString, ModrinthHit> parseModrinthVersionFiles(const QByteArray &json, QS
             }
             ModrinthHit hit;
             hit.projectId = version.value(QStringLiteral("project_id")).toString();
+            hit.versionId = version.value(QStringLiteral("id")).toString();
             hit.versionNumber = version.value(QStringLiteral("version_number")).toString();
             hit.filename = file.value(QStringLiteral("filename")).toString();
             hit.sha1 = fileSha1;

@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
@@ -12,6 +13,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
 #include "MainWindow.hpp"
@@ -22,18 +24,104 @@
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourcePageController.hpp"
 #include "download/ModDependencies.hpp"
+#include "download/DownloadCheckpoint.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/ModpackExport.hpp"
 #include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
+#include "presets/InstalledModInventory.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
 #include "InlineMessage.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "util/AppPaths.hpp"
 
 using MainWindowViewData::loaderGroupKey;
+
+namespace {
+struct DependencyIdentity {
+    QString projectKey;
+    QString versionId;
+};
+
+QString dependencyProjectKey(ResourceCatalog::Source source, const QString &projectId) {
+    return ResourceCatalog::sourceKey(source) + QLatin1Char(':') + projectId;
+}
+
+Presets::InstalledModInventory readDependencyInventory(
+    const QString &root, const QHash<QString, DependencyIdentity> &byHash,
+    ResourceCatalog::Source source, const QString &modrinthBase,
+    const QString &curseForgeKey, const QString &curseForgeBase) {
+    auto inventory = Presets::scanInstalledMods(root, nullptr);
+    if (!inventory.problem.isEmpty()) return inventory;
+    const QString prefix = dependencyProjectKey(source, {});
+    QStringList unknownHashes;
+    QHash<QString, quint32> fingerprints;
+    QList<quint32> requestedFingerprints;
+    for (auto &file : inventory.files) {
+        const auto match = byHash.constFind(file.sha1);
+        if (match != byHash.cend() && !match->projectKey.isEmpty()) {
+            file.projectKey = match->projectKey;
+            file.versionId = match->versionId;
+        }
+        if (file.projectKey.startsWith(prefix)) continue;
+        file.projectKey.clear();
+        file.versionId.clear();
+        if (source == ResourceCatalog::Source::Modrinth) {
+            unknownHashes.append(file.sha1);
+        } else {
+            ModpackExport::FileHashes hashes;
+            if (DownloadCheckpoint::safePath(file.path) &&
+                ModpackExport::hashFile(file.path, true, &hashes, nullptr) &&
+                hashes.fingerprintOk && hashes.sha1 == file.sha1) {
+                fingerprints.insert(file.sha1, hashes.fingerprint);
+                requestedFingerprints.append(hashes.fingerprint);
+            }
+        }
+    }
+    if (unknownHashes.isEmpty() && requestedFingerprints.isEmpty()) return inventory;
+
+    VersionManager worker;
+    worker.setModrinthApiBaseOverride(modrinthBase);
+    worker.setCurseForgeApiKey(curseForgeKey);
+    worker.setCurseForgeApiBaseOverride(curseForgeBase);
+    QHash<QString, ModpackExport::ModrinthHit> modrinth;
+    QHash<quint32, ModpackExport::CurseForgeHit> curseForge;
+    if (source == ResourceCatalog::Source::Modrinth) {
+        inventory.problem = worker.lookupModrinthVersionFiles(unknownHashes, &modrinth);
+    } else {
+        inventory.problem = worker.lookupCurseForgeFingerprints(requestedFingerprints, &curseForge);
+    }
+    for (auto &file : inventory.files) {
+        if (!file.projectKey.isEmpty()) continue;
+        if (source == ResourceCatalog::Source::Modrinth) {
+            const auto hit = modrinth.constFind(file.sha1);
+            if (hit != modrinth.cend() && !hit->projectId.isEmpty()) {
+                file.projectKey = prefix + hit->projectId;
+                file.versionId = hit->versionId;
+            }
+        } else {
+            const auto fingerprint = fingerprints.constFind(file.sha1);
+            if (fingerprint == fingerprints.cend()) continue;
+            const auto hit = curseForge.constFind(*fingerprint);
+            if (hit != curseForge.cend() && hit->projectId > 0 &&
+                (hit->sha1.isEmpty() || hit->sha1.compare(file.sha1, Qt::CaseInsensitive) == 0)) {
+                file.projectKey = prefix + QString::number(hit->projectId);
+                file.versionId = hit->fileId > 0 ? QString::number(hit->fileId) : QString();
+            }
+        }
+    }
+    return inventory;
+}
+
+bool occupiedDownloadPath(const QString &path) {
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink() || info.isJunction();
+}
+}
 
 struct ResourceInstallController::QueuedDownload {
     QString destinationDir;
@@ -50,6 +138,7 @@ struct ResourceInstallController::QueuedDownload {
     int dependencyCount = 0;
     QString dependencyDir;
     bool dependenciesOnly = false;  // 只补前置：提示换一句
+    bool preserveExisting = false;
 };
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
@@ -124,6 +213,9 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
     }
     const QScopedValueRollback installing(m_installing, true);
     MainWindow &owner = m_owner;
+    const bool reviewInstalled = kind == ResourceCatalog::Kind::Mod && owner.m_downloadReturn.valid() &&
+        owner.m_downloadReturn.pageKey == InstanceSettingsDialog::filesDownloadPageKey(
+            ResourceCatalog::kindKey(ResourceCatalog::Kind::Mod));
     const auto destination = selectTarget(kind, version);
     if (!destination || !targetStillAvailable(*destination)) {
         return;
@@ -146,6 +238,17 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
             kind == ResourceCatalog::Kind::Shader && owner.instanceShaderUsable(instanceId);
         if (!shaderAlreadyUsable) {
             const ModDependencies::Target target = owner.dependencyTargetFor(instanceId, source);
+            if (reviewInstalled) {
+                const auto required = ModDependencies::missingRequiredDependencies(version, {}, target);
+                const bool hasUnidentified = std::any_of(
+                    version.dependencies.cbegin(), version.dependencies.cend(),
+                    [](const auto &dependency) { return dependency.required() && dependency.projectId.isEmpty(); });
+                if (!required.isEmpty() || hasUnidentified) {
+                    startDependencyCheck(kind, displayTitle, version, *destination, target, required, false,
+                                         /*dependenciesOnly=*/false, /*reviewInstalled=*/true);
+                    return;
+                }
+            }
             bool installedKnown = false;
             const QSet<QString> installed = owner.installedModKeys(instanceId, &installedKnown);
             const QList<ModDependencies::Lookup> missing =
@@ -231,11 +334,12 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
                                                      const ModDependencies::Target &target,
                                                      const QList<ModDependencies::Lookup> &missing,
                                                      bool installedKnown,
-                                                     bool dependenciesOnly) {
+                                                     bool dependenciesOnly, bool reviewInstalled) {
     MainWindow &owner = m_owner;
     m_check = DependencyCheck{};
     m_check.active = true;
     m_check.dependenciesOnly = dependenciesOnly;
+    m_check.reviewInstalled = reviewInstalled;
     m_check.kind = kind;
     m_check.title = displayTitle;
     m_check.version = version;
@@ -252,6 +356,10 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
         if (!ids.contains(lookup.dependency.projectId)) {
             ids.append(lookup.dependency.projectId);
         }
+    }
+    if (ids.isEmpty()) {
+        finishDependencyCheck();
+        return;
     }
     // 消费方名字（`dependency`）**必须跟详情页那一趟（`detail`）分开**：两处问的完全可能
     // 是同一批号，而 `fetchProjects()` 是按钥匙去重的（同一把钥匙再来一发把前一发掐掉）。
@@ -371,6 +479,11 @@ void ResourceInstallController::finishDependencyCheck() {
         names.append(name.isEmpty() ? lookup.dependency.projectId : name);
     }
 
+    if (check.reviewInstalled) {
+        reviewInstanceDependencies(std::move(check), std::move(plan), std::move(names));
+        return;
+    }
+
     const QString note = ModDependencies::unresolvedNoteText(plan.unresolved);
     if (check.dependenciesOnly) {
         if (plan.downloads.isEmpty()) {
@@ -404,6 +517,186 @@ void ResourceInstallController::finishDependencyCheck() {
         return;
     }
     presentDependencyPlan(std::move(check), std::move(plan), std::move(names), std::move(note));
+}
+
+void ResourceInstallController::reviewInstanceDependencies(DependencyCheck check,
+                                                            ModDependencies::Plan plan,
+                                                            QStringList names) {
+    if (check.missing.isEmpty()) {
+        presentInstanceDependencies(check, plan, names, {});
+        return;
+    }
+    QHash<QString, DependencyIdentity> byHash;
+    for (const auto &lookup : check.missing) {
+        const auto answer = check.answers.constFind(lookup.requestKey);
+        if (answer == check.answers.cend()) continue;
+        const QString projectKey = dependencyProjectKey(check.target.source, lookup.dependency.projectId);
+        for (const auto &version : *answer) {
+            for (const auto &file : version.files) {
+                if (file.sha1.isEmpty()) continue;
+                const auto hash = file.sha1.toLower();
+                auto existing = byHash.find(hash);
+                if (existing == byHash.end()) {
+                    byHash.insert(hash, {projectKey, version.id});
+                } else if (existing->projectKey != projectKey || existing->versionId != version.id) {
+                    *existing = {};
+                }
+            }
+        }
+    }
+    const auto &settings = *m_owner.m_settings;
+    auto future = QtConcurrent::run(readDependencyInventory, check.destination.instanceDirectory,
+                                   std::move(byHash), check.target.source,
+                                   settings.modrinthApiBaseOverride(), settings.curseForgeApiKey(),
+                                   settings.curseForgeApiBaseOverride());
+    m_check = DependencyCheck{};
+    m_check.active = true;
+    auto *watcher = new QFutureWatcher<Presets::InstalledModInventory>(this);
+    connect(watcher, &QFutureWatcher<Presets::InstalledModInventory>::finished, this,
+            [this, watcher, check = std::move(check), plan = std::move(plan), names = std::move(names)] {
+        m_check.active = false;
+        watcher->deleteLater();
+        presentInstanceDependencies(check, plan, names, watcher->result());
+        drainPendingUpdateChecks();
+    });
+    watcher->setFuture(future);
+}
+
+void ResourceInstallController::presentInstanceDependencies(
+    const DependencyCheck &check, const ModDependencies::Plan &plan, const QStringList &names,
+    const Presets::InstalledModInventory &inventory) {
+    const QScopedValueRollback installing(m_installing, true);
+    if (!targetStillAvailable(check.destination)) return;
+    const bool unknown = !inventory.problem.isEmpty() ||
+        std::any_of(inventory.files.cbegin(), inventory.files.cend(),
+                    [](const auto &file) { return file.projectKey.isEmpty(); });
+    if (!inventory.problem.isEmpty()) {
+        m_owner.appendLog(MainWindow::tr("未能确认已安装模组：%1").arg(inventory.problem));
+    }
+
+    InlineMessageBox prompt(MessageKind::Question, MainWindow::tr("必需前置"),
+                            MainWindow::tr("请选择此模组的必需前置。"),
+                            {MainWindow::tr("取消"), MainWindow::tr("按所选下载")}, 1, 0);
+    auto *scroll = new QScrollArea(&prompt);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *form = new QWidget(scroll);
+    auto *rows = new QFormLayout(form);
+    rows->setContentsMargins(0, 0, 0, 0);
+    QList<QComboBox *> selectors;
+    QList<QComboBox *> duplicateSelectors;
+    QStringList unresolved;
+    const QDir mods(check.destination.directory);
+    for (qsizetype i = 0; i < check.missing.size(); ++i) {
+        const auto &lookup = check.missing.at(i);
+        const QString &project = lookup.dependency.projectId;
+        const QString projectKey = dependencyProjectKey(check.target.source, project);
+        const QString &requiredVersion = lookup.dependency.versionId;
+        const auto choices = plan.choices.constFind(project);
+        const auto versions = check.answers.constFind(lookup.requestKey);
+        QStringList installedLabels;
+        QSet<QString> installedVersionIds;
+        bool satisfied = false;
+        for (const auto &file : inventory.files) {
+            if (file.projectKey != projectKey) continue;
+            const QString &id = file.versionId;
+            const ResourceCatalog::VersionEntry *compatible = nullptr;
+            if (!id.isEmpty() && versions != check.answers.cend()) {
+                const auto match = std::find_if(versions->cbegin(), versions->cend(),
+                                                [&id](const auto &entry) { return entry.id == id; });
+                if (match != versions->cend()) compatible = &*match;
+            }
+            const QString label = compatible && !compatible->versionNumber.isEmpty()
+                                      ? compatible->versionNumber : QFileInfo(file.path).fileName();
+            if (!installedLabels.contains(label)) installedLabels.append(label);
+            if (!id.isEmpty()) installedVersionIds.insert(id);
+            satisfied |= compatible != nullptr && (requiredVersion.isEmpty() || requiredVersion == id);
+        }
+
+        auto *selector = new QComboBox(form);
+        selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        selector->setMinimumContentsLength(16);
+        if (satisfied) {
+            selector->addItem(MainWindow::tr("保留已安装版本（%1）").arg(installedLabels.join(QStringLiteral(" / "))), -1);
+        } else if (!installedLabels.isEmpty()) {
+            selector->addItem(MainWindow::tr("保留现有版本（兼容性未确认）"), -1);
+            selector->setItemData(0, installedLabels.join(QStringLiteral(" / ")), Qt::ToolTipRole);
+        } else if (unknown) {
+            selector->addItem(MainWindow::tr("未能确认已安装版本，暂不下载"), -1);
+        } else {
+            selector->addItem(MainWindow::tr("暂不下载"), -1);
+        }
+
+        if (choices != plan.choices.cend()) {
+            for (qsizetype choiceIndex = 0; choiceIndex < choices->size(); ++choiceIndex) {
+                const auto &option = choices->at(choiceIndex);
+                if (installedVersionIds.contains(option.version.id) && satisfied) continue;
+                const QString &filename = option.file.filename;
+                if (!InstanceFiles::validateFileName(filename).isEmpty()) continue;
+                if (occupiedDownloadPath(mods.filePath(filename))) {
+                    unresolved.append(MainWindow::tr("%1：%2 已存在，已跳过同名下载。").arg(names.at(i), filename));
+                    continue;
+                }
+                const QString label = option.version.versionNumber.isEmpty()
+                    ? (option.version.name.isEmpty() ? filename : option.version.name)
+                    : option.version.versionNumber;
+                selector->addItem(MainWindow::tr("下载 %1").arg(label), choiceIndex);
+                selector->setItemData(selector->count() - 1, filename, Qt::ToolTipRole);
+            }
+        } else if (!satisfied) {
+            const auto detail = ModDependencies::buildPlan({lookup}, check.answers, {{project, names.at(i)}});
+            unresolved.append(detail.unresolved);
+        }
+        if (!satisfied && (!unknown || !installedLabels.isEmpty()) && selector->count() > 1) {
+            selector->setCurrentIndex(1);
+        }
+        selector->setEnabled(selector->count() > 1);
+        if (!installedLabels.isEmpty()) duplicateSelectors.append(selector);
+        rows->addRow(names.at(i), selector);
+        selectors.append(selector);
+    }
+    QSet<QString> unidentifiedVersions;
+    for (const auto &dependency : check.version.dependencies) {
+        if (!dependency.required() || !dependency.projectId.isEmpty() ||
+            unidentifiedVersions.contains(dependency.versionId)) continue;
+        unidentifiedVersions.insert(dependency.versionId);
+        auto *selector = new QComboBox(form);
+        selector->addItem(MainWindow::tr("未能确认已安装版本，暂不下载"));
+        selector->setEnabled(false);
+        const QString title = QCoreApplication::translate("ModDependencies", "未提供项目号");
+        rows->addRow(dependency.versionId.isEmpty()
+                         ? title : QStringLiteral("%1 · %2").arg(title, dependency.versionId), selector);
+    }
+    scroll->setWidget(form);
+    scroll->setFixedHeight(qMin(form->sizeHint().height() + 4, 200));
+    prompt.setContent(scroll);
+    const QString unresolvedNote = ModDependencies::unresolvedNoteText(unresolved);
+    const auto updateNote = [&] {
+        const bool addingDuplicate = std::any_of(
+            duplicateSelectors.cbegin(), duplicateSelectors.cend(),
+            [](const auto *selector) { return selector->currentData().toLongLong() >= 0; });
+        QStringList notes;
+        if (!unresolvedNote.isEmpty()) notes.append(unresolvedNote);
+        if (addingDuplicate) {
+            notes.append(MainWindow::tr("原文件将保留。同一模组的多个版本同时启用可能导致游戏无法启动。"));
+        }
+        prompt.setNote(notes.join(QLatin1Char('\n')));
+    };
+    for (auto *selector : duplicateSelectors) {
+        connect(selector, &QComboBox::currentIndexChanged, &prompt, [updateNote] { updateNote(); });
+    }
+    updateNote();
+    m_owner.m_ui->overlay()->execPrompt(&prompt);
+    if (prompt.clickedIndex() != 1) return;
+
+    QList<ModDependencies::Resolved> extras;
+    for (qsizetype i = 0; i < selectors.size(); ++i) {
+        const auto index = selectors.at(i)->currentData().toLongLong();
+        if (index >= 0) {
+            extras.append(plan.choices.value(check.missing.at(i).dependency.projectId).at(index));
+        }
+    }
+    installNow(check.kind, check.title, check.version, extras, check.destination, {}, true);
 }
 
 void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
@@ -531,7 +824,8 @@ bool ResourceInstallController::installDependenciesNow(const QList<ModDependenci
 void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QString &displayTitle,
                                           const ResourceCatalog::VersionEntry &version,
                                           const QList<ModDependencies::Resolved> &extras,
-                                          const InstallTarget &target, const QString &projectIconId) {
+                                          const InstallTarget &target, const QString &projectIconId,
+                                          bool preserveExisting) {
     MainWindow &owner = m_owner;
     const bool isModpack = kind == ResourceCatalog::Kind::Modpack;
     const QString &instanceId = target.instanceId;
@@ -741,6 +1035,7 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     request.dependencyDir = dependencyDir;
     // 整合包那一支在上面就交出去了（`installModpackConfirmed()`，问完名字之后）；
     // 走到这里的一定不是整合包。
+    request.preserveExisting = preserveExisting;
     enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
 }
 
@@ -977,8 +1272,23 @@ void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const Qu
             label, {modpackPath, request.confirmedName, task, request.gameRoot, request.projectIconId,
                     request.displayTitle});
     }
-    const bool started =
-        owner.m_versionManager->downloadResourceFiles(destinationDir, instanceId, label, request.files);
+    auto files = request.files;
+    if (request.preserveExisting) {
+        QSet<QString> paths{QDir(destinationDir).filePath(files.first().filename).toCaseFolded()};
+        for (qsizetype i = 1; i < files.size();) {
+            const QString path = QDir(files.at(i).dir).filePath(files.at(i).filename);
+            const QString key = path.toCaseFolded();
+            if (paths.contains(key) || occupiedDownloadPath(path)) {
+                owner.appendLog(MainWindow::tr("目标文件 %1 已存在，已跳过同名下载。").arg(files.at(i).filename));
+                files.removeAt(i);
+            } else {
+                paths.insert(key);
+                ++i;
+            }
+        }
+    }
+    const bool started = owner.m_versionManager->downloadResourceFiles(
+        destinationDir, instanceId, label, files, request.preserveExisting);
     if (started) {
         // 已命中缓存的批次可能在返回前同步收尾。
         if (owner.m_downloadTaskLedger->task() == task) {

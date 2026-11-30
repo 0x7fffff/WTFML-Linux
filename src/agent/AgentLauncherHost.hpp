@@ -109,8 +109,10 @@ public:
     virtual bool mods(const QString &instanceId, QList<AgentHostModEntry> *items,
                       QString *problem) = 0;
     /// 只改扩展名（`.jar` ↔ `.jar.disabled`），可原路改回；`previous` 回到原文件名。
+    /// @param noopOut 可选：文件已经是目标状态（什么都没动）时置 true，调用方据此区分
+    ///        “做成了”与“本来就是这样”，不再把重复启用/禁用当错误。
     virtual bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                               QString *previous, QString *problem) = 0;
+                               QString *previous, QString *problem, bool *noopOut = nullptr) = 0;
 
     // ---------- 设置 / Java ----------
     virtual bool settings(AgentHostSettings *settings, QString *problem) = 0;

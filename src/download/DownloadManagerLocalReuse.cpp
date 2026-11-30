@@ -42,7 +42,7 @@ void DownloadManager::continueAfterPrecheck(const PrecheckJob &job, const QJsonO
     // 盘上没有，但**别的游戏文件夹里可能有一模一样的**（见
     // setReuseSourceFolders()）。这一步排在 m_totalJobs++ 之前是故意的：借成功的话它
     // 压根不走网络，就不该占进度条分母（和跳过那一支同一个道理）；借不到再回来补记。
-    if (!m_checkpoint && job.mode != VerifyMode::AlwaysDownload
+    if (m_allowOverwrite && !m_checkpoint && job.mode != VerifyMode::AlwaysDownload
         && !m_flaggedPaths.contains(job.destinationPath) && !job.expectedSha1.isEmpty()
         && !job.range.active() && !m_reuseSourceFolders.isEmpty()) {
         const QString relativePath =

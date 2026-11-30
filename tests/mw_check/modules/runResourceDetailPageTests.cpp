@@ -1,6 +1,32 @@
 #include "Support.hpp"
 #include "LoadingState.hpp"
 void runResourceDetailPageTests() {
+    {
+        ResourceDetailPage page;
+        page.resize(800, 430);
+        page.show();
+        QList<ResourceDetail::Group> groups;
+        for (int i = 0; i < 35; ++i) {
+            ResourceDetail::Group group;
+            group.title = QString::number(i);
+            group.expanded = i == 16;
+            ResourceDetail::Row row;
+            row.title = QStringLiteral("version");
+            group.rows.append(row);
+            groups.append(group);
+        }
+        page.setGroups(groups, 16);
+        auto *tree = page.versionList();
+        check(pumpUntil([&] {
+            return tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(16);
+        }, 3000), "详情版本组在列表布局完成后定位到视口顶部");
+        page.setGroups(groups, 16);
+        page.setGroups(groups);
+        tree->scrollToTop();
+        QApplication::processEvents();
+        check(tree->itemAt(QPoint(30, 2)) == tree->topLevelItem(0),
+              "详情分组重建后不执行上一份列表的延迟定位");
+    }
     FakeResourceApi api;
     check(api.start(), "ZJ0 本地假接口起来了");
     // 两张资源：名字和游戏版本**都不一样** —— 第 ② 条要的就是"点第二行不会开成第一行"。

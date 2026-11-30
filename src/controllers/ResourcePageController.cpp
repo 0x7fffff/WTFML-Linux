@@ -120,7 +120,7 @@ void ResourcePageController::setVersions(const QList<ResourceCatalog::VersionEnt
     m_state.versions = versions;
     m_state.loaded = true;
     applyChips();
-    fillGroups();
+    fillGroups(m_state.kind == ResourceCatalog::Kind::Mod && !m_state.preselectedGameVersion.isEmpty());
 }
 
 bool ResourcePageController::open(const QString &iconKey, const QString &kindKey,
@@ -294,7 +294,7 @@ void ResourcePageController::onShowSnapshotsChanged(bool showSnapshots) {
     }
 }
 
-void ResourcePageController::fillGroups() {
+void ResourcePageController::fillGroups(bool positionInitialVersion) {
     if (!m_state.open || m_page == nullptr || !m_state.loaded) {
         return;
     }
@@ -326,6 +326,8 @@ void ResourcePageController::fillGroups() {
         return false;
     };
     QList<ResourceDetail::Group> groups;
+    int initialGroup = -1;
+    int bestMatch = -1;
     // 第三个参数 = 从实例进来时那个实例的加载器（**小写**，见 loaderGroupKey）：同一个游戏
     // 版本里把它的组排到前面（要求「对应的模组加载器的版本放在前面」）。不是从实例
     // 进来的那一次是空串 = 照旧按固定的 fabric/forge/neoforge/quilt 次序。
@@ -360,6 +362,16 @@ void ResourcePageController::fillGroups() {
             }
             out.rows.append(row);
         }
+        if (positionInitialVersion && out.expanded) {
+            const bool exactGroup = group.gameVersion == (m_state.showSnapshots ? pre : preFolded);
+            const bool matchingLoader = !m_state.preferredLoader.isEmpty() &&
+                                        group.loader == m_state.preferredLoader;
+            const int match = (matchingLoader ? 2 : 0) + (exactGroup ? 1 : 0);
+            if (match > bestMatch) {
+                bestMatch = match;
+                initialGroup = static_cast<int>(groups.size());
+            }
+        }
         groups.append(out);
     }
     // 中间那一行（"这一版要装的前置"）跟着**这一次摆上去的那一份**走 —— 列表空的（下面
@@ -379,7 +391,7 @@ void ResourcePageController::fillGroups() {
         }
         return;
     }
-    m_page->setGroups(groups);
+    m_page->setGroups(groups, initialGroup);
 }
 
 void ResourcePageController::updateDependencies() {

@@ -129,7 +129,7 @@ public:
     void onShowSnapshotsChanged(bool showSnapshots);
     void setVersions(const QList<ResourceCatalog::VersionEntry> &versions, const QString &problem);
     /// 按当下这颗 chip 从**全量**那份清单里筛出来、分组、摆进页面（空的那一对也走它）。
-    void fillGroups();
+    void fillGroups(bool positionInitialVersion = false);
     /// 详情页那一发"前置叫什么"回来了。
     void onProjectsFinished(const QString &requestKey, const QList<ResourceCatalog::Hit> &hits,
                             const QString &problem);

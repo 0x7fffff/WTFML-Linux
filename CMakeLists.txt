@@ -224,7 +224,9 @@ set(HEADER_FILES
     src/agent/AgentEgressPolicy.hpp
     src/agent/AgentExecutionController.hpp
     src/agent/AgentFabricResolution.hpp
+    src/agent/AgentLoaderInstall.hpp
     src/agent/AgentLoaderTransaction.hpp
+    src/agent/AgentPlanArguments.hpp
     src/agent/AgentModGraph.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
@@ -600,7 +602,9 @@ set(SOURCE_FILES
     src/agent/AgentEgressPolicy.cpp
     src/agent/AgentExecutionController.cpp
     src/agent/AgentFabricResolution.cpp
+    src/agent/AgentLoaderInstall.cpp
     src/agent/AgentLoaderTransaction.cpp
+    src/agent/AgentPlanArguments.cpp
     src/agent/AgentModGraph.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp

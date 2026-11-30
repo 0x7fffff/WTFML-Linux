@@ -15987,6 +15987,54 @@ Change its Java path in Instance settings or switch to Global.</translation>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>必需前置</source>
+            <translation>Required dependencies</translation>
+        </message>
+        <message>
+            <source>请选择此模组的必需前置。</source>
+            <translation>Choose the required dependencies for this mod.</translation>
+        </message>
+        <message>
+            <source>按所选下载</source>
+            <translation>Download selection</translation>
+        </message>
+        <message>
+            <source>保留已安装版本（%1）</source>
+            <translation>Keep installed version (%1)</translation>
+        </message>
+        <message>
+            <source>保留现有版本（兼容性未确认）</source>
+            <translation>Keep existing version (compatibility unconfirmed)</translation>
+        </message>
+        <message>
+            <source>未能确认已安装版本，暂不下载</source>
+            <translation>Installed version unconfirmed · Skip download</translation>
+        </message>
+        <message>
+            <source>暂不下载</source>
+            <translation>Skip download</translation>
+        </message>
+        <message>
+            <source>未能确认已安装模组：%1</source>
+            <translation>Could not confirm installed mods: %1</translation>
+        </message>
+        <message>
+            <source>下载 %1</source>
+            <translation>Download %1</translation>
+        </message>
+        <message>
+            <source>%1：%2 已存在，已跳过同名下载。</source>
+            <translation>%1: %2 already exists. Skipped this download.</translation>
+        </message>
+        <message>
+            <source>原文件将保留。同一模组的多个版本同时启用可能导致游戏无法启动。</source>
+            <translation>The existing file will be kept. Enabling multiple versions of the same mod may prevent the game from launching.</translation>
+        </message>
+        <message>
+            <source>目标文件 %1 已存在，已跳过同名下载。</source>
+            <translation>The file %1 already exists. Skipped this download.</translation>
+        </message>
+        <message>
             <source>请先保存或放弃存档修改。</source>
             <translation>Save or discard world changes first.</translation>
         </message>

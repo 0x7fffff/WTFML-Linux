@@ -163,10 +163,14 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentExecutionController.hpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.cpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.hpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.hpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.hpp
     ${REPO_ROOT}/src/agent/AgentModGraph.cpp
     ${REPO_ROOT}/src/agent/AgentModGraph.hpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.cpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp

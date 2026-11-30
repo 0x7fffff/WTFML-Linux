@@ -544,6 +544,128 @@ void runDependencyAndBatchTests() {
               "★★ T31.2 而且那个前置弹窗**一次都不弹**（屏幕上只有「下失败了」那种）",
               off.promptTitles.join(QStringLiteral(" / ")));
 
+        // ---------- 从实例设置进入下载页时复核已安装前置 ----------
+        {
+            auto *warn = w.ui()->getWarnMissingDependenciesCheck();
+            warn->setChecked(true);
+            const QByteArray existing = QByteArrayLiteral("OLD-DEP-31");
+            const QByteArray addition = QByteArrayLiteral("NEW-DEP-31");
+            const QByteArray newMod = QByteArrayLiteral("NEW-MOD-31");
+            const QString existingPath = dirV + QStringLiteral("/mods/renamed-dependency.jar");
+            const QString addedPath = dirV + QStringLiteral("/mods/alternate-dependency.jar");
+            const QString mainPath = dirV + QStringLiteral("/mods/new-mod.jar");
+            writeFileAt(existingPath, existing);
+            const auto withHash = [](QByteArray json, const QByteArray &body) {
+                return json.replace("\"aa\"", '\"' + QCryptographicHash::hash(body, QCryptographicHash::Sha1).toHex() + '\"');
+            };
+            const auto previousModVersions = api.modrinthVersionListByProject.value(modProject);
+            const auto previousDepVersions = api.modrinthVersionListByProject.value(depProject);
+            api.modrinthVersionListByProject[modProject] = withHash(
+                versionJson(QStringLiteral("V2"), QStringLiteral("1.1"), QStringLiteral("new-mod.jar"),
+                            apiRoot + QStringLiteral("/new-mod.jar"),
+                            QByteArrayLiteral(R"([{"project_id":"DEPPROJB","dependency_type":"required"},{"project_id":null,"version_id":"unknown-version","dependency_type":"required"}])")),
+                newMod);
+            const auto installedVersion = withHash(olderDependency, existing);
+            const auto alternate = withHash(
+                versionJson(QStringLiteral("D3"), QStringLiteral("2.2.0"), QStringLiteral("alternate-dependency.jar"),
+                            apiRoot + QStringLiteral("/alternate-dependency.jar"), QByteArrayLiteral("[]")),
+                addition);
+            const auto colliding = withHash(
+                versionJson(QStringLiteral("D4"), QStringLiteral("2.3.0"), QStringLiteral("renamed-dependency.jar"),
+                            apiRoot + QStringLiteral("/same-name.jar"), QByteArrayLiteral("[]")),
+                QByteArrayLiteral("DIFFERENT!"));
+            api.modrinthVersionListByProject[depProject] =
+                alternate.chopped(1) + ',' + installedVersion.mid(1).chopped(1) + ',' + colliding.mid(1);
+            api.extraGetReplies.insert(QStringLiteral("/v2/search"), QByteArrayLiteral(
+                R"({"hits":[{"project_id":"MODPROJC","title":"模组丙","slug":"mod-c","versions":["1.95.1"]}],"total_hits":1})"));
+            api.extraGetReplies.insert(QStringLiteral("/new-mod.jar"), newMod);
+            api.extraGetReplies.insert(QStringLiteral("/alternate-dependency.jar"), addition);
+
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));
+            auto *settings = overlay->findChild<InstanceSettingsDialog *>();
+            if (settings) settings->browseDownloadsRequested(QStringLiteral("mod"));
+            const QString key = ResourceCatalog::kindKey(ResourceCatalog::Kind::Mod);
+            auto *source = w.ui()->getDownloadFilterSourceCombo(key);
+            source->setCurrentIndex(source->findData(ResourceCatalog::sourceKey(ResourceCatalog::Source::Modrinth)));
+            auto *tree = w.ui()->getDownloadResourceTree(key);
+            w.ui()->getDownloadFilterSearchButton(key)->click();
+            const int column = MainWindowUI::versionTreeKeyColumn();
+            const bool found = pumpUntil([&] {
+                return tree->isVisible() && tree->topLevelItemCount() > 0 &&
+                    tree->topLevelItem(0)->data(column, Qt::UserRole).toString() == modProject;
+            }, 8000);
+            check(settings && found, "实例下载入口能检索待安装模组");
+            if (found) {
+                auto *project = tree->topLevelItem(0);
+                tree->scrollToItem(project);
+                clickDetailTreeRow(tree, tree->visualItemRect(project).center());
+                auto *detail = w.findChild<ResourceDetailPage *>();
+                const bool ready = pumpUntil([&] {
+                    detail = w.findChild<ResourceDetailPage *>();
+                    return detail && detail->isVisible() && detail->versionRowCount() > 0;
+                }, 8000);
+                check(ready, "实例下载入口打开带前置的模组版本列表");
+                if (ready) {
+                    bool inspected = false;
+                    QTimer prompts;
+                    QObject::connect(&prompts, &QTimer::timeout, [&] {
+                        auto *box = currentPrompt();
+                        if (!box) return;
+                        if (box->objectName() == MainWindowUI::resourceDownloadInstancePickerName()) {
+                            box->buttonAt(0)->click();
+                        } else if (box->findChild<QComboBox *>()) {
+                            const auto choices = box->findChildren<QComboBox *>();
+                            auto *choice = choices.first();
+                            inspected = true;
+                            check(choices.size() == 2 && !choices.last()->isEnabled(),
+                                  "必需前置缺少项目号时仍列出无法确认的选项");
+                            check(choice->currentText().contains(QStringLiteral("2.0.0")) &&
+                                      choice->currentData().toInt() == -1,
+                                  "通过内容识别改名的前置，默认保留已装版本", choice->currentText());
+                            const int alternateIndex = choice->findText(QStringLiteral("下载 2.2.0"));
+                            check(alternateIndex > 0, "已装前置可以选择另下兼容版本");
+                            check(choice->findText(QStringLiteral("下载 2.3.0")) < 0,
+                                  "目标文件名已存在时跳过对应的前置版本");
+                            if (alternateIndex < 0) {
+                                box->reject();
+                                return;
+                            }
+                            choice->setCurrentIndex(alternateIndex);
+                            const auto *note = box->findChild<QLabel *>(InlineMessageBox::noteLabelName());
+                            check(note && note->text().contains(QStringLiteral("同时启用")),
+                                  "手动另下版本时显示重复启用提示");
+                            box->buttonAt(1)->click();
+                        } else {
+                            box->reject();
+                        }
+                    });
+                    auto *list = detail->versionList();
+                    auto *group = list->topLevelItem(0);
+                    group->setExpanded(true);
+                    auto *row = group->child(0);
+                    list->scrollToItem(row);
+                    QApplication::processEvents();
+                    prompts.start(20);
+                    clickDetailTreeRow(list, list->visualItemRect(row).center());
+                    check(pumpUntil([&] { return inspected && QFileInfo::exists(addedPath) &&
+                                                       QFileInfo::exists(mainPath); }, 12000),
+                          "主模组与手选前置版本作为新文件下载");
+                    QFile original(existingPath);
+                    check(original.open(QIODevice::ReadOnly) && original.readAll() == existing,
+                          "另下前置版本后原 JAR 保持原字节");
+                }
+            }
+            if (overlay->isOpen()) overlay->dismiss();
+            QFile::remove(existingPath);
+            QFile::remove(addedPath);
+            QFile::remove(mainPath);
+            api.modrinthVersionListByProject[modProject] = previousModVersions;
+            api.modrinthVersionListByProject[depProject] = previousDepVersions;
+            api.extraGetReplies.clear();
+            warn->setChecked(false);
+        }
+
         // ================= 第三趟：批量 禁用 / 启用 / 删除 真改盘 =================
         const QString disabledJar = modJar + InstanceFilesPage::disabledSuffix();
         const QString disabledPlain = plainJar + InstanceFilesPage::disabledSuffix();

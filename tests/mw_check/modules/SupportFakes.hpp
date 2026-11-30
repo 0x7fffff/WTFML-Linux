@@ -519,6 +519,7 @@ static bool waitForVersions(ResourceStore &store, const QString &key,
 /// 一份半截的请求体答话，而产品那边读到的是一个"人已经走了"的连接。
 struct FakeLookupApi {
     QTcpServer server;
+    QHash<QString, QByteArray> extraGetReplies;
     QByteArray modrinthReply;   ///< `POST /v2/version_files` 的答复正文
     QByteArray modrinthVersionFilesUpdateReply;
     QByteArray curseForgeVersionListReply;
@@ -709,7 +710,11 @@ struct FakeLookupApi {
             }
         }
         QByteArray payload;
-        if (isModrinthUpdate) {
+        const auto extra = extraGetReplies.constFind(target.section(QLatin1Char('?'), 0, 0));
+        if (verb == QStringLiteral("GET") && extra != extraGetReplies.cend()) {
+            status = 200;
+            payload = *extra;
+        } else if (isModrinthUpdate) {
             payload = modrinthVersionFilesUpdateReply;
         } else if (isModrinth) {
             payload = modrinthReply;

@@ -153,6 +153,7 @@
   "AgentLoaderTransactionTests.cpp": "agent",
   "AgentSessionLogTests.cpp": "agent",
   "AgentPathLayoutTests.cpp": "agent",
+  "AgentReliabilityTests.cpp": "agent",
   "DailyQuoteTests.cpp": "resources",
   "HomeGreetingTests.cpp": "resources"
 }

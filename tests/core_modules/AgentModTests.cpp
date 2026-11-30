@@ -176,12 +176,13 @@ public:
         return true;
     }
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                       QString *previous, QString *problem) override {
+                       QString *previous, QString *problem, bool *noopOut = nullptr) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(fileName);
         Q_UNUSED(enabled);
         Q_UNUSED(previous);
         Q_UNUSED(problem);
+        Q_UNUSED(noopOut);
         return false;
     }
     bool settings(AgentHostSettings *settings, QString *problem) override {

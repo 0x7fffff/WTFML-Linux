@@ -456,6 +456,7 @@ void VersionManager::unwindDownloadBatch(const QString &reason) {
     if (m_resourceDownload.running) {
         const QString label = m_resourceDownload.label;
         m_resourceDownload.reset();
+        downloadManager->setAllowOverwrite(true);
         emit resourceDownloadFinished(label, false, reason);
         return;
     }
@@ -599,7 +600,9 @@ bool VersionManager::retryDownload(QString *problem) {
     // 一次模组补下会被报成「版本 <上一个实例> 的文件已全部就绪」。
     if (batch.resource) {
         m_resourceDownload.running = true;
+        m_resourceDownload.preserveExisting = batch.preserveExisting;
         m_resourceDownload.label = batch.label;
+        downloadManager->setAllowOverwrite(!batch.preserveExisting);
     }
     m_currentVersionDownloading = batch.id;
 
@@ -1221,7 +1224,7 @@ VersionIntegrity::Report VersionManager::checkInstanceIntegrity(const QString &v
 
 bool VersionManager::downloadResourceFiles(const QString &destinationDir,
                                            const QString &busyInstanceId, const QString &label,
-                                           const QList<ResourceFile> &files) {
+                                           const QList<ResourceFile> &files, bool preserveExisting) {
     // 下面这几道早退**必须在 beginBatch() 之前**（理由见 downloadVersion() 顶部那段 NOTE：
     // beginBatch() 与 endBatch() 之间提前 return，m_batchOpen 就永远是 true）。
     // 每一道都要发终态信号 —— 界面那边点一下就在等一个结果，不发就等于"点了没反应"。
@@ -1298,7 +1301,9 @@ bool VersionManager::downloadResourceFiles(const QString &destinationDir,
     m_currentVersionDownloading = busyInstanceId;
 
     m_resourceDownload.running = true;
+    m_resourceDownload.preserveExisting = preserveExisting;
     m_resourceDownload.label = label;
+    downloadManager->setAllowOverwrite(!preserveExisting);
 
     beginOwnBatch();
     for (int i = 0; i < files.size(); ++i) {
@@ -2514,6 +2519,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
             // 没有可重做的，别露那颗按钮。
             m_failedBatch.valid = !m_failedBatch.jobs.isEmpty();
             m_failedBatch.resource = m_resourceDownload.running;
+            m_failedBatch.preserveExisting = m_resourceDownload.preserveExisting;
             m_failedBatch.label = m_resourceDownload.label;
             m_failedBatch.id = m_currentVersionDownloading;
             if (m_modpackInstall.active() && m_failedBatch.jobs.size() == stats.failed && m_failedBatch.valid) {
@@ -2721,6 +2727,7 @@ void VersionManager::onAllDownloadsFinished(bool success) {
     if (m_resourceDownload.running) {
         const QString label = m_resourceDownload.label;
         m_resourceDownload.reset();
+        downloadManager->setAllowOverwrite(true);
         emit resourceDownloadFinished(label, success, message);
         return;
     }
