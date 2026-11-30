@@ -303,6 +303,7 @@ signals:
      * 接它的那一头要**便宜**：敲一个字就发一次。
      */
     void edited();
+    void serverNameChanged(const QString &name);
     void saveRequested();
     void startRequested();
     void stopRequested();
@@ -371,8 +372,7 @@ private:
     QLabel *m_headerIcon = nullptr;
     QLabel *m_headerMeta = nullptr;
     QLabel *m_overviewIcon = nullptr;
-    QLabel *m_overviewName = nullptr;
-    QLabel *m_overviewMeta = nullptr;
+    QLineEdit *m_overviewNameEdit = nullptr;
     QTreeWidget *m_sectionList = nullptr;
     QStackedWidget *m_stack = nullptr;
     QHash<int, QTreeWidgetItem *> m_sections;

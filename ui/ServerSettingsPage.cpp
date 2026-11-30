@@ -664,29 +664,29 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
 
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsOverview"));
-        // 和实例设置的概览同一套：先摆身份（图标 + 名称 + 一行元信息），再摆属性表。
-        auto *identityRow = new QWidget;
-        auto *identityLayout = new QHBoxLayout(identityRow);
-        identityLayout->setContentsMargins(0, 0, 0, 0);
-        identityLayout->setSpacing(12);
-        m_overviewIcon = new QLabel(identityRow);
+        // 和实例设置的概览头两排同构：左标题、右控件。
+        auto *nameRow = new QHBoxLayout;
+        nameRow->addWidget(new QLabel(tr("名称")));
+        nameRow->addStretch(1);
+        m_overviewNameEdit = new QLineEdit;
+        m_overviewNameEdit->setObjectName(QStringLiteral("serverOverviewName"));
+        m_overviewNameEdit->setFixedWidth(260);
+        nameRow->addWidget(m_overviewNameEdit);
+        layout->addLayout(nameRow);
+        auto *iconRow = new QHBoxLayout;
+        iconRow->addWidget(new QLabel(tr("图标")));
+        iconRow->addStretch(1);
+        m_overviewIcon = new QLabel;
         m_overviewIcon->setObjectName(QStringLiteral("serverOverviewIcon"));
         m_overviewIcon->setFixedSize(40, 40);
         m_overviewIcon->setAlignment(Qt::AlignCenter);
         m_overviewIcon->setScaledContents(true);
-        identityLayout->addWidget(m_overviewIcon, 0, Qt::AlignVCenter);
-        auto *identityText = new QVBoxLayout;
-        identityText->setContentsMargins(0, 0, 0, 0);
-        identityText->setSpacing(1);
-        m_overviewName = new QLabel(identityRow);
-        m_overviewName->setObjectName(QStringLiteral("serverOverviewName"));
-        QFont nameFont = Theme::textFont(m_overviewName->font(), Theme::TextRole::Heading);
-        m_overviewName->setFont(nameFont);
-        identityText->addWidget(m_overviewName);
-        m_overviewMeta = makeMutedLabel(identityRow, QStringLiteral("serverOverviewMeta"));
-        identityText->addWidget(m_overviewMeta);
-        identityLayout->addLayout(identityText, 1);
-        layout->addWidget(identityRow);
+        iconRow->addWidget(m_overviewIcon, 0, Qt::AlignVCenter);
+        layout->addLayout(iconRow);
+        connect(m_overviewNameEdit, &QLineEdit::editingFinished, this, [this] {
+            if (m_overviewNameEdit != nullptr && !m_overviewNameEdit->text().trimmed().isEmpty())
+                emit serverNameChanged(m_overviewNameEdit->text().trimmed());
+        });
         m_overviewFacts = new QFormLayout;
         m_overviewFacts->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         m_overviewFacts->setVerticalSpacing(12);
@@ -863,8 +863,10 @@ void ServerSettingsPage::setServerIdentity(const QString &name, const QPixmap &i
         m_overviewIcon->setPixmap(icon);
         m_overviewIcon->setVisible(!icon.isNull());
     }
-    if (m_overviewName != nullptr) m_overviewName->setText(name);
-    if (m_overviewMeta != nullptr) m_overviewMeta->setText(meta);
+    if (m_overviewNameEdit != nullptr) {
+        const QSignalBlocker blocker(m_overviewNameEdit);
+        m_overviewNameEdit->setText(name);
+    }
 }
 
 void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts) {
@@ -1074,6 +1076,7 @@ void ServerSettingsPage::setEditable(bool editable, const QString &reason) {
         // 用户多半正是要来抄一行配置出去。
         m_rawEdit->setReadOnly(!editable);
     }
+    if (m_overviewNameEdit != nullptr) m_overviewNameEdit->setEnabled(editable);
     if (m_backupNowButton != nullptr) {
         m_backupNowButton->setEnabled(editable);
     }

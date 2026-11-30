@@ -88,6 +88,28 @@ void ServerSettingsPageController::open(const QString &serverId) {
                     if (section == static_cast<int>(Section::Logs)) refreshLogs();
                 });
         connect(m_page, &ServerSettingsPage::edited, this, [this] { updateSaveState(); });
+        connect(m_page, &ServerSettingsPage::serverNameChanged, this, [this](const QString &name) {
+            if (!m_editable || m_serverId.isEmpty() || name.trimmed().isEmpty()) return;
+            QString problem;
+            const auto info = ServerRegistry::readMeta(m_serverId, &problem);
+            if (!problem.isEmpty()) {
+                InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("服务端名称"),
+                                           MainWindow::tr("无法读取服务端记录：%1").arg(problem));
+                refresh();
+                return;
+            }
+            if (info.name == name.trimmed()) return;
+            auto updated = info;
+            updated.name = name.trimmed();
+            if (!ServerRegistry::writeMeta(m_serverId, updated, &problem)) {
+                InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("服务端名称"),
+                                           MainWindow::tr("无法保存服务端名称：%1").arg(problem));
+                refresh();
+                return;
+            }
+            m_owner.refreshServerList();
+            refresh();
+        });
         connect(m_page, &ServerSettingsPage::saveRequested, this, [this] { save(); });
         connect(m_page, &ServerSettingsPage::startRequested, this, [this] {
             if (!m_page || !m_editable || m_serverId.isEmpty() || m_page->launchSettingsChanged() || m_page->rawEdited() ||
@@ -303,14 +325,10 @@ void ServerSettingsPageController::refresh() {
         const auto *field = ServerPropertiesForm::fieldFor(key);
         return field ? ServerPropertiesForm::valueOf(properties, *field) : properties.value(key);
     };
-    const QString ip = property(QStringLiteral("server-ip"));
-    const auto address = ip.isEmpty() ? QStringLiteral("localhost")
-        : ip.contains(QLatin1Char(':')) && !ip.startsWith(QLatin1Char('[')) ? QStringLiteral("[%1]").arg(ip) : ip;
     const QString notSet = MainWindow::tr("未设置");
     QList<QPair<QString, QString>> facts{
         {MainWindow::tr("服务端类型"), ServerInstall::flavorName(entry.flavor)},
         {MainWindow::tr("Minecraft 版本"), entry.gameVersion.isEmpty() ? notSet : entry.gameVersion},
-        {MainWindow::tr("连接地址"), address + QLatin1Char(':') + property(QStringLiteral("server-port"))},
         {MainWindow::tr("启动世界"), m_owner.serverWorldName(serverId)},
         {MainWindow::tr("最大玩家数"), property(QStringLiteral("max-players"))},
         {MainWindow::tr("服务器简介"), property(QStringLiteral("motd"))},
