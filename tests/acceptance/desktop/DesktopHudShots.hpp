@@ -39,6 +39,9 @@ inline QList<HudWindow::Instance> demoInstances() {
 inline void run(QApplication &app, MainWindow &window, const QString &root) {
     window.hide();  // HUD 显示时主窗口藏着（方案 §2.2）
     auto *hud = new HudWindow;
+    // 置顶（§12.1 HUD 本来就置顶）：桌面上别的窗口挡在那块时，截屏截到的是它们。
+    hud->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+    hud->belowPanel()->setWindowFlag(Qt::WindowStaysOnTopHint, true);
     QScreen *screen = QGuiApplication::primaryScreen();
     const QRect avail = screen->availableGeometry();
     // 默认位置（§12.1，B3 定）：主屏水平居中、约三分之一高处。
@@ -77,7 +80,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         QGuiApplication::clipboard()->setText(savedClipboard);
     };
     // 垫在 HUD 后面的纯色窗（只在亮 / 暗桌面那两张里露面）。
-    auto *backing = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    auto *backing = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                                             Qt::WindowStaysOnTopHint);
     backing->setAttribute(Qt::WA_ShowWithoutActivating, true);
     backing->setAutoFillBackground(true);
     QObject::connect(hud, &QObject::destroyed, backing, &QObject::deleteLater);
