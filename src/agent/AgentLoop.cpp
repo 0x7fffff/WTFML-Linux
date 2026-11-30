@@ -11,6 +11,7 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
 
@@ -267,6 +268,7 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     m_lastError = error;
     if (error.kind == Agent::ErrorKind::Cancelled) {
         m_assistant.status = Agent::MessageStatus::Interrupted;
+        closePendingToolCalls(error.message);
         appendAssistantToHistory();
         setState(State::Cancelled);
         emit assistantUpdated(m_assistant);
@@ -297,6 +299,9 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
     }
     m_assistant.errorText = error.message;
     m_assistant.errorKind = error.kind;
+    // 取消/中断时模型已经发出去的 tool_calls 也得补齐，否则下一条消息带出去的就是
+    // 一段对不上 tool_call_id 的历史（服务端会整轮拒绕）。
+    closePendingToolCalls(error.message);
     appendAssistantToHistory();
     setState(State::Failed);
     emit assistantUpdated(m_assistant);
@@ -306,6 +311,9 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
 
 void AgentLoop::deliverFailure(const Agent::Error &error) {
     m_lastError = error;
+    // 先把这一条 assistant 里已经发出去、还没拿到结果的工具调用补齐：
+    // 直接清掉 m_assistant 会把它们变成“没有 response 的 tool_call_id”。
+    closePendingToolCalls(error.message);
     m_assistantAppended = false;
     m_assistant = {};
     m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -319,6 +327,40 @@ void AgentLoop::deliverFailure(const Agent::Error &error) {
     emit assistantUpdated(m_assistant);
     emit turnFinished(m_assistant);
     emit turnFailed(error);
+}
+
+void AgentLoop::closePendingToolCalls(const QString &reason) {
+    if (m_assistant.toolCalls.isEmpty()) return;
+    const QSet<QString> answered = [this] {
+        QSet<QString> ids;
+        for (const Agent::Message &message : std::as_const(m_history)) {
+            if (message.role == Agent::Role::Tool && !message.toolCallId.isEmpty()) {
+                ids.insert(message.toolCallId);
+            }
+        }
+        return ids;
+    }();
+    for (const Agent::ToolCall &call : std::as_const(m_assistant.toolCalls)) {
+        if (call.id.isEmpty() || answered.contains(call.id)) continue;
+        Agent::Message toolMessage;
+        toolMessage.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        toolMessage.role = Agent::Role::Tool;
+        toolMessage.toolCallId = call.id;
+        toolMessage.toolName = call.name;
+        toolMessage.status = Agent::MessageStatus::Error;
+        toolMessage.errorKind = Agent::ErrorKind::Cancelled;
+        toolMessage.errorText = reason.isEmpty()
+                                    ? tr("这一轮已结束，该调用没有执行。")
+                                    : reason.left(300);
+        toolMessage.createdAt = QDateTime::currentDateTimeUtc();
+        const QJsonObject body{
+            {QStringLiteral("ok"), false},
+            {QStringLiteral("summary"), toolMessage.errorText},
+            {QStringLiteral("data"), QJsonObject{{QStringLiteral("notExecuted"), true}}}};
+        toolMessage.content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+        m_history.append(toolMessage);
+        emit messageAdded(toolMessage);
+    }
 }
 
 void AgentLoop::appendAssistantToHistory() {

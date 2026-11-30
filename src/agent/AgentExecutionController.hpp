@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include "AgentPlanArguments.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkflow.hpp"
 
@@ -159,4 +160,7 @@ private:
     QJsonArray m_operations;
     QJsonObject m_blocked;
     QString m_lastStateChange;
+    /// 已执行完的计划步骤结果（从 0 起）。计划里的 `$from` 引用就靠它解析：
+    /// `workspaceId` 这类值只有跑完前一步才有，不能要求模型在计划里填一个还没生成的值。
+    QList<AgentPlanArguments::StepResult> m_stepResults;
 };

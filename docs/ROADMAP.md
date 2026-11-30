@@ -1,6 +1,6 @@
 # WTFML 开发计划
 
-> 核对：2026-11-25，`dev`。只列未完成、部分完成和待验收项；完成项移出，暂缓项不记作完成。
+> 核对：2026-11-30，`dev`。只列未完成、部分完成和待验收项；完成项移出，暂缓项不记作完成。
 > 实现事实归 [FEATURES](FEATURES.md) 与各专题文档，本文不追加完成流水。
 > 历史：验收流水见 [ACCEPTANCE_LOG](archive/ACCEPTANCE_LOG.md)，计划/审查流水见 [REVIEW_LOG](archive/REVIEW_LOG.md)，
 > 2026-11-05 清理前的主计划全文见 [ROADMAP_ARCHIVE_20261105](archive/ROADMAP_ARCHIVE_20261105.md)。
@@ -36,18 +36,50 @@
 
 ## 4. 智能体（Agent）
 
-现行行为、工具上限与待人工验证清单见 [AGENT](features/AGENT.md)，安全边界见 [SECURITY_BOUNDARIES](features/SECURITY_BOUNDARIES.md)，人工记录见 [ACCEPTANCE_LOG](archive/ACCEPTANCE_LOG.md)。Stage 5 已完成，交付与代码位置见 [AGENT_AUTONOMY](dev/AGENT_AUTONOMY.md)。
+现行行为、工具上限与待人工验证清单见 [AGENT](features/AGENT.md)，安全边界见 [SECURITY_BOUNDARIES](features/SECURITY_BOUNDARIES.md)。Stage 5 已完成，交付与代码位置见 [AGENT_AUTONOMY](dev/AGENT_AUTONOMY.md)。
+
+改造按四批推进：可靠性 → 智能化 → 缓存与 Token → 提示词与回归集。可靠性那一批（版本来源与冲突、计划参数引用、受阻终止、工具结果配对、启停幂等、加载器安装记录）已完成，行为写在 [AGENT](features/AGENT.md) §9.4.1 / §9.4.8 / §8.0。剩下三批，每批测试全过再进下一批。
+
+### 4.1 智能化
+
+- [ ] **R7 持久化的修复任务状态**。任务状态只活在会话正文与进程内存里，重启或说一句"继续"之后由模型的记忆决定下一步，于是反复跑 `crashSnapshot`、`instance.context`、`mods.analyzeCompatibility`。要做：`sessions/<id>.state.json` 存 `incidentId`、`stage`、`evidenceHash`、已完成/待办任务、`transactionId`、`workspaceId`；采集类工具的结果带内容指纹（日志大小＋修改时间、模组清单 sha1、实例配置 mtime），指纹没变就回"证据仍有效"的短结果。验收：同一任务连续多次"继续"不重复采集同一份证据。
+- [ ] **R8 项目 ID 规范化解析**。做 `mods.resolveProject`：先扫本地 jar 的 `fabric.mod.json` 拿 `modId`，再与 Modrinth 的 projectId / slug 对照；不按模组名字猜项目号，猜不出回 `not_found` 并给候选。验收：同名不同项目不误配。
+- [ ] **R9 兼容版本集求解**。现状停在 `AgentModGraph` 的"图＋三态判定"。要在图上做 CSP 回溯求解，输入 Minecraft 版本、加载器类型与版本、当前清单、目标模组、依赖/冲突/嵌套 `provides`、用户策略；目标函数按"少改 > 少禁用 > 不升游戏版本"排序；无解回结构化 `unsatisfiedConstraints`，LLM 不参与逐版本比较。验收：用真实的 `sodium` / `iris` / `betterblockentities` / `voxy` 冲突样本求解，每条约束都能复算。
+- [ ] **R10 版本查询的过滤、分页与排序**。`mods.listVersions` 缺 `versionType` 过滤、分页游标与候选排序，模型会用抬 `limit` 逼近"全部历史版本"。下载地址仍由 `installFix` 内部解析。
+- [ ] **R11 工具错误分类与自适应恢复**。统一错误码 `invalid_arguments`、`missing_required_context`、`unsupported_operation`、`network_error`、`not_found`、`permission_denied`、`integrity_failure`、`timeout`、`transaction_conflict`，每个码带 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`；硬错误封口与预算按码判。
+- [ ] **R12 诊断停止条件与分层验证**。"还能查什么"目前靠提示词自觉。要做：程序侧记录已采集的证据种类与指纹（与 R7 共用），对已有有效证据的采集类工具直接回"证据仍有效"；验证里程碑按故障类型给默认值（依赖冲突与 Mixin 到主菜单、世界崩溃进世界、资源包到资源加载完成、随机崩溃持续观察）。报告里区分"已修复并验证"与"已修复未验证"。
+- [ ] **R13 审批分档**。现在按风险等级一刀切。要按本地只读诊断、外部平台查询、工作区修改、真实 `versions/` 写入、共享 `libraries/` 写入五档分别定策略；`java.path`、`args.extraJvm`、`saves/`、`loader.*`、跨工作区写入不可批量放行。
+
+### 4.2 缓存与 Token
+
+- [ ] **R14 请求级用量与缓存监控**。`usage` 每轮覆盖写进 `session.usage`，落盘只有最后一次请求，所以会话文件里的命中比例只代表最后一条；流式 `stream_options.include_usage` 只发给 `api.openai.com`，其余兼容端点拿不到 `usage`；缓存字段读不到顶层 `usage.cached_tokens`。要做：每次请求向 `AgentSessionLog` 追加一行结构化记录（`requestId`、`model`、`systemPromptHash`、`toolsSchemaHash`、`toolsOrderHash`、`messageCount`、`promptTokens`、`cacheHitTokens`、`cacheMissTokens`、`durationMs`），不记 key 与原文；会话统计保留逐请求与累计两份；读不到记 `-1` 而不是 0。
+- [ ] **R15 请求前缀稳定化**。会打掉前缀的有三处：`AgentContextBuilder::build()` 的滑动窗口让第一条消息每轮都变（DeepSeek 只认从第 0 个 token 对齐的前缀单元）；`beginRequest()` 每轮现取工具 schema，MCP 连上或换模式就让工具数组变形；`budgetFor()` 不扣系统提示与 tools，估算偏低约 8%，一轮工具循环中途就踩进裁剪区。另外省略标记是 `Role::System`，在 `buildMessages()` 里被整条丢弃，模型从没见过"更早的消息已省略"。
+- [ ] **R16 前缀 Diff 与受控 A/B**。诊断开关按区块（system / skill / tools / history / dynamic）算 hash 并报第一个变化位置，只打 hash 与区块名；用固定前缀重复请求做前后对照，按 token 加权算命中率。验收：两组数字（prompt 总量、cached、miss、延迟）写进 [perf-notes](dev/perf-notes/) 并带日期与量法。
+- [ ] **R17 工具结果体积**。实测一条 `mods.analyzeCompatibility` 结果 26,798 字符、`mods.dependencyGraph` 10,442 字符，每次都是尾部新增、必然未命中。要做：`issues` 改为按严重度去重后的前 N 条加总数；`listVersions` 与 `logs.readRange` 默认更窄。不删必要证据。
+
+### 4.3 提示词与回归集
+
+- [ ] **R18 重写 crash-rescue 提示词**。等 R7–R17 落地后再动：按故障类型分支、写诊断停止条件、写明工作流执行规范（引用写法与错误码）、明确受阻上报路径，并把"功能恢复"与"启动验证"分开写。工具 Schema、版本库、求解算法不进提示词。
+- [ ] **R19 崩溃急救回归集**。新建 `tests/core_modules/AgentCrashRescueCases.cpp`，覆盖 Fabric 依赖冲突、加载器版本不足、缺前置、Mixin 冲突、Java 版本不满足、内存不足、JAR 损坏、下载失败、加载器安装失败、事务中断与回滚、共享 `libraries/`、Schema 错误、多轮"继续"、重复诊断、缓存命中率。断言看结果（返回字段、盘上状态、历史里的工具配对），不看模型输出文本。
+
+### 4.4 既有待验收项
 
 - [ ] **智能体人工验收（A9–A13）**：真机 1.20.1 的启动/事务提交回滚、120 模组二分、Auto-safe 一次批准跑完、真实模型行为，清单见 [AGENT](features/AGENT.md) §13.3。
 - [ ] **G1B 人工复测**：真实路径/junction/长路径、真实文件系统竞争/占用，以及脱敏变体、凭据文件识别、artifact 取回边界、重启后审批作废、提交阶段删除。
 - [ ] **网络错误验收**：401/403、429、断网、流中断、重定向、TLS 证书错误、代理、400 错误体；清单见 ACCEPTANCE_LOG 的「延后：网络错误」一节。
-- [ ] **A1–A8 人工验证**（清单见 [AGENT](features/AGENT.md) §13.3）：真实模型、真实实例的体检/急救/备份、真实 MCP、真实联网与代理/证书、诊断命令清理、凭据与换用户、干净机器启动与高 DPI/读屏。
+- [ ] **A1–A8 人工验证**：真实模型、真实实例的体检/急救/备份、真实 MCP、真实联网与代理/证书、诊断命令清理、凭据与换用户、干净机器启动与高 DPI/读屏。
 - [ ] **Stage 3 剩余**：资源搜索/安装/更新工具、Brave/Tavily provider、HTTP/SSE MCP（若批准）。
-- [ ] **智能体剩余边界**：病例库跨实例迁移、日志自造字段名与显卡/音频型号的遮挡（清单见 [AGENT](features/AGENT.md) §14）。
-- [ ] **`loader.cleanup`**：按引用检查（还有谁 `inheritsFrom` 它、`libraries/` 是否还在用）清理无人使用的加载器目录；必须逐次审批。`loader.rollback` 只恢复 json、不做垃圾回收。
-- [ ] **依赖求解器**：现在只到"图 + 三态判定"，还没有"算出满足全部约束的一组版本"。图在 `AgentModGraph`，求解器要在这之上做（含 fabric `provides` 别名与嵌套模块）。
-- [ ] **模组文件级选择**：`mods.listVersions` 已给 `files[].fileName/sha1`，`mods.installFix` 仍按 `expectedSha1` 挑；下一步是让 installFix 接受 `fileName` 并在多文件版本里按它挑。
-- [ ] **订阅制 / plan 入口**：Claude Code、ChatGPT plan 这类 OAuth 登录的入口暂不进厂商目录（`ui/AgentProviderCatalog` 现在只收 API Key 的服务）；要做先定认证与凭据存储方案。
+- [ ] **智能体剩余边界**：病例库跨实例迁移、日志自造字段名与显卡/音频型号的遮挡。
+- [ ] **`loader.cleanup`**：按引用检查清理无人使用的加载器目录，必须逐次审批；回滚只恢复 json、不做垃圾回收。
+- [ ] **模组文件级选择**：`mods.installFix` 仍按 `expectedSha1` 挑文件；下一步接受 `fileName`，在多文件版本里按它挑。
+- [ ] **订阅制 / plan 入口**：OAuth 登录的入口暂不进厂商目录；要做先定认证与凭据存储方案。
+
+### 4.5 交付口径
+
+- 一次一个条目，一提交一件事，测试通过再进下一条。遇到架构限制先写清原因与影响，不靠提示词绕过程序缺陷。
+- 工具返回 `Ok` 不等于游戏已修好；求解器给出方案不等于已执行；执行成功不等于已验证。三者分开报。
+- 不靠猜版本号、猜路径、猜下载地址完成修复；缺证据就回 `missing_required_context`。
+- 缓存结论必须有请求级 `usage` 与前缀 diff 两组数据支撑，否则只记"未确认"。
 
 ## 5. P2：性能与体验
 

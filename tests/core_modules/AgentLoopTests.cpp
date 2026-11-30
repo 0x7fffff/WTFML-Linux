@@ -13,6 +13,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
 #include <QTranslator>
@@ -443,6 +444,30 @@ void runAgentLoopTests() {
             }
         }
         check(sawLimit, "Loop 会话上限：失败原因写清是会话上限");
+        // 超限时模型刚发来的那几条 tool_calls 必须逐条补上 tool 消息：
+        // 只清掉 assistant 的 toolCalls 会留下一串没有 response 的 id，
+        // 下一次发消息会被服务端整轮拒绕。
+        const auto pairedHistory = [](const QList<Agent::Message> &history) {
+            QSet<QString> answered;
+            for (const Agent::Message &message : history) {
+                if (message.role == Agent::Role::Tool) answered.insert(message.toolCallId);
+            }
+            for (const Agent::Message &message : history) {
+                if (message.role != Agent::Role::Assistant) continue;
+                for (const Agent::ToolCall &call : message.toolCalls) {
+                    if (answered.contains(call.id)) continue;
+                    // 失败收尾那条错误 assistant 自己不带工具时合法的；带了就必须配对。
+                    if (message.status == Agent::MessageStatus::Error &&
+                        message.content.isEmpty()) {
+                        continue;
+                    }
+                    return false;
+                }
+            }
+            return true;
+        };
+        check(pairedHistory(loop.history()),
+              "Loop 会话上限：超限收尾后历史里的 tool_calls 都有对应的 tool 消息");
 
         // 切会话时控制器写入已用次数：从 40 开始，第一条工具调用就挡住。
         FakeModelClient seeded;

@@ -26,11 +26,15 @@ struct AgentPlanStep {
     QJsonObject arguments;
     QString reason;
     bool verify = false;   ///< 验证步：必须是只读工具，执行后检查关键项是否恢复
+    /// `arguments` 里带的执行期引用（`{"$from":"step:N.result.data.workspaceId"}`）。
+    /// 提交时只记住路径、不校验取值：`repair.begin` 跑完才有 `workspaceId`，
+    /// 让模型在提交计划时就猜一个值只会得到一条本可避免的失败。
+    QJsonObject deferredArguments;
 
     QJsonObject toJson() const;
 };
 
-enum class AgentWorkflowStage { Collect, AwaitPlanApproval, Execute, Verify, Report, Failed };
+enum class AgentWorkflowStage { Collect, AwaitPlanApproval, Execute, Verify, Report, Failed, Blocked };
 
 class AgentWorkflow {
 public:
@@ -70,6 +74,11 @@ public:
     void markFailed(const QString &reason);
     QString failureReason() const { return m_failureReason; }
 
+    /// 记录“这一路走不通”的原因（`workflow.reportBlocked`）。
+    void markBlocked(const QString &reason);
+    bool blocked() const { return m_stage == AgentWorkflowStage::Blocked; }
+    QString blockedReason() const { return m_blockedReason; }
+
     QStringList evidenceIds() const { return m_evidenceIds; }
     QJsonObject statusJson() const;
     QString statusLine() const;
@@ -89,5 +98,6 @@ private:
     int m_executedSteps = 0;
     int m_failedSteps = 0;
     QString m_failureReason;
+    QString m_blockedReason;
     bool m_verified = false;
 };
