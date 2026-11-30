@@ -57,6 +57,7 @@
 #include "tasks/TaskSnapshot.hpp"
 
 class MainWindow;
+namespace Presets { struct InstalledModInventory; }
 
 class ResourceInstallController final : public QObject {
 public:
@@ -110,7 +111,7 @@ private:
     void installNow(ResourceCatalog::Kind kind, const QString &displayTitle,
                     const ResourceCatalog::VersionEntry &version,
                     const QList<ModDependencies::Resolved> &extras, const InstallTarget &target,
-                    const QString &projectIconId = {});
+                    const QString &projectIconId = {}, bool preserveExisting = false);
     bool installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
                                 const InstallTarget &target);
     /// 排队任务的参数（按值存进入队闭包，定义在 .cpp）。
@@ -126,6 +127,7 @@ private:
     struct DependencyCheck {
         bool active = false;
         bool dependenciesOnly = false;
+        bool reviewInstalled = false;
         ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
         QString title;
         ResourceCatalog::VersionEntry version;
@@ -162,11 +164,16 @@ private:
                               const InstallTarget &destination,
                               const ModDependencies::Target &target,
                               const QList<ModDependencies::Lookup> &missing, bool installedKnown,
-                              bool dependenciesOnly = false);
+                              bool dependenciesOnly = false, bool reviewInstalled = false);
     /// 全问完了：算 Plan、弹框、按用户那一按继续装（或者只装主模组）。
     void finishDependencyCheck();
     void presentDependencyPlan(DependencyCheck check, ModDependencies::Plan plan,
                                QStringList names, QString note);
+    void reviewInstanceDependencies(DependencyCheck check, ModDependencies::Plan plan,
+                                    QStringList names);
+    void presentInstanceDependencies(const DependencyCheck &check, const ModDependencies::Plan &plan,
+                                     const QStringList &names,
+                                     const Presets::InstalledModInventory &inventory);
     void drainPendingUpdateChecks();
 
     struct PendingUpdateDepCheck {

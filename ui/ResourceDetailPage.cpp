@@ -14,11 +14,13 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
+#include <QPersistentModelIndex>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -593,7 +595,7 @@ QString ResourceDetailPage::chipKeyAt(int index) const {
 
 // ---------- 版本列表 ----------
 
-void ResourceDetailPage::setGroups(const QList<Group> &groups) {
+void ResourceDetailPage::setGroups(const QList<Group> &groups, int initialGroup) {
     if (groups.isEmpty()) {
         // 空表**不摆一片空白**：一个资源还没发过版本是正常的（刚建的项目），
         // 一片空白看着像"读失败了"。
@@ -601,6 +603,15 @@ void ResourceDetailPage::setGroups(const QList<Group> &groups) {
         return;
     }
     fillGroups(groups);
+    if (initialGroup >= 0 && initialGroup < m_list->topLevelItemCount()) {
+        const QPersistentModelIndex anchor(m_list->model()->index(initialGroup, 0));
+        QTimer::singleShot(0, this, [this, anchor] {
+            if (isVisible() && anchor.isValid()) {
+                m_list->doItemsLayout();
+                m_list->scrollTo(anchor, QAbstractItemView::PositionAtTop);
+            }
+        });
+    }
 }
 
 void ResourceDetailPage::fillGroups(const QList<Group> &groups) {

@@ -1362,7 +1362,8 @@ public:
      * label 撞上这道闸，然后拿着同一个 label 发一次假失败，把记录吃掉）。
      */
     bool downloadResourceFiles(const QString &destinationDir, const QString &busyInstanceId,
-                               const QString &label, const QList<ResourceFile> &files);
+                               const QString &label, const QList<ResourceFile> &files,
+                               bool preserveExisting = false);
 
 signals:
     void versionsFetched(const QStringList &versions);
@@ -1925,6 +1926,7 @@ private:
     /// "版本 xxx 的文件已全部就绪"（而那个版本根本没有在下载）。
     struct ResourceDownload {
         bool running = false;
+        bool preserveExisting = false;
         QString label;
         void reset() { *this = ResourceDownload(); }
     };
@@ -1938,6 +1940,7 @@ private:
         /// 是下载页那几类资源那一批 —— 收尾那一段靠它决定发 `resourceDownloadFinished`
         /// 还是 `versionDownloadFinished`（重试之后终态还能报对，全靠这两个快照）。
         bool resource = false;
+        bool preserveExisting = false;
         QString id;
         QString label;
         QString gameRoot;
