@@ -180,6 +180,9 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.cpp
     ${REPO_ROOT}/src/controllers/AgentController.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostImpl.cpp
+    # 「启动游戏」（HUD 的 play 技能）的宿主与「装完就启动」：主窗口在这里建它们。
+    ${REPO_ROOT}/src/controllers/AgentPlayHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
     ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.hpp

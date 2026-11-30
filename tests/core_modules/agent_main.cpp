@@ -39,6 +39,7 @@ void runAgentArtifactTests();
 void runAgentInstanceLockTests();
 void runAgentBackupLifecycleTests();
 void runAgentTaskLedgerTests();
+void runPlayAfterInstallTests();
 void runAgentToolTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
@@ -232,6 +233,7 @@ int main(int argc, char **argv) {
     runAgentInstanceLockTests();
     runAgentBackupLifecycleTests();
     runAgentTaskLedgerTests();
+    runPlayAfterInstallTests();
     runAgentToolTests();
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();

@@ -634,6 +634,8 @@ set(SOURCE_FILES
     src/controllers/AgentController.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
+    src/controllers/AgentPlayHostImpl.cpp
+    src/controllers/PlayAfterInstall.cpp
     src/controllers/AgentModPlatform.cpp
     src/controllers/AgentTestLaunchRunner.cpp
     src/controllers/AgentRepairRunner.cpp

@@ -186,6 +186,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
+    # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
+    # 它 include MainWindow，而这一套验证工程不链主窗口。
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.hpp

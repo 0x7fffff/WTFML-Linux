@@ -139,6 +139,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # HUD 与托盘的 MainWindow 接线：真主窗口那一套 + 完整界面回归。
             '^src/MainWindowHud\.cpp$' { @('hud-window', 'window'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
+            # 「启动游戏」的宿主与「装完就启动」：只有 core-agent 那一套（假宿主）钉它。
+            '^src/controllers/(AgentPlayHostImpl|PlayAfterInstall)\.(cpp|hpp)$' { @('core-agent'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }
             '^ui/' { @('ui','theme','window'); break }
             default { @() }

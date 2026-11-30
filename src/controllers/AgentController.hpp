@@ -34,6 +34,7 @@
 #include "AgentProviderCatalog.hpp"
 #include "AgentViewTypes.hpp"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -45,6 +46,8 @@ class AgentLaunchHost;
 class AgentTestLaunchToolEngine;
 class AgentRepairToolEngine;
 class AgentModToolEngine;
+class AgentPlayHost;
+class AgentPlayToolEngine;
 class AgentPage;
 class AgentSettingsPage;
 class AgentModelClient;
@@ -81,6 +84,8 @@ public:
     void openMcpSettings();
     /// 主窗口建好的启动器能力宿主（不转移所有权）。没有宿主时启动器工具一律拒绝。
     void setLauncherHost(AgentLauncherHost *host);
+    /// 主窗口建好的「启动游戏」宿主（不转移所有权）。没接上时 play.* 一律报错。
+    void setPlayHost(AgentPlayHost *host);
 
     /// 主窗口提供“当前主页选中的实例 + 游戏根身份”；首次实例工具调用时锁定。
     using InstanceProvider = std::function<AgentInstanceInfo()>;
@@ -118,9 +123,28 @@ public:
     /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
     void openSettingsFromHud() { openSettings(); }
 
+    // ---------- HUD：输入框交给「启动游戏」（方案 §4.4） ----------
+    /// HUD 输入框提交：没有 HUD 会话就新开一条并切到 `play`，然后走现有的 `onSend()`。
+    void sendFromHud(const QString &text);
+    /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
+    void approveFromHud(bool approved) { onApproval(approved); }
+    /// 这一段 HUD 会话走完了（Done / Failed / Cancelled）：下一次提交另起一条（§4.1）。
+    /// HUD 的状态机在 HUD 那一侧（A3/B7），走到终态时由它叫这一声。
+    void endHudSession() { m_hudSessionId.clear(); }
+    /// 当前会话是不是 HUD 那一条（`hud*` 信号只对它发）。
+    bool isHudSession() const { return !m_hudSessionId.isEmpty() && m_session.meta.id == m_hudSessionId; }
+
 signals:
     /// 每次 `refreshApiState()` 算完都发（值可能没变）。
     void configuredChanged(bool configured);
+
+    // ---------- HUD 的输出（与 `m_page->…` 并列发，只在当前会话是 HUD 会话时） ----------
+    void hudMessage(AgentView::Message message);
+    /// 一行工具状态（「正在查看实例…」）；结束时发空串，表示这一行收起。
+    void hudToolStatus(const QString &text);
+    void hudApproval(const QJsonObject &request);
+    void hudApprovalHidden();
+    void hudStreaming(bool streaming);
 
 public slots:
     /// 切到别的选项卡时调用：Stage 1A 选择取消不可见的后台请求，避免悄悄花钱。
@@ -139,6 +163,14 @@ private:
     void scheduleSave();
     void flushSave(bool snapshot);
     void upsertAssistant(const Agent::Message &message);
+    // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。
+    void upsertPageMessage(const AgentView::Message &message);
+    void upsertPageToolCard(const AgentView::ToolCard &card);
+    void showPageApproval(const QJsonObject &request);
+    void hidePageApproval();
+    void setPageStreaming(bool streaming);
+    /// HUD 第一次提交：开一条空会话（复用现有的空「新对话」）并记成 HUD 会话。
+    bool startHudSession();
     void removeTrailingFailedAssistant();
     QString currentApiKey() const;
     QString configurationProblem() const;
@@ -229,6 +261,8 @@ private:
     QtAgentWebTransport *m_webTransport = nullptr;
     AgentWebTools *m_webTools = nullptr;
     AgentCommandTools *m_commandTools = nullptr;
+    /// 「启动游戏」的 7 个工具（宿主由主窗口事后接上）。
+    AgentPlayToolEngine *m_playTools = nullptr;
     QPointer<AgentMcpPage> m_mcpPage;
     AgentSession m_session;
     InstanceProvider m_instanceProvider;
@@ -256,4 +290,6 @@ private:
     QString m_pendingCarryOver;
     /// 顶到这里就另起一段：90% 是常见的"再聊一轮就溢出"的位置。
     static constexpr int kAutoNewSessionPercent = 90;
+    /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
+    QString m_hudSessionId;
 };

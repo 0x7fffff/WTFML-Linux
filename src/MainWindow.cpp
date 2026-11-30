@@ -1,6 +1,8 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "AgentPage.hpp"
 #include "agent/AgentInstanceLock.hpp"
 #include "util/AppPaths.hpp"
@@ -400,6 +402,19 @@ MainWindow::MainWindow(QWidget *parent)
     m_downloadQueue = new DownloadQueueController(*this);
     // #130：智能体控制器建得比任务中心早，账本在这里补接。
     if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
+    // 「启动游戏」模式（HUD 输入框交给 play 技能）：宿主接到实例清单、启动与那两条安装入口上；
+    // 「确认一次就装完再启动」那一条只放内存（方案 §6.1、§6.3）。
+    m_playAfterInstall = new PlayAfterInstall(this);
+    m_playAfterInstall->setTaskManager(m_activityCenter->tasks());
+    m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
+        // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
+        QTimer::singleShot(0, this, [this, instanceName] { launchInstance(instanceName); });
+    });
+    if (m_agentController != nullptr) {
+        m_agentPlayHost = std::make_unique<AgentPlayHostImpl>(this);
+        m_agentPlayHost->setAfterInstall(m_playAfterInstall);
+        m_agentController->setPlayHost(m_agentPlayHost.get());
+    }
     m_serverSettingsController = new ServerSettingsController(m_serverWorkspace);
     // 「服务端设置」那一页：页对象 + 现在说的是谁 + 能不能改 + 端口那一次的结论全在这一层
     // （构造里就建，页面仍然懒建 —— 理由同上面 `m_resourcePage` 那段）。
