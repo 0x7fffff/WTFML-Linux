@@ -34,6 +34,18 @@ enum class LauncherBehaviour {
 };
 
 /**
+ * @brief 启动器启动时开哪个窗口。
+ *
+ * NOTE: 存的是**字符串**（`full` / `hud`）不是下标：以后加一档、或者两档调个顺序，
+ * 用户存下来的旧值不会被解读成另一档。认不出来的值一律按 Full —— 那是所有人
+ * 现在的行为，"谁都没动过这一项时行为一个字都不变"。
+ */
+enum class StartupView {
+    Full, ///< 完整界面（默认）
+    Hud,  ///< HUD 小窗
+};
+
+/**
  * @brief 下载走哪个源。
  *
  * NOTE: 存的是**字符串**而不是枚举下标：以后加一档、或者两档调个顺序，
@@ -177,6 +189,17 @@ public:
 
     /// 设置档位并立刻落盘。
     void setLauncherBehaviour(LauncherBehaviour behaviour);
+
+    // ------------------------------------------------------------------
+    // 启动时开哪个窗口（设置界面「个性化 → 外观」里的「启动时打开」那一项）
+    // ------------------------------------------------------------------
+    // 存的就是 `Launcher/StartupView`：`full` / `hud`。
+
+    /// 当前档位；盘上没有这一项、或者存的是不认识的值时是 Full。
+    StartupView startupView() const { return m_startupView; }
+
+    /// 设置档位并立刻落盘。
+    void setStartupView(StartupView view);
 
     // ------------------------------------------------------------------
     // 下载源
@@ -409,6 +432,11 @@ public:
     static LauncherBehaviour behaviourFromKey(const QString &key);
 
     /// @return 存进 QSettings 的字符串。
+    static QString startupViewKey(StartupView view);
+    /// @return 认不出来的值一律当 Full。
+    static StartupView startupViewFromKey(const QString &key);
+
+    /// @return 存进 QSettings 的字符串。
     static QString downloadSourceKey(DownloadSource source);
     /// @return 认不出来的值一律当 Official。
     static DownloadSource downloadSourceFromKey(const QString &key);
@@ -444,6 +472,8 @@ private:
     QStringList m_folderNames;
     QStringList m_serverFavorites;
     LauncherBehaviour m_launcherBehaviour = LauncherBehaviour::Unchanged;
+    /// 默认**完整界面**：谁都不动这一项时，行为和加这一项之前一个字都不变。
+    StartupView m_startupView = StartupView::Full;
     DownloadSource m_downloadSource = DownloadSource::Official;
     /// 同时最多几个下载（见上面那一节）。默认取判据层那个出厂值 —— 别在这儿另写一个 24。
     int m_downloadConcurrency = DownloadConcurrency::kDefault;
