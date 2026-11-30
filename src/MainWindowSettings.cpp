@@ -161,6 +161,14 @@ void MainWindow::applySettingsToUi() {
     // ---------- 外观 ----------
     // NOTE: 条上那行字不归设置管（UI 问题 #3）：它固定是商标 `TitleBar::defaultBrandText()`。
 
+    // ---------- 启动时打开（完整界面 / HUD）----------
+    {
+        QComboBox *startupCombo = m_ui->getStartupViewCombo();
+        const QSignalBlocker blockStartup(startupCombo);
+        const int index = startupCombo->findData(LauncherSettings::startupViewKey(m_settings->startupView()));
+        if (index >= 0) startupCombo->setCurrentIndex(index);
+    }
+
     // ---------- 界面语言 ----------
     // 三个选项在 MainWindowUI 里就摆好了（itemData 是记号 `system` / `zh_CN` / `en`）；
     // 这里只把盘上那一档选上。挡信号：不挡会当成用户改了、弹一次「重启后生效」。

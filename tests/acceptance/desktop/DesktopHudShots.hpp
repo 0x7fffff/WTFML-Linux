@@ -4,18 +4,25 @@
 // 暮色雪山（出厂默认，深色）：收起 / 下拉打开（在上方）/ 下拉翻到下方（HUD 摆在屏幕上缘）/ 空列表 / 未配置 /
 // 登录卡（下方浮层）/ 启动失败（下方浮层，最后拍）；冰川碧湖（浅色）：收起 / 下拉打开。
 // 另拍收起态叠在纯白、纯黑两块底上（HUD 后面垫一块白 / 黑窗），看透明边缘和胶囊面在亮、暗桌面上的样子。
+// 之后换真主窗口拍 B3 那几张：标题栏「切换到 HUD」、设置页「启动时打开」那一行、HUD 默认位置整屏、
+// 托盘右键菜单整屏（整屏那两张在 HUD 后面垫一块铺满可用区的纯色窗，不拍到桌面上别的东西，任务栏照常露着）。
 // 实例行、登录码是写进界面的演示数据。开发工具，不进启动器。
 #include "HudWindow.hpp"
 #include "MainWindow.hpp"
 #include "MicrosoftLoginPrompt.hpp"
 #include "OverlayHost.hpp"
 #include "Theme.hpp"
+#include "TitleBar.hpp"
 #include "VersionIcons.hpp"
 
 #include <QClipboard>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QGuiApplication>
+#include <QMenu>
+#include <QScrollArea>
 #include <QScreen>
+#include <QSystemTrayIcon>
 #include <QTimer>
 
 namespace HudShots {
@@ -44,8 +51,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
     hud->belowPanel()->setWindowFlag(Qt::WindowStaysOnTopHint, true);
     QScreen *screen = QGuiApplication::primaryScreen();
     const QRect avail = screen->availableGeometry();
-    // 默认位置（§12.1，B3 定）：主屏水平居中、约三分之一高处。
-    const QPoint anchor(avail.center().x(), avail.top() + avail.height() / 3 + HudWindow::kHeight);
+    // 默认位置（§12.1，B3 定）：主屏水平居中、胶囊中线在约三分之一高处。
+    const QPoint anchor = HudWindow::defaultAnchor(avail);
     const QPoint topAnchor(avail.center().x(), avail.top() + HudWindow::kHeight);  // 贴屏幕上缘：列表上方放不下
     const auto shot = [hud, root](const QString &name) {
         QApplication::processEvents();
@@ -94,6 +101,17 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         hud->raise();
         hud->activateWindow();
     };
+    const auto grabGlobal = [screen, root](const QRect &area, const QString &name) {
+        QApplication::processEvents();
+        screen->grabWindow(0, area.x(), area.y(), area.width(), area.height())
+            .save(QStringLiteral("%1/i-hud-%2.png").arg(root, name));
+    };
+    // 整屏样张的垫底：铺满主屏可用区的页底色窗（不拍到桌面上别的窗口），任务栏留在外面照常露着。
+    auto *cover = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                                           Qt::WindowStaysOnTopHint);
+    cover->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    cover->setAutoFillBackground(true);
+    QObject::connect(hud, &QObject::destroyed, cover, &QObject::deleteLater);
     struct Stage { int delay; std::function<void()> work; };
     auto *stages = new QList<Stage>{
         {100, [=]() { theme(QStringLiteral("dark")); reset(true); hud->show(); hud->raise(); hud->activateWindow(); }},
@@ -110,7 +128,48 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         {500, [=]() { shot(QStringLiteral("dark-on-dark")); backing->hide(); reset(true);
                       hud->showLaunchFailure(QCoreApplication::translate("MainWindow", "版本不完整")); }},
         // 失败行要 6 秒才自己收，放最后拍，免得混进别的样张。
-        {600, [=]() { shot(QStringLiteral("dark-failed")); }},
+        {600, [=, &window]() { shot(QStringLiteral("dark-failed")); hud->hide(); window.showNormal(); window.raise();
+                      window.activateWindow(); }},
+        // ---- 真主窗口：标题栏右上角「切换到 HUD」 ----
+        {800, [=, &window]() { grabGlobal(window.frameGeometry().adjusted(0, 0, 0, 96 - window.frameGeometry().height()),
+                                           QStringLiteral("titlebar"));
+                               // 设置页「个性化」那一页，滚到「启动时打开」那一行。
+                               window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                               window.ui()->showSettingsCategory(QStringLiteral("look")); }},
+        {600, [=, &window]() { if (QWidget *combo = window.ui()->getStartupViewCombo()) {
+                                   for (QWidget *up = combo->parentWidget(); up != nullptr; up = up->parentWidget())
+                                       if (auto *area = qobject_cast<QScrollArea *>(up)) { area->ensureWidgetVisible(combo, 0, 120); break; }
+                               } }},
+        {500, [=, &window]() { if (QWidget *combo = window.ui()->getStartupViewCombo()) {
+                                   // 整行：从内容区左缘到下拉框右缘，上下各留一点。
+                                   const QRect box(combo->mapToGlobal(QPoint(0, 0)), combo->size());
+                                   const QRect content(window.ui()->getTabWidget()->mapToGlobal(QPoint(0, 0)),
+                                                       window.ui()->getTabWidget()->size());
+                                   grabGlobal(QRect(content.left(), box.top() - 44, box.right() - content.left() + 32,
+                                                    box.height() + 88), QStringLiteral("settings-row"));
+                                   if (auto *open = qobject_cast<QComboBox *>(combo)) open->showPopup();
+                               } }},
+        {500, [=, &window]() { if (auto *open = qobject_cast<QComboBox *>(window.ui()->getStartupViewCombo())) {
+                                   const QRect box(open->mapToGlobal(QPoint(0, 0)), open->size());
+                                   grabGlobal(box.adjusted(-200, -60, 60, 160), QStringLiteral("settings-row-open"));
+                                   open->hidePopup();
+                               }
+                               window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+                               cover->setGeometry(avail); cover->show();
+                               window.showHud(); }},
+        // ---- 真 HUD 的默认位置（整屏）：W 标、实例图标、▷、输入框、最小化 ----
+        {900, [=, &window]() { if (HudWindow *real = window.hudWindow()) real->raise();
+                               grabGlobal(screen->geometry(), QStringLiteral("default-fullscreen"));
+                               if (QSystemTrayIcon *tray = window.trayIcon()) {
+                                   QPoint at = tray->geometry().isValid() ? tray->geometry().topLeft()
+                                                                          : avail.bottomRight() - QPoint(40, 0);
+                                   if (QMenu *menu = tray->contextMenu()) menu->popup(at);
+                               } }},
+        // ---- 托盘右键菜单（整屏） ----
+        {700, [=, &window]() { grabGlobal(screen->geometry(), QStringLiteral("tray-menu-fullscreen"));
+                               if (QSystemTrayIcon *tray = window.trayIcon())
+                                   if (QMenu *menu = tray->contextMenu()) menu->hide();
+                               cover->hide(); }},
     };
     auto *at = new int(0);
     auto *next = new std::function<void()>;
