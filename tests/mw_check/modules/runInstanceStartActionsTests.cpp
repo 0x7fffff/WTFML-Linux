@@ -266,40 +266,49 @@ void runInstanceStartActionsTests() {
             }
 
             // ---------- ① 补全：只补缺的和坏的 ----------
-            // 这一趟里会弹的**只有**②那一发（"暂时无法操作"）：补全自己那一趟的收尾句
-            // 落在它后面，而 InlineMessage 一次只摆一条（第二条会被丢掉，命令行里留一句
-            // 「已经有一条提示开着」）—— 收尾句的**形状**留给下面 ④ 那一趟干净的场景验。
+            // 这一趟里会弹的只有 A 自己的收尾句（②那一下排进队列，不弹框）；收尾句的**形状**
+            // 留给下面 ③ 那一趟干净的场景验。
             PromptAnswerer answerer({0});
             answerer.start();
             QMetaObject::invokeMethod(&w, "repairInstanceFiles", Qt::DirectConnection,
                                       Q_ARG(QString, idA));
             check(vm->isDownloading(),
                   "T19.2 点下去那一刻批次就开起来了（这一批据此把它从「能启动的实例」里滤掉）");
+            const auto noticeText = [&w] {
+                const auto *toast = w.findChild<QWidget *>(QStringLiteral("startNoticeToast"));
+                return toast != nullptr ? toast->accessibleName() : QString();
+            };
+            check(noticeText().startsWith(QStringLiteral("已开始校验并补全「")),
+                  "★ T19.2 补全当场开始时给出提示（#168）", noticeText());
             check(combo->findData(idA) < 0,
                   "★ T19.2 补全期间它**不在**「已安装版本」下拉框里（文件正在被写，这时候"
                   "启动会读到半截 jar）");
             check(readBytesAt(jarPathA) == bogusJarA,
                   "T19.2 同步返回那一刻还没写盘（真的下载要过事件循环）");
 
-            // ---------- ② 一批在飞的时候点另一个实例：当场顶回来 ----------
+            // ---------- ② 一批在飞的时候点另一个实例：排进任务队列（#355） ----------
             QMetaObject::invokeMethod(&w, "repairInstanceFiles", Qt::DirectConnection,
                                       Q_ARG(QString, idB));
-            check(answerer.answered.size() == 1,
-                  "T19.3 一批还在飞的时候点另一个实例：**当场**弹一句（不是排队等）",
-                  QString::number(answerer.answered.size()));
-            if (!answerer.answered.isEmpty()) {
-                const PromptAnswerer::Answered &refused = answerer.answered.at(0);
-                check(refused.title == QStringLiteral("暂时无法操作"),
-                      "T19.3 那句话的标题是「暂时无法操作」", refused.title);
-                check(refused.text.contains(
-                          QStringLiteral("已有下载或安装任务正在进行，请结束后再检查这个实例。")),
-                      "T19.3 正文说清是「另有一批在跑」（不是一句笼统的忙）", refused.text);
+            check(answerer.answered.isEmpty() && currentPrompt() == nullptr,
+                  "T19.3 一批还在飞的时候点另一个实例：不弹框",
+                  answerer.answered.isEmpty() ? QString() : answerer.answered.at(0).title);
+            check(noticeText() == QStringLiteral("「%1」已加入队列，轮到后开始校验并补全。").arg(displayB),
+                  "★ T19.3 排队的补全给出排队提示（#168）", noticeText());
+            auto *queueLedger = w.findChild<ActivityCenterController *>();
+            Tasks::TaskId queuedB = Tasks::invalidTaskId();
+            if (queueLedger != nullptr) {
+                for (const Tasks::TaskSnapshot &task : queueLedger->tasks()->active()) {
+                    if (task.targetId == idB && task.state == Tasks::TaskState::Queued) queuedB = task.id;
+                }
             }
-            check(readBytesAt(jarPathB) == bogusJarB,
-                  "T19.3 被顶回来的那一次**一个字节都没动**（它那个坏 jar 原样躺着）");
-            check(!newLogContains(QStringLiteral("开始校验「%1」").arg(displayB)),
-                  "★ T19.3 而且它那一趟压根**没开始**（连「开始校验」那一行日志都没有 ——"
-                  " 光看文件没变分不出「被拦住了」和「跑完了但没活干」）");
+            check(queuedB != Tasks::invalidTaskId(), "T19.3 它在任务中心里排着队（状态「排队中」）");
+            check(vm->isDownloading() && readBytesAt(jarPathB) == bogusJarB,
+                  "T19.3 轮到它之前**一个字节都没动**（它那个坏 jar 原样躺着）");
+            check(!newLogContains(QStringLiteral("正在校验「%1」").arg(displayB)),
+                  "★ T19.3 而且它那一趟压根**没开始**（连「正在校验」那一行日志都没有）");
+            // 在开始前取消：下面 ③ 还要拿 B 那个坏 jar 跑一趟干净的。
+            check(queuedB != Tasks::invalidTaskId() && queueLedger->tasks()->cancel(queuedB),
+                  "T19.3 排队中的补全可以取消");
 
             // ---------- ①（续）那一批真的走完了 ----------
             const bool completed = pumpUntil([vm] { return !vm->isDownloading(); }, 20000);
@@ -311,6 +320,9 @@ void runInstanceStartActionsTests() {
                   "T19.5 缺的那个库也补回来了（「缺哪个补哪个」的那一半）");
             check(readBytesAt(jsonPathA) == jsonABefore,
                   "T19.5 **不动** version.json（补全不是重装）");
+            check(readBytesAt(jarPathB) == bogusJarB
+                      && !newLogContains(QStringLiteral("正在校验「%1」").arg(displayB)),
+                  "T19.3 取消掉的那一项，前一批走完之后也没有开始");
             check(combo->findData(idA) >= 0 && selectedId(combo) == idA,
                   "★ T19.5 补全完它**回到**下拉框里、而且被选中（补全期间它是被滤掉的，"
                   "刷新只保得住「原来选中的」那一项，保不住「被滤掉的那一个」）");
@@ -352,7 +364,7 @@ void runInstanceStartActionsTests() {
                                                    : answerer4.answered.at(0).title);
                 check(!answerer4.answered.isEmpty() &&
                           answerer4.answered.at(0).text.contains(
-                              QStringLiteral("实例「%1」的文件都齐了。").arg(displayB)),
+                              QStringLiteral("实例「%1」的文件已齐全。").arg(displayB)),
                       "★ T19.6 那句话说的是**下拉框里那个显示名** —— 收尾必须是「先清 "
                       "「补全」那一档占用、再 setDownloadUiBusy(false)」：反过来这一趟刷新时"
                       "它还被滤着，名字就只能退回裸目录名",
@@ -436,7 +448,7 @@ void runInstanceStartActionsTests() {
                       "底栏那根进度条也停不下来）");
                 check(combo->findData(emptyId) == before3,
                       "T19.7 它也没被当成「正在装的那一个」从列表里滤掉");
-                check(newLogContains(QStringLiteral("无法校验 %1 的文件：找不到 version.json")
+                check(newLogContains(QStringLiteral("无法校验 %1 的文件：未找到 version.json")
                                          .arg(emptyId)),
                       "T19.7 日志里留了一行（命令行那侧看得到）");
             }
@@ -474,7 +486,7 @@ void runInstanceStartActionsTests() {
                     const PromptAnswerer::Answered &one = answerer5.answered.at(0);
                     check(one.text.contains(QDir::toNativeSeparators(scriptPath)),
                           "T19.9 正文把落点写全了（用户要照着双击它）", one.text);
-                    check(one.text.contains(QStringLiteral("这一份用的是离线身份")),
+                    check(one.text.contains(QStringLiteral("此脚本使用离线身份")),
                           "★ T19.9 离线那一趟的备注：说清游戏里就是这个名字", one.text);
                     check(one.text.contains(QStringLiteral("导出的是本次启动使用的参数")),
                           "T19.9 最后那句「改了要再导一遍」的依据也在", one.text);
@@ -596,7 +608,7 @@ void runInstanceStartActionsTests() {
                       answerer6.answered.isEmpty() ? QStringLiteral("没弹")
                                                    : answerer6.answered.at(0).title);
                 check(!answerer6.answered.isEmpty() &&
-                          answerer6.answered.at(0).text.contains(QStringLiteral("找不到版本")),
+                          answerer6.answered.at(0).text.contains(QStringLiteral("未找到版本")),
                       "T19.11 正文说清是版本信息拿不到",
                       answerer6.answered.isEmpty() ? QString() : answerer6.answered.at(0).text);
                 check(!QFile::exists(missingPath),
@@ -628,7 +640,7 @@ void runInstanceStartActionsTests() {
                                                    : answerer7.answered.at(0).title);
                 check(!answerer7.answered.isEmpty() &&
                           answerer7.answered.at(0).text.contains(
-                              QStringLiteral("要先能拿到登录令牌")),
+                              QStringLiteral("需要登录令牌")),
                       "★ T19.12 而且点明了是**令牌**的问题（导一份没有令牌的脚本 = 导一份"
                       "起不来的脚本，所以宁可一份都不导）",
                       answerer7.answered.isEmpty() ? QString() : answerer7.answered.at(0).text);

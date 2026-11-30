@@ -14,6 +14,7 @@
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSettings>
 
 namespace {
@@ -81,7 +82,7 @@ QJsonObject activeMinecraftPayload() {
 /// · 活动槽里本来就没有一份完整的凭据（没登录 / 缺了微软那半边）→ 清一遍是空操作；
 /// · 凭据是完整的，只是**收不进列表**（列表那一格解不开，或者写盘失败）→ 这时候清掉
 ///   活动槽，就是把这台机器上唯一那份 refresh_token 删了：盘上再没有第二份，用户只能
-///   重走一遍浏览器登录（这是 R8 描述的那个症状）。
+///   重新走一遍微软登录（这是 R8 描述的那个症状）。
 ///
 /// 判据就是"两边都齐"：齐了还收不进去，问题在列表 / 盘，不在凭据本身。
 bool activeCredentialWouldBeLost() {
@@ -123,7 +124,7 @@ bool makeOfflineCurrent(const QString &uuid, QString *errorOut) {
     // 列表里**（凭据只存在活动槽、captureActive() 也只在"登录成功"那一下被调过）。
     // 少了这一句，点一下「添加离线账号」
     // 或是切到某个离线账号，那份唯一的凭据就被抹掉了，而且盘上再没有任何地方找得回来
-    // （只能重走一遍浏览器登录）。文件头那句"当前那个在线账号不会丢：凭据还在列表里"
+    // （只能重新走一遍微软登录）。文件头那句"当前那个在线账号不会丢：凭据还在列表里"
     // 靠的就是这一句成真。
     //
     // R8：收不进去**分两种**。活动槽里本来就没有一份完整的凭据时（没登录 / 缺了微软
@@ -131,15 +132,13 @@ bool makeOfflineCurrent(const QString &uuid, QString *errorOut) {
     // 写不进去**，那下面两句就是把这台机器上唯一那份 refresh_token 删掉 —— 这一种
     // 必须中止，一个字节都不动（判据在 activeCredentialWouldBeLost()）。
     QString captureError;
-    if (!AccountStore::captureActive(&captureError)) {
+    if (activeCredentialWouldBeLost() && !AccountStore::captureActive(&captureError)) {
         qWarning().noquote() << QCoreApplication::translate("AccountStore", "切换离线账号前，保存当前账号失败：") << captureError;
-        if (activeCredentialWouldBeLost()) {
-            if (errorOut != nullptr) {
-                *errorOut = QCoreApplication::translate("AccountStore", "无法保存当前账号（%1），已取消切换。\n\n当前账号的登录凭据已保留。")
-                                .arg(captureError);
-            }
-            return false;
+        if (errorOut != nullptr) {
+            *errorOut = QCoreApplication::translate("AccountStore", "无法保存当前账号（%1），已取消切换。\n\n当前账号的登录凭据已保留。")
+                            .arg(captureError);
         }
+        return false;
     }
     // R13：清不动就别往下走 —— 活动槽里那份凭据还在的话，下面这一格（`CurrentAccountUuid`）
     // 写进去也改变不了 activeUuid() 的结论（它先看活动槽），界面会显示成"切过去了"、
@@ -488,7 +487,7 @@ bool AccountStore::logout() {
     // 清活动槽之前先把里面那份收进列表，理由见 .hpp —— 和 makeOfflineCurrent() 的写法一样。
     // R8：收不进去而活动槽里那份是**完整**的（列表读不出来 / 写盘失败）→ 这次不登出。
     // 清掉的话，这台机器上唯一那份 refresh_token 就没了，而且用户点的是"登出"、本以为
-    // 账号还留在列表里、点一下就能回来 —— 实际上回不来了，只能重走浏览器登录。
+    // 账号还留在列表里、点一下就能回来 —— 实际上回不来了，只能重新登录。
     QString captureError;
     if (!captureActive(&captureError)) {
         qWarning().noquote() << QCoreApplication::translate("AccountStore", "退出登录前，保存当前账号失败：") << captureError;
@@ -530,29 +529,12 @@ QString AccountStore::offlineUuidFor(const QString &name) {
 
 bool AccountStore::addOffline(const QString &name, QString *errorOut) {
     const QString trimmed = name.trimmed();
-    if (trimmed.isEmpty()) {
+    static const QRegularExpression profileName(QStringLiteral("\\A[A-Za-z0-9_]{3,16}\\z"));
+    if (!profileName.match(trimmed).hasMatch()) {
         if (errorOut != nullptr) {
-            *errorOut = QCoreApplication::translate("AccountStore", "离线账号名称不能为空。");
+            *errorOut = QCoreApplication::translate("AccountStore", "离线账号名称须为 3 至 16 个字符，只能使用英文字母、数字和下划线。");
         }
         return false;
-    }
-    // 长度按官方 ID 那条上限（16）。**下限不跟官方走**：官方要求至少 3 个字符，那是登录
-    // 名的规矩；离线玩的时候叫 "ab" 完全正常，跟着卡只会拦下本来能用的人。
-    if (trimmed.size() > 16) {
-        if (errorOut != nullptr) {
-            *errorOut = QCoreApplication::translate("AccountStore", "离线账号名称最多为 16 个字符。");
-        }
-        return false;
-    }
-    // 空白和控制字符真的会有问题：这个名字要进 --username、也要当存档和服务器列表里的
-    // 标识，中间带一个空格就会在那些地方被切开或者对不上。
-    for (const QChar &ch : trimmed) {
-        if (ch.isSpace() || ch.isNull() || ch.category() == QChar::Other_Control) {
-            if (errorOut != nullptr) {
-                *errorOut = QCoreApplication::translate("AccountStore", "离线账号名称不能含空格或控制字符。");
-            }
-            return false;
-        }
     }
 
     const QString uuid = offlineUuidFor(trimmed);

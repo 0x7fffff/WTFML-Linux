@@ -34,6 +34,8 @@ public:
 
     struct Host {
         std::function<void(const QString &)> log;
+        /// 「使用智能体询问」：把这次崩溃的摘要和实例 id 交给智能体页。空 = 没接。
+        std::function<void(const QString &context, const QString &instanceId)> askAgent;
     };
 
     CrashReportController(ActivityCenterController *activity, OverlayHost *overlay,
@@ -63,7 +65,17 @@ public:
     QString latestPendingInstanceName() const;
 
     int sessionIdForTask(Tasks::TaskId id) const;
+
+    /// 交给智能体的那一份（实例 id + 摘要）。任务中心那一颗「询问智能体」和崩溃卡片
+    /// 用的是同一份 —— 两个入口进去看到的东西必须一样。
+    struct AgentHandoff {
+        bool available = false;
+        QString instanceId;
+        QString context;
+    };
+    AgentHandoff agentHandoff(const QString &key) const;
     void exportReport(const QString &key);
+    void exportFullLog(const QString &key);
     void openReportsDirectory();
 
 private:
@@ -75,6 +87,7 @@ private:
         QDateTime startedAt;
         QString errorExcerpt;
         QString logTail;
+        QString fullLog;
         int errorLines = 0;
         int totalLines = 0;
     };
@@ -87,6 +100,7 @@ private:
     static QString exportDirectory();
     static QString writeExportFile(const QString &path, const QString &text);
     void log(const QString &message) const;
+    void showCrashDialog(Tasks::TaskId id, int overlayRetry = 0);
 
     ActivityCenterController *m_activity = nullptr;
     OverlayHost *m_overlay = nullptr;

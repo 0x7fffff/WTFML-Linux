@@ -5,9 +5,11 @@
 #include "download/DownloadManager.hpp"
 #include "controllers/DirectDownloadController.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/VersionDisplay.hpp"
 #include "presets/PresetTargetSnapshot.hpp"
 #include "server/ServerInstallController.hpp"
 #include "server/ServerRegistry.hpp"
+#include <QScopeGuard>
 #include <QThread>
 
 int runDownloadBatchChecks(QApplication &app) {
@@ -73,10 +75,18 @@ int runDownloadBatchChecks(QApplication &app) {
     QTcpServer server; if (!server.listen(QHostAddress::LocalHost, 0)) return 1;
     const QByteArray payload(128 * 1024, 'c');
     QByteArray namedMetadata, namedManifest;
+    // 加载器让位那一节的客户端 JAR 用单独一份内容（长度、首字节同 payload，末字节不同）：和
+    // payload 同 sha1 的话，产品会从前面几节装出来的 versions/*/*.jar 里直接复制一份
+    // （reuseLocalClientJarByCopy），客户端根本不请求，批次停不到半路上。
+    QByteArray loaderClient = payload; loaderClient[loaderClient.size() - 1] = 'L';
     const QString sha1 = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha1).toHex());
     int requests = 0;
+    QList<QByteArray> requestPaths;  // 按路径数次数：让位后重跑时「已下好的库不再请求」看它
     std::function<void()> beforeResponse;
     bool holdSecond = true;
+    // `/missing` 一开始回 404（确定失败、不会被自动重试），把这个打开之后照常回正文 ——
+    // 「失败之后同一次会话里继续」那一条要用它把第二批做成成功的。
+    bool serveMissing = false;
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
         while (server.hasPendingConnections()) {
             auto *socket = server.nextPendingConnection();
@@ -84,12 +94,18 @@ int runDownloadBatchChecks(QApplication &app) {
                 const auto input = socket->property("input").toByteArray() + socket->readAll(); socket->setProperty("input", input);
                 if (!input.contains("\r\n\r\n") || socket->property("sent").toBool()) return;
                 socket->setProperty("sent", true); ++requests;
+                requestPaths.append(input.split(' ').value(1).split('?').first());
                 if (beforeResponse) { auto action = std::move(beforeResponse); beforeResponse = {}; action(); }
-                if (input.split(' ').value(1).startsWith("/hold") && holdSecond) {
+                const auto path = input.split(' ').value(1);
+                if (path.startsWith("/gone") || (path.startsWith("/missing") && !serveMissing)) {
+                    socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost(); return;
+                }
+                if (path.startsWith("/hold") && holdSecond) {
                     socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(payload.size()) + "\r\n\r\nc"); return;
                 }
-                const auto path = input.split(' ').value(1);
-                const auto body = path.startsWith("/named-meta") ? namedMetadata : path.startsWith("/named-manifest") ? namedManifest : payload;
+                const auto body = path.startsWith("/named-meta") ? namedMetadata : path.startsWith("/named-manifest") ? namedManifest
+                    : path.startsWith("/hold-loader") ? loaderClient : payload;
                 socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
                 socket->write(body); socket->disconnectFromHost();
             });
@@ -448,6 +464,98 @@ int runDownloadBatchChecks(QApplication &app) {
         QFile::remove(properties);
         expect(resumed.continueDownload(intent) && wait([&] { return !resumed.isRunning(); }) && ServerRegistry::describe("Recovery").installed,
             "new controller explicitly continues exact resolved server files");
+        // ---- FA9–FA11 服务端的附带文件（#167：新建服务端时一起装的 Fabric API）----
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            const auto vanillaJson = [&](const QString &) { return QJsonObject{{"downloads", QJsonObject{{"server", QJsonObject{{"url", url}, {"sha1", sha1}, {"size", payload.size()}}}}}}; };
+            const auto apiAt = [&](const QString &path, const QString &filename) {
+                VersionManager::ResourceFile file;
+                file.url = QString(url).replace("/file?", path + "?");
+                file.filename = filename; file.sha1 = sha1; file.size = payload.size();
+                file.title = QStringLiteral("Fabric API");
+                return file;
+            };
+            const QString failText = QStringLiteral(
+                "Fabric API 下载失败，服务端本身已安装完成。如需补装 Fabric API，请在菜单中选择「修复（重新安装）」。");
+            const QString apiStep = QStringLiteral("下载 Fabric API");
+            const QString apiJar = QStringLiteral("fabric-api-0.119.4+1.20.1.jar");
+            QStringList steps; int failedCell = -1; QString error;
+            const auto runServer = [&](const QString &id, const QList<VersionManager::ResourceFile> &files) {
+                info.name = id; steps.clear(); failedCell = -1; error.clear();
+                QString created;
+                if (!ServerRegistry::createServer(id, info, &created)) return false;
+                DownloadManager local; local.setSegmentedDownloadEnabled(false);
+                ServerInstallRun::ServerInstallController run; run.setDownloadManager(&local);
+                run.setLocalVersionJson(vanillaJson);
+                int terminals = 0; bool ok = false;
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::stepsChanged, &run,
+                    [&](const QStringList &names, int) { steps = names; });
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::stepChanged, &run,
+                    [&](int index, bool stepOk, const QString &) { if (!stepOk && failedCell < 0) failedCell = index; });
+                QObject::connect(&run, &ServerInstallRun::ServerInstallController::finished, &run,
+                    [&](auto outcome, const QString &text) { ++terminals; ok = outcome == ServerInstallRun::Outcome::Succeeded; error = text; });
+                run.start(request, id, {}, nullptr, files);
+                return wait([&] { return terminals == 1; }) && ok;
+            };
+
+            // FA9：附带文件和服务端同一批下进 <服务端>/mods/。
+            expect(runServer("FaServer", {apiAt("/fa-server", apiJar)}), "FA9 新建服务端带 Fabric API：整趟装完");
+            expect(read(AppPaths::serverDir("FaServer") + "/mods/" + apiJar) == payload &&
+                       requestPaths.count("/fa-server") == 1 && ServerRegistry::describe("FaServer").installed,
+                "FA9 Fabric API 落到 <服务端>/mods/<文件名>，sha1 校验通过，只请求一次");
+            expect(steps.count(apiStep) == 1, "FA9 任务中心步骤里多一格「下载 Fabric API」");
+
+            // FA10：附带文件 404 ⇒ 这一趟失败、文案是定稿那一句、失败记在 API 那一格。
+            expect(!runServer("FaServerGone", {apiAt("/gone-fa-server", apiJar)}) && error.startsWith(failText),
+                "FA10 Fabric API 下载失败：安装失败，文案是服务端专用那一句（指向菜单「修复（重新安装）」）");
+            expect(failedCell >= 0 && steps.value(failedCell) == apiStep,
+                "FA10 失败记在「下载 Fabric API」那一格，不记到服务端 jar 那一格上");
+            // 服务端 jar 本身下好了 ⇒ 列表里算装好（能起）；API 由菜单「修复」再补（修复读记录判重）。
+            expect(ServerRegistry::describe("FaServerGone").installed &&
+                       !QFileInfo::exists(AppPaths::serverDir("FaServerGone") + "/mods/" + apiJar),
+                "FA10 服务端 jar 照常下好，坏的 Fabric API 没有落盘");
+
+            // FA11：下到一半的续装意图带着 instanceFiles，读回一致；改坏拒绝；mods/ 已有一份就不再下。
+            {
+                const QString id = QStringLiteral("FaServerHold");
+                info.name = id;
+                expect(ServerRegistry::createServer(id, info, &problem), "FA11 前提：服务端建好");
+                DownloadManager local; local.setSegmentedDownloadEnabled(false);
+                ServerInstallRun::ServerInstallController run; run.setDownloadManager(&local);
+                run.setLocalVersionJson(vanillaJson);
+                const auto held = apiAt("/hold-fa-server", apiJar);
+                run.start(request, id, {}, nullptr, {held});
+                expect(wait([&] { return requestPaths.contains("/hold-fa-server") && run.ownsDownloadBatch(); }),
+                    "FA11 Fabric API 挂在半路，这一批仍归服务端安装");
+                const QJsonObject holdIntent = run.downloadContinuation();
+                QList<VersionManager::ResourceFile> readBack;
+                expect(VersionManager::instanceFilesFromJson(holdIntent.value("instanceFiles").toArray(), &readBack) &&
+                           readBack.size() == 1 && readBack.first().url == held.url &&
+                           readBack.first().filename == held.filename && readBack.first().sha1 == held.sha1 &&
+                           readBack.first().size == held.size && readBack.first().title == held.title,
+                    "FA11 续装意图带着 instanceFiles，读回来与原参数一致");
+                run.cancel();
+                expect(wait([&] { return !run.isRunning() && !local.isBusy(); }), "FA11 取消后收干净");
+                holdSecond = false;
+                QJsonObject bad = holdIntent;
+                QJsonArray rows = bad.value("instanceFiles").toArray();
+                QJsonObject row = rows.first().toObject(); row.insert("filename", "../evil.jar"); rows[0] = row;
+                bad.insert("instanceFiles", rows);
+                ServerInstallRun::ServerInstallController refused; refused.setDownloadManager(&local);
+                expect(!refused.continueDownload(bad), "FA11 意图里的附带文件被改坏（文件名带路径）：整单拒绝续装");
+                expect(write(AppPaths::serverDir(id) + "/mods/fabric-api-0.118.0+1.20.1.jar", "already"),
+                    "FA11 前提：用户在暂停期间自己放了一份 Fabric API");
+                const auto heldRequests = requestPaths.count("/hold-fa-server");
+                ServerInstallRun::ServerInstallController resumedApi; resumedApi.setDownloadManager(&local);
+                expect(resumedApi.continueDownload(holdIntent) && wait([&] { return !resumedApi.isRunning(); }) &&
+                           ServerRegistry::describe(id).installed,
+                    "FA11 续装照常装完服务端");
+                expect(requestPaths.count("/hold-fa-server") == heldRequests &&
+                           !QFileInfo::exists(AppPaths::serverDir(id) + "/mods/" + apiJar),
+                    "FA11 mods/ 里已有 Fabric API：续装不再下第二份");
+            }
+            holdSecond = holdBefore;
+        }
         for (const auto &mode : {QString("retry-success"), QString("failure"), QString("noisy")}) {
             const auto id = "Watchdog-" + mode;
             ServerInstall::Request forge; forge.flavor = ServerInstall::Flavor::Forge; forge.gameVersion = "1.20.1"; forge.loaderVersion = "47.2.0";
@@ -672,12 +780,463 @@ int runDownloadBatchChecks(QApplication &app) {
         expect(wait([&] { return terminals == 1; }) && succeeded && manager.installedVersions().contains("named-complete") &&
             !InstanceFiles::isUnfinishedImport("named-complete") && QFileInfo::exists(AppPaths::versionMetaPath("named-complete")),
             "completed named aliases publish their instance identity and are not mistaken for interrupted imports");
+        {
+            const QString namedDir = AppPaths::versionDir(QStringLiteral("named-complete"));
+            const QJsonObject flatJson =
+                QJsonDocument::fromJson(read(namedDir + QStringLiteral("/named-complete.json"))).object();
+            const QJsonObject metaObj =
+                QJsonDocument::fromJson(read(AppPaths::versionMetaPath(QStringLiteral("named-complete")))).object();
+            expect(QFileInfo::exists(namedDir + QStringLiteral("/named-complete.jar")) &&
+                       flatJson.value(QStringLiteral("id")).toString() == QStringLiteral("named-complete") &&
+                       flatJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("core-test") &&
+                       !flatJson.contains(QStringLiteral("inheritsFrom")) &&
+                       !flatJson.contains(QStringLiteral("jar")) &&
+                       metaObj.value(QStringLiteral("name")).toString() == QStringLiteral("named-complete") &&
+                       metaObj.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test"),
+                   "named vanilla installation produces a flat single-folder instance with client JAR and custom display name");
+        }
+        // #193 复用命名安装的本地版本清单，由测试子进程写出 NeoForge 安装器的版本清单。
+        {
+            const auto savedMetadata = namedMetadata;
+            const auto savedManifest = namedManifest;
+            const auto savedRoot = AppPaths::minecraftDir();
+            const auto restore = qScopeGuard([&] {
+                namedMetadata = savedMetadata;
+                namedManifest = savedManifest;
+                AppPaths::setMinecraftDir(savedRoot);
+            });
+            AppPaths::setMinecraftDir(fixture.filePath("nf193-root"));
+            const QString installers = AppPaths::installerCacheDir();
+            const QString entryPath = fixture.filePath("nf193-readme.txt");
+            const QString jarPath = installers + QStringLiteral("/neoforge-26.3.0.118-installer.jar");
+            // 缓存中的安装器不含任何依赖清单，避免启动下载或预取。
+            QString zipError;
+            const bool cached = QDir().mkpath(installers) && write(entryPath, "fixture") &&
+                                ZipUtil::createZip(jarPath, {{QStringLiteral("README.txt"), entryPath}}, &zipError);
+            const QJsonObject marker{{"format", "wtfml-neoforge-installer-test/1"},
+                                     {"root", QDir::cleanPath(installers)}};
+            const bool ready = cached && write(installers + QStringLiteral("/.watchdog-fixture.json"),
+                                               QJsonDocument(marker).toJson(QJsonDocument::Compact));
+            expect(ready, "#193 installer archive and subprocess fixture are cached");
+            if (ready) {
+                const QString game = QStringLiteral("26.3");
+                const QString loader = QStringLiteral("26.3.0.118");
+                const QString target = QStringLiteral("26.3-NeoForge");
+                QJsonObject parent = json;
+                parent.insert(QStringLiteral("id"), game);
+                namedMetadata = QJsonDocument(parent).toJson();
+                namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{
+                    {"id", game}, {"url", metaUrl}, {"type", "release"}}}}}).toJson();
+
+                VersionManager named;
+                named.downloads()->setSegmentedDownloadEnabled(false);
+                named.downloads()->setUseMirror(false);
+                named.downloads()->setVersionManifestUrlOverride(
+                    QString(url).replace("/file?", "/named-manifest?"));
+                named.downloads()->fetchVersionManifest();
+                const bool manifestReady = wait([&] {
+                    const auto versions = named.downloads()->getAvailableVersions();
+                    return !versions.isEmpty() && versions.first().id == game;
+                });
+                expect(manifestReady, "#193 vanilla manifest loaded from the local fixture");
+                if (manifestReady) {
+                    int completions = 0;
+                    bool installed = false;
+                    QString message;
+                    QObject::connect(&named, &VersionManager::versionDownloadFinished, &named,
+                        [&](const QString &id, bool ok, const QString &result) {
+                            if (id != target) return;
+                            ++completions;
+                            installed = ok;
+                            message = result;
+                        });
+                    named.installNamedLoader(target, game, VersionManager::LoaderKind::NeoForge,
+                                             loader, QCoreApplication::applicationFilePath());
+                    const bool finished = wait([&] { return completions > 0; });
+                    if (!installed) std::fprintf(stderr, "#193 install result: %s\n", qUtf8Printable(message));
+                    expect(finished && completions == 1 && installed && named.installedVersions().contains(target),
+                           "#193 named NeoForge install publishes one successful completion");
+                    expect(message == QStringLiteral("实例「26.3-NeoForge」安装完成（基于 26.3 NeoForge 26.3.0.118）。"),
+                           "#193 named NeoForge reports the instance and its versions once");
+                }
+            }
+        }
+        {
+            // 中途中断的命名安装：留下 wtfml.importing（kind=named）+ 已下载好的客户端 JAR。
+            // 用原参数重跑 installNamedVanilla 应认出自身未完成目录、按 SHA-1 复用 JAR 且不报冲突，
+            // 装完后 versions/ 下仍只有这一个目录，不产生 core-test/ 中间目录。
+            const auto resumeRoot = fixture.filePath("named-resume-root");
+            QDir().mkpath(resumeRoot);
+            AppPaths::setMinecraftDir(resumeRoot);
+            const QString resumeId = QStringLiteral("named-resume");
+            const QString resumeDir = AppPaths::versionDir(resumeId);
+            QDir().mkpath(resumeDir);
+            expect(write(InstanceFiles::importMarkerPath(resumeId),
+                         QByteArrayLiteral("{\"attempt\":\"interrupted-named\",\"kind\":\"named\","
+                                           "\"startedAt\":\"2026-01-01T00:00:00Z\",\"gameVersion\":\"core-test\"}")),
+                   "interrupted named install marker fixture written");
+            expect(write(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".jar"), payload),
+                   "pre-downloaded client JAR fixture written for SHA-1 reuse");
+
+            VersionManager resumeManager;
+            resumeManager.downloads()->setSegmentedDownloadEnabled(false);
+            resumeManager.downloads()->setUseMirror(false);
+            resumeManager.downloads()->setVersionManifestUrlOverride(
+                QString(url).replace("/file?", "/named-manifest?"));
+            resumeManager.downloads()->fetchVersionManifest();
+            expect(wait([&] { return !resumeManager.downloads()->getAvailableVersions().isEmpty(); }),
+                   "named resume metadata manifest loaded");
+            expect(InstanceFiles::isUnfinishedImport(resumeId) &&
+                       InstanceFiles::isUnfinishedNamedInstall(resumeId) &&
+                       !resumeManager.installedVersions().contains(resumeId) &&
+                       InstanceFiles::checkImportTargetName(resumeId) == InstanceFiles::ImportNameVerdict::Taken,
+                   "interrupted named install is hidden from installed list and rejected by modpack resume");
+
+            int resumeTerminals = 0;
+            bool resumeOk = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != resumeId) return;
+                    ++resumeTerminals;
+                    resumeOk = ok;
+                });
+            const int requestsBeforeResume = requests;
+            resumeManager.installNamedVanilla(resumeId, QStringLiteral("core-test"));
+            expect(wait([&] { return resumeTerminals == 1; }) && resumeOk,
+                   "re-running installNamedVanilla with original parameters finishes interrupted named install");
+            const QStringList resumeDirs =
+                QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+            const QJsonObject resumedJson =
+                QJsonDocument::fromJson(read(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".json"))).object();
+            expect(!InstanceFiles::isUnfinishedImport(resumeId) &&
+                       !QFileInfo::exists(InstanceFiles::importMarkerPath(resumeId)) &&
+                       resumeManager.installedVersions().contains(resumeId) &&
+                       resumeDirs == QStringList{resumeId} &&
+                       !QDir(AppPaths::versionDir(QStringLiteral("core-test"))).exists() &&
+                       read(resumeDir + QLatin1Char('/') + resumeId + QStringLiteral(".jar")) == payload &&
+                       resumedJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("core-test") &&
+                       !resumedJson.contains(QStringLiteral("inheritsFrom")) &&
+                       requests == requestsBeforeResume + 1,
+                   "resumed named install reuses existing JAR by SHA-1, clears marker, and leaves only one folder under versions/");
+
+            // 默认名（instanceId == gameVersion）安装不写 wtfml.meta.name，避免显示名重复。
+            int defaultTerminals = 0;
+            bool defaultOk = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != QStringLiteral("core-test")) return;
+                    ++defaultTerminals;
+                    defaultOk = ok;
+                });
+            resumeManager.installNamedVanilla(QStringLiteral("core-test"), QStringLiteral("core-test"));
+            expect(wait([&] { return defaultTerminals == 1; }) && defaultOk,
+                   "default-named vanilla install succeeds");
+            const QJsonObject defaultMeta =
+                QJsonDocument::fromJson(read(AppPaths::versionMetaPath(QStringLiteral("core-test")))).object();
+            expect(!defaultMeta.contains(QStringLiteral("name")) &&
+                       defaultMeta.value(QStringLiteral("realVersion")).toString() == QStringLiteral("core-test") &&
+                       formatVersionName(resumeManager.displayParts(QStringLiteral("core-test"))) ==
+                           QStringLiteral("core-test"),
+                   "default-named instance omits wtfml.meta name field so display name does not duplicate");
+
+            // 修复已装好的实例：下载失败也不能留下 wtfml.importing，否则实例会从启动列表里消失。
+            const QString repairId = QStringLiteral("named-repair");
+            const QString repairDir = AppPaths::versionDir(repairId);
+            const QString repairMarker = InstanceFiles::importMarkerPath(repairId);
+            const QByteArray repairJson = QByteArrayLiteral(
+                R"({"id":"named-repair","clientVersion":"core-test","type":"release","mainClass":"old.Main","libraries":[]})");
+            QDir().mkpath(repairDir);
+            expect(write(repairDir + QStringLiteral("/named-repair.json"), repairJson) &&
+                       write(repairDir + QStringLiteral("/named-repair.jar"), QByteArrayLiteral("damaged-client")) &&
+                       write(AppPaths::versionMetaPath(repairId),
+                             QByteArrayLiteral(R"({"name":"named-repair","realVersion":"core-test"})")),
+                   "installed named instance fixture written for repair");
+
+            int repairTerminals = 0;
+            bool repairOk = false;
+            bool markerSeen = false;
+            QObject::connect(&resumeManager, &VersionManager::versionDownloadFinished, &resumeManager,
+                [&](const QString &finishedId, bool ok, const QString &) {
+                    if (finishedId != repairId) return;
+                    ++repairTerminals;
+                    repairOk = ok;
+                });
+            const QByteArray goodMetadata = namedMetadata;
+            QJsonObject brokenCore = QJsonDocument::fromJson(goodMetadata).object();
+            brokenCore.insert(QStringLiteral("downloads"), QJsonObject{{"client", QJsonObject{
+                {"url", QString(url).replace("/file?", "/gone?")},
+                {"sha1", QString(40, QLatin1Char('0'))}, {"size", payload.size()}}}});
+            namedMetadata = QJsonDocument(brokenCore).toJson();
+            resumeManager.installNamedVanilla(repairId, QStringLiteral("core-test"));
+            expect(!QFileInfo::exists(repairMarker), "repairing an installed instance writes no unfinished marker");
+            expect(wait([&] { return repairTerminals == 1; }) && !repairOk &&
+                       !QFileInfo::exists(repairMarker) &&
+                       read(repairDir + QStringLiteral("/named-repair.json")) == repairJson &&
+                       !InstanceFiles::isUnfinishedImport(repairId) &&
+                       resumeManager.installedVersions().contains(repairId),
+                   "failed repair of an installed named instance keeps it launchable with its old JSON");
+
+            namedMetadata = goodMetadata;
+            repairTerminals = 0;
+            // 版本 json 与客户端 JAR 两次请求到达时、以及终态时都看一眼标记。
+            beforeResponse = [&] {
+                markerSeen = markerSeen || QFileInfo::exists(repairMarker);
+                beforeResponse = [&] { markerSeen = markerSeen || QFileInfo::exists(repairMarker); };
+            };
+            resumeManager.installNamedVanilla(repairId, QStringLiteral("core-test"));
+            markerSeen = markerSeen || QFileInfo::exists(repairMarker);
+            expect(wait([&] { return repairTerminals == 1; }) && repairOk && !markerSeen &&
+                       !QFileInfo::exists(repairMarker) &&
+                       read(repairDir + QStringLiteral("/named-repair.jar")) == payload,
+                   "successful repair of an installed named instance never creates the unfinished marker");
+            beforeResponse = {};
+
+            AppPaths::setMinecraftDir(root);
+        }
         id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("取消已暂停资源"));
         expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "cancelled",
             {{url, "cancelled.bin", sha1, payload.size(), {}}}) && controller.pause(id), "resource cancellation fixture pauses");
         expect(manager.canCancelDownload() && manager.cancelActiveDownload() && !manager.isDownloading() && !controller.owns(id) &&
             !activity.tasks()->snapshot(id).capabilities.canRecover && !QFileInfo::exists(root + "/mods/cancelled.bin"),
             "explicit cancellation retires the paused VM receipt without resurrecting a recovery action");
+        // 加载器的原版文件阶段让位（#355）：主窗口的 DownloadQueueController::park() 走的就是下面这几步
+        // （恢复控制器卸下批次 → 数据层静默收起）。卸下后既不在下载也不在装加载器、下载器不忙，
+        // 那一行仍是「已暂停」；重跑时已下好的库不再请求，到「启动 Forge 安装器」那一步为止。
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            const QString parent = QStringLiteral("loader-parent");
+            const auto artifactAt = [&](const QString &path) {
+                return QJsonObject{{"url", QString(url).replace("/file?", path + "?")}, {"sha1", sha1}, {"size", payload.size()}};
+            };
+            QJsonObject library = artifactAt("/loaderlib"); library.insert("path", "q/loaderlib/1/loaderlib-1.jar");
+            QJsonObject client = artifactAt("/hold-loader");
+            client.insert("sha1", QString::fromLatin1(QCryptographicHash::hash(loaderClient, QCryptographicHash::Sha1).toHex()));
+            namedMetadata = QJsonDocument(QJsonObject{{"id", parent}, {"type", "release"}, {"mainClass", "test.Main"},
+                {"libraries", QJsonArray{QJsonObject{{"name", "q:loaderlib:1"}, {"downloads", QJsonObject{{"artifact", library}}}}}},
+                {"downloads", QJsonObject{{"client", client}}}}).toJson();
+            namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{{"id", parent},
+                {"url", QString(url).replace("/file?", "/named-meta?")}, {"type", "release"}}}}}).toJson();
+            manager.downloads()->fetchVersionManifest();
+            expect(wait([&] { for (const auto &v : manager.downloads()->getAvailableVersions()) if (v.id == parent) return true; return false; }),
+                "loader parent metadata is provided by the local fixture only");
+            const auto libPath = root + "/libraries/q/loaderlib/1/loaderlib-1.jar";
+            // 单目录安装（第 8 条）：原版客户端直接落进目标实例目录，versions/<原版号>/ 不建。
+            const auto loaderId = parent + QStringLiteral("-forge-52.1.20");
+            const auto clientPath = root + "/versions/" + loaderId + "/" + loaderId + ".jar";
+            bool installerReached = false;
+            const auto observe = QObject::connect(&manager, &VersionManager::loaderInstallMessage, &manager, [&](const QString &text) {
+                if (!text.contains(QStringLiteral("已就绪，正在启动 Forge 安装器"))) return;
+                installerReached = true;
+                QTimer::singleShot(0, &manager, [&manager] { manager.cancelActiveDownload(); });
+            });
+            id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("安装 Forge（让位）"));
+            manager.installLoaderVersion(parent, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
+            expect(wait([&] { return QFileInfo(libPath).size() == payload.size() && requestPaths.contains("/hold-loader") &&
+                                     controller.owns(id) && manager.downloads()->canPauseBatch(); }) &&
+                   controller.pause(id) && wait([&] { return manager.downloads()->pausedBatchQuiescent(); }) &&
+                   manager.ownsPausedBatch() && controller.canPark(id),
+                "loader parent-file stage pauses into a batch the shared queue can park");
+            activity.tasks()->holdTerminal(id, true);
+            expect(controller.park(id) && manager.suspendPausedBatch(QStringLiteral("已暂停，并让出下载队列。")) &&
+                   !manager.isDownloading() && !manager.isLoaderInstalling() && !manager.downloads()->isBusy() &&
+                   activity.tasks()->snapshot(id).state == Tasks::TaskState::Paused && !installerReached,
+                "parked loader stage leaves the downloader idle, the loader state machine clear and the row paused");
+            activity.tasks()->holdTerminal(id, false);
+            holdSecond = false;
+            manager.installLoaderVersion(parent, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
+            expect(wait([&] { return installerReached; }) && requestPaths.count("/loaderlib") == 1 && read(clientPath) == loaderClient &&
+                       !QFileInfo::exists(root + "/versions/" + parent),
+                "re-running the yielded loader install skips the finished library and completes the parent files");
+            wait([&] { return !manager.isLoaderInstalling() && !manager.isDownloading(); });
+            QObject::disconnect(observe);
+            holdSecond = holdBefore;
+        }
+        // 让位后重启（#355）：卸下的批次把恢复记录留在盘上。下次启动时恢复控制器拿这份记录交给
+        // 新的下载器（restoreBatch）—— 已经下好的那个文件不再请求，只补没下完的那个。
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            id = activity.begin(Tasks::TaskKind::Download, QStringLiteral("让位后重启"));
+            const auto first = root + "/mods/yield-a.bin", second = root + "/mods/yield-b.bin";
+            const auto holdUrl = QString(url).replace("/file?", "/hold-yield?");
+            expect(manager.downloadResourceFiles(root + "/mods", "test-instance", "yield-restart",
+                       {{url, "yield-a.bin", sha1, payload.size(), {}}, {holdUrl, "yield-b.bin", sha1, payload.size(), {}}}) &&
+                   wait([&] { return QFileInfo(first).size() == payload.size() && requestPaths.contains("/hold-yield") &&
+                                     controller.owns(id) && manager.downloads()->canPauseBatch(); }) &&
+                   controller.pause(id) && wait([&] { return manager.downloads()->pausedBatchQuiescent(); }) &&
+                   controller.canPark(id),
+                "resource batch paused halfway can be parked");
+            activity.tasks()->holdTerminal(id, true);
+            expect(controller.park(id) && manager.suspendPausedBatch(QStringLiteral("已暂停，并让出下载队列。")) &&
+                       !manager.isDownloading() && !manager.downloads()->isBusy() && controller.owns(id),
+                   "parked resource batch leaves the downloader idle and keeps its recovery record");
+            QString receiptPath;
+            for (const auto &name : QDir(root + "/download-batches").entryList({"*.receipt"}, QDir::Files)) {
+                DownloadCheckpoint saved;
+                if (saved.load(root + "/download-batches/" + name) &&
+                    saved.context.value("task").toString() == QString::number(id)) {
+                    receiptPath = root + "/download-batches/" + name;
+                }
+                saved.lock.reset();
+            }
+            expect(!receiptPath.isEmpty(), "the parked batch's receipt stays on disk after yielding");
+            holdSecond = false;
+            const auto firstRequests = requestPaths.count("/file"), secondRequests = requestPaths.count("/hold-yield");
+            DownloadManager restarted; restarted.setSegmentedDownloadEnabled(false);
+            QString problem;
+            expect(!receiptPath.isEmpty() && restarted.restoreBatch(receiptPath, &problem) &&
+                       wait([&] { return !restarted.isBusy(); }) && read(second) == payload && read(first) == payload &&
+                       requestPaths.count("/file") == firstRequests && requestPaths.count("/hold-yield") == secondRequests + 1,
+                   "restoring the yielded receipt after a restart skips the finished file and fetches only the missing one");
+            restarted.forgetCheckpoint();
+            activity.tasks()->holdTerminal(id, false);
+            holdSecond = holdBefore;
+        }
+        // ---- FA5–FA8 命名安装的附带文件（#167；Fabric API 走的就是这条路）----
+        // 数据层不认识 Fabric API，只认「随实例一起下的文件」。原版和加载器两条路都在
+        // startFlatVanillaFiles / startFlatCoreBatch 的同一处登记附带文件，这里用 installNamedVanilla 离线走通。
+        {
+            const bool holdBefore = holdSecond; holdSecond = true;
+            namedMetadata = QJsonDocument(json).toJson();
+            namedManifest = QJsonDocument(QJsonObject{{"versions", QJsonArray{QJsonObject{{"id", "core-test"},
+                {"url", metaUrl}, {"type", "release"}}}}}).toJson();
+            manager.downloads()->fetchVersionManifest();
+            expect(wait([&] { for (const auto &v : manager.downloads()->getAvailableVersions()) if (v.id == "core-test") return true; return false; }),
+                "FA5 前提：本机清单里重新列出 core-test");
+            const auto extraAt = [&](const QString &path, const QString &filename, const QString &fileSha1 = QString()) {
+                VersionManager::ResourceFile file;
+                file.url = QString(url).replace("/file?", path + "?");
+                file.filename = filename;
+                file.sha1 = fileSha1.isEmpty() ? sha1 : fileSha1;
+                file.size = payload.size();
+                file.title = QStringLiteral("Fabric API");
+                return file;
+            };
+            const auto modsOf = [](const QString &instance) { return AppPaths::versionDir(instance) + QStringLiteral("/mods/"); };
+            const QString failText =
+                QStringLiteral("Fabric API 下载失败。再次安装将继续未完成的部分，也可取消选择 Fabric API 后重试。");
+            QString lastMessage;
+            QString watchedFile;
+            bool watchedOnDiskAtTerminal = false;
+            const auto terminalProbe = QObject::connect(&manager, &VersionManager::versionDownloadFinished, &manager,
+                [&](const QString &, bool, const QString &message) {
+                    lastMessage = message;
+                    watchedOnDiskAtTerminal = !watchedFile.isEmpty() && QFileInfo::exists(watchedFile);
+                });
+            QStringList finishedFiles;
+            const auto fileProbe = QObject::connect(manager.downloads(), &DownloadManager::downloadFinished, &manager,
+                [&](const QString &file, bool ok, const QString &) { if (ok) finishedFiles.append(QDir::cleanPath(file)); });
+
+            // FA5：带一个附带文件的命名安装。
+            {
+                const QString name = QStringLiteral("fa-attached");
+                const QString target = modsOf(name) + QStringLiteral("fabric-api-test.jar");
+                id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("FA5 附带文件"));
+                terminals = 0; succeeded = false; finishedFiles.clear(); watchedFile = target;
+                manager.installNamedVanilla(name, QStringLiteral("core-test"), {extraAt("/fa-extra", "fabric-api-test.jar")});
+                expect(wait([&] { return terminals == 1; }) && succeeded, "FA5 带附带文件的命名安装成功");
+                expect(read(target) == payload && requestPaths.count("/fa-extra") == 1,
+                    "FA5 附带文件落到 versions/<id>/mods/<文件名>，sha1 校验通过，只请求一次");
+                // 信号带的是**落盘那个文件的名字**（`DownloadManager::downloadFinished()` 的口径，
+                // 见 VersionManager.hpp 那段），不是绝对路径 —— 所以比的是文件名，不是路径后缀。
+                bool inBatch = false;
+                for (const QString &file : finishedFiles) inBatch = inBatch || file == QStringLiteral("fabric-api-test.jar");
+                expect(inBatch && watchedOnDiskAtTerminal,
+                    "FA5 附带文件计入同一批次：整批结束信号发出时它已下好");
+                expect(!InstanceFiles::isUnfinishedNamedInstall(name), "FA5 装完清掉未完成标记");
+            }
+
+            // FA6：附带文件 sha1 不符 / 404 ⇒ 整体失败、留未完成标记；再装一次只补这个文件。
+            {
+                const QString name = QStringLiteral("fa-failed");
+                const QString target = modsOf(name) + QStringLiteral("fabric-api-test.jar");
+                watchedFile.clear();
+                id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("FA6 sha1 不符"));
+                terminals = 0; succeeded = true; lastMessage.clear();
+                manager.installNamedVanilla(name, QStringLiteral("core-test"),
+                    {extraAt("/fa-bad", "fabric-api-test.jar", QString(40, QLatin1Char('0')))});
+                expect(wait([&] { return terminals == 1; }) && !succeeded && lastMessage.startsWith(failText),
+                    "FA6 附带文件 sha1 不符：安装失败，文案是定稿那一句");
+                expect(InstanceFiles::isUnfinishedNamedInstall(name) && !QFileInfo::exists(target),
+                    "FA6 失败后实例留着未完成标记，坏文件没有落盘");
+                id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("FA6 404"));
+                terminals = 0; succeeded = true; lastMessage.clear();
+                manager.installNamedVanilla(name, QStringLiteral("core-test"), {extraAt("/gone-fa", "fabric-api-test.jar")});
+                expect(wait([&] { return terminals == 1; }) && !succeeded && lastMessage.startsWith(failText) &&
+                           InstanceFiles::isUnfinishedNamedInstall(name),
+                    "FA6 附带文件 404：同样整体失败、留未完成标记");
+                const auto clientRequests = requestPaths.count("/file");
+                id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("FA6 再装"));
+                terminals = 0; succeeded = false;
+                manager.installNamedVanilla(name, QStringLiteral("core-test"), {extraAt("/fa-retry", "fabric-api-test.jar")});
+                expect(wait([&] { return terminals == 1; }) && succeeded && read(target) == payload &&
+                           !InstanceFiles::isUnfinishedNamedInstall(name),
+                    "FA6 再装一次：装完、清掉未完成标记");
+                expect(requestPaths.count("/file") == clientRequests && requestPaths.count("/fa-retry") == 1,
+                    "FA6 再装时只请求附带文件，原版文件不再请求");
+            }
+
+            // FA7：暂停后让位、再继续；FA8：暂停那一刻的续装意图往返。
+            {
+                const QString name = QStringLiteral("fa-yield");
+                const QString done = modsOf(name) + QStringLiteral("fabric-api-test.jar");
+                const QString held = modsOf(name) + QStringLiteral("companion.jar");
+                watchedFile.clear();
+                const QList<VersionManager::ResourceFile> extras{extraAt("/fa-done", "fabric-api-test.jar"),
+                                                                 extraAt("/hold-fa", "companion.jar")};
+                id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("FA7 让位"));
+                terminals = 0; succeeded = false;
+                manager.installNamedVanilla(name, QStringLiteral("core-test"), extras);
+                expect(wait([&] { return QFileInfo(done).size() == payload.size() && requestPaths.contains("/hold-fa") &&
+                                         controller.owns(id) && manager.downloads()->canPauseBatch(); }) &&
+                           controller.pause(id) && wait([&] { return manager.downloads()->pausedBatchQuiescent(); }) &&
+                           manager.ownsPausedBatch() && controller.canPark(id),
+                    "FA7 下到一半（一个附带文件已下好、另一个挂在半路），暂停");
+
+                const QJsonObject intent = manager.downloadContinuation();
+                const QJsonArray rows = intent.value("instanceFiles").toArray();
+                QList<VersionManager::ResourceFile> readBack;
+                const bool parsed = VersionManager::instanceFilesFromJson(rows, &readBack);
+                bool same = parsed && readBack.size() == extras.size();
+                for (int i = 0; same && i < extras.size(); ++i) {
+                    same = readBack[i].url == extras[i].url && readBack[i].filename == extras[i].filename &&
+                           readBack[i].sha1 == extras[i].sha1 && readBack[i].size == extras[i].size &&
+                           readBack[i].title == extras[i].title && readBack[i].dir.isEmpty();
+                }
+                expect(intent.value("kind") == "named-vanilla" && rows.size() == 2 && same &&
+                           !rows.first().toObject().contains("dir"),
+                    "FA8 续装意图带着 instanceFiles，读回来与原参数一致（不记落盘目录，续装时按实例目录拼）");
+                const auto tampered = [&](const char *key, const QJsonValue &value) {
+                    QJsonArray copy = rows;
+                    QJsonObject row = copy.first().toObject(); row.insert(QLatin1String(key), value); copy[0] = row;
+                    QList<VersionManager::ResourceFile> untouched{extras.first()};
+                    return !VersionManager::instanceFilesFromJson(copy, &untouched) && untouched.size() == 1;
+                };
+                expect(tampered("filename", "../evil.jar") && tampered("filename", "sub/evil.jar") &&
+                           tampered("filename", "sub\\evil.jar") && tampered("sha1", "not-a-sha1") &&
+                           tampered("size", "0") && tampered("size", "abc") && tampered("url", "ftp://127.0.0.1/x.jar") &&
+                           tampered("title", QString(80, QLatin1Char('x'))),
+                    "FA8 意图被改坏（文件名带路径、sha1 / 大小 / 地址 / 名称不合格）：整单拒绝续装");
+
+                activity.tasks()->holdTerminal(id, true);
+                expect(controller.park(id) && manager.suspendPausedBatch(QStringLiteral("已暂停，并让出下载队列。")) &&
+                           !manager.isDownloading() && !manager.isNamedInstanceInstalling() && !manager.downloads()->isBusy() &&
+                           activity.tasks()->snapshot(id).state == Tasks::TaskState::Paused,
+                    "FA7 让位：下载器空出来、命名安装状态机收起，那一行仍是「已暂停」");
+                activity.tasks()->holdTerminal(id, false);
+                holdSecond = false;
+                const auto doneRequests = requestPaths.count("/fa-done"), heldRequests = requestPaths.count("/hold-fa");
+                terminals = 0; succeeded = false;
+                // 重新排队那一趟用的就是点击时定死的那份参数（这里拿读回来的那份，顺带验续装落点一致）。
+                manager.installNamedVanilla(name, QStringLiteral("core-test"), readBack);
+                expect(wait([&] { return terminals == 1; }) && succeeded && read(done) == payload && read(held) == payload,
+                    "FA7 继续：跑完，两个附带文件都在 versions/<id>/mods/");
+                expect(requestPaths.count("/fa-done") == doneRequests && requestPaths.count("/hold-fa") == heldRequests + 1,
+                    "FA7 继续时已下好的附带文件不再请求，没下好的照常补齐");
+            }
+            QObject::disconnect(terminalProbe);
+            QObject::disconnect(fileProbe);
+            holdSecond = holdBefore;
+        }
         AppPaths::setMinecraftDir(previousRoot);
     }
     {
@@ -694,6 +1253,53 @@ int runDownloadBatchChecks(QApplication &app) {
         expect(wait([&] { return activity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded; }) && read(target) == payload,
             "resumed replacement publishes verified full body");
         tool.shutdown();
+    }
+    {
+        // 失败收尾之后，**同一次会话**里的「继续未完成操作」要读得回恢复记录。
+        // NOTE: 记录连同它的 QLockFile 原本一直挂在下载器手里，`DownloadCheckpoint::load()`
+        // 因此拿不到锁 —— `resume()` 一声不响返回 false，界面上那颗按钮就成了"按了没反应"。
+        const auto root = fixture.filePath("failed-then-continue"); QDir().mkpath(root);
+        ActivityCenterController activity; activity.tasks()->setHistoryPath(root + "/tasks.json");
+        const auto id = activity.begin(Tasks::TaskKind::Install, QStringLiteral("失败后继续"));
+        DownloadManager downloads; downloads.setSegmentedDownloadEnabled(false);
+        // 真实链路里执行器的终态（`versionDownloadFinished`）排在 `onAllDownloadsFinished` 的
+        // 同一摞信号里，**先于**批次的收尾入账（任务先成终态、批次再记恢复入口）。
+        // 这里用同一顺序搭出那个现场。
+        QObject::connect(&downloads, &DownloadManager::allDownloadsFinished, &downloads,
+            [&](bool ok) { if (!ok) activity.finish(id, false, QStringLiteral("模拟下载失败"), false); });
+        DownloadBatchController batches(&activity, &downloads, [&] { return id; });
+        int continued = 0;
+        batches.setContinuation([&] { return QJsonObject{{"kind", "failed-then-continue"}}; },
+            [&](Tasks::TaskId task, const QJsonObject &) {
+                ++continued; activity.finish(task, true, {}, false); return true;
+            });
+        const auto target = root + "/file.bin";
+        serveMissing = false;
+        downloads.beginBatch();
+        downloads.downloadFile(QString(url).replace("/file?", "/missing?"), target, {}, -1);
+        downloads.endBatch();
+        expect(wait([&] { return !downloads.isBusy(); })
+                   && activity.tasks()->snapshot(id).state == Tasks::TaskState::Failed,
+               "a failed download batch records the failure");
+        expect(batches.owns(id) && activity.tasks()->snapshot(id).capabilities.canRecover,
+               "the failed batch keeps its recovery entry and offers continue");
+        serveMissing = true;
+        QString continueProblem;
+        const bool resumed = batches.resume(id, &continueProblem);
+        if (!resumed) printf("batch: same-session resume refused: %s\n", qPrintable(continueProblem));
+        expect(resumed, "the same session can reload the receipt a failed batch left behind");
+        expect(wait([&] { return !batches.isRestoring(); }) && continued == 0 && read(target) == payload,
+               "continuing a failed batch refills only the recorded files");
+        expect(activity.tasks()->snapshot(id).state == Tasks::TaskState::Paused
+                   && activity.tasks()->snapshot(id).capabilities.canRecover,
+               "the refilled operation waits for an explicit second click before continuing");
+        continueProblem.clear();
+        const bool continuedAgain = batches.resume(id, &continueProblem);
+        if (!continuedAgain) printf("batch: second continue refused: %s\n", qPrintable(continueProblem));
+        expect(continuedAgain && wait([&] { return continued == 1; }),
+               "the second click continues the original operation exactly once");
+        expect(activity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded && !batches.owns(id),
+               "the continued operation finishes and retires its receipt");
     }
     return failures;
 }

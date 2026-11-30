@@ -415,6 +415,49 @@ int runVersionManagerBatch(QCoreApplication &app, const QString &sandbox) {
     check(!QFile::exists(loaderDir + "/" + loaderId + ".jar"),
           "G5.9 加载器实例自己的目录里**没有**多出一个 jar（区别 ③ 的另一半）");
 
+    section("G6. Forge 安装前补全原版");
+    const QString diskRoot = QDir::rootPath();
+    check(FolderManager::gameFolderPathForSelection(diskRoot).compare(
+              QDir(diskRoot).filePath(QStringLiteral(".minecraft")), Qt::CaseInsensitive) == 0,
+          "选择卷根目录时只使用该卷的 .minecraft 子目录");
+    const auto vanillaDetail = synth::makeRemote(remoteDir, QStringLiteral("g6-version.json"),
+                                                QJsonDocument(vanillaJson).toJson());
+    const auto manifest = synth::makeRemote(remoteDir, QStringLiteral("g6-manifest.json"),
+        QJsonDocument(QJsonObject{{QStringLiteral("versions"), QJsonArray{QJsonObject{
+            {QStringLiteral("id"), vanillaId}, {QStringLiteral("type"), QStringLiteral("release")},
+            {QStringLiteral("url"), vanillaDetail.url}}}}}).toJson());
+    const QString vanillaJarPath = vanillaDir + "/" + vanillaId + ".jar";
+    const QString vanillaJsonPath = vanillaDir + "/" + vanillaId + ".json";
+    const QByteArray corruptedVanillaBody(vanillaJar.size, 'x');
+    writeFileAt(vanillaJarPath, corruptedVanillaBody);
+    check(QFile::remove(vanillaJsonPath), "模拟原版 JSON 缺失与客户端 JAR 内容损坏");
+    const QString forgeTargetId = LoaderMeta::forgeLoaderId(vanillaId, QStringLiteral("52.1.20"));
+    const QString forgeTargetJar = AppPaths::versionJarPath(forgeTargetId);
+    vm.setUseMirror(false);
+    vm.downloads()->setVersionManifestUrlOverride(manifest.url);
+    bool parentReady = false;
+    bool vanillaUntouched = false;
+    const auto observe = QObject::connect(&vm, &VersionManager::loaderInstallMessage, &loop,
+        [&](const QString &text) {
+            if (!text.contains(QStringLiteral("已就绪，正在启动 Forge 安装器"))) return;
+            parentReady = readBytes(forgeTargetJar) == QByteArrayLiteral("g5-vanilla-jar-body");
+            vanillaUntouched = !QFile::exists(vanillaJsonPath) &&
+                               readBytes(vanillaJarPath) == corruptedVanillaBody;
+            // 在安装器下载排队前取消。测试只使用本地夹具提供的原版文件。
+            QTimer::singleShot(0, &vm, [&vm] { vm.cancelActiveDownload(); });
+        });
+    finished = false;
+    emissions = 0;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+    deadline.start(10000);
+    vm.installLoaderVersion(vanillaId, VersionManager::LoaderKind::Forge, {}, QStringLiteral("52.1.20"));
+    if (!finished) loop.exec();
+    QObject::disconnect(observe);
+    check(finished && emissions == 1 && parentReady && vanillaUntouched,
+          "Forge 开始下载安装器前，已校验的客户端 JAR 直接落入目标目录且不改动已有原版目录", lastMessage);
+
     return g_failures == 0 ? 0 : 1;
 }
 

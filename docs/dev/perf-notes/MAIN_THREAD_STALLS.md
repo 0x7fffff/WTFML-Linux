@@ -20,12 +20,12 @@
 
 ## 符号化
 
-本程序的 RVA 事后用 `tools/symbolize-stalls.ps1` 交给 `addr2line`（`-Exe`、`-ProbeJson`，`-Addr2Line` 默认 `D:/Qt/Qt/Tools/mingw1310_64/bin/addr2line.exe`）：
+本程序的 RVA 事后用 `tools/symbolize-stalls.ps1` 交给 `addr2line`（`-Exe`、`-ProbeJson`，`-Addr2Line` 默认 `D:/Qt/Tools/mingw1310_64/bin/addr2line.exe`）：
 
 ```powershell
 # 1) 编一份带探针、带 -g 的程序（CMakeLists 在 WTFML_PERF_PROBE 下自动加 -g）
 cmake -S . -B build/tmp-wtfml-probe -G "MinGW Makefiles" `
-  -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe `
+  -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe `
   -DCMAKE_BUILD_TYPE=Release -DWTFML_PERF_PROBE=ON -DWTFML_BUILD_TESTS=OFF
 cmake --build build/tmp-wtfml-probe --target WTFMinecraftLauncher -j 8
 

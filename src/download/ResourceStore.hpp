@@ -52,6 +52,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QString>
+#include <functional>
 
 #include "download/ResourceCatalog.hpp"
 #include "net/ControlGet.hpp"
@@ -64,6 +65,7 @@ class ResourceStore : public QObject {
 
 public:
     explicit ResourceStore(QObject *parent = nullptr);
+    ResourceStore(QObject *parent, const std::function<QNetworkAccessManager *(QObject *)> &networkFactory);
     ~ResourceStore() override;
 
     /// CurseForge 那两发请求要用的设置（**和 VersionManager 那一对是同一件事、同一个来源**：
@@ -103,6 +105,7 @@ public:
                 ResourceCatalog::Source source, const QString &query,
                 const QString &gameVersion = QString(), const QString &loader = QString(),
                 const QString &category = QString());
+    void cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::Source source);
 
     /**
      * @brief 问一个资源在某个游戏版本下有哪些版本可下。
@@ -114,7 +117,7 @@ public:
      *
      * 结果走 versionsFinished。**三条路要分得开**：失败（problem 非空）/ 问到了但一条都没有
      * （versions 空、problem 空）/ 正常 —— 前两条在界面上是两句不同的话
-     * （加载器树那边「无可用版本」和「列表没取到」踩过同一个坑）。
+     * （加载器树那边「无可用版本」和「列表获取失败」踩过同一个坑）。
      */
     /// Resolve a Modrinth release whose dependency supplies no project identity.
     /// Uses the same request-key cancellation and bounded transport as version lists.
@@ -412,6 +415,9 @@ signals:
     void iconReady(const QString &iconId, const QPixmap &icon);
 
 private:
+    void startResourceGet(const QString &requestKey, const QNetworkRequest &request,
+                          RequestBudget::ControlGet::Completion finished);
+
     /// 失败话术（**不是** 429：那条有自己唯一的一句话，见 HttpClient::throttledText）。
     /// 正文里带着接口自己那句 `description` 时把它带上 —— 实测接口报错就是这个形状，
     /// 它比我们编的"搜索失败"有用得多。

@@ -1,9 +1,10 @@
 /**
  * @file AccountSkinDialog.cpp
- * @brief 「账号与外观」对话框（见 .hpp 里那几段说明）。
+ * @brief 「账号与皮肤」对话框（见 .hpp 里那几段说明）。
  */
 
 #include "AccountSkinDialog.hpp"
+#include "AutoHeight.hpp"
 #include "ElidedLabel.hpp"
 #include "InputSizing.hpp"
 
@@ -245,6 +246,18 @@ QLabel *makeSectionTitle(const QString &text, QWidget *parent) {
     return label;
 }
 
+/// 藏起一块之后当场逐级重排到窗口，让下面的内容这一刻就收上去（#174）。
+/// Qt 显示控件时会把父布局一路 activate 到窗口；隐藏只让直接父布局失效、投递一次 LayoutRequest，
+/// 再往上一层要等下一轮投递事件才传到（Qt 不在同一轮里送当轮新投的事件），页头这种套在子控件里的行
+/// 收起时整页要晚一两轮才往上收。这里照显示时的做法补齐。
+void relayoutNow(QWidget *changed) {
+    for (QWidget *p = changed->parentWidget(); p != nullptr && p->isVisible() && p->layout() != nullptr;
+         p = p->parentWidget()) {
+        p->layout()->activate();
+        if (p->isWindow()) break;
+    }
+}
+
 }  // namespace
 
 AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
@@ -344,6 +357,7 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
     m_accountList->setObjectName(accountListName());
     makeListTransparent(m_accountList);
     m_accountList->setItemDelegate(new AccountRowDelegate(m_accountList, &m_currentSkin));
+    AutoHeight::install(m_accountList);  // 账号多少就多高，由整页滚动
     m_accountList->viewport()->installEventFilter(this);
     left->addWidget(m_accountList);
     m_accountList->hide();  // 没有账号时不占位：标题下面直接接入口（见 setAccounts()）
@@ -554,7 +568,24 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->setContentsMargins(0, 0, 0, 0);
         capeHeader->setSpacing(8);
         capeHeader->addWidget(makeSectionTitle(capeSectionTitle(), this));
-        capeHeader->addStretch(1);
+        // 「正在获取披风列表…」跟在小标题同一行（#174）：放在格子上面另起一行的话，刷新外观时
+        // 它一出一收，下面的披风格子跟着上下跳。这一行的高由「应用」定，字出来不改行高；
+        // 窄栏里放不下就省略（悬停看全句），不把「应用」挤出去。
+        auto *capeLoading = new ElidedLabel(this);
+        capeLoading->setObjectName(QStringLiteral("accountCapeLoading"));
+        capeLoading->setFont(Theme::textFont(capeLoading->font(), Theme::TextRole::Caption));
+        capeLoading->setMinimumWidth(1);
+        const auto tintLoading = [label = capeLoading] {
+            QPalette palette = label->palette();
+            palette.setColor(QPalette::WindowText, Theme::tokens().secondary);
+            label->setPalette(palette);
+        };
+        tintLoading();
+        Theme::follow(capeLoading, tintLoading);
+        capeLoading->hide();
+        m_capeLoadingLabel = capeLoading;
+        capeHeader->addWidget(capeLoading, 1);
+        capeHeader->addStretch(0);
         m_applyCapeButton = new QPushButton(tr("应用"), this);
         m_applyCapeButton->setObjectName(applyCapeButtonName());
         m_applyCapeButton->setToolTip(applyCapeButtonText());
@@ -562,13 +593,6 @@ AccountSkinDialog::AccountSkinDialog(QWidget *parent) : QDialog(parent) {
         capeHeader->addWidget(m_applyCapeButton);
         controls->addLayout(capeHeader);
     }
-
-    m_capeLoadingLabel = new QLabel(this);
-    m_capeLoadingLabel->setObjectName(QStringLiteral("accountCapeLoading"));
-    m_capeLoadingLabel->setFont(Theme::textFont(m_capeLoadingLabel->font(), Theme::TextRole::Caption));
-    m_capeLoadingLabel->setWordWrap(true);
-    m_capeLoadingLabel->hide();
-    controls->addWidget(m_capeLoadingLabel);
 
     m_capeList = new QListWidget(this);
     m_capeList->setObjectName(capeListName());
@@ -778,6 +802,7 @@ void AccountSkinDialog::setAccounts(const QList<AccountRow> &rows) {
 
     // 一个账号都没有时整块收起，页签下面直接接入口；「未登录」由页头副题说一次（notLoggedInNote()）。
     m_accountList->setVisible(m_accountList->count() > 0);
+    relayoutNow(m_accountList);
     if (m_accountList->count() > 0) {
         // 选中"当前"那一条；没有当前账号（凭据被清了）就选第一条。
         int index = 0;
@@ -789,9 +814,6 @@ void AccountSkinDialog::setAccounts(const QList<AccountRow> &rows) {
         }
         m_accountList->setCurrentRow(index);
     }
-    // 高度贴着行数（最多四行，再多就在框里滚）：列表不再有边框，空出一大块会像坏了。
-    const int shown = qBound(1, int(m_accountList->count()), 4);
-    m_accountList->setFixedHeight(shown * kAccountRowHeight + 2);
     refreshButtonStates();
     placeRowActions();  // 末尾会顺带摆「重新登录」
 }
@@ -822,7 +844,7 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
     if (relogin) {
         source = needsReloginText();
     } else if (!row.offline && saved.isValid()) {
-        source += QStringLiteral(" · ") + tr("登录取自 %1").arg(saved.toLocalTime().toString(tr("M 月 d 日")));
+        source += QStringLiteral(" · ") + tr("登录于 %1").arg(saved.toLocalTime().toString(tr("M 月 d 日")));
     }
     item->setData(kSourceRole, source);
     if (relogin) {
@@ -845,7 +867,7 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
     } else if (!row.savedAt.isEmpty()) {
         const QDateTime savedAt = QDateTime::fromString(row.savedAt, Qt::ISODate);
         if (savedAt.isValid()) {
-            item->setToolTip(tr("登录取自 %1")
+            item->setToolTip(tr("登录于 %1")
                                  .arg(savedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
         }
     }
@@ -858,6 +880,7 @@ void AccountSkinDialog::addAccountRow(const AccountRow &row) {
 void AccountSkinDialog::clearOfflineNameDraft() {
     m_offlineNameEdit->clear();
     m_offlineRow->hide();  // 添加成功了：输入行收回去，下次要加再从「添加账号」里选
+    relayoutNow(m_offlineRow);
 }
 
 void AccountSkinDialog::showOfflineAddRow() {
@@ -882,16 +905,19 @@ void AccountSkinDialog::setStatusText(const QString &text) {
     m_statusLabel->setToolTip(text);
 }
 
-void AccountSkinDialog::setStatusError(const QString &reason) {
+void AccountSkinDialog::setStatusError(const QString &reason, const QString &owner) {
+    m_statusErrorOwner = reason.isEmpty() ? QString() : owner;
     m_statusErrorLabel->setText(reason);
     m_statusErrorLabel->setToolTip(reason);
     m_statusErrorRow->setVisible(!reason.isEmpty());
+    relayoutNow(m_statusErrorRow);
 }
 
 void AccountSkinDialog::setPreviewNote(const QString &text) {
     m_previewNote->setText(text);
     m_previewNote->updateGeometry();
     m_previewNote->setVisible(!text.isEmpty());
+    relayoutNow(m_previewNote);
 }
 
 void AccountSkinDialog::setLooks(const QImage &skin, const QImage &cape, bool slim) {
@@ -924,6 +950,7 @@ void AccountSkinDialog::setLooks(const QImage &skin, const QImage &cape, bool sl
 
 void AccountSkinDialog::setCapeLoading(const QString &text) {
     m_capeLoadingLabel->setText(text);
+    m_capeLoadingLabel->setToolTip(text);
     m_capeLoadingLabel->setVisible(!text.isEmpty());
 }
 
@@ -931,6 +958,7 @@ void AccountSkinDialog::clearCapes() {
     m_capesOwner.clear();
     setCapes({});
     m_capeList->hide();
+    relayoutNow(m_capeList);
 }
 
 void AccountSkinDialog::setCapes(const QList<CapeRow> &capes, bool keepSelection) {

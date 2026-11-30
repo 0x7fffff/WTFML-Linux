@@ -1,6 +1,7 @@
 #include "Support.hpp"
 
 #include "InstanceUpgradePage.hpp"
+#include "MainWindowUI.hpp"
 #include "operations/UpgradePageState.hpp"
 #include "operations/UpgradeSelection.hpp"
 
@@ -96,8 +97,8 @@ int UiUpgradePageChecks(QApplication &app) {
           "UG6 存档那一行显示「3 个 · 2.0 KB」", savesNote != nullptr ? savesNote->text() : QString());
     auto *modsNote = page.findChild<QLabel *>(
         InstanceUpgradePage::categoryNoteName(QStringLiteral("mods")));
-    check(modsNote != nullptr && modsNote->text().contains(QStringLiteral("没有")),
-          "UG6 空的那一类明说「没有」", modsNote != nullptr ? modsNote->text() : QString());
+    check(modsNote != nullptr && modsNote->text().contains(QStringLiteral("无")),
+          "UG6 空的那一类明说「无」", modsNote != nullptr ? modsNote->text() : QString());
     check(summary != nullptr && summary->text().contains(QStringLiteral("3 个文件")),
           "UG6 摘要按选中的类别合计（只选了存档 ⇒ 3 个文件）",
           summary != nullptr ? summary->text() : QString());
@@ -123,6 +124,64 @@ int UiUpgradePageChecks(QApplication &app) {
     page.setCategoryLinks({{QStringLiteral("saves"), 0}});
     check(savesNote != nullptr && !savesNote->text().contains(QStringLiteral("链接")),
           "UG11 清零之后那段说明消失", savesNote != nullptr ? savesNote->text() : QString());
+
+    // UG12：目标栏「Fabric API」那一格（#167）。默认不露；有列表时停在给定那一版、末尾「不安装」带
+    // 依赖说明；取列表中 / 失败 / 为空时不可点、只写那一句；用户改选原样发出去（-1 = 不安装）。
+    auto *api = page.findChild<QComboBox *>(InstanceUpgradePage::fabricApiComboName());
+    check(api != nullptr && !api->isVisibleTo(&page), "UG12 默认不露「Fabric API」那一格");
+    // 上面「游戏版本 / 加载器 / 加载器版本」三颗都不带标签：这一格也不单独多一个，和它们同一列、左沿对齐，
+    // 是什么由悬停提示和读屏名说明。
+    auto *loaderVersionBox = page.findChild<QComboBox *>(InstanceUpgradePage::targetLoaderVersionName());
+    bool apiTag = false;
+    for (QLabel *label : page.findChildren<QLabel *>())
+        apiTag |= label->text() == QStringLiteral("Fabric API");
+    check(api != nullptr && loaderVersionBox != nullptr && api->parentWidget() == loaderVersionBox->parentWidget()
+              && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
+              && api->accessibleName() == QStringLiteral("Fabric API"),
+          "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
+    if (api != nullptr) {
+        int chosen = -2;
+        int chosenCount = 0;
+        QObject::connect(&page, &InstanceUpgradePage::fabricApiChosen, [&chosen, &chosenCount](int index) {
+            chosen = index;
+            ++chosenCount;
+        });
+        const QStringList labels{
+            QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
+            QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
+        page.setFabricApiChoices(true, labels, 1, QString());
+        check(api->isVisibleTo(&page) && api->isEnabled() && api->count() == 4 && api->currentIndex() == 1
+                  && api->itemText(0) == QStringLiteral("Fabric API 0.120.0-beta.1 ")
+                                             + MainWindowUI::loaderVersionBetaSubText()
+                  && api->itemText(1) == QStringLiteral("Fabric API 0.119.4")
+                  && api->itemText(3) == InstanceUpgradePage::fabricApiDeclinedItemText()
+                  && api->itemText(3) == QStringLiteral("不安装 Fabric API")
+                  && api->itemData(3, Qt::ToolTipRole).toString() == MainWindowUI::fabricApiDeclinedToolTip()
+                  && api->toolTip() == QStringLiteral("Fabric API") && chosenCount == 0,
+              "★ UG12 有列表：露出、停在默认那一版（跳过测试版）、末尾「不安装」带依赖说明；摆的时候不发信号",
+              api->currentText());
+        page.setFabricApiChoices(true, labels, int(labels.size()), QString());
+        check(api->currentIndex() == 3 && api->toolTip() == MainWindowUI::fabricApiDeclinedToolTip() && chosenCount == 0,
+              "★ UG12 记着「不安装」：停在末尾那一项，悬停写依赖说明", api->currentText());
+        api->setCurrentIndex(2);
+        check(chosen == 2 && chosenCount == 1 && api->toolTip() == QStringLiteral("Fabric API"),
+              "★ UG12 用户改选别的版本：原样发出下标",
+              QString::number(chosen));
+        api->setCurrentIndex(3);
+        check(chosen == -1 && chosenCount == 2, "★ UG12 用户选「不安装」：发 -1", QString::number(chosen));
+        for (const QString &status : {MainWindowUI::loaderVersionFetchingText(), MainWindowUI::loaderVersionFailedText(),
+                                      MainWindowUI::loaderVersionUnavailableText()}) {
+            page.setFabricApiChoices(true, {}, 0, status);
+            check(api->isVisibleTo(&page) && !api->isEnabled() && api->currentIndex() == -1
+                      && api->placeholderText() == status && api->count() == 0 && chosenCount == 2,
+                  QStringLiteral("★ UG12 列表没到手：不可点，只写「%1」").arg(status), api->placeholderText());
+        }
+        page.setFabricApiChoices(true, labels, 1, QString());
+        check(api->isEnabled() && api->count() == 4 && api->currentIndex() == 1 && chosenCount == 2,
+              "UG12 列表回来以后照常可选");
+        page.setFabricApiChoices(false, {}, 0, QString());
+        check(!api->isVisibleTo(&page), "UG12 目标不是 Fabric（或实例里已有）：收起来");
+    }
 
     return g_fail == 0 ? 0 : 1;
 }

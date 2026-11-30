@@ -42,8 +42,8 @@
 | 项 | 值 |
 | --- | --- |
 | 机器 | Intel Core Ultra 9 275HX / 31.4 GB / Windows 11 家庭版 中文版 26200 |
-| 编译器 | MinGW 13.1.0（`D:/Qt/Qt/Tools/mingw1310_64`）；静态发布用 `C:/mingw64`（GCC 15.2） |
-| Qt | 6.10.1（`D:/Qt/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1/install` |
+| 编译器 | MinGW 13.1.0（`D:/Qt/Tools/mingw1310_64`）；静态发布用 `C:/mingw64`（GCC 15.2） |
+| Qt | 6.10.1（`D:/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1/install` |
 | 构建 | MinGW Makefiles / `CMAKE_BUILD_TYPE=Release` / 并行 8（各节另注） |
 | 提交 | 2026-10-25 的首批数字在 `1473e52` + 未提交工作区（`tools/perf-*.ps1`、`src/perf/`、`CMakeLists.txt` 的探针开关）上量；之后每节自注日期与构建 |
 
@@ -366,8 +366,8 @@ CI 在那天没有真正跑过，所以分片/缓存耗时没有可测对象，�
 验证工程是 `-O0`，量不了产品的手感，所以有一份只用于测量的产品构建 `-DWTFML_PERF_PROBE=ON`（默认 OFF，和 `WTFML_DIAG_DOWNLOAD` 同一模式）：
 
 ```powershell
-$Compiler = 'D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe'   # tools/perf-build.ps1 的默认值
-$QtPrefix = 'D:/Qt/Qt/6.10.1/mingw_64'
+$Compiler = 'D:/Qt/Tools/mingw1310_64/bin/g++.exe'   # tools/perf-build.ps1 的默认值
+$QtPrefix = 'D:/Qt/6.10.1/mingw_64'
 cmake -S . -B build/perf-probe -G "MinGW Makefiles" `
     '-DCMAKE_BUILD_TYPE=Release' `
     "-DCMAKE_CXX_COMPILER=$Compiler" `
@@ -623,6 +623,8 @@ B 比 A 多做了一件事：纹饰页那十二个下拉框改成一个框一次
 
 ## 并发下载
 
+2026-11-28，ATM9 1.1.1 的启动器日志记录最后一个 CurseForge 文件 `L_Enders_Cataclysm-3.16.jar` 为 127,993,805 字节，单次请求耗时 1,127,407 ms，约 111 KiB/s。用 `Range: bytes=0-0` 单独探测时，入口返回 404，文件直连节点返回 206 和同一总长度。调整后，较大的候选等分段名额，并从直连节点探测 ForgeCDN 分段。整包安装耗时待实测。
+
 产品 exe 没有假网络注入点，验证工程又是 `-O0`，所以有测量专用的 Release 工具 `tools/perf_download/`（`-DWTFML_PERF_DOWNLOAD=ON` 才编，默认 OFF，不进 ctest、不进发布物）。它在本机 `127.0.0.1` 起一个 HTTP/1.1 文件服务器（走另一条线程，免得服务器 socket 写入和被测对象抢主线程），用产品同一份 `DownloadManager` 下一批文件，量：
 
 - 整批完成时间与吞吐（`transferBytes` 合计 ÷ 实际耗时）；
@@ -633,8 +635,8 @@ B 比 A 多做了一件事：纹饰页那十二个下拉框改成一个框一次
 ```powershell
 cmake -S . -B build/perf-download -G "MinGW Makefiles" `
   -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe `
-  -DCMAKE_PREFIX_PATH=D:/Qt/Qt/6.10.1/mingw_64 `
+  -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe `
+  -DCMAKE_PREFIX_PATH=D:/Qt/6.10.1/mingw_64 `
   -DWTFML_BUILD_TESTS=OFF -DWTFML_PERF_DOWNLOAD=ON
 cmake --build build/perf-download --target WTFMLPerfDownload -j 8
 pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一部分
@@ -693,6 +695,21 @@ pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一
 
 证据：`build/perf-download-report-20261025/`（改前全表）、`build/perf-download-report-before-limit-fix/`（改前限速用例）、`build/perf-download-report-20261025-final/`（上表：11 个用例、每例逐文件 SHA-1 核对通过）。功能回归：`build/verification-mingw13` 严格构建通过，`ctest` 38/38（354.20 s）。
 
+## 智能体崩溃快照与日志检索（2026-11-24）
+
+`logs.search` / `logs.readRange` 与 `crashSnapshot` 都在调用线程上跑，所以要量的是"一次调用会占住界面多久"。夹具是 `AgentLogIndexTests` 里按 `WTFML_AGENT_LOG_SCALE_MB` 生成的合成日志（每行约 70 字节，每 2 万行一条命中行），验证构建 `-O0`、NVMe、热缓存，单跑：
+
+| 项 | 100 MB / 161 万行 |
+| --- | --- |
+| 首次建行索引 + 读 200 行（`readRange`） | 98 ms |
+| 全文搜索 20 条（`search`，ASCII 词，字节匹配） | 353 ms |
+
+改前同一份夹具在每行都做 `QString::fromUtf8` 的版本上是 847 ms；只解码要输出的行之后降到 353 ms。索引只存每行起始偏移（100 MB / 161 万行约 13 MB），按文件大小 + 修改时间失效，最多缓存 4 份。
+
+量法：`WTFML_AGENT_LOG_SCALE_MB=100 ./build/verify-s53/tests/verify_agent.exe`，输出里找「日志规模测量」那一行；只打印，不断言（生成 100 MB 夹具要几秒，CI 不跑）。
+
+限制：这是 `-O0` 验证构建、热缓存、合成内容的数字；冷盘、真实日志（行长分布更散）会更慢。搜索按 6 s 预算截断，没有异步化。
+
 ## 发布体积
 
 2026-11-01：静态 Qt 的 `-O3` 单文件 73,531,415 字节，`strip --strip-unneeded` 后 43,288,540（−41.1%），导入 DLL 清单逐条相同；启动三跑 visible 原件 188 / 199 / 189 ms、去符号副本 171 / 185 / 190 ms，没有变慢。`-Os`（MinSizeRel）再去 4.9 MB，但启动中位 189 → 238 ms，不采用；`-flto=auto` 在这条工具链上链接不过（16 个自家符号被判未定义），不引入。工具是 `tools/prepare-release-copy.ps1`（只动副本、留 `.debug`、写 `release-copy.json`）。构建口径（必须用 `C:/mingw64` 编译器）、证据目录和未验项见 [RELEASE_SIZE.md](perf-notes/RELEASE_SIZE.md)。
@@ -707,6 +724,10 @@ pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一
 | 预设目录读取的协作式取消 | 作废只丢弃结果，不中断进行中的读取 |
 | CI 分片/缓存耗时 | 账号计费问题处理前没有可测对象 |
 | `repolishWidgets()` 22.5–25.7 ms | 未改，见"换主题" |
+| 智能体日志搜索的冷盘与异步化 | 只量了热缓存、-O0 合成夹具；同步扫描未改 |
+| 智能体模组扫描与平台查询 | 未量：2000 个 JAR 的声明读取、SHA-1、Modrinth 批量查询与下载都只在假宿主上跑过 |
+| 智能体二分耗时 | 未量：每轮启动的真实耗时（改文件名、重置 config、起游戏）只在脚本化夹具上跑过 |
+| Auto-safe 审计写入 | 未量：一次事务的审计 JSON 很小（工具名/相对路径/摘要），没有做规模测量 |
 
 任何"变快了"的说法，以这份文档里同口径的数字为准。
 

@@ -102,7 +102,7 @@ public:
         std::function<void(int sessionId)> exportGameErrorReport;
         /// 启动器现在占着的那块几何（日志窗要摆到它**旁边**，别一上来就压住它）。
         std::function<QRect()> launcherFrame;
-        /// 「收起启动器，游戏退出后自动回来」那一档：把窗口叫回来了。
+        /// 「隐藏启动器，游戏退出后自动恢复」那一档：把窗口叫回来了。
         std::function<void()> restoreWindowAfterGame;
     };
 
@@ -193,7 +193,8 @@ public:
     /// 把某一号会话的"启动事实"直接摆出来（真起一个游戏进程是验证工程做不到的事）。
     void seedSessionFacts(int sessionId, const QString &versionId, const QString &displayName,
                           int requiredJavaMajor, const QString &javaPath, int xmxMb, int xmsMb,
-                          const QString &loaderName, const QString &loaderVersion);
+                          const QString &loaderName, const QString &loaderVersion,
+                          qint64 startedAtMs = 0);
     /// 这一号会话是用户从启动器里主动停止的。
     void markUserStoppedForTest(int sessionId) { m_userStoppedSessions.insert(sessionId); }
 
@@ -224,6 +225,8 @@ private:
     void launchOutputSeen(int sessionId);
     void pollGameWindows();
     void finishLaunchSucceeded(int sessionId);
+    /// 多开第二份同实例启动时，把已开着的同实例日志窗标题同步加上 `#N` 序号。
+    void syncOpenGameLogTitles(int startedSessionId);
     /// 会话号 → 那一份的实例显示名。**启动那一刻记一次**，退出时用掉、删掉。
     ///
     /// 唯一用途是 onGameFinished() 里那行日志的 `[实例名] ` 前缀 —— 那时会话已经从

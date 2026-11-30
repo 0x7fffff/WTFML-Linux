@@ -280,6 +280,11 @@ int main(int argc, char *argv[]) {
     if (!processSandbox.isValid()) return 2;
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath(QStringLiteral(".minecraft")));
     app.setProperty("wtfml.testAgentDataDir", processSandbox.filePath(QStringLiteral("agent")));
+    // 集成验证会故意制造崩溃，但不会去点那张给人看的崩溃卡片。
+    qputenv("WTFML_SUPPRESS_CRASH_DIALOG", QByteArrayLiteral("1"));
+    app.setProperty("wtfml.suppressCrashDialog", true);
+    // 崩溃卡片/任务中心上的「询问智能体」会弹一句要不要开 Auto-safe：验证里同样不等人点。
+    app.setProperty("wtfml.suppressAgentPrompt", true);
     AppPaths::setMinecraftDir(QString());
     const QDir root(processSandbox.path());
     const QString settingsDir = root.filePath(QStringLiteral("check-settings"));
@@ -332,6 +337,15 @@ int main(int argc, char *argv[]) {
     if (app.arguments().contains(QStringLiteral("resource-detail-check"))) {
         runResourceDetailPageTests();
         runInstanceFileResourceTests();
+        runDependencyAndBatchTests();
+        return g_fail == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("resource-source-check"))) {
+        runResourceSourceTests();
+        return g_fail == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("download-filter-check"))) {
+        runDownloadFilterTests();
         return g_fail == 0 ? 0 : 1;
     }
     if (app.arguments().contains(QStringLiteral("folder-switching-check"))) {
@@ -3518,6 +3532,14 @@ int main(int argc, char *argv[]) {
     // "藏起来选完再显示时滚动条会怎么动"和 restoreTreeScroll() 那一下（见 Support.hpp）。
     header("T44. 管理页右侧那张实例树：打开时不许停在最底下");
     runInstanceTreeScrollTests();
+
+    // 同样要造 MainWindow、换数据根目录（节尾还原）；只连本机夹具。
+    header("T45. 共享下载器排队：忙时入队不弹框、暂停后让位、继续时跳过已下文件（离线，本机夹具）");
+    runDownloadQueueTests();
+
+    // 同样要造 MainWindow、换数据根目录（节尾还原）；只连本机夹具。
+    header("T46. 安装页 Fabric API：显隐、默认版、不安装、改选、列表状态、去重（离线，本机夹具）");
+    runFabricApiInstallPageTests();
 
     // 夹具这一跑有没有"没演到的路由"：非零说明产品打了夹具没覆盖的地址，那一发拿到 404
     // （和真服务器上"没有这个路由"同形）。它不是"这条断言意外地没红"的替代品，但能更早

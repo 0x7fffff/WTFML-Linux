@@ -1,6 +1,29 @@
 #include "Support.hpp"
 int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs, QFrame * &bar) {
     if (OverlayHost *overlay = ui.overlay()) {
+        // #141：提示开着时底下那一页还会变（智能体在流式追加卡片），露出来的只能是开之前那张底图。
+        {
+            auto *late = new QWidget(tabs->currentWidget());
+            late->setAutoFillBackground(true);
+            QPalette red = late->palette();
+            red.setColor(QPalette::Window, Qt::red);
+            late->setPalette(red);
+            late->setGeometry(8, 8, 120, 60);  // 左上角：居中的提示卡盖不到
+            late->hide();
+            QApplication::processEvents();
+            const bool opened = overlay->openPrompt() != nullptr;
+            QApplication::processEvents();
+            const QRect spot(late->mapTo(&window, QPoint(0, 0)), late->size());
+            const QImage before = captureWidget(&window).copy(spot);
+            late->show();
+            late->raise();
+            QApplication::processEvents();
+            const QImage after = captureWidget(&window).copy(spot);
+            check(opened && before == after, "提示开着时，底下那一页后来的改动不透出来（#141）");
+            if (opened) overlay->closeOverlay();
+            delete late;
+            QApplication::processEvents();
+        }
         // 内容区 = 标签页**当前那一页**占的那块。期望值**不复用 contentRect()** —— 拿被测
         // 代码自己的算法去算期望，等于"它算错也算对"（这个仓库已经在"两端读同一个常数"
         // 上吃过一次亏）。这里走 mapTo()，是另一条路。
@@ -203,6 +226,88 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         overlay->closeOverlay();
         QApplication::processEvents();
 
+        // ②b #197：按钮一排放不下就换行（补齐框六颗，中英各一次）。每颗不窄于 sizeHint、
+        // 都在框里、默认那颗在最后一排最右、点第 i 颗回 i；两颗的框仍是一排。
+        const auto checkButtonRows = [&](const QString &tag, const QStringList &labels, int defaultIndex,
+                                         int destructiveIndex, bool expectOneRow) {
+            InlineMessageBox box(MessageKind::Information, QStringLiteral("补齐"), QStringLiteral("选择缺项。"),
+                                 labels, defaultIndex, destructiveIndex);
+            overlay->openPrompt(false)->layout()->addWidget(&box);
+            for (int i = 0; i < 3; ++i) QApplication::processEvents();
+            QWidget *rowCard = cardOf();
+            QWidget *row = box.findChild<QWidget *>(InlineMessageBox::buttonRowName());
+            QList<QPushButton *> buttons;
+            for (int i = 0; i < labels.size(); ++i) buttons.append(box.buttonAt(i));
+            if (rowCard == nullptr || row == nullptr || buttons.contains(nullptr)) {
+                check(false, tag + QStringLiteral("：框、按钮行和每颗按钮都找得到"));
+                overlay->closeOverlay();
+                QApplication::processEvents();
+                return;
+            }
+            QStringList narrow, outside;
+            int lastY = 0;
+            for (QPushButton *b : buttons) {
+                if (b->width() < b->sizeHint().width())
+                    narrow << QStringLiteral("%1 %2<%3").arg(b->text()).arg(b->width()).arg(b->sizeHint().width());
+                const QRect r(b->mapTo(rowCard, QPoint(0, 0)), b->size());
+                if (!rowCard->rect().contains(r))
+                    outside << QStringLiteral("%1 x%2..%3/%4").arg(b->text()).arg(r.left()).arg(r.right()).arg(rowCard->width());
+                lastY = qMax(lastY, b->mapTo(&box, QPoint(0, 0)).y());
+            }
+            check(narrow.isEmpty(), tag + QStringLiteral("：每颗按钮都不窄于 sizeHint（文字不裁）"), narrow.join(QStringLiteral("；")));
+            check(outside.isEmpty(), tag + QStringLiteral("：每颗按钮都在框里"), outside.join(QStringLiteral("；")));
+            if (defaultIndex >= 0) {
+                QPushButton *def = buttons.at(defaultIndex);
+                const QPoint defPos = def->mapTo(&box, QPoint(0, 0));
+                bool rightmost = defPos.y() == lastY;
+                for (QPushButton *b : buttons)
+                    if (b != def && b->mapTo(&box, QPoint(0, 0)).y() == lastY && b->mapTo(&box, QPoint(0, 0)).x() > defPos.x())
+                        rightmost = false;
+                check(rightmost, tag + QStringLiteral("：默认那颗在最后一排最右"),
+                      QStringLiteral("default y=%1 x=%2 lastY=%3").arg(defPos.y()).arg(defPos.x()).arg(lastY));
+            }
+            if (expectOneRow) {
+                bool oneRow = true;
+                for (QPushButton *b : buttons) oneRow = oneRow && b->mapTo(row, QPoint(0, 0)).y() == 0;
+                check(oneRow && row->height() == buttons.first()->height(), tag + QStringLiteral("：放得下时仍是一排、行高不变"),
+                      QStringLiteral("row %1 button %2 card %3").arg(row->height()).arg(buttons.first()->height()).arg(rowCard->height()));
+            }
+            overlay->closeOverlay();
+            QApplication::processEvents();
+            QStringList wrong;
+            for (int i = 0; i < buttons.size(); ++i) {
+                buttons.at(i)->click();
+                if (box.clickedIndex() != i) wrong << QStringLiteral("%1→%2").arg(i).arg(box.clickedIndex());
+            }
+            check(wrong.isEmpty(), tag + QStringLiteral("：点第 i 颗回 i（clickedIndex 不随换行变）"), wrong.join(QLatin1Char(' ')));
+        };
+        checkButtonRows(QStringLiteral("补齐框六颗（中文）"),
+                        {QStringLiteral("选择文件"), QStringLiteral("批量匹配"), QStringLiteral("文件网页"),
+                         QStringLiteral("重新校验"), QStringLiteral("完成安装"), QStringLiteral("关闭")}, 5, -1, false);
+        checkButtonRows(QStringLiteral("补齐框六颗（英文）"),
+                        {QStringLiteral("Select file"), QStringLiteral("Match files"), QStringLiteral("File page"),
+                         QStringLiteral("Re-verify"), QStringLiteral("Complete installation"), QStringLiteral("Close")}, 5, -1, false);
+        checkButtonRows(QStringLiteral("预设未保存四颗带危险统一宽（英文）"),
+                        {QStringLiteral("Save as draft"), QStringLiteral("Save as preset"), QStringLiteral("Don't save"),
+                         QStringLiteral("Cancel")}, 3, 3, false);
+        // 其余按钮数 ≥4 的框（CrashReportController / BackupController / PresetControllerEditor），中英各一。
+        checkButtonRows(QStringLiteral("预设未保存四颗（中文）"),
+                        {QStringLiteral("保存为草稿"), QStringLiteral("保存为预设"), QStringLiteral("不保存"),
+                         QStringLiteral("取消")}, 3, 3, false);
+        checkButtonRows(QStringLiteral("崩溃四颗（中文）"),
+                        {QStringLiteral("确定"), QStringLiteral("导出错误报告"), QStringLiteral("导出完整日志"),
+                         QStringLiteral("使用智能体询问")}, 0, -1, false);
+        checkButtonRows(QStringLiteral("崩溃四颗（英文）"),
+                        {QStringLiteral("OK"), QStringLiteral("Export error report"), QStringLiteral("Export full log"),
+                         QStringLiteral("Ask Agent")}, 0, -1, false);
+        checkButtonRows(QStringLiteral("还原事务四颗（中文）"),
+                        {QStringLiteral("打开所在目录"), QStringLiteral("用旧目录替换（两份都保留）"),
+                         QStringLiteral("保留两份，标记已检查"), QStringLiteral("关闭")}, 3, -1, false);
+        checkButtonRows(QStringLiteral("还原事务四颗（英文）"),
+                        {QStringLiteral("Open folder"), QStringLiteral("Replace with old folder (keep both)"),
+                         QStringLiteral("Keep both, mark checked"), QStringLiteral("Close")}, 3, -1, false);
+        checkButtonRows(QStringLiteral("两颗的框"), {QStringLiteral("删除"), QStringLiteral("取消")}, 1, 0, true);
+
         // ③ `execPrompt` 是**同步**的（和 QMessageBox::exec() 一个形状）—— 九十来处调用点
         // 就是照这个形状换过去的。等真框开出来时用 QTimer 点 —— 在自己的 processEvents
         // 里点 = 死锁（这条坑 mw_check 里踩过）。
@@ -325,8 +430,8 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
         // 内部滚 —— 一个装着七十个实例的列表要是照条数长，卡片会长到把按钮行挤出屏幕。
         {
             InlineMessageBox listBox(
-                MessageKind::Question, QStringLiteral("装到哪个实例里"),
-                QStringLiteral("这几个文件装进哪一个实例？"),
+                MessageKind::Question, QStringLiteral("选择目标实例"),
+                QStringLiteral("请选择目标实例或其他文件夹。"),
                 QStringList{QStringLiteral("确定"), QStringLiteral("取消")}, 0, -1);
             const QStringList two{QStringLiteral("1.20.1"), QStringLiteral("1.19.4")};
             QListWidget *list = listBox.setList(two, 1);
@@ -475,8 +580,8 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             // ③ 正常一档：预选第 2 行、点「确定」⇒ true + 那一行。
             answerPick(0, /*clearRowFirst=*/false);
             int picked = -1;
-            const bool pickOk = InlineMessage::pickFromList(overlay, QStringLiteral("装到哪个实例里"),
-                                                            QStringLiteral("这几个文件装进哪一个实例？"),
+            const bool pickOk = InlineMessage::pickFromList(overlay, QStringLiteral("选择目标实例"),
+                                                            QStringLiteral("请选择目标实例或其他文件夹。"),
                                                             targets, 2, &picked);
             check(pickOk && picked == 2, "点「确定」⇒ true，挑中的就是预选那一行",
                   QStringLiteral("ok=%1 row=%2").arg(pickOk).arg(picked));
@@ -488,8 +593,8 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             // ④ 点「取消」⇒ false（和"什么都没选"同一个结果）。
             answerPick(1, /*clearRowFirst=*/false);
             int cancelledRow = 7;
-            check(!InlineMessage::pickFromList(overlay, QStringLiteral("装到哪个实例里"),
-                                               QStringLiteral("这几个文件装进哪一个实例？"), targets,
+            check(!InlineMessage::pickFromList(overlay, QStringLiteral("选择目标实例"),
+                                               QStringLiteral("请选择目标实例或其他文件夹。"), targets,
                                                0, &cancelledRow) &&
                       cancelledRow == -1,
                   "点「取消」⇒ false + rowOut 归 -1", QString::number(cancelledRow));
@@ -498,8 +603,8 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             // 选了第 0 行。替用户挑一个，比让他再选一次糟得多。
             answerPick(0, /*clearRowFirst=*/true);
             int noneRow = 5;
-            check(!InlineMessage::pickFromList(overlay, QStringLiteral("装到哪个实例里"),
-                                               QStringLiteral("这几个文件装进哪一个实例？"), targets,
+            check(!InlineMessage::pickFromList(overlay, QStringLiteral("选择目标实例"),
+                                               QStringLiteral("请选择目标实例或其他文件夹。"), targets,
                                                1, &noneRow) &&
                       noneRow == -1,
                   "★ 点了「确定」但一行都没选中 ⇒ false（不替用户挑第 0 行）",
@@ -647,6 +752,18 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
                     area->layout()->addWidget(&warning);
                     QApplication::processEvents();
                 }
+                // 点卡片里面的正文标签：非交互子控件会把按下事件冒泡到 OverlayHost，不能被误判为点外面。
+                if (QWidget *card = overlay->promptCardWidget()) {
+                    const QPoint insideLocal = card->rect().center();
+                    QMouseEvent insidePress(QEvent::MouseButtonPress, QPointF(insideLocal),
+                                            card->mapToGlobal(QPointF(insideLocal)), Qt::LeftButton,
+                                            Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(card, &insidePress);
+                    QApplication::processEvents();
+                    check(promptDismissals == 0 && overlay->promptOpen(),
+                          "★ #149 点提示卡片内部（非交互区）不会误发 promptDismissed",
+                          QStringLiteral("发了 %1 次").arg(promptDismissals));
+                }
                 // 点框外面 —— 用户报的那一下。
                 QMouseEvent outsidePress(QEvent::MouseButtonPress, QPointF(4, 4), QPointF(4, 4),
                                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
@@ -679,6 +796,80 @@ int UiOverlayGeometryChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * 
             check(promptDismissals == 1 && !overlay->isOpen(),
                   "★ 收尾：提示那一层关掉了、页面那一层自己也收掉了");
             QObject::disconnect(dismissSpy);
+        }
+
+        // #135: responsive mod-update confirmation dialog (width/height follow window with margins,
+        // primary confirm + neutral cancel, dynamic text on checkbox toggle, at most one scrollbar).
+        {
+            const QString uncheckedText = QStringLiteral(
+                "将更新 12 项。下方列出依赖变化与需确认项，更新不会自动补装或删除模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。");
+            const QString checkedText = QStringLiteral(
+                "将更新 12 项。更新完成后将检查并补装缺失的必装前置，不会删除现有模组。本预览不代表完整的依赖检查，也不保证游戏能正常启动。");
+            InlineMessageBox preview(MessageKind::Question, QStringLiteral("模组更新差异"),
+                                     uncheckedText,
+                                     {QStringLiteral("确认更新"), QStringLiteral("取消")}, 0, -1);
+            preview.setResponsiveSize(0.74, 0.80, 580, 960, 440, 760);
+            auto *diffEdit = new QPlainTextEdit;
+            diffEdit->setObjectName(QStringLiteral("modUpdateDifferenceText"));
+            diffEdit->setReadOnly(true);
+            diffEdit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+            diffEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            QStringList longLines;
+            for (int i = 0; i < 40; ++i) {
+                longLines.append(QStringLiteral("mod-%1.jar\n版本：1.0 → 2.0\n加载器：支持 Fabric · 游戏版本：支持 1.21.11").arg(i));
+            }
+            diffEdit->setPlainText(longLines.join(QStringLiteral("\n\n────────────────\n\n")));
+            diffEdit->setMinimumHeight(180);
+            preview.setContent(diffEdit);
+            QCheckBox *checkDeps = preview.setCheckBox(QStringLiteral("检查新增依赖并补全"));
+            QObject::connect(checkDeps, &QCheckBox::toggled, &preview,
+                             [&preview, uncheckedText, checkedText](bool checked) {
+                                 preview.setBodyText(checked ? checkedText : uncheckedText);
+                             });
+
+            overlay->openPrompt(false)->layout()->addWidget(&preview);
+            QApplication::processEvents();
+
+            QWidget *card = overlay->findChild<QWidget *>(OverlayHost::overlayPromptHostName());
+            check(card != nullptr && card->width() > OverlayHost::promptWidth() &&
+                      card->width() <= overlay->width() - 2 * 32 &&
+                      card->height() <= overlay->height() - 2 * 32,
+                  "★ #135 模组更新确认框随窗口加大并留出四周留白",
+                  card ? QStringLiteral("card=%1x%2 overlay=%3x%4")
+                             .arg(card->width()).arg(card->height())
+                             .arg(overlay->width()).arg(overlay->height())
+                       : QStringLiteral("<null>"));
+            auto *confirmBtn = preview.buttonAt(0);
+            auto *cancelBtn = preview.buttonAt(1);
+            check(confirmBtn != nullptr && cancelBtn != nullptr &&
+                      confirmBtn->property("wtfmlButtonKind").toString() == QStringLiteral("primary") &&
+                      cancelBtn->property("wtfmlButtonKind").toString() == QStringLiteral("neutral") &&
+                      confirmBtn->isDefault(),
+                  "★ #135 确认更新为主按钮、取消为普通按钮");
+            check(checkDeps != nullptr && !checkDeps->isChecked(),
+                  "★ #135 「检查新增依赖并补全」默认不勾选");
+
+            auto *bodyLabel = preview.findChild<QLabel *>(InlineMessageBox::textLabelName());
+            auto *bodyScroll = preview.findChild<QScrollArea *>(InlineMessageBox::textScrollName());
+            check(bodyLabel != nullptr && bodyLabel->text() == uncheckedText,
+                  "★ #135 未勾选时显示默认提示语");
+            checkDeps->setChecked(true);
+            QApplication::processEvents();
+            check(bodyLabel != nullptr && bodyLabel->text() == checkedText,
+                  "★ #135 勾选后提示语切换为补装说明");
+
+            int visibleScrollBars = 0;
+            for (QScrollBar *sb : preview.findChildren<QScrollBar *>()) {
+                if (sb->isVisible()) ++visibleScrollBars;
+            }
+            check(visibleScrollBars <= 1 && bodyScroll != nullptr &&
+                      bodyScroll->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+                      diffEdit->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff,
+                  "★ #135 弹窗内至多只有一条滚动条",
+                  QStringLiteral("visibleScrollBars=%1").arg(visibleScrollBars));
+
+            overlay->closeOverlay();
+            QApplication::processEvents();
         }
     }
     return 0;

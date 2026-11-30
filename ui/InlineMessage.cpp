@@ -20,6 +20,7 @@
 #include <QListWidget>
 #include <QPalette>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 #include "MainWindowUI.hpp"
@@ -135,33 +136,22 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
     // 是会失手的那种）。
     // 正文超过卡片高度时**滚动**，别把按钮挤出卡片：长错误（复制整棵目录失败、
     // 多个文件占用）会很长，wordWrap 的 QLabel 没有上限，卡片会被顶出屏幕。
-    const int textWidth = OverlayHost::promptContentWidth();
-    m_textLabel->setFixedWidth(textWidth - 14);  // 给竖直滚动条留一格
-    // QLabel::heightForWidth() 在没上屏前不稳定；这里直接用字体度量算出换行后的高度。
-    const QFontMetrics metrics(m_textLabel->font());
-    const int neededHeight = metrics
-        .boundingRect(QRect(0, 0, textWidth - 14, 100000), Qt::TextWordWrap, m_textLabel->text())
-        .height();
-    // QScrollArea 不认 heightForWidth：把量出来的高度钉成最小高度，滚动条才有范围。
-    m_textLabel->setMinimumHeight(neededHeight + 4);
-    auto *textScroll = new QScrollArea(this);
-    textScroll->setObjectName(textScrollName());
-    textScroll->setFrameShape(QFrame::NoFrame);
-    textScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    textScroll->setWidgetResizable(true);
-    textScroll->setWidget(m_textLabel);
-    textScroll->setFixedWidth(textWidth);
-    // 和上面最小高度同一个数：差那 2px 就会白白冒出一根滚动条。
-    textScroll->setFixedHeight(qBound(24, neededHeight + 4, 260));
-    layout->addWidget(textScroll);
+    m_textScroll = new QScrollArea(this);
+    m_textScroll->setObjectName(textScrollName());
+    m_textScroll->setFrameShape(QFrame::NoFrame);
+    m_textScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_textScroll->setWidgetResizable(true);
+    m_textScroll->setWidget(m_textLabel);
+    updateTextScrollGeometry();
+    layout->addWidget(m_textScroll);
 
     QWidget *row = new QWidget(this);
     row->setObjectName(buttonRowName());
     row->setProperty("wtfmlDialogActions", true);  // 一排一样高（Theme 里那条规则）
-    auto *rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(0, 0, 0, 0);
-    rowLayout->setSpacing(10);
-    rowLayout->addStretch(1);
+    // 竖排里装一到几排横排：一排放得下就一排（和以前一样），放不下按 packButtons() 换排。
+    auto *lines = new QVBoxLayout(row);
+    lines->setContentsMargins(0, 0, 0, 0);
+    lines->setSpacing(10);
     // 一颗都没给 = "就说一句"，补一颗「确定」。**默认按钮也是它**（回车 = 知道了我走了）。
     const QStringList labels = buttons.isEmpty() ? QStringList{tr("确定")} : buttons;
     QPushButton *defaultButton = nullptr;
@@ -193,11 +183,11 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
             button->setDefault(true);
             defaultButton = button;  // 默认那颗摆到最右（设计稿：主动作在最右，带焦点环）
         } else {
-            rowLayout->addWidget(button);
+            m_rowButtons.append(button);
         }
     }
     if (defaultButton != nullptr) {
-        rowLayout->addWidget(defaultButton);
+        m_rowButtons.append(defaultButton);
     }
     if (destructiveIndex >= 0 && destructiveIndex < actions.size() && actions.size() > 1) {
         int actionWidth = 0;
@@ -208,8 +198,34 @@ InlineMessageBox::InlineMessageBox(MessageKind kind, const QString &title, const
             button->setFixedWidth(actionWidth);
         }
     }
+    packButtons(OverlayHost::promptContentWidth());
     layout->addWidget(row);
     relinkTabOrder();
+}
+
+void InlineMessageBox::packButtons(int width) {
+    m_packWidth = width;
+    auto *lines = static_cast<QVBoxLayout *>(findChild<QWidget *>(buttonRowName())->layout());
+    while (QLayoutItem *line = lines->takeAt(0)) delete line;  // 只拆旧的几排，按钮本身留着
+    // 从左往右逐颗排，这一排再放一颗会超宽就另起一排；每排前面一根弹簧 = 靠右。
+    // 默认那颗在 m_rowButtons 最后 ⇒ 落在最后一排最右；顺序不变 ⇒ Tab 顺序也不变。
+    QHBoxLayout *line = nullptr;
+    int used = 0;
+    for (QPushButton *button : std::as_const(m_rowButtons)) {
+        const int w = qMax(button->sizeHint().width(), button->minimumWidth());  // 统一宽时是那个统一宽
+        if (line == nullptr || used + lines->spacing() + w > width) {
+            line = new QHBoxLayout;
+            line->setContentsMargins(0, 0, 0, 0);
+            line->setSpacing(lines->spacing());
+            line->addStretch(1);
+            lines->addLayout(line);
+            used = w;
+        } else {
+            used += lines->spacing() + w;
+        }
+        line->addWidget(button);
+    }
+    if (m_actionsLead != nullptr && line != nullptr) line->insertWidget(0, m_actionsLead, 1);
 }
 
 namespace {
@@ -245,6 +261,87 @@ QPixmap headerChip(MessageKind kind, const QString &icon) {
 void InlineMessageBox::setHeaderIcon(const QString &icon) {
     if (auto *chip = findChild<QLabel *>(QStringLiteral("inlineMessageIcon"), Qt::FindDirectChildrenOnly))
         chip->setPixmap(headerChip(m_kind, icon));
+}
+
+void InlineMessageBox::setBodyText(const QString &text) {
+    if (m_textLabel == nullptr) {
+        return;
+    }
+    m_textLabel->setText(text);
+    updateTextScrollGeometry();
+}
+
+void InlineMessageBox::setResponsiveSize(double widthRatio, double heightRatio, int minWidth,
+                                         int maxWidth, int minHeight, int maxHeight, int margin) {
+    m_responsiveSize = true;
+    setProperty("wtfmlPromptWidthRatio", widthRatio);
+    setProperty("wtfmlPromptHeightRatio", heightRatio);
+    setProperty("wtfmlPromptMinWidth", minWidth);
+    setProperty("wtfmlPromptMaxWidth", maxWidth);
+    setProperty("wtfmlPromptMinHeight", minHeight);
+    setProperty("wtfmlPromptMaxHeight", maxHeight);
+    setProperty("wtfmlPromptMargin", margin);
+    // 卡片至少有 minWidth 宽：按钮照这个宽排（OverlayHost 夹得更窄时仍按最小宽，同以前）。
+    packButtons(qMax(OverlayHost::promptContentWidth(),
+                     minWidth - 2 * OverlayHost::promptPadding() - 2 * OverlayHost::promptFrameWidth()));
+    relinkTabOrder();
+    if (m_textScroll != nullptr) {
+        m_textScroll->setMinimumWidth(0);
+        m_textScroll->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_textScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_textScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    if (m_textLabel != nullptr) {
+        m_textLabel->setMinimumWidth(0);
+        m_textLabel->setMaximumWidth(QWIDGETSIZE_MAX);
+    }
+    if (m_content != nullptr) {
+        m_content->setMinimumWidth(0);
+        m_content->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        if (auto *vbox = qobject_cast<QVBoxLayout *>(layout())) {
+            vbox->setStretchFactor(m_content, 1);
+        }
+    }
+    updateTextScrollGeometry();
+}
+
+void InlineMessageBox::updateTextScrollGeometry() {
+    if (m_textLabel == nullptr || m_textScroll == nullptr) {
+        return;
+    }
+    const QFontMetrics metrics(m_textLabel->font());
+    if (m_responsiveSize) {
+        const int fallbackWidth =
+            qMax(OverlayHost::promptContentWidth(),
+                 property("wtfmlPromptMinWidth").toInt() - 2 * OverlayHost::promptPadding()
+                     - 2 * OverlayHost::promptFrameWidth());
+        const int wrapWidth = qMax(120, width() > 0 ? width() : fallbackWidth);
+        const int neededHeight = metrics
+            .boundingRect(QRect(0, 0, wrapWidth, 100000), Qt::TextWordWrap, m_textLabel->text())
+            .height();
+        m_textLabel->setMinimumHeight(neededHeight + 4);
+        m_textScroll->setFixedHeight(qMax(24, neededHeight + 4));
+        return;
+    }
+    const int textWidth = OverlayHost::promptContentWidth();
+    m_textLabel->setFixedWidth(textWidth - 14);  // 给竖直滚动条留一格
+    // QLabel::heightForWidth() 在没上屏前不稳定；这里直接用字体度量算出换行后的高度。
+    const int neededHeight = metrics
+        .boundingRect(QRect(0, 0, textWidth - 14, 100000), Qt::TextWordWrap, m_textLabel->text())
+        .height();
+    // QScrollArea 不认 heightForWidth：把量出来的高度钉成最小高度，滚动条才有范围。
+    m_textLabel->setMinimumHeight(neededHeight + 4);
+    m_textScroll->setFixedWidth(textWidth);
+    // 和上面最小高度同一个数：差那 2px 就会白白冒出一根滚动条。
+    m_textScroll->setFixedHeight(qBound(24, neededHeight + 4, 260));
+}
+
+void InlineMessageBox::resizeEvent(QResizeEvent *event) {
+    QDialog::resizeEvent(event);
+    if (m_responsiveSize) {
+        updateTextScrollGeometry();
+    }
 }
 
 QHBoxLayout *InlineMessageBox::makeHeader(QWidget *owner, QLabel *title, MessageKind kind,
@@ -516,17 +613,20 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
         m_header->addWidget(close);
         connect(close, &QPushButton::clicked, this, &QDialog::reject);
         }
+    } else if (m_responsiveSize) {
+        m_content->setMinimumWidth(0);
+        m_content->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     } else m_content->setFixedWidth(OverlayHost::promptContentWidth());
     // 插在**按钮行前面**（写成 count()-1 不写死下标，同 setLineEdit 那一句）。
-    layout->insertWidget(layout->count() - 1, m_content);
+    layout->insertWidget(layout->count() - 1, m_content, m_responsiveSize ? 1 : 0);
     // 那块里挂了 `wtfmlPromptActionsLead` 的一格（如预设弹窗的「本次应用」汇总）挪到按钮行左边。
     // shortcut: 换内容时不把它还回旧那块；今天挂它的只有 PresetInstallPicker，且只 setContent 一次。
-    if (auto *row = findChild<QWidget *>(buttonRowName()); row != nullptr) {
-        for (QWidget *lead : m_content->findChildren<QWidget *>()) {
-            if (!lead->property("wtfmlPromptActionsLead").toBool()) continue;
-            static_cast<QHBoxLayout *>(row->layout())->insertWidget(0, lead, 1);
-            break;
-        }
+    for (QWidget *lead : m_content->findChildren<QWidget *>()) {
+        if (!lead->property("wtfmlPromptActionsLead").toBool()) continue;
+        m_actionsLead = lead;  // 摆在最后一排最左（packButtons 里放）
+        packButtons(m_packWidth);
+        break;
     }
     relinkTabOrder();  // 调用方那块里可能有好几格能 Tab 到，一起按看得见的顺序排。
     return m_content;
@@ -534,6 +634,7 @@ QWidget *InlineMessageBox::setContent(QWidget *content, int preferredWidth) {
 
 void InlineMessageBox::showEvent(QShowEvent *event) {
     QDialog::showEvent(event);
+    m_shown = true;
     if (m_lineEdit == nullptr) {
         // `setContent()` 那一档：那块东西里**第一个输入框**接着这一下（同一条规矩、
         // 同一个理由 —— 用户点开"挑一个颜色"，直接打字就该进那一格）。
@@ -554,16 +655,29 @@ void InlineMessageBox::showEvent(QShowEvent *event) {
 
 namespace InlineMessage {
 
+bool isTaskCenterPrompt(OverlayHost *host) {
+    if (host == nullptr || !host->promptOpen()) return false;
+    QWidget *card = host->promptCardWidget();
+    return card != nullptr &&
+           card->findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace")) != nullptr;
+}
+
 int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString &text,
         const QStringList &buttons, int defaultIndex, int destructiveIndex,
-        bool dismissOnOutsideClick, const QString &note) {
+        bool dismissOnOutsideClick, const QString &note, const QString &checkBoxText,
+        bool *checkBoxChecked) {
+    if (checkBoxChecked != nullptr) {
+        *checkBoxChecked = false;
+    }
     if (host == nullptr) {
         // 没有覆盖层可摆（构造中途、或者验证工程单独测某个控件）。**不许静默吞掉** ——
         // "该说的话没说"是最难查的那一类故障。写一行日志，调用方照旧拿到"什么都没选"。
         qWarning("InlineMessage: 没有 OverlayHost，这条提示没有显示（%s）", qUtf8Printable(title));  // i18n-ignore
         return -1;
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    // 任务中心开着时，需要用户作答的提示叠在它内部；纯报信仍排队。
+    if (host->promptOpen() && !(overTaskCenter && !buttons.isEmpty())) {
         // 纯报信的那一档（一颗按钮都没给 —— `warning()` / `information()` /
         // `critical()` 全走这儿）**排着，不当场丢**。后台任务收尾最常撞上这一格：用户
         // 正开着一个「要不要…」的提示，下载失败那句话不该只留一行 qWarning 就丢掉。
@@ -593,7 +707,17 @@ int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString
     // 那行小字**在 execPrompt 之前**补上：卡片摆上去之后几何就定了，之后再插一行会让
     // 它开在原来的高度上、把按钮行挤出边框。
     box.setNote(note);
-    host->execPrompt(&box, dismissOnOutsideClick);
+    if (!checkBoxText.isEmpty()) {
+        box.setCheckBox(checkBoxText);
+    }
+    if (overTaskCenter && !buttons.isEmpty()) {
+        host->execPromptOverTaskCenter(&box);
+    } else {
+        host->execPrompt(&box, dismissOnOutsideClick);
+    }
+    if (checkBoxChecked != nullptr) {
+        *checkBoxChecked = box.checkBoxChecked();
+    }
     return box.clickedIndex();
 }
 
@@ -630,7 +754,8 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
                  qUtf8Printable(title));
         return QString();
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    if (host->promptOpen() && !overTaskCenter) {
         // 提示叠提示不做（见 OverlayHost::openPrompt 里那段）。理由同 ask()。
         qWarning("InlineMessage: 已经有一条提示开着，这个「问一句名字」没有显示（%s）",  // i18n-ignore
                  qUtf8Printable(title));
@@ -645,7 +770,8 @@ QString getText(OverlayHost *host, const QString &title, const QString &label,
     InlineMessageBox box(MessageKind::Question, title, label,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
     box.setLineEdit(initial);
-    host->execPrompt(&box, false);
+    if (overTaskCenter) host->execPromptOverTaskCenter(&box);
+    else host->execPrompt(&box, false);
     const bool accepted = box.clickedIndex() == 0;
     if (ok != nullptr) {
         *ok = accepted;
@@ -669,7 +795,8 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
                  qUtf8Printable(title));
         return false;
     }
-    if (host->promptOpen()) {
+    const bool overTaskCenter = isTaskCenterPrompt(host);
+    if (host->promptOpen() && !overTaskCenter) {
         qWarning("InlineMessage: 已经有一条提示开着，这个「挑一个」没有显示（%s）",  // i18n-ignore
                  qUtf8Printable(title));
         return false;
@@ -679,7 +806,8 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
     InlineMessageBox box(MessageKind::Question, title, text,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
     box.setList(items, initialRow);
-    host->execPrompt(&box, false);
+    if (overTaskCenter) host->execPromptOverTaskCenter(&box);
+    else host->execPrompt(&box, false);
     if (box.clickedIndex() != 0) {
         return false;
     }
@@ -781,7 +909,7 @@ QColor pickColor(OverlayHost *host, const QString &title, const QString &text,
 
     box.setContent(content);
     // 这一行小字要在 execPrompt **之前**补（见 setNote() 那段）。
-    box.setNote(QObject::tr("色号可以手打：`#rrggbb`（六位）或 `#aarrggbb`（八位，带透明度），也可以不带 `#`。"));
+    box.setNote(QObject::tr("可手动输入色号：`#rrggbb`（六位）或 `#aarrggbb`（八位，含透明度），`#` 可省略。"));
 
     // 现在这一格认不认得出一个色 —— **唯一出处**：预览块和「确定」那颗按钮都靠它。
     QPushButton *accept = box.buttonAt(0);

@@ -1,0 +1,77 @@
+/**
+ * @file AgentRepairToolEngine.hpp
+ * @brief `repair.begin/diff/verify/finish/status`：事务工具层。
+ *
+ * 事务日志与差异在 `AgentRepairTransaction`；建工作区/提交在 `AgentRepairHost`；
+ * 验证复用 `instance.testLaunch` 的 `AgentLaunchHost`。工具只做参数校验、审批、
+ * 状态检查和异步交付。
+ */
+
+#pragma once
+
+#include "AgentLaunchHost.hpp"
+#include "AgentRepairHost.hpp"
+#include "AgentRepairTransaction.hpp"
+#include "AgentTestLaunch.hpp"
+#include "AgentTool.hpp"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QString>
+
+class AgentRepairToolEngine : public AgentToolEngine {
+public:
+    using ContextProvider = std::function<AgentToolContext(QString *problem)>;
+
+    AgentRepairToolEngine(AgentRepairHost *repairHost, AgentLaunchHost *launchHost,
+                          ContextProvider provider);
+
+    static QList<AgentToolSpec> specs();
+    QJsonArray schemas() const override;
+    AgentToolResult invoke(const Agent::ToolCall &call) override;
+    AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    void cancelPending() override;
+    bool handles(const QString &internalName) const override;
+    void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
+    void setHosts(AgentRepairHost *repairHost, AgentLaunchHost *launchHost);
+    /// Auto-safe（D12）：验证失败时自动回滚事务，并把回滚结果并进验证结果。
+    void setAutoSafe(bool enabled) { m_autoSafe = enabled; }
+
+private:
+    struct Pending {
+        enum class Kind { Begin, FinishCommit };
+        Kind kind = Kind::Begin;
+        Agent::ToolCall call;
+        AgentToolContext context;
+        QStringList scopes;
+        QString transactionId;
+        QString symptomKey;   ///< 病例库症状键（可选，模型从崩溃快照里抄来）
+        QString displayName;
+        QString summary;
+        QString preview;
+    };
+
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    AgentToolResult handleBegin(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleDiff(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleVerify(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleFinish(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleStatus(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult approvalRequired(const Pending &pending);
+    void finishVerification(const Agent::ToolCall &call, const AgentTestLaunchSummary &summary);
+    void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
+    /// 病例库（P2）：把这份事务的动作标签与验证结果写进本地病例库（默认关闭时空转）。
+    void recordCaseFor(const QString &transactionId, bool verified, const QString &outcome);
+
+    AgentRepairHost *m_repairHost = nullptr;
+    AgentLaunchHost *m_launchHost = nullptr;
+    ContextProvider m_provider;
+    AgentToolSink m_sink;
+    AgentRepairTransactionStore m_store;
+    QHash<QString, Pending> m_pending;
+    bool m_active = false;
+    bool m_autoSafe = false;
+    Agent::ToolCall m_activeCall;
+    Agent::ToolCall m_autoRollbackCall;
+    AgentToolResult m_autoRollbackBase;
+};

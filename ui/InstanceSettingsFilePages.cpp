@@ -177,7 +177,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
     // 挨着说两遍。每一页正文底下那行小字才是这一页**特有**的那句。
     {
         // ② 中间那七页：同一个控件，喂不同的目录与三条开关。
-            QWidget *page = addPage(key);
+            QWidget *page = addViewportPage(key);
             auto *layout = page != nullptr ? qobject_cast<QVBoxLayout *>(page->layout()) : nullptr;
             if (layout == nullptr) {
                 return;
@@ -201,7 +201,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 switchMode->setObjectName(QStringLiteral("resourcePackMode"));
                 switchMode->setCheckable(true);
                 Theme::markButton(switchMode, Theme::ButtonKind::Neutral);
-                layout->addWidget(switchMode, 0, Qt::AlignLeft);
+                Theme::addScrollGutterAligned(layout, switchMode, Qt::AlignLeft);
                 switchMode->hide();
                 connect(switchMode, &QPushButton::toggled, this, [this, resourceStack, switchMode](bool on) {
                     resourceStack->setCurrentIndex(on ? 1 : 0);
@@ -288,11 +288,10 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
             // 一行都在 MainWindow 那一层 —— 这一层够不着选项卡，也不该知道下载页左栏
             // 有几栏（见 browseDownloadsRequested() 那段）。
             files->setDownloadText(filesDownloadText(key), filesDownloadTip(key));
-            // 状态那一栏里要不要有「可更新」——**判据和上面那颗「下载新 X」
-            // 是同一个**（下载页里真有对应一栏的那四页）：只有那四页上的文件查得动更新，
-            // 别的几页（原理图 / 存档 / 配置文件）里的东西根本不在任何平台的清单里。
-            // 多一格永远筛不出东西的选项，用户只会以为"筛坏了"。
-            files->setCanFilterUpdates(!filesDownloadText(key).isEmpty());
+            // 状态那一栏里要不要有「可更新」——只有**模组页**有。更新检查只查 `mods/`
+            // （见 `InstanceUpdateCheckController::checkInstanceUpdates()`），资源包、数据包、
+            // 光影包那三页不会有检查结论；摆一格永远筛不出东西的选项只会让用户以为"筛坏了"。
+            files->setCanFilterUpdates(key == QStringLiteral("mod"));
             // **那四页**再开一套「批量管理」（行尾的详情按钮 + 多选 + 底层
             // 那条悬浮操作条 + 顶上四颗横向筛选按钮）。判据**就是上面那个** ——
             // `filesNameOpensResource()` 说的正是"这一条认得出是哪个资源"，而详情按钮
@@ -330,16 +329,21 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(files, &InstanceFilesPage::detailRequested, this,
                         [this, key](const QString &path) { emit fileResourceRequested(key, path); });
                 // 这里**不转** `updateCheckRequested`：那一页顶上「可更新」在没查过的
-                // 时候根本不摆出来（**没检查的时候先隐藏可更新按钮**）。检查更新这一栏
-                // 只有「概览」那一颗（`checkUpdatesRequested()` 那条线）。
+                // 时候根本不摆出来（**没检查的时候先隐藏可更新按钮**），而更新检查只在
+                // 进入「模组」页时发、范围固定是 `mods/`（见
+                // `InstanceUpdateCheckController::checkInstanceUpdates()`）。这几页没有
+                // 检查结论，所以状态那一栏里也没有「可更新」那一档。
 
                 // 批量那三发：**判据同上**（这三件事只在那四页上谈得上）。
                 // NOTE: 转发上去的三个动作全**不改盘** —— 问不问那句、怎么落盘、落完要不要
                 // 重列，都是 MainWindow 的事（这一层连 AppPaths 都够不着）。
-                connect(files, &InstanceFilesPage::batchUpdateRequested, this,
-                        [this, key](const QStringList &paths) {
-                            emit fileBatchUpdateRequested(key, paths);
-                        });
+                // 「更新」那一发只接模组页：更新检查只查模组，别的页上那颗按钮已经藏起来了。
+                if (key == QStringLiteral("mod")) {
+                    connect(files, &InstanceFilesPage::batchUpdateRequested, this,
+                            [this, key](const QStringList &paths) {
+                                emit fileBatchUpdateRequested(key, paths);
+                            });
+                }
                 connect(files, &InstanceFilesPage::batchToggleRequested, this,
                         [this, key](const QStringList &paths, bool disable) {
                             emit fileBatchToggleRequested(key, paths, disable);
@@ -363,7 +367,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
                 connect(m_configUp, &QPushButton::clicked, this,
                         &InstanceSettingsDialog::leaveConfigDir);
                 layoutActionButtons(navRow, {m_configUp});
-                target->addLayout(navRow);
+                Theme::addScrollGutterAligned(target, navRow);
                 // 摆到"还没接过目录"那一档（m_configRoot 要等 setFileDirs 才有）。
                 updateConfigUpButton();
 
@@ -433,7 +437,7 @@ void InstanceSettingsDialog::buildFilePage(const QString &key) {
 void InstanceSettingsDialog::buildServerPage() {
     // ③ 服务器列表：读 servers.dat 的结果由调用方递进来（这一层不 include src/）。
     {
-            QWidget *page = addPage(QStringLiteral("server"));
+            QWidget *page = addViewportPage(QStringLiteral("server"));
             auto *layout = qobject_cast<QVBoxLayout *>(page->layout());
             if (layout != nullptr) {
                 auto *top = newActionGrid();
@@ -521,12 +525,12 @@ void InstanceSettingsDialog::buildServerPage() {
                 for (auto *button : {m_serverRefresh, m_serverEdit, m_serverAdd, m_serverDelete, m_serverJoin})
                     top->addWidget(button, 0, actionColumn++);
                 top->setColumnStretch(actionColumn, 1);
-                layout->addLayout(top);
+                Theme::addScrollGutterAligned(layout, top);
 
                 m_serverNotice = new QLabel(page);
                 m_serverNotice->setObjectName(serverNoticeName());
                 m_serverNotice->setWordWrap(true);
-                layout->addWidget(m_serverNotice);
+                Theme::addScrollGutterAligned(layout, m_serverNotice);
 
                 auto *favoriteTools = new QHBoxLayout;
                 m_serverFavoritesOnly = new QCheckBox(tr("仅看收藏"), page);
@@ -539,7 +543,7 @@ void InstanceSettingsDialog::buildServerPage() {
                 Theme::markButton(m_serverFavorite, Theme::ButtonKind::Neutral);
                 m_serverFavorite->setToolTip(tr("收藏保存在启动器中，不修改游戏的服务器列表。"));
                 favoriteTools->addWidget(m_serverFavorite);
-                layout->addLayout(favoriteTools);
+                Theme::addScrollGutterAligned(layout, favoriteTools);
                 connect(m_serverFavoritesOnly, &QCheckBox::toggled, this,
                         &InstanceSettingsDialog::refreshServerFavorites);
                 connect(m_serverFavorite, &QPushButton::clicked, this, [this] {
@@ -627,6 +631,7 @@ void InstanceSettingsDialog::buildServerPage() {
                         &InstanceSettingsDialog::updateServerSelectionActions);
                 // 初值：现在一条都没有 ⇒ 那两颗是灰的。setServerList() 每次换表还会再喊一遍。
                 updateServerSelectionActions();
+                Theme::applyViewportScrollGutter(m_serverTree);
                 layout->addWidget(m_serverTree, 1);
                 // 展开/折叠动画（规则见 ui/Animations.hpp）。
                 Anim::animateExpansion(m_serverTree);

@@ -25,6 +25,7 @@
 #include "settings/LauncherSettings.hpp"
 #include "server/ServerRegistry.hpp"
 #include "..\ui\WindowChrome.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/BackupController.hpp"
@@ -33,6 +34,7 @@
 #include "controllers/InstanceIconController.hpp"
 #include "controllers/InstanceUpdateCheckController.hpp"
 #include "controllers/IntegrityController.hpp"
+#include "manage/VersionManager.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/ServerRunController.hpp"
@@ -130,7 +132,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             // （已经有一条提示开着；提示不叠提示，见 InlineMessage::ask）。那时候底下什么
             // 反馈都没有 —— 用户点关闭、窗口不动、也没有一句解释，只能再点一次。照旧不关
             // （启动还在半路），但把原因说出来；那条提示答完以后再点关闭会照常问。
-            appendLog(tr("关闭被搁置：还有一条提示没答完，答完再关一次。"));
+            appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
             event->ignore();
             return;
         }
@@ -141,7 +143,53 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         m_launchController->abortStart(LaunchController::StartCancelSource::LauncherClosing);
     }
 
+    // 共享下载器队列里还没开始的那几件（#355）：关闭时一律取消，不留到下次自动开跑
+    // （参数里有 Java 路径、预设选择等；重启后自己开下也违背「不会自动下载」）。
+    // 已让位的那件不算：它的恢复记录在盘上，下次照常可以继续。
+    const int queuedTasks = m_downloadQueue != nullptr ? m_downloadQueue->queuedCount() : 0;
+    const QString queuedLine =
+        queuedTasks > 0 ? tr("还有 %1 项排队任务将被取消。").arg(queuedTasks) : QString();
+    bool queuedAsked = false;
+
+    if (m_versionManager != nullptr && m_versionManager->isModpackImporting()) {
+        const QString text =
+            queuedLine.isEmpty()
+                ? tr("整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。\n\n确认关闭？")
+                : tr("整合包仍在安装。此时关闭启动器将取消安装，已下载的文件会保留。%1\n\n确认关闭？")
+                      .arg(queuedLine);
+        const int choice = InlineMessage::ask(
+            m_ui->overlay(), MessageKind::Question, tr("正在安装整合包"), text,
+            QStringList{tr("取消并关闭"), tr("继续安装")}, 1, 0);
+        if (choice < 0) {
+            appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
+            event->ignore();
+            return;
+        }
+        if (choice != 0) {
+            event->ignore();
+            return;
+        }
+        queuedAsked = true;
+    }
+
+    if (!queuedLine.isEmpty() && !queuedAsked) {
+        const int choice = InlineMessage::ask(
+            m_ui->overlay(), MessageKind::Question, tr("仍有排队任务"),
+            tr("%1关闭后需要重新发起。\n\n确认关闭？").arg(queuedLine),
+            QStringList{tr("取消任务并关闭"), tr("取消")}, 1, 0);
+        if (choice < 0) {
+            appendLog(tr("已暂缓关闭：仍有提示未处理，请处理后重新关闭。"));
+            event->ignore();
+            return;
+        }
+        if (choice != 0) {
+            event->ignore();
+            return;
+        }
+    }
+
     if (games.isEmpty() && serverIds.isEmpty()) {
+        if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
         if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
         QMainWindow::closeEvent(event);
         return;
@@ -185,7 +233,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         // 所以给 -1。
         const int choice = InlineMessage::ask(
             m_ui->overlay(), MessageKind::Question, tr("游戏正在运行"), text,
-            QStringList{tr("关掉启动器"), tr("取消")}, 1, -1);
+            QStringList{tr("关闭启动器"), tr("取消")}, 1, -1);
         if (choice != 0) {
             event->ignore();
             return;
@@ -234,7 +282,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
                 }
             }
             if (notStopped.isEmpty()) {
-                appendLog(tr("已关掉启动器，服务端已经停下来。"));
+                appendLog(tr("已关闭启动器，服务端已停止。"));
             } else {
                 appendLog(tr("启动器已关闭，但服务端 %1 未正常停止。最近的存档修改可能未保存。")
                               .arg(notStopped.join(QStringLiteral("、"))));
@@ -245,7 +293,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             for (const QString &id : serverIds) {
                 m_serverWorkspace->detach(id);
             }
-            appendLog(tr("已关掉启动器，服务端继续在跑。"));
+            appendLog(tr("已关闭启动器，服务端继续运行。"));
         }
     }
 
@@ -254,8 +302,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         // 紧接着就是析构链，交出去那一步必须在那之前做完（见 LauncherManager::detachRunningGame）。
         m_launchHistory->finishAllPlayTimes();
         m_launcherManager->detachRunningGame();
-        appendLog(tr("已关掉启动器，游戏继续在跑。"));
+        appendLog(tr("已关闭启动器，游戏继续运行。"));
     }
+    if (m_downloadQueue != nullptr) m_downloadQueue->cancelQueuedOnClose();
     if (WindowMotion::interceptClose(this, event, m_closeFog)) return;
     QMainWindow::closeEvent(event);
 }

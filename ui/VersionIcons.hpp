@@ -57,7 +57,7 @@ QPixmap versionChannelMark(int channelIndex, int size);
 
 /// 加载器标志 —— 各家自己那张图（见文件头【哪些是画的、哪些是真图】）。
 /// @param index 走的是 MainWindowUI::modLoaderOptionNames() 那张表的顺序
-/// （0 Fabric / 1 Forge / 2 NeoForge / 3 OptiFine / 4 Quilt），第 5 个（「不装（纯原版）」）
+/// （0 Fabric / 1 Forge / 2 NeoForge / 3 OptiFine / 4 Quilt），第 5 个（「不安装（纯原版）」）
 /// 和越界的下标都给草方块 —— 那条路装的就是原版。
 /// @param size 边长（像素）。出图是 64×64 的成品等比缩到这么大（放大走最近邻、缩小走
 /// 平滑，见 .cpp）。**资源读不出来时也给草方块** —— 和"认不出下标"一条规矩。
@@ -241,6 +241,10 @@ QPixmap infoMark(int size, const QColor &color);
 /// @param size 边长（像素）。
 /// @param color 拼图的颜色（用次要那一档：这一列是配角，别和名字抢眼睛）。
 QPixmap puzzleMark(int size, const QColor &color);
+
+/// 网上的图标**还没到**时那一格的中性占位（#188）：同尺寸的圆角浅色块，颜色由调用方给
+/// （用主题的次要面色 `Theme::tokens().subtle`，不另造颜色）。图标位因此一直留着，图到了原位换上，文字不动。
+QPixmap iconPlaceholder(int size, const QColor &fill);
 
 /// 一颗**实心圆点**：轨底"实例运行状态"那一格的状态点（颜色由调用方按状态给）。
 /// 画图而不是摆一个 ● 字，像素确定、能对着圆心断言颜色。

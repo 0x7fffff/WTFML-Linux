@@ -28,10 +28,15 @@ TaskCenter::StepState presentationStepState(Tasks::TaskStepState state) {
 ActivityCenterController::ActivityCenterController(QObject *parent)
     : QObject(parent), m_tasks() {
     connect(&m_tasks, &Tasks::TaskManager::taskChanged, this,
-            [this](Tasks::TaskId) { emit activityChanged(); });
+            [this](Tasks::TaskId id) {
+                // 占用者刚暂停、后面有人在等：派发一次，让它让位（懒让位，没人等就不拆）。
+                if (m_yields.contains(id) && m_tasks.snapshot(id).state == Tasks::TaskState::Paused) scheduleDispatch();
+                emit activityChanged();
+            });
     connect(&m_tasks, &Tasks::TaskManager::taskFinished, this,
             [this](Tasks::TaskId id, bool) {
                 m_transferSpeeds.remove(id);
+                m_yields.remove(id);
                 m_queue.removeIf([id](const QueuedJob &job) { return job.id == id; });
                 for (auto it = m_runningLanes.begin(); it != m_runningLanes.end();)
                     if (it.value() == id) it = m_runningLanes.erase(it); else ++it;
@@ -47,7 +52,7 @@ void ActivityCenterController::loadHistory() {
     m_transferSpeeds.clear();
     m_tasks.loadHistory();
     // 账本从盘上读回来了，"还没看过的失败"那一份却还停在空表上（它是内存
-    // 里的，新进程一开始就是空的）。症状：上一次会话里失败、用户还没来得及点「知道了」
+    // 里的，新进程一开始就是空的）。症状：上一次会话里失败、用户还没来得及点「确定」
     // 的任务，重启之后**底栏那颗红点不见了** —— 而面板「需要处理」里照样列着它
     // （那一栏看的是落盘的 `attentionAcknowledged`）。两处说的不是一回事，用户就会漏掉
     // 那件真的失败过的事。
@@ -95,7 +100,8 @@ void ActivityCenterController::clearFinished() {
 }
 
 Tasks::TaskId ActivityCenterController::enqueue(Tasks::TaskKind kind, const QString &title, const QString &target,
-    const QList<Tasks::TaskStep> &steps, const QString &lane, QObject *owner, std::function<void(Tasks::TaskId)> start) {
+    const QList<Tasks::TaskStep> &steps, const QString &lane, QObject *owner, std::function<void(Tasks::TaskId)> start,
+    std::function<bool()> ready) {
     if (lane.isEmpty() || owner == nullptr || !start || m_queue.size() >= 64) return Tasks::invalidTaskId();
     const auto id = m_tasks.begin(kind, title, target, steps, defaultCapabilities(kind), true);
     // 号发完了（`TaskManager::begin()` 那段：0 和最大值都不用，全占满时老实回
@@ -105,7 +111,7 @@ Tasks::TaskId ActivityCenterController::enqueue(Tasks::TaskKind kind, const QStr
     if (id == Tasks::invalidTaskId()) {
         return id;
     }
-    m_queue.append({id, lane, owner, std::move(start)});
+    m_queue.append({id, lane, owner, std::move(start), std::move(ready)});
     m_tasks.setDetail(id, tr("等待执行；可拖动手柄调整同队列内的顺序。"));
     connect(owner, &QObject::destroyed, this, [this, id] {
         // 这里只能保证“尚未调用执行器”的任务被安全取消；运行任务由执行器自身收尾。
@@ -141,18 +147,54 @@ void ActivityCenterController::releaseLane(Tasks::TaskId id) {
     scheduleDispatch();
 }
 
-bool ActivityCenterController::queueRecovery(Tasks::TaskId id, QObject *owner, std::function<void(Tasks::TaskId)> start) {
-    if (!owner || !start || m_queue.size() >= 64 || isQueued(id) || !m_tasks.queueRecovery(id)) return false;
-    m_queue.append({id, QStringLiteral("direct-download"), owner, std::move(start)});
+bool ActivityCenterController::queueRecovery(Tasks::TaskId id, QObject *owner, std::function<void(Tasks::TaskId)> start,
+    const QString &lane, bool front, std::function<bool()> ready) {
+    if (!owner || !start || lane.isEmpty() || m_queue.size() >= 64 || isQueued(id) || !m_tasks.queueRecovery(id)) return false;
+    // 继续的那一项不再占着 lane（它已让位）；万一账上还记着它，先放掉，免得它等自己。
+    releaseLane(id);
+    QueuedJob job{id, lane, owner, std::move(start), std::move(ready)};
+    if (front) m_queue.prepend(std::move(job)); else m_queue.append(std::move(job));
     scheduleDispatch();
     return true;
 }
+void ActivityCenterController::setYield(Tasks::TaskId id, std::function<bool()> yield) {
+    if (!yield) { m_yields.remove(id); return; }
+    m_yields.insert(id, std::move(yield));
+    if (m_tasks.snapshot(id).state == Tasks::TaskState::Paused) scheduleDispatch();
+}
+int ActivityCenterController::queuedCount(const QString &lane) const {
+    return static_cast<int>(std::count_if(m_queue.cbegin(), m_queue.cend(),
+        [this, &lane](const QueuedJob &job) { return job.lane == lane && isQueued(job.id); }));
+}
+bool ActivityCenterController::laneWaiting(const QString &lane) const {
+    return std::any_of(m_queue.cbegin(), m_queue.cend(),
+        [this, &lane](const QueuedJob &job) { return job.lane == lane && isQueued(job.id); });
+}
+void ActivityCenterController::scheduleRetry() {
+    if (m_retryPending) return;
+    m_retryPending = true;
+    QTimer::singleShot(1000, this, [this] { m_retryPending = false; dispatch(); });
+}
 void ActivityCenterController::dispatch() {
     // 启动前先摘出回调，执行器可以同步完成/取消甚至排入下一项，不能保留容器迭代器。
+    bool waiting = false;
+    // 先让位：占用者已暂停、同一条 lane 有人在等。yield 会同步拆执行器，回来后重新取快照。
+    for (const QString &lane : m_runningLanes.keys()) {
+        const auto holder = m_runningLanes.value(lane, Tasks::invalidTaskId());
+        if (!m_yields.contains(holder) || m_tasks.snapshot(holder).state != Tasks::TaskState::Paused || !laneWaiting(lane)) continue;
+        const auto yield = m_yields.value(holder);
+        if (yield()) { m_yields.remove(holder); releaseLane(holder); }
+        else waiting = true;
+    }
     for (;;) {
         int ready = -1;
-        for (int i = 0; i < m_queue.size(); ++i) if (!m_runningLanes.contains(m_queue[i].lane)) { ready = i; break; }
-        if (ready < 0) return;
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_runningLanes.contains(m_queue[i].lane)) continue;
+            // 不 ready 的留在原位，同一条 lane 里后面 ready 的先跑。
+            if (isQueued(m_queue[i].id) && m_queue[i].ready && !m_queue[i].ready()) { waiting = true; continue; }
+            ready = i; break;
+        }
+        if (ready < 0) break;
         const auto job = m_queue.takeAt(ready);
         if (!job.owner || m_tasks.snapshot(job.id).state != Tasks::TaskState::Queued) { m_tasks.cancel(job.id); continue; }
         m_runningLanes.insert(job.lane, job.id);
@@ -161,6 +203,7 @@ void ActivityCenterController::dispatch() {
         if (!job.owner) { m_tasks.cancel(job.id); continue; }
         job.start(job.id);
     }
+    if (waiting) scheduleRetry();
 }
 
 Tasks::TaskId ActivityCenterController::begin(Tasks::TaskKind kind, const QString &title,
@@ -257,8 +300,8 @@ bool ActivityCenterController::retryWouldWork(const Tasks::TaskSnapshot &task,
     return Tasks::retryOffered(task, m_retryableTaskId, retryPayloadAvailable);
 }
 
-void ActivityCenterController::markRetryConsumed() {
-    m_retryableTaskId = Tasks::invalidTaskId();
+void ActivityCenterController::markRetryConsumed(Tasks::TaskId id) {
+    if (m_retryableTaskId == id) m_retryableTaskId = Tasks::invalidTaskId();
 }
 
 TaskCenter::State ActivityCenterController::presentationState(Tasks::TaskState state) {
@@ -301,6 +344,8 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     };
     result.detail = displayText(task.detail);
     result.percent = Tasks::percentOf(task);
+    result.transfer = task.kind == Tasks::TaskKind::Install || task.kind == Tasks::TaskKind::Download ||
+                      task.kind == Tasks::TaskKind::Import;
     result.state = presentationState(task.state);
     for (int i = 0; i < m_queue.size(); ++i) if (m_queue[i].id == task.id && isQueued(task.id)) {
         result.queueGroup = m_queue[i].lane; result.queueOrder = i; break;
@@ -311,7 +356,7 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     result.finishedAt = task.finishedAt;
     result.startedAt = task.startedAt;
     result.errorSummary = displayText(task.errorSummary);
-    if (task.title == tr("资源更新检查") && task.state == Tasks::TaskState::Failed) {
+    if (task.title.startsWith(tr("资源更新检查")) && task.state == Tasks::TaskState::Failed) {
         const QString summary = tr("更新检查结果可能不完整");
         if (result.detail.isEmpty()) {
             result.detail = result.errorSummary.startsWith(summary + QLatin1Char('\n'))
@@ -323,6 +368,8 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
         result.bytesText = tr("已下载 %1 / %2")
                                .arg(InstanceFilesPage::formatSize(task.bytesDone),
                                     InstanceFilesPage::formatSize(task.bytesTotal));
+    } else if (task.bytesDone > 0) {
+        result.bytesText = tr("已下载 %1").arg(InstanceFilesPage::formatSize(task.bytesDone));
     }
     if (task.state == Tasks::TaskState::Running && transferSpeed(task.id) >= 0) {
         if (!result.bytesText.isEmpty()) result.bytesText += QStringLiteral(" / ");
@@ -347,6 +394,9 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
     result.capabilities.exportReport = task.capabilities.canExportReport
                                        && crashRecordAvailable;
     result.capabilities.openCrashDir = task.capabilities.canOpenCrashDir;
+    // 「询问智能体」要的是同一份东西：有那笔崩溃记录才拿得到实例与退出码。
+    result.capabilities.askAgent = result.capabilities.exportReport;
+    result.capabilities.openAgentSession = task.capabilities.canOpenAgentSession;
     // 「为什么没有取消」：账本那边明写的优先；「这一类本来允许取消、只是这一段停不得」
     // （加载器安装器在跑、整合包解压…）由这里补一句通用说法 —— 那是执行器的临时状态，
     // 没必要让每个执行器都自己拼一遍。
@@ -358,7 +408,7 @@ TaskCenter::Item ActivityCenterController::item(const Tasks::TaskSnapshot &task,
 
     result.steps.reserve(task.steps.size());
     for (const Tasks::TaskStep &step : task.steps) {
-        result.steps.append({step.name, presentationStepState(step.state), displayText(step.note)});
+        result.steps.append({step.name, presentationStepState(step.state), displayText(step.note), step.transferPercent});
     }
     return result;
 }
@@ -424,13 +474,14 @@ Tasks::TaskCapabilities ActivityCenterController::defaultCapabilities(Tasks::Tas
             tr("导出正在生成压缩包。为避免留下不完整的文件，压缩阶段无法取消。");
         break;
     case Tasks::TaskKind::Backup:
-        caps.cancelBlockedReason = tr("这一项正在发布结果，发布过程中不能取消。");
+        caps.cancelBlockedReason = tr("此任务正在发布结果，发布期间无法取消。");
         break;
     case Tasks::TaskKind::Java:
-        caps.cancelBlockedReason = tr("正在准备 Java 运行环境，完成后会自动继续；这一项不支持取消。");
+        caps.cancelBlockedReason = tr("正在准备 Java 运行环境，完成后自动继续；此任务不支持取消。");
         break;
     case Tasks::TaskKind::Integrity:
-        caps.cancelBlockedReason = tr("完整性检查在后台只读扫描，不会改动任何文件；它停不了，跑完会统一报结果。");
+        caps.cancelBlockedReason = tr("完整性检查在后台只读扫描，不会修改任何文件，且无法停止；"
+                                      "完成后统一显示结果。");
         break;
     case Tasks::TaskKind::Crash:
     case Tasks::TaskKind::ServerLaunch:

@@ -48,6 +48,8 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QLockFile>
+#include <QUrl>
+#include <QUuid>
 #include <cstdio>
 #include <stdexcept>
 
@@ -303,18 +305,24 @@ int runInstanceUpgradeChecks() {
             auto *tree = page.findChild<QTreeWidget *>(QStringLiteral("instanceUpgradeModChecks"));
             // 现代向导会把“平台有目标发行版 + 本地声明符合”的行收进末尾的「正常兼容」分组，
             // 所以第一行要从分组里取（顶层的分组本身 text(1) 为空）。
-            const auto firstRow = [tree]() -> QTreeWidgetItem * {
+            // 目标是 Fabric 时最上面还有新增的「Fabric API」那一行（#167，T46.22 起单测），这里跳过。
+            const auto isApiRow = [](QTreeWidgetItem *item) {
+                return item->data(0, Qt::UserRole).toString() == UpgradeAssessment::fabricApiRowKey();
+            };
+            const auto firstRow = [tree, isApiRow]() -> QTreeWidgetItem * {
                 for (int i = 0; i < tree->topLevelItemCount(); ++i) {
                     auto *item = tree->topLevelItem(i);
+                    if (isApiRow(item)) continue;
                     if (item->childCount() > 0 && item->text(1).isEmpty()) return item->child(0);
                     if (!item->text(1).isEmpty()) return item;
                 }
                 return nullptr;
             };
-            const auto rowCount = [tree]() {
+            const auto rowCount = [tree, isApiRow]() {
                 int count = 0;
                 for (int i = 0; i < tree->topLevelItemCount(); ++i) {
                     auto *item = tree->topLevelItem(i);
+                    if (isApiRow(item)) continue;
                     count += item->childCount() > 0 && item->text(1).isEmpty()
                                  ? item->childCount() : 1;
                 }
@@ -374,7 +382,7 @@ int runInstanceUpgradeChecks() {
             combo->setCurrentIndex(5);
             check(waitFor(QStringLiteral("本地声明不支持")), "NeoForge TOML exclusive upper bound rejects the target version");
             failPlatform = false; combo->setCurrentIndex(6);
-            check(waitFor(QStringLiteral("平台未找到目标发行版")) && tree->topLevelItem(0)->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
+            check(waitFor(QStringLiteral("平台未找到目标发行版")) && firstRow()->text(1).contains(QStringLiteral("本地 Minecraft 声明符合")),
                   "unprepared target is assessed using the explicitly stated current-loader assumption");
             check(write(InstanceIconLookup::cachePath(options), "{\"files\":{}}"), "remove only the fixture's platform identity");
             const QString beforeRecheck = firstRow() != nullptr ? firstRow()->text(1) : QString();
@@ -515,6 +523,8 @@ int runInstanceUpgradeChecks() {
         AppPaths::setMinecraftDir(game);
         VersionManager versions;
         ResourceStore store;
+        // 目标是 Fabric 时会问一次 Fabric API 的列表（#167）：指到关着的端口，没网也立刻失败、不拖慢。
+        store.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:1"));
         InstanceSettingsDialog page(QStringLiteral("DeclSource"), QStringLiteral("DeclSource"),
                                     {}, {}, {}, true);
         // 页是第一次切过去才建的 ⇒ 先切到「升级」那一页，再摸它的控件。
@@ -1683,7 +1693,7 @@ int runInstanceUpgradeChecks() {
         check(QDir().rename(r.gameDir, moved), "move the tampered game root");
         const auto messages = InstanceUpgrade::recoverInterruptedInRoots({moved});
         check(!messages.isEmpty()
-                  && messages.join(QLatin1Char('\n')).contains(QStringLiteral("找不到匹配"))
+                  && messages.join(QLatin1Char('\n')).contains(QStringLiteral("未找到匹配"))
                   && !QFileInfo::exists(moved + "/versions/Instance")
                   && QFileInfo::exists(moved + "/cache/instance-upgrades/tx-test/original/Instance.jar"),
               "★★ mismatched root fingerprint is not recovered and points to the ZIP fallback");
@@ -1964,6 +1974,195 @@ int runInstanceUpgradeChecks() {
         check(QString::fromUtf8(read(failurePath)).contains(QStringLiteral("继续未完成操作"))
                   && QString::fromUtf8(read(failurePath)).contains(QStringLiteral("未完成")),
               "failure report explains what is unfinished and what the user can do next");
+        AppPaths::setMinecraftDir(previousRoot);
+    }
+    {
+        // 升级核心暂存到 cache/instance-upgrades/core-staging/<uuid>/：
+        // 1) prepareStagedVanillaCore 不在 versions/ 下新建任何目录，预设目录原封不动；
+        // 2) upgradeToCopy 与原地升级均产出含 clientVersion、无 inheritsFrom/jar 的扁平单目录；
+        // 3) recoverInterrupted 回收过期 UUID 暂存目录，但跳过被锁住/未过期/非 UUID 目录。
+        const QString previousRoot = AppPaths::minecraftDir();
+        const QString game = scratch.path() + QStringLiteral("/staged-upgrade-game");
+        QDir().mkpath(game);
+        const QString sourceId = QStringLiteral("MyPack");
+        const QString sourceDir = game + QStringLiteral("/versions/") + sourceId;
+        const QString existingVanilla = game + QStringLiteral("/versions/1.99.88");
+        const QString unrelatedDir = game + QStringLiteral("/versions/Unrelated");
+        check(write(sourceDir + QStringLiteral("/MyPack.jar"), QByteArrayLiteral("old-client")) &&
+                  write(sourceDir + QStringLiteral("/MyPack.json"),
+                        QByteArrayLiteral(R"({"id":"MyPack","type":"release","clientVersion":"1.20.1","mainClass":"old.Main","libraries":[]})")) &&
+                  write(sourceDir + QStringLiteral("/wtfml.meta"),
+                        QByteArrayLiteral(R"({"name":"MyPack","realVersion":"1.20.1"})")) &&
+                  write(sourceDir + QStringLiteral("/saves/World/level.dat"), QByteArrayLiteral("save-data")) &&
+                  write(existingVanilla + QStringLiteral("/sentinel.txt"), QByteArrayLiteral("keep-vanilla")) &&
+                  write(unrelatedDir + QStringLiteral("/keep.txt"), QByteArrayLiteral("keep-unrelated")),
+              "staged upgrade fixture with existing vanilla and unrelated directories prepared");
+
+        const QByteArray newClient("new-1.99.88-client");
+        const QString newClientSha1 =
+            QString::fromLatin1(QCryptographicHash::hash(newClient, QCryptographicHash::Sha1).toHex());
+        const QString clientBin = scratch.path() + QStringLiteral("/staged-client.bin");
+        const QString baseJsonPath = scratch.path() + QStringLiteral("/staged-base.json");
+        const QString indexJsonPath = scratch.path() + QStringLiteral("/staged-index.json");
+        const QJsonObject baseJson{
+            {QStringLiteral("id"), QStringLiteral("1.99.88")},
+            {QStringLiteral("type"), QStringLiteral("release")},
+            {QStringLiteral("mainClass"), QStringLiteral("net.minecraft.client.main.Main")},
+            {QStringLiteral("libraries"), QJsonArray{}},
+            {QStringLiteral("downloads"),
+             QJsonObject{{QStringLiteral("client"),
+                          QJsonObject{{QStringLiteral("url"), QUrl::fromLocalFile(clientBin).toString()},
+                                      {QStringLiteral("sha1"), newClientSha1},
+                                      {QStringLiteral("size"), newClient.size()}}}}}};
+        const QJsonObject indexJson{
+            {QStringLiteral("versions"),
+             QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("1.99.88")},
+                                    {QStringLiteral("type"), QStringLiteral("release")},
+                                    {QStringLiteral("url"), QUrl::fromLocalFile(baseJsonPath).toString()}}}}};
+        check(write(clientBin, newClient) &&
+                  write(baseJsonPath, QJsonDocument(baseJson).toJson()) &&
+                  write(indexJsonPath, QJsonDocument(indexJson).toJson()),
+              "staged upgrade local version metadata prepared");
+
+        AppPaths::setMinecraftDir(game);
+        const QString stageUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString stageDir = AppPaths::upgradeCoreStagingRootDir() + QLatin1Char('/') + stageUuid;
+        QDir().mkpath(stageDir);
+
+        VersionManager versions;
+        versions.setUseMirror(false);
+        versions.setVersionManifestUrlOverride(QUrl::fromLocalFile(indexJsonPath).toString());
+        {
+            QEventLoop loop;
+            bool done = false, ok = false;
+            QObject::connect(&versions, &VersionManager::versionDownloadFinished, &loop,
+                [&](const QString &id, bool succeeded, const QString &) {
+                    if (id != stageUuid) return;
+                    done = true; ok = succeeded; loop.quit();
+                });
+            QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+            QTimer::singleShot(0, &versions, [&] {
+                versions.prepareStagedVanillaCore(stageUuid, stageDir, QStringLiteral("1.99.88"));
+            });
+            loop.exec();
+            check(done && ok, "prepareStagedVanillaCore prepares flat core in core-staging/<uuid>");
+        }
+        const QStringList dirsAfterStage =
+            QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        check(dirsAfterStage == QStringList({QStringLiteral("1.99.88"), QStringLiteral("MyPack"), QStringLiteral("Unrelated")}) &&
+                  read(existingVanilla + QStringLiteral("/sentinel.txt")) == QByteArrayLiteral("keep-vanilla") &&
+                  read(unrelatedDir + QStringLiteral("/keep.txt")) == QByteArrayLiteral("keep-unrelated") &&
+                  QFileInfo::exists(stageDir + QLatin1Char('/') + stageUuid + QStringLiteral(".jar")) &&
+                  QFileInfo::exists(stageDir + QLatin1Char('/') + stageUuid + QStringLiteral(".json")) &&
+                  QFileInfo::exists(stageDir + QStringLiteral("/wtfml.staged-core.json")),
+              "staged core preparation creates zero directories under versions/ and keeps existing folders untouched");
+
+        // 通过 upgradeToCopy 使用 core-staging/<uuid> 创建更新副本：versions/ 下只多 1 个副本目录。
+        // 传入 nullptr 作为 overlay，避免后台收尾时弹出模态提示阻塞无头测试事件循环。
+        InstanceTransferController::Host host;
+        host.displayName = [](const QString &id) { return id; };
+        host.isBeingModified = [](const QString &) { return false; };
+        host.refreshInstances = [] {};
+        host.log = [](const QString &) {};
+        InstanceTransferController transfer(&versions, nullptr, nullptr, host);
+        {
+            QEventLoop loop;
+            bool copyDone = false, copyOk = false;
+            transfer.upgradeToCopy(
+                sourceId, QStringLiteral("MyPack-Copy"), stageUuid,
+                [&](bool ok, const QString &) {
+                    copyDone = true; copyOk = ok; loop.quit();
+                },
+                {}, true, Tasks::invalidTaskId(), {}, {}, {}, {}, stageDir);
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            if (!copyDone) loop.exec();
+            check(copyDone && copyOk, "upgradeToCopy succeeds using isolated core-staging/<uuid>");
+        }
+        const QStringList dirsAfterCopy =
+            QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        const QJsonObject copyJson =
+            QJsonDocument::fromJson(read(AppPaths::versionDir(QStringLiteral("MyPack-Copy")) +
+                                         QStringLiteral("/MyPack-Copy.json")))
+                .object();
+        check(dirsAfterCopy == QStringList({QStringLiteral("1.99.88"), QStringLiteral("MyPack"),
+                                            QStringLiteral("MyPack-Copy"), QStringLiteral("Unrelated")}) &&
+                  read(AppPaths::versionDir(QStringLiteral("MyPack-Copy")) +
+                       QStringLiteral("/MyPack-Copy.jar")) == newClient &&
+                  copyJson.value(QStringLiteral("id")).toString() == QStringLiteral("MyPack-Copy") &&
+                  copyJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.88") &&
+                  !copyJson.contains(QStringLiteral("inheritsFrom")) &&
+                  !copyJson.contains(QStringLiteral("jar")),
+              "upgradeToCopy adds only the copy folder with flat JSON (clientVersion, no inheritsFrom/jar)");
+
+        // 原地升级（引擎级）验证写入 clientVersion 且 versions/ 下目录数不变（0 新增）。
+        {
+            InstanceUpgrade::Core core;
+            core.mergedJson = QJsonDocument::fromJson(read(stageDir + QLatin1Char('/') + stageUuid + QStringLiteral(".json"))).object();
+            core.clientJar = stageDir + QLatin1Char('/') + stageUuid + QStringLiteral(".jar");
+            core.gameVersion = QStringLiteral("1.99.88");
+            const InstanceUpgrade::Request req{
+                game, sourceId, QUuid::createUuid().toString(QUuid::WithoutBraces), sourceId, -1, {}, {}};
+            const auto inPlaceResult = InstanceUpgrade::prepareAndCommit(req, core);
+            const QStringList dirsAfterInPlace =
+                QDir(AppPaths::versionsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+            const QJsonObject updatedJson =
+                QJsonDocument::fromJson(read(sourceDir + QStringLiteral("/MyPack.json"))).object();
+            check(inPlaceResult.ok && dirsAfterInPlace == dirsAfterCopy &&
+                      read(sourceDir + QStringLiteral("/MyPack.jar")) == newClient &&
+                      updatedJson.value(QStringLiteral("id")).toString() == sourceId &&
+                      updatedJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.88") &&
+                      !updatedJson.contains(QStringLiteral("inheritsFrom")) &&
+                      !updatedJson.contains(QStringLiteral("jar")),
+                  "in-place upgrade produces flat JSON with clientVersion and adds zero directories under versions/");
+        }
+
+        // 启动恢复：回收超过 30 分钟且未锁定的 UUID 目录，不误删非 UUID 或被锁住的目录。
+        const QString staleCore =
+            AppPaths::upgradeCoreStagingRootDir() + QLatin1Char('/') + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString lockedCoreUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString lockedCore = AppPaths::upgradeCoreStagingRootDir() + QLatin1Char('/') + lockedCoreUuid;
+        const QString nonUuidCore = AppPaths::upgradeCoreStagingRootDir() + QStringLiteral("/keep-non-uuid");
+        const QString staleLoader =
+            AppPaths::loaderWorkRootDir() + QLatin1Char('/') + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        check(write(staleCore + QStringLiteral("/a.tmp"), QByteArrayLiteral("old")) &&
+                  write(lockedCore + QStringLiteral("/b.tmp"), QByteArrayLiteral("locked")) &&
+                  write(nonUuidCore + QStringLiteral("/c.tmp"), QByteArrayLiteral("keep")) &&
+                  write(staleLoader + QStringLiteral("/d.tmp"), QByteArrayLiteral("old-loader")),
+              "stale work directory fixtures prepared for recoverInterrupted");
+#ifdef Q_OS_WIN
+        const auto backdate = [](const QString &path) {
+            const HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),
+                                         FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return;
+            FILETIME ft{};
+            GetSystemTimeAsFileTime(&ft);
+            ULARGE_INTEGER ui{};
+            ui.LowPart = ft.dwLowDateTime;
+            ui.HighPart = ft.dwHighDateTime;
+            ui.QuadPart -= 3600ULL * 10000000ULL;
+            ft.dwLowDateTime = ui.LowPart;
+            ft.dwHighDateTime = ui.HighPart;
+            SetFileTime(h, nullptr, nullptr, &ft);
+            CloseHandle(h);
+        };
+        for (const QString &p : {staleCore + QStringLiteral("/a.tmp"), staleCore,
+                                 lockedCore + QStringLiteral("/b.tmp"), lockedCore,
+                                 nonUuidCore + QStringLiteral("/c.tmp"), nonUuidCore,
+                                 staleLoader + QStringLiteral("/d.tmp"), staleLoader}) {
+            backdate(p);
+        }
+        QLockFile holdLock(AppPaths::upgradeCoreStagingRootDir() + QLatin1Char('/') +
+                           lockedCoreUuid + QStringLiteral(".lock"));
+        holdLock.setStaleLockTime(0);
+        check(holdLock.tryLock(), "lock held on active core-staging UUID");
+        InstanceUpgrade::recoverInterrupted(game);
+        holdLock.unlock();
+        check(!QFileInfo::exists(staleCore) && !QFileInfo::exists(staleLoader) &&
+                  QFileInfo::exists(lockedCore) && QFileInfo::exists(nonUuidCore) &&
+                  QFileInfo::exists(stageDir),
+              "recoverInterrupted cleans stale unlocked UUID core-staging/loader-work dirs and preserves locked/fresh/non-UUID dirs");
+#endif
         AppPaths::setMinecraftDir(previousRoot);
     }
     return failures == 0 ? 0 : 1;

@@ -3,23 +3,26 @@
  * @brief 实现 PresetManagePage.hpp。
  *
  * 两页一个形状，都照着这一栏里已有的样子：
- *   第 0 页（列表）= 和「客户端实例」「服务端」同一页形 —— 顶上一整条搜索框 + 下面一排
- *     类别 chip（类别多，挤在一行会把搜索框压没），中间一整棵不画外框的树（行高 58、
- *     行首图标 26、按类别分组），最底下那颗建东西的主操作。
- *   第 1 页（细节）= 和实例设置那一页同一页形 —— 顶上一行「← 返回」+ 这是哪一份，下面
- *     整片底色上是"图标 + 名字 + 说明"和几小节（预设内容 / 从实例提取 / 应用到实例），
- *     主操作浮在底下正中间。
+ *   第 0 页（列表）沿用客户端和服务端的布局，左边是类别筛选，右边是搜索框。
+ *     预设按类别分组，每行显示封面、名称和类别，底部提供新建操作。
+ *   第 1 页（详情）沿用实例设置的面包屑与身份页眉，主要操作在页眉右侧，正文按左栏切换。
  */
 
 #include "PresetManagePage.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
+#include "ElidedLabel.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "LoadingState.hpp"
 #include "TextMarks.hpp"
 #include "Animations.hpp"
 #include "InstanceGroupDelegate.hpp"
 #include "MainWindowPageLayout.hpp"
 #include "MainWindowUI.hpp"
+#include "OverlayHost.hpp"
+#include "PresetEditorPage.hpp"
+#include "AutoHeight.hpp"
+#include "RowActivation.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -40,11 +43,14 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <functional>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 using namespace MainWindowPageLayout;
@@ -54,14 +60,26 @@ namespace {
 /// 单独开出来时的大小（内嵌到覆盖层里时由那一层给整个内容区，见 OverlayHost）。
 constexpr int kDialogWidth = 980;
 constexpr int kDialogHeight = 640;
-/// 段表 / 计划表的高度：三四行可见，再多就滚。
+constexpr int kCategoryChipSpacing = 4;
+/// 段表 / 计划表的最小高度（给空态和加载态留位置）；内容更多就撑高，由右侧分页滚动。
 constexpr int kSectionListHeight = 118;
 constexpr int kPlanListHeight = 132;
-/// 身份区那颗图标（实例设置页顶上那颗就是这个尺寸）。
-constexpr int kIdentityIconSize = 48;
-/// 细节页左边那条导航（实例设置页左栏也是这一档宽）。
-constexpr int kDetailNavWidth = 220;
-constexpr int kDetailNavRowHeight = 44;
+constexpr int kDetailPageRole = Qt::UserRole;
+constexpr int kEditorSectionRole = Qt::UserRole + 1;
+
+int detailNavRowHeight(const QFont &font);
+
+QTreeWidgetItem *detailNavItem(const QString &text, bool topLevel = false) {
+    auto *item = new QTreeWidgetItem({text});
+    item->setToolTip(0, text);
+    item->setSizeHint(0, QSize(0, detailNavRowHeight(item->font(0))));
+    if (topLevel) {
+        QFont font = Theme::textFont(item->font(0), Theme::TextRole::Body);
+        font.setBold(true);
+        item->setFont(0, font);
+    }
+    return item;
+}
 /// 预设行上那三个数据槽（外面喂进来的值，页面里只用不翻）。
 ///
 /// ★ 号码从 `Qt::UserRole + 20` 起，别往 +1 / +2 上挪：`MainWindowUI::groupIdRole()`
@@ -72,8 +90,16 @@ constexpr int kRoleBroken = Qt::UserRole + 21;
 constexpr int kRoleDefault = Qt::UserRole + 22;
 /// 搜索用的一份"名字 + 说明"（原先那个代理模型上的过滤串，现在直接挂在这一格上）。
 constexpr int kRoleSearchText = Qt::UserRole + 23;
+/// 详情左栏行高：跟着字体走，九项在默认窗口一屏装下。
+int detailNavRowHeight(const QFont &font) { return QFontMetrics(font).height() + 11; }
 static_assert(kRoleBroken == PresetManagePage::rowBrokenRole(),
               "rowBrokenRole() 是给外面认行用的那把钥匙，两边不许各写各的");  // i18n-ignore
+
+QPixmap presetCover(const QString &id, const QString &iconPath, int size) {
+    const QPixmap custom = VersionIcons::fileMark(iconPath, size);
+    return custom.isNull() ? VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(id), size) : custom;
+}
+
 /// 「读不回来」那一组的钥匙。它不是预设类别（类别钥匙由外面给），才用一个不可能撞上的串。
 QString brokenGroupKey() {
     return QStringLiteral("!broken");
@@ -138,15 +164,13 @@ void PresetManagePage::buildUi() {
     m_statusLabel->setWordWrap(true);
     m_statusLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_statusLabel->hide();
+    m_statusLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     outer->addWidget(m_statusLabel);
 }
 
 /// 第 0 层：搜索 + 类别 + 一棵按类别分组的树 + 底下那颗「新建预设…」。
 ///
-/// 顶上那两行和实例列表那一行同一个口径（见 `MainWindowUI` 里 `instanceFilterRow`
-/// 那一段）：搜索框 chip 高、chip 那一排挨着摆；只是预设的类别比实例多，两样分成两排
-/// （搜索框独占一行，chip 在下面一行）。树也一样：不画外框、左边不画展开三角、
-/// 行高就是实例页那一档（58）、行首图标 26。
+/// 类别筛选和搜索共用一行，窄窗时可横向滚动左侧类别。
 void PresetManagePage::buildListLayer() {
     m_listLayer = new QWidget(m_layers);
     m_listLayer->setObjectName(QStringLiteral("presetListPage"));
@@ -154,36 +178,34 @@ void PresetManagePage::buildListLayer() {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kFilterRowSpacing);
 
-    // ---- 搜索框一行、类别 chip 一行 ----
-    //
-    // 八个类别 chip 摆在同一行里会把搜索框挤得只剩几十像素（用户量的就是这一条），
-    // 所以分两排：上面一条**整幅宽**的搜索框，下面一排 chip。chip 再多也只是往右排，
-    // 不再抢搜索框的宽度。
     auto *filterBox = new QWidget(m_listLayer);
     filterBox->setObjectName(QStringLiteral("presetFilterRow"));
-    auto *filterLayout = new QVBoxLayout(filterBox);
-    filterLayout->setContentsMargins(0, 0, 0, 0);
+    auto *filterLayout = new QHBoxLayout(filterBox);
+    filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     filterLayout->setSpacing(kFilterRowSpacing);
 
-    auto *searchRow = new QWidget(filterBox);
-    auto *searchLayout = new QHBoxLayout(searchRow);
-    searchLayout->setContentsMargins(0, 0, 0, 0);
-    searchLayout->setSpacing(kFilterRowSpacing);
-    m_searchEdit = new QLineEdit(searchRow);
-    m_searchEdit->setObjectName(QStringLiteral("presetSearchEdit"));
-    m_searchEdit->setPlaceholderText(tr("搜索名称或说明"));
-    m_searchEdit->setClearButtonEnabled(true);
-    // 和实例页那个框一样高（chip 那一档）：同一栏里两页最上面那一行不该差着高度。
-    m_searchEdit->setFixedHeight(Theme::chipHeight());
-    m_searchEdit->setProperty("wtfmlChipHeight", true);
-    searchLayout->addWidget(m_searchEdit, 1);
-    filterLayout->addWidget(searchRow);
-
-    auto *chipRow = new QWidget(filterBox);
+    auto *chipScroll = new QScrollArea(filterBox);
+    chipScroll->setFrameShape(QFrame::NoFrame);
+    chipScroll->setFocusPolicy(Qt::NoFocus);
+    chipScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    chipScroll->setFixedHeight(Theme::chipHeight());
+    auto *chipRow = new QWidget;
     m_chipRow = new QHBoxLayout(chipRow);
     m_chipRow->setContentsMargins(0, 0, 0, 0);
-    m_chipRow->setSpacing(kFilterRowSpacing);
-    filterLayout->addWidget(chipRow);
+    m_chipRow->setSpacing(kCategoryChipSpacing);
+    m_chipRow->setSizeConstraint(QLayout::SetFixedSize);
+    chipScroll->setWidget(chipRow);
+    filterLayout->addWidget(chipScroll, 1);
+
+    // 横向有溢出时才给滚动条留高度，分类按钮和搜索框仍在同一水平线上。
+    auto *chipBar = chipScroll->horizontalScrollBar();
+    connect(chipBar, &QScrollBar::rangeChanged, chipScroll, [chipScroll, chipBar](int min, int max) {
+        chipScroll->setFixedHeight(Theme::chipHeight() + (max > min ? chipBar->sizeHint().height() : 0));
+    });
+
+    m_searchEdit = makeListFilterSearch(filterBox, QStringLiteral("presetSearchEdit"), tr("搜索名称或说明"));
+    fitSearchWidth(m_searchEdit, 0, m_searchEdit->maximumWidth());
+    filterLayout->addWidget(m_searchEdit, 0, Qt::AlignTop);
     layout->addWidget(filterBox);
     connect(m_searchEdit, &QLineEdit::textChanged, this,
             [this] { rebuildPresetList(QString(), true); });
@@ -204,22 +226,19 @@ void PresetManagePage::buildListLayer() {
     // 纯说明**不许**参与横向度量（折行 QLabel 报出来的 sizeHint 是"整句排成一行"的宽度）。
     m_noMatchLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_noMatchLabel->setVisible(false);
+    m_noMatchLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     layout->addWidget(m_noMatchLabel);
 
     // 一张**按类别分组**的列表：组头是类别名（粗体 + 右端箭头，和实例页 / 服务端页
     // 那两张表同一个代理），组里一行一份预设。窗格本身和实例树同一条规矩：不画外框、
-    // 左边不画展开三角（展开/收起画在行尾那个箭头上）、每行等高、开着悬停跟踪。
+    // 左边不画展开三角（展开/收起画在行尾那个箭头上），组头和预设行采用各自的行高。
     m_presetList = new QTreeWidget(m_listLayer);
     m_presetList->setObjectName(presetListName());
     m_presetList->setHeaderHidden(true);
     m_presetList->setFrameShape(QFrame::NoFrame);
     m_presetList->setRootIsDecorated(false);
-    m_presetList->setUniformRowHeights(true);
-    m_presetList->setIndentation(14);
-    // 这一份树必须设 iconSize（理由同实例树那一段）：不设就用样式给的默认值，
-    // 26 px 画出来的图标会被缩到默认那一档。
-    m_presetList->setIconSize(QSize(MainWindowUI::instanceTreeIconSize(),
-                                    MainWindowUI::instanceTreeIconSize()));
+    m_presetList->setUniformRowHeights(false);
+    m_presetList->setIndentation(0);
     m_presetList->setSelectionMode(QAbstractItemView::SingleSelection);
     m_presetList->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_presetList->setAlternatingRowColors(false);
@@ -227,15 +246,12 @@ void PresetManagePage::buildListLayer() {
     // 悬停底色要它（代理里那个 `&& hovered` 是另一半）：视图不填 `State_MouseOver`
     // 就一次都不会出现，而且不报错。
     m_presetList->setMouseTracking(true);
-    // 行高走代理的默认值（`MainWindowUI::instanceTreeRowHeight()` = 58）——和实例页那一档
-    // 逐像素一样，两页的行才看着是同一种行。
     auto *listDelegate = new InstanceGroupDelegate(m_presetList);
-    // 行尾那三颗（齿轮 / 置顶箭头 / 垃圾桶）**不挂**：这一份页面上"对一条做什么"
-    // 在细节那一层里（复制 / 设为默认 / 删除 / 上移下移），挂着的话行尾会多出三格
-    // 点下去没有去处的图标。
+    // 预设行的操作在详情页内。
     listDelegate->setInlineRowActions(false);
     m_presetList->setItemDelegate(listDelegate);
     Anim::animateExpansion(m_presetList);
+    reserveTreeScrollGap(m_presetList);
     layout->addWidget(m_presetList, 1);
     connect(m_presetList, &QTreeWidget::currentItemChanged, this,
             &PresetManagePage::onCurrentPresetChanged);
@@ -258,9 +274,9 @@ void PresetManagePage::buildListLayer() {
     m_newButton = new QPushButton(tr("新建预设…"), m_listLayer);
     m_newButton->setObjectName(newButtonName());
     m_newButton->setAutoDefault(false);
-    m_newButton->setToolTip(QCoreApplication::translate("PresetManagePage", "建一份空预设；建好之后在编辑页里填内容。"));
+    m_newButton->setToolTip(QCoreApplication::translate("PresetManagePage", "创建空预设；创建后可在编辑页填写内容。"));
     Theme::markButton(m_newButton, Theme::ButtonKind::Accent);
-    layout->addWidget(m_newButton);
+    Theme::addScrollGutterAligned(layout, m_newButton);
     connect(m_newButton, &QPushButton::clicked, this, [this] {
         emit createRequested(m_newCategoryCombo->currentData().toString());
     });
@@ -270,86 +286,93 @@ void PresetManagePage::buildListLayer() {
 
 /// 第 1 层：选中那一份的细节（内容 / 从实例提取 / 应用到实例）。
 ///
-/// 形状照搬**实例设置**那一页：顶上一行「← 返回 + 这是哪一份」，下面是左导航 + 右页表
-///（概览 / 从实例提取 / 应用到实例），主动作「应用」在左栏底下。
+/// 和实例设置共用面包屑与身份页眉，下方是左导航和右栏正文。
 void PresetManagePage::buildDetailLayer() {
     m_detailLayer = new QWidget(m_layers);
     m_detailLayer->setObjectName(QStringLiteral("presetDetailPage"));
     auto *layout = new QVBoxLayout(m_detailLayer);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(0);
 
-    // ---- 顶上那一行：回得去 + 这一份叫什么 + 右端那一颗 ----
-    auto *top = new QHBoxLayout;
-    top->setSpacing(8);
-    m_backButton = new QPushButton(tr("← 返回"), m_detailLayer);
+    const auto breadcrumb = OverlayHost::makePageBreadcrumb(m_detailLayer);
+    breadcrumb.title->setText(tr("预设详情"));
+    m_backButton = breadcrumb.back;
     m_backButton->setObjectName(QStringLiteral("presetBackButton"));
-    Theme::markButton(m_backButton, Theme::ButtonKind::Neutral);
-    m_backButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    top->addWidget(m_backButton);
-    // 这一行是"上一层的说明"，平着写（不加粗、不放大）—— 安装页顶上那句
-    // 「将基于原版 26.3 安装」也是这一档；页面上唯一的粗标题是小节卡片的那几条。
-    m_detailTitle = new QLabel(m_detailLayer);
+    Theme::addScrollGutterAligned(layout, breadcrumb.widget);
+
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(0, 16, 0, 0);
+    body->setSpacing(10);
+    layout->addLayout(body, 1);
+    const auto identity = makeDetailHeader(m_detailLayer);
+    identity.widget->setObjectName(QStringLiteral("presetDetailHeader"));
+    m_identityIcon = identity.icon;
+    m_identityIcon->setObjectName(QStringLiteral("presetDetailIcon"));
+    m_detailTitle = identity.title;
     m_detailTitle->setObjectName(QStringLiteral("presetDetailTitle"));
-    top->addWidget(m_detailTitle);
-    top->addStretch(1);
-    // 「保存」（内嵌时由控制器换成「编辑预设」）：名字框里打完字顺手回车是最常见的
-    // 动作，所以它长在名字框那一行的尾巴上。
-    m_saveDetailsButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "保存"), m_detailLayer);
+    m_presetMeta = identity.meta;
+    m_presetMeta->setObjectName(QStringLiteral("presetMetaLabel"));
+    Theme::addScrollGutterAligned(body, identity.widget);
+
+    // 单独打开时保存名称和说明。内嵌到实例管理时由详情左栏提供编辑入口。
+    m_saveDetailsButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "保存"), identity.widget);
     m_saveDetailsButton->setObjectName(saveDetailsButtonName());
     m_saveDetailsButton->setAutoDefault(false);
     Theme::markButton(m_saveDetailsButton, Theme::ButtonKind::Neutral);
-    top->addWidget(m_saveDetailsButton);
-    layout->addLayout(top);
-    connect(m_backButton, &QPushButton::clicked, this, [this] { showDetailLayer(false); });
+    identity.line->addWidget(m_saveDetailsButton);
+    connect(m_backButton, &QPushButton::clicked, this, [this] {
+        if (m_embeddedEditor) {
+            // 编辑页收起后要回到预设列表；只关编辑器会把详情层留在屏幕上，
+            // 而它右侧可能已经随着编辑器一起被收空了。
+            m_embeddedEditor->reject();
+            if (m_embeddedEditor == nullptr) showDetailLayer(false);
+            return;
+        }
+        showDetailLayer(false);
+    });
     connect(m_saveDetailsButton, &QPushButton::clicked, this, [this] {
         const QString id = currentPresetId();
         if (id.isEmpty()) return;
         emit detailsEdited(id, m_nameEdit->text(), m_descriptionEdit->text());
     });
 
-    // ---- 下面两栏：左边是**这一份自己的导航**，右边是选中的那一页 ----
-    //
-    // 和实例设置那一页同一个分工：左边一条竖着的页表 + 底下那颗主动作（实例那边是
-    // 「启动实例」，这边是「应用」），右边是当前这一页的内容，摊在页面底色上。
     auto *columns = new QHBoxLayout;
     columns->setContentsMargins(0, 0, 0, 0);
-    columns->setSpacing(18);
-    layout->addLayout(columns, 1);
+    columns->setSpacing(kColumnSpacing);
+    body->addLayout(columns, 1);
 
-    auto *navPanel = new QFrame(m_detailLayer);
-    navPanel->setObjectName(QStringLiteral("presetDetailNavPanel"));
-    markSurface(navPanel, Theme::sectionSurfaceValue());
-    navPanel->setFixedWidth(kDetailNavWidth);
-    auto *navLayout = new QVBoxLayout(navPanel);
-    navLayout->setContentsMargins(10, 10, 10, 12);
-    navLayout->setSpacing(10);
-    m_detailNav = new QListWidget(navPanel);
+    m_detailNav = new QTreeWidget(m_detailLayer);
     m_detailNav->setObjectName(QStringLiteral("presetDetailNav"));
+    m_detailNav->setHeaderHidden(true);
+    m_detailNav->setIndentation(16);
     m_detailNav->setFrameShape(QFrame::NoFrame);
-    m_detailNav->setStyleSheet(QStringLiteral("QListWidget{background:transparent;border:none;}"));
+    m_detailNav->setStyleSheet(QStringLiteral("QTreeWidget { background: transparent; }"));
+    m_detailNav->viewport()->setAutoFillBackground(false);
+    m_detailNav->setMouseTracking(true);
+    m_detailNav->setFont(Theme::textFont(m_detailNav->font(), Theme::TextRole::Body));
     m_detailNav->setSelectionMode(QAbstractItemView::SingleSelection);
     m_detailNav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_detailNav->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_detailNav->setFocusPolicy(Qt::NoFocus);
-    for (const QString &text : {QCoreApplication::translate("PresetManagePage", "概览"), QCoreApplication::translate("PresetManagePage", "从实例提取"),
-                                QCoreApplication::translate("PresetManagePage", "应用到实例")}) {
-        auto *item = new QListWidgetItem(text, m_detailNav);
-        item->setSizeHint(QSize(0, kDetailNavRowHeight));
-    }
-    m_detailNav->setCurrentRow(0);
-    navLayout->addWidget(m_detailNav, 1);
-    m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), navPanel);
+    auto *overview = detailNavItem(QCoreApplication::translate("PresetManagePage", "概览"), true);
+    overview->setData(0, kDetailPageRole, 0);
+    m_detailNav->addTopLevelItem(overview);
+    auto *transfer = detailNavItem(tr("实例操作"), true);
+    transfer->setFlags(Qt::ItemIsEnabled);
+    m_detailNav->addTopLevelItem(transfer);
+    auto *extract = detailNavItem(QCoreApplication::translate("PresetManagePage", "从实例提取"));
+    auto *apply = detailNavItem(QCoreApplication::translate("PresetManagePage", "应用到实例"));
+    extract->setData(0, kDetailPageRole, 1);
+    apply->setData(0, kDetailPageRole, 2);
+    transfer->addChildren({extract, apply});
+    transfer->setExpanded(true);
+    m_detailNav->setCurrentItem(overview);
+    m_detailNav->setFixedWidth(InstanceSettingsDialog::fittedNavigationTreeWidth(m_detailNav));
+    columns->addWidget(m_detailNav);
+    m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), identity.widget);
     m_applyButton->setObjectName(applyButtonName());
     m_applyButton->setAutoDefault(false);
     Theme::markButton(m_applyButton, Theme::ButtonKind::Primary);
-    QFont applyFont = m_applyButton->font();
-    applyFont = Theme::textFont(applyFont, Theme::TextRole::Body);  // 按钮一律正文 14 系统字（tokens-r2 §1）
-    applyFont.setWeight(QFont::Medium);
-    m_applyButton->setFont(applyFont);
-    m_applyButton->setMinimumHeight(48);
-    navLayout->addWidget(m_applyButton);
-    columns->addWidget(navPanel);
+    m_applyButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    identity.line->addWidget(m_applyButton);
 
     // 右边：三页叠着一个栈（和实例设置页右栏那一个用法相同）。
     m_detailPages = new QStackedWidget(m_detailLayer);
@@ -361,15 +384,17 @@ void PresetManagePage::buildDetailLayer() {
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         auto *body = new QWidget(scroll);
         auto *bodyLayout = new QVBoxLayout(body);
-        bodyLayout->setContentsMargins(0, 0, 0, 18);
+        bodyLayout->setContentsMargins(0, 0, Theme::contentToScrollBarGap(), 18);
         bodyLayout->setSpacing(18);
         fill(bodyLayout);
         scroll->setWidget(body);
         return scroll;
     };
     m_detailPages->addWidget(makePage([this](QVBoxLayout *body) {
-        body->addWidget(buildIdentityBlock(body->parentWidget()));
-        body->addWidget(buildPresetContentSection(body->parentWidget()));
+        m_detailOverviewLayout = body;
+        body->addWidget(buildDetailsFields(body->parentWidget()));
+        m_presetContentSection = buildPresetContentSection(body->parentWidget());
+        body->addWidget(m_presetContentSection);
         body->addStretch(1);
     }));
     m_detailPages->addWidget(makePage([this](QVBoxLayout *body) {
@@ -381,8 +406,29 @@ void PresetManagePage::buildDetailLayer() {
         body->addStretch(1);
     }));
     columns->addWidget(m_detailPages, 1);
-    connect(m_detailNav, &QListWidget::currentRowChanged, m_detailPages,
-            &QStackedWidget::setCurrentIndex);
+    connect(m_detailNav, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *item, QTreeWidgetItem *previous) {
+        if (!item) return;
+        const QVariant section = item->data(0, kEditorSectionRole);
+        const QVariant page = item->data(0, kDetailPageRole);
+        if (section.isValid()) {
+            if (m_embeddedEditor) m_embeddedEditor->selectSection(section.toInt());
+            else emit editSectionRequested(currentPresetId(), section.toInt());
+            if (m_embeddedEditor) return;
+        } else if (page.isValid()) {
+            if (m_embeddedEditor) m_embeddedEditor->reject();
+            if (!m_embeddedEditor) {
+                m_detailPages->setCurrentIndex(page.toInt());
+                return;
+            }
+        }
+        // 读取失败或用户取消离开时，左栏回到右侧仍在显示的标签。
+        const QSignalBlocker blocker(m_detailNav);
+        m_detailNav->setCurrentItem(previous);
+    });
+    connectRowActivation(m_detailNav, [](QTreeWidgetItem *item) {
+        item->setExpanded(!item->isExpanded());
+    }, [](const QTreeWidgetItem *item) { return item && item->childCount() > 0; });
     connect(m_applyButton, &QPushButton::clicked, this, [this] {
         if (!m_planCanApply || m_busy) return;
         const QString presetId = currentPresetId();
@@ -400,22 +446,68 @@ void PresetManagePage::buildDetailLayer() {
     m_layers->addWidget(m_detailLayer);
 }
 
+void PresetManagePage::enableEditorTabs() {
+    m_saveDetailsButton->hide();
+    m_nameEdit->hide();
+    m_nameEdit->parentWidget()->hide();
+    const auto titles = PresetEditorPage::sectionTitles();
+    // 概览就是原来的「预设设置」页：名称、图标、启用部分和预设内容放在同一页，
+    // 不再单列一条「预设设置」。
+    if (auto *overview = m_detailNav->topLevelItem(0)) {
+        overview->setData(0, kEditorSectionRole, 0);
+        overview->setData(0, kDetailPageRole, QVariant());
+    }
+    auto *game = detailNavItem(tr("游戏设置"), true);
+    auto *resources = detailNavItem(tr("内容管理"), true);
+    game->setFlags(Qt::ItemIsEnabled);
+    resources->setFlags(Qt::ItemIsEnabled);
+    m_detailNav->insertTopLevelItems(1, {game, resources});
+    for (int section = 1; section < titles.size(); ++section) {
+        auto *item = detailNavItem(titles.at(section));
+        item->setData(0, kEditorSectionRole, section);
+        (section < 3 ? game : resources)->addChild(item);
+    }
+    game->setExpanded(true);
+    resources->setExpanded(true);
+    m_detailNav->setFixedWidth(InstanceSettingsDialog::fittedNavigationTreeWidth(m_detailNav));
+    refreshActions();
+}
+
+void PresetManagePage::embedEditor(PresetEditorPage *editor) {
+    m_embeddedEditor = editor;
+    if (m_presetContentSection != nullptr) editor->setOverviewExtra(m_presetContentSection);
+    m_detailPages->addWidget(editor);
+    m_detailPages->setCurrentWidget(editor);
+    m_applyButton->hide();
+}
+
+void PresetManagePage::removeEmbeddedEditor() {
+    auto *editor = m_embeddedEditor;
+    m_embeddedEditor = nullptr;
+    if (m_presetContentSection != nullptr && editor != nullptr &&
+        editor->isAncestorOf(m_presetContentSection)) {
+        m_presetContentSection->setParent(m_detailPages->widget(0));
+        if (m_detailOverviewLayout != nullptr) {
+            m_detailOverviewLayout->addWidget(m_presetContentSection);
+        }
+        m_presetContentSection->show();
+    }
+    m_detailPages->removeWidget(editor);
+    const QSignalBlocker blocker(m_detailNav);
+    auto *active = m_detailNav->currentItem();
+    if (!active || !active->data(0, kDetailPageRole).isValid()) {
+        m_detailNav->setCurrentItem(m_detailNav->topLevelItem(0));
+        active = m_detailNav->currentItem();
+    }
+    m_detailPages->setCurrentIndex(active->data(0, kDetailPageRole).toInt());
+    m_applyButton->show();
+}
+
 /// 顶上那块"图标 + 名字 + 说明 + 一行小字"，和实例设置页那一排同一个位置、同一个配方：
 /// 左边一格大图标，右边一整条名字框；小字（类别 / 段数）在框下面，平着写。
-QWidget *PresetManagePage::buildIdentityBlock(QWidget *parent) {
+QWidget *PresetManagePage::buildDetailsFields(QWidget *parent) {
     auto *block = new QWidget(parent);
-    auto *layout = new QHBoxLayout(block);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
-
-    m_identityIcon = new QLabel(block);
-    m_identityIcon->setObjectName(QStringLiteral("presetDetailIcon"));
-    m_identityIcon->setFixedSize(kIdentityIconSize, kIdentityIconSize);
-    m_identityIcon->setPixmap(VersionIcons::puzzleMark(
-        kIdentityIconSize, palette().color(QPalette::WindowText)));
-    layout->addWidget(m_identityIcon, 0, Qt::AlignTop);
-
-    auto *fields = new QVBoxLayout;
+    auto *fields = new QVBoxLayout(block);
     fields->setContentsMargins(0, 0, 0, 0);
     fields->setSpacing(8);
     m_nameEdit = new QLineEdit(block);
@@ -426,13 +518,8 @@ QWidget *PresetManagePage::buildIdentityBlock(QWidget *parent) {
     m_descriptionEdit = new QLineEdit(block);
     m_descriptionEdit->setObjectName(descriptionEditName());
     m_descriptionEdit->setPlaceholderText(QCoreApplication::translate("PresetManagePage", "说明（可选）"));
-    InputSizing::longValue(m_descriptionEdit, QCoreApplication::translate("PresetManagePage", "预设说明：一两句话，长度不定"));
+    InputSizing::longValue(m_descriptionEdit, QStringLiteral("预设说明：一两句话，长度不定"));  // i18n-ignore
     fields->addWidget(m_descriptionEdit);
-    m_presetMeta = new QLabel(block);
-    m_presetMeta->setObjectName(QStringLiteral("presetMetaLabel"));
-    applyHintStyle(m_presetMeta);
-    fields->addWidget(m_presetMeta);
-    layout->addLayout(fields, 1);
 
     // Enter 也算「保存」（名字框里打完字顺手回车是最常见的动作）。
     connect(m_nameEdit, &QLineEdit::returnPressed, m_saveDetailsButton, &QPushButton::click);
@@ -450,12 +537,11 @@ QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     m_sectionList->setObjectName(sectionListName());
     m_sectionList->setSelectionMode(QAbstractItemView::NoSelection);
     m_sectionList->setFocusPolicy(Qt::NoFocus);
-    m_sectionList->setFixedHeight(kSectionListHeight);
     // 不套第二个白框、也不带自己的外框：这一份的段就摊在页面底色上
     // （实例设置页那一页的勾选组也没有白底）。
     m_sectionList->setFrameShape(QFrame::NoFrame);
     m_sectionList->setStyleSheet(QStringLiteral("QListWidget{background:transparent;border:none;}"));
-    m_sectionList->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    AutoHeight::install(m_sectionList, kSectionListHeight);  // 随段数撑开，由右侧分页那一条滚动
     card->addWidget(m_sectionList);
 
     // 这一份的增删改：**对选中那一份做什么**，所以长在这一份的页上（不是列表底下
@@ -470,13 +556,13 @@ QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     m_defaultButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "设为默认"), section);
     m_defaultButton->setObjectName(defaultButtonName());
     m_defaultButton->setAutoDefault(false);
-    m_defaultButton->setToolTip(QCoreApplication::translate("PresetManagePage", "安装实例时优先选中这一份。"));
+    m_defaultButton->setToolTip(QCoreApplication::translate("PresetManagePage", "安装实例时优先选择此项。"));
     m_deleteButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "删除"), section);
     m_deleteButton->setObjectName(deleteButtonName());
     m_deleteButton->setAutoDefault(false);
     Theme::markButton(m_deleteButton, Theme::ButtonKind::Danger);
     m_deleteButton->setToolTip(
-        QCoreApplication::translate("PresetManagePage", "连这一份的目录一起删掉，删掉的东西会进回收站，可以从那里还原。"));
+        QCoreApplication::translate("PresetManagePage", "同时删除此预设的目录；删除的内容将移至回收站，可从回收站还原。"));
     m_moveUpButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "上移"), section);
     m_moveUpButton->setObjectName(moveUpButtonName());
     m_moveUpButton->setAutoDefault(false);
@@ -545,7 +631,7 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
     QVBoxLayout *card = nullptr;
     auto *section = makePageSection(tr("从实例提取"), parent, &card);
 
-    auto *captureToggle = new QPushButton(tr("勾选要收的几样"), section);
+    auto *captureToggle = new QPushButton(tr("选择要收集的项"), section);
     captureToggle->setObjectName(QStringLiteral("presetCaptureToggle"));
     captureToggle->setCheckable(true);
     captureToggle->setAutoDefault(false);
@@ -581,7 +667,7 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
              QCoreApplication::translate("PresetManagePage", "FOV、界面缩放、语言、音量、渲染距离等。"),
              true, &m_captureOptions);
     addCheck(0, 2, QCoreApplication::translate("PresetManagePage", "标准按键"),
-             QCoreApplication::translate("PresetManagePage", "options.txt 里的 key_*。"),
+             QCoreApplication::translate("PresetManagePage", "options.txt 中的 key_*。"),
              true, &m_captureKeys);
     captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "服务器"), section), 1, 0);
     addCheck(1, 1, QCoreApplication::translate("PresetManagePage", "服务器列表"),
@@ -589,10 +675,10 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
              true, &m_captureServers);
     captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "配置文件"), section), 2, 0);
     addCheck(2, 1, QStringLiteral("config/"),
-             QCoreApplication::translate("PresetManagePage", "整份按「缺了才拷」落下去，不会盖掉目标上已经有的同名项。"),
+             QCoreApplication::translate("PresetManagePage", "按「仅在缺失时复制」部署，不覆盖目标已有同名项。"),
              true, &m_captureConfig);
     addCheck(2, 2, QStringLiteral("defaultconfigs/"),
-             QCoreApplication::translate("PresetManagePage", "新实例第一次启动时模组会照它生成配置。"), false,
+             QCoreApplication::translate("PresetManagePage", "新实例首次启动时，模组会据此生成配置。"), false,
              &m_captureDefaultConfigs);
     captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "资源包 / 光影"), section), 3, 0);
     addCheck(3, 1, QCoreApplication::translate("PresetManagePage", "资源包"),
@@ -602,14 +688,14 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
              QCoreApplication::translate("PresetManagePage", "shaderpacks/。文件通常较大，默认排除。"), false, &m_captureShaderPacks);
     captureGrid->addWidget(new QLabel(QStringLiteral("MaLiLib"), section), 4, 0);
     addCheck(4, 1, QCoreApplication::translate("PresetManagePage", "热键"),
-             QCoreApplication::translate("PresetManagePage", "按结构认这一族，一个模组一段；默认只收绑好的热键。"),
+             QCoreApplication::translate("PresetManagePage", "按结构识别此类配置，每个模组一段；默认仅收集已绑定的热键。"),
              true, &m_captureMalilib);
-    addCheck(4, 2, QCoreApplication::translate("PresetManagePage", "连值一起收"),
+    addCheck(4, 2, QCoreApplication::translate("PresetManagePage", "同时收集值"),
              QCoreApplication::translate("PresetManagePage", "包含开关和其他设置。"),
              false, &m_captureMalilibValues);
     captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "数据包"), section), 5, 0);
     addCheck(5, 1, QCoreApplication::translate("PresetManagePage", "存档数据包"),
-             QCoreApplication::translate("PresetManagePage", "saves/<世界>/datapacks/；目标实例没有该存档时先记为「待应用」。"),
+             QCoreApplication::translate("PresetManagePage", "saves/<世界>/datapacks/；目标实例无该存档时先记为「待应用」。"),
              false, &m_captureDataPacks);
     captureGrid->setColumnStretch(3, 1);
     captureLayout->addLayout(captureGrid);
@@ -736,7 +822,7 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     m_planList->setObjectName(planListName());
     m_planList->setSelectionMode(QAbstractItemView::NoSelection);
     m_planList->setFocusPolicy(Qt::NoFocus);
-    m_planList->setFixedHeight(kPlanListHeight);
+    AutoHeight::install(m_planList, kPlanListHeight);  // 下限给加载态留位置
     card->addWidget(m_planList);
 
     m_planHint = new QLabel(section);
@@ -771,19 +857,33 @@ void PresetManagePage::showDetailLayer(bool detail) {
             name = item != nullptr ? item->text(0) : QString();
         }
         m_detailTitle->setText(name);
-        // 顶上那颗图标跟着这一份走（没有自带图标就是拼图，和列表行首同一套判据）。
         if (m_identityIcon != nullptr) {
-            QPixmap pixmap(iconPath);
-            if (pixmap.isNull()) {
-                pixmap = VersionIcons::puzzleMark(
-                    kIdentityIconSize, palette().color(QPalette::WindowText));
-            }
-            m_identityIcon->setPixmap(pixmap.scaled(kIdentityIconSize, kIdentityIconSize,
-                                                    Qt::KeepAspectRatio,
-                                                    Qt::SmoothTransformation));
+            m_identityIcon->setPixmap(presetCover(id, iconPath, m_identityIcon->width()));
         }
     }
-    m_layers->setCurrentWidget(detail ? m_detailLayer : m_listLayer);
+    auto *next = detail ? m_detailLayer : m_listLayer;
+    if (next == m_layers->currentWidget()) return;
+    emit detailVisibilityChanged(detail);
+    m_layers->setCurrentWidget(next);
+    if (detail) requestOverviewEditor();
+}
+
+void PresetManagePage::requestOverviewEditor() {
+    const QString id = m_currentId;
+    const auto ready = [this, id] {
+        if (m_layers->currentWidget() != m_detailLayer || m_embeddedEditor ||
+            !m_detailsAvailable || id.isEmpty() || id != m_currentId || id != currentPresetId()) {
+            return false;
+        }
+        const auto *current = m_detailNav->currentItem();
+        return current && current == m_detailNav->topLevelItem(0) &&
+               current->data(0, kEditorSectionRole).isValid();
+    };
+    if (!ready()) return;
+    // 等详情页先排版，再建概览编辑器。列表预读时仍允许切换选中的预设。
+    QTimer::singleShot(0, this, [this, id, ready] {
+        if (ready()) emit editSectionRequested(id, 0);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -825,17 +925,11 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
         if (!ordered.contains(key)) ordered.append(key);
     }
 
-    // 行首那一格图标：这一份自带图标就用它，没有就用拼图（和文件页里"这一份是资源"
-    // 同一个记号，见 VersionIcons::puzzleMark 那段）。实例页每行都有图标，
-    // 这一页要是空着，两张列表一眼就不像同一张表。
-    const QIcon fallbackIcon(VersionIcons::puzzleMark(
-        MainWindowUI::instanceTreeIconSize(),
-        m_presetList->palette().color(QPalette::WindowText)));
-
-    auto makeGroup = [this](const QString &text) {        auto *group = new QTreeWidgetItem(m_presetList);
+    auto makeGroup = [this](const QString &key, const QString &text) {
+        auto *group = new QTreeWidgetItem(m_presetList);
         group->setText(0, text);
-        // 组头这一格是 `InstanceGroupDelegate` 认"这是组"的判据（和实例页同一把钥匙）。
-        group->setData(0, MainWindowUI::groupIdRole(), text);
+        // 筛选与默认项按类别键查找，组名可以随界面语言变化。
+        group->setData(0, MainWindowUI::groupIdRole(), key);
         group->setFlags(Qt::ItemIsEnabled);
         group->setFirstColumnSpanned(true);
         return group;
@@ -847,12 +941,12 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
             text = buckets.value(key).first()->categoryText;
         }
         if (text.isEmpty()) text = key;
-        auto *group = makeGroup(text);
+        auto *group = makeGroup(key, text);
         for (const PresetItem *preset : buckets.value(key)) {
             auto *item = new QTreeWidgetItem(group);
             QString label = preset->name;
             if (preset->isDefault) {
-                label += QCoreApplication::translate("PresetManagePage", "（默认）");
+                label = QCoreApplication::translate("PresetManagePage", "%1（默认）").arg(label);
             }
             item->setText(0, label);
             item->setData(0, kRoleId, preset->id);
@@ -860,10 +954,8 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
             item->setData(0, kRoleDefault, preset->isDefault);
             item->setData(0, kRoleSearchText,
                           preset->name + QLatin1Char(' ') + preset->description);
-            QIcon rowIcon;
-            if (!preset->iconPath.isEmpty()) rowIcon = QIcon(preset->iconPath);
-            if (rowIcon.isNull()) rowIcon = fallbackIcon;
-            item->setIcon(0, rowIcon);
+            item->setData(0, ListRowDelegate::CoverRole, QIcon(presetCover(preset->id, preset->iconPath, 48)));
+            item->setData(0, ListRowDelegate::MetaRole, preset->categoryText.isEmpty() ? text : preset->categoryText);
             QString tip = preset->description;
             if (!preset->categoryText.isEmpty()) {
                 if (!tip.isEmpty()) tip += QLatin1Char('\n');
@@ -883,10 +975,7 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
     // 这一组**不跟着搜索走**（它们没有可信的名字可比），和原先"在全部那一档里一直露着"
     // 是同一条规矩。
     if (!m_broken.isEmpty()) {
-        auto *group = makeGroup(tr("无法读取"));
-        // 这一组的钥匙要**真的**写成 `brokenGroupKey()`：下面按搜索藏行时靠它把这一组
-        // 摘出去（组里那几行没有可比的名字，跟着搜索一起消失才是撒谎）。
-        group->setData(0, MainWindowUI::groupIdRole(), brokenGroupKey());
+        auto *group = makeGroup(brokenGroupKey(), tr("无法读取"));
         for (const BrokenItem &one : m_broken) {
             auto *item = new QTreeWidgetItem(group);
             QString name = one.id;
@@ -956,8 +1045,8 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
                 if (!group->child(i)->isHidden()) ++visibleRows;
             }
         }
-        m_noMatchLabel->setText(m_presets.isEmpty() ? tr("还没有预设")
-                                                    : tr("没有符合筛选条件的预设"));
+        m_noMatchLabel->setText(m_presets.isEmpty() ? tr("暂无预设")
+                                                    : tr("无符合筛选条件的预设"));
         m_noMatchLabel->setVisible(visibleRows == 0);
     }
 
@@ -1015,8 +1104,7 @@ void PresetManagePage::setCategories(const QList<CategoryOption> &categories) {
         }
     }
 
-    // 类别 chip：亮着的永远是**一颗**（空钥匙 = 「全部」）。摆在搜索框右边、和实例页
-    // 那一排 chip 同一个位置。
+    // 类别 chip 摆在搜索框左边。空钥匙对应「全部」。
     rebuildCategoryChips();
 
     // 组名换了（或者第一次来）⇒ 组头跟着换一遍。没数据时什么都不用建。
@@ -1146,7 +1234,10 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
     m_currentId = id;
     LoadingState::finish(m_sectionList);
     m_nameEdit->setText(name);
+    m_nameEdit->setCursorPosition(0);
     m_descriptionEdit->setText(description);
+    m_descriptionEdit->setCursorPosition(0);
+    m_nameEdit->parentWidget()->setVisible(!m_nameEdit->isHidden() || !description.isEmpty());
     // 细节那一层顶上的标题就是这一份的名字（外面改了名之后这一发跟着换）。
     if (m_detailTitle != nullptr) {
         m_detailTitle->setText(name);
@@ -1171,7 +1262,7 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
                                .arg(title, section.modeText)
                                .arg(section.itemCount);
             if (!section.summary.isEmpty()) {
-                text += QCoreApplication::translate("PresetManagePage", "（%1）").arg(section.summary);
+                text = QCoreApplication::translate("PresetManagePage", "%1（%2）").arg(text, section.summary);
             }
             auto *item = new QListWidgetItem(text, m_sectionList);
             item->setToolTip(QCoreApplication::translate("PresetManagePage", "%1（%2）").arg(title, section.kindText));
@@ -1179,6 +1270,7 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
     }
     clearPlan();
     refreshActions();
+    requestOverviewEditor();
 }
 
 void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem> &instances,
@@ -1190,7 +1282,7 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
     for (const InstanceItem &instance : instances) {
         QString text = instance.name;
         if (instance.running) {
-            text += QCoreApplication::translate("PresetManagePage", "（正在运行）");
+            text = QCoreApplication::translate("PresetManagePage", "%1（正在运行）").arg(text);
         }
         combo->addItem(text, instance.id);
         if (instance.id == keep) {
@@ -1203,6 +1295,10 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
     if (selectRow >= 0) {
         combo->setCurrentIndex(selectRow);
     }
+}
+
+QString PresetManagePage::captureInstanceId() const {
+    return comboInstanceId(m_captureInstanceCombo);
 }
 
 void PresetManagePage::setInstances(const QList<InstanceItem> &instances,
@@ -1222,7 +1318,7 @@ void PresetManagePage::setPlanLoading(bool loading) {
     clearPlan();
     m_previewButton->setText(loading ? tr("取消预览") : tr("预览计划"));
     m_previewButton->setToolTip(loading ? tr("取消本次预览，不会修改实例。")
-        : tr("预览会改动的段落与条目，这一步不写文件。"));
+        : tr("预览将改动的段落与条目；此步骤不写入文件。"));
     // 计划那一格还空着：整格盖加载态（和上面预设详情同一个组件），底下那行提示不再写状态字。
     if (loading) LoadingState::begin(m_planList, tr("正在读取实例并生成计划…"));
     else LoadingState::finish(m_planList);
@@ -1266,7 +1362,7 @@ void PresetManagePage::showPlan(const PlanView &plan) {
     } else if (plan.needsConfirm) {
         hint = QCoreApplication::translate("PresetManagePage", "预设包含覆盖操作。选择「应用」后需要再次确认。");
     } else if (!plan.canApply) {
-        hint = QCoreApplication::translate("PresetManagePage", "本次没有可应用的内容。");
+        hint = QCoreApplication::translate("PresetManagePage", "本次无可应用的内容。");
     }
     m_planHint->setText(hint);
     m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
@@ -1309,10 +1405,10 @@ void PresetManagePage::showApplyResult(const ApplyView &result) {
         auto *item = new QListWidgetItem(QCoreApplication::translate("PresetManagePage", "备份：%1").arg(result.backupDir),
                                          m_planList);
         item->setFlags(Qt::NoItemFlags);
-        item->setToolTip(QCoreApplication::translate("PresetManagePage", "还原时把这一份里的文件按原路径拷回实例目录。"));
+        item->setToolTip(QCoreApplication::translate("PresetManagePage", "还原时将此预设中的文件按原路径复制回实例目录。"));
     }
     m_planHint->setText(result.ok ? QCoreApplication::translate("PresetManagePage", "应用完成。")
-                                  : QCoreApplication::translate("PresetManagePage", "应用没有全部完成，看上面哪一段没做成。"));
+                                  : QCoreApplication::translate("PresetManagePage", "应用未全部完成，请查看上方未完成的段。"));
     m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
     refreshActions();
 }
@@ -1343,6 +1439,7 @@ void PresetManagePage::showPresetLoading(const QString &id) {
     m_currentId = id;
     m_nameEdit->clear();
     m_descriptionEdit->clear();
+    if (m_nameEdit->isHidden()) m_nameEdit->parentWidget()->hide();
     m_sectionList->clear();
     m_presetMeta->clear();  // 读取中只看正中那一个加载态，这行不再重复一遍
     LoadingState::begin(m_sectionList, tr("正在读取预设…"));
@@ -1413,7 +1510,13 @@ void PresetManagePage::refreshActions() {
     m_defaultButton->setToolTip(defaultAppliesToSelection() || !valid
                                     ? QString()
                                     : QCoreApplication::translate("PresetManagePage", "综合预设和旧版混合预设不设默认：默认只对四类预设生效。"));
-    m_saveDetailsButton->setEnabled(editable);
+    m_saveDetailsButton->setEnabled(editable && !m_saveDetailsButton->isHidden());
+    for (QTreeWidgetItemIterator it(m_detailNav); *it; ++it) {
+        auto *item = *it;
+        if (item->data(0, kEditorSectionRole).isValid()) {
+            item->setFlags(editable ? Qt::ItemIsEnabled | Qt::ItemIsSelectable : Qt::NoItemFlags);
+        }
+    }
     m_nameEdit->setEnabled(editable);
     m_descriptionEdit->setEnabled(editable);
 
@@ -1559,17 +1662,12 @@ bool PresetManagePage::defaultAppliesToSelection() const {
     if (item == nullptr || item->parent() == nullptr || itemIsBroken(item) || itemIsGroup(item)) {
         return false;
     }
-    // 行所在的组头**存的是组名，不是钥匙**（`groupIdRole()` 那一格是 `InstanceGroupDelegate`
-    // 认"这是组"用的，见 `rebuildPresetList()` 的 `makeGroup()`）—— 所以按 `m_groupText`
-    // 反过来对：哪一项组名跟它一样、又不是筛选专用的，就是它的类别。
-    // "是不是四类"这一层**不认识**，只认灌进来的选项：`filterOnly = false` 的那几项才是
-    // 能新建的四类（「全部 / 旧版 / 综合预设 / 草稿」都标着 `filterOnly`）。
-    const QString groupText = item->parent()->data(0, MainWindowUI::groupIdRole()).toString();
+    const QString groupKey = item->parent()->data(0, MainWindowUI::groupIdRole()).toString();
     for (const CategoryOption &option : m_categoryOptions) {
         if (option.filterOnly || option.key.isEmpty()) {
             continue;
         }
-        if (m_groupText.value(option.key) == groupText) {
+        if (option.key == groupKey) {
             return true;
         }
     }

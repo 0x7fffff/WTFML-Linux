@@ -158,15 +158,18 @@ inline AccountSkinDialog *accountFixture(MainWindow &w, const QString &current, 
     return dialog;
 }
 
-/// 打开账号页，450 ms 之后（页面自己那发刷新跑完）摆演示数据，再过 250 ms 跑 after。
+/// 打开账号页，450 ms 之后（页面自己那发刷新跑完）摆演示数据并跑 after。
+/// after 不再另挂 250 ms 的定时器：机器卡的时候 450 ms 那发和 run() 里 1000 ms 的截图同时到期，
+/// 截图会抢在 after 和布局之前（选中没生效、「添加账号」压在最后一行上）。这里在同一发里把事件跑完。
 inline QWidget *accountPage(MainWindow &w, const QString &current, std::function<void(AccountSkinDialog *)> after = {},
                             bool reloginDemo = false) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
     QMetaObject::invokeMethod(&w, "onAccountSkinButtonClicked", Qt::QueuedConnection);
     QTimer::singleShot(450, &w, [&w, current, after, reloginDemo] {
         if (auto *dialog = accountFixture(w, current, reloginDemo)) {
-            // 列表高度变了要等一轮布局，菜单按按钮位置弹，晚一点再点。
-            if (after) QTimer::singleShot(250, dialog, [dialog, after] { after(dialog); });
+            QCoreApplication::processEvents();  // 列表高度变了要先走完一轮布局，菜单按按钮位置弹
+            if (after) after(dialog);
+            QCoreApplication::processEvents();
         }
     });
     return &w;
@@ -210,6 +213,7 @@ inline QWidget *gameLog(const QString &text, bool filterEmpty) {
 inline QWidget *worldPage(MainWindow &w, bool open, bool confirm) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
     auto *host = new QDialog;
+    host->setProperty("wtfmlSelfScrollingPage", true);
     auto *layout = new QVBoxLayout(host);
     layout->setContentsMargins(0, 0, 0, 0);
     auto *page = new WorldSettingsPage(host);
@@ -239,9 +243,9 @@ inline QWidget *worldPage(MainWindow &w, bool open, bool confirm) {
     w.ui()->overlay()->setPageTitle(page->breadcrumbTitle());
     if (confirm) {
         QTimer::singleShot(200, &w, [&w] {
-            InlineMessage::ask(w.ui()->overlay(), MessageKind::Question, QStringLiteral("改动存档文件"),
+            InlineMessage::ask(w.ui()->overlay(), MessageKind::Question, QStringLiteral("修改存档文件"),
                                QStringLiteral("将直接修改“New World”的存档名称、游戏模式、难度及规则。建议先备份存档信息。"),
-                               {QStringLiteral("取消"), QStringLiteral("先创建备份"), QStringLiteral("继续修改")},
+                               {QStringLiteral("取消"), QStringLiteral("创建备份"), QStringLiteral("继续修改")},
                                1, 2, false, QStringLiteral("备份当前 level.dat，不修改存档。"));
         });
     }
@@ -355,7 +359,7 @@ inline QList<Shot> shots() {
             return prompt(w, [](OverlayHost *host) {
                 InlineMessage::question(host, QStringLiteral("改过还没保存"),
                     QStringLiteral("这个文件刚才改的地方还没写到盘上，离开就会丢掉这些改动。\n\n要丢掉吗？"),
-                    QStringLiteral("丢掉改动"), QStringLiteral("留在这儿"), false);
+                    QStringLiteral("放弃更改"), QStringLiteral("留在这儿"), false);
             });
         }});
         if (dark) {

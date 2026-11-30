@@ -6,6 +6,8 @@
 #include "ServerSettingsPage.hpp"
 
 #include <QComboBox>
+#include <QFileDialog>
+#include <QFormLayout>
 #include <QFont>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -18,8 +20,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTextCursor>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -33,6 +38,7 @@
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
 #include "VersionTreeDelegate.hpp"
+#include "WorldSettingsPage.hpp"
 
 namespace {
 
@@ -42,6 +48,9 @@ constexpr int kFieldLabelWidth = 132;
 /// 表单那一行的**控件**占多宽（开关那档除外，它按 `ToggleSwitch::sizeHint()`）。
 /// 钉死是为了让右边那列小字**对成一竖** —— 每行控件的宽度不一样的话，小字的起点会一行一个样。
 constexpr int kFieldEditorWidth = 200;
+/// 覆盖层下页眉顶部留白与两栏间距（与实例设置共用第 3 档参数）。
+constexpr int kOuterTopMargin = 4;
+constexpr int kColumnSpacing = 20;
 
 /// 一行小字（说明 / 状态）。全仓"比正文浅一档"的取法只有这一种（从自己的调色板算，
 /// 不写死颜色）—— 和 `NewServerPage.cpp` / `ServerConsolePage.cpp` 那两个是同一套做法。
@@ -123,45 +132,66 @@ QString motdPreviewHtml(const QString &raw) {
     return html;
 }
 
-/// 往右栏那一叠里加一页。**每一页都活在一层滚动区里**（和实例设置那几页同一个形状）：
-/// 内容比视口高的时候自己能滚；换页动画抬的是视口（见构造末尾那条 `currentChanged`）。
-///
-/// @param objectName 里面那一页的名字（没名字就传空串 —— 表里一页一张，名字只能是噪音）。
-/// @return 那一页自己的竖排布局（往它里面加东西）。
+/// 往右栏那一叠里加一页表单页（套一层 GutterScrollArea，供概览/启动/常用/迁移/升级滚动）。
 QVBoxLayout *addSectionPage(QStackedWidget *stack, const QString &objectName) {
     auto *scroll = new Theme::GutterScrollArea(stack);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *page = new QWidget(scroll);
     if (!objectName.isEmpty()) {
         page->setObjectName(objectName);
     }
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, Theme::contentToScrollBarGap(), 0);
     layout->setSpacing(10);
     scroll->setWidget(page);
     stack->addWidget(scroll);
     return layout;
 }
 
+/// 往右栏那一叠里加一页视口型页面（不套外层 GutterScrollArea，供列表/树/编辑器/日志独占滚动条）。
+QVBoxLayout *addViewportSectionPage(QStackedWidget *stack, const QString &objectName) {
+    auto *page = new QWidget(stack);
+    if (!objectName.isEmpty()) {
+        page->setObjectName(objectName);
+    }
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+    stack->addWidget(page);
+    return layout;
+}
+
 }  // namespace
 
 ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
+    setProperty("wtfmlSelfScrollingPage", true);
     setObjectName(MainWindowUI::serverSettingsPageName());
     setWindowTitle(windowTitle());
     // 只影响"单独拿出来用"（验证工程那几处）：嵌进覆盖层时这一页拿的是内容区的整幅宽。
     resize(880, 620);
 
     auto *box = new QVBoxLayout(this);
-    box->setContentsMargins(12, 12, 12, 12);
+    box->setContentsMargins(0, kOuterTopMargin, 0, 12);
     box->setSpacing(10);
 
     // ---------- 顶上：哪一个服务端 + 它现在什么状态 ----------
     {
+        // 和实例设置同一套页眉：图标 + 名称 + 一行元信息，右侧状态与动作。
         auto *row = new QWidget(this);
         auto *layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(8);
+        layout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+        layout->setSpacing(10);
+        m_headerIcon = new QLabel(row);
+        m_headerIcon->setObjectName(QStringLiteral("serverHeaderIcon"));
+        m_headerIcon->setFixedSize(48, 48);
+        m_headerIcon->setAlignment(Qt::AlignCenter);
+        m_headerIcon->setScaledContents(true);
+        layout->addWidget(m_headerIcon, 0, Qt::AlignVCenter);
+        auto *titleColumn = new QVBoxLayout;
+        titleColumn->setContentsMargins(0, 0, 0, 0);
+        titleColumn->setSpacing(2);
         m_titleLabel = new QLabel(row);
         m_titleLabel->setObjectName(MainWindowUI::serverSettingsTitleName());
         QFont titleFont = m_titleLabel->font();
@@ -170,15 +200,34 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_titleLabel->setFont(titleFont);
         // 名字可能很长（用户起的）：不许它把状态那半截挤出去。
         m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        layout->addWidget(m_titleLabel, 1);
+        titleColumn->addWidget(m_titleLabel);
+        m_headerMeta = makeMutedLabel(row, QStringLiteral("serverHeaderMeta"));
+        m_headerMeta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_headerMeta->hide();
+        titleColumn->addWidget(m_headerMeta);
+        layout->addLayout(titleColumn, 1);
         m_statusLabel = makeMutedLabel(row, MainWindowUI::serverSettingsStatusName());
-        layout->addWidget(m_statusLabel, 0);
+        layout->addWidget(m_statusLabel);
+        auto addAction = [&](const QString &label, Theme::ButtonKind kind, auto signal) {
+            auto *button = new QPushButton(label, row);
+            Theme::markButton(button, kind);
+            connect(button, &QPushButton::clicked, this, signal);
+            layout->addWidget(button);
+            return button;
+        };
+        addAction(tr("打开目录"), Theme::ButtonKind::Neutral, &ServerSettingsPage::openDirectoryRequested);
+        m_consoleButton = addAction(tr("控制台"), Theme::ButtonKind::Neutral, &ServerSettingsPage::consoleRequested);
+        m_startButton = addAction(tr("启动服务端"), Theme::ButtonKind::Primary, [this] {
+            if (m_running) emit stopRequested();
+            else emit startRequested();
+        });
+        m_startButton->setObjectName(QStringLiteral("serverSettingsStart"));
         box->addWidget(row);
     }
 
     // ---------- 两栏：左栏四页 + 右栏一个堆叠页 ----------
     auto *columns = new QHBoxLayout;
-    columns->setSpacing(12);
+    columns->setSpacing(kColumnSpacing);
 
     m_sectionList = new QTreeWidget(this);
     m_sectionList->setObjectName(MainWindowUI::serverSettingsSectionListName());
@@ -196,37 +245,56 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     QFont navFont = m_sectionList->font();
     navFont = Theme::textFont(navFont, Theme::TextRole::Body);
     m_sectionList->setFont(navFont);
-    for (int i = 0; i < MainWindowUI::serverSettingsSectionCount(); ++i) {
-        auto *item = new QTreeWidgetItem(m_sectionList, {MainWindowUI::serverSettingsSectionTitle(i)});
-        item->setData(0, Qt::UserRole, i);
-        if (i == static_cast<int>(Section::Players)) {
-            for (int j = 0; j < MainWindowUI::serverSettingsPlayerListCount(); ++j) {
-                auto *child = new QTreeWidgetItem(item, {MainWindowUI::serverSettingsPlayerListTitle(j)});
-                child->setData(0, Qt::UserRole, i);
-                child->setData(0, Qt::UserRole + 1, j);
-            }
-        } else if (i == static_cast<int>(Section::Content)) {
-            for (int j = 0; j < MainWindowUI::serverSettingsContentKindCount(); ++j) {
-                auto *child = new QTreeWidgetItem(item, {MainWindowUI::serverSettingsContentKindTitle(j)});
-                child->setData(0, Qt::UserRole, i);
-                child->setData(0, Qt::UserRole + 1, j);
-            }
-        }
-        item->setSizeHint(0, QSize(0, item->childCount() > 0 ? 32 : 36));
-        for (int j = 0; j < item->childCount(); ++j)
-            item->child(j)->setSizeHint(0, QSize(0, 36));
+    const int navRowHeight = qMax(30, QFontMetrics(navFont).height() + 10);
+    m_sectionList->setProperty("wtfmlMinRowHeight", navRowHeight);
+    auto addEntry = [&](QTreeWidgetItem *parentItem, const QString &title, Section section, int kind = -1) {
+        auto *item = parentItem ? new QTreeWidgetItem(parentItem, {title})
+                                : new QTreeWidgetItem(m_sectionList, {title});
+        item->setData(0, Qt::UserRole, static_cast<int>(section));
+        item->setSizeHint(0, QSize(0, navRowHeight));
+        QFont font = navFont;
+        font.setBold(parentItem == nullptr);
+        item->setFont(0, font);
+        if (section == Section::Count) item->setFlags(Qt::ItemIsEnabled);
+        else if (kind >= 0) {
+            item->setData(0, Qt::UserRole + 1, kind);
+            m_contentSections.insert(kind, item);
+        } else m_sections.insert(static_cast<int>(section), item);
+        return item;
+    };
+    addEntry(nullptr, tr("概览"), Section::Overview);
+    addEntry(nullptr, tr("启动设置"), Section::Launch);
+    addEntry(nullptr, tr("常用设置"), Section::Common);
+    auto *worlds = addEntry(nullptr, tr("世界与玩家"), Section::Count);
+    addEntry(worlds, tr("世界"), Section::Backups);
+    addEntry(worlds, tr("玩家"), Section::Players);
+    auto *content = addEntry(nullptr, tr("内容管理"), Section::Count);
+    for (const int index : {1, 2, 0}) {
+        addEntry(content, MainWindowUI::serverSettingsContentKindTitle(index), Section::Content, index);
     }
+    auto *maintenance = addEntry(nullptr, tr("维护"), Section::Count);
+    addEntry(maintenance, tr("诊断与补全"), Section::Check);
+    addEntry(maintenance, tr("日志"), Section::Logs);
+    addEntry(maintenance, tr("原始文本"), Section::RawText);
+    addEntry(maintenance, tr("迁移"), Section::Migration);
+    addEntry(maintenance, tr("升级"), Section::Upgrade);
+    worlds->setExpanded(true);
+    content->setExpanded(true);
+    maintenance->setExpanded(false);
+    const int navWidth = InstanceSettingsDialog::fittedNavigationTreeWidth(m_sectionList);
+    m_sectionList->setFixedWidth(navWidth);
     {
         auto *column = new QWidget(this);
         auto *layout = new QVBoxLayout(column);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
         layout->addWidget(m_sectionList);
-        column->setFixedWidth(InstanceSettingsDialog::navigationTreeWidth());
+        column->setFixedWidth(navWidth);
         columns->addWidget(column);
     }
 
     m_stack = new QStackedWidget(this);
+    m_stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_stack->setObjectName(MainWindowUI::serverSettingsStackName());
     columns->addWidget(m_stack, 1);
     // 换页动效不用接：`QStackedWidget` 换页默认就有 `pageAppear()`（`ui/DesignDefaults.hpp`）。
@@ -243,10 +311,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
 
     // ---------- ② 原始文本 ----------
     {
-        auto *layout = addSectionPage(m_stack, QString());
+        auto *layout = addViewportSectionPage(m_stack, QString());
         m_rawNote = makeNoteLabel(nullptr, MainWindowUI::serverSettingsRawNoteText());
         m_rawNote->setObjectName(MainWindowUI::serverSettingsRawNoteName());
-        layout->addWidget(m_rawNote);
+        Theme::addScrollGutterAligned(layout, m_rawNote);
 
         m_rawEdit = new QPlainTextEdit();
         m_rawEdit->setObjectName(MainWindowUI::serverSettingsRawEditName());
@@ -266,6 +334,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             refreshSaveBar();
             emit edited();
         });
+        Theme::applyViewportScrollGutter(m_rawEdit);
         layout->addWidget(m_rawEdit, 1);
     }
 
@@ -275,10 +344,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     // 四颗按钮（加 / 启用禁用 / 打开文件夹 / 刷新）。**这一页不碰盘**：列目录、改名、拷
     // 文件全在 `MainWindow`（`ui/` 不许 include `src/`，判据在 `ServerContent` 那一层）。
     {
-        auto *layout = addSectionPage(m_stack, QString());
+        auto *layout = addViewportSectionPage(m_stack, QString());
         m_contentNote = makeNoteLabel(nullptr, QString());
         m_contentNote->setObjectName(MainWindowUI::serverSettingsContentNoteName());
-        layout->addWidget(m_contentNote);
+        Theme::addScrollGutterAligned(layout, m_contentNote);
 
         m_contentTree = new QTreeWidget();
         m_contentTree->setObjectName(MainWindowUI::serverSettingsContentTreeName());
@@ -294,6 +363,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_contentTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
         connect(m_contentTree, &QTreeWidget::currentItemChanged, this,
                 [this](QTreeWidgetItem *, QTreeWidgetItem *) { refreshContentActions(); });
+        Theme::applyViewportScrollGutter(m_contentTree);
         layout->addWidget(m_contentTree, 1);
 
         {
@@ -344,16 +414,46 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             connect(m_contentRefreshButton, &QPushButton::clicked, this,
                     &ServerSettingsPage::contentRefreshRequested);
             rowLayout->addWidget(m_contentRefreshButton);
-            layout->addWidget(row);
+            Theme::addScrollGutterAligned(layout, row);
         }
     }
 
     // ---------- ④ 世界备份 ----------
     {
-        auto *layout = addSectionPage(m_stack, QString());
+        auto *layout = addViewportSectionPage(m_stack, QString());
+        auto *tools = new QHBoxLayout;
+        tools->addStretch();
+        m_worldSelector = new QComboBox;
+        m_worldSelector->setObjectName(QStringLiteral("serverSettingsWorldSelector"));
+        m_worldSelector->setAccessibleName(tr("世界"));
+        tools->addWidget(m_worldSelector);
+        m_activateWorld = new QPushButton(tr("设为启动世界"));
+        m_activateWorld->setObjectName(QStringLiteral("serverSettingsActivateWorld"));
+        tools->addWidget(m_activateWorld);
+        connect(m_worldSelector, &QComboBox::currentIndexChanged, this, [this] {
+            refreshSectionActions();
+            emit worldChanged();
+        });
+        connect(m_activateWorld, &QPushButton::clicked, this, &ServerSettingsPage::activateWorldRequested);
+        Theme::addScrollGutterAligned(layout, tools);
+        auto *tabs = new QTabWidget;
+        m_worldEditor = new WorldSettingsPage;
+        m_worldEditor->renameButton()->hide();
+        m_worldEditor->deleteButton()->hide();
+        tabs->addTab(m_worldEditor, tr("编辑存档"));
+        auto *backupPage = new QWidget;
+        auto *backupLayout = new QVBoxLayout(backupPage);
+        backupLayout->setContentsMargins(0, 8, 0, 0);
+        tabs->addTab(backupPage, tr("备份"));
+        tabs->setDocumentMode(true);
+        layout->addWidget(tabs, 1);
+        connect(m_worldEditor, &WorldSettingsPage::fullBackupRequested, this, &ServerSettingsPage::backupNowRequested);
+        connect(m_worldEditor, &WorldSettingsPage::openBackupFolderRequested, this,
+                &ServerSettingsPage::openBackupFolderRequested);
+        connect(m_worldEditor, &WorldSettingsPage::restoreBackupRequested, tabs, [tabs] { tabs->setCurrentIndex(1); });
         m_backupNote = makeNoteLabel(nullptr, QString());
         m_backupNote->setObjectName(MainWindowUI::serverSettingsBackupNoteName());
-        layout->addWidget(m_backupNote);
+        Theme::addScrollGutterAligned(backupLayout, m_backupNote);
 
         m_backupList = new QTreeWidget();
         m_backupList->setObjectName(MainWindowUI::serverSettingsBackupListName());
@@ -371,11 +471,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 [this](QTreeWidgetItem *, QTreeWidgetItem *) { refreshBackupActions(); });
         connect(m_backupList, &QTreeWidget::itemDoubleClicked, this,
                 [this](QTreeWidgetItem *item, int) {
-                    if (m_editable && item != nullptr) {
+                    if (m_editable && !m_splitWorldBackup && item != nullptr) {
                         emit restoreBackupRequested(item->data(0, Qt::UserRole).toString());
                     }
                 });
-        layout->addWidget(m_backupList, 1);
+        Theme::applyViewportScrollGutter(m_backupList);
+        backupLayout->addWidget(m_backupList, 1);
 
         auto *row = new QWidget();
         auto *rowLayout = new QHBoxLayout(row);
@@ -426,7 +527,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             }
         });
         rowLayout->addWidget(m_restoreButton);
-        layout->addWidget(row);
+        Theme::addScrollGutterAligned(backupLayout, row);
     }
 
     // ---------- ⑤ 玩家名单 ----------
@@ -436,10 +537,24 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     // JSON**（`ui/` 不许 include `src/`）—— 解析、UUID、写盘全在 `MainWindow` 那一边，
     // 这里只把 `PlayerRow` 摆出来、把"用户点了加/移除"报出去。
     {
-        auto *layout = addSectionPage(m_stack, QString());
+        auto *layout = addViewportSectionPage(m_stack, QString());
+        auto *tools = new QHBoxLayout;
+        tools->addStretch();
+        m_playerSelector = new QComboBox;
+        m_playerSelector->setObjectName(QStringLiteral("serverSettingsPlayerSelector"));
+        m_playerSelector->setAccessibleName(tr("玩家名单"));
+        for (int index = 0; index < MainWindowUI::serverSettingsPlayerListCount(); ++index) {
+            m_playerSelector->addItem(MainWindowUI::serverSettingsPlayerListTitle(index));
+        }
+        tools->addWidget(m_playerSelector);
+        Theme::addScrollGutterAligned(layout, tools);
+        connect(m_playerSelector, &QComboBox::currentIndexChanged, this, [this](int index) {
+            setPlayerList(index);
+            emit playerListChanged(index);
+        });
         m_playerNote = makeNoteLabel(nullptr, QString());
         m_playerNote->setObjectName(MainWindowUI::serverSettingsPlayerNoteName());
-        layout->addWidget(m_playerNote);
+        Theme::addScrollGutterAligned(layout, m_playerNote);
 
         m_playerTree = new QTreeWidget();
         m_playerTree->setObjectName(MainWindowUI::serverSettingsPlayerTreeName());
@@ -455,6 +570,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_playerTree->header()->setSectionResizeMode(2, QHeaderView::Stretch);
         connect(m_playerTree, &QTreeWidget::currentItemChanged, this,
                 [this](QTreeWidgetItem *, QTreeWidgetItem *) { refreshPlayerActions(); });
+        Theme::applyViewportScrollGutter(m_playerTree);
         layout->addWidget(m_playerTree, 1);
 
         {
@@ -496,13 +612,13 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
                 if (!name.isEmpty()) emit playerKickRequested(name);
             });
             rowLayout->addWidget(m_playerKickButton);
-            layout->addWidget(row);
+            Theme::addScrollGutterAligned(layout, row);
         }
     }
 
     // ---------- ⑥ 体检 ----------
     {
-        auto *layout = addSectionPage(m_stack, QString());
+        auto *layout = addViewportSectionPage(m_stack, QString());
         m_checkSummary = makeNoteLabel(nullptr, QString());
         m_checkSummary->setObjectName(MainWindowUI::serverSettingsCheckSummaryName());
         {
@@ -510,7 +626,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             font.setBold(true);
             m_checkSummary->setFont(font);
         }
-        layout->addWidget(m_checkSummary);
+        Theme::addScrollGutterAligned(layout, m_checkSummary);
 
         m_checkList = new QTreeWidget();
         m_checkList->setObjectName(MainWindowUI::serverSettingsCheckListName());
@@ -522,6 +638,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_checkList->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_checkList->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         m_checkList->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+        Theme::applyViewportScrollGutter(m_checkList);
         layout->addWidget(m_checkList, 1);
 
         auto *row = new QWidget();
@@ -542,14 +659,140 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_recheckButton->setCursor(Qt::PointingHandCursor);
         connect(m_recheckButton, &QPushButton::clicked, this, &ServerSettingsPage::recheckRequested);
         rowLayout->addWidget(m_recheckButton, 0);
-        layout->addWidget(row);
+        Theme::addScrollGutterAligned(layout, row);
     }
 
-    // ---------- 底下那条保存带 ----------
+    {
+        auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsOverview"));
+        // 和实例设置的概览头两排同构：左标题、右控件。
+        auto *nameRow = new QHBoxLayout;
+        nameRow->addWidget(new QLabel(tr("名称")));
+        nameRow->addStretch(1);
+        m_overviewNameEdit = new QLineEdit;
+        m_overviewNameEdit->setObjectName(QStringLiteral("serverOverviewName"));
+        m_overviewNameEdit->setFixedWidth(260);
+        nameRow->addWidget(m_overviewNameEdit);
+        layout->addLayout(nameRow);
+        auto *iconRow = new QHBoxLayout;
+        iconRow->addWidget(new QLabel(tr("图标")));
+        iconRow->addStretch(1);
+        m_overviewIcon = new QLabel;
+        m_overviewIcon->setObjectName(QStringLiteral("serverOverviewIcon"));
+        m_overviewIcon->setFixedSize(40, 40);
+        m_overviewIcon->setAlignment(Qt::AlignCenter);
+        m_overviewIcon->setScaledContents(true);
+        iconRow->addWidget(m_overviewIcon, 0, Qt::AlignVCenter);
+        m_overviewIconButton = new QPushButton(tr("更改图标"));
+        m_overviewIconButton->setObjectName(QStringLiteral("serverOverviewChangeIcon"));
+        Theme::markButton(m_overviewIconButton, Theme::ButtonKind::Neutral);
+        connect(m_overviewIconButton, &QPushButton::clicked, this,
+                &ServerSettingsPage::serverIconChangeRequested);
+        iconRow->addWidget(m_overviewIconButton, 0, Qt::AlignVCenter);
+        layout->addLayout(iconRow);
+        connect(m_overviewNameEdit, &QLineEdit::editingFinished, this, [this] {
+            if (m_overviewNameEdit != nullptr && !m_overviewNameEdit->text().trimmed().isEmpty())
+                emit serverNameChanged(m_overviewNameEdit->text().trimmed());
+        });
+        m_overviewFacts = new QFormLayout;
+        m_overviewFacts->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        m_overviewFacts->setVerticalSpacing(12);
+        m_overviewFacts->setHorizontalSpacing(24);
+        layout->addLayout(m_overviewFacts);
+        layout->addStretch();
+    }
+    {
+        auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsLaunch"));
+        auto *java = new QHBoxLayout;
+        m_launchJava = new QLineEdit;
+        m_launchJava->setObjectName(QStringLiteral("serverSettingsJava"));
+        m_launchJava->setAccessibleName(tr("Java 路径"));
+        m_launchJava->setPlaceholderText(tr("跟随全局 Java 设置"));
+        m_launchBrowse = new QPushButton(tr("浏览…"));
+        java->addWidget(new QLabel(tr("Java 路径")));
+        java->addWidget(m_launchJava, 1);
+        java->addWidget(m_launchBrowse);
+        connect(m_launchBrowse, &QPushButton::clicked, this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("选择 Java 可执行文件"), m_launchJava->text());
+            if (!path.isEmpty()) { m_launchJava->setText(path); m_launchJava->setCursorPosition(0); }
+        });
+        layout->addLayout(java);
+        auto *memory = new QHBoxLayout;
+        m_launchMemory = new QSpinBox;
+        m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
+        m_launchMemory->setRange(0, 1048576);
+        m_launchMemory->setSuffix(QStringLiteral(" MB"));
+        m_launchMemory->setSpecialValueText(tr("跟随全局设置"));
+        memory->addWidget(new QLabel(tr("最大内存")));
+        memory->addWidget(m_launchMemory);
+        memory->addStretch();
+        layout->addLayout(memory);
+        m_launchJvm = new QLineEdit;
+        m_launchJvm->setObjectName(QStringLiteral("serverSettingsJvm"));
+        m_launchJvm->setAccessibleName(tr("JVM 参数"));
+        m_launchJvm->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -Dfile.encoding=UTF-8"));
+        layout->addWidget(new QLabel(tr("JVM 参数")));
+        layout->addWidget(m_launchJvm);
+        m_launchSave = new QPushButton(tr("保存启动设置"));
+        m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
+        layout->addWidget(m_launchSave, 0, Qt::AlignRight);
+        layout->addStretch();
+        connect(m_launchSave, &QPushButton::clicked, this, &ServerSettingsPage::launchSaveRequested);
+        for (auto *edit : {m_launchJava, m_launchJvm}) {
+            connect(edit, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
+        }
+        connect(m_launchMemory, &QSpinBox::valueChanged, this, &ServerSettingsPage::refreshSectionActions);
+    }
+    {
+        auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
+        auto *refresh = new QPushButton(tr("刷新日志"));
+        Theme::addScrollGutterAligned(layout, refresh, Qt::AlignRight);
+        connect(refresh, &QPushButton::clicked, this, &ServerSettingsPage::refreshLogRequested);
+        m_log = new QPlainTextEdit;
+        m_log->setReadOnly(true);
+        m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
+        Theme::applyViewportScrollGutter(m_log);
+        layout->addWidget(m_log, 1);
+    }
+    {
+        auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsMigration"));
+        layout->addWidget(makeNoteLabel(nullptr, tr("将服务端目录打包，包括世界、名单和配置。请先停止服务端。")));
+        m_migration = new QPushButton(tr("导出迁移包…"));
+        m_migrationImport = new QPushButton(tr("导入迁移包…"));
+        auto *actions = new QHBoxLayout;
+        actions->addWidget(m_migration);
+        actions->addWidget(m_migrationImport);
+        actions->addStretch();
+        layout->addLayout(actions);
+        connect(m_migration, &QPushButton::clicked, this, &ServerSettingsPage::migrationRequested);
+        connect(m_migrationImport, &QPushButton::clicked, this, &ServerSettingsPage::migrationImportRequested);
+        layout->addStretch();
+    }
+    {
+        auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
+        layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
+        auto addInput = [&](const QString &title) {
+            auto *edit = new QLineEdit;
+            edit->setAccessibleName(title);
+            layout->addWidget(new QLabel(title));
+            layout->addWidget(edit);
+            return edit;
+        };
+        m_upgradeVersion = addInput(tr("目标游戏版本"));
+        m_upgradeLoader = addInput(tr("目标加载器版本"));
+        m_upgradeInstaller = addInput(tr("目标安装器版本"));
+        m_upgradeBuild = addInput(tr("目标构建号（可留空）"));
+        m_upgrade = new QPushButton(tr("创建升级副本"));
+        layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
+        connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
+        connect(m_upgradeVersion, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
+        layout->addStretch();
+    }
+
+    // ---------- 配置保存带 ----------
     {
         auto *row = new QWidget(this);
         auto *layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         layout->setSpacing(8);
         m_saveNote = makeMutedLabel(row, MainWindowUI::serverSettingsSaveNoteName());
         m_saveNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -564,16 +807,8 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         Theme::markButton(m_saveButton, Theme::ButtonKind::Neutral);
         m_saveButton->setCursor(Qt::PointingHandCursor);
         connect(m_saveButton, &QPushButton::clicked, this, &ServerSettingsPage::saveRequested);
-        auto *navigation = qobject_cast<QVBoxLayout *>(m_sectionList->parentWidget()->layout());
-        navigation->setSpacing(8);
-        navigation->addWidget(m_revertButton);
-        navigation->addWidget(m_saveButton);
-        m_startButton = new QPushButton(tr("启动服务端"), m_sectionList->parentWidget());
-        m_startButton->setObjectName(QStringLiteral("serverSettingsStart"));
-        Theme::markButton(m_startButton, Theme::ButtonKind::Primary);
-        m_startButton->setCursor(Qt::PointingHandCursor);
-        connect(m_startButton, &QPushButton::clicked, this, &ServerSettingsPage::startRequested);
-        navigation->addWidget(m_startButton);
+        layout->addWidget(m_revertButton);
+        layout->addWidget(m_saveButton);
         box->addWidget(row);
     }
 
@@ -590,25 +825,22 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             return;
         }
         const int row = item->data(0, Qt::UserRole).toInt();
-        if (item->parent() != nullptr) {
+        if (row == static_cast<int>(Section::Count)) return;
+        if (row == static_cast<int>(Section::Content)) {
             const int index = item->data(0, Qt::UserRole + 1).toInt();
-            if (row == static_cast<int>(Section::Players)) {
-                setPlayerList(index);
-                emit playerListChanged(index);
-            } else if (row == static_cast<int>(Section::Content)) {
-                setContentKind(index);
-                emit contentKindChanged(index);
-            }
+            setContentKind(index);
+            emit contentKindChanged(index);
         }
         // **切页之前**发：`MainWindow` 要借这一下把"表单补丁"和"原始文本"合起来
         // （见 .hpp 文件头那段），合完再让右栏翻过去。
         emit sectionChanged(row);
         m_stack->setCurrentIndex(row);
+        refreshSaveBar();
     });
     connectRowActivation(m_sectionList, [](QTreeWidgetItem *item) {
         if (item->childCount() > 0) item->setExpanded(!item->isExpanded());
     }, [](const QTreeWidgetItem *item) { return item && item->childCount() > 0; });
-    m_sectionList->setCurrentItem(m_sectionList->topLevelItem(static_cast<int>(Section::Common)));
+    setSection(Section::Overview);
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +852,120 @@ void ServerSettingsPage::setServerName(const QString &name) {
         m_titleLabel->setText(name);
     }
     setWindowTitle(name.isEmpty() ? windowTitle() : name);
+}
+
+void ServerSettingsPage::setServerIdentity(const QString &name, const QPixmap &icon,
+                                           const QString &meta) {
+    setServerName(name);
+    if (m_headerIcon != nullptr) {
+        m_headerIcon->setPixmap(icon);
+        m_headerIcon->setVisible(!icon.isNull());
+    }
+    if (m_headerMeta != nullptr) {
+        m_headerMeta->setText(meta);
+        m_headerMeta->setVisible(!meta.isEmpty());
+    }
+    if (m_overviewIcon != nullptr) {
+        m_overviewIcon->setPixmap(icon);
+        m_overviewIcon->setVisible(!icon.isNull());
+    }
+    if (m_overviewNameEdit != nullptr) {
+        const QSignalBlocker blocker(m_overviewNameEdit);
+        m_overviewNameEdit->setText(name);
+    }
+}
+
+void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts) {
+    while (m_overviewFacts->rowCount() != 0) m_overviewFacts->removeRow(0);
+    for (const auto &[name, value] : facts) {
+        auto *label = makeNoteLabel(nullptr, {});
+        label->setTextFormat(Qt::PlainText);
+        label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        label->setText(value);
+        m_overviewFacts->addRow(name, label);
+    }
+}
+
+void ServerSettingsPage::setRunButtons(bool running, bool stopping) {
+    m_running = running;
+    m_stopping = stopping;
+    refreshSaveBar();
+}
+
+void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
+    m_savedLaunch = settings;
+    m_launchJava->setText(settings.javaPath);
+    m_launchJava->setCursorPosition(0);
+    m_launchMemory->setValue(settings.memoryMb);
+    m_launchJvm->setText(settings.jvmArguments);
+    m_launchJvm->setCursorPosition(0);
+    refreshSectionActions();
+}
+
+ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
+    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed()};
+}
+
+void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
+                                  const QString &pending) {
+    const QSignalBlocker blocker(m_worldSelector);
+    m_startupWorld = pending.isEmpty() ? startup : pending;
+    m_worldSelector->clear();
+    for (const QString &name : worlds) {
+        const QString label = name == startup ? tr("%1（启动世界）").arg(name)
+            : name == pending ? tr("%1（待保存）").arg(name) : name;
+        m_worldSelector->addItem(label, name);
+    }
+    int index = m_worldSelector->findData(selected);
+    if (index < 0) index = m_worldSelector->findData(startup);
+    if (index >= 0) m_worldSelector->setCurrentIndex(index);
+    refreshSectionActions();
+}
+
+QString ServerSettingsPage::selectedWorld() const {
+    return m_worldSelector->currentData().toString();
+}
+
+void ServerSettingsPage::selectWorld(const QString &name) {
+    const QSignalBlocker blocker(m_worldSelector);
+    m_worldSelector->setCurrentIndex(m_worldSelector->findData(name));
+    refreshSectionActions();
+}
+
+void ServerSettingsPage::setSplitWorldBackup(bool split) {
+    m_splitWorldBackup = split;
+    m_backupNowButton->setText(split ? tr("备份完整服务端…") : MainWindowUI::serverSettingsBackupNowText());
+    m_worldEditor->fullBackupButton()->setText(m_backupNowButton->text());
+    if (split) m_backupNote->setText(m_backupNote->text() + QLatin1Char('\n') +
+        tr("该世界的下界或末地在独立目录中。请用完整服务端备份同时保留这些维度。"));
+    refreshBackupActions();
+}
+
+void ServerSettingsPage::setContentCapabilities(bool mods, bool plugins) {
+    m_contentSections.value(0)->setHidden(!mods);
+    m_contentSections.value(2)->setHidden(!plugins);
+    if (m_contentSections.value(m_contentKindIndex)->isHidden()) setContentKind(1);
+}
+
+void ServerSettingsPage::setLogText(const QString &text) {
+    m_log->setPlainText(text);
+    m_log->moveCursor(QTextCursor::End);
+}
+
+QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->text().trimmed(); }
+QString ServerSettingsPage::upgradeLoader() const { return m_upgradeLoader->text().trimmed(); }
+QString ServerSettingsPage::upgradeInstaller() const { return m_upgradeInstaller->text().trimmed(); }
+QString ServerSettingsPage::upgradeBuild() const { return m_upgradeBuild->text().trimmed(); }
+
+void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
+                                         const QString &installer, const QString &build, bool available) {
+    m_upgradeVersion->clear();
+    m_upgradeVersion->setPlaceholderText(version);
+    m_upgradeLoader->setText(loader);
+    m_upgradeInstaller->setText(installer);
+    m_upgradeBuild->setText(build);
+    m_upgradeAvailable = available;
+    refreshSectionActions();
 }
 
 void ServerSettingsPage::setStatusText(const QString &text) {
@@ -654,7 +1000,20 @@ void ServerSettingsPage::setFields(const QList<FieldView> &fields) {
     m_motdPreviewNote = nullptr;
     m_zipPickButton = nullptr;
     m_fields = fields;
+    // 名字列按最长的名字实测取宽：132 作下限、220 作上限（中文仍是 132，英文长名不再被硬切）。
+    int labelWidth = kFieldLabelWidth;
     for (const FieldView &field : fields) {
+        labelWidth = qMax(labelWidth, m_formBody->fontMetrics().horizontalAdvance(field.label) + 4);
+    }
+    m_fieldLabelWidth = qMin(labelWidth, 220);
+    bool showedExtras = false;
+    for (const FieldView &field : fields) {
+        if (field.extra && !showedExtras) {
+            auto *heading = new QLabel(tr("其他属性"), m_formBody);
+            heading->setFont(Theme::textFont(heading->font(), Theme::TextRole::Heading));
+            m_formLayout->insertWidget(m_formLayout->count() - 1, heading);
+            showedExtras = true;
+        }
         addFieldRow(field);
     }
     refreshSaveBar();
@@ -723,6 +1082,8 @@ void ServerSettingsPage::setEditable(bool editable, const QString &reason) {
         // 用户多半正是要来抄一行配置出去。
         m_rawEdit->setReadOnly(!editable);
     }
+    if (m_overviewNameEdit != nullptr) m_overviewNameEdit->setEnabled(editable);
+    if (m_overviewIconButton != nullptr) m_overviewIconButton->setEnabled(editable);
     if (m_backupNowButton != nullptr) {
         m_backupNowButton->setEnabled(editable);
     }
@@ -735,6 +1096,7 @@ void ServerSettingsPage::setEditable(bool editable, const QString &reason) {
     refreshCheckActions();
     refreshContentActions();
     refreshPlayerActions();
+    refreshSectionActions();
     refreshSaveBar();
 }
 
@@ -796,9 +1158,9 @@ void ServerSettingsPage::setContentKind(int kindIndex) {
     m_contentKindIndex = kindIndex;
     if (m_stack && m_stack->currentIndex() == static_cast<int>(Section::Content)) {
         const QSignalBlocker blocker(m_sectionList);
-        auto *group = m_sectionList->topLevelItem(static_cast<int>(Section::Content));
-        group->setExpanded(true);
-        m_sectionList->setCurrentItem(group->child(kindIndex));
+        auto *item = m_contentSections.value(kindIndex);
+        item->parent()->setExpanded(true);
+        m_sectionList->setCurrentItem(item);
     }
     refreshContentActions();
 }
@@ -915,12 +1277,8 @@ void ServerSettingsPage::setPlayerList(int listIndex) {
     if (listIndex < 0 || listIndex >= MainWindowUI::serverSettingsPlayerListCount()) return;
     // 程序摆的那一下**不算用户换页**（`MainWindow` 会紧接着自己刷一遍行）。
     m_playerListIndex = listIndex;
-    if (m_stack && m_stack->currentIndex() == static_cast<int>(Section::Players)) {
-        const QSignalBlocker blocker(m_sectionList);
-        auto *group = m_sectionList->topLevelItem(static_cast<int>(Section::Players));
-        group->setExpanded(true);
-        m_sectionList->setCurrentItem(group->child(listIndex));
-    }
+    const QSignalBlocker blocker(m_playerSelector);
+    m_playerSelector->setCurrentIndex(listIndex);
     if (m_playerAddButton != nullptr) {
         m_playerAddButton->setText(MainWindowUI::serverSettingsPlayerAddText(listIndex));
     }
@@ -1048,17 +1406,12 @@ void ServerSettingsPage::setSection(Section section) {
     // **不发 `sectionChanged`**：这是程序摆的（"开页时摆到某一页"/"从体检的出路按钮跳
     // 过去"），不是用户点的那一发 —— 发出去的话 `MainWindow` 会再合一次两边的编辑。
     m_settingSection = true;
-    auto *item = m_sectionList->topLevelItem(index);
-    if (section == Section::Players) {
-        item->setExpanded(true);
-        item = item->child(m_playerListIndex);
-    } else if (section == Section::Content) {
-        item->setExpanded(true);
-        item = item->child(m_contentKindIndex);
-    }
+    auto *item = section == Section::Content ? m_contentSections.value(m_contentKindIndex) : m_sections.value(index);
+    if (item && item->parent()) item->parent()->setExpanded(true);
     m_sectionList->setCurrentItem(item);
     m_settingSection = false;
     m_stack->setCurrentIndex(index);
+    refreshSaveBar();
 }
 
 ServerSettingsPage::Section ServerSettingsPage::section() const {
@@ -1090,17 +1443,26 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     layout->setSpacing(12);
 
     auto *label = new QLabel(field.label, row);
-    label->setFixedWidth(kFieldLabelWidth);
+    label->setWordWrap(field.extra);
+    label->setFixedWidth(field.extra ? kFieldEditorWidth : m_fieldLabelWidth);
     layout->addWidget(label);
 
     QWidget *editor = nullptr;
     switch (field.kind) {
     case Kind::Text: {
         auto *edit = new QLineEdit(row);
-        edit->setFixedWidth(kFieldEditorWidth);
+        if (!field.preview && !field.extra) edit->setFixedWidth(kFieldEditorWidth);
+        if (field.secret) edit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
         // 接在**摆默认值之后**：`addItem` / `setRange` 这一类也会发信号，接早了会在
         // 搭界面这一路就把 `edited()` 发出去（那时页面还没搭完）。
         connect(edit, &QLineEdit::textChanged, this, [changed](const QString &) { changed(); });
+        editor = edit;
+        break;
+    }
+    case Kind::Multiline: {
+        auto *edit = new QPlainTextEdit(row);
+        edit->setFixedHeight(82);
+        connect(edit, &QPlainTextEdit::textChanged, this, changed);
         editor = edit;
         break;
     }
@@ -1131,6 +1493,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     }
     // 认人走这个名字（前缀 + `server.properties` 里那个键），不认行号、也不认那一行的字。
     editor->setObjectName(MainWindowUI::serverSettingsFieldName(field.key));
+    editor->setEnabled(m_editable);
     // 挂着预览的那一格：**敲一个字画一次**（预览就是给人边改边看的）。程序摆值那一趟
     // （`setEditorValue()` 走 `setText()`）也走这里 —— 那也是"这一格现在写着什么"。
     if (field.preview) {
@@ -1145,7 +1508,7 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     if (field.kind == Kind::Switch) {
         layout->addWidget(editor, 0, Qt::AlignLeft);
     } else {
-        layout->addWidget(editor, 0);
+        layout->addWidget(editor, field.preview || field.extra ? 1 : 0);
     }
 
     // 「选择本地 zip…」：只为那一格服务。选文件、验 zip、算 SHA-1 全在 `MainWindow`
@@ -1160,13 +1523,13 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
         m_zipPickButton = pick;
     }
 
-    if (field.hint.isEmpty()) {
-        layout->addStretch(1);
-    } else {
+    if (!field.hint.isEmpty() && !field.preview) {
         auto *hint = makeHintLabel(row, field.hint);
         // 折行的小字**不许**参与横向度量：它一长，整行就被抻宽，右栏就出横向滚动条了。
         hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         layout->addWidget(hint, 1);
+    } else if (!field.preview && !field.extra) {
+        layout->addStretch(1);
     }
 
     m_editors.insert(field.key, editor);
@@ -1180,8 +1543,9 @@ void ServerSettingsPage::addFieldRow(const FieldView &field) {
     if (field.preview) {
         auto *holder = new QWidget(m_formBody);
         auto *holderLayout = new QVBoxLayout(holder);
-        holderLayout->setContentsMargins(kFieldLabelWidth + 12, 0, 0, 0);
+        holderLayout->setContentsMargins(m_fieldLabelWidth + 12, 0, 0, 0);
         holderLayout->setSpacing(4);
+        if (!field.hint.isEmpty()) holderLayout->addWidget(makeHintLabel(holder, field.hint));
 
         auto *plate = new QLabel(holder);
         plate->setObjectName(MainWindowUI::serverSettingsMotdPreviewName());
@@ -1222,6 +1586,10 @@ QString ServerSettingsPage::editorValue(const FieldView &field) const {
         const auto *edit = qobject_cast<const QLineEdit *>(editor);
         return edit != nullptr ? edit->text() : QString();
     }
+    case Kind::Multiline: {
+        const auto *edit = qobject_cast<const QPlainTextEdit *>(editor);
+        return edit != nullptr ? edit->toPlainText() : QString();
+    }
     case Kind::Number: {
         const auto *spin = qobject_cast<const QSpinBox *>(editor);
         return spin != nullptr ? QString::number(spin->value()) : QString();
@@ -1253,7 +1621,12 @@ void ServerSettingsPage::setEditorValue(const FieldView &field, const QString &v
     case Kind::Text: {
         if (auto *edit = qobject_cast<QLineEdit *>(editor)) {
             edit->setText(value);
+            edit->setCursorPosition(0);  // 长值（MOTD、路径）显示开头，不停在末尾
         }
+        break;
+    }
+    case Kind::Multiline: {
+        if (auto *edit = qobject_cast<QPlainTextEdit *>(editor)) edit->setPlainText(value);
         break;
     }
     case Kind::Number: {
@@ -1324,17 +1697,35 @@ void ServerSettingsPage::refreshSaveBar() {
     // 改过点什么 —— 没改过就按下去是白按（而且会把"保存"这两个字的份量花掉）。
     // 在跑的时候一律点不动。
     const bool dirty = !dirtyValues().isEmpty() || m_rawEdited;
+    m_saveNote->parentWidget()->setVisible(section() == Section::Common ||
+        section() == Section::RawText || section() == Section::Backups || dirty);
     if (m_saveButton != nullptr) {
         m_saveButton->setEnabled(m_editable && m_saveAllowed && dirty);
     }
     if (m_startButton != nullptr) {
-        m_startButton->setEnabled(m_editable && !dirty);
-        m_startButton->setToolTip(!m_editable ? tr("服务端正在运行")
-                                            : dirty ? tr("请先保存或放弃修改") : QString());
+        m_startButton->setText(m_running ? tr("停止服务端") : tr("启动服务端"));
+        const bool pending = dirty || (m_launchJava && launchSettingsChanged());
+        m_startButton->setEnabled(m_running ? !m_stopping : m_editable && !pending);
+        m_startButton->setToolTip(!m_running && pending ? tr("请先保存或放弃修改") : QString());
     }
     if (m_revertButton != nullptr) {
         m_revertButton->setEnabled(m_editable && dirty);
     }
+}
+
+void ServerSettingsPage::refreshSectionActions() {
+    m_launchJava->setReadOnly(!m_editable);
+    m_launchBrowse->setEnabled(m_editable);
+    m_launchMemory->setEnabled(m_editable);
+    m_launchJvm->setReadOnly(!m_editable);
+    m_launchSave->setEnabled(m_editable && launchSettingsChanged());
+    m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
+    m_worldEditor->setEnabled(m_editable);
+    m_activateWorld->setEnabled(m_editable && !selectedWorld().isEmpty() && selectedWorld() != m_startupWorld);
+    m_migration->setEnabled(m_editable);
+    m_migrationImport->setEnabled(m_editable);
+    m_upgrade->setEnabled(m_editable && m_upgradeAvailable && !upgradeVersion().isEmpty());
+    refreshSaveBar();
 }
 
 void ServerSettingsPage::refreshBackupActions() {
@@ -1342,7 +1733,7 @@ void ServerSettingsPage::refreshBackupActions() {
     // 恢复 / 删除都是"动盘上那些文件"的事 ⇒ 服务端在跑的时候一并点不动（它正开着世界里的
     // 文件在写）。
     if (m_restoreButton != nullptr) {
-        m_restoreButton->setEnabled(m_editable && picked);
+        m_restoreButton->setEnabled(m_editable && picked && !m_splitWorldBackup);
     }
     if (m_deleteBackupButton != nullptr) {
         m_deleteBackupButton->setEnabled(m_editable && picked);

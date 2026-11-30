@@ -5,6 +5,10 @@
 
 #include "AgentContextBuilder.hpp"
 
+#include "../../ui/UiLanguage.hpp"
+
+#include <cmath>
+
 namespace {
 
 bool isCjk(uint ucs4) {
@@ -37,15 +41,39 @@ int AgentContextBuilder::reservedOutputTokens(int maxOutput) {
     return qMax(1, maxOutput);
 }
 
+int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
+    return qMax(0, contextWindow - reservedOutputTokens(maxOutput) - 512);
+}
+
+int AgentContextBuilder::usedPercent(int usedTokens, int contextWindow, int maxOutput) {
+    const int budget = budgetFor(contextWindow, maxOutput);
+    if (budget <= 0) return 100;
+    return qBound(0, int(std::ceil(usedTokens * 100.0 / budget)), 100);
+}
+
 QString AgentContextBuilder::omissionMarker(int omittedCount) {
-    return QStringLiteral("（更早的 %1 条消息已省略）").arg(qMax(0, omittedCount));
+    return QStringLiteral("(Earlier %1 message(s) omitted)").arg(qMax(0, omittedCount));  // i18n-ignore
+}
+
+QString AgentContextBuilder::interfaceLanguageName() {
+    return UiLanguage::isEnglish() ? QStringLiteral("English") : QStringLiteral("Simplified Chinese");
+}
+
+QString AgentContextBuilder::runtimeContextLine() {
+    return QStringLiteral("Interface language: %1").arg(interfaceLanguageName());
+}
+
+QString AgentContextBuilder::withRuntimeContext(const QString &systemPrompt) {
+    const QString contextLine = runtimeContextLine();
+    if (systemPrompt.isEmpty()) return contextLine;
+    return systemPrompt + QStringLiteral("\n\n") + contextLine;
 }
 
 QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &history,
                                                  const QString &systemPrompt, int contextWindow,
                                                  int maxOutput, AgentContextReport *report) {
     AgentContextReport result;
-    result.budgetTokens = qMax(0, contextWindow - reservedOutputTokens(maxOutput) - 512);
+    result.budgetTokens = budgetFor(contextWindow, maxOutput);
     QList<Agent::Message> picked;
     if (history.isEmpty()) {
         if (report != nullptr) *report = result;
@@ -57,7 +85,8 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
     int firstKept = history.size();
     for (int i = history.size() - 1; i >= 0; --i) {
         const double cost = estimateTokens(history.at(i).content) +
-                             estimateTokens(history.at(i).reasoning) + 4;
+                             estimateTokens(history.at(i).reasoning) +
+                             estimateTokens(history.at(i).modelContext) + 4;
         const bool mustKeep = i == history.size() - 1;
         if (!mustKeep && used + cost > result.budgetTokens) {
             break;
@@ -89,6 +118,7 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
     }
     result.messageCount = picked.size();
     result.estimatedTokens = int(used + 0.999);
+    result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
     if (report != nullptr) *report = result;
     return picked;
 }

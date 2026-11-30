@@ -154,9 +154,13 @@ public:
      * 不要父窗口换来三件事：能点到后面去、能自己最小化、任务栏上有自己一格。代价是
      * "跟着启动器一起关掉"要自己接（见 MainWindow 析构里那一段）。
      */
-    explicit GameLogWindow(const QString &instanceName, QWidget *parent = nullptr);
+    explicit GameLogWindow(const QString &instanceName, QWidget *parent = nullptr,
+                           int instanceNumber = 0);
 
     QString instanceName() const { return m_instanceName; }
+    int instanceNumber() const { return m_instanceNumber; }
+    /// 更新多开序号（> 0 时在窗口标题与标题条里追加 `#N`；0 = 不加序号）。
+    void setInstanceNumber(int instanceNumber);
 
     // ---------- 打开一个文件（已结束的日志：不追加、不显示运行状态） ----------
     //
@@ -165,7 +169,7 @@ public:
     // 主线程上做）：调用方在工作线程里读好，再把行递进来。
 
     /// 切成文件查看器：标题与顶端写文件名，运行徽标、清空、导出错误报告收起，
-    /// 「用外部程序打开」露出来；正文先写「正在读取…」。
+    /// 「使用外部程序打开」露出来；正文先写「正在读取…」。
     void beginFile(const QString &path);
     /// 读好了：@p lines 是全部行，@p cutHeadBytes > 0 表示文件太大、开头那一截没读。
     /// 行数超过 `maxLogBlocks()` 时把模型容量放大到装得下；默认只显示末尾
@@ -183,7 +187,7 @@ public:
     bool fileBatchPending() const { return m_batchPos < m_batchLines.size(); }
     static QString fileWindowTitleText(const QString &fileName);
     static QString fileHintText(qint64 cutHeadBytes, bool tailByDefault);
-    /// 右上「…」菜单里「用外部程序打开」那一项。
+    /// 右上「…」菜单里「使用外部程序打开」那一项。
     QAction *externalOpenAction() const { return m_externalAction; }
 
     /**
@@ -206,17 +210,10 @@ public:
      * @brief 游戏这一趟退出之后，这个窗要不要**自己关掉**。
      * @param exitCode 退出码。
      * @param crashed 是不是异常终止（`QProcess::ExitStatus == CrashExit`）。
-     * @return 正常退出**且**退出码为 0 时为真。
-     *
-     * 游戏正常以 0 退出就自动关闭日志界面。那一趟没有任何可看的东西
-     * （真出了事不会给 0），留着一扇只写着一行"已退出"的窗等于替用户留了个垃圾。
-     *
-     * NOTE: **崩溃（CrashExit）一律不关**，哪怕拿到的码正好是 0：崩溃那一趟正是用户要
-     * 逐行看的时候（见 .cpp 里那行「游戏已崩溃退出」）。这也是这个函数收两个参数
-     * 而不是一个的原因 —— 只看码的话 `CrashExit + 0`（Windows 上杀进程拿到的码）
-     * 会被误判成"正常退出"。
+     * @param abnormalEvidence 调用方根据 `GameExitDiagnosis::isAbnormal()` 判定的额外异常证据（如模组加载失败、新崩溃报告）。
+     * @return 正常退出、退出码为 0 且无异常证据时为真。
      */
-    static bool autoCloseOnExit(int exitCode, bool crashed);
+    static bool autoCloseOnExit(int exitCode, bool crashed, bool abnormalEvidence = false);
 
     // ---------- 数据进 ----------
 
@@ -230,8 +227,8 @@ public:
      * 是这类窗最招人烦的地方。
      */
     void appendText(const QString &text);
-    /// 标题旁那颗徽标开窗时是「运行中」；游戏结束（窗口没自动关）：徽标改成退出码，非 0 / 崩溃按危险色。
-    void setExited(int exitCode, bool crashed);
+    /// 标题旁那颗徽标开窗时是「运行中」；游戏结束（窗口没自动关）：徽标改成退出码，非 0 / 崩溃 / 异常按危险色。
+    void setExited(int exitCode, bool crashed, bool abnormalEvidence = false);
 
     // ---------- 当场读控件 ----------
 
@@ -330,8 +327,10 @@ public:
 
     // ---------- 文案与名字（唯一出处） ----------
 
-    /// 窗口标题。带实例名：同时开着好几份时，靠它认哪个是哪个。
-    static QString windowTitleText(const QString &instanceName);
+    /// 标题条里的实例标签（`instanceNumber > 0` 且实例名非空时带 `#N`）。
+    static QString instanceLabelText(const QString &instanceName, int instanceNumber = 0);
+    /// 窗口标题。带实例名与多开序号：同时开着好几份时，靠它认哪个是哪个。
+    static QString windowTitleText(const QString &instanceName, int instanceNumber = 0);
     /// 顶上那行灰字。
     static QString hintText();
     /// 挤掉过行时补在 `hintText()` 后面那一句；没挤掉回空串（两段之间由调用方补空格）。
@@ -441,7 +440,7 @@ signals:
     /// 用户点了「导出日志…」。槽该读 `allLogText()`。
     void exportLogRequested();
     void exportReportRequested();
-    /// 文件查看器里点了「用外部程序打开」。
+    /// 文件查看器里点了「使用外部程序打开」。
     void openExternalRequested(const QString &path);
 
 public:
@@ -532,6 +531,7 @@ private:
     /// 造这个窗时给的那个实例名（见 instanceName()）。只存不用 —— 标题那一下用完就没别处
     /// 需要它了，导出报告那一条得能取回来（那时候会话多半已经从 LauncherManager 里摘掉了）。
     QString m_instanceName;
+    int m_instanceNumber = 0;
     // 在窗口打开时确定，切换设置不触发已有海量日志重绘。
     bool m_logColors = true;
 

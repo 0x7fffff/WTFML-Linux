@@ -34,6 +34,14 @@ bool safe(const QString &root, const QString &relative) {
     }
     return true;
 }
+// 判据只有这一条，capture 与 finish 共用：instance 范围拒绝路径上任何链接；data 范围
+// 里凡是以 allowLinks=true 收进凭据的条目（资源索引、资源对象这些由我们按固定形状拼出、
+// 内容由大小 + SHA-1 兜住）只判形状，穿过 junction 验的仍是游戏回头要读的那一份
+// （#197，见 ZG13/ZG14/ZG15）。是否放行链接随条目记进凭据的 "links" 字段，finish 照着
+// 条目判，不再按 scope 一律放行；旧凭据没有该字段，按严格处理（那时路径上没有链接）。
+bool acceptable(const QString &root, const QString &relative, bool allowLinks) {
+    return allowLinks ? ModpackImport::isSafeRelativePath(relative) : safe(root, relative);
+}
 QByteArray bounded(const QString &path, qint64 limit = 16 * 1024 * 1024) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > limit) return {};
@@ -70,7 +78,14 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
              const QString &fingerprint, const QList<VersionIntegrity::ExpectedFile> &core,
              QString *error, const Stop &stop) {
     if (error) error->clear();
-    const auto abort = [&](const QString &message) { return fail(error, message); };
+    // 这一条只进日志：用户那边看到的是「核心文件校验失败或已取消：资源索引 17」这种话，
+    // 分不出是缺文件、大小不符、SHA-1 不符，还是路径里有链接 —— #197 就是卡在这一步，
+    // 车轱辘话重复了三轮才拿到现场。日志里留一句英文原文，下次一眼能看出来。
+    QString lastProblem;
+    const auto abort = [&](const QString &message) {
+        if (!lastProblem.isEmpty()) qWarning() << "Modpack completion check failed:" << lastProblem;
+        return fail(error, message);
+    };
     const QString id = QFileInfo(instance).fileName();
     if (InstanceFiles::canonicalPath(instance) != InstanceFiles::canonicalPath(QDir(dataRoot).filePath("versions/" + id)) ||
         !QRegularExpression(QStringLiteral("^[0-9a-fA-F]{64}$")).match(fingerprint).hasMatch() ||
@@ -83,24 +98,55 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
     QSet<QString> seen;
     QSet<QString> repairPaths;
     for (const auto &issue : pack.fileIssues) repairPaths.insert(issue.path);
-    auto add = [&](const QString &root, const QString &relative, const QString &expectedHash, qint64 expectedSize) {
-        if (stop && stop()) return false;
-        if (!safe(root, relative)) return false;
+    // @param allowLinks  数据根下与实例目录并排的那几样（库、资源索引、资源对象）传 true；
+    //   客户端 jar 落在实例目录里，不传，和实例其它文件一样严格。
+    //   理由两条：① 它们的路径是我们自己按固定形状拼出来的，内容由大小 + SHA-1 兜住，
+    //   穿过链接验的仍是游戏回头要读的那一份；② `assets` 被用户用 `mklink /J` 挪到别的盘
+    //   （和官方启动器共用那 800 MB 资源）是常见做法，而体检（VersionIntegrity::check）
+    //   对同一条路径本来就只判存在 / 大小 / SHA-1 —— 两处判据不一致的结果是"体检完好、
+    //   导入失败"，而且失败那一句只说得出「资源索引 17」（#197，见 ZG14）。
+    //   实例目录里那一圈链接照旧拒绝：那几条是"凭据声称了这个实例的内容"，不穿过链接才说得清。
+    auto add = [&](const QString &root, const QString &relative, const QString &expectedHash,
+                   qint64 expectedSize, bool allowLinks = false) {
+        if (stop && stop()) { lastProblem = QStringLiteral("cancelled"); return false; }
+        if (!acceptable(root, relative, allowLinks)) {
+            lastProblem = QStringLiteral("unsafe path: ") + relative;
+            return false;
+        }
         const QString path = QDir(root).filePath(relative);
         const QFileInfo info(path);
-        if (!info.isFile() || (expectedSize >= 0 && info.size() != expectedSize)) return false;
+        if (!info.isFile()) {
+            lastProblem = QStringLiteral("missing or not a regular file: ") + path;
+            return false;
+        }
+        if (expectedSize >= 0 && info.size() != expectedSize) {
+            lastProblem = QStringLiteral("size %1, expected %2: %3").arg(info.size()).arg(expectedSize).arg(path);
+            return false;
+        }
         const auto sha1 = digest(path, stop);
-        if (sha1.isEmpty() || (!expectedHash.isEmpty() && sha1.compare(expectedHash, Qt::CaseInsensitive) != 0)) return false;
+        if (sha1.isEmpty()) {
+            lastProblem = QStringLiteral("unreadable: ") + path;
+            return false;
+        }
+        if (!expectedHash.isEmpty() && sha1.compare(expectedHash, Qt::CaseInsensitive) != 0) {
+            lastProblem = QStringLiteral("sha1 %1, expected %2: %3").arg(sha1, expectedHash, path);
+            return false;
+        }
         const QString key = InstanceFiles::canonicalPath(path);
         if (seen.contains(key)) return true;
         seen.insert(key);
-        files.append(QJsonObject{{"scope", root == instance ? "instance" : "data"},
-            {"path", relative}, {"size", QString::number(info.size())}, {"sha1", sha1}});
+        QJsonObject entry{{"scope", root == instance ? "instance" : "data"},
+            {"path", relative}, {"size", QString::number(info.size())}, {"sha1", sha1}};
+        // 只记“这次收的时候放行了链接”，finish 按条目放行，不按 scope 猜。
+        if (allowLinks) entry.insert(QStringLiteral("links"), true);
+        files.append(entry);
         return files.size() <= 100000;
     };
     for (const auto &file : core) {
         const auto relative = QDir(dataRoot).relativeFilePath(file.path);
-        if (!add(dataRoot, relative, file.sha1, file.size > 0 ? file.size : -1))
+        // 客户端 jar 落在实例目录里，和实例其它文件同一套严格判据，不跟着数据根放行链接。
+        const bool allowLinks = file.group != VersionIntegrity::Group::ClientJar;
+        if (!add(dataRoot, relative, file.sha1, file.size > 0 ? file.size : -1, allowLinks))
             return abort(QObject::tr("核心文件校验失败或已取消：%1").arg(file.label));
     }
     if (!add(dataRoot, QDir(dataRoot).relativeFilePath(InstanceFiles::jarPath(id)), {}, -1))
@@ -133,7 +179,7 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
         if (repairPaths.contains(relative)) continue;
         if (!add(instance, relative, {}, -1)) return abort(QObject::tr("覆盖文件校验失败：%1").arg(relative));
     }
-    if (files.isEmpty() || (stop && stop())) return abort(QObject::tr("没有可验证文件或已取消"));
+    if (files.isEmpty() || (stop && stop())) return abort(QObject::tr("无可验证文件或已取消"));
     // 缺项必须完整保存；不能从“剩余零条”推断此前每一步已经完成。
     QJsonArray issues;
     for (const auto &issue : pack.fileIssues) issues.append(QJsonObject{
@@ -146,22 +192,33 @@ bool capture(const QString &instance, const QString &dataRoot, const ModpackImpo
         {"packName", pack.name}, {"gameVersion", pack.gameVersion}, {"loaderKey", pack.loaderKey},
         {"loaderVersion", pack.loaderVersion}, {"files", files}, {"issues", issues}};
     if (!markerMatches(instance, proof) || !save(instance + '/' + proofName, proof))
-        return abort(QObject::tr("无法保存安装凭据，本次没有安装"));
+        return abort(QObject::tr("无法保存安装凭据，本次未安装"));
     return true;
 }
 
 bool finish(const QString &instance, QString *error, const Stop &stop) {
     if (error) error->clear();
-    const auto failFast = [&](const QString &message) { return fail(error, message); };
-    if (!safe(instance, proofName)) return failFast(QObject::tr("安装凭据的保存路径不安全"));
+    // 每个失败出口都留一行日志：用户看到的是同一句「文件已改变、缺失或校验被取消」，
+    // 分不出是凭据坏了、路径不安全还是取消（#197 就是这么绕了三轮）。
+    QString lastProblem;
+    const auto logFailure = [&](const QString &message) {
+        qWarning() << "Modpack completion finish failed:"
+                   << (lastProblem.isEmpty() ? message : lastProblem);
+    };
+    const auto failFast = [&](const QString &message) { logFailure(message); return fail(error, message); };
+    const QString markerName = QStringLiteral("wtfml.importing");
+    if (!safe(instance, proofName) || !safe(instance, markerName))
+        return failFast(QObject::tr("安装凭据的保存路径不安全"));
     const auto proof = QJsonDocument::fromJson(bounded(instance + '/' + proofName)).object();
     const QString dataRoot = proof.value("dataRoot").toString();
     const auto id = QFileInfo(instance).fileName();
+    const QString markerPath = QDir(instance).filePath(markerName);
+    const bool partial = !QFileInfo::exists(markerPath);
     if (proof.value("schemaVersion") != QJsonValue(1) ||
         proof.value("instance").toString() != InstanceFiles::canonicalPath(instance) ||
         dataRoot != InstanceFiles::canonicalPath(AppPaths::minecraftDir()) ||
         InstanceFiles::canonicalPath(instance) != InstanceFiles::canonicalPath(QDir(dataRoot).filePath("versions/" + id)) ||
-        !markerMatches(instance, proof) || !proof.value("files").isArray() ||
+        (!partial && !markerMatches(instance, proof)) || !proof.value("files").isArray() ||
         proof.value("files").toArray().isEmpty() || !proof.value("issues").isArray())
         return failFast(QObject::tr("缺少有效的安装凭据，或实例与文件清单已改变，请使用原包继续导入"));
     QList<ModpackImport::FileIssue> issues;
@@ -174,18 +231,45 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
         issue.projectWebUrl = entry.value("projectWebUrl").toString();
         bool ok = false; issue.size = entry.value("size").toString().toLongLong(&ok);
         if (!ok) return failFast(QObject::tr("补齐项的安装凭据已损坏"));
+        ModpackImport::fillKnownCurseForgeIssue(issue);
         issues.append(issue);
     }
     ModpackImport::Pack pack;
     pack.name = proof.value("packName").toString();
+    const QString reportName = QStringLiteral("wtfml.import-report.json");
+    const QString reportPath = QDir(instance).filePath(reportName);
+    QByteArray partialReport;
+    if (partial) {
+        ModpackInstallReport::Report report;
+        const QString metaName = QStringLiteral("wtfml.meta");
+        if (!safe(instance, metaName) || !safe(instance, reportName))
+            return failFast(QObject::tr("提交路径不安全"));
+        partialReport = bounded(reportPath, 4 * 1024 * 1024);
+        if (partialReport.isEmpty() || !ModpackInstallReport::read(instance, &report, nullptr) ||
+            report.complete || !report.failureReason.isEmpty() || report.packName != pack.name ||
+            issues.isEmpty() || report.issues.size() != issues.size())
+            return failFast(QObject::tr("缺少有效的安装凭据，或实例与文件清单已改变，请使用原包继续导入"));
+
+        const auto meta = InstanceMetaFile::read(QDir(instance).filePath(metaName));
+        if (meta.value("instanceId").toString().isEmpty() ||
+            meta.value("realVersion") != proof.value("gameVersion"))
+            return failFast(QObject::tr("缺少有效的安装凭据，或实例与文件清单已改变，请使用原包继续导入"));
+
+        for (qsizetype index = 0; index < issues.size(); ++index) {
+            const auto &expected = issues.at(index);
+            const auto &actual = report.issues.at(index);
+            if (expected.ref.projectId != actual.ref.projectId || expected.ref.fileId != actual.ref.fileId ||
+                expected.path != actual.path || expected.sha1 != actual.sha1 || expected.size != actual.size)
+                return failFast(QObject::tr("补齐项的安装凭据已损坏"));
+        }
+    }
     // 任何一次提前退出都不能把盘上那份**完成报告**留在原处：这个函数的任务就是
     // “要么真正收尾（移除 importing 标记），要么让报告如实说没完成”。收尾中途取消
     // （包括在完成报告已发布之后才收到取消）都要把报告退回未完成；否则用户和补齐全流程
     // 都会看到一份 complete=true 却仍然无法启动的实例。
     const auto abort = [&](const QString &message) {
-        const QString reportName = QStringLiteral("wtfml.import-report.json");
-        if (safe(instance, reportName)
-            && QFileInfo::exists(instance + QLatin1Char('/') + reportName)) {
+        logFailure(message);
+        if (!partial && safe(instance, reportName) && QFileInfo::exists(reportPath)) {
             QString ignored;
             ModpackInstallReport::write(instance, pack, issues, false, &ignored, message);
         }
@@ -200,15 +284,37 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
         bool sizeOk = false;
         const auto size = entry.value("size").toString().toLongLong(&sizeOk);
         const auto expected = entry.value("sha1").toString();
-        if ((stop && stop()) || (scope != "instance" && scope != "data") || !safe(root, relative) ||
-            !sizeOk || size < 0 || !QFileInfo(path).isFile() || QFileInfo(path).size() != size ||
-            !QRegularExpression(QStringLiteral("^[a-f0-9]{40}$")).match(expected).hasMatch() ||
-            digest(path, stop) != expected)
+        const auto reject = [&](const QString &reason) {
+            lastProblem = reason;
             return abort(QObject::tr("文件已改变、缺失或校验被取消：%1").arg(relative));
+        };
+        if (stop && stop()) return reject(QStringLiteral("cancelled"));
+        if (scope != "instance" && scope != "data")
+            return reject(QStringLiteral("unknown scope: ") + scope);
+        if (!acceptable(root, relative, scope == "data" && entry.value("links").toBool()))
+            return reject(QStringLiteral("unsafe path: ") + relative);
+        if (!sizeOk || size < 0)
+            return reject(QStringLiteral("bad size field: ") + entry.value("size").toString());
+        const QFileInfo info(path);
+        if (!info.isFile()) return reject(QStringLiteral("missing or not a regular file: ") + path);
+        if (info.size() != size)
+            return reject(QStringLiteral("size %1, expected %2: %3").arg(info.size()).arg(size).arg(path));
+        if (!QRegularExpression(QStringLiteral("^[a-f0-9]{40}$")).match(expected).hasMatch())
+            return reject(QStringLiteral("bad sha1 field: ") + expected);
+        const auto sha1 = digest(path, stop);
+        if (sha1 != expected)
+            return reject((stop && stop()) ? QStringLiteral("cancelled")
+                                           : QStringLiteral("sha1 mismatch: ") + path);
     }
     const auto verified = ModpackInstallReport::verifyExisting(instance, issues, stop);
     if (verified.cancelled || !verified.problems.isEmpty() || verified.suppliedPaths.size() != issues.size())
         return abort(QObject::tr("仍有缺项未补齐，或校验已取消：%1").arg(verified.problems.join('\n')));
+    if (partial) {
+        if ((stop && stop()) || !safe(instance, markerName) || QFileInfo::exists(markerPath) ||
+            !safe(instance, reportName) || bounded(reportPath, 4 * 1024 * 1024) != partialReport)
+            return failFast(QObject::tr("已取消或导入标记改变，保留未完成状态"));
+        return ModpackInstallReport::write(instance, pack, {}, true, error);
+    }
     if ((stop && stop()) || !markerMatches(instance, proof)) return abort(QObject::tr("已取消或导入标记已改变"));
     if (!safe(instance, QStringLiteral("wtfml.meta")) || !safe(instance, QStringLiteral("wtfml.import-report.json")))
         return abort(QObject::tr("提交路径不安全"));
@@ -226,12 +332,15 @@ bool finish(const QString &instance, QString *error, const Stop &stop) {
     if (!InstanceMetaFile::mergeWrite(instance + QStringLiteral("/wtfml.meta"), metaFields, &metaError))
         return abort(QObject::tr("元数据写入失败，内容保留：%1").arg(metaError));
     if ((stop && stop()) || !markerMatches(instance, proof)) return abort(QObject::tr("已取消或导入标记改变，保留未完成状态"));
-    if (!ModpackInstallReport::write(instance, pack, {}, true, error)) return false;
+    if (!ModpackInstallReport::write(instance, pack, {}, true, error)) {
+        logFailure(error ? *error : QStringLiteral("completion report write failed"));
+        return false;
+    }
     // 报告写入也可能耗时；发布启动门禁前再检查取消和导入尝试绑定。
     if ((stop && stop()) || !markerMatches(instance, proof)) {
         return abort(QObject::tr("已取消或导入标记改变，保留未完成状态"));
     }
-    if (!QFile::remove(instance + QStringLiteral("/wtfml.importing"))) {
+    if (!QFile::remove(markerPath)) {
         return abort(QObject::tr("无法移除未完成标记，请重试；文件均已保留"));
     }
     // 成功后凭据留作审计，但没有匹配的 importing 标记就不能重复提交。

@@ -57,12 +57,22 @@ public:
     void setCheckPending(bool pending);
     void setHistoryVisible(bool visible);
 
+    /// 目标栏「Fabric API」那一格（#167，目标是 Fabric、来源实例里没有时才露）。@p labels 是版本
+    /// （新的在前，如「0.119.3」「0.120.0-beta.1 测试版」），每项前面由页面补上「Fabric API 」，末尾自动补
+    /// 「不安装 Fabric API」：这一格没有标签，收着时也得自己说清是什么（别被当成又一个加载器版本）。
+    /// @p currentIndex 是 labels 里的下标，`labels.size()` 表示「不安装」。labels 为空时下拉框不可点，只显示 @p status（正在获取… / 列表获取失败 / 无可用版本）。
+    /// 选择本身记在评估层（和检查表那一行是同一份），这里只画。不发信号。
+    void setFabricApiChoices(bool visible, const QStringList &labels, int currentIndex, const QString &status);
+
     // --- 给验证工程按名字找控件用（生产代码不靠这些字符串） ---
     static QString sourceNameLabelName();
     static QString sourceFactsLabelName();
     static QString targetVersionName();
     static QString targetLoaderName();
     static QString targetLoaderVersionName();
+    static QString fabricApiComboName();
+    /// 「Fabric API」那一格最后一项的文字（安装页、服务端页那两行有标签，仍写「不安装」）。
+    static QString fabricApiDeclinedItemText();
     static QString instanceNameEditName();
     static QString categoryCheckName(const QString &categoryKey);
     static QString categoryNoteName(const QString &categoryKey);
@@ -80,6 +90,8 @@ signals:
     void reportRequested();
     void historyRequested();
     void previewRequested();
+    /// 用户在「Fabric API」那一格选了一项：版本下标；-1 = 不安装。
+    void fabricApiChosen(int index);
 
 private:
     void rebuildSummary();
@@ -93,6 +105,9 @@ private:
     QComboBox *m_targetVersion = nullptr;
     QComboBox *m_targetLoader = nullptr;
     QComboBox *m_targetLoaderVersion = nullptr;
+    QComboBox *m_fabricApi = nullptr;
+    QStringList m_fabricApiLabels;  // 上一次摆的那一份：同一份就不重摆（重摆会收起展开着的列表）
+    QString m_fabricApiStatus;
     QLineEdit *m_instanceName = nullptr;
     QLabel *m_summary = nullptr;
     QLabel *m_blocker = nullptr;

@@ -98,7 +98,7 @@ void LaunchHistoryController::recordStart(const QString &instanceId, const QStri
 }
 
 void LaunchHistoryController::recordFinish(qint64 startedAtMs, LaunchHistory::Result result,
-                                           qint64 finishedAtMs) {
+                                           qint64 finishedAtMs, qint64 durationMs) {
     if (startedAtMs <= 0) {
         return;  // 没记过这一趟（账上那条本该在），什么都不用改
     }
@@ -111,7 +111,10 @@ void LaunchHistoryController::recordFinish(qint64 startedAtMs, LaunchHistory::Re
             continue;
         }
         record.result = result;
-        if (finishedAtMs >= startedAtMs) {
+        if (durationMs >= 0) {
+            // 优先用**游戏进程**的实际计时；启动前的登录/准备时间不计入「上次游玩」。
+            record.durationSeconds = durationMs / 1000;
+        } else if (finishedAtMs >= startedAtMs) {
             record.durationSeconds = (finishedAtMs - startedAtMs) / 1000;
         }
         if (!LaunchHistory::save(LaunchHistory::historyPath(), m_records)) {
@@ -133,7 +136,7 @@ void LaunchHistoryController::startPlayTime(int sessionId, const QString &versio
     if (needsId) {
         stableId = versions.ensureInstanceId(versionId);
         if (stableId.isEmpty()) {
-            emit logMessage(tr("无法记录「%1」的游玩时长：实例 ID 写不进去。").arg(versionId));
+            emit logMessage(tr("无法记录「%1」的游玩时长：实例 ID 无法写入。").arg(versionId));
             return;
         }
     }
@@ -171,7 +174,7 @@ void LaunchHistoryController::finishPlayTime(int sessionId, qint64 tickMs) {
     auto counter = m_playTimeCounters.find({path, stableId});
     if (counter == m_playTimeCounters.end() || !counter->finish(sessionId, tickMs)) return;
     if (!LaunchHistory::savePlayTime(path, stableId, counter->completed())) {
-        emit logMessage(tr("无法保存游玩时长：%1 写不进去。").arg(QDir::toNativeSeparators(path)));
+        emit logMessage(tr("无法保存游玩时长：%1 无法写入。").arg(QDir::toNativeSeparators(path)));
     }
 }
 

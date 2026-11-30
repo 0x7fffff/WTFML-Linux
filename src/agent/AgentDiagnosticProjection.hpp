@@ -27,7 +27,15 @@ namespace AgentDiagnosticProjection {
 struct InstanceFacts {
     QString instanceId;
     QString instanceName;
-    QString gameVersion;
+    /// 这个实例跑的是哪个 **Minecraft 版本**（例如 `26.2`）。空串 = 认不出来。
+    ///
+    /// 注意：**绝不能拿 instanceId 兜底**（r138 真机事故：实例 `hyperlands` 的 id 被当成
+    /// Minecraft 版本，兼容性分析器于是报「声明不支持 Minecraft hyperlands」）。
+    /// 取值只认这三处，按顺序：meta 的 `realVersion`、版本 json 的 `inheritsFrom` 链底、
+    /// id 本身**当且仅当**它长得像版本号（以数字开头且带点）。
+    QString minecraftVersion;
+    /// 加载器：类型（`fabric` / `forge` / `neoforge` / `quilt` / 空 = 原版或认不出）
+    /// 与版本号分开存，不和 Minecraft 版本混在一个字段里。
     QString loaderName;
     QString loaderVersion;
     int requiredJavaMajor = -1;   ///< -1 = 不知道
@@ -63,6 +71,19 @@ QString sanitizeEvidence(const QString &text);
 /// 把本机绝对路径就地替换成 `<path>`（保留行结构）。日志/崩溃报告结尾用它：整行丢掉会
 /// 让证据对不上号，留着原路径又会带出用户名和目录结构。
 QString scrubPaths(const QString &text);
+
+/// 路径之外的账户与硬件痕迹，就地换成占位符：
+/// - 启动参数里的账户字段（`--accessToken` / `--uuid` / `--username` / `--xuid` 等）→ `<redacted>`；
+/// - MAC 地址 → `<mac>`；Windows 用户 SID → `<sid>`；
+/// - `HWID=` / `MachineGuid=` / `serial=` 这类硬件标识字段 → `<redacted>`；
+/// - @p knownNames 里点名的账户名（`` 整词，短于 4 个字符的不动）→ `<user>`。
+QString scrubIdentifiers(const QString &text, const QStringList &knownNames = {});
+
+/// 日志/崩溃报告进模型或 artifact 之前的统一出口：`redact`（凭据）之外的路径 + 账户 + 硬件痕迹。
+QString scrubLogText(const QString &text);
+
+/// 本机账户名候选（`USERNAME` / `USER` / 主目录最后一段），只用来做整词替换。
+QStringList localAccountNames();
 
 /// 启动诊断 → 允许进模型上下文的 JSON。`report.findings` 的 `detail` 只过 sanitize 后再给。
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,

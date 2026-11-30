@@ -14,6 +14,14 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
     };
     const auto result = convert(patches, files);
     check(result.ok, "Patch conversion succeeds without executing code", result.problem);
+    auto macOnly = patches;
+    auto macPatch = QJsonDocument::fromJson(special).object();
+    macPatch.insert("+traits", QJsonArray{QStringLiteral("FirstThreadOnMacOS")});
+    macPatch.insert("compatibleJavaName", QStringLiteral("Java 17+"));
+    macOnly["special.runtime"] = QJsonDocument(macPatch).toJson();
+    const auto withMacMetadata = convert(macOnly, files);
+    check(withMacMetadata.ok && withMacMetadata.pack.patchedRuntime == result.pack.patchedRuntime,
+          "macOS-only launch trait and Java display name preserve the Windows runtime", withMacMetadata.problem);
     check(result.pack.patchedRuntime.value("mainClass").toString() == "com.gtnewhorizons.retrofuturabootstrap.Main" &&
           result.pack.patchedRuntime.value("javaVersion").toObject().value("majorVersion").toInt() == 17,
           "Patch order preserves RFB entry point and Java 17 requirement");
@@ -142,10 +150,19 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
             loop.exec();
             check(done && succeeded == !wrongClient, "Patched import state machine succeeds only for the matching original client", message);
             if (!wrongClient) {
+                const QStringList versionDirs =
+                    QDir(fixture + "/versions").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+                const QJsonObject patchedJson = QJsonDocument::fromJson(
+                    readBytesAt(fixture + "/versions/patched-engine/patched-engine.json")).object();
                 check(QFile::exists(fixture + "/versions/patched-engine/patched-engine.jar") &&
                       QFile::exists(fixture + "/versions/patched-engine/config/test.txt") &&
-                      !QFile::exists(fixture + "/versions/patched-engine/wtfml.importing"),
-                      "Patched import completes client download, content extraction and marker cleanup");
+                      !QFile::exists(fixture + "/versions/patched-engine/wtfml.importing") &&
+                      versionDirs == QStringList{QStringLiteral("patched-engine")} &&
+                      !QDir(fixture + "/versions/1.99.77").exists() &&
+                      patchedJson.value(QStringLiteral("clientVersion")).toString() == QStringLiteral("1.99.77") &&
+                      !patchedJson.contains(QStringLiteral("inheritsFrom")) &&
+                      !patchedJson.contains(QStringLiteral("jar")),
+                      "Patched import completes client download, content extraction, marker cleanup and single-folder flat layout");
             }
         }
         AppPaths::setMinecraftDir(previousRoot);

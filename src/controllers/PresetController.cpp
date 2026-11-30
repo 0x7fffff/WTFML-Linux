@@ -306,6 +306,9 @@ void PresetController::buildPage() {
     pushCategories();
 
     connect(m_page, &PresetManagePage::presetSelected, this, &PresetController::selectPreset);
+    connect(m_page, &PresetManagePage::detailVisibilityChanged, this, [this](bool visible) {
+        if (m_host.presetDetailVisible) m_host.presetDetailVisible(visible);
+    });
     connect(m_page, &QObject::destroyed, this, [this] { cancelModCheck(); });
     connect(m_page, &PresetManagePage::executionReportRequested, this, &PresetController::showExecutionReport);
     connect(m_page, &PresetManagePage::resumeRequested, this, [this](const QString &preset, const QString &instance) {
@@ -314,13 +317,11 @@ void PresetController::buildPage() {
     connect(m_page, &PresetManagePage::createRequested, this, [this](const QString &) { openEditor(); });
     if (auto *combo = m_page->findChild<QComboBox *>(PresetManagePage::newCategoryComboName())) combo->hide();
     if (auto *label = m_page->findChild<QLabel *>(QStringLiteral("presetNewCategoryLabel"))) label->hide();
-    auto *editDocument = m_page->findChild<QPushButton *>(PresetManagePage::saveDetailsButtonName());
-    if (editDocument) {
-        disconnect(editDocument,nullptr,m_page,nullptr);
-        editDocument->setText(tr("编辑预设"));
-        Theme::markButton(editDocument,Theme::ButtonKind::Primary);
-        connect(editDocument, &QPushButton::clicked, this, [this] { if (!m_currentId.isEmpty()) openEditor(m_currentId); });
-    }
+    m_page->enableEditorTabs();
+    connect(m_page, &PresetManagePage::editSectionRequested, this,
+            [this](const QString &id, int section) {
+        if (!id.isEmpty()) openEditor(id, false, section);
+    });
     if (auto *name = m_page->findChild<QLineEdit *>(PresetManagePage::nameEditName())) name->setReadOnly(true);
     if (auto *description = m_page->findChild<QLineEdit *>(PresetManagePage::descriptionEditName())) description->setReadOnly(true);
     connect(m_page, &PresetManagePage::duplicateRequested, this,
@@ -365,7 +366,8 @@ void PresetController::refreshInstances() {
     pushInstances();
 }
 
-QString PresetController::categoryText(Presets::PresetCategory category) {
+QString PresetController::categoryText(Presets::PresetCategory category, bool composite) {
+    if (composite) return tr("综合预设");
     switch (category) {
     case Presets::PresetCategory::Unset:
         return tr("旧版（未分类）");
@@ -445,17 +447,17 @@ quint32 PresetController::captureMaskFor(Presets::PresetCategory category) {
 QString PresetController::captureNoteFor(Presets::PresetCategory category) {
     switch (category) {
     case Presets::PresetCategory::Unset:
-        return tr("旧版预设没写类别，九样都能收。");
+        return tr("旧版预设未记录类别，九类均可收集。");
     case Presets::PresetCategory::GameSettings:
-        return tr("「游戏设置」预设不收资源包 / 光影包。");
+        return tr("「游戏设置」预设不收录资源包与光影包。");
     case Presets::PresetCategory::ResourcePacks:
         return tr("仅提取资源包。");
     case Presets::PresetCategory::ShaderPacks:
         return tr("仅提取光影包。");
     case Presets::PresetCategory::Mods:
-        return tr("模组预设请使用“编辑模组清单”添加平台项目，当前不从实例提取本地 JAR。");
+        return tr("模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。");
     case Presets::PresetCategory::DataPacks:
-        return tr("数据包按存档应用；目标中没有同名存档时标记为「待应用」。");
+        return tr("数据包按存档应用；目标中无同名存档时标记为「待应用」。");
     }
     return QString();
 }
@@ -575,11 +577,12 @@ void PresetController::pushCatalog(const Presets::CatalogSnapshot &snapshot, con
         item.sectionCount = summary.sectionCount;
         item.isDefault = summary.isDefault;
         item.categoryKey = categoryFilterKey(summary.category);
-        item.categoryText = categoryText(summary.category);
+        const bool composite = !summary.componentCategories.isEmpty();
+        item.categoryText = categoryText(summary.category, composite);
         item.categoryKeys = summary.componentCategories;
         item.iconPath = summary.iconPath;
-        if (!summary.componentCategories.isEmpty()) { item.categoryKey = QStringLiteral("composite"); item.categoryText = tr("综合预设"); }
-        if (summary.id.startsWith(QStringLiteral("draft:"))) { item.categoryKey = QStringLiteral("draft"); item.categoryText = tr("草稿"); item.name += tr("（草稿）"); }
+        if (composite) item.categoryKey = QStringLiteral("composite");
+        if (summary.id.startsWith(QStringLiteral("draft:"))) { item.categoryKey = QStringLiteral("draft"); item.categoryText = tr("草稿"); item.name = tr("%1（草稿）").arg(item.name); }
         items.append(item);
     }
 
@@ -662,7 +665,8 @@ void PresetController::pushPresetToPage(const QString &id) {
             return;
         }
         const auto &manifest = snapshot.manifest;
-        page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category),
+        const bool composite = !manifest.editorState.value("components").toObject().isEmpty();
+        page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category, composite),
                        sectionItems(manifest));
         if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditModsButton")))
             edit->hide();
@@ -749,7 +753,7 @@ void PresetController::createPreset(const QString &categoryKey) {
             .arg(created.name, categoryText(created.category)));
     refreshList(created.id);
     if (m_page != nullptr) {
-        m_page->showStatus(tr("建好了。在右边改名字和说明，然后从实例提取内容。"));
+        m_page->showStatus(tr("已创建。请在右侧修改名称和说明，然后从实例提取内容。"));
     }
 }
 
@@ -780,14 +784,14 @@ void PresetController::saveDetails(const QString &id, const QString &name,
     const QString cleaned = Presets::cleanDisplayName(name);
     if (cleaned.isEmpty()) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("名字不能空着。"));
+            m_page->showStatus(tr("名称不能为空。"));
         }
         return;
     }
     const bool renamed = cleaned != manifest.name;
     if (!renamed && description == manifest.description) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("没有要保存的改动。"));
+            m_page->showStatus(tr("无可保存的改动。"));
         }
         return;
     }
@@ -805,7 +809,7 @@ void PresetController::saveDetails(const QString &id, const QString &name,
     }
     refreshList(id);
     if (m_page != nullptr) {
-        m_page->showStatus(tr("保存了。"));
+        m_page->showStatus(tr("已保存。"));
     }
 }
 
@@ -828,7 +832,7 @@ void PresetController::removePreset(const QString &id) {
     }
     refreshList(QString());
     if (m_page != nullptr) {
-        m_page->showStatus(tr("删掉了「%1」。").arg(name));
+        m_page->showStatus(tr("已删除「%1」。").arg(name));
     }
 }
 
@@ -918,7 +922,7 @@ QString PresetController::captureSummary(const Presets::CaptureReport &report) c
                          .arg(report.dataPackItems)
                          .arg(report.dataPackWorlds));
     }
-    QString text = parts.isEmpty() ? tr("没有收到任何内容。")
+    QString text = parts.isEmpty() ? tr("未收到任何内容。")
                                    : tr("已提取：%1。").arg(parts.join(tr("，")));
     if (!report.problems.isEmpty()) {
         text += tr("\n未提取：%1")
@@ -983,17 +987,17 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
                 .arg(added));
         refreshList(presetId);
         if (m_page != nullptr) {
-            QString status = tr("收到 %1 条平台模组引用").arg(manifest.modReferences.size());
-            if (added > 0) {
-                status += tr("（新增 %1 条）").arg(added);
-            }
+            QString status = added > 0
+                ? tr("已收到 %1 条平台模组引用（新增 %2 条）。")
+                      .arg(manifest.modReferences.size())
+                      .arg(added)
+                : tr("已收到 %1 条平台模组引用。").arg(manifest.modReferences.size());
             if (unidentified > 0) {
                 // 认不出的那几件怎么处理**要说出来**：编辑器那条「从本地模组导入」会按
                 // CurseForge 指纹 + Modrinth sha1 再认一遍（这一层只认安装记录，不联网）。
-                status += tr("；另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。")
+                status += tr("另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。")
                               .arg(unidentified);
             }
-            status += tr("。");
             m_page->showStatus(status);
         }
         return;
@@ -1003,7 +1007,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
             m_page->showStatus(
                 skipped.isEmpty()
                     ? tr("未选择任何项。")
-                    : tr("这类预设不收录：%1。")
+                    : tr("此类预设不收录：%1。")
                           .arg(skipped.join(tr("、"))));
         }
         return;
@@ -1013,7 +1017,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
     if (!report.ok) {
         if (m_page != nullptr) {
             m_page->showStatus(report.problem.isEmpty()
-                                   ? tr("没有收到任何内容。")
+                                   ? tr("未收到任何内容。")
                                    : tr("提取失败：%1").arg(report.problem));
         }
         return;
@@ -1036,7 +1040,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
     if (m_page != nullptr) {
         QString status = captureSummary(report);
         if (!skipped.isEmpty()) {
-            status += tr("\n这一类预设不收：%1。")
+            status += tr("\n此类预设不收录：%1。")
                           .arg(skipped.join(tr("、")));
         }
         m_page->showStatus(status);
@@ -1096,7 +1100,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
             Presets::remove(root, created.id);
             if (m_page != nullptr) {
                 m_page->showStatus(
-                    tr("无法确认此实例中的模组来自哪个平台。其安装记录可能缺失，或文件已被替换。预设未创建。"));
+                    tr("无法确认此实例模组的来源平台。其安装记录可能缺失，或文件已被替换。预设未创建。"));
             }
             return;
         }
@@ -1114,7 +1118,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
                 .arg(created.modReferences.size()));
         refreshList(created.id);
         if (m_page != nullptr) {
-            QString status = tr("收到 %1 条平台模组引用").arg(created.modReferences.size());
+            QString status = tr("已收到 %1 条平台模组引用").arg(created.modReferences.size());
             if (unidentified > 0) {
                 // 认不出的那几件怎么处理**要说出来**：编辑器那条「从本地模组导入」会按
                 // CurseForge 指纹 + Modrinth sha1 再认一遍（这一层只认安装记录，不联网）。
@@ -1132,8 +1136,8 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
         if (m_page != nullptr) {
             m_page->showStatus(
                 skipped.isEmpty()
-                    ? tr("未选择任何项，新预设没有创建。")
-                    : tr("这类预设不收录：%1；新预设没有创建。")
+                    ? tr("未选择任何项，未创建新预设。")
+                    : tr("此类预设不收录：%1；未创建新预设。")
                           .arg(skipped.join(tr("、"))));
         }
         return;
@@ -1145,7 +1149,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
         Presets::remove(root, created.id);
         if (m_page != nullptr) {
             m_page->showStatus(report.problem.isEmpty()
-                                   ? tr("没有收到任何内容，新预设没有创建。")
+                                   ? tr("未收到任何内容，未创建新预设。")
                                    : tr("提取失败：%1").arg(report.problem));
         }
         return;
@@ -1169,7 +1173,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
     if (m_page != nullptr) {
         QString status = captureSummary(report);
         if (!skipped.isEmpty()) {
-            status += tr("\n这一类预设不收：%1。")
+            status += tr("\n此类预设不收录：%1。")
                           .arg(skipped.join(tr("、")));
         }
         m_page->showStatus(status);
@@ -1199,7 +1203,7 @@ void PresetController::previewPlan(const QString &presetId, const QString &insta
     if (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId)) {
         invalidatePreview();
         PresetManagePage::PlanView view;
-        view.problem = tr("这个实例正在处理文件，请完成后再重新预览。");
+        view.problem = tr("此实例正在处理文件，请完成后再重新预览。");
         m_page->showPlan(view);
         return;
     }
@@ -1263,17 +1267,20 @@ void PresetController::showPreview(const Presets::PreviewSnapshot &snapshot) {
             QStringLiteral("%1 ← %2").arg(conflict.keys, conflict.claims.join(QStringLiteral(" / "))));
     }
     if (plan.ok) {
-        QString summary = tr("%1 段，会动 %2 项").arg(plan.rows.size()).arg(plan.totalCount());
+        QStringList parts{tr("%1 段，将改动 %2 项").arg(plan.rows.size()).arg(plan.totalCount())};
         if (plan.blockedRowCount() > 0) {
-            summary += tr("，%1 段做不了").arg(plan.blockedRowCount());
+            parts.append(tr("，%1 段无法完成").arg(plan.blockedRowCount()));
         }
         if (plan.riskyRowCount() > 0) {
-            summary += tr("，%1 段要留意").arg(plan.riskyRowCount());
+            parts.append(tr("，%1 段需留意").arg(plan.riskyRowCount()));
         }
-        view.summary = summary;
+        view.summary = parts.join(QString());
     }
-    if (!manifest.modReferences.isEmpty())
-        view.summary += tr("；平台模组 %1 项（发行文件及前置待执行时确认）").arg(manifest.modReferences.size());
+    if (!manifest.modReferences.isEmpty()) {
+        const QString mods = tr("平台模组 %1 项（发行文件及前置待执行时确认）")
+                                 .arg(manifest.modReferences.size());
+        view.summary = view.summary.isEmpty() ? mods : tr("%1；%2").arg(view.summary, mods);
+    }
     m_page->showPlan(view);
 }
 
@@ -1284,17 +1291,17 @@ QString PresetController::applyRowText(const Presets::PresetApplyRow &row) const
     }
     QString state;
     if (row.blocked) {
-        state = tr("做不了%1").arg(row.problem.isEmpty()
+        state = tr("无法完成%1").arg(row.problem.isEmpty()
                                                   ? QString()
                                                   : tr("（%1）").arg(row.problem));
     } else if (row.skipped) {
         state = tr("跳过");
     } else if (!row.ok) {
-        state = tr("没做成%1").arg(row.problem.isEmpty()
+        state = tr("未完成%1").arg(row.problem.isEmpty()
                                                    ? QString()
                                                    : tr("（%1）").arg(row.problem));
     } else if (row.written == 0 && row.removed == 0 && row.deferred == 0) {
-        state = tr("没有变化");
+        state = tr("无变化");
     } else {
         QStringList bits;
         if (row.written > 0) {
@@ -1304,7 +1311,7 @@ QString PresetController::applyRowText(const Presets::PresetApplyRow &row) const
             bits.append(tr("新增 %1").arg(row.added));
         }
         if (row.removed > 0) {
-            bits.append(tr("删掉 %1").arg(row.removed));
+            bits.append(tr("删除 %1").arg(row.removed));
         }
         if (row.deferred > 0) {
             bits.append(tr("待应用 %1").arg(row.deferred));
@@ -1327,7 +1334,7 @@ void PresetController::showExecutionReport(const QString &presetId, const QStrin
         : Presets::presetExecutionReportPath(instanceRoot(instanceId));
     QFile file(path);
     if (QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
-        m_page->showStatus(tr("没有可读的执行报告。")); return;
+        m_page->showStatus(tr("无可读取的执行报告。")); return;
     }
     const auto object = QJsonDocument::fromJson(file.readAll()).object();
     PresetManagePage::ApplyView view;
@@ -1340,11 +1347,15 @@ void PresetController::showExecutionReport(const QString &presetId, const QStrin
         {"blocked", tr("未解决")}, {"skipped", tr("已跳过")}, {"pending-world", tr("待应用：等待目标世界")}};
     for (const auto &value : rows) {
         const auto row = value.toObject(); const QString state = row.value("state").toString();
-        view.lines.append(tr("%1：%2；写入 %3 项 %4")
-            .arg(row.value(mods ? "filename" : "title").toString(), states.value(state, tr("状态无法确认")))
-            .arg(row.value("written").toInt()).arg(row.value("reason").toString()));
+        const QString name = row.value(mods ? "filename" : "title").toString();
+        const QString stateText = states.value(state, tr("状态无法确认"));
+        const int written = row.value("written").toInt();
+        const QString reason = row.value("reason").toString();
+        view.lines.append(reason.isEmpty()
+            ? tr("%1：%2；写入 %3 项").arg(name, stateText).arg(written)
+            : tr("%1：%2；写入 %3 项 %4").arg(name, stateText).arg(written).arg(reason));
     }
-    view.lines.append(tr("已完成项保留；继续时重新核对预设和实际文件，只重试未完成部分。不会宣称整趟回滚。"));
+    view.lines.append(tr("已完成项保留；继续时重新核对预设和实际文件，只重试未完成部分。不会声明整个流程回滚。"));
     m_page->showApplyResult(view);
 }
 
@@ -1361,7 +1372,7 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
     PresetManagePage::ApplyView view;
 
     if (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId)) {
-        view.problem = tr("这个实例正在安装、补全文件或后台搬文件（复制、还原、导入），等它收尾之后再应用预设。");
+        view.problem = tr("此实例正在安装、补全文件或后台迁移文件（复制、还原、导入），请等待完成后再应用预设。");
         m_page->showApplyResult(view);
         return;
     }
@@ -1406,7 +1417,7 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
             const QString path = instanceRoot(instanceId) + QStringLiteral("/wtfml.preset-mod-install.json");
             QFile file(path);
             if (QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
-                m_page->showStatus(tr("没有可读的模组执行报告，请重新预览。")); return;
+                m_page->showStatus(tr("无可读取的模组执行报告，请重新预览。")); return;
             }
             const auto report = QJsonDocument::fromJson(file.readAll()).object();
             if (report.value("format").toString() != QStringLiteral("wtfml-preset-mod-result/1")) {
@@ -1482,7 +1493,7 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
                        .arg(manifest.name, displayName(instanceId))
                        .arg(result.written);
     if (result.removed > 0) {
-        line += QStringLiteral("、删掉 %1 项").arg(result.removed);  // i18n-ignore
+        line += QStringLiteral("、删除 %1 项").arg(result.removed);  // i18n-ignore
     }
     if (!result.backupDir.isEmpty()) {
         line += QStringLiteral("；备份在 %1").arg(QDir::toNativeSeparators(result.backupDir));  // i18n-ignore
@@ -1612,7 +1623,7 @@ void PresetController::requestInstallPickerData(
             const QFileInfo rootInfo(root);
             if (rootInfo.exists() && (!rootInfo.isDir() || !rootInfo.isReadable())) {
                 InstallPickerData failed;
-                failed.problem = tr("预设文件夹读不了：%1").arg(QDir::toNativeSeparators(root));
+                failed.problem = tr("无法读取预设文件夹：%1").arg(QDir::toNativeSeparators(root));
                 if (done) done(failed);
                 return;
             }
@@ -1674,7 +1685,7 @@ PresetController::InstallPreview PresetController::previewForInstall(
     const QString &presetId, const QString &instanceName) const {
     InstallPreview view;
     if (!Presets::isValidPresetId(presetId)) {
-        view.problem = tr("没有选中有效的预设。");
+        view.problem = tr("未选择有效预设。");
         return view;
     }
 
@@ -1742,14 +1753,14 @@ PresetController::InstallPreview PresetController::previewForInstall(
     }
     // 这一段和 `previewPlan()` 里那句小结**同口径**：界面里两处说"会动几项"不该有两种说法。
     if (plan.ok) {
-        QString summary = tr("%1 段，会动 %2 项")
+        QString summary = tr("%1 段，将改动 %2 项")
                               .arg(plan.rows.size())
                               .arg(plan.totalCount());
         if (plan.blockedRowCount() > 0) {
-            summary += tr("，%1 段做不了").arg(plan.blockedRowCount());
+            summary += tr("，%1 段无法完成").arg(plan.blockedRowCount());
         }
         if (plan.riskyRowCount() > 0) {
-            summary += tr("，%1 段要留意").arg(plan.riskyRowCount());
+            summary += tr("，%1 段需留意").arg(plan.riskyRowCount());
         }
         view.summary = summary;
     }
@@ -1815,10 +1826,10 @@ PresetController::InstallApply PresetController::applyAfterInstall(const QString
                           .arg(manifest.name)
                           .arg(result.written);
         if (result.removed > 0) {
-            out.message += tr("、删掉 %1 项").arg(result.removed);
+            out.message += tr("、删除 %1 项").arg(result.removed);
         }
         if (failed > 0) {
-            out.message += tr("，%1 段没做成（管理页里可以看详情）").arg(failed);
+            out.message += tr("，%1 段未完成（可在管理页查看详情）").arg(failed);
         }
         for (const auto &row : result.rows) {
             if (row.deferred > 0 || !row.problem.isEmpty())
@@ -1953,7 +1964,7 @@ void PresetController::installModsAfterInstallImpl(const QStringList &presetIds,
     // 同一道闸在真正开跑之前再问一次（和 `applyPlan()` 那道是**同一个判断**）：从
     // 「应用」按下去到这儿之间可能进过嵌套提示，期间另一趟搬文件已经起来了。
     if (m_host.isFileOperationBusy && m_host.isFileOperationBusy(instanceId)) {
-        completed(false, tr("这个实例正在后台被其它操作写入（复制、还原或导入），完成后再应用模组预设。"));
+        completed(false, tr("此实例正在被其他操作写入（复制、还原或导入），请完成后再应用模组预设。"));
         return;
     }
     QList<Presets::ModReference> references;
@@ -1980,9 +1991,7 @@ void PresetController::installModsAfterInstallImpl(const QStringList &presetIds,
     if (references.isEmpty()) { completed(true, {}); return; }
     QString loader, loaderVersion;
     m_versions->instanceLoaderInfo(instanceId, &loader, &loaderVersion);
-    const QString normalizedLoader = Presets::normalizeCompatibilityLoader(loader);
-    if (normalizedLoader != QStringLiteral("fabric") && normalizedLoader != QStringLiteral("forge") &&
-        normalizedLoader != QStringLiteral("neoforge") && normalizedLoader != QStringLiteral("quilt")) {
+    if (!Presets::supportsModPresets(loader)) {
         completed(false, tr("应用模组预设需要先安装模组加载器。")); return;
     }
     auto *task = new Presets::PresetModInstaller(this);

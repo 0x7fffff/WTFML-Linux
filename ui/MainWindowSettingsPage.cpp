@@ -8,6 +8,7 @@
 #include "InputSizing.hpp"
 
 #include "Animations.hpp"
+#include "AutoHeight.hpp"
 #include "ElidedLabel.hpp"
 #include "Glass.hpp"
 #include "MemorySlider.hpp"
@@ -76,28 +77,11 @@ private:
     QPoint m_press;
 };
 
-/// 页面尺寸变化时把「已保存」贴回右上角。
-class AnchorFilter : public QObject {
-public:
-    AnchorFilter(QObject *parent, SettingsParts::SavedToast *toast) : QObject(parent), m_toast(toast) {}
-
-protected:
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::Resize && m_toast != nullptr) QTimer::singleShot(0, m_toast, [t = m_toast] { t->anchor(); });
-        return false;
-    }
-
-private:
-    QPointer<SettingsParts::SavedToast> m_toast;
-};
-
 struct SettingsPanel {
     QScrollArea *scroll = nullptr;
     QWidget *form = nullptr;
     QVBoxLayout *layout = nullptr;
 };
-
-constexpr int kSidePadding = 28;
 
 /// 往堆叠页加一栏：一层滚动区（滚动条走现有动效），里面一块最宽 720、在窗口里居中的表单。
 /// 加进去的顺序就是页签的顺序。
@@ -112,7 +96,7 @@ SettingsPanel addSettingsPanel(QStackedWidget *stack, const QString &key) {
     auto *holder = new QWidget(panel.scroll);
     holder->setObjectName(QStringLiteral("settingsHolder-") + key);
     auto *holderLayout = new QHBoxLayout(holder);
-    holderLayout->setContentsMargins(Theme::pageTitleInsetLeft(), 4, kSidePadding, 40);
+    holderLayout->setContentsMargins(Theme::pageInsetLeft(), 4, Theme::contentToScrollBarGap(), 40);
     panel.form = new QWidget(holder);
     panel.form->setObjectName(MainWindowUI::settingsFormName(key));
     panel.form->setMaximumWidth(MainWindowUI::settingsFormMaxWidth());
@@ -194,16 +178,16 @@ QPushButton *textButton(const QString &text, QWidget *parent) {
 
 void MainWindowUI::setupSettingsPage(QWidget *page) {
     auto *pageLayout = new QVBoxLayout(page);
-    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setContentsMargins(0, 0, Theme::pageInsetRight(), 0);  // 滑条外缘 → 窗口右缘
     pageLayout->setSpacing(0);
 
     // ---- 页头：标题「设置」 + 4 个分段页签 + 右侧搜索（最宽 720，和表单同宽、同样居中） ----
     auto *header = new QWidget(page);
     header->setObjectName(pageHeaderName(QStringLiteral("settings")));
     auto *headerOuter = new QHBoxLayout(header);
-    // 右边多让出滚动条那一格：表单在视口里居中，视口比页窄这一格，页头这样才和表单对齐。
-    headerOuter->setContentsMargins(Theme::pageTitleInsetLeft(), Theme::pageTitleInsetTop(),
-                                    kSidePadding + Theme::scrollBarThickness(), 14);
+    // 右边让出间隙 + 滚动条：表单在视口里居中，页头这样才和表单对齐。
+    headerOuter->setContentsMargins(Theme::pageInsetLeft(), Theme::pageTitleInsetTop(),
+                                    Theme::scrollBarGutterInset(), 14);
     auto *headInner = new QWidget(header);
     headInner->setMaximumWidth(settingsFormMaxWidth());
     headInner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -253,16 +237,15 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
                              settingsCategoryStack->setCurrentIndex(index);
                      });
 
-    // 设置页里的折叠行（「高级」和高级配色那一行）：标题靠左、整行 44 高。
-    // 应用级样式表没写 text-align，这里用实例级样式只作用于折叠行按钮。
+    // 设置页里的折叠行（「高级」和高级配色那一行）：整行 44 高（靠左由应用级规则管）。
     for (QPushButton *fold : settingsCategoryStack->findChildren<QPushButton *>()) {
         if (!fold->property("wtfmlFoldRow").toBool()) continue;
         fold->setStyleSheet(QStringLiteral(
-            "QPushButton[wtfmlFoldRow=\"true\"] { text-align: left; padding-left: 14px; min-height: 44px; max-height: 44px; }"));
+            "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
         fold->setFixedHeight(44);
     }
 
-    // 「账号与外观」窗的入口只在主页右上账号胶囊的浮层里；设置里不再有账户一节。
+    // 「账号与皮肤」窗的入口只在主页右上账号胶囊的浮层里；设置里不再有账户一节。
     // 这颗按钮留作隐藏的兼容入口（MainWindow / 验证工程按名字取它，直通同一个窗）。
     accountSkinSettingsButton = new QPushButton(accountSkinButtonText(), page);
     accountSkinSettingsButton->setObjectName(accountSkinSettingsButtonName());
@@ -270,7 +253,6 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
 
     // ---- 「已保存」：页面右上角；任一设置被用户改过后淡入 ----
     settingsSavedToast = new SettingsParts::SavedToast(page);
-    page->installEventFilter(new AnchorFilter(page, settingsSavedToast));
     SettingsParts::watchSaved(settingsCategoryStack, [toast = QPointer<SettingsParts::SavedToast>(settingsSavedToast)] {
         if (toast) toast->ping();
     });
@@ -335,6 +317,8 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     javaPathLabel = new QLabel(form);
     javaPathLabel->setObjectName(javaPathLabelName());
     javaPathLabel->setWordWrap(true);
+    // 宽度只听这一行给的（#178）：没有空格的长路径不按整串宽撑开设置页。
+    javaPathLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     // 控件外观（淡底圆角，同输入框一族），点一下 = 点「Java 管理…」。路径仍可框选复制，
     // 单击（没拖动）才算点：按下与松开在同一点。
     javaPathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -423,7 +407,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
         gameWindowHeightSpin->setFixedWidth(kWindowSizeSpinWidth + 22);
         WheelGuard::install(gameWindowHeightSpin);
         // 「恢复默认」（UI 问题 #11）：回到出厂的那一对 854×480。风格、尺寸照 155 那颗
-        // （设置·个性化·外观里的「窗口大小 · 恢复默认」），摆在这一行最右边。
+        // （设置·个性化·外观里的「启动器窗口大小 · 恢复默认」），摆在这一行最右边。
         gameWindowSizeResetButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "恢复默认"), form);
         gameWindowSizeResetButton->setObjectName(gameWindowSizeResetButtonName());
         Theme::markButton(gameWindowSizeResetButton, Theme::ButtonKind::Neutral);
@@ -452,7 +436,7 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     launcherBehaviourCombo->setObjectName(launcherBehaviourComboName());
     WheelGuard::install(launcherBehaviourCombo);
     addRow(runGroup, QCoreApplication::translate("MainWindowSettingsPage", "启动后"), launcherBehaviourCombo, Placement::Column,
-           QCoreApplication::translate("MainWindowSettingsPage", "收起仅隐藏窗口，游戏不受影响。"));
+           QCoreApplication::translate("MainWindowSettingsPage", "隐藏启动器仅隐藏窗口，游戏不受影响。"));
     showGameLogCheck = new QCheckBox(showGameLogCheckText(), form);
     showGameLogCheck->setObjectName(showGameLogCheckName());
     addSwitch(runGroup, showGameLogCheck, showGameLogRowText(), QCoreApplication::translate("MainWindowSettingsPage", "关闭后仍写入日志文件。"));
@@ -471,17 +455,27 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     extraJvmArgsEdit = new QPlainTextEdit(form);
     extraJvmArgsEdit->setObjectName(extraJvmArgsEditName());
     extraJvmArgsEdit->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -XX:MaxGCPauseMillis=50"));
-    extraJvmArgsEdit->setFixedHeight(kJvmArgsEditHeight);
     {
         QFont mono(QStringLiteral("Cascadia Mono"));
         mono.setStyleHint(QFont::Monospace);
         mono.setPixelSize(13);
         extraJvmArgsEdit->setFont(mono);
     }
+    AutoHeight::install(extraJvmArgsEdit, kJvmArgsEditHeight);  // 随行数撑高，由本页滚动
     // 失焦（或 Ctrl+Enter）即存：边打字边存会把半条参数写进命令行。
     extraJvmArgsCommit = new SettingsParts::CommitOnFocusOut(extraJvmArgsEdit);
     addRow(jvm, QCoreApplication::translate("MainWindowSettingsPage", "全局额外参数"), extraJvmArgsEdit, Placement::Wide,
            QCoreApplication::translate("MainWindowSettingsPage", "实例参数优先于全局。"));
+
+    SettingsGroup *data = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "启动器数据"));
+    clearLauncherCacheButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "清除缓存…"), form);
+    clearLauncherCacheButton->setObjectName(QStringLiteral("clearLauncherCacheButton"));
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "本地缓存"), clearLauncherCacheButton,
+           Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "清除外观、图标和服务器状态的缓存。"));
+    firstRunTestButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "打开测试窗口"), form);
+    firstRunTestButton->setObjectName(QStringLiteral("firstRunTestButton"));
+    addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "首次使用测试"), firstRunTestButton,
+           Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "在独立窗口中使用空白设置、账号和游戏目录。"));
     panel.layout->addStretch(1);
 }
 
@@ -693,7 +687,7 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
     windowSizeResetButton = new QPushButton(QCoreApplication::translate("MainWindowSettingsPage", "恢复默认"), form);
     windowSizeResetButton->setObjectName(windowSizeResetButtonName());
     Theme::markButton(windowSizeResetButton, Theme::ButtonKind::Neutral);
-    addRow(look, QCoreApplication::translate("MainWindowSettingsPage", "窗口大小"), windowSizeResetButton, Placement::Natural,
+    addRow(look, QCoreApplication::translate("MainWindowSettingsPage", "启动器窗口大小"), windowSizeResetButton, Placement::Natural,
            QCoreApplication::translate("MainWindowSettingsPage", "启动时按上次关闭时的大小打开。"),
            QCoreApplication::translate("MainWindowSettingsPage", "默认 %1×%2，最小 %3×%4。")
                .arg(kMainWindowDefaultWidth).arg(kMainWindowDefaultHeight).arg(kMainWindowMinWidth).arg(kMainWindowMinHeight));
@@ -732,7 +726,9 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         auto *quote = new QCheckBox(QCoreApplication::translate("MainWindowSettingsPage", "每日一言"), form);
         quote->setObjectName(dailyQuoteCheckName());
         addSwitch(look, quote, QCoreApplication::translate("MainWindowSettingsPage", "每日一言"),
-                  QCoreApplication::translate("MainWindowSettingsPage", "每天向 hitokoto 和 ZenQuotes（zenquotes.io）取一句，不带个人信息；" "关闭后不请求。"));
+                  QCoreApplication::translate("MainWindowSettingsPage", "每天从 hitokoto 和 "
+                                                                        "ZenQuotes（zenquotes.io）获取一句，"
+                                                                        "不附带个人信息；关闭后不发起请求。"));
         dailyQuoteCheck = quote;
     }
 
@@ -750,7 +746,8 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
         WheelGuard::install(spin);
         // 0–kHomeQuickMaxCount 的小整数：「− 值 +」步进器（值仍在这颗 QSpinBox 上，范围 / valueChanged / 持久化不动）。
         addRow(quick, label, Theme::makeNumberStepper(form, spin, 72), Placement::Natural,
-               QCoreApplication::translate("MainWindowSettingsPage", "数量较多时，放不下的卡片只显示图标和启动按钮。"));
+               QCoreApplication::translate("MainWindowSettingsPage", "数量较多时，空间不足的卡片仅显示图标"
+                                                                     "和启动按钮。"));
         *out = spin;
     };
     addCount(QCoreApplication::translate("MainWindowSettingsPage", "收藏"), homeFavoriteCountSpinName(), &homeFavoriteCountSpin);
@@ -871,7 +868,7 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     // CurseForge API key：明文显示（贴错了要能一眼看见；它本来就明文躺在配置里），可以留空（走社区镜像）。
     curseForgeApiKeyEdit = new QLineEdit(form);
     curseForgeApiKeyEdit->setObjectName(curseForgeApiKeyEditName());
-    InputSizing::longValue(curseForgeApiKeyEdit, QCoreApplication::translate("MainWindowSettingsPage", "API 密钥：约 60 个字符，明文显示便于核对"));
+    InputSizing::longValue(curseForgeApiKeyEdit, QStringLiteral("API 密钥：约 60 个字符，明文显示便于核对"));  // i18n-ignore
     curseForgeApiKeyEdit->setPlaceholderText(curseForgeApiKeyPlaceholder());
     addRow(source, curseForgeApiKeyRowText(), curseForgeApiKeyEdit);
 
@@ -922,7 +919,7 @@ QString MainWindowUI::themeSemanticText(int index) {
     case 2:
         return QCoreApplication::translate("MainWindowUI", "正常");
     case 3:
-        return QCoreApplication::translate("MainWindowUI", "报错");
+        return QCoreApplication::translate("MainWindowUI", "错误");
     default:
         return QString();
     }

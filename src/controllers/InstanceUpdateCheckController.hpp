@@ -17,6 +17,8 @@ public:
     explicit InstanceUpdateCheckController(MainWindow *owner);
     ~InstanceUpdateCheckController() override;
     void waitForLookup();
+    /// @param selectedPaths 只查这几个模组文件；空 = 查整个 `mods/`。资源包、数据包、
+    /// 光影包不在检查范围内（见 `checkInstanceUpdates()` ①）。
     void checkInstanceUpdates(const QString &instanceId, InstanceSettingsDialog *dialog,
                                      const QStringList &selectedPaths);
     void onUpdateCheckLookupFinished(const InstanceIconLookup::Result &result,
@@ -32,7 +34,12 @@ public:
 private:
     MainWindow &m_owner;
     struct UpdateCheckRun {
-        QSet<QString> selectedScope; // Empty means a full-instance check.
+        /// 这一趟只查选中的那几个文件。空 = 整个 `mods/`。
+        QSet<QString> selectedScope;
+        /// 反查那一趟读不动的文件数（这几条没有结论可判，收尾时算进「未能检查」）。
+        int unreadable = 0;
+        /// 反查那一趟自己没跑完（整趟失败，一条结论都没有）。
+        bool lookupFailed = false;
         /// 这一趟查的是哪个实例（回来时按它认人：用户在等着的时候完全可能换了实例设置页）。
         QString instanceId;
         /// 还差几发没回来。**只有它到 0 才收尾** —— 少等一发的话，报告里会凭空少几条，
@@ -45,6 +52,7 @@ private:
         /// 所以一发请求判两条。**反查那一趟回来之后才有它**（那时才知道哪个文件是哪个项目）。
         QHash<QString, QList<ModDependencies::InstalledItem>> itemsByKey;
         QSet<QString> waitingKeys;
+        QSet<QString> activeVersionKeys;
         /// NOTE: 同一个 sha1 底下可能挂着**两条路径**（`X.jar` 和 `X.jar.disabled`）——
         /// 那一发只问一次，两条照同一份答案判。
         QHash<QString, QHash<QString, QList<ModDependencies::InstalledItem>>> batchItems;
@@ -59,10 +67,6 @@ private:
         /// 批量分了几发之后，单看某一发的回复就判不全了，见 `onUpdateCheckLatestFinished()`
         /// 里那两段。
         QSet<QString> batchAnswered;
-        /// 这一个文件的路径在哪一类目录下（`kindUsesLoader()` / 后面那些按类分岔的判据的
-        /// 输入）。**反查那一趟回来时按它认回类别** —— 那趟只回一个路径，而"这个路径属于
-        /// 哪一类"是**收集候选文件那一步**就已经知道的事（目录就是按类走出来的）。
-        QHash<QString, ResourceCatalog::Kind> pathKinds;
         /// 现在**一个文件只查一家**：两家都有时走 Modrinth（这一栏就是等它先答），只有
         /// CurseForge 认出来的照旧直接问 CurseForge。而 Modrinth 那一发**没给出
         /// 这个 sha1 的答案**时（作者只往 CF 传过那一版 / 这个哈希不在 Modrinth 的表里），
@@ -86,6 +90,7 @@ private:
         QThread *thread = nullptr;
     };
     UpdateCheckRun m_updateCheck;
+    void dispatchVersionChecks();
     QHash<QString, QPointer<InstanceSettingsDialog>> m_pendingChecks;
     QHash<QString, QString> m_lastIncompleteReports;
 };

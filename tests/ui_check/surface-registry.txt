@@ -25,6 +25,7 @@ toolbox-switch-popover | ToolSwitchPopover | 工具箱·工具切换浮层
 home-instance-picker | HomeInstancePicker | 主页·实例切换浮层
 account-popover | AccountPopover | 主页·账号浮层
 activity-popover | ActivityPopover | 底栏·任务中心浮层
+config-outline | OutlinePopover | 配置编辑器·条目浮层
 task-center | TaskCenterPanel | 任务中心整页
 instance-folder-popup | MainWindowUI, FolderPopupSurface | 实例页·文件夹浮层
 instance-group-menu | MainWindowUI, GroupMenu | 实例页·分组齿轮菜单
@@ -51,6 +52,7 @@ upgrade-report | UpgradeReportDialog | 升级兼容报告
 upgrade-history | UpgradeHistoryDialog | 升级历史
 schematic-info | SchematicInfoDialog | 原理图信息
 preset-mod-editor | PresetModEditor | 预设·模组编辑
+preset-instance-picker | PresetInstancePicker | 预设·从实例添加
 preset-options-editor | PresetOptionsEditor | 预设·选项编辑
 schematic-block-counts | ChromeDialog#schematicDetailsDialog | 原理图·方块统计
 preset-reasons | ChromeDialog#presetCompatibilityDetails | 实例预设·兼容性详情

@@ -34,6 +34,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include "TaskId.hpp"
@@ -88,7 +89,12 @@ public:
                       int parentStep = -1);
     bool startQueued(TaskId id);
     bool pause(TaskId id);
+    /// 运行中 ⇄ 等待用户（智能体等审批、等会话继续）。只在这两态之间切，别的状态回 false。
+    bool setWaitingUser(TaskId id, bool waiting);
     bool queueRecovery(TaskId id);
+    /// 让位期间挡住收尾：执行器静默收摊时走取消那条路，号要一直停在「已暂停」。
+    void holdTerminal(TaskId id, bool hold);
+    bool terminalHeld(TaskId id) const { return m_terminalHolds.contains(id); }
 
     /// 换一句"现在在干什么"（面板里标题下面那行小字）。
     bool setDetail(TaskId id, const QString &detail);
@@ -115,6 +121,7 @@ public:
 
     /// 记字节进度。下载那一类两样都记：百分比按单位算，详情里那句"2.8 MB / 18 MB"按字节。
     bool setBytes(TaskId id, qint64 bytesDone, qint64 bytesTotal);
+    bool setBatchTransfer(TaskId id, int done, int total, qint64 bytesDone, qint64 bytesTotal);
 
     /// 改某一项**允许**什么操作。装上加载器之后中途变成"不能取消了"就是这么来的）。
     bool setCapabilities(TaskId id, const TaskCapabilities &capabilities);
@@ -126,6 +133,12 @@ public:
 
     /// 收尾三兄弟。**终态只落一次**：第二次调用回 false 且一个信号都不发。
     bool succeed(TaskId id);
+    /// 成功收尾，并把 @p resultDetail 留在账上（任务中心列表和详情页读得到）。
+    ///
+    /// 不带详情的 `succeed(id)` 会把那句"此刻在干什么"清掉 —— 收尾之后它就不是现在时了。
+    /// 这一个给**结果型**详情用：收尾之后才是它该被读到的时候（更新检查的摘要 + 哪几条
+    /// 没能检查）。已经收过尾的照样回 false。
+    bool succeed(TaskId id, const QString &resultDetail);
     bool fail(TaskId id, const QString &errorSummary);
     bool cancel(TaskId id);
 
@@ -164,6 +177,8 @@ private:
     TaskId allocateId();
     /// 收尾的公共部分（三个入口都走它）。
     bool finish(TaskId id, TaskState state, const QString &errorSummary);
+    /// 同上；`keepDetail` 给带结果详情的成功收尾用（见 `succeed(id, resultDetail)`）。
+    bool finish(TaskId id, TaskState state, const QString &errorSummary, bool keepDetail);
     /// 子任务的状态变化往父任务那一格上镜（详情 / 字节 / 那一步的状态）。
     /// NOTE: **不改父任务的终态** —— 子任务失败不等于这一件意图已经收完尾。
     void propagateChild(const TaskSnapshot &child);
@@ -177,6 +192,7 @@ private:
     void touch(TaskId id, bool persist);
 
     QList<TaskSnapshot> m_tasks;
+    QSet<TaskId> m_terminalHolds;
     TaskId m_nextId = 1;
     QString m_historyPath;
 };

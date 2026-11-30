@@ -27,6 +27,7 @@ add_library(wtfml_ui_runtime STATIC
                                 ${REPO_ROOT}/ui/PresetEditorPage.cpp
                                 ${REPO_ROOT}/ui/PresetOptionsEditor.cpp
                                 ${REPO_ROOT}/ui/PresetModEditor.cpp
+                                ${REPO_ROOT}/ui/PresetInstancePicker.cpp
                                 ${WTFML_UI_PAGE_SOURCES}
                                 # 「最大内存」那一行那根条：MainWindowUI.cpp 和
                                 # InstanceSettingsDialog.cpp 都直接 new 它，少了这一个文件会
@@ -90,6 +91,7 @@ ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/AgentPage.cpp
                                 ${REPO_ROOT}/ui/AgentSecretEdit.cpp
                                 ${REPO_ROOT}/ui/AgentSettingsPage.cpp
+                                ${REPO_ROOT}/ui/AgentProviderCatalog.cpp
                                 ${REPO_ROOT}/ui/AgentToolCard.cpp
                                 ${REPO_ROOT}/ui/AgentApprovalCard.cpp
                                 ${REPO_ROOT}/ui/AgentMcpPage.cpp
@@ -305,6 +307,9 @@ add_ui_module(ui_check_armor_trim ArmorTrimChecks.cpp runArmorTrimChecks)
 add_ui_module(ui_check_background_shots modules/UiBackgroundShots.cpp UiBackgroundShots)  # 背景图样张，不进 ctest
 add_ui_module(ui_check_settings_shots modules/UiSettingsShotsCheck.cpp UiSettingsShotsCheck)  # 设置页验收截图，不进 ctest
 add_ui_module(ui_check_review_shots modules/UiReviewShotsCheck.cpp UiReviewShotsCheck)  # 走查验收截图，不进 ctest
+if(NOT WTFML_COMPACT_TEST_RUNNERS AND COMMAND wtfml_embed_translations)
+ wtfml_embed_translations(ui_check_review_shots)
+endif()
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_ui_fixture ui_legacy_cases ui_check)
@@ -479,3 +484,8 @@ set_property(TEST ${WTFML_UI_TESTS} APPEND PROPERTY LABELS ci-ui)
 
 
 
+# 账号页那一节要从窗口系统投递滚轮（qpa/qwindowsysteminterface.h）。
+target_link_libraries(ui_legacy_cases PRIVATE Qt6::GuiPrivate)
+
+# 弹层那一节（③b）同样要从窗口系统投递滚轮：它单独一个模块目标。
+target_link_libraries(ui_check_popups_case PRIVATE Qt6::GuiPrivate)

@@ -226,9 +226,15 @@ int UiDownloadTypographyChecks(QMainWindow &window, MainWindowUI &ui) {
                   QString("这一格里的异色像素 = %1").arg(withoutMark));
             // ④ 光标整条挪出这个列表：一行都不悬停 ⇒ 那一格也不该有墨。这一条挡的是"离开时
             // 忘了擦"（比如把悬停记在成员里、只在 MouseMove 里更新，离开那一下漏掉了）。
-            const int afterLeave =
-                inkIn(shotWithCursorAt(QPoint(2, -6)), VersionTreeDelegate::refreshRect(refreshRow));
-            check(afterLeave == 0, "光标离开这个列表（视口外那一发），那一行的刷新按钮同样不在",
+            // 先把光标放回挂标记的那一行，再发 Leave。别拿"视口外坐标的 MouseMove"当离开：
+            // 逐像素滚 + 统一行高时 Qt 会把 y=-6 除成第 0 行，悬停并没有清掉。
+            shotWithCursorAt(refreshRow.center());
+            QEvent leaveList(QEvent::Leave);
+            QApplication::sendEvent(probe.viewport(), &leaveList);
+            QApplication::processEvents();
+            const int afterLeave = inkIn(captureWidget(probe.viewport()),
+                                         VersionTreeDelegate::refreshRect(refreshRow));
+            check(afterLeave == 0, "光标离开这个列表（Leave），那一行的刷新按钮同样不在",
                   QString("这一格里的异色像素 = %1").arg(afterLeave));
             // ---- 悬停：光标停在**那一格**上才说话（要求：「鼠标悬停在
             // 箭头上出现刷新二字，之后不少功能要做悬停」）----
@@ -348,9 +354,7 @@ int UiDownloadTypographyChecks(QMainWindow &window, MainWindowUI &ui) {
             check(offHover == 0, "光标一挪到「游戏」那一行，「资源包」那一行的刷新按钮就没了",
                   QString("异色像素 = %1").arg(offHover));
             // 量完把光标请出去，别让后面那些断言继承一个"这一行正悬停着"的状态。
-            QMouseEvent leave(QEvent::MouseMove, QPointF(QPoint(2, -6)),
-                              QPointF(categoryList->viewport()->mapToGlobal(QPoint(2, -6))),
-                              Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QEvent leave(QEvent::Leave);
             QApplication::sendEvent(categoryList->viewport(), &leave);
             QApplication::processEvents();
         }

@@ -743,17 +743,17 @@ PresetManifest loadManifest(const QString &root, const QString &id, bool *ok, QS
     }
     const QString dir = presetDir(root, id);
     if (!isValidPresetId(id)) {
-        return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "这个 id 不是一份预设（预设目录名只能是 UUID）")));
+        return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "此 id 不是预设（预设目录名只能为 UUID）")));
     }
     if (!pathIsInsideRoot(root, dir)) {
-        return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "拼出来的路径跑到预设目录外面去了")));
+        return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "生成的路径超出预设目录")));
     }
     const QString path = manifestPath(root, id);
     if (!QFileInfo::exists(path)) {
         if (!QFileInfo::exists(dir)) {
-            return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "已经不在了")));
+            return fail(faultAt(dir, QCoreApplication::translate("PresetStore", "已不存在")));
         }
-        return fail(faultAt(path, QCoreApplication::translate("PresetStore", "不存在（那个目录里没有这一份）")));
+        return fail(faultAt(path, QCoreApplication::translate("PresetStore", "不存在（该目录中无此预设）")));
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -772,7 +772,7 @@ PresetManifest loadManifest(const QString &root, const QString &id, bool *ok, QS
         QJsonParseError syntax;
         QJsonDocument::fromJson(bytes, &syntax);
         if (syntax.error != QJsonParseError::NoError)
-            return fail(faultAt(path, QCoreApplication::translate("PresetStore", "JSON字节位置 %1：%2").arg(syntax.offset).arg(syntax.errorString())));
+            return fail(faultAt(path, QCoreApplication::translate("PresetStore", "JSON 字节位置 %1：%2").arg(syntax.offset).arg(syntax.errorString())));
         return fail(faultAt(path, QCoreApplication::translate("PresetStore", "预设有误。请检查 JSON 格式、版本、ID 和名称")));
     }
     // 记的 id 和目录名对不上 ⇒ 这一份被人动过（拷串了、或者手改过）。这种时候**宁可
@@ -1295,7 +1295,7 @@ PresetManifest duplicate(const QString &root, const QString &id, const QString &
     PresetManifest copy = source;
     copy.id = newPresetId();
     const QString cleaned = cleanDisplayName(newName);
-    copy.name = cleaned.isEmpty() ? cleanDisplayName(source.name + QCoreApplication::translate("PresetStore", " 副本")) : cleaned;
+    copy.name = cleaned.isEmpty() ? cleanDisplayName(QCoreApplication::translate("PresetStore", "%1 副本").arg(source.name)) : cleaned;
     if (copy.name.isEmpty()) {
         return PresetManifest();
     }

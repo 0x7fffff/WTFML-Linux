@@ -9,7 +9,9 @@
 #include "OverlayHost.hpp"
 #include "download/ResourceCatalog.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/DroppedResource.hpp"
@@ -17,6 +19,7 @@
 #include "manage/InstanceFiles.hpp"
 #include "manage/ModpackImport.hpp"
 #include "util/SevenZip.hpp"
+#include "util/SentenceJoin.hpp"
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/VersionManager.hpp"
@@ -32,6 +35,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QPointer>
 #include <QSaveFile>
 #include <QSet>
 #include <QListWidget>
@@ -48,16 +52,20 @@
 #include <memory>
 
 ImportController::ImportController(MainWindow *owner) : QObject(owner), m_owner(owner) {
-    // PCL 那种"压缩包里套一份 .mrpack"解出来的临时包：导入整段（成功、失败、取消）结束时
-    // 删掉，判据就是那个唯一的终态信号。提前退出那些路自己删（见 importModpackFromFile
-    // 里那个守卫），不会登记到这里。
+    // 保留仍需重试的临时内包，其他临时内包在导入结束时清理。
     if (owner != nullptr && owner->m_versionManager != nullptr) {
         connect(owner->m_versionManager, &VersionManager::versionDownloadFinished, this,
                 [this](const QString &versionId, bool ok, const QString &) {
-                    const QString temp = m_tempArchives.take(versionId);
-                    if (!temp.isEmpty()) {
-                        QFile::remove(temp);
+                    if (m_owner->m_versionManager->isModpackImporting()) return;
+                    const QString retryArchive = m_owner->m_versionManager->retryModpackArchive();
+                    for (auto it = m_tempArchives.begin(); it != m_tempArchives.end();) {
+                        if (*it == retryArchive) { ++it; continue; }
+                        QFile::remove(*it);
+                        it = m_tempArchives.erase(it);
                     }
+                    if (!ok && versionId == m_owner->m_versionManager->retryModpackInstance()) return;
+                    // 让位（#355）不算收尾：特殊包来源留给继续后重跑的那一趟。
+                    if (!ok && m_owner->m_downloadTaskLedger->yieldInFlight()) return;
                     const QString special = m_specialPackSources.take(versionId);
                     if (ok && !special.isEmpty()) {
                         preservePackSource(versionId, special);
@@ -100,17 +108,18 @@ private:
 };
 }
 
+QString ImportController::downloadBlockReason() const {
+    return importFlowActive() ? tr("整合包正在导入，请待其完成后再试。") : QString();
+}
+
 void ImportController::onImportModpackClicked() {
-    if (m_owner->m_downloadInFlight) {
-        m_owner->appendLog(tr("已有下载任务正在进行，请等它结束。"));
-        return;
-    }
+    // 共享下载器忙时不再拒绝：问完名字和确认框就排进任务队列（#355）。
     // 另一条导入流程还没走完（多半正卡在 CurseForge 预览那一发网络请求上，见
     // `m_importFlow`）：别开第二个文件选择框，直接说清楚。
-    if (m_importFlow) {
-        m_owner->appendLog(tr("已有导入流程正在进行，请等它结束。"));
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"),
-                                   tr("另一个整合包还在导入流程里，等它结束之后再试。"));
+    if (importFlowActive()) {
+        m_owner->appendLog(tr("已有导入流程正在进行，请待其结束。"));
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"),
+                                   tr("另一个整合包仍在导入，请待其结束后再试。"));
         return;
     }
 
@@ -158,6 +167,24 @@ void ImportController::finishAbortedImportTask(Tasks::TaskId taskId, bool cancel
     }
     Tasks::TaskManager *tasks = m_owner->m_activityCenter->tasks();
     if (cancelled) {
+        // 取消也要把“此刻正在干什么”收掉：否则任务已经是终态，详情却还停在
+        // 「正在解析整合包清单…」和一条 Running 步骤上，看起来像界面卡死。
+        QList<Tasks::TaskStep> steps = tasks->snapshot(taskId).steps;
+        bool changed = false;
+        for (Tasks::TaskStep &step : steps) {
+            if (step.state == Tasks::TaskStepState::Running) {
+                step.state = Tasks::TaskStepState::Pending;
+                step.note = tr("已取消");
+                changed = true;
+            } else if (step.state == Tasks::TaskStepState::Pending && !step.note.isEmpty()) {
+                step.note.clear();
+                changed = true;
+            }
+        }
+        if (changed) tasks->setSteps(taskId, steps);
+        tasks->setDetail(taskId, QString());
+        m_owner->appendLog(tr("整合包导入已取消：%1")
+                               .arg(reason.isEmpty() ? tr("用户取消了导入") : reason));
         tasks->cancel(taskId);
         m_owner->m_downloadTaskLedger->clearOwnerIf(taskId);
         return;
@@ -171,6 +198,49 @@ void ImportController::finishAbortedImportTask(Tasks::TaskId taskId, bool cancel
     m_owner->finishTask(taskId, false, reason);
 }
 
+bool ImportController::importTaskPending(Tasks::TaskId taskId) const {
+    if (taskId == Tasks::invalidTaskId() || !m_owner->m_activityCenter) return true;
+    const auto task = m_owner->m_activityCenter->tasks()->snapshot(taskId);
+    return task.id == taskId && !Tasks::isTerminalState(task.state);
+}
+
+bool ImportController::queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume) {
+    if (!importTaskPending(taskId)) return false;
+    auto *overlay = m_owner->m_ui->overlay();
+    // 只有**真的看得见**的提示才值得等。`promptOpen()` 可能是上一轮留下的状态，
+    // 也可能是一条已经收在别的选项卡上的整页提示：按它排队，用户会看到任务一直
+    // 停在“解析清单”，却找不到任何可关的提示。
+    if (!overlay || !overlay->promptVisible()) return false;
+    // 任务中心开着时，需要作答的提示会叠在任务中心卡片内部，不需要先关掉它。
+    if (InlineMessage::isTaskCenterPrompt(overlay)) return false;
+    const QPointer<ImportController> guard(this);
+    if (!overlay->queueNotification([guard, taskId, resume = std::move(resume)] {
+            if (!guard) return;
+            const auto releaseFolder = qScopeGuard([guard] {
+                if (guard) guard->m_owner->endFolderSwitchHold();
+            });
+            if (taskId != Tasks::invalidTaskId() && guard->m_owner->m_activityCenter &&
+                guard->importTaskPending(taskId)) {
+                auto *tasks = guard->m_owner->m_activityCenter->tasks();
+                tasks->setDetail(taskId, {});
+                tasks->setWaitingUser(taskId, false);
+            }
+            guard->m_importPromptQueued = false;
+            if (guard->importTaskPending(taskId)) resume();
+        })) return false;
+
+    m_importPromptQueued = true;
+    m_owner->beginFolderSwitchHold();
+    const QString detail = tr("关闭当前提示后继续整合包导入。");
+    if (taskId != Tasks::invalidTaskId() && m_owner->m_activityCenter) {
+        auto *tasks = m_owner->m_activityCenter->tasks();
+        tasks->setDetail(taskId, detail);
+        tasks->setWaitingUser(taskId, true);
+    }
+    m_owner->appendLog(detail);
+    return true;
+}
+
 bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedModpack *out) {
     if (out == nullptr) {
         return false;
@@ -182,7 +252,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
         QString error;
         out->tempZip = SevenZip::toZip(zipPath, &error);
         if (out->tempZip.isEmpty()) {
-            out->failureSummary = error.isEmpty() ? tr("无法解压这个包。") : error;
+            out->failureSummary = error.isEmpty() ? tr("无法解压此压缩包。") : error;
             InlineMessage::warning(m_owner->m_ui->overlay(), tr("解压失败"),
                                    out->failureSummary);
             return false;
@@ -195,25 +265,25 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
     // 导出的实例、直接压进来的 .minecraft、PCL 那种"里面套一份 .mrpack"的壳。
     //
     // NOTE: 动作名是**给用户看的**：Failed 那一路会把 error 原样弹进那个警告框
-    // （「读这个压缩包的时候出错了：…」），所以这里写「读压缩包的条目表」，而不是
+    // （「读这个压缩包的时候出错了：…」），所以这里写「读取压缩包条目列表」，而不是
     // ZipUtil 那个通用的默认说法。
     QString error;
     QStringList entries;
     ZipUtil::EntryStatus status = ZipUtil::listEntries(
-        out->effectiveZip, &entries, &error, tr("读压缩包的条目表"));
+        out->effectiveZip, &entries, &error, tr("读取压缩包条目列表"));
     if (status != ZipUtil::EntryStatus::Ok) {
         // "里面没有清单"和"这个文件根本打不开"是**两句完全不同的话**：前者多半是选错了
         // 文件，后者是文件坏了/不是 zip。
         QString text;
         if (status == ZipUtil::EntryStatus::NotAnArchive) {
-            text = tr("无法打开这个文件：它不是 zip 压缩包（也可能已损坏）。\n\n"
-                      "整合包得是 zip：Modrinth 的 .mrpack 也是 zip，只是换了个后缀。");
+            text = tr("无法打开此文件：不是 zip 压缩包，或已损坏。\n\n整合包须为 zip 格式（Modrinth 的 .mrpack "
+                      "也是 zip，仅后缀不同）。");
         } else {
-            text = tr("读这个压缩包的时候出错了：\n%1").arg(error);
+            text = tr("读取压缩包时出错：\n%1").arg(error);
         }
         out->failureSummary = text;
-        m_owner->appendLog(tr("没有导入 %1。").arg(QFileInfo(out->effectiveZip).fileName()));
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("这不是整合包"), text);
+        m_owner->appendLog(tr("未导入 %1。").arg(QFileInfo(out->effectiveZip).fileName()));
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("不是整合包"), text);
         return false;
     }
 
@@ -230,24 +300,24 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
                            QStringLiteral(".mrpack");
         status = ZipUtil::extractEntryToFile(out->sourceZip, out->layout.innerPackEntry,
                                              out->tempArchive, &error,
-                                             tr("解出压缩包里的整合包"));
+                                             tr("解压压缩包中的整合包"));
         if (status != ZipUtil::EntryStatus::Ok) {
-            out->failureSummary = tr("这个压缩包里那份 %1 没能解出来：\n%2")
+            out->failureSummary = tr("压缩包中的 %1 解压失败：\n%2")
                                       .arg(out->layout.innerPackEntry, error);
-            m_owner->appendLog(tr("没有导入 %1：解不出里面的 %2。")
+            m_owner->appendLog(tr("未导入 %1：无法解压其中的 %2。")
                                    .arg(QFileInfo(out->effectiveZip).fileName(),
                                         out->layout.innerPackEntry));
             InlineMessage::warning(m_owner->m_ui->overlay(), tr("导入整合包"),
                                    out->failureSummary);
             return false;
         }
-        m_owner->appendLog(tr("「%1」是一个 PCL 打包的整合包，先解出里面的 %2。")
+        m_owner->appendLog(tr("「%1」是 PCL 打包的整合包，先解压其中的 %2。")
                                .arg(QFileInfo(out->effectiveZip).fileName(),
                                     out->layout.innerPackEntry));
 
         QStringList innerEntries;
         status = ZipUtil::listEntries(out->tempArchive, &innerEntries, &error,
-                                      tr("读压缩包的条目表"));
+                                      tr("读取压缩包条目列表"));
         const ModpackImport::ArchiveLayout inner =
             status == ZipUtil::EntryStatus::Ok
                 ? ModpackImport::detectArchiveLayout(innerEntries)
@@ -257,13 +327,13 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
             inner.format == ModpackImport::Format::Wrapper) {
             out->failureSummary =
                 status != ZipUtil::EntryStatus::Ok
-                    ? tr("这个压缩包里那份 %1 打不开：\n%2")
+                    ? tr("压缩包中的 %1 无法打开：\n%2")
                           .arg(out->layout.innerPackEntry, error)
                     : ModpackImport::unsupportedFormatText(inner.format);
-            m_owner->appendLog(tr("没有导入 %1：里面的 %2 认不出是什么格式。")
+            m_owner->appendLog(tr("未导入 %1：无法识别其中 %2 的格式。")
                                    .arg(QFileInfo(out->effectiveZip).fileName(),
                                         out->layout.innerPackEntry));
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("这不是整合包"),
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("不是整合包"),
                                    out->failureSummary);
             return false;
         }
@@ -274,37 +344,32 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
 
     const auto refuse = [this, out](const QString &title, const QString &text) {
         out->failureSummary = text;
-        m_owner->appendLog(tr("没有导入 %1。").arg(QFileInfo(out->effectiveZip).fileName()));
+        m_owner->appendLog(tr("未导入 %1。").arg(QFileInfo(out->effectiveZip).fileName()));
         InlineMessage::warning(m_owner->m_ui->overlay(), title, text);
     };
 
     // MultiMC / Prism / .minecraft 这类包的 overridesDir 要等解析之后才知道，形状那两种
     // 拒绝（服务端 / 存档）也能直接从条目表看出来，且**必须**在解析之前判。
     if (out->layout.serverPack) {
-        refuse(tr("这不是客户端整合包"),
-               tr("这个压缩包里是一个服务端包（里面没有客户端要的 config、"
-                           "资源包这些，只有服务端启动用的文件）。\n\n"
-                           "客户端无法安装它。要开服的话用「新建服务端」，把这份包解到"
-                           "服务端目录里。"));
+        refuse(tr("不是客户端整合包"),
+               tr("此压缩包是服务端包（不含客户端所需的 config、资源包等，仅含服务端启动文件）。"
+                  "\n\n客户端无法安装。如需开服，请使用「新建服务端」，并将其解压到服务端目录。"));
         return false;
     }
     if (out->layout.worldSave) {
-        refuse(tr("这是一个世界存档"),
-               tr("这个压缩包里是一个世界存档（里面有 level.dat），不是整合包。\n\n"
-                           "存档请放进实例的 saves/ 目录：在「存档」页点「导入存档…」，"
-                           "或者直接把压缩包拖到那一页上。"));
+        refuse(tr("此为世界存档"),
+               tr("此压缩包是世界存档（含 level.dat），不是整合包。\n\n世界存档应放入实例的 saves/ 目录："
+                  "请解压后，在实例的「存档」页点击「导入世界」，选择存档文件夹。"));
         return false;
     }
     if (out->layout.modsBundle) {
-        refuse(tr("这不是整合包"),
-               tr("这个压缩包里只有一堆模组（mods/ 或者几份 .jar），没有整合包清单。\n\n"
-                           "它不是整合包，按整合包导进来只会建一个空实例。要用这些模组的话："
-                           "在实例的「模组」页点「安装模组…」逐份添加，或者把它解压后把 "
-                           "jar 拖到那一页上。"));
+        refuse(tr("不是整合包"),
+               tr("此压缩包仅含模组（mods/ 或 .jar 文件），缺少整合包清单。\n\n按整合包导入只会创建空实例。"
+                  "如需使用这些模组，请解压后将 .jar 文件拖到实例的「模组」页。"));
         return false;
     }
     if (out->layout.format == ModpackImport::Format::Unknown) {
-        refuse(tr("这不是整合包"), ModpackImport::unsupportedFormatText(out->layout.format));
+        refuse(tr("不是整合包"), ModpackImport::unsupportedFormatText(out->layout.format));
         return false;
     }
 
@@ -315,12 +380,12 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
     if (out->layout.format == ModpackImport::Format::MultiMC) {
         QByteArray mmcJson;
         status = ZipUtil::readEntry(out->sourceZip, out->layout.mmcPackEntry, &mmcJson, &error,
-                                    tr("读整合包的 mmc-pack.json"), 4 * 1024 * 1024);
+                                    tr("读取整合包的 mmc-pack.json"), 4 * 1024 * 1024);
         if (status != ZipUtil::EntryStatus::Ok) {
             refuse(tr("导入整合包"),
                    status == ZipUtil::EntryStatus::NotAnArchive
-                       ? tr("无法打开这个文件：它不是 zip 压缩包（也可能已损坏）。")
-                       : tr("读这个压缩包里的 mmc-pack.json 时出错了：\n%1").arg(error));
+                       ? tr("无法打开此文件：不是 zip 压缩包，或已损坏。")
+                       : tr("读取压缩包中的 mmc-pack.json 时出错：\n%1").arg(error));
             return false;
         }
         QByteArray instanceCfg;
@@ -328,7 +393,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
             QString cfgError;
             // 读不到 instance.cfg **不算失败**：它只提供实例名，名字还有压缩包文件名兜底。
             ZipUtil::readEntry(out->sourceZip, out->layout.instanceCfgEntry, &instanceCfg,
-                               &cfgError, tr("读整合包的 instance.cfg"), 1024 * 1024);
+                               &cfgError, tr("读取整合包的 instance.cfg"), 1024 * 1024);
         }
         manifestJson = mmcJson;
         if (ModpackImport::archiveHasEntryPrefix(
@@ -344,7 +409,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
                 const QString relative = entry.mid(patch ? patchPrefix.size() : libraryPrefix.size());
                 if (relative.contains(QLatin1Char('/')) || !ModpackImport::isSafeRelativePath(relative) ||
                     patches.size() >= 64 || libraries.size() >= 64) {
-                    refuse(tr("启动配置不支持"), tr("补丁/专用库路径不规范或数量超过限制。"));
+                    refuse(tr("不支持的启动配置"), tr("补丁/专用库路径不规范或数量超过限制。"));
                     return false;
                 }
                 QByteArray bytes;
@@ -391,7 +456,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
             // 版本 json 通常几 KB；给一个上限免得有人把几百 MB 的东西塞成这个文件名。
             QString jsonError;
             if (ZipUtil::readEntry(out->sourceZip, out->layout.versionJsonEntry, &versionJson,
-                                   &jsonError, tr("读整合包的版本 json"),
+                                   &jsonError, tr("读取整合包的版本 json"),
                                    4 * 1024 * 1024) == ZipUtil::EntryStatus::Ok) {
                 manifestJson = versionJson;
             }
@@ -402,17 +467,16 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
             // 旧版 Technic / 老式 Forge 包：加载器在 `bin/modpack.jar` 里，不写进版本 json。
             // 这一层不做推断（见 ArchiveLayout::legacyLauncherJar 的说明），但要在日志里留下
             // 一句话 —— 否则用户装完点启动，看到的是"找不到类"，而不是"加载器还没装"。
-            m_owner->appendLog(tr("此整合包包含内置加载器。导入后请在实例中"
-                                           "补装加载器，否则游戏无法启动。"));
+            m_owner->appendLog(tr("此整合包包含内置加载器。导入后请在实例中补装加载器，否则游戏无法启动。"));
         }
     } else {
         status = ZipUtil::readEntry(out->sourceZip, out->layout.manifestEntry, &manifestJson, &error,
-                                    tr("读整合包清单"), 16 * 1024 * 1024);
+                                    tr("读取整合包清单"), 16 * 1024 * 1024);
         if (status != ZipUtil::EntryStatus::Ok) {
             refuse(tr("导入整合包"),
                    status == ZipUtil::EntryStatus::NotAnArchive
-                       ? tr("无法打开这个文件：它不是 zip 压缩包（也可能已损坏）。")
-                       : tr("读这个压缩包里的清单时出错了：\n%1").arg(error));
+                       ? tr("无法打开此文件：不是 zip 压缩包，或已损坏。")
+                       : tr("读取压缩包中的清单时出错：\n%1").arg(error));
             return false;
         }
         // 空 `files` 先放行，**解析完再核一次**：只有压缩包里真有清单说的那一层
@@ -444,8 +508,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
             ModpackImport::archiveHasEntryPrefix(entries, out->layout.rootPrefix + out->pack.clientOverridesDir);
         if (!ModpackImport::archiveHasEntryPrefix(entries, contentPrefix) && !hasClientOverrides) {
             refuse(tr("导入整合包"),
-                   tr("这份整合包的清单里一条文件都没有，压缩包里也没有它说的那一层"
-                               "（%1）。\n\n清单可能被改坏了，没有导入。")
+                   tr("整合包清单中无任何文件，压缩包内也无清单指定的目录（%1）。\n\n清单可能已损坏，未导入。")
                        .arg(out->pack.overridesDir));
             return false;
         }
@@ -471,7 +534,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
         out->failureSummary = loaderProblem;
         m_owner->appendLog(tr("未导入 %1：需要 %2，当前启动器无法安装。")
                                .arg(QFileInfo(out->effectiveZip).fileName(), out->pack.loaderKey));
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法安装这个整合包"),
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法安装此整合包"),
                                    loaderProblem);
         return false;
     }
@@ -500,15 +563,15 @@ bool ImportController::resolveCurseForgeManifestIfNeeded(ModpackImport::Pack *pa
     QString problem;
     VersionManager *versions = m_owner->m_versionManager;
     const VersionManager::CurseForgeResolveSettings settings = versions->curseForgeResolveSettings();
-    m_owner->enterSyncWait(tr("正在向 CurseForge 换取文件清单..."));
+    m_owner->enterSyncWait(tr("正在向 CurseForge 获取文件清单…"));
     runOffUiThread([&] { problem = versions->resolveCurseForgeFiles(pack, settings); });
     m_owner->leaveSyncWait();
     if (!problem.isEmpty()) {
         if (problemOut != nullptr) {
             *problemOut = problem;
         }
-        m_owner->appendLog(tr("没有导入 %1：%2").arg(sourceName, problem));
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("拿不到文件清单"), problem);
+        m_owner->appendLog(tr("未导入 %1：%2").arg(sourceName, problem));
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法获取文件清单"), problem);
         return false;
     }
     return true;
@@ -521,17 +584,20 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
     }
     QStringList entries;
     for (const auto &issue : pack.fileIssues) {
-        entries.append(QStringLiteral("%1 — %2").arg(
-            issue.fileName.isEmpty() ? tr("文件 %1").arg(issue.ref.fileId)
-                                     : issue.fileName.simplified(),
-            issue.reason.simplified()));
+        const QString project = issue.projectWebUrl.section(QLatin1Char('/'), -1);
+        const QString name = !issue.fileName.isEmpty()
+                                 ? issue.fileName.simplified()
+                                 : (project.isEmpty() ? tr("项目 %1").arg(issue.ref.projectId)
+                                                      : tr("%1（文件名未返回）").arg(project));
+        entries.append(QStringLiteral("%1 — %2").arg(name, issue.reason.simplified()));
     }
     int selected = 0;
     for (;;) {
         InlineMessageBox box(MessageKind::Warning, tr("有文件需要补齐"),
-            tr("选中文件可打开对应网页。可以先安装其余内容，但文件未补齐时不会标记为成功。"
-                "\n补齐位置：%1\n重新导入同一个包和实例名可重新校验。").arg(
-                QDir::toNativeSeparators(AppPaths::versionDir(instanceName))),
+            tr("每条记录列出模组/项目名、项目编号、文件编号和项目页。选中一条后，"
+               "下方显示具体文件名、补齐位置和补齐方法。\n\n"
+               "可先安装其余内容；缺失的文件会保留在导入报告中，之后可再补齐。\n"
+               "实例目录：%1").arg(QDir::toNativeSeparators(AppPaths::versionDir(instanceName))),
             {tr("继续安装其余内容"), tr("打开所选文件网页"), tr("取消")},
             2, -1);
         auto *list = box.setList(entries, selected);
@@ -544,17 +610,35 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
         };
         updateDetails(selected);
         QObject::connect(list, &QListWidget::currentRowChanged, &box, updateDetails);
-        m_owner->m_ui->overlay()->execPrompt(&box);
+        if (InlineMessage::isTaskCenterPrompt(m_owner->m_ui->overlay())) {
+            m_owner->m_ui->overlay()->execPromptOverTaskCenter(&box);
+        } else {
+            m_owner->m_ui->overlay()->execPrompt(&box);
+        }
+        if (!box.wasShown()) {
+            // 覆盖层正忙（例如任务中心还开着），提示根本没摆出来。以前这里会把
+            // `clickedIndex() == -1` 当成用户点了「取消」，于是任务静默变成 cancelled，
+            // 界面上什么提示都没有。现在按「继续安装其余内容」处理，缺件留给报告。
+            m_owner->appendLog(tr("补齐提示未能展开（界面被占用），将继续安装其余内容；"
+                                  "缺失文件已记录在导入报告中。"));
+            return true;
+        }
         selected = box.listRow();
         if (box.clickedIndex() == 0) return true;
         if (box.clickedIndex() != 1) return false;
         if (selected < 0 || selected >= pack.fileIssues.size()) continue;
-        const auto url = ModpackImport::curseForgeFileWebUrl(pack.fileIssues.at(selected));
+        const auto &issue = pack.fileIssues.at(selected);
+        // 文件名都没返回时，文件页大概率是 404；这种情况下项目页才是能用的入口。
+        QString url = issue.fileName.isEmpty()
+                          ? issue.projectWebUrl
+                          : ModpackImport::curseForgeFileWebUrl(issue);
+        if (url.isEmpty()) url = issue.projectWebUrl;
         if (!url.isEmpty()) {
             QDesktopServices::openUrl(QUrl(url));
         } else {
-            InlineMessage::information(m_owner->m_ui->overlay(), tr("没有文件网页"),
-                tr("平台未提供规范项目网址，无法可靠打开文件页。请按报告中的项目和文件编号手动查找；这不代表文件已下架。"));
+            InlineMessage::information(m_owner->m_ui->overlay(), tr("无项目网页"),
+                tr("平台未返回可用的项目页。请按项目/文件编号在 CurseForge 搜索；"
+                   "项目编号和文件编号已写在报告里，不代表文件一定下架。"));
         }
     }
 }
@@ -592,7 +676,7 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
     if (m_owner->m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &installerJava,
                                                   &javaReason)) {
         if (installerJava != configuredJava) {
-            m_owner->appendLog(tr("这个版本要 Java %1，装的时候改用 %2")
+            m_owner->appendLog(tr("此版本需要 Java %1，安装时将改用 %2")
                                    .arg(requiredJavaMajor)
                                    .arg(installerJava));
         }
@@ -606,12 +690,20 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
         if (reasonOut != nullptr) {
             *reasonOut = javaReason;
         }
-        m_owner->appendLog(tr("这个版本要的 Java 拿不到：%1").arg(javaReason));
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 版本不够"), javaReason);
+        m_owner->appendLog(tr("无法获取此版本所需的 Java：%1").arg(javaReason));
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 版本过低"), javaReason);
         return false;
     }
 
     while (true) {
+        auto *overlay = m_owner->m_ui->overlay();
+        if (!overlay || overlay->promptOpen()) {
+            const QString reason = tr("Java 选择提示未显示。关闭当前提示后重试。");
+            if (reasonOut != nullptr) *reasonOut = reason;
+            m_owner->appendLog(reason);
+            InlineMessage::warning(overlay, tr("需要 Java 环境"), reason);
+            return false;
+        }
         const QString downloadText =
             requiredJavaMajor > 0 ? tr("自动下载 Java %1").arg(requiredJavaMajor) : QString();
         QStringList buttons;
@@ -619,9 +711,9 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
             buttons << downloadText;
         }
         const int browseIndex = buttons.size();
-        buttons << tr("手动选择 java.exe...") << tr("取消");
+        buttons << tr("手动选择 java.exe…") << tr("取消");
         const int choice = InlineMessage::ask(
-            m_owner->m_ui->overlay(), MessageKind::Question, tr("需要 Java 环境"),
+            overlay, MessageKind::Question, tr("需要 Java 环境"),
             tr("安装此整合包的加载器需要合适的 Java，但本机未自动找到可用版本。\n\n%1")
                 .arg(javaReason),
             buttons, 0, -1);
@@ -630,7 +722,7 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
             EffectiveJavaSettings io = javaStore->effective();
             bool ready = false;
             QString downloadError;
-            m_owner->enterSyncWait(tr("正在下载 Java %1 运行时...").arg(requiredJavaMajor));
+            m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
             runOffUiThread([&] {
                 ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
                                                         &downloadError, false, true);
@@ -678,22 +770,29 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
 
 void ImportController::importModpackOneClick(const QString &zipPath,
                                              const QString &confirmedInstanceName,
-                                             Tasks::TaskId taskId) {
+                                             Tasks::TaskId taskId, bool allowRename, const QString &coverCacheId,
+                                             const QString &packTitle) {
+    if (!importTaskPending(taskId)) return;
     // 同 importModpackFromFile() 那两道闸（m_downloadInFlight / m_importFlow），见那里。
     if (m_owner->m_downloadInFlight) {
-        const QString reason = tr("已有下载或导入任务正在进行，等它结束之后再试。");
-        m_owner->appendLog(tr("已有下载或导入任务正在进行，%1 没有导入。")
+        const QString reason = tr("已有下载或导入任务正在进行，请待其结束后再试。");
+        m_owner->appendLog(tr("已有下载或导入任务正在进行，未导入 %1。")
                                .arg(QFileInfo(zipPath).fileName()));
         finishAbortedImportTask(taskId, false, reason);
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"), reason);
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), reason);
         return;
     }
-    if (m_importFlow) {
-        const QString reason = tr("另一个整合包还在导入流程里，等它结束之后再试。");
-        m_owner->appendLog(tr("已有导入流程正在进行，%1 没有导入。")
+    if (importFlowActive()) {
+        const QString reason = tr("另一个整合包仍在导入，请待其结束后再试。");
+        m_owner->appendLog(tr("已有导入流程正在进行，未导入 %1。")
                                .arg(QFileInfo(zipPath).fileName()));
         finishAbortedImportTask(taskId, false, reason);
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"), reason);
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), reason);
+        return;
+    }
+    if (queueImportPrompt(taskId, [this, zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle] {
+            importModpackOneClick(zipPath, confirmedInstanceName, taskId, allowRename, coverCacheId, packTitle);
+        })) {
         return;
     }
     const FlowGuard flowGuard(m_importFlow);
@@ -702,52 +801,103 @@ void ImportController::importModpackOneClick(const QString &zipPath,
     m_owner->beginFolderSwitchHold();
     const auto folderHold = qScopeGuard([this] { m_owner->endFolderSwitchHold(); });
 
-    PreparedModpack prepared;
-    if (!prepareModpackPackage(zipPath, &prepared)) {
-        finishAbortedImportTask(taskId, false, prepared.failureSummary);
+    auto prepared = std::make_shared<PreparedModpack>();
+    if (!prepareModpackPackage(zipPath, prepared.get())) {
+        finishAbortedImportTask(taskId, false, prepared->failureSummary);
         return;
     }
 
     QString problem;
-    if (!resolveCurseForgeManifestIfNeeded(&prepared.pack, prepared.layout.format,
-                                           QFileInfo(prepared.effectiveZip).fileName(), &problem)) {
+    if (!resolveCurseForgeManifestIfNeeded(&prepared->pack, prepared->layout.format,
+                                            QFileInfo(prepared->effectiveZip).fileName(), &problem)) {
         finishAbortedImportTask(taskId, false, problem);
         return;
     }
+    const QString projectName = packTitle.trimmed();
+    if (!projectName.isEmpty()) prepared->pack.name = projectName;
+    if (queueImportPrompt(taskId, [this, prepared, confirmedInstanceName, taskId, allowRename, coverCacheId] {
+            const FlowGuard flowGuard(m_importFlow);
+            continueOneClickImport(*prepared, confirmedInstanceName, taskId, allowRename, coverCacheId);
+        })) return;
+    continueOneClickImport(*prepared, confirmedInstanceName, taskId, allowRename, coverCacheId);
+}
 
+void ImportController::continueOneClickImport(PreparedModpack &prepared,
+                                              const QString &confirmedInstanceName, Tasks::TaskId taskId,
+                                              bool allowRename, const QString &coverCacheId) {
+    if (!importTaskPending(taskId)) return;
+    if (m_owner->m_downloadInFlight) {
+        const QString reason = tr("已有下载或导入任务正在进行，请待其结束后再试。");
+        finishAbortedImportTask(taskId, false, reason);
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), reason);
+        return;
+    }
     QString name = confirmedInstanceName.trimmed();
     QString nameProblem;
     InstanceFiles::ImportNameVerdict verdict =
         InstanceFiles::checkImportTargetName(name, &nameProblem, prepared.manifestFingerprint);
     if (verdict == InstanceFiles::ImportNameVerdict::Taken) {
-        QString candidate = ModpackImport::suggestUniqueInstanceName(
-            name.isEmpty() ? prepared.pack.name : name);
-        const QString conflictPrompt =
-            (InstanceFiles::validateDirName(name).isEmpty() && InstanceFiles::isUnfinishedImport(name))
-                ? tr("「%1」中是另一个整合包（或另一版本）未完成的安装，不能装入同一目录。\n\n"
-                              "请另取一个实例名称，原有文件不受影响。")
-                      .arg(name)
-                : tr("%1\n\n请输入新的实例名称。").arg(nameProblem);
-        while (true) {
-            bool ok = false;
-            const QString input = InlineMessage::getText(
-                m_owner->m_ui->overlay(), tr("换个名字"), conflictPrompt, candidate, &ok);
-            if (!ok) {
-                finishAbortedImportTask(taskId, true, QString());
+        if (!allowRename) {
+            finishAbortedImportTask(taskId, false, nameProblem);
+            return;
+        }
+        // 同名目录里是上一次没装完的**另一个版本**。只让用户改名，等于把
+        // “重新安装”这件事彻底堵死；先给一次清空旧半成品的机会，清不掉再走改名。
+        if (InstanceFiles::validateDirName(name).isEmpty() && InstanceFiles::isUnfinishedImport(name)) {
+            const int choice = InlineMessage::ask(
+                m_owner->m_ui->overlay(), MessageKind::Warning, tr("已有未完成的安装"),
+                tr("「%1」中有上次未完成安装的旧版本。\n\n清空后将按当前整合包重新安装，"
+                   "旧版本已下载的文件不会保留。也可以更换实例名称。")
+                    .arg(name),
+                {tr("清空并继续"), tr("更换名称"), tr("取消")},
+                /*defaultIndex=*/-1, /*destructiveIndex=*/0, false);
+            if (choice == 0) {
+                QDir stale(AppPaths::versionDir(name));
+                if (stale.removeRecursively()) {
+                    m_owner->appendLog(tr("已清空「%1」中未完成的安装，将按当前整合包重新安装。").arg(name));
+                    verdict = InstanceFiles::ImportNameVerdict::Ok;
+                } else {
+                    InlineMessage::warning(
+                        m_owner->m_ui->overlay(), tr("无法清空未完成的安装"),
+                        tr("无法删除「%1」，可能有文件正被占用。\n\n请关闭占用文件的程序后重试，"
+                           "或更换实例名称。")
+                            .arg(name));
+                }
+            } else if (choice == 2 || choice < 0) {
+                finishAbortedImportTask(taskId, true, tr("未完成安装的提示已取消"));
                 return;
             }
-            candidate = input.trimmed();
-            verdict = InstanceFiles::checkImportTargetName(
-                candidate, &nameProblem, prepared.manifestFingerprint);
-            if (verdict != InstanceFiles::ImportNameVerdict::Taken) {
-                name = candidate;
-                break;
-            }
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("换个名字"), nameProblem);
         }
-        if (taskId != Tasks::invalidTaskId() && m_owner->m_activityCenter != nullptr) {
-            m_owner->m_activityCenter->tasks()->setTitleAndTarget(
-                taskId, tr("安装整合包 %1").arg(name), name);
+        if (verdict == InstanceFiles::ImportNameVerdict::Taken) {
+            QString candidate = ModpackImport::suggestUniqueInstanceName(
+                name.isEmpty() ? prepared.pack.name : name);
+            const QString conflictPrompt =
+                (InstanceFiles::validateDirName(name).isEmpty() && InstanceFiles::isUnfinishedImport(name))
+                    ? tr("「%1」中是另一个整合包（或另一版本）未完成的安装，不能安装到同一目录。\n\n请更换实例名称，"
+                         "原有文件不受影响。")
+                          .arg(name)
+                    : tr("%1\n\n请输入新的实例名称。").arg(nameProblem);
+            while (true) {
+                bool ok = false;
+                const QString input = InlineMessage::getText(
+                    m_owner->m_ui->overlay(), tr("更换名称"), conflictPrompt, candidate, &ok);
+                if (!ok) {
+                    finishAbortedImportTask(taskId, true, tr("名称冲突提示已取消"));
+                    return;
+                }
+                candidate = input.trimmed();
+                verdict = InstanceFiles::checkImportTargetName(
+                    candidate, &nameProblem, prepared.manifestFingerprint);
+                if (verdict != InstanceFiles::ImportNameVerdict::Taken) {
+                    name = candidate;
+                    break;
+                }
+                InlineMessage::warning(m_owner->m_ui->overlay(), tr("更换名称"), nameProblem);
+            }
+            if (taskId != Tasks::invalidTaskId() && m_owner->m_activityCenter != nullptr) {
+                m_owner->m_activityCenter->tasks()->setTitleAndTarget(
+                    taskId, tr("安装整合包 %1").arg(name), name);
+            }
         }
     }
     if (verdict == InstanceFiles::ImportNameVerdict::OkResume) {
@@ -756,7 +906,7 @@ void ImportController::importModpackOneClick(const QString &zipPath,
     }
 
     if (!promptCurseForgeFileIssuesIfNeeded(prepared.pack, name)) {
-        finishAbortedImportTask(taskId, true, QString());
+        finishAbortedImportTask(taskId, true, tr("文件补齐提示已取消"));
         return;
     }
 
@@ -764,10 +914,12 @@ void ImportController::importModpackOneClick(const QString &zipPath,
     bool javaCancelled = false;
     QString javaReason;
     if (!resolveInstallerJavaForPack(prepared.pack, true, &installerJava, &javaCancelled, &javaReason)) {
-        finishAbortedImportTask(taskId, javaCancelled, javaReason);
+        finishAbortedImportTask(taskId, javaCancelled,
+                                javaCancelled && javaReason.isEmpty() ? tr("Java 选择已取消") : javaReason);
         return;
     }
 
+    if (!importTaskPending(taskId)) return;
     if (taskId != Tasks::invalidTaskId() && m_owner->m_activityCenter != nullptr
         && m_owner->m_activityCenter->tasks()->has(taskId)) {
         Tasks::TaskManager *tasks = m_owner->m_activityCenter->tasks();
@@ -777,16 +929,23 @@ void ImportController::importModpackOneClick(const QString &zipPath,
     }
 
     m_owner->markOneClickModpack(name);
+    prepared.pack.coverCacheId = coverCacheId;
     if (!prepared.tempArchive.isEmpty()) {
-        m_tempArchives.insert(name, prepared.tempArchive);
+        m_tempArchives.insert(prepared.tempArchive);
     }
     const bool started = applyResolvedModpackImport(
         prepared.sourceZip, name, prepared.pack, prepared.manifestFingerprint, installerJava);
+    if (started) {
+        // 走到这里已经过了「继续安装其余内容」那一问；只对本趟导入放开缺件提交。
+        if (!prepared.pack.fileIssues.isEmpty()) {
+            m_owner->m_versionManager->allowPartialModpackImport();
+        }
+    }
     if (started && !prepared.tempArchive.isEmpty()) {
         // 同 importModpackFromFile()：移交给 versionDownloadFinished 清理。
         prepared.releaseTempArchive();
     } else if (!started) {
-        m_tempArchives.remove(name);
+        m_tempArchives.remove(prepared.tempArchive);
         m_owner->takeOneClickModpack(name);
         if (m_owner->m_downloadTaskLedger->task() == taskId) {
             m_owner->m_downloadTaskLedger->clear();
@@ -796,30 +955,21 @@ void ImportController::importModpackOneClick(const QString &zipPath,
 }
 
 void ImportController::importModpackFromFile(const QString &zipPath, const QString &namePrefill) {
-    // 拖进来的这一路也得过忙态这道闸。上面那颗「导入整合包…」按钮在忙的
-    // 时候是灰的（`setDownloadUiBusy()`），但主窗口的拖放照收不误（`dropEvent()` 不看
-    // 忙态）。不拦的话：导入 A 的过程中再拖进来一个 B，B 会从问名字那一步一路走到下面
-    // 把「导入」那一档占用改成 B —— A 的 id 被顶掉（A 下完时 `clearFor()` 对不上它，
-    // 连忙态都不收）、任务中心当前那条任务还是 A 的，而两条
-    // 导入同时在往 versions 下面写。判据和按钮那一处**是同一句话**（`m_downloadInFlight`），
-    // 不另立一个。
-    if (m_owner->m_downloadInFlight) {
-        m_owner->appendLog(tr("已有下载或导入任务正在进行，%1 没有导入。")
-                               .arg(QFileInfo(zipPath).fileName()));
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"),
-                                   tr("已有下载或导入任务正在进行，等它结束之后再试。"));
-        return;
-    }
+    // 共享下载器忙时（`m_downloadInFlight`）不再拒绝：问完名字和确认框就排进任务队列
+    // （#355），排到它时才置「导入」那一档占用，所以不会再出现两趟同时写的情况。
     // 另一条导入流程还没走完（`m_downloadInFlight` 管不到这一段：CurseForge 预览在
     // 真正开始下载**之前**）。拖放 / 再点一次按钮都会走到这里 —— 两趟同时问名字、
     // 同时写「导入」那一档占用的后果见头文件里 `m_importFlow` 那段。
-    if (m_importFlow) {
-        m_owner->appendLog(tr("已有导入流程正在进行，%1 没有导入。")
+    if (importFlowActive()) {
+        m_owner->appendLog(tr("已有导入流程正在进行，未导入 %1。")
                                .arg(QFileInfo(zipPath).fileName()));
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"),
-                                   tr("另一个整合包还在导入流程里，等它结束之后再试。"));
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"),
+                                   tr("另一个整合包仍在导入，请待其结束后再试。"));
         return;
     }
+    if (queueImportPrompt(Tasks::invalidTaskId(), [this, zipPath, namePrefill] {
+            importModpackFromFile(zipPath, namePrefill);
+        })) return;
     const FlowGuard flowGuard(m_importFlow);
 
     // 从这一刻到本函数返回，**游戏文件夹那一列灰着**。
@@ -839,15 +989,20 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
         return;
     }
 
-    PreparedModpack prepared;
-    if (!prepareModpackPackage(zipPath, &prepared)) {
+    auto prepared = std::make_shared<PreparedModpack>();
+    if (!prepareModpackPackage(zipPath, prepared.get())) {
         return;
     }
-    ModpackImport::Pack &pack = prepared.pack;
-    const ModpackImport::Format format = prepared.layout.format;
-    const QString &effectiveZip = prepared.effectiveZip;
-    const QString &sourceZip = prepared.sourceZip;
-    const QString &manifestFingerprint = prepared.manifestFingerprint;
+    if (queueImportPrompt(Tasks::invalidTaskId(), [this, prepared, namePrefill] {
+            const FlowGuard flowGuard(m_importFlow);
+            nameLocalImport(prepared, namePrefill);
+        })) return;
+    nameLocalImport(prepared, namePrefill);
+}
+
+void ImportController::nameLocalImport(const std::shared_ptr<PreparedModpack> &prepared,
+                                       const QString &namePrefill) {
+    ModpackImport::Pack &pack = prepared->pack;
 
     // 名字：先推一个候选（ModpackImport::suggestInstanceName 会把建不出目录的字符换掉、
     // 收长度），用户改不改都行。校验用**数据层那一份**
@@ -864,7 +1019,7 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
         bool ok = false;
         const QString input = InlineMessage::getText(
             m_owner->m_ui->overlay(), tr("导入整合包"),
-            tr("实例叫什么名字？这就是 versions 下面那个目录名，\n整合包「%1」的东西会装进它里面。").arg(pack.name),
+            tr("请输入实例名称，将作为 versions 下的目录名，\n整合包「%1」的内容将安装到该目录。").arg(pack.name),
             name, &ok);
         if (!ok) {
             return;
@@ -872,8 +1027,16 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
         name = input.trimmed();
         // currentId 传空串 = "这是个新实例，盘上没有它"（见 checkImportTargetName）。
         QString problem;
-        const InstanceFiles::ImportNameVerdict verdict =
-            InstanceFiles::checkImportTargetName(name, &problem, manifestFingerprint);
+        InstanceFiles::ImportNameVerdict verdict =
+            InstanceFiles::checkImportTargetName(name, &problem, prepared->manifestFingerprint);
+        // 排队中、运行中的任务将新建的实例名也算占用。
+        if (verdict != InstanceFiles::ImportNameVerdict::Taken) {
+            const QString reserved = m_owner->m_downloadQueue->reservationProblem(name);
+            if (!reserved.isEmpty()) {
+                problem = reserved;
+                verdict = InstanceFiles::ImportNameVerdict::Taken;
+            }
+        }
         if (verdict == InstanceFiles::ImportNameVerdict::Ok) {
             break;
         }
@@ -881,7 +1044,7 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
             // 撞上的是**上次没下完的那一份**（下到一半网断了那种）。这是唯一一条不逼用户
             // 改名的路：改名重导等于把已经下好的几百 MB 再下一遍。仍然要问一句 ——
             // 这一步会重新解开包里的 config / 资源包，压在用户改过的文件上。
-            const auto resumeAnswer = InlineMessage::question(m_owner->m_ui->overlay(), tr("接着上次的导入"),
+            const auto resumeAnswer = InlineMessage::question(m_owner->m_ui->overlay(), tr("继续上次的导入"),
                 tr("versions 目录中已有未完成的导入「%1」。\n\n继续时会复用通过 SHA-1 校验的文件，并下载缺失文件。选择「否」将以其他名称重新导入。")
                     .arg(name), tr("是"), tr("否"), true);
             if (resumeAnswer) {
@@ -891,19 +1054,29 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
         }
         // 循环重问（和重命名那条路不同，那边是弹一次就要用户自己再点一次）：这里退回
         // 重来的代价大得多 —— 要从"选文件"重新开始，而选的是哪个包用户未必记得住。
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("换个名字"), problem);
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("更换名称"), problem);
     }
 
-    if (!resolveCurseForgeManifestIfNeeded(&pack, format, QFileInfo(effectiveZip).fileName(), nullptr)) {
+    if (!resolveCurseForgeManifestIfNeeded(&pack, prepared->layout.format,
+                                           QFileInfo(prepared->effectiveZip).fileName(), nullptr)) {
         return;
     }
+    if (queueImportPrompt(Tasks::invalidTaskId(), [this, prepared, name] {
+            const FlowGuard flowGuard(m_importFlow);
+            confirmLocalImport(*prepared, name);
+        })) return;
+    confirmLocalImport(*prepared, name);
+}
 
+void ImportController::confirmLocalImport(PreparedModpack &prepared, const QString &name) {
+    // 共享下载器忙时不再拒绝：确认后排进任务队列（#355）。
+    const auto &pack = prepared.pack;
     // 确认摘要。点下去就是几百 MB 和十几分钟，这是用户**最后**能反悔的地方，
     // 所以四件事都要说全：装的是哪个包、基于哪个版本、带什么加载器、装到哪去。
     VersionManager::LoaderKind loaderKind = VersionManager::LoaderKind::Fabric;
     const QString loaderText =
         pack.loaderKey.isEmpty()
-            ? tr("（纯原版，没有模组加载器）")
+            ? tr("（纯原版，无模组加载器）")
             : (VersionManager::loaderKindForDependencyKey(pack.loaderKey, &loaderKind)
                    ? tr(" + %1 %2").arg(VersionManager::loaderDisplayName(loaderKind),
                                        pack.loaderVersion)
@@ -920,16 +1093,16 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
     const QString downloadText =
         downloadCount == 0
             ? (pack.fileIssues.isEmpty()
-                ? tr("要下载的文件：0 个（内容都在压缩包里，直接解进实例）%1").arg(skippedText)
+                ? tr("待下载文件：0 个（内容均在压缩包内，直接解压到实例）%1").arg(skippedText)
                 : tr("当前可自动下载：0 个；另有 %1 个文件需要补齐。").arg(pack.fileIssues.size()))
-            : tr("要下载的文件：%1 个%2").arg(downloadCount).arg(skippedText);
+            : tr("待下载文件：%1 个%2").arg(downloadCount).arg(skippedText);
     // `supportNote` 是 MultiMC / 懒人包那几种格式自带的说明（导入了什么、没导入什么，
     // lwjgl3ify 为什么会起不来）—— 必须**在点确认之前**让用户看见。
     const QString noteText =
         pack.supportNote.isEmpty() ? QString()
                                    : QStringLiteral("\n\n") + pack.supportNote;
     const auto answer = InlineMessage::question(m_owner->m_ui->overlay(), tr("开始导入"),
-        tr("整合包：%1\nMinecraft：%2%3\n%4\n装到：%5%6\n\n开始导入吗？")
+        tr("整合包：%1\nMinecraft：%2%3\n%4\n安装到：%5%6\n\n是否开始导入？")
             .arg(pack.name, pack.gameVersion, loaderText, downloadText,
                  QDir::toNativeSeparators(AppPaths::versionDir(name)), noteText),
         tr("是"), tr("否"), true);
@@ -941,22 +1114,85 @@ void ImportController::importModpackFromFile(const QString &zipPath, const QStri
         return;
     }
 
-    if (!prepared.tempArchive.isEmpty()) {
-        m_tempArchives.insert(name, prepared.tempArchive);
+    // 交互（加载器检查、换地址、重名、挑安装器 Java）全在入队之前做完。
+    QString installerJava;
+    bool resuming = false;
+    ModpackImport::Pack queuedPack = pack;
+    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, QString(), &installerJava,
+                                      &resuming)) {
+        return;
     }
-    const bool started = applyResolvedModpackImport(sourceZip, name, pack, manifestFingerprint);
-    if (started && !prepared.tempArchive.isEmpty()) {
-        // 壳里那一份解出来的临时包要留到导入结束（数据层还在读它）。
-        // 谁删：构造函数里接的 versionDownloadFinished（见 .hpp）。
-        prepared.releaseTempArchive();
-    } else if (!started) {
-        m_tempArchives.remove(name);
+    // 排进共享下载器队列（#355）。临时内包排到它时才交给 `m_tempArchives`：那张表在
+    // **任何**一次 versionDownloadFinished 时都会被清，排队期间前一趟收尾就会把它删掉。
+    const QString tempArchive = prepared.tempArchive;
+    const QString zip = prepared.sourceZip;
+    const QString fingerprint = prepared.manifestFingerprint;
+    const QString gameRoot = AppPaths::minecraftDir();
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Import;
+    // 标题和步骤与账本自己开行时（`DownloadTaskLedgerController::begin()`）同一份，
+    // 用 MainWindow 的翻译上下文，沿用已有译文。
+    job.title = MainWindow::tr("导入整合包 %1").arg(m_owner->instanceDisplayName(name));
+    job.steps = MainWindowViewData::taskStepsFromNames(
+        {MainWindow::tr("安装原版与加载器"), MainWindow::tr("下载整合包文件"),
+         MainWindow::tr("解压覆盖文件"), MainWindow::tr("校验文件并完成")},
+        -1);
+    job.target = name;
+    job.reservedName = name;
+    job.ready = [this, name] { return !m_owner->installingVersionIds().contains(name); };
+    const QPointer<ImportController> guard(this);
+    if (!tempArchive.isEmpty()) {
+        job.dropped = [tempArchive] { QFile::remove(tempArchive); };
+        // 让位时先收回来：拆执行器那一发 versionDownloadFinished 会清掉表里所有临时包，
+        // 而继续时重跑还要读它。重跑开始时再登记。
+        job.parked = [guard, tempArchive] { if (guard) guard->m_tempArchives.remove(tempArchive); };
     }
+    job.start = [guard, zip, name, queuedPack, fingerprint, installerJava, tempArchive, gameRoot](Tasks::TaskId task) {
+        if (!guard) return;
+        // 开始时只静默复核（#160）：游戏目录换了、排队期间别处建出了同名实例就记失败。
+        // 自己上次没装完的那份（带导入标记，指纹相同）判为续装，不算重名。
+        QString problem;
+        InstanceFiles::ImportNameVerdict verdict = InstanceFiles::ImportNameVerdict::Ok;
+        if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+            problem = tr("游戏目录已切换，未开始导入。");
+        } else {
+            verdict = InstanceFiles::checkImportTargetName(name, &problem, fingerprint);
+            if (verdict != InstanceFiles::ImportNameVerdict::Taken) problem.clear();
+        }
+        if (!problem.isEmpty()) {
+            if (!tempArchive.isEmpty()) QFile::remove(tempArchive);
+            guard->m_owner->appendLog(tr("未开始导入 %1：%2").arg(name, problem));
+            guard->m_owner->finishTask(task, false, problem);
+            return;
+        }
+        if (!tempArchive.isEmpty()) guard->m_tempArchives.insert(tempArchive);
+        guard->m_owner->m_activityCenter->tasks()->setStepState(task, 0, Tasks::TaskStepState::Running);
+        guard->m_owner->m_downloadTaskLedger->adopt(task);
+        guard->startResolvedModpackImport(zip, name, queuedPack, fingerprint, installerJava,
+                                          verdict == InstanceFiles::ImportNameVerdict::OkResume);
+    };
+    QString problem;
+    bool waiting = false;
+    Tasks::TaskId queued = Tasks::invalidTaskId();
+    {
+        // 交互到此做完：入队时放下「导入流程中」，否则队列判忙会把本次导入自己算进去，空闲也报排队。
+        const QScopedValueRollback<bool> asked(m_importFlow, false);
+        queued = m_owner->m_downloadQueue->enqueue(std::move(job), &problem, &waiting);
+    }
+    if (queued == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
+    }
+    m_owner->showStartNotice((waiting ? tr("「%1」已加入队列，轮到后开始导入。")
+                                      : tr("已开始导入「%1」，可在任务中心查看进度。"))
+                                 .arg(name));
+    // 临时内包交给队列那一项了（开始时登记、没开始就由 dropped 删）。
+    prepared.releaseTempArchive();
 }
 
 void ImportController::openImportReport(const QString &instanceId) {
-    if (m_importFlow || m_owner->m_downloadInFlight) {
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("现在正忙"), tr("请等当前导入或下载结束后再补齐文件。"));
+    if (importFlowActive() || m_owner->m_downloadInFlight) {
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"), tr("请待当前导入或下载结束后再补齐文件。"));
         return;
     }
     if (instanceId.isEmpty() || !InstanceFiles::validatePathSegment(instanceId).isEmpty()) return;
@@ -970,13 +1206,13 @@ void ImportController::repairFromReport(const QString &reportPath) {
     auto *overlay = m_owner->m_ui->overlay();
     // 不把报告中声明的路径当作写入授权：只允许当前数据目录下的直接实例目录。
     if (InstanceFiles::canonicalPath(root) != InstanceFiles::canonicalPath(AppPaths::versionDir(id))) {
-        InlineMessage::warning(overlay, tr("不能补齐"), tr("请先切换至报告对应的数据目录。"));
+        InlineMessage::warning(overlay, tr("无法补齐"), tr("请先切换至报告对应的数据目录。"));
         return;
     }
     ModpackInstallReport::Report report;
     QString problem;
     if (!ModpackInstallReport::read(root, &report, &problem)) {
-        InlineMessage::warning(overlay, tr("读不了补齐报告"), problem);
+        InlineMessage::warning(overlay, tr("无法读取补齐报告"), problem);
         return;
     }
     QString lastResult;
@@ -989,10 +1225,23 @@ void ImportController::repairFromReport(const QString &reportPath) {
             names.append((checked.contains(index) ? TextMarks::done(tr("已校验 / ")) : QString()) +
                 (issue.fileName.isEmpty() ? tr("文件 %1").arg(issue.ref.fileId) : issue.fileName));
         }
-        InlineMessageBox box(MessageKind::Information, tr("补齐：%1").arg(report.packName),
-            tr("选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击“完成安装”：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。"),
-            {tr("选择文件"), tr("批量匹配"), tr("文件网页"), tr("重新校验"), tr("完成安装"), tr("关闭")}, 5, -1, m_owner);
-        auto *list = box.setList(names, selected);
+        // 424：没有缺项时（如核心校验失败）不摆空列表，写明原因与下一步，只留「完成安装」「关闭」。
+        const bool nothingMissing = report.issues.isEmpty();
+        const QString body = nothingMissing
+            ? tr("没有需要补齐的文件，但安装尚未完成。") + QLatin1Char('\n') +
+                  (report.failureReason.isEmpty() ? tr("原因：导入时未记录。") : tr("原因：%1").arg(report.failureReason)) +
+                  QLatin1Char('\n') +
+                  tr("可先点击「完成安装」重新核对；如仍失败，请使用原整合包重新导入，实例名称仍填「%1」。已下载并通过校验的文件不会重复下载。").arg(id)
+            : tr("选择缺项，再选择已下载的本地文件。校验通过后放入对应位置，不覆盖已有文件。\n补齐后点击「完成安装」：重新核对核心、加载器及覆盖文件。旧安装没有安装凭据时仍需原包。");
+        const QStringList buttons = nothingMissing
+            ? QStringList{tr("完成安装"), tr("关闭")}
+            : QStringList{tr("选择文件"), tr("批量匹配"), tr("文件网页"), tr("重新校验"), tr("完成安装"), tr("关闭")};
+        InlineMessageBox box(MessageKind::Information, tr("补齐：%1").arg(report.packName), body, buttons,
+                             nothingMissing ? 0 : static_cast<int>(buttons.size()) - 1, -1, m_owner);
+        // 失败原因来自报告文件，按纯文本显示。
+        if (auto *label = box.findChild<QLabel *>(InlineMessageBox::textLabelName()))
+            label->setTextFormat(Qt::PlainText);
+        auto *list = nothingMissing ? nullptr : box.setList(names, selected);
         auto show = [&](int row) {
             QString note = lastResult;
             if (row >= 0 && row < report.issues.size())
@@ -1001,18 +1250,20 @@ void ImportController::repairFromReport(const QString &reportPath) {
             if (auto *label = box.findChild<QLabel *>(InlineMessageBox::noteLabelName()))
                 label->setTextFormat(Qt::PlainText);
         };
-        connect(list, &QListWidget::currentRowChanged, &box, show);
-        show(list->currentRow());
+        if (list) connect(list, &QListWidget::currentRowChanged, &box, show);
+        show(list ? list->currentRow() : -1);
         overlay->execPrompt(&box);
         selected = box.listRow();
-        if (box.clickedIndex() < 0 || box.clickedIndex() == 5) return;
-        const bool batch = box.clickedIndex() == 1;
-        const bool verify = box.clickedIndex() == 3;
-        const bool finish = box.clickedIndex() == 4;
+        // 两颗钮的框对应六颗框的下标 4（完成安装）、5（关闭）。
+        const int clicked = box.clickedIndex() < 0 || !nothingMissing ? box.clickedIndex() : box.clickedIndex() + 4;
+        if (clicked < 0 || clicked == 5) return;
+        const bool batch = clicked == 1;
+        const bool verify = clicked == 3;
+        const bool finish = clicked == 4;
         if (!batch && !verify && !finish && (selected < 0 || selected >= report.issues.size())) continue;
         const auto issue = selected >= 0 && selected < report.issues.size()
             ? report.issues.at(selected) : ModpackImport::FileIssue{};
-        if (box.clickedIndex() == 2) {
+        if (clicked == 2) {
             const auto url = ModpackImport::curseForgeFileWebUrl(issue);
             if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
             else lastResult = tr("报告缺少可用的项目链接。请按项目编号和文件编号查找，或重新导入整合包以更新记录。");
@@ -1069,16 +1320,27 @@ void ImportController::repairFromReport(const QString &reportPath) {
         if (finish && result.suppliedPaths.contains(QStringLiteral("installation-complete"))) {
             m_owner->refreshInstalledVersions();
             m_owner->appendLog(tr("%1 已完成安装，无需重新选择原包。").arg(id));
-            InlineMessage::information(overlay, tr("安装完成"), tr("所有阶段文件与补齐项已通过校验，现在可以启动 %1。").arg(id));
+            InlineMessage::information(overlay, tr("安装完成"), tr("所有阶段文件与补齐项已通过校验，"
+                                                               "可启动 %1。").arg(id));
             return;
         }
         if (verify) checked.clear(); // 外部删除/修改后，不沿用旧的已校验状态。
         for (int index = 0; index < report.issues.size(); ++index)
             if (result.suppliedPaths.contains(report.issues.at(index).path)) checked.insert(index);
-        lastResult = tr("本次校验通过 %1 项，未处理/失败 %2 项。%3\n补齐后可点击“完成安装”；没有安装凭据的旧安装仍需原包。")
-            .arg(result.suppliedPaths.size()).arg(result.problems.size())
-            .arg(result.cancelled ? tr("已取消或超时，未改变安装状态。") : QString());
-        if (!result.problems.isEmpty()) lastResult += QLatin1Char('\n') + result.problems.mid(0, 5).join(QLatin1Char('\n'));
+        if (nothingMissing) {
+            // 没有缺项时下一步正文已经写了，这里只报结果。
+            lastResult = result.cancelled ? tr("已取消或超时，未改变安装状态。") : tr("核对未通过，安装仍未完成。");
+        } else {
+            QStringList sentences;
+            sentences << tr("本次校验通过 %1 项，未处理/失败 %2 项。")
+                             .arg(result.suppliedPaths.size())
+                             .arg(result.problems.size());
+            if (result.cancelled) sentences << tr("已取消或超时，未改变安装状态。");
+            lastResult = joinSentences(sentences) + QLatin1Char('\n')
+                + tr("补齐后可点击「完成安装」；无安装凭据的旧安装仍需原包。");
+        }
+        if (!result.problems.isEmpty() && !(nothingMissing && result.cancelled))
+            lastResult += QLatin1Char('\n') + result.problems.mid(0, 5).join(QLatin1Char('\n'));
         m_owner->appendLog(lastResult);
         for (const auto &error : result.problems) m_owner->appendLog(error);
     }
@@ -1109,20 +1371,31 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
                                                   ModpackImport::Pack pack,
                                                   const QString &manifestFingerprint,
                                                   const QString &preselectedInstallerJava) {
+    QString installerJava;
+    bool resumingImport = false;
+    if (!prepareResolvedModpackImport(&pack, instanceName, manifestFingerprint, preselectedInstallerJava,
+                                      &installerJava, &resumingImport)) {
+        return false;
+    }
+    startResolvedModpackImport(zipPath, instanceName, pack, manifestFingerprint, installerJava, resumingImport);
+    return true;
+}
+
+bool ImportController::prepareResolvedModpackImport(ModpackImport::Pack *packInOut,
+                                                    const QString &instanceName,
+                                                    const QString &manifestFingerprint,
+                                                    const QString &preselectedInstallerJava,
+                                                    QString *installerJavaOut, bool *resumingOut) {
+    ModpackImport::Pack &pack = *packInOut;
     const QString loaderProblem =
         ModpackImport::unsupportedLoaderText(pack.loaderKey, pack.loaderVersion);
     if (!loaderProblem.isEmpty()) {
-        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法安装这个整合包"), loaderProblem);
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("无法安装此整合包"), loaderProblem);
         return false;
     }
 
-    // CurseForge 那一档在这里要**再换一次**地址（上面确认框那一步换过一次）。代价是
-    // 一发重复的请求，换来的是和上面那句"同一串字节再解析一遍"一模一样的东西：这一半
-    // 自己手里的那份 `pack` 是完整的，不靠外面传进来的任何解析结果。数据层那边也有
-    // 第二道闸（importModpack 里那句"没换过就报错"），所以这里漏了也不会装出一个空实例。
-    // NOTE: `pendingRefs` 空了（换过了，或者清单本来就是空的）时它一句话不说就返回 ——
-    // 零下载的包走的就是这一档。
-    if (pack.format == ModpackImport::Format::CurseForge) {
+    // 直接从清单进入执行时仍需解析文件编号。交互流程传入已换得地址的包。
+    if (pack.format == ModpackImport::Format::CurseForge && !pack.pendingRefs.isEmpty()) {
         QString problem;
         VersionManager *versions = m_owner->m_versionManager;
         const VersionManager::CurseForgeResolveSettings settings =
@@ -1131,7 +1404,7 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
         runOffUiThread([&] { problem = versions->resolveCurseForgeFiles(&pack, settings); });
         m_owner->leaveSyncWait();
         if (!problem.isEmpty()) {
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("拿不到文件清单"), problem);
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法获取文件清单"), problem);
             return false;
         }
     }
@@ -1146,11 +1419,10 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
     const InstanceFiles::ImportNameVerdict nameVerdict =
         InstanceFiles::checkImportTargetName(instanceName, &nameProblem, manifestFingerprint);
     if (nameVerdict == InstanceFiles::ImportNameVerdict::Taken) {
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("换个名字"), nameProblem);
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("更换名称"), nameProblem);
         return false;
     }
-    const bool resumingImport =
-        nameVerdict == InstanceFiles::ImportNameVerdict::OkResume;
+    *resumingOut = nameVerdict == InstanceFiles::ImportNameVerdict::OkResume;
 
     // 安装器（Forge/NeoForge）自己就是个 Java 程序（`java -jar <安装器>.jar ...`），所以
     // 要的运行环境和"这个版本要的 Java"是同一件事：版本 json 里的 javaVersion。这一段和
@@ -1160,17 +1432,24 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
     if (installerJava.isEmpty() && !resolveInstallerJavaForPack(pack, false, &installerJava, nullptr, nullptr)) {
         return false;  // 还没进忙态，直接退出就是干净的状态
     }
+    *installerJavaOut = installerJava;
+    return true;
+}
 
+void ImportController::startResolvedModpackImport(const QString &zipPath, const QString &instanceName,
+                                                  const ModpackImport::Pack &pack,
+                                                  const QString &manifestFingerprint,
+                                                  const QString &installerJava, bool resumingImport) {
     // 忙要在**点击这一刻**置上：导入的头两步（拉版本表 / 拉 profile）是异步的，中间那段
     // 时间按钮还能点的话用户会重复触发（和下载、装加载器两条路同一个理由）。
     m_owner->m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, instanceName);
     m_owner->setDownloadUiBusy(true);
     m_owner->m_downloadTaskLedger->resetProgressThrottle();
-    m_owner->appendLog(tr("开始导入整合包 %1 ...").arg(QFileInfo(zipPath).fileName()));
+    m_owner->appendLog(tr("开始导入整合包 %1…").arg(QFileInfo(zipPath).fileName()));
     if (resumingImport) {
         // 用户点的是「接着下」，日志里得留下这句 —— 不然排查的人只会看到"导入了一个已经
         // 存在的实例"，而那看起来像是覆盖了别人的东西。
-        m_owner->appendLog(tr("接着「%1」上次没下完的那一份往下下（已经下好的按 sha1 跳过）。")
+        m_owner->appendLog(tr("继续下载「%1」上次未完成的部分（已下载的文件按 SHA-1 跳过）。")
                       .arg(instanceName));
     }
     if (!pack.patchedRuntime.isEmpty()) {
@@ -1178,7 +1457,6 @@ bool ImportController::applyResolvedModpackImport(const QString &zipPath,
     }
     m_owner->m_versionManager->importModpack(zipPath, instanceName, pack, installerJava,
                                              manifestFingerprint);
-    return true;
 }
 
 bool ImportController::installLocalResourceFile(const QString &versionId,
@@ -1193,7 +1471,7 @@ bool ImportController::installLocalResourceFile(const QString &versionId,
     const QString folder = ResourceCatalog::folderForKind(kind);
     if (folder.isEmpty()) {
         if (problemOut != nullptr) {
-            *problemOut = tr("这一类不能直接放进实例目录。");
+            *problemOut = tr("此类文件不能直接放入实例目录。");
         }
         return false;
     }
@@ -1207,12 +1485,12 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
     if (problemOut != nullptr) problemOut->clear();
     const QString target = QDir(dir).filePath(QFileInfo(path).fileName());
     // 同名文件：**问一句**（不静默盖）。2.1.2 起这一问统一成三档：
-    // 「取消」/「跳过已有项」（两者都不动目标，前者顺带停掉这一批）/「盖掉」。
+    // 「取消」/「跳过已有项」（两者都不动目标，前者顺带停掉这一批）/「覆盖」。
     OperationReport::ConflictPolicy policy = OperationReport::ConflictPolicy::Overwrite;
     bool skippedExisting = false;
     if (QFileInfo::exists(target)) {
         // 先看一眼"拖进来的这一份**就是**这一格自己"：从实例自己的
-        // `mods/` 里把文件再拖回启动器是最容易中的一路，而往下走的话，答完「盖掉」就会
+        // `mods/` 里把文件再拖回启动器是最容易中的一路，而往下走的话，答完「覆盖」就会
         // 把 target —— 也就是**源文件本身** —— 删掉，源没了，文件就这么从盘上消失。
         // 比的是盘上那个**真路径**（`canonicalFilePath()` 解开大小写 / 8.3 短名那些别名）。
         // 它不解 junction，但那种情形也不丢东西：下面写的是临时文件、最后一步才改名字换
@@ -1223,11 +1501,11 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
         }
         const int choice = InlineMessage::ask(
             m_owner->m_ui->overlay(), MessageKind::Question,
-            tr("已经有一个同名的"),
+            tr("已存在同名项"),
             tr("%1 中已存在「%2」。\n\n「跳过已有项」会保留原文件。「取消」将停止处理剩余文件。")
                                 .arg(QDir::toNativeSeparators(dir),
                      QFileInfo(path).fileName()),
-            {tr("取消"), tr("跳过已有项"), tr("盖掉")},
+            {tr("取消"), tr("跳过已有项"), tr("覆盖")},
             /*defaultIndex=*/0, /*destructiveIndex=*/2, false);
         if (choice == 0) {
             m_batchCancelled = true;
@@ -1261,9 +1539,9 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
     }
     // 写盘这一步走 `QSaveFile`：它先写到旁边那个临时文件、`commit()`
     // 那一刻才**原子地**换上去。"先 `QFile::remove(target)`，再
-    // `QFile::copy(path, target)`" 不行 —— 用户明明点的是「盖掉」，可删成功、拷失败（盘满 /
+    // `QFile::copy(path, target)`" 不行 —— 用户明明点的是「覆盖」，可删成功、拷失败（盘满 /
     // 权限 / 杀软锁着那一下）的时候，盘上**一份都没有了**：旧的已经删掉、新的没到位，
-    // 而且没有退路（比不点「盖掉」还糟）。
+    // 而且没有退路（比不点「覆盖」还糟）。
     QSaveFile out(target);
     if (!out.open(QIODevice::WriteOnly)) {
         if (problemOut != nullptr) {
@@ -1280,7 +1558,7 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
                               .arg(QDir::toNativeSeparators(path));
         }
         recordFileCopyReport(versionId, path, target, policy, false, false,
-                             tr("读不了源文件。"));
+                             tr("无法读取源文件。"));
         return false;
     }
     while (!in.atEnd()) {
@@ -1296,7 +1574,7 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
         }
         if (out.write(chunk) != chunk.size()) {
             if (problemOut != nullptr) {
-                *problemOut = tr("复制不过去：%1 → %2（%3）")
+                *problemOut = tr("无法复制：%1 → %2（%3）")
                                   .arg(QDir::toNativeSeparators(path),
                                        QDir::toNativeSeparators(target), out.errorString());
             }
@@ -1306,7 +1584,7 @@ bool ImportController::copyLocalResourceFile(const QString &versionId, const QSt
     }
     if (!out.commit()) {
         if (problemOut != nullptr) {
-            *problemOut = tr("复制不过去：%1 → %2（%3）")
+            *problemOut = tr("无法复制：%1 → %2（%3）")
                               .arg(QDir::toNativeSeparators(path),
                                    QDir::toNativeSeparators(target), out.errorString());
         }
@@ -1352,7 +1630,7 @@ void ImportController::recordFileCopyReport(const QString &versionId, const QStr
     QString saveProblem;
     const QString path = OperationReport::reportPath(AppPaths::minecraftDir(), report.id);
     if (!OperationReport::saveReport(path, report, &saveProblem)) {
-        m_owner->appendLog(tr("文件复制报告没能保存：%1").arg(saveProblem));
+        m_owner->appendLog(tr("文件复制报告保存失败：%1").arg(saveProblem));
         return;
     }
     if (!report.complete) {
@@ -1391,8 +1669,8 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
         if (dialog != nullptr && dialog->leaveBlockedByUnsavedEdits()) {
             InlineMessage::information(
                 m_owner->m_ui->overlay(), tr("有未保存的修改"),
-                tr("当前设置有未保存的修改。保存或丢弃修改后，再拖入文件。"));
-            m_owner->appendLog(tr("没有导入 %1：实例设置里还有没保存的改动。")
+                tr("当前设置有未保存的修改。保存或放弃修改后，再拖入文件。"));
+            m_owner->appendLog(tr("未导入 %1：实例设置中有未保存的更改。")
                           .arg(QFileInfo(result.path).fileName()));
             return;
         }
@@ -1413,7 +1691,7 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
             m_owner->importDroppedModpack(path, prefill);
         });
         if (results.size() > 1) {
-            m_owner->appendLog(tr("一次拖进来 %1 个文件，先处理整合包「%2」，其余的先放着。")
+            m_owner->appendLog(tr("一次拖入 %1 个文件，先处理整合包「%2」，其余文件暂不处理。")
                           .arg(results.size())
                           .arg(QFileInfo(result.path).fileName()));
         }
@@ -1463,10 +1741,10 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
                                      : tr("%1 个%2")
                                            .arg(entry.second.size())
                                            .arg(ResourceCatalog::kindLabel(kind));
-            const bool proceed = InlineMessage::question(m_owner->m_ui->overlay(), tr("装进这个实例"),
+            const bool proceed = InlineMessage::question(m_owner->m_ui->overlay(), tr("安装到此实例"),
                                                          tr("将在此实例中安装 %1，是否继续？")
                                                              .arg(what),
-                                                         tr("继续"), tr("不装"), true);
+                                                         tr("继续"), tr("不安装"), true);
             if (!proceed) {
                 continue;
             }
@@ -1492,13 +1770,13 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
         }
         if (done > 0) {
             installedAnything = true;
-            m_owner->appendLog(tr("已把 %1 个%2装进「%3」。")
+            m_owner->appendLog(tr("已将 %1 个%2安装到「%3」。")
                           .arg(done)
                           .arg(ResourceCatalog::kindLabel(kind),
                                m_owner->instanceDisplayName(versionId)));
         }
         if (!problems.isEmpty()) {
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("有几个没装进去"),
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("部分文件未安装"),
                                    problems.join(QLatin1String("\n\n")));
         }
     }
@@ -1506,7 +1784,7 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
     if (!unrecognized.isEmpty()) {
         InlineMessage::warning(
             m_owner->m_ui->overlay(), tr("无法识别拖入的文件"),
-            tr("下面这几个不是能装进实例的东西：\n\n%1")
+            tr("以下文件无法安装到实例：\n\n%1")
                 .arg(unrecognized.join(QLatin1String("\n"))));
     }
 
@@ -1518,6 +1796,11 @@ void ImportController::handleInstanceSettingsDrop(QWidget *page, const QString &
 }
 
 void ImportController::importDroppedModpack(const QString &zipPath, const QString &namePrefill) {
+    if (importFlowActive()) {
+        InlineMessage::information(m_owner->m_ui->overlay(), tr("当前正忙"),
+                                   tr("另一个整合包仍在导入，请待其结束后再试。"));
+        return;
+    }
     // 用户点名要的第一步：「让用户选择安装的文件夹」。手法和「复制实例」那一处**逐字
     // 相同**（原生目录选择框 —— `ui/` 不碰 AppPaths，"该默认到哪儿"只有这一层知道；
     // 那一处那段 NOTE 就是这条的出处）。
@@ -1525,7 +1808,7 @@ void ImportController::importDroppedModpack(const QString &zipPath, const QStrin
         m_owner, tr("选择目标游戏目录"), AppPaths::minecraftDir(),
         QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
     if (folder.isEmpty()) {
-        m_owner->appendLog(tr("没有导入 %1：用户取消了。").arg(QFileInfo(zipPath).fileName()));
+        m_owner->appendLog(tr("未导入 %1：用户已取消。").arg(QFileInfo(zipPath).fileName()));
         return;  // 用户取消
     }
 
@@ -1538,7 +1821,7 @@ void ImportController::importDroppedModpack(const QString &zipPath, const QStrin
         // 不在列表里就先加进去（`setCurrentFolder()` 只认 `folders()` 里的那几份）。
         // 加不进去 = 那个路径不是个目录（也不该发生：刚从这个框里选出来的）。
         if (!m_owner->m_folderManager->addFolder(folder) || !m_owner->m_folderManager->setCurrentFolder(folder)) {
-            InlineMessage::warning(m_owner->m_ui->overlay(), tr("换不到那个文件夹"),
+            InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法切换到该文件夹"),
                                    tr("设置游戏目录「%1」失败，整合包导入取消。")
                                        .arg(QDir::toNativeSeparators(folder)));
             return;
@@ -1550,7 +1833,7 @@ void ImportController::importDroppedModpack(const QString &zipPath, const QStrin
 }
 
 void ImportController::handleWindowDrop(const QStringList &paths) {
-    if (m_importFlow) return;
+    if (importFlowActive()) return;
     QList<DroppedResource::Result> results;
     results.reserve(paths.size());
     for (const QString &path : paths) {
@@ -1585,7 +1868,7 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
     if (!unrecognized.isEmpty()) {
         InlineMessage::warning(
             m_owner->m_ui->overlay(), tr("无法识别拖入的文件"),
-            tr("下面这几个不是能装进实例的东西：\n\n%1")
+            tr("以下文件无法安装到实例：\n\n%1")
                 .arg(unrecognized.join(QLatin1String("\n"))));
     }
     if (installable.isEmpty()) {
@@ -1650,11 +1933,11 @@ void ImportController::handleWindowDrop(const QStringList &paths) {
         if (m_batchCancelled) break;
     }
     if (!problems.isEmpty()) {
-        InlineMessage::warning(m_owner->m_ui->overlay(), tr("有几个没装进去"),
+        InlineMessage::warning(m_owner->m_ui->overlay(), tr("部分文件未安装"),
                                problems.join(QLatin1String("\n\n")));
     }
     if (total > 0) {
-        m_owner->appendLog(tr("已把 %1 个文件装进「%2」。").arg(total).arg(destination));
+        m_owner->appendLog(tr("已将 %1 个文件安装到「%2」。").arg(total).arg(destination));
         InlineMessage::information(m_owner->m_ui->overlay(), tr("安装完成"),
                                    tr("已安装到「%1」。").arg(destination));
     }
@@ -1691,7 +1974,7 @@ void ImportController::preservePackSource(const QString &instanceId, const QStri
         QFile file(out);
         if (file.open(QIODevice::WriteOnly)) file.write(bytes);
     }
-    m_owner->appendLog(tr("已把原包的启动补丁保存在实例目录（导出时可以原样带回）。"));
+    m_owner->appendLog(tr("已将原包的启动补丁保存到实例目录（导出时可原样带回）。"));
 }
 
 

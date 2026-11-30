@@ -23,6 +23,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QRegularExpressionMatch>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryFile>
@@ -60,7 +61,7 @@ static constexpr int kBuiltinXmsMb = 1024;
 /// 用户手动能填的更激进），而界面手动档的上限是 MainWindowUI::memoryLimitMaxMb()
 /// = 65536。
 static constexpr int kAutoXmxMinMb = 1024;
-static constexpr int kAutoXmxMaxMb = 8192;
+static constexpr int kAutoXmxMaxMb = 12288;
 static constexpr int kAutoXmsMinMb = 512;
 static constexpr int kAutoXmsMaxMb = 8192;
 static constexpr int kAutoStepMb = 256;
@@ -72,7 +73,7 @@ static constexpr int kAutoStepMb = 256;
 /// "原版和 200 模组拿到一样的建议值"。
 ///
 /// 三个数都是**加在 total/4 那一步上的**，所以上面那两条机器侧的硬顶（available/2、
-/// total/2）和 [1024, 8192] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
+/// total/2）和 [1024, 12288] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
 /// 抬不过这台机器的物理现实。这也是它不设成"直接返回一个定值"的理由。
 static constexpr int kAutoXmxModsPerStep = 64;   ///< 多少模组算一档
 static constexpr int kAutoXmxMbPerModStep = 512; ///< 每一档加多少 MB
@@ -344,6 +345,15 @@ struct VanillaRuntime {
     int majorVersion = -1;
 };
 
+QStringList javaPathsInRuntimeDir(const QString &root) {
+    QDir dir(root);
+    QStringList paths;
+    for (const QString &subdir : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        paths.append(dir.absoluteFilePath(subdir + QStringLiteral("/bin/java.exe")));
+    }
+    return paths;
+}
+
 /**
  * @brief 扫描原版启动器已经下载好的运行时目录。
  *
@@ -409,8 +419,9 @@ bool extractZipWithPowerShell(const QString &zipFile, const QString &targetDir) 
         // 解压失败必须留下**为什么**（Expand-Archive 会把它说得很清楚：空间不够、
         // 压缩包坏了、路径太长……）。不读 stderr 的话，用户看到的只有
         // 后面那句"找不到也下载不到 Java"。
-        qWarning().noquote() << "解压 Java 运行时失败：" << stdErr.trimmed()
-                             << QCoreApplication::translate("GlobalJavaSettings", "（zip:") << zipFile << QCoreApplication::translate("GlobalJavaSettings", "）");
+        const QString detail = QStringLiteral("解压 Java 运行时失败：%1（zip:%2）")  // i18n-ignore
+                                   .arg(stdErr.trimmed(), zipFile);
+        qWarning().noquote() << detail;
     }
     Q_UNUSED(stdOut);
     return ok;
@@ -1094,9 +1105,6 @@ int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int mod
     // 整合包规模那一档加在**基准**上（第 1 步），不是加在最后的结果上 —— 见上面
     // kAutoXmxModsPerStep 那段：加成抬的是目标值，机器侧那两条硬顶照旧说了算。
     qint64 budget = totalMb / 4 + modCountBonusMb(modCount);
-    if (availableMb > 0) {
-        budget = qMin(budget, availableMb / 2);
-    }
     // 先在"体面范围"里夹一次。三个参数都写成 qint64：常量是 int，混着传会让 qBound 的
     // 重载解析变成二义的。
     budget = qBound(qint64(kAutoXmxMinMb), budget, qint64(kAutoXmxMaxMb));
@@ -1104,6 +1112,10 @@ int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int mod
     // （2 GB 的机器给 1024 已经是一半了，1 GB 的机器只该给 512）—— 在一条本来就紧张的
     // 机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来，比给个小值更糟。
     budget = qMin(budget, totalMb / 2);
+    if (availableMb > 0) {
+        // 低可用内存也可以压过常规下限；末尾仍保留 JVM 能接受的最小值。
+        budget = qMin(budget, availableMb / 2);
+    }
     // 但绝不小于 JVM 侧的下限（setXmx 会钳到 256）：返回一个会被 setter 悄悄改掉的值，
     // 就是"界面显示的和实际用的不一致"。
     return qMax(roundDownToStep(budget), 256);
@@ -1158,16 +1170,9 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
     // 扫的是这台机器上有什么，不读也不写这个对象的任何状态。
     QMap<int, QString> versions;
 
-    QDir dir(javaDir);
-    if (dir.exists()) {
-        const QStringList subdirs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const QString &subdir : subdirs) {
-            const QString javaExe = dir.absoluteFilePath(subdir + "/bin/java.exe");
-            const int majorVersion = GlobalJavaSettings::probeJavaMajorVersion(javaExe);
-            if (majorVersion > 0) {
-                versions[majorVersion] = javaExe;
-            }
-        }
+    for (const QString &javaExe : javaPathsInRuntimeDir(javaDir)) {
+        const int majorVersion = probeJavaMajorVersion(javaExe);
+        if (majorVersion > 0) versions[majorVersion] = javaExe;
     }
 
     // 原版启动器已经下载好的运行时（jre-legacy / java-runtime-*）同样可以复用，
@@ -1182,6 +1187,33 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
         }
     }
 
+    return versions;
+}
+
+QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir) {
+    QMap<int, QStringList> versions;
+    QSet<QString> seen;
+    const auto add = [&](const QString &path, int knownMajor = -1) {
+        if (path.isEmpty()) return;
+        const QFileInfo file(path);
+        QString key = file.canonicalFilePath();
+        if (key.isEmpty()) return;
+#ifdef Q_OS_WIN
+        key = key.toCaseFolded();
+#endif
+        if (seen.contains(key)) return;
+        seen.insert(key);
+        const int major = knownMajor > 0 ? knownMajor : probeJavaMajorVersion(path);
+        if (major > 0) versions[major].append(file.absoluteFilePath());
+    };
+    for (const QString &path : javaPathsInRuntimeDir(javaDir)) add(path);
+    const auto vanilla = scanVanillaRuntimeComponents();
+    for (const VanillaRuntime &runtime : vanilla) add(runtime.exe, runtime.majorVersion);
+    for (const char *variable : {"JAVA_HOME", "JDK_HOME"}) {
+        const QString home = qEnvironmentVariable(variable);
+        if (!home.isEmpty()) add(QDir(home).absoluteFilePath(QStringLiteral("bin/java.exe")));
+    }
+    add(QStandardPaths::findExecutable(QStringLiteral("java")));
     return versions;
 }
 
@@ -1236,12 +1268,17 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
         qWarning() << "No Java" << requiredMajor << "for the installer; configured:"
                    << configuredPath << "highest local:" << highest;
         if (reasonOut != nullptr) {
+            const QString configured = configuredMajor > 0
+                ? QStringLiteral("Java %1").arg(configuredMajor)
+                : QCoreApplication::translate("GlobalJavaSettings", "版本未知");
+            const QString highestText = highest > 0
+                ? QStringLiteral("Java %1").arg(highest)
+                : QCoreApplication::translate("GlobalJavaSettings", "无");
             *reasonOut =
-                QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1，当前使用 Java %2，检测到的最高版本为 Java %3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
+                QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1；当前使用：%2；检测到的最高版本：%3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
                     .arg(requiredMajor)
-                    .arg(configuredMajor > 0 ? QString::number(configuredMajor)
-                                             : QCoreApplication::translate("GlobalJavaSettings", "版本未知"))
-                    .arg(highest > 0 ? QString::number(highest) : QCoreApplication::translate("GlobalJavaSettings", "没有"));
+                    .arg(configured)
+                    .arg(highestText);
         }
         return false;
     }
@@ -1471,7 +1508,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
 
     // First, check if we already have the correct version configured
     if (!io.javaPath.isEmpty()) {
-        // 用户在「Java 版本不符」那个框里点了「仍然用这个 Java 启动」：他要的就是这条路径。
+        // 用户在「Java 版本不符」那个框里点了「仍使用此 Java 启动」：他要的就是这条路径。
         // 判在 javaMatchesMajor() **之前**是有意的 —— 那个函数总是冷启一个 JVM，而这里
         // 已经拿到过用户的明确授权，没必要再花那几十毫秒去确认一件他已经决定的事。
         if (allowMismatchedPath) {
@@ -1491,11 +1528,11 @@ bool GlobalJavaSettings::ensureJavaForVersion(
     // 只会得到 UnsupportedClassVersionError，而且看不出是启动器换的。报错好过猜。
     if (!allowAutoSelect) {
         const QString reason =
-            QCoreApplication::translate("GlobalJavaSettings", "当前设置为手动指定 Java，")
-            + (io.javaPath.isEmpty() ? QCoreApplication::translate("GlobalJavaSettings", "未指定路径")
-                                     : io.javaPath + QCoreApplication::translate("GlobalJavaSettings", " 的主版本不是 ")
-                                           + QString::number(majorVersion))
-            + QCoreApplication::translate("GlobalJavaSettings", "，未找到兼容版本时取消启动。");
+            io.javaPath.isEmpty()
+                ? QCoreApplication::translate("GlobalJavaSettings", "当前设置为手动指定 Java，但未指定路径。未找到兼容版本时取消启动。")
+                : QCoreApplication::translate("GlobalJavaSettings", "当前设置为手动指定 Java，路径「%1」的主版本不是 %2。未找到兼容版本时取消启动。")
+                      .arg(io.javaPath)
+                      .arg(majorVersion);
         qWarning() << reason;
         return fail(reason);
     }
@@ -1535,7 +1572,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
     // 这一道放在两个下载分支**共同的前面**，所以不存在"跳过 Mojang 又落到 Adoptium"的缺口。
     if (!allowDownload) {
         qDebug() << "Download disabled for Java" << majorVersion << "- local scan only";
-        return fail(QCoreApplication::translate("GlobalJavaSettings", "这台机器上没有 Java %1，且当前不允许下载运行时。")
+        return fail(QCoreApplication::translate("GlobalJavaSettings", "本机无 Java %1，且当前不允许下载运行时。")
                         .arg(majorVersion));
     }
 
@@ -1572,7 +1609,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
     }
 
     qDebug() << "Failed to obtain Java version" << majorVersion;
-    return fail(QCoreApplication::translate("GlobalJavaSettings", "找不到也下载不到 Java %1。").arg(majorVersion));
+    return fail(QCoreApplication::translate("GlobalJavaSettings", "未找到 Java %1，且无法下载。").arg(majorVersion));
 }
 
 

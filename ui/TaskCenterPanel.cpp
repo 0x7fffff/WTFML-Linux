@@ -33,6 +33,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTextLayout>
 #include <QTimer>
 #include <QVBoxLayout>
 // `setProperty()` 收的是 QVariant（那一行"这行是谁"的钥匙）—— 少了它，编译器报的是
@@ -49,6 +50,89 @@
 #include "VersionIcons.hpp"
 
 namespace {
+/// 概览栏的大字标题：最多两行，第二行放不下的末尾省略，被截时悬停看全名（#131）。
+/// 自己画，`text()` 仍是完整标题；字号字体照旧由 markDisplay 给。
+///
+/// 也给详情栏那几段会换行的说明用（`maxLines = 0` 不限行数）：按词换行，**词本身放不下时
+/// 中途断开**（`WrapAtWordBoundaryOrAnywhere`）—— 哈希、路径、URL 这类没有断点的长串
+/// 不会再把整栏撑宽（#178：QLabel 自带的换行断不开它们，最小宽度就是整串宽）。
+class TwoLineTitle final : public QLabel {
+public:
+    explicit TwoLineTitle(const QString &text, QWidget *parent = nullptr, int maxLines = 2)
+        : QLabel(text, parent), m_maxLines(maxLines) {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        // 画是自己画的；开 wordWrap 只为让 QLabel 在策略上挂「高随宽」，布局才来问 heightForWidth()。
+        setWordWrap(true);
+    }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override {
+        const QMargins m = contentsMargins();
+        return m.top() + int(lines(width - m.left() - m.right()).size()) * fontMetrics().lineSpacing() + m.bottom();
+    }
+    QSize sizeHint() const override { const int w = QLabel::sizeHint().width(); return {w, heightForWidth(w)}; }
+    // 不限行数时别按宽 1 量（一字一行，最小高度会高得离谱）：高度交给 heightForWidth()。
+    QSize minimumSizeHint() const override {
+        const QMargins m = contentsMargins();
+        return {1, m_maxLines > 0 ? heightForWidth(1) : m.top() + fontMetrics().lineSpacing() + m.bottom()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QLabel::resizeEvent(event);
+        bool clipped = false;
+        setProperty("shownLines", lines(contentsRect().width(), &clipped));  // 测试读排出来的每一行
+        setToolTip(clipped ? text() : QString());
+    }
+    void paintEvent(QPaintEvent *) override {
+        const QRect box = contentsRect();
+        const int step = fontMetrics().lineSpacing();
+        QPainter painter(this);
+        painter.setPen(palette().color(foregroundRole()));
+        const QStringList shown = lines(box.width());
+        for (int i = 0; i < shown.size(); ++i)
+            painter.drawText(QRect(box.left(), box.top() + i * step, box.width(), step), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, shown.at(i));
+    }
+
+private:
+    QStringList lines(int width, bool *clipped = nullptr) const {
+        // QTextLayout 只认 LineSeparator 为强制换行，'\n' 会被当成空白连成一段。
+        const QString full = QString(text()).replace(QLatin1Char('\n'), QChar::LineSeparator);
+        QStringList out;
+        if (width <= 0 || full.isEmpty()) return {full};
+        QTextLayout layout(full, font());
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        for (int start = 0; (m_maxLines <= 0 || out.size() < m_maxLines) && start < full.size();) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid()) break;
+            line.setLineWidth(width);
+            if (m_maxLines > 0 && out.size() == m_maxLines - 1) {  // 最后一行：剩下的全塞进来，放不下就省略
+                const QString rest = full.mid(start).trimmed();
+                const int cut = rest.indexOf(QChar::LineSeparator);
+                const QString shown = cut < 0 ? rest : rest.left(cut).trimmed() + QChar(0x2026);
+                out << fontMetrics().elidedText(shown, Qt::ElideRight, width);
+                if (clipped) *clipped = out.last() != rest;
+                break;
+            }
+            out << full.mid(start, line.textLength()).trimmed();
+            start += line.textLength();
+        }
+        layout.endLayout();
+        return out;
+    }
+    int m_maxLines = 2;  // 0 = 不限
+};
+
+/// 一整串没有可断处（哈希 / 路径 / URL / 文件名）：没有空白，也没有中日韩字（那些字之间本来就能断）。
+bool unbreakableRun(const QString &text) {
+    if (text.isEmpty()) return false;
+    for (const QChar c : text)
+        if (c.isSpace() || c.unicode() >= 0x2E80) return false;
+    return true;
+}
+
 bool taskDragActive = false;
 constexpr char taskMime[] = "application/x-wtfml-queued-task";
 class TaskDragHandle final : public QLabel {
@@ -92,11 +176,15 @@ constexpr int kSectionSpacing = 18;
 constexpr int kRowInnerSpacing = 6;
 /// 三列工作区的宽度；窄屏会自动退回单列任务列表。
 constexpr int kCompactWidth = 520;
-constexpr int kWorkspaceMinWidth = 820;
-constexpr int kWorkspaceMaxWidth = 1120;
 /// 右栏宽度的**下限 / 上限**。真正用多少按工作区宽度算（见 `kDetailWidthPercent`），
 /// 窗口再宽也不停在 260。
 constexpr int kDetailWidth = 260;
+/// 分栏时中列至少这么宽：一行的标题、进度条和行尾「取消」还摆得开。
+constexpr int kListMinWidth = 400;
+/// 分栏的门槛按两栏真要的宽度算（= 702）。默认窗口 1024 下任务中心实宽 790，
+/// 中列分到约 480，仍是分栏（#178：内容不再撑宽面板后，旧门槛 820 把它挤进了窄栏）。
+constexpr int kWorkspaceMinWidth = 2 * kPanelPadding + kListMinWidth + kSectionSpacing + kDetailWidth;
+constexpr int kWorkspaceMaxWidth = 1120;
 constexpr int kDetailWidthPercent = 27;
 /// 高度上限 = 窗口可用高度的百分之多少（60%）。
 constexpr int kHeightPercent = 72;
@@ -252,6 +340,10 @@ public:
             auto *percent = new QLabel(MainWindowUI::taskCenterPercentText(item.percent), this);
             percent->setObjectName(MainWindowUI::taskCenterPanelRowPercentName(index));
             applyMutedFont(percent, -1);
+            // 等宽数字、按「100%」定宽右对齐：9% → 40% → 100% 时标题和「取消」不左右挪。
+            Theme::tabularDigits(percent);
+            percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            percent->setFixedWidth(percent->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
             titleRow->addWidget(percent, 0, Qt::AlignVCenter);
         } else if (!active && item.finishedAt.isValid()) {
             auto *when = new QLabel(TaskCenter::timeText(item.finishedAt), this);
@@ -262,11 +354,37 @@ public:
         column->addLayout(titleRow);
 
         // ---------- 第二行：小字（"已下载 12 / 40  文件名"；收了尾的写原因 / 结局） ----------
-        if (!item.detail.isEmpty()) {
-            ElidedLabel *detail =
-                makeTextLabel(this, MainWindowUI::taskCenterPanelRowDetailName(index));
-            detail->setText(item.detail);
+        // 取消后 `item.detail` 仍是取消前最后一句进度；左侧列表写“已取消”，
+        // 右侧详情继续用原 detail / 步骤，让用户能看见是在哪一步取消的。
+        const QString rowDetail = item.state == TaskCenter::State::Cancelled
+                                      ? QCoreApplication::translate("TaskCenterPanel", "已取消。")
+                                      : item.detail;
+        if (active && (item.transfer || !item.detail.isEmpty())) {
+            // 进行中的说明一直在变（阶段说明 / 计数 + 文件名 / 长短不一的句子）：固定占两行高，
+            // 原文里的换行照样换行，放不下第二行末尾省略号、全文进悬停提示（TwoLineTitle 管）。
+            // 按批下文件的任务没字时也占着这两行，行高不跟着内容伸缩，下面的行不挪。
+            QString text = item.detail;
+            text.replace(QLatin1Char('\n'), QChar(QChar::LineSeparator));
+            auto *detail = new TwoLineTitle(text, this);
+            detail->setObjectName(MainWindowUI::taskCenterPanelRowDetailName(index));
+            detail->setTextFormat(Qt::PlainText);
+            detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
             applyMutedFont(detail, -1);
+            Theme::tabularDigits(detail);
+            detail->setFixedHeight(2 * detail->fontMetrics().lineSpacing());
+            column->addWidget(detail);
+        } else if (!rowDetail.isEmpty()) {
+            // 已结束的说明不会再变：保持最多折三行的预览。
+            auto *detail = new QLabel(rowDetail.section(QLatin1Char('\n'), 0, 0), this);
+            detail->setObjectName(MainWindowUI::taskCenterPanelRowDetailName(index));
+            detail->setTextFormat(Qt::PlainText);
+            detail->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            detail->setWordWrap(true);
+            detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            detail->setToolTip(rowDetail);
+            applyMutedFont(detail, -1);
+            Theme::tabularDigits(detail);
+            detail->setMaximumHeight(3 * detail->fontMetrics().lineSpacing());
             column->addWidget(detail);
         } else if (!active) {
             ElidedLabel *subtitle = makeTextLabel(this, QStringLiteral("taskCenterPanelRowSubtitle_%1").arg(index));
@@ -281,6 +399,16 @@ public:
             }
             column->addWidget(subtitle);
         }
+        // 字节那一行：按批下文件的任务一直占位（批与批之间没数据时留空），行高不跳。
+        if (active && (item.transfer || !item.bytesText.isEmpty())) {
+            auto *bytes = makeTextLabel(this, QStringLiteral("taskCenterRowBytes_%1").arg(index));
+            bytes->setText(item.bytesText);
+            bytes->setToolTip(item.bytesText);
+            applyMutedFont(bytes, -1);
+            Theme::tabularDigits(bytes);
+            bytes->setFixedHeight(bytes->fontMetrics().height());
+            column->addWidget(bytes);
+        }
 
         // ---------- 第三样：进度条（只在**测得出百分比**时才有；测不出就看 detail 那句） ----------
         if (active && item.percent >= 0) {
@@ -291,6 +419,9 @@ public:
             bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
             column->addSpacing(2);
             column->addWidget(bar);
+        } else if (active) {
+            // 不摆条，但把条那一截的高度留着：批与批之间百分比时有时无，行高不跟着一伸一缩。
+            column->addSpacing(2 + MainWindowUI::taskCenterPanelBarHeight());
         }
 
         // ---------- 第四样：走到第几步（一句话，不再拿 √ ● ○ 拼一串） ----------
@@ -301,13 +432,22 @@ public:
             for (int i = 0; i < item.steps.size() && current < 0; ++i)
                 if (TaskCenter::stepForTask(item.state, item.steps.at(i)).state != TaskCenter::StepState::Done) current = i;
             if (current >= 0) {
-                auto *step = new QLabel(this);
-                step->setObjectName(MainWindowUI::taskCenterPanelRowStepName(index, 0));
+                auto *step = makeTextLabel(this, MainWindowUI::taskCenterPanelRowStepName(index, 0));
                 step->setText(QCoreApplication::translate("TaskCenterPanel", "第 %1 / %2 步 · %3")
                                   .arg(current + 1).arg(item.steps.size()).arg(item.steps.at(current).name));
                 applyMutedFont(step, -1);
                 column->addWidget(step);
             }
+        }
+
+        // 文字和进度条只负责显示：让它们不接鼠标，点击直接落到整行；
+        // 同时保留事件过滤器，覆盖 sendEvent / 样式自行接走 press 的情况。
+        // 取消按钮、拖动柄跳过。
+        for (QWidget *child : findChildren<QWidget *>()) {
+            if (qobject_cast<QPushButton *>(child) || dynamic_cast<TaskDragHandle *>(child)) continue;
+            child->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            child->setCursor(Qt::PointingHandCursor);
+            child->installEventFilter(this);
         }
     }
 
@@ -318,6 +458,7 @@ public:
             m_parentPalette != parentWidget()->palette() || m_parentFont != parentWidget()->font() ||
             m_item.key != item.key || m_item.title != item.title || m_item.detail != item.detail ||
             m_item.state != item.state || m_item.percent != item.percent ||
+            (isActive(item.state) && m_item.bytesText != item.bytesText) ||
             m_item.unreadFailure != item.unreadFailure || m_item.finishedAt != item.finishedAt ||
             m_item.queueGroup != item.queueGroup || m_item.capabilities.cancel != item.capabilities.cancel ||
             m_item.steps.size() != item.steps.size()) return false;
@@ -359,7 +500,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        const QColor base = palette().color(QPalette::Base);
+        const QColor base = Theme::rowBase(palette());
         painter.setBrush(selected ? Theme::selectionFill(base) : Theme::rowHoverFill(base));
         painter.drawRoundedRect(rect(), 10, 10);
         if (m_dropHover) {
@@ -382,6 +523,22 @@ protected:
             return;
         }
         QWidget::mousePressEvent(event);
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // 标题 / 说明 / 进度条都是行的子控件。QProgressBar 和部分 QLabel 会先把
+        // press 接走，用户点在进度条上就“点不进去”。统一转成整行点击；
+        // 取消按钮、拖动柄保留自己的行为。
+        if (event->type() == QEvent::MouseButtonPress && m_onActivate &&
+            !qobject_cast<QPushButton *>(watched) && !dynamic_cast<TaskDragHandle *>(watched)) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                mouse->accept();
+                m_onActivate();
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
     }
 
 private:
@@ -567,6 +724,7 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
     contentLayout->setSpacing(kRowSpacing);
     contentLayout->addStretch(1);
     m_scroll->setWidget(m_content);
+    m_scroll->followViewportWidth();
     m_content->installEventFilter(this);
     m_scroll->viewport()->installEventFilter(this);
     // 滚下去看见了才算"看过"（`acknowledgeVisibleFailures()` 按视口相交判）。
@@ -590,6 +748,7 @@ TaskCenterPanel::TaskCenterPanel(QWidget *anchor, const TaskCenter::ItemProvider
     m_detailContent->setObjectName(QStringLiteral("taskCenterDetailContent"));
     m_detailContent->setLayout(new QVBoxLayout);
     m_detailScroll->setWidget(m_detailContent);
+    m_detailScroll->followViewportWidth();
     detailLayout->addWidget(m_detailScroll, 1);
     m_detailFooter = new QWidget(m_detailPane);
     m_detailFooter->setObjectName(QStringLiteral("taskCenterDetailFooter"));
@@ -919,9 +1078,10 @@ void TaskCenterPanel::rebuild() {
 
     if (active.isEmpty() && finished.isEmpty()) {
         // 一项都没有：面板里留一句话，不留一大块空白（和底栏那两块面板的空态一个路数）。
-        auto *empty = new QLabel(items.isEmpty() ? MainWindowUI::taskCenterPanelEmptyText()
-                                                 : QCoreApplication::translate("TaskCenterPanel", "没有符合筛选条件的任务"),
-                                 m_content);
+        auto *empty = new QLabel(
+            items.isEmpty() ? MainWindowUI::taskCenterPanelEmptyText()
+                            : QCoreApplication::translate("TaskCenterPanel", "无符合筛选条件的任务"),
+            m_content);
         empty->setObjectName(MainWindowUI::taskCenterPanelEmptyLabelName());
         applyMutedFont(empty, 0);
         layout->addWidget(empty);
@@ -1018,6 +1178,22 @@ void TaskCenterPanel::acknowledgeVisibleFailures() {
         if (m_onRowAction) {
             m_onRowAction(key, TaskCenter::RowAction::Seen);
         }
+    }
+}
+
+void TaskCenterPanel::revealTask(const QString &key) {
+    if (key.isEmpty()) return;
+    const QSignalBlocker filterSignals(m_filter);
+    const QSignalBlocker searchSignals(m_search);
+    m_filter->setCurrentIndex(0);
+    m_search->clear();
+    rebuild();
+    for (QWidget *row : m_content->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() != key) continue;
+        m_content->layout()->activate();
+        m_scroll->ensureWidgetVisible(row, 0, 8);
+        selectTask(key);
+        return;
     }
 }
 
@@ -1199,14 +1375,25 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
     box->addLayout(stateRow);
 
     // ---------- 标题（手写体）----------
-    auto *title = new QLabel(item.title, column);
+    auto *title = new TwoLineTitle(item.title, column);
     title->setObjectName(MainWindowUI::taskDetailTitleName());
-    title->setWordWrap(true);
     Theme::markDisplay(title, Theme::textFont(title->font(), Theme::TextRole::Display));
     box->addWidget(title);
     if (!item.detail.isEmpty()) {
-        auto *detail = new QLabel(item.detail, column);
-        detail->setWordWrap(true);
+        // #178：整串没有断点的（当前文件名的哈希、路径、URL）单行、中间省略、悬停看全文；
+        // 其余照常换行，词本身放不下时中途断开。两种都只占这一栏给的宽度，撑不宽它。
+        QLabel *detail = nullptr;
+        if (unbreakableRun(item.detail)) {
+            auto *single = makeTextLabel(column, QStringLiteral("taskCenterDetailText"));
+            single->setText(item.detail);
+            single->setElideMode(Qt::ElideMiddle);
+            single->setToolTip(item.detail);
+            detail = single;
+        } else {
+            detail = new TwoLineTitle(item.detail, column, /*maxLines=*/0);
+            detail->setObjectName(QStringLiteral("taskCenterDetailText"));
+        }
+        detail->setTextFormat(Qt::PlainText);
         applyMutedFont(detail, -1);
         box->addWidget(detail);
     }
@@ -1215,6 +1402,7 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
         auto *blocked = new TaskVisuals::GlyphLabel(item.cancelBlockedReason, column);
         blocked->setObjectName(QStringLiteral("taskCenterCancelBlockedReason"));
         blocked->setWordWrap(true);
+        blocked->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 宽度只听这一栏（#178）
         blocked->glyph = QStringLiteral("info");
         blocked->glyphColor = muted;
         blocked->glyphSize = 14;
@@ -1235,6 +1423,7 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
         bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
         barRow->addWidget(bar, 1, Qt::AlignVCenter);
         auto *percent = new QLabel(MainWindowUI::taskCenterPercentText(item.percent), column);
+        percent->setObjectName(QStringLiteral("taskCenterDetailPercent"));
         applyMutedFont(percent, -1);
         barRow->addWidget(percent, 0, Qt::AlignVCenter);
         box->addLayout(barRow);
@@ -1250,6 +1439,10 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
         auto *error = new TaskVisuals::GlyphLabel(item.errorSummary, column);
         error->setObjectName(QStringLiteral("taskCenterDetailError"));
         error->setWordWrap(true);
+        // 宽度只听这一栏（#178）。shortcut: QLabel 的换行断不开说明里的长路径，那一段在框内被裁、
+        // 全文看悬停提示或框选复制；真遇到这类报错多再换成能中途断开的自绘标签（得自己补框选）。
+        error->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        error->setToolTip(item.errorSummary);
         error->setTextInteractionFlags(Qt::TextSelectableByMouse);
         error->glyph = QStringLiteral("warn");
         error->glyphAt = QPoint(14, 12);
@@ -1288,7 +1481,7 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
                 step.note.isEmpty() ? step.name : step.name + QStringLiteral(" / ") + step.note, row);
             name->setObjectName(QStringLiteral("taskCenterFlowStepName_%1").arg(index));
             name->shown = step.name;
-            name->note = step.note;
+            if (step.percent >= 0) name->note = MainWindowUI::taskCenterPercentText(step.percent);
             const TaskVisuals::Glyph glyph = TaskVisuals::stepGlyph(step.state, palette());
             name->glyph = glyph.name;
             name->glyphColor = glyph.color;
@@ -1315,12 +1508,21 @@ void TaskCenterPanel::rebuildDetail(const QList<TaskCenter::Item> &items) {
                 break;
             }
             name->setFont(font);
-            if (step.note.length() > 18) name->setToolTip(step.note);
             rowLayout->addWidget(name);
+            if (!step.note.isEmpty()) {
+                // 说明里可能带文件名：长串中途断开，不伸出栏外（#178）。
+                auto *note = new TwoLineTitle(step.note, row, /*maxLines=*/0);
+                note->setObjectName(QStringLiteral("taskCenterFlowStepNote_%1").arg(index));
+                note->setTextFormat(Qt::PlainText);
+                note->setContentsMargins(42, 0, 12, 6);
+                applyMutedFont(note, -1);
+                rowLayout->addWidget(note);
+            }
             if (step.state == TaskCenter::StepState::Running && isActive(item.state)) {
                 auto *progress = new TaskProgressBar(row);
                 progress->setObjectName(QStringLiteral("taskCenterFlowProgress"));
-                progress->setRange(0, 0); // 阶段没有独立百分比，不借用整个任务的百分比。
+                progress->setRange(0, step.percent < 0 ? 0 : 100);
+                if (step.percent >= 0) progress->setValue(step.percent);
                 progress->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
                 auto *barBox = new QHBoxLayout;
                 barBox->setContentsMargins(42, 4, 12, 6);

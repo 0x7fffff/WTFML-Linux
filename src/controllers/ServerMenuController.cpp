@@ -9,6 +9,10 @@
 #include "server/ServerModel.hpp"
 #include "server/ServerRegistry.hpp"
 #include "server/ServerRun.hpp"
+#include "manage/VersionManager.hpp"
+#include "util/AppPaths.hpp"
+#include <QDir>
+#include <QFileInfo>
 
 #include <QAction>
 #include <QMenu>
@@ -34,18 +38,35 @@ void ServerMenuController::showAt(const QPoint &pos) {
     showFor(serverId, tree->viewport()->mapToGlobal(pos));
 }
 
+bool ServerMenuController::showsRepair(const QString &serverId) {
+    if (!ServerRegistry::describe(serverId).installed) return true;
+    // 记录里随它装的附带文件（如 Fabric API，#167）没下成：服务端能启动，但仍要给「修复」
+    // 补装（下载失败那句话就指向这一项）。mods/ 里另有一份 fabric-api* 的就不算缺。
+    QList<VersionManager::ResourceFile> files;
+    if (!VersionManager::instanceFilesFromJson(ServerRegistry::readMeta(serverId).instanceFiles, &files))
+        return false;
+    const QDir mods(AppPaths::serverDir(serverId) + QStringLiteral("/mods"));
+    if (!mods.entryList({QStringLiteral("fabric-api*.jar"), QStringLiteral("fabric-api*.jar.disabled")},
+                        QDir::Files | QDir::Hidden).isEmpty())
+        return false;
+    for (const VersionManager::ResourceFile &file : files)
+        if (!QFileInfo::exists(mods.filePath(file.filename))) return true;
+    return false;
+}
+
 void ServerMenuController::showFor(const QString &serverId, const QPoint &globalPos) {
-    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
+
+    const bool repairShown = showsRepair(serverId);
 
     QMenu menu(&m_owner);
     for (int i = 0; i < MainWindowUI::serverMenuActionCount(); ++i) {
         const auto action = static_cast<MainWindowUI::ServerMenuAction>(i);
         // 用不上的那几项**不摆**（而不是摆一颗灰的）：
-        // 装好了就没有「修复」；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
+        // 装好了就没有「修复」（附带文件有缺的除外）；没在跑就没有「强制结束」—— 摆一颗永远点不动的项，
         // 比不摆它更容易让人以为界面坏了。
-        if (action == MainWindowUI::ServerMenuAction::Repair && entry.installed) {
+        if (action == MainWindowUI::ServerMenuAction::Repair && !repairShown) {
             continue;
         }
         if (action == MainWindowUI::ServerMenuAction::ForceKill && !running) {
@@ -105,16 +126,15 @@ void ServerMenuController::run(const QString &serverId, int action) {
         const bool on = !ServerRegistry::readMeta(serverId).restartOnCrash;
         QString problem;
         if (!ServerRegistry::setRestartOnCrash(serverId, on, &problem)) {
-            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("没记住"), problem);
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("设置未保存"), problem);
             return;
         }
         if (!on) {
             // 关掉 = 这一轮到此为止（再打开时从第 1 次算起）。
             m_owner.m_serverRun->forgetRestartAttempts(serverId);
         }
-        m_owner.appendLog(MainWindow::tr("服务端 %1：异常退出后自动重启%2。")
-                              .arg(serverId, on ? MainWindow::tr("已打开")
-                                                : MainWindow::tr("已关闭")));
+        m_owner.appendLog(on ? MainWindow::tr("服务端 %1：异常退出后已启用自动重启。").arg(serverId)
+                              : MainWindow::tr("服务端 %1：异常退出后已关闭自动重启。").arg(serverId));
         break;
     }
     case MainWindowUI::ServerMenuAction::Remove:

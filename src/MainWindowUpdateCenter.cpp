@@ -26,6 +26,8 @@
 #include "MainWindow.hpp"
 
 #include "..\ui\InlineMessage.hpp"
+#include "..\ui\InstanceFilesPage.hpp"
+#include "..\ui\InstanceSettingsDialog.hpp"
 #include "..\ui\MainWindowUI.hpp"
 #include "..\ui\UpdateCenterPage.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -33,9 +35,12 @@
 #include "controllers/InstanceUpdateCheckController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
+#include "controllers/ResourceInstallController.hpp"
 #include "controllers/UpdateCenterController.hpp"
 
+#include <QFileInfo>
 #include <QSet>
+#include <QTimer>
 
 using namespace MainWindowViewData;
 
@@ -198,7 +203,7 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
     // finishTask() 认领过就会自己清掉；这一段是"那一件已经不在账本里"的兜底，
     // 别让重试资格留在一次已经收尾的更新上（见 `clearOwnerIf()`）。
     m_downloadTaskLedger->clearOwnerIf(run.task);
-    appendLog(success ? tr("更新「%1」结束：换好 %2 个，失败 %3 个。")
+    appendLog(success ? tr("更新「%1」已结束：已替换 %2 个，失败 %3 个。")
                             .arg(instanceDisplayName(run.instanceId))
                             .arg(run.succeeded.size())
                             .arg(run.failedSteps)
@@ -209,33 +214,42 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
     }
 
     if (!run.succeeded.isEmpty()) {
-        // 换掉的这几条从「可更新」名单里摘掉（不摘的话文件管理页上那几行还标着"可更新"，
-        // 而它们刚被换成了最新那一版 —— 再点一次「更新」会白下一遍）。
-        // NOTE: 只摘**这一批真换成功的**那几条；失败的留在名单里（那一行仍然是对的）。
-        const QStringList outdated = m_instanceOutdatedPaths.value(run.instanceId);
-        if (!outdated.isEmpty()) {
-            QStringList keep;
-            for (const QString &path : outdated) {
-                if (!run.succeeded.contains(path)) {
-                    keep.append(path);
-                }
-            }
-            m_instanceOutdatedPaths.insert(run.instanceId, keep);
-        }
-        // 那一份"换成哪一版"的账也一起摘（同一次动，见 m_instanceUpdateTargets 那段）。
+        // **真换成功的**那几条结论记「已是最新」（#143）：只从名单里摘的话，忽略 / 固定一动
+        // 就按旧结论把它们算回「可更新」。失败的结论不动。
         QHash<QString, ResourceCatalog::VersionEntry> targets =
             m_instanceUpdateTargets.value(run.instanceId);
+        const auto checked = m_instanceUpdateResults.find(run.instanceId);
+        if (checked != m_instanceUpdateResults.end()) {
+            for (ModDependencies::UpdateVerdict &verdict : checked->verdicts) {
+                if (!run.succeeded.contains(verdict.item.path)) continue;
+                const ResourceCatalog::VersionEntry target = targets.value(verdict.item.path);
+                const ResourceCatalog::FileEntry *file = target.primaryFile();
+                if (file == nullptr) continue;
+                verdict.item.currentVersion = verdict.currentVersion;  // 撤销时要退回的那一版
+                verdict.item.sha1 = file->sha1.toLower();
+                verdict.currentVersion = target;
+                verdict.state = ModDependencies::UpdateState::UpToDate;
+                verdict.newerCount = 0;
+            }
+        }
+        // 那一份"换成哪一版"的账也一起摘（同一次动，见 m_instanceUpdateTargets 那段）。
         for (const QString &path : run.succeeded) {
             targets.remove(path);
         }
         m_instanceUpdateTargets.insert(run.instanceId, targets);
+        rebuildInstanceOutdatedPaths(run.instanceId);
+        // 开着的实例页拿的是旧名单，摘完要重递（#143）；只递给这个实例自己那一页。
+        for (auto *dialog : findChildren<InstanceSettingsDialog *>()) {
+            if (dialog->instanceId() == run.instanceId) {
+                pushInstanceFileUpdates(dialog, run.instanceId);
+            }
+        }
     }
 
     const QString text = run.lines.isEmpty() ? errorMessage : run.lines.join(QLatin1Char('\n'));
     if (!success || run.failedSteps > 0) {
         InlineMessage::warning(m_ui->overlay(), tr("部分更新文件未能替换"),
-                               tr("有 %1 个文件未能替换。\n\n%2\n\n"
-                                  "可以在「更新中心」里撤销上一次更新。")
+                               tr("有 %1 个文件未能替换。\n\n%2\n\n可在「更新中心」中撤销上一次更新。")
                                    .arg(run.failedSteps)
                                    .arg(text));
     }
@@ -244,5 +258,47 @@ void MainWindow::finishUpdateBatch(bool success, const QString &errorMessage) {
     // 别的页去了）⇒ 走 `openPageWhenIdle()`：**不驱逐**他正看着的那一页，等它收干净再开。
     const QString instanceId = run.instanceId;
     openPageWhenIdle([this, instanceId] { openUpdateCenter(instanceId); });
+
+    if (run.checkNewDependencies && !userCancelled && !run.succeeded.isEmpty()
+        && m_resourceInstall != nullptr) {
+        QList<ResourceInstallController::SourceModUpdates> updatesBySource;
+        const auto appendPair = [&updatesBySource](ResourceCatalog::Source source,
+                                                   ModDependencies::UpdatedVersionPair pair) {
+            for (auto &bucket : updatesBySource) {
+                if (bucket.source == source) {
+                    bucket.pairs.append(std::move(pair));
+                    return;
+                }
+            }
+            updatesBySource.append({source, {std::move(pair)}});
+        };
+        QSet<QString> extraInstalledKeys;
+        for (const QString &path : run.succeeded) {
+            const auto metaIt = run.modMetaByPath.constFind(path);
+            if (metaIt == run.modMetaByPath.constEnd()) {
+                continue;
+            }
+            if (!metaIt->projectId.isEmpty()) {
+                extraInstalledKeys.insert(projectTitleKey(metaIt->source, metaIt->projectId));
+            }
+            appendPair(metaIt->source, {metaIt->previousVersion, metaIt->targetVersion});
+        }
+        for (const auto &verdict : m_instanceUpdateResults.value(instanceId).verdicts) {
+            if (verdict.item.projectId.isEmpty() || !QFileInfo(verdict.item.path).isFile()
+                || verdict.item.path.endsWith(InstanceFilesPage::disabledSuffix(),
+                                              Qt::CaseInsensitive)) {
+                continue;
+            }
+            extraInstalledKeys.insert(projectTitleKey(verdict.item.source, verdict.item.projectId));
+        }
+        if (!updatesBySource.isEmpty()) {
+            QTimer::singleShot(0, this, [this, instanceId, updatesBySource, extraInstalledKeys] {
+                if (m_resourceInstall != nullptr) {
+                    m_resourceInstall->checkMissingDependenciesForUpdates(
+                        instanceId, updatesBySource, extraInstalledKeys);
+                }
+            });
+        }
+    }
 }
 

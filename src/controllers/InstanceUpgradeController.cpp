@@ -9,8 +9,12 @@
 #include "operations/InstanceUpgrade.hpp"
 #include "util/AppPaths.hpp"
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
@@ -19,21 +23,64 @@
 #include <atomic>
 #include <memory>
 
+namespace {
+
+/// 从隔离核心暂存目录 `cache/instance-upgrades/core-staging/<uuid>/` 读取扁平核心，
+/// 全程不读取也不锁定 `versions/`。
+bool loadStagedCore(const QString &stagedCoreDir, const QString &stageId,
+                    InstanceUpgrade::Core *coreOut) {
+    if (stagedCoreDir.isEmpty() || stageId.isEmpty() || coreOut == nullptr) {
+        return false;
+    }
+    const QFileInfo dirInfo(stagedCoreDir);
+    if (!dirInfo.isDir() || dirInfo.isSymLink() || dirInfo.isJunction()) {
+        return false;
+    }
+    QFile jsonFile(stagedCoreDir + QLatin1Char('/') + stageId + QStringLiteral(".json"));
+    if (!jsonFile.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonFile.readAll());
+    jsonFile.close();
+    if (!doc.isObject()) {
+        return false;
+    }
+    coreOut->mergedJson = doc.object();
+    coreOut->clientJar = stagedCoreDir + QLatin1Char('/') + stageId + QStringLiteral(".jar");
+    QFile metaFile(stagedCoreDir + QStringLiteral("/wtfml.staged-core.json"));
+    if (metaFile.open(QIODevice::ReadOnly)) {
+        const QJsonObject meta = QJsonDocument::fromJson(metaFile.readAll()).object();
+        metaFile.close();
+        coreOut->gameVersion = meta.value(QStringLiteral("gameVersion")).toString();
+        coreOut->loaderName = meta.value(QStringLiteral("loaderName")).toString();
+        coreOut->loaderVersion = meta.value(QStringLiteral("loaderVersion")).toString();
+    }
+    if (coreOut->gameVersion.isEmpty()) {
+        coreOut->gameVersion = coreOut->mergedJson.value(QStringLiteral("clientVersion")).toString();
+    }
+    return !coreOut->mergedJson.isEmpty() && !coreOut->gameVersion.isEmpty() &&
+           QFileInfo(coreOut->clientJar).isFile();
+}
+
+}  // namespace
+
 void InstanceTransferController::upgradeInPlace(QString sourceId, QString targetId,
     std::function<void(bool, const QString &)> whenDone,
     const QStringList &reviewedKeptMods, bool reviewedModPlan,
     Tasks::TaskId parentTask, const QHash<int, int> &stageParentSteps,
     std::function<void(bool, bool)> whenSettled,
-    const QList<InstanceUpgrade::ModReplacement> &replacements) {
+    const QList<InstanceUpgrade::ModReplacement> &replacements,
+    const QString &stagedCoreDir) {
     const auto fail = [&](const QString &problem) {
         InlineMessage::warning(m_overlay, tr("原地升级"), problem);
         if (whenSettled) whenSettled(false, false);
         if (whenDone) whenDone(false, problem);
     };
-    if (m_copyBusy || sourceId == targetId
+    const bool useStaged = !stagedCoreDir.isEmpty();
+    if (m_copyBusy || (!useStaged && sourceId == targetId)
         || !InstanceFiles::validateDirName(sourceId).isEmpty()
         || !InstanceFiles::validateDirName(targetId).isEmpty()) {
-        fail(tr("实例名无效、目标就是原实例，或已有文件任务正在运行。")); return;
+        fail(tr("实例名称无效、目标即原实例，或已有文件任务正在运行。")); return;
     }
     const QString game = AppPaths::minecraftDir();
     if (sourceId.compare(m_versions->instanceGameVersion(sourceId), Qt::CaseInsensitive) == 0) {
@@ -43,15 +90,23 @@ void InstanceTransferController::upgradeInPlace(QString sourceId, QString target
     const QString dependent = InstanceUpgrade::dependentInstanceProblem(game, sourceId);
     if (!dependent.isEmpty()) { fail(dependent); return; }
     m_versions->clearVersionJsonCache();
-    const QString inheritance = m_versions->inheritanceProblem(targetId);
-    if (!inheritance.isEmpty()) { fail(inheritance); return; }
     InstanceUpgrade::Core core;
-    core.mergedJson = m_versions->getVersionJson(targetId);
-    core.clientJar = InstanceFiles::jarPath(targetId);
-    core.gameVersion = m_versions->instanceGameVersion(targetId);
-    const auto target = m_versions->displayParts(targetId);
-    core.loaderName = InstancePagesController::loaderName(target, m_versions, &core.loaderVersion);
-    QStringList locked{sourceId, targetId, InstanceFiles::jarOwnerId(targetId)};
+    QStringList locked{sourceId};
+    if (useStaged) {
+        if (!loadStagedCore(stagedCoreDir, targetId, &core)) {
+            fail(tr("目标核心不完整，请重新准备目标版本。")); return;
+        }
+    } else {
+        const QString inheritance = m_versions->inheritanceProblem(targetId);
+        if (!inheritance.isEmpty()) { fail(inheritance); return; }
+        core.mergedJson = m_versions->getVersionJson(targetId);
+        core.clientJar = InstanceFiles::jarPath(targetId);
+        core.gameVersion = m_versions->instanceGameVersion(targetId);
+        const auto target = m_versions->displayParts(targetId);
+        core.loaderName = InstancePagesController::loaderName(target, m_versions, &core.loaderVersion);
+        locked.append(targetId);
+        locked.append(InstanceFiles::jarOwnerId(targetId));
+    }
     locked.removeAll(QString());
     locked.removeDuplicates();
     const auto unavailable = [&] {
@@ -61,7 +116,7 @@ void InstanceTransferController::upgradeInPlace(QString sourceId, QString target
                 || (m_host.isBeingModified && m_host.isBeingModified(id))) return true;
         return false;
     };
-    if (unavailable()) { fail(tr("相关实例正在运行、安装或处理文件，完成后再试。")); return; }
+    if (unavailable()) { fail(tr("相关实例正在运行、安装或处理文件，请完成后再试。")); return; }
     if (core.mergedJson.isEmpty() || core.gameVersion.isEmpty() || !QFileInfo(core.clientJar).isFile()) {
         fail(tr("目标核心不完整，请先安装或修复目标版本。")); return;
     }
@@ -89,7 +144,8 @@ void InstanceTransferController::upgradeInPlace(QString sourceId, QString target
         core.disableOldMods = false;
     }
     if (!InlineMessage::question(m_overlay, tr("原地升级"),
-        tr("将「%1」的游戏核心替换为 %2 / %3。\n\n本次升级保留当前实例的存档、截图、配置和其他用户文件。替换前将创建并校验快照，原目录可通过「回滚原地升级」恢复。\n\n请保存设置后再升级。确认继续？")
+        tr("将「%1」的游戏核心替换为 %2 / %3。\n\n本次升级保留当前实例的存档、截图、配置和其他用户文件。"
+           "替换前将创建并校验快照，原目录可通过「回滚最近一次更新…」恢复。\n\n请保存设置后再升级。确认继续？")
             .arg(displayName(sourceId), core.gameVersion, core.loaderName.isEmpty() ? tr("原版") : core.loaderName),
         tr("备份并升级"), tr("取消"), false, true)) {
         if (whenSettled) whenSettled(false, true);
@@ -97,7 +153,8 @@ void InstanceTransferController::upgradeInPlace(QString sourceId, QString target
         return;
     }
     // Questions run nested event loops; recheck every lock immediately before starting.
-    if (unavailable() || AppPaths::minecraftDir() != game) { fail(tr("实例或游戏目录状态已变化，没有开始升级。")); return; }
+    if (unavailable() || AppPaths::minecraftDir() != game) { fail(tr("实例或游戏目录状态已变化，"
+                                                                     "未开始升级。")); return; }
     const InstanceUpgrade::Request request{game, sourceId,
         QUuid::createUuid().toString(QUuid::WithoutBraces), displayName(sourceId), -1, {}, {}};
     // 引擎阶段（`Stage` 的枚举值）⇒ 子任务第几步。原地升级那七步与枚举前七个
@@ -113,7 +170,8 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
     Tasks::TaskId parentTask, const QHash<int, int> &stageParentSteps,
     std::function<void(bool, bool)> whenSettled,
     const QList<InstanceUpgrade::ModReplacement> &replacements,
-    const QStringList &copyRoots) {
+    const QStringList &copyRoots,
+    const QString &stagedCoreDir) {
     const auto fail = [&](const QString &problem) {
         InlineMessage::warning(m_overlay, tr("创建更新副本"), problem);
         if (whenSettled) whenSettled(false, false);
@@ -139,18 +197,31 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
     }
     if ((m_launcher && m_launcher->isVersionRunning(sourceId))
         || (m_host.isBeingModified && m_host.isBeingModified(sourceId))) {
-        fail(tr("源实例正在运行、安装或处理文件，完成后再试。"));
+        fail(tr("源实例正在运行、安装或处理文件，请完成后再试。"));
         return;
     }
     m_versions->clearVersionJsonCache();
-    const QString inheritance = m_versions->inheritanceProblem(targetCoreId);
-    if (!inheritance.isEmpty()) { fail(inheritance); return; }
+    const bool useStaged = !stagedCoreDir.isEmpty();
     InstanceUpgrade::Core core;
-    core.mergedJson = m_versions->getVersionJson(targetCoreId);
-    core.clientJar = InstanceFiles::jarPath(targetCoreId);
-    core.gameVersion = m_versions->instanceGameVersion(targetCoreId);
-    const auto target = m_versions->displayParts(targetCoreId);
-    core.loaderName = InstancePagesController::loaderName(target, m_versions, &core.loaderVersion);
+    QStringList locked{sourceId};
+    if (useStaged) {
+        if (!loadStagedCore(stagedCoreDir, targetCoreId, &core)) {
+            fail(tr("目标核心不完整，请重新准备目标版本。"));
+            return;
+        }
+    } else {
+        const QString inheritance = m_versions->inheritanceProblem(targetCoreId);
+        if (!inheritance.isEmpty()) { fail(inheritance); return; }
+        core.mergedJson = m_versions->getVersionJson(targetCoreId);
+        core.clientJar = InstanceFiles::jarPath(targetCoreId);
+        core.gameVersion = m_versions->instanceGameVersion(targetCoreId);
+        const auto target = m_versions->displayParts(targetCoreId);
+        core.loaderName = InstancePagesController::loaderName(target, m_versions, &core.loaderVersion);
+        locked.append(targetCoreId);
+        locked.append(InstanceFiles::jarOwnerId(targetCoreId));
+    }
+    locked.removeAll(QString());
+    locked.removeDuplicates();
     if (core.mergedJson.isEmpty() || core.gameVersion.isEmpty() || !QFileInfo(core.clientJar).isFile()) {
         fail(tr("目标核心不完整，请先安装或修复目标版本。"));
         return;
@@ -165,14 +236,14 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
     }
     const auto unavailable = [&] {
         if (m_copyBusy) return true;
-        for (const auto &id : QStringList{sourceId, targetCoreId, InstanceFiles::jarOwnerId(targetCoreId)})
+        for (const auto &id : locked)
             if (!id.isEmpty()
                 && ((m_launcher && m_launcher->isVersionRunning(id))
                     || (m_host.isBeingModified && m_host.isBeingModified(id)))) return true;
         return false;
     };
     if (unavailable() || AppPaths::minecraftDir() != game) {
-        fail(tr("实例或游戏目录状态已变化，没有开始创建副本。"));
+        fail(tr("实例或游戏目录状态已变化，未开始创建副本。"));
         return;
     }
     InstanceUpgrade::Request request{game, name,
@@ -180,8 +251,7 @@ void InstanceTransferController::upgradeToCopy(const QString &sourceId, const QS
     request.copyRoots = copyRoots;
     request.sourceInstanceId = sourceId;
     const QString sourceDir = AppPaths::versionDir(sourceId);
-    runUpgradeJob(request, core,
-                  QStringList{sourceId, targetCoreId, InstanceFiles::jarOwnerId(targetCoreId)},
+    runUpgradeJob(request, core, locked,
                   false, std::move(whenDone), parentTask, stageParentSteps, sourceDir,
                   std::move(whenSettled));
 }
@@ -199,7 +269,7 @@ void InstanceTransferController::rollbackUpgrade(QString sourceId,
     }
     const QString game = AppPaths::minecraftDir();
     const auto ids = InstanceUpgrade::recoverableTransactions(game, sourceId);
-    if (ids.isEmpty()) { abort(tr("没有可回滚的原地升级记录。普通快照请使用快照恢复。")); return; }
+    if (ids.isEmpty()) { abort(tr("无可回滚的原地升级记录。普通快照请使用快照恢复。")); return; }
     // Most recent retained transaction; after rolling it back the preceding one remains available.
     const InstanceUpgrade::Request request{game, sourceId, ids.first(), displayName(sourceId), -1, {}, {}};
     if (!InlineMessage::question(m_overlay, tr("回滚原地升级"),
@@ -315,7 +385,7 @@ void InstanceTransferController::runUpgradeJob(const InstanceUpgrade::Request &r
                 }
             }
             if (cancelled && detail.isEmpty()) {
-                detail = tr("已取消：原实例没有发布新核心（已经动过的那部分会自动恢复）。");
+                detail = tr("已取消：未向原实例发布新核心（已改动的部分将自动恢复）。");
             }
             if (!result.snapshotZip.isEmpty()) detail += tr("\n完整快照：%1").arg(result.snapshotZip);
             if (m_host.setTaskDetail) m_host.setTaskDetail(task, detail);
@@ -391,8 +461,8 @@ void InstanceTransferController::runUpgradeJob(const InstanceUpgrade::Request &r
         } catch (...) {
             InstanceUpgrade::Result result;
             result.requiresReload = true;
-            result.problem = QCoreApplication::translate("InstanceUpgradeController", "升级工作发生异常；恢复检查：")
-                + InstanceUpgrade::recoverInterrupted(request.gameDir).join('\n');
+            result.problem = QCoreApplication::translate("InstanceUpgradeController", "升级工作发生异常；恢复检查：%1")
+                                 .arg(InstanceUpgrade::recoverInterrupted(request.gameDir).join('\n'));
             return result;
         }
     }));

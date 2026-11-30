@@ -181,21 +181,28 @@ private:
 };
 
 /// 页面右上角的「已保存」：180ms 淡入，停留 1.2s 后淡出。
+/// 主窗口的「已开始安装」那类提示用同一件，摆在内容区底部居中。
 class SavedToast : public QWidget {
 public:
-    explicit SavedToast(QWidget *parent);
-    void ping();
+    /// @p bottomOf 非空时（parent 的直接子控件）改摆在它的底部居中，离底边一个页面边距。
+    explicit SavedToast(QWidget *parent, QWidget *bottomOf = nullptr);
+    /// 空串 = 「已保存」；给了别的句子时停留 4s。
+    void ping(const QString &message = QString());
+    QString text() const;
     qreal opacity() const { return m_opacity; }
-    /// 把自己摆到 parent 右上角（parent 尺寸变了时调）。
+    /// 把自己摆到位（亮着时 parent 或 bottomOf 的几何变了会自己重摆）。
     void anchor();
     QSize sizeHint() const override;
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void animateTo(qreal target, int ms);
     qreal m_opacity = 0;
+    QString m_text;
+    QPointer<QWidget> m_bottomOf;
     QTimer *m_hold = nullptr;
     QVariantAnimation *m_anim = nullptr;
 };

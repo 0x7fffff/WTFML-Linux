@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QMap>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 #include <atomic>
@@ -191,6 +193,8 @@ public:
     static QMap<int, QString> scanLocalJavaVersions();
     /// 显式扫描根，供后台任务使用；不在工作线程读取可切换的 AppPaths 根。
     static QMap<int, QString> scanLocalJavaVersions(const QString &javaDir);
+    /// 实例选单保留同一主版本下的所有已发现路径。
+    static QMap<int, QStringList> scanAvailableJavaPaths(const QString &javaDir);
 
     /**
      * @brief 从 JDK/JRE 根目录那个 release 文件的内容里读出主版本。
@@ -356,13 +360,14 @@ public:
      * 1. total/4 —— "这台机器该分多少给游戏"的经验值，**加上整合包规模那一档的加成**
      * （每 64 个模组 +512 MB，最多 +4096；见 .cpp 里 kAutoXmxModsPerStep 那段）
      * 2. available/2 —— "现在还剩多少能拿，留一半给别的程序"，和上面取小的
-     * 3. 夹进 [1024, 8192]
+     * 3. 夹进 [1024, 12288]
      * 4. 再套物理内存一半的硬顶（小机器上这一步会压过下限，见下）
      * 5. 向下取整到 256 的整数倍，但不小于 256（JVM 侧 setXmx 的下限）
      *
      * 为什么是这几个数：
-     * - 上限 8192：**只给自动档**（手动档能填到 65536）—— 自动算出来的数不该比用户
-     * 自己敢填的更激进。整合包那档加成的天花板是 +4096，所以这个上限仍然够不着。
+     * - 上限 12288：**只给自动档**（手动档能填到 65536）—— 自动算出来的数不该比用户
+     * 自己敢填的更激进。整合包那档加成的天花板是 +4096；32 GB 机器上 base 8192
+     * 加上满额加成正好到这个上限。
      * - 下限 1024：再小的 Xmx 连原版 1.20 都紧张。
      * - 4 排在 3 之后是有意的：2 GB 的机器给 1024 已经是一半内存了，1 GB 的机器只该给
      * 512 —— 在一条本来就紧张的机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来。

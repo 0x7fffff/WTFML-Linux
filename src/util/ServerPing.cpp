@@ -388,7 +388,7 @@ SrvOutcome lookupSrv(const QString &host, int budgetMs) {
     }
     if (lookup.error() != QDnsLookup::NoError) {
         if (lookup.error() == QDnsLookup::NotFoundError) {
-            outcome.error = QCoreApplication::translate("ServerPing", "没有 SRV 记录");
+            outcome.error = QCoreApplication::translate("ServerPing", "无 SRV 记录");
         } else {
             outcome.error = QCoreApplication::translate("ServerPing", "SRV 查询失败");
         }
@@ -408,13 +408,44 @@ SrvOutcome lookupSrv(const QString &host, int budgetMs) {
     }
     SrvRecord picked;
     if (!pickSrvRecord(candidates, QRandomGenerator::global()->generate(), &picked)) {
-        outcome.error = QCoreApplication::translate("ServerPing", "没有能用的 SRV 记录");
+        outcome.error = QCoreApplication::translate("ServerPing", "无可用的 SRV 记录");
         return outcome;
     }
     outcome.found = true;
     outcome.target = picked.target;
     outcome.port = picked.port;
     return outcome;
+}
+
+/// DNS 里这台主机**有没有 AAAA**（只用来给「未找到主机」定性，阻塞、最多 @p budgetMs）。
+///
+/// 为什么不能拿 QHostInfo / QTcpSocket 的结果来判断：Qt 6.10 在 Windows 上解析主机名时
+/// 给 getaddrinfo 带的是 `AI_ADDRCONFIG`（qhostinfo.cpp 里 `hints.ai_flags = Q_ADDRCONFIG`，
+/// 失败只在 `EAI_BADFLAGS` 时重试一次不带标志），而 AI_ADDRCONFIG 的语义是"本机没配某个
+/// 地址族就不要返回那个族的地址"。本机只有 IPv4 时，**只有 AAAA 的域名**因此解析出零个
+/// 地址，Qt 报 `HostNotFoundError` —— 和"域名根本不存在"一模一样。QDnsLookup 发的是 DNS
+/// 报文本身，不过这一层，能答出"域名存在、地址是 AAAA"。
+bool hostHasIpv6Address(const QString &host, int budgetMs) {
+    QDnsLookup lookup(QDnsLookup::AAAA, host);
+    QEventLoop loop;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&lookup, &QDnsLookup::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+    deadline.start(qMax(1, budgetMs));
+    lookup.lookup();
+    if (!lookup.isFinished()) {
+        loop.exec();
+    }
+    if (lookup.error() != QDnsLookup::NoError) {
+        return false;
+    }
+    for (const QDnsHostAddressRecord &record : lookup.hostAddressRecords()) {
+        if (!record.value().isNull()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -460,33 +491,35 @@ Resolution resolve(const QString &text, int budgetMs) {
 QString kindName(Kind kind) {
     switch (kind) {
     case Kind::Ok:
-        return QCoreApplication::translate("ServerPing", "通了");
+        return QCoreApplication::translate("ServerPing", "已连通");
     case Kind::InvalidAddress:
         return QCoreApplication::translate("ServerPing", "服务器地址格式无效");
     case Kind::HostNotFound:
-        return QCoreApplication::translate("ServerPing", "找不到主机");
+        return QCoreApplication::translate("ServerPing", "未找到主机");
     case Kind::Refused:
         return QCoreApplication::translate("ServerPing", "连接被拒");
     case Kind::Unreachable:
-        return QCoreApplication::translate("ServerPing", "网络不通");
+        return QCoreApplication::translate("ServerPing", "网络不可达");
     case Kind::NoAnswer:
-        return QCoreApplication::translate("ServerPing", "服务器没有响应");
+        return QCoreApplication::translate("ServerPing", "服务器无响应");
     case Kind::ConnectionLost:
-        return QCoreApplication::translate("ServerPing", "连接断了");
+        return QCoreApplication::translate("ServerPing", "连接中断");
     case Kind::Protocol:
         return QCoreApplication::translate("ServerPing", "服务器响应格式无效");
+    case Kind::NoIpv6Network:
+        return QCoreApplication::translate("ServerPing", "无 IPv6 网络");
     case Kind::Other:
         return QCoreApplication::translate("ServerPing", "其余");
     }
     return QCoreApplication::translate("ServerPing", "其余");
 }
 
-Kind kindForSocketError(int socketError) {
+Kind kindForSocketError(int socketError, bool hostHasIpv6Addresses) {
     switch (static_cast<QAbstractSocket::SocketError>(socketError)) {
     case QAbstractSocket::ConnectionRefusedError:
         return Kind::Refused;
     case QAbstractSocket::HostNotFoundError:
-        return Kind::HostNotFound;
+        return hostHasIpv6Addresses ? Kind::NoIpv6Network : Kind::HostNotFound;
     case QAbstractSocket::SocketTimeoutError:
     case QAbstractSocket::NetworkError:
         return Kind::Unreachable;
@@ -646,12 +679,18 @@ QByteArray decodeFavicon(const QString &dataUrl) {
     return QByteArray::fromBase64(dataUrl.mid(prefix.size()).toLatin1());
 }
 
-QString connectionErrorText(int socketError) {
+QString connectionErrorText(int socketError, bool hostHasIpv6Addresses) {
     switch (static_cast<QAbstractSocket::SocketError>(socketError)) {
     case QAbstractSocket::ConnectionRefusedError:
         return QCoreApplication::translate("ServerPing", "连接被拒绝");
     case QAbstractSocket::HostNotFoundError:
-        return QCoreApplication::translate("ServerPing", "找不到主机");
+        // 域名查得到 AAAA、只是本机没有 IPv6 网络时，Qt 也报 HostNotFoundError（理由见
+        // hostHasIpv6Address 那段）。这时说「未找到主机」是在骗人 —— 那台服务器换一台有
+        // IPv6 的机器就连得上。
+        return hostHasIpv6Addresses
+            ? QCoreApplication::translate(
+                  "ServerPing", "该服务器只有 IPv6 地址，本机当前没有可用的 IPv6 网络。")
+            : QCoreApplication::translate("ServerPing", "未找到主机");
     case QAbstractSocket::SocketTimeoutError:
     case QAbstractSocket::NetworkError:
         return QCoreApplication::translate("ServerPing", "连接超时");
@@ -701,8 +740,14 @@ Status ping(const QString &address) {
 
     socket.connectToHost(resolved.connectHost, static_cast<quint16>(resolved.connectPort));
     if (!socket.waitForConnected(left())) {
-        status.kind = kindForSocketError(socket.error());
-        status.error = connectionErrorText(socket.error());
+        // 「未找到主机」有两种，靠 socket 错误分不开（理由见 hostHasIpv6Address 那段）：
+        // 域名真的不存在，和域名只有 AAAA、而本机没有 IPv6 网络。后者补查一次 AAAA 就能认出来，
+        // 然后换成「本机没有 IPv6 网络」那句，别把锅甩给域名。
+        const bool hostHasIpv6Addresses =
+            socket.error() == QAbstractSocket::HostNotFoundError
+            && hostHasIpv6Address(resolved.connectHost, left());
+        status.kind = kindForSocketError(socket.error(), hostHasIpv6Addresses);
+        status.error = connectionErrorText(socket.error(), hostHasIpv6Addresses);
         status.timedOut = isTimeoutError(socket.error());
         return status;
     }
@@ -726,7 +771,7 @@ Status ping(const QString &address) {
     socket.write(packet(requestBody));
     if (!socket.waitForBytesWritten(left())) {
         status.kind = Kind::ConnectionLost;
-        status.error = QCoreApplication::translate("ServerPing", "发不出去（连接刚建立就断了）");
+        status.error = QCoreApplication::translate("ServerPing", "无法发送（连接刚建立即中断）");
         return status;
     }
 
@@ -766,7 +811,7 @@ Status ping(const QString &address) {
             if (socket.error() == QAbstractSocket::SocketTimeoutError ||
                 socket.error() == QAbstractSocket::UnknownSocketError) {
                 status.kind = Kind::NoAnswer;
-                status.error = QCoreApplication::translate("ServerPing", "已连接，但服务器没有响应（等待超时）");
+                status.error = QCoreApplication::translate("ServerPing", "已连接，但服务器无响应（等待超时）");
                 status.timedOut = true;
             } else {
                 status.kind = kindForSocketError(socket.error());
@@ -782,7 +827,7 @@ Status ping(const QString &address) {
     int packetId = 0;
     if (!readVarInt(buffer, &pos, &packetId) || packetId != 0x00) {
         status.kind = Kind::Protocol;
-        status.error = QCoreApplication::translate("ServerPing", "服务器答的不是状态包");
+        status.error = QCoreApplication::translate("ServerPing", "服务器未返回状态包");
         return status;
     }
     int jsonLength = 0;
@@ -798,7 +843,7 @@ Status ping(const QString &address) {
     const QJsonDocument document = QJsonDocument::fromJson(buffer.mid(pos, jsonLength));
     if (!document.isObject()) {
         status.kind = Kind::Protocol;
-        status.error = QCoreApplication::translate("ServerPing", "服务器答的不是一段 JSON");
+        status.error = QCoreApplication::translate("ServerPing", "服务器响应不是有效的 JSON");
         return status;
     }
     const QJsonObject root = document.object();

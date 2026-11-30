@@ -42,6 +42,7 @@ add_library(core_cases_install OBJECT
  core_modules/LoaderInheritanceTests.cpp
  core_modules/LoaderInstallTests.cpp
  core_modules/LoaderInstallLive.cpp
+ core_modules/FabricApiTests.cpp
 )
 wtfml_core_compile(core_cases_install)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_install>)
@@ -105,7 +106,7 @@ add_library(core_cases_accounts OBJECT
  core_modules/OfflineSkinTests.cpp
  core_modules/DefaultSkinTests.cpp
  core_modules/AccountSkinTests.cpp
- core_modules/OAuthEndpointTests.cpp
+ core_modules/MicrosoftLoginTests.cpp
  core_modules/SettingsSyncRetryTests.cpp
 )
 wtfml_core_compile(core_cases_accounts)
@@ -218,6 +219,7 @@ set_tests_properties(wtfml.core-presets PROPERTIES LABELS "core;core-presets;ci-
 add_library(core_cases_toolbox OBJECT
  core_modules/ToolboxExtraTests.cpp
  core_modules/TextFormatTests.cpp
+ core_modules/SentenceJoinTests.cpp
  core_modules/CoordConvertTests.cpp
  core_modules/FileHashTests.cpp
  core_modules/AnvilPlannerTests.cpp
@@ -241,6 +243,10 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentContextTests.cpp
  core_modules/AgentLoopTests.cpp
  core_modules/AgentSkillsTests.cpp
+ core_modules/AgentWorkspaceStoreTests.cpp
+ core_modules/AgentTestLaunchTests.cpp
+ core_modules/AgentRepairTests.cpp
+ core_modules/AgentRepairCaseTests.cpp
  core_modules/AgentMarkdownTests.cpp
  core_modules/AgentPathPolicyTests.cpp
  core_modules/AgentEgressPolicyTests.cpp
@@ -248,6 +254,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentArtifactTests.cpp
  core_modules/AgentInstanceLockTests.cpp
  core_modules/AgentBackupLifecycleTests.cpp
+ core_modules/AgentTaskLedgerTests.cpp
  core_modules/AgentToolTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
@@ -260,6 +267,15 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentWebToolsTests.cpp
  core_modules/AgentCommandToolsTests.cpp
  core_modules/AgentPerformanceTests.cpp
+ core_modules/AgentInstancePathTests.cpp
+ core_modules/AgentCrashSnapshotTests.cpp
+ core_modules/AgentLogIndexTests.cpp
+ core_modules/AgentModTests.cpp
+ core_modules/AgentModBisectTests.cpp
+ core_modules/AgentAutoSafeTests.cpp
+ core_modules/AgentExecutionControllerTests.cpp
+ core_modules/AgentLoaderTransactionTests.cpp
+ core_modules/AgentPathLayoutTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)

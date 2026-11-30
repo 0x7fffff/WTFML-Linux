@@ -125,6 +125,29 @@ void runInstanceUpdateFilterTests() {
     api.curseForgeReply =
         QByteArrayLiteral("{\"data\":{\"exactMatches\":[],\"unmatchedFingerprints\":[]}}");
 
+    // T28.5 要真下一次新版：地址换成本机替身。先让它给错内容（sha1 对不上 = 更新失败）。
+    const QByteArray newJar = QByteArrayLiteral("T28-MOD-B-2.0");
+    QByteArray served = QByteArrayLiteral("T28-BROKEN!!!");
+    QTcpServer cdn;
+    check(cdn.listen(QHostAddress::LocalHost, 0), "T28.0 下载替身起来了");
+    QObject::connect(&cdn, &QTcpServer::newConnection, &cdn, [&cdn, &served] {
+        while (QTcpSocket *socket = cdn.nextPendingConnection()) {
+            socket->setParent(&cdn);
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &served] {
+                socket->readAll();
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                              QByteArray::number(served.size()) + "\r\n\r\n" + served);
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    api.modrinthVersionFilesUpdateReply
+        .replace("https://cdn.modrinth.com/data/mod-b-2.0.jar",
+                 QStringLiteral("http://127.0.0.1:%1/b.jar").arg(cdn.serverPort()).toUtf8())
+        .replace("1111111111111111111111111111111111111111",
+                 QCryptographicHash::hash(newJar, QCryptographicHash::Sha1).toHex())
+        .replace("\"size\":10", "\"size\":" + QByteArray::number(newJar.size()));
+
     TokenStore::clear(TokenStore::microsoftKey());
     TokenStore::clear(TokenStore::minecraftKey());
     TokenStore::clear(TokenStore::accountsKey());
@@ -322,7 +345,7 @@ void runInstanceUpdateFilterTests() {
               "正好开出一页「更新中心」）",
               QStringLiteral("开了 %1 页：%2").arg(centerPageCount).arg(centerPageTitle));
         check(comboCount == 4,
-              "★ T28.2 模组那一页有「可更新」这一档（下载页里真有那一栏的四页之一）—— "
+              "★ T28.2 模组那一页有「可更新」这一档（更新检查只查模组，所以只有它有）—— "
               "★ 量的是 `canFilterUpdates()`（那一档在不在），不是「露着几颗」",
               QStringLiteral("%1 档").arg(comboCount));
         // 这一条就是这一节的正题：那一趟查出来"有新版本"的那一条**必须已经递到这一页上**。
@@ -414,7 +437,10 @@ void runInstanceUpdateFilterTests() {
         bool reopenNotice = false;
         QTimer::singleShot(0, [&] {
             OverlayHost *host = currentPageOverlay();
-            auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
+            InstanceSettingsDialog *page = nullptr;  // 只认没藏起来的那一页（理由见 ④ 的 openSettings）
+            if (host != nullptr)
+                for (auto *dialog : host->findChildren<InstanceSettingsDialog *>())
+                    if (!dialog->isHidden()) page = dialog;
             if (page == nullptr) {
                 return;
             }
@@ -446,6 +472,292 @@ void runInstanceUpdateFilterTests() {
               QStringLiteral("%1 条 / 又见到「还没查过」=%2")
                   .arg(reopenRows)
                   .arg(int(reopenNotice)));
+
+        // ---------- ④ 选着「可更新」就地更新：开着的这一页当场跟上（#143） ----------
+        // 收掉的实例页只是藏起来、等主人 deleteLater()（OverlayHost::releaseContent 那段），删掉之前仍挂在
+        // 这一层底下。测试代码在顶层直接收的页，processEvents() 不会替它跑 DeferredDelete，findChild 就会
+        // 拿到上一页（早已停在「模组」上，切页不会重查）。所以先清，再只认没藏起来的那一页。
+        const auto openSettings = [&w, &idV]() -> InstanceSettingsDialog * {
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection,
+                                      Q_ARG(QString, idV));
+            QApplication::processEvents();
+            OverlayHost *open = currentPageOverlay();
+            if (open == nullptr) return nullptr;
+            for (auto *dialog : open->findChildren<InstanceSettingsDialog *>())
+                if (!dialog->isHidden()) return dialog;
+            return nullptr;
+        };
+        // 「那一趟检查跑完了」的信号：finishUpdateCheck() 把结果递到页上之后写的那行日志。新页一开就带着上一趟的
+        // 名单（「可更新(1)」立刻露着），光看那一颗分不出这一趟有没有收尾；不等它收尾就点更新，检查和批量更新会撞在一起。
+        const auto checksLogged = [] { return countOccurrences(messagesSnapshot(), QStringLiteral("更新检测（")); };
+        const int checksBefore = checksLogged();
+        QPointer<InstanceSettingsDialog> page = openSettings();
+        OverlayHost *host = currentPageOverlay();
+        InstanceFilesPage *mods = nullptr;
+        if (page != nullptr) {
+            page->showPage(QStringLiteral("mod"));  // 新页从「概览」切进来 = 自动再查一遍
+            mods = page->filesPage(QStringLiteral("mod"));
+        }
+        QPushButton *state =
+            mods != nullptr ? mods->stateButtonAt(InstanceFilesPage::StateFilter::Update) : nullptr;
+        const bool settled =
+            state != nullptr && pumpUntil(
+                                    [&] {
+                                        return checksLogged() > checksBefore && !state->isHidden() &&
+                                               state->text() == InstanceFilesPage::stateFilterButtonText(
+                                                                    InstanceFilesPage::StateFilter::Update, 1);
+                                    },
+                                    20000);
+        check(settled, "T28.5 新开的模组页那一趟自动检查跑完，「可更新(1)」露着",
+              state != nullptr ? state->text() : QString());
+        check(state != nullptr && !state->isHidden(), "T28.5 更新前「可更新」那一颗露着");
+        if (state != nullptr) {
+            state->click();
+            // 页键给空串：跳过模组页那个差异预览框，下面走的仍是同一条下载 + 收尾。
+            const auto update = [&] {
+                emit page->fileBatchUpdateRequested(QString(), {mods->list()->item(0)
+                                                        ->data(InstanceFilesPage::pathRole())
+                                                        .toString()});
+            };
+            PromptAnswerer failure({0});
+            failure.start();
+            update();
+            pumpUntil([&failure] { return !failure.answered.isEmpty(); }, 20000);
+            failure.stop();
+            QApplication::processEvents();
+            check(!failure.answered.isEmpty() &&
+                      mods->stateFilter() == InstanceFilesPage::StateFilter::Update &&
+                      mods->list()->count() == 1 &&
+                      state->text() == InstanceFilesPage::stateFilterButtonText(
+                                           InstanceFilesPage::StateFilter::Update, 1),
+                  "T28.5 更新失败：那一条留在「可更新」，数量仍是 1", state->text());
+
+            served = newJar;
+            update();
+            const bool collapsed = pumpUntil([state] { return state->isHidden(); }, 20000);
+            check(collapsed && mods->stateFilter() == InstanceFilesPage::StateFilter::All &&
+                      mods->list()->count() == 3,
+                  "★★ T28.5 全部更新成功：开着的模组页收起「可更新」并切回「全部」（#143）",
+                  QStringLiteral("%1 / 列表 %2 条").arg(state->text()).arg(mods->list()->count()));
+        }
+        if (host != nullptr) {
+            host->closeOverlay();
+        }
+        // 失败、成功两批收尾各排了一页「更新中心」：等两页都开出来收掉，别留给下一段。
+        PageCloser after;
+        after.start();
+        pumpUntil([&after] { return after.seen.size() >= 2; }, 8000);
+        pumpUntil([] { return currentOverlay() == nullptr; }, 8000);
+        after.stop();
+
+        // ---------- ⑤ 换成功的结论记「已是最新」：忽略别的不带回它，撤销才带回（#143） ----------
+        const auto closePage = [] {
+            if (OverlayHost *open = currentPageOverlay()) {
+                if (auto *back =
+                        open->findChild<QPushButton *>(OverlayHost::overlayBackButtonName())) {
+                    back->click();
+                } else {
+                    open->closeOverlay();
+                }
+            }
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QApplication::processEvents();
+        };
+        const auto chipText = [](int count) {
+            return InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Update,
+                                                            count);
+        };
+        const auto centre = [&w]() -> UpdateCenterPage * {
+            auto *found = w.findChild<UpdateCenterPage *>(MainWindowUI::updateCenterPageName());
+            return found != nullptr && found->isVisible() ? found : nullptr;
+        };
+
+        // 第二个可更新的模组：模组乙换回旧内容，再添一个模组丙，两条一起重查。
+        check(readBytesAt(modJar) == newJar, "T28.6 前提：T28.5 之后模组乙在盘上是新版内容",
+              QString::fromLatin1(readBytesAt(modJar)));
+        writeFileAt(modJar, QByteArrayLiteral("T28-MOD-B"));
+        const QString otherJar = dirV + QStringLiteral("/mods/模组丙.jar");
+        writeFileAt(otherJar, QByteArrayLiteral("T28-MOD-C"));
+        check(readBytesAt(modJar) == QByteArrayLiteral("T28-MOD-B") &&
+                  readBytesAt(otherJar) == QByteArrayLiteral("T28-MOD-C"),
+              "T28.6 前提：模组乙换回旧内容、模组丙写进去了",
+              QStringLiteral("乙=%1 丙=%2").arg(QString::fromLatin1(readBytesAt(modJar)),
+                                               QString::fromLatin1(readBytesAt(otherJar))));
+        // 失败时一眼看出缺的是哪条：每一行的文件名、盘上内容是哪一版、名字后有没有 ↑，再附上最近那一趟检测的逐条结论。
+        const int checksBefore6 = checksLogged();
+        const auto updateDiag = [&]() {
+            QStringList parts;
+            if (mods != nullptr) {
+                for (int row = 0; row < mods->list()->count(); ++row) {
+                    const QListWidgetItem *item = mods->list()->item(row);
+                    const QString path = item->data(InstanceFilesPage::pathRole()).toString();
+                    const QByteArray bytes = readBytesAt(path);
+                    const QString content = bytes == QByteArrayLiteral("T28-MOD-B")   ? QStringLiteral("乙旧版")
+                                            : bytes == newJar                        ? QStringLiteral("乙新版")
+                                            : bytes == QByteArrayLiteral("T28-MOD-C") ? QStringLiteral("丙")
+                                                                                     : QStringLiteral("其它");
+                    const bool marked = item->data(Qt::AccessibleTextRole).toString().endsWith(
+                        InstanceFilesPage::updateArrowText());
+                    parts.append(QStringLiteral("%1[%2%3]").arg(QFileInfo(path).fileName(), content,
+                                                                marked ? QStringLiteral(" ↑") : QString()));
+                }
+            }
+            const QStringList log = messagesSnapshot();
+            int last = -1;
+            for (int i = 0; i < log.size(); ++i)
+                if (log.at(i).contains(QStringLiteral("更新检测（"))) last = i;
+            QStringList verdicts;
+            for (int i = last; i >= 0 && i < log.size() && verdicts.size() < 8; ++i)
+                if (i == last || log.at(i).contains(QStringLiteral("•"))) verdicts.append(log.at(i).trimmed());
+            return QStringLiteral("%1%2 | 本趟检测%3收尾 | 行：%4 | 最近一趟检测：%5")
+                .arg(state != nullptr ? state->text() : QString(),
+                     state != nullptr && state->isHidden() ? QStringLiteral("（收着）") : QString(),
+                     checksLogged() > checksBefore6 ? QStringLiteral("已") : QStringLiteral("未"),
+                     parts.join(QStringLiteral("，")),
+                     verdicts.isEmpty() ? QStringLiteral("（没有检测日志）") : verdicts.join(QStringLiteral("；")));
+        };
+        // 更新中心那一页每一行露出来的字（名字、文件名、状态都在行里的标签上）：撤销前后各读一次，失败时附上。
+        const auto centreRows = [&w]() {
+            QStringList rows;
+            for (int index = 0; index < 64; ++index) {
+                auto *row = w.findChild<QWidget *>(MainWindowUI::updateCenterRowName(index));
+                if (row == nullptr) break;
+                QStringList texts;
+                for (const QLabel *label : row->findChildren<QLabel *>())
+                    if (!label->text().isEmpty()) texts.append(label->text());
+                rows.append(texts.join(QStringLiteral("/")));
+            }
+            return rows.isEmpty() ? QStringLiteral("（没有行）") : rows.join(QStringLiteral("；"));
+        };
+        // 只建页不切页时，模组页不是当前页：setDirectory() 只记一笔「待重列」，一行都不列（InstanceFilesPage::setDirectory），
+        // 「可更新」的数是「名单 ∩ 列出来的行」，于是恒为 0。量之前手动 refresh()：只列目录，不会触发重查。
+        const auto listRows = [&]() {
+            mods->refresh();
+            bool hasMod = false;
+            bool hasOther = false;
+            for (int row = 0; row < mods->list()->count(); ++row) {
+                const QString path = mods->list()->item(row)->data(InstanceFilesPage::pathRole()).toString();
+                hasMod = hasMod || path.endsWith(QStringLiteral("/mods/模组乙.jar"));
+                hasOther = hasOther || path.endsWith(QStringLiteral("/mods/模组丙.jar"));
+            }
+            return hasMod && hasOther;
+        };
+        const QString otherSha1 = QString::fromLatin1(
+            QCryptographicHash::hash(QByteArrayLiteral("T28-MOD-C"), QCryptographicHash::Sha1)
+                .toHex());
+        // 两份答复都是「sha1 → 版本对象」：把模组乙那一项照抄一份挂到丙的 sha1 底下。
+        for (QByteArray *reply : {&api.modrinthReply, &api.modrinthVersionFilesUpdateReply}) {
+            QJsonObject byHash = QJsonDocument::fromJson(*reply).object();
+            QJsonObject entry = byHash.value(hMod.sha1).toObject();
+            if (reply == &api.modrinthReply) {  // 这一份认的是「盘上这个文件」，sha1 得换成丙的
+                QJsonArray files = entry.value(QStringLiteral("files")).toArray();
+                QJsonObject file = files.at(0).toObject();
+                // 只换 sha1、留着 sha512：反查那一层只收两样哈希都有的文件（parseModrinthVersionFiles，
+                // 真接口两样总是一起给）。整个换成只有 sha1 的对象，丙在反查这一步就被跳过、根本进不了判定。
+                QJsonObject hashes = file.value(QStringLiteral("hashes")).toObject();
+                hashes.insert(QStringLiteral("sha1"), otherSha1);
+                file.insert(QStringLiteral("hashes"), hashes);
+                files.replace(0, file);
+                entry.insert(QStringLiteral("files"), files);
+            }
+            byHash.insert(otherSha1, entry);
+            *reply = QJsonDocument(byHash).toJson(QJsonDocument::Compact);
+        }
+
+        page = openSettings();
+        check(page != nullptr, "T28.6 实例设置开得出来");
+        if (page != nullptr) {
+            page->showPage(QStringLiteral("mod"));  // 切进模组页 = 自动再查一遍
+            mods = page->filesPage(QStringLiteral("mod"));
+            state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
+            const bool two = pumpUntil(
+                [&] { return !state->isHidden() && state->text() == chipText(2); }, 20000);
+            bool askedForOther = false;  // 反查那一发（POST …/version_files）的正文里有没有丙的 sha1
+            for (int i = 0; i < api.requests.size() && i < api.bodies.size(); ++i)
+                if (api.requests.at(i).endsWith(QStringLiteral("/version_files HTTP/1.1")) &&
+                    api.bodies.at(i).contains(otherSha1.toUtf8()))
+                    askedForOther = true;
+            check(askedForOther, "T28.6 重查时反查那一发带上了模组丙的 sha1");
+            check(two, "T28.6 重查之后两条可更新", updateDiag());
+            if (two) {
+                state->click();
+                QString modPath;
+                QString otherPath;
+                for (int row = 0; row < mods->list()->count(); ++row) {
+                    const QString path =
+                        mods->list()->item(row)->data(InstanceFilesPage::pathRole()).toString();
+                    (path.endsWith(QStringLiteral("模组乙.jar")) ? modPath : otherPath) = path;
+                }
+                emit page->fileBatchUpdateRequested(QString(), {modPath});
+                check(pumpUntil([&] { return state->text() == chipText(1); }, 20000),
+                      "T28.6 只更新模组乙：还剩丙一条", state->text());
+                closePage();  // 收掉实例页，排着的「更新中心」开出来
+
+                const bool centreShown = pumpUntil([&] { return centre() != nullptr; }, 8000);
+                check(centreShown, "T28.6 收尾那一页「更新中心」开出来了");
+                if (centreShown) {
+                    emit centre()->ignoreToggled(otherPath, true);
+                    closePage();
+                    // 只建页、不切页（`filesPage()`）：切进去会重查，把要量的结论盖掉。
+                    page = openSettings();
+                    mods = page->filesPage(QStringLiteral("mod"));
+                    state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
+                    const bool listed = listRows();
+                    check(listed && state->isHidden(),
+                          "★★ T28.6 更新成功后忽略另一条：已更新的那条不回到「可更新」（#143）",
+                          QStringLiteral("乙丙两行都列出来了=%1 | %2").arg(int(listed)).arg(updateDiag()));
+
+                    emit page->updateCenterRequested();
+                    QPushButton *undo = nullptr;
+                    pumpUntil(
+                        [&] {
+                            OverlayHost *open = currentPageOverlay();
+                            if (centre() == nullptr || open == nullptr) return false;
+                            undo = newestByObjectName<QPushButton>(
+                                open, MainWindowUI::updateCenterUndoName());
+                            return undo != nullptr && !undo->isHidden();
+                        },
+                        8000);
+                    check(undo != nullptr && !undo->isHidden(), "T28.7 「撤销上一次更新」露着");
+                    if (undo != nullptr && !undo->isHidden()) {
+                        const QString centreBefore = centreRows();
+                        PromptAnswerer confirm({0});
+                        confirm.start();
+                        undo->click();
+                        confirm.stop();
+                        // 撤销那一问有没有真的弹出来、点的是哪颗：没弹出来的话这次断言红在
+                        // "撤销没发生"上，光看下面那几行分不出是"没问"还是"问了没点对"。
+                        QStringList asked;
+                        for (const PromptAnswerer::Answered &one : confirm.answered) {
+                            asked.append(one.title + QStringLiteral("：") + one.buttons.join(QLatin1Char('/')));
+                        }
+                        const QString centreAfter = centreRows();
+                        closePage();
+                        page = openSettings();
+                        mods = page->filesPage(QStringLiteral("mod"));
+                        state = mods->stateButtonAt(InstanceFilesPage::StateFilter::Update);
+                        const bool listed = listRows();
+                        const QString diag = QStringLiteral("乙丙两行都列出来了=%1 | %2 | 更新中心撤销前：%3 | 撤销后：%4 | 撤销那一问：%5")
+                                                 .arg(int(listed))
+                                                 .arg(updateDiag(), centreBefore, centreAfter,
+                                                      asked.isEmpty() ? QStringLiteral("（没弹出来）")
+                                                                      : asked.join(QStringLiteral("；")));
+                        const bool shown = !state->isHidden() && state->text() == chipText(1);
+                        if (shown) state->click();
+                        check(shown && mods->list()->count() == 1 &&
+                                  mods->list()
+                                          ->item(0)
+                                          ->data(InstanceFilesPage::pathRole())
+                                          .toString() == modPath &&
+                                  readBytesAt(modJar) == QByteArrayLiteral("T28-MOD-B"),
+                              "★★ T28.7 撤销之后模组乙回到「可更新」（丙仍忽略着）（#143）",
+                              diag);
+                    }
+                }
+            }
+            closePage();
+        }
     }
 
     restoreSettings();

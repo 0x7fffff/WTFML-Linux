@@ -1,9 +1,13 @@
 /**
  * @file AgentSkill.cpp
- * @brief 内置技能清单（编译进程序，不从远程下载）。
+ * @brief 内置技能清单（编译进程序，不从远程下载）；提示词正文在 assets/agent/prompts。
  */
 
 #include "AgentSkill.hpp"
+
+#include "AgentPromptLibrary.hpp"
+
+#include <QCoreApplication>
 
 namespace {
 
@@ -13,22 +17,82 @@ QStringList readOnlyTools() {
             QStringLiteral("instance.context"),
             QStringLiteral("diagnostics.startup"),
             QStringLiteral("diagnostics.crash"),
+            QStringLiteral("diagnostics.crashSnapshot"),
             QStringLiteral("logs.tail"),
+            QStringLiteral("logs.search"),
+            QStringLiteral("logs.readRange"),
             QStringLiteral("crash.list"),
+            QStringLiteral("crash.readFull"),
             QStringLiteral("instance.integrity"),
             QStringLiteral("mods.list"),
+            QStringLiteral("mods.analyzeCompatibility"),
+            QStringLiteral("mods.verifyFiles"),
+            QStringLiteral("mods.dependencyGraph"),
+            QStringLiteral("mods.listVersions"),
             QStringLiteral("settings.get"),
             QStringLiteral("java.list"),
             QStringLiteral("memory.suggest"),
             QStringLiteral("backup.list"),
             QStringLiteral("upgrade.inspect"),
             QStringLiteral("upgrade.openWizard"),
+            QStringLiteral("loader.listVersions"),
+            QStringLiteral("loader.inspect"),
+            QStringLiteral("loader.install"),
+            QStringLiteral("loader.attach"),
+            QStringLiteral("loader.verify"),
+            QStringLiteral("loader.rollback"),
             QStringLiteral("launcher.openPage"),
             QStringLiteral("fs.list"),
             QStringLiteral("fs.read"),
             QStringLiteral("artifact.read"),
             QStringLiteral("workflow.submitPlan"),
-            QStringLiteral("workflow.finish")};
+            QStringLiteral("workflow.finish"),
+            QStringLiteral("repair.diff"),
+            QStringLiteral("repair.status"),
+            // 执行控制器自己的两个工具：每个模式都能用（申请追加预算 / 上报阻塞）。
+            QStringLiteral("workflow.requestBudget"),
+            QStringLiteral("workflow.reportBlocked")};
+}
+
+/// 自由对话：Stage 1B/2/2A/3 的工具都能用，Stage 5 的修复工具（事务、启动测试、二分、
+/// 安装修复、核心修复）与计划工具不进来（S5.6）。MCP 工具按前缀放行。
+QStringList generalTools() {
+    return {QStringLiteral("fs.list"),
+            QStringLiteral("fs.listNames"),
+            QStringLiteral("fs.read"),
+            QStringLiteral("fs.write"),
+            QStringLiteral("artifact.read"),
+            QStringLiteral("instance.list"),
+            QStringLiteral("instance.context"),
+            QStringLiteral("diagnostics.startup"),
+            QStringLiteral("diagnostics.crash"),
+            QStringLiteral("diagnostics.crashSnapshot"),
+            QStringLiteral("logs.tail"),
+            QStringLiteral("logs.search"),
+            QStringLiteral("logs.readRange"),
+            QStringLiteral("crash.list"),
+            QStringLiteral("crash.readFull"),
+            QStringLiteral("instance.integrity"),
+            QStringLiteral("mods.list"),
+            QStringLiteral("mods.analyzeCompatibility"),
+            QStringLiteral("mods.verifyFiles"),
+            QStringLiteral("settings.get"),
+            QStringLiteral("settings.set"),
+            QStringLiteral("mods.setEnabled"),
+            QStringLiteral("java.list"),
+            QStringLiteral("memory.suggest"),
+            QStringLiteral("backup.list"),
+            QStringLiteral("backup.create"),
+            QStringLiteral("backup.restore"),
+            QStringLiteral("upgrade.inspect"),
+            QStringLiteral("upgrade.openWizard"),
+            QStringLiteral("launcher.openPage"),
+            QStringLiteral("web.fetch"),
+            QStringLiteral("web.search"),
+            QStringLiteral("workflow.requestBudget"),
+            QStringLiteral("workflow.reportBlocked"),
+            QStringLiteral("command.diagnose"),
+            QStringLiteral("mcp__*")};
 }
 
 /// 写类工具：必须在已批准的计划里才放行。
@@ -37,96 +101,84 @@ QStringList repairTools() {
             QStringLiteral("fs.write"),
             QStringLiteral("mods.setEnabled"),
             QStringLiteral("backup.create"),
-            QStringLiteral("backup.restore")};
+            QStringLiteral("backup.restore"),
+            QStringLiteral("instance.testLaunch"),
+            QStringLiteral("repair.begin"),
+            QStringLiteral("repair.verify"),
+            QStringLiteral("repair.finish"),
+            QStringLiteral("mods.installFix"),
+            QStringLiteral("instance.repairCore"),
+            QStringLiteral("mods.bisect")};
 }
 
 AgentSkill make(const QString &id, const QString &name, const QString &description,
-                const QString &systemPrompt, QStringList tools, bool readOnly,
-                bool requiresPlan, const QStringList &requiredTools, const QString &completion) {
+                const QString &promptId, bool includeRepairProtocol, QStringList tools,
+                bool readOnly, bool requiresPlan, const QStringList &requiredTools,
+                const QString &completion, int promptVersion = 1) {
     AgentSkill skill;
     skill.id = id;
     skill.name = name;
     skill.description = description;
-    skill.systemPrompt = systemPrompt;
+    skill.promptId = promptId;
+    skill.promptVersion = promptVersion;
+    QString problem;
+    const AgentPrompt prompt =
+        AgentPromptLibrary::compose(promptId, includeRepairProtocol, &problem);
+    skill.systemPrompt = prompt.text;
+    skill.promptHash = prompt.hash;
+    skill.promptProblem = problem;
     skill.allowedTools = tools;
     skill.requiredTools = requiredTools;
     skill.readOnly = readOnly;
     skill.requiresPlan = requiresPlan;
     skill.completionCriteria = completion;
-    skill.maxSteps = 20;
+    skill.maxSteps = 0;  // 不限制计划步数：修复类模式要能一次列完几十个模组的动作
     skill.version = 1;
     return skill;
 }
-
-const char kCommonRules[] =
-    "没有用工具读到的文件、日志或实例信息，不要假装读过；不知道就说不确定。"
-    "任何凭据、令牌、账户信息都不要索要或复述。每条结论引用证据 id（E1、E2…）；"
-    "拿不到证据就写“无法确认”并说明还需要什么。";
 
 }  // namespace
 
 QList<AgentSkill> AgentSkillRegistry::builtins() {
     QList<AgentSkill> list;
 
-    AgentSkill general;
-    general.id = QStringLiteral("general");
-    general.name = QStringLiteral("自由对话");
-    general.description = QStringLiteral("对话 + 锁定实例内的受控文件工具与诊断工具。");
-    general.systemPrompt = QStringLiteral(
-        "你是 WTFML 启动器内置的实例维护助手。你可以用提供的工具查看本会话关联实例的元数据、"
-        "诊断报告、日志与配置文件；写入只限配置白名单文件，且每次写入都要用户确认。") +
-        QString::fromUtf8(kCommonRules);
-    general.allowedTools = {};  // 不限制：沿用 Stage 1B 的整套工具
-    general.readOnly = false;
-    general.requiresPlan = false;
-    general.maxSteps = 20;
-    list.append(general);
+    list.append(make(
+        QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
+        QCoreApplication::translate("AgentSkill", "对话及锁定实例内的受控文件与诊断工具，不含修复事务、测试启动与二分定位。"),
+        QStringLiteral("general"), false, generalTools(), false, false, {}, {}, 4));
 
     list.append(make(
-        QStringLiteral("inspection"), QStringLiteral("实例体检"),
-        QStringLiteral("只读：跑启动诊断/完整性/模组统计，列出问题与下一步。"),
-        QStringLiteral("你在做“实例体检”，全程只读，不要尝试写入或删除任何文件。"
-                       "先看实例元数据，再跑启动诊断；需要时看日志结尾、模组统计和完整性体检。"
-                       "按 问题 / 提醒 / 正常 分级给结论，每条引用证据 id，最后给“下一步可做什么”选项。"),
-        readOnlyTools(), true, false, {QStringLiteral("diagnostics.startup")},
-        QStringLiteral("至少一条证据；给出问题分级与下一步选项；全程没有写操作。")));
+        QStringLiteral("inspection"), QCoreApplication::translate("AgentSkill", "实例诊断"),
+        QCoreApplication::translate("AgentSkill", "只读检查：运行启动诊断、完整性校验与模组统计，列出问题及后续操作。"),
+        QStringLiteral("inspection"), false, readOnlyTools(), true, false,
+        {QStringLiteral("diagnostics.startup")},
+        QStringLiteral("At least one evidence item; severity-ranked findings and next steps; strictly read-only."),  // i18n-ignore
+        4));
 
     list.append(make(
-        QStringLiteral("crash-rescue"), QStringLiteral("崩溃急救"),
-        QStringLiteral("诊断 + 计划 + 逐步审批修复 + 验证；每步可拒绝、可回退。"),
-        QStringLiteral("你在做“崩溃急救”。先收集：最近异常退出事实、日志结尾、最新崩溃报告，"
-                       "再按启动器现有规则（OOM、Java 版本不匹配、缺前置、文件损坏、配置错误）分类。"
-                       "只按现有规则判断，不猜具体模组。给出“最可能 + 证据 + 不确定项”之后，"
-                       "用 workflow.submitPlan 提交修复计划：每步只写一个工具调用并说明理由、"
-                       "可回退方式；计划通过后逐步执行，每步之后重新体检关键项，失败就停下说清证据。"
-                       "改内存/Java/配置走 settings.set 或 fs.write（带期望哈希），"
-                       "禁用模组走 mods.setEnabled，动手前需要备份就用 backup.create。"
-                       "最后用 workflow.finish 提交报告，写清做了什么、证据、回退方式、未解决项。"),
-        QStringList(readOnlyTools() + repairTools()), false, true,
-        {QStringLiteral("diagnostics.crash")},
-        QStringLiteral("计划已批准；每步都有结果；至少一条证据；有验证步骤；"
-                       "报告写明回退方式与未解决项。")));
+        QStringLiteral("crash-rescue"), QCoreApplication::translate("AgentSkill", "崩溃急救"),
+        QCoreApplication::translate("AgentSkill", "支持诊断、计划、逐步审批修复与验证，每步均可拒绝或回滚。"),
+        QStringLiteral("crash_rescue"), true, QStringList(readOnlyTools() + repairTools()), false,
+         true, {QStringLiteral("diagnostics.crash")},
+         QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
+         8));
 
     list.append(make(
-        QStringLiteral("upgrade"), QStringLiteral("版本升级 / 移植"),
-        QStringLiteral("只读检查升级目标，执行时打开现有升级向导。"),
-        QStringLiteral("你在做“版本升级 / 移植”。用 upgrade.inspect 读现有升级计划与兼容性结论，"
-                       "向用户解释风险与选项；真正执行时用 upgrade.openWizard 打开现有升级页，"
-                       "由用户在原界面里选择和确认。不要自己搬文件、不要重写九类选择逻辑。"),
+        QStringLiteral("upgrade"), QCoreApplication::translate("AgentSkill", "版本升级 / 移植"),
+        QCoreApplication::translate("AgentSkill", "只读检查升级目标，执行升级时打开升级向导。"),
+        QStringLiteral("upgrade"), false,
         QStringList(readOnlyTools() + QStringList{QStringLiteral("backup.create")}), false, true,
         {QStringLiteral("upgrade.inspect")},
-        QStringLiteral("给出兼容性结论与风险；执行交给现有向导；有证据。")));
+        QStringLiteral("Compatibility verdict and risks provided; execution handed off to native wizard; backed by evidence."),  // i18n-ignore
+        4));
 
     list.append(make(
-        QStringLiteral("mods"), QStringLiteral("模组维护"),
-        QStringLiteral("列模组、按现有规则查依赖、启停或备份；不猜文件名兼容性。"),
-        QStringLiteral("你在做“模组维护”。先用 mods.list 看清单（完整文件名需要用户确认），"
-                       "依赖关系只能来自现有规则与工具结果，不按文件名猜兼容性；不确定就写未知。"
-                       "启用/停用只用 mods.setEnabled（只改扩展名，可原路改回），"
-                       "连续改多个文件之前先用 backup.create 备份 mods。"),
-        QStringList(readOnlyTools() + repairTools()), false, true,
-        {QStringLiteral("mods.list")},
-        QStringLiteral("模组清单有证据；每个改动都有结果；不确定项写明。")));
+        QStringLiteral("mods"), QCoreApplication::translate("AgentSkill", "模组维护"),
+        QCoreApplication::translate("AgentSkill", "查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。"),
+        QStringLiteral("mods"), true, QStringList(readOnlyTools() + repairTools()), false, true,
+         {QStringLiteral("mods.list")},
+         QStringLiteral("Mod inventory backed by evidence; outcomes for every change; uncertainties explicitly noted."),  // i18n-ignore
+         8));
 
     return list;
 }

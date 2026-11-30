@@ -47,6 +47,8 @@ private:
     void updateInstalledIdentities();
     bool queryUnidentifiedFiles();
     void resolveNext();
+    void reviewPlan();
+    void prepareDownloads();
     void download();
     void commit();
     void deployOne(int index);

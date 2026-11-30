@@ -85,8 +85,11 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    /// 模型画在里面的那块矩形（控件四周留边、磨砂时底下让出落地影）。缩放上限按它算。
+    QRectF modelTarget() const;
     /// 把三个角度一次性夹到位再决定要不要重绘。**夹的方法是唯一的**（构造函数、拖动、
     /// 滚轮都走这里），否则"俯仰角上限"这种东西迟早会在某一条路径上漏掉。
     void setView(double yaw, double pitch, double zoom);

@@ -343,6 +343,11 @@ void runUpdateCenterActionTests() {
                 if (undo == nullptr || undo->isHidden()) {
                     return;
                 }
+                if (const auto *toast = w.findChild<QWidget *>(QStringLiteral("startNoticeToast")))
+                    check(toast->accessibleName().startsWith(QStringLiteral("已开始更新「")),
+                          "★ T38.4 更新那一批点下去时给出开始提示（#168）", toast->accessibleName());
+                else
+                    check(false, "★ T38.4 更新那一批点下去时给出开始提示（#168）");
                 undoShownAfterFail = true;
                 undoTextAfterFail = undo->text();
                 snapshotAfterFail = snapshotFiles();

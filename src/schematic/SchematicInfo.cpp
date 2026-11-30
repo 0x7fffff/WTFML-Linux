@@ -473,13 +473,13 @@ bool readBytes(const QString &path, QByteArray *out, QString *problem) {
     const QFileInfo info(path);
     if (!info.exists() || !info.isFile()) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("SchematicInfo", "找不到这个文件。");
+            *problem = QCoreApplication::translate("SchematicInfo", "未找到文件。");
         }
         return false;
     }
     if (info.size() <= 0) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("SchematicInfo", "这个文件是空的。");
+            *problem = QCoreApplication::translate("SchematicInfo", "文件为空。");
         }
         return false;
     }
@@ -518,7 +518,7 @@ bool readBytes(const QString &path, QByteArray *out, QString *problem) {
     QTemporaryDir temp;
     if (!temp.isValid()) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("SchematicInfo", "解压这一步腾不出临时目录。");
+            *problem = QCoreApplication::translate("SchematicInfo", "无法创建临时目录。");
         }
         return false;
     }
@@ -539,7 +539,7 @@ bool readBytes(const QString &path, QByteArray *out, QString *problem) {
     }
     if (plainInfo.size() > kMaxUncompressedBytes) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("SchematicInfo", "解压之后太大了（超过 %1 MB），这一页不展开读。")
+            *problem = QCoreApplication::translate("SchematicInfo", "解压后大小超过 %1 MB，不展开读取。")
                            .arg(kMaxUncompressedBytes / (1024 * 1024));
         }
         return false;
@@ -735,8 +735,23 @@ QString summaryText(const Info &info, const QString &targetGameVersion) {
     return text;
 }
 
-QJsonObject loadChineseBlockNames(const QString &assetsRoot, const QString &indexId) {
-    if (assetsRoot.isEmpty() || !AssetNames::isSafeIndexId(indexId)) return {};
+static bool isSafeLanguageCode(const QString &language) {
+    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9_]+$"));
+    return pattern.match(language).hasMatch();
+}
+
+QJsonObject blockNamesFromJson(const QByteArray &json) {
+    if (json.isEmpty() || json.size() > 8 * 1024 * 1024) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    return doc.isObject() ? doc.object() : QJsonObject();
+}
+
+QJsonObject loadBlockNames(const QString &assetsRoot, const QString &indexId,
+                           const QString &language) {
+    if (assetsRoot.isEmpty() || !AssetNames::isSafeIndexId(indexId) ||
+        !isSafeLanguageCode(language)) {
+        return {};
+    }
     const auto readObject = [&assetsRoot](const QString &path, qint64 limit) {
         if (!InstanceFiles::pathIsSameOrInside(assetsRoot, path)) return QJsonObject();
         QFile file(path);
@@ -745,10 +760,15 @@ QJsonObject loadChineseBlockNames(const QString &assetsRoot, const QString &inde
         return bytes.size() <= limit ? QJsonDocument::fromJson(bytes).object() : QJsonObject();
     };
     const auto index = readObject(assetsRoot + QStringLiteral("/indexes/%1.json").arg(indexId), 32 * 1024 * 1024);
+    const QString entry = QStringLiteral("minecraft/lang/%1.json").arg(language);
     const QString hash = index.value(QStringLiteral("objects")).toObject()
-        .value(QStringLiteral("minecraft/lang/zh_cn.json")).toObject().value(QStringLiteral("hash")).toString();
+        .value(entry).toObject().value(QStringLiteral("hash")).toString();
     if (!AssetNames::isSha1Hex(hash)) return {};
     return readObject(assetsRoot + QStringLiteral("/objects/%1/%2").arg(hash.left(2), hash), 8 * 1024 * 1024);
+}
+
+QJsonObject loadChineseBlockNames(const QString &assetsRoot, const QString &indexId) {
+    return loadBlockNames(assetsRoot, indexId, QStringLiteral("zh_cn"));
 }
 
 QString chineseBlockName(const QJsonObject &language, const QString &blockId) {
@@ -766,7 +786,7 @@ QString topBlocksText(const Info &info, const QJsonObject &language) {
         return QString();
     }
     QStringList lines;
-    lines.append(QCoreApplication::translate("SchematicInfo", "最多的方块："));
+    lines.append(QCoreApplication::translate("SchematicInfo", "数量最多的方块："));
     for (const BlockCount &block : info.topBlocks) {
         const QString name = chineseBlockName(language, block.id);
         lines.append(QCoreApplication::translate("SchematicInfo", "  %1：%2")

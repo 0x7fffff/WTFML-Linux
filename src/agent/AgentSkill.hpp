@@ -18,20 +18,40 @@ struct AgentSkill {
     QString name;
     QString description;
     QString systemPrompt;
-    /// 工具内部名白名单。空 = 不限制（自由对话沿用 Stage 1B 的全部工具）。
+    /// 提示词资源 id（`assets/agent/prompts/<id>.md`），和技能 id 分开是为了
+    /// `crash-rescue` → `crash_rescue.md` 这类命名差异。
+    QString promptId;
+    /// 加载时的 SHA-256（十六进制）；会话与报告可据此判断用的是哪一版提示词。
+    QString promptHash;
+    /// 人工版本号，改提示词时递增；hash 是内容算出来的，两者一起用。
+    int promptVersion = 1;
+    /// 非空 = 资源缺失/为空/超限/编码错误，技能不可用；调用方不要下发空提示。
+    QString promptProblem;
+    /// 工具内部名白名单。空 = 不限制（只有"没有模式"的测试夹具会这样）；
+    /// 生产里每个模式都有显式清单（S5.6）。末尾带 `*` 的条目按前缀放行（`mcp__*`）。
     QStringList allowedTools;
     /// 完成这条工作流至少要碰过的工具（缺了 `workflow.finish` 就拒绝）。
     QStringList requiredTools;
     bool readOnly = true;
-    int maxSteps = 20;
+    /// 一份计划最多几步。**0 = 不限制**（修复类模式默认这样：模组多的整合包要逐个改）。
+    int maxSteps = 0;
     /// 必须先 `workflow.submitPlan` 并通过计划审批，才能调写类工具。
     bool requiresPlan = false;
     QString completionCriteria;
     int version = 1;
 
+    bool promptAvailable() const { return promptProblem.isEmpty() && !systemPrompt.isEmpty(); }
     bool restrictsTools() const { return !allowedTools.isEmpty(); }
     bool allows(const QString &toolName) const {
-        return allowedTools.isEmpty() || allowedTools.contains(toolName);
+        if (allowedTools.isEmpty()) return true;
+        if (allowedTools.contains(toolName)) return true;
+        for (const QString &entry : allowedTools) {
+            if (entry.endsWith(QLatin1Char('*')) && !entry.isEmpty() &&
+                toolName.startsWith(entry.left(entry.size() - 1))) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 

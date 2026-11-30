@@ -39,13 +39,21 @@ param(
     # 这一档用来分清楚"冷构建那 450 秒里有多少是产品的、多少是验证工程的"。
     [switch]$ProductOnly,
     [string]$CMake = 'cmake',
-    [string]$QtPrefix = 'D:/Qt/Qt/6.10.1/mingw_64',
-    [string]$Compiler = 'D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe'
+    # 空 = 按本机布局现探（见 tools/qt-layout.ps1；D:/Qt 与 D:/Qt/Qt 两种都认）。
+    [string]$QtPrefix = '',
+    [string]$Compiler = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $LASTEXITCODE = 0
+
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
+if (-not $QtPrefix -or -not $Compiler) {
+    $qt = Get-WtfmlQtLayout
+    if (-not $QtPrefix) { $QtPrefix = $qt.QtPrefix }
+    if (-not $Compiler) { $Compiler = $qt.Compiler }
+}
 
 $repo = Split-Path -Parent $PSScriptRoot
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

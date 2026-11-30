@@ -24,7 +24,7 @@ public:
         std::function<QString(const QString &, const QString &)> instanceDirForKey;
         std::function<void()> refreshInstances;
         std::function<void(const QString &)> log;
-        /// 后台拷树期间把源实例记进/摘出「正在搬文件」名单（产品那边就是
+        /// 后台拷树期间把源实例记进/摘出「正在处理文件」名单（产品那边就是
         /// `FileOperationOccupancy`（主窗口那份状态））。不记的话，复制跑到一半用户
         /// 照样能启动这一份 —— 游戏一边写存档、拷树一边读，副本里就是半截世界。
         std::function<void(const QString &, bool)> setFileOperationBusy;
@@ -82,7 +82,8 @@ public:
                         Tasks::TaskId parentTask = Tasks::invalidTaskId(),
                         const QHash<int, int> &stageParentSteps = {},
                         std::function<void(bool ok, bool cancelled)> whenSettled = {},
-                        const QList<InstanceUpgrade::ModReplacement> &replacements = {});
+                        const QList<InstanceUpgrade::ModReplacement> &replacements = {},
+                        const QString &stagedCoreDir = QString());
     /// 「创建更新副本」：**源实例保持不动**，只复制一次候选目录、完整校验后换核心并发布。
     ///
     /// 这是 2.1.1 的空间优化：不再为副本另做整份 ZIP 快照（源实例本身可回滚），
@@ -95,7 +96,8 @@ public:
                        const QHash<int, int> &stageParentSteps = {},
                        std::function<void(bool ok, bool cancelled)> whenSettled = {},
                        const QList<InstanceUpgrade::ModReplacement> &replacements = {},
-                       const QStringList &copyRoots = {});
+                       const QStringList &copyRoots = {},
+                       const QString &stagedCoreDir = QString());
     void rollbackUpgrade(QString sourceId,
                          std::function<void(bool, const QString &)> whenDone = {});
 

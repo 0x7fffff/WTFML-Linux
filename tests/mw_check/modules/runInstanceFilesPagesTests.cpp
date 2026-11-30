@@ -556,7 +556,7 @@ void runInstanceFilesPagesTests() {
                     pumpUntil([&answerer] { return !answerer.answered.isEmpty(); }, 5000);
                 answerer.stop();
                 check(!moved && warned && !answerer.answered.isEmpty() &&
-                          answerer.answered.at(0).title == QStringLiteral("改动失败"),
+                          answerer.answered.at(0).title == QStringLiteral("修改失败"),
                       "★ T20.4 目标名已经有一份时不改：弹一句「改动失败」",
                       answerer.answered.isEmpty() ? QStringLiteral("没弹")
                                                   : answerer.answered.at(0).title);
@@ -1313,7 +1313,10 @@ void runInstanceFilesPagesTests() {
                 cleanOnOpen = !editor->isDirty();
 
                 indexCount = editor->indexEntryCount();
-                indexVisible = editor->indexVisible();
+                // #136：条目改成「条目」按钮点开的大纲浮层，平时收着。
+                indexVisible = !editor->indexVisible() && editor->indexToggle()->isEnabled();
+                editor->openIndex();
+                indexVisible = indexVisible && editor->indexVisible();
                 if (QTreeWidget *tree = editor->indexTree()) {
                     QTreeWidgetItem *leaf = nullptr;
                     std::function<void(QTreeWidgetItem *)> find = [&](QTreeWidgetItem *item) {
@@ -1422,7 +1425,7 @@ void runInstanceFilesPagesTests() {
             check(savedNotDirty,
                   "★ T20.7 存完那一格不脏了（不脏的话用户接着点「返回」又被问一次"
                   "「改过要不要丢掉」——它明明刚存过）");
-            check(promptCount == 1 && promptTitle == QStringLiteral("世界设置有未保存的更改"),
+            check(promptCount == 1 && promptTitle == QStringLiteral("配置文件有未保存的更改"),
                   "★★ T20.7 改过之后点「返回」**先问一句**（那一问的字是 MainWindow 给的，"
                   "两处共用同一份）",
                   QStringLiteral("%1 条 / %2").arg(promptCount).arg(promptTitle));
@@ -1441,8 +1444,8 @@ void runInstanceFilesPagesTests() {
             check(!w.findChild<InstanceSettingsDialog *>(),
                   "★★ T20.7 答了「丢掉改动」之后那一页才真的收掉");
             check(indexCount == 1 && indexVisible,
-                  "★★ T20.8 **盘上那份真配置**读进来之后，左边那一格认出了那一条"
-                  "（`quality`）并且露着 —— 认的要是拿手搓的正文，就验不到「真文件读出来"
+                  "★★ T20.8 **盘上那份真配置**读进来之后，大纲认出了那一条"
+                  "（`quality`）并且点「条目」能打开 —— 认的要是拿手搓的正文，就验不到「真文件读出来"
                   "认不认得出」这一趟",
                   QStringLiteral("认出 %1 条 / 露出=%2").arg(indexCount).arg(int(indexVisible)));
             check(indexPicked == QStringLiteral("1"),
@@ -1995,7 +1998,7 @@ void runInstanceFilesPagesTests() {
                     }
                     migrationPlanText = plan->toPlainText();
                     planFilled = migrationPlanText.contains(QStringLiteral("迁移计划："))
-                                 && !migrationPlanText.contains(QStringLiteral("找不到源实例目录"));
+                                 && !migrationPlanText.contains(QStringLiteral("未找到源实例目录"));
 
                     bool savesChecked = false;
                     bool logsUnchecked = false;
@@ -2493,7 +2496,7 @@ void runInstanceFilesPagesTests() {
                   "用户要回退的是他刚才那一次保存）",
                   restoredText);
             check(restoredDirty &&
-                      restoredNote.startsWith(ConfigFileEditorPage::restoredPrefix()) &&
+                      restoredNote.startsWith(QStringLiteral("已恢复上次保存前的内容（")) &&
                       restoredNote.contains(QStringLiteral("保存")),
                   "★★ T20.10 取回来**只是摆进框里**：那一份是脏的、底下那行字说清它哪来的，"
                   "而且要用户按「保存」才写回盘上 —— 「还原」不许是一次悄悄的写入（不然用户"
@@ -2534,7 +2537,7 @@ void runInstanceFilesPagesTests() {
                   QStringLiteral("盘上换了=%1 那份留了备份=%2")
                       .arg(int(overwroteDisk))
                       .arg(int(sneakyKeptInBackup)));
-            check(gamePromptCount == 1 && gamePromptTitle == QStringLiteral("这个实例正开着游戏"),
+            check(gamePromptCount == 1 && gamePromptTitle == QStringLiteral("此实例正在运行游戏"),
                   "★★ T20.10 这个实例的游戏**在跑**时保存被挡住，而且说清了为什么（游戏手里"
                   "有一份内存副本，退出时会整份写回来）—— 判据和「游戏还在跑、窗口不许关」那一趟"
                   "是同一份（runningVersionIds()）",
@@ -3311,10 +3314,11 @@ void runInstanceFilesPagesTests() {
                 }
                 selectOnly(list, {shotNames.value(1)});
                 QScrollBar *bar = list->verticalScrollBar();
-                // QListWidget 默认按**行**滚（`ScrollPerItem`），这个数是行号不是像素。
+                // 列表逐像素滚（#352），这个数是像素：停在半中间，删掉一行（列表短一行高）
+                // 之后旧位置仍在新范围里，量的是"放回原处"而不是"夹到底"。
                 scrollable = bar != nullptr && bar->maximum() >= 4;
                 if (scrollable) {
-                    bar->setValue(bar->maximum() - 2);
+                    bar->setValue(bar->maximum() / 2);
                     scrollBefore = bar->value();
                 }
                 scrollable = scrollable && scrollBefore > 0 && scrollBefore < bar->maximum();

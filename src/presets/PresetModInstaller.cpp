@@ -1,3 +1,8 @@
+/**
+ * @file PresetModInstaller.cpp
+ * @brief 编排模组预设的身份反查、计划确认、下载和部署。
+ */
+
 #include "PresetModInstaller.hpp"
 #include <QCoreApplication>
 #include "PresetWriteLock.hpp"
@@ -20,6 +25,7 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "download/DownloadCheckpoint.hpp"
 #include "PresetModTargets.hpp"
+#include <algorithm>
 
 namespace Presets {
 namespace {
@@ -91,9 +97,16 @@ bool PresetModInstaller::resumeDownload() {
     return true;
 }
 QString PresetModInstaller::stagedPath(int index) const {
-    const auto hash = m_downloadRows.at(index).file.sha1.toLower();
-    const bool valid = QRegularExpression(QStringLiteral("^[0-9a-f]{40}$")).match(hash).hasMatch();
-    return m_stage->filePath(valid ? hash + ".jar" : "invalid-" + QString::number(index));
+    const auto &file = m_downloadRows.at(index).file;
+    const auto hash = file.sha1.toLower();
+    static const QRegularExpression sha1Pattern(QStringLiteral("\\A[0-9a-f]{40}\\z"));
+    // 按 SHA-1 共用暂存文件，每一行仍须独立通过文件名和地址校验。
+    if (!sha1Pattern.match(hash).hasMatch() || !DownloadCheckpoint::validUrl(file.url) ||
+        file.filename != QFileInfo(file.filename).fileName() || file.filename.contains(QLatin1Char('\\')) ||
+        file.filename.contains(QLatin1Char(':')) || !file.filename.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive)) {
+        return {};
+    }
+    return m_stage->filePath(hash + QStringLiteral(".jar"));
 }
 
 void PresetModInstaller::start(const QList<ModReference> &references, const QString &root,
@@ -121,14 +134,14 @@ void PresetModInstaller::start(const QList<ModReference> &references, const QStr
             (!ref.loader.isEmpty() && input.reference.loader != m_request.loader)) {
             input.queried = true;
             input.queryFailed = true;
-            input.queryProblem = tr("预设限定的游戏版本或加载器与目标实例不符，未查询其它版本替代。");
+            input.queryProblem = tr("预设限定的游戏版本或加载器与目标实例不符，未查询其他版本替代。");
             m_answers.insert(ref.key(), input);
         }
         m_request.references.append(input);
     }
     if (references.isEmpty()) { m_result.ok = true; finish(); return; }
     if (gameVersion.isEmpty() || m_request.loader.isEmpty()) {
-        finish(tr("没有可确认的游戏版本或模组加载器，未下载模组。")); return;
+        finish(tr("无可确认的游戏版本或模组加载器，未下载模组。")); return;
     }
     if (!m_store) m_store = new ResourceStore(this);
     m_store->setCurseForgeApiKey(apiKey);
@@ -339,9 +352,10 @@ void PresetModInstaller::resolveNext() {
     // Recalculate dependency closure after each answer. Only one platform request is in flight.
     for (auto &input : m_request.references) {
         const auto reference = input.reference;
-        if (m_answers.contains(reference.key())) input = m_answers.value(reference.key());
+        input = m_answers.value(reference.key());
         input.reference = reference; // A dependency lookup must not demote an explicit required root.
     }
+    m_request.dependencyAnswers.clear();
     for (auto it = m_answers.cbegin(); it != m_answers.cend(); ++it) {
         if (it->queried && !it->queryFailed) m_request.dependencyAnswers[it.key()] = it->versions;
     }
@@ -365,36 +379,6 @@ void PresetModInstaller::resolveNext() {
             return;
         }
     }
-    // Honour exact dependency versions present in the platform answers instead of
-    // choosing the newest dependency and then unnecessarily refusing the install.
-    for (int pass = 0; pass < 8; ++pass) {
-        QHash<QString, QString> pins;
-        for (const auto &row : m_plan.rows) {
-            if (row.status != ModInstallStatus::Download && row.status != ModInstallStatus::AlreadyInstalled) continue;
-            for (const auto &dependency : row.version.dependencies) {
-                if (!dependency.required() || dependency.versionId.isEmpty() || dependency.projectId.isEmpty()) continue;
-                const QString key = row.reference.platform + QLatin1Char(':') + dependency.projectId;
-                if (pins.contains(key) && pins.value(key) != dependency.versionId) {
-                    finish(tr("多个模组要求不同的精确前置版本，未安装：%1").arg(dependency.projectId)); return;
-                }
-                pins.insert(key, dependency.versionId);
-            }
-        }
-        bool changed = false;
-        for (const auto &row : m_plan.downloads())
-            if (pins.contains(row.key) && row.version.id != pins.value(row.key)) changed = true;
-        if (!changed) break;
-        for (auto it = pins.cbegin(); it != pins.cend(); ++it) {
-            QList<ResourceCatalog::VersionEntry> matching;
-            for (const auto &version : m_answers.value(it.key()).versions)
-                if (version.id == it.value()) matching.append(version);
-            if (m_request.dependencyAnswers.contains(it.key())) m_request.dependencyAnswers[it.key()] = matching;
-            for (auto &input : m_request.references)
-                if (input.reference.key() == it.key()) input.versions = matching;
-        }
-        m_plan = planModInstall(m_request);
-        if (pass == 7) { finish(tr("精确前置约束未收敛，未安装模组。")); return; }
-    }
     for (const auto &row : m_plan.rows) {
         if (row.key.isEmpty() || m_answers.contains(row.key)) continue;
         if (m_answers.size() >= 256) { finish(tr("模组依赖超过本次安全检查上限（256 项）。")); return; }
@@ -415,116 +399,89 @@ void PresetModInstaller::resolveNext() {
         return;
     }
     if (queryUnidentifiedFiles()) return;
-    // Show unresolved installed identities in the review itself, rather than
-    // presenting an all-green plan and refusing only after the user confirms it.
-    const auto markUnknown = [&](ModInstallRow &row, const QString &problem) {
-        if (row.isFailure()) return;
-        if (row.isDownload()) --m_plan.download;
-        else if (row.status == ModInstallStatus::AlreadyInstalled) --m_plan.alreadyInstalled;
-        row.status = ModInstallStatus::Unknown; row.problem = problem; ++m_plan.unknown;
-    };
-    for (auto &row : m_plan.rows) {
-        if (m_ambiguousInstalledProjects.contains(row.key) || m_duplicateInstalled.contains(row.key))
-            markUnknown(row, tr("已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。"));
-        else if (row.status == ModInstallStatus::AlreadyInstalled && !row.version.dependencyMetadataKnown)
-            markUnknown(row, tr("已安装发行版的依赖身份尚未确认，不能当作前置已满足。"));
+    // 身份反查结束后再将未确认的项目交给计划器，预览和实际下载使用同一份计划。
+    auto finalRequest = m_request;
+    finalRequest.ambiguousInstalledKeys = m_ambiguousInstalledProjects | m_duplicateInstalled;
+    finalRequest.requireInstalledDependencyMetadata = true;
+    m_plan = planModInstall(finalRequest);
+    if (m_review && !m_reviewApproved) {
+        reviewPlan();
+    } else {
+        prepareDownloads();
     }
-    for (int pass = 0; pass < m_plan.rows.size(); ++pass) {
-        QHash<QString, QString> failures;
-        for (const auto &row : m_plan.rows) if (row.isFailure()) failures.insert(row.key, row.problem);
-        bool changed = false;
-        for (auto &row : m_plan.rows) {
-            if (row.isFailure()) continue;
-            for (const auto &dependency : row.version.dependencies) {
-                const QString key = row.reference.platform + QLatin1Char(':') + dependency.projectId;
-                if (dependency.required() && failures.contains(key)) {
-                    markUnknown(row, tr("必要前置未解决：%1；%2").arg(key, failures.value(key)));
-                    changed = true; break;
+}
+
+void PresetModInstaller::reviewPlan() {
+    m_reviewPending = true;
+    const QPointer<PresetModInstaller> guard(this);
+    m_review(m_plan, [guard](ReviewDecision decision) {
+        if (!guard || guard->m_done || !guard->m_reviewPending) return;
+        auto *self = guard.data();
+        self->m_reviewPending = false;
+        if (!decision.accepted) {
+            self->cancel();
+            return;
+        }
+        for (auto it = decision.alternatives.cbegin(); it != decision.alternatives.cend(); ++it) {
+            auto candidate = it.value();
+            bool eligible = false;
+            for (const auto &row : self->m_plan.rows) {
+                if (row.key == it.key() &&
+                    (row.status == ModInstallStatus::Missing || row.status == ModInstallStatus::AlternativeNeedsConfirm)) {
+                    candidate.required = row.required;
+                    eligible = true;
                 }
+            }
+            const auto key = candidate.key();
+            if (!eligible || key.isEmpty() || key == it.key()) {
+                self->finish(tr("替代项目无效或原项状态不允许替代，未继续应用。"));
+                return;
+            }
+            self->m_request.alternativesByKey[it.key()] = {candidate};
+            self->m_request.confirmedAlternatives.insert(key);
+            const auto &references = self->m_request.references;
+            const bool exists = std::any_of(references.cbegin(), references.cend(),
+                [&key](const ModResolveInput &input) { return input.reference.key() == key; });
+            if (!exists) {
+                ModResolveInput input;
+                input.reference = candidate;
+                self->m_request.references.append(input);
             }
         }
-        if (!changed) break;
-    }
-    m_plan.ok = !m_plan.hasRequiredFailure();
-    if (m_review && !m_reviewApproved) {
-        m_reviewPending = true;
-        const QPointer<PresetModInstaller> guard(this);
-        m_review(m_plan, [guard](ReviewDecision decision) {
-            if (!guard || guard->m_done || !guard->m_reviewPending) return;
-            auto *self = guard.data(); self->m_reviewPending = false;
-            if (!decision.accepted) { self->cancel(); return; }
-            for (auto it = decision.alternatives.cbegin(); it != decision.alternatives.cend(); ++it) {
-                auto candidate = it.value();
-                bool eligible = false;
-                for (const auto &row : self->m_plan.rows) if (row.key == it.key() &&
-                    (row.status == ModInstallStatus::Missing || row.status == ModInstallStatus::AlternativeNeedsConfirm)) {
-                    candidate.required = row.required; eligible = true;
-                }
-                if (!eligible || candidate.key().isEmpty() || candidate.key() == it.key()) {
-                    self->finish(tr("替代项目无效或原项状态不允许替代，未继续应用。")); return;
-                }
-                self->m_request.alternativesByKey[it.key()] = {candidate};
-                self->m_request.confirmedAlternatives.insert(candidate.key());
-                bool exists = false;
-                for (const auto &input : self->m_request.references) if (input.reference.key() == candidate.key()) exists = true;
-                if (!exists) { ModResolveInput input; input.reference = candidate; self->m_request.references.append(input); }
-            }
-            self->m_reviewApproved = decision.alternatives.isEmpty() && self->m_plan.ok;
-            if (!self->m_reviewApproved && decision.alternatives.isEmpty()) {
-                self->finish(tr("必要模组或前置尚未解决，未允许下载。")); return;
-            }
-            QTimer::singleShot(0, self, [self] { self->resolveNext(); });
-        });
-        return;
-    }
-    for (const auto &row : m_plan.rows) if (row.isFailure()) m_result.lines.append(row.title + QCoreApplication::translate("PresetModInstaller", "：") + row.problem);
+        self->m_reviewApproved = decision.alternatives.isEmpty() && self->m_plan.ok;
+        if (!self->m_reviewApproved && decision.alternatives.isEmpty()) {
+            self->finish(tr("必要模组或前置尚未解决，未允许下载。"));
+            return;
+        }
+        QTimer::singleShot(0, self, [self] { self->resolveNext(); });
+    });
+}
+
+void PresetModInstaller::prepareDownloads() {
+    for (const auto &row : m_plan.rows)
+        if (row.isFailure()) m_result.lines.append(row.title + QCoreApplication::translate("PresetModInstaller", "：") + row.problem);
     const int unidentified = static_cast<int>(m_inventory.files.size() - m_identifiedFiles.size());
-    if (unidentified > 0) m_result.lines.append(tr("%1 个启用模组的项目身份尚未确认，未将它们当作前置已满足。") .arg(unidentified));
+    if (unidentified > 0) m_result.lines.append(tr("%1 个启用模组的项目身份尚未确认，未将其视为前置已满足。") .arg(unidentified));
     m_result.optionalFailures = m_plan.optionalFailures();
     if (!m_plan.ok) { finish(tr("必要模组或前置缺失、未知或冲突；未写入模组文件。")); return; }
-    QSet<QString> unsafeOptional;
-    for (const auto &row : m_plan.rows) {
-        QString problem;
-        if (m_ambiguousInstalledProjects.contains(row.key))
-            problem = tr("已有模组文件可能对应「%1」的多个项目或发行版，无法确认是否重复，未写入。") .arg(row.title);
-        else if (row.status == ModInstallStatus::AlreadyInstalled
-                 && (m_duplicateInstalled.contains(row.key) || !row.version.dependencyMetadataKnown))
-            problem = tr("已安装「%1」有重复文件或发行版依赖身份尚未确认，未自动覆盖。") .arg(row.title);
-        if (problem.isEmpty()) continue;
-        if (row.required) { finish(problem); return; }
-        if (!unsafeOptional.contains(row.key)) {
-            unsafeOptional.insert(row.key);
-            ++m_result.optionalFailures;
-            m_result.lines.append(problem);
-        }
-    }
-    const auto unsafeComponents = failingParents(m_plan.rows, unsafeOptional);
-    for (const auto &row : m_plan.downloads()) {
-        if (unsafeComponents.contains(row.key)) {
-            if (row.required) { finish(tr("必要前置的已有文件身份不安全，未允许安装。")); return; }
-            if (!unsafeOptional.contains(row.key)) ++m_result.optionalFailures;
-            continue;
-        }
+    const auto selected = m_plan.downloads();
+    QHash<QString, int> byKey;
+    for (int i = 0; i < selected.size(); ++i) byKey.insert(selected[i].key, i);
+    for (const auto &row : selected) {
         for (const auto &dependency : row.version.dependencies) {
             if (dependency.required() && !dependency.versionId.isEmpty()) {
                 const QString dependencyKey = row.reference.platform + QLatin1Char(':') + dependency.projectId;
-                bool pinnedMatch = m_request.installedVersionIds.value(dependencyKey) == dependency.versionId;
-                for (const auto &candidate : m_plan.downloads())
-                    if (candidate.reference.platform == row.reference.platform &&
-                        candidate.reference.projectId == dependency.projectId &&
-                        candidate.version.id == dependency.versionId) pinnedMatch = true;
+                const int index = byKey.value(dependencyKey, -1);
+                const bool pinnedMatch = m_request.installedVersionIds.value(dependencyKey) == dependency.versionId ||
+                    (index >= 0 && selected.at(index).version.id == dependency.versionId);
                 if (!pinnedMatch) {
                     finish(tr("模组「%1」要求精确前置版本，当前解析结果不满足，未写入模组。") .arg(row.title)); return;
                 }
             }
         }
-        m_downloadRows.append(row);
     }
     // Deploy dependencies before their parents, so cancelling between complete
     // files does not normally leave a parent installed without its necessary child.
-    const auto selected = m_downloadRows;
-    QHash<QString, int> byKey;
-    for (int i = 0; i < selected.size(); ++i) byKey.insert(selected[i].key, i);
     QSet<QString> visited;
     QList<ModInstallRow> ordered;
     std::function<void(int)> visit = [&](int index) {
@@ -582,21 +539,15 @@ void PresetModInstaller::download() {
         if (!m_done) QTimer::singleShot(0, this, [this] { if (!m_done) readInventory(true); });
     });
     m_download->beginBatch();
-    const auto rows = m_downloadRows;
+    const auto &rows = m_downloadRows;
     QSet<QString> staged;
     for (int i = 0; i < rows.size(); ++i) {
-        const auto &file = rows[i].file;
-        const QUrl url(file.url);
-        // A platform filename is untrusted; never use it as a path during download.
-        if (!url.isValid() || (url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http")) ||
-            !url.userInfo().isEmpty() ||
-            file.filename != QFileInfo(file.filename).fileName() || file.filename.contains(QLatin1Char('\\')) ||
-            file.filename.contains(QLatin1Char(':')) || !file.filename.endsWith(QStringLiteral(".jar"), Qt::CaseInsensitive) ||
-            !QRegularExpression(QStringLiteral("^[0-9a-fA-F]{40}$")).match(file.sha1).hasMatch()) continue;
         const auto path = stagedPath(i);
+        if (path.isEmpty()) continue;
         if (!DownloadCheckpoint::safePath(path)) { finish(tr("暂存文件路径已变为链接，未下载或部署。")); return; }
         if (staged.contains(path)) continue;
         staged.insert(path);
+        const auto &file = rows[i].file;
         m_download->downloadFile(file.url, path, file.sha1, file.size);
     }
     m_download->endBatch();
@@ -605,22 +556,26 @@ void PresetModInstaller::download() {
 void PresetModInstaller::commit() {
     if (m_planCurrent && !m_planCurrent()) { finish(tr("所选预设内容已变化，未部署下载文件。")); return; }
     m_phase = QStringLiteral("verify");
-    const auto rows = m_downloadRows;
+    const auto &rows = m_downloadRows;
     QSet<QString> skipOptional;
     // Necessary downloads must all verify before any staged file is installed.
     for (int i = 0; i < rows.size(); ++i) {
         const auto &row = rows[i];
-        const auto verified = verifyDownloadedFile(stagedPath(i), row.file.size, row.file.sha1);
-        if ((!verified.ok || verified.unverified) && row.required) {
+        const auto path = stagedPath(i);
+        const auto verified = !path.isEmpty() && DownloadCheckpoint::safePath(path)
+            ? verifyDownloadedFile(path, row.file.size, row.file.sha1) : DownloadVerification{};
+        if (verified.ok && !verified.unverified) {
+            m_fileStates[row.key] = QStringLiteral("downloaded");
+        } else if (row.required) {
             finish(tr("必要模组「%1」未通过下载校验，未写入模组文件。保存文件名或校验信息也可能无效。").arg(row.title)); return;
+        } else {
+            skipOptional.insert(row.key);
         }
-        if ((!verified.ok || verified.unverified) && !row.required) skipOptional.insert(row.key);
-        else if (verified.ok && !verified.unverified) m_fileStates[row.key] = QStringLiteral("downloaded");
     }
     skipOptional = failingParents(rows, skipOptional);
     if (!skipOptional.isEmpty()) {
         m_result.optionalFailures += skipOptional.size();
-        m_result.lines.append(tr("可选文件下载失败，跳过对应模组及依赖它的父项：%1；其它独立项继续。")
+        m_result.lines.append(tr("可选文件下载失败，跳过对应模组及依赖它的父项：%1；其他独立项继续。")
             .arg(QStringList(skipOptional.values()).join(QCoreApplication::translate("PresetModInstaller", "、"))));
     }
     if ((m_running && m_running()) || redirected(m_root) ||
@@ -637,7 +592,6 @@ void PresetModInstaller::commit() {
     for (int i = 0; i < rows.size(); ++i) {
         const auto &row = rows[i];
         if (skipOptional.contains(row.key)) continue;
-        if (!QFile::exists(stagedPath(i))) continue;
         const QString name = row.file.filename.toCaseFolded();
         if (names.contains(name) && names.value(name) != row.file.sha1.toLower()) {
             finish(tr("多个模组使用相同文件名但内容不同，未写入：%1").arg(row.file.filename)); return;

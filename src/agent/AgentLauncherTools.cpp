@@ -6,17 +6,33 @@
 #include "AgentLauncherTools.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentArtifactStore.hpp"
+#include "AgentRepairCases.hpp"
+#include "AgentCrashSnapshot.hpp"
 #include "AgentDiagnosticProjection.hpp"
+#include "AgentKnowledgeRules.hpp"
+#include "AgentLoaderTransaction.hpp"
+#include "AgentLogIndex.hpp"
+#include "AgentMixinOwnership.hpp"
 #include "AgentRedaction.hpp"
 
 #include "../manage/InstanceFiles.hpp"
+#include "AgentRepairTransaction.hpp"
+#include "AgentWorkspaceStore.hpp"
 #include "../settings/GlobalJavaSettings.hpp"
 #include "../util/SystemMemory.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSaveFile>
 #include <QUuid>
+
+#include "util/AppPaths.hpp"
 
 namespace {
 
@@ -24,6 +40,19 @@ constexpr int kLogTailLinesDefault = 120;
 constexpr int kLogTailLinesMax = 500;
 constexpr int kModNameLimit = 2000;
 constexpr int kEvidenceExcerpt = 400;
+/// 崩溃快照/全文的读盘上限（docs/dev/AGENT_AUTONOMY.md S5.3：报告 8 MB）。
+constexpr int kSnapshotReadLimit = 8 * 1024 * 1024;
+/// 没有崩溃报告时用的是日志尾，不能把 100 MB 全读进来。
+constexpr int kSnapshotLogTailBytes = 512 * 1024;
+constexpr int kMixinScanMaxJars = 300;
+constexpr int kSegmentLines = 2000;
+constexpr int kMaxSegments = 24;
+constexpr int kSummaryLineChars = 200;
+
+QJsonObject integerField(int maximum) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                       {QStringLiteral("maximum"), maximum}};
+}
 
 QJsonObject stringField(const QString &type, int maxLength) {
     return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
@@ -68,7 +97,7 @@ void addEvidence(QList<AgentDiagnosticProjection::Evidence> *evidence, const QSt
 QJsonObject writeEgress(const QString &kindKey) {
     return QJsonObject{{QStringLiteral("kind"), kindKey},
                        {QStringLiteral("decision"), QStringLiteral("auto")},
-                       {QStringLiteral("reason"), QStringLiteral("写操作审批，不发送文件内容")},
+                       {QStringLiteral("reason"), QCoreApplication::translate("AgentLauncherTools", "写操作审批，不发送文件内容。")},
                        {QStringLiteral("redactionHits"), 0}};
 }
 
@@ -89,75 +118,196 @@ bool wantsFull(const Agent::ToolCall &call) {
     return call.arguments.value(QStringLiteral("detail")).toString() == QStringLiteral("full");
 }
 
+QString scrubLine(const QString &text, int *hits) {
+    const AgentRedaction::Result redacted = AgentRedaction::redact(text);
+    if (hits != nullptr) *hits += redacted.hits;
+    // 路径之外还有账户与硬件痕迹：启动参数、MAC、SID、本机用户名。
+    return AgentDiagnosticProjection::scrubLogText(redacted.text);
+}
+
+/// 读文件前 @p maxBytes 字节；@p truncated 说明原文件更长（不是读失败）。
+bool readCapped(const QString &path, int maxBytes, QString *text, qint64 *bytes, bool *truncated) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    if (bytes != nullptr) *bytes = file.size();
+    QByteArray data = file.read(qint64(maxBytes) + 1);
+    if (truncated != nullptr) *truncated = data.size() > maxBytes;
+    if (data.size() > maxBytes) data.truncate(maxBytes);
+    if (text != nullptr) *text = QString::fromUtf8(data);
+    return true;
+}
+
+/// 读文件末尾 @p maxBytes 字节（日志可以是几百 MB，不能全读）。
+bool readTailCapped(const QString &path, int maxBytes, QString *text, qint64 *bytes,
+                    bool *truncated) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const qint64 size = file.size();
+    if (bytes != nullptr) *bytes = size;
+    if (truncated != nullptr) *truncated = size > maxBytes;
+    if (size > maxBytes) file.seek(size - maxBytes);
+    if (text != nullptr) *text = QString::fromUtf8(file.readAll());
+    return true;
+}
+
+const AgentHostLogSource *pickLogSource(const QList<AgentHostLogSource> &sources,
+                                       const QString &key) {
+    if (sources.isEmpty()) return nullptr;
+    if (key.isEmpty() || key == QStringLiteral("auto")) return &sources.constFirst();
+    for (const AgentHostLogSource &source : sources) {
+        if (source.key == key) return &source;
+    }
+    return nullptr;
+}
+
+/// @p reportId 为空 = 最新一份；非空时只认真实存在的文件名（不做路径拼接）。
+bool pickCrashReport(const QList<AgentHostCrashReport> &reports, const QString &reportId,
+                     AgentHostCrashReport *out) {
+    if (reports.isEmpty()) return false;
+    if (reportId.isEmpty()) {
+        if (out != nullptr) *out = reports.constFirst();
+        return true;
+    }
+    for (const AgentHostCrashReport &report : reports) {
+        if (report.fileName == reportId) {
+            if (out != nullptr) *out = report;
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 QList<AgentToolSpec> AgentLauncherTools::specs() {
     QList<AgentToolSpec> list;
-    list.append(spec(QStringLiteral("instance.list"), QStringLiteral("列出实例"),
+    list.append(spec(QStringLiteral("instance.list"),
+                     QCoreApplication::translate("AgentLauncherTools", "列出实例"),
                      QStringLiteral("默认只返回实例总数；detail=full 返回名称/版本/加载器，需要逐次确认，"
                                     "不返回绝对路径与账户信息。"),
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("detail"),
                                         enumField({QStringLiteral("summary"),
                                                    QStringLiteral("full")})}})));
-    list.append(spec(QStringLiteral("instance.context"), QStringLiteral("查看锁定实例"),
+    list.append(spec(QStringLiteral("instance.context"),
+                     QCoreApplication::translate("AgentLauncherTools", "查看锁定实例"),
                      QStringLiteral("返回本会话锁定实例的元数据摘要；未锁定实例时拒绝。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("diagnostics.startup"), QStringLiteral("启动诊断"),
+    list.append(spec(QStringLiteral("diagnostics.startup"),
+                     QCoreApplication::translate("AgentLauncherTools", "启动诊断"),
                      QStringLiteral("跑一遍启动诊断；结果按字段白名单投影，不含路径与账户。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("diagnostics.crash"), QStringLiteral("崩溃诊断"),
+    list.append(spec(QStringLiteral("diagnostics.crash"),
+                     QCoreApplication::translate("AgentLauncherTools", "崩溃诊断"),
                      QStringLiteral("读最近一次异常退出事实与规则提示；不猜具体模组。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("logs.tail"), QStringLiteral("看日志结尾"),
+    list.append(spec(QStringLiteral("logs.tail"),
+                     QCoreApplication::translate("AgentLauncherTools", "看日志结尾"),
                      QStringLiteral("读 latest.log 末尾若干行（最多 500）；已脱敏，不含本机路径。"),
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("lines"),
                                         QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                                     {QStringLiteral("maximum"), kLogTailLinesMax}}}})));
-    list.append(spec(QStringLiteral("crash.list"), QStringLiteral("列崩溃报告"),
+    list.append(spec(QStringLiteral("crash.list"),
+                     QCoreApplication::translate("AgentLauncherTools", "列崩溃报告"),
                      QStringLiteral("默认只给条数与最新一份的概况；detail=full 列文件名，需要逐次确认。"),
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("detail"),
                                         enumField({QStringLiteral("summary"),
                                                    QStringLiteral("full")})}})));
-    list.append(spec(QStringLiteral("instance.integrity"), QStringLiteral("完整性体检"),
+    list.append(spec(QStringLiteral("diagnostics.crashSnapshot"),
+                     QCoreApplication::translate("AgentLauncherTools", "崩溃快照"),
+                     QStringLiteral("解析最新一份崩溃报告（或日志尾）：环境、阶段、异常链、"  // i18n-ignore
+                                    "模组嫌疑与命中规则；报告头部提到的模组只算线索。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("reportId"),
+                                        stringField(QStringLiteral("string"), 128)}})));
+    list.append(spec(QStringLiteral("logs.search"),
+                     QCoreApplication::translate("AgentLauncherTools", "搜索日志"),
+                     QStringLiteral("按字面量（大小写不敏感）搜日志，带行号与上下文；"  // i18n-ignore
+                                    "最多 200 条，路径已脱敏。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({QStringLiteral("query")},
+                                  {{QStringLiteral("query"), stringField(QStringLiteral("string"), 400)},
+                                   {QStringLiteral("source"),
+                                    enumField({QStringLiteral("auto"), QStringLiteral("instance"),
+                                               QStringLiteral("shared"),
+                                               QStringLiteral("launcher")})},
+                                   {QStringLiteral("before"), integerField(10)},
+                                   {QStringLiteral("after"), integerField(10)},
+                                   {QStringLiteral("maxMatches"),
+                                    integerField(AgentLogIndex::maxMatchesLimit())}})));
+    list.append(spec(QStringLiteral("logs.readRange"),
+                     QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
+                     QStringLiteral("从第 startLine 行开始读一段日志，最多 500 行；已脱敏。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({QStringLiteral("startLine")},
+                                  {{QStringLiteral("source"),
+                                    enumField({QStringLiteral("auto"), QStringLiteral("instance"),
+                                               QStringLiteral("shared"),
+                                               QStringLiteral("launcher")})},
+                                   {QStringLiteral("startLine"),
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+                                   {QStringLiteral("lineCount"),
+                                    integerField(AgentLogIndex::maxLinesLimit())}})));
+    list.append(spec(QStringLiteral("crash.readFull"),
+                     QCoreApplication::translate("AgentLauncherTools", "读崩溃报告全文"),
+                     QStringLiteral("把整份崩溃报告脱敏后存成 artifact，只返回分段目录与摘要；"  // i18n-ignore
+                                    "原文用 artifact.read 按偏移读。"),  // i18n-ignore
+                     AgentRisk::ReadOnly,
+                     objectSchema({QStringLiteral("reportId")},
+                                  {{QStringLiteral("reportId"),
+                                    stringField(QStringLiteral("string"), 128)}})));
+    list.append(spec(QStringLiteral("instance.integrity"),
+                     QCoreApplication::translate("AgentLauncherTools", "完整性检查"),
                      QStringLiteral("按现有完整性判据扫一遍；只给分组计数，不给路径；可能耗时数秒。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("mods.list"), QStringLiteral("列模组"),
+    list.append(spec(QStringLiteral("mods.list"),
+                     QCoreApplication::translate("AgentLauncherTools", "列模组"),
                      QStringLiteral("默认只返回数量与启停统计；detail=full 返回完整文件名，逐次确认。"),
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("detail"),
                                         enumField({QStringLiteral("summary"),
                                                    QStringLiteral("full")})}})));
-    list.append(spec(QStringLiteral("mods.setEnabled"), QStringLiteral("启停模组"),
+    list.append(spec(QStringLiteral("mods.setEnabled"),
+                     QCoreApplication::translate("AgentLauncherTools", "启停模组"),
                      QStringLiteral("只改扩展名（.jar ↔ .jar.disabled），可原路改回；每次审批。"),
                      AgentRisk::Write,
                      objectSchema({QStringLiteral("fileName"), QStringLiteral("enabled")},
                                   {{QStringLiteral("fileName"),
                                     stringField(QStringLiteral("string"), 260)},
                                    {QStringLiteral("enabled"),
-                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}})));
-    list.append(spec(QStringLiteral("settings.get"), QStringLiteral("读启动器设置"),
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+                                   {QStringLiteral("workspaceId"),
+                                    stringField(QStringLiteral("string"), 80)}})));
+    list.append(spec(QStringLiteral("settings.get"),
+                     QCoreApplication::translate("AgentLauncherTools", "读启动器设置"),
                      QStringLiteral("只返回白名单键的非路径字段。"), AgentRisk::ReadOnly,
                      objectSchema({}, {})));
-    list.append(spec(QStringLiteral("settings.set"), QStringLiteral("改启动器设置"),
+    list.append(spec(QStringLiteral("settings.set"),
+                     QCoreApplication::translate("AgentLauncherTools", "改启动器设置"),
                      QStringLiteral("只允许白名单键；每次审批，记录旧值与新值。"), AgentRisk::Write,
                      objectSchema({QStringLiteral("key"), QStringLiteral("value")},
                                   {{QStringLiteral("key"), enumField(settingsKeys())},
                                    {QStringLiteral("value"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                                {QStringLiteral("maxLength"), 2048}}}})));
-    list.append(spec(QStringLiteral("java.list"), QStringLiteral("列本机 Java"),
+                                                {QStringLiteral("maxLength"), 2048}}},
+                                   {QStringLiteral("workspaceId"),
+                                    stringField(QStringLiteral("string"), 80)}})));
+    list.append(spec(QStringLiteral("java.list"),
+                     QCoreApplication::translate("AgentLauncherTools", "列本机 Java"),
                      QStringLiteral("只返回主版本等非路径字段。"), AgentRisk::ReadOnly,
                      objectSchema({}, {})));
-    list.append(spec(QStringLiteral("memory.suggest"), QStringLiteral("内存建议"),
+    list.append(spec(QStringLiteral("memory.suggest"),
+                     QCoreApplication::translate("AgentLauncherTools", "内存建议"),
                      QStringLiteral("按现有纯函数给推荐 Xmx/Xms；只说不写。"), AgentRisk::ReadOnly,
                      objectSchema({}, {})));
-    list.append(spec(QStringLiteral("backup.list"), QStringLiteral("列备份"),
+    list.append(spec(QStringLiteral("backup.list"),
+                     QCoreApplication::translate("AgentLauncherTools", "列备份"),
                      QStringLiteral("列维护备份的 owner/source/时间/大小，来源会话删除也列得出。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("backup.create"), QStringLiteral("创建备份"),
+    list.append(spec(QStringLiteral("backup.create"),
+                     QCoreApplication::translate("AgentLauncherTools", "创建备份"),
                      QStringLiteral("备份所选范围；每次审批，owner=agent 写入 maintenance。"),
                      AgentRisk::Write,
                      objectSchema({QStringLiteral("reason")},
@@ -166,19 +316,72 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("scopes"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                                                 {QStringLiteral("maxItems"), 4}}}})));
-    list.append(spec(QStringLiteral("backup.restore"), QStringLiteral("恢复备份"),
+    list.append(spec(QStringLiteral("backup.restore"),
+                     QCoreApplication::translate("AgentLauncherTools", "恢复备份"),
                      QStringLiteral("恢复前先做一份快照；每次审批；共享/外部备份只引用不改写。"),
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("backupId")},
                                   {{QStringLiteral("backupId"),
                                     stringField(QStringLiteral("string"), 64)}})));
-    list.append(spec(QStringLiteral("upgrade.inspect"), QStringLiteral("升级检查"),
+    list.append(spec(QStringLiteral("upgrade.inspect"),
+                     QCoreApplication::translate("AgentLauncherTools", "升级检查"),
                      QStringLiteral("只读：列出可升级到的目标与兼容性结论，不执行升级。"),
                      AgentRisk::ReadOnly, objectSchema({}, {})));
-    list.append(spec(QStringLiteral("upgrade.openWizard"), QStringLiteral("打开升级向导"),
+    list.append(spec(QStringLiteral("loader.listVersions"),
+                     QCoreApplication::translate("AgentLauncherTools", "列出加载器版本"),
+                     QStringLiteral("只读：列出这个 Minecraft 版本可装的加载器版本（新到旧），"
+                                    "标出稳定档；不装任何东西。"),
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("loader"),
+                                        stringField(QStringLiteral("string"), 16)},
+                                       {QStringLiteral("minecraftVersion"),
+                                        stringField(QStringLiteral("string"), 32)}})));
+    list.append(spec(QStringLiteral("loader.install"),
+                     QCoreApplication::translate("AgentLauncherTools", "安装加载器版本"),
+                     QStringLiteral("把指定版本的加载器装成**独立的**版本目录"
+                                    "（versions/<loaderId>/），不碰任何实例；每次都要审批，"
+                                    "Auto-safe 一律拒绝。装完还要 loader.attach 才切过去。"),
+                     AgentRisk::Destructive,
+                     objectSchema({QStringLiteral("loaderVersion")},
+                                  {{QStringLiteral("loaderVersion"),
+                                    stringField(QStringLiteral("string"), 32)},
+                                   {QStringLiteral("loader"), stringField(QStringLiteral("string"), 16)},
+                                   {QStringLiteral("reason"), stringField(QStringLiteral("string"), 300)}})));
+    list.append(spec(QStringLiteral("loader.attach"),
+                     QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"),
+                     QStringLiteral("把锁定实例切到某个已装好的加载器目录：先存旧 json 的可校验快照，"
+                                    "再原子改写实例 json 的 inheritsFrom；旧加载器目录与 libraries 保留。"),
+                     AgentRisk::Destructive,
+                     objectSchema({QStringLiteral("loaderId")},
+                                  {{QStringLiteral("loaderId"), stringField(QStringLiteral("string"), 64)}})));
+    list.append(spec(QStringLiteral("loader.verify"),
+                     QCoreApplication::translate("AgentLauncherTools", "核对加载器状态"),
+                     QStringLiteral("只读：实例现在挂在哪个加载器目录、那个目录在不在、"
+                                    "与期望的加载器版本是否一致。"),
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("expectLoaderVersion"),
+                                        stringField(QStringLiteral("string"), 32)}})));
+    list.append(spec(QStringLiteral("loader.rollback"),
+                     QCoreApplication::translate("AgentLauncherTools", "回滚加载器切换"),
+                     QStringLiteral("把实例 json 恢复成上一次 loader.attach 之前的样子。"
+                                    "只恢复那一个文件：新装的加载器目录、libraries、存档与模组都不动；"
+                                    "重复调用不会破坏状态。"),
+                     AgentRisk::Write,
+                     objectSchema({}, {{QStringLiteral("recordId"),
+                                        stringField(QStringLiteral("string"), 80)}})));
+    list.append(spec(QStringLiteral("loader.inspect"),
+                     QCoreApplication::translate("AgentLauncherTools", "检查加载器升级"),
+                     QStringLiteral("只读：对比实例当前加载器版本与可用版本，给出能不能升、"
+                                    "升到哪个；不能升时写明缺什么能力。"),
+                     AgentRisk::ReadOnly,
+                     objectSchema({}, {{QStringLiteral("targetVersion"),
+                                        stringField(QStringLiteral("string"), 32)}})));
+    list.append(spec(QStringLiteral("upgrade.openWizard"),
+                     QCoreApplication::translate("AgentLauncherTools", "打开升级向导"),
                      QStringLiteral("打开现有升级页，由用户在原界面里选择与确认。"), AgentRisk::ReadOnly,
                      objectSchema({}, {})));
-    list.append(spec(QStringLiteral("launcher.openPage"), QStringLiteral("打开启动器页面"),
+    list.append(spec(QStringLiteral("launcher.openPage"),
+                     QCoreApplication::translate("AgentLauncherTools", "打开启动器页面"),
                      QStringLiteral("只打开已有入口（实例设置/日志/备份/完整性），不执行写操作。"),
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("page")},
@@ -294,7 +497,7 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     pending.summary = summary;
     pending.preview = preview;
     return approvalRequired(pending, displayName, summary, preview, QString(),
-                            QStringLiteral("不提供会话级放行；每次都要重新确认。"), egressObject);
+                            QCoreApplication::translate("AgentLauncherTools", "不提供本会话放行，每次均需重新确认。"), egressObject);
 }
 
 AgentToolResult AgentLauncherTools::approvalRequired(const Pending &pending,
@@ -327,7 +530,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec toolSpec = AgentToolRegistry::find(internal);
     if (!isLauncherTool(internal)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("未知工具。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "未知工具。"));
     }
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
@@ -335,7 +538,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     }
     if (m_host == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QStringLiteral("启动器工具宿主未接入。"));
+                           QCoreApplication::translate("AgentLauncherTools", "启动器工具宿主未接入。"));
     }
     QString contextProblem;
     const AgentToolContext context =
@@ -352,7 +555,13 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     }
     if (internal == QStringLiteral("diagnostics.crash")) return handleCrashDiagnosis(routed, context);
     if (internal == QStringLiteral("logs.tail")) return handleLogsTail(routed, context);
+    if (internal == QStringLiteral("logs.search")) return handleLogsSearch(routed, context);
+    if (internal == QStringLiteral("logs.readRange")) return handleLogsReadRange(routed, context);
     if (internal == QStringLiteral("crash.list")) return handleCrashList(routed, context);
+    if (internal == QStringLiteral("diagnostics.crashSnapshot")) {
+        return handleCrashSnapshot(routed, context);
+    }
+    if (internal == QStringLiteral("crash.readFull")) return handleCrashReadFull(routed, context);
     if (internal == QStringLiteral("instance.integrity")) return handleIntegrity(routed, context);
     if (internal == QStringLiteral("mods.list")) return handleModsList(routed, context);
     if (internal == QStringLiteral("mods.setEnabled")) return handleModsSetEnabled(routed, context);
@@ -363,10 +572,18 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     if (internal == QStringLiteral("backup.list")) return handleBackupList(routed, context);
     if (internal == QStringLiteral("backup.create")) return handleBackupCreate(routed, context);
     if (internal == QStringLiteral("backup.restore")) return handleBackupRestore(routed, context);
+    if (internal == QStringLiteral("loader.listVersions")) {
+        return handleLoaderListVersions(routed, context);
+    }
+    if (internal == QStringLiteral("loader.inspect")) return handleLoaderInspect(routed, context);
+    if (internal == QStringLiteral("loader.install")) return handleLoaderInstall(routed, context);
+    if (internal == QStringLiteral("loader.attach")) return handleLoaderAttach(routed, context);
+    if (internal == QStringLiteral("loader.verify")) return handleLoaderVerify(routed, context);
+    if (internal == QStringLiteral("loader.rollback")) return handleLoaderRollback(routed, context);
     if (internal == QStringLiteral("upgrade.inspect")) return handleUpgradeInspect(routed, context);
     if (internal == QStringLiteral("launcher.openPage")) return handleOpenPage(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,
-                       QStringLiteral("工具未实现。"));
+                       QCoreApplication::translate("AgentLauncherTools", "工具未实现。"));
 }
 
 AgentToolResult AgentLauncherTools::handleInstanceList(const Agent::ToolCall &call,
@@ -379,8 +596,8 @@ AgentToolResult AgentLauncherTools::handleInstanceList(const Agent::ToolCall &ca
     if (!wantsFull(call)) {
         QJsonObject data{{QStringLiteral("count"), int(items.size())}};
         return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceListSummary, QString(),
-                           QString(), QStringLiteral("实例总数"),
-                           QStringLiteral("当前游戏文件夹共有 %1 个实例。").arg(items.size()),
+                           QString(), QCoreApplication::translate("AgentLauncherTools", "实例总数"),
+                           QCoreApplication::translate("AgentLauncherTools", "当前游戏目录共有 %1 个实例。").arg(items.size()),
                            QString(), data);
     }
     QJsonArray array;
@@ -390,27 +607,30 @@ AgentToolResult AgentLauncherTools::handleInstanceList(const Agent::ToolCall &ca
     QList<AgentDiagnosticProjection::Evidence> evidence;
     QString preview;
     for (const AgentDiagnosticProjection::InstanceFacts &facts : items) {
-        preview += QStringLiteral("%1（%2 · %3）\n")
-                       .arg(facts.instanceName, facts.gameVersion,
-                            facts.loaderName.isEmpty() ? QStringLiteral("原版") : facts.loaderName);
+        preview += QCoreApplication::translate("AgentLauncherTools", "%1（%2 · %3）")
+                       .arg(facts.instanceName, facts.minecraftVersion,
+                            facts.loaderName.isEmpty()
+                                ? QCoreApplication::translate("AgentLauncherTools", "原版")
+                                : facts.loaderName) +
+                   QLatin1Char('\n');
     }
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("instance.list"),
-                QStringLiteral("实例清单 %1 项").arg(items.size()));
+                QStringLiteral("%1 instance(s)").arg(items.size()));
     const QJsonObject data{{QStringLiteral("count"), int(items.size())},
                            {QStringLiteral("instances"), array},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     const QString content = QString::fromUtf8(
         QJsonDocument(array).toJson(QJsonDocument::Compact));
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceListFull, QString(), content,
-                       QStringLiteral("完整实例清单"),
-                       QStringLiteral("完整清单：%1 项").arg(items.size()), preview, data);
+                       QCoreApplication::translate("AgentLauncherTools", "完整实例清单"),
+                       QCoreApplication::translate("AgentLauncherTools", "完整清单：%1 项").arg(items.size()), preview, data);
 }
 
 AgentToolResult AgentLauncherTools::handleInstanceContext(const Agent::ToolCall &call,
                                                           const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         AgentToolResult result =
-            errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+            errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
         result.data = QJsonObject{{QStringLiteral("needsInstanceLock"), true}};
         return result;
     }
@@ -422,23 +642,23 @@ AgentToolResult AgentLauncherTools::handleInstanceContext(const Agent::ToolCall 
     facts.instanceId = context.instanceId;
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("instance.context"),
-                QStringLiteral("实例 %1").arg(facts.instanceName));
+                QStringLiteral("Instance %1").arg(facts.instanceName));
     QJsonObject data = facts.toJson();
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary = QStringLiteral("%1（%2 · %3），Xmx %4 MB")
-                                .arg(facts.instanceName, facts.gameVersion,
-                                     facts.loaderName.isEmpty() ? QStringLiteral("原版")
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "%1（%2 · %3），Xmx %4 MB")
+                                .arg(facts.instanceName, facts.minecraftVersion,
+                                     facts.loaderName.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "原版")
                                                                 : facts.loaderName)
                                 .arg(facts.xmxMb);
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
-                       QStringLiteral("锁定实例"), summary, summary, data);
+                       QCoreApplication::translate("AgentLauncherTools", "锁定实例"), summary, summary, data);
 }
 
 AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall &call,
                                                            const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     StartupDiagnosis::Report report;
     QString problem;
@@ -456,22 +676,22 @@ AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall
     if (!AgentDiagnosticProjection::hasContent(data) && evidence.isEmpty()) {
         // 空结果不许当成功（§9.4.1）：告诉模型“这次没拿到东西”。
         return errorResult(Agent::ErrorKind::ToolError,
-                           QStringLiteral("诊断没有拿到任何可用结论，请让用户打开实例设置自行排查。"));
+                           QCoreApplication::translate("AgentLauncherTools", "诊断未得出可用结论，建议打开实例设置自行排查。"));
     }
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary = QStringLiteral("启动诊断：%1 个问题、%2 条提醒")
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "启动诊断：%1 个问题、%2 条提醒")
                                 .arg(report.problems)
                                 .arg(report.warnings);
     const QString preview = report.toText();
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
-                       QStringLiteral("启动诊断"), summary, summary, data);
+                       QCoreApplication::translate("AgentLauncherTools", "启动诊断"), summary, summary, data);
 }
 
 AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     GameExitDiagnosis::Facts facts;
     QStringList hints;
@@ -488,20 +708,20 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
     QJsonObject data = AgentDiagnosticProjection::crash(facts, hints, instance, &evidence);
     if (!GameExitDiagnosis::isAbnormal(facts) && hints.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QStringLiteral("最近一次启动是正常退出，没有可诊断的异常。"));
+                           QCoreApplication::translate("AgentLauncherTools", "最近一次启动正常退出，没有可诊断的异常。"));
     }
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = GameExitDiagnosis::summary(facts);
     QString preview = summary;
     for (const QString &hint : hints) preview += QLatin1Char('\n') + hint;
     return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, QString(),
-                       preview, QStringLiteral("崩溃诊断"), summary, preview, data);
+                       preview, QCoreApplication::translate("AgentLauncherTools", "崩溃诊断"), summary, preview, data);
 }
 
 AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     const int lines = call.arguments.value(QStringLiteral("lines")).toInt(kLogTailLinesDefault);
     const int bounded = qBound(1, lines, kLogTailLinesMax);
@@ -514,23 +734,23 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     const AgentRedaction::Result redacted = AgentRedaction::redact(text);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("log"), source,
-                QStringLiteral("%1 末尾 %2 行").arg(source).arg(bounded),
+                QStringLiteral("Last %2 line(s) of %1").arg(source).arg(bounded),
                 contentDigest(redacted.text));
     const QJsonObject data{{QStringLiteral("source"), source},
                            {QStringLiteral("lines"), bounded},
                            {QStringLiteral("content"), redacted.text},
                            {QStringLiteral("redactionHits"), redacted.hits},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
-    const QString summary = QStringLiteral("日志结尾：%1（%2 行）").arg(source).arg(bounded);
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志结尾：%1（%2 行）").arg(source).arg(bounded);
     return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source, redacted.text,
-                       QStringLiteral("日志结尾"), summary,
+                       QCoreApplication::translate("AgentLauncherTools", "日志结尾"), summary,
                        AgentRedaction::preview(redacted.text, 4000), data);
 }
 
 AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     QList<AgentHostCrashReport> reports;
     QString problem;
@@ -549,22 +769,23 @@ AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
         }
         QList<AgentDiagnosticProjection::Evidence> evidence;
         addEvidence(&evidence, QStringLiteral("file"), QStringLiteral("crash-reports"),
-                    QStringLiteral("崩溃报告 %1 份").arg(reports.size()));
+                    QStringLiteral("%1 crash report(s)").arg(reports.size()));
         const QJsonObject data{{QStringLiteral("count"), int(reports.size())},
                                {QStringLiteral("latest"), newest},
                                {QStringLiteral("evidence"), evidenceJson(evidence)}};
         return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, QString(),
                            newest.value(QStringLiteral("head")).toString(),
-                           QStringLiteral("崩溃报告概况"),
-                           QStringLiteral("崩溃报告：%1 份").arg(reports.size()),
+                           QCoreApplication::translate("AgentLauncherTools", "崩溃报告概况"),
+                           QCoreApplication::translate("AgentLauncherTools", "崩溃报告：%1 份").arg(reports.size()),
                            QString(), data);
     }
     QString preview;
     for (const AgentHostCrashReport &report : reports) {
-        preview += QStringLiteral("%1 · %2 字节 · %3\n")
+        preview += QCoreApplication::translate("AgentLauncherTools", "%1 · %2 字节 · %3")
                        .arg(report.fileName)
                        .arg(report.bytes)
-                       .arg(report.modifiedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm")));
+                       .arg(report.modifiedAt.toString(QStringLiteral("yyyy-MM-dd HH:mm"))) +
+                   QLatin1Char('\n');
     }
     QJsonArray names;
     for (const AgentHostCrashReport &report : reports) names.append(report.fileName);
@@ -572,14 +793,344 @@ AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
                            {QStringLiteral("names"), names}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::FileNameList,
                        QStringLiteral("crash-reports"), preview,
-                       QStringLiteral("崩溃报告清单"),
-                       QStringLiteral("崩溃报告清单：%1 份").arg(reports.size()), preview, data);
+                       QCoreApplication::translate("AgentLauncherTools", "崩溃报告清单"),
+                       QCoreApplication::translate("AgentLauncherTools", "崩溃报告清单：%1 份").arg(reports.size()), preview, data);
+}
+
+AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call,
+                                                     const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+    }
+    QList<AgentHostLogSource> sources;
+    QString problem;
+    if (!m_host->logSources(context.instanceId, &sources, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    const AgentHostLogSource *source =
+        pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
+    if (source == nullptr) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "没有这份日志，或实例还没有日志文件。"));
+    }
+    AgentLogIndex::SearchOptions options;
+    options.query = call.arguments.value(QStringLiteral("query")).toString();
+    options.before = call.arguments.value(QStringLiteral("before")).toInt(0);
+    options.after = call.arguments.value(QStringLiteral("after")).toInt(0);
+    options.maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(50);
+    AgentLogIndex::SearchResult found;
+    if (!AgentLogIndex::search(source->path, options, &found, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    int redactionHits = 0;
+    QJsonArray matches;
+    QString preview;
+    for (const AgentLogIndex::Match &match : found.matches) {
+        QJsonArray contextLines;
+        for (const AgentLogIndex::Line &line : match.context) {
+            contextLines.append(QJsonObject{
+                {QStringLiteral("line"), line.number},
+                {QStringLiteral("text"), scrubLine(line.text, &redactionHits)}});
+        }
+        const QString text = scrubLine(match.text, &redactionHits);
+        matches.append(QJsonObject{{QStringLiteral("line"), match.line},
+                                   {QStringLiteral("text"), text},
+                                   {QStringLiteral("context"), contextLines}});
+        preview += QStringLiteral("%1: %2\n").arg(match.line).arg(text);
+    }
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("log"), source->label,
+                QStringLiteral("%1 search match(es)").arg(found.totalMatches),
+                contentDigest(preview));
+    const QJsonObject data{
+        {QStringLiteral("source"), source->label},
+        {QStringLiteral("query"), options.query},
+        {QStringLiteral("totalMatches"), found.totalMatches},
+        {QStringLiteral("returned"), int(found.matches.size())},
+        {QStringLiteral("maxMatches"), options.maxMatches},
+        {QStringLiteral("bytes"), double(found.bytes)},
+        {QStringLiteral("scannedLines"), found.scannedLines},
+        {QStringLiteral("truncated"), found.truncated},
+        {QStringLiteral("budgetExceeded"), found.budgetExceeded},
+        {QStringLiteral("redactionHits"), redactionHits},
+        {QStringLiteral("matches"), matches},
+        {QStringLiteral("evidence"), evidenceJson(evidence)}};
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志搜索：命中 %1 处（返回 %2 处）")
+                                .arg(found.totalMatches)
+                                .arg(found.matches.size());
+    return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source->label, preview,
+                       QCoreApplication::translate("AgentLauncherTools", "搜索日志"), summary,
+                       AgentRedaction::preview(preview, 4000), data);
+}
+
+AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &call,
+                                                        const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+    }
+    QList<AgentHostLogSource> sources;
+    QString problem;
+    if (!m_host->logSources(context.instanceId, &sources, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    const AgentHostLogSource *source =
+        pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
+    if (source == nullptr) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "没有这份日志，或实例还没有日志文件。"));
+    }
+    const int startLine = call.arguments.value(QStringLiteral("startLine")).toInt();
+    if (startLine < 1) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"));
+    }
+    const int lineCount = call.arguments.value(QStringLiteral("lineCount")).toInt(200);
+    AgentLogIndex::LineRange range;
+    if (!AgentLogIndex::readRange(source->path, startLine, lineCount,
+                                  AgentLogIndex::maxCharsLimit(), &range, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    int redactionHits = 0;
+    QJsonArray lines;
+    QString preview;
+    for (const AgentLogIndex::Line &line : range.lines) {
+        const QString text = scrubLine(line.text, &redactionHits);
+        lines.append(QJsonObject{{QStringLiteral("line"), line.number},
+                                 {QStringLiteral("text"), text}});
+        preview += text;
+        preview += QLatin1Char('\n');
+    }
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("log"), source->label,
+                QStringLiteral("Lines %1-%2 (total %3)")
+                    .arg(range.firstLine)
+                    .arg(range.lastLine)
+                    .arg(range.totalLines),
+                contentDigest(preview));
+    const QJsonObject data{
+        {QStringLiteral("source"), source->label},
+        {QStringLiteral("firstLine"), range.firstLine},
+        {QStringLiteral("lastLine"), range.lastLine},
+        {QStringLiteral("totalLines"), range.totalLines},
+        {QStringLiteral("truncated"), range.truncated},
+        {QStringLiteral("redactionHits"), redactionHits},
+        {QStringLiteral("lines"), lines},
+        {QStringLiteral("evidence"), evidenceJson(evidence)}};
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "日志第 %1–%2 行（共 %3 行）")
+                                .arg(range.firstLine)
+                                .arg(range.lastLine)
+                                .arg(range.totalLines);
+    return deliverRead(context, call, AgentEgressPolicy::Kind::Log, source->label, preview,
+                       QCoreApplication::translate("AgentLauncherTools", "按行读日志"), summary,
+                       AgentRedaction::preview(preview, 4000), data);
+}
+
+AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &call,
+                                                        const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+    }
+    QString problem;
+    AgentDiagnosticProjection::InstanceFacts facts;
+    if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
+        facts.instanceId = context.instanceId;
+    }
+    facts.instanceId = context.instanceId;
+
+    const QString requestedId = call.arguments.value(QStringLiteral("reportId")).toString();
+    QList<AgentHostCrashReport> reports;
+    m_host->crashReports(context.instanceId, &reports, &problem);
+    AgentHostCrashReport report;
+    QString text;
+    QString label;
+    QString sourceKind;
+    QString reportId;
+    qint64 bytes = 0;
+    bool truncated = false;
+    if (pickCrashReport(reports, requestedId, &report)) {
+        if (!readCapped(report.path, kSnapshotReadLimit, &text, &bytes, &truncated)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"));
+        }
+        label = report.label;
+        sourceKind = QStringLiteral("crash-report");
+        reportId = report.fileName;
+    } else if (!requestedId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"));
+    } else {
+        // 没有崩溃报告也可能崩过（进程直接死掉）：退回日志尾，并标明来源是日志。
+        QList<AgentHostLogSource> sources;
+        if (!m_host->logSources(context.instanceId, &sources, &problem) || sources.isEmpty()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "没有崩溃报告，也没有可读的游戏日志。"));
+        }
+        const AgentHostLogSource &source = sources.constFirst();
+        if (!readTailCapped(source.path, kSnapshotLogTailBytes, &text, &bytes, &truncated)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "日志读不动。"));
+        }
+        label = source.label;
+        sourceKind = QStringLiteral("game-log");
+    }
+
+    AgentCrashSnapshot::SnapshotInput input;
+    input.parsed = AgentCrashSnapshot::parse(text, truncated);
+    input.rules = AgentKnowledge::loadCrashRules();
+    input.fallback.minecraftVersion = facts.minecraftVersion;
+    input.fallback.loader = facts.loaderName;
+    input.fallback.loaderVersion = facts.loaderVersion;
+    input.fallback.javaMajor = facts.usedJavaMajor;
+    input.sourceKind = sourceKind;
+    input.sourceLabel = label;
+    input.reportId = reportId;
+    input.bytes = bytes;
+    for (const AgentCrashSnapshot::ModEntry &entry : input.parsed.modList) {
+        input.modVersions.insert(entry.modId.toLower(), entry.version);
+    }
+    // 只在文本真的点名了 mixin 配置时才扫 JAR：那是这个工具里唯一要起外部进程的一步。
+    if (!input.parsed.mixinConfigs.isEmpty()) {
+        QString modsPath;
+        QString mixinProblem;
+        if (m_host->modsDirectory(context.instanceId, &modsPath, &mixinProblem)) {
+            int skipped = 0;
+            const QList<AgentMixinOwnership::Entry> owners =
+                AgentMixinOwnership::scan(modsPath, kMixinScanMaxJars, &skipped, &mixinProblem);
+            for (const AgentMixinOwnership::Entry &entry : owners) {
+                if (!entry.modId.isEmpty()) input.mixinOwners.insert(entry.config, entry.modId);
+            }
+        }
+    }
+    const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+    QJsonObject data = snapshot.json;
+    const QJsonObject crash = data.value(QStringLiteral("crash")).toObject();
+    const QString exception = crash.value(QStringLiteral("exception")).toString();
+    const QString phase = crash.value(QStringLiteral("phase")).toString();
+    // 症状键：结构字段拼出来的本地键，喂给 repair.begin 后能把结果记进病例库。
+    const QString signature = AgentRepairCase::crashSignature(exception, phase,
+                                                             snapshot.matchedRuleIds);
+    if (!signature.isEmpty()) data.insert(QStringLiteral("signature"), signature);
+    // 病例库默认关闭；开着时只给排在前面的几条动作标签与结果统计，不给原文和路径。
+    AgentRepairCase::Store cases;
+    QJsonArray priorCases;
+    for (const AgentRepairCase::Entry &entry : cases.ranked(signature, 3)) {
+        priorCases.append(entry.toModelJson());
+    }
+    if (!priorCases.isEmpty()) data.insert(QStringLiteral("priorCases"), priorCases);
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "崩溃快照：%1，阶段 %2，命中 %3 条规则，嫌疑 %4 个")
+            .arg(exception.isEmpty()
+                     ? QCoreApplication::translate("AgentLauncherTools", "未识别异常")
+                     : exception,
+                 phase)
+            .arg(snapshot.matchedRuleIds.size())
+            .arg(data.value(QStringLiteral("suspects")).toArray().size());
+    const QString content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+    return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, label, content,
+                       QCoreApplication::translate("AgentLauncherTools", "崩溃快照"), summary, summary, data);
+}
+
+AgentToolResult AgentLauncherTools::handleCrashReadFull(const Agent::ToolCall &call,
+                                                        const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+    }
+    const QString reportId = call.arguments.value(QStringLiteral("reportId")).toString();
+    QList<AgentHostCrashReport> reports;
+    QString problem;
+    if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    AgentHostCrashReport report;
+    if (reportId.isEmpty() || !pickCrashReport(reports, reportId, &report)) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"));
+    }
+    QString raw;
+    qint64 bytes = 0;
+    bool truncated = false;
+    if (!readCapped(report.path, kSnapshotReadLimit, &raw, &bytes, &truncated)) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"));
+    }
+    // 本机路径、账户与硬件痕迹先换掉再进 artifact：artifact.read 只做凭据遮挡，不管这些。
+    const QString text = AgentDiagnosticProjection::scrubLogText(raw);
+    AgentArtifactStore artifacts;
+    QString artifactId;
+    QString artifactProblem;
+    if (!artifacts.putModelReadable(context.sessionId, text, &artifactId, &artifactProblem)) {
+        return errorResult(Agent::ErrorKind::ToolError, artifactProblem);
+    }
+
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    QJsonArray segments;
+    QString firstSummary;
+    int offset = 0;
+    int segmentIndex = 0;
+    for (int start = 0; start < lines.size() && segmentIndex < kMaxSegments;) {
+        const int end = qMin(start + kSegmentLines, int(lines.size()));
+        QStringList picked;
+        for (int i = start; i < end && picked.size() < 2; ++i) {
+            const QString trimmed = lines.at(i).trimmed();
+            if (trimmed.isEmpty()) continue;
+            const bool heading = trimmed.startsWith(QStringLiteral("--")) ||
+                                 trimmed.startsWith(QStringLiteral("Caused by:")) ||
+                                 trimmed.startsWith(QStringLiteral("Description:")) ||
+                                 trimmed.contains(QStringLiteral("Exception")) ||
+                                 trimmed.contains(QStringLiteral("Error"));
+            if (heading) {
+                picked.append(AgentRedaction::redact(trimmed).text.left(kSummaryLineChars));
+            }
+        }
+        for (int i = start; i < end && picked.size() < 2; ++i) {
+            const QString trimmed = lines.at(i).trimmed();
+            if (!trimmed.isEmpty()) {
+                picked.append(AgentRedaction::redact(trimmed).text.left(kSummaryLineChars));
+            }
+        }
+        const QString segmentSummary = picked.join(QStringLiteral(" / "));
+        if (firstSummary.isEmpty()) firstSummary = segmentSummary;
+        int segmentChars = 0;
+        for (int i = start; i < end; ++i) segmentChars += lines.at(i).size() + 1;
+        segments.append(QJsonObject{{QStringLiteral("index"), segmentIndex + 1},
+                                    {QStringLiteral("firstLine"), start + 1},
+                                    {QStringLiteral("lastLine"), end},
+                                    {QStringLiteral("artifactOffset"), offset},
+                                    {QStringLiteral("summary"), segmentSummary}});
+        offset += segmentChars;
+        start = end;
+        ++segmentIndex;
+    }
+    const bool segmentsTruncated =
+        segmentIndex >= kMaxSegments && segmentIndex * kSegmentLines < lines.size();
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("crash-report"), report.label, firstSummary,
+                contentDigest(text));
+    const QJsonObject data{{QStringLiteral("reportId"), report.fileName},
+                           {QStringLiteral("source"), report.label},
+                           {QStringLiteral("bytes"), double(bytes)},
+                           {QStringLiteral("totalLines"), int(lines.size())},
+                           {QStringLiteral("truncated"), truncated || segmentsTruncated},
+                           {QStringLiteral("artifactId"), artifactId},
+                           {QStringLiteral("segments"), segments},
+                           {QStringLiteral("evidence"), evidenceJson(evidence)}};
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "崩溃报告全文：%1 行、%2 段（原文已脱敏进 artifact）")
+                                .arg(lines.size())
+                                .arg(segments.size());
+    return deliverRead(context, call, AgentEgressPolicy::Kind::CrashReport, report.label,
+                       firstSummary, QCoreApplication::translate("AgentLauncherTools", "崩溃报告全文"), summary,
+        summary, data);
 }
 
 AgentToolResult AgentLauncherTools::handleIntegrity(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     VersionIntegrity::Report report;
     QString problem;
@@ -597,13 +1148,13 @@ AgentToolResult AgentLauncherTools::handleIntegrity(const Agent::ToolCall &call,
     const QString summary = report.summary();
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
-                       QStringLiteral("完整性体检"), summary, summary, data);
+                       QCoreApplication::translate("AgentLauncherTools", "完整性检查"), summary, summary, data);
 }
 
 AgentToolResult AgentLauncherTools::handleModsList(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     QList<AgentHostModEntry> mods;
     QString problem;
@@ -623,15 +1174,15 @@ AgentToolResult AgentLauncherTools::handleModsList(const Agent::ToolCall &call,
     if (!wantsFull(call)) {
         QList<AgentDiagnosticProjection::Evidence> evidence;
         addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("mods.list"),
-                    QStringLiteral("模组 %1 个（启用 %2、停用 %3）")
+                    QStringLiteral("%1 mod(s) (%2 enabled, %3 disabled)")
                         .arg(mods.size())
                         .arg(enabled)
                         .arg(disabled));
         QJsonObject data = modCounts(mods.size(), enabled, disabled, truncated);
         data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
         return deliverRead(context, call, AgentEgressPolicy::Kind::DirectoryMetadata,
-                           QStringLiteral("mods"), QString(), QStringLiteral("模组概况"),
-                           QStringLiteral("模组 %1 个：启用 %2、停用 %3")
+                           QStringLiteral("mods"), QString(), QCoreApplication::translate("AgentLauncherTools", "模组概况"),
+                           QCoreApplication::translate("AgentLauncherTools", "模组 %1 个：已启用 %2 个，已禁用 %3 个")
                                .arg(mods.size())
                                .arg(enabled)
                                .arg(disabled),
@@ -641,17 +1192,18 @@ AgentToolResult AgentLauncherTools::handleModsList(const Agent::ToolCall &call,
     int count = 0;
     for (const AgentHostModEntry &entry : mods) {
         if (count >= kModNameLimit) break;
-        preview += entry.fileName + (entry.enabled ? QString() : QStringLiteral("（已停用）"));
+        preview += entry.enabled ? entry.fileName
+                                 : QCoreApplication::translate("AgentLauncherTools", "%1（已禁用）").arg(entry.fileName);
         preview += QLatin1Char('\n');
         ++count;
     }
     QJsonObject data = modCounts(mods.size(), enabled, disabled, truncated);
     data.insert(QStringLiteral("names"), preview);
     return deliverRead(context, call, AgentEgressPolicy::Kind::FileNameList,
-                       QStringLiteral("mods"), preview, QStringLiteral("模组清单"),
-                       QStringLiteral("模组清单：%1 项%2")
-                           .arg(qMin(mods.size(), kModNameLimit))
-                           .arg(truncated ? QStringLiteral("（已截断）") : QString()),
+                       QStringLiteral("mods"), preview, QCoreApplication::translate("AgentLauncherTools", "模组清单"),
+                       (truncated ? QCoreApplication::translate("AgentLauncherTools", "模组清单：%1 项（已截断）")
+                                  : QCoreApplication::translate("AgentLauncherTools", "模组清单：%1 项"))
+                           .arg(qMin(mods.size(), kModNameLimit)),
                        preview, data);
 }
 
@@ -669,7 +1221,7 @@ AgentToolResult AgentLauncherTools::handleSettingsGet(const Agent::ToolCall &cal
         if (it.key() == QStringLiteral("java.path")) continue;
         if (it.value().isString() &&
             AgentDiagnosticProjection::containsLocalPath(it.value().toString())) {
-            values.insert(it.key(), QStringLiteral("<本机路径已隐藏>"));
+            values.insert(it.key(), QStringLiteral("<local path hidden>"));
         } else {
             values.insert(it.key(), it.value());
         }
@@ -678,14 +1230,15 @@ AgentToolResult AgentLauncherTools::handleSettingsGet(const Agent::ToolCall &cal
     }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("settings.get"),
-                QStringLiteral("启动器设置 %1 项").arg(values.size()));
+                QStringLiteral("%1 launcher setting(s)").arg(values.size()));
     const QJsonObject data{{QStringLiteral("values"), values},
                            {QStringLiteral("writableKeys"),
                             QJsonArray::fromStringList(settings.writableKeys)},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact)),
-                       QStringLiteral("启动器设置"), QStringLiteral("启动器设置当前值"), preview,
+                       QCoreApplication::translate("AgentLauncherTools", "启动器设置"),
+                       QCoreApplication::translate("AgentLauncherTools", "启动器设置当前值"), preview,
                        data);
 }
 
@@ -700,13 +1253,13 @@ AgentToolResult AgentLauncherTools::handleJavaList(const Agent::ToolCall &call,
     for (int major : majors) array.append(major);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("java.list"),
-                QStringLiteral("本机 Java 主版本 %1 个").arg(majors.size()));
+                QStringLiteral("%1 local Java major version(s)").arg(majors.size()));
     const QJsonObject data{{QStringLiteral("majors"), array},
                            {QStringLiteral("count"), int(majors.size())},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(), QString(),
-                       QStringLiteral("本机 Java"),
-                       QStringLiteral("本机 Java 主版本：%1 个").arg(majors.size()),
+                       QCoreApplication::translate("AgentLauncherTools", "本机 Java"),
+                       QCoreApplication::translate("AgentLauncherTools", "本机 Java 主版本：%1 个").arg(majors.size()),
                        QString(), data);
 }
 
@@ -725,7 +1278,7 @@ AgentToolResult AgentLauncherTools::handleMemorySuggest(const Agent::ToolCall &c
     const int xms = GlobalJavaSettings::suggestXmsMb(xmx);
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("memory.suggest"),
-                QStringLiteral("系统内存 %1 MB、可用 %2 MB，模组 %3 个")
+                QStringLiteral("System memory %1 MB total, %2 MB available, %3 mod(s)")
                     .arg(usage.totalMb)
                     .arg(usage.availableMb)
                     .arg(modCount));
@@ -736,8 +1289,8 @@ AgentToolResult AgentLauncherTools::handleMemorySuggest(const Agent::ToolCall &c
                            {QStringLiteral("modCount"), modCount},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(), QString(),
-                       QStringLiteral("内存建议"),
-                       QStringLiteral("建议 Xmx %1 MB、Xms %2 MB").arg(xmx).arg(xms), QString(),
+                       QCoreApplication::translate("AgentLauncherTools", "内存建议"),
+                       QCoreApplication::translate("AgentLauncherTools", "建议 Xmx %1 MB、Xms %2 MB").arg(xmx).arg(xms), QString(),
                        data);
 }
 
@@ -758,6 +1311,7 @@ AgentToolResult AgentLauncherTools::handleBackupList(const Agent::ToolCall &call
                                  {QStringLiteral("createdAt"), backup.createdAt.toString(Qt::ISODate)},
                                  {QStringLiteral("bytes"), backup.bytes},
                                  {QStringLiteral("sourceSessionId"), backup.sourceSessionId},
+                                 {QStringLiteral("instanceId"), backup.instanceId},
                                  {QStringLiteral("restorable"), backup.restorable}});
         preview += QStringLiteral("%1 · %2 · %3 · %4\n")
                        .arg(backup.backupId, backup.owner, backup.label,
@@ -765,19 +1319,374 @@ AgentToolResult AgentLauncherTools::handleBackupList(const Agent::ToolCall &call
     }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("backup.list"),
-                QStringLiteral("备份 %1 份").arg(backups.size()));
+                QStringLiteral("%1 backup(s)").arg(backups.size()));
     const QJsonObject data{{QStringLiteral("count"), int(backups.size())},
                            {QStringLiteral("backups"), array},
                            {QStringLiteral("evidence"), evidenceJson(evidence)}};
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(), QString(),
-                       QStringLiteral("备份列表"),
-                       QStringLiteral("维护备份：%1 份").arg(backups.size()), preview, data);
+                       QCoreApplication::translate("AgentLauncherTools", "备份列表"),
+                       QCoreApplication::translate("AgentLauncherTools", "维护备份：%1 份").arg(backups.size()), preview, data);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCall &call,
+                                                               const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    const QString loader = call.arguments.value(QStringLiteral("loader")).toString();
+    const QString minecraftVersion =
+        call.arguments.value(QStringLiteral("minecraftVersion")).toString();
+    QStringList versions;
+    QList<bool> stable;
+    QString problem;
+    if (!m_host->loaderVersions(context.instanceId, loader, minecraftVersion, &versions, &stable,
+                                &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    QJsonArray array;
+    for (int i = 0; i < versions.size(); ++i) {
+        array.append(QJsonObject{{QStringLiteral("version"), versions.at(i)},
+                                 {QStringLiteral("stable"), stable.value(i, false)}});
+    }
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.listVersions"),
+                QStringLiteral("%1 loader version(s)").arg(versions.size()));
+    const QString newest = versions.isEmpty() ? QString() : versions.constFirst();
+    const QJsonObject data{{QStringLiteral("count"), int(versions.size())},
+                           {QStringLiteral("newest"), newest},
+                           {QStringLiteral("versions"), array},
+                           {QStringLiteral("evidence"), evidenceJson(evidence)}};
+    return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+                       QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+                       QCoreApplication::translate("AgentLauncherTools", "加载器版本列表"),
+                       QCoreApplication::translate("AgentLauncherTools",
+                                                   "共 %1 个可用加载器版本，最新为 %2")
+                           .arg(versions.size())
+                           .arg(newest),
+                       newest, data);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &call,
+                                                        const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    QStringList versions;
+    QList<bool> stable;
+    QString problem;
+    if (!m_host->loaderVersions(context.instanceId, QString(), QString(), &versions, &stable,
+                                &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    const QString wanted = call.arguments.value(QStringLiteral("targetVersion")).toString().trimmed();
+    const QString target = wanted.isEmpty() ? (versions.isEmpty() ? QString() : versions.constFirst())
+                                            : wanted;
+    const bool available = versions.contains(target);
+    // 版本号比较只用来回答"是不是比现在新"，判据是索引位置（列表新到旧），不做字符串大小比较。
+    QJsonObject data{{QStringLiteral("targetVersion"), target},
+                     {QStringLiteral("available"), available},
+                     {QStringLiteral("candidateCount"), int(versions.size())},
+                     {QStringLiteral("canInstall"), false},
+                     {QStringLiteral("requiredCapability"), QStringLiteral("loader.install")},
+                     {QStringLiteral("note"),
+                      QStringLiteral("本模式只读：能查、能比，装/回滚要走启动器自己的安装流程。")}};  // i18n-ignore
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.inspect"),
+                QStringLiteral("target %1 available=%2")
+                    .arg(target)
+                    .arg(available ? QStringLiteral("yes") : QStringLiteral("no")));
+    data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
+    return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+                       QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+                       QCoreApplication::translate("AgentLauncherTools", "加载器升级检查"),
+                       available
+                           ? QCoreApplication::translate("AgentLauncherTools",
+                                                         "加载器 %1 在可用列表中，可以安装")
+                                 .arg(target)
+                           : QCoreApplication::translate("AgentLauncherTools",
+                                                         "加载器 %1 不在可用列表中")
+                                 .arg(target),
+                       target, data);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &call,
+                                                         const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    const QString version =
+        call.arguments.value(QStringLiteral("loaderVersion")).toString().trimmed();
+    if (version.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "要装哪个加载器版本？先用 loader.listVersions 查。"));
+    }
+    QString loaderKind = call.arguments.value(QStringLiteral("loader")).toString().trimmed();
+    QJsonObject status;
+    QString problem;
+    if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    if (loaderKind.isEmpty()) loaderKind = status.value(QStringLiteral("loaderType")).toString();
+    const QString minecraftVersion = status.value(QStringLiteral("minecraftVersion")).toString();
+    if (minecraftVersion.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate(
+                               "AgentLauncherTools",
+                               "无法识别此实例的 Minecraft 版本，不能安装加载器。"));
+    }
+    // 先确认这个版本真的在可用列表里：装一个不存在的版本只会得到一句安装器报错。
+    QStringList versions;
+    QList<bool> stable;
+    if (!m_host->loaderVersions(context.instanceId, loaderKind, minecraftVersion, &versions,
+                                &stable, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    if (!versions.contains(version)) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "%1 不在 %2（Minecraft %3）的可用版本列表中。")
+                               .arg(version, loaderKind, minecraftVersion));
+    }
+
+    Pending pending;
+    pending.kind = Pending::Kind::LoaderInstall;
+    pending.call = call;
+    pending.context = context;
+    pending.loaderKind = loaderKind;
+    pending.loaderVersion = version;
+    pending.minecraftVersion = minecraftVersion;
+    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    const QString summary = QCoreApplication::translate(
+                                "AgentLauncherTools",
+                                "安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例")
+                                .arg(loaderKind, version, minecraftVersion);
+    return approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "安装加载器"), summary,
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "会写入 versions/ 与共享 libraries/；旧加载器目录保留。"
+                                    "Auto-safe 不覆盖这一类操作。"),
+        QString(),
+        QCoreApplication::translate("AgentLauncherTools", "安装失败不会改动任何实例配置。"),
+        pending.egress);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &call,
+                                                       const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    const QString loaderId = call.arguments.value(QStringLiteral("loaderId")).toString().trimmed();
+    if (loaderId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "缺少 loaderId。"));
+    }
+    // 目标目录必须在：没有那份 json 的 id 切过去就是"实例点不动"。
+    if (!QFileInfo::exists(AppPaths::versionJsonPath(loaderId))) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "加载器目录 %1 里没有版本 json，"
+                                                       "先用 loader.install 装好。")
+                               .arg(loaderId));
+    }
+    QJsonObject status;
+    QString problem;
+    if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    const QString current = status.value(QStringLiteral("loaderId")).toString();
+    if (current == loaderId) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QCoreApplication::translate("AgentLauncherTools",
+                                                     "实例已经挂在这个加载器上，无需切换。");
+        result.data = QJsonObject{{QStringLiteral("loaderId"), loaderId},
+                                  {QStringLiteral("changed"), false}};
+        return result;
+    }
+    Pending pending;
+    pending.kind = Pending::Kind::LoaderAttach;
+    pending.call = call;
+    pending.context = context;
+    pending.loaderId = loaderId;
+    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "把实例切到加载器 %1（现在挂在 %2 上）")
+            .arg(loaderId,
+                 current.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "原版")
+                                   : current);
+    return approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"), summary,
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "只改实例那一份版本 json 的 inheritsFrom；改之前先存可校验快照，"
+                                    "旧加载器目录与 libraries 都保留。"),
+        QString(),
+        QCoreApplication::translate("AgentLauncherTools", "快照存好并校验通过之后才会动文件。"),
+        pending.egress);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderVerify(const Agent::ToolCall &call,
+                                                       const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    QJsonObject status;
+    QString problem;
+    if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    const QString expect =
+        call.arguments.value(QStringLiteral("expectLoaderVersion")).toString().trimmed();
+    QJsonObject data = status;
+    if (!expect.isEmpty()) {
+        const QString actual = status.value(QStringLiteral("loaderVersion")).toString();
+        data.insert(QStringLiteral("expectLoaderVersion"), expect);
+        data.insert(QStringLiteral("matches"),
+                    !actual.isEmpty() && actual.compare(expect, Qt::CaseInsensitive) == 0);
+        if (actual.isEmpty()) {
+            data.insert(QStringLiteral("note"),
+                        QCoreApplication::translate("AgentLauncherTools",
+                                                    "读不到加载器版本（实例没有 wtfml.meta），"
+                                                    "只能按目录名核对。"));
+        }
+    }
+    QList<AgentDiagnosticProjection::Evidence> evidence;
+    addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.verify"),
+                QStringLiteral("loaderId=%1")
+                    .arg(status.value(QStringLiteral("loaderId")).toString()));
+    data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
+    const QString loaderId = status.value(QStringLiteral("loaderId")).toString();
+    const bool reachable = status.value(QStringLiteral("loaderDirExists")).toBool();
+    return deliverRead(
+        context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+        QCoreApplication::translate("AgentLauncherTools", "加载器状态"),
+        reachable ? QCoreApplication::translate("AgentLauncherTools", "加载器目录在：%1").arg(loaderId)
+                  : QCoreApplication::translate("AgentLauncherTools",
+                                                "实例没有可用的加载器目录（原版或目录丢失）"),
+        loaderId, data);
+}
+
+AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &call,
+                                                         const AgentToolContext &context) {
+    if (context.instanceId.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+    }
+    const QString wanted = call.arguments.value(QStringLiteral("recordId")).toString().trimmed();
+    const AgentLoaderTransaction::Record record =
+        wanted.isEmpty() ? AgentLoaderTransaction::latestForInstance(context.instanceId)
+                         : AgentLoaderTransaction::load(wanted);
+    if (record.id.isEmpty() || record.instanceId != context.instanceId) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "这个实例没有可回滚的加载器改动。"));
+    }
+    Pending pending;
+    pending.kind = Pending::Kind::LoaderRollback;
+    pending.call = call;
+    pending.context = context;
+    pending.recordId = record.id;
+    pending.loaderId = record.newLoaderId;
+    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    const QString summary =
+        QCoreApplication::translate("AgentLauncherTools", "把实例 json 恢复成切换之前（%1 → %2）")
+            .arg(record.newLoaderId,
+                 record.oldLoaderId.isEmpty()
+                     ? QCoreApplication::translate("AgentLauncherTools", "原版")
+                     : record.oldLoaderId);
+    return approvalRequired(
+        pending, QCoreApplication::translate("AgentLauncherTools", "回滚加载器"), summary,
+        QCoreApplication::translate("AgentLauncherTools",
+                                    "只恢复那一份版本 json；新装的加载器目录、libraries、"
+                                    "存档与模组都不动。"),
+        QString(), QString(), pending.egress);
+}
+
+bool AgentLauncherTools::attachLoaderToInstance(const Pending &pending,
+                                                AgentToolResult *result, QString *problem) {
+    const QString relative =
+        QStringLiteral("versions/%1/%1.json").arg(pending.context.instanceId);
+    const QString path = AppPaths::minecraftDir() + QLatin1Char('/') + relative;
+    QFile file(path);
+    const bool existed = file.open(QIODevice::ReadOnly);
+    const QByteArray original = existed ? file.readAll() : QByteArray();
+    if (existed) file.close();
+    QString oldLoaderId;
+    if (existed) {
+        oldLoaderId = QJsonDocument::fromJson(original)
+                          .object()
+                          .value(QStringLiteral("inheritsFrom"))
+                          .toString();
+    }
+    // ① 先存快照并回读核对：这一步失败就一行都不改。
+    AgentLoaderTransaction::Record record;
+    QString prepareProblem;
+    if (!AgentLoaderTransaction::prepare(pending.context.instanceId, relative, original, existed,
+                                         oldLoaderId, pending.loaderId, &record,
+                                         &prepareProblem)) {
+        if (problem != nullptr) *problem = prepareProblem;
+        return false;
+    }
+    // ② 再原子改这一份 json（保留其它字段，只改 id / inheritsFrom）。
+    QJsonObject json = existed ? QJsonDocument::fromJson(original).object() : QJsonObject{};
+    json.insert(QStringLiteral("id"), pending.context.instanceId);
+    json.insert(QStringLiteral("inheritsFrom"), pending.loaderId);
+    if (!json.contains(QStringLiteral("type"))) {
+        json.insert(QStringLiteral("type"), QStringLiteral("release"));
+    }
+    QDir().mkpath(AppPaths::versionDir(pending.context.instanceId));
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly) ||
+        out.write(QJsonDocument(json).toJson(QJsonDocument::Indented)) < 0 || !out.commit()) {
+        AgentLoaderTransaction::setState(record.id, QStringLiteral("failed"), out.errorString(),
+                                         nullptr);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherTools",
+                                                   "写实例 json 失败：%1").arg(out.errorString());
+        }
+        return false;
+    }
+    AgentLoaderTransaction::setState(record.id, QStringLiteral("applied"), QString(), nullptr);
+    // ③ 回读核对：写进去的 inheritsFrom 必须就是目标。
+    QFile check(path);
+    const QString written =
+        check.open(QIODevice::ReadOnly)
+            ? QJsonDocument::fromJson(check.readAll())
+                  .object()
+                  .value(QStringLiteral("inheritsFrom"))
+                  .toString()
+            : QString();
+    if (written != pending.loaderId) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentLauncherTools",
+                                                   "写入后回读不一致（%1），记录 %2")
+                           .arg(written, record.id);
+        }
+        return false;
+    }
+    if (result != nullptr) {
+        result->status = AgentToolResult::Status::Ok;
+        result->summary = QCoreApplication::translate("AgentLauncherTools",
+                                                      "已切到加载器 %1（快照 %2）")
+                              .arg(pending.loaderId, record.id);
+        result->data = QJsonObject{{QStringLiteral("loaderId"), pending.loaderId},
+                                   {QStringLiteral("previousLoaderId"), oldLoaderId},
+                                   {QStringLiteral("recordId"), record.id},
+                                   {QStringLiteral("changed"), true}};
+    }
+    return true;
 }
 
 AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     QJsonObject data;
     QString problem;
@@ -786,14 +1695,14 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
     }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("upgrade.inspect"),
-                QStringLiteral("升级目标 %1 个")
+                QStringLiteral("%1 upgrade candidate target(s)")
                     .arg(data.value(QStringLiteral("targets")).toArray().size()));
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
-    const QString summary = QStringLiteral("升级检查：%1 个候选目标")
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "升级检查：%1 个候选目标")
                                 .arg(data.value(QStringLiteral("targets")).toArray().size());
     return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
                        QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
-                       QStringLiteral("升级检查"), summary, summary, data);
+                       QCoreApplication::translate("AgentLauncherTools", "升级检查"), summary, summary, data);
 }
 
 AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
@@ -804,7 +1713,7 @@ AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
     return autoResult(QJsonObject{{QStringLiteral("page"), page}},
-                      QStringLiteral("已打开：%1").arg(page), QJsonObject(), false);
+                      QCoreApplication::translate("AgentLauncherTools", "已打开：%1").arg(page), QJsonObject(), false);
 }
 
 // ---------------------------------------------------------------- 写工具
@@ -814,7 +1723,7 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     const QString key = call.arguments.value(QStringLiteral("key")).toString();
     const QString raw = call.arguments.value(QStringLiteral("value")).toString();
     if (!settingsKeys().contains(key)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("这个设置键不在白名单里。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "该设置键不在白名单中。"));
     }
     AgentHostSettings settings;
     QString problem;
@@ -831,7 +1740,7 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         const QString lowered = raw.trimmed().toLower();
         if (lowered != QStringLiteral("true") && lowered != QStringLiteral("false")) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QStringLiteral("这个键只接受 true/false。"));
+                               QCoreApplication::translate("AgentLauncherTools", "该设置键只接受 true 或 false。"));
         }
         parsed = lowered == QStringLiteral("true");
     } else if (key == QStringLiteral("memory.xmx") || key == QStringLiteral("memory.xms")) {
@@ -839,9 +1748,28 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         const int number = raw.toInt(&ok);
         if (!ok || number < (key == QStringLiteral("memory.xmx") ? 512 : 256) || number > 65536) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QStringLiteral("内存取值不合理（Xmx 512–65536 MB，Xms 256–65536 MB）。"));
+                               QCoreApplication::translate("AgentLauncherTools", "内存取值超出范围（Xmx 512–65536 MB，Xms 256–65536 MB）。"));
         }
         parsed = number;
+    }
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    QString transactionId;
+    if (!workspaceId.isEmpty()) {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        if (!transactions.loadByWorkspace(workspaceId, &record, &problem) ||
+            record.instanceId != context.instanceId) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "该工作区没有对应的修复事务。") : problem);
+        }
+        transactionId = record.id;
+    } else {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord active;
+        if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。"));
+        }
     }
     Pending pending;
     pending.kind = Pending::Kind::SettingsWrite;
@@ -850,17 +1778,19 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     pending.key = key;
     pending.value = parsed;
     pending.oldValue = oldValue;
+    pending.workspaceId = workspaceId;
+    pending.transactionId = transactionId;
     pending.egress = writeEgress(QStringLiteral("instance-metadata"));
-    const QString summary = QStringLiteral("修改设置 %1：%2 → %3")
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "修改设置 %1：%2 → %3")
                                 .arg(key, oldValue.toVariant().toString(), raw);
-    return approvalRequired(pending, QStringLiteral("修改启动器设置"), summary, summary, QString(),
-                            QStringLiteral("只改白名单键；失败不会推进“已保存”基线。"), pending.egress);
+    return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "修改启动器设置"), summary, summary, QString(),
+                            QCoreApplication::translate("AgentLauncherTools", "只修改白名单中的设置键；写入失败不会覆盖已保存的设置。"), pending.egress);
 }
 
 AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     const QString fileName = call.arguments.value(QStringLiteral("fileName")).toString();
     const bool enable = call.arguments.value(QStringLiteral("enabled")).toBool();
@@ -871,25 +1801,52 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     if (!fileName.endsWith(QStringLiteral(".jar")) &&
         !fileName.endsWith(QStringLiteral(".jar.disabled"))) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QStringLiteral("只处理 .jar / .jar.disabled 文件。"));
+                           QCoreApplication::translate("AgentLauncherTools", "只能处理 .jar 和 .jar.disabled 文件。"));
     }
-    QList<AgentHostModEntry> mods;
-    if (!m_host->mods(context.instanceId, &mods, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
-    }
-    bool found = false;
-    for (const AgentHostModEntry &entry : mods) {
-        if (entry.fileName == fileName) {
-            found = true;
-            if (entry.enabled == enable) {
-                return errorResult(Agent::ErrorKind::ToolError,
-                                   enable ? QStringLiteral("这个模组已经是启用状态。")
-                                          : QStringLiteral("这个模组已经是停用状态。"));
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    if (!workspaceId.isEmpty()) {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        if (!workspaces.load(workspaceId, &workspace, &problem) ||
+            workspace.sourceInstanceId != context.instanceId) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。") : problem);
+        }
+        const QString path = workspace.rootPath + QStringLiteral("/versions/") +
+                             workspace.versionId + QStringLiteral("/mods/") + fileName;
+        if (!QFileInfo(path).isFile()) {
+            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"));
+        }
+        if (fileName.endsWith(QStringLiteral(".jar")) == enable) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               enable ? QCoreApplication::translate("AgentLauncherTools", "该模组已启用。")
+                                      : QCoreApplication::translate("AgentLauncherTools", "该模组已禁用。"));
+        }
+    } else {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord active;
+        if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"));
+        }
+        QList<AgentHostModEntry> mods;
+        if (!m_host->mods(context.instanceId, &mods, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        bool found = false;
+        for (const AgentHostModEntry &entry : mods) {
+            if (entry.fileName == fileName) {
+                found = true;
+                if (entry.enabled == enable) {
+                    return errorResult(Agent::ErrorKind::ToolError,
+                                       enable ? QCoreApplication::translate("AgentLauncherTools", "该模组已启用。")
+                                              : QCoreApplication::translate("AgentLauncherTools", "该模组已禁用。"));
+                }
             }
         }
-    }
-    if (!found) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("mods 里没有这个文件。"));
+        if (!found) {
+            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "mods 目录中没有该文件。"));
+        }
     }
     Pending pending;
     pending.kind = Pending::Kind::ModToggle;
@@ -897,19 +1854,20 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     pending.context = context;
     pending.fileName = fileName;
     pending.enable = enable;
+    pending.workspaceId = workspaceId;
     pending.egress = writeEgress(QStringLiteral("file-name-list"));
-    const QString summary = QStringLiteral("%1 模组：%2")
-                                .arg(enable ? QStringLiteral("启用") : QStringLiteral("停用"),
-                                     fileName);
-    return approvalRequired(pending, QStringLiteral("启停模组"), summary, summary, QString(),
-                            QStringLiteral("只改扩展名（.jar ↔ .jar.disabled），可原路改回。"),
+    const QString summary = (enable ? QCoreApplication::translate("AgentLauncherTools", "启用模组：%1")
+                                 : QCoreApplication::translate("AgentLauncherTools", "禁用模组：%1"))
+                                .arg(fileName);
+    return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "启停模组"), summary, summary, QString(),
+                            QCoreApplication::translate("AgentLauncherTools", "只修改扩展名（.jar ↔ .jar.disabled），可随时改回。"),
                             pending.egress);
 }
 
 AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &call,
                                                        const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
     QStringList scopes;
     for (const QJsonValue &value : call.arguments.value(QStringLiteral("scopes")).toArray()) {
@@ -928,7 +1886,7 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     }
     if (plan.relativePaths.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QStringLiteral("所选范围里没有可备份的文件。"));
+                           QCoreApplication::translate("AgentLauncherTools", "所选范围内没有可备份的文件。"));
     }
     Pending pending;
     pending.kind = Pending::Kind::BackupCreate;
@@ -937,23 +1895,31 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     pending.plan = plan;
     pending.reason = reason;
     pending.egress = writeEgress(QStringLiteral("instance-metadata"));
-    QString preview = QStringLiteral("范围：%1\n文件：%2 个\n大小：%3 字节\n保存：%4\n")
+    QString preview = QCoreApplication::translate("AgentLauncherTools", "范围：%1\n文件：%2 个\n大小：%3 字节\n保存位置：%4\n")
                           .arg(plan.scope)
                           .arg(plan.relativePaths.size())
                           .arg(plan.bytes)
                           .arg(plan.saveLocation);
     for (const QString &path : plan.relativePaths) preview += QStringLiteral("  %1\n").arg(path);
-    const QString summary = QStringLiteral("创建备份：%1（%2 个文件）")
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "创建备份：%1（%2 个文件）")
                                 .arg(plan.scope)
                                 .arg(plan.relativePaths.size());
-    return approvalRequired(pending, QStringLiteral("创建维护备份"), summary, preview, QString(),
-                            QStringLiteral("owner=agent，写入 repairs 的 maintenance 目录；"
-                                           "删除会话不会删掉它。"),
+    return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "创建维护备份"), summary, preview, QString(),
+                            QCoreApplication::translate("AgentLauncherTools", "备份保存在启动器备份目录，删除会话不影响备份。"),
                             pending.egress);
 }
 
 AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &call,
                                                         const AgentToolContext &context) {
+    {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord active;
+        QString problem;
+        if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接恢复备份。请先提交或回滚事务。"));
+        }
+    }
     const QString backupId = call.arguments.value(QStringLiteral("backupId")).toString();
     QList<AgentHostBackupRef> backups;
     QString problem;
@@ -968,16 +1934,25 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
             target = backup;
         }
     }
-    if (!found) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("找不到这份备份。"));
+    if (!found) return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "找不到该备份。"));
+    if (!target.restorable) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "该备份由启动器管理，请在实例设置「备份与操作」页的「从快照恢复…」中还原。"));
+    }
+    // 只准写回会话锁定的实例（D8）：备份记的是别的实例就拒绝，不跟着元数据写过去。
+    if (target.instanceId.isEmpty() || target.instanceId != context.instanceId) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "该备份不属于当前锁定的实例，已拒绝还原。"));
+    }
     Pending pending;
     pending.kind = Pending::Kind::BackupRestore;
     pending.call = call;
     pending.context = context;
     pending.backup = target;
     pending.egress = writeEgress(QStringLiteral("instance-metadata"));
-    const QString summary = QStringLiteral("恢复备份：%1（%2）").arg(target.label, target.backupId);
-    return approvalRequired(pending, QStringLiteral("恢复备份"), summary, summary, QString(),
-                            QStringLiteral("恢复前会先做一份快照；来源会话已删除也能恢复。"),
+    const QString summary = QCoreApplication::translate("AgentLauncherTools", "恢复备份：%1（%2）").arg(target.label, target.backupId);
+    return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "恢复备份"), summary, summary, QString(),
+                            QCoreApplication::translate("AgentLauncherTools", "恢复前会先创建快照；来源会话已删除时也能恢复。"),
                             pending.egress);
 }
 
@@ -985,12 +1960,12 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
 
 AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("审批请求已失效。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "审批请求已失效。"));
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
         AgentToolResult result = errorResult(
-            Agent::ErrorKind::ApprovalDenied, QStringLiteral("用户拒绝了本次操作；未改动任何内容。"));
+            Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentLauncherTools", "用户已拒绝本次操作，未修改任何内容。"));
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
         return result;
     }
@@ -1000,7 +1975,14 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::SettingsWrite: {
         QJsonObject applied;
         QString problem;
-        if (!m_host->applySetting(pending.key, pending.value, &applied, &problem)) {
+        if (!pending.workspaceId.isEmpty()) {
+            AgentRepairTransactionStore transactions;
+            if (!transactions.recordSetting(pending.transactionId, pending.key, pending.oldValue,
+                                            pending.value, &problem)) {
+                return errorResult(Agent::ErrorKind::ToolError, problem);
+            }
+            applied = QJsonObject{{QStringLiteral("transaction"), true}};
+        } else if (!m_host->applySetting(pending.key, pending.value, &applied, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError, problem);
         }
         QJsonObject data{{QStringLiteral("key"), pending.key},
@@ -1009,7 +1991,7 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                          {QStringLiteral("applied"), applied},
                          {QStringLiteral("egress"), pending.egress}};
         const QString summary =
-            QStringLiteral("已写入设置 %1（旧值 %2）。")
+            QCoreApplication::translate("AgentLauncherTools", "已写入设置 %1（旧值 %2）。")
                 .arg(pending.key, pending.oldValue.toVariant().toString());
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
@@ -1020,17 +2002,62 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::ModToggle: {
         QString previous;
         QString problem;
-        if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName, pending.enable,
-                                   &previous, &problem)) {
+        /// 改完之后盘上那个文件名（模型下一次要引用它，所以**必须**报结果名而不是入参名）。
+        QString resultingName = pending.fileName;
+        if (!pending.workspaceId.isEmpty()) {
+            AgentWorkspaceStore workspaces;
+            AgentWorkspaceRecord workspace;
+            if (!workspaces.load(pending.workspaceId, &workspace, &problem)) {
+                return errorResult(Agent::ErrorKind::ToolError, problem);
+            }
+            const QString mods = workspace.rootPath + QStringLiteral("/versions/") +
+                                 workspace.versionId + QStringLiteral("/mods");
+            const QString from = mods + QLatin1Char('/') + pending.fileName;
+            previous = pending.fileName;
+            QString toName = pending.fileName;
+            if (pending.enable) {
+                // 去掉的是整个 `.disabled`（9 个字符），不是 `.jar.disabled` 的尾巴 ——
+                // 这里以前写的是 chop(5)，会把 `x.jar.disabled` 变成 `x.jar.dis`：
+                // 工具回 Ok，盘上却是一个**谁也认不出**的文件（r138 真机记录）。
+                if (toName.endsWith(QStringLiteral(".disabled"))) {
+                    toName.chop(int(qstrlen(".disabled")));
+                }
+            } else if (!toName.endsWith(QStringLiteral(".disabled"))) {
+                toName += QStringLiteral(".disabled");
+            }
+            // 换完之后必须还是个 `.jar`：这条是最后一道闸，改后缀的逻辑再歪也过不去。
+            if (!toName.endsWith(QStringLiteral(".jar"))) {
+                return errorResult(Agent::ErrorKind::ToolError,
+                                   QCoreApplication::translate(
+                                       "AgentLauncherTools",
+                                       "模组文件名异常（%1），未修改任何文件。")
+                                       .arg(toName));
+            }
+            const QString to = mods + QLatin1Char('/') + toName;
+            if (QFileInfo::exists(to) || !QFile::rename(from, to)) {
+                return errorResult(Agent::ErrorKind::ToolError,
+                                   QCoreApplication::translate("AgentLauncherTools", "工作区中的模组重命名失败。"));
+            }
+            resultingName = toName;
+        } else if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName,
+                                          pending.enable, &previous, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError, problem);
+        } else {
+            // 原实例那一侧由宿主做的重命名：结果名按"启用去掉 .disabled / 禁用加上"算一遍，
+            // 和宿主那边的判据同一套写法（`.disabled` 是 9 个字符）。
+            if (pending.enable && resultingName.endsWith(QStringLiteral(".disabled"))) {
+                resultingName.chop(int(qstrlen(".disabled")));
+            } else if (!pending.enable && !resultingName.endsWith(QStringLiteral(".disabled"))) {
+                resultingName += QStringLiteral(".disabled");
+            }
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
-        result.summary = QStringLiteral("%1：%2（原文件名 %3）")
-                             .arg(pending.enable ? QStringLiteral("已启用")
-                                                 : QStringLiteral("已停用"),
-                                  pending.fileName, previous);
-        result.data = QJsonObject{{QStringLiteral("fileName"), pending.fileName},
+        result.summary = (pending.enable
+                              ? QCoreApplication::translate("AgentLauncherTools", "已启用：%1（原文件名 %2）")
+                              : QCoreApplication::translate("AgentLauncherTools", "已禁用：%1（原文件名 %2）"))
+                             .arg(resultingName, previous);
+        result.data = QJsonObject{{QStringLiteral("fileName"), resultingName},
                                   {QStringLiteral("enabled"), pending.enable},
                                   {QStringLiteral("previous"), previous},
                                   {QStringLiteral("egress"), pending.egress}};
@@ -1045,7 +2072,7 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
-        result.summary = QStringLiteral("备份完成：%1（%2 个文件）")
+        result.summary = QCoreApplication::translate("AgentLauncherTools", "备份完成：%1（%2 个文件）")
                              .arg(backupId)
                              .arg(pending.plan.relativePaths.size());
         result.data = QJsonObject{{QStringLiteral("backupId"), backupId},
@@ -1065,13 +2092,96 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
-        result.summary = QStringLiteral("已恢复备份 %1（恢复前快照 %2）")
+        result.summary = QCoreApplication::translate("AgentLauncherTools", "已恢复备份 %1（恢复前快照 %2）")
                              .arg(pending.backup.backupId, snapshotId);
         result.data = QJsonObject{{QStringLiteral("backupId"), pending.backup.backupId},
                                   {QStringLiteral("preRestoreBackupId"), snapshotId},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }
+    case Pending::Kind::LoaderInstall: {
+        // 装一个**独立**的加载器目录：不碰任何实例的 json，所以这里不需要快照。
+        AgentToolResult out;
+        QString problem;
+        bool failed = false;
+        QString failure;
+        const bool started = m_host->installLoaderVersion(
+            pending.minecraftVersion, pending.loaderKind, pending.loaderVersion,
+            [&failed, &failure](bool ok, const QString &loaderId, const QString &message) {
+                if (!ok) {
+                    failed = true;
+                    failure = message;
+                }
+                Q_UNUSED(loaderId);
+            },
+            &problem);
+        if (!started) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               problem.isEmpty()
+                                   ? QCoreApplication::translate("AgentLauncherTools",
+                                                                 "加载器安装没能开始。")
+                                   : problem);
+        }
+        if (failed) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               failure.isEmpty()
+                                   ? QCoreApplication::translate("AgentLauncherTools",
+                                                                 "加载器安装失败。")
+                                   : failure);
+        }
+        QJsonObject status;
+        if (!m_host->loaderStatus(pending.context.instanceId, &status, nullptr)) status = {};
+        out.status = AgentToolResult::Status::Ok;
+        out.summary = QCoreApplication::translate("AgentLauncherTools",
+                                                  "已装好加载器 %1 %2；要用它请再调 loader.attach。")
+                          .arg(pending.loaderKind, pending.loaderVersion);
+        out.data = QJsonObject{
+            {QStringLiteral("loaderKind"), pending.loaderKind},
+            {QStringLiteral("loaderVersion"), pending.loaderVersion},
+            {QStringLiteral("minecraftVersion"), pending.minecraftVersion},
+            {QStringLiteral("attached"), false},
+            {QStringLiteral("nextStep"), QStringLiteral("loader.attach")},
+            {QStringLiteral("currentLoaderId"), status.value(QStringLiteral("loaderId"))}};
+        return out;
     }
-    return errorResult(Agent::ErrorKind::Internal, QStringLiteral("未知审批类型。"));
+    case Pending::Kind::LoaderAttach: {
+        AgentToolResult out;
+        QString problem;
+        if (!attachLoaderToInstance(pending, &out, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        return out;
+    }
+    case Pending::Kind::LoaderRollback: {
+        bool already = false;
+        QString problem;
+        if (!AgentLoaderTransaction::restore(pending.recordId, &already, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
+        const AgentLoaderTransaction::Record record =
+            AgentLoaderTransaction::load(pending.recordId);
+        AgentLoaderTransaction::setState(pending.recordId, QStringLiteral("rolled_back"), QString(),
+                                         nullptr);
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.summary = already
+                          ? QCoreApplication::translate("AgentLauncherTools",
+                                                        "已经恢复过了（状态一致，无需再改）。")
+                          : QCoreApplication::translate("AgentLauncherTools",
+                                                        "已恢复原加载器配置；共享文件未删除。");
+        // 回滚只恢复那一个文件；加载器目录与 libraries 一律保留（可能被别人共享）。
+        out.data = QJsonObject{
+            {QStringLiteral("success"), true},
+            {QStringLiteral("alreadyMatched"), already},
+            {QStringLiteral("restored"),
+             QJsonArray{QStringLiteral("versions/%1/%1.json").arg(record.instanceId)}},
+            {QStringLiteral("retained"),
+             QJsonArray{QStringLiteral("versions/%1/").arg(record.newLoaderId),
+                        QStringLiteral("libraries/")}},
+            {QStringLiteral("cleanupRequired"), false},
+            {QStringLiteral("recordId"), record.id}};
+        return out;
+    }
+    }
+    return errorResult(Agent::ErrorKind::Internal, QCoreApplication::translate("AgentLauncherTools", "未知审批类型。"));
 }

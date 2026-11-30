@@ -70,11 +70,14 @@
 #include <utility>
 
 class QPainter;
+class QAbstractScrollArea;
 class QAbstractSpinBox;
 class QCheckBox;
+class QLayout;
 class QPushButton;
 class QLabel;
 class QStyle;
+class QVBoxLayout;
 class QWidget;
 class QModelIndex;
 class QStyleOptionViewItem;
@@ -358,8 +361,16 @@ QColor neutralFill(const QColor &base, const QColor &ink, int percent = 29);
 /// 选中那一行往主题色混多少（百分比，见上面那段）。
 constexpr int selectionAccentPercent() { return 20; }
 
-/// 选中那一行的底。入参是**这一行自己的底色**（`option.palette.color(QPalette::Base)`）；
-/// 不传 = 白底（默认那身浅色主题上所有表的底色都是白）。
+/// 这一行自己的底色，喂给下面这几个取色函数用：**一律走它，别直接读 `color(QPalette::Base)`**。
+/// 挂了 `background: transparent` 样式表的列表，Qt 把 `Base` 设成 `NoBrush`（`QRenderRule::configurePalette`
+/// 的 embedded 分支），它的颜色是**不透明黑** —— 直接读就把浅色界面当成黑底（#143 左栏白字）。这时按全透明给。
+QColor rowBase(const QPalette &palette);
+/// 这一行在屏幕上**真正露出来**的底（不透明）：`rowBase()` 叠到页面底上；@p selected 时再把 `Highlight`（可能半透明）叠上去。
+/// 按底色重算字色对比度的地方用它（MOTD 的 `readableOn()`），别拿半透明的 `Base` 直接判明暗 —— 深色下 7% 白会被当成白底。
+QColor shownRowBase(const QPalette &palette, bool selected = false);
+
+/// 选中那一行的底。入参是**这一行自己的底色**（`rowBase(option.palette)`）；半透明 / 全透明的
+/// 先叠到页面底上再算。不传 = 白底（默认那身浅色主题上所有表的底色都是白）。
 QColor selectionFill(const QColor &base = QColor(Qt::white));
 /// 它上面那行字：主题色那一支里"白底上写字"的那一档（`AccentShade::Ink`，约 7.4:1）。
 /// 深底（深色预设）上自动换成那一支里"深底上写字"的那一档 —— 见 .cpp 里那段。
@@ -582,11 +593,12 @@ constexpr int primaryActionHeight() { return 36; }
 constexpr int primaryButtonPadX() { return 20; }
 constexpr int primaryButtonMinWidth() { return 88; }
 
-/// 一级页（管理 / 下载 / 设置 / 工具箱目录 / 工具页）标题的统一落点：
-/// 标题字左缘离内容区左边、标题行上沿离内容区上边各多远。**唯一出处**，各页的页头外边距
-/// 从这两个数推出来，换页时标题不跳。
-/// = 页面外边距（`MainWindowUI::pageMargin()` 20）+ 正文面内边距 18 / 页头上沿 2。
-constexpr int pageTitleInsetLeft() { return 38; }
+/// 整页的左右边距（第 3 档，#136）—— 覆盖层与主标签页（管理 / 下载 / 设置 / 智能体 / 工具箱）
+/// 的**唯一出处**，换页时内容不跳。右边这一个是「滑条外缘 → 窗口右缘」；不滚动的控件
+/// 要和滚动内容右缘对齐，再让出 `scrollBarGutterInset()`。
+constexpr int pageInsetLeft() { return 16; }
+constexpr int pageInsetRight() { return 12; }
+/// 一级页标题行上沿离内容区上边多远。
 constexpr int pageTitleInsetTop() { return 22; }
 
 /// 这一位是**图标按钮**（齿轮 / 底栏面板上那几颗 / 详情页顶上的 chip）：它按自己钉死的
@@ -697,6 +709,18 @@ void markColorSwatch(QPushButton *button, const QColor &color);
  */
 QPushButton *makeFoldRow(QWidget *parent, const QString &title);
 
+/// 设置卡片的半透明白底（设置行 `SettingsRow` 与「高级」卡片共用这一处数字）。
+/// `hover`：0 = 常态，1 = 悬停，中间值供悬停渐变插值。按当前深浅色取值。
+QColor groupFill(qreal hover = 0.0);
+
+/// 把 `makeFoldRow()` 做的那一行包成「高级」卡片：样式表管边框、圆角和字色，
+/// 底色（`groupFill()`，悬停 / 按下取悬停值）由这里挂的绘制钩子按当前深浅色画。
+void markFoldCard(QPushButton *button);
+
+/// 实时在变的数字（百分比、计数、字节、速度）用等宽数字（OpenType `tnum`）：
+/// 数字变了字宽不变，旁边的东西不跟着挪。在控件最后一次 setFont 之后调。
+void tabularDigits(QWidget *widget);
+
 /**
  * @brief 数字框外套一层「− 值 +」：小整数（0–5 那种）用它，大范围仍用滑块 + 小框。
  *
@@ -734,11 +758,11 @@ constexpr int sectionRadius() { return 0; }
  * 这一位有三处读者：`widgetStyleSheet()` 里那两段 QSS（竖的给 `width`、横的给 `height`）、
  * 以及验证工程（量真控件的宽度 / 量把手的左右两边是不是各留了这么宽）。
  */
-constexpr int scrollBarThickness() { return 10; }
+constexpr int scrollBarThickness() { return 6; }
 
 /// 把手离滚动条自己那条边线的距离（左右各一份，横的那一档是上下各一份）。
 /// 于是**看得见的把手宽 = `scrollBarThickness()` - 2 * 这一位**。
-constexpr int scrollBarHandleMargin() { return 2; }
+constexpr int scrollBarHandleMargin() { return 1; }
 
 /// 把手两头的圆角：**就是可见宽度的一半**，因此始终是两头圆的胶囊。
 /// 写成一算就出来的式子，免得两个数将来各自漂走（漂了只会"看着不那么圆"，不会报错）。
@@ -747,6 +771,30 @@ constexpr int scrollBarHandleRadius() { return (scrollBarThickness() - 2 * scrol
 /// 把手最短画多长。Fusion 自己也有一条（`PM_ScrollBarSliderMin`）；这一条是我们钉的，
 /// 内容长到上千行时把手不至于短成一个小点。
 constexpr int scrollBarMinHandleLength() { return 28; }
+
+/// 表单/列表内容右缘与滚动条外框左缘之间的布局间隙（第 3 档：10 px；加 1 px 把手边距 = 11 px）。
+constexpr int contentToScrollBarGap() { return 10; }
+
+/// 视口页里不滚动控件（页眉右侧按钮、搜索框、工具条、底部操作行等）需要让出的右侧总宽度：
+/// 内容间距 + 滚动条占位（10 + 6 = 16 px），使其右缘与表单页内容右缘、页眉右按钮对齐。
+constexpr int scrollBarGutterInset() { return contentToScrollBarGap() + scrollBarThickness(); }
+
+/// 把不滚动子布局的右边距设为 `scrollBarGutterInset()`（保留原有左/上/下边距）。
+void alignToScrollGutter(QLayout *layout);
+
+/// 往视口页的竖排布局里加入一个不滚动控件，右边留出 `scrollBarGutterInset()`（不改控件父对象）。
+void addScrollGutterAligned(QVBoxLayout *parent, QWidget *widget,
+                            Qt::Alignment alignment = Qt::Alignment());
+
+/// 往视口页的竖排布局里加入一个不滚动子布局，并把它的右边距对齐到 `scrollBarGutterInset()`。
+void addScrollGutterAligned(QVBoxLayout *parent, QLayout *child);
+
+/// 给视口页的主滚动控件（列表/树/多行文本框）统一挂上滚动条槽位与内容右缘留白：
+/// 1) 竖滑条常驻并用 `wtfmlIdle` 在无需滚动时隐去把手，保证切换页面或内容增减时滑条列不跳动；
+/// 2) 挂 `wtfmlScrollContentGap = contentToScrollBarGap()`，让 `DesignDefaults::RowDelegate`
+///    与表头在最右列留出 10 px（距可见把手 11 px）；
+/// 3) 对 `QPlainTextEdit` / `QTextEdit` 同步将可见输入面收在内容右缘以内、滑条留在最右列。
+void applyViewportScrollGutter(QAbstractScrollArea *view);
 
 /**
  * @brief 右边常留一条"死区"的滚动区：宽度永远是 `scrollBarThickness()` 那一格。
@@ -777,6 +825,17 @@ public:
         QScrollBar *bar = verticalScrollBar();
         connect(bar, &QScrollBar::rangeChanged, this, [this] { syncIdle(); });
         syncIdle();
+    }
+
+    /// 内容的宽度只跟视口走（横向不滚的那几处，`setWidget()` 之后调）：内容里哪怕有一段装不下，
+    /// 也只在它自己那一格里收尾，不把整栏撑宽、不压进右边竖条那一格（#178）。
+    /// 做法是内容控件水平 `Ignored`：QScrollArea 拿 `qSmartMinSize()` 定最小宽，Ignored 时为 0。
+    void followViewportWidth() {
+        if (QWidget *content = widget()) {
+            QSizePolicy policy = content->sizePolicy();
+            policy.setHorizontalPolicy(QSizePolicy::Ignored);
+            content->setSizePolicy(policy);
+        }
     }
 
 private:

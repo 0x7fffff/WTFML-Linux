@@ -11,23 +11,37 @@
 #include "AgentSettingsPage.hpp"
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
+#include "agent/AgentProviderAdapters.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/TaskDetailController.hpp"
+#include "tasks/TaskManager.hpp"
+#include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/CrashReportController.hpp"
+#include "controllers/TaskDetailController.hpp"
+#include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentModelClient.hpp"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QDialog>
+#include <QLabel>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUuid>
+
+#include <algorithm>
 
 namespace {
 
@@ -144,7 +158,7 @@ int MwAgentChecks(QApplication &app) {
     check(fake.starts == 1, "真窗口：只发一次请求");
     check(!fake.lastRequest.apiKey.isEmpty() && fake.lastRequest.apiKey == secret,
           "真窗口：请求构造时带上 key（只在内存里）");
-    check(fake.lastRequest.systemPrompt.contains(QStringLiteral("没有")),
+    check(fake.lastRequest.systemPrompt.contains(QStringLiteral("no repair transactions")),
           "真窗口：系统提示说明无工具权限");
 
     AgentSession loaded;
@@ -226,8 +240,14 @@ int MwAgentChecks(QApplication &app) {
                   return controller->loop()->state() == AgentLoop::State::Completed;
               }),
               "真窗口：审批通过后模型继续并完成");
-        check(page->findChild<AgentToolCard *>() != nullptr,
-              "真窗口：工具结果卡片存在");
+        AgentToolCard *toolCard = page->findChild<AgentToolCard *>();
+        check(toolCard != nullptr, "真窗口：工具结果卡片存在");
+        auto *toolTitle = toolCard != nullptr
+                              ? toolCard->findChild<QLabel *>(QStringLiteral("agentToolTitle"))
+                              : nullptr;
+        check(toolTitle != nullptr && toolTitle->text() == QStringLiteral("读取文本文件"),
+              "真窗口：工具卡标题用显示名（中文界面下是中文），不是线上工具名",
+              toolTitle != nullptr ? toolTitle->text() : QString());
         AgentSession readSession;
         controller->sessionStore()->load(controller->currentSessionId(), &readSession, nullptr);
         bool hasToolMessage = false;
@@ -238,6 +258,33 @@ int MwAgentChecks(QApplication &app) {
             }
         }
         check(hasToolMessage, "真窗口：工具结果进了会话正文");
+
+        // #130：智能体任务走任务中心的「取消」与「查看会话」。
+        auto *activity = window.findChild<ActivityCenterController *>();
+        auto *detail = window.findChild<TaskDetailController *>();
+        check(activity != nullptr && detail != nullptr, "#130 任务中心控制器在");
+        Tasks::TaskId agentTask = Tasks::invalidTaskId();
+        if (activity != nullptr && detail != nullptr) {
+            Agent::ToolCall backupCall;
+            backupCall.id = QStringLiteral("mw-130-a");
+            backupCall.name = QStringLiteral("backup.create");
+            controller->taskLedger()->onToolStarted(backupCall);
+            agentTask = controller->taskLedger()->standaloneTask();
+            check(activity->tasks()->snapshot(agentTask).state == Tasks::TaskState::Running,
+                  "#130 智能体备份进了任务中心");
+            detail->open(QString::number(agentTask));
+            QCoreApplication::processEvents();
+            auto *cancel = window.findChild<QPushButton *>(MainWindowUI::taskDetailCancelName());
+            check(cancel != nullptr && !cancel->isHidden(), "#130 详情页对智能体任务露「取消」");
+            if (cancel != nullptr && !cancel->isHidden()) cancel->click();
+            QCoreApplication::processEvents();
+            check(activity->tasks()->snapshot(agentTask).state == Tasks::TaskState::Cancelled &&
+                      activity->tasks()->snapshot(agentTask).detail == QStringLiteral("已在任务中心取消。"),
+                  "#130 任务中心「取消」分派到智能体，任务已取消",
+                  activity->tasks()->snapshot(agentTask).detail);
+            if (auto *close = window.findChild<QPushButton *>(MainWindowUI::taskDetailCloseName())) close->click();
+            QCoreApplication::processEvents();
+        }
 
         // 待审批时取消并删除：不执行工具，删除先取消。
         fake.toolCallNext = true;
@@ -250,6 +297,47 @@ int MwAgentChecks(QApplication &app) {
         AgentSession gone;
         check(!controller->sessionStore()->load(toDelete, &gone, nullptr),
               "真窗口：删除后会话不可读回");
+        if (activity != nullptr && detail != nullptr && agentTask != Tasks::invalidTaskId()) {
+            tabs->setCurrentIndex(0);
+            QCoreApplication::processEvents();
+            detail->open(QString::number(agentTask));
+            QCoreApplication::processEvents();
+            auto *open = window.findChild<QPushButton *>(QStringLiteral("taskDetailAgentSession"));
+            check(open != nullptr, "#130 详情页有「查看会话」");
+            g_modalTitle.clear();
+            g_modalText.clear();
+            dismissNextPrompt();
+            if (open != nullptr) open->click();
+            QCoreApplication::processEvents();
+            check(g_modalTitle == QStringLiteral("会话不存在") && g_modalText == QStringLiteral("该会话已删除。") &&
+                      tabs->currentIndex() == 0,
+                  "#130 会话已删除 → 提示「会话不存在」，不切页", g_modalTitle + QStringLiteral(" / ") + g_modalText);
+            if (auto *close = window.findChild<QPushButton *>(MainWindowUI::taskDetailCloseName())) close->click();
+            QCoreApplication::processEvents();
+
+            emit page->newSessionRequested();  // 删掉当前会话后没有会话：先开一个，任务才有会话可回
+            QCoreApplication::processEvents();
+            Agent::ToolCall verifyCall;
+            verifyCall.id = QStringLiteral("mw-130-b");
+            verifyCall.name = QStringLiteral("mods.verifyFiles");
+            controller->taskLedger()->onToolStarted(verifyCall);
+            const Tasks::TaskId live = controller->taskLedger()->standaloneTask();
+            controller->taskLedger()->onToolFinished(verifyCall, AgentToolResult{});
+            detail->open(QString::number(live));
+            QCoreApplication::processEvents();
+            if (open != nullptr) open->click();
+            QCoreApplication::processEvents();
+            check(tabs->currentIndex() == MainWindowUI::agentTabIndex() && !window.ui()->overlay()->isOpen(),
+                  "#130 会话还在 → 收起详情页并切到智能体页",
+                  QStringLiteral("tab=%1 overlay=%2 session=%3 current=%4 offered=%5")
+                      .arg(tabs->currentIndex())
+                      .arg(window.ui()->overlay()->isOpen())
+                      .arg(controller->taskLedger()->sessionFor(live), controller->currentSessionId())
+                      .arg(open != nullptr && !open->isHidden()));
+            if (window.ui()->overlay()->isOpen()) window.ui()->overlay()->dismiss();
+            tabs->setCurrentIndex(0);  // 后面几节按「从主页开始」写的
+            QCoreApplication::processEvents();
+        }
         QDir(root).removeRecursively();
     }
 
@@ -277,7 +365,7 @@ int MwAgentChecks(QApplication &app) {
               "真窗口：Stage 2 用例先建立一个会话");
         controller->chooseSkillForTest(QStringLiteral("inspection"));
         check(controller->workflow()->skill().id == QStringLiteral("inspection"),
-              "真窗口：切到实例体检模式");
+              "真窗口：切到实例诊断模式");
         check(page->findChild<QPushButton *>(QStringLiteral("agentSkill_inspection")) != nullptr,
               "真窗口：模式卡片跟着换");
         AgentSession skillSession;
@@ -330,6 +418,170 @@ int MwAgentChecks(QApplication &app) {
         check(mcpResult.status == AgentToolResult::Status::Error,
               "真窗口：未知 MCP 工具被拒");
         check(controller->mcpManager()->tools().isEmpty(), "真窗口：没有 MCP 工具时清单为空");
+    }
+
+    // 崩溃报告与游戏日志在实例目录里（游戏以 --gameDir versions/<id> 启动）。
+    {
+        const QString instanceRoot = AppPaths::versionDir(QStringLiteral("mw-stage2"));
+        QDir().mkpath(instanceRoot + QStringLiteral("/crash-reports"));
+        QDir().mkpath(instanceRoot + QStringLiteral("/logs"));
+        QFile crash(instanceRoot + QStringLiteral("/crash-reports/crash-2026-01-01_00.00.00-client.txt"));
+        check(crash.open(QIODevice::WriteOnly), "真窗口：造一份实例崩溃报告", crash.fileName());
+        crash.write("java.lang.OutOfMemoryError: Java heap space\n");
+        crash.close();
+        QFile gameLog(instanceRoot + QStringLiteral("/logs/latest.log"));
+        check(gameLog.open(QIODevice::WriteOnly), "真窗口：造一份实例 latest.log",
+              gameLog.fileName());
+        gameLog.write("[12:00:00] [main/INFO]: instance log\n");
+        gameLog.close();
+
+        Agent::ToolCall crashCall;
+        crashCall.id = QStringLiteral("mw-crash-1");
+        crashCall.name = QStringLiteral("crash.list");
+        crashCall.arguments = QJsonObject{{QStringLiteral("detail"), QStringLiteral("full")}};
+        const AgentToolResult crashList = controller->compositeEngine()->invoke(crashCall);
+        check(crashList.status == AgentToolResult::Status::ApprovalRequired,
+              "真窗口：崩溃报告文件名清单要审批");
+        const AgentToolResult crashApproved = controller->compositeEngine()->resolveApproval(
+            crashList.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(crashApproved.status == AgentToolResult::Status::Ok,
+              "真窗口：crash.list 读得到实例目录里的崩溃报告",
+              crashApproved.summary);
+        check(crashApproved.summary.contains(QStringLiteral("1 份")),
+              "真窗口：只统计到 1 份崩溃报告", crashApproved.summary);
+
+        Agent::ToolCall logCall;
+        logCall.id = QStringLiteral("mw-log-1");
+        logCall.name = QStringLiteral("logs.tail");
+        logCall.arguments = QJsonObject{{QStringLiteral("lines"), 20}};
+        const AgentToolResult logResult = controller->compositeEngine()->invoke(logCall);
+        check(logResult.status == AgentToolResult::Status::Ok,
+              "真窗口：logs.tail 读得到实例目录的 latest.log", logResult.summary);
+        check(logResult.data.value(QStringLiteral("content")).toString().contains(
+                  QStringLiteral("instance log")),
+              "真窗口：读到的是实例目录那份日志");
+
+        // Stage 5.3：崩溃快照与按行检索走真宿主、读的是实例目录里的文件。
+        Agent::ToolCall snapshotCall;
+        snapshotCall.id = QStringLiteral("mw-crash-2");
+        snapshotCall.name = QStringLiteral("diagnostics.crashSnapshot");
+        const AgentToolResult snapshot = controller->compositeEngine()->invoke(snapshotCall);
+        check(snapshot.status == AgentToolResult::Status::Ok,
+              "真窗口：crashSnapshot 读得到实例目录的崩溃报告", snapshot.summary);
+        check(snapshot.data.value(QStringLiteral("crash"))
+                  .toObject()
+                  .value(QStringLiteral("exception"))
+                  .toString() == QStringLiteral("java.lang.OutOfMemoryError"),
+              "真窗口：crashSnapshot 认出顶层异常");
+
+        Agent::ToolCall searchCall;
+        searchCall.id = QStringLiteral("mw-log-2");
+        searchCall.name = QStringLiteral("logs.search");
+        searchCall.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("instance log")}};
+        const AgentToolResult searchResult = controller->compositeEngine()->invoke(searchCall);
+        check(searchResult.status == AgentToolResult::Status::Ok,
+              "真窗口：logs.search 走真宿主", searchResult.summary);
+        check(searchResult.data.value(QStringLiteral("totalMatches")).toInt() == 1 &&
+                  searchResult.data.value(QStringLiteral("matches"))
+                          .toArray()
+                          .first()
+                          .toObject()
+                          .value(QStringLiteral("line"))
+                          .toInt() == 1,
+              "真窗口：logs.search 带正确的行号");
+
+        Agent::ToolCall rangeCall;
+        rangeCall.id = QStringLiteral("mw-log-3");
+        rangeCall.name = QStringLiteral("logs.readRange");
+        rangeCall.arguments = QJsonObject{{QStringLiteral("startLine"), 1},
+                                          {QStringLiteral("lineCount"), 5}};
+        const AgentToolResult rangeResult = controller->compositeEngine()->invoke(rangeCall);
+        check(rangeResult.status == AgentToolResult::Status::Ok,
+              "真窗口：logs.readRange 走真宿主", rangeResult.summary);
+        check(rangeResult.data.value(QStringLiteral("totalLines")).toInt() == 1,
+              "真窗口：logs.readRange 回总行数");
+
+        // Stage 5.4/5.5/5.6：自由对话的显式白名单里没有修复工具，切到修复模式才放行。
+        Agent::ToolCall installCall;
+        installCall.id = QStringLiteral("mw-mod-1");
+        installCall.name = QStringLiteral("mods.installFix");
+        installCall.arguments = QJsonObject{
+            {QStringLiteral("projectId"), QStringLiteral("proj-x")},
+            {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}};
+        const AgentToolResult installBlocked =
+            controller->compositeEngine()->invoke(installCall);
+        check(installBlocked.status == AgentToolResult::Status::Error,
+              "真窗口：自由对话不放行 mods.installFix", installBlocked.summary);
+        check(installBlocked.summary.contains(QStringLiteral("不允许")),
+              "真窗口：被拒原因写的是模式白名单", installBlocked.summary);
+
+        Agent::ToolCall bisectCall;
+        bisectCall.id = QStringLiteral("mw-mod-2");
+        bisectCall.name = QStringLiteral("mods.bisect");
+        bisectCall.arguments = QJsonObject{
+            {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}};
+        const AgentToolResult bisectBlocked =
+            controller->compositeEngine()->invoke(bisectCall);
+        check(bisectBlocked.status == AgentToolResult::Status::Error,
+              "真窗口：自由对话不放行 mods.bisect", bisectBlocked.summary);
+
+        Agent::ToolCall repairBlockedCall;
+        repairBlockedCall.id = QStringLiteral("mw-core-0");
+        repairBlockedCall.name = QStringLiteral("instance.repairCore");
+        const AgentToolResult repairBlocked =
+            controller->compositeEngine()->invoke(repairBlockedCall);
+        check(repairBlocked.status == AgentToolResult::Status::Error,
+              "真窗口：自由对话不放行 instance.repairCore", repairBlocked.summary);
+
+        // Auto-safe（S5.7）：只在修复模式可开；换模式即关。
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "真窗口：崩溃急救模式下 Auto-safe 可见");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        check(autoSafeButton != nullptr && autoSafeButton->isHidden() &&
+                  !page->autoSafeEnabled(),
+              "真窗口：回到自由对话后 Auto-safe 收起并关闭");
+
+        // 切到模组维护：修复工具才进白名单；仍要求事务工作区/审批。
+        controller->chooseSkillForTest(QStringLiteral("mods"));
+        const AgentToolResult installInMode =
+            controller->compositeEngine()->invoke(installCall);
+        check(installInMode.status == AgentToolResult::Status::Error &&
+                  !installInMode.summary.contains(QStringLiteral("不允许")),
+              "真窗口：模组维护模式放行 mods.installFix（此时缺的是已批准计划）",
+              installInMode.summary);
+        const AgentToolResult bisectInMode =
+            controller->compositeEngine()->invoke(bisectCall);
+        check(bisectInMode.status == AgentToolResult::Status::Error &&
+                  !bisectInMode.summary.contains(QStringLiteral("不允许")),
+              "真窗口：模组维护模式放行 mods.bisect（此时缺的是已批准计划）",
+              bisectInMode.summary);
+        Agent::ToolCall repairCall;
+        repairCall.id = QStringLiteral("mw-core-1");
+        repairCall.name = QStringLiteral("instance.repairCore");
+        const AgentToolResult repairResult =
+            controller->compositeEngine()->invoke(repairCall);
+        check(repairResult.status == AgentToolResult::Status::Error &&
+                  repairResult.summary.contains(QStringLiteral("计划")),
+              "真窗口：修复模式里 instance.repairCore 要先有已批准计划",
+              repairResult.summary);
+        controller->compositeEngine()->cancelPending();
+        controller->chooseSkillForTest(QStringLiteral("general"));
+
+        Agent::ToolCall fullCall;
+        fullCall.id = QStringLiteral("mw-crash-3");
+        fullCall.name = QStringLiteral("crash.readFull");
+        fullCall.arguments = QJsonObject{
+            {QStringLiteral("reportId"), QStringLiteral("crash-2026-01-01_00.00.00-client.txt")}};
+        const AgentToolResult fullResult = controller->compositeEngine()->invoke(fullCall);
+        check(fullResult.status == AgentToolResult::Status::Ok,
+              "真窗口：crash.readFull 读得到实例目录里的报告", fullResult.summary);
+        check(!fullResult.data.value(QStringLiteral("artifactId")).toString().isEmpty(),
+              "真窗口：crash.readFull 存了 artifact");
     }
 
     // Stage 3：联网与诊断命令都接上了；诊断命令默认关闭，联网工具每次都要审批。
@@ -389,6 +641,8 @@ int MwAgentChecks(QApplication &app) {
         check(plus != nullptr, "空会话：「+」钮在");
         if (list != nullptr && plus != nullptr) {
             const auto clickSession = [&](const QString &id) {
+                page->openSessionDrawer();
+                QCoreApplication::processEvents();
                 for (int i = 0; i < list->count(); ++i) {
                     QListWidgetItem *row = list->item(i);
                     if (row->data(Qt::UserRole).toString() != id) continue;
@@ -494,6 +748,220 @@ int MwAgentChecks(QApplication &app) {
             check(controller->currentSessionId() == extra.meta.id,
                   "空会话：「+」复用盘上现成的空会话", controller->currentSessionId());
         }
+    }
+
+    // #129：智能体恢复备份和「从快照恢复…」同三道闸 —— 实例正被占用时拒绝，盘上不动。
+    {
+        const QString instanceId = QStringLiteral("mw-backup-gate");
+        const QString root = AppPaths::versionDir(instanceId);
+        QDir().mkpath(root);
+        const auto writeOptions = [&root](const QByteArray &bytes) {
+            QFile file(root + QStringLiteral("/options.txt"));
+            if (file.open(QIODevice::WriteOnly)) file.write(bytes);
+        };
+        const auto readOptions = [&root] {
+            QFile file(root + QStringLiteral("/options.txt"));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        writeOptions("fov:110\n");
+        QString backupId;
+        QString problem;
+        check(AgentBackups::write(QString(AgentBackups::kTriggerCreate), instanceId,
+                                  QStringLiteral("mw-session"), QString(), QStringLiteral("options"),
+                                  {{QStringLiteral("options.txt"), QByteArray("fov:70\n")}},
+                                  &backupId, nullptr, &problem),
+              "备份闸：写一份智能体备份", problem);
+        AgentLauncherHostImpl host(&window);
+        QList<AgentHostBackupRef> refs;
+        host.backups(&refs, nullptr);
+        check(std::any_of(refs.cbegin(), refs.cend(), [&](const AgentHostBackupRef &ref) {
+                  return ref.backupId == backupId && ref.instanceId == instanceId && ref.restorable;
+              }),
+              "备份闸：宿主列出新格式备份并带上实例");
+        window.markFileOperationBusyForTest(instanceId);
+        QString snapshot;
+        const bool refused = !host.restoreBackup(QStringLiteral("mw-session"), backupId, &snapshot, &problem);
+        window.releaseFileOperationBusyForTest(instanceId);
+        check(refused && readOptions() == QByteArray("fov:110\n"),
+              "★ 备份闸：实例正被占用时拒绝还原，文件不动", problem);
+        problem.clear();
+        check(host.restoreBackup(QStringLiteral("mw-session"), backupId, &snapshot, &problem) &&
+                  readOptions() == QByteArray("fov:70\n") && !snapshot.isEmpty(),
+              "备份闸：占用解除后还原成功并留下还原前备份", problem);
+        check(!window.instanceBusyForTest(instanceId),
+              "备份闸：恢复结束后实例不再记成忙");
+        QDir(root).removeRecursively();
+    }
+
+    // 崩溃卡片「使用智能体询问」：另起一条会话、切崩溃急救、锁崩的那个实例、要求直接开工。
+    {
+        // 两张卡都是给人看的（崩溃卡片、开不开 Auto-safe 那一问）：这一节只量会话，不等鼠标。
+        QCoreApplication::instance()->setProperty("wtfml.suppressCrashDialog", true);
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const QString root = AppPaths::versionDir(QStringLiteral("mw-crash-forward"));
+        QDir().mkpath(root + QStringLiteral("/mods"));
+        AgentInstanceInfo info;
+        info.id = QStringLiteral("mw-crash-forward");
+        info.name = QStringLiteral("崩溃实例");
+        info.gameRootId = AgentInstanceLocks::gameRootId(root);
+        controller->setInstanceContextForTest(root, info);
+
+        // 先备一条聊过两句的自由对话：转发必须另起一条，不往这条里续。
+        fake.toolCallNext = false;
+        fake.toolRounds = 0;
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        controller->sendForTest(QStringLiteral("随便聊一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "崩溃转发：先备一条自由对话会话");
+        const QString chatted = controller->currentSessionId();
+
+        const int startsBefore = fake.starts;
+        controller->askAboutCrash(
+            QStringLiteral("实例：崩溃实例\n退出码：0xC0000005（内存访问冲突）"), info.id);
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "崩溃转发：假模型答完");
+        const QString forwarded = controller->currentSessionId();
+        check(fake.starts == startsBefore + 1, "崩溃转发：自动发出一次请求");
+        check(!forwarded.isEmpty() && forwarded != chatted, "崩溃转发：另起一条会话", forwarded);
+        check(controller->workflow()->skill().id == QStringLiteral("crash-rescue"),
+              "崩溃转发：自动切到崩溃急救");
+        AgentSession crashSession;
+        QString crashProblem;
+        check(controller->sessionStore()->load(forwarded, &crashSession, &crashProblem),
+              "崩溃转发：会话在盘上", crashProblem);
+        check(crashSession.meta.skill == QStringLiteral("crash-rescue"),
+              "崩溃转发：模式写进会话元数据");
+        check(crashSession.meta.instanceLock.id == info.id,
+              "崩溃转发：锁住崩的那个实例", crashSession.meta.instanceLock.id);
+        const QString asked =
+            crashSession.messages.isEmpty() ? QString() : crashSession.messages.constFirst().content;
+        check(asked.contains(QStringLiteral("直接开工")), "崩溃转发：提问要求直接开工、做完再汇报");
+        check(asked.contains(QStringLiteral("0xC0000005")), "崩溃转发：崩溃摘要带进提问", asked.left(80));
+        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Crash Rescue")),
+              "崩溃转发：这一轮的系统提示就是崩溃急救");
+        controller->chooseSkillForTest(QStringLiteral("general"));
+
+        // 任务中心那一颗「询问智能体」走的是**同一条路**：先有一笔崩溃记录（带实例与退出码），
+        // 再从任务详情那一条动作进来；会话/模式/实例的结果必须和上面一模一样。
+        auto *crashController = window.findChild<CrashReportController *>();
+        auto *detail = window.findChild<TaskDetailController *>();
+        check(crashController != nullptr && detail != nullptr,
+              "任务中心：崩溃记录与详情页控制器都已接线");
+        if (crashController != nullptr && detail != nullptr) {
+            CrashReportController::LaunchFacts facts;
+            facts.instanceId = info.id;
+            facts.instanceName = info.name;
+            facts.requiredJavaMajor = 17;
+            const Tasks::TaskId taskId = crashController->report(
+                0, int(0xC0000005), true, facts, QStringLiteral("java.lang.RuntimeException: boom"),
+                QStringLiteral("[main/ERROR]: java.lang.RuntimeException: boom"));
+            TaskCenter::Item crashItem;
+            check(window.taskCenterItemsForTest().isEmpty() ||
+                      crashController->hasRecord(taskId),
+                  "任务中心：异常退出那一条进了账本");
+            const QString beforeAsk = controller->currentSessionId();
+            const int startsBeforeAsk = fake.starts;
+            detail->action(QString::number(taskId), TaskDetailPage::Action::AskAgent);
+            // 这一颗是先收页、排到下一轮才叫智能体的（见 `TaskDetailController::action`），
+            // 所以先等“真的发出去了”，再等“答完” —— 不能只等后者，它上一轮就已经是完成态。
+            check(waitFor([&] { return fake.starts == startsBeforeAsk + 1; }),
+                  "任务中心：点「询问智能体」后自动发出一问");
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "任务中心：假模型答完");
+            const QString askedSession = controller->currentSessionId();
+            check(fake.starts == startsBeforeAsk + 1 && askedSession != beforeAsk,
+                  "任务中心：另起一条会话并发出一问", askedSession);
+            AgentSession fromTask;
+            QString fromTaskProblem;
+            check(controller->sessionStore()->load(askedSession, &fromTask, &fromTaskProblem),
+                  "任务中心：会话在盘上", fromTaskProblem);
+            check(fromTask.meta.skill == QStringLiteral("crash-rescue") &&
+                      fromTask.meta.instanceLock.id == info.id,
+                  "任务中心：同样是崩溃急救 + 锁住那个实例",
+                  fromTask.meta.skill + QStringLiteral(" / ") + fromTask.meta.instanceLock.id);
+            const QString taskPrompt =
+                fromTask.messages.isEmpty() ? QString() : fromTask.messages.constFirst().content;
+            check(taskPrompt.contains(QStringLiteral("直接开工")) &&
+                      taskPrompt.contains(QStringLiteral("0xC0000005")),
+                  "任务中心：提问同样要求直接开工并带上退出码", taskPrompt.left(80));
+            controller->chooseSkillForTest(QStringLiteral("general"));
+        }
+        QDir(root).removeRecursively();
+    }
+
+    {
+        const QString instanceId = QStringLiteral("mw-test-launch-restart");
+        const QDir instance(AppPaths::versionDir(instanceId));
+        instance.mkpath(QStringLiteral("."));
+        writeFileAt(instance.filePath(instanceId + QStringLiteral(".json")),
+                    QByteArrayLiteral("{\"id\":\"mw-test-launch-restart\",\"libraries\":[]}"));
+
+        AgentWorkspaceStore store;
+        const auto createEmptyWorkspace = [&] {
+            AgentWorkspaceRecord record;
+            record.id = AgentWorkspaceStore::newId();
+            record.sourceInstanceId = instanceId;
+            record.versionId = AgentWorkspaceStore::newVersionId(record.id);
+            record.rootPath = store.workspaceRoot(record.id);
+            QString problem;
+            check(store.create(record, &problem), "#162 创建测试工作区", problem);
+            return record.id;
+        };
+        const QString cancelledWorkspace = createEmptyWorkspace();
+        const QString replacementWorkspace = createEmptyWorkspace();
+        int cancelledCompletions = 0;
+        QList<AgentTestLaunchSummary> replacementCompletions;
+        AgentLauncherHostImpl host(&window);
+        QString problem;
+        check(host.startTestLaunch(instanceId, cancelledWorkspace, {},
+                                   [&](const AgentTestLaunchSummary &) { ++cancelledCompletions; },
+                                   &problem),
+              "#162 启动第一轮工作区准备", problem);
+        host.cancelTestLaunch();
+        check(host.startTestLaunch(instanceId, replacementWorkspace, {},
+                                   [&](const AgentTestLaunchSummary &summary) {
+                                       replacementCompletions.append(summary);
+                                   }, &problem),
+              "#162 取消后立即启动下一轮工作区准备", problem);
+
+        // 两个准备任务都结束后再处理信号，让旧回调与新回调确定会相遇。工作区缺实例时无需 Java。
+        check(QThreadPool::globalInstance()->waitForDone(QDeadlineTimer(5000)),
+              "#162 两轮工作区准备都已收尾");
+        check(waitFor([&] { return !replacementCompletions.isEmpty(); }) &&
+                  replacementCompletions.size() == 1 && cancelledCompletions == 0 &&
+                  replacementCompletions.first().workspaceId == replacementWorkspace &&
+                  !replacementCompletions.first().ok,
+              "#162 仅新测试返回自己的准备结果");
+        AgentWorkspaceRecord cancelled;
+        check(store.load(cancelledWorkspace, &cancelled, &problem) &&
+                  cancelled.status == QStringLiteral("cancelled"),
+              "#162 旧工作区保留取消状态", problem);
+    }
+
+    {
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        controller->sendForTest(QStringLiteral("检查崩溃原因"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#163 崩溃急救首轮请求完成");
+        const auto first = AgentProviderAdapters::buildRequest(
+            profile, fake.lastRequest.messages, fake.lastRequest.systemPrompt, fake.lastRequest.tools);
+
+        controller->workflow()->markFinished();
+        controller->sendForTest(QStringLiteral("继续查看修复结果"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#163 工作流阶段变化后第二轮请求完成");
+        const auto second = AgentProviderAdapters::buildRequest(
+            profile, fake.lastRequest.messages, fake.lastRequest.systemPrompt, fake.lastRequest.tools);
+        const auto firstMessages = first.value(QStringLiteral("messages")).toArray();
+        const auto secondMessages = second.value(QStringLiteral("messages")).toArray();
+        check(!firstMessages.isEmpty() && secondMessages.size() > firstMessages.size() &&
+                  std::equal(firstMessages.cbegin(), firstMessages.cend(), secondMessages.cbegin()) &&
+                  first.value(QStringLiteral("tools")) == second.value(QStringLiteral("tools")),
+              "#163 工作流变化后，相邻请求的已有消息和工具定义保持稳定");
+        const auto last = secondMessages.at(secondMessages.size() - 1).toObject()
+                              .value(QStringLiteral("content")).toString();
+        check(last.contains(QStringLiteral("\"stage\":\"report\"")),
+              "#163 新消息携带本轮工作流阶段", last);
     }
 
     controller->shutdown();

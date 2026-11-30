@@ -118,6 +118,7 @@ try {
     $ctest = (Get-Command ctest -ErrorAction Stop).Source
     . (Join-Path $PSScriptRoot 'test-impact.ps1')
     . (Join-Path $PSScriptRoot 'test-build-plan.ps1')
+    . (Join-Path $PSScriptRoot 'qt-layout.ps1')
     $explicitModules = -not [string]::IsNullOrWhiteSpace($Modules)
     $impact = $null
     if ($Suite -eq 'affected' -and -not $explicitModules) {
@@ -164,9 +165,21 @@ try {
     if (-not $NoBuild -and -not $ListOnly) {
         $compact = Get-CompactTestRunnerMode $RunnerMode $Suite ($moduleTests.Count -gt 0)
         $runnerOption = "-DWTFML_COMPACT_TEST_RUNNERS=$compact"
-        Get-Process WTFMinecraftLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
         if (-not (Test-Path -LiteralPath (Join-Path $build 'CMakeCache.txt'))) {
-            Invoke-Stage 'configure' $cmake @('--preset', $ConfigurePreset, '-B', $build, $runnerOption) $BuildTimeoutSeconds
+            # 本机那三套预设里写的是其中一种 Qt 布局（D:/Qt）；另一台机器是 D:/Qt/Qt。
+            # 新建的工作树 / 删掉重建的构建目录走到这里时，编译器和 Qt 前缀都不在预设写的
+            # 位置上，所以在命令行上把现探到的路径显式传进去（-D 优先于 preset 的 cacheVariables）。
+            # CI 用 ci-verification（工具链取自 PATH），不参与探测。
+            $configureArgs = @('--preset', $ConfigurePreset, '-B', $build, $runnerOption)
+            if ($ConfigurePreset -in @('verification', 'dev-debug', 'release')) {
+                $qt = Get-WtfmlQtLayout
+                Write-Host "Qt 根：$($qt.Root)"
+                $configureArgs += (Get-WtfmlQtConfigureArgs $qt)
+                # 跑测试也要 Qt 的 DLL 和插件：把它们前置进本进程的 PATH（子进程继承）。
+                $env:PATH = (@($qt.QtBin, $qt.MinGwBin, $env:PATH) -join ';')
+                if (-not $env:QT_PLUGIN_PATH) { $env:QT_PLUGIN_PATH = $qt.Plugins }
+            }
+            Invoke-Stage 'configure' $cmake $configureArgs $BuildTimeoutSeconds
         }
         # CTest is the source of truth for selection, including future registered tests.
         Invoke-Stage 'refresh-test-graph' $cmake @('-S', $repo, '-B', $build, $runnerOption) $BuildTimeoutSeconds
@@ -183,6 +196,17 @@ try {
             $null = $targetList.Add('WTFMLNetworkDiag')
         }
         $targets = @($targetList | Sort-Object)
+        if ('WTFMinecraftLauncher' -in $targets) {
+            # 链接时 exe 不能被占用，但只认本构建目录里的进程：别的工作树、用户自己开着的启动器都不动。
+            # 主仓库的构建目录是日常在用的那份，也不停，直接报错让人先关。
+            $buildPrefix = $build.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            $running = @(Get-Process WTFMinecraftLauncher -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -and $_.Path.StartsWith($buildPrefix, [StringComparison]::OrdinalIgnoreCase) })
+            if ($running.Count -gt 0 -and (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) {
+                throw "主仓库构建目录里的启动器正在运行（PID $($running.Id -join ', ')），请先关闭再编译。"
+            }
+            $running | Stop-Process -Force
+        }
         foreach ($runtime in @(Get-TestRuntimeTargets $targets)) {
             Invoke-Stage "build-$runtime" $cmake @('--build', $build, '--target', $runtime, '--parallel', "$BuildJobs") $BuildTimeoutSeconds
         }

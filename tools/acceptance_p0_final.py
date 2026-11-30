@@ -24,10 +24,23 @@ def main():
     report.mkdir(exist_ok=False)
     deadline = time.monotonic()+args.timeout
     env = dict(os.environ)
-    env['PATH'] = ';'.join(('D:/Qt/Qt/Tools/CMake_64/bin', 'D:/Qt/Qt/Tools/mingw1310_64/bin',
-                           'D:/Qt/Qt/6.10.1/mingw_64/bin', env.get('PATH','')))
+    # Qt 安装根：WTFML_QT_ROOT 优先，否则按 D:/Qt、D:/Qt/Qt 的顺序选第一个齐的。
+    # 规则与 tools/qt-layout.ps1 同一份（两台开发机的布局不同）。
+    explicit = os.environ.get('WTFML_QT_ROOT', '').strip()
+    candidates = [explicit] if explicit else ['D:/Qt', 'D:/Qt/Qt']
+    def complete(root):
+        base = Path(root)
+        return ((base/'Tools/mingw1310_64/bin/g++.exe').is_file()
+                and (base/'6.10.1/mingw_64/lib/cmake/Qt6/Qt6Config.cmake').is_file())
+    qt_root = next((Path(c) for c in candidates if complete(c)), None)
+    if qt_root is None:
+        raise SystemExit('找不到 Qt 安装：试过 ' + ' / '.join(candidates)
+                         + "。用环境变量 WTFML_QT_ROOT 指到 Qt 的安装根。")
+    env['PATH'] = ';'.join((str(qt_root/'Tools/CMake_64/bin'),
+                           str(qt_root/'Tools/mingw1310_64/bin'),
+                           str(qt_root/'6.10.1/mingw_64/bin'), env.get('PATH','')))
     exe = 'build/verification-mingw13/tests/verify_instances.exe'
-    qt = 'D:/Qt/Qt/6.10.1/mingw_64/bin'
+    qt = str(qt_root/'6.10.1/mingw_64/bin')
     python = os.sys.executable
     stages, evidence = [], []
     def stage(name, command, limit):

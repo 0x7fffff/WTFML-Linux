@@ -128,8 +128,8 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             QApplication::processEvents();
         };
         check(loaderTree != nullptr && rows.size() == names.size() &&
-                  loaderTree->topLevelItemCount() == names.size() + 1,
-              "加载器那棵树按 objectName 找得回来：四个加载器 + 「不装」+ 一条预设行",
+                  loaderTree->topLevelItemCount() == names.size() + 2,
+              "加载器那棵树按 objectName 找得回来：五个加载器 + 「不装」+ 一条预设行 + 一条 Fabric API 行",
               QString("树 %1，条目 %2/%3")
                   .arg(loaderTree != nullptr ? QStringLiteral("有") : QStringLiteral("没有"))
                   .arg(rows.size())
@@ -267,9 +267,10 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                         }
                     }
                 }
+                // 树上排在它前面的还有一条「Fabric API」行（#167，紧贴 Fabric），所以是 +1。
                 check(presetRow != nullptr && loaderTree != nullptr &&
                           loaderTree->indexOfTopLevelItem(presetRow) ==
-                              MainWindowUI::modLoaderNoneIndex(),
+                              MainWindowUI::modLoaderNoneIndex() + 1,
                       "★ 加载器树上多了一条「预设」行，就排在「不装（纯原版）」前面"
                       "（P1：OptiFine 下预设行）",
                       QString::number(presetRow != nullptr && loaderTree != nullptr
@@ -806,7 +807,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                                           Q_ARG(bool, false),
                                           Q_ARG(LoaderMeta::LoaderVersionList,
                                                 LoaderMeta::LoaderVersionList()),
-                                          Q_ARG(QString, QStringLiteral("网络不通")));
+                                          Q_ARG(QString, QStringLiteral("网络不可达")));
                 QApplication::processEvents();
                 check(failedRow->childCount() == 3 &&
                           childText(failedRow, 0) == MainWindowUI::loaderVersionLatestText() &&
@@ -1047,7 +1048,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                 dismissNextPrompt();
                 installBtn->click();
                 QApplication::processEvents();
-                check(g_modalTitle == QStringLiteral("Java 版本不够"),
+                check(g_modalTitle == QStringLiteral("Java 版本过低"),
                       "点「安装」弹的是「Java 版本不够」",
                       g_modalTitle + QStringLiteral(" / ") + g_modalText);
                 check(g_modalWasWarning, "它是警告框（这是一条错误，不是「还没做」那种提示）");
@@ -1069,7 +1070,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                           QString::number(countOccurrences(messagesSnapshot(),
                                                            QStringLiteral("开始安装"))));
                 check(countOccurrences(messagesSnapshot(),
-                                       QStringLiteral("这个版本要的 Java 拿不到")) >= 1,
+                                       QStringLiteral("无法获取此版本所需的 Java")) >= 1,
                       "日志里也留了一句");
 
                 // 收拾：翻回「自动」那一档。**路径本身清不掉**（产品有意不让"自动"这一档

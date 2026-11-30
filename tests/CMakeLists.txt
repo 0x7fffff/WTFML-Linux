@@ -133,10 +133,35 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLoop.hpp
     ${REPO_ROOT}/src/agent/AgentSkill.cpp
     ${REPO_ROOT}/src/agent/AgentSkill.hpp
+    ${REPO_ROOT}/src/agent/AgentPromptLibrary.cpp
+    ${REPO_ROOT}/src/agent/AgentPromptLibrary.hpp
+    ${REPO_ROOT}/src/agent/AgentWorkspaceStore.cpp
+    ${REPO_ROOT}/src/agent/AgentWorkspaceStore.hpp
+    ${REPO_ROOT}/src/agent/AgentLaunchHost.hpp
+    ${REPO_ROOT}/src/agent/AgentTestLaunch.cpp
+    ${REPO_ROOT}/src/agent/AgentTestLaunch.hpp
+    ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentRepairHost.hpp
+    ${REPO_ROOT}/src/agent/AgentRepairTransaction.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairTransaction.hpp
+    ${REPO_ROOT}/src/agent/AgentRepairToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentRepairCases.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairCases.hpp
+    ${REPO_ROOT}/assets/agent/agent.qrc
     ${REPO_ROOT}/src/agent/AgentWinPath.cpp
     ${REPO_ROOT}/src/agent/AgentWinPath.hpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.hpp
+    ${REPO_ROOT}/src/agent/AgentExecutionController.cpp
+    ${REPO_ROOT}/src/agent/AgentExecutionController.hpp
+    ${REPO_ROOT}/src/agent/AgentFabricResolution.cpp
+    ${REPO_ROOT}/src/agent/AgentFabricResolution.hpp
+    ${REPO_ROOT}/src/agent/AgentLoaderTransaction.cpp
+    ${REPO_ROOT}/src/agent/AgentLoaderTransaction.hpp
+    ${REPO_ROOT}/src/agent/AgentModGraph.cpp
+    ${REPO_ROOT}/src/agent/AgentModGraph.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
@@ -157,6 +182,7 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherTools.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
+    ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.hpp
@@ -174,6 +200,25 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/McpManager.hpp
     ${REPO_ROOT}/src/agent/AgentMcpToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentMcpToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentInstancePaths.cpp
+    ${REPO_ROOT}/src/agent/AgentInstancePaths.hpp
+    ${REPO_ROOT}/src/agent/AgentKnowledgeRules.cpp
+    ${REPO_ROOT}/src/agent/AgentKnowledgeRules.hpp
+    ${REPO_ROOT}/src/agent/AgentLogIndex.cpp
+    ${REPO_ROOT}/src/agent/AgentLogIndex.hpp
+    ${REPO_ROOT}/src/agent/AgentCrashSnapshot.cpp
+    ${REPO_ROOT}/src/agent/AgentCrashSnapshot.hpp
+    ${REPO_ROOT}/src/agent/AgentMixinOwnership.cpp
+    ${REPO_ROOT}/src/agent/AgentMixinOwnership.hpp
+    ${REPO_ROOT}/src/agent/AgentAutoSafe.cpp
+    ${REPO_ROOT}/src/agent/AgentAutoSafe.hpp
+    ${REPO_ROOT}/src/agent/AgentModBisect.cpp
+    ${REPO_ROOT}/src/agent/AgentModBisect.hpp
+    ${REPO_ROOT}/src/agent/AgentModCompat.cpp
+    ${REPO_ROOT}/src/agent/AgentModCompat.hpp
+    ${REPO_ROOT}/src/agent/AgentModHost.hpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentWebTransport.hpp
@@ -378,6 +423,8 @@ set(PROJECT_SOURCES
     # 自己摆一份源实例（存档 / 模组 / 日志），逐条念兼容结论、默认勾选与"只增不删"。
     ${REPO_ROOT}/src/operations/TransferPlanner.cpp
     ${REPO_ROOT}/src/operations/TransferPlanner.hpp
+    ${REPO_ROOT}/src/operations/ModDeclarations.cpp
+    ${REPO_ROOT}/src/operations/ModDeclarations.hpp
     # 迁移式升级的九类选择：稳定键 / 默认值 / 指纹 / 依赖提示（纯逻辑，UP 段直接钉）。
     ${REPO_ROOT}/src/operations/UpgradeSelection.cpp
     ${REPO_ROOT}/src/operations/UpgradePageState.cpp
@@ -535,7 +582,10 @@ endif()
 # **它只依赖 ResourceCatalog**（不含 QNetwork 那一套），所以放在这里不会把网络拖进来。
 if(EXISTS ${REPO_ROOT}/src/download/ModDependencies.cpp)
     list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/download/ModDependencies.cpp
-                                ${REPO_ROOT}/src/download/ModDependencies.hpp)
+                                ${REPO_ROOT}/src/download/ModDependencies.hpp
+                                # Fabric API 那几个纯函数（#167，verify_install 的 FA 节）。
+                                ${REPO_ROOT}/src/download/FabricApi.cpp
+                                ${REPO_ROOT}/src/download/FabricApi.hpp)
 endif()
 
 # ResourceStore 是"下载页取数 + 图标缓存"那一层。这里**只链、不构造**：它一构造就建
@@ -715,16 +765,8 @@ set_tests_properties(wtfml.core PROPERTIES
 
 # Windows resolves libstdc++ from PATH.  Developers often have another MinGW
 # installed globally; loading that runtime beside a Qt built with MinGW 13 can
-# crash before a test reaches main().  Prepend the runtime that belongs to the
-# compiler CMake actually selected, and the directory containing Qt6Core.dll.
-get_filename_component(WTFML_TEST_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
-get_target_property(WTFML_TEST_QT_CORE Qt6::Core IMPORTED_LOCATION_RELEASE)
-if(NOT WTFML_TEST_QT_CORE)
-    get_target_property(WTFML_TEST_QT_CORE Qt6::Core IMPORTED_LOCATION)
-endif()
-get_filename_component(WTFML_TEST_QT_BIN "${WTFML_TEST_QT_CORE}" DIRECTORY)
-set(WTFML_TEST_PATH "${WTFML_TEST_COMPILER_BIN};${WTFML_TEST_QT_BIN};$ENV{PATH}")
-string(REPLACE ";" "\\;" WTFML_TEST_PATH "${WTFML_TEST_PATH}")
+# crash before a test reaches main().  The top-level CMakeLists computes the
+# same PATH for this directory and tools/network_diag.
 set_property(TEST wtfml.core wtfml.core-bootstrap APPEND PROPERTY
     ENVIRONMENT "PATH=${WTFML_TEST_PATH}"
 )

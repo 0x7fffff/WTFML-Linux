@@ -179,6 +179,11 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.cpp
     ${REPO_ROOT}/src/controllers/AgentController.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
+    ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.cpp
+    ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.hpp
+    ${REPO_ROOT}/src/controllers/AgentRepairRunner.cpp
+    ${REPO_ROOT}/src/controllers/AgentRepairRunner.hpp
     ${REPO_ROOT}/src/controllers/PlayerSkinController.cpp
     # 「上一次启动」那本账的驱动层（同上）：少了这一个文件会在链接那一步报一串
     # `LaunchHistoryController::…` 的 undefined reference（它调的 ServerListFile / NbtUtil
@@ -301,6 +306,8 @@ set(SOURCE_FILES
     # 前置模组 / 更新检测那两套判据：MainWindow.cpp 直接调它们。少了这一个
     # 文件，链接期报的是一串 `ModDependencies::…` 的 undefined reference。
     ${REPO_ROOT}/src/download/ModDependencies.cpp
+    # 安装页「Fabric API」那一行（#167）：InstallPageController 直接调它。
+    ${REPO_ROOT}/src/download/FabricApi.cpp
     # ResourceStore 现在按内容解图（webp 走系统 WIC），所以也链它 —— 这里正是
     # icon-live 那条真网络探针要验的那条路（见 main.cpp）。
     ${REPO_ROOT}/src/util/ImageDecode.cpp
@@ -326,6 +333,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/DirectDownloadController.cpp
     ${REPO_ROOT}/src/controllers/DirectDownloadRecovery.cpp
     ${REPO_ROOT}/src/controllers/DownloadBatchController.cpp
+    ${REPO_ROOT}/src/controllers/DownloadQueueController.cpp
     ${REPO_ROOT}/src/controllers/DownloadInstallContinuation.cpp
     ${REPO_ROOT}/src/controllers/ToolboxController.hpp
     ${REPO_ROOT}/ui/ToolboxPage.cpp
@@ -407,6 +415,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/PresetEditorPage.cpp
     ${REPO_ROOT}/ui/PresetManagePage.cpp
     ${REPO_ROOT}/ui/PresetModEditor.cpp
+    ${REPO_ROOT}/ui/PresetInstancePicker.cpp
     ${REPO_ROOT}/ui/PresetOptionsEditor.cpp
     # 安装页「预设」那一行点开的紧凑弹窗：MainWindow.cpp 直接 new 它。
     ${REPO_ROOT}/ui/PresetInstallPicker.cpp
@@ -424,6 +433,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/InstanceGroupDelegate.cpp
     ${REPO_ROOT}/ui/OverlayHost.cpp
     ${REPO_ROOT}/ui/InlineMessage.cpp
+    ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
     ${REPO_ROOT}/ui/SkinViewer.cpp
     # 顶上那条自己画的标题栏 + 外框挂件：
     # MainWindowUI.cpp 直接 new 它们两个，少了这两行会在链接那一步报
@@ -534,6 +544,10 @@ endif()
 add_library(wtfml_mw_runtime STATIC ${SOURCE_FILES})
 add_executable(wtfml_desktop_acceptance EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/acceptance/desktop/desktop_acceptance.cpp)
 target_link_libraries(wtfml_desktop_acceptance PRIVATE wtfml_mw_runtime wtfml_core_runtime Qt6::Network)
+# 英文样张（WTFML_SHOT_LANG=en）要用产品同一份 .qm。
+if(COMMAND wtfml_embed_translations)
+    wtfml_embed_translations(wtfml_desktop_acceptance)
+endif()
 add_executable(wtfml_server_boundary EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/acceptance/server_boundary/main.cpp)
 target_sources(wtfml_server_boundary PRIVATE ${REPO_ROOT}/tests/acceptance/server_boundary/ui.cpp)
 target_link_libraries(wtfml_server_boundary PRIVATE wtfml_mw_runtime wtfml_core_runtime Qt6::Network)

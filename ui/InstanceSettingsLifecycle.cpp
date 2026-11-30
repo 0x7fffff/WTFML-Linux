@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include "ResourcePackPage.hpp"
 #include "WheelSafeComboBox.hpp"
+#include "MainWindowUI.hpp"
 
 #include "Animations.hpp"
 #include "Theme.hpp"   // 浮层的底色（Theme::Part::Panel）
@@ -28,6 +29,7 @@
 #include <QMimeData>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include "FlowLayout.hpp"
 #include <QHeaderView>
 #include <QIcon>
 #include <QItemSelectionModel>
@@ -60,6 +62,12 @@
 #include <QSet>
 #include <QImageReader>
 #include <QVBoxLayout>
+#include <QAbstractTextDocumentLayout>
+#include <QResizeEvent>
+#include <QShowEvent>
+#include <QTextBlock>
+#include <QWheelEvent>
+#include <QtMath>
 #include <memory>
 #include <utility>
 #include <algorithm>
@@ -144,6 +152,98 @@ bool lifecycleBatchEnabled(const QString &key) {
     return lifecycleBatchAnyFile(key) || !lifecycleBatchSuffixes(key).isEmpty();
 }
 
+/// 随文本内容自动撑高、关掉内部竖滑条的只读文本框（实例迁移计划用，避免与外层表单双滑条）。
+class AutoHeightPlainTextEdit final : public QPlainTextEdit {
+public:
+    explicit AutoHeightPlainTextEdit(QWidget *parent = nullptr) : QPlainTextEdit(parent) {
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(this, &QPlainTextEdit::textChanged, this, [this] { syncHeight(); });
+        if (auto *docLayout = document() ? document()->documentLayout() : nullptr) {
+            connect(docLayout, &QAbstractTextDocumentLayout::documentSizeChanged, this,
+                    [this](const QSizeF &) { syncHeight(); });
+        }
+        syncHeight();
+    }
+
+    void syncHeight() {
+        QTextDocument *doc = document();
+        qreal textHeight = 0.0;
+        if (doc != nullptr) {
+            for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+                const QRectF geom = blockBoundingGeometry(block);
+                textHeight += geom.height() > 0.0 ? geom.height()
+                                                  : qreal(qMax(1, fontMetrics().lineSpacing()));
+            }
+        }
+        if (textHeight <= 0.0) {
+            textHeight = qreal(qMax(1, fontMetrics().lineSpacing()));
+        }
+        const int docMargin = doc != nullptr ? qCeil(doc->documentMargin() * 2.0) : 0;
+        const QMargins margins = contentsMargins();
+        const int chrome = qMax(margins.top() + margins.bottom(),
+                                rect().height() - contentsRect().height());
+        const int target = qCeil(textHeight) + docMargin + chrome;
+        if (minimumHeight() != target || maximumHeight() != target) {
+            setFixedHeight(target);
+            updateGeometry();
+        }
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QPlainTextEdit::resizeEvent(event);
+        syncHeight();
+    }
+
+    void showEvent(QShowEvent *event) override {
+        QPlainTextEdit::showEvent(event);
+        syncHeight();
+    }
+
+    void wheelEvent(QWheelEvent *event) override {
+        event->ignore();
+    }
+};
+
+/// 随条目数自动撑高、关掉内部竖滑条的列表（实例迁移勾选项用，避免与外层表单双滑条）。
+class AutoHeightListWidget final : public QListWidget {
+public:
+    explicit AutoHeightListWidget(QWidget *parent = nullptr) : QListWidget(parent) {
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        syncHeight();
+    }
+
+    void syncHeight() {
+        int rowsHeight = 0;
+        const int fallbackRow = fontMetrics().height() + 10;
+        for (int i = 0; i < count(); ++i) {
+            const int h = sizeHintForRow(i);
+            rowsHeight += h > 0 ? h : fallbackRow;
+        }
+        const QMargins margins = contentsMargins();
+        const int target = rowsHeight + 2 * frameWidth() + margins.top() + margins.bottom()
+                           + (count() > 0 ? 4 : 0);
+        if (minimumHeight() != target || maximumHeight() != target) {
+            setFixedHeight(target);
+            updateGeometry();
+        }
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override {
+        QListWidget::showEvent(event);
+        syncHeight();
+    }
+
+    void wheelEvent(QWheelEvent *event) override {
+        event->ignore();
+    }
+};
+
 /// 单击后底下那一格要不要摆信息（只在恰好选中一行时）。
 bool lifecycleInfoBySelection(const QString &key) {
     return key == QStringLiteral("replay") || key == QStringLiteral("structure")
@@ -181,7 +281,11 @@ void InstanceSettingsDialog::addLifecycleBatchActions(const QString &key, QListW
     Theme::markButton(remove, Theme::ButtonKind::Danger);
     auto *count = new QLabel(toolbar);
     rows->addWidget(count, 0, 3);
-    layout->addWidget(toolbar);
+    if (qobject_cast<InstanceFilesPage *>(layout->parentWidget()) != nullptr) {
+        layout->addWidget(toolbar);
+    } else {
+        Theme::addScrollGutterAligned(layout, toolbar);
+    }
 
     if (lifecycleBatchWorlds(key)) {
         move->hide();
@@ -286,7 +390,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
         ensurePage(overviewCategoryKey());  // 快照 / 复制 / 导出 / 删除那四颗都在概览上
     }
     {
-        QWidget *page = addPage(key);
+        const bool scrollFormPage = key == QStringLiteral("operationsmenu")
+                                    || key == QStringLiteral("migration")
+                                    || key == QStringLiteral("upgrade");
+        QWidget *page = scrollFormPage ? addPage(key) : addViewportPage(key);
         auto *layout = page != nullptr ? qobject_cast<QVBoxLayout *>(page->layout()) : nullptr;
         if (layout == nullptr) {
             return;
@@ -299,22 +406,27 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             // 这几页的内容已经并进去了（见上面那句），只留一个空壳占位。
             return;
         }
+        const auto addStaticWidget = [layout, scrollFormPage](QWidget *widget,
+                                                              Qt::Alignment alignment = Qt::Alignment()) {
+            if (scrollFormPage) layout->addWidget(widget, 0, alignment);
+            else Theme::addScrollGutterAligned(layout, widget, alignment);
+        };
         auto *title = new QLabel(pageText(key), page);
         QFont font = title->font();
         font.setBold(true);
         font = Theme::textFont(font, Theme::TextRole::Heading);
         title->setFont(font);
-        layout->addWidget(title);
-        const auto hint = [layout, page](const QString &text) {
+        addStaticWidget(title);
+        const auto hint = [addStaticWidget, page](const QString &text) {
             auto *label = new QLabel(text, page);
             label->setWordWrap(true);
-            layout->addWidget(label);
+            addStaticWidget(label);
         };
-        const auto action = [layout, page, this](const QString &text, const std::function<void()> &callback) {
+        const auto action = [addStaticWidget, page, this](const QString &text, const std::function<void()> &callback) {
             auto *button = new QPushButton(text, page);
             Theme::markButton(button, Theme::ButtonKind::Neutral);
             connect(button, &QPushButton::clicked, this, callback);
-            layout->addWidget(button, 0, Qt::AlignLeft);
+            addStaticWidget(button, Qt::AlignLeft);
             return button;
         };
         int commandWidth = 160;
@@ -324,17 +436,13 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             if (auto *button = findChild<QPushButton *>(name))
                 commandWidth = qMax(commandWidth, button->fontMetrics().horizontalAdvance(button->text()) + 32);
         }
-        const auto buttonRow = [page, layout, commandWidth](const QList<QPushButton *> &buttons) {
+        const auto buttonRow = [page, addStaticWidget, commandWidth](const QList<QPushButton *> &buttons) {
             auto *rowHost = new QWidget(page);
             rowHost->setObjectName(QStringLiteral("instanceMaintenanceActionRow"));
-            auto *row = new QHBoxLayout(rowHost);
-            row->setContentsMargins(0, 0, 0, 0);
-            row->setSpacing(8);
-            layout->addWidget(rowHost);
-            // 宽够时每颗都是 commandWidth；900 宽窗口里三颗排不下（r133 第 6 项），就一起等宽缩到字宽 + 24。
-            int count = 0;
-            for (auto *button : buttons) count += button != nullptr;
-            rowHost->setMaximumWidth(count * commandWidth + qMax(0, count - 1) * row->spacing());
+            // 每颗都是 commandWidth，排不下就折行（缩窄会裁掉英文长标签）。
+            auto *row = new FlowLayout(8, 8);
+            rowHost->setLayout(row);
+            addStaticWidget(rowHost);
             for (auto *button : buttons) {
                 if (!button) continue;
                 if (auto *previous = button->parentWidget(); previous && previous != page && previous != rowHost)
@@ -346,11 +454,9 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                     button->setToolTip(restoreSnapshotTooltip() + QLatin1Char('\n') + restoreSnapshotHint());
                 if (button->property("wtfmlButtonKind").toString().isEmpty())
                     Theme::markButton(button, Theme::ButtonKind::Neutral);
-                button->setFixedHeight(actionButtonHeight());
-                button->setMinimumWidth(button->fontMetrics().horizontalAdvance(button->text()) + 24);
-                button->setMaximumWidth(commandWidth);
-                button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // Ignored：按 stretch 等分，不看各自字宽
-                row->addWidget(button, 1);
+                button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+                button->setFixedSize(commandWidth, actionButtonHeight());
+                row->addWidget(button);
                 button->show();
             }
         };
@@ -412,10 +518,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             search->setObjectName(QStringLiteral("instanceLifecycleSearch_%1").arg(key));
             search->setPlaceholderText(tr("搜索文件名或路径（空格分隔多个关键词）"));
             search->setClearButtonEnabled(true);
-            layout->addWidget(search);
+            addStaticWidget(search);
             auto *result = new QLabel(page);
             result->setObjectName(QStringLiteral("instanceLifecycleResult_%1").arg(key));
-            layout->addWidget(result);
+            addStaticWidget(result);
             auto *list = new LifecycleFileList(page);
             // 行高一致（每行都是"文件名 + 换行 + 时间 / 大小"两行字，截图那一页还都带同一尺寸的图标）
             // ⇒ 让控件别再一行一问样式和字形：设计盘点里「日志」页那 97 ms 的重画全花在
@@ -438,6 +544,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 list->setMinimumHeight(96);
                 list->setCompactHeight(112);
             }
+            Theme::applyViewportScrollGutter(list);
             layout->addWidget(list, 1);
             m_lifecycleLists.insert(key, list);
             if (key == QStringLiteral("replay") || key == QStringLiteral("structure")
@@ -453,7 +560,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                                      infoPalette.color(QPalette::PlaceholderText));
                 info->setPalette(infoPalette);
                 info->setVisible(false);
-                layout->addWidget(info);
+                addStaticWidget(info);
                 m_lifecycleInfo.insert(key, info);
                 auto *timer = new QTimer(info);
                 timer->setSingleShot(true);
@@ -490,10 +597,11 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
         if (key == QStringLiteral("worldbackup")) {
             action(tr("返回存档"), [this]() { showPage(QStringLiteral("save")); })
                 ->setObjectName(QStringLiteral("instanceWorldBackupBack"));
-            hint(tr("备份只覆盖选中的世界。"));
+            hint(tr("仅备份所选世界。"));
             auto *list = new QListWidget(page);
             list->setObjectName(QStringLiteral("instanceWorldBackupList"));
             m_lifecycleLists.insert(key, list);
+            Theme::applyViewportScrollGutter(list);
             layout->addWidget(list, 1);
             action(tr("刷新世界列表"), [this, key]() { refreshLifecycleFiles(key); });
             action(tr("创建世界备份"), [this, list]() {
@@ -519,6 +627,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             m_diagnosisReport->setReadOnly(true);
             m_diagnosisReport->setPlainText(diagnosisPendingText());
             m_diagnosisReport->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+            Theme::applyViewportScrollGutter(m_diagnosisReport);
             layout->addWidget(m_diagnosisReport, 1);
         } else if (key == QStringLiteral("migration") || key == QStringLiteral("upgrade")) {
             // 「迁移」和「升级」共用一套控件：目标 → 计划正文 → 可勾选的范围表 → 动手那一颗。
@@ -533,7 +642,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 context->setWordWrap(true);
                 context->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 layout->addWidget(context);
-                hint(tr("原地更新会先创建完整快照，确认后才开始。"));
+                hint(tr("原地更新将先创建完整快照，确认后开始。"));
             } else {
                 hint(tr("仅增量复制文件，不覆盖同名项；请确保双方游戏均已退出。"));
             }
@@ -567,20 +676,24 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             }
 
             // 计划正文：只读、可选中复制（用户想把这份范围说明贴到别处就用得上）。
-            auto *plan = new QPlainTextEdit(page);
+            // 迁移页走随内容撑高、无内部滑条的文本框，由外层 instanceSettingsScroll-migration 统一滚动。
+            QPlainTextEdit *plan = upgrade ? new QPlainTextEdit(page)
+                                           : static_cast<QPlainTextEdit *>(new AutoHeightPlainTextEdit(page));
             plan->setObjectName(transferPlanTextName(key));
             plan->setReadOnly(true);
             plan->setPlainText(tr("正在准备计划…"));
             plan->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-            layout->addWidget(plan, 2);
+            layout->addWidget(plan, upgrade ? 2 : 0);
             m_transferPlans.insert(key, plan);
 
             // 可勾选的范围表。**只让勾选框可用、不让整行被选中**：点行 = 勾/取消勾，
             // 不会出现"选中了一条但没勾上"那种两套状态。
-            auto *items = new QListWidget(page);
+            QListWidget *items = upgrade ? new QListWidget(page)
+                                         : static_cast<QListWidget *>(new AutoHeightListWidget(page));
             items->setObjectName(transferItemsListName(key));
             items->setSelectionMode(QAbstractItemView::NoSelection);
-            layout->addWidget(items, 3);
+            items->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // 窄栏里长项省略号收尾，不出横向滚动条
+            layout->addWidget(items, upgrade ? 3 : 0);
             m_transferItems.insert(key, items);
             if (upgrade) {
                 layout->removeWidget(plan); layout->removeWidget(items);
@@ -589,7 +702,9 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 auto *assessmentLayout = new QVBoxLayout(assessment);
                 assessmentLayout->setContentsMargins(0, 0, 0, 0);
                 assessmentLayout->addWidget(new QLabel(tr("版本与迁移评估"), assessment));
-                plan->setFixedHeight(104);
+                const int lineHeight = plan->fontMetrics().lineSpacing();
+                plan->setMinimumHeight(lineHeight * 4 + 16);
+                plan->setMaximumHeight(lineHeight * 10 + 16);
                 assessmentLayout->addWidget(plan);
                 auto *summary = new QLabel(tr("模组声明：正在读取…"), assessment);
                 summary->setObjectName(QStringLiteral("instanceUpgradeModSummary"));
@@ -612,8 +727,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 mods->setRootIsDecorated(false);
                 mods->setAlternatingRowColors(false);
                 mods->setMinimumHeight(80);
+                mods->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // 表格不出横向滚动条
                 items->setMinimumHeight(80);
-                mods->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+                // 模组名列也按内容宽，剩下的都给依据列：英文依据句子长，两列平分时被省略。
+                mods->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
                 // 状态列按内容宽：钉 240 时窄窗下第一列只剩几十像素，表头「当前模组」都被截掉。
                 mods->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
                 mods->header()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -632,7 +749,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             connect(items, &QListWidget::itemChanged, this,
                     [this, key] { updateTransferApplyState(key); });
 
-            auto *apply = action(upgrade ? tr("创建升级副本…") : tr("搬过去…"), [this, key]() {
+            auto *apply = action(upgrade ? tr("创建升级副本…") : tr("迁移…"), [this, key]() {
                 emit transferApplyRequested(key, transferTarget(key), transferSelectedKeys(key));
             });
             apply->setObjectName(transferApplyButtonName(key));
@@ -644,7 +761,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
                 auto *rollback = action(tr("回滚最近一次更新…"), [this] { emit rollbackUpgradeRequested(); });
                 rollback->setObjectName(QStringLiteral("instanceUpgradeRollbackButton"));
                 layout->removeWidget(apply); layout->removeWidget(inPlace); layout->removeWidget(rollback);
-                auto *actions = new QHBoxLayout;
+                auto *actions = new FlowLayout(6, 6);
                 Theme::markButton(apply, Theme::ButtonKind::Primary);
                 Theme::markButton(inPlace, Theme::ButtonKind::Danger);
                 actions->addWidget(apply); actions->addWidget(inPlace); actions->addStretch(); actions->addWidget(rollback);
@@ -663,7 +780,10 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             });
             updateTransferApplyState(key);
         }
-        if (key != QStringLiteral("upgrade") && key != QStringLiteral("diagnosis")) layout->addStretch(1);
+        if (key != QStringLiteral("upgrade") && key != QStringLiteral("diagnosis")
+            && key != QStringLiteral("worldbackup")) {
+            layout->addStretch(1);
+        }
         // 调用方（controller）**开页那一刻**就把这些灌进来了，而这一页是第一次切过去才建
         // 的 —— 存的那些在这儿摆上去（见 replayTransferPage() / setDiagnosisText()）。
         if (key == QStringLiteral("migration") || key == QStringLiteral("upgrade")) {
@@ -936,7 +1056,10 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
             if (tree->topLevelItem(i)->data(0, Qt::UserRole + 1).toBool()) expanded = tree->topLevelItem(i)->isExpanded();
         tree->setUpdatesEnabled(false);
         tree->clear();
-        tree->setProperty("upgradeModCount", rows.size());
+        // 「模组数」不算新增的那一行（第 9 格 "add"，#167 Fabric API）：它不是实例里已有的模组。
+        int modRows = 0;
+        for (const auto &row : rows) if (row.value(8) != QStringLiteral("add")) ++modRows;
+        tree->setProperty("upgradeModCount", modRows);
         // 报告直接读这份原始行（含评估分类），不再从界面文字反推。
         setProperty("upgradeModRows", QVariant::fromValue(rows));
         QTreeWidgetItem *compatible = nullptr;
@@ -961,30 +1084,42 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
             if (property("modernUpgradeFlow").toBool() && !row.value(3).isEmpty()) {
                 item->setData(0, Qt::UserRole, row.value(3));
                 auto *choice = new WheelSafeComboBox(tree);
-                choice->addItem(tr("请选择处理方式"), QVariant());
-                choice->addItem(tr("禁用，保留文件"), false);
-                choice->addItem(tr("保留启用"), true);
-                const bool canReplace = !row.value(6).isEmpty();
-                if (canReplace) {
-                    choice->addItem(tr("替换为平台适配版 %1").arg(row.value(6)),
-                                    QStringLiteral("replace"));
-                }
                 const QVariantMap overrides = property("upgradeModOverrides").toMap();
                 const QVariant previous = overrides.value(row.value(3));
                 int index = 0;
-                if (previous.isValid()) {
-                    if (previous.typeId() == QMetaType::QString
-                        && previous.toString() == QStringLiteral("replace")) {
-                        index = canReplace ? 3 : 0;
-                    } else {
-                        index = previous.toBool() ? 2 : 1;
+                if (row.value(8) == QStringLiteral("add")) {
+                    // 实例里本来没有、要新增的那一项（#167 Fabric API）：只有「安装」/「不安装」，
+                    // 一定有默认值 ⇒「未确认项全部保留 / 全部禁用」那两颗不会改到它。
+                    // 列表没到 / 取不到 / 为空（第 7 格空）时只剩「不安装」。
+                    if (!row.value(6).isEmpty()) choice->addItem(tr("安装"), QStringLiteral("replace"));
+                    choice->addItem(MainWindowUI::fabricApiDeclinedText(), QStringLiteral("skip"));
+                    choice->setItemData(choice->count() - 1, MainWindowUI::fabricApiDeclinedToolTip(),
+                                        Qt::ToolTipRole);
+                    const QString wanted = previous.isValid() ? previous.toString() : row.value(4);
+                    index = wanted == QStringLiteral("replace") && choice->count() > 1 ? 0 : choice->count() - 1;
+                } else {
+                    choice->addItem(tr("请选择处理方式"), QVariant());
+                    choice->addItem(tr("禁用，保留文件"), false);
+                    choice->addItem(tr("保留启用"), true);
+                    const bool canReplace = !row.value(6).isEmpty();
+                    if (canReplace) {
+                        choice->addItem(tr("替换为平台适配版 %1").arg(row.value(6)),
+                                        QStringLiteral("replace"));
                     }
-                } else if (row.value(4) == QStringLiteral("replace") && canReplace) {
-                    index = 3;
-                } else if (row.value(4) == QStringLiteral("keep")) {
-                    index = 2;
-                } else if (row.value(4) == QStringLiteral("disable")) {
-                    index = 1;
+                    if (previous.isValid()) {
+                        if (previous.typeId() == QMetaType::QString
+                            && previous.toString() == QStringLiteral("replace")) {
+                            index = canReplace ? 3 : 0;
+                        } else {
+                            index = previous.toBool() ? 2 : 1;
+                        }
+                    } else if (row.value(4) == QStringLiteral("replace") && canReplace) {
+                        index = 3;
+                    } else if (row.value(4) == QStringLiteral("keep")) {
+                        index = 2;
+                    } else if (row.value(4) == QStringLiteral("disable")) {
+                        index = 1;
+                    }
                 }
                 choice->setCurrentIndex(index);
                 choice->setProperty("upgradeModFile", row.value(3));
@@ -994,6 +1129,7 @@ void InstanceSettingsDialog::setUpgradeModChecks(const QList<QStringList> &rows,
                     if (choice->currentData().isValid()) overrides.insert(file, choice->currentData());
                     else overrides.remove(file);
                     setProperty("upgradeModOverrides", overrides);
+                    emit upgradeModChoiceChanged(file);
                 });
                 tree->setItemWidget(item, 3, choice);
             }
@@ -1072,11 +1208,21 @@ void InstanceSettingsDialog::setTransferItems(const QString &key,
     // 一批只是别让它把"按钮状态"重算三遍；算三遍也没有副作用，但更吵。
     const QSignalBlocker blocker(list);
     list->clear();
+    if (key == QStringLiteral("upgrade") && list->parentWidget() != nullptr) {
+        // 升级页右栏最长一项放得下（勾选框 + 留白约 56 px），上限仍是那一栏的 290。
+        int widest = 0;
+        for (const QPair<QString, QString> &entry : items)
+            widest = qMax(widest, list->fontMetrics().horizontalAdvance(entry.first));
+        list->parentWidget()->setMinimumWidth(qMin(290, widest + 56));
+    }
     for (const QPair<QString, QString> &entry : items) {
         auto *item = new QListWidgetItem(entry.first, list);
         item->setData(Qt::UserRole, entry.second);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(defaultKeys.contains(entry.second) ? Qt::Checked : Qt::Unchecked);
+    }
+    if (auto *autoList = dynamic_cast<AutoHeightListWidget *>(list)) {
+        autoList->syncHeight();
     }
     updateTransferApplyState(key);
 }

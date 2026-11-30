@@ -82,28 +82,42 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                   QString::number(list->count()));
 
 
-            // ---- ①b 单击 = 替换选择（ExtendedSelection：单击一条、Ctrl+单击增减）----
-            //
-            // 这一发**合成真鼠标事件**（`QApplication::sendEvent` 直接发给 viewport：
-            // 行控件是 viewport 的孩子、盖在行上面，走真命中测试的话事件会落到那个
-            // `QWidget` 上而不是视图）。
-            //
-            // NOTE: 拖出 / Ctrl+框选那一套仍在 `InstanceFilesPageEventFilter.cpp`。
+            // ---- ① 多选那一档：开了批量的页是 MultiSelection（照 PCL：点一下切换）----
+            check(list->selectionMode() == QAbstractItemView::MultiSelection,
+                  "★★ U10Q 开了批量的页是**多选**（MultiSelection：「点一下切换」那一种，"
+                  "不是「按住 Ctrl 那一种」）",
+                  QString::number(static_cast<int>(list->selectionMode())));
 
-            const auto clickRow = [list, &rowOf](const QString &path) {
+            // ---- ①b 单击切换（#182，照 PCL）：点一条选中、再点取消、点别的追加 ----
+            //
+            // 这一发**合成真鼠标事件**（`QApplication::sendEvent` 直接发给 viewport）。
+            // 每发一个事件后采一次计数那句话：用户看得见的是事件之间画出来的那一帧。
+            const auto rowCenter = [list, &rowOf](const QString &path) {
                 const int row = rowOf(path);
-                if (row < 0 || list->item(row) == nullptr) {
-                    return;
-                }
-                const QPoint at = list->visualItemRect(list->item(row)).center();
-                const QPointF local(at);
-                const QPointF global = list->viewport()->mapToGlobal(at);
-                QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton,
-                                  Qt::LeftButton, Qt::NoModifier);
-                QApplication::sendEvent(list->viewport(), &press);
-                QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton,
-                                    Qt::NoButton, Qt::NoModifier);
-                QApplication::sendEvent(list->viewport(), &release);
+                return row >= 0 && list->item(row) != nullptr
+                    ? list->visualItemRect(list->item(row)).center() : QPoint(-1, -1);
+            };
+            const auto sendMouse = [list](QEvent::Type type, const QPoint &at, Qt::MouseButtons buttons,
+                                          Qt::KeyboardModifiers mods = Qt::NoModifier) {
+                QMouseEvent e(type, QPointF(at), list->viewport()->mapToGlobal(QPointF(at)),
+                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, mods);
+                QApplication::sendEvent(list->viewport(), &e);
+            };
+            QStringList countTrail;
+            const auto sampleCount = [mods, &countTrail] {
+                const QString now = mods->selectionCountLabel() != nullptr && mods->selectionBar()->isVisible()
+                    ? mods->selectionCountLabel()->text() : QString();
+                if (countTrail.isEmpty() || countTrail.last() != now) countTrail << now;
+            };
+            // 手点一下：按下、手抖 2 像素、松开（都在拖动阈值以内）。
+            const auto clickRow = [&](const QString &path) {
+                const QPoint at = rowCenter(path);
+                sendMouse(QEvent::MouseButtonPress, at, Qt::LeftButton);
+                sampleCount();
+                sendMouse(QEvent::MouseMove, at + QPoint(2, 1), Qt::LeftButton);
+                sampleCount();
+                sendMouse(QEvent::MouseButtonRelease, at + QPoint(2, 1), Qt::NoButton);
+                sampleCount();
             };
             list->clearSelection();
             clickRow(firstMod);
@@ -114,19 +128,102 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
                   QString::number(list->selectedItems().size()));
             clickRow(firstMod);
             check(list->selectedItems().isEmpty() && !mods->selectionBar()->isVisible(),
-                  "U10Q 再点唯一选中行：取消选择并收起操作面板",
+                  "★★ U10Q 在**同一条**上再点一发：**取消了**",
                   QString::number(list->selectedItems().size()));
             clickRow(firstMod);
+            countTrail.clear();
+            sampleCount();
             clickRow(secondMod);
+            check(list->selectedItems().size() == 2 && mods->selectionCountLabel() != nullptr &&
+                      mods->selectionCountLabel()->text() == InstanceFilesPage::selectionCountText(2),
+                  "★★ U10Q 点另一条：**两个都在选中里**，计数写 2（用户原话「点一次即可，不需要同时按 ctrl」）",
+                  QString::number(list->selectedItems().size()));
+            check(countTrail == QStringList{InstanceFilesPage::selectionCountText(1),
+                                            InstanceFilesPage::selectionCountText(2)},
+                  "★★ U10Q 点甲再点乙：计数那句话依次只出现 1 → 2，中途不跳到别的值（不抽搐）",
+                  countTrail.join(QStringLiteral(" → ")));
+            // 选着两条时再点其中一条：只取消这一条（不是资源管理器那样收缩成只剩这一条）。
+            countTrail.clear();
+            sampleCount();
+            clickRow(firstMod);
             check(list->selectedItems().size() == 1 &&
-                      list->selectedItems().first()->data(InstanceFilesPage::pathRole())
-                              .toString() == secondMod &&
-                      mods->selectionCountLabel() != nullptr &&
-                      mods->selectionCountLabel()->text() ==
-                          InstanceFilesPage::selectionCountText(1),
-                  "★★ U10Q 点另一条：**选择换成了这一条**（单击替换），计数写 1",
-                  mods->selectionCountLabel() != nullptr ? mods->selectionCountLabel()->text()
-                                                         : QString());
+                      list->selectedItems().first()->data(InstanceFilesPage::pathRole()).toString() == secondMod &&
+                      countTrail == QStringList{InstanceFilesPage::selectionCountText(2),
+                                                InstanceFilesPage::selectionCountText(1)},
+                  "★★ U10Q 选着甲乙时再点甲：只取消甲、乙还在，计数 2 → 1",
+                  countTrail.join(QStringLiteral(" → ")));
+
+            // ---- ①c 连点（#182「卡手」）：快点时第二下到的是 DblClick，每一下都要算 ----
+            const auto burst = [&](const QPoint &at, int clicks, const std::function<void()> &afterEach) {
+                for (int i = 0; i < clicks; ++i) {
+                    sendMouse(i % 2 == 0 ? QEvent::MouseButtonPress : QEvent::MouseButtonDblClick, at, Qt::LeftButton);
+                    sendMouse(QEvent::MouseButtonRelease, at, Qt::NoButton);
+                    afterEach();
+                }
+            };
+            list->clearSelection();
+            int selectionFlips = 0;
+            bool lastSelected = false;
+            burst(rowCenter(secondMod), 4, [&] {
+                const int row = rowOf(secondMod);
+                const bool now = row >= 0 && list->item(row)->isSelected();
+                if (now != lastSelected) ++selectionFlips;
+                lastSelected = now;
+            });
+            check(selectionFlips == 4 && !lastSelected,
+                  "★★ U10Q 在同一行上连点 4 下（按下 / 双击交替）：选择切换 4 次，一下都不丢",
+                  QString::number(selectionFlips));
+
+            // 行尾开关连点 4 下：每一下都改一次盘，最终盘上状态与最后一下一致。
+            const QString switchBase = bRoot + QStringLiteral("/mods/甲.jar");
+            const QMetaObject::Connection renameConn = QObject::connect(
+                &batch, &Dlg::toggleInstanceFileRequested, &batch, [&batch](const QString &path) {
+                    const QString suffix = InstanceFilesPage::disabledSuffix();
+                    QFile::rename(path, path.endsWith(suffix) ? path.chopped(suffix.size()) : path + suffix);
+                    batch.refreshFilePages();
+                });
+            const auto switchRow = [list, &switchBase] {
+                for (int row = 0; row < list->count(); ++row)
+                    if (list->item(row)->data(InstanceFilesPage::pathRole()).toString().startsWith(switchBase)) return row;
+                return -1;
+            };
+            const int switchAt = switchRow();
+            const QPoint switchPoint = switchAt >= 0 ? mods->rowActionRect(switchAt, InstanceFilesPage::RowAction::Toggle).center()
+                                                     : QPoint(-1, -1);
+            int diskFlips = 0;
+            bool diskMatches = true;
+            bool enabledOnDisk = QFileInfo::exists(switchBase);
+            burst(switchPoint, 4, [&] {
+                const bool now = QFileInfo::exists(switchBase);
+                if (now != enabledOnDisk) ++diskFlips;
+                enabledOnDisk = now;
+                const int row = switchRow();
+                // 开关画的是勾选位：和盘上一致才算界面立刻跟上。
+                diskMatches = diskMatches && row >= 0 &&
+                              (list->item(row)->checkState() == Qt::Checked) == now;
+            });
+            QObject::disconnect(renameConn);
+            check(diskFlips == 4 && enabledOnDisk && diskMatches,
+                  "★★ U10Q 行尾开关连点 4 下：翻转 4 次，每一下开关与盘上一致，最终盘上状态与最后一下一致",
+                  QStringLiteral("翻转 %1 次，最终启用=%2，逐次一致=%3").arg(diskFlips).arg(enabledOnDisk).arg(diskMatches));
+
+            // ---- ①d Ctrl+拖动 = 框选扫过即取反（新模式下仍然成立）----
+            list->clearSelection();
+            list->item(rowOf(firstMod))->setSelected(true);
+            {
+                const QPoint from = rowCenter(firstMod);
+                const QPoint to = rowCenter(secondMod);
+                sendMouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::ControlModifier);
+                sendMouse(QEvent::MouseMove, from + QPoint(0, QApplication::startDragDistance() + 2), Qt::LeftButton,
+                          Qt::ControlModifier);
+                sendMouse(QEvent::MouseMove, to, Qt::LeftButton, Qt::ControlModifier);
+                sendMouse(QEvent::MouseButtonRelease, to, Qt::NoButton, Qt::ControlModifier);
+                QApplication::processEvents();
+            }
+            check(!list->item(rowOf(firstMod))->isSelected() && list->item(rowOf(secondMod))->isSelected()
+                      && list->selectedItems().size() == 1,
+                  "★★ U10Q Ctrl+拖动扫过甲乙：各自取反（甲原选中 → 取消，乙原未选 → 选中）",
+                  QString::number(list->selectedItems().size()));
             list->clearSelection();
 
             // ---- ② 什么都没选时那条**不露** ----
@@ -220,13 +317,10 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
 
             // 模组页开了「操作面板」那一档（`setActionPanelEnabled(true)`）：
             // 七颗按钮一个都没少（`selectionActionCount()` 仍是 7，选择/灰化规则不变），
-            // 但**摆放换了地方**——
-            // / 更新 / 删除在右侧那块操作面板里（名字也换成了「更新选中项 / 删除选中项」）；
-            // / 全选 / 反选 / 清除选择在顶上那排工具里（面板外面）；
-            // / 启用 / 禁用并排显示在操作面板中
-            //   （两颗按钮各自按 `selectedTogglePaths()` 计算可用状态 —— 见 U10R）。
-            // 用户当初点名的并排顺序只在**没开面板**的那几页（资源包 / 数据包 / 光影）上
-            // 还是原样；面板这一档是后来照用户要求改的，不是顺序丢失。
+            // 但**摆放换了地方**（#136 照 PCL 排到列表上方一行）——
+            // / 启用 / 禁用 / 更新 / 删除 / 清除选择在选中后换出来的那条批量操作条里；
+            // / 全选 / 反选常驻在这一行右端（批量条外面）
+            //   （启用 / 禁用各自按 `selectedTogglePaths()` 计算可用状态 —— 见 U10R）。
             // 判据用 `isAncestorOf()` 而不是 `isVisibleTo()`：后者只顺着**自己**那条
             // 可见链往上走，走到给定控件为止 —— 给它的那个控件根本不是祖先时，它照样
             // 可能回 true（"看不见"这件事它答不出来）。
@@ -239,17 +333,16 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             check(InstanceFilesPage::selectionActionCount() == 7 &&
                       inPanel(buttonOf(InstanceFilesPage::SelectionAction::Update)) &&
                       inPanel(buttonOf(InstanceFilesPage::SelectionAction::Delete)),
-                  "★★ U10Q 开了操作面板：七颗都还在，「更新」「删除」在右侧面板里",
+                  "★★ U10Q 开了操作面板：七颗都还在，「更新」「删除」在批量操作条里",
                   QString::number(InstanceFilesPage::selectionActionCount()));
             check(buttonOf(InstanceFilesPage::SelectionAction::Enable) != nullptr &&
                       buttonOf(InstanceFilesPage::SelectionAction::Disable) != nullptr &&
                       inPanel(buttonOf(InstanceFilesPage::SelectionAction::Enable)) &&
                       inPanel(buttonOf(InstanceFilesPage::SelectionAction::Disable)) &&
+                      inPanel(buttonOf(InstanceFilesPage::SelectionAction::ClearAll)) &&
                       outOfPanel(buttonOf(InstanceFilesPage::SelectionAction::SelectAll)) &&
-                      outOfPanel(buttonOf(InstanceFilesPage::SelectionAction::InvertAll)) &&
-                      outOfPanel(buttonOf(InstanceFilesPage::SelectionAction::ClearAll)),
-                  "★★ U10Q 启用/禁用并排显示；全选/反选/清除选择在顶部工具行"
-                  "（都不再挤在面板里）");
+                      outOfPanel(buttonOf(InstanceFilesPage::SelectionAction::InvertAll)),
+                  "★★ U10Q 启用/禁用/清除选择在批量操作条里；全选/反选常驻在这一行右端");
             check(mods->findChild<QPushButton *>(QStringLiteral("modStateAction")) == nullptr,
                   "★★ U10Q 面板不再创建启用/禁用菜单");
 
@@ -400,7 +493,7 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
             //
             // NOTE: 这一节**故意用光影页**，不用模组页。模组页开了「操作面板」那一档
             // （setActionPanelEnabled(true)，见下面的 U10R 那一批），操作条被换爹到
-            // 内容区里、还常驻着；而这一节要量的正是**没换爹**的那个形状 ——
+            // 列表上方那一行里；而这一节要量的正是**没换爹**的那个形状 ——
             // 「浮在列表下缘、挂 list 底下、滚轮搬不动」。光影页是同一套批量管理，
             // 没有面板那一档，正好是这条判据该落的地方。
             for (int i = 0; i < 60; ++i) {
@@ -535,6 +628,207 @@ int UiBatchManagementChecks(const QString &instanceDisplayName, const QString &i
         check(scrollMs < 3000, "1000 条文件滚到底在 3 秒内", QString::number(scrollMs));
         qInfo() << "[perf] large file list: first paint" << firstPaint << "ms, scroll-to-bottom" << scrollMs << "ms";
 
+    }
+
+    // ---- #183 开关一个模组时，筛选胶囊「启用(N)」「禁用(N)」出现 / 消失有过渡，搜索框跟着平滑变宽变窄 ----
+    {
+        QTemporaryDir scratch;
+        const QString root = scratch.path();
+        for (const QString &name : {QStringLiteral("甲.jar"), QStringLiteral("乙.jar"), QStringLiteral("丙.jar")}) {
+            QDir().mkpath(root + QStringLiteral("/mods"));
+            QFile file(root + QStringLiteral("/mods/") + name);
+            if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+        }
+        QHash<QString, QString> dirs;
+        dirs.insert(QStringLiteral("mod"), root + QStringLiteral("/mods"));
+        Dlg dlg(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
+        dlg.setInstanceDir(root);
+        dlg.setFileDirs(dirs);
+        dlg.showPage(QStringLiteral("mod"));
+        dlg.resize(1100, 720);
+        dlg.show();
+        const auto pump = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        pump(60);
+        InstanceFilesPage *page = dlg.filesPage(QStringLiteral("mod"));
+        QPushButton *enabledPill = page != nullptr ? page->stateButtonAt(InstanceFilesPage::StateFilter::Enabled) : nullptr;
+        QPushButton *disabledPill = page != nullptr ? page->stateButtonAt(InstanceFilesPage::StateFilter::Disabled) : nullptr;
+        QLineEdit *search = page != nullptr ? page->searchEdit() : nullptr;
+        check(enabledPill != nullptr && disabledPill != nullptr && search != nullptr && search->isVisible()
+                  && !enabledPill->isVisible() && !disabledPill->isVisible(),
+              "#183 前提：全部启用时「启用」「禁用」两颗收着，搜索框露着");
+        if (enabledPill != nullptr && disabledPill != nullptr && search != nullptr) {
+            const QString first = root + QStringLiteral("/mods/甲.jar");
+            const QString suffix = InstanceFilesPage::disabledSuffix();
+            const auto setDisabled = [&](bool off) {
+                QFile::rename(off ? first : first + suffix, off ? first + suffix : first);
+                page->refresh();
+            };
+            const auto clean = [](QWidget *w) {
+                return w->graphicsEffect() == nullptr && w->minimumWidth() == 0 && w->maximumWidth() == QWIDGETSIZE_MAX;
+            };
+            // 逐帧采样（手动时钟每推 4ms 一帧，不看真实时间，CI 负载高也采得到每一段）：
+            // 胶囊宽、此刻不透明度（fitWidth 记在属性上）、字放不放得下、搜索框宽。
+            struct Frame { bool shown; int width; qreal opacity; bool textFits; int search; };
+            const auto opacityOf = [](QPushButton *b) {
+                const QVariant v = b->property("wtfmlFitWidthOpacity");
+                return v.isValid() ? v.toReal() : (b->isVisible() ? 1.0 : 0.0);
+            };
+            const auto record = [&](QPushButton *pill, int ms) {
+                QList<Frame> frames;
+                for (int t = 0; t < ms; t += 4) {
+                    Anim::advanceForTest(4);
+                    frames.append({pill->isVisible(), pill->width(), opacityOf(pill),
+                                   pill->width() >= pill->sizeHint().width(), search->width()});
+                }
+                return frames;
+            };
+            // 可见（不透明度 > 0）的每一帧宽度都等于目标宽；且确有「透明着变宽」和「宽度到位后半透明」的帧。
+            const auto staged = [](const QList<Frame> &frames, int full, QString *why) {
+                bool widthPhase = false, fadePhase = false, ok = true;
+                for (const Frame &f : frames) {
+                    if (!f.shown) continue;
+                    if (f.opacity > 0.0 && f.width != full) { ok = false; *why += QStringLiteral(" 可见帧宽%1≠%2(α%3)").arg(f.width).arg(full).arg(f.opacity, 0, 'f', 2); }
+                    if (f.opacity == 0.0 && f.width > 0 && f.width < full) widthPhase = true;
+                    if (f.opacity > 0.0 && f.opacity < 1.0 && f.width == full) fadePhase = true;
+                }
+                if (!widthPhase) *why += QStringLiteral(" 没有透明着变宽的帧");
+                if (!fadePhase) *why += QStringLiteral(" 没有宽度到位后的淡变帧");
+                return ok && widthPhase && fadePhase;
+            };
+            const auto searchBetween = [](const QList<Frame> &frames, int from, int to) {
+                for (const Frame &f : frames)
+                    if (f.search > qMin(from, to) && f.search < qMax(from, to)) return true;
+                return false;
+            };
+            const int searchStart = search->width();
+            Anim::setEnabled(true);
+            Anim::setManualClockForTest(true);
+            setDisabled(true);
+            const QList<Frame> appear = record(disabledPill, Anim::expandMs() + 200);
+            const int endPill = disabledPill->width();
+            const int endSearch = search->width();
+            QString why;
+            check(staged(appear, endPill, &why) && endSearch < searchStart && searchBetween(appear, searchStart, endSearch),
+                  "★ #183 禁用一个模组：「禁用」胶囊先透明着长到终宽、到位后再淡入（可见帧宽度恒为终宽），搜索框宽度有中间值",
+                  QStringLiteral("终宽 %1，搜索框 %2 → %3；%4").arg(endPill).arg(searchStart).arg(endSearch).arg(why));
+            check(enabledPill->isVisible() && disabledPill->isVisible() && clean(enabledPill) && clean(disabledPill)
+                      && disabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Disabled, 1),
+                  "★ #183 终态：「启用」「禁用」两颗露着、文字带条数，宽度约束与淡入效果都已清掉");
+
+            // 反向：全部重新启用 → 先淡出、再收宽，可见帧宽度恒为原宽。
+            setDisabled(false);
+            const QList<Frame> vanish = record(disabledPill, Anim::collapseMs() + 200);
+            why.clear();
+            check(staged(vanish, endPill, &why) && searchBetween(vanish, endSearch, searchStart)
+                      && !disabledPill->isVisible() && !enabledPill->isVisible() && search->width() == searchStart
+                      && clean(disabledPill),
+                  "★ #183 全部重新启用：两颗先淡出再收宽（可见帧宽度恒为原宽），终态收起、搜索框回到原宽",
+                  QStringLiteral("搜索框 %1 → %2；%3").arg(endSearch).arg(search->width()).arg(why));
+
+            // 连点往返：中途掉头，终态正确，不留效果和宽度约束。
+            for (int i = 0; i < 5; ++i) {
+                setDisabled(i % 2 == 0);
+                for (int t = 0; t < 30; t += 4) Anim::advanceForTest(4);
+            }
+            for (int t = 0; t < Anim::expandMs() + 250; t += 4) Anim::advanceForTest(4);
+            check(disabledPill->isVisible() && enabledPill->isVisible() && clean(disabledPill) && clean(enabledPill)
+                      && search->width() == endSearch,
+                  "★ #183 连点往返 5 次（停在禁用一个）：终态两颗露着、搜索框宽度与单次禁用一致，无残留效果 / 宽度约束",
+                  QStringLiteral("搜索框 %1（应为 %2）").arg(search->width()).arg(endSearch));
+
+            // 只换条数：启用(9) → 启用(10) 变宽先让位再换字，变回来先换字再收宽；任一帧字都放得下。
+            Anim::setEnabled(false);
+            Anim::setManualClockForTest(false);
+            for (const char *name : {"丁", "戊", "己", "庚", "辛", "壬"}) {
+                QFile file(root + QStringLiteral("/mods/") + QString::fromUtf8(name) + QStringLiteral(".jar"));
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+            }
+            const QString spare = root + QStringLiteral("/mods/癸.jar");
+            for (const QString &off : {root + QStringLiteral("/mods/子.jar"), spare}) {
+                QFile file(off + suffix);
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'm'));
+            }
+            QFile::rename(first + suffix, first);  // 甲回到启用：启用 9、禁用 2
+            page->refresh();
+            pump(30);
+            const bool nineBefore = enabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Enabled, 9);
+            Anim::setEnabled(true);
+            Anim::setManualClockForTest(true);
+            QFile::rename(spare + suffix, spare);
+            page->refresh();
+            const QList<Frame> grow = record(enabledPill, Anim::expandMs() + 150);
+            QFile::rename(spare, spare + suffix);
+            page->refresh();
+            const QList<Frame> shrink = record(enabledPill, Anim::collapseMs() + 150);
+            bool fits = true, grew = false;
+            for (const Frame &f : grow + shrink) {
+                fits = fits && f.textFits;
+                grew = grew || (f.width > grow.first().width && f.width < grow.last().width);
+            }
+            check(nineBefore && fits && grew && enabledPill->text() == InstanceFilesPage::stateFilterButtonText(InstanceFilesPage::StateFilter::Enabled, 9)
+                      && clean(enabledPill),
+                  "★ #183 只换条数（启用 9 ↔ 10）：宽度有过渡，任一帧文字宽都不超过胶囊内宽，终态无残留",
+                  QStringLiteral("前提 %1，字放得下 %2，有中间宽 %3").arg(nineBefore).arg(fits).arg(grew));
+            Anim::setEnabled(false);
+            Anim::setManualClockForTest(false);
+        }
+    }
+
+    // ---- #182 回归：单击改成切换以后，批量四页上右键点行仍是进详情（PCL 同），且不改当前选择 ----
+    {
+        QTemporaryDir scratch;
+        const QString root = scratch.path();
+        const QStringList keys{QStringLiteral("mod"), QStringLiteral("resourcepack"), QStringLiteral("datapack"),
+                               QStringLiteral("shader")};
+        QHash<QString, QString> dirs;
+        for (const QString &key : keys) {
+            const QString dir = root + QLatin1Char('/') + key;
+            QDir().mkpath(dir);
+            const QString ext = key == QStringLiteral("mod") ? QStringLiteral(".jar") : QStringLiteral(".zip");
+            for (const char *name : {"甲", "乙"}) {
+                QFile file(dir + QLatin1Char('/') + QString::fromUtf8(name) + ext);
+                if (file.open(QIODevice::WriteOnly)) file.write(QByteArray(64, 'r'));
+            }
+            dirs.insert(key, dir);
+        }
+        Dlg dlg(instanceDisplayName, instanceDirName, Dlg::Override(), global, QStringList(), true);
+        dlg.setInstanceDir(root);
+        dlg.setFileDirs(dirs);
+        dlg.show();
+        for (const QString &key : keys) {
+            dlg.showPage(key);
+            QApplication::processEvents();
+            InstanceFilesPage *page = dlg.filesPage(key);
+            QListWidget *list = page != nullptr ? page->list() : nullptr;
+            if (page == nullptr || list == nullptr || list->count() < 2 || !page->batchMode()) {
+                check(false, QStringLiteral("#182 前提：「%1」页是开了批量的两行列表").arg(key));
+                continue;
+            }
+            const QString pathA = list->item(0)->data(InstanceFilesPage::pathRole()).toString();
+            const QString pathB = list->item(1)->data(InstanceFilesPage::pathRole()).toString();
+            page->setResourceForPath(pathA, QStringLiteral("甲的资源"));
+            list->clearSelection();
+            list->item(1)->setSelected(true);
+            QStringList requested;
+            const QMetaObject::Connection conn = QObject::connect(
+                page, &InstanceFilesPage::detailRequested, page, [&requested](const QString &path) { requested << path; });
+            const QPoint at = page->rowGeometry(0).name.center();
+            const QPointF global = list->viewport()->mapToGlobal(QPointF(at));
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), global, Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+            QApplication::sendEvent(list->viewport(), &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(at), global, Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(list->viewport(), &release);
+            QObject::disconnect(conn);
+            const auto selected = list->selectedItems();
+            check(requested == QStringList{pathA} && selected.size() == 1
+                      && selected.first()->data(InstanceFilesPage::pathRole()).toString() == pathB,
+                  QStringLiteral("★ #182「%1」页：右键点行发这一条的 detailRequested，选择仍只有原来那一条").arg(key),
+                  QStringLiteral("请求 %1，选中 %2 条").arg(requested.join(QStringLiteral(" | "))).arg(selected.size()));
+        }
     }
 
     return 0;

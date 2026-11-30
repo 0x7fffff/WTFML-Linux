@@ -32,6 +32,12 @@ QString normalizeCompatibilityLoader(const QString &raw) {
     return value;
 }
 
+bool supportsModPresets(const QString &loader) {
+    const QString key = normalizeCompatibilityLoader(loader);
+    return key == QLatin1String("fabric") || key == QLatin1String("forge") ||
+           key == QLatin1String("neoforge") || key == QLatin1String("quilt");
+}
+
 QString CompatibilityContext::cacheKey() const {
     // 次序和分隔符都是格式的一部分（缓存键只在本进程里用，但验证工程会读它）。
     return QStringLiteral("%1|%2|%3|%4|%5|%6")
@@ -61,7 +67,7 @@ QString compatibilityStateKey(CompatibilityState state) {
 
 QString CompatibilitySummary::text() const {
     if (total == 0) {
-        return QCoreApplication::translate("PresetCompatibility", "没有模组引用要检查。");
+        return QCoreApplication::translate("PresetCompatibility", "无待检查的模组引用。");
     }
     QStringList parts;
     if (pending > 0) {
@@ -110,7 +116,7 @@ CompatibilityState localCompatibilityCheck(const ModReference &reference,
                       QCoreApplication::translate("PresetCompatibility", "仅支持 Modrinth 或 CurseForge 平台。"));
     }
     if (reference.projectId.isEmpty()) {
-        return report(CompatibilityState::Invalid, QCoreApplication::translate("PresetCompatibility", "这一条没有项目 id。"));
+        return report(CompatibilityState::Invalid, QCoreApplication::translate("PresetCompatibility", "此条缺少项目 id。"));
     }
     if (!reference.gameVersion.isEmpty() &&
         reference.gameVersion.compare(context.gameVersion.trimmed(), Qt::CaseInsensitive) != 0) {
@@ -237,7 +243,7 @@ void CompatibilityChecker::start(const QList<ModReference> &references,
         for (auto &item : m_items) {
             if (item.state != CompatibilityState::Pending && item.state != CompatibilityState::Checking) continue;
             item.state = CompatibilityState::Unknown;
-            item.detail = QCoreApplication::translate("PresetCompatibility", "本轮检查已到截止时间，暂时无法确认；请重试未完成项。");
+            item.detail = QCoreApplication::translate("PresetCompatibility", "本次检查已到截止时间，暂无法确认；请重试未完成项。");
         }
         emitUpdate();
         finishIfDone();

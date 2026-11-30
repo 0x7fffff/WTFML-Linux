@@ -10,7 +10,9 @@
 #include "AgentComposer.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentToolCard.hpp"
+#include "Animations.hpp"
 #include "ElidedLabel.hpp"
+#include "Glass.hpp"
 #include "GlassPopover.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
@@ -19,9 +21,12 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDateTime>
+#include <QEasingCurve>
 #include <QFont>
 #include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -39,15 +44,20 @@
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 
 #include <functional>
 
 namespace {
 
+constexpr int kInstanceChipValueMax = 200;     // 页头实例胶囊里实例名最宽，超出省略号
 constexpr int kColumnMax = 760;              // 对话流与输入岛最宽（样张 .col / .composer）
 constexpr int kGroupHeaderRole = Qt::UserRole + 2;  // 「固定 / 今天 / 更早」小标题行
 constexpr int kTimeRole = Qt::UserRole + 3;         // 会话行右侧的相对时间
 constexpr int kEditingRole = Qt::UserRole + 4;      // 这一行正在就地改名：字不画，让给输入框
+// 长会话窗口：一次只画最后 200 条，更早的点「显示更早的消息」再补一页。
+// 2000 条一次全摆的实测约 3.8 s（perf-notes AGENT_STAGE4），窗口化后是它的一页。
+constexpr int kMessageWindow = 200;
 
 QColor accentInk() { return Theme::textTone(Theme::tokens().accentInk, Theme::tokens().deep); }
 
@@ -74,7 +84,8 @@ public:
     }
     void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         const Theme::Tokens t = Theme::tokens();
-        const QRect r = option.rect;
+        // 行右缘离滑条留 contentToScrollBarGap()，和上面搜索框右缘对齐（#136 批 4）。
+        const QRect r = option.rect.adjusted(0, 0, -Theme::contentToScrollBarGap(), 0);
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
         if (index.data(kGroupHeaderRole).toBool()) {
@@ -385,6 +396,74 @@ void markOpen(QPushButton *anchor, bool open) {
     anchor->style()->polish(anchor);
 }
 
+/// 阴影 + 整体透明度合在一个效果里（与 GlassPopover 同款参数：blur 36 / offset (0, 10) / 暗 120 浅 60）。
+class DrawerShadow final : public QGraphicsDropShadowEffect {
+public:
+    using QGraphicsDropShadowEffect::QGraphicsDropShadowEffect;
+    qreal fade() const { return m_fade; }
+    void setFade(qreal fade) {
+        m_fade = fade;
+        update();
+    }
+
+protected:
+    void draw(QPainter *painter) override {
+        painter->save();
+        painter->setOpacity(painter->opacity() * m_fade);
+        QGraphicsDropShadowEffect::draw(painter);
+        painter->restore();
+    }
+
+private:
+    qreal m_fade = 1.0;
+};
+
+/// 智能体页左缘玻璃会话抽屉：作为 AgentPage 子控件盖在对话区上（不入布局、不推开内容），
+/// 玻璃底、圆角（14）和柔和阴影与配置编辑器「条目」浮层（GlassPopover）一致。
+class SessionDrawer final : public QFrame {
+public:
+    explicit SessionDrawer(QWidget *parent) : QFrame(parent) {
+        setObjectName(QStringLiteral("agentSidebar"));
+        setFrameShape(QFrame::NoFrame);
+        setProperty("wtfmlGlassPopover", true);
+        setFocusPolicy(Qt::StrongFocus);
+        m_shadow = new DrawerShadow(this);
+        m_shadow->setBlurRadius(36);
+        m_shadow->setOffset(0, 10);
+        const auto tintShadow = [shadow = m_shadow] {
+            shadow->setColor(QColor(0, 0, 0, Theme::isDark() ? 120 : 60));
+        };
+        tintShadow();
+        Theme::follow(this, tintShadow);
+        setGraphicsEffect(m_shadow);
+    }
+
+    qreal fade() const { return m_shadow != nullptr ? m_shadow->fade() : 1.0; }
+    void setFade(qreal fade) {
+        if (m_shadow != nullptr) m_shadow->setFade(fade);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()), GlassPopover::kRadius, GlassPopover::kRadius);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        Glass::Backdrop *backdrop = window() != nullptr ? window()->findChild<Glass::Backdrop *>() : nullptr;
+        if (backdrop != nullptr && !Glass::systemBackdrop()) {
+            p.save();
+            p.setClipPath(path);
+            backdrop->paintBase(p, this, true);
+            p.restore();
+        }
+        GlassPopover::paintSurface(p, QRectF(rect()), GlassPopover::kRadius,
+                                   backdrop == nullptr || Glass::systemBackdrop());
+    }
+
+private:
+    DrawerShadow *m_shadow = nullptr;
+};
+
 }  // namespace
 
 AgentPage::AgentPage(QWidget *parent)
@@ -396,77 +475,35 @@ AgentPage::AgentPage(QWidget *parent)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // ---------- 左侧会话栏（直接放在玻璃上，不加底）----------
-    // 页面顶上就是 40 高的拖动区下沿：第一行从 12 开始（tokens-r2 §8，体验反馈 18）。
-    m_sidebar = new QWidget(this);
-    m_sidebar->setObjectName(QStringLiteral("agentSidebar"));
-    m_sidebar->setFixedWidth(sidebarWidth());
-    auto *sideLayout = new QVBoxLayout(m_sidebar);
-    sideLayout->setContentsMargins(12, 12, 8, 14);
-    sideLayout->setSpacing(0);
-
-    auto *sideHead = new QHBoxLayout;
-    sideHead->setContentsMargins(10, 0, 2, 0);
-    auto *sideTitle = new QLabel(QCoreApplication::translate("AgentPage", "会话"), m_sidebar);
-    sideTitle->setObjectName(QStringLiteral("agentSidebarTitle"));
-    sideTitle->setFont(pxFont(sideTitle->font(), 16, QFont::DemiBold));
-    sideHead->addWidget(sideTitle, 1);
-    m_newSession = iconButton(m_sidebar, QStringLiteral("agentNewSessionButton"), QStringLiteral("plus"),
-                              QCoreApplication::translate("AgentPage", "新建对话"), 32, 18);
-    sideHead->addWidget(m_newSession);
-    auto *sideHeadBox = new QWidget(m_sidebar);
-    sideHeadBox->setFixedHeight(36);
-    sideHeadBox->setLayout(sideHead);
-    sideLayout->addWidget(sideHeadBox);
-    sideLayout->addSpacing(8);
-
-    m_search = new QLineEdit(m_sidebar);
-    m_search->setObjectName(QStringLiteral("agentSessionSearch"));
-    m_search->setPlaceholderText(QCoreApplication::translate("AgentPage", "搜索会话"));
-    m_search->setClearButtonEnabled(true);
-    m_search->setFixedHeight(34);
-    {
-        QAction *glass = m_search->addAction(QIcon(), QLineEdit::LeadingPosition);
-        const auto tint = [glass] {
-            glass->setIcon(VersionIcons::line(QStringLiteral("search"), 16, Theme::tokens().secondary));
-        };
-        tint();
-        Theme::follow(m_search, tint);
-    }
-    sideLayout->addWidget(m_search);
-    sideLayout->addSpacing(2);
-
-    m_sessionList = new QListWidget(m_sidebar);
-    m_sessionList->setObjectName(QStringLiteral("agentSessionList"));
-    m_sessionList->setFrameShape(QFrame::NoFrame);
-    m_sessionList->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_sessionList->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_sessionList->setMouseTracking(true);
-    m_sessionList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_sessionList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    m_sessionList->setItemDelegate(new SessionDelegate(m_sessionList));
-    m_sessionList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
-    m_sessionList->viewport()->setAutoFillBackground(false);
-    sideLayout->addWidget(m_sessionList, 1);
-    root->addWidget(m_sidebar);
-
-    // ---------- 右侧聊天区 ----------
+    // ---------- 聊天区（占满整页宽，不再放常驻左侧栏；#136）----------
     auto *chat = new QWidget(this);
     chat->setObjectName(QStringLiteral("agentChatArea"));
     // 窄窗口要能真的缩下去：标题 / 胶囊都有长文字，允许被压缩，文字由省略 / 提示补。
     chat->setMinimumWidth(0);
     chat->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *chatLayout = new QVBoxLayout(chat);
-    chatLayout->setContentsMargins(24, 12, 20, 20);
+    // 第 3 档（#136）：对话滑条外缘离窗口右缘 pageInsetRight()；页眉 / 技能行 / 输入岛让出滑条列，
+    // 和对话列在同一条通道里居中限宽 kColumnMax，右缘对齐。
+    chatLayout->setContentsMargins(Theme::pageInsetLeft(), 12, Theme::pageInsetRight(), 20);
     chatLayout->setSpacing(0);
 
-    // 顶上一行：标题 · 警示胶囊 · 实例 · ⋯ · ⚙（样张 .top，高 36）
+    // 顶上一行：会话列表 · 新建对话 · 标题 · 警示胶囊 · 实例 · ⋯ · ⚙（高 36）
     auto *header = new QWidget(chat);
+    m_header = header;
     header->setObjectName(QStringLiteral("agentChatHeader"));
     header->setFixedHeight(36);
+    header->setMaximumWidth(kColumnMax);
+    header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(6);
+    m_sessionsButton = iconButton(header, QStringLiteral("agentSessionsButton"), QStringLiteral("list"),
+                                  QCoreApplication::translate("AgentPage", "会话列表"), 36, 18);
+    headerLayout->addWidget(m_sessionsButton);
+    m_newSession = iconButton(header, QStringLiteral("agentNewSessionButton"), QStringLiteral("plus"),
+                              QCoreApplication::translate("AgentPage", "新建对话"), 36, 18);
+    headerLayout->addWidget(m_newSession);
+    headerLayout->addSpacing(4);
     // 长标题装不下时收省略号，不让「实例」胶囊压住半个字。
     m_title = new ElidedLabel(header);
     m_title->setText(QCoreApplication::translate("AgentPage", "新对话"));
@@ -516,7 +553,11 @@ AgentPage::AgentPage(QWidget *parent)
         auto *lbl = new QLabel(QCoreApplication::translate("AgentPage", "实例"), m_instanceChip);
         lbl->setAttribute(Qt::WA_TransparentForMouseEvents);
         lbl->setFont(pxFont(lbl->font(), 13.5));
-        m_instanceValue = new QLabel(QCoreApplication::translate("AgentPage", "无"), m_instanceChip);
+        auto *value = new ElidedLabel(m_instanceChip);  // 实例名太长时省略号收尾，完整名放胶囊悬停提示
+        value->setText(QCoreApplication::translate("AgentPage", "无"));
+        value->setMinimumWidth(1);
+        value->setMaximumWidth(kInstanceChipValueMax);
+        m_instanceValue = value;
         m_instanceValue->setObjectName(QStringLiteral("agentInstanceValue"));
         m_instanceValue->setAttribute(Qt::WA_TransparentForMouseEvents);
         m_instanceValue->setFont(pxFont(m_instanceValue->font(), 13.5, QFont::Medium));
@@ -540,7 +581,7 @@ AgentPage::AgentPage(QWidget *parent)
     m_settingsButton = iconButton(header, QStringLiteral("agentApiSettingsButton"), QStringLiteral("gear"),
                                   QCoreApplication::translate("AgentPage", "API 设置"), 36, 19);
     headerLayout->addWidget(m_settingsButton);
-    chatLayout->addWidget(header);
+    Theme::addScrollGutterAligned(chatLayout, header);
 
     // ⋯ 菜单（建一次、反复弹：加密开关这颗要常在，测试也按 objectName 找它）。
     {
@@ -591,7 +632,7 @@ AgentPage::AgentPage(QWidget *parent)
     }
 
     // ---------- 对话流 ----------
-    m_scroll = new QScrollArea(chat);
+    m_scroll = new Theme::GutterScrollArea(chat);  // 滑条常驻，对话列不因它出没而左右跳
     m_scroll->setObjectName(QStringLiteral("agentMessageScroll"));
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
@@ -599,7 +640,7 @@ AgentPage::AgentPage(QWidget *parent)
     auto *host = new QWidget(m_scroll);
     host->setObjectName(QStringLiteral("agentStreamHost"));
     auto *hostRow = new QHBoxLayout(host);
-    hostRow->setContentsMargins(0, 18, 0, 18);
+    hostRow->setContentsMargins(0, 18, Theme::contentToScrollBarGap(), 18);
     m_messageHost = new QWidget(host);
     m_messageHost->setObjectName(QStringLiteral("agentMessageHost"));
     m_messageHost->setMaximumWidth(kColumnMax);
@@ -629,15 +670,17 @@ AgentPage::AgentPage(QWidget *parent)
         m_emptyText->setFont(pxFont(m_emptyText->font(), 13));
         m_emptyText->setForegroundRole(QPalette::PlaceholderText);
         v->addWidget(m_emptyText);
-        m_emptyAction = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), m_emptyState);
-        m_emptyAction->setObjectName(QStringLiteral("agentEmptyConfigureButton"));
-        m_emptyAction->setCursor(Qt::PointingHandCursor);
-        Theme::markButton(m_emptyAction, Theme::ButtonKind::Primary);
-        v->addSpacing(18);
-        v->addWidget(m_emptyAction, 0, Qt::AlignHCenter);
         v->addStretch(1);
     }
     m_messageLayout->addWidget(m_emptyState, 1);
+
+    // 长会话窗口：只画末尾一段消息，更早的点这个按钮再补一页（2000 条一次全摆约 3.8 s）。
+    m_loadEarlier = new QPushButton(QCoreApplication::translate("AgentPage", "显示更早的消息"), m_messageHost);
+    m_loadEarlier->setObjectName(QStringLiteral("agentLoadEarlier"));
+    m_loadEarlier->setCursor(Qt::PointingHandCursor);
+    m_loadEarlier->hide();
+    connect(m_loadEarlier, &QPushButton::clicked, this, &AgentPage::loadEarlier);
+    m_messageLayout->addWidget(m_loadEarlier, 0, Qt::AlignHCenter);
 
     // 系统提示（「已改回明文」「已停止生成」这类）：不是消息，居中一行淡字 + 两侧细线，跟在流的末尾。
     m_notice = new QWidget(m_messageHost);
@@ -665,10 +708,31 @@ AgentPage::AgentPage(QWidget *parent)
     // 弹簧系数 0：空状态（系数 1）在时整块高度归它、内容上下居中；不在时这根 Expanding 弹簧把消息顶到上面。
     m_messageLayout->addStretch(0);
     m_scroll->setWidget(host);
+    m_scroll->setFocusPolicy(Qt::StrongFocus);
+    m_scroll->viewport()->setFocusPolicy(Qt::StrongFocus);
+    m_scroll->setAccessibleDescription(
+        QCoreApplication::translate("AgentPage", "Ctrl+End 回到最新消息"));
+    m_scroll->installEventFilter(this);
+    m_scroll->viewport()->installEventFilter(this);
+    {
+        QScrollBar *bar = m_scroll->verticalScrollBar();
+        // 用户手动滚离底部 → 不再跟随；滚回底部（滚轮/拖动/键盘）→ 恢复跟随。
+        connect(bar, &QScrollBar::valueChanged, this, [this](int value) {
+            if (m_scroll == nullptr) return;
+            QScrollBar *scrollBar = m_scroll->verticalScrollBar();
+            m_stickyBottom = value >= scrollBar->maximum() - 8;
+        });
+        // 内容变高（流式正文、展开/折叠思考）时，只有本来就贴底才跟到新的底部。
+        connect(bar, &QScrollBar::rangeChanged, this, [this](int, int maximum) {
+            if (m_stickyBottom && m_scroll != nullptr) {
+                m_scroll->verticalScrollBar()->setValue(maximum);
+            }
+        });
+    }
     chatLayout->addWidget(m_scroll, 1);
 
     // ---------- 模式卡片（Stage 2）----------
-    // 一行胶囊按钮：自由对话 / 实例体检 / 崩溃急救 / 版本升级 / 模组维护。点一下切技能；
+    // 一行胶囊按钮：自由对话 / 实例诊断 / 崩溃急救 / 版本升级 / 模组维护。点一下切技能；
     // 工具箱与提示词跟着换（控制器负责），这里只画和发信号。
     m_skillBar = new QWidget(chat);
     m_skillBar->setObjectName(QStringLiteral("agentSkillBar"));
@@ -681,9 +745,38 @@ AgentPage::AgentPage(QWidget *parent)
     m_workflowStatus->setFont(pxFont(m_workflowStatus->font(), 12));
     m_workflowStatus->setForegroundRole(QPalette::PlaceholderText);
     m_workflowStatus->hide();
+    // Auto-safe：一次批准有范围、有时效的事务（S5.7）。只在修复类模式里出现。
+    m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_skillBar);
+    m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
+    m_autoSafeButton->setCheckable(true);
+    m_autoSafeButton->setCursor(Qt::PointingHandCursor);
+    m_autoSafeButton->setToolTip(
+        QCoreApplication::translate("AgentPage",
+                                    "一次批准一个事务：按已批准计划执行，不再逐步确认。"  // i18n-ignore
+                                    "开着就一直有效，事务结束写审计。"));  // i18n-ignore
+    m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
+    Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
+    connect(m_autoSafeButton, &QPushButton::toggled, this,
+            [this](bool checked) { emit autoSafeToggled(checked); });
+    m_autoSafeButton->hide();
+    // 思考强度：一颗循环胶囊（和 pi 的 /thinking 同一个手感）——点一下换下一档。
+    m_reasoningChip = new QPushButton(m_skillBar);
+    m_reasoningChip->setObjectName(QStringLiteral("agentReasoningChip"));
+    m_reasoningChip->setCursor(Qt::PointingHandCursor);
+    m_reasoningChip->setAccessibleName(QCoreApplication::translate("AgentPage", "思考强度"));
+    Theme::markButton(m_reasoningChip, Theme::ButtonKind::Ghost);
+    connect(m_reasoningChip, &QPushButton::clicked, this, [this] {
+        if (m_reasoningLevels.isEmpty()) return;
+        m_reasoningIndex = (m_reasoningIndex + 1) % m_reasoningLevels.size();
+        const auto &entry = m_reasoningLevels.at(m_reasoningIndex);
+        m_reasoningChip->setText(
+            QCoreApplication::translate("AgentPage", "思考：%1").arg(entry.second));
+        emit reasoningLevelChosen(entry.first);
+    });
+    m_reasoningChip->hide();
     {
         auto *skillLine = new QHBoxLayout;
-        skillLine->setContentsMargins(0, 0, 0, 0);
+        skillLine->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         auto *skillColumn = new QVBoxLayout;
         skillColumn->setContentsMargins(0, 0, 0, 0);
         skillColumn->setSpacing(2);
@@ -731,35 +824,110 @@ AgentPage::AgentPage(QWidget *parent)
     markRoundButton(m_stop, QStringLiteral("stop"), QCoreApplication::translate("AgentPage", "停止"), Theme::ButtonKind::Neutral);
     m_stop->setEnabled(false);
     m_stop->hide();
+    // 427：未配置时发送位换成这颗「配置 API」，有没有历史对话都在同一处。
+    m_configure = new QPushButton(QCoreApplication::translate("AgentPage", "配置 API"), composerRow);
+    m_configure->setObjectName(QStringLiteral("agentConfigureButton"));
+    m_configure->setCursor(Qt::PointingHandCursor);
+    Theme::markButton(m_configure, Theme::ButtonKind::Primary);
+    composerBar->addWidget(m_configure);
     composerBar->addWidget(m_send);
     composerBar->addWidget(m_stop);
     composerLayout->addLayout(composerBar);
     // 和消息列同一个摆法：横向一行里只放它，超过 760 时由横排居中（带对齐的格子只按 sizeHint 给宽）。
     auto *composerLine = new QHBoxLayout;
-    composerLine->setContentsMargins(0, 0, 0, 0);
+    composerLine->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     composerLine->addWidget(composerRow);
     chatLayout->addLayout(composerLine);
     // 岛宽跟对话列一起走：不到 760 时撑满，超过时居中定宽。
     composerRow->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     root->addWidget(chat, 1);
 
+    // ---------- 左缘玻璃会话抽屉（盖在对话区上，默认收起；#136）----------
+    m_sidebar = new SessionDrawer(this);
+    m_sidebar->setFixedWidth(sidebarWidth());
+    auto *sideLayout = new QVBoxLayout(m_sidebar);
+    sideLayout->setContentsMargins(12, 12, 10, 12);
+    sideLayout->setSpacing(0);
+
+    auto *sideHead = new QHBoxLayout;
+    sideHead->setContentsMargins(10, 0, 2, 0);
+    auto *sideTitle = new QLabel(QCoreApplication::translate("AgentPage", "会话"), m_sidebar);
+    sideTitle->setObjectName(QStringLiteral("agentSidebarTitle"));
+    sideTitle->setFont(pxFont(sideTitle->font(), 16, QFont::DemiBold));
+    sideHead->addWidget(sideTitle, 1);
+    auto *sideHeadBox = new QWidget(m_sidebar);
+    sideHeadBox->setFixedHeight(32);
+    sideHeadBox->setLayout(sideHead);
+    sideLayout->addWidget(sideHeadBox);
+    sideLayout->addSpacing(8);
+
+    m_search = new QLineEdit(m_sidebar);
+    m_search->setObjectName(QStringLiteral("agentSessionSearch"));
+    m_search->setPlaceholderText(QCoreApplication::translate("AgentPage", "搜索会话"));
+    m_search->setClearButtonEnabled(true);
+    m_search->setFixedHeight(34);
+    {
+        QAction *glass = m_search->addAction(QIcon(), QLineEdit::LeadingPosition);
+        const auto tint = [glass] {
+            glass->setIcon(VersionIcons::line(QStringLiteral("search"), 16, Theme::tokens().secondary));
+        };
+        tint();
+        Theme::follow(m_search, tint);
+    }
+    Theme::addScrollGutterAligned(sideLayout, m_search);
+    sideLayout->addSpacing(4);
+
+    m_sessionList = new QListWidget(m_sidebar);
+    m_sessionList->setObjectName(QStringLiteral("agentSessionList"));
+    m_sessionList->setFrameShape(QFrame::NoFrame);
+    m_sessionList->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_sessionList->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_sessionList->setMouseTracking(true);
+    m_sessionList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_sessionList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_sessionList->setItemDelegate(new SessionDelegate(m_sessionList));
+    m_sessionList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; outline: none; }"));
+    m_sessionList->viewport()->setAutoFillBackground(false);
+    Theme::applyViewportScrollGutter(m_sessionList);
+    sideLayout->addWidget(m_sessionList, 1);
+    m_sidebar->hide();
+    if (qApp != nullptr) qApp->installEventFilter(this);
+
     // ---------- 接线 ----------
+    connect(m_sessionsButton, &QPushButton::clicked, this, &AgentPage::toggleSessionDrawer);
     connect(m_newSession, &QPushButton::clicked, this, [this] {
+        if (m_drawerOpen) closeSessionDrawer(false);
         emit newSessionRequested();
         // 新建了、或者当前已是空会话没再建（64），都把光标交给输入框：点完「+」直接打字。
         if (m_configured) m_composer->setFocus(Qt::OtherFocusReason);
     });
-    connect(m_settingsButton, &QPushButton::clicked, this, &AgentPage::settingsRequested);
-    connect(m_apiWarn, &QPushButton::clicked, this, &AgentPage::settingsRequested);
-    connect(m_emptyAction, &QPushButton::clicked, this, &AgentPage::settingsRequested);
-    connect(m_instanceChip, &QPushButton::clicked, this, &AgentPage::instanceChipRequested);
+    connect(m_settingsButton, &QPushButton::clicked, this, [this] {
+        if (m_drawerOpen) closeSessionDrawer(false);
+        emit settingsRequested();
+    });
+    connect(m_apiWarn, &QPushButton::clicked, this, [this] {
+        if (m_drawerOpen) closeSessionDrawer(false);
+        emit settingsRequested();
+    });
+    connect(m_configure, &QPushButton::clicked, this, [this] {
+        if (m_drawerOpen) closeSessionDrawer(false);
+        emit settingsRequested();
+    });
+    connect(m_instanceChip, &QPushButton::clicked, this, [this] {
+        if (m_drawerOpen) closeSessionDrawer(false);
+        emit instanceChipRequested();
+    });
     connect(m_moreButton, &QPushButton::clicked, this, &AgentPage::openMoreMenu);
     connect(m_send, &QPushButton::clicked, this, [this] {
-        if (m_configured) emit sendRequested(m_composer->toPlainText());
+        if (!m_configured) return;
+        scrollToLatest();
+        emit sendRequested(m_composer->toPlainText());
     });
     connect(m_stop, &QPushButton::clicked, this, &AgentPage::stopRequested);
     connect(m_composer, &AgentComposer::sendRequested, this, [this] {
-        if (m_configured && !m_streaming) emit sendRequested(m_composer->toPlainText());
+        if (!m_configured || m_streaming) return;
+        scrollToLatest();
+        emit sendRequested(m_composer->toPlainText());
     });
     connect(m_composer, &QPlainTextEdit::textChanged, this, [this] {
         updateSendEnabled();
@@ -767,8 +935,10 @@ AgentPage::AgentPage(QWidget *parent)
         emit textChanged();
     });
     connect(m_sessionList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        if (item != nullptr && !item->data(kGroupHeaderRole).toBool())
+        if (item != nullptr && !item->data(kGroupHeaderRole).toBool()) {
+            closeSessionDrawer();
             emit sessionSelected(item->data(Qt::UserRole).toString());
+        }
     });
     connect(m_sessionList, &QListWidget::itemDoubleClicked, this, &AgentPage::beginListRename);
     connect(m_sessionList, &QListWidget::customContextMenuRequested, this,
@@ -793,8 +963,122 @@ AgentPage::AgentPage(QWidget *parent)
     setConfigured(false, QCoreApplication::translate("AgentPage", "API 未配置"));
 }
 
+AgentPage::~AgentPage() {
+    if (qApp != nullptr) qApp->removeEventFilter(this);
+}
+
 int AgentPage::sidebarWidth() { return 236; }
 int AgentPage::sidebarNarrowWidth() { return 216; }
+
+void AgentPage::placeSessionDrawer() {
+    if (m_sidebar == nullptr) return;
+    const int width = window()->width() < 1024 ? sidebarNarrowWidth() : sidebarWidth();
+    if (m_sidebar->width() != width) m_sidebar->setFixedWidth(width);
+    const int left = 12;
+    const int top = m_header != nullptr ? m_header->mapTo(this, QPoint(0, m_header->height())).y() + 6 : 54;
+    const int bottomMargin = 12;
+    const int drawerHeight = qMax(120, height() - top - bottomMargin);
+    m_sidebar->setGeometry(left, top, width, drawerHeight);
+}
+
+void AgentPage::openSessionDrawer() {
+    if (m_sidebar == nullptr) return;
+    if (m_drawerAnim != nullptr) {
+        m_drawerAnim->stop();
+        m_drawerAnim->deleteLater();
+        m_drawerAnim = nullptr;
+    }
+    m_drawerOpen = true;
+    markOpen(m_sessionsButton, true);
+    placeSessionDrawer();
+    const QPoint target = m_sidebar->pos();
+    auto *drawer = static_cast<SessionDrawer *>(m_sidebar);
+    m_sidebar->show();
+    m_sidebar->raise();
+    if (m_search != nullptr) {
+        m_search->setFocus(Qt::PopupFocusReason);
+        m_search->selectAll();
+    }
+    // 仅测试与验收截图 Anim::setEnabled(false) 跳到终态；产品里动效强制开启。
+    if (!Anim::enabled()) {
+        drawer->move(target);
+        drawer->setFade(1.0);
+        return;
+    }
+    const int slide = Anim::panelSlideDistance();
+    drawer->move(target.x() - slide, target.y());
+    drawer->setFade(0.0);
+    auto *anim = new QVariantAnimation(this);
+    m_drawerAnim = anim;
+    anim->setStartValue(0.0);
+    anim->setEndValue(1.0);
+    anim->setDuration(Anim::panelMs());
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim, &QVariantAnimation::valueChanged, this, [this, drawer, target, slide](const QVariant &value) {
+        if (!m_drawerOpen) return;
+        const qreal t = value.toReal();
+        drawer->move(target.x() - qRound(slide * (1.0 - t)), target.y());
+        drawer->setFade(t);
+    });
+    connect(anim, &QVariantAnimation::finished, this, [this, drawer, target, anim] {
+        if (m_drawerAnim == anim) m_drawerAnim = nullptr;
+        if (m_drawerOpen) {
+            drawer->move(target);
+            drawer->setFade(1.0);
+        }
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void AgentPage::closeSessionDrawer(bool restoreFocus) {
+    if (m_sidebar == nullptr) return;
+    if (!m_drawerOpen && !m_sidebar->isVisible()) return;
+    if (m_drawerAnim != nullptr) {
+        m_drawerAnim->stop();
+        m_drawerAnim->deleteLater();
+        m_drawerAnim = nullptr;
+    }
+    m_drawerOpen = false;
+    markOpen(m_sessionsButton, false);
+    if (restoreFocus && m_sessionsButton != nullptr) {
+        m_sessionsButton->setFocus(Qt::OtherFocusReason);
+    }
+    auto *drawer = static_cast<SessionDrawer *>(m_sidebar);
+    if (!Anim::enabled() || !m_sidebar->isVisible()) {
+        m_sidebar->hide();
+        drawer->setFade(1.0);
+        return;
+    }
+    const int slide = Anim::panelSlideDistance();
+    const QPoint openPos(12, m_sidebar->y());
+    const qreal startFade = drawer->fade();
+    auto *anim = new QVariantAnimation(this);
+    m_drawerAnim = anim;
+    anim->setStartValue(startFade);
+    anim->setEndValue(0.0);
+    anim->setDuration(Anim::exitMs());
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim, &QVariantAnimation::valueChanged, this, [this, drawer, openPos, slide](const QVariant &value) {
+        if (m_drawerOpen) return;
+        const qreal t = value.toReal();
+        drawer->move(openPos.x() - qRound(slide * (1.0 - t)), openPos.y());
+        drawer->setFade(t);
+    });
+    connect(anim, &QVariantAnimation::finished, this, [this, drawer, openPos, anim] {
+        if (m_drawerAnim == anim) m_drawerAnim = nullptr;
+        if (!m_drawerOpen) {
+            drawer->hide();
+            drawer->move(openPos);
+            drawer->setFade(1.0);
+        }
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void AgentPage::toggleSessionDrawer() {
+    if (m_drawerOpen) closeSessionDrawer();
+    else openSessionDrawer();
+}
 
 QString AgentPage::relativeTime(const QDateTime &when, const QDateTime &now) {
     if (!when.isValid()) return QString();
@@ -883,33 +1167,55 @@ void AgentPage::insertStreamWidget(QWidget *widget) {
 
 void AgentPage::setMessages(const QList<AgentView::Message> &messages) {
     clearMessages();
-    for (const AgentView::Message &message : messages) {
-        upsertMessage(message);
+    m_allMessages = messages;
+    m_visibleFrom = qMax(0, messages.size() - kMessageWindow);
+    for (int i = m_visibleFrom; i < m_allMessages.size(); ++i) {
+        renderMessage(m_allMessages.at(i), streamStartIndex() + (i - m_visibleFrom));
     }
+    updateLoadEarlier();
     updateEmptyState();
     scrollToLatest();
 }
 
 void AgentPage::upsertMessage(const AgentView::Message &message) {
+    int index = messageIndex(message.id);
+    if (index < 0) {
+        m_allMessages.append(message);
+        index = m_allMessages.size() - 1;
+    } else {
+        m_allMessages[index] = message;
+    }
+    if (index < m_visibleFrom) {
+        // 窗口外的旧消息只更新数据；等用户点「显示更早的消息」再画。
+        updateLoadEarlier();
+        return;
+    }
     AgentMessageView *view = viewFor(message.id);
     if (view == nullptr) {
-        view = new AgentMessageView(message, m_messageHost);
-        connect(view, &AgentMessageView::retryRequested, this, &AgentPage::retryRequested);
-        m_views.insert(message.id, view);
-        insertStreamWidget(view);
+        renderMessage(message, -1);
         // 自己说的话靠右一块淡底气泡，助手的话铺满（样张 .msg.me / .msg.ai）。
     } else {
         view->setMessage(message);
     }
+    trimVisibleWindow();
+    updateLoadEarlier();
     updateEmptyState();
-    scrollToLatest();
+    scrollToLatestIfSticky();
 }
 
 void AgentPage::removeMessage(const QString &messageId) {
+    const int index = messageIndex(messageId);
+    if (index >= 0) {
+        m_allMessages.removeAt(index);
+        if (index < m_visibleFrom) m_visibleFrom -= 1;
+        m_visibleFrom = qBound(0, m_visibleFrom, m_allMessages.size());
+    }
     AgentMessageView *view = m_views.take(messageId);
-    if (view == nullptr) return;
-    m_messageLayout->removeWidget(view);
-    view->deleteLater();
+    if (view != nullptr) {
+        m_messageLayout->removeWidget(view);
+        view->deleteLater();
+    }
+    updateLoadEarlier();
     updateEmptyState();
 }
 
@@ -920,9 +1226,82 @@ void AgentPage::clearMessages() {
         m_messageLayout->removeWidget(view);
         view->deleteLater();
     }
+    m_allMessages.clear();
+    m_visibleFrom = 0;
     clearToolCards();
     hideApproval();
+    updateLoadEarlier();
     updateEmptyState();
+}
+
+int AgentPage::messageIndex(const QString &messageId) const {
+    for (int i = 0; i < m_allMessages.size(); ++i) {
+        if (m_allMessages.at(i).id == messageId) return i;
+    }
+    return -1;
+}
+
+int AgentPage::streamStartIndex() const {
+    // 流里的顺序：空状态 · 更早按钮 · 消息/工具卡/审批卡 … · 系统提示 · 弹簧。
+    const int anchor = m_messageLayout->indexOf(m_loadEarlier);
+    return anchor >= 0 ? anchor + 1 : 1;
+}
+
+void AgentPage::renderMessage(const AgentView::Message &message, int layoutIndex) {
+    AgentMessageView *view = new AgentMessageView(message, m_messageHost);
+    connect(view, &AgentMessageView::retryRequested, this, &AgentPage::retryRequested);
+    m_views.insert(message.id, view);
+    if (layoutIndex < 0) {
+        insertStreamWidget(view);
+    } else {
+        m_messageLayout->insertWidget(layoutIndex, view);
+    }
+}
+
+void AgentPage::trimVisibleWindow() {
+    // 只在末尾追加时回收最老的已渲染消息，保持窗口大小；用户点「显示更早的消息」补回来的
+    // 那一段在下一次追加时同样会被回收，避免长会话越滚越慢。
+    while (m_allMessages.size() - m_visibleFrom > kMessageWindow) {
+        const QString oldest = m_allMessages.at(m_visibleFrom).id;
+        AgentMessageView *view = m_views.take(oldest);
+        if (view != nullptr) {
+            m_messageLayout->removeWidget(view);
+            view->deleteLater();
+        }
+        m_visibleFrom += 1;
+    }
+}
+
+void AgentPage::updateLoadEarlier() {
+    if (m_loadEarlier == nullptr) return;
+    const int hidden = m_visibleFrom;
+    m_loadEarlier->setVisible(hidden > 0);
+    if (hidden > 0) {
+        m_loadEarlier->setText(
+            QCoreApplication::translate("AgentPage", "显示更早的 %1 条消息").arg(hidden));
+    }
+}
+
+void AgentPage::loadEarlier() {
+    if (m_visibleFrom <= 0) return;
+    QScrollBar *bar = m_scroll != nullptr ? m_scroll->verticalScrollBar() : nullptr;
+    const int beforeValue = bar != nullptr ? bar->value() : 0;
+    const int beforeMax = bar != nullptr ? bar->maximum() : 0;
+    const int from = qMax(0, m_visibleFrom - kMessageWindow);
+    // 从旧到新插到现有窗口之前：插完顺序仍是 m_allMessages 的顺序。
+    for (int i = from; i < m_visibleFrom; ++i) {
+        renderMessage(m_allMessages.at(i), streamStartIndex() + (i - from));
+    }
+    m_visibleFrom = from;
+    updateLoadEarlier();
+    // 内容向上长高：按滚动范围长大的量平移同样的距离，阅读位置不动、也不跳回底部。
+    if (m_scroll != nullptr) {
+        QScrollBar *bar = m_scroll->verticalScrollBar();
+        m_messageHost->layout()->activate();
+        const int grown = bar->maximum() - beforeMax;
+        m_stickyBottom = false;
+        bar->setValue(qBound(0, beforeValue + qMax(0, grown), bar->maximum()));
+    }
 }
 
 void AgentPage::setToolCards(const QList<AgentView::ToolCard> &cards) {
@@ -940,7 +1319,7 @@ void AgentPage::upsertToolCard(const AgentView::ToolCard &card) {
         view->setCard(card);
     }
     updateEmptyState();
-    scrollToLatest();
+    scrollToLatestIfSticky();
 }
 
 void AgentPage::clearToolCards() {
@@ -960,11 +1339,13 @@ void AgentPage::showApproval(const QJsonObject &request) {
                 &AgentPage::approvalAllowed);
         connect(m_approvalCard, &AgentApprovalCard::denied, this,
                 &AgentPage::approvalDenied);
+        connect(m_approvalCard, &AgentApprovalCard::sessionAllowed, this,
+                &AgentPage::approvalSessionAllowed);
         insertStreamWidget(m_approvalCard);
     }
     m_approvalCard->setRequest(request);
     m_approvalCard->show();
-    scrollToLatest();
+    scrollToLatestIfSticky();
 }
 
 void AgentPage::hideApproval() {
@@ -978,21 +1359,18 @@ void AgentPage::setStreaming(bool streaming) {
     m_streaming = streaming;
     m_stop->setVisible(streaming);
     m_stop->setEnabled(streaming);
-    m_send->setVisible(!streaming);
     updateSendEnabled();
 }
 
 void AgentPage::setConfigured(bool configured, const QString &statusText) {
     m_configured = configured;
     if (!statusText.isEmpty()) m_statusText = statusText;
-    // 未配置：顶上一颗警示胶囊（点了开 API 设置），空状态换成「先配置 API」，输入岛停用。
+    // 未配置：顶上一颗警示胶囊（点了开 API 设置），空状态换成「请先配置 API」；输入岛照摆、只读，发送位换成「配置 API」。
     m_apiWarn->setVisible(!configured);
     m_apiWarn->setText(m_statusText.startsWith(QCoreApplication::translate("AgentPage", "配置无效")) ? QCoreApplication::translate("AgentPage", "API 配置无效")
                                                                         : QCoreApplication::translate("AgentPage", "API 未配置"));
     m_apiWarn->setToolTip(m_statusText);
     m_composer->setReadOnly(!configured);
-    // 没配好就不摆输入岛：一块打不了字的框 + 灰掉的发送钮只会让人以为坏了；空状态那颗「配置 API」就是唯一入口。
-    m_composer->parentWidget()->setVisible(configured);
     setModelLabel(m_modelLabel);
     updateEmptyState();
     updateComposerHint();
@@ -1008,12 +1386,17 @@ void AgentPage::setModelLabel(const QString &label) {
 
 void AgentPage::setInstanceChip(const QString &text, bool locked) {
     m_instanceValue->setText(text);
+    QString tip = QCoreApplication::translate("AgentPage", "选择本会话关联的实例");
+    if (QFontMetrics(m_instanceValue->font()).horizontalAdvance(text) > kInstanceChipValueMax)
+        tip += QLatin1Char('\n') + text;
+    m_instanceChip->setToolTip(tip);
     // QPushButton 的 sizeHint 只量自己的字（这里是空的），宽度按里面两颗字的布局给。
     m_instanceChip->setMinimumWidth(qMin(260, m_instanceChip->layout()->sizeHint().width()));
     m_instanceChip->setProperty("locked", locked);
 }
 
 void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instances, const QString &lockedId) {
+    if (m_drawerOpen) closeSessionDrawer(false);
     if (m_instanceMenu != nullptr) m_instanceMenu->deleteLater();
     auto *menu = new PopMenu(this, QStringLiteral("agentInstanceMenu"), 260);
     m_instanceMenu = menu;
@@ -1044,6 +1427,7 @@ void AgentPage::showInstanceMenu(const QList<AgentView::InstanceOption> &instanc
 }
 
 void AgentPage::openMoreMenu() {
+    if (m_drawerOpen) closeSessionDrawer(false);
     const bool has = !m_currentSessionId.isEmpty();
     for (QPushButton *b : {m_renameAction, m_pinAction, m_exportAction, m_deleteAction}) b->setEnabled(has);
     m_encryptCheck->parentWidget()->setEnabled(has);
@@ -1060,6 +1444,8 @@ void AgentPage::setSkills(const QList<AgentView::SkillOption> &skills,
         // 先摘父级再 deleteLater：旧按钮立刻不在 findChild() 的范围里，重建后不会
         // 查出上一轮的控件（测试和读屏都会拿到错的那个）。
         if (QWidget *widget = item->widget()) {
+            if (widget == m_autoSafeButton) continue;  // 常驻开关，不跟着模式按钮重建
+            if (widget == m_reasoningChip) continue;    // 同上：思考强度不随模式变
             widget->hide();
             widget->setParent(nullptr);
             widget->deleteLater();
@@ -1081,6 +1467,62 @@ void AgentPage::setSkills(const QList<AgentView::SkillOption> &skills,
         m_skillLayout->addWidget(button);
     }
     m_skillLayout->addStretch(1);
+    if (m_autoSafeButton != nullptr) m_skillLayout->addWidget(m_autoSafeButton);
+    if (m_reasoningChip != nullptr && m_reasoningChip->isVisibleTo(this)) {
+        m_skillLayout->addWidget(m_reasoningChip);
+    }
+}
+
+void AgentPage::setAutoSafeVisible(bool visible) {
+    if (m_autoSafeButton == nullptr) return;
+    m_autoSafeButton->setVisible(visible);
+    if (!visible) setAutoSafeEnabled(false);
+}
+
+void AgentPage::setAutoSafeEnabled(bool enabled) {
+    if (m_autoSafeButton == nullptr) return;
+    QSignalBlocker blocker(m_autoSafeButton);
+    m_autoSafeButton->setChecked(enabled);
+    Theme::markButton(m_autoSafeButton, enabled ? Theme::ButtonKind::Primary
+                                               : Theme::ButtonKind::Ghost);
+}
+
+bool AgentPage::autoSafeEnabled() const {
+    return m_autoSafeButton != nullptr && m_autoSafeButton->isChecked();
+}
+
+QString AgentPage::autoSafeText() const {
+    return m_autoSafeButton != nullptr ? m_autoSafeButton->text() : QString();
+}
+
+void AgentPage::setReasoningLevels(const QList<QPair<QString, QString>> &levels,
+                                   const QString &current) {
+    if (m_reasoningChip == nullptr) return;
+    m_reasoningLevels = levels;
+    m_reasoningIndex = 0;
+    for (int i = 0; i < levels.size(); ++i) {
+        if (levels.at(i).first == current) {
+            m_reasoningIndex = i;
+            break;
+        }
+    }
+    const bool available = levels.size() > 1;
+    m_reasoningChip->setVisible(available);
+    if (available) {
+        m_reasoningChip->setText(QCoreApplication::translate("AgentPage", "思考：%1")
+                                     .arg(levels.at(m_reasoningIndex).second));
+        m_reasoningChip->setToolTip(QCoreApplication::translate(
+            "AgentPage", "点一下换下一档（发给支持推理的模型）"));
+        // 和 Auto-safe 一样挂在那条模式胶囊行上（重建模式按钮时不会被删，见 setSkills）。
+        if (m_skillLayout != nullptr && m_reasoningChip->parentWidget() == m_skillBar) {
+            m_skillLayout->addWidget(m_reasoningChip);
+        }
+    }
+}
+
+QString AgentPage::reasoningLevel() const {
+    if (m_reasoningLevels.isEmpty()) return {};
+    return m_reasoningLevels.at(qBound(0, m_reasoningIndex, m_reasoningLevels.size() - 1)).first;
 }
 
 void AgentPage::setWorkflowStatus(const QString &text) {
@@ -1100,7 +1542,7 @@ void AgentPage::showNotice(const QString &text) {
     m_noticeText->setMinimumWidth(qMin(m_noticeText->fontMetrics().horizontalAdvance(text) + 4,
                                        m_noticeText->maximumWidth()));
     m_notice->setVisible(!text.isEmpty());
-    if (!text.isEmpty()) scrollToLatest();
+    if (!text.isEmpty()) scrollToLatestIfSticky();
 }
 
 void AgentPage::showEmptyState(bool empty) { m_emptyState->setVisible(empty); }
@@ -1108,10 +1550,9 @@ void AgentPage::showEmptyState(bool empty) { m_emptyState->setVisible(empty); }
 void AgentPage::updateEmptyState() {
     const bool empty = m_views.isEmpty() && m_toolCards.isEmpty() && m_approvalCard == nullptr;
     m_emptyState->setVisible(empty);
-    m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "有什么想问的？") : QCoreApplication::translate("AgentPage", "先配置 API"));
+    m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
     m_emptyText->setText(m_configured ? QCoreApplication::translate("AgentPage", "可查看关联实例的文件；写入文件前会先征得确认。")
                                       : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
-    m_emptyAction->setVisible(!m_configured);
     if (!m_configured) m_composer->setPlaceholderText(QCoreApplication::translate("AgentPage", "配置 API 后可输入"));
     else m_composer->setPlaceholderText(empty ? QCoreApplication::translate("AgentPage", "描述遇到的问题…") : QCoreApplication::translate("AgentPage", "继续追问…"));
 }
@@ -1124,13 +1565,32 @@ void AgentPage::updateComposerHint() {
 void AgentPage::updateSendEnabled() {
     const bool hasText = !m_composer->toPlainText().trimmed().isEmpty();
     m_send->setEnabled(m_configured && hasText && !m_streaming);
+    // 生成中只露停止；否则配好了是发送、没配好是「配置 API」。
+    m_send->setVisible(m_configured && !m_streaming);
+    m_configure->setVisible(!m_configured && !m_streaming);
+}
+
+bool AgentPage::atBottom() const {
+    if (m_scroll == nullptr) return true;
+    const QScrollBar *bar = m_scroll->verticalScrollBar();
+    return bar->maximum() <= 0 || bar->value() >= bar->maximum() - 8;
 }
 
 void AgentPage::scrollToLatest() {
+    m_stickyBottom = true;
     QTimer::singleShot(0, this, [this] {
-        if (m_scroll != nullptr) {
-            m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
-        }
+        if (m_scroll == nullptr || !m_stickyBottom) return;
+        QScrollBar *bar = m_scroll->verticalScrollBar();
+        bar->setValue(bar->maximum());
+    });
+}
+
+void AgentPage::scrollToLatestIfSticky() {
+    if (!m_stickyBottom) return;
+    QTimer::singleShot(0, this, [this] {
+        if (m_scroll == nullptr || !m_stickyBottom) return;
+        QScrollBar *bar = m_scroll->verticalScrollBar();
+        bar->setValue(bar->maximum());
     });
 }
 
@@ -1140,15 +1600,39 @@ AgentMessageView *AgentPage::viewFor(const QString &messageId) {
 
 void AgentPage::resizeEvent(QResizeEvent *event) {
     ThemeBackground::resizeEvent(event);
-    // 窗口窄于 1024（导航轨收成 64 的那一档）侧栏收到 216（tokens-r2 §8）。
-    const int width = window()->width() < 1024 ? sidebarNarrowWidth() : sidebarWidth();
-    if (m_sidebar->width() != width) m_sidebar->setFixedWidth(width);
-    const int pad = event->size().width() - width < 700 ? 16 : 0;
-    if (auto *chatLayout = qobject_cast<QVBoxLayout *>(m_scroll->parentWidget()->layout()))
-        chatLayout->setContentsMargins(pad ? 16 : 24, 12, pad ? 16 : 20, pad ? 16 : 20);
+    if (auto *chatLayout = qobject_cast<QVBoxLayout *>(m_scroll->parentWidget()->layout())) {
+        QMargins margins = chatLayout->contentsMargins();
+        margins.setBottom(event->size().width() < 700 ? 16 : 20);
+        chatLayout->setContentsMargins(margins);
+    }
+    placeSessionDrawer();
+}
+
+void AgentPage::hideEvent(QHideEvent *event) {
+    ThemeBackground::hideEvent(event);
+    if (m_drawerOpen) closeSessionDrawer(false);
 }
 
 bool AgentPage::eventFilter(QObject *watched, QEvent *event) {
+    if (m_drawerOpen && m_sidebar != nullptr && m_sidebar->isVisible()) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (widget != nullptr && widget->window() == window() &&
+                widget != m_sidebar && !m_sidebar->isAncestorOf(widget) &&
+                widget != m_sessionsButton && !m_sessionsButton->isAncestorOf(widget)) {
+                closeSessionDrawer();
+                return false;
+            }
+        } else if (event->type() == QEvent::KeyPress &&
+                   static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            auto *widget = qobject_cast<QWidget *>(watched);
+            if (widget != nullptr && widget->window() == window() &&
+                dynamic_cast<InlineRenameEdit *>(widget) == nullptr) {
+                closeSessionDrawer();
+                return true;
+            }
+        }
+    }
     if (watched == m_title && !m_currentSessionId.isEmpty() &&
         (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease)) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
@@ -1159,6 +1643,14 @@ bool AgentPage::eventFilter(QObject *watched, QEvent *event) {
             m_title->setCursor(onText ? Qt::IBeamCursor : Qt::ArrowCursor);
         } else if (mouse->button() == Qt::LeftButton && onText) {
             beginTitleRename();
+            return true;
+        }
+    }
+    if (m_scroll != nullptr && (watched == m_scroll || watched == m_scroll->viewport()) &&
+        event->type() == QEvent::KeyPress) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_End && (key->modifiers() & Qt::ControlModifier) != 0) {
+            scrollToLatest();
             return true;
         }
     }
@@ -1218,8 +1710,8 @@ void AgentPage::beginListRename(QListWidgetItem *item) {
     const QString id = item->data(Qt::UserRole).toString();
     if (!m_metaById.contains(id)) return;
     m_sessionList->scrollToItem(item);
-    // 盖在那一行上：左右各收 2、上下各收 4，正好落在行底色的圆角里。
-    const QRect cell = m_sessionList->visualItemRect(item).adjusted(2, 4, -2, -4);
+    // 盖在那一行上：左右各收 2、上下各收 4，正好落在行底色的圆角里（行底色右缘已让出滑条间距）。
+    const QRect cell = m_sessionList->visualItemRect(item).adjusted(2, 4, -2 - Theme::contentToScrollBarGap(), -4);
     // 输入框底色是半透明的：编辑时这一行的标题和时间先不画，免得字从框底下透上来。
     item->setData(kEditingRole, true);
     auto *edit = new InlineRenameEdit(

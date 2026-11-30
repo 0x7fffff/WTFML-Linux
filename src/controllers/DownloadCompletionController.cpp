@@ -13,6 +13,7 @@
 #include <QCoreApplication>
 
 #include "InlineMessage.hpp"
+#include "InstanceSettingsDialog.hpp"
 #include "MainWindow.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
@@ -25,6 +26,7 @@
 #include "manage/VersionManager.hpp"
 
 #include <QPointer>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
@@ -105,6 +107,18 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
     // 分开说：账本记 Cancelled、底栏不点红点、也不弹「失败」那个框。
     const bool userCancelled = !success && m_owner.m_downloadTaskLedger->userCancelInFlight();
 
+    // 让位（#355）：暂停中的这一件让出下载器，执行器被静默拆掉。既不是失败也不是取消：
+    // 不记日志、不弹框、不动任务行（park() 自己摆回去），也不消费一键标记、静默补全这类
+    // 「这一单」的状态，继续时重跑的那一趟照常收尾。预设那一格仍要清：插进来的下一件会把它
+    // 写进自己的续装记录，而重跑开始时会按排队时记下的那份重新登记。
+    if (!success && m_owner.m_downloadTaskLedger->yieldInFlight()) {
+        clear();
+        m_owner.m_downloadTaskLedger->clearTask();
+        m_owner.setDownloadUiBusy(false);
+        m_owner.m_downloadTaskLedger->resetProgressThrottle();
+        return;
+    }
+
     // 安装任务的最后一步：把这一趟带着的那份预设落上去（那条
     // 「生成并显示 ApplyPlan → 备份 → 应用预设 → 写入实例元数据和任务结果」）。
     //
@@ -169,7 +183,7 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             for (int i = 0; i < importSteps.size(); ++i) {
                 tasks->setStepState(importTaskId, i, Tasks::TaskStepState::Done);
             }
-            tasks->setDetail(importTaskId, MainWindow::tr("已装好"));
+            tasks->setDetail(importTaskId, MainWindow::tr("已安装"));
         } else if (!userCancelled) {
             for (int i = 0; i < importSteps.size(); ++i) {
                 if (importSteps.at(i).state == Tasks::TaskStepState::Running) {
@@ -252,29 +266,46 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
                 if (weakOwner.isNull()) {
                     return;
                 }
-                QComboBox *targetCombo = weakOwner->m_ui->getInstalledVersionCombo();
-                const auto applySelection = [weakOwner, targetCombo, versionId]() {
-                    if (const int index = targetCombo->findData(versionId); index >= 0) {
-                        targetCombo->setCurrentIndex(index);
+                const auto applySelection = [weakOwner, versionId]() {
+                    QComboBox *targetCombo = weakOwner->m_ui->getInstalledVersionCombo();
+                    if (targetCombo != nullptr && targetCombo->findData(versionId) < 0) {
+                        weakOwner->refreshInstalledVersions();
+                    }
+                    if (targetCombo != nullptr) {
+                        if (const int index = targetCombo->findData(versionId); index >= 0) {
+                            targetCombo->setCurrentIndex(index);
+                        }
                     }
                     weakOwner->updateStartButtonText();
                     if (QTreeWidget *tree = weakOwner->m_ui->getInstanceList()) {
                         MainWindowViewData::syncTreeToCombo(targetCombo, tree);
                         if (QTreeWidgetItem *current = tree->currentItem()) {
+                            if (QTreeWidgetItem *parent = current->parent()) {
+                                parent->setExpanded(true);
+                            }
+                            if (tree->isVisible()) {
+                                tree->doItemsLayout();
+                            }
                             tree->scrollToItem(current);
+                            if (QScrollBar *bar = tree->verticalScrollBar()) {
+                                MainWindowViewData::restoreTreeScroll(tree, bar->value());
+                            }
                         }
                     }
                 };
                 const int action = InlineMessage::ask(
                     weakOwner->m_ui->overlay(), MessageKind::Information,
-                    MainWindow::tr("整合包已装好"), errorMessage,
-                    {MainWindow::tr("查看实例"), MainWindow::tr("立即启动"), MainWindow::tr("知道了")},
+                    MainWindow::tr("整合包已安装"), errorMessage,
+                    {MainWindow::tr("查看实例"), MainWindow::tr("立即启动"), MainWindow::tr("确定")},
                     0, -1);
                 if (action == 0) {
-                    applySelection();
+                    // 先切到「实例」选项卡再选实例并开概览：既让实例设置页归属实例选项卡，
+                    // 也让底下的实例树同步滚动并锁定到新实例（不被 TreeScrollRestorer 拉回旧位置）。
                     if (QTabWidget *tabs = weakOwner->m_ui->getTabWidget()) {
                         tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
                     }
+                    applySelection();
+                    weakOwner->openInstanceSettings(versionId, InstanceSettingsDialog::overviewCategoryKey());
                 } else if (action == 1) {
                     applySelection();
                     if (QTabWidget *tabs = weakOwner->m_ui->getTabWidget()) {
@@ -299,7 +330,7 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             m_owner.appendLog(TextMarks::failed(tr("整合包导入已由用户取消。")));
         } else {
             m_owner.takeOneClickModpack(versionId);
-            m_owner.appendLog(TextMarks::failed(tr("整合包没有导入：%1").arg(errorMessage)));
+            m_owner.appendLog(TextMarks::failed(tr("整合包未导入：%1").arg(errorMessage)));
             const auto showFailPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), errorMessage]() {
                 if (weakOwner.isNull()) {
                     return;
@@ -333,7 +364,7 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             // 预设没落上：安装本身成了，所以**不改标题**（「安装失败」是假话），
             // 但那一句必须是 warning 的颜色 —— 用户这会儿最该看见的正是它。
             if (!presetApplyProblem.isEmpty()) {
-                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但预设没有应用上"),
+                InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("安装完成，但预设应用失败"),
                                        resultMessage);
             } else {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("安装完成"), resultMessage);
@@ -353,6 +384,8 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
     // 用户点的是"检查"，那就报"检查完"。
     if (wasRepairing) {
         const QString displayName = m_owner.instanceDisplayName(versionId);
+        const bool quiet = m_owner.m_agentRepairQuietId == versionId;
+        if (quiet) m_owner.m_agentRepairQuietId.clear();
         if (success) {
             m_owner.appendLog(TextMarks::done(tr("实例「%1」的文件校验完成：%2").arg(displayName, errorMessage)));
             // 补全期间它被滤出了"能启动的实例"（installingVersionIds() 里有它），回来之后
@@ -365,15 +398,15 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
                 }
             }
             m_owner.updateStartButtonText();
-            InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("检查完成"),
-                                       MainWindow::tr("实例「%1」的文件都齐了。\n\n%2")
+            if (!quiet) InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("检查完成"),
+                                       MainWindow::tr("实例「%1」的文件已齐全。\n\n%2")
                                            .arg(displayName, errorMessage));
         } else if (userCancelled) {
             m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件校验已由用户取消。").arg(displayName)));
         } else {
-            m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件没补齐：%2").arg(displayName, errorMessage)));
-            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("文件没补齐"),
-                                   MainWindow::tr("未能取得实例「%1」的部分文件。\n\n%2")
+            m_owner.appendLog(TextMarks::failed(tr("实例「%1」的文件未补齐：%2").arg(displayName, errorMessage)));
+            if (!quiet) InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("文件未补齐"),
+                                   MainWindow::tr("未能获取实例「%1」的部分文件。\n\n%2")
                                        .arg(displayName, errorMessage));
         }
         return;
@@ -446,4 +479,10 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("下载失败"),
                              MainWindow::tr("版本 %1 有文件未能下载完成。\n\n%2").arg(versionId, errorMessage));
     }
+}
+
+void MainWindow::simulateModpackImportFinishedForTest(const QString &versionId,
+                                                      const QString &message) {
+    m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, versionId);
+    m_downloadCompletion->onFinished(versionId, true, message);
 }

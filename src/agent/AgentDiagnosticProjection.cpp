@@ -7,6 +7,7 @@
 
 #include "AgentRedaction.hpp"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QStringList>
 
@@ -49,9 +50,13 @@ namespace AgentDiagnosticProjection {
 QJsonObject InstanceFacts::toJson() const {
     QJsonObject object{{QStringLiteral("instanceId"), instanceId},
                        {QStringLiteral("instanceName"), instanceName},
-                       {QStringLiteral("gameVersion"), gameVersion},
-                       {QStringLiteral("loaderName"), loaderName},
-                       {QStringLiteral("loaderVersion"), loaderVersion},
+                       // 三样分开写：`minecraftVersion` 只放 Minecraft 版本，认不出来就是空串；
+                       // `loader` 是类型 + 版本；`instanceId` 永远只是目录名。
+                       {QStringLiteral("minecraftVersion"), minecraftVersion},
+                       {QStringLiteral("minecraftVersionKnown"), !minecraftVersion.isEmpty()},
+                       {QStringLiteral("loader"),
+                        QJsonObject{{QStringLiteral("type"), loaderName},
+                                    {QStringLiteral("version"), loaderVersion}}},
                        {QStringLiteral("xmxMb"), xmxMb},
                        {QStringLiteral("xmsMb"), xmsMb},
                        {QStringLiteral("autoMemory"), autoMemory},
@@ -80,7 +85,7 @@ bool containsLocalPath(const QString &text) {
 QString sanitizeEvidence(const QString &text) {
     if (text.isEmpty()) return QString();
     QStringList kept;
-    const QStringList sentences = text.split(QRegularExpression(QStringLiteral("[。\\n]")),
+    const QStringList sentences = text.split(QRegularExpression(QStringLiteral("[。\\n]")),  // i18n-ignore
                                              Qt::SkipEmptyParts);
     for (const QString &sentence : sentences) {
         if (containsLocalPath(sentence)) continue;
@@ -89,7 +94,7 @@ QString sanitizeEvidence(const QString &text) {
         kept.append(AgentRedaction::redact(trimmed).text);
     }
     if (kept.isEmpty()) return QString();
-    QString result = kept.join(QStringLiteral("。"));
+    QString result = kept.join(QStringLiteral("。"));  // i18n-ignore
     // 证据片段只做定位线索，不把整段报告搬进上下文。
     if (result.size() > 400) result = result.left(400) + QStringLiteral("…");
     return result;
@@ -100,6 +105,68 @@ QString scrubPaths(const QString &text) {
     QString result = text;
     result.replace(localPathPattern(), QStringLiteral("<path>"));
     return result;
+}
+
+namespace {
+
+const QRegularExpression &launchArgPattern() {
+    // 只遮“启动参数名 + 值”，参数名保留，方便判断是谁在启动。
+    static const QRegularExpression pattern(QStringLiteral(
+        R"((?i)(--(?:accesstoken|uuid|username|xuid|clientid|userproperties|auth\w*)\s+)(\S+))"));
+    return pattern;
+}
+
+const QRegularExpression &macPattern() {
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b)"));
+    return pattern;
+}
+
+const QRegularExpression &sidPattern() {
+    static const QRegularExpression pattern(QStringLiteral(R"(\bS-1-5-21(?:-\d{5,}){3,4}\b)"));
+    return pattern;
+}
+
+const QRegularExpression &hardwareFieldPattern() {
+    static const QRegularExpression pattern(QStringLiteral(
+        R"((?i)\b(hwid|machineguid|machine_id|deviceid|device_id|boardid|serial(?:number)?)(\s*[:=]\s*)([^\s,;]+))"));
+    return pattern;
+}
+
+}  // namespace
+
+QStringList localAccountNames() {
+    QStringList names;
+    for (const char *key : {"USERNAME", "USER", "USERPROFILE"}) {
+        QString value = qEnvironmentVariable(key).trimmed();
+        if (value.isEmpty()) continue;
+        if (QLatin1String(key) == QLatin1String("USERPROFILE")) {
+            value = QFileInfo(value).fileName();
+        }
+        if (!value.isEmpty() && !names.contains(value, Qt::CaseInsensitive)) names.append(value);
+    }
+    return names;
+}
+
+QString scrubIdentifiers(const QString &text, const QStringList &knownNames) {
+    if (text.isEmpty()) return text;
+    QString result = text;
+    result.replace(launchArgPattern(), QStringLiteral("\\1<redacted>"));
+    result.replace(macPattern(), QStringLiteral("<mac>"));
+    result.replace(sidPattern(), QStringLiteral("<sid>"));
+    result.replace(hardwareFieldPattern(), QStringLiteral("\\1\\2<redacted>"));
+    for (const QString &name : knownNames) {
+        if (name.size() < 4) continue;  // 太短的名字会把正常单词打掉
+        const QRegularExpression pattern(
+            QStringLiteral("\\b%1\\b").arg(QRegularExpression::escape(name)),
+            QRegularExpression::CaseInsensitiveOption);
+        result.replace(pattern, QStringLiteral("<user>"));
+    }
+    return result;
+}
+
+QString scrubLogText(const QString &text) {
+    return scrubIdentifiers(scrubPaths(text), localAccountNames());
 }
 
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,

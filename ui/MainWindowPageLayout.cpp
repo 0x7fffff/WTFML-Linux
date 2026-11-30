@@ -60,6 +60,34 @@ QLabel *makeHomeHint(const QString &text, QWidget *parent) {
     label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     return label;
 }
+
+DetailHeader makeDetailHeader(QWidget *parent) {
+    auto *header = new QWidget(parent);
+    auto *line = new QHBoxLayout(header);
+    line->setContentsMargins(4, 0, 4, 4);
+    line->setSpacing(14);
+    auto *icon = new QLabel(header);
+    icon->setFixedSize(48, 48);
+    line->addWidget(icon);
+
+    auto *text = new QVBoxLayout;
+    text->setSpacing(2);
+    auto *title = new ElidedLabel(header);
+    Theme::markDisplay(title, Theme::textFont(title->font(), Theme::TextRole::Display));
+    title->setFitPixelRange(Theme::textSize(Theme::TextRole::Display), 20);
+    text->addWidget(title);
+    auto *meta = new QLabel(header);
+    const auto tone = [meta] {
+        QPalette palette = meta->palette();
+        palette.setColor(QPalette::WindowText, Theme::tokens().secondary);
+        meta->setPalette(palette);
+    };
+    tone();
+    Theme::follow(meta, tone);
+    text->addWidget(meta);
+    line->addLayout(text, 1);
+    return {header, line, icon, title, meta};
+}
 // Always reserve the scrollbar gutter: expanding a category must not move the
 // right-aligned arrow/clear targets or change the width available to row text.
 void stabilizeDownloadTree(QTreeWidget *tree) {
@@ -77,6 +105,46 @@ void stabilizeDownloadTree(QTreeWidget *tree) {
     };
     QObject::connect(bar, &QScrollBar::rangeChanged, tree, syncIdle);
     syncIdle();
+}
+
+namespace {
+/// 视口一变宽就把那唯一一列改成「视口宽 − 间隙」。
+class TreeGutterColumn : public QObject {
+public:
+    explicit TreeGutterColumn(QTreeWidget *tree) : QObject(tree->viewport()), m_tree(tree) {
+        tree->viewport()->installEventFilter(this);
+        sync();
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+            event->type() == QEvent::LayoutRequest) {
+            sync();
+        }
+        return false;
+    }
+
+private:
+    void sync() {
+        if (m_tree == nullptr || m_tree->viewport() == nullptr || m_tree->header() == nullptr) return;
+        const int width = m_tree->viewport()->width() - Theme::contentToScrollBarGap();
+        if (width > 0 && m_tree->header()->sectionSize(0) != width) {
+            m_tree->header()->resizeSection(0, width);
+        }
+    }
+
+    QTreeWidget *m_tree;
+};
+}  // namespace
+
+// 行是各家代理按行矩形画和点的，QTreeView 又会自己改视口边距 ⇒ 让位只能落在列宽上：
+// 画行、命中、visualItemRect 一起收，代理一个都不用改。
+void reserveTreeScrollGap(QTreeWidget *tree) {
+    stabilizeDownloadTree(tree);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Fixed);
+    new TreeGutterColumn(tree);
 }
 
 /// 给 @p widget 挂一个"面"（`wtfmlSurface`）。名字与值都从 Theme 那一组**唯一出处**来，
@@ -99,6 +167,25 @@ void addSearchIcon(QLineEdit *edit) {
     };
     tint();
     Theme::follow(edit, tint);
+}
+
+void fitSearchWidth(QLineEdit *edit, int lo, int hi) {
+    QFont font = Theme::textFont(edit->font(), Theme::TextRole::Body);
+    const int wanted = QFontMetrics(font).horizontalAdvance(edit->placeholderText()) + 64;
+    edit->setMinimumWidth(qBound(lo, wanted, hi));
+    if (edit->maximumWidth() < edit->minimumWidth()) edit->setMaximumWidth(edit->minimumWidth());
+}
+
+QLineEdit *makeListFilterSearch(QWidget *parent, const QString &name, const QString &placeholder) {
+    auto *edit = new QLineEdit(parent);
+    edit->setObjectName(name);
+    edit->setPlaceholderText(placeholder);
+    edit->setClearButtonEnabled(true);
+    edit->setFixedWidth(280);
+    edit->setFixedHeight(Theme::chipHeight());
+    edit->setProperty("wtfmlChipHeight", true);
+    addSearchIcon(edit);
+    return edit;
 }
 
 // 侧栏列表与容器共用一层底色；代理绘制选中/悬停时也拿相同的 Base，避免白色内框。
@@ -159,10 +246,11 @@ void styleSidebarList(QListWidget *list) {
  */
 TwoColumns buildTwoColumnPage(QWidget *page, const QString &tab) {
     auto *row = new QHBoxLayout(page);
-    row->setContentsMargins(kPageMargin, kPageMargin, kPageMargin, kPageMargin);
-    row->setSpacing(kColumnSpacing);
-
     const bool home = tab == QLatin1String("home");
+    // 主页的左右边距由它自己改（见 setupHomePage）；另几页走整页那一档。
+    row->setContentsMargins(home ? kPageMargin : Theme::pageInsetLeft(), kPageMargin,
+                            home ? kPageMargin : Theme::pageInsetRight(), kPageMargin);
+    row->setSpacing(kColumnSpacing);
 
     // 栏本身是个控件（不是裸布局），为的是验证工程能按 objectName 找回来量几何。
     // 自定义背景图铺在**整页那一层**（`Theme::Part::PageBackground`，见 MainWindowUI.cpp），
@@ -216,9 +304,9 @@ TwoColumns buildTwoColumnPage(QWidget *page, const QString &tab) {
         auto *header = new QWidget(columns.right.widget);
         header->setObjectName(MainWindowUI::pageHeaderName(tab));
         auto *headerLayout = new QVBoxLayout(header);
-        // 左缘 / 上沿取一级页统一落点（页面外边距已在外层留过，这里只补差）
-        headerLayout->setContentsMargins(Theme::pageTitleInsetLeft() - kPageMargin, Theme::pageTitleInsetTop() - kPageMargin,
-                                         kSurfacePadding, 0);
+        // 上沿取一级页统一落点（页面外边距已在外层留过，这里只补差）；右缘和滚动内容右缘对齐。
+        headerLayout->setContentsMargins(0, Theme::pageTitleInsetTop() - kPageMargin,
+                                         Theme::scrollBarGutterInset(), 0);
         headerLayout->setSpacing(kHeaderSpacing);
 
         auto *titleRow = new QHBoxLayout;
@@ -251,8 +339,8 @@ TwoColumns buildTwoColumnPage(QWidget *page, const QString &tab) {
         auto *workspace = new QFrame(columns.right.widget);
         markSurface(workspace, Theme::workspaceSurfaceValue());
         auto *workspaceLayout = new QVBoxLayout(workspace);
-        workspaceLayout->setContentsMargins(kSurfacePadding, kSurfacePadding, kSurfacePadding,
-                                            kSurfacePadding);
+        // 左右不再留：边距由页面那一层给；右边要让主列表的滑条一直贴到 pageInsetRight()。
+        workspaceLayout->setContentsMargins(0, kSurfacePadding, 0, kSurfacePadding);
         workspaceLayout->setSpacing(10);
         columns.right.surface = workspace;
 
@@ -554,7 +642,7 @@ QWidget *makeSettingRow(QWidget *parent, QWidget *title, const QString &desc, QW
     paintRow();
     Theme::follow(row, paintRow);
     auto *line = new QHBoxLayout(row);
-    line->setContentsMargins(0, 12, 0, 12);
+    line->setContentsMargins(0, 14, 0, 14);
     line->setSpacing(16);
     auto *text = new QVBoxLayout;
     text->setContentsMargins(0, 0, 0, 0);
@@ -611,7 +699,7 @@ QScrollArea *makePageScroll(QWidget *parent, int bottomMargin, QVBoxLayout **bod
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *body = new QWidget(scroll);
     auto *bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(0, 0, 0, bottomMargin);
+    bodyLayout->setContentsMargins(0, 0, Theme::contentToScrollBarGap(), bottomMargin);
     scroll->setWidget(body);
     if (bodyOut != nullptr) {
         *bodyOut = bodyLayout;

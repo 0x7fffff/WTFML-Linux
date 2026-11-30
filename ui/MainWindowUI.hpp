@@ -161,7 +161,7 @@ public:
     // 验证工程靠这些名字认控件。**不要**改回按占位文案或条目文本去认——那些是
     // 会被产品逻辑改写的显示内容（占位文案现在就要随"有没有可选版本"切换），
     // 拿显示内容当身份标识的测试会在产品改动时以看不懂的方式挂掉。
-    // / 设置页「个性化」栏里「账户」那一格的入口按钮：「账号与外观…」。主页可见入口在
+    // / 设置页「个性化」栏里「账户」那一格的入口按钮：「管理账号与皮肤」。主页可见入口在
     // / 底栏账号面板；隐藏兼容控件用同一文案，避免两处接线分叉。
     static QString accountSkinSettingsButtonName() {
         return QStringLiteral("accountSkinSettingsButton");
@@ -171,10 +171,10 @@ public:
     // ---------- 安装页那份「模组加载器」（一棵树，和上一页的版本树同一个模式） ----------
     //
     // 「选中哪一条」决定「安装」装什么（0..4 = 加载器，见 VersionManager::loaderKindFromIndex），
-    // 而那一个「不装」选项是**默认选中的**，它代表装纯原版那条路。
+    // 而那一个「不安装」选项是**默认选中的**，它代表装纯原版那条路。
     //
     // NOTE: 这一组是**一棵树**，和上一页的版本选择同一个模式：
-    // · 顶层六条 = 五个加载器 + 「不装（纯原版）」，前面各挂自己那个标志；
+    // · 顶层六条 = 五个加载器 + 「不安装（纯原版）」，前面各挂自己那个标志；
     // · 点一条加载器 → 它**展开**，底下先摆那两档、再列出它能装的版本；
     // · 点一个版本 → 那一列**收起来**，选中的版本号写回这条的第二行小字。
     // 下标、文案、那几条的顺序都是固定的；展开在**同一行下面**，和版本树那边长得一样。
@@ -183,11 +183,11 @@ public:
     // /
     // / NOTE: 树里的条目不是 QObject、没有 objectName —— 所以这已经不是"控件的名字"了。
     // / 它现在只剩三个用处：①给"第 i 条是哪个加载器"这件事一个写得出来的称呼
-    // / （注释、日志、验证工程的失败信息里用）；②条数（6 = 五个加载器 + 一个「不装」）；
+    // / （注释、日志、验证工程的失败信息里用）；②条数（6 = 五个加载器 + 一个「不安装」）；
     // / ③和下面那张文案表**一一对应**的那条约束（多一条少一条，界面上就会有条目
     // / 既没称呼也对不上字）。身份仍然只认下标，见 loaderTreeName() 那一段。
     // /
-    // / NOTE: 「不装」排在五个加载器**后面**（不是最前面）是刻意的：这样下标 0..4 和
+    // / NOTE: 「不安装」排在五个加载器**后面**（不是最前面）是刻意的：这样下标 0..4 和
     // / VersionManager::LoaderKind 的枚举顺序一一对应，中间那层翻译
     // / （loaderKindFromIndex）就少一个"顺序对不上、勾了 A 装成 B"的机会。
     static QStringList modLoaderOptionNames() {
@@ -203,9 +203,9 @@ public:
     static QStringList modLoaderOptionTexts() {
         return {QStringLiteral("Fabric"), QStringLiteral("Forge"), QStringLiteral("NeoForge"),
                 QStringLiteral("OptiFine"), QStringLiteral("Quilt"),
-                QCoreApplication::translate("MainWindowUI", "不装（纯原版）")};
+                QCoreApplication::translate("MainWindowUI", "不安装（纯原版）")};
     }
-    /// 「不装（纯原版）」那一条在两张表里的下标。加载器那一组现在是一棵树（见下面
+    /// 「不安装（纯原版）」那一条在两张表里的下标。加载器那一组现在是一棵树（见下面
     /// buildTwoColumnPage 里那段），选中它就是"回到装纯原版"—— 初始选中的也是它。
     /// 写死数字的地方一律用这个函数。
     static int modLoaderNoneIndex() { return 5; }
@@ -218,11 +218,20 @@ public:
     static QString loaderTreeName() { return QStringLiteral("loaderTree"); }
     /// 每一条身份存在第几列。只有一列（和版本树同一个约定）。
     static int loaderTreeKeyColumn() { return 0; }
-    /// 这棵树最高长到几行：五条加载器都收起来时是 5 行，展开其中一条之后按
-    /// "5 + 那条的版本数"往上长，长到这么多行就停（再多就出滚动条）。
-    /// 太小的话展开一条只能看见两三个版本，太大（比如整页铺满）会让「安装」按钮被推到
-    /// 窗口最底下 —— 「安装」键做得大一点、摆在右侧居中，它得一直在看得见的地方。
-    static int loaderTreeMaxRows() { return 10; }
+    /// 展开一条加载器默认只列最新的这么多个版本，其余收在末行「显示全部 %1 个版本」后面。
+    static int loaderLatestVersions() { return 5; }
+    /// 安装页内容底部留给悬浮「安装」按钮的高度。
+    static int installFooterClearance() { return qMax(48, installButtonMinHeight()) + 40; }
+    static QString loaderShowAllText(int total) {
+        return QCoreApplication::translate("MainWindowUI", "显示全部 %1 个版本").arg(total);
+    }
+    static QString loaderShowLatestText() { return QCoreApplication::translate("MainWindowUI", "收起"); }
+    static QString loaderMoreButtonName() { return QStringLiteral("loaderMoreVersions"); }
+    /// 树高 = 现在露着的行数 × 行高。树自己不滚，整页只靠 installScroll 那一条。
+    static void fitLoaderTree(QTreeWidget *tree);
+    /// @p loader 底下从第 @p firstVersion 个子条目起是版本号（新到旧）：超过
+    /// loaderLatestVersions() 个就藏起旧的，末尾加一行带按钮的「显示全部 / 收起」。
+    static void foldLoaderVersions(QTreeWidgetItem *loader, int firstVersion);
     /// 选中了某个加载器时，**其余那几个加载器**那条上写的话（「与【已选中的加载器
     /// 名称】不兼容」）。
     ///
@@ -258,7 +267,7 @@ public:
     ///
     /// NOTE: 只有稳定档会缺。最新档是"上游发过什么就列什么"，列表非空它就一定挑得出东西。
     static QString loaderVersionStableMissingText() {
-        return QCoreApplication::translate("MainWindowUI", "没有正式版");
+        return QCoreApplication::translate("MainWindowUI", "无正式版");
     }
     /// 某一档被挑中之后，加载器那一行第二行的小字（短一点 —— 那一行本来就窄）。
     static QString loaderVersionChannelShortText(bool newestChannel) {
@@ -279,7 +288,7 @@ public:
     /// 版本列表没拉到时的那个灰条目。具体原因（超时？404？）写进日志 ——
     /// 这条只是告诉用户"列不出来"，而这个加载器照样能装（上面那两档不依赖列表）。
     static QString loaderVersionFailedText() {
-        return QCoreApplication::translate("MainWindowUI", "列表没取到");
+        return QCoreApplication::translate("MainWindowUI", "列表获取失败");
     }
     /// **这个版本上这个加载器一个能装的都没有**时那个灰条目。
     /// 它和 loaderVersionFailedText() 是两件事，别混：那是"**没问到**"（网络的事，换一次
@@ -290,7 +299,7 @@ public:
     ///
     /// NOTE: "**有预览版、没有正式版**"的那种版本**不算**"一个能装的都没有"
     /// —— 列表非空就摆那两档和实有的版本号，只有稳定档那一行是灰的
-    /// （第二行写着「没有正式版」）。
+    /// （第二行写着「无正式版」）。
     static QString loaderVersionUnavailableText() {
         return QCoreApplication::translate("MainWindowUI", "无可用版本");
     }
@@ -338,7 +347,7 @@ public:
         return QCoreApplication::translate("MainWindowUI", "搜索版本号，如 1.20.1");
     }
     static QString versionFilterNoMatchText(const QString &text) {
-        return QCoreApplication::translate("MainWindowUI", "没有版本号匹配「%1」").arg(text);
+        return QCoreApplication::translate("MainWindowUI", "无与「%1」匹配的版本号").arg(text);
     }
     static QString versionFilterMatchText(int count) {
         return QCoreApplication::translate("MainWindowUI", "找到 %1 个版本").arg(count);
@@ -360,7 +369,7 @@ public:
     static int rowIconRole() { return Qt::DecorationRole; }
     /// 「这一行尾那个小叉要画」挂在哪个角色上（真 = 画）。只有安装页那棵树上"**选中的那条
     /// 加载器**"会写真（见 InstallPageController::updateLoaderRows()），点了它 = 取消装这个加载器、
-    /// 退回「不装（纯原版）」（选中以后在那个 > 左侧加一个 x 来取消安装）。
+    /// 退回「不安装（纯原版）」（选中以后在那个 > 左侧加一个 x 来取消安装）。
     /// NOTE: 版本树从来不写这个角色 —— 那棵树上没有"取消掉项目"这种事。
     /// NOTE: 号码是 `UserRole + 9`：它属于行装饰那一档（+8/+9/+10），不能和条目身份那批
     /// （+0…+7）撞，见 rowSubTextRole() 上面那段。
@@ -396,7 +405,7 @@ public:
     static int rowGroupGearRole() { return Qt::UserRole + 11; }
     /// 悬停在那个齿轮上时弹的那句话（和 rowRefreshTipText() 一个规矩：只在**真落在
     /// 那一格上**才说话，整条行不弹）。
-    static QString rowGroupGearTipText() { return QCoreApplication::translate("MainWindowUI", "这一组的更多操作"); }
+    static QString rowGroupGearTipText() { return QCoreApplication::translate("MainWindowUI", "更多操作"); }
     /// 分组头行尾那颗齿轮的边长（像素）。比文件夹行那颗（24）小一号 —— 那是一行 56 px 的
     /// 两行式的行，这一行只有一行字，齿轮得装在行高里面。
     ///
@@ -478,16 +487,23 @@ public:
     /// 「服务器列表」那一页第 0 列里**那一台服务器真正的名字**（`servers.dat` 里写的那个，
     /// 可以是空串）。
     ///
-    /// Why 要专门存一格：那一格显示的是 `unnamedMark()`（「（无名）」）—— 名字空的那些在屏幕
+    /// Why 要专门存一格：那一格显示的是 `unnamedMark()`（「（未命名）」）—— 名字空的那些在屏幕
     /// 上写的是一句**我们编的话**，而「编辑」那颗按钮要预填的是**文件里真正的那一串**（空就
     /// 是空，用户想让它继续空着）。拿屏幕上的字当数据用的话，用户一点「编辑」就会看见
-    /// 「（无名）」被预填进输入框，一确定就把这四个字**真的写进 servers.dat** 了。
+    /// 「（未命名）」被预填进输入框，一确定就把这四个字**真的写进 servers.dat** 了。
     ///
     /// NOTE: 号码 **`Qt::UserRole + 16`**（15 是 serverAddressRole() 的，见
     /// rowSubTextRole() 上面那段"撞号的表现是屏幕上多出一笔"）。
     static int serverNameRole() { return Qt::UserRole + 16; }
     // NOTE: `Qt::UserRole + 17` 已被行内加载态占用：`LoadingState::rowLoadingRole()`
-    // （ui/LoadingState.hpp，VersionTreeDelegate 认它画点 / 出错 + 重试）。新角色从 +18 起。
+    // （ui/LoadingState.hpp，VersionTreeDelegate 认它画点 / 出错 + 重试）。新角色从 +19 起。
+    /// 加载器末行「显示全部 / 收起」：挂着这一格的行由 VersionTreeDelegate 画成强调色文字 +
+    /// 展开 / 收起箭头；值为 true = 现在已全部列出。
+    static int rowMoreRole() { return Qt::UserRole + 18; }
+    /// 这一行在等网上的图标（#188）：VersionTreeDelegate 一直给它留图标位，图没到时画中性占位块。
+    static int rowIconPendingRole() { return Qt::UserRole + 30; }
+    /// 图标到达那一刻（`QDateTime::currentMSecsSinceEpoch()`）：代理据此把图在原位从占位块上淡入。
+    static int rowIconArrivedRole() { return Qt::UserRole + 31; }
 
     /// 「服务器列表」那一页的行高：比版本树那个常数**高一档**（多出来的那一档正好是
     /// 第二行小字的高度）。
@@ -518,15 +534,15 @@ public:
     /// 这里是提示，那里是标题。这个齿轮点下去直接把那一页开出来、不先问什么，
     /// 所以提示不带省略号（Qt 的规矩：点下去还要问点什么的才带）。
     static QString rowInstanceSettingsTipText() { return QCoreApplication::translate("MainWindowUI", "实例设置"); }
-    static QString rowPinTipText() { return QCoreApplication::translate("MainWindowUI", "收藏"); }
+    static QString rowPinTipText() { return QCoreApplication::translate("MainWindowUI", "收藏", "verb"); }
     /// 同一格反过来那一颗（下箭头）弹的话。它是 `rowPinTipText()` 的反义词，
     /// 只说「取消收藏」这一个意思。
     static QString rowUnpinTipText() { return QCoreApplication::translate("MainWindowUI", "取消收藏"); }
-    static QString rowDeleteInstanceTipText() { return QCoreApplication::translate("MainWindowUI", "删除这个实例"); }
+    static QString rowDeleteInstanceTipText() { return QCoreApplication::translate("MainWindowUI", "删除实例"); }
     /// 实例行悬停快捷操作（ListRowDelegate 那三格）的提示与「更多」菜单的出处。
     static QString rowOpenFolderTipText() { return QCoreApplication::translate("MainWindowUI", "打开实例文件夹"); }
     static QString rowMoreTipText() { return QCoreApplication::translate("MainWindowUI", "更多操作"); }
-    static QString rowLaunchTipText() { return QCoreApplication::translate("MainWindowUI", "启动这个实例"); }
+    static QString rowLaunchTipText() { return QCoreApplication::translate("MainWindowUI", "启动实例"); }
     static QString instanceRowMenuName() { return QStringLiteral("instanceRowMenu"); }
     /// 悬停在那两个**行里的按钮**上时弹的那句话（刷新 / 取消）。谁把它弹出来的、
     /// 按哪一格判，见 VersionTreeDelegate::rowActionTip()（那儿是**几何的唯一出处**，
@@ -551,8 +567,9 @@ public:
     static int versionTreeIconSize() { return 18; }
     /// 最右边那个 >/V 的边长。
     static int versionTreeArrowSize() { return 12; }
-    /// 行尾那一格文字（「展开 / 收起」或悬停时的动词）占多宽：13 px 两个汉字 + 余量。
-    static int versionTreeTrailWidth() { return 28; }
+    /// 行尾那一格文字（「展开 / 收起」或悬停时的动词）占多宽：按当前语言译文实测（辅助档字号），
+    /// 28 px（13 px 两个汉字 + 余量）作下限、96 px 作上限，所以中文不变、英文不再被裁。
+    static int versionTreeTrailWidth();
     /// 行内左右留白。
     static int versionTreeRowPadding() { return 6; }
 
@@ -600,13 +617,34 @@ public:
     /// 加载器树、安装按钮在正常情况下一个像素都不动。
     static QString installNameErrorName() { return QStringLiteral("installNameError"); }
     /// 安装页那棵树里「预设」那一行（就在 OptiFine 下面、
-    /// 「不装（纯原版）」上面）。
+    /// 「不安装（纯原版）」上面）。
     ///
     /// 它**不是加载器**：`Qt::UserRole` 是下面那个哨兵值，不是 `modLoaderOptionNames()`
     /// 的下标。点它 = 开那张四类的紧凑弹窗（`PresetInstallPicker`），不是选加载器。
     /// 行号不写死：摆的时候插在 `modLoaderNoneIndex()` 那一条**前面**，加载器那五条的
     /// UserRole 一个都不动（身份认的是 UserRole，不是行号）。
     static int installPresetRowRole() { return -1; }
+    /// 「Fabric API」那一行（#167）：选中 Fabric 之后紧贴 Fabric 行下方出现，未选 Fabric 时藏起来。
+    /// 和「预设」那一行一样**不是加载器**，`Qt::UserRole` 是这个哨兵（`loaderItem()` 对负数回空）。
+    static int installFabricApiRowRole() { return -2; }
+    /// 用户点了那一行的 × 之后第二行小字。
+    static QString fabricApiDeclinedText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装");
+    }
+    /// 「不安装」状态下整行的悬停提示（隐蔽副作用：多数 Fabric 模组离不开它）。
+    static QString fabricApiDeclinedToolTip() {
+        return QCoreApplication::translate("MainWindowUI", "多数 Fabric 模组依赖 Fabric API。");
+    }
+    /// 点「安装」时 Fabric API 列表还没回来：那一问的标题、正文、两颗按钮。
+    static QString fabricApiPendingTitle() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 列表获取中");
+    }
+    static QString fabricApiPendingText() {
+        return QCoreApplication::translate("MainWindowUI", "Fabric API 版本列表尚未获取完成。");
+    }
+    static QString fabricApiPendingSkipText() {
+        return QCoreApplication::translate("MainWindowUI", "不安装并继续");
+    }
     /// 那一行左边那两个字（树里没有 objectName，认这一行就靠 UserRole + 这句话）。
     static QString installPresetRowText() {
         return QCoreApplication::translate("MainWindowUI", "预设");
@@ -691,6 +729,8 @@ public:
     static QString downloadGamePageName() { return QStringLiteral("downloadGamePage"); }
     /// 下载页页头那个标题（见 cpp 里 `buildTwoColumnPage()` 那段）。
     static QString downloadPageTitle() { return QCoreApplication::translate("MainWindowUI", "下载"); }
+    /// 数据包页筛选行右侧那句「放进 datapacks 文件夹」提示（文字取 `downloadHeaderSubtitle()` 数据包那一句）。
+    static QString downloadDatapackHintName() { return QStringLiteral("downloadDatapackHint"); }
     /// 页头那行说明写什么 —— **跟着当前停在哪一类变**（第 index 个分类）。
     static QString downloadHeaderSubtitle(int index) {
         if (downloadCategoryKeys().value(index) == QStringLiteral("datapack"))
@@ -718,16 +758,16 @@ public:
     /// 分类的键（进条目的 userData，也是那几张资源表的 objectName 前缀）。
     /// **顺序就是界面上从上到下的顺序**，第 0 个是「游戏」（它没有资源表，有别的两张）。
     ///
-    /// 「服务端」补在**表尾**（补上「下载页里没有『服务端』入口栏」那条缺口）。
+    /// 顺序：游戏 / 服务端 / 模组 / 整合包 / 数据包 / 资源包 / 光影包。
     /// Categories and stacked pages share this order; identify special pages via the helpers below.
     static QStringList downloadCategoryKeys() {
-        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("modpack"),
-                QStringLiteral("mod"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
+        return {QStringLiteral("game"), QStringLiteral("server"), QStringLiteral("mod"),
+                QStringLiteral("modpack"), QStringLiteral("datapack"), QStringLiteral("resourcepack"), QStringLiteral("shader")};
     }
     /// 条目上写的字。和上面那张表**一一对应**，顺序不能各排各的。
     static QStringList downloadCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "整合包"), QCoreApplication::translate("MainWindowUI", "模组"),
-                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影")};
+        return {QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "服务端"), QCoreApplication::translate("MainWindowUI", "模组"), QCoreApplication::translate("MainWindowUI", "整合包"),
+                QCoreApplication::translate("MainWindowUI", "数据包"), QCoreApplication::translate("MainWindowUI", "资源包"), QCoreApplication::translate("MainWindowUI", "光影包")};
     }
     /// 有内容的那个分类的下标（「游戏」）。写死数字的地方一律用它。
     static int downloadCategoryGameIndex() { return 0; }
@@ -738,8 +778,8 @@ public:
     /// 判据用**下标**（和 downloadCategoryGameIndex() 一个规矩），不在这里再写一遍分类键的
     /// 字面量：键只在 downloadCategoryKeys() 那张表里写一次，两处各写一份迟早会写歪，
     /// 而写歪的症状是"那一页多长了一个控件/少长了一个控件"。表里现在这两条的位子见那张表。
-    static int downloadCategoryModpackIndex() { return 2; }
-    static int downloadCategoryModIndex() { return 3; }
+    static int downloadCategoryModpackIndex() { return 3; }
+    static int downloadCategoryModIndex() { return 2; }
     /// Server selection follows game selection and uses the same fetched version metadata.
     static int downloadCategoryServerIndex() { return 1; }
     /// 「服务端」那一栏那一页（外层：里面是两层，和「游戏」一个形状）。
@@ -771,7 +811,8 @@ public:
     /// 这一页上，找不到刚才那个东西。
     static QString downloadServerHintName() { return QStringLiteral("downloadServerHint"); }
     static QString downloadServerHintText() {
-        return QCoreApplication::translate("MainWindowUI", "安装完成后会出现在「管理 → 服务端」：启动、控制台和设置都在那里。");
+        return QCoreApplication::translate("MainWindowUI", "安装完成后可在「管理 → 服务端」中启动、"
+                                                           "使用控制台和修改设置。");
     }
     /// 「新建服务端…」那一颗。**和实例页那颗是同一个动作**（同一串字、同一条路），
     /// 只是换个入口；字直接复用 `newServerText()`，别在这儿再写一遍。
@@ -787,18 +828,22 @@ public:
     /// `<存档>/datapacks/`，而这一层做的就是"和三个兄弟类一样下进实例目录"
     /// （见 ResourceCatalog::folderForKind 那段）。不写的话，用户装完进游戏找不到，
     /// 只会当成装坏了 —— 那句话是这一页唯一说得出这件事的地方。
-    static QStringList downloadSearchHints() {
-        return {QString(), QString(),
-                QCoreApplication::translate("MainWindowUI", "搜索整合包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索模组名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索数据包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索资源包名称"),
-                QCoreApplication::translate("MainWindowUI", "搜索光影包名称")};
-    }
     /// 第 index 个分类那一页搜索框里提示什么（「游戏」那页没有搜索框，返回空串）。
+    /// 按**分类键**取，不跟 keys/texts 的下标平行排列：以后调整分类顺序不会把两页的
+    /// 提示文字对调。
     static QString downloadSearchHint(int index) {
-        const QStringList hints = downloadSearchHints();
-        return index >= 0 && index < hints.size() ? hints.at(index) : QString();
+        const QString key = downloadCategoryKeys().value(index);
+        if (key == QStringLiteral("modpack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索整合包名称");
+        if (key == QStringLiteral("mod"))
+            return QCoreApplication::translate("MainWindowUI", "搜索模组名称");
+        if (key == QStringLiteral("datapack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索数据包名称");
+        if (key == QStringLiteral("resourcepack"))
+            return QCoreApplication::translate("MainWindowUI", "搜索资源包名称");
+        if (key == QStringLiteral("shader"))
+            return QCoreApplication::translate("MainWindowUI", "搜索光影包名称");
+        return {};
     }
 
     // ---- 后面那几页的那几张资源表（整合包 / 模组 / 数据包 / 资源包 / 光影）----
@@ -1097,16 +1142,17 @@ public:
     /// 它**只在真筛过、且一条都没剩下**的时候露出来：不筛的时候树是空的（"一个实例都
     /// 没有"）是另一件事，那句话由页头那行说明（`当前文件夹：…（0 个实例）`）来说。
     /// 两件事混成一句的症状是"用户明明有 60 个实例，却看见'没有符合条件的实例'"。
-    static QString instanceNoMatchText() { return QCoreApplication::translate("MainWindowUI", "没有符合筛选条件的实例"); }
+    static QString instanceNoMatchText() { return QCoreApplication::translate("MainWindowUI", "无符合筛选"
+                                                                                              "条件的实例"); }
     static QString instanceNoMatchLabelName() { return QStringLiteral("instanceNoMatch"); }
     /// 文件夹里一个实例都没有（也没在筛）时列表上方那句话：说清下一步去哪，不用防御腔。
     static QString instanceEmptyText() {
-        return QCoreApplication::translate("MainWindowUI", "可以导入一个整合包，或者去「下载」页装一个新版本。");
+        return QCoreApplication::translate("MainWindowUI", "可导入整合包，或在「下载」页安装新版本。");
     }
     /// 空态大标题、容器与两颗按钮（设计稿 manage-empty）。
     static QString instanceEmptyTitleText() { return QCoreApplication::translate("MainWindowUI", "此目录暂无实例"); }
     static QString instanceEmptyStateName() { return QStringLiteral("instanceEmptyState"); }
-    static QString instanceEmptyDownloadText() { return QCoreApplication::translate("MainWindowUI", "去下载页装新版本"); }
+    static QString instanceEmptyDownloadText() { return QCoreApplication::translate("MainWindowUI", "下载游戏"); }
     static QString instanceEmptyLabelName() { return QStringLiteral("instanceEmpty"); }
 
     /// 某颗筛选 chip 的 objectName。**按这一档点名找**（不解析文字）：文字会改。
@@ -1129,7 +1175,7 @@ public:
         case InstanceFilterButton::Vanilla:
             return QCoreApplication::translate("MainWindowUI", "原版");
         case InstanceFilterButton::Modded:
-            return QCoreApplication::translate("MainWindowUI", "模组");
+            return QCoreApplication::translate("MainWindowUI", "模组", "instance filter");
         case InstanceFilterButton::Updatable:
             return QCoreApplication::translate("MainWindowUI", "可更新");
         case InstanceFilterButton::Recent:
@@ -1146,7 +1192,7 @@ public:
         case InstanceFilterButton::Modded:
             return QCoreApplication::translate("MainWindowUI", "仅显示包含模组加载器的实例。");
         case InstanceFilterButton::Updatable:
-            return QCoreApplication::translate("MainWindowUI", "只看检查过更新、且有可更新版本的实例。");
+            return QCoreApplication::translate("MainWindowUI", "仅显示已检查更新且有可更新版本的实例。");
         case InstanceFilterButton::Recent:
             return QCoreApplication::translate("MainWindowUI", "仅显示最近启动过的实例（最多 20 个）。");
         }
@@ -1208,12 +1254,21 @@ public:
     static QString instancePresetPageName() { return QStringLiteral("instancePresetPage"); }
 
     // ---------- 服务端那一页 ----------
+    enum class ServerFilterButton { Vanilla, Plugins, Mods, Running };
+    static QString serverFilterRowName() { return QStringLiteral("serverFilterRow"); }
+    static QString serverSearchName() { return QStringLiteral("serverSearch"); }
+    static QString serverFilterButtonName(ServerFilterButton which) {
+        return QStringLiteral("serverFilter%1").arg(static_cast<int>(which));
+    }
     static QString serverListName() { return QStringLiteral("serverList"); }
-    /// 「一个服务端都还没有」那句（和实例页「没有符合筛选条件的实例」不是一回事：这一句
+    /// 「一个服务端都还没有」那句（和实例页「无符合筛选条件的实例」不是一回事：这一句
     /// 说的是"**盘上真的一条都没有**"）。平时收着，列表空着时才露。
     static QString serverEmptyLabelName() { return QStringLiteral("serverEmpty"); }
     static QString serverEmptyText() {
         return QCoreApplication::translate("MainWindowUI", "暂无服务端实例。点击「新建服务端」开始创建。");
+    }
+    static QString serverNoMatchText() {
+        return QCoreApplication::translate("MainWindowUI", "没有符合筛选条件的服务端");
     }
     /// 「新建服务端…」那一颗（正文面底部）。**是造一个新东西出来**，不是改已有的 ——
     /// 所以它是这一页的主操作，摆在列表下面、整栏宽。
@@ -1237,6 +1292,8 @@ public:
         return QStringLiteral("newServerInstallerEdit");
     }
     static QString newServerBuildEditName() { return QStringLiteral("newServerBuildEdit"); }
+    /// 「Fabric API」那一行（#167）的输入框；下拉框本身是这个名字 + `Combo`（同另两行）。
+    static QString newServerFabricApiEditName() { return QStringLiteral("newServerFabricApiEdit"); }
     /// 「目录」那一行那个**只读**的字（`Servers/<名字>`，算出来的，不是选出来的）。
     static QString newServerTargetDirName() { return QStringLiteral("newServerTargetDir"); }
     static QString newServerMemorySpinName() { return QStringLiteral("newServerMemorySpin"); }
@@ -1251,7 +1308,7 @@ public:
     // 控制台、设置、删除…）全在「更多」与右键菜单里；单击一行 = 进服务端设置。
 
     /// 第三格上的字。**唯一出处** —— 界面照它摆，验证工程照它核。
-    static QString serverStartText() { return QCoreApplication::translate("MainWindowUI", "启动"); }
+    static QString serverStartText() { return QCoreApplication::translate("MainWindowUI", "启动", "start server"); }
     static QString serverStopText() { return QCoreApplication::translate("MainWindowUI", "停止"); }
     static QString serverRepairText() { return QCoreApplication::translate("MainWindowUI", "修复"); }
     /// 停止中（第三格是灰的，等它自己退干净）。
@@ -1289,7 +1346,7 @@ public:
         case ServerMenuAction::RestartOnCrash:
             return QCoreApplication::translate("MainWindowUI", "异常退出后自动重启");
         case ServerMenuAction::Remove:
-            return QCoreApplication::translate("MainWindowUI", "删除这个服务端…");
+            return QCoreApplication::translate("MainWindowUI", "删除服务端…");
         }
         return QString();
     }
@@ -1363,7 +1420,7 @@ public:
     static QString serverSettingsPickZipButtonName() {
         return QStringLiteral("serverSettingsPickZip");
     }
-    static QString serverSettingsPickZipText() { return QCoreApplication::translate("MainWindowUI", "选择本地 zip…"); }
+    static QString serverSettingsPickZipText() { return QCoreApplication::translate("MainWindowUI", "选择本地 ZIP…"); }
     static QString serverSettingsRawEditName() { return QStringLiteral("serverSettingsRawText"); }
     static QString serverSettingsRawNoteName() { return QStringLiteral("serverSettingsRawNote"); }
     static QString serverSettingsBackupNoteName() {
@@ -1427,29 +1484,8 @@ public:
         return QStringLiteral("serverSettingsField_") + key;
     }
 
-    /// 左栏那六页的标题。**顺序就是左栏的顺序**（`ServerSettingsPage::Section` 按下标对齐）。
-    /// 「内容」那一页是内容管理（模组 / 数据包）。
-    static int serverSettingsSectionCount() { return 6; }
-    static QString serverSettingsSectionTitle(int index) {
-        switch (index) {
-        case 0:
-            return QCoreApplication::translate("MainWindowUI", "常用设置");
-        case 1:
-            return QCoreApplication::translate("MainWindowUI", "原始文本");
-        case 2:
-            return QCoreApplication::translate("MainWindowUI", "内容");
-        case 3:
-            return QCoreApplication::translate("MainWindowUI", "世界备份");
-        case 4:
-            return QCoreApplication::translate("MainWindowUI", "玩家");
-        case 5:
-            return QCoreApplication::translate("MainWindowUI", "体检");
-        }
-        return QString();
-    }
-
     static QString serverSettingsSaveText() { return QCoreApplication::translate("MainWindowUI", "保存"); }
-    static QString serverSettingsRevertText() { return QCoreApplication::translate("MainWindowUI", "放弃改动"); }
+    static QString serverSettingsRevertText() { return QCoreApplication::translate("MainWindowUI", "放弃更改"); }
     static QString serverSettingsBackupNowText() { return QCoreApplication::translate("MainWindowUI", "立即备份"); }
     static QString serverSettingsRestoreText() { return QCoreApplication::translate("MainWindowUI", "恢复备份…"); }
     static QString serverSettingsDeleteBackupText() { return QCoreApplication::translate("MainWindowUI", "删除备份…"); }
@@ -1476,7 +1512,7 @@ public:
     static QString serverSettingsSavedNote() { return QCoreApplication::translate("MainWindowUI", "已保存。"); }
     /// 服务端在跑时整页只读的那句原因（`setEditable(false, …)` 收的就是它）。
     static QString serverSettingsRunningNote() {
-        return QCoreApplication::translate("MainWindowUI", "服务端正在运行，停止后才能修改。");
+        return QCoreApplication::translate("MainWindowUI", "服务端运行中，停止后方可修改。");
     }
 
     /// 「原始文本」那一页顶上那句（只留布局说明不了的那条：表单改动会先合并进来）。
@@ -1520,19 +1556,21 @@ public:
         return QStringLiteral("serverSettingsContentRefresh");
     }
     /// 那两类。**顺序就是下拉框的顺序**（`ServerContent::Kind` 按下标对齐）。
-    static int serverSettingsContentKindCount() { return 2; }
+    static int serverSettingsContentKindCount() { return 3; }
     static QString serverSettingsContentKindTitle(int index) {
         switch (index) {
         case 0:
             return QCoreApplication::translate("MainWindowUI", "模组");
         case 1:
             return QCoreApplication::translate("MainWindowUI", "数据包");
+        case 2:
+            return QCoreApplication::translate("MainWindowUI", "插件");
         }
         return QString();
     }
     /// 内容那张表的三格。
     static QStringList serverSettingsContentColumns() {
-        return QStringList{QCoreApplication::translate("MainWindowUI", "名字"), QCoreApplication::translate("MainWindowUI", "大小"),
+        return QStringList{QCoreApplication::translate("MainWindowUI", "名称"), QCoreApplication::translate("MainWindowUI", "大小"),
                            QCoreApplication::translate("MainWindowUI", "状态")};
     }
     /// 状态那一格：禁用着的那一行说得明白一点（它还在文件夹里，只是不加载）。
@@ -1573,7 +1611,7 @@ public:
     }
     /// 名单那张表的三格。
     static QStringList serverSettingsPlayerColumns() {
-        return QStringList{QCoreApplication::translate("MainWindowUI", "玩家"), QCoreApplication::translate("MainWindowUI", "身份"),
+        return QStringList{QCoreApplication::translate("MainWindowUI", "玩家", "table column"), QCoreApplication::translate("MainWindowUI", "身份"),
                            QCoreApplication::translate("MainWindowUI", "说明")};
     }
     /// 「加一个…」那颗按钮上的字（封禁 IP 那一档问的是地址，不是名字）。
@@ -1651,7 +1689,7 @@ public:
     static QString homeAccountSignInText() { return QCoreApplication::translate("MainWindowUI", "登录"); }
     /// 胶囊里那行小状态：微软正版账号 / 离线账号。
     static QString homeAccountMicrosoftText() { return QCoreApplication::translate("MainWindowUI", "微软账号"); }
-    /// 进「账号与外观」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
+    /// 进「账号与皮肤」那一页的说法（账号弹层末行、设置页那颗按钮共用）。和其它文案一样
     /// 做成静态访问器 —— 验证工程引它，产品里改一个字就不用两边各写一遍字面量。
     static QString accountSkinButtonText() { return QCoreApplication::translate("MainWindowUI", "管理账号与皮肤"); }
     /// 账号弹层里「添加账号」那一行。
@@ -1667,11 +1705,13 @@ public:
     static QString homeCurrentPickerName() { return QStringLiteral("homeCurrentPicker"); }
     /// 实例切换弹层（毛玻璃，盖在实例名那一块上展开）。
     static QString homeInstancePickerName() { return QStringLiteral("homeInstancePicker"); }
+    /// 实例切换弹层的定宽（窗口放不下时收到窗宽 - 16）；它贴着的名字块最宽为此值 - 12，弹层盖得住。
+    static constexpr int kHomeInstancePickerWidth = 560;
     /// 账号弹层（毛玻璃，从主页右上那颗账号胶囊下面弹出、右边对齐）。
     static QString accountPopoverName() { return QStringLiteral("accountPopover"); }
 
-    /// 主页启动区 / 实例带上的动作：启动、停止、开实例设置、打开实例切换弹层、设为当前实例。
-    enum class HomeQuickAction { Launch, Stop, Edit, SwitchInstance, Select };
+    /// 主页启动区 / 实例带上的动作：启动、开实例设置、打开实例切换弹层、设为当前实例。
+    enum class HomeQuickAction { Launch, Edit, SwitchInstance, Select };
     enum class HomeQuickMode { Current, Recent, Favorite };
     struct HomeQuickItem {
         QString key;
@@ -1742,7 +1782,7 @@ public:
     }
     QString chooseResourceDownloadInstance(const QList<HomePickerInstance> &instances,
                                            bool *otherFolder, bool importing = false);
-    /// 当前实例在不在跑：启动区主按钮在「启动游戏」/「停止游戏」之间换（MainWindow 每次重画底栏时给）。
+    /// 保留的运行态通知入口：当前实例已在跑时主按钮仍保持「启动游戏」（用于多开），停止统一走底栏运行面板。
     void setHomeLaunchRunning(bool running);
     /// 主页启动卡片（issue #65）：点「启动游戏」后，启动区那一行原地换成「手写 W + 步骤 / 进度 + 取消」，
     /// 眉题、实例名、元信息三行只换字，整块高度不变。数据由 MainWindow 从任务中心那一项启动任务翻过来。
@@ -1782,7 +1822,7 @@ public:
     /// NOTE: **三种而不是两种** —— 没勾离线、又没登录的时候写「离线登录」是骗人：
     /// 那种状态点下去会被"请先登录"挡回来（见 MainWindow::onStartButtonClicked()
     /// 里 token.isEmpty() 那条分支）。照实说「未登录」，用户才知道该去登录。
-    static QString accountTypeOnlineText() { return QCoreApplication::translate("MainWindowUI", "正版"); }
+    static QString accountTypeOnlineText() { return QCoreApplication::translate("MainWindowUI", "微软"); }
     static QString accountTypeOfflineText() { return QCoreApplication::translate("MainWindowUI", "离线"); }
     static QString accountTypeNotLoggedInText() { return QCoreApplication::translate("MainWindowUI", "未登录"); }
     /// 底栏**左边那颗按钮（实例运行状态）的固定宽度**（像素）。中间那格（进度）要稳定，
@@ -1855,7 +1895,7 @@ public:
     /// NOTE: 这里是它的**唯一出处**：装控件的时候挂一次，点不开的时候要把它摘掉
     /// （见 setRunPanelAvailable()），两处抄同一句话迟早会对不上。
     static QString bottomBarRunPanelTip() {
-        return QCoreApplication::translate("MainWindowUI", "点一下查看运行中的进程");
+        return QCoreApplication::translate("MainWindowUI", "单击查看运行中的进程");
     }
 
     static QString runStateButtonName() { return QStringLiteral("runStateButton"); }
@@ -2029,7 +2069,7 @@ public:
     ///
     /// NOTE: 登出**不删账号**：只清掉盘上的登录状态，那一项还留在列表里，点它那行的
     /// 「选择」/「登录」就回来了（见 AccountStore::logout()）。想彻底不要这个账号
-    /// 走「账号与外观…」里的「删除所选」。
+    /// 走「账号与皮肤」里的「删除所选」。
     static QString bottomBarPanelLogoutText() { return QCoreApplication::translate("MainWindowUI", "登出"); }
     /// 登出那颗按钮的悬停提示。文字按钮本可以不写 —— 但这一颗要说清"账号还在不在"，
     /// 不然用户不敢点（"登出"听起来像是要把账号弄没）。
@@ -2042,11 +2082,11 @@ public:
     /// "这一趟怎么启动"，这里说的是"这个账号是哪一种"。两句混用的话，面板上会出现
     /// "正版登录"——那读起来像"这个账号现在是登录状态"，而这一行恰恰是**还没登录**
     /// 的那个账号。
-    static QString bottomBarPanelOnlineAccountText() { return QCoreApplication::translate("MainWindowUI", "正版"); }
+    static QString bottomBarPanelOnlineAccountText() { return QCoreApplication::translate("MainWindowUI", "微软"); }
     static QString bottomBarPanelOfflineAccountText() { return QCoreApplication::translate("MainWindowUI", "离线"); }
     /// 左面板里"一个进程都没在跑"时那一句（面板只在有进程在跑时点得开，这一句是兜底）。
     static QString bottomBarPanelNoRunningTitle() {
-        return QCoreApplication::translate("MainWindowUI", "没有运行中的进程");
+        return QCoreApplication::translate("MainWindowUI", "无运行中的进程");
     }
     /// 账号弹层里"一个账号都没保存"时那一行，下面紧跟一行「登录」。
     static QString bottomBarPanelNoAccountTitle() { return QCoreApplication::translate("MainWindowUI", "未登录"); }
@@ -2177,7 +2217,7 @@ public:
     }
     /// 悬停在那一格上显示什么（它现在是一整颗能点的按钮）。
     static QString taskSummaryTip() {
-        return QCoreApplication::translate("MainWindowUI", "点一下展开任务中心");
+        return QCoreApplication::translate("MainWindowUI", "单击展开任务中心");
     }
     /// 有活跃或近期任务时，悬停在进度环或摘要卡片上的提示（任务名、步骤、百分比）。
     static QString taskSummaryToolTip(const BottomBarTaskSummary &summary) {
@@ -2315,6 +2355,7 @@ public:
     static QString taskDetailTargetName() { return QStringLiteral("taskDetailTarget"); }
     static QString taskDetailReportName() { return QStringLiteral("taskDetailReport"); }
     static QString taskDetailCrashDirName() { return QStringLiteral("taskDetailCrashDir"); }
+    static QString taskDetailAskAgentName() { return QStringLiteral("taskDetailAskAgent"); }
     static QString taskDetailCopyName() { return QStringLiteral("taskDetailCopy"); }
     static QString taskDetailCloseName() { return QStringLiteral("taskDetailClose"); }
 
@@ -2322,13 +2363,14 @@ public:
     static QString taskDetailStepsTitleText() { return QCoreApplication::translate("MainWindowUI", "执行步骤"); }
     static QString taskDetailErrorTitleText() { return QCoreApplication::translate("MainWindowUI", "错误详情"); }
     static QString taskDetailNoStepsText() { return QCoreApplication::translate("MainWindowUI", "无分步记录"); }
-    static QString taskDetailNoTitleText() { return QCoreApplication::translate("MainWindowUI", "（没有名字的任务）"); }
+    static QString taskDetailNoTitleText() { return QCoreApplication::translate("MainWindowUI", "（未命名任务）"); }
     static QString taskDetailCancelText() { return QCoreApplication::translate("MainWindowUI", "取消"); }
     static QString taskDetailRetryText() { return QCoreApplication::translate("MainWindowUI", "重试"); }
     static QString taskDetailLogText() { return QCoreApplication::translate("MainWindowUI", "打开日志"); }
     static QString taskDetailTargetText() { return QCoreApplication::translate("MainWindowUI", "打开目标位置"); }
     static QString taskDetailReportText() { return QCoreApplication::translate("MainWindowUI", "导出错误报告"); }
     static QString taskDetailCrashDirText() { return QCoreApplication::translate("MainWindowUI", "打开崩溃报告目录"); }
+    static QString taskDetailAskAgentText() { return QCoreApplication::translate("MainWindowUI", "询问智能体"); }
     static QString taskDetailCopyText() { return QCoreApplication::translate("MainWindowUI", "复制摘要"); }
     static QString taskDetailCloseText() { return QCoreApplication::translate("MainWindowUI", "关闭"); }
 
@@ -2489,14 +2531,14 @@ public:
         return name.isEmpty() ? fileName : name;
     }
     /// 某一行的状态那一格（右边那小字）。**这一句是"它现在算不算更新"的唯一说法**。
-    /// @param suppressed 「忽略这一版」/「固定这一版」那一档（`UpdateCenterPage::Suppress`）。
+    /// @param suppressed 「忽略此版本」/「固定此版本」那一档（`UpdateCenterPage::Suppress`）。
     static QString updateCenterRowStateText(int state, int suppressed, const QString &versionText) {
         // state: 0 = 有新版本、1 = 已是最新、2 = 说不清（`UpdateCenterPage::State`）
         // suppressed: 0 = 没有、1 = 已忽略、2 = 已固定（`UpdateCenterPage::Suppress`）
         switch (state) {
         case 0:
             if (suppressed == 1) {
-                return QCoreApplication::translate("MainWindowUI", "已忽略这一版（%1）").arg(versionText);
+                return QCoreApplication::translate("MainWindowUI", "已忽略此版本（%1）").arg(versionText);
             }
             if (suppressed == 2) {
                 return QCoreApplication::translate("MainWindowUI", "已固定（不再提示）");
@@ -2513,9 +2555,9 @@ public:
     }
     /// 那一行「更新」那颗 chip 的字。
     static QString updateCenterRowUpdateText() { return QCoreApplication::translate("MainWindowUI", "更新"); }
-    static QString updateCenterRowIgnoreText() { return QCoreApplication::translate("MainWindowUI", "忽略这一版"); }
+    static QString updateCenterRowIgnoreText() { return QCoreApplication::translate("MainWindowUI", "忽略此版本"); }
     static QString updateCenterRowIgnoreUndoText() { return QCoreApplication::translate("MainWindowUI", "不再忽略"); }
-    static QString updateCenterRowPinText() { return QCoreApplication::translate("MainWindowUI", "固定这一版"); }
+    static QString updateCenterRowPinText() { return QCoreApplication::translate("MainWindowUI", "固定此版本"); }
     static QString updateCenterRowPinUndoText() { return QCoreApplication::translate("MainWindowUI", "不再固定"); }
     /// 行尾那三颗 chip 各自的鼠标提示（说清按下去会发生什么）。
     static QString updateCenterRowUpdateTipText() {
@@ -2697,7 +2739,7 @@ public:
         /// 以及点了之后要翻成什么，都用它。
         bool expanded = true;
         /// 此刻列表里**有没有**"选中的实例"，以及那个实例**是不是就在这一组里**。
-        /// 「把选中的实例移入分组…」能不能点看第一个；挑目标那个框里"就是本组"那一条
+        /// 「将所选实例移入分组…」能不能点看第一个；挑目标那个框里"就是本组"那一条
         /// 灰掉看第二个。
         bool hasSelection = false;
         bool containsSelected = false;
@@ -2705,7 +2747,7 @@ public:
         ///
         /// NOTE: 它不是真的组：不能改名、不能删、不能排序、也没有"默认展开"这一说
         /// （它收起来这件事不落盘 —— 文件里没有它的记录，每次重灌树它都是展开的）。
-        /// 它那一档的菜单因此只剩「把选中的实例移入分组…」一项 —— 那一项是
+        /// 它那一档的菜单因此只剩「将所选实例移入分组…」一项 —— 那一项是
         /// **回到分组里的唯一入口**：一个组里一个实例都没有时那个组头是藏着的，
         /// 想往空组里放第一个实例就得从这儿进（见 groupActionVisible）。
         bool virtualGroup = false;
@@ -3200,7 +3242,7 @@ public:
     /// 第 @p index 个语义色在 `Theme::Spec` 里是哪一位（"danger" / "warning" / "ok" /
     /// "errorText"）。**和 `Theme::accentSettingKey()` 那一套同名** —— 认的是它，不是下标。
     static QString themeSemanticKey(int index);
-    /// 界面上那颗色块旁边写什么（「危险」/「警告」/「正常」/「报错」）。
+    /// 界面上那颗色块旁边写什么（「危险」/「警告」/「正常」/「错误」）。
     static QString themeSemanticText(int index);
     /// 那一行左列的行标题。
     static QString themePresetRowText() { return QCoreApplication::translate("MainWindowUI", "配色"); }
@@ -3224,8 +3266,8 @@ public:
     static int themeSwatchRowSpacing() { return 8; }
     /// 一行里两组之间那道更宽的缝（16，同上）。
     static int themeSwatchGroupSpacing() { return 16; }
-    /// 「整份主题」那一行的行标题（恢复默认 / 导出 / 导入三颗按钮都归它）。
-    static QString themeFileRowText() { return QCoreApplication::translate("MainWindowUI", "整份主题"); }
+    /// 「完整主题」那一行的行标题（恢复默认 / 导出 / 导入三颗按钮都归它）。
+    static QString themeFileRowText() { return QCoreApplication::translate("MainWindowUI", "完整主题"); }
     /// 文字不透明度那根条多长（和背景图那一根同一个量级）。
     static int themeOpacityWidth() { return 180; }
     static int themePercentWidth() { return 44; }
@@ -3362,7 +3404,7 @@ public:
     static QString skinHintOfflineDefaultSkinText(const QString &name, const QString &versionId) {
         return QCoreApplication::translate("MainWindowUI", "%1 的外观（离线账号 / %2 的默认皮肤）").arg(name, versionId);
     }
-    /// 离线账号**用户自己挑的那张**（「账号与外观」里「换一张…」）。不能借用上面那两句：
+    /// 离线账号**用户自己挑的那张**（「账号与皮肤」里「更换皮肤…」）。不能借用上面那两句：
     /// 随机那句说的是"启动器里挑的"，默认皮肤那句说的是"跟这个实例走" —— 自己挑的这张
     /// 两样都不对（它是明确的"我要这张"，而且换实例也不变）。
     static QString skinHintOfflineCustomSkinText(const QString &name) {
@@ -3374,13 +3416,13 @@ public:
     }
     /// 要到了。@param withCape 这人有没有披风（有就在后面缀一句，不然用户会以为是没画出来）。
     static QString skinHintLoadedText(const QString &name, bool withCape) {
-        return withCape ? QCoreApplication::translate("MainWindowUI", "%1 的正版外观（含披风）").arg(name)
-                        : QCoreApplication::translate("MainWindowUI", "%1 的正版外观").arg(name);
+        return withCape ? QCoreApplication::translate("MainWindowUI", "%1 的微软账号外观（含披风）").arg(name)
+                        : QCoreApplication::translate("MainWindowUI", "%1 的微软账号外观").arg(name);
     }
     /// 要不到。**不弹窗**（这是可选的外观功能，见 MainWindow.cpp 里的说明），
     /// 但也不能一声不吭 —— 用户会觉得是画错了。
     static QString skinHintFailedText(const QString &name) {
-        return QCoreApplication::translate("MainWindowUI", "获取皮肤失败，已显示默认外观。").arg(name);
+        return QCoreApplication::translate("MainWindowUI", "获取皮肤失败，已显示默认外观（%1）。").arg(name);
     }
 
     // ---------- 选项卡下标 ----------
@@ -3487,6 +3529,10 @@ public:
     QWidget *getInstancePresetPage() const { return instancePresetPage; }
     /// 服务端那一页的列表（一行一个服务端）。
     QTreeWidget *getServerList() const { return serverList; }
+    QLineEdit *getServerSearchEdit() const { return serverSearchEdit; }
+    QPushButton *getServerFilterButton(ServerFilterButton which) const {
+        return serverFilterButtons.value(static_cast<int>(which));
+    }
     /// 「还没有服务端」那句（平时收着）。
     QLabel *getServerEmptyLabel() const { return serverEmptyLabel; }
     /// 「新建服务端…」那一颗。
@@ -3572,6 +3618,7 @@ public:
     void showInstanceFolderText();
     /// 预设那一档的副标题（「N 份预设」）。只在预设模式写进页头；其余时候先记着。
     void setPresetSubtitle(const QString &text);
+    void setPresetDetailVisible(bool visible);
 
     /// 让它露面/收起来。**收起时连位置都不占**（`setVisible(false)`，不是 `setEnabled`）。
     void setDownloadBackVisible(bool visible) {
@@ -3702,6 +3749,8 @@ public:
     QComboBox *getLauncherBehaviourCombo() const { return launcherBehaviourCombo; }
     QPlainTextEdit *getExtraJvmArgsEdit() const { return extraJvmArgsEdit; }
     QComboBox *getDownloadSourceCombo() const { return downloadSourceCombo; }
+    QPushButton *getClearLauncherCacheButton() const { return clearLauncherCacheButton; }
+    QPushButton *getFirstRunTestButton() const { return firstRunTestButton; }
     QComboBox *getDownloadConcurrencyCombo() const { return downloadConcurrencyCombo; }
     QComboBox *getDownloadSpeedLimitCombo() const { return downloadSpeedLimitCombo; }
     QComboBox *getDownloadProxyCombo() const { return downloadProxyCombo; }
@@ -3908,7 +3957,7 @@ private:
     /// 这个函数只负责开，不管现在开着什么。
     void openBottomBarPanel(const BottomBarAnchor &anchor);
     /// 开任务中心那一块（整页：筛选 / 搜索 / 历史 / 详情；浮动面板「全部任务」进这里）。
-    void openTaskCenterPanel();
+    void openTaskCenterPanel(const QString &taskKey = {});
     /// 任务摘要那一格：开 / 收任务中心浮动面板（ui/ActivityPopover，设计稿 panels-tasks）。
     void toggleActivityPopover();
     /// 现在开着的任务中心面板（没开着 = nullptr）。它是个 Qt::Popup 窗口，close() 之后
@@ -3967,6 +4016,7 @@ private:
     QString instanceFolderText;
     QString serverFolderText;
     QString presetSubtitleText;
+    bool presetDetailVisible = false;
     /// 现在停在哪一档（`setInstanceMode()` 写；上面那两份底稿按它挑一份写进页头）。
     InstanceMode instanceMode = InstanceMode::Client;
     /// 实例页那一行搜索与筛选：一个搜索框 + 四颗 chip，摆进正文面里
@@ -3987,6 +4037,8 @@ private:
     QList<QPushButton *> instanceModeButtons;
     /// 服务端那一页：列表 + 空态那句 + 「新建服务端…」那颗。
     QTreeWidget *serverList = nullptr;
+    QLineEdit *serverSearchEdit = nullptr;
+    QList<QPushButton *> serverFilterButtons;
     QLabel *serverEmptyLabel = nullptr;
     QPushButton *newServerButton = nullptr;
     QComboBox *installedVersionCombo = nullptr;
@@ -4050,7 +4102,7 @@ private:
     QPushButton *installButton = nullptr;
     QPushButton *installBackButton = nullptr;
     /// 安装页那棵「模组加载器」树（见头文件上面那段）。顶层五条按 modLoaderOptionNames()
-    /// 的顺序摆，前四条各带自己的版本列表（点开才灌）、第 5 条是「不装（纯原版）」。
+    /// 的顺序摆，前四条各带自己的版本列表（点开才灌）、第 5 条是「不安装（纯原版）」。
     QTreeWidget *loaderTree = nullptr;
     /// 后面四页那四张资源表 + 各自的搜索框，按分类键索引（见头文件上面那段）。
     /// 五页里「游戏」不在里头（它不用搜），所以这里是四对。
@@ -4093,6 +4145,8 @@ private:
     QCheckBox *showGameLogCheck = nullptr;
     /// 「下载」栏里那个勾选框。
     QCheckBox *downloadAutoIntoInstanceCheck = nullptr;
+    QPushButton *clearLauncherCacheButton = nullptr;
+    QPushButton *firstRunTestButton = nullptr;
     /// 同一栏里「缺失前置提醒」那个勾选框。
     QCheckBox *warnMissingDependenciesCheck = nullptr;
     QCheckBox *warnDuplicateLaunchCheck = nullptr;

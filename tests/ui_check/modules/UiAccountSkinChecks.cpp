@@ -1,5 +1,41 @@
 #include "Support.hpp"
+#include "AutoHeight.hpp"
+#include <qpa/qwindowsysteminterface.h>
 int UiAccountSkinChecks() {
+    {   // #136 AutoHeight：鼠标停在撑高的框 / 列表上滚轮，要带动外层那一条。
+        QScrollArea area;
+        auto *body = new QWidget;
+        auto *layout = new QVBoxLayout(body);
+        auto *edit = new QPlainTextEdit(body);
+        auto *list = new QListWidget(body);
+        for (int i = 0; i < 20; ++i) list->addItem(QString::number(i));
+        AutoHeight::install(edit, 40);
+        AutoHeight::install(list);
+        edit->setPlainText(QStringLiteral("a\n").repeated(20));
+        layout->addWidget(edit);
+        layout->addWidget(list);
+        area.setWidgetResizable(true);
+        area.setWidget(body);
+        area.resize(300, 200);
+        area.show();
+        for (int pass = 0; pass < 5; ++pass) QApplication::processEvents();
+        for (QAbstractScrollArea *inner : {static_cast<QAbstractScrollArea *>(edit),
+                                           static_cast<QAbstractScrollArea *>(list)}) {
+            area.verticalScrollBar()->setValue(inner->y());
+            for (int pass = 0; pass < 3; ++pass) QApplication::processEvents();
+            const int before = area.verticalScrollBar()->value();
+            // 走窗口系统那条路投递：sendEvent 造的滚轮不会向父控件冒泡。
+            const QPoint at = inner->viewport()->mapTo(&area, QPoint(8, 8));
+            QWindowSystemInterface::handleWheelEvent(
+                area.windowHandle(), QPointF(at), QPointF(area.mapToGlobal(at)), QPoint(), QPoint(0, -120));
+            QApplication::processEvents();
+            check(inner->verticalScrollBar()->maximum() == 0 && area.verticalScrollBar()->value() > before,
+                  "撑高的框里滚轮带动外层滚动区",
+                  QString("%1 内=%2 外=%3→%4").arg(QString::fromLatin1(inner->metaObject()->className()))
+                      .arg(inner->verticalScrollBar()->maximum()).arg(before)
+                      .arg(area.verticalScrollBar()->value()));
+        }
+    }
     {
         AccountSkinDialog dialog;
         dialog.show();
@@ -206,6 +242,25 @@ int UiAccountSkinChecks() {
             check(accountList->item(1)->toolTip().isEmpty(),
                   "没有时间的账号不摆一个空 tooltip");
 
+            {   // #136：账号再多列表也随行数撑高，自己不滚（整页那一条滚）。
+                QList<AccountSkinDialog::AccountRow> many;
+                for (int i = 0; i < 8; ++i) {
+                    AccountSkinDialog::AccountRow one;
+                    one.uuid = QStringLiteral("uuid-many-%1").arg(i);
+                    one.name = QStringLiteral("Player%1").arg(i);
+                    one.offline = true;
+                    many.append(one);
+                }
+                dialog.setAccounts(many);
+                QApplication::processEvents();
+                check(accountList->height() >= 8 * accountList->sizeHintForRow(0) &&
+                          accountList->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff,
+                      "八个账号全部露出、列表自己没有竖滚动条",
+                      QString("高=%1 行高=%2").arg(accountList->height()).arg(accountList->sizeHintForRow(0)));
+                dialog.setAccounts(rows);
+                QApplication::processEvents();
+            }
+
             // ---- X4 没有「当前」账号时选第一条 ----
             // 凭据被清掉了（比如删了当前账号）但列表还在，这时不能一行都不选 ——
             // 一行都不选的话三个按钮全是灰的，看着像坏了。
@@ -280,6 +335,52 @@ int UiAccountSkinChecks() {
                                                         QStringLiteral("https://textures.example/cape-2")});
                 dialog.setCapes(capes);
                 QApplication::processEvents();
+                {
+                    // #174：刷新外观时冒出来 / 收起的状态字不挪披风格子。
+                    // 加载提示在「披风」标题行里：出现、收起前后格子矩形一模一样。
+                    const auto capeRect = [&] {
+                        QApplication::processEvents();
+                        return capeList != nullptr ? QRect(capeList->mapTo(&dialog, QPoint()), capeList->size()) : QRect();
+                    };
+                    const QRect before = capeRect();
+                    dialog.setCapeLoading(QStringLiteral("正在获取披风列表…"));
+                    const QRect loading = capeRect();
+                    auto *loadingLabel = dialog.findChild<QLabel *>(QStringLiteral("accountCapeLoading"));
+                    const bool loadingShown = loadingLabel != nullptr && loadingLabel->isVisibleTo(&dialog);
+                    dialog.setCapeLoading(QString());
+                    const QRect after = capeRect();
+                    check(capeList != nullptr && capeList->isVisibleTo(&dialog) && loadingShown && before == loading &&
+                              before == after,
+                          "#174 加载提示出现 / 收起前后，披风格子位置不动",
+                          QStringLiteral("前 %1,%2 / 加载中 %3,%4 / 收起 %5,%6")
+                              .arg(before.x()).arg(before.y()).arg(loading.x()).arg(loading.y())
+                              .arg(after.x()).arg(after.y()));
+
+                    // 失败原因已经显示着再点刷新：同一账号的那一行留到结果回来（MainWindow 按
+                    // statusErrorOwner() 判断），加载期间格子不动；失败换文字也不动，成功才收起、往上收一次。
+                    auto *errorText = dialog.findChild<QLabel *>(AccountSkinDialog::statusErrorLabelName());
+                    dialog.setStatusError(QStringLiteral("网络不可用"), QStringLiteral("uuid-off"));
+                    const QRect failedShown = capeRect();
+                    dialog.setCapeLoading(QStringLiteral("正在获取披风列表…"));
+                    const QRect retrying = capeRect();
+                    dialog.setCapeLoading(QString());
+                    dialog.setStatusError(QStringLiteral("请求超时"), QStringLiteral("uuid-off"));
+                    const QRect failedAgain = capeRect();
+                    const bool ownerKept = dialog.statusErrorOwner() == QStringLiteral("uuid-off") &&
+                                           errorText != nullptr && errorText->isVisibleTo(&dialog) &&
+                                           errorText->text() == QStringLiteral("请求超时");
+                    dialog.setStatusError(QString());
+                    const QRect succeeded = capeRect();
+                    check(failedShown == retrying && failedShown == failedAgain && ownerKept,
+                          "#174 失败行显示着再刷新：加载期间、再次失败换文字时，披风格子位置都不动",
+                          QStringLiteral("失败 %1 / 刷新中 %2 / 再失败 %3")
+                              .arg(failedShown.y()).arg(retrying.y()).arg(failedAgain.y()));
+                    check(succeeded.y() < failedShown.y() && succeeded.y() == before.y() &&
+                              dialog.statusErrorOwner().isEmpty() && errorText != nullptr && !errorText->isVisibleTo(&dialog),
+                          "#174 刷新成功后失败行收起（往上收一次，回到没失败时的位置），不常驻占位",
+                          QStringLiteral("没失败 %1 / 失败 %2 / 成功 %3")
+                              .arg(before.y()).arg(failedShown.y()).arg(succeeded.y()));
+                }
                 check(qAbs(viewer->yaw() - 25.0) < 1.0,
                       "打开页面/刷新披风列表时不自动把人物转到背面", QString::number(viewer->yaw()));
                 {
@@ -420,9 +521,9 @@ int UiAccountSkinChecks() {
                           applyCapeBtn->isEnabled(),
                       "X8 前提：不忙而且都选中了，那三个按钮都是点得动的");
 
-                dialog.setBusy(true, QStringLiteral("正在等浏览器完成登录…"));
+                dialog.setBusy(true, QStringLiteral("正在等待网页登录完成…"));
                 QApplication::processEvents();
-                check(statusLabel->text() == QStringLiteral("正在等浏览器完成登录…"),
+                check(statusLabel->text() == QStringLiteral("正在等待网页登录完成…"),
                       "忙的时候状态行说的是在等什么", statusLabel->text());
                 check(!loginBtn->isEnabled() && !refreshBtn->isEnabled() &&
                           !uploadBtn->isEnabled(),
@@ -440,7 +541,7 @@ int UiAccountSkinChecks() {
                 check(switchBtn->isEnabled() && removeBtn->isEnabled() &&
                           applyCapeBtn->isEnabled(),
                       "按选中项恢复的那三个也回来（选中项还在）");
-                check(statusLabel->text() == QStringLiteral("正在等浏览器完成登录…"),
+                check(statusLabel->text() == QStringLiteral("正在等待网页登录完成…"),
                       "setBusy(false) 不碰状态行的文字 —— 写什么由调用方决定"
                       "（背景刷新失败要写失败原因，成功就写回当前身份）");
             }
@@ -477,7 +578,7 @@ int UiAccountSkinChecks() {
 
                 // 忙的时候这一行也得灰：它一旦成功就会把活动槽清空（切到离线身份），而正飞着的
                 // 那次登录回来还要往活动槽里写 —— 两个人会打架。
-                dialog.setBusy(true, QStringLiteral("正在等浏览器完成登录…"));
+                dialog.setBusy(true, QStringLiteral("正在等待网页登录完成…"));
                 QApplication::processEvents();
                 check(!offlineEdit->isEnabled() && !addOfflineBtn->isEnabled(),
                       "忙的时候那个框和按钮一起灰（不许一边登录一边加离线账号）");

@@ -51,6 +51,7 @@ QPushButton *makeRowChip(QWidget *parent, const QString &text, const QString &ob
 }  // namespace
 
 UpdateCenterPage::UpdateCenterPage(QWidget *parent) : QDialog(parent) {
+    setProperty("wtfmlSelfScrollingPage", true);
     setObjectName(MainWindowUI::updateCenterPageName());
     setWindowTitle(windowTitle());
     // 只影响"单独拿出来用"（验证工程那几处）：嵌进覆盖层时这一页拿的是内容区的整幅宽。
@@ -340,7 +341,7 @@ void UpdateCenterPage::rebuild() {
                             [this, path] { emit updateRequested(QStringList{path}); });
                     lineLayout->addWidget(one);
 
-                    // ②「忽略这一版」/「不再忽略」
+                    // ②「忽略此版本」/「不再忽略」
                     const bool ignored = row.suppress == Suppress::Ignored;
                     auto *ignore = makeRowChip(
                         line,
@@ -353,7 +354,7 @@ void UpdateCenterPage::rebuild() {
                     });
                     lineLayout->addWidget(ignore);
 
-                    // ③「固定这一版」/「不再固定」
+                    // ③「固定此版本」/「不再固定」
                     const bool pinned = row.suppress == Suppress::Pinned;
                     auto *pin = makeRowChip(line,
                                             pinned ? MainWindowUI::updateCenterRowPinUndoText()

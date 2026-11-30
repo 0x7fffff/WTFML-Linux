@@ -4,7 +4,10 @@
  *
  * 分派与实现见 docs/features/AGENT.md §9.4：只读工具自动执行；完整实例清单、完整模组
  * 文件名、设置写、模组启停、备份创建与恢复逐次审批。诊断结果先过
- * `AgentDiagnosticProjection` 再进模型上下文。
+ * `AgentDiagnosticProjection` 再进模型上下文。Stage 5.3 的崩溃快照与日志检索（
+ * `diagnostics.crashSnapshot` / `logs.search` / `logs.readRange` / `crash.readFull`）
+ * 也在这里：规则在 `AgentKnowledgeRules`、解析在 `AgentCrashSnapshot`、行索引在
+ * `AgentLogIndex`，本层只管参数、审批、证据与输出。
  *
  * 与文件工具一样：实例来自会话锁定，工具参数里没有实例 id；拒绝审批时一个字节不改。
  */
@@ -48,6 +51,12 @@ private:
             ModToggle,
             BackupCreate,
             BackupRestore,
+            /// 装一个独立的加载器版本目录（不碰实例 json）。
+            LoaderInstall,
+            /// 把实例切到某个加载器目录（先快照再原子改 json）。
+            LoaderAttach,
+            /// 恢复最近一次加载器改动的 pre-image（只恢复 json）。
+            LoaderRollback,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -65,6 +74,14 @@ private:
         // ModToggle
         QString fileName;
         bool enable = true;
+        QString workspaceId;
+        /// 加载器三兄弟共用。
+        QString loaderId;
+        QString loaderKind;
+        QString loaderVersion;
+        QString minecraftVersion;
+        QString recordId;
+        QString transactionId;
         // BackupCreate / BackupRestore
         AgentHostBackupPlan plan;
         QString reason;
@@ -79,7 +96,14 @@ private:
     AgentToolResult handleCrashDiagnosis(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
     AgentToolResult handleLogsTail(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleLogsSearch(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleLogsReadRange(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
     AgentToolResult handleCrashList(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleCrashSnapshot(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
+    AgentToolResult handleCrashReadFull(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
     AgentToolResult handleIntegrity(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsList(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleModsSetEnabled(const Agent::ToolCall &call,
@@ -98,6 +122,20 @@ private:
                                         const AgentToolContext &context);
     AgentToolResult handleUpgradeInspect(const Agent::ToolCall &call,
                                          const AgentToolContext &context);
+    AgentToolResult handleLoaderListVersions(const Agent::ToolCall &call,
+                                             const AgentToolContext &context);
+    AgentToolResult handleLoaderInspect(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
+    AgentToolResult handleLoaderInstall(const Agent::ToolCall &call,
+                                        const AgentToolContext &context);
+    AgentToolResult handleLoaderAttach(const Agent::ToolCall &call,
+                                       const AgentToolContext &context);
+    AgentToolResult handleLoaderVerify(const Agent::ToolCall &call,
+                                       const AgentToolContext &context);
+    AgentToolResult handleLoaderRollback(const Agent::ToolCall &call,
+                                         const AgentToolContext &context);
+    /// `loader.attach` 真正落盘的那一段（调用前必须已有审批与快照）。
+    bool attachLoaderToInstance(const Pending &pending, AgentToolResult *result, QString *problem);
     AgentToolResult handleOpenPage(const Agent::ToolCall &call, const AgentToolContext &context);
 
     /// 只读类的统一出口：D11 auto → 直接返回；confirm → 审批卡；block → 拒绝。

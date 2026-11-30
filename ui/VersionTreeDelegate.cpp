@@ -14,6 +14,9 @@
 #include "MotdText.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "Animations.hpp"
+#include <QDateTime>
+#include <QTimer>
 
 VersionTreeDelegate::VersionTreeDelegate(QObject *parent, bool leafArrow, int iconSize,
                                          bool navRow)
@@ -159,13 +162,13 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(Theme::rowHoverFill(option.palette.color(QPalette::Base)));
+        painter->setBrush(Theme::rowHoverFill(Theme::rowBase(option.palette)));
         painter->drawRoundedRect(QRectF(0, option.rect.top(), option.rect.right() + 1, option.rect.height())
                                      .adjusted(0, 1, 0, -1),
                                  Theme::controlRadius(), Theme::controlRadius());
         painter->restore();
     } else if (hoverable) {
-        const QColor hoverFill = Theme::rowHoverFill(option.palette.color(QPalette::Base));
+        const QColor hoverFill = Theme::rowHoverFill(Theme::rowBase(option.palette));
         if (m_navRow) {
             const QRectF hoverRect = QRectF(option.rect.adjusted(3, 2, -3, -2));
             painter->save();
@@ -268,8 +271,20 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         mark = qvariant_cast<QPixmap>(decoration).scaled(iconSize, iconSize, Qt::KeepAspectRatio,
                                                          Qt::SmoothTransformation);
     }
+    // 加载器末行「显示全部 / 收起」：图标那一格画展开 / 收起箭头，文字用强调色。
+    const QVariant more = index.data(MainWindowUI::rowMoreRole());
+    if (more.isValid()) {
+        const QColor ink = Theme::tokens().primary;
+        mark = more.toBool() ? VersionIcons::chevronUp(iconSize, ink) : VersionIcons::chevron(true, iconSize, ink);
+    }
     if (mark.isNull() && !isChannel && !m_resourceRows) {
         mark = VersionIcons::grassBlock(iconSize);
+    }
+    // 等网上图标的那一行（#188）：图没到也一直留着图标位、画中性占位块，图到了在原位换上，文字不动。
+    const QPixmap slot = index.data(MainWindowUI::rowIconPendingRole()).isValid()
+        ? VersionIcons::iconPlaceholder(iconSize, Theme::tokens().subtle) : QPixmap();
+    if (mark.isNull() && index.data(MainWindowUI::rowIconPendingRole()).toBool()) {
+        mark = slot;
     }
 
     // 视图可以用 `wtfmlRowLeftPad` 属性把图标和文字整体再往里推一截（高亮底色仍铺满整行）：
@@ -322,13 +337,15 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         textRight -= refreshBox.width() + 6;
     }
     const QRect textRect(textLeft, row.top(), qMax(0, textRight - textLeft), row.height());
-    const QString mainText = index.data(Qt::DisplayRole).toString();
+    // 两行都压成单行再画（#187）：网上来的名字可能带换行（CurseForge 有文件显示名以换行开头），
+    // 多行字交给 drawText(rect, AlignVCenter) 会按两行居中，正文被推到下半、又被一行高的框裁掉下半截。
+    const QString mainText = index.data(Qt::DisplayRole).toString().simplified();
 
     painter->save();
     painter->setOpacity(rowOpacity);
     // 第二行小字（rowSubTextRole）：版本树上是发布时间，加载器那棵树上是「与 X 不兼容」
     // 或者选中的版本号。两种行**都**看这个角色 —— 空串就是不画。
-    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString();
+    const QString subText = index.data(MainWindowUI::rowSubTextRole()).toString().simplified();
     // 服务器那一行的 MOTD（rowMotdRawRole()）：**照游戏里的样子画** ——
     // 带颜色、带字形、还是两行。
     //
@@ -362,13 +379,13 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         mainFont.setBold(true);
     }
     painter->setFont(mainFont);
-    painter->setPen(palette.color(QPalette::WindowText));
+    painter->setPen(more.isValid() ? Theme::tokens().primary : palette.color(QPalette::WindowText));
     // 两行都要**先截成省略号再画**。`drawText(rect, 文字)` 在装不下时是**硬裁**：
     // 最后那个字被切掉半个、右边那一小截贴在图标上，看着像"字画坏了"，而不是"这里还有更多"。
     // 版本名和加载器名都能长过这一格（自定义名更长），资源表那几张也一样 ——
     // 四张表都用这一个代理，截断也走同一份 `elidedText`。
     painter->drawText(QRect(textRect.left(), y, textRect.width(), mainMetrics.height()),
-                      Qt::AlignLeft | Qt::AlignVCenter,
+                      Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                       mainMetrics.elidedText(mainText, Qt::ElideRight, textRect.width()));
     y += mainMetrics.height() + gap;
     if (motdLines > 0) {
@@ -379,9 +396,9 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         // —— 白字画在白底上等于没画，而这一格本来就是"要看服务器写了什么"。
         // 底色取的是**这一行真正铺的那一层**：选中时是 Highlight、平时是 Base。读的是
         // 传进来那个 `option`（上面只抹掉了 MouseOver 那一位，选中那一位原样还在）。
-        const QColor rowBg = (option.state & QStyle::State_Selected)
-                                 ? palette.color(QPalette::Highlight)
-                                 : palette.color(QPalette::Base);
+        // 要的是**屏幕上露出来**的那一层（半透明的 `Base` / `Highlight` 先叠到页面底上）：深色下 `Base` 是
+        // 7% 白，直接拿去判明暗会当成白底、把字压暗。
+        const QColor rowBg = Theme::shownRowBase(palette, (option.state & QStyle::State_Selected) != 0);
         int line = motdPieces.first().line;
         int lineY = y;
         int x = textRect.left();
@@ -427,11 +444,26 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->setFont(subFont);
         painter->setPen(palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(textRect.left(), y, textRect.width(), subMetrics.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter,
+                          Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                           subMetrics.elidedText(subText, Qt::ElideRight, textRect.width()));
     }
     if (!mark.isNull()) {
-        painter->drawPixmap(iconRect.topLeft(), mark);
+        // 刚到的图在占位块上淡入（rowAppearMs），淡完之前每帧再请视口重画这一格。
+        const QVariant arrived = index.data(MainWindowUI::rowIconArrivedRole());
+        const qint64 since = arrived.isValid() ? QDateTime::currentMSecsSinceEpoch() - arrived.toLongLong() : -1;
+        if (!slot.isNull() && since >= 0 && since < Anim::rowAppearMs() && Anim::enabled()) {
+            painter->drawPixmap(iconRect.topLeft(), slot);
+            const qreal base = painter->opacity();
+            painter->setOpacity(base * qreal(since) / Anim::rowAppearMs());
+            painter->drawPixmap(iconRect.topLeft(), mark);
+            painter->setOpacity(base);
+            if (view != nullptr && view->viewport() != nullptr) {
+                QTimer::singleShot(Anim::stepMs(), view->viewport(),
+                                   [vp = view->viewport(), rect = iconRect]() { vp->update(rect); });
+            }
+        } else {
+            painter->drawPixmap(iconRect.topLeft(), mark);
+        }
     }
     // 行尾那个刷新按钮（见 refreshRect()）。画在**这个** save/restore 里（不是下面画箭头
     // 那一块）：下面那一块对"没有孩子的顶层"会整块 return 掉（分类条目正是那种行），
@@ -446,6 +478,20 @@ void VersionTreeDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                                                   (index.flags() & Qt::ItemIsEnabled) ? Theme::tokens().primary : Theme::tokens().disabled));
     }
     painter->restore();
+
+    // 那一行的键盘焦点在盖着它的透明按钮上（Tab 到达）：框画在这里，和列表当前行标记同一个样子。
+    if (more.isValid() && view != nullptr) {
+        const QWidget *carrier = view->indexWidget(index);
+        if (carrier != nullptr && carrier->hasFocus() && carrier->property("wtfmlKeyboardFocus").toBool()) {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing, true);
+            painter->setPen(QPen(Theme::focusRingColor(option.palette), 2.0));
+            painter->setBrush(Qt::NoBrush);
+            const QRectF band(0, row.top(), view->viewport()->width(), row.height());
+            painter->drawRoundedRect(band.adjusted(2, 1, -2, -1), 8, 8);
+            painter->restore();
+        }
+    }
 
     // 行尾那格文字（体验反馈 8：右侧不再画 > / V 小箭头，tokens-r2 §6「收起 / 展开」）：
     // 能展开的行写「展开 / 收起」；叶子行若点进去有下一页（版本树进安装页、资源表下载），
@@ -549,7 +595,7 @@ QSize VersionTreeDelegate::sizeHint(const QStyleOptionViewItem &option,
     } else if (decoration.canConvert<QPixmap>()) {
         hasIcon = !qvariant_cast<QPixmap>(decoration).isNull();
     }
-    if (index.parent().isValid() || hasIcon) {
+    if (index.parent().isValid() || hasIcon || index.data(MainWindowUI::rowIconPendingRole()).isValid()) {
         width += rowIconSize() + 8;
     }
     width += 2 * MainWindowUI::versionTreeRowPadding() + MainWindowUI::versionTreeTrailWidth() + 6;

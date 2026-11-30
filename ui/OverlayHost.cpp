@@ -37,7 +37,10 @@ namespace {
 
 /// 把控件"现在长什么样"抓成一张图 —— **不用 `grab()`**。
 QPixmap snapshot(QWidget *widget) {
-    QPixmap pixmap(widget->size());
+    // 按屏幕缩放拍：提示开着时露在外面的只有这张图，1x 的图放大了会发糊。
+    const qreal dpr = widget->devicePixelRatioF();
+    QPixmap pixmap(widget->size() * dpr);
+    pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     // 只画控件自己和子控件，**不铺窗口底色**（默认的 DrawWindowBackground 会先刷一整块
@@ -70,10 +73,16 @@ private:
 /// NOTE: 和 `MainWindowUI` 里页面用的那圈边距是**同一个数**（kPageMargin = 9）——
 /// 覆盖层是一整个"页面"，留白和别的页面不一样的话，进设置再退出来会看着跳一下。
 constexpr int kOverlayPageMargin = 9;
-/// 整页那一档的左右留白：和主页、设置页正文左缘对齐（设计稿内容区左右 40）。
-constexpr int kOverlayPageSide = 40;
+/// 整页那一档的顶部面包屑尺度（第 3 档；左右留白见 Theme::pageInsetLeft/Right，宽窗超过限宽时水平居中）。
+constexpr int kOverlayPageTop = 2;
+constexpr int kOverlayBreadcrumbHeight = 30;
+constexpr int kOverlayBreadcrumbTop = 1;
+constexpr int kOverlayBreadcrumbBottom = 1;
+constexpr int kOverlayPageMaxWidth = 960;
 /// 「这一页收掉之后由主人 deleteLater()」那个属性名（见 OverlayHost::disposesOnCloseProperty()）。
 constexpr const char *kDisposesOnCloseProperty = "wtfmlOverlayDisposesOnClose";
+/// 自管理滚动的整页属性名（见 OverlayHost::selfScrollingPageProperty()）。
+constexpr const char *kSelfScrollingPageProperty = "wtfmlSelfScrollingPage";
 
 /// 卡片（整页里那张 / 小提示那张）那一块布的调色板：底出厂是 `Base`（用户单独改过就是那个）。
 QPalette cardChromePalette() {
@@ -83,6 +92,46 @@ QPalette cardChromePalette() {
 }
 
 }  // namespace
+
+OverlayHost::PageBreadcrumb OverlayHost::makePageBreadcrumb(QWidget *parent) {
+    auto *header = new QWidget(parent);
+    header->setFixedHeight(pageHeaderHeight());
+    auto *headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(0, 6, 0, 0);
+    // 间距 0：「返回」右侧那 8px 是按钮自己的内边距（悬停底要留着），「/」右边再补 8 与之对称
+    // （原先布局间距 4 叠在内边距上，返回到斜杠 12、斜杠到标题 4，r104 看着左空右挤）。
+    headerLayout->setSpacing(0);
+    auto *backButton = new QPushButton(backButtonText(), header);
+    backButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // 「← 返回」= 往回走（一般性那一档）—— 全应用每一页顶上那一颗都是它。
+    Theme::markButton(backButton, Theme::ButtonKind::Ghost);
+    backButton->setProperty("wtfmlCrumb", true);
+    backButton->setFixedHeight(28);
+    const auto crumbFont = [](QWidget *w) {
+        QFont f = w->font();
+        f.setPixelSize(13);
+        f.setBold(false);
+        w->setFont(f);
+    };
+    crumbFont(backButton);
+    const auto backIcon = [backButton]() {
+        backButton->setIcon(QIcon(VersionIcons::line(QStringLiteral("chevL"), 14, Theme::tokens().secondary, 2.0)));
+    };
+    backButton->setIconSize(QSize(14, 14));
+    backIcon();
+    Theme::follow(backButton, backIcon);
+    headerLayout->addWidget(backButton);
+    auto *slash = new QLabel(QStringLiteral("/"), header);
+    crumbFont(slash);
+    slash->setForegroundRole(QPalette::PlaceholderText);
+    slash->setContentsMargins(0, 0, 8, 0);
+    headerLayout->addWidget(slash);
+    auto *title = new QLabel(header);
+    crumbFont(title);
+    headerLayout->addWidget(title);
+    headerLayout->addStretch(1);
+    return {header, backButton, title};
+}
 
 OverlayHost::OverlayHost(QWidget *anchor, QWidget *parent) : QWidget(parent), m_anchor(anchor) {
     setObjectName(overlayHostName());
@@ -98,60 +147,25 @@ OverlayHost::OverlayHost(QWidget *anchor, QWidget *parent) : QWidget(parent), m_
         m_veil = new ScrimVeil(parent, this);
     }
 
-    // ---------- 页眉（常驻：返回箭头 + 标题） ----------
     m_pageFrame = new QWidget(this);
     m_pageLayout = new QVBoxLayout(m_pageFrame);
     m_pageLayout->setContentsMargins(0, 0, 0, 0);
     m_pageLayout->setSpacing(0);
 
-    QWidget *header = new QWidget(m_pageFrame);
-    header->setFixedHeight(pageHeaderHeight());
-    QHBoxLayout *headerLayout = new QHBoxLayout(header);
-    // 面包屑（tokens-extra §1）：「‹ 返回」文字按钮 + 「/」+ 当前页，左缘比正文多出按钮内边距。
-    headerLayout->setContentsMargins(kOverlayPageSide - 10, 6, kOverlayPageSide, 0);
-    // 间距 0：「返回」右侧那 8px 是按钮自己的内边距（悬停底要留着），「/」右边再补 8 与之对称
-    // （原先布局间距 4 叠在内边距上，返回到斜杠 12、斜杠到标题 4，r104 看着左空右挤）。
-    headerLayout->setSpacing(0);
-    m_backButton = new QPushButton(backButtonText(), header);
+    const auto breadcrumb = makePageBreadcrumb(m_pageFrame);
+    m_breadcrumb = breadcrumb.widget;
+    m_backButton = breadcrumb.back;
     m_backButton->setObjectName(overlayBackButtonName());
-    m_backButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_backButton->setToolTip(tr("未保存的改动会丢失。"));
-    // 「← 返回」= 往回走（一般性那一档）—— 全应用每一页顶上那一颗都是它。
-    Theme::markButton(m_backButton, Theme::ButtonKind::Ghost);
-    m_backButton->setProperty("wtfmlCrumb", true);
-    m_backButton->setFixedHeight(28);
-    const auto crumbFont = [](QWidget *w) {
-        QFont f = w->font();
-        f.setPixelSize(13);
-        f.setBold(false);
-        w->setFont(f);
-    };
-    crumbFont(m_backButton);
-    const auto backIcon = [this]() {
-        m_backButton->setIcon(QIcon(VersionIcons::line(QStringLiteral("chevL"), 14, Theme::tokens().secondary, 2.0)));
-    };
-    m_backButton->setIconSize(QSize(14, 14));
-    backIcon();
-    Theme::follow(m_backButton, backIcon);
-    headerLayout->addWidget(m_backButton);
-    auto *slash = new QLabel(QStringLiteral("/"), header);
-    crumbFont(slash);
-    slash->setForegroundRole(QPalette::PlaceholderText);
-    slash->setContentsMargins(0, 0, 8, 0);
-    headerLayout->addWidget(slash);
-    m_titleLabel = new QLabel(header);
+    m_titleLabel = breadcrumb.title;
     m_titleLabel->setObjectName(overlayTitleLabelName());
-    crumbFont(m_titleLabel);
-    headerLayout->addWidget(m_titleLabel);
-    headerLayout->addStretch(1);
-    m_pageLayout->addWidget(header);
+    m_pageLayout->addWidget(breadcrumb.widget);
 
     m_pageContent = new QWidget(m_pageFrame);
     m_pageContent->setObjectName(overlayPageContentName());
     m_pageContentLayout = new QVBoxLayout(m_pageContent);
-    // 留白和别的页面一样是那一圈 9 px（见 kOverlayPageMargin）。
-    m_pageContentLayout->setContentsMargins(kOverlayPageSide, 4, kOverlayPageSide, 0);
     m_pageContentLayout->setSpacing(0);
+    updatePageMargins();
 
     // 整页那一档外面套一层滚动区。**不是"以防万一"**：设置页是按它自己的尺寸设计的
     // （实例设置 820x560），而内容区多大是主窗口说了算 —— 窗口一小，页脚那排
@@ -315,7 +329,8 @@ void OverlayHost::applyVisibility() {
     }
     const bool wasVisible = isVisible();
     setVisible(promptShown || pageShown);
-    if (isVisible() && !wasVisible && promptShown && !m_promptFullSize) {
+    const bool appearPrompt = isVisible() && !wasVisible && promptShown && !m_promptFullSize;
+    if (appearPrompt) {
         // 只有提示卡片需要整层淡入。页面必须立即出现：页面从别的主选项卡返回时若再从
         // 透明度 0 淡入，会先露出底下已禁用页面的灰色外观，看起来既像卡顿又像闪灰。
         // 页面本身已经是导航结果，不需要再用一层 0→1 的覆盖层动画重复确认。
@@ -336,6 +351,12 @@ void OverlayHost::applyVisibility() {
     retargetCoveredPage();
     relayout();
     placeVeil();
+    if (appearPrompt && m_veil != nullptr && m_veil->isVisible()) {
+        // 顶部标题条与左侧导航栏上的暗纱与内容区同步淡入，避免外圈先黑、中间后淡的 L 形割裂。
+        Anim::overlayAppear(m_veil);
+    }
+    const bool usesBackdropBase = isVisible() && (pageShown || (promptShown && m_promptFullSize));
+    setProperty("wtfmlUsesBackdropBase", usesBackdropBase);
     // 整页 / 铺满的提示盖住主页时，整窗一起换成磨砂底（轨、顶栏和这一层同一张底）。
     // 提示叠在整页上时页面只是暂时藏起来、画在底图里，主页风景照样不许回来。
     if (auto *backdrop = Glass::Backdrop::of(this)) {
@@ -350,6 +371,7 @@ void OverlayHost::placeVeil() {
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
     const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
     if (!on) {
+        Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
         return;
     }
@@ -457,7 +479,11 @@ void OverlayHost::retargetCoveredPage() {
 }
 
 void OverlayHost::setPageHeaderWidget(QWidget *widget) {
-    if (m_headerWidget == widget) return;
+    if (m_headerWidget == widget) {
+        // 页头控件在页开着时被主人销毁：指针已空，收页仍要把行高收回来。
+        if (widget == nullptr) updatePageMargins();
+        return;
+    }
     if (m_headerWidget) {
         auto *old = m_headerWidget.data();
         old->hide();
@@ -472,9 +498,40 @@ void OverlayHost::setPageHeaderWidget(QWidget *widget) {
         m_titleLabel->parentWidget()->layout()->addWidget(widget);
         widget->show();
     }
+    updatePageMargins();
 }
 
 const char *OverlayHost::disposesOnCloseProperty() { return kDisposesOnCloseProperty; }
+
+const char *OverlayHost::selfScrollingPageProperty() { return kSelfScrollingPageProperty; }
+
+void OverlayHost::updatePageMargins() {
+    int extra = 0;
+    if (m_pageFrame != nullptr) {
+        const int avail = m_pageFrame->width();
+        if (avail > kOverlayPageMaxWidth) {
+            extra = (avail - kOverlayPageMaxWidth) / 2;
+        }
+    }
+    const int left = Theme::pageInsetLeft() + extra;
+    const int right = Theme::pageInsetRight() + extra;
+    if (m_breadcrumb != nullptr) {
+        // 带页头控件时行高随控件走（任务中心那排高 36），没有就是 30。
+        int height = kOverlayBreadcrumbHeight;
+        if (m_headerWidget != nullptr) {
+            height = qMax(height, m_headerWidget->sizeHint().height() + kOverlayBreadcrumbTop +
+                                      kOverlayBreadcrumbBottom);
+        }
+        m_breadcrumb->setFixedHeight(height);
+        if (QLayout *bl = m_breadcrumb->layout()) {
+            bl->setContentsMargins(qMax(0, left - 10), kOverlayBreadcrumbTop, right,
+                                   kOverlayBreadcrumbBottom);
+        }
+    }
+    if (m_pageContentLayout != nullptr) {
+        m_pageContentLayout->setContentsMargins(left, kOverlayPageTop, right, 0);
+    }
+}
 
 void OverlayHost::releaseContent(QVBoxLayout *content) {
     if (content == nullptr) {
@@ -557,6 +614,8 @@ QWidget *OverlayHost::openPrompt(bool dismissOnOutsideClick, bool fullSize) {
     // 换页过渡还在半路时先收到终点：底图要的是那一页本来的样子，不是半透明的中间帧。
     Anim::finishPageAppear(m_pageFrame);
     Anim::finishPageAppear(m_anchor);
+    // 调用方可能刚往页面里塞了东西就来弹框：先把排队的布局请求送完，别拍到摆了一半的样子。
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
     m_backdrop = captureBackdrop();
 
     m_mode = Mode::Prompt;
@@ -623,6 +682,9 @@ void OverlayHost::closeOverlay() {
         disconnect(m_pageWidgetFinished);
         m_pageWidget = nullptr;
         releaseContent(m_pageContentLayout);
+        if (m_pageScroll != nullptr) {
+            m_pageScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+        }
         // 收页的钱花在哪一段：还回去（隐藏 + 换父容器）／藏这一层／底下那一页淡进来
         // （`pageAppear()` 要先照一张整窗快照）。超 10 ms 才记一行。
         const qint64 releaseMs = closeClock.restart();
@@ -769,6 +831,7 @@ void OverlayHost::relayout() {
     }
     if (m_pageFrame != nullptr) {
         m_pageFrame->setGeometry(rect());
+        updatePageMargins();
     }
     if (m_promptCard == nullptr) {
         return;
@@ -784,15 +847,39 @@ void OverlayHost::relayout() {
         return;
     }
     // 宽度**恒定**、只夹高度：所有提示一样宽，不允许出现尺寸不一样的弹窗。
-    // 窄一点就成了另一种弹窗，矮一点只是内容滚。
+    // 窄一点就成了另一种弹窗，矮一点只是内容滚。显式设了比例属性的弹窗随窗口缩放并留出边距。
     int preferredWidth = promptWidth();
+    int wanted = -1;
+    int margin = promptMargin();
     if (m_promptContentLayout && m_promptContentLayout->count() > 0) {
-        if (QWidget *content = m_promptContentLayout->itemAt(0)->widget())
-            preferredWidth = qBound(promptWidth(), content->property("wtfmlPromptWidth").toInt(), 1000);
+        if (QWidget *content = m_promptContentLayout->itemAt(0)->widget()) {
+            const double widthRatio = content->property("wtfmlPromptWidthRatio").toDouble();
+            const double heightRatio = content->property("wtfmlPromptHeightRatio").toDouble();
+            if (widthRatio > 0.0 || heightRatio > 0.0) {
+                const int customMargin = content->property("wtfmlPromptMargin").toInt();
+                if (customMargin > 0) margin = qMax(promptMargin(), customMargin);
+                const int availW = qMax(0, this->width() - 2 * margin);
+                const int availH = qMax(0, height() - 2 * margin);
+                if (widthRatio > 0.0) {
+                    const int minW = qMax(promptWidth(), content->property("wtfmlPromptMinWidth").toInt());
+                    const int maxW = qMax(minW, content->property("wtfmlPromptMaxWidth").toInt());
+                    preferredWidth = qMin(availW, qBound(minW, qRound(this->width() * widthRatio), maxW));
+                }
+                if (heightRatio > 0.0) {
+                    const int minH = qMax(240, content->property("wtfmlPromptMinHeight").toInt());
+                    const int maxH = qMax(minH, content->property("wtfmlPromptMaxHeight").toInt());
+                    wanted = qMin(availH, qBound(minH, qRound(height() * heightRatio), maxH));
+                }
+            } else {
+                preferredWidth = qBound(promptWidth(), content->property("wtfmlPromptWidth").toInt(), 1000);
+            }
+        }
     }
-    const int width = qMin(preferredWidth, qMax(0, this->width() - 2 * promptMargin()));
-    const int available = qMax(0, height() - 2 * promptMargin());
-    const int wanted = qMin(m_promptCard->sizeHint().height(), available);
+    const int width = qMin(preferredWidth, qMax(0, this->width() - 2 * margin));
+    const int available = qMax(0, height() - 2 * margin);
+    if (wanted < 0) {
+        wanted = qMin(m_promptCard->sizeHint().height(), available);
+    }
     // 一样就不动：这一条是**防循环**的 —— 改尺寸会让卡片里那套布局重算，而重算又会
     // 以 LayoutRequest 的形状回到上面 eventFilter 里（那边还会再叫一次 relayout）。
     if (m_promptCard->width() != width || m_promptCard->height() != wanted) {
@@ -825,6 +912,11 @@ bool OverlayHost::showPage(QDialog *dialog, const QString &title, int ownerTab) 
         dialog->setParent(area, Qt::Widget);
 
     QElapsedTimer showSeg;
+    if (m_pageScroll != nullptr) {
+        const bool selfScrolling = dialog->property(kSelfScrollingPageProperty).toBool();
+        m_pageScroll->setVerticalScrollBarPolicy(selfScrolling ? Qt::ScrollBarAlwaysOff
+                                                               : Qt::ScrollBarAlwaysOn);
+    }
     area->layout()->addWidget(dialog);
     dialog->setVisible(true);
     relayout();
@@ -879,6 +971,50 @@ int OverlayHost::execPrompt(QDialog *dialog, bool dismissOnOutsideClick) {
     return execEmbedded(dialog, QString(), false, dismissOnOutsideClick);
 }
 
+int OverlayHost::execPromptOverTaskCenter(QDialog *dialog) {
+    if (dialog == nullptr || !promptOpen() || m_promptCard == nullptr) {
+        return QDialog::Rejected;
+    }
+    QWidget *card = m_promptCard;
+    if (card->findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace")) == nullptr) {
+        return QDialog::Rejected;
+    }
+
+    // 在任务中心卡片内部再铺一层遮罩和对话框；任务中心本身不关、不重建。
+    auto *layer = new QWidget(card);
+    layer->setObjectName(QStringLiteral("taskCenterPromptLayer"));
+    layer->setAttribute(Qt::WA_StyledBackground, true);
+    layer->setStyleSheet(QStringLiteral("QWidget#taskCenterPromptLayer { background: rgba(0, 0, 0, 120); }"));
+    layer->setGeometry(card->rect());
+    auto *layout = new QVBoxLayout(layer);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->addStretch(1);
+    dialog->hide();
+    dialog->setParent(layer, Qt::Widget);
+    layout->addWidget(dialog, 0, Qt::AlignCenter);
+    layout->addStretch(1);
+    layer->show();
+    layer->raise();
+    dialog->show();
+    dialog->setFocus();
+
+    QEventLoop loop;
+    const QMetaObject::Connection finished =
+        connect(dialog, &QDialog::finished, &loop, &QEventLoop::quit);
+    const QMetaObject::Connection dismissed =
+        connect(this, &OverlayHost::promptDismissed, &loop, &QEventLoop::quit);
+    loop.exec();
+    disconnect(finished);
+    disconnect(dismissed);
+
+    const int result = dialog->result();
+    dialog->hide();
+    // dialog 是调用方的栈对象，不能跟着 layer 一起删。
+    dialog->setParent(m_parking, Qt::Widget);
+    layer->deleteLater();
+    return result;
+}
+
 int OverlayHost::execEmbedded(QDialog *dialog, const QString &title, bool asPage,
                               bool dismissOnOutsideClick, int ownerTab) {
     if (dialog == nullptr) {
@@ -896,6 +1032,11 @@ int OverlayHost::execEmbedded(QDialog *dialog, const QString &title, bool asPage
     QWidget *area = asPage ? openPage(title, ownerTab) : openPrompt(dismissOnOutsideClick);
     if (area == nullptr || area->layout() == nullptr) {
         return QDialog::Rejected;
+    }
+    if (asPage && m_pageScroll != nullptr) {
+        const bool selfScrolling = dialog->property(kSelfScrollingPageProperty).toBool();
+        m_pageScroll->setVerticalScrollBarPolicy(selfScrolling ? Qt::ScrollBarAlwaysOff
+                                                               : Qt::ScrollBarAlwaysOn);
     }
     area->layout()->addWidget(dialog);
     dialog->setVisible(true);
@@ -1048,7 +1189,7 @@ bool OverlayHost::eventFilter(QObject *watched, QEvent *event) {
         switch (event->type()) {
         case QEvent::ChildAdded:
             // 塞进来的东西**必须能看见**。Qt 的规矩是"显式 hide 过的会一直是藏着的"，
-            // 而调用方给的多半正是"上次关掉时被 hide 过"的那个对话框（「账号与外观」
+            // 而调用方给的多半正是"上次关掉时被 hide 过"的那个对话框（「账号与皮肤」
             // 就是长驻的那一个）。不翻出来的症状是**页面开了、里面是空的，而且不报错** ——
             // 更阴的是布局里那个 `QWidgetItem::isEmpty()` 会因此返回 true（Qt 认的就是
             // `isHidden()` 这一位），于是这个控件连"有多高"都不算数。
@@ -1114,9 +1255,10 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
     // 提示：先铺底图（开之前拍下来的那一层），再压一层半透明黑。用户要的是"四周变暗"，
     // 不是"四周消失"。
     // 没拍到底图时什么都不铺：父控件那张整窗磨砂本来就画在下面。
-    // 叠在整页上：底图是那一页（不带底），下面露着的却是选项卡那一页 —— 先铺整页那块底，
-    // 不然两页叠着画（体验反馈2 第 2 条）。
-    if (promptOverShownPage()) paintBase();
+    // 底图不带底（透明处会漏），而下面那一页只是被按住、照样在画 —— 它在提示开着的期间还会变
+    // （智能体流式追加卡片，#141），不先铺整窗那块底盖住它，就是新旧两帧叠着画。
+    // 叠在整页上时下面露着的是选项卡那一页，同一招（体验反馈2 第 2 条）。
+    if (promptOverShownPage() || !m_backdrop.isNull()) paintBase();
     if (!m_backdrop.isNull()) {
         painter.drawPixmap(rect(), m_backdrop);
     }
@@ -1139,8 +1281,15 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
 }
 
 void OverlayHost::mousePressEvent(QMouseEvent *event) {
-    // 落在"这一层自己"身上的按下 = 点了卡片外面（卡片是子控件，点在它上面根本到不了这儿）。
+    // 卡片内的非交互子控件（如任务步骤行、标签、空白区）默认忽略鼠标按下，Qt 会把事件
+    // 一路冒泡到本层；只有落点确实在卡片之外时才算点外部关闭。
     if (m_mode == Mode::Prompt && m_dismissOnOutsideClick) {
+        if (m_promptFullSize ||
+            (m_promptCard != nullptr && m_promptCard->isVisible() &&
+             m_promptCard->geometry().contains(event->position().toPoint()))) {
+            event->accept();
+            return;
+        }
         emit promptDismissed();
         event->accept();
         return;

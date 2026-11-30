@@ -26,8 +26,8 @@
  *
  * 四件事，全由 `setBatchMode(true)` 这一只开关说了算：
  * - 行尾**详情按钮在开关前面**（见下面【行尾三格的次序】①）；
- * - **多选**（`ExtendedSelection`：单击单选、Ctrl+单击切换、Shift+单击选一段、
- *   Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
+ * - **多选**（`MultiSelection`，照 PCL：单击切换这一条、点别的追加，不用修饰键，没有 Shift 选段；
+ *   空格切换当前行、Ctrl+A 全选）+ 列表下缘**悬浮**一条操作条（不是表尾那一行）；
  *
  * 开关的判据不在这儿：哪几页该开这套东西由 `InstanceSettingsDialog` 说
  * （`filesNameOpensResource(key)`），这一层不自己猜"哪几页算模组页"。那四页之外
@@ -99,6 +99,7 @@ class ElidedLabel;
 class QComboBox;
 class QLabel;
 class QScrollArea;
+class QStackedWidget;
 class QLineEdit;
 class QListWidget;
 class QRubberBand;
@@ -533,7 +534,7 @@ public:
     /// 不是表尾的一行。
     /// 没选中任何一条时它是藏着的（见 .cpp 里 updateSelectionBar）。
     QWidget *selectionBar() const { return m_selectionBar; }
-    /// 那条操作条最左边那句「已选择 N 个文件」。
+    /// 那条操作条最左边那句「已选 N 项」（`selectionCountText()`）。
     QLabel *selectionCountLabel() const { return m_selectionCount; }
     /// 那条操作条上第 @p action 颗按钮（顺序见 `SelectionAction`）。
     QPushButton *selectionButtonAt(int action) const;
@@ -688,9 +689,9 @@ public:
     static QString stateFilterText(StateFilter filter) {
         switch (filter) {
         case StateFilter::Enabled:
-            return QCoreApplication::translate("InstanceFilesPage", "启用");
+            return QCoreApplication::translate("InstanceFilesPage", "启用", "state filter");
         case StateFilter::Disabled:
-            return QCoreApplication::translate("InstanceFilesPage", "禁用");
+            return QCoreApplication::translate("InstanceFilesPage", "禁用", "state filter");
         case StateFilter::Update:
             return QCoreApplication::translate("InstanceFilesPage", "可更新");
         case StateFilter::All:
@@ -700,7 +701,7 @@ public:
     }
     /// 筛完一条都不剩时那句（搜索词或状态把这一页筛空了）。**和"目录本来就是空的"那句
     /// 是两回事**（见 m_emptyText）：这一句底下那一排筛选还露着，用户正要靠它改回来。
-    static QString noMatchText() { return QCoreApplication::translate("InstanceFilesPage", "没有符合条件的条目。"); }
+    static QString noMatchText() { return QCoreApplication::translate("InstanceFilesPage", "无符合条件的条目。"); }
 
     // ---------- 批量管理那两处的字----------
 
@@ -709,9 +710,9 @@ public:
     static QString stateFilterButtonText(StateFilter filter, int count) {
         return QStringLiteral("%1(%2)").arg(stateFilterText(filter)).arg(count);
     }
-    /// 那条悬浮操作条最左边那句。
+    /// 那条悬浮操作条最左边那句（操作面板与旧式悬浮条共用这一处）。
     static QString selectionCountText(int count) {
-        return QCoreApplication::translate("InstanceFilesPage", "已选择 %1 个文件").arg(count);
+        return QCoreApplication::translate("InstanceFilesPage", "已选 %1 项").arg(count);
     }
     /// 那七颗按钮上写的字。**顺序 = SelectionAction 那七档**。
     static QString selectionActionText(SelectionAction action) {
@@ -749,7 +750,7 @@ public:
     static QString selectionPickTip(SelectionAction action) {
         switch (action) {
         case SelectionAction::SelectAll:
-            return QCoreApplication::translate("InstanceFilesPage", "选中当前筛出来的全部条目。");
+            return QCoreApplication::translate("InstanceFilesPage", "选择当前筛选出的全部条目。");
         case SelectionAction::InvertAll:
             return QCoreApplication::translate("InstanceFilesPage", "反选当前列表。");
         case SelectionAction::ClearAll:
@@ -762,10 +763,9 @@ public:
     /// 选着「可更新」、但**这个实例还没查过更新**（见 setUpdateResult 的 checked）。
     /// 这句话得说清下一步去哪儿按 —— 不说的话用户只会以为"筛坏了"。
     ///
-    /// NOTE: 开了批量那四页上现在**够不着它**了（「可更新」那一颗在没查过的时候整颗收着，
-    /// 条件也就落不到这一档上，见 stateFilterVisible() 里那段）；摆下拉框的那几页
-    /// 还走得到（下拉框不收空档、也不写条数）。所以这句话现在照旧是"你上别处按一颗
-    /// 去"那一路。
+    /// NOTE: 现在只有模组页有「可更新」那一档，而它开着批量 —— 没查过的时候那一颗整颗
+    /// 收着、条件也落不到这一档上（见 stateFilterVisible() 里那段），所以这句话目前
+    /// 走不到；留着它是因为下拉框那一版（别的页）还认这一句。
     static QString updateNotCheckedText() {
         return QCoreApplication::translate("InstanceFilesPage", "尚无更新检查结果。");
     }
@@ -1053,7 +1053,7 @@ private:
     /// 屏幕上剩的和亮着的那一颗就对不上，而没有别的东西会自己纠正它。
     void ensureStateFilterVisible();
 
-    /// 按 `m_selectedPaths` 把状态栏 + 那条操作条重摆一遍：条上那句「已选择 N 个文件」、
+    /// 按 `m_selectedPaths` 把状态栏 + 那条操作条重摆一遍：条上那句「已选 N 项」、
     /// 七颗按钮各自灰不灰、以及那条**露不露**（没选中任何一条就收起来）。
     ///
     /// NOTE: 灰化规则：
@@ -1084,6 +1084,8 @@ private:
     /// 紧凑页头（资源包页）的状态胶囊：页宽装得下就排进搜索那一排，装不下单占一排。
     /// 排法只看页宽，胶囊出现或消失不改列表的纵向位置。挪了位置返回 true。
     bool placeCompactStateRow();
+    /// 列表之外每一行右边让出滑条那一列（Theme::scrollBarGutterInset），右缘对齐页眉按钮。
+    void alignFixedRows();
 
     /// 按路径取那一份"筛之前"的条目（`m_entries`）。找不到给 nullptr。
     const Entry *entryForPath(const QString &path) const;
@@ -1280,7 +1282,7 @@ private:
     /// ⚠ `X.jar` 与 `X.jar.disabled` 同时在场时身份撞上 —— 那种情况**一条都不替用户
     /// 选**（见 `m_pendingIdentityMigration` 和 `rebuildRows()` 里那两份准账）。
     /// 重列之后**只认屏幕上真摆出来的那些行**（`syncSelectedPaths()` 一句从列表里现问
-    /// 一遍）：选择永远只含看得见的条目，"已选择 3 个文件"说的就是那 3 个能看见的。筛一下
+    /// 一遍）：选择永远只含看得见的条目，"已选 3 项"说的就是那 3 个能看见的。筛一下
     /// 搜索就掉出几条，是对的行为（和"全选/反选只作用于当前筛出来的"同一个口径）。
     QSet<QString> m_selectedPaths;
 
@@ -1322,14 +1324,15 @@ private:
     /// **不进任何布局**（进了布局就变成"列表下面另起一行"，不是浮在列表上）—— 位置由
     /// repositionSelectionBar() 算（算出来的是 viewport 坐标系，摆的时候加 viewport->pos()）。
     QWidget *m_selectionBar = nullptr;
-    QScrollArea *m_actionScroll = nullptr;
     bool m_actionPanelEnabled = false;
-    bool m_actionPanelDismissed = false;
+    /// 模组页列表上方那一行（`setActionPanelEnabled`）：常用操作 / 批量操作两页原地切换，
+    /// 右边常驻「全选 / 反选」。
     QWidget *m_selectionTools = nullptr;
+    QStackedWidget *m_actionStack = nullptr;
+    /// 批量操作排不下文字时收成图标（悬停提示和读屏名仍是原字）。
+    bool m_actionCompact = false;
     QWidget *m_contentHost = nullptr;
-    QPushButton *m_selectionReopen = nullptr;
     QLabel *m_selectionSummary = nullptr;
-    QLabel *m_actionStatus = nullptr;
     QLabel *m_selectionCount = nullptr;
     /// 那七颗按钮，**下标就是 `static_cast<int>(SelectionAction)`**。
     QList<QPushButton *> m_selectionButtons;

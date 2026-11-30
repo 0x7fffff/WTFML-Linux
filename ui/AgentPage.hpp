@@ -1,12 +1,12 @@
 /**
  * @file AgentPage.hpp
- * @brief 智能体页：左侧会话栏 + 右侧聊天区（样张 r2 agent 方案 A）。
+ * @brief 智能体页：全宽聊天区 + 左缘玻璃会话抽屉（#136 消除常驻双滚动条）。
  *
- * 左栏 236（窗口窄于 1024 时 216）：「会话」小标题 + 新建图标钮、搜索框、按「固定 / 今天 / 更早」
- * 分组的会话列表（行高 40，标题 + 右侧时间，选中 = 强调淡底，不画条）。
- * 右栏顶上一行（拖动区下沿再空 12px）：会话标题（双击改名）· API 未配置警示胶囊 · 「实例」下拉胶囊 ·
- * ⋯ 菜单（重命名 / 固定 / 加密存储 / 导出 / 删除会话）· ⚙ API 设置。下面是对话流（最宽 760，
- * 系统提示以居中淡色一行 + 两侧细线插在流里）、空状态，最底是磨砂输入岛。
+ * 顶行（拖动区下沿再空 12px）：「会话列表」抽屉钮 · 「新建对话」钮 · 会话标题（点击改名）·
+ * API 未配置警示胶囊 · 「实例」下拉胶囊 · ⋯ 菜单（重命名 / 固定 / 加密存储 / 导出 / 删除会话）·
+ * ⚙ API 设置。点「会话列表」从页面左缘滑出玻璃抽屉（宽 236，窗口窄于 1024 时 216），
+ * 盖在对话区上不推开内容，内含「会话」标题、搜索框和按「固定 / 今天 / 更早」分组的会话列表。
+ * 下面是对话流（最宽 760，系统提示以居中淡色一行 + 两侧细线插在流里）、空状态，最底是磨砂输入岛。
  *
  * 纯 QWidget：只认值、信号和槽；不 include `src/`，不读盘、不联网。
  */
@@ -19,10 +19,13 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QPointer>
 
 class QListWidgetItem;
 class QPoint;
 class QHBoxLayout;
+class QHideEvent;
+class QVariantAnimation;
 
 class QCheckBox;
 class QFrame;
@@ -42,10 +45,16 @@ class AgentPage : public ThemeBackground {
 
 public:
     explicit AgentPage(QWidget *parent = nullptr);
+    ~AgentPage() override;
 
     static int sidebarWidth();
     static int sidebarNarrowWidth();
     static QString relativeTime(const QDateTime &when, const QDateTime &now);
+
+    bool isSessionDrawerOpen() const { return m_drawerOpen; }
+    void openSessionDrawer();
+    void closeSessionDrawer(bool restoreFocus = true);
+    void toggleSessionDrawer();
 
     void setSessions(const QList<AgentView::SessionMeta> &sessions);
     void setCurrentSession(const QString &sessionId);
@@ -71,6 +80,15 @@ public:
     void setSkills(const QList<AgentView::SkillOption> &skills, const QString &currentId);
     /// 工作流的阶段/计划进度那一行（空串收起）。
     void setWorkflowStatus(const QString &text);
+    /// 「思考强度」那颗循环胶囊：空 = 当前模型不支持（整颗收起来）。
+    /// @param levels 可选的档位（值, 显示名），第一项是"不发送"那一档。
+    void setReasoningLevels(const QList<QPair<QString, QString>> &levels, const QString &current);
+    QString reasoningLevel() const;
+    /// Auto-safe 开关（S5.7）：只在崩溃急救/模组维护显示；打开后由控制器授权事务。
+    void setAutoSafeVisible(bool visible);
+    void setAutoSafeEnabled(bool enabled);
+    bool autoSafeEnabled() const;
+    QString autoSafeText() const;
     /// 「实例」胶囊右半边的值：已关联的实例名，未关联时是主页当前实例或「无」。
     void setInstanceChip(const QString &text, bool locked);
     /// 弹出实例下拉：第一行「跟随主页」，下面每个实例一行；@p lockedId 为空表示跟随主页。
@@ -90,6 +108,7 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
@@ -111,28 +130,49 @@ signals:
     void instanceChosen(const QString &instanceId);
     void approvalAllowed(const QString &approvalId);
     void approvalDenied(const QString &approvalId);
+    void approvalSessionAllowed(const QString &approvalId);
     /// 点了模式卡片。
     void skillChosen(const QString &skillId);
+    /// 点了 Auto-safe 开关。
+    void autoSafeToggled(bool enabled);
+    /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
+    void reasoningLevelChosen(const QString &level);
 
 private:
+    /// 强制回到底部并恢复"跟随最新"（切会话、发消息、Ctrl+End）。
+    void scrollToLatest();
+    /// 只在用户本来就贴着底时才跟随（流式正文/工具卡/提示的自动更新走这一条）。
+    void scrollToLatestIfSticky();
+    bool atBottom() const;
     void rebuildSessionRow(QListWidgetItem *item, const AgentView::SessionMeta &meta);
     void updateSendEnabled();
     void updateEmptyState();
     void updateComposerHint();
-    void scrollToLatest();
     void insertStreamWidget(QWidget *widget);
     AgentMessageView *viewFor(const QString &messageId);
+    /// 长会话窗口：只渲染末尾一段，前面的用「显示更早的消息」按需补。
+    int messageIndex(const QString &messageId) const;
+    int streamStartIndex() const;
+    void renderMessage(const AgentView::Message &message, int layoutIndex);
+    void trimVisibleWindow();
+    void updateLoadEarlier();
+    void loadEarlier();
     void showSessionMenu(const QPoint &position);
     /// 「重命名」：当前会话就地改顶行标题，别的会话就地改列表里那一行。
     void promptRename(const QString &sessionId);
     void beginTitleRename();
     void beginListRename(QListWidgetItem *item);
+    void placeSessionDrawer();
 
     QWidget *m_sidebar = nullptr;
+    QWidget *m_header = nullptr;
+    QPushButton *m_sessionsButton = nullptr;
     QLineEdit *m_search = nullptr;
     QListWidget *m_sessionList = nullptr;
     QLabel *m_title = nullptr;
     QPushButton *m_newSession = nullptr;
+    QPointer<QVariantAnimation> m_drawerAnim;
+    bool m_drawerOpen = false;
     QPushButton *m_apiWarn = nullptr;
     QPushButton *m_settingsButton = nullptr;
     QPushButton *m_instanceChip = nullptr;
@@ -151,16 +191,24 @@ private:
     QWidget *m_emptyState = nullptr;
     QLabel *m_emptyTitle = nullptr;
     QLabel *m_emptyText = nullptr;
-    QPushButton *m_emptyAction = nullptr;
+    QPushButton *m_configure = nullptr;
     QWidget *m_notice = nullptr;
     QLabel *m_noticeText = nullptr;
     QWidget *m_skillBar = nullptr;
     QHBoxLayout *m_skillLayout = nullptr;
     QLabel *m_workflowStatus = nullptr;
+    QPushButton *m_reasoningChip = nullptr;
+    QList<QPair<QString, QString>> m_reasoningLevels;
+    int m_reasoningIndex = 0;
+    QPushButton *m_autoSafeButton = nullptr;
     AgentComposer *m_composer = nullptr;
     QLabel *m_keyHint = nullptr;
     QPushButton *m_send = nullptr;
     QPushButton *m_stop = nullptr;
+    QPushButton *m_loadEarlier = nullptr;
+    /// 会话里的全部消息；`m_views` 只是 `m_allMessages[m_visibleFrom..]` 那一段的视图。
+    QList<AgentView::Message> m_allMessages;
+    int m_visibleFrom = 0;
     QHash<QString, AgentMessageView *> m_views;
     QHash<QString, AgentToolCard *> m_toolCards;
     AgentApprovalCard *m_approvalCard = nullptr;
@@ -170,4 +218,6 @@ private:
     QString m_statusText;
     bool m_streaming = false;
     bool m_configured = false;
+    /// 用户是不是贴着底：贴底时新内容跟随，上翻后不抢位置（Ctrl+End 或滚回底部恢复）。
+    bool m_stickyBottom = true;
 };

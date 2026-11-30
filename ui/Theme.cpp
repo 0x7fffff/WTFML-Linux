@@ -4,12 +4,16 @@
  */
 
 #include "Theme.hpp"
+#include "Animations.hpp"
+
+#include "Animations.hpp"
 
 #include "DesignDefaults.hpp"
 #include "Glass.hpp"
 #include "Popups.hpp"
 
 #include <QAbstractItemView>
+#include <QAbstractScrollArea>
 #include <QTreeView>
 #include <QAbstractButton>
 #include <QAbstractSlider>
@@ -41,6 +45,7 @@
 #include <QPointer>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QVariantAnimation>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -54,6 +59,7 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QWidget>
 
 /// 标题字体在 icons.qrc 里（静态库里的 qrc 没人引用会被链接器丢掉，见 ui/Glass.cpp 同一段）。
@@ -788,7 +794,7 @@ struct ImageFitInfo {
 
 const ImageFitInfo kImageFitInfos[] = {
     {"cover", QT_TRANSLATE_NOOP("Theme", "填满并裁剪")},
-    {"contain", QT_TRANSLATE_NOOP("Theme", "完整放下")},
+    {"contain", QT_TRANSLATE_NOOP("Theme", "完整显示")},
     {"stretch", QT_TRANSLATE_NOOP("Theme", "拉伸填满")},
     {"tile", QT_TRANSLATE_NOOP("Theme", "平铺")},
 };
@@ -875,10 +881,10 @@ const RoleInfo kRoleInfos[] = {
     {"window", QT_TRANSLATE_NOOP("Theme", "内容区底色"), QPalette::Window},
     {"base", QT_TRANSLATE_NOOP("Theme", "输入框/列表底色"), QPalette::Base},
     {"alternateBase", QT_TRANSLATE_NOOP("Theme", "隔行底色"), QPalette::AlternateBase},
-    {"text", QT_TRANSLATE_NOOP("Theme", "输入框/列表里的字"), QPalette::Text},
+    {"text", QT_TRANSLATE_NOOP("Theme", "输入框/列表文字"), QPalette::Text},
     {"windowText", QT_TRANSLATE_NOOP("Theme", "正文"), QPalette::WindowText},
     {"button", QT_TRANSLATE_NOOP("Theme", "按钮底色"), QPalette::Button},
-    {"buttonText", QT_TRANSLATE_NOOP("Theme", "按钮上的字"), QPalette::ButtonText},
+    {"buttonText", QT_TRANSLATE_NOOP("Theme", "按钮文字"), QPalette::ButtonText},
     {"highlight", QT_TRANSLATE_NOOP("Theme", "选中/悬停"), QPalette::Highlight},
     {"highlightedText", QT_TRANSLATE_NOOP("Theme", "选中项文字"), QPalette::HighlightedText},
     {"placeholderText", QT_TRANSLATE_NOOP("Theme", "次要文字"), QPalette::PlaceholderText},
@@ -976,8 +982,54 @@ QString accentSettingKey(const char *field) {
  * 【下拉框那颗 `∨` 已经不画了】原来这里挂了个 `ComboChevronPainter` 在 `::drop-down`
  * 那一格里补一个 V（7b 的规格）。8 号反馈之后那条规格撤了：`::drop-down` 宽度写 0，
  * 整块可点，右上角不再有任何箭头，那个过滤器连同它画的 V 一起删掉。
+ *
+ * 【下拉框外圈那道 1px 细边】（#337）由下面的 `ComboOutlinePainter` 在下拉框画完之后补，
+ * `polish()` 挂上 —— 画在控件自己的绘制路径里，屏幕上和 `render()` 抓图是同一笔。
  */
 namespace {
+
+/// #337：收起态和输入框（同一族底色、不描线）分开的那一笔 —— 最外 1px 一圈细边。
+/// 悬停加深一档、展开着换强调色（PCL 同款三档），禁用不画（禁用那一档本来就不描线）。
+/// 不用 QSS 的 border 画：那 3px 透明边是键盘焦点环的槽，再加 1px 盒子就长大了。
+/// 细边落在那圈透明边上（QSS 的底只铺到边框中线），所以屏幕上它是叠在页面底上的。
+class ComboOutlinePainter : public QObject
+{
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject *obj, QEvent *event) override
+    {
+        auto *combo = qobject_cast<QComboBox *>(obj);
+        if (combo == nullptr || event->type() != QEvent::Paint) return false;
+        static_cast<QObject *>(combo)->event(event);  // 先让它照常画完（QObject::event 是公开的）
+        if (!combo->isEnabled()) return true;
+        const Tokens t = tokens();
+        QColor ink = t.stroke;
+        // 展开着 = 弹层容器（下拉框的直接子对象、自成一个顶层窗）正显示着；不调 view()，免得替没弹过的框造出容器。
+        bool open = false;
+        for (const QWidget *child : combo->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (child->isWindow() && child->isVisible()) open = true;
+        }
+        if (open) {
+            ink = t.focus;
+        } else if (combo->underMouse()) {
+            ink.setAlphaF(qMin(1.0f, ink.alphaF() * 2));
+        }
+        QPainter painter(combo);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(QPen(ink, 1));
+        painter.setBrush(Qt::NoBrush);
+        const qreal radius = controlRadius() - 0.5;
+        painter.drawRoundedRect(QRectF(combo->rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+        return true;
+    }
+};
+
+ComboOutlinePainter *comboOutlinePainter()
+{
+    static auto *painter = new ComboOutlinePainter(qApp);
+    return painter;
+}
 
 }  // namespace
 
@@ -993,6 +1045,17 @@ public:
         QProxyStyle::polish(w);
         // 设计系统默认生效（列表代理 / 视口透明 / 栈换页 / 文本框去框），见 DesignDefaults.hpp。
         DesignDefaults::apply(w);
+        if (qobject_cast<QComboBox *>(w) != nullptr) {
+            w->removeEventFilter(comboOutlinePainter());  // polish 会反复来，别装两份；重装也让它排在最前
+            w->installEventFilter(comboOutlinePainter());
+        }
+        // #352：全启动器的竖向滚轮缓动从这一处接（列表、树、QScrollArea 页面、QTextEdit…）。
+        // QPlainTextEdit（游戏日志、服务器控制台、配置编辑器）不接：它的滚动值按**行**计、
+        // 没有像素位置，缓动只能一行一行跳，反而比 Qt 原样一下到位更顿。
+        if (auto *area = qobject_cast<QAbstractScrollArea *>(w);
+            area != nullptr && qobject_cast<QPlainTextEdit *>(w) == nullptr) {
+            Anim::installSmoothWheel(area);
+        }
         auto *button = qobject_cast<QPushButton *>(w);
         if (button == nullptr || button->testAttribute(Qt::WA_SetFont)) return;
         QFont font = button->font();
@@ -1035,6 +1098,21 @@ public:
     static QColor platformSelectionColor()
     {
         return QGuiApplication::palette().color(QPalette::Active, QPalette::Highlight);
+    }
+
+    /// 下拉框弹层**挂在框正下方**，不是 Fusion 那种"当前项对齐、整张表盖在框上"（Fusion 对不可编辑的
+    /// 下拉框回 true —— 用户说"不像下拉框、难操作"的主因，`setMaxVisibleItems()` 也因它失效）。
+    /// 具体落点（贴框下沿、左缘对齐、放不下才翻上去）由 `Popups.cpp` 的 ComboDecorator 摆。
+    int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                  QStyleHintReturn *returnData) const override
+    {
+        if (hint == SH_ComboBox_Popup)
+            return 0;
+        // #352：列表 / 树 / 表默认逐像素滚（Qt 出厂按项跳，一格滚轮像"切换"不像"滚"）。
+        // 只是默认值：视图自己 `setVerticalScrollMode()` 过的照它自己的。
+        if (hint == SH_ItemView_ScrollMode)
+            return QAbstractItemView::ScrollPerPixel;
+        return QProxyStyle::styleHint(hint, option, widget, returnData);
     }
 
     /// 数字框右边那一列上下箭头：Fusion 拿 `Button` 色现算按钮底时用 `setHsv()` 把 alpha 抹成
@@ -1121,7 +1199,7 @@ public:
                 const bool rowBlock = view != nullptr && DesignDefaults::isRowDelegate(view->itemDelegate());
                 if (pe == PE_PanelItemViewRow && (cardOnly || rowBlock))
                     return;
-                p->fillRect(vopt->rect, selectionFill(vopt->palette.color(QPalette::Base)));
+                p->fillRect(vopt->rect, selectionFill(rowBase(vopt->palette)));
                 return;
             }
         }
@@ -1317,6 +1395,32 @@ QColor defaultAccentColor() {
     return QColor(QStringLiteral("#457F70"));
 }
 
+namespace {
+// 列表的 `Base` 多是半透明的（令牌 `input`：浅色是 58% 白、深色是 7% 白），透明底的列表更是只剩页面底。
+// 只拿 RGB 混色、判明暗的话，深色界面上 7% 白会被当成白底（选中行配上深墨），所以先叠到页面底上（#143）。
+QColor shownBase(const QColor &base) {
+    if (base.alpha() == 255) return base;
+    const QColor page = tokens().page;
+    const qreal a = base.alphaF();
+    const auto over = [a](int top, int under) { return qRound(top * a + under * (1 - a)); };
+    return QColor(over(base.red(), page.red()), over(base.green(), page.green()), over(base.blue(), page.blue()));
+}
+}  // namespace
+
+QColor rowBase(const QPalette &palette) {
+    const QBrush brush = palette.brush(QPalette::Base);
+    return brush.style() == Qt::NoBrush ? QColor(Qt::transparent) : brush.color();
+}
+
+QColor shownRowBase(const QPalette &palette, bool selected) {
+    const QColor base = shownBase(rowBase(palette));
+    if (!selected) return base;
+    const QColor top = palette.color(QPalette::Highlight);
+    const qreal a = top.alphaF();
+    const auto over = [a](int t, int u) { return qRound(t * a + u * (1 - a)); };
+    return QColor(over(top.red(), base.red()), over(top.green(), base.green()), over(top.blue(), base.blue()));
+}
+
 QColor rowHoverFill(const QColor &base) {
     if (current().presetId != QLatin1String("system") && current().accent == tokens().primary)
         return tokens().hover;
@@ -1329,10 +1433,7 @@ QColor rowHoverFill(const QColor &base) {
     // 浅色下 `base` 就是白，这一份和 `accentShade(AccentShade::Hover)` 因此**逐字节相等**
     // —— ui_check 钉着这条（"行悬停和按钮悬停是同一个色"就是靠它）。四舍五入那一位
     // （`+50`）不改的话两边会对不上，而那种差 1 的错在屏幕上完全看不出来。
-    const int p = qBound(0, rowHoverAccentPercent(), 100);
-    const auto mix = [p](int b, int a) { return (b * (100 - p) + a * p + 50) / 100; };
-    return QColor(mix(base.red(), accent.red()), mix(base.green(), accent.green()),
-                  mix(base.blue(), accent.blue()));
+    return mixToward(shownBase(base), accent, rowHoverAccentPercent());
 }
 
 QColor neutralFill(const QColor &base, const QColor &ink, int percent) {
@@ -1358,16 +1459,16 @@ QColor selectionFill(const QColor &base) {
     if (!accent.isValid()) {
         accent = tokens().primary;
     }
-    return mixToward(base, accent, selectionAccentPercent());
+    return mixToward(shownBase(base), accent, selectionAccentPercent());
 }
 
 namespace {
-// 选中那块底**在屏幕上**亮不亮：7a 令牌里它是半透明的，要先叠到页面底上再量明度
+// 选中那块底**在屏幕上**亮不亮：7a 令牌里它是半透明的，要先叠到这一行露出来的底上再量明度
 // （半透明的绿本身明度不到 128，直接量会把浅底误判成深底、配上亮墨）。
 bool selectionLooksLight(const QColor &base) {
     const QColor top = selectionFill(base);
     if (top.alpha() == 255) return top.lightness() > 128;
-    const QColor under = tokens().page;
+    const QColor under = shownBase(base);
     const qreal a = top.alphaF();
     const QColor shown(qRound(top.red() * a + under.red() * (1 - a)),
                        qRound(top.green() * a + under.green() * (1 - a)),
@@ -1408,7 +1509,7 @@ QPalette selectionPalette(const QPalette &palette, bool selected) {
     }
     // 这一行**自己的底色**（`QAbstractItemView` 构造里给视口设的 backgroundRole 就是它）：
     // 底和墨都从它推 —— 深色预设下底是 `#323232`，不从这个出发就会闪成一片近白。
-    const QColor base = palette.color(QPalette::Base);
+    const QColor base = rowBase(palette);
     // 换上去的墨沿用**原来那一档的 alpha**（用户把"文字透明度"调低过的话，选中那一行的字
     // 也该一样淡 —— `kInkRoles` 里就有这几位，那个 alpha 正是这个意思）。
     const auto inkOn = [](const QColor &want, const QColor &was) {
@@ -2093,6 +2194,90 @@ QPushButton *makeFoldRow(QWidget *parent, const QString &title) {
     return button;
 }
 
+QColor groupFill(qreal hover) {
+    // --group：暗色 白 4.5%，浅色 白 42%；悬停 7.5% / 62%。
+    const bool dark = isDark();
+    const qreal base = dark ? 0.045 : 0.42;
+    const qreal lit = dark ? 0.075 : 0.62;
+    QColor fill(255, 255, 255);
+    fill.setAlphaF(base + (lit - base) * hover);
+    return fill;
+}
+
+namespace {
+/// 「高级」卡片的底：在按钮自己的绘制之前铺一层 `groupFill()`（样式表在上面画边框和字）。
+/// 每次绘制现取深浅色，换主题不用重挂什么。悬停渐变与 `SettingsRow` 同一套：
+/// 进 100ms、出 160ms、OutCubic；动效关着时直接到位；按下时取悬停值。
+class FoldCardFill : public QObject {
+public:
+    explicit FoldCardFill(QPushButton *button) : QObject(button), m_button(button) {
+        m_anim = new QVariantAnimation(this);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_hover = v.toReal();
+            m_button->update();
+        });
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::Enter:
+            fadeTo(1.0, 100);
+            break;
+        case QEvent::Leave:
+            fadeTo(0.0, 160);
+            break;
+        case QEvent::Paint: {
+            const qreal lit = !m_button->isEnabled() ? 0.0 : m_button->isDown() ? 1.0 : m_hover;
+            QPainter painter(m_button);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(groupFill(lit));
+            painter.drawRoundedRect(QRectF(m_button->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+            break;
+        }
+        default:
+            break;
+        }
+        return false;
+    }
+
+private:
+    void fadeTo(qreal target, int ms) {
+        m_anim->stop();
+        if (Anim::enabled()) {
+            m_anim->setDuration(ms);
+            m_anim->setStartValue(m_hover);
+            m_anim->setEndValue(target);
+            m_anim->start();
+        } else {
+            m_hover = target;
+            m_button->update();
+        }
+    }
+
+    QPushButton *m_button;
+    QVariantAnimation *m_anim = nullptr;
+    qreal m_hover = 0.0;
+};
+}  // namespace
+
+void tabularDigits(QWidget *widget) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    QFont f = widget->font();
+    f.setFeature(QFont::Tag("tnum"), 1);
+    widget->setFont(f);
+#else
+    Q_UNUSED(widget);
+#endif
+}
+
+void markFoldCard(QPushButton *button) {
+    button->setProperty("wtfmlFoldCard", true);
+    button->installEventFilter(new FoldCardFill(button));
+}
+
 QWidget *makeNumberStepper(QWidget *parent, QAbstractSpinBox *spin, int spinWidth) {
     auto *field = new QWidget(parent);
     auto *row = new QHBoxLayout(field);
@@ -2619,10 +2804,12 @@ QString widgetStyleSheet() {
         " { background-color: palette(shadow); }"
         // 和 chip 并排的搜索框（`wtfmlChipHeight`）：QSS 的 min-height 会冲掉 setFixedHeight，高度也写在这儿。
         "QLineEdit[wtfmlChipHeight=\"true\"] { min-height: %2px; max-height: %2px; }"
+        "QLineEdit[wtfmlLargeSearch=\"true\"] { min-height: %5px; }"
         // 鼠标焦点：底提亮一档，四边仍是透明（**不画线**）。
         "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QComboBox:on"
         " { background-color: palette(shadow); border-color: transparent; }"
-        "QComboBox:on { background-color: palette(midlight); }"
+        // 下拉展开着：框换强调淡底（和弹层里当前那一项同一档），细边换强调色（ComboOutlinePainter 画）。
+        "QComboBox:on { background-color: palette(highlight); }"
         // 键盘焦点（只有 Tab / Backtab 到达才算）：3px 淡环。`highlight` = 选中淡底，
         // 就是「强调色压在本程序底上」那一档，三套预设加换主题色都跟着走。
         "QLineEdit[wtfmlKeyboardFocus=\"true\"]:focus,"
@@ -2646,6 +2833,9 @@ QString widgetStyleSheet() {
         " border: 3px solid transparent; border-radius: %1px; padding: 2px 4px; }"
         "QPlainTextEdit[wtfmlKeyboardFocus=\"true\"]:focus, QTextEdit[wtfmlKeyboardFocus=\"true\"]:focus"
         " { border-color: palette(highlight); }"
+        // 视口页里的多行文本框：滑条留在外框最右列，输入面由 applyViewportScrollGutter() 绘在内容右缘以内。
+        "QPlainTextEdit[wtfmlViewportScrollGutter=\"true\"], QTextEdit[wtfmlViewportScrollGutter=\"true\"]"
+        " { background-color: transparent; border: none; padding: 0px; }"
         // 下拉不再有「文字 + ∨」那颗箭头：整块可点（点框内任何位置都会弹），那一格宽度归零。
         "QComboBox::drop-down { width: 0px; border: none; }"
         // ★ 数字框的内容盒再低 3px：`QStyleSheetStyle` 给 `CT_SpinBox` 算尺寸时会在
@@ -2671,10 +2861,26 @@ QString widgetStyleSheet() {
         "QPushButton[wtfmlComboTrigger=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
         // 折叠行：整行一颗按钮，不带箭头；勾上（展开着）不再铺强调色淡底，只靠右边那两个字说明。
         "QPushButton[wtfmlFoldRow=\"true\"] { background-color: transparent; border: none; padding: 0px;"
+        " text-align: left; padding-left: 14px;"
         " min-height: 34px; max-height: 34px; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:checked { background-color: transparent; color: palette(window-text); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:hover:enabled { background-color: palette(light); }"
         "QPushButton[wtfmlFoldRow=\"true\"]:pressed:enabled { background-color: palette(midlight); }"
+        // 「高级」这种主折叠入口再包一层卡片：细边框 + 强调色标题，和普通设置行区分开。
+        // 底色是设置卡片那份半透明白，分深浅色，由 `markFoldCard()` 画（这份样式表必须与主题无关），
+        // 这里各档一律透明，免得落回上面折叠行的悬停 / 按下底色。
+        "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] {"
+        " background-color: transparent; border: 1px solid palette(mid); border-radius: 10px;"
+        " color: palette(link); padding-left: 14px; padding-right: 14px;"
+        " min-height: 42px; max-height: 42px; }"
+        "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:checked {"
+        " background-color: transparent; color: palette(link); }"
+        "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:hover:enabled {"
+        " background-color: transparent; }"
+        "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"]:pressed:enabled {"
+        " background-color: transparent; }"
+        "QPushButton[wtfmlFoldRow=\"true\"][wtfmlFoldCard=\"true\"] QLabel {"
+        " background-color: transparent; color: palette(link); font-weight: 400; }"
         // 弹层里那根滚动条是 S2 那条 3px 细条：常态不显（`ComboDecorator` 用透明度动效
         // 让它只在滚动时露出来），所以这里只钉宽度、圆角和墨色，不画槽底。
         "QComboBox QAbstractItemView QScrollBar:vertical { width: 3px; background: transparent;"
@@ -2707,7 +2913,8 @@ QString widgetStyleSheet() {
         .arg(controlRadius())
         .arg(chipHeight() - 8)    // 内容盒 = chipHeight − 上下 3px 边 − 上下 1px padding
         .arg(inputHeight() - 8)   // 同上，默认 36
-        .arg(inputHeight() - 11); // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() - 11)  // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
     // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent。
     qss += QStringLiteral(
         "QWidget[wtfmlSegmented=\"true\"] { background-color: palette(light); border-radius: 12px; }"
@@ -3009,7 +3216,15 @@ void repolishWidgets() {
                 continue;
             }
         }
+        // QStyleSheetStyle::polish() 先 unsetPalette()：把字体还原成样式表**第一次**落字体时存进
+        // 动态属性 `_q_styleSheetWidgetFont` 的那一份 —— 之后控件自己 setFont() 的（按宽度挑的字号、
+        // 手写体、每日一言的字体族）每换一次主题就被冲回去。polish 前后比一下，被冲掉的补回来。
+        // 只在字体真被改了才补：补一次 setFont 会把整份字体记成显式值，别对没事的控件做。
+        const QFont fontBefore = widget->font();
         widget->style()->polish(widget.data());
+        if (!widget.isNull() && widget->font() != fontBefore) {
+            widget->setFont(fontBefore);
+        }
     }
 }
 
@@ -3442,8 +3657,44 @@ void save(const Spec &spec) {
     persisted.semantic = desired;
 }
 
+namespace {
+
+// #143：主题色是无条件写盘的，所以出厂主色换过之后，从没改过颜色的老用户盘上还是旧值。
+// 下面是各预设用过的出厂主色（`system` 当时跟着系统深浅取 dark / emerald 那一支）。
+struct RetiredAccent {
+    const char *preset;
+    QRgb rgba;
+};
+constexpr RetiredAccent kRetiredAccents[] = {
+    {"emerald", 0xff087a68}, {"emerald", 0xff56eb6c},
+    {"dark", 0xff536f80},    {"dark", 0xff6a6c9e},    {"dark", 0xff56eb6c},
+    {"ocean", 0xff196daa},
+    {"system", 0xff087a68},  {"system", 0xff536f80},  {"system", 0xff56eb6c},
+};
+const char *const kAccentMigratedKey = "Theme/AccentMigrated";
+
+/// 只迁一次（记在 `kAccentMigratedKey`）：迁完用户再把旧色选回来，就是他自己要的。
+void migrateRetiredAccent(QSettings &settings) {
+    if (settings.value(QLatin1String(kAccentMigratedKey)).toBool()) return;
+    QString preset =
+        settings.value(QLatin1String(kPresetKey), defaultSpec().presetId).toString();
+    if (preset == QLatin1String("light")) preset = QStringLiteral("emerald");  // 旧名字
+    const QColor accent = colorFromString(settings.value(QLatin1String(kAccentKey)).toString());
+    for (const RetiredAccent &retired : kRetiredAccents) {
+        if (accent.isValid() && preset == QLatin1String(retired.preset) &&
+            accent.rgba() == retired.rgba) {
+            settings.setValue(QLatin1String(kAccentKey), colorToString(tokens(preset).primary));
+            break;
+        }
+    }
+    settings.setValue(QLatin1String(kAccentMigratedKey), true);
+}
+
+}  // namespace
+
 Spec load() {
     QSettings settings;
+    migrateRetiredAccent(settings);  // 必须在记账之前：`save()` 比的是迁完的值
     // 记账：盘上**现在**是什么（只收 `Theme/` 这一组）。`save()` 靠它分辨"这一项我改过没有"，
     // 从而只写改过的那几项（见那份结构上面的注释）。原始值保留用于删除前的冲突比较；
     // 未识别的键不进入语义基线，保存时不会删除。
@@ -3760,7 +4011,105 @@ private:
     bool m_running = false;
 };
 
+struct ScrollAreaMarginAccess : QAbstractScrollArea {
+    using QAbstractScrollArea::setViewportMargins;
+};
+
+class ViewportTextSurfacePainter : public QObject {
+public:
+    explicit ViewportTextSurfacePainter(QAbstractScrollArea *area)
+        : QObject(area), m_area(area) {
+        area->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_area && event->type() == QEvent::Paint) {
+            QPainter painter(m_area);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QScrollBar *hBar = m_area->horizontalScrollBar();
+            const int bottomReserve = (hBar != nullptr && hBar->isVisible()) ? hBar->height() : 0;
+            const int surfaceW = qMax(0, m_area->width() - scrollBarGutterInset());
+            const int surfaceH = qMax(0, m_area->height() - bottomReserve);
+            const QRectF box = QRectF(0.0, 0.0, surfaceW, surfaceH).adjusted(3.0, 3.0, -3.0, -3.0);
+            if (box.width() > 0.0 && box.height() > 0.0) {
+                const QPalette appPal = QApplication::palette();
+                const qreal radius = controlRadius();
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(appPal.color(QPalette::Base));
+                painter.drawRoundedRect(box, radius, radius);
+                if (m_area->hasFocus() && m_area->property("wtfmlKeyboardFocus").toBool()) {
+                    QPen ring(appPal.color(QPalette::Highlight), 3.0);
+                    painter.setPen(ring);
+                    painter.setBrush(Qt::NoBrush);
+                    painter.drawRoundedRect(box.adjusted(-1.5, -1.5, 1.5, 1.5), radius, radius);
+                }
+            }
+            return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QAbstractScrollArea *m_area = nullptr;
+};
+
 }  // namespace
+
+void alignToScrollGutter(QLayout *layout) {
+    if (layout == nullptr) return;
+    QMargins margins = layout->contentsMargins();
+    margins.setRight(scrollBarGutterInset());
+    layout->setContentsMargins(margins);
+}
+
+void addScrollGutterAligned(QVBoxLayout *parent, QWidget *widget, Qt::Alignment alignment) {
+    if (parent == nullptr || widget == nullptr) return;
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, scrollBarGutterInset(), 0);
+    row->setSpacing(0);
+    row->addWidget(widget, 0, alignment);
+    parent->addLayout(row);
+}
+
+void addScrollGutterAligned(QVBoxLayout *parent, QLayout *child) {
+    if (parent == nullptr || child == nullptr) return;
+    alignToScrollGutter(child);
+    parent->addLayout(child);
+}
+
+void applyViewportScrollGutter(QAbstractScrollArea *view) {
+    if (view == nullptr) return;
+    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    view->setProperty("wtfmlScrollContentGap", contentToScrollBarGap());
+    if (QScrollBar *bar = view->verticalScrollBar()) {
+        const auto syncIdle = [bar] {
+            const bool idle = bar->maximum() <= bar->minimum();
+            if (bar->property("wtfmlIdle").isValid() && bar->property("wtfmlIdle").toBool() == idle) {
+                return;
+            }
+            bar->setProperty("wtfmlIdle", idle);
+            bar->style()->unpolish(bar);
+            bar->style()->polish(bar);
+            bar->update();
+        };
+        if (!view->property("wtfmlViewportScrollGutterWired").toBool()) {
+            view->setProperty("wtfmlViewportScrollGutterWired", true);
+            QObject::connect(bar, &QScrollBar::rangeChanged, view, syncIdle);
+        }
+        syncIdle();
+    }
+    if (qobject_cast<QPlainTextEdit *>(view) != nullptr || qobject_cast<QTextEdit *>(view) != nullptr) {
+        if (!view->property("wtfmlViewportScrollGutter").toBool()) {
+            view->setProperty("wtfmlViewportScrollGutter", true);
+            static_cast<ScrollAreaMarginAccess *>(view)->setViewportMargins(
+                7, 5, contentToScrollBarGap() + 7, 5);
+            new ViewportTextSurfacePainter(view);
+            view->style()->unpolish(view);
+            view->style()->polish(view);
+        }
+    }
+}
 
 void followImpl(QWidget *owner, std::function<void()> fn) {
     // parent 就是 owner ⇒ owner 没了这一条自己掉，不用谁来收。

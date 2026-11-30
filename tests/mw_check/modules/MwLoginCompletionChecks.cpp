@@ -1,7 +1,13 @@
 #include "Support.hpp"
+#include "MicrosoftLoginPrompt.hpp"
+
+#include <QClipboard>
+#include <QProgressBar>
+#include <QTcpServer>
+#include <QTcpSocket>
 int MwLoginCompletionChecks() {
     // ------------------------------------------------------------------
-    // 对应一次真实的用户报告：「浏览器里显示登录成功，启动器一点反应都没有」。
+    // 对应一次真实的用户报告：「网页上显示登录成功，启动器一点反应都没有」。
     // 根因有两条：那条链只走了一半（只拿了微软令牌，没接着换 Minecraft 令牌和档案 ——
     // 所以既没有能启动游戏的令牌，也没有玩家名），而界面上只有 loginSucceeded 接了、
     // 刷出来的还是那个占位名 "Player"，于是三处都是死的。
@@ -146,7 +152,7 @@ int MwLoginCompletionChecks() {
                       "设置页那格是「账号与外观…」的入口，一直点得动", entry->text());
 
                 // 下面的三个信号就是 AuthManager 在真实流程里发的那三个（真实发点见
-                // AuthManager::handleNewConnection）。手工触发它们，验的是**界面收下之后
+                // AuthManager::loginMicrosoft() 那一套）。手工触发它们，验的是**界面收下之后
                 // 做了什么** —— 那正是"启动器没反应"这句话指的东西。
                 QMetaObject::invokeMethod(auth, "loginStarted", Qt::DirectConnection);
                 // 中间态（那个窗上的忙态）只有真的点一次才看得见 —— loginInFlight() 要真
@@ -180,7 +186,7 @@ int MwLoginCompletionChecks() {
                       account->text() + QStringLiteral(" / ") + accountType->text());
 
                 // 失败：必须让用户看见 —— 没有接收方时用户在启动器上一个字都看不到，
-                // 只有浏览器里那个页面说了句"登录失败"。
+                // 界面上一个字都没有。
                 dismissNextPrompt();
                 QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection,
                                           Q_ARG(QString, QStringLiteral("这个微软账户还没有注册过 Xbox 账户。")));
@@ -191,6 +197,148 @@ int MwLoginCompletionChecks() {
                       "失败之后底栏还是原来的样子（失败不许把界面改一半）", account->text());
             }
         }
+    }
+    // ---- #184 登录卡片：收到代码就摆出来、自动复制并打开网页；取消 / 成功 / 失败三条收尾 ----
+    {
+        // 本机假的设备代码端点：每次申请按顺序发一组代码（loginMicrosoft() 是同步请求，要有应答才走得到
+        // deviceCodeReady）。轮询间隔调成 10 分钟，测试期间不会轮询。
+        QStringList codes{QStringLiteral("ABCD-1234"), QStringLiteral("EFGH-5678"), QStringLiteral("IJKL-9012"),
+                          QStringLiteral("MNOP-3456")};
+        QTcpServer server;
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&server, &codes] {
+            while (QTcpSocket *socket = server.nextPendingConnection()) {
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &codes] {
+                    socket->readAll();
+                    if (socket->property("answered").toBool()) return;
+                    socket->setProperty("answered", true);
+                    const QString code = codes.isEmpty() ? QStringLiteral("ZZZZ-0000") : codes.takeFirst();
+                    const QByteArray body = QStringLiteral(
+                        R"({"device_code":"dc-%1","user_code":"%1","verification_uri":"https://www.microsoft.com/link","expires_in":900,"interval":5})")
+                                                .arg(code).toUtf8();
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        AuthManager::EndpointOverrides endpoints;
+        endpoints.oauthDeviceCodeUrl = QStringLiteral("http://127.0.0.1:%1/devicecode").arg(server.serverPort());
+        endpoints.oauthTokenUrl = QStringLiteral("http://127.0.0.1:%1/token").arg(server.serverPort());
+        endpoints.clientId = QStringLiteral("test-client-id");
+        endpoints.deviceCodePollIntervalMs = 600000;
+        AuthManager::setEndpointOverridesForTest(endpoints);
+        UrlSpy spy;  // 截下打开网页那一发，不在测试机上真开浏览器
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), &spy, "handle");
+        MainWindow w;
+        w.resize(960, 620);
+        w.show();
+        QApplication::processEvents();
+        QColor waitingCodeColor;
+        AuthManager *auth = w.findChild<AuthManager *>();
+        OverlayHost *overlay = w.findChild<OverlayHost *>();
+        const auto pump = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        const auto deliverCode = [&](const QString &) {
+            auth->loginMicrosoft();  // 走真实那一套：申请代码 → deviceCodeReady → 卡片
+            return w.findChild<MicrosoftLoginPrompt *>();
+        };
+        check(auth != nullptr && overlay != nullptr, "#184 前提：AuthManager 与覆盖层找得到");
+        if (auth != nullptr && overlay != nullptr) {
+            MicrosoftLoginPrompt *prompt = deliverCode(QStringLiteral("ABCD-1234"));
+            const bool shown = prompt != nullptr && prompt->isOpen() && overlay->promptOpen();
+            check(shown && auth->loginInFlight() && prompt->codeLabel()->text() == QStringLiteral("ABCD-1234")
+                      && QGuiApplication::clipboard()->text() == QStringLiteral("ABCD-1234")
+                      && prompt->statusLabel()->text() == MicrosoftLoginPrompt::waitingText(),
+                  "★ #184 收到设备代码：卡片出现，代码文字正确、已复制到剪贴板，状态是等待网页登录",
+                  shown ? prompt->codeLabel()->text() + QStringLiteral(" / ") + QGuiApplication::clipboard()->text()
+                        : QStringLiteral("卡片没出现"));
+            if (shown) {
+                check(spy.urls.isEmpty(), "#184 弹出那一刻还没开网页（约 1.5 秒后才开）");
+                QElapsedTimer waited;
+                waited.start();
+                while (spy.urls.isEmpty() && waited.elapsed() < 6000) pump(50);
+                check(spy.urls.size() == 1 && waited.elapsed() >= MicrosoftLoginPrompt::autoOpenDelayMs() - 100,
+                      "★ #184 约 1.5 秒后自动打开验证页一次",
+                      QStringLiteral("%1 发，等了 %2 ms").arg(spy.urls.size()).arg(waited.elapsed()));
+                // 加宽：两句说明在 960×620 下各占一行（按标签实际宽度折行量出来只有一行高）。
+                const auto lines = [](const QLabel *label) {
+                    if (label == nullptr) return -1;
+                    const QFontMetrics fm(label->font());
+                    const int h = fm.boundingRect(QRect(0, 0, label->contentsRect().width(), 100000), Qt::TextWordWrap,
+                                                  label->text()).height();
+                    return (h + fm.lineSpacing() / 2) / fm.lineSpacing();
+                };
+                const QLabel *body = prompt->box()->findChild<QLabel *>(InlineMessageBox::textLabelName());
+                const QLabel *alt = prompt->box()->findChild<QLabel *>(QStringLiteral("microsoftLoginAlternative"));
+                check(lines(body) == 1 && lines(alt) == 1,
+                      "★ #184 960×620 下说明、次说明各占一行（卡片按字宽加宽）",
+                      QStringLiteral("说明 %1 行 / 次说明 %2 行，卡片宽 %3")
+                          .arg(lines(body)).arg(lines(alt)).arg(prompt->box()->width()));
+                const QProgressBar *bar = prompt->box()->findChild<QProgressBar *>();
+                check(bar != nullptr && bar->height() == 4, "#184 等待进度条是 4 px 细条",
+                      QString::number(bar != nullptr ? bar->height() : -1));
+                waitingCodeColor = prompt->codeLabel()->palette().color(QPalette::WindowText);
+                QGuiApplication::clipboard()->clear();
+                QPushButton *copy = prompt->box()->buttonAt(1);
+                copy->click();
+                check(copy->text() == MicrosoftLoginPrompt::copiedText()
+                          && QGuiApplication::clipboard()->text() == QStringLiteral("ABCD-1234") && prompt->isOpen(),
+                      "#184 点「复制代码」：重新复制，按钮短暂变为「已复制」，卡片不收", copy->text());
+                prompt->box()->buttonAt(2)->click();
+                QApplication::processEvents();
+                check(!prompt->isOpen() && !overlay->promptOpen() && !auth->loginInFlight(),
+                      "★ #184 点「取消」：卡片收起，并调了 cancelLogin（登录不再进行）");
+            }
+
+            // 成功：卡片收起，再弹现有的「登录成功」。
+            prompt = deliverCode(QStringLiteral("EFGH-5678"));
+            dismissNextPrompt();
+            QMetaObject::invokeMethod(auth, "loginSucceeded", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("Steve")));
+            check(prompt != nullptr && !prompt->isOpen() && g_modalTitle == QStringLiteral("登录成功"),
+                  "★ #184 loginSucceeded：卡片收起，提示「登录成功」", g_modalTitle);
+            auth->cancelLogin();
+
+            // 失败：原因写在卡片里、主按钮变「重试」，不另弹警告。
+            prompt = deliverCode(QStringLiteral("IJKL-9012"));
+            g_modalTitle.clear();
+            const QString reason = QStringLiteral("登录代码已过期，请重新登录。");
+            QMetaObject::invokeMethod(auth, "loginFailed", Qt::DirectConnection, Q_ARG(QString, reason));
+            const bool failedShown = prompt != nullptr && prompt->isOpen();
+            check(failedShown && waitingCodeColor.isValid()
+                      && prompt->codeLabel()->palette().color(QPalette::WindowText) != waitingCodeColor,
+                  "#184 失败态代码调暗（颜色与等待态不同）",
+                  failedShown ? prompt->codeLabel()->palette().color(QPalette::WindowText).name() + QStringLiteral(" vs ")
+                                    + waitingCodeColor.name()
+                              : QStringLiteral("卡片没开着"));
+            check(failedShown && prompt->statusLabel()->text() == reason
+                      && prompt->box()->buttonAt(0)->text() == MicrosoftLoginPrompt::retryText()
+                      && prompt->box()->buttonAt(1)->isHidden() && g_modalTitle.isEmpty(),
+                  "★ #184 loginFailed：卡片里显示原因并给「重试」，不另弹一层",
+                  failedShown ? prompt->statusLabel()->text() + QStringLiteral(" / ") + prompt->box()->buttonAt(0)->text()
+                              : QStringLiteral("卡片没开着"));
+            if (failedShown) {
+                auth->cancelLogin();
+                prompt->box()->buttonAt(0)->click();
+                check(auth->loginInFlight() && prompt->isOpen()
+                          && prompt->statusLabel()->text() == MicrosoftLoginPrompt::waitingText()
+                          && prompt->codeLabel()->text() == QStringLiteral("MNOP-3456")
+                          && prompt->box()->buttonAt(0)->text() == MicrosoftLoginPrompt::openText(),
+                      "#184 点「重试」：重新开一轮登录，卡片换上新代码、回到等待态",
+                      prompt->codeLabel()->text());
+                QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QApplication::sendEvent(prompt->box(), &esc);
+                QApplication::processEvents();
+                check(!prompt->isOpen() && !overlay->promptOpen() && !auth->loginInFlight(),
+                      "#184 按 Esc 等于取消：卡片收起、登录停止");
+            }
+        }
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+        AuthManager::setEndpointOverridesForTest({});
     }
     return 0;
 }

@@ -3,6 +3,7 @@
  * @brief ResourceStore 的实现。发请求、认钥匙、把正文交给 ResourceCatalog 那一层去读。
  */
 #include "ResourceStore.hpp"
+#include "DownloadRetryPolicy.hpp"
 #include <QCoreApplication>
 
 #include <QDateTime>
@@ -18,6 +19,7 @@
 #include <QUrl>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <utility>
 
 #include "manage/ModpackImport.hpp"  // curseForgeApiBase() —— 那条接口根地址的唯一出处
@@ -150,7 +152,11 @@ QString unansweredText(const QString &what, const QString &jobError) {
 }
 
 ResourceStore::ResourceStore(QObject *parent)
-    : QObject(parent), m_net(new QNetworkAccessManager(this)) {}
+    : ResourceStore(parent, {}) {}
+
+ResourceStore::ResourceStore(QObject *parent,
+                             const std::function<QNetworkAccessManager *(QObject *)> &networkFactory)
+    : QObject(parent), m_net(networkFactory ? networkFactory(this) : new QNetworkAccessManager(this)) {}
 
 ResourceStore::~ResourceStore() { abortAll(); }
 
@@ -240,7 +246,7 @@ void ResourceStore::fetchLatestVersions(const QString &requestKey, const QString
                         // "这一批没问到" —— 一条都不许当成"已是最新"（见 .hpp 里那条 NOTE）。
                         const QJsonDocument document = QJsonDocument::fromJson(answer);
                         if (!document.isObject()) {
-                            it->problem = QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的不是一份版本清单）");
+                            it->problem = QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的内容不是版本清单）");
                         } else {
                             part = ResourceCatalog::parseVersionFilesUpdate(answer);
                             ok = true;
@@ -298,13 +304,15 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
     /// 镜像，它限流了、停了、或者官方那边改了规矩，用户在设置里填一份自己的 key 就能绕过去。
     /// 措辞和 VersionManager::resolveCurseForgeFiles 那条路对齐（同一个来源、同一个出口）。
     QString hint;
-    if (source == ResourceCatalog::Source::CurseForge) {
+    if (source == ResourceCatalog::Source::CurseForge &&
+        (status == 401 || status == 403 || (!hasKey && status == 429))) {
         hint = !hasKey
                    ? QCoreApplication::translate("ResourceStore", "\n\n公共接口连接受限。可在设置页「下载」中配置个人 CurseForge API Key。")
                    : QCoreApplication::translate("ResourceStore", "\n\nCurseForge API Key 无效或已过期，请重新配置。");
     }
 
-    if (status > 0) {
+    if (status > 0 && !okStatus(status) &&
+        !reply->property(RequestBudget::kDeadlineExpiredProperty).toBool()) {
         if (!description.isEmpty()) {
             return QCoreApplication::translate("ResourceStore", "%1失败（HTTP %2）：%3%4")
                 .arg(what)
@@ -313,8 +321,43 @@ QString ResourceStore::failureText(QNetworkReply *reply, const QByteArray &body,
         }
         return QCoreApplication::translate("ResourceStore", "%1失败（HTTP %2）%3").arg(what).arg(status).arg(hint);
     }
-    // 压根没连上（断网、DNS、超时）。errorString() 是 Qt 给的那句英文，带上比不带强。
-    return QCoreApplication::translate("ResourceStore", "%1失败：%2%3").arg(what, reply->errorString(), hint);
+    const auto error = reply->property(RequestBudget::kDeadlineExpiredProperty).toBool()
+        ? QNetworkReply::TimeoutError : reply->error();
+    return QCoreApplication::translate("ResourceStore", "%1失败：%2%3")
+        .arg(what, DownloadRetryPolicy::displayError(error, reply->errorString()), hint);
+}
+
+void ResourceStore::cancelSearch(ResourceCatalog::Kind kind, ResourceCatalog::Source source) {
+    delete m_replies.take(ResourceCatalog::searchRequestKey(kind, source));
+}
+
+void ResourceStore::startResourceGet(const QString &requestKey, const QNetworkRequest &request,
+                                     RequestBudget::ControlGet::Completion finished) {
+    QUrl fallback;
+    const QUrl url = request.url();
+    if (m_modrinthApiBaseOverride.isEmpty() && url.scheme() == QLatin1String("https") &&
+        url.host() == QLatin1String("api.modrinth.com") && url.path().startsWith(QLatin1String("/v2/"))) {
+        fallback = url;
+        fallback.setHost(QStringLiteral("mod.mcimirror.top"));
+        fallback.setPath(QStringLiteral("/modrinth") + url.path(QUrl::FullyEncoded), QUrl::StrictMode);
+    }
+    auto *job = RequestBudget::ControlGet::start(
+        this, m_net, request, HttpClient::kDefaultTimeoutMs,
+        [this, requestKey, fallback, finished = std::move(finished)](QNetworkReply *reply,
+                                                                   const QString &jobError) mutable {
+            m_replies.remove(requestKey);
+            const int status = reply ? statusOf(reply) : 0;
+            if (!fallback.isEmpty() && reply &&
+                (status == 0 || status >= 500 ||
+                 DownloadRetryPolicy::transient(reply->error(), status) ||
+                 reply->property(RequestBudget::kDeadlineExpiredProperty).toBool())) {
+                startResourceGet(requestKey, resourceRequest(fallback.toString(QUrl::FullyEncoded)),
+                                 std::move(finished));
+                return;
+            }
+            finished(reply, jobError);
+        });
+    m_replies.insert(requestKey, job);
 }
 
 void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind,
@@ -335,18 +378,25 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
     // 接口根地址**两条路都递**：CurseForge 那一侧 key 空不空、走镜像还是
     // 官方，都在 curseForgeApiBase() 里一处判；Modrinth 那一侧就是我们手上这一份 override
     // （空 = 官方那一份，见 setModrinthApiBaseOverride）。
+    QString searchText = query.trimmed();
+    QString searchVersion = gameVersion;
+    static const QRegularExpression versionPrefix(
+        QStringLiteral(R"(\A(\d+\.\d+(?:\.\d+)?)\s+(\S.*)\z)"));
+    const auto prefix = versionPrefix.match(searchText);
+    if (prefix.hasMatch() && (searchVersion.isEmpty() || prefix.captured(1) == searchVersion)) {
+        searchVersion = prefix.captured(1);
+        searchText = prefix.captured(2);
+    }
+    if (kind == ResourceCatalog::Kind::Mod && searchText == QStringLiteral("机械动力")) { // i18n-ignore
+        searchText = QStringLiteral("create");
+    }
     const QString url = ResourceCatalog::searchUrl(
-        kind, query, 0, kSearchPageSize, gameVersion, loader, source, category,
+        kind, searchText, 0, kSearchPageSize, searchVersion, loader, source, category,
         isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride);
-    auto *job = RequestBudget::ControlGet::start(
-        this, m_net,
+    startResourceGet(requestKey,
         resourceRequest(url, isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                                           : QList<QPair<QByteArray, QByteArray>>()),
-        HttpClient::kDefaultTimeoutMs,
-        [this, requestKey, source](QNetworkReply *reply, const QString &jobError) {
-            // 先把钥匙摘掉再发信号：接的人可能立刻又搜一次，那时候这一格归他不归我。
-            m_replies.remove(requestKey);
-
+        [this, requestKey, source, searchText](QNetworkReply *reply, const QString &jobError) {
             ResourceCatalog::SearchResult result;
             if (reply == nullptr) {
                 // 排队到点 / 被掐 / 管理器先没：这一发没成，得让界面收场（不能一直转圈）。
@@ -367,13 +417,20 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
                 result = source == ResourceCatalog::Source::CurseForge
                              ? ResourceCatalog::parseCurseForgeSearch(body)
                              : ResourceCatalog::parseSearch(body);
+                if (!searchText.isEmpty()) {
+                    result.searchText = searchText;
+                    std::stable_sort(result.hits.begin(), result.hits.end(),
+                        [&searchText](const auto &left, const auto &right) {
+                            return ResourceCatalog::searchRank(left, searchText) <
+                                   ResourceCatalog::searchRank(right, searchText);
+                        });
+                }
             } else {
                 result.problem = failureText(reply, body, QCoreApplication::translate("ResourceStore", "搜索"), source,
                                              !m_curseForgeApiKey.isEmpty());
             }
             emit searchFinished(requestKey, result);
         });
-    m_replies.insert(requestKey, job);
 }
 
 void ResourceStore::fetchModrinthFiles(const QString &requestKey, const QStringList &sha1s) {
@@ -531,14 +588,10 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
     const QString url = ResourceCatalog::versionsUrl(
         projectId, gameVersion, loader, source,
         isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride);
-    auto *job = RequestBudget::ControlGet::start(
-        this, m_net,
+    startResourceGet(requestKey,
         resourceRequest(url, isCurseForge ? apiKeyHeaders(m_curseForgeApiKey)
                                           : QList<QPair<QByteArray, QByteArray>>()),
-        HttpClient::kDefaultTimeoutMs,
         [this, requestKey, source](QNetworkReply *reply, const QString &jobError) {
-        m_replies.remove(requestKey);
-
         const QString what = QCoreApplication::translate("ResourceStore", "读取版本列表");
         if (reply == nullptr) {
             emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
@@ -554,7 +607,7 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
                                   HttpClient::throttledText(what));
             return;
         }
-        if (!okStatus(status)) {
+        if (!okStatus(status) || reply->error() != QNetworkReply::NoError) {
             emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
                                   failureText(reply, body, what, source,
                                               !m_curseForgeApiKey.isEmpty()));
@@ -577,12 +630,11 @@ void ResourceStore::fetchVersions(const QString &requestKey, const QString &proj
                 : document.isArray();
         if (!looksLikeList) {
             emit versionsFinished(requestKey, QList<ResourceCatalog::VersionEntry>(),
-                                  QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的不是一份版本清单）"));
+                                  QCoreApplication::translate("ResourceStore", "版本列表无法解析（接口返回的内容不是版本清单）"));
             return;
         }
         emit versionsFinished(requestKey, ResourceCatalog::parseVersions(body), QString());
     });
-    m_replies.insert(requestKey, job);
 }
 
 void ResourceStore::fetchProjects(const QString &requestKey, const QStringList &projectIds,

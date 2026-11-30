@@ -26,9 +26,11 @@
 #include "..\ui\InlineMessage.hpp"
 #include "..\ui\InstanceFilesPage.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -39,6 +41,7 @@
 #include "download/DownloadManager.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/VersionManager.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QDateTime>
 #include <QList>
@@ -130,6 +133,8 @@ void MainWindow::updateBottomBarTaskSummary() {
 /// 的时候（那是个 `QProcess`，不在下载批次里）。整合包后台解压和最终校验则已有合作式取消，
 /// 由 `VersionManager::canCancelDownload()` 现问工人状态，不再仅依赖下载器是否繁忙。
 bool MainWindow::cancelWouldWork(const Tasks::TaskSnapshot &task) const {
+    // 排队中的共享下载任务还没开始，盘上什么都没有：一律可以取消（只放占用）。
+    if (m_downloadQueue != nullptr && m_downloadQueue->isQueued(task.id)) return true;
     if (task.kind == Tasks::TaskKind::Launch) {
         if (!Tasks::isActiveState(task.state)) {
             return false;
@@ -143,6 +148,10 @@ bool MainWindow::cancelWouldWork(const Tasks::TaskSnapshot &task) const {
         return m_launchController != nullptr && m_launchController->isStarting();
     }
     if (m_modTransferCancels.contains(task.id)) return true;
+    // 智能体发起的那几项：停当前回复（`repair.finish` 写回那一段点不动）。和 `cancelTaskFromDetail()` 同口径。
+    if (m_agentController != nullptr && m_agentController->ownsTask(task.id)) {
+        return m_agentController->canCancelTask(task.id);
+    }
     // ⓪ 「实例更新」父任务：准备核心那一段可以取消（文件事务那一段由流程自己
     // 把能力位关掉，这里也问同一份入口）。
     if (m_updateFlowTask != Tasks::invalidTaskId() && task.id == m_updateFlowTask
@@ -299,6 +308,13 @@ bool MainWindow::cancelLaunch(const Tasks::TaskSnapshot &task) {
 void MainWindow::cancelTaskFromDetail(const QString &key) {
     bool transferParsed = false;
     const auto transferId = key.toULongLong(&transferParsed);
+    if (transferParsed && m_downloadQueue != nullptr) {
+        const bool parked = m_downloadQueue->isParked(transferId);
+        if (m_downloadQueue->cancelQueued(transferId)) {
+            appendLog(parked ? tr("已取消已暂停的任务。") : tr("已取消排队中的任务。"));
+            return;
+        }
+    }
     if (transferParsed) {
         const auto task = m_activityCenter->tasks()->snapshot(transferId);
         if (task.kind == Tasks::TaskKind::Launch) {
@@ -306,6 +322,14 @@ void MainWindow::cancelTaskFromDetail(const QString &key) {
             // （#65）那颗「取消」也调它，两处不能各推一遍。
             cancelLaunch(task);
             return;
+        }
+        if (task.kind == Tasks::TaskKind::Import && Tasks::isActiveState(task.state)
+            && m_versionManager != nullptr && m_versionManager->isModpackImporting()) {
+            const int choice = InlineMessage::ask(
+                m_ui->overlay(), MessageKind::Question, tr("取消安装整合包"),
+                tr("整合包仍在安装。取消后已下载的文件会保留，但实例不会完成安装。\n\n确认取消？"),
+                QStringList{tr("继续安装"), tr("取消安装")}, 0, 1);
+            if (choice != 1) return;
         }
     }
     // 「实例更新」父任务：准备阶段这一颗接到真的那一批下载上（文件事务阶段流程会把
@@ -316,6 +340,10 @@ void MainWindow::cancelTaskFromDetail(const QString &key) {
     }
     if (transferParsed && m_modTransferCancels.contains(transferId)) {
         m_modTransferCancels.value(transferId)();
+        return;
+    }
+    if (transferParsed && m_agentController != nullptr && m_agentController->ownsTask(transferId)) {
+        m_agentController->cancelTask(transferId);
         return;
     }
     // ③ 后台导入世界 / 原地升级 / 回滚：和 `cancelWouldWork()` 里那一问同口径 ——
@@ -384,45 +412,97 @@ void MainWindow::retryTaskFromDetail(const QString &key) {
     if (!retryWouldWork(retryTask)) {
         return;
     }
-    // 忙的时候要**说一句**：`retryDownload()` 会因为
-    // 「一次只有一批」返回 false，界面一声不吭就是"点了没反应"。
-    //
-    // 判据里补上 `m_downloadInFlight`。只问 `isDownloading()` 有一个
-    // **真的窗口**：版本安装刚点下去、正在取 version.json 的那一段（元数据作业，
-    // 不计进 `DownloadManager::isBusy()`），忙态已经是 true、账本里"安装 X"那一件
-    // 也已经建好了，可这里会放行 —— 于是 `adopt(newTask)` 把安装那一件
-    // 的号**顶掉**。之后安装那一路收尾（`onVersionDetailsFetched()` 失败支 /
-    // `onAllDownloadsFinished()`）收的是**别人的号**，自己那件永远停在"进行中"。
-    // 服务端安装那一段同理：它的下载批次是共用下载器上的，正在下的那几秒 `isDownloading()`
-    // 已经为真；这里补的是"它正占着那一批"那一位（安装器跑着的那几分钟不算）。
-    if (m_downloadInFlight || m_versionManager->isDownloading()
-        || (m_serverInstall != nullptr && m_serverInstall->ownsDownloadBatch())) {
-        InlineMessage::information(
-            m_ui->overlay(), tr("暂时无法操作"),
-            tr("已有下载或安装任务正在进行，请结束后再重试这几个文件。"));
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。原来那道闸防的是「号被顶掉」：
+    // 安装刚点下去、服务端安装正占着那一批时 `adopt(newTask)` 会把别人的号换掉 ——
+    // 现在排到这一项时共享下载器必然空闲（`sharedDownloaderIdle()`），那个窗口不存在了。
+    const QString retryLabel = m_versionManager->retryBatchLabel();
+    const auto pending = m_pendingModpackImports.constFind(retryLabel);
+    const bool retryArchive = pending != m_pendingModpackImports.cend() && pending->taskId == retryId;
+    if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
+        InlineMessage::information(m_ui->overlay(), tr("暂时无法操作"),
+                                   tr("请切换回原游戏目录后重试本次安装。"));
         return;
     }
     // 重试也要在任务中心里看得见：账本里原来那一件已经是终态了（终态只落一次），
     // 不另起一行的话，这一次重试期间看不到进度、也取消不了。名字沿用原来那一件。
-    //
+    QList<Tasks::TaskStep> steps = retryTask.steps;
+    for (Tasks::TaskStep &step : steps) {
+        if (step.state == Tasks::TaskStepState::Failed) {
+            step.state = Tasks::TaskStepState::Pending;
+            step.note.clear();
+        }
+        step.transferPercent = -1;
+    }
+    DownloadQueueController::Job job;
+    job.kind = retryTask.kind;
+    job.title = tr("重试：%1").arg(retryTask.title);
+    job.target = retryTask.targetId;
+    job.steps = steps;
+    // 同一份失败清单只排一次：原来那一行的「重试」在排队期间还点得到。
+    job.reservedLabel = job.title;
+    job.start = [this, retryId](Tasks::TaskId task) { startQueuedRetry(retryId, task); };
+    QString problem;
+    if (m_downloadQueue->enqueue(std::move(job), &problem) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+    }
+}
+
+void MainWindow::startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask) {
+    Tasks::TaskManager *tasks = m_activityCenter->tasks();
+    // 开始时只静默复核（#160）。失败清单只有一格：排队期间别的任务失败了，那一格就换了
+    // 主人，这一项再重试就是在重做别人的文件。
+    if (!retryWouldWork(tasks->snapshot(retryId))) {
+        const QString reason = tr("排队期间已有其他任务失败，原来的失败清单已不可用，未开始重试。");
+        appendLog(reason);
+        finishTask(newTask, false, reason);
+        return;
+    }
     // 号和名字都要在 `retryDownload()` **之前**摆好：失败清单里那几个文件要是盘上
     // 其实都已经好好的（"重下 = 校验跳过"），这一批会**同步**收尾 —— 先摆好才认领得到
     // 那一条终态。名字从数据层取（`retryBatchLabel()`），因为 retryDownload() 一进去
     // 就把失败清单吃掉了；空名字 = 版本文件那一路，终态走 `versionDownloadFinished`。
     const QString retryLabel = m_versionManager->retryBatchLabel();
-    const Tasks::TaskId newTask = beginTask(
-        retryTask.kind, tr("重试：%1").arg(retryTask.title), retryTask.targetId);
+    const QString resumeInstance = m_versionManager->retryModpackInstance();
+    const auto pending = m_pendingModpackImports.find(retryLabel);
+    const bool retryArchive = pending != m_pendingModpackImports.end() && pending->taskId == retryId;
+    if (retryArchive && pending->gameRoot != AppPaths::minecraftDir()) {
+        const QString reason = tr("游戏目录已切换，未开始重试。");
+        appendLog(reason);
+        finishTask(newTask, false, reason);
+        return;
+    }
+    const QList<Tasks::TaskStep> steps = tasks->snapshot(newTask).steps;
+    const QList<Tasks::TaskStep> oldSteps = tasks->snapshot(retryId).steps;
+    for (int i = 0; i < steps.size() && i < oldSteps.size(); ++i) {
+        if (oldSteps.at(i).state == Tasks::TaskStepState::Failed) {
+            tasks->setStepState(newTask, i, Tasks::TaskStepState::Running);
+        }
+    }
     m_downloadTaskLedger->adopt(newTask);
     m_downloadTaskLedger->setResourceLabel(retryLabel);
-    if (!m_versionManager->retryDownload()) {
-        // 正常走不到（忙态上面刚问过）：别在账本里留一条永远"进行中"的行。
-        m_activityCenter->tasks()->fail(newTask, tr("无法重试下载。"));
+    if (retryArchive) pending->taskId = newTask;
+    if (!resumeInstance.isEmpty()) {
+        if (steps.size() >= 6) markOneClickModpack(resumeInstance);
+        m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, resumeInstance);
+        m_downloadTaskLedger->resetProgressThrottle();
+        setDownloadUiBusy(true);
+    }
+    QString problem;
+    if (!m_versionManager->retryDownload(&problem)) {
+        if (retryArchive) m_pendingModpackImports[retryLabel].taskId = retryId;
+        tasks->fail(newTask, problem.isEmpty() ? tr("无法重试下载。") : problem);
         m_downloadTaskLedger->clear();
+        if (!resumeInstance.isEmpty()) {
+            takeOneClickModpack(resumeInstance);
+            m_installOccupancy.clearFor(resumeInstance);
+            setDownloadUiBusy(false);
+        }
         return;
     }
     // 那一格失败清单**刚被这一按吃掉了**（`retryDownload()` 自己 reset）⇒ 号也跟着
     // 松开，不然同一颗按钮留在页上还能再点一次（再点一次什么都不会发生）。
-    m_activityCenter->markRetryConsumed();
+    m_activityCenter->markRetryConsumed(retryId);
+    if (m_downloadBatches && m_downloadBatches->owns(retryId)) m_downloadBatches->cancel(retryId);
     appendLog(tr("正在重试上次未下载的文件…"));
 }
 

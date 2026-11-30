@@ -39,6 +39,7 @@
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "manage/VersionManager.hpp"
 #include "server/ServerProcess.hpp"
 #include "server/ServerRegistry.hpp"
 #include "tasks/TaskSnapshot.hpp"
@@ -87,33 +88,18 @@ void MainWindow::setDownloadUiBusy(bool busy) {
     //
     // 真正危险的那一种由 onStartButtonClicked() 里那道**按版本**的闸口兜住。
     //
-    // 安装页那一整层（名称框、四个加载器、安装按钮、返回）**照样灰**：在装什么是点击
-    // 那一刻定下的，这时候改名字/换加载器并不会把手上这次安装换掉（真正干活的
-    // VersionManager 已经拿着那个枚举在跑了），留着能改只会让人以为改生效了。
-    m_ui->getInstallButton()->setEnabled(!busy);
-    m_ui->getInstallNameEdit()->setEnabled(!busy);
-    m_ui->getVersionTree()->setEnabled(!busy);
-    // 从安装页上退回去也不给（退回去那棵树也是灰的）：那会让人以为"这次安装取消了"。
-    m_ui->getInstallBackButton()->setEnabled(!busy);
-    // 「导入整合包…」也一起灰：导入期间再点一次，选文件和问名字那两个框走完，
-    // 数据层才会用一句"已有任务正在进行"把它顶回来 —— 白走一趟对话框。
-    m_ui->getImportModpackButton()->setEnabled(!busy);
-    // 下载页「整合包」那一页上那颗是**同一件事的另一个入口**（同一个槽，见
-    // setupConnections 里那条），所以它得跟着一样灰 —— 一个灰着、另一个亮着，用户点的
-    // 正好是亮着那颗，走的是同一条被顶回来的路。
-    if (QPushButton *downloadImport = m_ui->getDownloadFilterImportModpackButton()) {
-        downloadImport->setEnabled(!busy);
-    }
+    // 安装页那一整层（名称框、加载器、安装按钮、返回）和两颗「导入整合包…」**不再跟着灰**
+    // （#355）：共享下载器忙时点下去会排进任务队列，参数在点击那一刻定死（见
+    // `InstallPageController::installClicked()`、`ImportController::confirmLocalImport()`），
+    // 之后再改名字、换加载器不会改动已排队或正在跑的那一件。
     // 实例页左边那列也一起灰：换游戏文件夹 = 换一整套 .minecraft，下载中途换过去
     // 会让这一批文件一半写进 A、一半写进 B。列表本体与「添加」的可用性一律由
     // updateFolderButtons() 一处说了算（它同时看这一位和长流程举的牌子），这里不再
     // 单独 setEnabled —— 两处各判一次，漏掉的那一处就是上面那种"半批在里面半批在外面"。
     // 「移除」的灰/亮仍由齿轮菜单自己按行算（见 FolderMenu 的 protectedFolder）。
     //
-    // 「模组加载器」那棵树一起灰，理由同上。忙完解禁走 m_installPage->updateLoaderRows()
-    // 一处重算（那棵树的样子全由它一处决定）；「安装」那个按钮还要看名称合法不合法，
-    // 走 m_installPage->updateInstallNameState() 一处。
-    m_ui->getLoaderTree()->setEnabled(!busy);
+    // 「模组加载器」那棵树的样子全由 m_installPage->updateLoaderRows() 一处决定；「安装」
+    // 那个按钮还要看名称合法不合法，走 m_installPage->updateInstallNameState() 一处。
     m_installPage->updateLoaderRows();
     m_installPage->updateInstallNameState();
     // 重灌一遍"能启动的实例"：上面那条过滤（在装的那个先不出现）要立刻生效 ——
@@ -130,7 +116,7 @@ void MainWindow::setDownloadUiBusy(bool busy) {
     } else {
         // 这一批到此为止（"为什么这是兜底、为什么不会把成功改写成失败"逐字在
         // `DownloadTaskLedgerController::finish()` 里）。
-        m_downloadTaskLedger->finish(tr("这一批下载没有正常结束。"));
+        m_downloadTaskLedger->finish(tr("本批下载未正常结束。"));
     }
     updateBottomBar();
 }
@@ -233,6 +219,8 @@ QList<RunningProcesses::Entry> MainWindow::runningProcessEntries() const {
         entry.versionId = game.versionId;
         entry.displayName = game.displayName.isEmpty() ? instanceDisplayName(game.versionId) : game.displayName;
         entry.accountName = game.accountName;
+        entry.instanceNumber =
+            RunningProcesses::displayedInstanceNumber(game.instanceNumber, game.instanceNumbered);
         entries.append(entry);
     }
     for (const QString &serverId : runningServers) {
@@ -268,9 +256,8 @@ void MainWindow::updateBottomBarRunState() {
     QLabel *runStateDetailLabel = m_ui->getRunStateDetailLabel();
     QLabel *runStateMarkLabel = m_ui->getRunStateMarkLabel();
     const QList<RunningProcesses::Entry> entries = runningProcessEntries();
-    // 主页启动区主按钮：当前实例在跑就写「停止游戏」（和这一格看的是同一份会话事实）。
+    // 主页启动区主按钮始终保持「启动游戏」（即使当前实例在跑也可再次启动多开）；这里仍取当前选中实例 ID 给详情显示用。
     const QString currentId = selectedVersionId(m_ui->getInstalledVersionCombo());
-    m_ui->setHomeLaunchRunning(!currentId.isEmpty() && m_launcherManager->isVersionRunning(currentId));
 
     const int totalCount = RunningProcesses::totalCount(entries);
     const bool anyRunning = totalCount > 0;
@@ -301,7 +288,10 @@ void MainWindow::updateBottomBarRunState() {
         const bool showDetail = MainWindowUI::runStateShowsDetail(
             m_ui->isHomeTabCurrent(), currentId, only.versionId, false);
         runStateDetailLabel->setVisible(showDetail);
-        runStateDetailLabel->setText(showDetail ? instanceDisplayName(only.versionId) : QString());
+        runStateDetailLabel->setText(
+            showDetail
+                ? RunningProcesses::numberedName(instanceDisplayName(only.versionId), only.instanceNumber)
+                : QString());
         return;
     }
 
@@ -315,7 +305,8 @@ void MainWindow::updateBottomBarRunState() {
     lines.reserve(entries.size());
     for (const RunningProcesses::Entry &entry : entries) {
         if (entry.kind == RunningProcesses::Entry::Kind::Client) {
-            const QString name = instanceDisplayName(entry.versionId);
+            const QString name =
+                RunningProcesses::numberedName(instanceDisplayName(entry.versionId), entry.instanceNumber);
             lines.append((clientCount > 1 && !entry.accountName.isEmpty())
                              ? MainWindowUI::runStateDetailWithAccount(name, entry.accountName)
                              : name);
@@ -353,26 +344,34 @@ void MainWindow::updateDownloadProgressUi(int done, int total, int failed,
     // 标题下面那行小字。**没报过总数时只说"已下载多少"，不许编一个百分比出来**。
     // `total <= 0` 在这里是"这一批还没报过总数"（版本 json 还在路上、
     // 或者加载器安装器那类还算不出要下几个文件）——不是"这一批下了 0 个"。
+    const int downloaded = qMax(0, done - failed);
     QString detail;
     if (total <= 0) {
-        detail = done > 0 ? tr("已下载 %1 个文件").arg(done) : tr("正在准备下载…");
+        detail = downloaded > 0 ? tr("已下载 %1 个文件").arg(downloaded) : tr("正在准备下载…");
     } else {
-        detail = tr("已下载 %1 / %2").arg(done).arg(total);
+        // 计数单独占第一行：任务中心那一行只画 detail 的第一行，文件名跟在后面时
+        // 宽一点的文件名会把“已下载 12 / 432 个文件”挤出去，用户只看见文件名在跳。
+        detail = tr("已下载 %1 / %2 个文件").arg(downloaded).arg(total);
         if (failed > 0) {
             detail += tr("，失败 %1").arg(failed);
         }
         if (!currentFile.isEmpty()) {
-            // 路径可能很长（asset 目录层级深），只显示文件名
-            detail += QStringLiteral("  ") + QFileInfo(currentFile).fileName();
+            // 路径可能很长（asset 目录层级深），只显示文件名。
+            detail += QLatin1Char('\n') + QFileInfo(currentFile).fileName();
         }
     }
 
     if (task != Tasks::invalidTaskId() && m_activityCenter->tasks()->has(task)) {
-        // 两样都记：数量那半边决定百分比（条子画多长），文字那半边是"现在在干什么"。
-        // NOTE: `total <= 0` 原样传给账本（它是"不可测"的判据，见 Tasks::percentOf()）——
-        // 上面那句文案里的 done/total 是**说给人听**的，不要把 0 也传进去。
-        m_activityCenter->tasks()->setProgress(task, done > 0 ? done : 0, total > 0 ? total : 0);
-        m_activityCenter->tasks()->setDetail(task, detail);
+        // 文件总字节已知时按字节画进度，其余情况由账本按已处理文件数计算。
+        const auto [bytesDone, bytesTotal] = m_versionManager->downloads()->batchByteProgress();
+        m_activityCenter->tasks()->setBatchTransfer(task, done, total, bytesDone, bytesTotal);
+        // 手里一个数都没有的那一帧（下一批刚开头）不盖掉别人写的阶段说明；
+        // 空的、或者是这里上次写的计数，照常换成「正在准备下载…」。
+        const QString current = m_activityCenter->tasks()->snapshot(task).detail;
+        if (total > 0 || downloaded > 0 || current.isEmpty() || current == m_lastDownloadDetail) {
+            m_activityCenter->tasks()->setDetail(task, detail);
+            m_lastDownloadDetail = detail;
+        }
         // ⚠ 这一段里**不要**再自己写进度条和状态栏。它们由 `taskChanged` → 底栏重画那一发
         // 统一摆（`Anim::smoothProgress()` 也在那条路上）——两处各写一次，用户看到的是
         // 同一格在 240 ms 的追值动画里被第二只手按住，实际表现是"条子偶尔一顿"。
@@ -389,10 +388,8 @@ void MainWindow::onVersionDownloadStats(int done, int total, int failed,
                                         const QString &currentFile) {
     // 前缘节流：200 ms 内的后续更新直接丢掉。不这么做的话，5000 多个 asset 会疯狂重排
     // 状态栏，界面反而卡住。
-    // NOTE: 丢掉的那些**没有**"结束时补刷"这回事 —— 底栏那一格停在上一次越过阈值的
-    // 那一帧，最多比真实进度旧 200 ms。整批结束由 setDownloadUiBusy(false) 把那一件
-    // 任务收掉（收尾之后那一格换成"（已完成）"，停在哪一帧都看不出来了）。
-    if (!m_downloadTaskLedger->takeProgressTick()) {
+    // 最后一帧直接发布，保留该批的最终字节数与文件数。
+    if (!m_downloadTaskLedger->takeProgressTick() && (total <= 0 || done < total)) {
         return;
     }
     updateDownloadProgressUi(done, total, failed, currentFile);

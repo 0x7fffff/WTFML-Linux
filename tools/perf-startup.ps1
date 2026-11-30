@@ -69,13 +69,17 @@ param(
     # 跑完整个删掉；设置 / 游戏目录 / 智能体数据都在这一份里。
     [string]$Sandbox,
     [string]$ReportDir,
-    [string]$QtBin = 'D:/Qt/Qt/6.10.1/mingw_64',
+    # Qt 前缀（注意：叫 Bin，实际是这个前缀，下面再拼 /bin）。空 = 按本机布局现探（tools/qt-layout.ps1）。
+    [string]$QtBin = '',
     [switch]$KeepSandbox
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $LASTEXITCODE = 0
+
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
+if (-not $QtBin) { $QtBin = (Get-WtfmlQtLayout).QtPrefix }
 
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) { $Exe = Join-Path $repo 'build/verification-mingw13/WTFMinecraftLauncher.exe' }

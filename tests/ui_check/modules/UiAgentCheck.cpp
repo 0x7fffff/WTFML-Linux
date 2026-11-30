@@ -11,6 +11,7 @@
 #include "AgentMessageView.hpp"
 #include "AgentMcpPage.hpp"
 #include "AgentPage.hpp"
+#include "AgentProviderCatalog.hpp"
 #include "AgentSecretEdit.hpp"
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
@@ -29,8 +30,10 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QToolButton>
 
 namespace {
@@ -88,11 +91,24 @@ int UiAgentCheck() {
           "智能体 UI：按 objectName 找得到页面");
     QWidget *sidebar = page != nullptr ? page->findChild<QWidget *>(QStringLiteral("agentSidebar"))
                                        : nullptr;
+    QWidget *chatArea = page != nullptr ? page->findChild<QWidget *>(QStringLiteral("agentChatArea"))
+                                        : nullptr;
+    auto *sessionsBtn = page != nullptr
+                            ? page->findChild<QPushButton *>(QStringLiteral("agentSessionsButton"))
+                            : nullptr;
     const int windowWidth = page != nullptr ? page->window()->width() : 0;
+    check(sidebar != nullptr && !sidebar->isVisible() && !page->isSessionDrawerOpen(),
+          "智能体 UI：会话抽屉默认收起");
+    check(chatArea != nullptr && chatArea->width() == page->width(),
+          "智能体 UI：对话区占满整页宽",
+          QStringLiteral("chat=%1 page=%2").arg(chatArea != nullptr ? chatArea->width() : -1).arg(page->width()));
+    check(sessionsBtn != nullptr && sessionsBtn->toolTip() == QStringLiteral("会话列表") &&
+              sessionsBtn->accessibleName() == QStringLiteral("会话列表"),
+          "智能体 UI：顶行最左有「会话列表」图标按钮");
     check(sidebar != nullptr &&
               sidebar->width() == (windowWidth < 1024 ? AgentPage::sidebarNarrowWidth() : AgentPage::sidebarWidth()),
-          "智能体 UI：侧栏宽按窗口宽取 236 / 216（1024 为界）",
-          QStringLiteral("窗口 %1 / 侧栏 %2").arg(windowWidth).arg(sidebar != nullptr ? sidebar->width() : -1));
+          "智能体 UI：抽屉宽按窗口宽取 236 / 216（1024 为界）",
+          QStringLiteral("窗口 %1 / 抽屉 %2").arg(windowWidth).arg(sidebar != nullptr ? sidebar->width() : -1));
     // "窄"这一档用一个不在布局里的 AgentPage 单独量：自己就是窗口，宽 700 < 1024 → 216。
     {
         AgentPage narrowPage;
@@ -104,8 +120,8 @@ int UiAgentCheck() {
             narrowPage.findChild<QWidget *>(QStringLiteral("agentSidebar"));
         check(narrowSidebar != nullptr &&
                   narrowSidebar->width() == AgentPage::sidebarNarrowWidth(),
-              "智能体 UI：窄页面侧栏降到 216",
-              QStringLiteral("侧栏 %1 / 页面宽 %2")
+              "智能体 UI：窄页面抽屉降到 216",
+              QStringLiteral("抽屉 %1 / 页面宽 %2")
                   .arg(narrowSidebar != nullptr ? narrowSidebar->width() : -1)
                   .arg(narrowPage.width()));
     }
@@ -128,15 +144,39 @@ int UiAgentCheck() {
     auto *stop = qobject_cast<QPushButton *>(find("agentStopButton"));
     check(send != nullptr && !send->isEnabled(), "智能体 UI：未配置 API 时发送禁用");
     check(stop != nullptr && !stop->isVisible(), "智能体 UI：空闲时停止按钮不露头");
-    // 101：未配置时空态只给一句说明 + 「配置 API」主按钮，不摆打不了字的输入岛。
+    // 427：未配置时输入岛照常摆着（只读），发送位换成「配置 API」主按钮；空态只留标题和说明。
     auto *composerRow = find("agentComposerRow");
-    auto *configure = find("agentEmptyConfigureButton");
-    check(composerRow != nullptr && !composerRow->isVisible() && configure != nullptr && configure->isVisible(),
-          "智能体 UI：未配置 API 时收起输入岛，空态露「配置 API」");
+    auto *configure = qobject_cast<QPushButton *>(find("agentConfigureButton"));
+    check(composerRow != nullptr && composerRow->isVisible() && page->composer()->isReadOnly() &&
+              configure != nullptr && configure->isVisible() && send != nullptr && !send->isVisible(),
+          "智能体 UI：未配置 API 时输入岛可见、输入框只读、发送位是「配置 API」");
+    {
+        int settingsHits = 0;
+        const QMetaObject::Connection hit =
+            QObject::connect(page, &AgentPage::settingsRequested, page, [&settingsHits] { ++settingsHits; });
+        if (configure != nullptr) configure->click();
+        QObject::disconnect(hit);
+        check(settingsHits == 1, "智能体 UI：点「配置 API」发出 settingsRequested",
+              QStringLiteral("次数 %1").arg(settingsHits));
+    }
+    check(find("agentEmptyConfigureButton") == nullptr, "智能体 UI：空态不再另放一颗「配置 API」");
+    // 427：有过对话后 API 失效，空态不出，输入岛和「配置 API」也得还在；胶囊提示写具体原因。
+    page->setMessages({messageFor(true, QStringLiteral("启动就崩溃"), AgentView::MessageStatus::Complete)});
+    page->setConfigured(false, QStringLiteral("API 未配置（缺少 API Key）"));
+    QApplication::processEvents();
+    auto *apiWarn = find("agentApiWarnChip");
+    check(empty != nullptr && !empty->isVisible() && composerRow != nullptr && composerRow->isVisible() &&
+              configure != nullptr && configure->isVisible(),
+          "智能体 UI：已有对话且未配置时，输入岛与「配置 API」仍可见");
+    check(apiWarn != nullptr && apiWarn->isVisible() && apiWarn->toolTip().contains(QStringLiteral("缺少 API Key")),
+          "智能体 UI：「API 未配置」胶囊提示写出具体原因",
+          apiWarn != nullptr ? apiWarn->toolTip() : QString());
+    page->clearMessages();
 
     page->setConfigured(true, QStringLiteral("API 已配置"));
-    check(composerRow != nullptr && composerRow->isVisible() && configure != nullptr && !configure->isVisible(),
-          "智能体 UI：配置好后输入岛回来，「配置 API」收起");
+    check(composerRow != nullptr && composerRow->isVisible() && !page->composer()->isReadOnly() &&
+              configure != nullptr && !configure->isVisible() && send != nullptr && send->isVisible(),
+          "智能体 UI：配置好后「配置 API」收起，变回发送钮");
     page->composer()->setPlainText(QStringLiteral("你好"));
     QApplication::processEvents();
     check(send != nullptr && send->isEnabled(), "智能体 UI：配置 + 有文字后发送可用");
@@ -247,6 +287,9 @@ int UiAgentCheck() {
         check(renames.isEmpty() && titleEdit() == nullptr && title->isVisible(),
               "智能体 UI：Esc 与空串都不改名", renames.join(QLatin1Char('|')));
 
+        // 列表双击改名在抽屉打开状态下触发。
+        page->openSessionDrawer();
+        QApplication::processEvents();
         QListWidgetItem *other = list != nullptr ? list->item(1) : nullptr;  // 「会话 1」
         if (other != nullptr) emit list->itemDoubleClicked(other);
         QApplication::processEvents();
@@ -262,17 +305,103 @@ int UiAgentCheck() {
         check(renames == QStringList{QStringLiteral("s1=模组冲突")} &&
                   page->findChild<QLineEdit *>(QStringLiteral("agentSessionRenameEdit")) == nullptr,
               "智能体 UI：列表改名回车确认", renames.join(QLatin1Char('|')));
+        page->closeSessionDrawer();
+        QApplication::processEvents();
         QObject::disconnect(spy);
     }
 
-    // 106：点「+」后光标直接进输入框（当前已是空会话、没再新建时也一样）。
+    // #136：会话抽屉交互：按钮开关、焦点进搜索框/回按钮、Esc 关闭、点外面关闭、选会话关闭并切换、滑条计数。
+    {
+        window.activateWindow();
+        auto *search = qobject_cast<QLineEdit *>(find("agentSessionSearch"));
+        auto *chatScroll = qobject_cast<QScrollArea *>(find("agentMessageScroll"));
+        check(sessionsBtn != nullptr && search != nullptr && list != nullptr && chatScroll != nullptr,
+              "智能体 UI（#136）：抽屉相关控件齐全");
+        if (sessionsBtn != nullptr && search != nullptr && list != nullptr && chatScroll != nullptr) {
+            // 1) 按钮开关 + 焦点往返
+            sessionsBtn->click();
+            QApplication::processEvents();
+            check(page->isSessionDrawerOpen() && sidebar->isVisible(),
+                  "智能体 UI（#136）：点「会话列表」打开抽屉");
+            check(search->hasFocus(), "智能体 UI（#136）：打开抽屉时焦点进搜索框",
+                  QApplication::focusWidget() != nullptr ? QApplication::focusWidget()->objectName()
+                                                         : QStringLiteral("无"));
+            sessionsBtn->click();
+            QApplication::processEvents();
+            check(!page->isSessionDrawerOpen() && !sidebar->isVisible(),
+                  "智能体 UI（#136）：再点一次「会话列表」关闭抽屉");
+            check(sessionsBtn->hasFocus(), "智能体 UI（#136）：关闭抽屉后焦点回到「会话列表」",
+                  QApplication::focusWidget() != nullptr ? QApplication::focusWidget()->objectName()
+                                                         : QStringLiteral("无"));
+
+            // 2) Esc 关闭抽屉并交回焦点
+            sessionsBtn->click();
+            QApplication::processEvents();
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(search, &esc);
+            QApplication::processEvents();
+            check(!page->isSessionDrawerOpen() && !sidebar->isVisible(),
+                  "智能体 UI（#136）：按 Esc 关闭抽屉");
+            check(sessionsBtn->hasFocus(), "智能体 UI（#136）：Esc 关闭后焦点回到「会话列表」",
+                  QApplication::focusWidget() != nullptr ? QApplication::focusWidget()->objectName()
+                                                         : QStringLiteral("无"));
+
+            // 3) 点抽屉外面关闭
+            sessionsBtn->click();
+            QApplication::processEvents();
+            const QPoint outsideLocal(chatScroll->viewport()->width() - 20, 40);
+            QMouseEvent outsidePress(QEvent::MouseButtonPress, QPointF(outsideLocal),
+                                     QPointF(chatScroll->viewport()->mapToGlobal(outsideLocal)),
+                                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(chatScroll->viewport(), &outsidePress);
+            QApplication::processEvents();
+            check(!page->isSessionDrawerOpen() && !sidebar->isVisible(),
+                  "智能体 UI（#136）：点抽屉外面关闭抽屉");
+
+            // 4) 选中会话：关闭抽屉并发出 sessionSelected 切换到该会话
+            QString selectedId;
+            const QMetaObject::Connection selectSpy = QObject::connect(
+                page, &AgentPage::sessionSelected, page,
+                [&selectedId, page](const QString &id) {
+                    selectedId = id;
+                    page->setCurrentSession(id);
+                });
+            sessionsBtn->click();
+            QApplication::processEvents();
+            QListWidgetItem *pick = list->item(1);  // s1
+            if (pick != nullptr) {
+                list->scrollToItem(pick);
+                QApplication::processEvents();
+                const QPoint rowCenter = list->visualItemRect(pick).center();
+                const QPointF rowGlobal(list->viewport()->mapToGlobal(rowCenter));
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(rowCenter), rowGlobal,
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(list->viewport(), &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, QPointF(rowCenter), rowGlobal,
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(list->viewport(), &release);
+                QApplication::processEvents();
+            }
+            check(selectedId == QStringLiteral("s1") && page->currentSessionId() == QStringLiteral("s1") &&
+                      !page->isSessionDrawerOpen() && !sidebar->isVisible(),
+                  "智能体 UI（#136）：选中会话后抽屉关闭且切到该会话", selectedId);
+            QObject::disconnect(selectSpy);
+            page->setCurrentSession(QStringLiteral("s0"));
+            QApplication::processEvents();
+        }
+    }
+
+    // 106：点「+」后光标直接进输入框（当前已是空会话、没再新建时也一样），若抽屉开着则同时收起。
     if (auto *plus = qobject_cast<QPushButton *>(find("agentNewSessionButton"))) {
         window.activateWindow();
+        page->openSessionDrawer();
+        QApplication::processEvents();
         list->setFocus();
         QApplication::processEvents();
         plus->click();
         QApplication::processEvents();
-        check(page->composer()->hasFocus(), "智能体 UI：点「+」后输入框拿到焦点",
+        check(page->composer()->hasFocus() && !page->isSessionDrawerOpen(),
+              "智能体 UI：点「+」后输入框拿到焦点并收起抽屉",
               QApplication::focusWidget() != nullptr ? QApplication::focusWidget()->objectName() : QStringLiteral("无"));
     }
 
@@ -344,8 +473,176 @@ int UiAgentCheck() {
               QStringLiteral("%1ms").arg(elapsed));
         check(page->findChildren<AgentMessageView *>().size() >= 2,
               "智能体 UI：大量消息里最后几条仍在");
+
+        // 长会话窗口：一次只摆末尾 200 条，更早的点按钮再补一页（2000 条全摆约 3.8 s）。
+        // 计数前先把 deleteLater 的旧视图真的销毁，否则数到的是"待删除"的上一批。
+        auto flushDeletes = [] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QApplication::processEvents();
+        };
+        flushDeletes();
+        const int rendered = page->findChildren<AgentMessageView *>().size();
+        std::printf("[perf] agent-page-2000-windowed=%d views\n", rendered);
+        std::fflush(stdout);
+        check(rendered <= 220, "智能体 UI：2000 条消息只渲染末尾一窗", QString::number(rendered));
+        auto *loadEarlier = qobject_cast<QPushButton *>(find("agentLoadEarlier"));
+        check(loadEarlier != nullptr && loadEarlier->isVisible(),
+              "智能体 UI：长会话给出「显示更早的消息」",
+              loadEarlier != nullptr ? loadEarlier->text() : QStringLiteral("没找到"));
+        const int beforeLoad = rendered;
+        if (loadEarlier != nullptr) {
+            loadEarlier->click();
+            QApplication::processEvents();
+        }
+        flushDeletes();
+        const int afterLoad = page->findChildren<AgentMessageView *>().size();
+        check(afterLoad > beforeLoad, "智能体 UI：点一下补回更早的一页",
+              QStringLiteral("%1 → %2").arg(beforeLoad).arg(afterLoad));
         page->clearMessages();
         QApplication::processEvents();
+        flushDeletes();
+        check(page->findChildren<AgentMessageView *>().isEmpty(),
+              "智能体 UI：清空消息不留视图");
+    }
+
+    // 短会话不出现「显示更早的消息」，所有消息都在。
+    {
+        QList<AgentView::Message> few;
+        for (int i = 0; i < 12; ++i) {
+            AgentView::Message message;
+            message.id = QStringLiteral("few-%1").arg(i);
+            message.user = (i % 2 == 0);
+            message.content = QStringLiteral("第 %1 条").arg(i);
+            message.status = AgentView::MessageStatus::Complete;
+            few.append(message);
+        }
+        page->setMessages(few);
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        auto *loadEarlierFew = qobject_cast<QPushButton *>(find("agentLoadEarlier"));
+        check(page->findChildren<AgentMessageView *>().size() == 12,
+              "智能体 UI：短会话全部渲染",
+              QString::number(page->findChildren<AgentMessageView *>().size()));
+        check(loadEarlierFew == nullptr || !loadEarlierFew->isVisible(),
+              "智能体 UI：短会话不出现「显示更早的消息」");
+        page->clearMessages();
+        QApplication::processEvents();
+    }
+
+    // 滚动跟随：底部文本更新只在本来就贴底时跟随；上翻后不抢位置；Ctrl+End 回到底部。
+    {
+        auto *scroll = qobject_cast<QScrollArea *>(find("agentMessageScroll"));
+        check(scroll != nullptr, "智能体 UI：找得到对话滚动区");
+        if (scroll != nullptr) {
+            QList<AgentView::Message> many;
+            for (int i = 0; i < 40; ++i) {
+                AgentView::Message message;
+                message.id = QStringLiteral("scroll-%1").arg(i);
+                message.user = false;
+                message.content =
+                    QStringLiteral("第 %1 条消息：这是一段用来撑高对话流的正文。").arg(i);
+                message.status = AgentView::MessageStatus::Complete;
+                many.append(message);
+            }
+            many.first().reasoning = QStringLiteral("先看日志，再看模组清单。");
+            page->setMessages(many);
+            QScrollBar *bar = scroll->verticalScrollBar();
+            // 消息行的几何是排队算的：等到真的溢出，再看跟随行为。
+            for (int i = 0; i < 100 && bar->maximum() <= 0; ++i) {
+                QApplication::processEvents();
+                QThread::msleep(5);
+            }
+            check(bar->maximum() > 0, "智能体 UI：对话流可以滚动",
+                  QString::number(bar->maximum()));
+            check(bar->value() == bar->maximum(), "智能体 UI：切会话后贴在底部",
+                  QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+
+            // 上翻到顶后，底部文本更新不再把画面拽回最下方。
+            bar->setValue(0);
+            QApplication::processEvents();
+            AgentView::Message updated = many.last();
+            updated.content += QStringLiteral("（继续输出）");
+            page->upsertMessage(updated);
+            QApplication::processEvents();
+            check(bar->value() == 0, "智能体 UI：上翻后文本更新不强制回到最下方",
+                  QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+
+            // 展开/折叠顶部那条的思考过程也不抢滚动位置。
+            const QList<QToolButton *> toggles =
+                page->findChildren<QToolButton *>(QStringLiteral("agentReasoningToggle"));
+            if (!toggles.isEmpty()) {
+                toggles.first()->click();
+                QApplication::processEvents();
+                check(bar->value() == 0, "智能体 UI：展开/折叠思考过程不抢滚动位置",
+                      QString::number(bar->value()));
+            }
+
+            // 点思考正文就折叠 / 展开（不用非得去点那一行「思考过程」）。
+            // 认准**同一条消息**上的那一对按钮与正文：`findChildren` 的顺序不保证。
+            // 按消息 id 认那一块：`findChild` 会命中窗外的/已被清掉的那一条，拿错了就测不准。
+            AgentMessageView *target = nullptr;
+            for (AgentMessageView *view : page->findChildren<AgentMessageView *>()) {
+                if (view->messageId() == many.first().id) target = view;
+            }
+            auto *reasoning = target != nullptr
+                                  ? target->findChild<QLabel *>(QStringLiteral("agentReasoningLabel"))
+                                  : nullptr;
+            QToolButton *reasoningToggle =
+                target != nullptr ? target->findChild<QToolButton *>(
+                                        QStringLiteral("agentReasoningToggle"))
+                                  : nullptr;
+            if (reasoning != nullptr && reasoningToggle != nullptr) {
+                reasoningToggle->setChecked(true);
+                QApplication::processEvents();
+                check(reasoning->isVisible(), "智能体 UI：展开后思考正文在");
+                const QPoint center = reasoning->rect().center();
+                const QPointF global(reasoning->mapToGlobal(center));
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(center), global,
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, QPointF(center), global,
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(reasoning, &press);
+                QApplication::sendEvent(reasoning, &release);
+                QApplication::processEvents();
+                check(!reasoningToggle->isChecked() && !reasoning->isVisible(),
+                      "智能体 UI：点一下思考正文就折叠");
+                check(reasoningToggle->text().contains(QStringLiteral("已折叠")),
+                      "智能体 UI：折叠后按钮上写清有多长", reasoningToggle->text());
+                // 再点一下展开回去。
+                QApplication::sendEvent(reasoning, &press);
+                QApplication::sendEvent(reasoning, &release);
+                QApplication::processEvents();
+                check(reasoningToggle->isChecked(), "智能体 UI：再点一下展开回去");
+                // 拖选文字（按下与松开隔得远）不算点击。
+                const QPoint far = center + QPoint(60, 0);
+                QMouseEvent press2(QEvent::MouseButtonPress, QPointF(center), global,
+                                   Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release2(QEvent::MouseButtonRelease, QPointF(far),
+                                     QPointF(reasoning->mapToGlobal(far)), Qt::LeftButton,
+                                     Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(reasoning, &press2);
+                QApplication::sendEvent(reasoning, &release2);
+                QApplication::processEvents();
+                check(reasoningToggle->isChecked(), "智能体 UI：拖选思考文字不会把它折叠掉");
+                reasoningToggle->setChecked(false);
+                QApplication::processEvents();
+            }
+
+            // Ctrl+End 回到底部，之后的新内容继续跟随。
+            QKeyEvent endKey(QEvent::KeyPress, Qt::Key_End, Qt::ControlModifier);
+            QApplication::sendEvent(scroll->viewport(), &endKey);
+            QApplication::processEvents();
+            check(bar->value() == bar->maximum(), "智能体 UI：Ctrl+End 回到最新消息",
+                  QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+            AgentView::Message follow = many.last();
+            follow.content += QStringLiteral("（再一行）");
+            page->upsertMessage(follow);
+            QApplication::processEvents();
+            check(bar->value() == bar->maximum(), "智能体 UI：贴底后更新继续跟随",
+                  QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+            page->clearMessages();
+            QApplication::processEvents();
+        }
     }
 
     AgentView::ToolCard toolCard;
@@ -380,7 +677,7 @@ int UiAgentCheck() {
     // 模式卡片（Stage 2）：五颗胶囊按钮，选中的那颗可勾选；换选中态后状态行跟着变。
     page->setSkills({{QStringLiteral("general"), QStringLiteral("自由对话"),
                       QStringLiteral("对话 + 受控工具")},
-                     {QStringLiteral("inspection"), QStringLiteral("实例体检"),
+                     {QStringLiteral("inspection"), QStringLiteral("实例诊断"),
                       QStringLiteral("只读诊断")}},
                     QStringLiteral("general"));
     QApplication::processEvents();
@@ -392,18 +689,41 @@ int UiAgentCheck() {
           "智能体 UI：默认停在自由对话");
     page->setSkills({{QStringLiteral("general"), QStringLiteral("自由对话"),
                       QStringLiteral("对话 + 受控工具")},
-                     {QStringLiteral("inspection"), QStringLiteral("实例体检"),
+                     {QStringLiteral("inspection"), QStringLiteral("实例诊断"),
                       QStringLiteral("只读诊断")}},
                     QStringLiteral("inspection"));
     QApplication::processEvents();
     inspectionChip = page->findChild<QPushButton *>(QStringLiteral("agentSkill_inspection"));
     check(inspectionChip != nullptr && inspectionChip->isChecked(),
           "智能体 UI：换模式后选中态跟着走");
-    page->setWorkflowStatus(QStringLiteral("模式：实例体检 · 阶段：collect"));
+    // Auto-safe（S5.7）：只在崩溃急救/模组维护显示；勾选后发信号、可外部复位。
+    auto *autoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+    check(autoSafe != nullptr && autoSafe->isHidden(), "智能体 UI：Auto-safe 默认不出现");
+    page->setAutoSafeVisible(true);
+    QApplication::processEvents();
+    check(autoSafe != nullptr && !autoSafe->isHidden(), "智能体 UI：修复模式下 Auto-safe 出现");
+    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：Auto-safe 默认关闭");
+    bool autoSafeSignal = false;
+    QObject::connect(page, &AgentPage::autoSafeToggled, page,
+                     [&autoSafeSignal](bool enabled) { autoSafeSignal = enabled; });
+    if (autoSafe != nullptr) autoSafe->click();
+    QApplication::processEvents();
+    check(autoSafeSignal && autoSafe != nullptr && autoSafe->isChecked(),
+          "智能体 UI：点 Auto-safe 发出开启信号");
+    page->setAutoSafeEnabled(false);
+    QApplication::processEvents();
+    check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：外部可以复位 Auto-safe");
+    page->setAutoSafeEnabled(true);
+    check(page->autoSafeEnabled(), "智能体 UI：Auto-safe 勾选态可读");
+    page->setAutoSafeVisible(false);
+    QApplication::processEvents();
+    check(autoSafe != nullptr && autoSafe->isHidden() && !page->autoSafeEnabled(),
+          "智能体 UI：离开展示后 Auto-safe 收起并复位");
+    page->setWorkflowStatus(QStringLiteral("模式：实例诊断 · 阶段：collect"));
     QApplication::processEvents();
     auto *statusLabel = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
     check(statusLabel != nullptr && statusLabel->isVisible() &&
-              statusLabel->text().contains(QStringLiteral("实例体检")),
+              statusLabel->text().contains(QStringLiteral("实例诊断")),
           "智能体 UI：工作流状态行可见");
     page->setWorkflowStatus(QString());
     QApplication::processEvents();
@@ -473,6 +793,88 @@ int UiAgentCheck() {
                   nullptr,
               "智能体 UI：API 设置页有「MCP 服务器…」入口");
     }
+    // 厂商目录：选一家就填好地址、模型下拉有清单、选模型就照目录填上下文上限；
+    // 手调参数（上下文/输出/温度/超时）收在「高级」里。
+    {
+        check(AgentProviderCatalog::validate().isEmpty(),
+              "智能体 UI：内置厂商目录自检通过", AgentProviderCatalog::validate().join(QStringLiteral("; ")));
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+        auto *contextWindow =
+            settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
+        check(provider != nullptr && modelCombo != nullptr && modelCombo->isEditable(),
+              "智能体 UI：有厂商下拉和可编辑的模型下拉");
+        const int deepseek = provider != nullptr ? provider->findData(QStringLiteral("deepseek")) : -1;
+        check(deepseek >= 0 && baseUrl != nullptr, "智能体 UI：厂商下拉里有 DeepSeek");
+        if (deepseek >= 0) {
+            provider->setCurrentIndex(deepseek);
+            QApplication::processEvents();
+            check(baseUrl != nullptr && baseUrl->text() == QStringLiteral("https://api.deepseek.com/v1"),
+                  "智能体 UI：选厂商自动填接口地址", baseUrl != nullptr ? baseUrl->text() : QString());
+            check(modelCombo != nullptr && modelCombo->count() >= 2,
+                  "智能体 UI：模型下拉用内置清单兜底",
+                  QString::number(modelCombo != nullptr ? modelCombo->count() : -1));
+            modelCombo->setCurrentText(QStringLiteral("deepseek-reasoner"));
+            QApplication::processEvents();
+            check(contextWindow != nullptr && contextWindow->value() == 65536,
+                  "智能体 UI：选模型按目录填上下文上限",
+                  QString::number(contextWindow != nullptr ? contextWindow->value() : -1));
+            const AgentView::ProviderDraft draft = settingsPage.profile();
+            check(draft.model == QStringLiteral("deepseek-reasoner") &&
+                      draft.providerId == QStringLiteral("deepseek"),
+                  "智能体 UI：模型与厂商都读得回来", draft.model + QStringLiteral(" / ") + draft.providerId);
+        }
+        // 手调参数默认收在高级里：那颗框本身在，但展开位是关着的，而四个数字框在它里面。
+        auto *advanced = settingsPage.findChild<SettingsParts::ExpandSection *>(
+            QStringLiteral("agentAdvancedGroup"));
+        check(advanced != nullptr && !advanced->expanded(),
+              "智能体 UI：上下文/输出/温度/超时在「高级」里，默认收起");
+        bool tuningInsideAdvanced = contextWindow != nullptr && advanced != nullptr;
+        for (QWidget *w = contextWindow; tuningInsideAdvanced && w != nullptr;
+             w = w->parentWidget()) {
+            if (w == advanced) break;
+            if (w->parentWidget() == nullptr) tuningInsideAdvanced = false;
+        }
+        check(tuningInsideAdvanced, "智能体 UI：上下文长度那颗框确实在「高级」里面");
+        // 思考强度：目录里会推理的模型才有那三档。
+        settingsPage.setAvailableModels({});
+        settingsPage.close();
+    }
+    {
+        // 聊天页那颗「思考强度」胶囊：支持推理的模型给多档，不支持就只有"不发送"（收起）。
+        page->setReasoningLevels({{QString(), QStringLiteral("不发送")},
+                                  {QStringLiteral("low"), QStringLiteral("低")},
+                                  {QStringLiteral("medium"), QStringLiteral("中")},
+                                  {QStringLiteral("high"), QStringLiteral("高")}},
+                                 QStringLiteral("medium"));
+        QApplication::processEvents();
+        auto *chip = page->findChild<QPushButton *>(QStringLiteral("agentReasoningChip"));
+        check(chip != nullptr && !chip->isHidden() && page->reasoningLevel() == QStringLiteral("medium"),
+              "智能体 UI：思考强度胶囊显示当前档位",
+              chip != nullptr ? chip->text() : QString());
+        QString chosen;
+        QObject::connect(page, &AgentPage::reasoningLevelChosen, page,
+                         [&chosen](const QString &level) { chosen = level; });
+        if (chip != nullptr) chip->click();
+        QApplication::processEvents();
+        check(chosen == QStringLiteral("high") && page->reasoningLevel() == QStringLiteral("high"),
+              "智能体 UI：点一下换下一档", chosen);
+        page->setReasoningLevels({{QString(), QStringLiteral("不发送")}}, QString());
+        QApplication::processEvents();
+        check(chip != nullptr && chip->isHidden(),
+              "智能体 UI：模型不支持推理时这颗胶囊收起");
+    }
+    {
+        AgentSettingsPage settingsPage;
+        QApplication::processEvents();
+        check(settingsPage.findChild<QPushButton *>(QStringLiteral("agentSettingsMcpButton")) !=
+                  nullptr,
+              "智能体 UI：API 设置页有「MCP 服务器…」入口");
+    }
 
     page->showApproval(approval);
     QApplication::processEvents();
@@ -496,9 +898,137 @@ int UiAgentCheck() {
     check(approvalPreview != nullptr &&
               approvalPreview->toPlainText().contains(QStringLiteral("new")),
           "智能体 UI：审批卡显示 diff/预览");
+    check(approvalPreview != nullptr &&
+              approvalPreview->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff &&
+              !approvalPreview->verticalScrollBar()->isVisible(),
+          "智能体 UI（#136）：审批卡预览关闭自身竖滑条");
+    auto *shortToggle = approvalCard != nullptr
+                            ? approvalCard->findChild<QPushButton *>(
+                                  QStringLiteral("agentApprovalPreviewToggle"))
+                            : nullptr;
+    check(shortToggle != nullptr && !shortToggle->isVisible(),
+          "智能体 UI（#136）：短审批卡不显示「展开全文」");
+
+    // 长审批卡（> 8 行）：默认收起到 8 行高、无内部滑条、点击/键盘可展开全文与收起。
+    {
+        QStringList diffLines;
+        for (int i = 1; i <= 22; ++i) {
+            diffLines << QStringLiteral("+ option_%1 = value_%1").arg(i);
+        }
+        QJsonObject longApproval = approval;
+        longApproval.insert(QStringLiteral("approvalId"), QStringLiteral("a-long"));
+        longApproval.insert(QStringLiteral("diff"), diffLines.join(QLatin1Char('\n')));
+        page->showApproval(longApproval);
+        for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        auto *longCard = page->findChild<AgentApprovalCard *>();
+        auto *longPreview = longCard != nullptr
+                                ? longCard->findChild<QPlainTextEdit *>(
+                                      QStringLiteral("agentEgressPreviewCard"))
+                                : nullptr;
+        auto *toggle = longCard != nullptr
+                           ? longCard->findChild<QPushButton *>(
+                                 QStringLiteral("agentApprovalPreviewToggle"))
+                           : nullptr;
+        check(longPreview != nullptr && toggle != nullptr && toggle->isVisible() &&
+                  toggle->text() == QStringLiteral("展开全文"),
+              "智能体 UI（#136）：超 8 行审批卡显示「展开全文」",
+              toggle != nullptr ? toggle->text() : QStringLiteral("无"));
+        check(longPreview != nullptr && !longPreview->verticalScrollBar()->isVisible(),
+              "智能体 UI（#136）：超长审批卡收起态无内部竖滑条");
+        const int collapsedHeight = longPreview != nullptr ? longPreview->height() : 0;
+        if (toggle != nullptr) {
+            toggle->click();
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        }
+        const int expandedHeight = longPreview != nullptr ? longPreview->height() : 0;
+        check(toggle != nullptr && toggle->text() == QStringLiteral("收起") &&
+                  expandedHeight > collapsedHeight &&
+                  longPreview != nullptr && !longPreview->verticalScrollBar()->isVisible(),
+              "智能体 UI（#136）：点「展开全文」撑开全文并切换为「收起」、仍无内部滑条",
+              QStringLiteral("collapsed=%1 expanded=%2 text=%3")
+                  .arg(collapsedHeight)
+                  .arg(expandedHeight)
+                  .arg(toggle != nullptr ? toggle->text() : QStringLiteral("无")));
+        if (toggle != nullptr) {
+            QKeyEvent enterKey(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(toggle, &enterKey);
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        }
+        check(toggle != nullptr && toggle->text() == QStringLiteral("展开全文") &&
+                  longPreview != nullptr && longPreview->height() == collapsedHeight,
+              "智能体 UI（#136）：回车可收起回 8 行高",
+              QStringLiteral("height=%1 collapsed=%2")
+                  .arg(longPreview != nullptr ? longPreview->height() : -1)
+                  .arg(collapsedHeight));
+    }
     page->hideApproval();
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     check(page->findChild<AgentApprovalCard *>() == nullptr, "智能体 UI：审批卡可收起");
+
+    // #136：960×620 与 1280×800 两档窗口，多会话 + 长对话时竖滑条计数。
+    {
+        QList<AgentView::SessionMeta> manySessions;
+        for (int i = 0; i < 18; ++i) {
+            AgentView::SessionMeta m;
+            m.id = QStringLiteral("cnt-%1").arg(i);
+            m.title = QStringLiteral("排错会话 #%1：光影与模组分析").arg(i + 1);
+            m.updatedAt = QDateTime::currentDateTimeUtc().addSecs(-i * 1800);
+            manySessions.append(m);
+        }
+        QList<AgentView::Message> longChat;
+        for (int i = 0; i < 20; ++i) {
+            longChat.append(messageFor(i % 2 == 0,
+                                       QStringLiteral("第 %1 条长对话消息，用于确保对话流超过视口高度并显示竖向滚动条。").arg(i + 1),
+                                       AgentView::MessageStatus::Complete));
+        }
+        page->setSessions(manySessions);
+        page->setCurrentSession(QStringLiteral("cnt-0"));
+        page->setMessages(longChat);
+        const auto countPageBars = [page] {
+            int count = 0;
+            for (QScrollBar *bar : page->findChildren<QScrollBar *>()) {
+                if (bar->orientation() == Qt::Vertical && bar->isVisible()) ++count;
+            }
+            return count;
+        };
+        // 本模块没挂 Theme::apply()，滑条按 Fusion 出厂宽 14 画；产品里应用样式表把它钉在
+        // scrollBarThickness()，页眉 / 输入岛让出的 scrollBarGutterInset() 也按这个宽算。照产品那条规则挂上再量。
+        if (auto *messageScroll = page->findChild<QScrollArea *>(QStringLiteral("agentMessageScroll")))
+            messageScroll->verticalScrollBar()->setStyleSheet(
+                QStringLiteral("QScrollBar:vertical { width: %1px; margin: 0px; }").arg(Theme::scrollBarThickness()));
+        for (const QSize size : {QSize(960, 620), QSize(1280, 800)}) {
+            window.resize(size);
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+            page->closeSessionDrawer();
+            QApplication::processEvents();
+            const int closedBars = countPageBars();
+            check(closedBars == 1,
+                  "智能体 UI（#136）：抽屉关闭时整页竖滑条为 1 条",
+                  QStringLiteral("%1x%2 closedBars=%3").arg(size.width()).arg(size.height()).arg(closedBars));
+            const auto rightOf = [page](const char *name) {
+                const auto *widget = page->findChild<QWidget *>(QString::fromLatin1(name));
+                return widget != nullptr ? widget->mapTo(page, QPoint(widget->width(), 0)).x() : -1;
+            };
+            const int headerRight = rightOf("agentChatHeader");
+            check(headerRight > 0 && headerRight == rightOf("agentMessageHost") && headerRight == rightOf("agentComposerRow"),
+                  "智能体 UI（#136）：页眉、对话列、输入岛右缘对齐",
+                  QStringLiteral("%1x%2 header=%3 column=%4 composer=%5")
+                      .arg(size.width()).arg(size.height()).arg(headerRight)
+                      .arg(rightOf("agentMessageHost")).arg(rightOf("agentComposerRow")));
+            page->openSessionDrawer();
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+            const int openBars = countPageBars();
+            check(openBars == 2,
+                  "智能体 UI（#136）：抽屉打开时只多抽屉列表那 1 条竖滑条",
+                  QStringLiteral("%1x%2 openBars=%3").arg(size.width()).arg(size.height()).arg(openBars));
+            page->closeSessionDrawer();
+            QApplication::processEvents();
+        }
+        page->clearMessages();
+        page->setSessions(sessions);
+        page->setCurrentSession(QStringLiteral("s0"));
+        QApplication::processEvents();
+    }
 
     // 加密存储收进 ⋯ 菜单：开关 + 一句「标题和时间仍为明文。」，右上角不再挂状态字。
     QWidget *more = page->moreMenu();

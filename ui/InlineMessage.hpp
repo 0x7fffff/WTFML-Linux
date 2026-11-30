@@ -32,6 +32,8 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QResizeEvent;
+class QScrollArea;
 class OverlayHost;
 
 /// 这一句话是哪一类。只影响**标题的颜色**（见 .cpp 里那段 NOTE）。
@@ -72,6 +74,10 @@ public:
     /// 被点中的按钮下标。**关掉 / 按 Esc / 点外面都停在 -1**（= 什么都没选）。
     int clickedIndex() const { return m_clicked; }
 
+    /// 这一窗到底摆上屏幕过没有。覆盖层正忙、`execPrompt()` 直接拒绝时是 false ——
+    /// 那种情况不能当成"用户按了取消"（见 ImportController 的导入补齐提示）。
+    bool wasShown() const { return m_shown; }
+
     /// 这一句是哪一类。**给验证工程用的**：验证想知道"这是出错还是一句报信"，读的就是
     /// 这一格 —— 只占一行的公开访问器，比让测试去猜标题的颜色结实。
     MessageKind kind() const { return m_kind; }
@@ -95,7 +101,7 @@ public:
     /**
      * @brief 在正文和按钮行之间放一张**列表**，返回它。
      *
-     * 这是 `QInputDialog::getItem` 那一档的替身（「装到哪个实例里」「用哪一个」这种
+     * 这是 `QInputDialog::getItem` 那一档的替身（「选择目标实例」「用哪一个」这种
      * "从现成的几项里挑一个"）。和 `setLineEdit()` 同一个理由长在这个类上：卡片、宽度、
      * 按钮行、Esc/回车的规矩这里全都有了，再写一个 `InlineListBox` 等于把那一套抄第二遍。
      *
@@ -194,6 +200,17 @@ public:
      */
     QLabel *setLink(const QString &text, const QString &url);
 
+    /// 换掉正文文字并按当前宽度重算正文区高度（用于勾选框切换时动态更新说明）。
+    void setBodyText(const QString &text);
+
+    /**
+     * @brief 让卡片宽高按覆盖层内容区比例随窗口缩放，并保留四周留白。
+     *
+     * 未调用时卡片仍走默认固定宽度 `OverlayHost::promptWidth()`，不影响其他提示弹窗。
+     */
+    void setResponsiveSize(double widthRatio, double heightRatio, int minWidth, int maxWidth,
+                           int minHeight, int maxHeight, int margin = 32);
+
     /// 换掉标题左边图标块里的图标（底色仍按 kind）。弹框说的是某样东西时用它，
     /// 和 JavaMismatchDialog 的 java 图标同一个做法；空串 = 退回按 kind 取。
     void setHeaderIcon(const QString &icon);
@@ -254,8 +271,10 @@ protected:
      * @brief 摆上去之后把光标放回输入那一格（只有 `setLineEdit()` 插过的那一档有事做）。
      */
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    void updateTextScrollGeometry();
     /**
      * @brief 按**屏幕上看到的顺序**（先上后下、同一行先左后右）把这一窗里的 Tab 顺序重排一遍。
      *
@@ -266,12 +285,20 @@ private:
      * 和键盘走的顺序正好拧着。每一处"插了一行"之后都调它一次，位置变了就重排。
      */
     void relinkTabOrder();
+    /// 按钮行按 @p width 排成一到几排（放不下就换排，每排靠右，默认那颗在最后一排最右）。
+    void packButtons(int width);
 
+    QList<QPushButton *> m_rowButtons;  ///< 按看得见的顺序：非默认的按下标，默认那颗最后
+    QWidget *m_actionsLead = nullptr;   ///< setContent 挪过来、摆在按钮左边的那一格
+    int m_packWidth = 0;
     int m_clicked = -1;
+    bool m_shown = false;
     MessageKind m_kind = MessageKind::Information;
     QLabel *m_titleLabel = nullptr;
     QHBoxLayout *m_header = nullptr;
+    QScrollArea *m_textScroll = nullptr;
     QLabel *m_textLabel = nullptr;
+    bool m_responsiveSize = false;
     QLineEdit *m_lineEdit = nullptr;
     QListWidget *m_list = nullptr;
     QLabel *m_noteLabel = nullptr;
@@ -282,6 +309,10 @@ private:
 };
 
 namespace InlineMessage {
+
+/// 当前那条全尺寸提示是不是任务中心。任务中心里需要作答的小提示会叠在它内部，
+/// 不关闭任务中心。
+bool isTaskCenterPrompt(OverlayHost *host);
 
 /// 报一句就走（`QMessageBox::information` 的替身）。
 void information(OverlayHost *host, const QString &title, const QString &text);
@@ -382,11 +413,14 @@ int colorSwatchCount();
  * @param note 正文下面那行**小字**（`InlineMessageBox::setNote()`）。**空串 = 不补**。
  * 放在最后是因为它和上面那几格不是一类：上面几格决定"这个框是什么"，这一格只是
  * 附注一下 —— 两处用到它的调用点（启动前那两条确认）写的也都是"提醒本身 + 去哪儿关"。
+ * @param checkBoxText 可选勾选框文字（如「不再提示」）。**空串 = 不插勾选框**。
+ * @param checkBoxChecked 可选输出参数：对话框收掉时勾选框是否被勾上。
  * @return 被点中的下标；关掉 / Esc / 点外面 = **-1**。
  */
 int ask(OverlayHost *host, MessageKind kind, const QString &title, const QString &text,
         const QStringList &buttons, int defaultIndex = -1, int destructiveIndex = -1,
-        bool dismissOnOutsideClick = false, const QString &note = QString());
+        bool dismissOnOutsideClick = false, const QString &note = QString(),
+        const QString &checkBoxText = QString(), bool *checkBoxChecked = nullptr);
 
 }  // namespace InlineMessage
 

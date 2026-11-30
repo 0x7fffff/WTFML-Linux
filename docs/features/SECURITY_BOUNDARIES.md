@@ -71,7 +71,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 逐次确认：配置文件、完整文件名清单、其他文本、全局实例完整列表；没有会话级目录放行。
 - 硬阻断：凭据文件、凭据存储、二进制内容。
 - 严格模式把自动读取类别改为逐次确认，硬阻断不变。
-- `AgentRedaction` 当前方案：键名按 `_`、`-`、`.` 和小写/数字后接大写切词根；命中 `password/passwd/pwd/secret/token/credential(s)/cookie/csrf/session/apikey` 或相邻 `api/key`、`private/key`、`access/key` 时遮值；值少于 6 字符不遮；固定形态覆盖 Bearer、`sk-`、JWT、`AKIA…`、PEM 私钥块。完整说明见 [AGENT.md](AGENT.md) §8.2。
+- `AgentRedaction` 当前方案：键名按 `_`、`-`、`.` 和小写/数字后接大写切词根；命中 `password/passwd/pwd/secret/token/credential(s)/cookie/csrf/session/apikey` 或相邻 `api/key`、`private/key`、`access/key` 时遮值；值少于 6 字符不遮；固定形态覆盖 Bearer、`sk-`、JWT、`AKIA…`、PEM 私钥块。完整说明见 [AGENT.md](AGENT.md) §5.6.2.1。
 - 凭据文件名按 dotenv 家族（`.env`、`*.env`、`*.env.*`）、证书后缀（`pem/key/p12/pfx/jks`）和 `credential`/`secret`/`token`/`apikey`/`api_key`/`api-key` 词根判定；不命中的文件名进入普通文本审批。
 
 ### 4.3 文件工具与审批
@@ -88,10 +88,33 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 - 诊断结果先过 `AgentDiagnosticProjection` 再进模型上下文：只留 severity/code/title/hint、计数、Java 主版本、退出码、OOM/缺前置等布尔事实；Java 可执行文件路径、数据根、日志/崩溃报告绝对路径、账户与环境变量、原始 stack trace 一律不进模型。
 - 日志与崩溃报告片段在发送前把本机绝对路径替换成 `<path>`（`AgentDiagnosticProjection::scrubPaths`），再遮凭据形态内容。
+- 崩溃快照只返回类型名、阶段、行数、计数与脱敏后的摘录，不含原始 stack trace；mixin 归属只读 JAR 声明，读不到标 `unknown`。`crash.readFull` 的原文先换掉本机路径再进模型可读 artifact，模型每次读都要重新脱敏。
+- Auto-safe（D12）只把"计划内写操作逐次确认"换成"一次事务授权"：`java.path`、`args.extraJvm`、`saves/`、删除、恢复备份、核心文件修复、别的工区一律拒绝；外发确认不受影响；不设时长与启动次数上限；每次工具调用前复核会话与实例，换模式/换会话/关窗/事务结束即失效，事务结束写审计。
+- 每个模式都有显式工具白名单，自由对话不含事务、测试启动、模组修复与二分；修复工具只在崩溃急救/模组维护里、且要有已批准计划。提示词是模型输入，不携带凭据，也不背崩溃签名清单。
+- 依赖感知二分只在事务工作区里启停模组并启动游戏：不下载、不改世界、不写原实例，结束后恢复启停与配置；进程树用 Job Object 清理，取消即停。
+- 模组平台查询只接 Modrinth、只发 SHA-1（不发文件名）；首次按实例确认，严格模式每次，`offline=true` 不发。修复只写事务工作区：下载先落 `agent/staging/` 并校验大小与 SHA-1，失败撤销本次复制；下载地址与哈希只取平台记录，不接受模型给的任意 URL。
 - 完整实例清单、完整模组文件名、设置写、模组启停、备份创建与恢复逐次审批；`settings.get` 不返回 `java.path`，路径类字段从结果里剔除。
 - 工作流只读模式拒绝一切写工具；要求计划的模式里，写工具必须等于**已批准计划的当前一步**，跳步被拒绝；某一步失败后写工具全部锁住。
 - `workflow.finish` 本地核对计划/验证步/证据，缺一项就拒绝；模型不能靠自然语言声称完成。
 - 维护备份路径全部是实例目录内的相对路径；恢复前先做快照，恢复时拒绝绝对路径与 `..`；只恢复 `owner=agent` 的备份。
+
+### 4.4.1 测试启动（Stage 5.1）
+
+- 只在会话锁定的实例上工作；实例正在运行时拒绝。工作区由 `VersionManager::copyInstanceFrom()` 复制到 `<游戏根>/cache/agent-workspaces/<id>/`，登记和日志在 `%LOCALAPPDATA%/WTFML/agent/workspaces/`；物理目录只删登记过且路径匹配的那一份。
+- 不改原实例：启动参数复用 `LauncherManager::generateJvmArguments()`，但 `--gameDir` 指工作区；`assets`/`libraries` 只读共享；`options.txt`/`natives` 写在工作区。
+- 离线测试身份 `WTFML-Test`，不刷新令牌、不连服务器、不下载 Java；`quickPlay.world` 只接受工作区 `saves/` 里已有的世界。
+- 拒绝 `-javaagent`、`-agentlib`、`-agentpath`、`-Xbootclasspath` 等能加载本地代码的 JVM 参数；不静默剔除。
+- 每次独立调用先审批；每个启动器窗口一次只允许一个测试启动；超时/取消/关窗用 Job Object 清理进程树；模型只拿脱敏日志引用和证据 id，原始日志留在本地。
+- 成功/失败工作区默认保留，供后续事务或人工排查；不自动删除未知目录。
+
+### 4.4.2 修复事务（Stage 5.2）
+
+- `repair.begin` 的工作区仍走 `AgentWorkspaceStore` 的 id/路径校验；源实例正在运行或安装时拒绝。一个实例同时只允许一个活动事务。
+- 事务只记 `mods/config/defaultconfigs/options` 的基线哈希和 `settings` 增量；不提交世界/存档。
+- 提交前逐个核对源文件 SHA-256 等于基线；不等于就拒绝并点名文件。原文件先备份到 `agent/transactions/<id>/backups/`，再原子替换，写后回读哈希；失败按已应用文件备份回滚。
+- 事务活动期间，不带 `workspaceId` 的 `fs.write`/`mods.setEnabled`/`settings.set` 和 `backup.restore` 拒绝，防止原件在工作区验证期间漂移。
+- 事务日志、差异和备份只在本地；模型只拿事务 id、相对路径、哈希和验证结果。提交/回滚报告不包含绝对路径。
+- 限制：复制/提交的当前实现没有独立取消；关闭启动器会等待当前后台操作；启动恢复扫描尚未接到 UI，只有 `repair.status` 能列出中断事务。
 
 ### 4.5 MCP（Stage 2A，stdio）
 
@@ -109,7 +132,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - 解析目标 host 的**全部** A/AAAA，任一落入 loopback/私网/链路本地/组播/保留/未指定（含 `::ffff:` 映射）就整条拒绝。
 - 连接**已校验的 IP**（pinned-IP）；`Host` 头与 TLS 主机名校验用原 host；重定向最多 5 跳，每跳重新解析 + 全地址校验 + pinned 连接；第一版不继承系统代理。
 - 只读文本类 Content-Type；响应 2 MB、正文 20 万字符封顶；HTML 去 script/style 后转文本；结果遮凭据、标不可信。
-- `web.search` 只支持用户自己的 SearXNG；搜索词会发给该实例，每次调用都要审批。
+- `web.search` 只支持用户自己的 SearXNG；搜索词会发给该实例，每次调用都要审批。用户点「本会话允许此来源」后，同一个 host 在这个会话内不再逐次确认；换 host、换会话、重启后都要重新确认（放行只存在内存里，按 sessionId 分）。
 - `command.diagnose` 只执行编译进程序的固定 spec，host 参数只接受域名/IP 字面量，不经过 shell；默认关闭、每次审批；Job Object 清理进程树；输出 256 KB 封顶。
 - `command.run`（任意可执行文件）未开放。
 
@@ -118,7 +141,8 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 - `AgentRedaction` 是键名词根 + 固定令牌形态匹配，不能当作通用凭据兜底：词根表之外的自造字段名要靠形态匹配命中；值少于 6 个字符的字段不遮。
 - 凭据文件识别按 dotenv 家族（`.env`、`*.env`、`*.env.*`）、证书后缀和 `credential`/`secret`/`token`/`apikey`/`api_key`/`api-key` 词根判定，文件名里不含这些词根的名字进入普通文本审批。
 - 大文本 `truncated=true` 时 artifact 只保存本次读取窗口（默认 256 KB、最大 1 MB），不是整个原文件；脱敏未命中时仍可被 `artifact.read` 分段取回。
-- 日志自动读取仍可能带出 Windows 用户名、启动参数回显、绝对路径、显卡/驱动/音频设备等硬件指纹；这些留给后续日志/诊断字段投影。
+- artifact 单会话配额 64 MB（按会话目录密文总字节）：到上限后新的 artifact 写不进去，已写内容照旧可读；删会话一并清掉。
+- 日志与崩溃报告进模型、进 artifact 前过 `AgentDiagnosticProjection::scrubLogText()`：凭据、本机绝对路径、启动参数里的账户字段、MAC、Windows 用户 SID、`HWID`/`MachineGuid`/`serial` 一类硬件标识、本机账户名都换成占位符。显卡/驱动/音频型号保留（判断驱动问题要用）；自造字段名不在规则里。
 
 ## 5. 验证入口
 
@@ -131,11 +155,12 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 | 网络错误矩阵（401/403、429、断网、流中断、重定向、TLS、代理、400 错误体） | 待人工执行 |
 | 真实文件系统竞争/杀毒软件占用 | 未覆盖 |
 | 真机高 DPI/读屏 | 未覆盖 |
-| 日志字段投影（用户名/参数/路径/硬件指纹） | 留给后续阶段 |
+| 自造字段名与显卡/音频型号的遮挡 | 只遮固定形态；型号保留作证据 |
 
-## 7. 微软登录回调
+## 7. 微软登录（设备代码流程）
 
-- 启动器先绑定本地回环，由系统分配端口，再打开浏览器。授权请求与令牌交换使用同一次绑定得到的完整回调 URI。
-- 每次授权用系统随机源分别生成 32 字节的 PKCE `code_verifier` 和 `state`。授权使用 S256，换取令牌时提交同一个 verifier。
-- 回调检查 `GET`、已配置的回调路径与本次唯一 `state`，匹配后关闭监听并处理授权结果。打开浏览器失败、超时或处理结束时清理本次状态。
+- 登录走 OAuth 2.0 设备代码流程（RFC 8628）：启动器向 `devicecode` 端点申请一组代码，用户到 `verification_uri` 输入 `user_code`，启动器按 `interval` 轮询令牌端点。启动器**不**开本机监听，也不收任何回调。
+- 授权不再使用 PKCE 和 `state`：设备代码流程没有重定向那一步，`device_code` 本身就是一次性凭据。它只在内存里活着，取消或收尾时立刻清掉，并登记进脱敏表，不进日志。
+- 轮询按服务端给的节奏走：`slow_down` 时按 RFC 8628 加 5 秒；`expires_in` 到点、`expired_token`、`bad_verification_code` 一律停手。取消之后一个请求都不再发，也不再发结果信号。
+- 整条链的失败话术在 `AuthManager` 里：拒绝授权、代码过期、账号安全拦截、账号被封、连不上服务各一句。打开验证页失败按「无法打开默认浏览器」处理。
 

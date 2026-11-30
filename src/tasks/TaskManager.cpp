@@ -201,6 +201,14 @@ bool TaskManager::pause(TaskId id) {
     return true;
 }
 
+bool TaskManager::setWaitingUser(TaskId id, bool waiting) {
+    auto *task = find(id);
+    if (!task || task->state != (waiting ? TaskState::Running : TaskState::WaitingUser)) return false;
+    task->state = waiting ? TaskState::WaitingUser : TaskState::Running;
+    touch(id, true);
+    return true;
+}
+
 bool TaskManager::queueRecovery(TaskId id) {
     auto *task = find(id);
     if (!task || !task->capabilities.canRecover ||
@@ -212,6 +220,11 @@ bool TaskManager::queueRecovery(TaskId id) {
     task->capabilities.canCancel = true;
     touch(id, true);
     return true;
+}
+
+void TaskManager::holdTerminal(TaskId id, bool hold) {
+    if (hold) m_terminalHolds.insert(id);
+    else m_terminalHolds.remove(id);
 }
 
 TaskSnapshot *TaskManager::find(TaskId id) {
@@ -252,8 +265,12 @@ void TaskManager::touch(TaskId id, bool persist) {
 /// 上游那几条路（下载批次收尾、进程结束、用户点取消）都可能在同一个状态上被触发两遍 ——
 /// 真按第二遍再记一次，"同一件事出现两行历史""进度条上的数字比总数还大"就是从这里来的。
 bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary) {
+    return finish(id, state, errorSummary, false);
+}
+
+bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary, bool keepDetail) {
     TaskSnapshot *task = find(id);
-    if (task == nullptr || isTerminalState(task->state)) {
+    if (task == nullptr || isTerminalState(task->state) || m_terminalHolds.contains(id)) {
         return false;
     }
     task->state = state;
@@ -279,7 +296,7 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
     task->capabilities.canPause = false;
     if (state == TaskState::Succeeded) {
         task->doneUnits = task->totalUnits;
-        task->detail.clear();
+        if (!keepDetail) task->detail.clear();
     }
     const TaskSnapshot finishedChild = *task;
     propagateChild(finishedChild);
@@ -310,6 +327,7 @@ void TaskManager::propagateChild(const TaskSnapshot &child) {
     }
     if (child.parentStep >= 0 && child.parentStep < owner->steps.size()) {
         TaskStep &step = owner->steps[child.parentStep];
+        step.transferPercent = child.batchTransfer && child.state == TaskState::Running ? percentOf(child) : -1;
         switch (child.state) {
         case TaskState::Succeeded:
             step.state = TaskStepState::Done;
@@ -377,6 +395,16 @@ void TaskManager::pruneFinished() {
 
 bool TaskManager::succeed(TaskId id) {
     return finish(id, TaskState::Succeeded, QString());
+}
+
+bool TaskManager::succeed(TaskId id, const QString &resultDetail) {
+    TaskSnapshot *task = find(id);
+    // 让位期间挡住收尾的那几件（m_terminalHolds）也不改详情：finish() 会拒，详情不能先被换掉。
+    if (task == nullptr || isTerminalState(task->state) || m_terminalHolds.contains(id)) {
+        return false;  // 终态只落一次：迟到的那一发连详情都不改
+    }
+    task->detail = resultDetail;
+    return finish(id, TaskState::Succeeded, QString(), /*keepDetail=*/true);
 }
 
 bool TaskManager::fail(TaskId id, const QString &errorSummary) {
@@ -465,6 +493,12 @@ bool TaskManager::setStepState(TaskId id, int index, TaskStepState state, const 
         task->doneUnits = 0;
         task->totalUnits = 0;
     }
+    if (task->steps.at(index).state == TaskStepState::Running && state != TaskStepState::Running &&
+        task->batchTransfer) {
+        task->batchTransfer = false;
+        task->doneUnits = task->totalUnits = task->bytesDone = task->bytesTotal = 0;
+    }
+    if (state != TaskStepState::Running) task->steps[index].transferPercent = -1;
     task->steps[index].state = state;
     task->steps[index].note = note;
     touch(id, /*persist=*/false);
@@ -497,6 +531,28 @@ bool TaskManager::setBytes(TaskId id, qint64 bytesDone, qint64 bytesTotal) {
     }
     task->bytesDone = bytesDone;
     task->bytesTotal = bytesTotal;
+    const TaskSnapshot mirrored = *task;
+    propagateChild(mirrored);
+    touch(id, /*persist=*/false);
+    return true;
+}
+
+bool TaskManager::setBatchTransfer(TaskId id, int done, int total, qint64 bytesDone, qint64 bytesTotal) {
+    TaskSnapshot *task = find(id);
+    if (task == nullptr || !isActiveState(task->state)) return false;
+    const qint64 doneUnits = bytesTotal > 0 ? bytesDone : done;
+    const qint64 totalUnits = bytesTotal > 0 ? bytesTotal : total;
+    if (task->batchTransfer && task->doneUnits == doneUnits && task->totalUnits == totalUnits &&
+        task->bytesDone == bytesDone && task->bytesTotal == bytesTotal) return false;
+    task->batchTransfer = true;
+    task->doneUnits = doneUnits;
+    task->totalUnits = totalUnits;
+    task->bytesDone = bytesDone;
+    task->bytesTotal = bytesTotal;
+    const int percent = percentOf(*task);
+    for (TaskStep &step : task->steps) {
+        if (step.state == TaskStepState::Running) step.transferPercent = percent;
+    }
     const TaskSnapshot mirrored = *task;
     propagateChild(mirrored);
     touch(id, /*persist=*/false);

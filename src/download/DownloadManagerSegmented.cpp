@@ -42,6 +42,15 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     const QString targetUrl =
         effectiveDownloadUrl(job.url, job.officialUrl, mirrorDemotedFor(job.host));
     const bool rerouted = (targetUrl != job.url);
+    QString probeUrl = targetUrl;
+    if (job.resourceRoute && targetUrl == job.resourceRoute->originalUrl) {
+        // ForgeCDN 的入口可能拒绝 Range，文件节点本身仍能分段。
+        const auto &alternates = job.resourceRoute->remainingUrls;
+        const QString direct = alternates.isEmpty() ? QString() : alternates.last();
+        if (QUrl(direct).host() == QLatin1String("mediafilez.forgecdn.net")) {
+            probeUrl = direct;
+        }
+    }
 
     auto *task = new ResumableDownload(this, m_networkFactory);
     task->setCommitGuard(checkpointGuard(job.destinationPath));
@@ -57,13 +66,20 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     record.expectedSize = job.expectedSize;
     // 已经因为镜像降级改道到官方了，"退回官方"这条退路就用掉了（和 startDownload 同源）。
     record.officialUrl = rerouted ? QString() : job.officialUrl;
-    // 分段途中合计速率持续太慢时，协调器会拿这条退路取一段样本比一比（快得多就整条
-    // 换过去）。口径与 record.officialUrl 一致：没有退路的作业不设，比较不会发生。
-    task->setFallbackUrl(QUrl(record.officialUrl));
+    // 分段速率持续偏低时，协调器用下一下载源的样本比较速率。
+    task->setFallbackUrl(QUrl(job.resourceRoute ? job.resourceRoute->remainingUrls.value(0) : record.officialUrl));
     record.host = QUrl(targetUrl).host();
     record.officialRetried = job.officialRetried;
     record.plainRetried = job.plainRetried;
     record.generation = m_batchGeneration;
+    record.resourceRoute = job.resourceRoute;
+    if (job.resourceRoute) {
+        task->setDeferFallbacks(true);
+        connect(task, &ResumableDownload::probeSourceContacted, this,
+                [route = job.resourceRoute](const QString &host, bool newAttempt) {
+                    route->noteHost(host, newAttempt);
+                });
+    }
     // 先登记、先连信号，再 start()：start() 在本地准备失败时会**同步**发 finished，
     // 晚一步就会漏掉那一次失败（那条作业会永远占着名额）。
     m_segmentJobs.insert(task, record);
@@ -77,6 +93,7 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     connect(task, &ResumableDownload::progress, this, [this, task](qint64 done, qint64 total) {
         const auto it = m_segmentJobs.constFind(task);
         if (it == m_segmentJobs.constEnd() || it->generation != m_batchGeneration) return;
+        updateBatchFileBytes(it->destinationPath, done, total);
         emit downloadProgress(QFileInfo(it->destinationPath).fileName(), done, total);
         emitBatchProgress(it->destinationPath);
     });
@@ -88,7 +105,7 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
     if (DownloadDiag::enabled()) {
         DownloadDiag::line(QStringLiteral("segment start gen=%1 url=%2 dest=%3 sha1=%4 size=%5 parts=%6 official=%7")
                                .arg(m_batchGeneration)
-                               .arg(DownloadDiag::safeUrl(targetUrl),
+                               .arg(DownloadDiag::safeUrl(probeUrl),
                                     QDir::toNativeSeparators(job.destinationPath),
                                     job.expectedSha1.isEmpty() ? QStringLiteral("-")
                                                                : job.expectedSha1)
@@ -101,7 +118,7 @@ void DownloadManager::startSegmentedDownload(const PendingJob &job) {
 
     // ResumableDownload 要求绝对路径；记录里仍保留调用方原来那条（信号/失败清单用它）。
     m_startingSegment = true;
-    task->start(QUrl(targetUrl), QFileInfo(job.destinationPath).absoluteFilePath(),
+    task->start(QUrl(probeUrl), QFileInfo(job.destinationPath).absoluteFilePath(),
                 job.expectedSha1, job.expectedSize, m_allowOverwrite,
                 m_rangeCacheRoot.isEmpty() ? DownloadCache::root() : m_rangeCacheRoot);
     m_startingSegment = false;
@@ -139,9 +156,8 @@ void DownloadManager::finishSegmentedJob(ResumableDownload *task, bool success,
         // 上一批的残留：文件本身照旧落盘，但计数 / 进度 / 完成信号一个字都不碰。
     } else if (success) {
         emit downloadFinished(fileName, true, QString());
-    } else if (!task->networkAttempted() && !record.plainRetried) {
-        // 本地准备失败（路径无效、缓存目录不可写、同一下载的缓存被占用）：这不是源站
-        // 失败，改走普通下载，别把本来能下成的文件判死。
+    } else if ((!task->networkAttempted() || task->singleDownloadNeeded()) && !record.plainRetried) {
+        // 本地准备失败或源站不支持安全分段时，仍从原入口发完整 GET。
         PendingJob retry;
         retry.url = record.url;
         retry.destinationPath = record.destinationPath;
@@ -152,6 +168,14 @@ void DownloadManager::finishSegmentedJob(ResumableDownload *task, bool success,
         retry.segmented = false;
         retry.officialRetried = record.officialRetried;
         retry.plainRetried = true;
+        retry.resourceRoute = record.resourceRoute;
+        requeueDownloadJob(retry);
+        requeued = true;
+    } else if (record.resourceRoute && !record.resourceRoute->remainingUrls.isEmpty()) {
+        const QString url = record.resourceRoute->remainingUrls.takeFirst();
+        PendingJob retry{url, record.destinationPath, record.expectedSha1, record.expectedSize,
+                         {}, QUrl(url).host()};
+        retry.resourceRoute = record.resourceRoute;
         requeueDownloadJob(retry);
         requeued = true;
     } else if (!record.officialUrl.isEmpty() && !record.officialRetried) {
@@ -179,12 +203,17 @@ void DownloadManager::finishSegmentedJob(ResumableDownload *task, bool success,
         failed.expectedSha1 = record.expectedSha1;
         failed.expectedSize = record.expectedSize;
         failed.officialUrl = record.officialUrl;
+        failed.reason = error.isEmpty()
+            ? QCoreApplication::translate("DownloadManagerSegmented", "分段下载失败") : error;
+        if (record.resourceRoute) {
+            failed.url = record.resourceRoute->originalUrl;
+            failed.reason = record.resourceRoute->failureReason(failed.reason);
+        }
         m_failedJobInfos.append(failed);
         if (!record.destinationPath.isEmpty() && !m_failedPaths.contains(record.destinationPath)) {
             m_failedPaths << record.destinationPath;
         }
-        emit downloadFinished(fileName, false,
-                              error.isEmpty() ? QCoreApplication::translate("DownloadManagerSegmented", "分段下载失败") : error);
+        emit downloadFinished(fileName, false, failed.reason);
     }
 
     if (DownloadDiag::enabled()) {
@@ -198,6 +227,7 @@ void DownloadManager::finishSegmentedJob(ResumableDownload *task, bool success,
     }
 
     task->deleteLater();
+    if (!stale) updateBatchFileBytes(record.destinationPath, success ? record.expectedSize : 0);
     if (!stale && !requeued) {
         // 和 onDownloadReplyFinished 的收尾一致：done 是"已结账"，失败也含在内。
         m_doneJobs++;

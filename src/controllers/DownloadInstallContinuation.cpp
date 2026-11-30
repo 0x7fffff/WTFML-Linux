@@ -10,12 +10,22 @@
 #include "controllers/PresetController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/ImportController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include <QJsonArray>
+#include <QTimer>
 
 QJsonObject MainWindow::snapshotDownloadContinuation() const {
     if (m_serverInstall && m_serverInstall->ownsDownloadBatch()) return m_serverInstall->downloadContinuation();
+    const auto pending = m_pendingModpackImports.constFind(m_downloadTaskLedger->resourceLabel());
+    if (pending != m_pendingModpackImports.cend() && pending->taskId == m_downloadTaskLedger->task()) {
+        return {{"kind", "modpack"}, {"root", pending->gameRoot}, {"instance", pending->instanceName},
+                {"archive", QFileInfo(pending->path).absoluteFilePath()}, {"coverCacheId", pending->coverCacheId},
+                {"packTitle", pending->packTitle}};
+    }
     auto intent = m_versionManager->downloadContinuation();
-    if (intent.isEmpty()) return {};
+    if (intent.isEmpty() || intent.value("kind") == "modpack") return intent;
     QJsonArray presets;
     for (const auto &choice : m_downloadCompletion->presets()) presets.append(QJsonObject{{"id", choice.first}, {"force", choice.second}});
     QJsonObject fingerprints;
@@ -50,12 +60,40 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
         m_versionManager->isModpackImporting() || m_versionManager->isNamedInstanceInstalling() ||
         QDir::cleanPath(intent.value("root").toString()) != QDir::cleanPath(AppPaths::minecraftDir()) ||
         !InstanceFiles::validateDirName(instance).isEmpty()) return false;
+    if (kind == "modpack") {
+        const QString archive = intent.value("archive").toString();
+        const QFileInfo info(archive);
+        if (!DownloadCheckpoint::safePath(archive) || !info.isFile()) return false;
+        if (intent.contains("archiveSize") &&
+            (QString::number(info.size()) != intent.value("archiveSize").toString() ||
+             QString::number(info.lastModified().toMSecsSinceEpoch()) != intent.value("archiveModifiedMs").toString())) return false;
+        if (intent.contains("importMarker") && DownloadCheckpoint::fingerprint(InstanceFiles::importMarkerPath(instance)) !=
+            intent.value("importMarker").toObject()) return false;
+        auto steps = MainWindowViewData::modpackOneClickSteps();
+        steps[0].state = Tasks::TaskStepState::Done;
+        steps[1].state = Tasks::TaskStepState::Running;
+        m_activityCenter->tasks()->setSteps(id, steps);
+        beginFolderSwitchHold();
+        const QString coverCacheId = intent.value("coverCacheId").toString();
+        const QString packTitle = intent.value("packTitle").toString();
+        QTimer::singleShot(0, this, [this, archive, instance, id, coverCacheId, packTitle] {
+            m_importController->importModpackOneClick(archive, instance, id, /*allowRename=*/false, coverCacheId,
+                                                      packTitle);
+            endFolderSwitchHold();
+        });
+        return true;
+    }
     if (kind != "repair" && kind != "named-vanilla" && kind != "named-loader") return false;
     if (kind != "repair" && !InstanceFiles::validateDirName(game).isEmpty()) return false;
     if (!targetsVerified && !Presets::unchangedInitializationContinuation(intent)) return false;
     const int loader = intent.value("loader").toInt(-1);
     if (kind == "named-loader" && (loader < 0 || loader > int(VersionManager::LoaderKind::Quilt) ||
         !VersionManager::loaderInstallSupported(VersionManager::LoaderKind(loader)))) return false;
+
+    // 附带文件（如 Fabric API）：恢复记录是盘上的文件，读回来的每一条都重新过一遍闸口。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (kind != "repair" &&
+        !VersionManager::instanceFilesFromJson(intent.value("instanceFiles").toArray(), &instanceFiles)) return false;
 
     QList<QPair<QString, bool>> presets;
     for (const auto &value : intent.value("presets").toArray()) {
@@ -72,8 +110,8 @@ bool MainWindow::continueDownloadInstallation(Tasks::TaskId id, const QJsonObjec
     setDownloadUiBusy(true);
     m_downloadTaskLedger->resetProgressThrottle();
     if (kind == "repair") m_versionManager->repairVersionFiles(instance);
-    else if (kind == "named-vanilla") m_versionManager->installNamedVanilla(instance, game);
+    else if (kind == "named-vanilla") m_versionManager->installNamedVanilla(instance, game, instanceFiles);
     else m_versionManager->installNamedLoader(instance, game, VersionManager::LoaderKind(loader),
-        intent.value("loaderVersion").toString(), intent.value("java").toString());
+        intent.value("loaderVersion").toString(), intent.value("java").toString(), instanceFiles);
     return true;
 }

@@ -2,15 +2,23 @@
 #include <QCoreApplication>
 
 #include <QDir>
+#include <QComboBox>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
+#include <QScrollArea>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <algorithm>
 
 #include "MainWindow.hpp"
 #include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourcePageController.hpp"
 #include "download/ModDependencies.hpp"
@@ -22,9 +30,27 @@
 #include "tasks/TaskManager.hpp"
 #include "InlineMessage.hpp"
 #include "MainWindowUI.hpp"
+#include "OverlayHost.hpp"
 #include "util/AppPaths.hpp"
 
 using MainWindowViewData::loaderGroupKey;
+
+struct ResourceInstallController::QueuedDownload {
+    QString destinationDir;
+    QString instanceId;
+    QString label;
+    QList<VersionManager::ResourceFile> files;
+    InstallTarget target;
+    QString gameRoot;
+    // 整合包一键安装那一单（modpackPath 空 = 普通资源）。
+    QString modpackPath;
+    QString confirmedName;
+    QString projectIconId;
+    QString displayTitle;
+    int dependencyCount = 0;
+    QString dependencyDir;
+    bool dependenciesOnly = false;  // 只补前置：提示换一句
+};
 
 ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
 
@@ -69,7 +95,7 @@ ResourceInstallController::selectTarget(ResourceCatalog::Kind kind,
     const QString defaultDir = instanceDir.isEmpty() ? AppPaths::minecraftDir()
                                                      : QDir(instanceDir).filePath(folder);
     const QString chosen = QFileDialog::getExistingDirectory(
-        &owner, MainWindow::tr("下载到哪个文件夹"), defaultDir);
+        &owner, MainWindow::tr("目标文件夹"), defaultDir);
     if (chosen.isEmpty()) {
         return std::nullopt;
     }
@@ -92,7 +118,7 @@ bool ResourceInstallController::targetStillAvailable(const InstallTarget &target
 
 void ResourceInstallController::install(ResourceCatalog::Kind kind, QString displayTitle,
                                         ResourceCatalog::VersionEntry version,
-                                        ResourceCatalog::Source source) {
+                                        ResourceCatalog::Source source, const QString &projectIconId) {
     if (m_installing || m_check.active) {
         return;
     }
@@ -132,7 +158,70 @@ void ResourceInstallController::install(ResourceCatalog::Kind kind, QString disp
         // 设置里关着 / 不知道装进哪个实例 / 光影已经能用 / 没有缺的：交给下面那一句，
         // 它的判断和话术一个字都不变（关掉 = 只下他点的那一版）。
     }
-    installNow(kind, displayTitle, version, {}, *destination);
+    installNow(kind, displayTitle, version, {}, *destination, projectIconId);
+}
+
+void ResourceInstallController::checkMissingDependenciesForUpdates(
+    const QString &instanceId, const QList<SourceModUpdates> &updatesBySource,
+    const QSet<QString> &extraInstalledKeys) {
+    if (instanceId.isEmpty() || updatesBySource.isEmpty()) {
+        return;
+    }
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    const InstallTarget destination{
+        QDir(instanceDir).filePath(QStringLiteral("mods")),
+        instanceId,
+        instanceDir,
+    };
+    if (!targetStillAvailable(destination)) {
+        return;
+    }
+
+    bool installedKnown = false;
+    QSet<QString> installed = m_owner.installedModKeys(instanceId, &installedKnown);
+    installed.unite(extraInstalledKeys);
+
+    QList<PendingUpdateDepCheck> queued;
+    for (const SourceModUpdates &batch : updatesBySource) {
+        if (batch.pairs.isEmpty()) {
+            continue;
+        }
+        const ModDependencies::Target target = m_owner.dependencyTargetFor(instanceId, batch.source);
+        const QList<ModDependencies::Lookup> missing =
+            ModDependencies::missingNewRequiredDependencies(batch.pairs, installed, target);
+        if (!missing.isEmpty()) {
+            queued.append({destination, target, missing, installedKnown});
+        }
+    }
+    if (queued.isEmpty()) {
+        m_owner.appendLog(MainWindow::tr("本次更新的模组未发现缺失的新增必装前置。"));
+        return;
+    }
+
+    m_pendingUpdateChecks.append(queued);
+    if (!m_installing && !m_check.active) {
+        drainPendingUpdateChecks();
+    }
+}
+
+void ResourceInstallController::onDependencyDownloadFinished() {
+    if (!m_pendingUpdateChecks.isEmpty() && !m_installing && !m_check.active) {
+        QTimer::singleShot(0, this, [this] { drainPendingUpdateChecks(); });
+    }
+}
+
+void ResourceInstallController::drainPendingUpdateChecks() {
+    if (m_installing || m_check.active || m_pendingUpdateChecks.isEmpty()) {
+        return;
+    }
+    const PendingUpdateDepCheck next = m_pendingUpdateChecks.takeFirst();
+    if (!targetStillAvailable(next.destination)) {
+        drainPendingUpdateChecks();
+        return;
+    }
+    startDependencyCheck(ResourceCatalog::Kind::Mod, QString(), ResourceCatalog::VersionEntry{},
+                         next.destination, next.target, next.missing, next.installedKnown,
+                         /*dependenciesOnly=*/true);
 }
 
 void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
@@ -141,10 +230,12 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
                                                      const InstallTarget &destination,
                                                      const ModDependencies::Target &target,
                                                      const QList<ModDependencies::Lookup> &missing,
-                                                     bool installedKnown) {
+                                                     bool installedKnown,
+                                                     bool dependenciesOnly) {
     MainWindow &owner = m_owner;
     m_check = DependencyCheck{};
     m_check.active = true;
+    m_check.dependenciesOnly = dependenciesOnly;
     m_check.kind = kind;
     m_check.title = displayTitle;
     m_check.version = version;
@@ -181,7 +272,7 @@ void ResourceInstallController::onProjectsFinished(const QString &requestKey,
     // 名字取不到**不算错**：那一条退成项目号显示（见 ModDependencies::buildPlan 那段），
     // 而"没有名字"挡不住"要不要一起下"这个决定。所以这里只记一句日志。
     if (!problem.isEmpty()) {
-        owner.appendLog(MainWindow::tr("前置模组的名字没取到：%1").arg(problem));
+        owner.appendLog(MainWindow::tr("未获取到前置模组的名称：%1").arg(problem));
     }
     // 名字进**会话级**那个缓存（详情页那一行读的是同一份）。取不到名字的那几条**不写**：
     // 写一个空串进去等于把"还没问过"说成"问过了、它没名字"。
@@ -225,7 +316,22 @@ void ResourceInstallController::onVersionsFinished(
     // 失败时**不往 answers 里放空表**：`buildPlan` 那边"钥匙缺席"和"回来了但是空的"
     // 是两句不同的话（"没问到"和"它就是没有版本"）—— 放空表等于把前者说成后者。
     if (problem.isEmpty()) {
-        m_check.answers.insert(requestKey, versions);
+        auto compatible = versions;
+        const auto &target = m_check.target;
+        const QString loader = ResourceCatalog::loaderRequestValue(target.loader, target.source);
+        compatible.removeIf([&](const ResourceCatalog::VersionEntry &entry) {
+            if (!target.gameVersion.isEmpty() && !entry.gameVersions.isEmpty() &&
+                !entry.gameVersions.contains(target.gameVersion)) {
+                return true;
+            }
+            return !loader.isEmpty() && !entry.loaders.isEmpty() &&
+                   std::none_of(entry.loaders.cbegin(), entry.loaders.cend(), [&](const QString &name) {
+                       return ResourceCatalog::loaderRequestValue(name, target.source) == loader;
+                   });
+        });
+        m_check.answers.insert(requestKey, std::move(compatible));
+    } else {
+        m_owner.appendLog(MainWindow::tr("未获取到前置版本列表：%1").arg(problem));
     }
     if (m_check.pendingKeys.isEmpty()) {
         finishDependencyCheck();
@@ -234,14 +340,14 @@ void ResourceInstallController::onVersionsFinished(
 
 void ResourceInstallController::finishDependencyCheck() {
     MainWindow &owner = m_owner;
-    const QScopedValueRollback installing(m_installing, true);
     DependencyCheck check = std::move(m_check);
     m_check.active = false;
     if (!targetStillAvailable(check.destination)) {
+        if (check.dependenciesOnly) {
+            drainPendingUpdateChecks();
+        }
         return;
     }
-
-    const bool installedKnown = check.installedKnown;
 
     // 名字从会话缓存里查（详情页那一行读的是同一份）。缺的那几条**退成项目号**——
     // 列出来总比"有 2 个前置没找到"强（见 ModDependencies::buildPlan 那段），
@@ -266,21 +372,59 @@ void ResourceInstallController::finishDependencyCheck() {
     }
 
     const QString note = ModDependencies::unresolvedNoteText(plan.unresolved);
+    if (check.dependenciesOnly) {
+        if (plan.downloads.isEmpty()) {
+            if (!note.isEmpty()) {
+                InlineMessage::information(owner.m_ui->overlay(),
+                                           ModDependencies::dependencyPromptTitle(), note);
+            }
+            QTimer::singleShot(0, this, [this] { drainPendingUpdateChecks(); });
+            return;
+        }
+        QStringList resolvedLabels;
+        resolvedLabels.reserve(plan.downloads.size());
+        for (const ModDependencies::Resolved &resolved : plan.downloads) {
+            const QString ver = resolved.version.versionNumber.isEmpty()
+                                    ? resolved.file.filename
+                                    : resolved.version.versionNumber;
+            resolvedLabels.append(ver.isEmpty() ? resolved.title
+                                                : QStringLiteral("%1 %2").arg(resolved.title, ver));
+        }
+        owner.appendLog(MainWindow::tr("正在自动补全 %1 个新增必装前置：%2。")
+                            .arg(plan.downloads.size())
+                            .arg(resolvedLabels.join(MainWindow::tr("、"))));
+        const bool started = installDependenciesNow(plan.downloads, check.destination);
+        if (!note.isEmpty()) {
+            InlineMessage::information(owner.m_ui->overlay(),
+                                       ModDependencies::dependencyPromptTitle(), note);
+        }
+        if (!started) {
+            QTimer::singleShot(0, this, [this] { drainPendingUpdateChecks(); });
+        }
+        return;
+    }
+    presentDependencyPlan(std::move(check), std::move(plan), std::move(names), std::move(note));
+}
+
+void ResourceInstallController::presentDependencyPlan(DependencyCheck check,
+                                                      ModDependencies::Plan plan,
+                                                      QStringList names, QString note) {
+    MainWindow &owner = m_owner;
+    const QScopedValueRollback installing(m_installing, true);
+    if (!targetStillAvailable(check.destination)) {
+        return;
+    }
+
+    const bool installedKnown = check.installedKnown;
     QList<ModDependencies::Resolved> extras;
     if (plan.downloads.isEmpty()) {
-        // 一条都没解开：**照样把这个模组装上**，但得如实说一句"前置一条都没找到"。
-        // 不说的话，用户点完下载看到的就是"下好了"，而进游戏那一下就崩。
-        //
-        // NOTE: 这一档走 `ask()` 而不是 `warning()`：只有 `ask()` 带得了那行**灰字**
-        // （那行灰字写的是"可以在设置里关掉"）。一颗「知道了」按下去就走。
-        QString text = ModDependencies::dependencyPromptText(check.kind, names);
-        if (!note.isEmpty()) {
-            text += QStringLiteral("\n\n") + note;
+        const int choice = InlineMessage::ask(
+            owner.m_ui->overlay(), MessageKind::Warning, ModDependencies::dependencyPromptTitle(), note,
+            {MainWindow::tr("取消"), ModDependencies::dependencyOnlyThisButtonText()}, 0, -1, false,
+            ModDependencies::dependencyPromptNoteText());
+        if (choice != 1) {
+            return;
         }
-        InlineMessage::ask(owner.m_ui->overlay(), MessageKind::Warning,
-                           ModDependencies::dependencyPromptTitle(), text,
-                           {MainWindow::tr("知道了")}, 0, -1, false,
-                           ModDependencies::dependencyPromptNoteText());
     } else {
         QString text = installedKnown
                            ? ModDependencies::dependencyPromptText(check.kind, names)
@@ -288,27 +432,106 @@ void ResourceInstallController::finishDependencyCheck() {
         if (!note.isEmpty()) {
             text += QStringLiteral("\n\n") + note;
         }
-        // 两颗按钮：左「只下这个」（**默认那颗** —— 误按回车不该替用户多做一件事），
-        // 右「一起下载」。
-        // NOTE: 必须用 `ask()`：`question()` 带不了那行灰字（没有 note 这一格）。
-        const int choice = InlineMessage::ask(
-            owner.m_ui->overlay(), MessageKind::Question,
-            ModDependencies::dependencyPromptTitle(), text,
-            {ModDependencies::dependencyOnlyThisButtonText(),
-             ModDependencies::dependencyAllButtonText()},
-            0, -1, false, ModDependencies::dependencyPromptNoteText());
-        if (choice == 1) {
-            extras = plan.downloads;
+        InlineMessageBox prompt(MessageKind::Question, ModDependencies::dependencyPromptTitle(), text,
+                                {ModDependencies::dependencyOnlyThisButtonText(),
+                                 plan.unresolved.isEmpty() ? ModDependencies::dependencyAllButtonText()
+                                                           : MainWindow::tr("下载可用前置")},
+                                0, -1);
+        prompt.setNote(ModDependencies::dependencyPromptNoteText());
+        auto *scroll = new QScrollArea(&prompt);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        auto *form = new QWidget(scroll);
+        auto *rows = new QFormLayout(form);
+        rows->setContentsMargins(0, 0, 0, 0);
+        QList<QComboBox *> selectors;
+        for (const auto &resolved : plan.downloads) {
+            const auto &versions = plan.choices[resolved.dependency.projectId];
+            auto *selector = new QComboBox(form);
+            selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            selector->setMinimumContentsLength(12);
+            for (const auto &option : versions) {
+                const auto &version = option.version;
+                const QString label = version.versionNumber.isEmpty() ? version.name : version.versionNumber;
+                selector->addItem(label.isEmpty() ? option.file.filename : label);
+                selector->setItemData(selector->count() - 1, option.file.filename, Qt::ToolTipRole);
+            }
+            selector->setEnabled(versions.size() > 1);
+            rows->addRow(resolved.title, selector);
+            selectors.append(selector);
+        }
+        scroll->setWidget(form);
+        scroll->setFixedHeight(qMin(form->sizeHint().height() + 4, 170));
+        prompt.setContent(scroll);
+        owner.m_ui->overlay()->execPrompt(&prompt);
+        if (prompt.clickedIndex() < 0) {
+            return;
+        }
+        if (prompt.clickedIndex() == 1) {
+            for (qsizetype i = 0; i < selectors.size(); ++i) {
+                const auto &resolved = plan.downloads.at(i);
+                extras.append(plan.choices[resolved.dependency.projectId].at(selectors.at(i)->currentIndex()));
+            }
         }
     }
 
     installNow(check.kind, check.title, check.version, extras, check.destination);
 }
 
+bool ResourceInstallController::installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
+                                                       const InstallTarget &target) {
+    MainWindow &owner = m_owner;
+    if (extras.isEmpty() || !targetStillAvailable(target)) {
+        return false;
+    }
+    const QString &instanceId = target.instanceId;
+    const QString dependencyDir = QDir(target.instanceDirectory).filePath(QStringLiteral("mods"));
+    QList<VersionManager::ResourceFile> files;
+    files.reserve(extras.size());
+    for (const ModDependencies::Resolved &extra : extras) {
+        if (extra.file.url.isEmpty() || extra.file.filename.isEmpty()) {
+            continue;
+        }
+        const QString fileNameProblem = InstanceFiles::validateFileName(extra.file.filename);
+        if (!fileNameProblem.isEmpty()) {
+            InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("下载失败"),
+                                   MainWindow::tr("版本文件名无效，已取消下载（%1）：%2")
+                                       .arg(extra.file.filename, fileNameProblem));
+            return false;
+        }
+        VersionManager::ResourceFile extraFile;
+        extraFile.url = extra.file.url;
+        extraFile.filename = extra.file.filename;
+        extraFile.sha1 = extra.file.sha1;
+        extraFile.size = extra.file.size;
+        extraFile.dir = dependencyDir;
+        files.append(extraFile);
+    }
+    if (files.isEmpty()) {
+        return false;
+    }
+
+    const QString label = MainWindow::tr("补全「%1」的 %2 个前置模组")
+                              .arg(owner.instanceDisplayName(instanceId))
+                              .arg(files.size());
+    // 共享下载器忙时不再拒绝，而是排进任务队列（#355）。
+    QueuedDownload request;
+    request.destinationDir = dependencyDir;
+    request.instanceId = instanceId;
+    request.label = label;
+    request.files = files;
+    request.target = target;
+    request.gameRoot = AppPaths::minecraftDir();
+    request.dependencyCount = static_cast<int>(files.size());
+    request.dependencyDir = dependencyDir;
+    request.dependenciesOnly = true;
+    return enqueueDownload(Tasks::TaskKind::Download, label, instanceId, {}, std::move(request));
+}
+
 void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QString &displayTitle,
                                           const ResourceCatalog::VersionEntry &version,
                                           const QList<ModDependencies::Resolved> &extras,
-                                          const InstallTarget &target) {
+                                          const InstallTarget &target, const QString &projectIconId) {
     MainWindow &owner = m_owner;
     const bool isModpack = kind == ResourceCatalog::Kind::Modpack;
     const QString &instanceId = target.instanceId;
@@ -326,7 +549,7 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
         // 用户会当成启动器坏了，然后一遍遍重试 —— 那句话在那儿就写好了，用它。
         const QString note = file == nullptr ? QString() : file->unavailableNote;
         InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("下载失败"),
-                               note.isEmpty() ? MainWindow::tr("这一版没有可下载的文件。") : note);
+                               note.isEmpty() ? MainWindow::tr("此版本无可下载的文件。") : note);
         return;
     }
 
@@ -426,48 +649,33 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     // 不另编一套命名。
     const QString modpackPath =
         isModpack ? destinationDir + QLatin1Char('/') + file->filename : QString();
-    owner.appendLog(
-        MainWindow::tr("正在下载 %1（%2）。").arg(label, QDir::toNativeSeparators(destinationDir)));
-    if (!extras.isEmpty() && !dependencyDir.isEmpty()) {
-        // 主文件去的目录和前置去的目录**不是同一个**，日志上要说清 —— 不然用户看到
-        // shaderpacks/ 里多了一个 zip、mods/ 里多了一个 jar，会以为是两回事。
-        owner.appendLog(MainWindow::tr("%1 个前置按模组装进 %2。")
-                            .arg(extras.size())
-                            .arg(QDir::toNativeSeparators(dependencyDir)));
-    }
     // instanceId 传空的有两路：整合包下到缓存里（盘上没有任何实例在被写），以及用户
     // 自己挑了实例之外的目录那一路 —— 两路都不该锁住谁（见上面算落点那一段）。
     //
-    // 这一批也要在任务中心里**看得见**（状态、进度、取消、失败后的重试）——
-    // 不记任务的话，下几百 MB 的整合包时底栏那格一直空着，失败之后也没有任何地方
-    // 能点「重试」（失败清单是有的，可没有一行任务认领它）。
-    //
-    // 号必须在 `downloadResourceFiles()` **之前**建：所有文件盘上都已经有的时候，那一批
-    // 会**同步**收尾（当场发 `resourceDownloadFinished`），先建号才认领得到那一条终态。
-    // 反过来，"忙"的那几种拒绝也会同步发一条失败终态 —— 所以先自己把忙态问一遍，
-    // 被拒的白问不该在账本上留一行红字（判据和 updateInstanceFiles() 那道闸同一个）。
-    //
-    // `m_downloadInFlight` 必须一起问。版本安装取 version.json 的那
-    // 一段是元数据作业（不计进 `isDownloading()`），而那一趟的号已经在
-    // `DownloadTaskLedgerController::task()` 里了 —— 只问下面那几个谓词的话，这一句会放行，
-    // 紧接着 `setTask(beginTask(...))` 把安装那一件顶掉：安装收尾时收的是**这一单**，
-    // 它自己永远停在"进行中"（而且下载器那边还会以"已有下载任务"拒掉安装）。
-    const auto isBatchBusy = [&owner]() {
-        return owner.m_downloadInFlight || owner.m_versionManager->isDownloading()
-               || owner.m_versionManager->isLoaderInstalling()
-               || owner.m_versionManager->isModpackImporting()
-               || owner.m_versionManager->isNamedInstanceInstalling()
-               || (owner.m_serverInstall != nullptr && owner.m_serverInstall->ownsDownloadBatch());
-    };
-    if (isBatchBusy()) {
-        InlineMessage::information(
-            owner.m_ui->overlay(), MainWindow::tr("暂时无法操作"),
-            MainWindow::tr("已有下载或安装任务正在进行，请结束后再下载这个。"));
-        return;
-    }
-
+    // 共享下载器忙时不再弹「暂时无法操作」，而是排进任务队列（#355）。交互（加载器、
+    // 实例名、续装提示）全在这里、入队之前问完；排到它时只静默复核，不弹框。
     QString confirmedName;
     if (isModpack) {
+        auto *imports = owner.m_importController;
+        if (imports->importFlowActive()) {
+            InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("当前正忙"),
+                MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。"));
+            return;
+        }
+        const QPointer<ResourceInstallController> guard(this);
+        if (imports->queueImportPrompt(Tasks::invalidTaskId(),
+                [guard, kind, displayTitle, version, extras, target, projectIconId] {
+                    if (guard) guard->installNow(kind, displayTitle, version, extras, target, projectIconId);
+                })) return;
+        // 同一个整合包 label 只能有一单（`m_pendingModpackImports` 按 label 记）。
+        const QString labelClash = owner.m_downloadQueue->reservationProblem(QString(), label);
+        if (!labelClash.isEmpty()) {
+            InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), labelClash);
+            return;
+        }
+        const QScopedValueRollback naming(imports->m_importFlow, true);
+        owner.beginFolderSwitchHold();
+        const auto releaseFolder = qScopeGuard([&owner] { owner.endFolderSwitchHold(); });
         const QString titleCopy = displayTitle;
         const ModpackImport::OneClickInstanceName suggested =
             ModpackImport::suggestOneClickInstanceName(titleCopy);
@@ -494,23 +702,144 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
             // 下载前尚未拿到压缩包清单指纹，传空指纹放行未完成导入以便后续续装或分流。
             if (InstanceFiles::checkImportTargetName(confirmedName, &problem, QString())
                 != InstanceFiles::ImportNameVerdict::Taken) {
-                break;
+                // 排队中、运行中的任务将新建的实例名也算占用。
+                problem = owner.m_downloadQueue->reservationProblem(confirmedName);
+                if (problem.isEmpty()) break;
             }
-            InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("换个名字"), problem);
-        }
-        if (isBatchBusy()) {
-            InlineMessage::information(
-                owner.m_ui->overlay(), MainWindow::tr("暂时无法操作"),
-                MainWindow::tr("已有下载或安装任务正在进行，请结束后再下载这个。"));
-            return;
+            InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("更换名称"), problem);
         }
     }
 
-    const Tasks::TaskId task =
-        isModpack ? owner.beginTask(Tasks::TaskKind::Import,
-                                    MainWindow::tr("安装整合包 %1").arg(confirmedName),
-                                    confirmedName, MainWindowViewData::modpackOneClickSteps())
-                  : owner.beginTask(Tasks::TaskKind::Download, label);
+    QueuedDownload request;
+    request.destinationDir = destinationDir;
+    request.instanceId = instanceId;
+    request.label = label;
+    request.files = files;
+    request.target = target;
+    request.gameRoot = AppPaths::minecraftDir();
+    request.modpackPath = modpackPath;
+    request.confirmedName = confirmedName;
+    request.projectIconId = projectIconId;
+    request.displayTitle = displayTitle;
+    request.dependencyCount = static_cast<int>(extras.size());
+    request.dependencyDir = dependencyDir;
+    if (isModpack) {
+        enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(confirmedName),
+                        confirmedName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
+    } else {
+        enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+    }
+}
+
+bool ResourceInstallController::installDependenciesForTest(const QString &instanceId,
+                                                          const QList<ModDependencies::Resolved> &extras) {
+    const QString directory = AppPaths::versionDir(instanceId);
+    return installDependenciesNow(extras, InstallTarget{directory, instanceId, directory});
+}
+
+bool ResourceInstallController::enqueueFilesForTest(const QString &directory, const QString &label,
+                                                    const QList<VersionManager::ResourceFile> &files,
+                                                    const QString &modpackName) {
+    QueuedDownload request;
+    request.destinationDir = directory;
+    request.label = label;
+    request.files = files;
+    request.target = InstallTarget{directory, {}, {}};
+    request.gameRoot = AppPaths::minecraftDir();
+    if (!modpackName.isEmpty() && !files.isEmpty()) {
+        request.modpackPath = directory + QLatin1Char('/') + files.first().filename;
+        request.confirmedName = modpackName;
+        return enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(modpackName),
+                               modpackName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
+    }
+    return enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+}
+
+bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QString &title,
+                                                const QString &target,
+                                                const QList<Tasks::TaskStep> &steps,
+                                                QueuedDownload request) {
+    MainWindow &owner = m_owner;
+    DownloadQueueController::Job job;
+    job.kind = kind;
+    job.title = title;
+    job.target = target;
+    job.steps = steps;
+    if (!request.modpackPath.isEmpty()) {
+        job.reservedName = request.confirmedName;
+        job.reservedLabel = request.label;
+    }
+    // 提示要用的几样在 request 被移走之前取出来。
+    const bool isModpack = !request.modpackPath.isEmpty();
+    const bool dependenciesOnly = request.dependenciesOnly;
+    const QString subject = isModpack          ? request.confirmedName
+                            : dependenciesOnly ? owner.instanceDisplayName(request.instanceId)
+                                               : request.label;
+    const QPointer<ResourceInstallController> guard(this);
+    job.start = [guard, request = std::move(request)](Tasks::TaskId task) {
+        if (guard) guard->startQueuedDownload(task, request);
+    };
+    QString problem;
+    bool waiting = false;
+    if (owner.m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+        InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+        return false;
+    }
+    QString notice;
+    if (isModpack) {
+        notice = waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
+                         : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。");
+        // 整合包装成一个新实例，详情页的事办完了：收掉它回列表。模组等常要连着下几个，不收。
+        if (owner.m_resourcePage->state().open) owner.m_ui->overlay()->dismiss();
+    } else if (dependenciesOnly) {
+        notice = waiting ? MainWindow::tr("「%1」的前置模组已加入队列，轮到后开始下载。")
+                         : MainWindow::tr("已开始下载「%1」的前置模组，可在任务中心查看进度。");
+    } else {
+        // 资源的 label 自己可能带书名号，不再套引号（同 `reservationProblem()`）。
+        notice = waiting ? MainWindow::tr("%1 已加入队列，轮到后开始下载。")
+                         : MainWindow::tr("已开始下载 %1，可在任务中心查看进度。");
+    }
+    owner.showStartNotice(notice.arg(subject));
+    return true;
+}
+
+void ResourceInstallController::startQueuedDownload(Tasks::TaskId task, const QueuedDownload &request) {
+    MainWindow &owner = m_owner;
+    const QString &label = request.label;
+    const QString &instanceId = request.instanceId;
+    const QString &destinationDir = request.destinationDir;
+    // 开始时只做静默复核：排队期间实例被移除、游戏目录被换、同名实例目录出现了，就把
+    // 任务记为失败并写明原因 —— 派发器发起的流程里不能有提示框（#160）。
+    // 自己上次没装完的那份（带 `wtfml.importing` 标记）判为续装，不算重名。
+    QString problem;
+    const InstallTarget &target = request.target;
+    if (!target.instanceId.isEmpty()
+        && !(QDir(AppPaths::versionDir(target.instanceId)) == QDir(target.instanceDirectory)
+             && QDir(target.instanceDirectory).exists())) {
+        problem = MainWindow::tr("目标实例已移除或游戏目录已切换，未开始下载。");
+    } else if (QDir(AppPaths::minecraftDir()) != QDir(request.gameRoot)) {
+        problem = MainWindow::tr("游戏目录已切换，未开始下载。");
+    } else if (!request.modpackPath.isEmpty() && !owner.m_downloadQueue->isResumedRun(task)) {
+        // 让位后重跑的这一趟：目标目录里那份半成品就是它自己的，不算重名。
+        QString nameProblem;
+        if (InstanceFiles::checkImportTargetName(request.confirmedName, &nameProblem, QString())
+            == InstanceFiles::ImportNameVerdict::Taken) {
+            problem = nameProblem;
+        }
+    }
+    if (!problem.isEmpty()) {
+        owner.appendLog(MainWindow::tr("未开始下载 %1：%2").arg(label, problem));
+        owner.finishTask(task, false, problem);
+        return;
+    }
+
+    owner.appendLog(
+        MainWindow::tr("正在下载 %1（%2）。").arg(label, QDir::toNativeSeparators(destinationDir)));
+    if (request.dependencyCount > 0 && !request.dependencyDir.isEmpty()) {
+        owner.appendLog(MainWindow::tr("%1 个前置将作为模组安装到 %2。")
+                            .arg(request.dependencyCount)
+                            .arg(QDir::toNativeSeparators(request.dependencyDir)));
+    }
     owner.m_downloadTaskLedger->setResourceLabel(label);
     owner.m_downloadTaskLedger->setTask(task);
     // 这一单的登记**必须摆在 `downloadResourceFiles()` 之前**：这批文件**盘上都已经有**时
@@ -519,28 +848,34 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     // 那时这一句还没执行，没有人接得到这一单，导入永远不开始；界面却照样弹
     // 「已经装进实例里了」。而失败那一支**不** take 记录，只有成功那一支才取
     // （见 `onResourceDownloadFinished()` 里那段 ★），所以提前登记不会漏。
+    const QString &modpackPath = request.modpackPath;
     if (!modpackPath.isEmpty()) {
-        owner.m_pendingModpackImports.insert(label, {modpackPath, confirmedName, task});
+        const auto hit = owner.m_resourceHits.constFind(request.projectIconId);
+        if (hit != owner.m_resourceHits.cend()) owner.m_resourceStore->requestIcon(hit.value());
+        owner.m_pendingModpackImports.insert(
+            label, {modpackPath, request.confirmedName, task, request.gameRoot, request.projectIconId,
+                    request.displayTitle});
     }
     const bool started =
-        owner.m_versionManager->downloadResourceFiles(destinationDir, instanceId, label, files);
+        owner.m_versionManager->downloadResourceFiles(destinationDir, instanceId, label, request.files);
     if (started) {
-        // 只有真开起来了才算"这一批的主人"（被拒那一发或已命中缓存的同步完成可能在
-        // `downloadResourceFiles()` 返回前已经收过尾并清空 Ledger，故仅在仍是当前任务时更新）。
+        // 已命中缓存的批次可能在返回前同步收尾。
         if (owner.m_downloadTaskLedger->task() == task) {
             owner.m_downloadTaskLedger->setOwner(task);
             owner.m_activityCenter->tasks()->setProgress(task, 0, 0);
         }
-    } else {
-        if (!modpackPath.isEmpty()) {
-            // 没开起来（撞上上面那道忙闸）：刚登记的那一单作废，留着就是一条永远等不到
-            // 下载的记录。
-            owner.m_pendingModpackImports.remove(label);
-        }
-        if (owner.m_downloadTaskLedger->task() == task) {
-            owner.m_downloadTaskLedger->clearTask();
-            owner.m_downloadTaskLedger->setResourceLabel(QString());
-            owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
-        }
+        return;
+    }
+    if (!modpackPath.isEmpty()) {
+        // 没开起来：刚登记的那一单作废，留着就是一条永远等不到下载的记录。
+        owner.m_pendingModpackImports.remove(label);
+    }
+    if (owner.m_downloadTaskLedger->task() == task) {
+        owner.m_downloadTaskLedger->clearTask();
+        owner.m_downloadTaskLedger->setResourceLabel(QString());
+    }
+    // 这一项占着队列：没开起来就必须收尾，否则后面的任务永远等它。
+    if (Tasks::isActiveState(owner.m_activityCenter->tasks()->snapshot(task).state)) {
+        owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
     }
 }

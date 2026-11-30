@@ -16,12 +16,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTreeWidget>
+#include <QTableWidget>
 #include <QTreeWidgetItem>
 #include <QDialog>
 #include <QEventLoop>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSemaphore>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -214,7 +216,11 @@ int runPresetPreviewChecks() {
         QTemporaryDir editorFixture;
         const auto previousDefault=qApp->property("wtfml.testDefaultMinecraftDir");
         qApp->setProperty("wtfml.testDefaultMinecraftDir",editorFixture.path());
+        const auto inlinePreset = Presets::create(PresetController::presetsRoot(), "Inline editor test");
+        check(!inlinePreset.id.isEmpty(), "published preset fixture is saved before the catalog can load");
         QWidget host;
+        host.resize(1280, 800);
+        host.show();
         // 编辑器现在是**整页**（铺在内容区上，和实例设置同一条路）。`showPage()` 摆上去
         // 就返回，收页之后才叫那条回调 —— 和真覆盖层同一个语义。验证工程没有真覆盖层，
         // 这里给它一个假的：把页塞进宿主、show()，`finished` 一响就把结果交回去。
@@ -232,7 +238,9 @@ int runPresetPreviewChecks() {
         };
         PresetController editorController(nullptr,&host,editorCallbacks);
         int choice=3;
-        editorController.setEditorPrompt([&](const QString &,const QString &,const QStringList &){return choice;});
+        int destructiveIndex=-1;
+        editorController.setEditorPrompt([&](const QString &,const QString &,const QStringList &,
+                                              int destructive){destructiveIndex=destructive;return choice;});
         const auto visibleEditor=[&host]{
             for(auto *page:host.findChildren<QWidget *>(QStringLiteral("presetEditorPage")))
                 if(!page->isHidden())return static_cast<PresetEditorPage *>(page);
@@ -257,6 +265,7 @@ int runPresetPreviewChecks() {
             name->setText("Editor leave test");
             check(!editorController.leaveEditor()&&name->text()=="Editor leave test",
                   "cancel departure retains the complete unsaved editor");
+            check(destructiveIndex==2, "departure dialog marks only「不保存」as destructive");
             choice=1;
             check(!editorController.leaveEditor()&&editor->isDirty(),
                   "failed publication keeps the editor and its unsaved changes");
@@ -284,6 +293,67 @@ int runPresetPreviewChecks() {
         choice=2;  // 不保存：这一趟只是把它打开看一眼
         check(editorController.leaveEditor(),"leaving a clean reopened draft closes it directly");
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        editorController.open();
+        check(pump([&] { return !editorController.catalogLoading(); }), "preset catalog loaded for inline editing");
+        const auto matches = presetList ? presetList->findItems(inlinePreset.name, Qt::MatchExactly | Qt::MatchRecursive)
+                                        : QList<QTreeWidgetItem *>{};
+        check(matches.size() == 1, "published preset appears in the catalog");
+        if (!matches.isEmpty()) {
+            presetList->setCurrentItem(matches.first());
+            presetList->itemClicked(matches.first(), 0);
+            check(pump([&] { return !editorController.detailsLoading() && !embeddedManager->isBusy(); }),
+                  "preset details loaded for inline editing");
+            auto *tabs = embeddedManager->findChild<QTreeWidget *>("presetDetailNav");
+            auto *detailPages = embeddedManager->findChild<QStackedWidget *>("presetDetailPages");
+            auto *headerAction = embeddedManager->findChild<QPushButton *>(PresetManagePage::saveDetailsButtonName());
+            auto *settings = tabs ? tabs->topLevelItem(0) : nullptr;
+            auto *game = tabs ? tabs->topLevelItem(1) : nullptr;
+            auto *resources = tabs ? tabs->topLevelItem(2) : nullptr;
+            auto *transfer = tabs ? tabs->topLevelItem(3) : nullptr;
+            const bool grouped = tabs && tabs->topLevelItemCount() == 4 && settings && game && game->childCount() == 2 &&
+                resources && resources->childCount() == 3 && transfer && transfer->childCount() == 2;
+            check(grouped && headerAction && headerAction->isHidden(),
+                  "existing preset opens with editor tabs in its detail sidebar and no editor button");
+            if (grouped && detailPages) {
+                auto *keys = game->child(1);
+                auto *extract = transfer->child(0);
+                tabs->setCurrentItem(settings);
+                auto *inlineEditor = visibleEditor();
+                auto *sections = inlineEditor ? inlineEditor->findChild<QStackedWidget *>("presetEditorSections") : nullptr;
+                auto *inlineName = inlineEditor ? inlineEditor->findChild<QLineEdit *>("presetEditorName") : nullptr;
+                check(inlineName && sections && sections->currentIndex() == 0,
+                      "Preset Settings opens the name, icon and enabled parts page");
+                tabs->setCurrentItem(game->child(0));
+                check(inlineEditor && sections && detailPages->currentWidget() == inlineEditor &&
+                          !inlineEditor->isWindow() && sections->currentIndex() == 1 &&
+                          !inlineEditor->findChild<QListWidget *>("presetEditorNavigation"),
+                      "Game Options tab shows its editor on the right without a second sidebar or window");
+                QApplication::processEvents();
+                auto *optionTable = sections ? sections->currentWidget()->findChild<QTableWidget *>() : nullptr;
+                const int tableRight = optionTable
+                    ? optionTable->mapTo(detailPages, QPoint(optionTable->width(), 0)).x() : -1;
+                check(optionTable && optionTable->isVisible() && tableRight == detailPages->width(),
+                      qPrintable(QStringLiteral("inline editor table reaches the page edge so its scrollbar shares the common column [table=%1, page=%2]")
+                          .arg(tableRight).arg(detailPages->width())));
+                tabs->setCurrentItem(keys);
+                check(sections && sections->currentIndex() == 2 && visibleEditor() == inlineEditor,
+                      "Keys tab reuses the same editor document");
+                // 第一次进入分节时编辑器才会补建后面的页，概览里的名称框会换新；
+                // 重新取一次，别拿已经析构的旧指针写字。
+                inlineName = inlineEditor ? inlineEditor->findChild<QLineEdit *>("presetEditorName") : nullptr;
+                if (inlineName) inlineName->setText("Unsaved inline change");
+                choice = 3;
+                tabs->setCurrentItem(extract);
+                check(inlineEditor && tabs->currentItem() == keys && visibleEditor() == inlineEditor && inlineEditor->isDirty(),
+                      "cancelling departure restores the editor tab and keeps the unsaved document");
+                choice = 2;
+                tabs->setCurrentItem(extract);
+                check(!visibleEditor() && detailPages->currentIndex() == 1,
+                      "discarding changes switches to Extract from Instance");
+                tabs->setCurrentItem(transfer->child(1));
+                check(detailPages->currentIndex() == 2, "Apply to Instance remains available in the same sidebar");
+            }
+        }
         auto legacy=Presets::create(PresetController::presetsRoot(),"Legacy repeated sections");
         Presets::PresetSection first;first.id=Presets::newPresetId();first.kind=Presets::SectionKind::VanillaOptions;first.items=QJsonArray{QJsonObject{{"key","guiScale"},{"value","2"}}};
         auto second=first;second.id=Presets::newPresetId();second.mode=Presets::ApplyMode::Replace;

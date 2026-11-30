@@ -107,11 +107,16 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     // ---------- 一行小字（"已下载 12 / 40  文件名"）----------
     m_detailLabel = makeMutedLabel(this, MainWindowUI::taskDetailDetailName());
     m_detailLabel->setWordWrap(true);
+    // 宽度只听这一页给的（#178）：没有断点的长串（文件名哈希 / 路径）不再按整串宽撑开整页，
+    // 在本格内收尾，全文看悬停提示（见 rebuild()）。
+    m_detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    Theme::tabularDigits(m_detailLabel);
     m_box->addWidget(m_detailLabel);
 
     // ---------- 进度：条 + 右边那个数 ----------
-    // 测不出总量（percent < 0）的时候**整行收起来**，不画一根不确定态的条，也不编一个
-    // 百分比出来 —— 和面板那一行同一条规矩。
+    // 测不出总量（percent < 0）的时候条和数都不露，不画一根不确定态的条，也不编一个
+    // 百分比出来 —— 和面板那一行同一条规矩。但位置留着：下载时批与批之间百分比时有时无，
+    // 整行收起会让下面的步骤清单上下跳。
     auto *barRow = new QHBoxLayout;
     barRow->setContentsMargins(0, 10, 0, 0);
     barRow->setSpacing(14);
@@ -121,11 +126,21 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_bar->setFixedHeight(MainWindowUI::taskCenterPanelBarHeight());
     barRow->addWidget(m_bar, 1);
     auto *percent = makeMutedLabel(this, MainWindowUI::taskDetailPercentName());
+    // 等宽数字、按「100%」定宽右对齐：数变了条的长度不变。
+    Theme::tabularDigits(percent);
+    percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    percent->setFixedWidth(percent->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
+    for (QWidget *keep : {static_cast<QWidget *>(m_bar), static_cast<QWidget *>(percent)}) {
+        QSizePolicy policy = keep->sizePolicy();
+        policy.setRetainSizeWhenHidden(true);
+        keep->setSizePolicy(policy);
+    }
     barRow->addWidget(percent, 0, Qt::AlignVCenter);
     m_box->addLayout(barRow);
 
     // ---------- 字节那一句（按字节记账的任务才有）----------
     m_bytesLabel = makeMutedLabel(this, MainWindowUI::taskDetailBytesName());
+    Theme::tabularDigits(m_bytesLabel);
     m_box->addWidget(m_bytesLabel);
 
     // ---------- 「到了哪一步」：步骤清单 ----------
@@ -148,6 +163,7 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_errorLabel = error;
     m_errorLabel->setObjectName(MainWindowUI::taskDetailErrorName());
     m_errorLabel->setWordWrap(true);
+    m_errorLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 同上（#178）
     m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_box->addWidget(m_errorLabel);
 
@@ -182,15 +198,21 @@ TaskDetailPage::TaskDetailPage(QWidget *parent) : QDialog(parent) {
     m_crashDirButton = makeActionButton(MainWindowUI::taskDetailCrashDirText(),
                                         Action::OpenCrashDir,
                                         MainWindowUI::taskDetailCrashDirName());
+    // 「询问智能体」和崩溃卡片上那一颗是同一件事（另起一条崩溃急救会话）。
+    m_askAgentButton = makeActionButton(MainWindowUI::taskDetailAskAgentText(), Action::AskAgent,
+                                        MainWindowUI::taskDetailAskAgentName());
+    m_sessionButton = makeActionButton(tr("查看会话"), Action::OpenAgentSession,
+                                       QStringLiteral("taskDetailAgentSession"));
     m_copyButton = makeActionButton(MainWindowUI::taskDetailCopyText(), Action::CopySummary,
                                     MainWindowUI::taskDetailCopyName());
     m_logButton = makeActionButton(MainWindowUI::taskDetailLogText(), Action::OpenLog,
                                    MainWindowUI::taskDetailLogName());
     m_targetButton = makeActionButton(MainWindowUI::taskDetailTargetText(), Action::OpenTarget,
                                       MainWindowUI::taskDetailTargetName());
-    for (QPushButton *b : {m_retryButton, m_reportButton, m_recoverButton, m_repairButton,
-                           m_pauseButton, m_cancelButton, m_crashDirButton, m_copyButton,
-                           m_logButton, m_targetButton}) {
+    for (QPushButton *b : {m_retryButton, m_reportButton, m_askAgentButton, m_recoverButton,
+                           m_repairButton, m_pauseButton, m_cancelButton, m_crashDirButton,
+                           m_sessionButton,
+                           m_copyButton, m_logButton, m_targetButton}) {
         actions->addWidget(b);
     }
     // 主钮 + 最多两颗扁平次要钮，其余进「更多…」（rebuild() 按能力位排）。
@@ -265,6 +287,7 @@ void TaskDetailPage::rebuild() {
     m_titleLabel->setText(m_item.title.isEmpty() ? MainWindowUI::taskDetailNoTitleText()
                                                  : m_item.title);
     m_detailLabel->setText(m_item.detail);
+    m_detailLabel->setToolTip(m_item.detail);
     m_detailLabel->setVisible(!m_item.detail.isEmpty());
 
     // ---------- 进度那两样 ----------
@@ -346,6 +369,7 @@ void TaskDetailPage::rebuild() {
     m_errorTitle->setVisible(hasError);
     if (hasError) {
         m_errorLabel->setText(m_item.errorSummary);
+        m_errorLabel->setToolTip(m_item.errorSummary);
         auto *error = static_cast<GlyphLabel *>(m_errorLabel);
         error->fill = t.dangerSoft;
         error->glyphColor = danger;
@@ -361,14 +385,17 @@ void TaskDetailPage::rebuild() {
     m_pauseButton->setVisible(m_item.capabilities.pause);
     m_reportButton->setVisible(m_item.capabilities.exportReport);
     m_crashDirButton->setVisible(m_item.capabilities.openCrashDir);
+    m_askAgentButton->setVisible(m_item.capabilities.askAgent);
+    m_sessionButton->setVisible(m_item.capabilities.openAgentSession);
     // 「复制摘要」永远在（它不需要任何能力位 —— 摘要就是这一页上那几行字，任何时候都抄得走）。
     m_copyButton->setVisible(!m_key.isEmpty());
     // 主动作（实心）：重试 > 导出报告 > 继续 > 补齐，能力位给了的第一颗。其余按优先级当扁平
     // 次要钮，最多露两颗，剩下的进「更多…」（按钮还在，只是藏起来、由菜单项去点）。
     QPushButton *primary = nullptr;
     QList<QPushButton *> secondaries;
-    for (QPushButton *b : {m_cancelButton, m_pauseButton, m_retryButton, m_reportButton, m_recoverButton,
-                           m_repairButton, m_crashDirButton, m_logButton, m_targetButton, m_copyButton}) {
+    for (QPushButton *b : {m_cancelButton, m_pauseButton, m_sessionButton, m_retryButton, m_reportButton,
+                           m_askAgentButton, m_recoverButton, m_repairButton, m_crashDirButton, m_logButton,
+                           m_targetButton, m_copyButton}) {
         if (b->isHidden()) continue;
         const bool candidate = b == m_retryButton || b == m_reportButton || b == m_recoverButton || b == m_repairButton;
         if (primary == nullptr && candidate) primary = b;

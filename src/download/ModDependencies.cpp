@@ -5,7 +5,9 @@
 
 #include "ModDependencies.hpp"
 #include <QCoreApplication>
+#include <algorithm>
 #include "DependencyInspection.hpp"
+#include "FabricApi.hpp"
 
 namespace ModDependencies {
 
@@ -33,7 +35,7 @@ QStringList dependencyWarnings(const ResourceCatalog::Dependency &d,
     const QString label = dependencyLabel(d, names);
     if (d.required()) {
         if (d.projectId.isEmpty() || !versions.contains(d.projectId))
-            lines.append(QCoreApplication::translate("ModDependencies", "需确认：%1 未在%2中找到，不等于确定未安装。此步骤不会自动补装依赖。").arg(label, scope));
+            lines.append(QCoreApplication::translate("ModDependencies", "需确认：%1 未在%2中找到，不代表确定未安装。此步骤不会自动补装依赖。").arg(label, scope));
         else if (!d.versionId.isEmpty() && versions.value(d.projectId).isEmpty())
             lines.append(QCoreApplication::translate("ModDependencies", "需确认：%1 已识别项目，但版本号未知。").arg(label));
         else if (!d.versionId.isEmpty() && versions.value(d.projectId) != d.versionId)
@@ -102,8 +104,68 @@ QString updateDifferenceText(const ResourceCatalog::VersionEntry &current,
         removed.sort(); lines.append(removed);
         if (complete && !changes && removed.isEmpty()) lines.append(QCoreApplication::translate("ModDependencies", "依赖声明未变化。"));
     }
-    lines.append(QCoreApplication::translate("ModDependencies", "移除声明不删除现有模组；此预览不是完整依赖求解或启动兼容保证。"));
     return lines.join(QLatin1Char('\n'));
+}
+
+namespace {
+QString summarizeList(const QStringList &items, int maxShown = 3) {
+    if (items.size() <= maxShown) {
+        return items.join(QStringLiteral(" / "));
+    }
+    return QCoreApplication::translate("ModDependencies", "%1 等 %2 项")
+        .arg(items.mid(0, maxShown).join(QStringLiteral(" / ")))
+        .arg(items.size());
+}
+}  // namespace
+
+QString updateCompatibilityLine(const ResourceCatalog::VersionEntry &version,
+                                const QString &instanceLoader,
+                                const QString &instanceGameVersion) {
+    const QString trimmedLoader = instanceLoader.trimmed();
+    const QString trimmedGame = instanceGameVersion.trimmed();
+
+    const bool loaderMatched =
+        !trimmedLoader.isEmpty() && !version.loaders.isEmpty() &&
+        std::any_of(version.loaders.cbegin(), version.loaders.cend(),
+                    [&trimmedLoader](const QString &loader) {
+                        return loader.trimmed().compare(trimmedLoader, Qt::CaseInsensitive) == 0;
+                    });
+    const bool gameMatched =
+        !trimmedGame.isEmpty() && !version.gameVersions.isEmpty() &&
+        version.gameVersions.contains(trimmedGame);
+
+    if (loaderMatched && gameMatched) {
+        return QCoreApplication::translate("ModDependencies", "兼容本实例（%1 · %2）")
+            .arg(trimmedLoader, trimmedGame);
+    }
+
+    QString loaderText;
+    if (version.loaders.isEmpty()) {
+        loaderText = QCoreApplication::translate("ModDependencies", "加载器：未注明");
+    } else if (!trimmedLoader.isEmpty()) {
+        loaderText = loaderMatched
+                         ? QCoreApplication::translate("ModDependencies", "加载器：支持 %1").arg(trimmedLoader)
+                         : QCoreApplication::translate("ModDependencies", "加载器：未注明支持 %1（声明：%2）")
+                               .arg(trimmedLoader, summarizeList(version.loaders));
+    } else {
+        loaderText = QCoreApplication::translate("ModDependencies", "加载器：%1")
+                         .arg(summarizeList(version.loaders));
+    }
+
+    QString gameText;
+    if (version.gameVersions.isEmpty()) {
+        gameText = QCoreApplication::translate("ModDependencies", "游戏版本：未注明");
+    } else if (!trimmedGame.isEmpty()) {
+        gameText = gameMatched
+                       ? QCoreApplication::translate("ModDependencies", "游戏版本：支持 %1").arg(trimmedGame)
+                       : QCoreApplication::translate("ModDependencies", "游戏版本：未列出 %1（声明：%2）")
+                             .arg(trimmedGame, summarizeList(version.gameVersions));
+    } else {
+        gameText = QCoreApplication::translate("ModDependencies", "游戏版本：%1")
+                       .arg(summarizeList(version.gameVersions));
+    }
+
+    return loaderText + QStringLiteral(" · ") + gameText;
 }
 
 QString inspectInstalledDependencies(const QList<InstalledItem> &selected,
@@ -136,7 +198,7 @@ QString inspectInstalledDependencies(const QList<InstalledItem> &selected,
         lines.append(QStringLiteral("\n%1%2").arg(fileName(item), disabled(item) ? QCoreApplication::translate("ModDependencies", "（已禁用）") : QString()));
         const auto &version = item.currentVersion;
         if (version.id.isEmpty() || !version.dependencyMetadataKnown) {
-            lines.append(QCoreApplication::translate("ModDependencies", "当前版本或依赖资料未知。可先检查更新，再回来查看；未知不等于没有依赖。"));
+            lines.append(QCoreApplication::translate("ModDependencies", "当前版本或依赖资料未知。可先检查更新，再回来查看；未知不代表没有依赖。"));
             continue;
         }
         lines.append(QCoreApplication::translate("ModDependencies", "当前版本：%1").arg(!version.versionNumber.isEmpty() ? version.versionNumber : version.id));
@@ -208,13 +270,13 @@ static QString dependencyConsumerName() { return QStringLiteral("dependency"); }
 /// 「这种前置不用在详情页反复列它」—— 现在只排掉 **Fabric API**。
 ///
 /// 它**只影响展示清单**。安装判定仍走 `requiredDependenciesOf()`：
-/// 实例缺 Fabric API 时仍会进入「一起下载」。把它从真实依赖集合里删掉会让 UI
+/// 实例缺 Fabric API 时仍会进入「全部下载」。把它从真实依赖集合里删掉会让 UI
 /// 看起来干净，但最后装出一份缺前置的实例。
 ///
 /// NOTE: 同一条理由以后要隐藏别人时加进这张表就行，别污染真实依赖判定。
 static bool isObviousPrerequisite(const QString &projectId) {
     static const QSet<QString> kIds = {
-        QStringLiteral("P7dR8mSH"),  // Modrinth: fabric-api
+        FabricApi::modrinthProjectId(),
         QStringLiteral("306612"),    // CurseForge: Fabric API
     };
     return kIds.contains(projectId);
@@ -286,6 +348,26 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
     return out;
 }
 
+QList<Lookup> missingNewRequiredDependencies(const QList<UpdatedVersionPair> &updates,
+                                             const QSet<QString> &installedKeys,
+                                             const Target &target) {
+    ResourceCatalog::VersionEntry combined;
+    for (const UpdatedVersionPair &pair : updates) {
+        QSet<QString> previousRequired;
+        if (pair.previous.dependencyMetadataKnown) {
+            for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.previous)) {
+                previousRequired.insert(dep.projectId);
+            }
+        }
+        for (const ResourceCatalog::Dependency &dep : requiredDependenciesOf(pair.target)) {
+            if (!previousRequired.contains(dep.projectId)) {
+                combined.dependencies.append(dep);
+            }
+        }
+    }
+    return missingRequiredDependencies(combined, installedKeys, target);
+}
+
 bool resolveDependency(const ResourceCatalog::Dependency &dependency,
                        const QList<ResourceCatalog::VersionEntry> &versions, Resolved *out,
                        QString *why) {
@@ -297,10 +379,7 @@ bool resolveDependency(const ResourceCatalog::Dependency &dependency,
     };
 
     if (versions.isEmpty()) {
-        // 空的两种（那一发失败 / 这个项目在这个游戏版本+加载器下没有版本）在这一层分不开
-        // —— 分得开的那一位在调用方手上（那一发有没有报错）。**这句话两边都说得通**，
-        // 所以就把两边都说清楚，别替另一件下结论。
-        return fail(QCoreApplication::translate("ModDependencies", "无法获取兼容版本，请检查网络连接及目标版本支持情况。"));
+        return fail(QCoreApplication::translate("ModDependencies", "所选实例的游戏版本和加载器无兼容的前置版本。"));
     }
 
     const ResourceCatalog::VersionEntry *picked = nullptr;
@@ -362,14 +441,28 @@ Plan buildPlan(const QList<Lookup> &lookups,
             continue;
         }
 
-        Resolved resolved;
+        QList<Resolved> choices;
         QString why;
-        if (!resolveDependency(lookup.dependency, answersIt.value(), &resolved, &why)) {
+        const auto &versions = answersIt.value();
+        if (lookup.dependency.versionId.isEmpty()) {
+            for (const auto &version : versions) {
+                const auto *file = version.primaryFile();
+                if (file && !file->url.isEmpty()) choices.append({lookup.dependency, version, *file, label});
+            }
+        }
+        if (choices.isEmpty()) {
+            Resolved resolved;
+            if (resolveDependency(lookup.dependency, versions, &resolved, &why)) {
+                resolved.title = label;
+                choices.append(resolved);
+            }
+        }
+        if (choices.isEmpty()) {
             plan.unresolved.append(QCoreApplication::translate("ModDependencies", "%1：%2").arg(label, why));
             continue;
         }
-        resolved.title = label;
-        plan.downloads.append(resolved);
+        plan.downloads.append(choices.first());
+        plan.choices.insert(projectId, choices);
     }
     return plan;
 }
@@ -517,13 +610,13 @@ QString dependencyPromptHead(ResourceCatalog::Kind kind) {
                                                  : QCoreApplication::translate("ModDependencies", "此模组缺失必要的前置：");
 }
 
-QString dependencyPromptTitle() { return QCoreApplication::translate("ModDependencies", "还有前置没装"); }
+QString dependencyPromptTitle() { return QCoreApplication::translate("ModDependencies", "部分前置未安装"); }
 
 QString dependencyPromptText(ResourceCatalog::Kind kind, const QStringList &names) {
     if (names.isEmpty()) {
         return QString();
     }
-    return QCoreApplication::translate("ModDependencies", "%1\n\n%2\n\n要一起下载吗？")
+    return QCoreApplication::translate("ModDependencies", "%1\n\n%2\n\n是否一并下载？")
         .arg(dependencyPromptHead(kind), dependencyNameLines(names));
 }
 
@@ -541,15 +634,17 @@ QString dependencyPromptNoteText() {
     return QCoreApplication::translate("ModDependencies", "可以在设置中关闭此提示（设置 → 提示 →「检查前置模组」）。");
 }
 
-QString dependencyAllButtonText() { return QCoreApplication::translate("ModDependencies", "一起下载"); }
+QString dependencyAllButtonText() { return QCoreApplication::translate("ModDependencies", "全部下载"); }
 
-QString dependencyOnlyThisButtonText() { return QCoreApplication::translate("ModDependencies", "只下这个"); }
+QString dependencyOnlyThisButtonText() {
+    return QCoreApplication::translate("ModDependencies", "仅下载此项");
+}
 
 QString unresolvedNoteText(const QStringList &lines) {
     if (lines.isEmpty()) {
         return QString();
     }
-    return QCoreApplication::translate("ModDependencies", "以下依赖缺少兼容版本：\n\n%1\n\n其余文件已下载。可在对应项目页面查找并手动安装依赖。")
+    return QCoreApplication::translate("ModDependencies", "以下前置无法一并下载：\n\n%1")
         .arg(lines.join(QLatin1Char('\n')));
 }
 
@@ -563,14 +658,14 @@ QString detailPrerequisiteText(const QStringList &names) {
     }
     // 顿号连起来。**不截断**：前置一般就一两条，真遇上十条的（那种"全家桶"整合包里的
     // 核心模组）也该照实列全 —— 截断省下的那点宽度换来的是"还有一个是谁"。
-    return QCoreApplication::translate("ModDependencies", "这一版要装的前置：%1").arg(names.join(QCoreApplication::translate("ModDependencies", "、")));
+    return QCoreApplication::translate("ModDependencies", "此版本所需的前置：%1").arg(names.join(QCoreApplication::translate("ModDependencies", "、")));
 }
 
 QString detailPrerequisiteCountText(int count) {
     if (count <= 0) {
         return QString();
     }
-    return QCoreApplication::translate("ModDependencies", "这一版要 %1 个前置模组（名字没取到）。").arg(count);
+    return QCoreApplication::translate("ModDependencies", "此版本需要 %1 个前置模组（未获取到名称）。").arg(count);
 }
 
 QString updateUpToDateText() { return QCoreApplication::translate("ModDependencies", "已是最新"); }
@@ -580,7 +675,8 @@ QString updateOutdatedText() { return QCoreApplication::translate("ModDependenci
 QString updateUnknownText() { return QCoreApplication::translate("ModDependencies", "无法确认"); }
 
 QString updateSummaryText(int checked, int outdated) {
-    return QCoreApplication::translate("ModDependencies", "检查了 %1 个资源，%2 个有新版本。").arg(checked).arg(outdated);
+    return QCoreApplication::translate("ModDependencies", "已检查 %1 个资源，%2 "
+                                                          "个有新版本。").arg(checked).arg(outdated);
 }
 
 }  // namespace ModDependencies

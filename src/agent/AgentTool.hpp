@@ -29,11 +29,16 @@ struct AgentToolContext {
     QString rootPath;
     QString providerHost;
     bool strictEgress = false;
+    QString sessionTitle;  ///< 写进备份清单，备份列表按它标明来自哪次会话
 };
 
 struct AgentToolSpec {
     QString name;
+    /// 用户可见的工具名（工具卡、审批卡、命令摘要）：必须按界面语言翻译，
+    /// 用 `QCoreApplication::translate("<模块名>", "…")` 或 `tr()` 写死。
     QString displayName;
+    /// 发给模型的说明（`tools[].function.description`）：统一用源语言中文，**不**翻译，
+    /// 免得同一份 schema 随界面语言变成半中半英。
     QString description;
     AgentRisk risk = AgentRisk::ExternalMcp;
     QJsonObject schema;
@@ -60,6 +65,12 @@ public:
     virtual QJsonArray schemas() const = 0;
     virtual AgentToolResult invoke(const Agent::ToolCall &call) = 0;
     virtual AgentToolResult resolveApproval(const QString &approvalId, bool approved) = 0;
+    /// 用户点“本会话允许”：这一次照常执行，同一个来源在本会话里不再逐次确认。
+    /// 只有 `AgentApprovalPolicy::allowsSessionApproval()` 的工具会让 UI 给出这个按钮；
+    /// 默认实现等同于“允许本次”，不改变其它工具的行为。
+    virtual AgentToolResult resolveSessionApproval(const QString &approvalId) {
+        return resolveApproval(approvalId, true);
+    }
     virtual void cancelPending() = 0;
     /// 文件提交阶段：取消只能登记“提交后停止”，不能强杀。
     virtual bool committing() const { return false; }
@@ -67,6 +78,7 @@ public:
     virtual bool handles(const QString &internalName) const = 0;
     /// 只有会回 `Pending` 的引擎需要接这条线；同步引擎忽略。
     virtual void setCompletionSink(AgentToolSink sink) { Q_UNUSED(sink); }
+    virtual bool allowsResultReuse(const Agent::ToolCall &) const { return true; }
 };
 
 class AgentToolRegistry {

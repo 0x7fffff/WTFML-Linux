@@ -230,6 +230,31 @@ QJsonObject merge(const QJsonObject &child, const QJsonObject &parent) {
     return out;
 }
 
+QJsonObject flatten(const QJsonObject &child, const QJsonObject &parent,
+                    const QString &targetId, const QString &gameVersion) {
+    QJsonObject out = merge(child, parent);
+
+    const QJsonArray libraries = out.value(QStringLiteral("libraries")).toArray();
+    if (!libraries.isEmpty()) {
+        out.insert(QStringLiteral("libraries"), dedupeLibraries(libraries));
+    }
+
+    const QString parentType = parent.value(QStringLiteral("type")).toString().trimmed();
+    if (!parentType.isEmpty()) {
+        out.insert(QStringLiteral("type"), parentType);
+    }
+
+    out.remove(QStringLiteral("inheritsFrom"));
+    out.remove(QStringLiteral("jar"));
+    if (!targetId.isEmpty()) {
+        out.insert(QStringLiteral("id"), targetId);
+    }
+    if (!gameVersion.isEmpty()) {
+        out.insert(QStringLiteral("clientVersion"), gameVersion);
+    }
+    return out;
+}
+
 QJsonArray dedupeLibraries(const QJsonArray &libraries) {
     QList<QJsonObject> merged;
     QHash<QString, int> positions;  // 坐标 + rules 的指纹 -> 在 merged 里的下标

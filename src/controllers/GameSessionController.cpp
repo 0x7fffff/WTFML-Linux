@@ -10,11 +10,13 @@
 #include "controllers/LaunchHistoryController.hpp"
 #include "diag/GameExitDiagnosis.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "launcher/RunningProcesses.hpp"
 #include "manage/VersionDisplay.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
 
+#include "util/AppPaths.hpp"
 #include "util/LogFileReader.hpp"
 
 #include <QDateTime>
@@ -81,7 +83,12 @@ GameSessionController::GameSessionController(LauncherManager *launcherManager, L
                                              Host host, QObject *parent)
     : QObject(parent), m_launcherManager(launcherManager), m_settings(settings),
       m_versionManager(versionManager), m_launchHistory(launchHistory), m_ui(ui),
-      m_host(std::move(host)) {}
+      m_host(std::move(host)) {
+    if (m_launcherManager != nullptr) {
+        connect(m_launcherManager, &LauncherManager::gameStarted, this,
+                &GameSessionController::syncOpenGameLogTitles);
+    }
+}
 
 void GameSessionController::beginSession(int sessionId, const QString &displayName,
                                          Tasks::TaskId launchTask, const GameSessionFacts &facts) {
@@ -164,7 +171,7 @@ void GameSessionController::openLogFile(const QString &path) {
                         && file.write(bytes) == bytes.size() && file.commit();
         if (!ok) {
             InlineMessage::warning(m_ui->overlay(), tr("导出失败"),
-                                   tr("这个文件没能写出来（%1）：\n%2")
+                                   tr("文件写入失败（%1）：\n%2")
                                        .arg(QDir::toNativeSeparators(target), file.errorString()));
         }
     });
@@ -357,12 +364,14 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // 第一次收到**这一份**的输出才建窗（不去"启动成功"那一刻建）：这样三条早退路径
     // 上一个空窗都不会冒出来，而"进程真的起来了"那一句（startGame 内部同步发的第一条
     // processOutput）正好在建窗这一刻被写上 —— 用户看到的第一行就是"游戏已启动"。
-    const QString name = m_launcherManager->session(sessionId).displayName;
+    const LauncherManager::GameSession live = m_launcherManager->session(sessionId);
+    const int displayNumber =
+        RunningProcesses::displayedInstanceNumber(live.instanceNumber, live.instanceNumbered);
     // **父窗口传 nullptr**：在 Windows 上"有主的窗"永远压在自己的主窗上面，
     // 用户点启动器也翻不上来 —— 日志窗会一直遮住启动器。这是平台规则，不是能调的
     // 风格，所以只能不给它主。代价是"跟着启动器一起关掉"要自己接
     // （见 closeAllGameLogWindows()）。
-    window = new GameLogWindow(name, nullptr);
+    window = new GameLogWindow(live.displayName, nullptr, displayNumber);
     // 错开的位置数**在插进去之前**取：开第二扇时那是 1（往下错一点，不盖住第一扇）。
     const int cascade = m_gameLogWindows.size();
     m_gameLogWindows.insert(sessionId, window);
@@ -370,7 +379,6 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // **建窗这一刻**取，因为再往后这个会话只会越来越空（结束时记录会被摘掉）。
     // 那一刻会话一定还在（窗是收到它的第一行输出才建的）。
     {
-        const LauncherManager::GameSession live = m_launcherManager->session(sessionId);
         GameLogFacts snapshot;
         snapshot.instanceId = live.versionId;
         snapshot.accountName = live.accountName;
@@ -410,6 +418,27 @@ GameLogWindow *GameSessionController::ensureGameLogWindow(int sessionId, bool us
     // 那扇窗会把整个启动器挡住 —— 一个"看输出"的窗没有拦人的道理。
     window->show();
     return window;
+}
+
+void GameSessionController::syncOpenGameLogTitles(int startedSessionId) {
+    if (m_launcherManager == nullptr || startedSessionId <= 0) {
+        return;
+    }
+    const LauncherManager::GameSession started = m_launcherManager->session(startedSessionId);
+    if (started.sessionId == 0 || started.versionId.isEmpty()) {
+        return;
+    }
+    for (auto it = m_gameLogWindows.cbegin(); it != m_gameLogWindows.cend(); ++it) {
+        GameLogWindow *window = it.value();
+        if (window == nullptr) {
+            continue;
+        }
+        const LauncherManager::GameSession live = m_launcherManager->session(it.key());
+        if (live.sessionId > 0 && live.versionId == started.versionId) {
+            window->setInstanceNumber(RunningProcesses::displayedInstanceNumber(
+                live.instanceNumber, live.instanceNumbered));
+        }
+    }
 }
 
 void GameSessionController::openGameLogForSession(int sessionId) {
@@ -478,21 +507,46 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
     // 退出这件事记进那一份快照（「导出错误报告」的头部要写退出码，而**这个值是这一刻才知道
     // 的**、错过就再也拿不到了）。必须排在下面那次 close() **之前**：正常退出会关窗，而关窗
     // 那个 finished 里会把整份快照删掉。
+    const bool crashed = exitStatus == QProcess::CrashExit;
+    const GameSessionFacts sessionLaunch = m_sessionLaunchFacts.value(sessionId);
+    GameLogWindow *logWindow = m_gameLogWindows.value(sessionId, nullptr);
+    QString sessionOutput;
+    if (!userStopped) {
+        sessionOutput = logWindow != nullptr ? logWindow->allLogText() : sessionLogTail(sessionId);
+    }
+    // 判据只有一个出处（`GameExitDiagnosis::isAbnormal()`）：先取本次日志与启动后新生成的
+    // `crash-reports/`，再把结果同时喂给日志窗自动关闭逻辑、启动历史和异常退出报告。
+    GameExitDiagnosis::Facts exitFacts;
+    exitFacts.exitCode = exitCode;
+    exitFacts.crashed = crashed;
+    if (!userStopped) {
+        exitFacts.sawOutOfMemory = GameExitDiagnosis::logShowsOutOfMemory(sessionOutput);
+        exitFacts.sawMissingDependency = GameExitDiagnosis::logShowsMissingDependency(sessionOutput);
+        exitFacts.sawModLoadingFailure = GameExitDiagnosis::logShowsModLoadingFailure(sessionOutput);
+        exitFacts.sawCrashReport =
+            GameExitDiagnosis::logShowsCrashReport(sessionOutput)
+            || GameExitDiagnosis::hasNewCrashReport(AppPaths::crashReportDirsFor(sessionLaunch.instanceId),
+                                                    sessionLaunch.startedAtMs);
+    }
+    const bool abnormalExit = !userStopped && GameExitDiagnosis::isAbnormal(exitFacts);
+
     if (m_gameLogFacts.contains(sessionId)) {
         GameLogFacts &snapshot = m_gameLogFacts[sessionId];
         snapshot.finished = true;
-        snapshot.crashed = exitStatus == QProcess::CrashExit;
+        snapshot.crashed = crashed;
         snapshot.exitCode = exitCode;
     }
-    if (GameLogWindow *logWindow = m_gameLogWindows.value(sessionId, nullptr)) {
+    if (logWindow != nullptr) {
         if (userStopped ||
-            GameLogWindow::autoCloseOnExit(exitCode, exitStatus == QProcess::CrashExit)) {
+            GameLogWindow::autoCloseOnExit(exitCode, crashed, abnormalExit)) {
             logWindow->close();
         } else {
-            logWindow->setExited(exitCode, exitStatus == QProcess::CrashExit);
-            logWindow->appendText(exitStatus == QProcess::CrashExit
+            logWindow->setExited(exitCode, crashed, abnormalExit);
+            logWindow->appendText(crashed
                                       ? tr("\n[游戏已崩溃退出，退出码：%1]\n").arg(exitCode)
-                                      : tr("\n[游戏已退出，退出码：%1]\n").arg(exitCode));
+                                      : (exitCode == 0 && abnormalExit)
+                                            ? tr("\n[游戏异常退出，退出码：%1]\n").arg(exitCode)
+                                            : tr("\n[游戏已退出，退出码：%1]\n").arg(exitCode));
         }
     }
     // 这一份结束了，"用户关过它的日志窗"这件事不再有意义 —— 下一个实例是另一回事，
@@ -509,26 +563,25 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
     // · 那个判据本身只有一个出处（`GameExitDiagnosis::isAbnormal()`），下面
     // 「异常退出补一项」那一支读的也是**同一个值**，不重算第二遍（两处各算一次的话，
     // 以后改判据就会有一处漏改）。
-    const bool abnormalExit =
-        !userStopped && GameExitDiagnosis::isAbnormal(exitCode, exitStatus == QProcess::CrashExit);
+    const auto played = m_launchHistory->completedPlayTime(sessionLaunch.instanceId);
+    const bool neverStarted = m_launchingSessions.contains(sessionId);
     m_launchHistory->recordFinish(
-        m_sessionLaunchFacts.value(sessionId).startedAtMs,
-        LaunchHistoryController::resultFor(abnormalExit, m_launchingSessions.contains(sessionId)),
-        QDateTime::currentMSecsSinceEpoch());
+        sessionLaunch.startedAtMs,
+        LaunchHistoryController::resultFor(abnormalExit, neverStarted),
+        QDateTime::currentMSecsSinceEpoch(), neverStarted ? -1 : played.lastMs);
 
     // 进程没了，它那一份的"启动中"要收掉；左下角那条"实例运行中"由 runningGames() 现算，
     // 这里只管重画（那一份在 LauncherManager 里已经从表里摘掉了）。
     m_launchingSessions.remove(sessionId);
     // 账本上那件「启动 X」要是**还活着**，说明这一次它一行输出都没出就结束了（正常那一
     // 路在上面 onProcessOutput() / onProcessError() 里已经收过尾了，那个表里就没它了）。
-    // 进程起来了但游戏自己没撑到能打日志 —— 按退出码如实说，不一律记成失败：以 0 退出
-    // 的（比如用户刚进去就自己关了）确实是一次成功的启动。
+    // 进程起来了但游戏自己没撑到能打日志 —— 按退出码与异常证据如实收尾。
     //
     // NOTE: 对已经成功收过尾的那一件，这里什么都不做（终态只落一次，见 TaskManager::finish），
     // 所以"游戏跑了三小时后正常退出"不会把那次成功改写成失败。
     const auto finishingLaunchTask = m_launchTaskIds.take(sessionId);
     const bool outputSeen = m_awaitingWindow.remove(sessionId) > 0;  // 出过话、窗口还没出来就退了
-    const bool launchSucceeded = exitCode == 0 && exitStatus != QProcess::CrashExit;
+    const bool launchSucceeded = !abnormalExit;
     // 用户自己按的「停止游戏」不是失败。`kill()` 在 Windows 上报的是
     // CrashExit / 非零退出码，不看 `userStopped` 的话，一次**主动取消**会以
     // 「游戏进程没等到能打日志就结束了，退出码 1」收尾 —— 任务中心多一行红色失败、
@@ -540,7 +593,7 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
         if (launchSucceeded) m_host.launchTaskStepDone(finishingLaunchTask);
         m_host.finishLaunchTask(finishingLaunchTask, launchSucceeded,
                                 outputSeen ? tr("游戏窗口出现前进程就结束了，退出码 %1。").arg(exitCode)
-                                           : tr("游戏进程没等到能打日志就结束了，退出码 %1。").arg(exitCode));
+                                           : tr("游戏进程在生成日志前结束，退出码 %1。").arg(exitCode));
     }
 
     // ---------- 异常退出 → 账本上补一项「游戏异常退出」 ----------
@@ -568,7 +621,7 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
     m_host.updateInstanceTreeRunState();
     m_host.updateBottomBar();
 
-    // 「收起启动器，游戏退出后自动回来」那一档：见 applyLauncherBehaviourAfterLaunch()。
+    // 「隐藏启动器，游戏退出后自动恢复」那一档：见 applyLauncherBehaviourAfterLaunch()。
     // 只有**为了启动游戏才藏起来**的窗口才会被叫回来 —— 用户自己最小化、自己收起来的
     // 窗口不该因为游戏退出就跳出来。
     //
@@ -636,10 +689,13 @@ void GameSessionController::stopGameSession(int sessionId) {
     if (game.sessionId == 0) {
         // 用户看那两眼的时候它自己退出了。**不弹窗**：他什么都没做错，弹一个框只会让他
         // 以为出事了；面板上那一行也确实已经不在了。
-        m_host.log(tr("这个实例刚刚已经结束了。"));
+        m_host.log(tr("此实例已结束。"));
         return;
     }
-    if (!confirmStopGame(game.displayName, 1)) {
+    const QString titledName = RunningProcesses::numberedName(
+        game.displayName,
+        RunningProcesses::displayedInstanceNumber(game.instanceNumber, game.instanceNumbered));
+    if (!confirmStopGame(titledName, 1)) {
         return;
     }
     // 先记再 kill，避免极快进程在 stopGame() 返回之前就把 finished 投递回来。
@@ -647,10 +703,10 @@ void GameSessionController::stopGameSession(int sessionId) {
     if (!m_launcherManager->stopGame(sessionId)) {
         m_userStoppedSessions.remove(sessionId);
         // 上面那一问期间它退出了（游戏自己崩了/被别处停了）。
-        m_host.log(tr("「%1」刚刚已经结束了。").arg(game.displayName));
+        m_host.log(tr("「%1」已结束。").arg(titledName));
         return;
     }
-    m_host.log(tr("已停止「%1」。").arg(game.displayName));
+    m_host.log(tr("已停止「%1」。").arg(titledName));
     // 进程真的没了要等 Qt 把 finished 送回来（onGameFinished 那边会重画），但"正在启动"
     // 这一格该现在收：用户刚看见的那句话已经不对了。
     m_launchingSessions.remove(sessionId);
@@ -661,12 +717,14 @@ void GameSessionController::seedSessionFacts(int sessionId, const QString &versi
                                              const QString &displayName, int requiredJavaMajor,
                                              const QString &javaPath, int xmxMb, int xmsMb,
                                              const QString &loaderName,
-                                             const QString &loaderVersion) {
+                                             const QString &loaderVersion,
+                                             qint64 startedAtMs) {
     // 见 MainWindow 里那个同名入口的说明：产品这一侧的唯一写点在 LaunchController 里，
     // 而它要真起一个游戏进程 —— 验证工程摆不出真进程，所以这一格直接摆。
     GameSessionFacts facts;
     facts.instanceId = versionId;
     facts.instanceName = displayName;
+    facts.startedAtMs = startedAtMs;
     facts.requiredJavaMajor = requiredJavaMajor;
     facts.javaPath = javaPath;
     facts.xmxMb = xmxMb;

@@ -380,9 +380,7 @@ public:
     /// 撞上它的 10 次/分钟，和这条闸无关（429 冷却另有处理）。
     static constexpr int kMaxConcurrentPerHost = 24;
 
-    /// 同时最多几个作业走安全分段（每个作业内部固定 4 路）。上限只是别让几十个大文件
-    /// 一起抢带宽/连接；满了的作业**不排队等待**，当场按普通单连接下载发出去，避免
-    /// 队头的大文件把后面几千个小文件卡住。
+    /// 同时最多几个作业走安全分段。每个作业内部固定 4 路，较大的文件等待名额时小文件可先发。
     static constexpr int kMinSegmentedJobs = 2;
     static constexpr int kMaxSegmentedJobs = 6;
     static int maxSegmentedJobsFor(int concurrency) {
@@ -443,6 +441,16 @@ public:
     // piston-data 的 /v1/objects/<sha1>/client.jar → /version/<id>/client
     // 而这三处的 sha1 在地址里、id 在调用方手上，光看 URL 分不出是版本 JSON 还是
     // 资源索引（两者形状一模一样，只能靠上下文区分是哪个 id）。
+
+    /// 镜像源的基址（BMCLAPI 那个域名）。镜像那几条拼地址的函数都问它，别自己写死域名。
+    static QString mirrorBase();
+
+    /// 覆盖镜像基址（**只有验证工程会填**）。传空串 = 回到 BMCLAPI。
+    ///
+    /// 为什么需要它：镜像的 `/indexes/<id>.json` 当下全是 404，而「镜像 404 → 退回官方」
+    /// 这条链只有在能拿一台本地假服务器冒充镜像时才测得到（离线、不碰外网）。
+    /// 静态的，因为拼地址的那几个函数本来就是静态的。
+    static void setMirrorBaseOverride(const QString &base);
 
     /// 把一条**地址自带身份**的官方地址换成镜像地址。
     /// @param officialUrl 官方地址（版本清单 / 资源对象 / 库文件）。
@@ -612,6 +620,12 @@ public:
     bool resumeBatch(QString *problem = nullptr);
     bool restoreBatch(const QString &path, QString *problem = nullptr);
     bool batchPaused() const { return m_batchPaused; }
+    /// 已暂停、而且这一批再没有任何在飞 / 排队 / 问盘的作业：可以整批交还给恢复记录（#355）。
+    bool pausedBatchQuiescent() const;
+    /// 让位（#355）：把已暂停的这一批**卸下**，下载器回到空闲。恢复记录**不删**：继续时由
+    /// 原流程重跑（已下好的文件按校验跳过），这期间启动器被关掉，下次启动仍能按记录恢复。
+    /// 不发信号。前提不满足（见上一条）时什么都不做、回 false。
+    bool detachPausedBatch();
     QString checkpointPath() const;
     QJsonObject checkpointContext() const;
     /// 换掉恢复记录里那几格**来路信息**（`context`），并当场落盘。
@@ -622,6 +636,17 @@ public:
     /// @return 落盘成功与否。调用方据此决定"没补上"要不要让这一批按普通下载收尾。
     bool updateCheckpointContext(const QJsonObject &context);
     bool deferCheckpointContinuation(bool refreshSources = false);
+    /// 这一批**失败**收尾时把恢复记录从下载器手里放下：落一次盘、松开锁，文件留着。
+    ///
+    /// 失败的批次留着记录是给「继续未完成操作」用的，但那份记录连同它的 `QLockFile`
+    /// 一直挂在这里的话，同一次会话里 `DownloadCheckpoint::load()` 拿不到锁 —— 按钮看着
+    /// 在、按下去什么都不会发生（`DownloadBatchController::resume()` 在 load 那一步静默
+    /// 返回 false）。成功的收尾走 `forgetCheckpoint()`（连文件一起删）。
+    ///
+    /// NOTE: 不发 `checkpointChanged()`：收尾那一头正靠 `m_current` / `m_records` 给出
+    /// 恢复入口，此时一发，`DownloadBatchController::sync()` 会把"记录路径空了"读成
+    /// "没有可恢复的东西"，当场把入口摘掉。
+    bool releaseCheckpoint();
     void forgetCheckpoint();
     void setCommitGuard(std::function<QString()> guard) { m_commitGuard = std::move(guard); }
 
@@ -637,6 +662,7 @@ public:
         qint64 expectedSize = -1;
         /// 走镜像时留着的那条退路（空 = 没有）。重试时照样带着。
         QString officialUrl;
+        QString reason;
     };
 
     /// **上一次收尾的那一批**里失败的那几条。`beginBatch()` 会清空它。
@@ -647,6 +673,8 @@ public:
 
     bool isBusy() const;
     DownloadStats stats() const;
+    /// 本批已写入或正在接收的正文大小。总量为 -1 时仍有文件大小未知。
+    QPair<qint64, qint64> batchByteProgress() const;
 
     // 工具方法：哈希/校验，以及把 version JSON 解析成上面那些结构体（版本清单和单个
     // 版本 JSON 各一个入口）。留在 public 是给验证工程用的 —— 它会直接调
@@ -780,6 +808,17 @@ private:
     /// 安装器下载……）查不到记录，按当前这一批处理 —— 它们本来就各算各的，从来不在批次里。
     bool replyIsFromCurrentBatch(QNetworkReply *reply) const;
 
+    // 社区镜像及 CDN 直连顺序随文件重排保留，独立于按主机降级的官方备用地址。
+    struct ResourceDownloadRoute {
+        QString originalUrl;
+        QStringList remainingUrls;
+        QStringList attemptedHosts;
+
+        void noteHost(const QString &host, bool newAttempt = false);
+        QString failureReason(const QString &reason) const;
+    };
+    using ResourceRoute = QSharedPointer<ResourceDownloadRoute>;
+
     /// 等着发的作业。**每一条下载都从这里过**（资源对象、库、客户端 jar、整合包清单里
     /// 那几百个文件都一样）：一次资源补齐是 3000 多个对象，全塞给 QNetworkAccessManager
     /// 的话 Qt 每个主机只开 6 条连接，其余的在它内部干等，而 30 秒的传输超时**从请求
@@ -813,7 +852,7 @@ private:
         QString host;
         int retryAttempts = 0;
         qint64 readyAtMs = 0;
-        DownloadRange range;
+        DownloadRange range{};
         /// 这条作业要不要走安全分段（`scheduleFile()` 按判据置位）。分段作业不占
         /// QNetworkReply，详见 m_segmentJobs 的说明。
         bool segmented = false;
@@ -821,8 +860,10 @@ private:
         /// 否则会在两条路之间来回打转。
         bool officialRetried = false;
         bool plainRetried = false;
+        ResourceRoute resourceRoute{};
     };
     QQueue<PendingJob> m_pendingJobs;
+    QHash<QNetworkReply *, ResourceRoute> m_resourceRoutes;
     bool m_budgetWakePending = false;
     void wakeForRequestBudget();
     void probeFasterSource(QNetworkReply *source, qint64 currentRate);
@@ -911,6 +952,7 @@ private:
         bool officialRetried = false;
         bool plainRetried = false;
         quint64 generation = 0;
+        ResourceRoute resourceRoute;
     };
     QHash<ResumableDownload *, SegmentJob> m_segmentJobs;
 
@@ -927,6 +969,12 @@ private:
     int m_doneJobs = 0;
     int m_failedJobs = 0;
     int m_skippedJobs = 0;
+    struct FileByteProgress {
+        qint64 received = 0;
+        qint64 size = -1;
+    };
+    QHash<QString, FileByteProgress> m_batchFileBytes;
+    void updateBatchFileBytes(const QString &path, qint64 received, qint64 size = -1);
     QStringList m_failedPaths;
     /// 这一批里"体检点过名"的那几条（见 setFlaggedPaths()）。按路径认人，beginBatch() 清空。
     QStringList m_flaggedPaths;
@@ -1080,11 +1128,10 @@ private:
     bool retryWithOfficialUrl(QNetworkReply *reply, const QString &destinationPath,
                               void (DownloadManager::*finishedSlot)());
 
-    void startDownload(const QUrl &url, const QString &destinationPath,
-                       const QString &expectedSha1 = QString(), qint64 expectedSize = -1,
-                       const QString &officialUrl = QString(), int retryAttempts = 0,
-                       const DownloadRange &range = DownloadRange());
+    void startDownload(const PendingJob &job);
     bool requeueTransientFailure(QNetworkReply *reply, const QString &destinationPath);
+    bool requeueResourceFailure(QNetworkReply *reply, const QString &destinationPath);
+    void wakeDownloadQueueAt(qint64 readyAt);
     /// downloadFile() 的本体：登记进批次、跳过已经下好的、剩下的排进 m_pendingJobs，
     /// 再由 pumpDownloadQueue() 按连接预算发出去。
     void scheduleFile(const QString &url, const QString &destinationPath,
@@ -1174,7 +1221,7 @@ private:
     /// 把一条"发出去之后一直没有动静、而且大概永远不会结束"的回复**判失败**，自己做完整套
     /// 记账。为什么不能只 abort() 了等它自己走 finished：这条路的整个前提就是"它可能永远
     /// 不结束"，指着 abort 收尾等于把整批挂死（见 kNoProgressGiveUpMs）。
-    void failWedgedDownload(QNetworkReply *reply);
+    void failWedgedDownload(QNetworkReply *reply, qint64 giveUpMs);
     /// 日志里给一条回复起个名字：文件作业是落地路径，元数据作业是「版本清单」/「版本 json」。
     /// 元数据作业不在 activeDownloads 里，只打那里的路径会打成空串。
     QString jobLabel(QNetworkReply *reply) const;

@@ -12,6 +12,12 @@
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSecretStore.hpp"
 #include "agent/AgentSkill.hpp"
+#include "agent/AgentLaunchHost.hpp"
+#include "agent/AgentTestLaunchToolEngine.hpp"
+#include "agent/AgentRepairHost.hpp"
+#include "agent/AgentModHost.hpp"
+#include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentRepairToolEngine.hpp"
 #include "agent/McpTypes.hpp"
 
 #include "AgentMcpPage.hpp"
@@ -105,6 +111,8 @@ AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     draft.temperature = profile.temperature;
     draft.timeoutSec = profile.timeoutSec;
     draft.deployment = profile.deployment;
+    draft.providerId = profile.providerId;
+    draft.reasoningEffort = profile.reasoningEffort;
     draft.authMode = profile.authMode;
     draft.stream = profile.stream;
     draft.maxTokensField = profile.maxTokensField;
@@ -127,6 +135,8 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.temperature = draft.temperature;
     profile.timeoutSec = draft.timeoutSec;
     profile.deployment = draft.deployment;
+    profile.providerId = draft.providerId;
+    profile.reasoningEffort = draft.reasoningEffort;
     profile.authMode = draft.authMode;
     profile.stream = draft.stream;
     profile.maxTokensField = draft.maxTokensField;
@@ -138,6 +148,30 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     return profile;
 }
 
+/// 会话里记着的模式若不存在或提示词资源不可用（打包漏文件/编码坏），退回自由对话；
+/// 自由对话自己也坏时返回同一个坏技能，由 onSend 拦住并报错。
+AgentSkill usableSkill(const QString &id) {
+    AgentSkill skill = AgentSkillRegistry::find(id);
+    if (skill.id.isEmpty() || !skill.promptAvailable()) {
+        skill = AgentSkillRegistry::find(QStringLiteral("general"));
+    }
+    return skill;
+}
+
+/// 工具卡的标题：用注册表里的显示名（已按界面语言翻译）；MCP 等外部工具没有登记，保留原名。
+QString toolCardTitle(const QString &wireName) {
+    const AgentToolSpec spec = AgentToolRegistry::find(wireName);
+    return spec.displayName.isEmpty() ? wireName : spec.displayName;
+}
+
+/// 内嵌提示词/知识文件坏了：细节只写日志，界面上只给一句兜底文案（§13.3 的“提示词不可用”）。
+void logPromptProblem(const AgentSkill &skill) {
+    if (!skill.promptProblem.isEmpty()) {
+        qWarning("agent skill '%s' prompt unavailable: %s", qPrintable(skill.id),
+                 qPrintable(skill.promptProblem));
+    }
+}
+
 }  // namespace
 
 AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject *parent)
@@ -146,8 +180,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
       m_overlay(overlay),
       m_store(),
       m_artifacts(),
-      m_backups(),
-      m_files(&m_backups) {
+      m_files(true) {
     QString problem;
     if (!AgentPaths::ensureDataDir(&problem) && m_page != nullptr) {
         m_page->showNotice(problem);
@@ -155,22 +188,36 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_ownedClient = new OpenAiCompatibleClient(this);
     m_client = m_ownedClient;
     m_loop = new AgentLoop(m_client, this);
+    m_taskLedger = new AgentTaskLedger(&m_workflow, this);
+    m_taskLedger->setContextProvider([this] {
+        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.id,
+                                        m_session.meta.instanceLock.name};
+    });
+    m_taskLedger->attach(m_loop);
     m_toolEngine = new AgentFileToolEngine(
         &m_files, &m_artifacts, [this](QString *problem) { return toolContext(problem); });
     m_toolEngine->setStrictEgress(AgentSettings::strictEgress());
     // Stage 2：文件工具 + 启动器工具 + 工作流工具合成一个引擎交给 Loop。技能白名单与
     // “写步骤必须在已批准计划里”这两道闸在复合层，子引擎不知道当前是哪个模式。
-    m_workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+    m_workflow.setSkill(usableSkill(QStringLiteral("general")));
     m_launcherTools = new AgentLauncherTools(
         nullptr, [this](QString *problem) { return toolContext(problem); });
     m_launcherTools->setStrictEgress(AgentSettings::strictEgress());
+    m_testLaunchTools = new AgentTestLaunchToolEngine(
+        nullptr, [this](QString *problem) { return toolContext(problem); });
+    m_repairTools = new AgentRepairToolEngine(
+        nullptr, nullptr, [this](QString *problem) { return toolContext(problem); });
+    // Stage 5.4：模组兼容、文件校验、修复与核心文件修复。平台查询/下载经 AgentModHost。
+    m_modTools = new AgentModToolEngine(
+        nullptr, nullptr, [this](QString *problem) { return toolContext(problem); }, this,
+        nullptr);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
     m_mcpManager = new McpManager(&m_mcpStore, this);
     if (!m_mcpManager->reload(&mcpProblem) && m_page != nullptr) {
-        m_page->showNotice(QStringLiteral("MCP 配置读取失败：%1").arg(mcpProblem));
+        m_page->showNotice(QCoreApplication::translate("AgentController", "MCP 配置读取失败：%1").arg(mcpProblem));
     }
     m_mcpTools = new AgentMcpToolEngine(
         m_mcpManager, [this](QString *problem) { return toolContext(problem); }, this);
@@ -183,12 +230,22 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
     m_compositeEngine->addEngine(m_launcherTools);
+    m_compositeEngine->addEngine(m_testLaunchTools);
+    m_compositeEngine->addEngine(m_repairTools);
+    m_compositeEngine->addEngine(m_modTools);
     m_compositeEngine->addEngine(m_workflowEngine);
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
     m_compositeEngine->setWorkflow(&m_workflow);
-    m_loop->setToolEngine(m_compositeEngine);
+    // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
+    m_compositeEngine->setAutoSafe(&m_autoSafe);
+    syncAutoSafeContext();
+    // 模型 → 执行控制器 → 复合引擎 → 各工具。状态机、参数校验、预算、去重都在中间这一层。
+    m_execution = new AgentExecutionController();
+    m_execution->setEngine(m_compositeEngine);
+    m_execution->setWorkflow(&m_workflow);
+    m_loop->setToolEngine(m_execution);
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(2000);
@@ -255,10 +312,13 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         }
     });
     connect(m_loop, &AgentLoop::toolCallStarted, this, [this](const Agent::ToolCall &call) {
+        // 单会话工具调用上限按会话累计（跨回合、跨重启），落进会话元数据。
+        m_session.meta.toolCalls += 1;
+        scheduleSave();
         if (m_page == nullptr) return;
         AgentView::ToolCard card;
         card.id = call.id;
-        card.title = call.name;
+        card.title = toolCardTitle(call.name);
         card.summary = QCoreApplication::translate("AgentController", "参数已接收");
         card.detail = QString::fromUtf8(
             QJsonDocument(call.arguments).toJson(QJsonDocument::Indented));
@@ -279,7 +339,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 }
                 AgentView::ToolCard card;
                 card.id = call.id;
-                card.title = call.name;
+                card.title = toolCardTitle(call.name);
                 card.summary = result.summary;
                 card.detail = QString::fromUtf8(
                     QJsonDocument(result.data).toJson(QJsonDocument::Indented));
@@ -318,15 +378,59 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::encryptToggled, this, &AgentController::onEncryptToggled);
     connect(m_page, &AgentPage::approvalAllowed, this, [this](const QString &) { onApproval(true); });
     connect(m_page, &AgentPage::approvalDenied, this, [this](const QString &) { onApproval(false); });
+    connect(m_page, &AgentPage::approvalSessionAllowed, this, [this](const QString &) {
+        onSessionApproval();
+    });
     connect(m_page, &AgentPage::instanceChipRequested, this, &AgentController::onInstanceMenuRequested);
     connect(m_page, &AgentPage::instanceChosen, this, &AgentController::onInstanceChosen);
     connect(m_page, &AgentPage::sessionExportRequested, this, &AgentController::onExport);
     connect(m_page, &AgentPage::skillChosen, this, &AgentController::onSkillChosen);
+    connect(m_page, &AgentPage::autoSafeToggled, this, &AgentController::onAutoSafeToggled);
+    connect(m_page, &AgentPage::reasoningLevelChosen, this, [this](const QString &level) {
+        m_profile.reasoningEffort = level;
+        AgentSettings::saveProfile(m_profile, nullptr);
+        applySkillToLoop();
+    });
+    connect(m_loop, &AgentLoop::contextBudgetUpdated, this,
+            [this](int usedPercent, int estimatedTokens) {
+                m_lastContextPercent = usedPercent;
+                m_lastContextTokens = estimatedTokens;
+            });
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
-                Q_UNUSED(call);
-                Q_UNUSED(result);
-                if (m_page != nullptr) m_page->setWorkflowStatus(m_workflow.statusLine());
+                refreshExecutionUi();
+                const QString tool = AgentToolRegistry::internalName(call.name);
+                if (tool == QStringLiteral("repair.begin") &&
+                    result.status == AgentToolResult::Status::Ok && m_autoSafeUserOn) {
+                    if (m_page != nullptr) {
+                        m_page->showNotice(
+                            QCoreApplication::translate("AgentController",
+                                                        "Auto-safe 已绑定事务 %1：计划内的写入与启动不再逐步确认。")  // i18n-ignore
+                                .arg(result.data.value(QStringLiteral("transactionId")).toString()));
+                    }
+                    refreshAutoSafeUi();
+                }
+                if (tool == QStringLiteral("repair.finish")) {
+                    const QJsonObject audit =
+                        result.data.value(QStringLiteral("autoSafeAudit")).toObject();
+                    if (m_autoSafeUserOn || !audit.isEmpty()) {
+                        m_autoSafeUserOn = false;
+                        m_repairTools->setAutoSafe(false);
+                        if (m_page != nullptr) {
+                            m_page->setAutoSafeEnabled(false);
+                            m_page->showNotice(
+                                audit.contains(QStringLiteral("path"))
+                                    ? QCoreApplication::translate(
+                                          "AgentController",
+                                          "事务结束：Auto-safe 审计已写入 %1（%2 次启动）。")  // i18n-ignore
+                                          .arg(audit.value(QStringLiteral("path")).toString())
+                                          .arg(audit.value(QStringLiteral("launches")).toInt())
+                                    : QCoreApplication::translate(
+                                          "AgentController", "事务已结束，Auto-safe 关闭。"));  // i18n-ignore
+                        }
+                        refreshAutoSafeUi();
+                    }
+                }
             });
 }
 
@@ -347,6 +451,8 @@ void AgentController::shutdown() {
     if (m_toolEngine != nullptr) {
         m_toolEngine->cancelPending();
         if (m_loop != nullptr) m_loop->setToolEngine(nullptr);
+        delete m_execution;
+        m_execution = nullptr;
         delete m_compositeEngine;
         m_compositeEngine = nullptr;
         delete m_launcherTools;
@@ -492,7 +598,12 @@ void AgentController::selectSession(const QString &sessionId) {
     m_saveTimer->stop();
     updateHeader();
     // 会话里记着它上一轮用哪个模式；换会话时工作流从头开始，旧计划不留。
-    m_workflow.setSkill(AgentSkillRegistry::find(m_session.meta.skill));
+    disableAutoSafe(QStringLiteral("切换会话"));  // i18n-ignore
+    m_workflow.setSkill(usableSkill(m_session.meta.skill));
+    m_taskLedger->onWorkflowReset();
+    if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
+    m_lastContextPercent = 0;
+    m_pendingCarryOver.clear();
     refreshSkillUi();
 }
 
@@ -510,14 +621,6 @@ void AgentController::updateHeader() {
     m_page->setEncryptionChecked(m_session.meta.encrypted);
     m_page->setStreaming(m_loop->busy());
     updateInstanceChip();
-}
-
-void AgentController::updateConfiguredState() {
-    refreshApiState();
-    if (m_page != nullptr) {
-        m_page->setConfigured(m_configured, m_configured ? QCoreApplication::translate("AgentController", "API 已配置")
-                                                        : QCoreApplication::translate("AgentController", "API 未配置"));
-    }
 }
 
 void AgentController::scheduleSave() {
@@ -568,12 +671,12 @@ QString AgentController::configurationProblem() const {
         return problem;
     }
     if (currentApiKey().isEmpty() && m_profile.authMode != QLatin1String("none")) {
-        return QCoreApplication::translate("AgentController", "没有可用的 API Key，请先在设置里配置。");
+        return QCoreApplication::translate("AgentController", "无可用的 API Key，请先在设置中配置。");
     }
     return {};
 }
 
-void AgentController::onNewSession() {
+bool AgentController::ensureBlankSession() {
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
@@ -594,23 +697,166 @@ void AgentController::onNewSession() {
         }
         if (!reuseId.isEmpty()) {
             selectSession(reuseId);
-            if (m_session.meta.id == reuseId) {
-                refreshSessions();
-                refreshApiState();
-                return;
-            }
+            if (m_session.meta.id == reuseId) return true;
         }
         AgentSession created;
         QString problem;
         if (!m_store.create(&created, &problem)) {
             if (m_page != nullptr) m_page->showNotice(problem);
-            return;
+            return false;
         }
         m_session = created;
+        m_taskLedger->onWorkflowReset();
     }
+    return true;
+}
+
+void AgentController::onNewSession() {
+    if (!ensureBlankSession()) return;
     refreshSessions();
     updateHeader();
     refreshApiState();
+}
+
+bool AgentController::askAboutCrash(const QString &context, const QString &instanceId) {
+    if (m_page == nullptr || m_page->composer() == nullptr) return false;
+    // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        m_page->showNotice(problem);
+        openSettings();
+        return false;
+    }
+    // 崩溃转发一律另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
+    if (!ensureBlankSession()) return false;
+    const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
+    if (crash.id.isEmpty() || !crash.promptAvailable()) {
+        logPromptProblem(crash);
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "崩溃急救模式的提示词不可用，请重启启动器后再试。"));
+        return false;
+    }
+    if (m_workflow.skill().id != crash.id) {
+        disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
+        m_workflow.setSkill(crash);
+    }
+    m_session.meta.skill = crash.id;
+    // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
+    lockCrashInstance(instanceId);
+    flushSave(true);
+    refreshSessions();
+    refreshSkillUi();
+    updateHeader();
+
+    const QString prompt =
+        tr("「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，"
+           "批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。"
+           "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
+            .arg(crashInstanceLabel(instanceId), context.left(6000));
+    m_page->composer()->setPlainText(prompt);
+    m_page->composer()->setFocus(Qt::OtherFocusReason);
+    onSend(prompt);
+    offerAutoSafeForCrash();
+    return true;
+}
+
+QString AgentController::crashInstanceLabel(const QString &instanceId) const {
+    for (const AgentInstanceInfo &info : instances()) {
+        if (info.id == instanceId && !info.name.isEmpty()) return info.name;
+    }
+    return instanceId.isEmpty() ? m_session.meta.instanceLock.name
+                                : QCoreApplication::translate("AgentController", "锁定的实例");
+}
+
+void AgentController::lockCrashInstance(const QString &instanceId) {
+    if (instanceId.isEmpty() || m_session.meta.id.isEmpty()) return;
+    if (m_session.meta.instanceLock.id == instanceId) return;
+    AgentInstanceInfo target;
+    for (const AgentInstanceInfo &info : instances()) {
+        if (info.id == instanceId) target = info;
+    }
+    if (!target.isValid() || !target.exists) {
+        // 不在当前游戏目录（换个目录打开的启动器、或者实例已经删了）：不锁，留给第一次
+        // 实例工具调用按主页当前实例锁定，与原来那条路径一致。
+        return;
+    }
+    QString problem;
+    if (!AgentInstanceLocks::switchTo(&m_session, target, &problem)) {
+        m_page->showNotice(problem);
+        return;
+    }
+    QString saveProblem;
+    if (!m_store.save(m_session, true, &saveProblem)) {
+        m_session.meta.instanceLock = {};
+        m_page->showNotice(QCoreApplication::translate("AgentController",
+                                                       "保存实例锁定设置失败：%1")
+                               .arg(saveProblem));
+    }
+}
+
+void AgentController::offerAutoSafeForCrash() {
+    if (m_page == nullptr || m_overlay == nullptr) return;
+    // 验证工程会主动制造崩溃并点这条入口；那里只量会话/模式/实例，不等人点卡片。
+    if (qEnvironmentVariableIntValue("WTFML_SUPPRESS_AGENT_PROMPT") == 1
+        || (QCoreApplication::instance() != nullptr
+            && QCoreApplication::instance()->property("wtfml.suppressAgentPrompt").toBool())) {
+        return;
+    }
+    const QString skill = m_workflow.skill().id;
+    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) return;
+    if (m_autoSafe.enabled() || m_session.meta.instanceLock.id.isEmpty()) return;
+    const int choice = InlineMessage::ask(
+        m_overlay, MessageKind::Question,
+        QCoreApplication::translate("AgentController", "要不要打开 Auto-safe"),
+        QCoreApplication::translate(
+            "AgentController",
+            "打开后，计划一旦批准就按计划执行到事务结束：计划内的写盘和测试启动不再逐步弹审批。\n\n"
+            "开着就一直有效；验证失败自动回滚；事务结束写审计。"
+            "java.path、args.extraJvm、saves/ 和跨工作区写入无论如何都会被拒绝。\n\n"
+            "不打开也可以修，只是每一步写盘都要你点一次「允许」。"),
+        QStringList{QCoreApplication::translate("AgentController", "打开 Auto-safe"),
+                    QCoreApplication::translate("AgentController", "逐步确认")},
+        1 /* 默认落在「逐步确认」：这是 D12 的默认关 */, -1);
+    if (choice != 0) return;
+    enableAutoSafeForCurrentSession();
+}
+
+QString AgentController::carryOverSummary() const {
+    if (m_session.messages.isEmpty()) return {};
+    QStringList parts;
+    const QString title = m_session.meta.title.trimmed();
+    if (!title.isEmpty()) {
+        parts.append(QCoreApplication::translate("AgentController", "上一段对话：%1").arg(title));
+    }
+    // 最后三条你说的话（截短）：比整段历史短得多，又能说明当时在做什么。
+    QStringList userLines;
+    for (int i = m_session.messages.size() - 1; i >= 0 && userLines.size() < 3; --i) {
+        const Agent::Message &message = m_session.messages.at(i);
+        if (message.role != Agent::Role::User) continue;
+        const QString text = message.content.simplified();
+        if (text.isEmpty()) continue;
+        userLines.prepend(text.left(120));
+    }
+    if (!userLines.isEmpty()) {
+        parts.append(QCoreApplication::translate("AgentController", "当时问过：")
+                     + userLines.join(QStringLiteral(" / ")));
+    }
+    // 用过的工具名去重：说明"已经查过什么"，新会话不用从头再来。
+    QStringList tools;
+    for (const Agent::Message &message : m_session.messages) {
+        if (message.role != Agent::Role::Tool || message.toolName.isEmpty()) continue;
+        const QString name = AgentToolRegistry::internalName(message.toolName);
+        if (!tools.contains(name)) tools.append(name);
+        if (tools.size() >= 12) break;
+    }
+    if (!tools.isEmpty()) {
+        parts.append(QCoreApplication::translate("AgentController", "已经用过：")
+                     + tools.join(QStringLiteral(", ")));
+    }
+    if (parts.isEmpty()) return {};
+    return QCoreApplication::translate("AgentController",
+                                       "下面接着这一段继续（上下文太长，已经另起一段对话）：\n%1")
+        .arg(parts.join(QLatin1Char('\n')));
 }
 
 void AgentController::onSend(const QString &text) {
@@ -625,6 +871,14 @@ void AgentController::onSend(const QString &text) {
         openSettings();
         return;
     }
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "当前模式的提示词不可用，请重启启动器后再试。"));
+        }
+        return;
+    }
     if (m_session.meta.id.isEmpty()) {
         AgentSession created;
         QString createProblem;
@@ -635,8 +889,24 @@ void AgentController::onSend(const QString &text) {
         m_session = created;
     }
 
+    // 上一轮已经把上下文顶满了（≥ 90%）：另起一段对话，把上一段要点带成一句前缀。
+    // 这就是 ChatGPT 网页版那个手感 —— 话题太长就自然切开，不用人手动按「新对话」。
+    if (m_lastContextPercent >= kAutoNewSessionPercent && !m_session.messages.isEmpty()) {
+        const QString carry = carryOverSummary();
+        if (!ensureBlankSession()) return;
+        m_pendingCarryOver = carry;
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "上一段对话已经接近模型上限，已另起一段。"));
+        }
+    }
+    QString textForSend = trimmed;
+    if (!m_pendingCarryOver.isEmpty()) {
+        textForSend = m_pendingCarryOver + QStringLiteral("\n\n") + trimmed;
+        m_pendingCarryOver.clear();
+    }
     removeTrailingFailedAssistant();
-    const AgentRedaction::Result redacted = AgentRedaction::redact(trimmed);
+    const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
     if (redacted.containsCredentials()) {
         if (m_page != nullptr) {
             m_page->showNotice(QCoreApplication::translate("AgentController", "检测到疑似凭据（%1），已在本机遮挡后再发送。")
@@ -653,6 +923,11 @@ void AgentController::onSend(const QString &text) {
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    if (m_workflow.active()) {
+        user.modelContext = QStringLiteral("Workflow state at the start of this turn (launcher metadata): %1")
+                                .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
+                                                           .toJson(QJsonDocument::Compact)));
+    }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();
     m_session.messages.append(user);
@@ -672,6 +947,7 @@ void AgentController::onSend(const QString &text) {
     refreshSessions();
 
     applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
 }
@@ -696,6 +972,7 @@ void AgentController::onRetry(const QString &messageId) {
     removeTrailingFailedAssistant();
     flushSave(false);
     applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
     m_loop->setHistory(m_session.messages);
     m_loop->start();
 }
@@ -728,7 +1005,8 @@ void AgentController::onDelete(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "删除会话"),
-        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照和本会话 artifacts；" "文件维护备份会保留。确定删除吗？"),
+        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照和本会话 artifacts；"
+                                                       "文件维护备份会保留。确认删除？"),
         QStringList{QCoreApplication::translate("AgentController", "删除"), QCoreApplication::translate("AgentController", "取消")}, 1, 0);
     if (choice != 0) return;
 
@@ -841,17 +1119,21 @@ void AgentController::approveToolForTest(bool approved) { onApproval(approved); 
 AgentToolContext AgentController::toolContext(QString *problem) {
     AgentToolContext context;
     context.sessionId = m_session.meta.id;
+    context.sessionTitle = m_session.meta.title;
     context.providerHost = QUrl(m_profile.baseUrl).host();
     context.strictEgress = AgentSettings::strictEgress();
     if (context.sessionId.isEmpty()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentController", "先新建会话再使用文件工具。");
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentController", "新建会话后再使用文件工具。");
+        }
         return context;
     }
     const AgentInstanceInfo current = homeInstance();
     if (!m_session.meta.instanceLock.isValid()) {
         if (!current.isValid() || !current.exists) {
             if (problem != nullptr) {
-                *problem = QCoreApplication::translate("AgentController", "NeedsInstanceLock：先在主页选择一个实例；不会自动挑一个。");
+                *problem = QCoreApplication::translate("AgentController", "NeedsInstanceLock："
+                                                                          "请先在主页选择实例；不会自动选择。");
             }
             return context;
         }
@@ -880,6 +1162,7 @@ AgentToolContext AgentController::toolContext(QString *problem) {
     }
     context.instanceId = m_session.meta.instanceLock.id;
     context.instanceName = m_session.meta.instanceLock.name;
+    m_workflow.setInstanceId(context.instanceId);
     context.gameRootId = m_session.meta.instanceLock.gameRootId;
     context.rootPath = m_useTestInstance ? m_testRootPath : AppPaths::versionDir(context.instanceId);
     if (!QFileInfo::exists(context.rootPath)) {
@@ -908,6 +1191,8 @@ AgentInstanceInfo AgentController::lockedInstance() const {
 }
 
 void AgentController::updateInstanceChip() {
+    // 会话或实例刚变过：把这两个值同步给 Auto-safe 的复核（换一个就失效）。
+    syncAutoSafeContext();
     if (m_page == nullptr) return;
     const AgentInstanceLock &lock = m_session.meta.instanceLock;
     m_page->setInstanceChip(AgentInstanceLocks::chipText(lock, lock.isValid() ? lockedInstance() : homeInstance()),
@@ -993,7 +1278,8 @@ void AgentController::onExport(const QString &sessionId) {
     if (!file.open(QIODevice::WriteOnly) ||
         file.write(AgentSessionExport::toMarkdown(session).toUtf8()) < 0 || !file.commit()) {
         InlineMessage::warning(m_overlay, QCoreApplication::translate("AgentController", "导出失败"),
-                               QCoreApplication::translate("AgentController", "无法写入 %1：%2。请换一个位置再试。")
+                               QCoreApplication::translate("AgentController", "无法写入 %1：%2。"
+                                                                              "请更换位置后重试。")
                                    .arg(QDir::toNativeSeparators(path), file.errorString()));
         return;
     }
@@ -1077,26 +1363,24 @@ bool AgentController::confirmAndStart(const QString &serverId, bool reconnect) {
         refreshMcpPage();
         return true;
     }
-    QString text = QStringLiteral("服务器：%1\n%2\n\n参数：%3\n工作目录：%4\n环境变量：%5\n\n"
-                                  "该服务器以当前 Windows 用户权限运行，可能读写本机文件和网络；"
-                                  "只添加你信任的服务器。")
+    QString text = QCoreApplication::translate("AgentController", "服务器：%1\n%2\n\n参数：%3\n工作目录：%4\n环境变量：%5\n\n该服务器以当前 Windows 用户权限运行，可能读写本机文件与网络；仅添加可信服务器。")
                        .arg(gate.server.name, gate.identity.summary(),
                             gate.server.arguments.isEmpty()
-                                ? QStringLiteral("（无）")
+                                ? QCoreApplication::translate("AgentController", "（无）")
                                 : gate.server.arguments.join(QStringLiteral("  ")),
                             gate.server.workingDirectory.isEmpty()
-                                ? QStringLiteral("（agent 数据目录）")
+                                ? QCoreApplication::translate("AgentController", "（智能体数据目录）")
                                 : gate.server.workingDirectory,
                             gate.server.environmentNames.isEmpty()
-                                ? QStringLiteral("（不继承）")
-                                : gate.server.environmentNames.join(QStringLiteral("、")));
+                                ? QCoreApplication::translate("AgentController", "（不继承）")
+                                : gate.server.environmentNames.join(QCoreApplication::translate("AgentController", "、")));
     if (!gate.reason.isEmpty()) text = gate.reason + QStringLiteral("\n\n") + text;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question,
-        reconnect ? QStringLiteral("重新连接 MCP 服务器") : QStringLiteral("启动 MCP 服务器"),
-        text, QStringList{QStringLiteral("确认并连接"), QStringLiteral("取消")}, 1, 1);
+        reconnect ? QCoreApplication::translate("AgentController", "重新连接 MCP 服务器") : QCoreApplication::translate("AgentController", "启动 MCP 服务器"),
+        text, QStringList{QCoreApplication::translate("AgentController", "确认并连接"), QCoreApplication::translate("AgentController", "取消")}, 1, 1);
     if (choice != 0) {
-        if (m_mcpPage != nullptr) m_mcpPage->setLog(QStringLiteral("已取消：没有启动服务器。"));
+        if (m_mcpPage != nullptr) m_mcpPage->setLog(QCoreApplication::translate("AgentController", "已取消：未启动服务器。"));
         refreshMcpPage();
         return false;
     }
@@ -1126,7 +1410,7 @@ void AgentController::onMcpConnect(const QString &serverId) {
 void AgentController::onMcpDisconnect(const QString &serverId) {
     if (m_mcpManager == nullptr) return;
     m_mcpManager->stop(serverId);
-    if (m_mcpPage != nullptr) m_mcpPage->setLog(QStringLiteral("已断开。重新连接前会再次要求确认。"));
+    if (m_mcpPage != nullptr) m_mcpPage->setLog(QCoreApplication::translate("AgentController", "已断开。重新连接前须再次确认。"));
     refreshMcpPage();
 }
 
@@ -1134,7 +1418,7 @@ void AgentController::onMcpAdd() {
     if (m_mcpManager == nullptr || m_mcpPage == nullptr) return;
     AgentView::McpServerDraft draft;
     draft.enabled = true;
-    if (!AgentMcpPage::editDraft(m_mcpPage, QStringLiteral("添加 MCP 服务器"), &draft)) return;
+    if (!AgentMcpPage::editDraft(m_mcpPage, QCoreApplication::translate("AgentController", "添加 MCP 服务器"), &draft)) return;
     const McpServerConfig server = serverFrom(draft);
     const QString problem = McpTrustStore::validateConfig(server);
     if (!problem.isEmpty()) {
@@ -1147,7 +1431,7 @@ void AgentController::onMcpAdd() {
         return;
     }
     m_mcpManager->reload(&saveProblem);
-    m_mcpPage->setLog(QStringLiteral("已保存「%1」，首次启动前会确认可执行文件身份。")
+    m_mcpPage->setLog(QCoreApplication::translate("AgentController", "已保存「%1」，首次启动前须确认可执行文件身份。")
                           .arg(server.name));
     refreshMcpPage();
 }
@@ -1160,7 +1444,7 @@ void AgentController::onMcpEdit(const QString &serverId) {
     }
     if (!existing.isValid()) return;
     AgentView::McpServerDraft draft = draftFrom(existing);
-    if (!AgentMcpPage::editDraft(m_mcpPage, QStringLiteral("编辑 MCP 服务器"), &draft)) return;
+    if (!AgentMcpPage::editDraft(m_mcpPage, QCoreApplication::translate("AgentController", "编辑 MCP 服务器"), &draft)) return;
     const McpServerConfig updated = serverFrom(draft);
     const QString problem = McpTrustStore::validateConfig(updated);
     if (!problem.isEmpty()) {
@@ -1177,7 +1461,7 @@ void AgentController::onMcpEdit(const QString &serverId) {
         return;
     }
     m_mcpManager->reload(&saveProblem);
-    m_mcpPage->setLog(QStringLiteral("已保存「%1」；配置变了，下次启动要重新确认。")
+    m_mcpPage->setLog(QCoreApplication::translate("AgentController", "已保存「%1」；配置已变更，下次启动须重新确认。")
                           .arg(updated.name));
     refreshMcpPage();
 }
@@ -1185,9 +1469,11 @@ void AgentController::onMcpEdit(const QString &serverId) {
 void AgentController::onMcpRemove(const QString &serverId) {
     if (m_mcpManager == nullptr || m_mcpPage == nullptr) return;
     const int choice = InlineMessage::ask(
-        m_overlay, MessageKind::Question, QStringLiteral("删除 MCP 服务器"),
-        QStringLiteral("删除这个服务器的配置和确认记录；只删配置，不删你机器上的程序。"),
-        QStringList{QStringLiteral("删除"), QStringLiteral("取消")}, 1, 1);
+        m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "删除 MCP 服务器"),
+        QCoreApplication::translate("AgentController", "删除此服务器的配置和确认记录；仅删除配置，不删除本机程序。"),
+        QStringList{QCoreApplication::translate("AgentController", "删除"),
+                    QCoreApplication::translate("AgentController", "取消")},
+        1, 1);
     if (choice != 0) return;
     m_mcpManager->stop(serverId);
     QString problem;
@@ -1196,7 +1482,7 @@ void AgentController::onMcpRemove(const QString &serverId) {
         return;
     }
     m_mcpManager->reload(&problem);
-    m_mcpPage->setLog(QStringLiteral("已删除。"));
+    m_mcpPage->setLog(QCoreApplication::translate("AgentController", "已删除。"));
     refreshMcpPage();
 }
 
@@ -1221,30 +1507,37 @@ void AgentController::openMcpSettings() {
         connect(m_mcpManager, &McpManager::logLine, this,
                 [this](const QString &serverId, const QString &text) {
                     if (m_mcpPage != nullptr) {
-                        m_mcpPage->setLog(QStringLiteral("%1：%2").arg(serverId, text));
+                        m_mcpPage->setLog(QCoreApplication::translate("AgentController", "%1：%2").arg(serverId, text));
                     }
                 });
     }
     m_mcpManager->reload(nullptr);
     refreshMcpPage();
-    m_overlay->showPage(m_mcpPage, QStringLiteral("MCP 服务器"));
+    m_overlay->showPage(m_mcpPage, QCoreApplication::translate("AgentController", "MCP 服务器"));
 }
 
 void AgentController::setLauncherHost(AgentLauncherHost *host) {
     m_launcherHost = host;
     if (m_launcherTools != nullptr) m_launcherTools->setHost(host);
+    if (m_testLaunchTools != nullptr) {
+        m_testLaunchTools->setHost(dynamic_cast<AgentLaunchHost *>(host));
+    }
+    if (m_repairTools != nullptr) {
+        m_repairTools->setHosts(dynamic_cast<AgentRepairHost *>(host),
+                                dynamic_cast<AgentLaunchHost *>(host));
+    }
+    if (m_modTools != nullptr) {
+        m_modTools->setHosts(host, dynamic_cast<AgentModHost *>(host),
+                             dynamic_cast<AgentLaunchHost *>(host));
+    }
 }
 
 void AgentController::applySkillToLoop() {
+    if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
     config.profile = m_profile;
     config.apiKey = currentApiKey();
-    QString prompt = m_workflow.skill().systemPrompt;
-    const QString status = m_workflow.statusLine();
-    if (!status.isEmpty()) {
-        prompt += QStringLiteral("\n\n当前工作流状态（本地记账，不要复述给用户）：%1。").arg(status);
-    }
-    config.systemPrompt = prompt;
+    config.systemPrompt = m_workflow.skill().systemPrompt;
     m_loop->setConfig(config);
 }
 
@@ -1253,21 +1546,50 @@ void AgentController::refreshSkillUi() {
     QList<AgentView::SkillOption> options;
     for (const QString &id : AgentSkillRegistry::orderedIds()) {
         const AgentSkill skill = AgentSkillRegistry::find(id);
-        if (skill.id.isEmpty()) continue;
+        if (skill.id.isEmpty() || !skill.promptAvailable()) continue;
         options.append(AgentView::SkillOption{skill.id, skill.name, skill.description});
     }
     m_page->setSkills(options, m_workflow.skill().id);
+    refreshReasoningUi();
+    refreshAutoSafeUi();
+    refreshExecutionUi();
+}
+
+void AgentController::refreshReasoningUi() {
+    if (m_page == nullptr) return;
+    QList<QPair<QString, QString>> levels;
+    levels.append({QString(), QCoreApplication::translate("AgentController", "不发送")});
+    // 只有当前模型支持推理时才给那三档 —— 别的模型发了会被服务端拒。
+    AgentCatalogModel entry = AgentProviderCatalog::findModel(m_profile.providerId, m_profile.model);
+    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(m_profile.model);
+    if (entry.supportsReasoning) {
+        levels.append({QStringLiteral("low"), QCoreApplication::translate("AgentController", "低")});
+        levels.append({QStringLiteral("medium"), QCoreApplication::translate("AgentController", "中")});
+        levels.append({QStringLiteral("high"), QCoreApplication::translate("AgentController", "高")});
+    }
+    m_page->setReasoningLevels(levels, m_profile.reasoningEffort);
 }
 
 void AgentController::onSkillChosen(const QString &skillId) {
     const AgentSkill skill = AgentSkillRegistry::find(skillId);
     if (skill.id.isEmpty()) return;
+    if (!skill.promptAvailable()) {
+        logPromptProblem(skill);
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "模式「%1」不可用，请重启启动器后再试。")
+                                   .arg(skill.name));
+        }
+        return;
+    }
     if (m_loop->busy()) {
-        if (m_page != nullptr) m_page->showNotice(QStringLiteral("先停止当前回复再切换模式。"));
+        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "先停止当前回复再切换模式。"));
         return;
     }
     if (m_workflow.skill().id == skill.id) return;
+    disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
     m_workflow.setSkill(skill);
+    if (m_execution != nullptr) m_execution->beginIncident();  // 换模式也是新的一次处置
+    m_taskLedger->onWorkflowReset();
     if (!m_session.meta.id.isEmpty()) {
         m_session.meta.skill = skill.id;
         flushSave(false);
@@ -1277,9 +1599,97 @@ void AgentController::onSkillChosen(const QString &skillId) {
     refreshSkillUi();
     if (m_page != nullptr) {
         m_page->showNotice(skill.id == QStringLiteral("general")
-                               ? QStringLiteral("已回到自由对话。")
-                               : QStringLiteral("已切到「%1」：%2").arg(skill.name, skill.description));
+                               ? QCoreApplication::translate("AgentController", "已切换至自由对话。")
+                               : QCoreApplication::translate("AgentController", "已切换至「%1」：%2").arg(skill.name, skill.description));
     }
+}
+
+void AgentController::onAutoSafeToggled(bool enabled) {
+    if (m_page == nullptr) return;
+    if (!enabled) {
+        disableAutoSafe(QStringLiteral("用户关闭"));  // i18n-ignore
+        return;
+    }
+    enableAutoSafeForCurrentSession();
+}
+
+bool AgentController::enableAutoSafeForCurrentSession() {
+    if (m_page == nullptr) return false;
+    const QString skill = m_workflow.skill().id;
+    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) {
+        m_page->setAutoSafeEnabled(false);
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "Auto-safe 只在崩溃急救与模组维护里可用。"));  // i18n-ignore
+        return false;
+    }
+    // 只读会话已锁定的实例；打开开关不替用户锁实例（那是第一次实例工具调用的事）。
+    const QString instanceId = m_session.meta.instanceLock.id;
+    if (instanceId.isEmpty()) {
+        m_page->setAutoSafeEnabled(false);
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "先锁定一个实例，再打开 Auto-safe。"));  // i18n-ignore
+        return false;
+    }
+    m_autoSafe.enable(instanceId, m_session.meta.id, QDateTime::currentDateTimeUtc());
+    if (m_workflow.planApproved()) m_autoSafe.bindPlan(m_workflow.planSteps());
+    m_autoSafeUserOn = true;
+    m_repairTools->setAutoSafe(true);
+    syncAutoSafeContext();
+    m_page->setAutoSafeEnabled(true);
+    refreshAutoSafeUi();
+    m_page->showNotice(
+        QCoreApplication::translate("AgentController",
+                                    "Auto-safe 已打开：提交并批准计划后，计划内的写入/启动不再逐步确认。"  // i18n-ignore
+                                    "开着就一直有效，事务结束写审计。"));  // i18n-ignore
+    return true;
+}
+
+void AgentController::syncAutoSafeContext() {
+    if (m_compositeEngine == nullptr) return;
+    m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.id);
+}
+
+void AgentController::disableAutoSafe(const QString &reason) {
+    if (!m_autoSafe.enabled() && !m_autoSafeUserOn) return;
+    m_autoSafe.disable(QDateTime::currentDateTimeUtc(), reason);
+    m_autoSafeUserOn = false;
+    if (m_repairTools != nullptr) m_repairTools->setAutoSafe(false);
+    syncAutoSafeContext();
+    if (m_page != nullptr) m_page->setAutoSafeEnabled(false);
+}
+
+void AgentController::refreshAutoSafeUi() {
+    if (m_page == nullptr) return;
+    const QString skill = m_workflow.skill().id;
+    const bool available = skill == QStringLiteral("crash-rescue") ||
+                           skill == QStringLiteral("mods");
+    m_page->setAutoSafeVisible(available);
+    if (!available) {
+        disableAutoSafe(QStringLiteral("当前模式不支持"));  // i18n-ignore
+        return;
+    }
+    if (!m_autoSafe.enabled()) return;
+    const QString tx = m_autoSafe.transactionId();
+    m_page->setWorkflowStatus(
+        QCoreApplication::translate("AgentController", "Auto-safe：%1，已启动 %2 次")  // i18n-ignore
+            .arg(tx.isEmpty() ? QCoreApplication::translate("AgentController", "等待事务")
+                              : tx,
+                 QString::number(m_autoSafe.launchesUsed())));
+}
+
+void AgentController::refreshExecutionUi() {
+    if (m_page == nullptr) return;
+    const QString workflow = m_workflow.statusLine();
+    m_page->setWorkflowStatus(m_execution != nullptr ? m_execution->statusLine(workflow) : workflow);
+}
+
+void AgentController::onSessionApproval() {
+    if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return;
+    m_session.pendingApproval = {};
+    flushSave(true);
+    if (m_page != nullptr) m_page->hideApproval();
+    m_taskLedger->onApprovalResolved(true);
+    m_loop->resolveSessionApproval();
 }
 
 void AgentController::onApproval(bool approved) {
@@ -1289,7 +1699,35 @@ void AgentController::onApproval(bool approved) {
     m_session.pendingApproval = {};
     flushSave(true);
     if (m_page != nullptr) m_page->hideApproval();
+    m_taskLedger->onApprovalResolved(approved);
     m_loop->resolveApproval(approved);
+}
+
+bool AgentController::cancelTask(Tasks::TaskId id) {
+    if (!m_taskLedger->cancelFromTaskCenter(id)) return false;
+    onStop();
+    return true;
+}
+
+bool AgentController::openTaskSession(Tasks::TaskId id) {
+    const QString sessionId = m_taskLedger->sessionFor(id);
+    QList<AgentSessionMeta> metas;
+    m_store.list(&metas, nullptr);
+    // 当前会话可能还没落盘（新建的空会话），它本身就在眼前，算存在。
+    const bool exists = !sessionId.isEmpty() &&
+                        (sessionId == m_session.meta.id ||
+                         std::any_of(metas.cbegin(), metas.cend(), [&](const AgentSessionMeta &meta) {
+                             return meta.id == sessionId && meta.deletionState == QLatin1String("none");
+                         }));
+    if (!exists) {
+        InlineMessage::information(m_overlay, tr("会话不存在"), tr("该会话已删除。"));
+        return false;
+    }
+    if (m_session.meta.id != sessionId) {
+        selectSession(sessionId);
+        refreshSessions();
+    }
+    return true;
 }
 
 QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
@@ -1298,7 +1736,7 @@ QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
         if (message.role != Agent::Role::Tool) continue;
         AgentView::ToolCard card;
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;
-        card.title = message.toolName;
+        card.title = toolCardTitle(message.toolName);
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
         card.summary = body.value(QStringLiteral("summary")).toString();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();
@@ -1356,6 +1794,7 @@ void AgentController::openSettings() {
     page->setStrictEgress(AgentSettings::strictEgress());
     page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());
+    page->setRepairCases(AgentSettings::repairCasesEnabled());
     connect(page, &AgentSettingsPage::saveRequested, this, &AgentController::onSettingsSave);
     connect(page, &AgentSettingsPage::testRequested, this, &AgentController::onSettingsTest);
     connect(page, &AgentSettingsPage::mcpSettingsRequested, this,
@@ -1415,12 +1854,13 @@ void AgentController::onSettingsSave() {
         const QUrl url(endpoint);
         if (!url.isValid() || (url.scheme() != QStringLiteral("http") &&
                                url.scheme() != QStringLiteral("https"))) {
-            page->setStatus(QStringLiteral("SearXNG 地址必须是 http/https。"), true);
+            page->setStatus(QCoreApplication::translate("AgentController", "SearXNG 地址须为 http/https。"), true);
             return;
         }
     }
     AgentSettings::setWebSearchEndpoint(endpoint);
     AgentSettings::setDiagnoseCommandsEnabled(page->diagnoseCommands());
+    AgentSettings::setRepairCasesEnabled(page->repairCases());
     if (m_toolEngine != nullptr) m_toolEngine->setStrictEgress(page->strictEgress());
     if (m_launcherTools != nullptr) m_launcherTools->setStrictEgress(page->strictEgress());
     m_profile = profile;
@@ -1445,7 +1885,8 @@ void AgentController::onSettingsTest() {
         key = AgentSecretStore::read(profile.id).secret;
     }
     if (key.isEmpty() && profile.authMode != QLatin1String("none")) {
-        page->setTestResult(QCoreApplication::translate("AgentController", "没有可用的 API Key；先填写或保存后再测试。"), false);
+        page->setTestResult(QCoreApplication::translate("AgentController", "无可用的 API Key；"
+                                                                           "请填写或保存后再测试。"), false);
         return;
     }
     const QString requestId = QStringLiteral("test-") +
@@ -1467,6 +1908,50 @@ void AgentController::onSettingsTest() {
     request.localHttpAllowed = profile.localHttpAllowed;
     request.timeoutSec = profile.timeoutSec;
     m_client->testConnection(request);
+}
+
+void AgentController::onSettingsModelsRequested() {
+    AgentSettingsPage *page = m_settingsPage;
+    if (page == nullptr) return;
+    const AgentView::ProviderDraft draft = page->profile();
+    QString key = page->apiKey();
+    if (key.isEmpty()) key = AgentSecretStore::read(m_profile.id).secret;
+    if (key.isEmpty() && draft.authMode != QLatin1String("none")) {
+        page->setModelsNote(QCoreApplication::translate(
+                                "AgentController", "先填 API Key（或保存过）才能拉模型列表。"),
+                            true);
+        return;
+    }
+    if (draft.baseUrl.trimmed().isEmpty()) {
+        page->setModelsNote(QCoreApplication::translate("AgentController", "先填接口地址。"), true);
+        return;
+    }
+    const QString requestId = QStringLiteral("models-") +
+                              QUuid::createUuid().toString(QUuid::WithoutBraces);
+    page->setModelsNote(QCoreApplication::translate("AgentController", "正在拉取模型列表…"), false);
+    connect(m_client, &AgentModelClient::modelsListed, page,
+            [page, requestId](const QString &id, bool ok, const QStringList &models,
+                              const QString &summary) {
+                if (id != requestId) return;
+                if (!ok) {
+                    // 拉不到不算错：回落到内置清单，界面写一句就够。
+                    page->setModelsNote(summary + QCoreApplication::translate(
+                                                      "AgentController", "（已用内置清单）"),
+                                        false);
+                    page->setAvailableModels({});
+                    return;
+                }
+                page->setAvailableModels(models);
+            },
+            Qt::SingleShotConnection);
+    Agent::ModelRequest request;
+    request.requestId = requestId;
+    request.baseUrl = draft.baseUrl;
+    request.apiKey = key;
+    request.authMode = draft.authMode;
+    request.localHttpAllowed = draft.localHttpAllowed;
+    request.timeoutSec = draft.timeoutSec;
+    m_client->listModels(request);
 }
 
 void AgentController::onSettingsDeleteProfile() {

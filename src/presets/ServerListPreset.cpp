@@ -292,7 +292,7 @@ ServerListReport applyServerListToInstance(const QString &datPath, ApplyMode mod
     ServerListReport report;
     if (datPath.trimmed().isEmpty()) {
         report.problem =
-            QCoreApplication::translate("Presets", "没有指定要写到哪个 servers.dat。");
+            QCoreApplication::translate("Presets", "未指定要写入的 servers.dat。");
         return report;
     }
 
@@ -460,7 +460,7 @@ bool serverListFromSection(const PresetSection &section, QList<NbtUtil::ServerEn
     if (!serverListHandlesSection(section.kind)) {
         if (problemOut != nullptr) {
             *problemOut =
-                QCoreApplication::translate("Presets", "这一段不归服务器列表这一层管。");
+                QCoreApplication::translate("Presets", "此段不属于服务器列表层管理范围。");
         }
         return false;
     }

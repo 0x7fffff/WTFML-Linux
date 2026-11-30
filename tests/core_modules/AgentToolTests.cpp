@@ -10,13 +10,19 @@
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentSkill.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
+#include "manage/BackupFiles.hpp"
+#include "util/AppPaths.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTranslator>
 
 namespace {
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments) {
@@ -41,9 +47,15 @@ void runAgentToolTests() {
     other.write("password=super-secret-value\n");
     other.close();
 
-    AgentBackupIndex backups(fixture.path() + QStringLiteral("/backups"));
+    // 写前备份落在当前游戏文件夹的 cache/backups/files：指到临时目录，收尾还原。
+    const QString originalGameDir = AppPaths::minecraftDir();
+    AppPaths::setMinecraftDir(fixture.path());
+    struct GameDirGuard {
+        QString dir;
+        ~GameDirGuard() { AppPaths::setMinecraftDir(dir); }
+    } gameDirGuard{originalGameDir};
     AgentArtifactStore artifacts(fixture.path() + QStringLiteral("/artifacts"));
-    AgentFileTools files(&backups);
+    AgentFileTools files(true);
     const AgentToolContext context{QStringLiteral("s1"), QStringLiteral("inst-1"),
                                    QStringLiteral("实例 1"),
                                    AgentInstanceLocks::gameRootId(fixture.path()), root,
@@ -148,9 +160,9 @@ void runAgentToolTests() {
     check(bigAllowed.data.value(QStringLiteral("content")).toString().toUtf8().size() <= 16 * 1024 + 100,
           "工具：大文本内联部分被截断");
     const QString bigHint = bigAllowed.data.value(QStringLiteral("content")).toString();
-    check(bigHint.contains(QStringLiteral("本次读取内容")) &&
-              bigHint.contains(QStringLiteral("已脱敏")) &&
-              !bigHint.contains(QStringLiteral("完整内容")),
+    check(bigHint.contains(QStringLiteral("model-readable artifact")) &&
+              bigHint.contains(QStringLiteral("redacted")) &&
+              !bigHint.contains(QStringLiteral("full content")),
           "工具：artifact 提示说明是本次读取内容、且同样已脱敏");
 
     QFile credential(root + QStringLiteral("/.env"));
@@ -200,8 +212,54 @@ void runAgentToolTests() {
     after.close();
     check(!written.data.value(QStringLiteral("backupId")).toString().isEmpty(),
           "工具：写入带写前备份 id");
-    check(written.data.value(QStringLiteral("backupDir")).toString().startsWith(backups.root()),
-          "工具：备份落在维护备份目录");
+    check(written.data.value(QStringLiteral("backupDir")).toString().startsWith(
+              BackupFiles::backupDir(BackupFiles::Kind::Files)),
+          "工具：备份落在启动器备份目录（cache/backups/files）");
+    {
+        const QList<AgentBackups::Item> listed = AgentBackups::list(QStringLiteral("inst-1"), nullptr);
+        QList<BackupFiles::FilePayload> payload;
+        check(listed.size() == 1 && listed.constFirst().trigger == AgentBackups::kTriggerWrite &&
+                  listed.constFirst().sessionId == QStringLiteral("s1") &&
+                  AgentBackups::readFiles(listed.constFirst(), nullptr, &payload) &&
+                  payload.size() == 1 &&
+                  payload.constFirst().path == QStringLiteral("config/a.toml") &&
+                  payload.constFirst().data == QByteArray("maxMemory = 4096\n"),
+              "工具：写前备份可列出，内容是写入前的原文");
+    }
+
+    // 写进修复工作区：不备份（那是副本，备份记原实例 id 会让「恢复」写回原实例）。
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = context.instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString copyRoot =
+            workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+        QDir().mkpath(copyRoot + QStringLiteral("/config"));
+        QFile copy(copyRoot + QStringLiteral("/config/a.toml"));
+        check(copy.open(QIODevice::WriteOnly), "工具：造工作区里的配置", copy.fileName());
+        copy.write("maxMemory = 4096\n");
+        copy.close();
+        QString problem;
+        check(workspaces.create(workspace, &problem), "工具：建测试工作区", problem);
+        const AgentFileReadResult inCopy = files.read(copyRoot, QStringLiteral("config/a.toml"), 4096);
+        const AgentToolResult askCopy = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("maxMemory = 2048\n")},
+                        {QStringLiteral("expectedSha256"), inCopy.sha256},
+                        {QStringLiteral("fileIdentityToken"), inCopy.identityToken},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        const AgentToolResult wroteCopy = engine.resolveApproval(
+            askCopy.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(wroteCopy.ok() && wroteCopy.data.value(QStringLiteral("backupId")).toString().isEmpty() &&
+                  AgentBackups::list(QStringLiteral("inst-1"), nullptr).size() == 1,
+              "工具：写工作区成功且不留备份", wroteCopy.summary);
+        QDir(workspace.rootPath).removeRecursively();
+    }
 
     // prepare 之后对象被替换：提交拒绝，不假装成功。
     const AgentFileReadResult snapshot = files.read(root, QStringLiteral("config/a.toml"), 4096);
@@ -252,4 +310,59 @@ void runAgentToolTests() {
               !modelRead.data.value(QStringLiteral("content")).toString().contains(
                   QStringLiteral("abc123456")),
           "工具：artifact.read 每次重新脱敏");
+
+    // ---------- 语言策略：工具显示名跟着界面语言，面向模型的说明不翻 ----------
+    {
+        // 假翻译器：有源文就回 "EN:<源文>"，用来分辨哪些字面量真的走了 translate()。
+        class EchoTranslator : public QTranslator {
+        public:
+            QString translate(const char *, const char *sourceText, const char *, int) const override {
+                if (sourceText == nullptr || *sourceText == '\0') return QString();
+                return QStringLiteral("EN:") + QString::fromUtf8(sourceText);
+            }
+        };
+        EchoTranslator translator;
+        QCoreApplication::installTranslator(&translator);
+
+        bool titlesTranslated = true;
+        bool descriptionsUntouched = true;
+        QStringList evidence;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            if (!spec.displayName.startsWith(QStringLiteral("EN:"))) {
+                titlesTranslated = false;
+                evidence.append(spec.name + QStringLiteral("=title:") + spec.displayName);
+            }
+            if (spec.description.startsWith(QStringLiteral("EN:"))) {
+                descriptionsUntouched = false;
+                evidence.append(spec.name + QStringLiteral("=description"));
+            }
+        }
+        QCoreApplication::removeTranslator(&translator);
+        check(titlesTranslated, "工具：每个工具显示名都走了翻译（跟着界面语言）",
+              evidence.join(QLatin1Char(' ')));
+        check(descriptionsUntouched, "工具：发给模型的工具说明不走翻译（同一份 schema 一个语言）",
+              evidence.join(QLatin1Char(' ')));
+        check(evidence.isEmpty(), "工具：显示名/说明的语言分工没有漏项", evidence.join(QLatin1Char(' ')));
+
+        // 技能名与说明也是给用户看的；按同一份假翻译器验一遍。
+        QCoreApplication::installTranslator(&translator);
+        bool skillNamesTranslated = true;
+        bool skillDescriptionsTranslated = true;
+        QStringList skillEvidence;
+        for (const AgentSkill &skill : AgentSkillRegistry::builtins()) {
+            if (!skill.name.startsWith(QStringLiteral("EN:"))) {
+                skillNamesTranslated = false;
+                skillEvidence.append(skill.id + QStringLiteral("=name:") + skill.name);
+            }
+            if (!skill.description.startsWith(QStringLiteral("EN:"))) {
+                skillDescriptionsTranslated = false;
+                skillEvidence.append(skill.id + QStringLiteral("=description"));
+            }
+        }
+        QCoreApplication::removeTranslator(&translator);
+        check(skillNamesTranslated, "技能：名字都走了翻译", skillEvidence.join(QLatin1Char(' ')));
+        check(skillDescriptionsTranslated, "技能：说明都走了翻译",
+              skillEvidence.join(QLatin1Char(' ')));
+        check(skillEvidence.isEmpty(), "技能：名字与说明没有漏翻的", skillEvidence.join(QLatin1Char(' ')));
+    }
 }

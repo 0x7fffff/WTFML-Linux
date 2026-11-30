@@ -5,6 +5,7 @@
 #include "ActivityPopover.hpp"
 #include <QCoreApplication>
 
+#include "TaskProgressBar.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
@@ -49,6 +50,18 @@ QLabel *textLabel(const QString &text, QWidget *parent, Theme::TextRole role, co
     return label;
 }
 
+/// 一直在变的一行：单行（换行并成空格）、超长省略号收尾（全文进悬停提示）、行高钉死一行字、数字等宽。
+/// 内容怎么换，这一行占的地方都不变 —— 面板按内容高度贴在锚点上方，行高一变整块就上下跳。
+void steadyLine(QLabel *label, const QString &text, int width) {
+    Theme::tabularDigits(label);
+    QString one = text;
+    one.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    const QFontMetrics fm(label->font());
+    label->setText(fm.elidedText(one, Qt::ElideRight, width));
+    label->setToolTip(label->text() != one ? one : QString());
+    label->setFixedHeight(fm.height());
+}
+
 /// 一行标题太长时省略号收尾（面板宽度定死，不能被长名字撑开）。
 QLabel *elidedTitle(const QString &text, QWidget *parent, int width) {
     const Theme::Tokens t = Theme::tokens();
@@ -87,29 +100,6 @@ QPushButton *textButton(const QString &text, const QString &name, QWidget *paren
     return button;
 }
 
-/// 4px 细进度条（设计稿 .bar）；percent < 0 画一段不确定态。
-class ThinBar : public QWidget {
-public:
-    ThinBar(int percent, QWidget *parent) : QWidget(parent), m_percent(percent) { setFixedHeight(4); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        const Theme::Tokens t = Theme::tokens();
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(Qt::NoPen);
-        p.setBrush(t.track);
-        p.drawRoundedRect(rect(), 2, 2);
-        p.setBrush(t.primary);
-        if (m_percent >= 0) {
-            p.drawRoundedRect(QRectF(0, 0, width() * qBound(0, m_percent, 100) / 100.0, height()), 2, 2);
-        } else {
-            p.drawRoundedRect(QRectF(width() * 0.3, 0, width() * 0.25, height()), 2, 2);
-        }
-    }
-private:
-    int m_percent;
-};
-
 /// 整行可点（进详情）的那一层。
 class ClickRow : public QWidget {
 public:
@@ -117,14 +107,58 @@ public:
         if (m_onClick) setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
     }
+
+    /// 真正点下去：延迟到事件派发完，回调里关闭面板不会把当前行析构在半路。
+    void activateNow() {
+        if (!m_onClick) return;
+        QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+    }
+
+    /// 这一行摆完子控件之后调：文字 / 进度条保持自己的光标，但按下事件统一
+    /// 转成整行点击；按钮（以及按钮内部的标签）保留自己的点击。
+    void prepareChildren() {
+        for (QWidget *child : findChildren<QWidget *>()) {
+            bool insideButton = false;
+            for (QWidget *p = child; p != nullptr && p != this; p = p->parentWidget()) {
+                if (qobject_cast<QPushButton *>(p)) { insideButton = true; break; }
+            }
+            if (insideButton) continue;
+            child->setCursor(Qt::PointingHandCursor);
+            child->installEventFilter(this);
+        }
+    }
+
 protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (m_onClick && event->button() == Qt::LeftButton) {
+            event->accept();
+            // 按下就排进下一轮；回调会关掉/删掉整块浮动面板，不能在这一下事件
+            // 还没派发完的时候析构自己。
+            QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (m_onClick && event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())) {
-            const auto fn = m_onClick;  // 回调里可能把整块面板删掉：先拷一份
-            fn();
+        // 点击已在 press 里排好；release 只负责把这一下收掉，避免面板被当成
+        // “点在外面”而提前关闭。
+        if (m_onClick && event->button() == Qt::LeftButton) {
+            event->accept();
             return;
         }
         QWidget::mouseReleaseEvent(event);
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::MouseButtonPress && m_onClick &&
+            !qobject_cast<QPushButton *>(watched)) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                mouse->accept();
+                QTimer::singleShot(0, this, [fn = m_onClick] { fn(); });
+                return true;
+            }
+        }
+        return QWidget::eventFilter(watched, event);
     }
     void paintEvent(QPaintEvent *) override {
         if (!m_onClick || !underMouse()) return;
@@ -253,16 +287,50 @@ void ActivityPopover::rebuild() {
         auto *top = new QHBoxLayout;
         top->addWidget(elidedTitle(item.title, row, textWidth), 1);
         if (item.percent >= 0) {
-            top->addWidget(textLabel(QStringLiteral("%1%").arg(item.percent), row, Theme::TextRole::Body,
-                                     t.primary, true));
+            // 百分比右对齐、宽度按「100%」钉死：9% → 40% → 100% 不挪标题那一格。
+            auto *percent = textLabel(QStringLiteral("%1%").arg(item.percent), row, Theme::TextRole::Body,
+                                      t.primary, true);
+            Theme::tabularDigits(percent);
+            percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            percent->setFixedWidth(QFontMetrics(percent->font()).horizontalAdvance(QStringLiteral("100%")));
+            top->addWidget(percent);
         }
         col->addLayout(top);
-        if (!item.detail.isEmpty()) {
-            auto *detail = textLabel(item.detail, row, Theme::TextRole::Caption, t.secondary);
-            detail->setText(QFontMetrics(detail->font()).elidedText(item.detail, Qt::ElideRight, kWidth - 2 * kPadding - 12));
-            col->addWidget(detail);
+        // 小字：按批下文件的任务（`Item::transfer`）固定两行 —— 第一行计数 / 阶段说明，第二行正在
+        // 下的文件名。它的 detail 在「阶段说明」（一行）和「计数 + 换行 + 文件名」（两行）之间
+        // 来回换，按内容排就是面板一伸一缩、整块上下抖；没有第二行时空着占位。
+        // 别的任务从来只有一行：有字才摆那一行，不留空的第二行。
+        {
+            const int lineWidth = kWidth - 2 * kPadding - 12;
+            if (item.transfer || !item.detail.isEmpty()) {
+                auto *detail = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+                detail->setObjectName(partName(QStringLiteral("Detail"), item.key));
+                steadyLine(detail, item.transfer ? item.detail.section(QLatin1Char('\n'), 0, 0) : item.detail,
+                           lineWidth);
+                col->addWidget(detail);
+            }
+            if (item.transfer) {
+                auto *more = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+                more->setObjectName(partName(QStringLiteral("DetailMore"), item.key));
+                steadyLine(more, item.detail.section(QLatin1Char('\n'), 1), lineWidth);
+                col->addWidget(more);
+            }
         }
-        col->addWidget(new ThinBar(item.percent, row));
+        // 测不出总量时只有正在跑的那件滚不确定态；暂停 / 等待操作的不画（滚着像还在下），
+        // 但位置留着（运行 ⇄ 暂停时面板不变高）。
+        {
+            auto *bar = new TaskProgressBar(row);
+            bar->setObjectName(partName(QStringLiteral("Bar"), item.key));
+            const bool shown = item.percent >= 0 || item.state == State::Running;
+            bar->setRange(0, item.percent < 0 && shown ? 0 : 100);
+            bar->setValue(qBound(0, item.percent, 100));
+            bar->setFixedHeight(4);
+            QSizePolicy keep = bar->sizePolicy();
+            keep.setRetainSizeWhenHidden(true);
+            bar->setSizePolicy(keep);
+            bar->setVisible(shown);
+            col->addWidget(bar);
+        }
         for (const TaskCenter::Step &raw : item.steps) {
             const TaskCenter::Step step = TaskCenter::stepForTask(item.state, raw);
             auto *line = new QHBoxLayout;
@@ -274,13 +342,20 @@ void ActivityPopover::rebuild() {
             else if (step.state == TaskCenter::StepState::Running) { icon = QStringLiteral("runc"); ink = t.primary; }
             else if (step.state == TaskCenter::StepState::Failed) { icon = QStringLiteral("xc"); ink = t.danger; }
             line->addWidget(iconLabel(icon, ink, row, 16));
-            line->addWidget(textLabel(step.name, row, Theme::TextRole::Caption,
-                                      step.state == TaskCenter::StepState::Running ? t.text : t.secondary,
-                                      step.state == TaskCenter::StepState::Running), 1);
-            if (!step.note.isEmpty())
-                line->addWidget(textLabel(step.note, row, Theme::TextRole::Caption, t.secondary));
+            auto *name = textLabel(step.name, row, Theme::TextRole::Caption,
+                                   step.state == TaskCenter::StepState::Running ? t.text : t.secondary,
+                                   step.state == TaskCenter::StepState::Running);
+            line->addWidget(name, 1);
+            if (!step.note.isEmpty()) {
+                // 长注记省略号收尾：不截的话整块内容被撑得比面板宽，右边被切掉。
+                auto *note = textLabel(QString(), row, Theme::TextRole::Caption, t.secondary);
+                const int room = kWidth - 2 * kPadding - 52 - name->sizeHint().width();
+                steadyLine(note, step.note, qMax(40, room));
+                line->addWidget(note);
+            }
             col->addLayout(line);
         }
+        row->prepareChildren();
         m_bodyLayout->addWidget(row);
     }
 
@@ -315,6 +390,7 @@ void ActivityPopover::rebuild() {
                 connect(remove, &QPushButton::clicked, this, act(item.key, TaskCenter::RowAction::Cancel));
                 layout->addWidget(remove);
             }
+            row->prepareChildren();
             m_bodyLayout->addWidget(row);
         }
     }
@@ -325,7 +401,8 @@ void ActivityPopover::rebuild() {
         QPushButton *clear = nullptr;
         if (m_handlers.clearFinished) {
             clear = textButton(QCoreApplication::translate("ActivityPopover", "清除"), clearButtonName(), m_body);
-            clear->setToolTip(QCoreApplication::translate("ActivityPopover", "清除已结束记录，不影响下载好的文件"));
+            clear->setToolTip(QCoreApplication::translate("ActivityPopover", "清除已结束记录，"
+                                                                             "不影响已下载的文件"));
             connect(clear, &QPushButton::clicked, this, [this] {
                 if (m_handlers.clearFinished) m_handlers.clearFinished();
                 refresh();
@@ -356,6 +433,7 @@ void ActivityPopover::rebuild() {
                 connect(retry, &QPushButton::clicked, this, act(item.key, TaskCenter::RowAction::Retry));
                 layout->addWidget(retry);
             }
+            row->prepareChildren();
             m_bodyLayout->addWidget(row);
         }
     }

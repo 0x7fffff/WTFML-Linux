@@ -26,6 +26,16 @@ namespace {
 
 int clampTimeout(int seconds) { return qBound(5, seconds, 600); }
 
+Agent::Usage usageFromResponse(const QJsonObject &object) {
+    Agent::Usage usage;
+    usage.promptTokens = object.value(QStringLiteral("prompt_tokens")).toInt();
+    usage.completionTokens = object.value(QStringLiteral("completion_tokens")).toInt();
+    const QJsonObject details = object.value(QStringLiteral("prompt_tokens_details")).toObject();
+    usage.cachedPromptTokens = details.value(QStringLiteral("cached_tokens")).toInt(
+        object.value(QStringLiteral("prompt_cache_hit_tokens")).toInt(-1));
+    return usage;
+}
+
 QString bodySummary(const QByteArray &body) {
     QJsonParseError error;
     const QJsonDocument document = QJsonDocument::fromJson(body.left(8192), &error);
@@ -82,17 +92,30 @@ void OpenAiCompatibleClient::testConnection(const Agent::ModelRequest &request) 
     begin(request, true);
 }
 
+void OpenAiCompatibleClient::listModels(const Agent::ModelRequest &request) {
+    beginModelList(request);
+}
+
 void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool connectionTest) {
     if (m_manager == nullptr) {
         m_manager = new QNetworkAccessManager(this);
         m_ownsManager = true;
     }
-    const AgentProviderProfile validationProfile = [&request] {
+    const AgentProviderProfile wireProfile = [&request] {
         AgentProviderProfile profile;
         profile.baseUrl = request.baseUrl;
         profile.model = request.model;
         profile.localHttpAllowed = request.localHttpAllowed;
         profile.authMode = request.authMode;
+        profile.stream = request.stream;
+        profile.contextWindow = request.contextWindow;
+        profile.maxOutput = request.maxOutput;
+        profile.temperature = request.temperature;
+        profile.maxTokensField = request.maxTokensField;
+        profile.systemRole = request.systemRole;
+        profile.reasoningEcho = request.reasoningEcho;
+        profile.sendTemperature = request.sendTemperature;
+        profile.sendToolChoice = request.sendToolChoice;
         return profile;
     }();
     QString problem;
@@ -100,7 +123,7 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
     if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, request.localHttpAllowed,
                                                 &loopback, &problem) ||
         (!connectionTest &&
-         !AgentProviderAdapters::validateProfile(validationProfile, &problem))) {
+         !AgentProviderAdapters::validateProfile(wireProfile, &problem))) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = problem;
@@ -110,13 +133,13 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
     if (request.apiKey.isEmpty() && request.authMode != QLatin1String("none")) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
-        error.message = QStringLiteral("没有可用的 API Key，请先在设置里配置。");
+        error.message = tr("无可用 API Key，需先在设置中配置。");
         emit failed(request.requestId, error);
         return;
     }
 
-    const QString urlText = connectionTest ? AgentProviderAdapters::modelsUrl(validationProfile)
-                                           : AgentProviderAdapters::chatCompletionsUrl(validationProfile);
+    const QString urlText = connectionTest ? AgentProviderAdapters::modelsUrl(wireProfile)
+                                            : AgentProviderAdapters::chatCompletionsUrl(wireProfile);
     QNetworkRequest networkRequest{QUrl(urlText)};
     networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                                QNetworkRequest::ManualRedirectPolicy);
@@ -125,8 +148,8 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
                                                           : (request.stream
                                                                  ? "text/event-stream"
                                                                  : "application/json"));
-    const QByteArray authName = AgentProviderAdapters::authHeaderName(validationProfile);
-    const QByteArray authValue = AgentProviderAdapters::authHeaderValue(validationProfile, request.apiKey);
+    const QByteArray authName = AgentProviderAdapters::authHeaderName(wireProfile);
+    const QByteArray authValue = AgentProviderAdapters::authHeaderValue(wireProfile, request.apiKey);
     if (!authName.isEmpty() && !authValue.isEmpty()) {
         networkRequest.setRawHeader(authName, authValue);
     }
@@ -146,7 +169,7 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         networkRequest.setHeader(QNetworkRequest::ContentTypeHeader,
                                  QStringLiteral("application/json"));
         const QJsonObject payload = AgentProviderAdapters::buildRequest(
-            validationProfile, request.messages, request.systemPrompt, request.tools);
+            wireProfile, request.messages, request.systemPrompt, request.tools);
         reply = m_manager->post(networkRequest,
                                 QJsonDocument(payload).toJson(QJsonDocument::Compact));
     }
@@ -160,6 +183,69 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
     });
 }
 
+void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) {
+    if (m_manager == nullptr) {
+        m_manager = new QNetworkAccessManager(this);
+        m_ownsManager = true;
+    }
+    const AgentProviderProfile validationProfile = [&request] {
+        AgentProviderProfile profile;
+        profile.baseUrl = request.baseUrl;
+        profile.model = request.model;
+        profile.localHttpAllowed = request.localHttpAllowed;
+        profile.authMode = request.authMode;
+        return profile;
+    }();
+    QString problem;
+    bool loopback = false;
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, request.localHttpAllowed,
+                                               &loopback, &problem)) {
+        emit modelsListed(request.requestId, false, {}, problem);
+        return;
+    }
+    if (request.apiKey.isEmpty() && request.authMode != QLatin1String("none")) {
+        emit modelsListed(request.requestId, false, {}, tr("没有可用的 API Key，无法列出模型。"));
+        return;
+    }
+    QNetworkRequest networkRequest{QUrl(AgentProviderAdapters::modelsUrl(validationProfile))};
+    networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                               QNetworkRequest::ManualRedirectPolicy);
+    networkRequest.setTransferTimeout(clampTimeout(request.timeoutSec) * 1000);
+    networkRequest.setRawHeader("Accept", "application/json");
+    const QByteArray authName = AgentProviderAdapters::authHeaderName(validationProfile);
+    const QByteArray authValue =
+        AgentProviderAdapters::authHeaderValue(validationProfile, request.apiKey);
+    if (!authName.isEmpty() && !authValue.isEmpty()) {
+        networkRequest.setRawHeader(authName, authValue);
+    }
+    QNetworkReply *reply = m_manager->get(networkRequest);
+    // 列模型是一次性的：不走 m_active 那套流式状态机，拿到就解析、解析完就完事。
+    connect(reply, &QNetworkReply::finished, this, [this, reply, id = request.requestId] {
+        const QByteArray body = reply->readAll();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        reply->deleteLater();
+        if (status < 200 || status >= 300) {
+            const QString summary = status == 0
+                                        ? classifyNetworkError(reply).message
+                                        : tr("列出模型失败（HTTP %1）。").arg(status);
+            emit modelsListed(id, false, {}, summary);
+            return;
+        }
+        const QJsonDocument document = QJsonDocument::fromJson(body);
+        QStringList models;
+        for (const QJsonValue &value : document.object().value(QStringLiteral("data")).toArray()) {
+            const QString modelId = value.toObject().value(QStringLiteral("id")).toString();
+            if (!modelId.isEmpty() && !models.contains(modelId)) models.append(modelId);
+        }
+        models.sort(Qt::CaseInsensitive);
+        if (models.isEmpty()) {
+            emit modelsListed(id, false, {}, tr("服务端没有返回任何模型。"));
+            return;
+        }
+        emit modelsListed(id, true, models, tr("已列出 %1 个模型。").arg(models.size()));
+    });
+}
+
 void OpenAiCompatibleClient::feedReply(const QString &requestId, QNetworkReply *reply) {
     ActiveRequest *request = active(requestId);
     if (request == nullptr || request->reply != reply) return;
@@ -169,7 +255,7 @@ void OpenAiCompatibleClient::feedReply(const QString &requestId, QNetworkReply *
     if (request->totalBytes > maxResponseBytes()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型响应超过 16 MB 上限，已中止。");
+        error.message = tr("模型响应超过 16 MB 上限，已中止。");
         reply->abort();
         failRequest(requestId, error);
         return;
@@ -206,7 +292,7 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型返回了无法解析的流式数据。");
+        error.message = tr("模型返回了无法解析的流式数据。");
         request->reply->abort();
         failRequest(requestId, error);
         return;
@@ -220,12 +306,8 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
         failRequest(requestId, error);
         return;
     }
-    if (object.contains(QStringLiteral("usage"))) {
-        const QJsonObject usage = object.value(QStringLiteral("usage")).toObject();
-        request->usage.promptTokens = usage.value(QStringLiteral("prompt_tokens")).toInt();
-        request->usage.completionTokens = usage.value(QStringLiteral("completion_tokens")).toInt();
-        request->usage.estimated = false;
-    }
+    const QJsonValue usage = object.value(QStringLiteral("usage"));
+    if (usage.isObject()) request->usage = usageFromResponse(usage.toObject());
     const QJsonArray choices = object.value(QStringLiteral("choices")).toArray();
     if (choices.isEmpty()) return;
     const QJsonObject choice = choices.at(0).toObject();
@@ -274,7 +356,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型返回了无法解析的 JSON。");
+        error.message = tr("模型返回了无法解析的 JSON。");
         failRequest(requestId, error);
         return;
     }
@@ -290,7 +372,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
     if (choices.isEmpty()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型响应里没有 choices。");
+        error.message = tr("模型响应缺少 choices。");
         failRequest(requestId, error);
         return;
     }
@@ -312,9 +394,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
                                   function.value(QStringLiteral("arguments")).toString());
         request->toolCalls.insert(index++, toolCall);
     }
-    const QJsonObject usage = object.value(QStringLiteral("usage")).toObject();
-    request->usage.promptTokens = usage.value(QStringLiteral("prompt_tokens")).toInt();
-    request->usage.completionTokens = usage.value(QStringLiteral("completion_tokens")).toInt();
+    request->usage = usageFromResponse(object.value(QStringLiteral("usage")).toObject());
     request->finishReason = choice.value(QStringLiteral("finish_reason")).toString();
     request->finishedSeen = true;
 }
@@ -354,7 +434,7 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
     if (request->aborted) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Cancelled;
-        error.message = QStringLiteral("已停止生成。");
+        error.message = tr("已停止生成。");
         failRequest(requestId, error);
         return;
     }
@@ -363,15 +443,15 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
         const bool ok = status >= 200 && status < 300;
         QString summary;
         if (ok) {
-            summary = QStringLiteral("连接成功（HTTP %1，耗时 %2 ms）。").arg(status).arg(elapsed);
+            summary = tr("连接成功（HTTP %1，耗时 %2 ms）。").arg(status).arg(elapsed);
         } else if (status == 404) {
-            summary = QStringLiteral("服务端不支持模型列表（HTTP 404）；无法通过列表验证，但配置格式有效。");
+            summary = tr("服务端不支持模型列表（HTTP 404）；无法通过列表验证，但配置格式有效。");
         } else if (status == 401 || status == 403) {
-            summary = QStringLiteral("认证失败（HTTP %1），请检查 API Key。").arg(status);
+            summary = tr("认证失败（HTTP %1），需检查 API Key。").arg(status);
         } else if (status == 0) {
             summary = classifyNetworkError(reply).message;
         } else {
-            summary = QStringLiteral("连接失败（HTTP %1）。").arg(status);
+            summary = tr("连接失败（HTTP %1）。").arg(status);
         }
         emit connectionTested(requestId, ok, status, summary);
         cleanup(request);
@@ -385,7 +465,7 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
         Agent::Error error = classifyNetworkError(reply);
         if (!request->text.isEmpty() || !request->toolCalls.isEmpty()) {
             error.kind = Agent::ErrorKind::Network;
-            error.message = QStringLiteral("流已开始后中断，已保留收到的部分内容。");
+            error.message = tr("流已开始后中断，已保留收到的部分内容。");
             error.retryable = false;
         }
         failRequest(requestId, error);
@@ -415,7 +495,7 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
         request->finishReason.isEmpty()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型返回了空响应。");
+        error.message = tr("模型返回了空响应。");
         failRequest(requestId, error);
         return;
     }
@@ -457,34 +537,34 @@ Agent::Error OpenAiCompatibleClient::classifyNetworkError(QNetworkReply *reply) 
     switch (reply->error()) {
     case QNetworkReply::OperationCanceledError:
         error.kind = Agent::ErrorKind::Cancelled;
-        error.message = QStringLiteral("已停止生成。");
+        error.message = tr("已停止生成。");
         break;
     case QNetworkReply::TimeoutError:
-        error.message = QStringLiteral("请求超时。");
+        error.message = tr("请求超时。");
         error.retryable = true;
         break;
     case QNetworkReply::SslHandshakeFailedError:
-        error.message = QStringLiteral("TLS 证书握手失败；不会忽略证书错误。");
+        error.message = tr("TLS 证书握手失败；不会忽略证书错误。");
         break;
     case QNetworkReply::HostNotFoundError:
-        error.message = QStringLiteral("找不到模型服务主机（DNS 失败）。");
+        error.message = tr("无法解析模型服务主机（DNS 失败）。");
         error.retryable = true;
         break;
     case QNetworkReply::ConnectionRefusedError:
-        error.message = QStringLiteral("模型服务拒绝连接。");
+        error.message = tr("模型服务拒绝连接。");
         error.retryable = true;
         break;
     case QNetworkReply::RemoteHostClosedError:
-        error.message = QStringLiteral("模型服务提前关闭了连接。");
+        error.message = tr("模型服务提前关闭连接。");
         error.retryable = true;
         break;
     case QNetworkReply::TemporaryNetworkFailureError:
     case QNetworkReply::NetworkSessionFailedError:
-        error.message = QStringLiteral("网络暂时不可用。");
+        error.message = tr("网络暂时不可用。");
         error.retryable = true;
         break;
     default:
-        error.message = QStringLiteral("网络请求失败（%1）。").arg(reply->errorString());
+        error.message = tr("网络请求失败（%1）。").arg(reply->errorString());
         break;
     }
     return error;
@@ -495,36 +575,36 @@ Agent::Error OpenAiCompatibleClient::classifyHttpStatus(int status, const QByteA
     error.httpStatus = status;
     if (status == 401 || status == 403) {
         error.kind = Agent::ErrorKind::Unauthorized;
-        error.message = QStringLiteral("认证失败（HTTP %1），请检查 API Key/权限。").arg(status);
+        error.message = tr("认证失败（HTTP %1），需检查 API Key 或权限。").arg(status);
         return error;
     }
     if (status == 429) {
         error.kind = Agent::ErrorKind::RateLimited;
-        error.message = QStringLiteral("请求被限流（HTTP 429）。");
+        error.message = tr("请求被限流（HTTP 429）。");
         error.retryable = true;
         return error;
     }
     const QString summary = bodySummary(body);
     if (status == 402 || summary.contains(QLatin1String("quota"), Qt::CaseInsensitive) ||
-        summary.contains(QStringLiteral("余额"), Qt::CaseInsensitive) ||
-        summary.contains(QStringLiteral("配额"), Qt::CaseInsensitive)) {
+        summary.contains(QStringLiteral("余额"), Qt::CaseInsensitive) ||  // i18n-ignore
+        summary.contains(QStringLiteral("配额"), Qt::CaseInsensitive)) {  // i18n-ignore
         error.kind = Agent::ErrorKind::Quota;
-        error.message = summary.isEmpty() ? QStringLiteral("额度/配额不足。") : summary;
+        error.message = summary.isEmpty() ? tr("额度或配额不足。") : summary;
         return error;
     }
     if (status >= 500) {
         error.kind = Agent::ErrorKind::Network;
-        error.message = QStringLiteral("模型服务暂时不可用（HTTP %1）。").arg(status);
+        error.message = tr("模型服务暂时不可用（HTTP %1）。").arg(status);
         error.retryable = true;
         return error;
     }
     if (status >= 300 && status < 400) {
         error.kind = Agent::ErrorKind::Protocol;
-        error.message = QStringLiteral("模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。").arg(status);
+        error.message = tr("模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。").arg(status);
         return error;
     }
     error.kind = Agent::ErrorKind::Protocol;
-    error.message = summary.isEmpty() ? QStringLiteral("模型服务返回 HTTP %1。").arg(status) : summary;
+    error.message = summary.isEmpty() ? tr("模型服务返回 HTTP %1。").arg(status) : summary;
     return error;
 }
 

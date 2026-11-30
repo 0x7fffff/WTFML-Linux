@@ -106,6 +106,11 @@ public:
     bool isOpen() const { return m_mode != Mode::None; }
     bool pageOpen() const { return m_mode == Mode::Page; }
     bool promptOpen() const { return m_mode == Mode::Prompt; }
+    /// 提示不仅"占着状态"，而且真的在屏幕上。任务排队等提示关闭时用这一条：
+    /// 只看 `promptOpen()` 会把已经藏起来 / 换到别的选项卡上的提示当成还挡着路。
+    bool promptVisible() const {
+        return promptOpen() && m_promptCard != nullptr && m_promptCard->isVisibleTo(this);
+    }
 
     /// 整页那一档**收着**了：开着，但用户现在在**别的选项卡**上，所以它不露面。
     /// **收着不是关了** —— 页对象、滚到哪儿、页上那些控件的状态一样不少（见头文件那段）。
@@ -168,6 +173,10 @@ public:
 /// 当前提示卡片那一块（没有提示时为 nullptr）。任务中心关闭动画要用它。
 QWidget *promptCardWidget() const { return m_promptCard; }
     bool promptFullSize() const { return m_promptFullSize; }
+
+    /// 在任务中心这条全尺寸提示**内部**叠一条需要用户作答的小提示，不关闭任务中心。
+    /// 只用于任务中心；普通提示仍然不叠。
+    int execPromptOverTaskCenter(QDialog *dialog);
 
     /**
      * @brief ★ **提示开着的时候要按住的那一块**（现在的调用方是底栏）。
@@ -313,12 +322,7 @@ QWidget *promptCardWidget() const { return m_promptCard; }
     /// 同上，但按"提示"摆（中间 + 四周变暗）。
     int execPrompt(QDialog *dialog, bool dismissOnOutsideClick = false);
 
-    /// 已经有一条提示开着的时候，把这一条**纯报信的**提示先排着。
-    ///
-    /// 只有"一颗按钮都没给"的那一档（`InlineMessage::warning()` / `information()` /
-    /// `critical()`）能走这儿：它们不向调用方要答案，晚一步弹出来不改变任何人的语义。
-    /// 要人回答的提示（`question()` / `getText()` / 带按钮的 `ask()`）**仍然不叠** ——
-    /// 排队会让调用方从"阻塞到用户答"变成"立刻拿到一个空答案"，那是另一回事。
+    /// 当前提示关闭后执行回调。需要用户作答时，排队的是打开提示并处理答案的整个回调。
     ///
     /// 上一条提示收掉、调用栈退出去之后（下一轮事件循环）才摆下一条；多条按入队顺序。
     ///
@@ -361,6 +365,13 @@ QWidget *promptCardWidget() const { return m_promptCard; }
     /// 返回箭头的字。**带箭头的**（左上角有返回箭头），后面缀一个「返回」
     /// 是为了不作猜谜 —— 光一个 ← 在桌面软件里并不通用。
     static QString backButtonText() { return tr("返回"); }
+
+    struct PageBreadcrumb {
+        QWidget *widget;
+        QPushButton *back;
+        QLabel *title;
+    };
+    static PageBreadcrumb makePageBreadcrumb(QWidget *parent);
 
     /// 提示卡片的宽度。**唯一出处** —— 所有提示一样宽，只有高矮随字数走，
     /// 不允许出现尺寸不一样的弹窗。
@@ -454,8 +465,12 @@ public:
     /// 实例设置那一页实测 75 ms，而那份树紧接着就要被删掉）。谁设谁负责删 —— 在
     /// `pageClosed()` 那一发里 `deleteLater()`，和 `showPage()` 那一套本来就有的收尾一致。
     static const char *disposesOnCloseProperty();
+    /// 自管理滚动的整页：覆盖层外层不再额外启用垂直滚动条或预留滚动槽。
+    static const char *selfScrollingPageProperty();
 
 private:
+    /// 按当前窗口宽度与覆盖页模式同步面包屑与内容区的上/左/右边距（宽窗限宽居中）。
+    void updatePageMargins();
     /// 当前被盖住的那一页（锚点是 QTabWidget 时才有）。
     QWidget *coveredPage() const;
     /// 放掉"按住"的那一页。
@@ -497,6 +512,7 @@ private:
     // 验证工程就得重新 findChild 一次，而"页眉长得一样"这件事也没人保证了。
     QWidget *m_pageFrame = nullptr;
     QVBoxLayout *m_pageLayout = nullptr;
+    QWidget *m_breadcrumb = nullptr;
     QPushButton *m_backButton = nullptr;
     QLabel *m_titleLabel = nullptr;
     QPointer<QWidget> m_headerWidget;

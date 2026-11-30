@@ -159,6 +159,12 @@ void runTaskLedgerTests() {
             check(!read.hasFailure && read.id == 1,
                   "AL3 看过了之后：红点灭掉、这一格回到那件正在跑的下载",
                   QString::number(read.id));
+            tasks[0].batchTransfer = true;
+            tasks[0].doneUnits = 12;
+            tasks[0].totalUnits = 48;
+            const Tasks::TaskSummary transfer = Tasks::collapsedSummary(tasks, unread, now, windowMs);
+            check(transfer.hasFailure && transfer.id == 1 && transfer.percent == 25,
+                  "AL3 下载可测时显示下载百分比，同时保留未读失败红点");
         }
 
         // 未读的失败**不受**「刚完成」时间窗限制：过了窗口它照样占着这一格（导航收起时角标挂在它的环上），
@@ -357,6 +363,30 @@ void runTaskLedgerTests() {
             const Tasks::TaskCapabilities after = manager.snapshot(crash).capabilities;
             check(after.canExportReport && after.canOpenCrashDir && after.canOpenLog,
                   "★★ AM1 崩溃项收尾之后「导出错误报告 / 打开崩溃报告目录 / 打开日志」都还在");
+        }
+        {
+            // 成功收尾默认把那句"此刻在干什么"清掉；带结果详情的那一个重载把它留下
+            // （任务中心列表和详情页读的就是这一位）。
+            const Tasks::TaskId plain = manager.begin(Tasks::TaskKind::Other, QStringLiteral("资源更新检查"));
+            manager.setDetail(plain, QStringLiteral("正在检查…"));
+            const Tasks::TaskId withResult =
+                manager.begin(Tasks::TaskKind::Other, QStringLiteral("资源更新检查 2"));
+            const QString result =
+                QStringLiteral("已检查 2 个资源，1 个有新版本。1 个资源未能检查。\n甲：无法获取版本列表。");
+            check(manager.succeed(withResult, result), "AM1 带结果详情的成功收尾");
+            check(manager.snapshot(withResult).state == Tasks::TaskState::Succeeded &&
+                      manager.snapshot(withResult).errorSummary.isEmpty() &&
+                      manager.snapshot(withResult).detail == result,
+                  "★★ AM1 带结果详情的成功收尾：状态是成功、不挂错因、详情原样留着",
+                  manager.snapshot(withResult).detail);
+            check(!manager.succeed(withResult, QStringLiteral("晚了")) &&
+                      manager.snapshot(withResult).detail == result,
+                  "AM1 收过尾之后再 succeed 也是 false，详情没被改");
+            manager.succeed(plain);
+            check(manager.snapshot(plain).state == Tasks::TaskState::Succeeded &&
+                      manager.snapshot(plain).detail.isEmpty(),
+                  "★★ AM1 不带详情的成功收尾照旧把那句「正在…」清掉",
+                  manager.snapshot(plain).detail);
         }
     }
 
@@ -575,6 +605,26 @@ void runTaskLedgerTests() {
                                                      : halfDone.first().state)));
         check(!halfDone.isEmpty() && !halfDone.first().finishedAt.isValid(),
               "AM3 已中断那一件**没有**结束时间戳（不许编一个「刚刚完成」出来）");
+    }
+
+    section("AM3w. TaskManager：运行中 ⇄ 等待用户（#130 智能体等确认）");
+    {
+        Tasks::TaskManager manager;
+        const Tasks::TaskId id = manager.begin(Tasks::TaskKind::Other, QStringLiteral("智能体：修改启动器设置"));
+        check(!manager.setWaitingUser(id, false), "AM3w 运行中再「离开等待」什么都不做");
+        check(manager.setWaitingUser(id, true) && manager.snapshot(id).state == Tasks::TaskState::WaitingUser,
+              "AM3w 运行中 → 等待用户");
+        check(!manager.setWaitingUser(id, true), "AM3w 已在等待时再进一次回 false");
+        check(Tasks::summaryPriority(manager.snapshot(id), false) == 0, "AM3w 等待用户在折叠摘要里排第一档");
+        check(manager.setWaitingUser(id, false) && manager.snapshot(id).state == Tasks::TaskState::Running,
+              "AM3w 等待用户 → 运行中");
+        manager.setWaitingUser(id, true);
+        check(manager.cancel(id), "AM3w 等待中可以直接取消收尾");
+        check(!manager.setWaitingUser(id, false) && !manager.setWaitingUser(id, true) &&
+                  manager.snapshot(id).state == Tasks::TaskState::Cancelled,
+              "AM3w 终态之后进出等待一律拒绝");
+        const Tasks::TaskId queued = manager.begin(Tasks::TaskKind::Other, QStringLiteral("排队"), {}, {}, {}, true);
+        check(!manager.setWaitingUser(queued, true), "AM3w 排队中的任务不能直接进等待");
     }
 
     section("AM4. markInterrupted / clearFinished / 启动器级固定落点");

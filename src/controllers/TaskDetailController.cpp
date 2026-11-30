@@ -151,6 +151,30 @@ void TaskDetailController::action(const QString &key, TaskDetailPage::Action act
     case TaskDetailPage::Action::OpenCrashDir:
         m_crash->openReportsDirectory();
         break;
+    case TaskDetailPage::Action::AskAgent: {
+        // 和崩溃卡片上「使用智能体询问」走同一条路：另起一条崩溃急救会话、锁这次崩的实例。
+        // 先把这一页收起来（那一路要在智能体页上弹 Auto-safe 问话，覆盖层得空出来），
+        // 排到下一轮再叫 —— `evict()` 是请求，同一次调用里就开新东西会撞在还没让开的那一层上。
+        const CrashReportController::AgentHandoff handoff = m_crash->agentHandoff(key);
+        if (!handoff.available || !m_host.askAgent) {
+            log(tr("这次退出没有留下可交给智能体的记录。"));
+            break;
+        }
+        if (m_overlay != nullptr && m_page != nullptr) m_overlay->evict();
+        const auto ask = m_host.askAgent;
+        const QString context = handoff.context;
+        const QString instanceId = handoff.instanceId;
+        QTimer::singleShot(0, this, [ask, context, instanceId] { ask(context, instanceId); });
+        return;  // 页已经收了，下面那一遍重摆没有对象
+    }
+    case TaskDetailPage::Action::OpenAgentSession: {
+        TaskCenter::Item fresh;
+        if (fillItem(key, &fresh) && fresh.capabilities.openAgentSession && m_host.openAgentSession) {
+            m_host.openAgentSession(key);
+            return;  // 页已让给智能体页（或弹了「会话不存在」），不再重摆这一页。
+        }
+        break;
+    }
     }
     // 取消 / 重试都会让账本立刻动起来（终态信号是同步发的），这一页上那几行跟着重摆一遍
     // —— 不重摆的话用户看到的还是"正在进行"，而底下那一批已经收尾了。
@@ -195,7 +219,7 @@ void TaskDetailController::openLog(const QString &key) {
     }
     const QString path = AppPaths::minecraftDir() + QStringLiteral("/logs/wtfml.log");
     if (!QFile::exists(path)) {
-        InlineMessage::warning(m_overlay, tr("暂无任务日志"), tr("这一次启动到现在没有写过日志。"));
+        InlineMessage::warning(m_overlay, tr("暂无任务日志"), tr("本次启动尚未写入日志。"));
         return;
     }
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
@@ -227,7 +251,7 @@ void TaskDetailController::openTarget(const QString &key) {
     }
     if (!QDir().exists(dir)) {
         InlineMessage::warning(m_overlay, tr("无法打开目标位置"),
-                               tr("这一项说的是 %1，而那个目录现在不在。")
+                               tr("此任务对应 %1，该目录当前不存在。")
                                    .arg(QDir::toNativeSeparators(dir)));
         return;
     }
@@ -261,7 +285,7 @@ void TaskDetailController::copySummary(const QString &key) {
         lines << QString() << item.errorSummary;
     }
     QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
-    log(tr("这一项的摘要已经复制到剪贴板。"));
+    log(tr("此任务的摘要已复制到剪贴板。"));
 }
 
 void TaskDetailController::refreshOpenPage() {

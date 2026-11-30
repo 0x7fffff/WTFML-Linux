@@ -77,6 +77,7 @@ class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
 class ThemeSettingsController;
+class ServerVersionPicker;
 class JavaSettingsController;
 class PresetController;
 class LauncherPreferencesController;
@@ -91,6 +92,10 @@ class InstanceFileController;
 class InstanceTransferController;
 class FileOperationRecoveryController;
 class DownloadBatchController;
+class DownloadQueueController;
+namespace SettingsParts {
+class SavedToast;
+}
 class InstanceDialogController;
 class InstanceEditorController;
 class ImportController;
@@ -122,9 +127,10 @@ class InstanceGroupStore;
 class GroupDialog;
 // 「实例设置…」那个对话框。同上，只按 const 引用传。
 class InstanceSettingsDialog;
-// 「账号与外观」那个对话框（多账号 + 换皮肤披风）。这里**只按指针**持有它，所以
+// 「账号与皮肤」那个对话框（多账号 + 换皮肤披风）。这里**只按指针**持有它，所以
 // 前置声明就够 —— 它在 MainWindow 的构造函数之后才懒建（第一次点那个入口才建）。
 class AccountSkinDialog;
+class MicrosoftLoginPrompt;
 // 「资源详情」那一整页（下载页点一个模组进去看的那一页）。同上：只按指针持有，
 // 懒建（第一次点开才建）。
 class ResourceDetailPage;
@@ -250,6 +256,11 @@ public:
      * NOTE: 产品代码里**不要**调它。
      */
     void seedDownloadInFlightForTest(bool busy) { m_downloadInFlight = busy; }
+    /// **给验证工程摆现场用**：把某实例标为整合包导入占用并走真实收尾回调，用于验证完成后跳转。
+    /// NOTE: 产品代码里**不要**调它。
+    void simulateModpackImportFinishedForTest(const QString &versionId, const QString &message);
+    /// **给验证工程用**：同步重扫已安装实例列表（清理临时测试实例后恢复现场）。
+    void refreshInstalledVersionsForTest() { refreshInstalledVersions(); }
 
     /**
      * @brief **给验证工程摆现场用**：把某一号会话的"启动事实"直接摆出来。
@@ -265,10 +276,10 @@ public:
     void seedSessionFactsForTest(int sessionId, const QString &versionId, const QString &displayName,
                                  int requiredJavaMajor, const QString &javaPath, int xmxMb,
                                  int xmsMb, const QString &loaderName,
-                                 const QString &loaderVersion) {
+                                 const QString &loaderVersion, qint64 startedAtMs = 0) {
         m_gameSessionController->seedSessionFacts(sessionId, versionId, displayName,
                                                   requiredJavaMajor, javaPath, xmxMb, xmsMb,
-                                                  loaderName, loaderVersion);
+                                                  loaderName, loaderVersion, startedAtMs);
     }
 
     /// 给验证工程摆现场：这一号会话是用户从启动器里主动停止的。
@@ -355,14 +366,17 @@ public:
     }
 private slots:
     void onStartButtonClicked();
-    // 登录三态（AuthManager 的三个信号）。登录是异步的：点完按钮到浏览器回调回来之间
-    // 可能有几十秒（用户还得输账号密码），所以这三条都得在界面上有反应 ——
-    // 尤其 loginFailed：不接它，失败只在浏览器那个页面里看得见。
+    // 登录这几态（AuthManager 的信号）。登录是异步的：点完按钮到用户在验证页输完代码之间
+    // 可能有几十秒，所以每一条都得在界面上有反应 —— 尤其 loginFailed：不接它，
+    // 失败只在日志里看得见。
     void onLoginStarted();
+    // 设备代码到手：复制到剪贴板、打开验证页。打不开浏览器时按登录失败处理。
+    // NOTE: 这是**临时的接线**，登录框由后续那一单重做。
+    void onDeviceCodeReady(const QString &userCode, const QUrl &verificationUri, int expiresInSecs);
     void onLoginSucceeded(const QString &playerName);
     void onLoginFailed(const QString &errorMessage);
 
-    // ---------- 「账号与外观」这个模块（主页右栏那个入口 → AccountSkinDialog） ----------
+    // ---------- 「账号与皮肤」这个模块（主页右栏那个入口 → AccountSkinDialog） ----------
     // 入口按钮：第一次点会把这个窗建出来（懒建，没点过就不占内存），然后刷新一遍再显示。
     void onAccountSkinButtonClicked();
     // 用户在这个窗里选了「添加账号」→「微软账号」。走的是和设置页那个登录按钮**同一条路**
@@ -376,7 +390,7 @@ private slots:
     // 用户选好了一张皮肤图。**尺寸那条规矩在这条路上判**（SkinApi::isAcceptableSkinSize，
     // 唯一出处），失败按产品约定弹窗。
     void onSkinUploadRequested(const QString &path, const QString &variant);
-    // 离线账号自己挑的那张（「账号与外观」→「换一张…」）：只存本机、不联网、不要令牌。
+    // 离线账号自己挑的那张（「账号与皮肤」→「更换皮肤…」）：只存本机、不联网、不要令牌。
     // 尺寸仍走 SkinApi::isAcceptableSkinSize()，失败弹窗。
     void onOfflineSkinPickRequested(const QString &path, const QString &variant);
     // 撤掉自己挑的那张，回到算出来的 / 内置 Steve 那一档。
@@ -497,7 +511,7 @@ private slots:
     /// NOTE: 这几项**都是立刻生效**的（不等谁按确定）：齿轮菜单不是对话框，它是"点一下
     /// 就办事"的一列动作。要问一句的那两项（重命名、删除）自己弹自己的框。
     void onGroupActionRequested(const QString &groupId, int action);
-    /// 把某一组里的实例**都移出分组**（齿轮菜单里「把这一组里的实例都移出分组」）。
+    /// 把某一组里的实例**都移出分组**（齿轮菜单里「将此分组中的实例全部移出分组」）。
     /// 组留着、实例一个都不删，它们只是变成未分组。
     /// @param groupName 那一组的名字（只用来写日志和弹窗 —— 名字得是**菜单弹出来那一刻**
     /// 显示的那个，所以由调用方带着，这里不再查一遍）。
@@ -524,7 +538,7 @@ private slots:
     /// 所以置顶着的实例被「移进 Y」之后仍然置着顶、仍然在置顶组里多摆一条，
     /// 只是老家换成了 Y —— 这就是"两边都显示"。
     bool setInstanceHomeGroup(const QString &versionId, const QString &groupId);
-    /// 把某一组的组名改掉（齿轮菜单里「重命名这一组…」）。
+    /// 把某一组的组名改掉（齿轮菜单里「重命名分组…」）。
     /// @return 改成功了返回 true。
     bool renameGroupTo(const QString &groupId, const QString &newName);
     /// 删掉某一组（齿轮菜单里「删除这一组…」）。组里的实例一个都不删。
@@ -1200,7 +1214,8 @@ private slots:
     /// 下载页整合包一键安装入口：整合包压缩包已在缓存目录就绪、实例名也已在点击时确认，
     /// 直接沿用现有的 @p taskId 推进任务中心步骤并进入导入。
     void importModpackOneClick(const QString &zipPath, const QString &confirmedInstanceName,
-                               Tasks::TaskId taskId = Tasks::invalidTaskId());
+                               Tasks::TaskId taskId = Tasks::invalidTaskId(), const QString &coverCacheId = {},
+                               const QString &packTitle = {});
 
     void markOneClickModpack(const QString &instanceId) { m_oneClickModpackIds.insert(instanceId); }
     bool takeOneClickModpack(const QString &instanceId) { return m_oneClickModpackIds.remove(instanceId); }
@@ -1356,6 +1371,8 @@ protected:
 private:
     friend class InstanceDialogController;
     friend class AgentLauncherHostImpl;
+    friend class AgentTestLaunchRunner;
+    friend class AgentRepairRunner;
     friend class ServerManagementActions;
     friend class InstanceUpdateFlow;
     friend class InstanceEditorController;
@@ -1373,6 +1390,7 @@ private:
     friend class ServerRunController;
     friend class DownloadCompletionController;
     friend class DownloadTaskLedgerController;
+    friend class DownloadQueueController;
     friend class ServerMenuController;
     void setupConnections();
 
@@ -1457,7 +1475,7 @@ private:
     /// 不是一套）。★ 来源必须跟着走：前置要问"那个号叫什么、有哪些版本"。
     void installResourceVersion(ResourceCatalog::Kind kind, const QString &displayTitle,
                                 ResourceCatalog::VersionEntry version,
-                                ResourceCatalog::Source source);
+                                ResourceCatalog::Source source, const QString &projectIconId = {});
 
     // ---------- 资源详情页----------
     //
@@ -1679,7 +1697,7 @@ private:
     // / `shader`）—— 界面那边只说"是哪一页"。**空串 = 不是从某一页来的**（更新中心
     // / 那一批是跨类勾出来的），那时候落点全按每条自己那个目录算，不做校验。
     void updateInstanceFiles(const QString &instanceId, const QString &pageKey,
-                             const QStringList &paths);
+                             const QStringList &paths, bool checkNewDependencies = false);
     /// 「禁用」/「启用」：@p disable 为真 = 禁用。**只动该动的那几条**（选中集里本来就
     /// 混着已启用和已禁用 —— 灰化规则是"至少有一条能切"，不是"全都是同一种"）。
     void toggleInstanceFiles(const QStringList &paths, bool disable);
@@ -1743,9 +1761,7 @@ private:
     ///
     /// NOTE: 它**自己不搜索**（这一层只管把选项换一份）。"换完就按新来源搜一发"接在
     /// 构造函数里那条 `activated` 上 —— 「下拉即搜」这条规矩在那一处收口。
-    /// NOTE: 换来源会把这一页的加载器/类型两项**退回「全部」**：两边的键根本不是一套
-    /// （Modrinth 的 `fabric` vs CurseForge 的 `4`），留着上一个来源的选中项就是
-    /// 拿 A 家的号去问 B 家 —— 而且它不报错，只会搜出个空的。
+    /// 切换来源时按名称保留加载器，重置站点分类。全部来源模式隐藏站点分类。
     void refreshDownloadFilterOptions(ResourceCatalog::Kind kind);
     /// 把那一份**在线版本清单**灌进五页的「版本」框（构造时一次、清单一到又一次）。
     ///
@@ -1753,7 +1769,7 @@ private:
     /// 清单是异步回来的，把它当成"重新填一遍"就会清掉他刚打的版本号。
     void fillDownloadFilterVersionOptions();
     /// 这一页现在选的来源（框里没有值 / 认不出来 = Modrinth，和"没这一栏"时一致）。
-    ResourceCatalog::Source downloadFilterSource(ResourceCatalog::Kind kind) const;
+    QList<ResourceCatalog::Source> downloadFilterSources(ResourceCatalog::Kind kind) const;
     /// 这一页现在选的游戏版本（**框里的字**：这一格是可输入的，用户自己打的版本号
     /// 不在列表里，读 `currentData()` 会读到一个空 —— 那正是"看着筛了、实际没筛"）。
     /// 空串 = 不筛。
@@ -1879,7 +1895,7 @@ private:
         /// 没问（绝大多数启动都走这条：实例没钉 Java、总闸关着、这个实例表过态不再问、
         /// 或者那条路径压根探不出主版本）。
         NotAsked,
-        /// 「仍然用这个 Java 启动」—— 照他钉的那个启动，一个字节的配置都不改。
+        /// 「仍使用此 Java 启动」—— 照他钉的那个启动，一个字节的配置都不改。
         KeepInstanceJava,
         /// 「改用匹配的 Java 启动」—— 把自动挑中的匹配路径写回这个实例。
         UseMatchingJava,
@@ -1917,6 +1933,8 @@ private:
     void onLauncherBehaviourChanged();
     /// 「语言」那一格（界面语言）：落盘 + 提示重启 + 可选「立即重启」。
     void onLanguageChanged();
+    void onClearLauncherCache();
+    void onOpenFirstRunTest();
     void onDownloadSourceChanged();
     /// 「下载源」那一组里那颗「并发数」下拉框。
     void onDownloadConcurrencyChanged();
@@ -2061,6 +2079,8 @@ private:
     /// 界面里已经没有日志面板了 —— 必须让用户看到的消息走的是 `InlineMessage`，不靠这一条，
     /// 见 .cpp 里的说明。
     void appendLog(const QString &text);
+    /// 「已开始 / 已排队」的轻提示（#168）：内容区底部居中淡入，不挡操作。
+    void showStartNotice(const QString &text);
     /// 刷新底部状态条那三格（头像/用户名、**任务摘要**、实例运行状态）。
     /// 显示规则见 .cpp；界面那边只负责把控件搭出来。
     void updateBottomBar();
@@ -2108,6 +2128,10 @@ private:
     QShortcut *m_refreshShortcut = nullptr;
     /// 「重试」那一下，同上（判据本体是 `retryWouldWork()`，和取消左右对称）。
     void retryTaskFromDetail(const QString &key);
+    /// 排到「校验并补全」那一项时执行（#355）。
+    void startQueuedRepair(Tasks::TaskId task, const QString &versionId, const QString &gameRoot);
+    /// 排到重试那一项时执行（#355）：复核失败清单仍属 @p retryId，再交给数据层。
+    void startQueuedRetry(Tasks::TaskId retryId, Tasks::TaskId newTask);
 
     /// 「这一类活**起手**就允许什么」那张表（唯一出处，见 .cpp 里那段说明）。
     /// 会变的那几位（`canRetry`）不在这里 —— 它由 `finishTask()` 在失败那一刻补。
@@ -2370,6 +2394,7 @@ private:
     void setInstanceMode(MainWindowUI::InstanceMode mode);
     /// 重扫 `<数据目录>/Servers`，把服务端列表重灌一遍（`ServerRegistry::scanAll()`）。
     void refreshServerList();
+    void applyServerListFilters();
     /// 打开「新建服务端」那张表单 —— 它**不是**单独开的一页：表单就住在「下载 → 服务端」
     /// 那一栏的第二层里（和「游戏」的安装页同一个形状，`downloadServerFormIndex()`）。
     /// 所以这里做的是"切到下载页 → 翻到服务端那一栏 → 停在表单那一层"。
@@ -2404,7 +2429,10 @@ private:
      * ③ 让它开跑。真正的四段（取元数据 / 下载 / 跑安装器 / 核对）在
      * `ServerInstallRun::ServerInstallController` 里。
      */
-    void installServer(const QString &serverId, const ServerInstall::Request &request);
+    /// @param instanceFiles 随服务端一起下进 `mods/` 的附带文件（如 Fabric API，#167）；
+    /// `mods/` 里已经有 Fabric API 时不再下（日志说一句）。
+    void installServer(const QString &serverId, const ServerInstall::Request &request,
+                       QList<VersionManager::ResourceFile> instanceFiles = {});
     /// 跑安装器要哪个 java（**判据和装加载器那条路同一套**：版本 json 说要哪个主版本，
     /// 就用那个）。回 false = 已经弹过窗说清楚为什么了，调用方别再往下走。
     /// 这一档不跑安装器时不碰 java，直接回 true（`*out` 留空）。
@@ -2650,7 +2678,7 @@ private:
     // / 四个决策见那边的文件头）。这一位只剩一件事：把它需要而它看不见的那一格告诉它
     // / —— **现在选中的是哪个实例**（那两个下拉框在这一层）。
     void startPlayerSkinLoad();
-    // ---------- 「账号与外观」那个窗 ----------
+    // ---------- 「账号与皮肤」那个窗 ----------
     // / 把这个窗建出来并接好线（幂等：已经建过就什么都不做）。
     void setupAccountSkinDialog();
     /// 先读本地账号和外观缓存。显式刷新时跳过披风列表缓存的有效期，必要时续期令牌。
@@ -2749,7 +2777,7 @@ private:
     /// 自己的毛病）。
     ///
     /// 为什么不能只留上面那两份名单：名单是**按忽略 / 固定筛过**的（"这一条还要不要提示"），
-    /// 而用户点了「忽略这一版」之后**不可能再跑一趟检测**（那要读几十兆 jar、发几十发网络）
+    /// 而用户点了「忽略此版本」之后**不可能再跑一趟检测**（那要读几十兆 jar、发几十发网络）
     /// —— 得拿原始那一份当场重算。没有这一份的话，"忽略"只能写成"把这一条从名单里抠掉"，
     /// 而"不再忽略"就永远退不回来了（名单上已经没有它了）。
     struct UpdateCheckResult {
@@ -2765,6 +2793,8 @@ private:
     /// 「新建服务端」那张表单（懒建一次、之后复用）。它嵌在「下载 → 服务端」那一栏的
     /// 第二层里（`MainWindowUI::getServerFormHost()`），**不是**浮在覆盖层上的独立一页。
     NewServerPage *m_newServerPage = nullptr;
+    /// 那张表单的版本列表接线（跟着表单一起懒建；「Fabric API」那一行的选择在它手上）。
+    ServerVersionPicker *m_serverVersionPicker = nullptr;
     QNetworkAccessManager *m_serverProbeNetwork = nullptr;
     QPointer<QObject> m_serverProbeRequest;
     int m_serverProbeGeneration = 0;
@@ -2811,6 +2841,12 @@ private:
     /// 「继续未完成操作」：按 OperationReport 把没做完的文件操作补完。
     FileOperationRecoveryController *m_fileRecovery = nullptr;
     DownloadBatchController *m_downloadBatches = nullptr;
+    /// 共享下载器排队（#355）：见 `controllers/DownloadQueueController.hpp`。
+    DownloadQueueController *m_downloadQueue = nullptr;
+    SettingsParts::SavedToast *m_startNotice = nullptr;
+    /// 共享下载器（VersionManager 那一份 DownloadManager 与它周边的单份状态）此刻是否空着。
+    /// 原来六处各抄一份的判忙合成这一份，排队任务以它为「可以开始」的公共判据。
+    bool sharedDownloaderIdle() const;
     QJsonObject snapshotDownloadContinuation() const;
     bool continueDownloadInstallation(Tasks::TaskId id, const QJsonObject &intent, bool targetsVerified = false);
     InstanceDialogController *m_instanceDialogController = nullptr;
@@ -2859,8 +2895,20 @@ private:
         QStringList lines;
         /// 有几步是失败的（收尾时决定记成功还是失败）。
         int failedSteps = 0;
+        /// 用户勾选「检查新增依赖并补全」时为真：收尾后检查成功更新的模组新增了哪些缺失必装前置。
+        bool checkNewDependencies = false;
+        struct UpdatedModMeta {
+            ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+            QString projectId;
+            ResourceCatalog::VersionEntry previousVersion;
+            ResourceCatalog::VersionEntry targetVersion;
+        };
+        QHash<QString, UpdatedModMeta> modMetaByPath;
     };
     UpdateBatchRun m_updateBatch;
+    /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
+    struct QueuedInstanceUpdate;
+    void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
     /// 实例页那张树的**原料**：上一次 `refreshInstalledVersions()` 扫出来的那份（能启动
     /// 的实例 + 每一行前面那个图标）。**只有 `rebuildInstanceTree()` 读它**。
     ///
@@ -2874,9 +2922,13 @@ private:
     /// —— 安装完、下载完、改名、换文件夹…都走那条路，所以这份缓存
     /// 不会比屏幕上那一棵树更旧。
     QList<VersionDisplayParts> m_instancePageParts;
+    /// 同步缓存客户端列表文案，筛选和运行态刷新直接复用已解析的版本信息。
+    QHash<QString, InstanceListRowText> m_instancePageRowTexts;
     /// 和上面那份**一一对应**的行首图标（`instanceRowMark()` 的成品）。缓存它是因为算一张
     /// 要读版本 json，而且它是"行前面那张图"，筛选前后**同一行画的还是同一张**。
     QHash<QString, QIcon> m_instancePageMarks;
+    /// 左侧封面预先解码，搜索筛选只读取已算好的图标。
+    QHash<QString, QIcon> m_instancePageCovers;
     /// 「从资源详情页返回时，那一页停在哪儿」—— 一趟性的来路（见 `NavigationReturn`）。
     ///
     /// 要保留从资源详情页退出时的滚动位置。为什么得由这一层带着走：回来时那一页是
@@ -2912,15 +2964,14 @@ private:
     /// 实例里了」而**实际没装**。按 label 键控之后，"这一单是不是在等导入的那一单"
     /// 才是个能判的问题。
     ///
-    /// NOTE: 光键控还不够，还有**登记时机**这一半：记录只在 `downloadResourceFiles()`
-    /// 回答"开起来了"之后才写（见 downloadResourceVersion）。被拒绝的那一发会带着
-    /// **同一个 label** 发一个假失败 —— 双击那一行的第二下正是这样。两半都要，
-    /// 少一半就还是会被吃掉。
-    /// 顺带的好处：两个整合包前后脚开始下也各自记得住（键不同，take() 各取各的）。
+    /// 记录在开启批次前登记，覆盖命中缓存时同步完成的路径。收尾同时核对任务号，重试接管原记录。
     struct PendingModpackImport {
         QString path;
         QString instanceName;
         Tasks::TaskId taskId = Tasks::invalidTaskId();
+        QString gameRoot;
+        QString coverCacheId;
+        QString packTitle;
     };
     QHash<QString, PendingModpackImport> m_pendingModpackImports;
     QSet<QString> m_oneClickModpackIds;
@@ -2994,10 +3045,12 @@ private:
     // 文件头那句分工。
     SkinApi *m_skinApi;
     PlayerSkinController *m_playerSkin = nullptr;
-    // 「账号与外观」那个窗。**懒建**：没点过那个入口就是空的（见
+    // 「账号与皮肤」那个窗。**懒建**：没点过那个入口就是空的（见
     // setupAccountSkinDialog()）。它是 this 的子对象、也没开 WA_DeleteOnClose，所以关掉
     // 之后指针照样有效 —— 再点一次是把它 show 回来，不是重建。
     AccountSkinDialog *m_accountSkinDialog = nullptr;
+    /// 微软登录那张卡片（#184），第一次收到设备代码时建。
+    MicrosoftLoginPrompt *m_loginPrompt = nullptr;
     /// 换披风是一秒内连点就重复发请求的重灾区：短时间只放一次。
     QElapsedTimer m_lastCapeAction;
     QString m_capeTokenRefreshUuid;
@@ -3022,6 +3075,8 @@ private:
     // 的说明）。判据（谁算"正在改它"、任务行该叫什么、哪些实例不能启动）全在
     // `InstallOccupancy`，这里只是持有它。
     InstallOccupancy m_installOccupancy;
+    /// 智能体 `instance.repairCore` 发起的那一趟补全：结束时不弹「检查完成 / 文件未补齐」框（工具卡已说明）。
+    QString m_agentRepairQuietId;
     // "有版本目录但 jar 名对不上"这件事是否已经写过日志。refreshInstalledVersions()
     // 一次会话会被调很多次，不记一笔就是同样的告警反复刷。
     bool m_reportedUnrecognizedVersions = false;
@@ -3072,6 +3127,9 @@ private:
     // 由 enterSyncWait() 写进来、leaveSyncWait() 清掉 —— 做成字符串而不是布尔量，
     // 是因为"在等什么"只有进那一段的人知道（换令牌 / 挑 Java / 等进程起来）。
     QString m_syncWaitStatus;
+    /// `updateDownloadProgressUi()` 上一次往任务里写的那句说明。账本里的说明和它不同 =
+    /// 别人写的阶段说明（「正在安装 Forge…」），没有数的那一帧不盖掉它。
+    QString m_lastDownloadDetail;
     /// 同步等待**可以嵌套**（换令牌那一段自己会转嵌套事件循环，而那个循环里还能再点进
     /// 另一条会同步等的路）。这一摞记的是每一层进来**之前**那一句：内层离开时要把外层
     /// 那句还回去，而不是把"在等什么"和忙指针一起收掉（见 enterSyncWait()）。
@@ -3087,6 +3145,9 @@ private:
 
     /// 异常退出了 → 账本上补一项，并留一份 `CrashRecord`。
     void reportGameCrash(int sessionId, int exitCode, bool crashed);
+
+    /// 崩溃卡片上的「使用智能体询问」：切到智能体页，另起一条崩溃急救会话并发问。
+    void askAgentAboutCrash(const QString &context, const QString &instanceId);
 
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);

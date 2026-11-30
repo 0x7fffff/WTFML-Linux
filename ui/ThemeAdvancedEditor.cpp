@@ -73,7 +73,7 @@ ThemeAdvancedEditor::ThemeAdvancedEditor(QWidget *parent) : QWidget(parent), m_s
     reset->setObjectName("themePartReset");
     Theme::markButton(reset, Theme::ButtonKind::Ghost);
     form->addRow(reset);
-    auto *hint = new QLabel(tr("只调整配色，不改变背景图片。遮罩没有文字设置。"), body);
+    auto *hint = new QLabel(tr("仅调整配色，不改变背景图片。遮罩无文字设置。"), body);
     hint->setWordWrap(true);
     form->addRow(hint);
     connect(reset, &QPushButton::clicked, this, [this] { resetPart(m_part->currentData().toInt()); });
@@ -125,6 +125,8 @@ void ThemeAdvancedEditor::refresh() {
         Theme::partForeground(Theme::Part(part), palette.color(QPalette::WindowText)));
     m_background->setText(style.hasBackground ? tr("自定义底色…") : tr("选择底色…"));
     m_foreground->setText(style.hasForeground ? tr("自定义字色…") : tr("选择字色…"));
+    for (QPushButton *swatch : {m_roleColor, m_background, m_foreground})  // 色块上的字两边留出边距
+        swatch->setMinimumWidth(swatch->fontMetrics().horizontalAdvance(swatch->text()) + 16);
     const bool hasText = part != int(Theme::Part::Scrim);
     m_foregroundRow->setEnabled(hasText);
     m_opacity->setEnabled(hasText);

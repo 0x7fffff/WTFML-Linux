@@ -14,7 +14,7 @@
  * 那条收尾本来就在这片的 `finishUpdateBatch()` 旁边。
  *
  * 文件顶上那个匿名命名空间也跟着搬：`loaderMarkIndexForServerFlavor()` 只给这一片算
- * "服务端八档挂哪张图"，`kMaxLoggedServerLineChars` 只给这里截日志行 —— 留在原来的
+ * 「服务端类型列挂哪张小图」，`kMaxLoggedServerLineChars` 只给这里截日志行 —— 留在原来的
  * 地方就是"一个只在别处用的常量"。内链接的东西不跨翻译单元，所以它必须整段跟着走。
  *
  * 【这一片里没有判据】
@@ -33,6 +33,7 @@
 #include "..\ui\VersionIcons.hpp"
 #include "..\ui\OverlayHost.hpp"
 #include "..\ui\Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/ServerConsoleController.hpp"
@@ -42,6 +43,7 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "download/DownloadManager.hpp"
+#include "download/FabricApi.hpp"
 #include "download/ServerInstall.hpp"
 #include "net/ControlGet.hpp"
 #include "net/HttpClient.hpp"
@@ -50,6 +52,7 @@
 #include "server/ServerProcess.hpp"
 #include "server/ServerRegistry.hpp"
 #include "manage/VersionManager.hpp"
+#include "manage/InstanceFilter.hpp"
 #include "server/ServerRun.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
@@ -59,6 +62,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLayout>
+#include <QLineEdit>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -68,6 +72,7 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
+#include <algorithm>
 
 using namespace MainWindowViewData;
 
@@ -75,7 +80,7 @@ namespace {
 
 /// 服务端那一档在 `VersionIcons::loaderMark()` 那张表里的下标。
 ///
-/// 那张表的顺序是 0 Fabric / 1 Forge / 2 NeoForge / 3 OptiFine / 4 Quilt，5（「不装（纯原版）」）
+/// 那张表的顺序是 0 Fabric / 1 Forge / 2 NeoForge / 3 OptiFine / 4 Quilt，5（「不安装（纯原版）」）
 /// 和越界的下标给草方块。服务端八档里 Fabric / Forge / NeoForge / Quilt 有自己那张图，
 /// 其余（原版 / Paper / Purpur / Spigot）一律拿草方块 —— 别去新画一张，也别借 OptiFine 的。
 int loaderMarkIndexForServerFlavor(ServerInstall::Flavor flavor) {
@@ -98,6 +103,77 @@ int loaderMarkIndexForServerFlavor(ServerInstall::Flavor flavor) {
 /// 控制台那一页里照旧是原话。
 constexpr int kMaxLoggedServerLineChars = 400;
 
+enum { kServerTypeRole = Qt::UserRole + 0x5352, kServerRunningRole, kServerSearchRole };
+using ServerFilterButton = MainWindowUI::ServerFilterButton;
+
+ServerFilterButton filterTypeForFlavor(ServerInstall::Flavor flavor) {
+    switch (flavor) {
+    case ServerInstall::Flavor::Paper:
+    case ServerInstall::Flavor::Purpur:
+    case ServerInstall::Flavor::Spigot:
+        return ServerFilterButton::Plugins;
+    case ServerInstall::Flavor::Fabric:
+    case ServerInstall::Flavor::Forge:
+    case ServerInstall::Flavor::NeoForge:
+    case ServerInstall::Flavor::Quilt:
+        return ServerFilterButton::Mods;
+    case ServerInstall::Flavor::Vanilla:
+        return ServerFilterButton::Vanilla;
+    }
+    return ServerFilterButton::Vanilla;
+}
+
+void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
+                   const ServerRun::ServerProcess *process) {
+    const ServerModel::Status status = process ? process->status()
+        : (entry.installed ? ServerModel::Status::Ready : ServerModel::Status::NotInstalled);
+    const bool running = process && process->isRunning();
+    const QString flavor = ServerInstall::flavorName(entry.flavor);
+    const QString loaderVersion = entry.loaderVersion.trimmed();
+    const QString version = loaderVersion.isEmpty() ? entry.gameVersion : loaderVersion;
+    QString typeAndVersion = (flavor + QLatin1Char(' ') + version).trimmed();
+    if (!entry.buildId.isEmpty()) typeAndVersion += QStringLiteral(" #%1").arg(entry.buildId);
+    item->setData(0, kServerTypeRole, static_cast<int>(filterTypeForFlavor(entry.flavor)));
+    item->setData(0, kServerRunningRole, running || status == ServerModel::Status::Starting);
+    item->setData(0, kServerSearchRole,
+                  QStringList{entry.name, entry.serverId, entry.gameVersion, loaderVersion, typeAndVersion});
+
+    // 类型和端版本放在中间一列。左侧补充状态及不同于端版本的游戏版本。
+    QStringList facts;
+    if (!entry.gameVersion.isEmpty() && entry.gameVersion != version) {
+        facts << MainWindow::tr("Minecraft %1").arg(entry.gameVersion);
+    }
+    facts << ServerModel::statusName(status);
+    item->setText(0, entry.name);
+    item->setData(0, ListRowDelegate::SubtitleRole, facts.join(QStringLiteral(" · ")));
+    item->setData(0, ListRowDelegate::MetaRole, typeAndVersion);
+    item->setData(0, ListRowDelegate::MetaIconRole,
+                  QIcon(VersionIcons::loaderMark(loaderMarkIndexForServerFlavor(entry.flavor), 32)));
+    QStringList tip{typeAndVersion};
+    if (!entry.note.isEmpty()) tip << entry.note;
+    tip << QDir::toNativeSeparators(entry.dirPath);
+    item->setToolTip(0, tip.join(QLatin1Char('\n')));
+
+    ListRowDelegate::LaunchKind kind = ListRowDelegate::LaunchKind::Start;
+    QString text = MainWindowUI::serverStartText();
+    QString launchTip = MainWindow::tr("启动服务端");
+    if (!entry.installed) {
+        kind = ListRowDelegate::LaunchKind::Repair;
+        text = MainWindowUI::serverRepairText();
+        launchTip = MainWindow::tr("实例尚未安装完成。请点击「修复」下载缺失的文件。");
+    } else if (running) {
+        const bool stopping = status == ServerModel::Status::Stopping;
+        kind = stopping ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Stop;
+        text = stopping ? MainWindowUI::serverStoppingText() : MainWindowUI::serverStopText();
+        launchTip = stopping ? MainWindow::tr("已发送停止请求，正在等待保存并退出")
+                             : MainWindow::tr("保存后自行退出（推荐）");
+    }
+    item->setData(0, ListRowDelegate::LaunchKindRole, static_cast<int>(kind));
+    item->setData(0, ListRowDelegate::LaunchTextRole, text);
+    item->setData(0, ListRowDelegate::ActionTipRole,
+                  QStringList{MainWindow::tr("打开服务端目录"), MainWindow::tr("更多操作"), launchTip});
+}
+
 }  // namespace
 
 void MainWindow::refreshServerList() {
@@ -116,36 +192,56 @@ void MainWindow::refreshServerList() {
     tree->clear();
     const QList<ServerRegistry::Entry> entries = ServerRegistry::scanAll();
     const QSize rowSize(0, ListRowDelegate::rowHeight());
+    QTreeWidgetItem *preferred = nullptr;
     for (const ServerRegistry::Entry &entry : entries) {
         auto *item = new QTreeWidgetItem(tree);
         item->setData(0, Qt::UserRole, entry.serverId);
-        // 行首那张图：档名对应的加载器标志（认不出来的档一律草方块，见那一处）。
-        item->setData(0, ListRowDelegate::CoverRole,
-                      QIcon(VersionIcons::loaderMark(loaderMarkIndexForServerFlavor(entry.flavor), 48)));
+        // 自定义 icon.png 优先；没有才按服务端 ID 分配稳定颜色——和实例封面同一套。
+        QPixmap cover(entry.iconPath);
+        if (cover.isNull()) cover = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(entry.serverId), 48);
+        item->setData(0, ListRowDelegate::CoverRole, QIcon(cover));
         item->setSizeHint(0, rowSize);
-        // 名字 / 副行 / 第三格的字与种类 —— **全在 updateServerRow() 一处**
-        // （刚建出来的那一行也要走一遍，别在这儿再抄一份摆法）。
-        updateServerRow(entry.serverId);
+        fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId));
+        if (entry.serverId == keepId) preferred = item;
     }
-    if (QTreeWidgetItem *first = tree->topLevelItem(0)) {
-        tree->setCurrentItem(first);
-    }
-    // 把选中项还回去（重扫前后停在同一行上）。用户上一次选的那一个还在就选它。
-    if (!keepId.isEmpty()) {
-        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = tree->topLevelItem(i);
-            if (item != nullptr && item->data(0, Qt::UserRole).toString() == keepId) {
-                tree->setCurrentItem(item);
-                break;
-            }
-        }
-    }
-    if (QLabel *empty = m_ui->getServerEmptyLabel()) {
-        empty->setVisible(entries.isEmpty());
-    }
+    tree->setCurrentItem(preferred);
+    applyServerListFilters();
     m_ui->setServerFolderText(tr("%1（%2 个服务端）")
                                   .arg(QDir::toNativeSeparators(ServerRegistry::rootDir()))
                                   .arg(entries.size()));
+}
+
+void MainWindow::applyServerListFilters() {
+    auto *tree = m_ui->getServerList();
+    const auto tokens = InstanceFilter::searchTokens(m_ui->getServerSearchEdit()->text());
+    const auto checked = [this](ServerFilterButton button) {
+        return m_ui->getServerFilterButton(button)->isChecked();
+    };
+    int type = -1;
+    for (const auto button : {ServerFilterButton::Vanilla, ServerFilterButton::Plugins, ServerFilterButton::Mods}) {
+        if (checked(button)) type = static_cast<int>(button);
+    }
+    const bool runningOnly = checked(ServerFilterButton::Running);
+    auto *current = tree->currentItem();
+    QTreeWidgetItem *firstVisible = nullptr;
+    for (int row = 0; row < tree->topLevelItemCount(); ++row) {
+        auto *item = tree->topLevelItem(row);
+        const auto searchFields = item->data(0, kServerSearchRole).toStringList();
+        const bool matches = (type < 0 || item->data(0, kServerTypeRole).toInt() == type) &&
+            (!runningOnly || item->data(0, kServerRunningRole).toBool()) &&
+            std::all_of(tokens.cbegin(), tokens.cend(), [&](const QString &token) {
+                return std::any_of(searchFields.cbegin(), searchFields.cend(), [&](const QString &field) {
+                    return field.contains(token, Qt::CaseInsensitive);
+                });
+            });
+        item->setHidden(!matches);
+        if (matches && !firstVisible) firstVisible = item;
+    }
+    if (!current || current->isHidden()) tree->setCurrentItem(firstVisible);
+    auto *empty = m_ui->getServerEmptyLabel();
+    empty->setText(tree->topLevelItemCount() == 0 ? MainWindowUI::serverEmptyText()
+                                                : MainWindowUI::serverNoMatchText());
+    empty->setVisible(!firstVisible);
 }
 
 void MainWindow::openNewServerPage() {
@@ -190,7 +286,7 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         // 第二层里（产品要求"服务端下载和游戏下载一个样，不要搞独立的新界面"）。
         // 降成普通控件嵌进去之后，它的 accepted / rejected 只当"这一层该干什么"的通知。
         m_newServerPage = new NewServerPage(formHost);
-        new ServerVersionPicker(m_newServerPage, m_versionManager);
+        m_serverVersionPicker = new ServerVersionPicker(m_newServerPage, m_versionManager, m_resourceStore);
         m_newServerPage->setWindowFlags(Qt::Widget);
         m_newServerPage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         formHost->layout()->addWidget(m_newServerPage);
@@ -218,6 +314,7 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         case ServerInstall::Flavor::Fabric:
             option.needsLoader = true;
             option.needsInstaller = true;
+            option.offersFabricApi = true;
             break;
         case ServerInstall::Flavor::Quilt:
             option.needsInstaller = true;
@@ -233,6 +330,9 @@ void MainWindow::showNewServerForm(const QString &selected, bool fromDownload) {
         options.append(option);
     }
     m_newServerPage->setFlavors(options, ServerInstall::flavorToken(ServerInstall::Flavor::Vanilla));
+    // 这一趟是**新开的一页**：「Fabric API」那一行回到默认那一版，不留上一次选的「不安装」
+    // （用户再切到 Fabric 时选择器会判重早退，那一行不会自己重摆）。
+    if (m_serverVersionPicker != nullptr) m_serverVersionPicker->resetFabricApiForPageOpen();
     // 默认名与安装版本都来自刚选中的服务端版本。
     const QString currentVersion = selected;
     m_newServerPage->setDefaults(
@@ -349,7 +449,7 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
             m_serverAvailabilityCache.insert(version, false);
             fallbackToServerVersionList(
                 tr("暂无对应服务端"),
-                tr("版本 %1 没有对应的服务端，已返回服务端版本列表。").arg(version));
+                tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
             return;
         }
     }
@@ -361,7 +461,7 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
         }
         fallbackToServerVersionList(
             tr("暂无对应服务端"),
-            tr("版本 %1 没有对应的服务端，已返回服务端版本列表。").arg(version));
+            tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
         return;
     }
 
@@ -377,7 +477,7 @@ void MainWindow::openServerPageForGameVersion(const QString &gameVersion) {
     if (officialUrl.isEmpty()) {
         fallbackToServerVersionList(
             tr("暂无对应服务端"),
-            tr("版本 %1 没有对应的服务端，已返回服务端版本列表。").arg(version));
+            tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
         return;
     }
 
@@ -465,7 +565,7 @@ void MainWindow::startServerVersionProbe(const QString &version, const QString &
             if (!hasServer) {
                 fallbackToServerVersionList(
                     tr("暂无对应服务端"),
-                    tr("版本 %1 没有对应的服务端，已返回服务端版本列表。").arg(version));
+                    tr("版本 %1 暂无对应的服务端，已返回服务端版本列表。").arg(version));
                 return;
             }
             LoadingState::finish(m_ui->getServerFormHost());
@@ -481,8 +581,8 @@ void MainWindow::createServerFromNewServerPage() {
     const QString desired = ServerRegistry::sanitizeId(m_newServerPage->serverName());
     if (desired.isEmpty()) {
         // 话说完就停在表单上：刚填的东西不能因为一句提醒就没收。
-        InlineMessage::warning(m_ui->overlay(), QStringLiteral("这个名字不能当目录名"),
-                               QStringLiteral("换一个名字再试（名字里不能只有标点或空白）。"));
+        InlineMessage::warning(m_ui->overlay(), tr("此名称不能用作目录名"),
+                               tr("请更换名称后重试（名称不能仅含标点或空白）。"));
         return;
     }
     const QString serverId = ServerRegistry::uniqueServerId(desired);
@@ -498,11 +598,36 @@ void MainWindow::createServerFromNewServerPage() {
     info.installerVersion = m_newServerPage->installerVersion();
     info.buildId = m_newServerPage->buildId();
     info.memoryMb = m_newServerPage->memoryMb();
+    // 「Fabric API」那一行（#167），判法和安装页那一行同一套：列表没回来先问一句；
+    // 选了一版就随这一趟一起下进 mods/，并记进这个服务端的记录（「修复」时照它补上）。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    QString fabricApiLog;  // 建成之后再写：建不成时日志不该先说「要装」
+    if (info.flavorKnown && info.flavor == ServerInstall::Flavor::Fabric && m_serverVersionPicker != nullptr &&
+        !m_newServerPage->fabricApiDeclined()) {
+        if (m_serverVersionPicker->fabricApiState() == ServerVersionPicker::FabricApiState::Fetching) {
+            if (!InlineMessage::question(m_ui->overlay(), MainWindowUI::fabricApiPendingTitle(),
+                                         MainWindowUI::fabricApiPendingText(),
+                                         MainWindowUI::fabricApiPendingSkipText(), tr("取消"), true)) {
+                return;
+            }
+        } else if (const ResourceCatalog::VersionEntry *choice = m_serverVersionPicker->fabricApiChoice()) {
+            VersionManager::ResourceFile file;
+            QString why;
+            if (!FabricApi::toInstanceFile(*choice, AppPaths::serverDir(serverId), &file, &why)) {
+                InlineMessage::warning(m_ui->overlay(), tr("无法安装 Fabric API"), why);
+                return;
+            }
+            instanceFiles.append(file);
+            fabricApiLog = tr("将同时安装 Fabric API %1。").arg(FabricApi::displayVersion(choice->versionNumber));
+        }
+    }
+    info.instanceFiles = VersionManager::instanceFilesToJson(instanceFiles);
     QString problem;
     if (!ServerRegistry::createServer(serverId, info, &problem)) {
-        InlineMessage::critical(m_ui->overlay(), QStringLiteral("建不了这个服务端"), problem);
+        InlineMessage::critical(m_ui->overlay(), tr("无法创建此服务端"), problem);
         return;
     }
+    if (!fabricApiLog.isEmpty()) appendLog(fabricApiLog);
     // 建好了：表单那一层退回去（下次进来从版本列表开始），并切到「管理 → 服务端」——
     // 用户刚建的那一行就在那儿。
     leaveNewServerPage();
@@ -522,7 +647,7 @@ void MainWindow::createServerFromNewServerPage() {
     request.loaderVersion = info.loaderVersion;
     request.installerVersion = info.installerVersion;
     request.buildId = info.buildId;
-    installServer(serverId, request);
+    installServer(serverId, request, instanceFiles);
 }
 
 void MainWindow::leaveNewServerPage() {
@@ -539,18 +664,13 @@ void MainWindow::leaveNewServerPage() {
     }
 }
 
-void MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request) {
+void MainWindow::installServer(const QString &serverId, const ServerInstall::Request &request,
+                               QList<VersionManager::ResourceFile> instanceFiles) {
     if (m_serverInstall == nullptr || serverId.isEmpty()) {
         return;
     }
-    // 先单任务聚合。下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错
-    // —— 所以忙的时候说清楚，而不是让它排着队（排队还没做）。
-    if (m_serverInstall->isRunning()) {
-        InlineMessage::warning(m_ui->overlay(), tr("先等这一个装完"),
-                               tr("同一时间只能安装一个服务端：下载共用同一条队列，两批同时运行"
-                                  "会打乱彼此的进度。"));
-        return;
-    }
+    // 下载那一层只有一份批次状态，同时开两批会让两边的收尾互相算错 —— 所以忙的时候
+    // 排进共享下载器队列（#355），排到它时共享下载器必然空闲（`sharedDownloaderIdle()`）。
     // 这一档这一轮接没接。**判据的唯一出处是 `ServerInstallRun::flavorSupported()`** ——
     // 页面上那颗「创建」的禁用读的也是它（Spigot：列出但明说暂不支持）。
     if (!ServerInstallRun::flavorSupported(request.flavor)) {
@@ -561,7 +681,7 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     const ServerInstall::Plan plan = ServerInstall::planFor(request);
     if (!plan.ok) {
         // `planFor()` 给的 `problem` 就是给用户看的那句话（那一层承诺过），别再另编一句。
-        InlineMessage::critical(m_ui->overlay(), tr("无法安装这个服务端"), plan.problem);
+        InlineMessage::critical(m_ui->overlay(), tr("无法安装此服务端"), plan.problem);
         return;
     }
     // 跑安装器的那三档（Forge / NeoForge / Quilt）才要 java。**在记账之前**问：
@@ -570,22 +690,51 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     if (!pickServerInstallerJava(request, &java)) {
         return;  // 已经弹过窗说清楚为什么了
     }
+    // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
+    // 也不替用户换版本。
+    if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
+        appendLog(tr("实例中已有 Fabric API，未重复安装。"));
+        instanceFiles.clear();
+    }
 
     const QStringList names = ServerInstallRun::stepNames(request, plan);
-    const Tasks::TaskId id = beginTask(Tasks::TaskKind::Install,
-                                       tr("安装服务端 %1").arg(serverId), serverId,
-                                       taskStepsFromNames(names, 0));
-    m_serverInstallTaskId = id;
-    m_serverInstallStepCount = names.size();
-    // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
-    // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
-    // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
-    m_activityCenter->tasks()->setProgress(id, 0, qMax(1, names.size()));
-
+    DownloadQueueController::Job job;
+    job.kind = Tasks::TaskKind::Install;
+    job.title = tr("安装服务端 %1").arg(serverId);
+    job.target = serverId;
+    job.steps = taskStepsFromNames(names, -1);
+    job.reservedLabel = job.title;  // 同一个服务端只排一趟
+    const QString gameRoot = AppPaths::minecraftDir();
+    const int stepCount = static_cast<int>(names.size());
+    job.start = [this, serverId, request, java, gameRoot, stepCount, instanceFiles](Tasks::TaskId id) {
+        // 开始时只静默复核（#160）：游戏目录换了就记失败，不弹框。
+        if (QDir(AppPaths::minecraftDir()) != QDir(gameRoot)) {
+            const QString reason = tr("游戏目录已切换，未开始安装服务端。");
+            appendLog(reason);
+            finishTask(id, false, reason);
+            return;
+        }
+        m_serverInstallTaskId = id;
+        m_serverInstallStepCount = stepCount;
+        m_activityCenter->tasks()->setStepState(id, 0, Tasks::TaskStepState::Running);
+        // NOTE: 百分比按"走到第几格"算（`stepsChanged` / `stepChanged` 那两条连线里往前推）。
+        // 服务端安装的总量（一共要下多少字节）要等元数据取回来才知道，在那之前报任何
+        // 百分数都是编的 —— 同 `Tasks::percentOf()` 那条"测不出就不显示"的规矩。
+        m_activityCenter->tasks()->setProgress(id, 0, qMax(1, stepCount));
+        m_serverInstall->start(request, serverId, java, nullptr, instanceFiles);
+    };
+    QString problem;
+    bool waiting = false;
+    if (m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
+        InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), problem);
+        return;
+    }
+    showStartNotice((waiting ? tr("服务端「%1」已加入队列，轮到后开始安装。")
+                             : tr("已开始安装服务端「%1」，可在任务中心查看进度。"))
+                        .arg(serverId));
     // 起手先切到服务端那一页：用户刚点的就是那儿，而"装到哪个实例里"这件事在这一页上
     // （任务中心那一条也带 targetId，点「打开目标位置」就是它的目录）。
     setInstanceMode(MainWindowUI::InstanceMode::Server);
-    m_serverInstall->start(request, serverId, java);
 }
 
 bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {
@@ -613,12 +762,12 @@ bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, 
     }
     QString reason;
     if (!m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &java, &reason)) {
-        appendLog(tr("装这个服务端要的 Java 拿不到：%1").arg(reason));
-        InlineMessage::warning(m_ui->overlay(), tr("Java 版本不够"), reason);
+        appendLog(tr("无法获取安装此服务端所需的 Java：%1").arg(reason));
+        InlineMessage::warning(m_ui->overlay(), tr("Java 版本过低"), reason);
         return false;
     }
     if (java != configuredJava) {
-        appendLog(tr("这个版本要 Java %1，装的时候改用 %2").arg(requiredJavaMajor).arg(java));
+        appendLog(tr("此版本需要 Java %1，安装时将改用 %2").arg(requiredJavaMajor).arg(java));
     }
     *out = java;
     return true;
@@ -696,7 +845,11 @@ void MainWindow::repairServer(const QString &serverId) {
     request.loaderVersion = info.loaderVersion;
     request.installerVersion = info.installerVersion;
     request.buildId = info.buildId;
-    installServer(serverId, request);
+    // 当初随它选的附带文件（如 Fabric API）一起补；记录是盘上的文件，读回来过一遍闸口，
+    // 读不懂就只修服务端本身。
+    QList<VersionManager::ResourceFile> instanceFiles;
+    if (!VersionManager::instanceFilesFromJson(info.instanceFiles, &instanceFiles)) instanceFiles.clear();
+    installServer(serverId, request, instanceFiles);
 }
 
 void MainWindow::removeServer(const QString &serverId) {
@@ -715,7 +868,7 @@ void MainWindow::removeServer(const QString &serverId) {
     // 世界正在备份 / 还原：那一趟还在往这个目录里读 / 写，删掉它等于把正在解压的落点
     // 从底下抽走（备份那一趟则会把"删到一半的目录"打进包里）。
     if (m_serverRun->fileBusy(serverId)) {
-        InlineMessage::warning(m_ui->overlay(), tr("暂时不能删除"),
+        InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"),
                                tr("「%1」的世界正在备份或还原，请完成后再删除。").arg(shown));
         return;
     }
@@ -881,7 +1034,7 @@ bool MainWindow::ensureServerEula(const QString &serverId) {
     }
     QString problem;
     if (!ServerRegistry::acceptEula(serverId, &problem)) {
-        InlineMessage::critical(m_ui->overlay(), tr("写不了 eula.txt"), problem);
+        InlineMessage::critical(m_ui->overlay(), tr("无法写入 eula.txt"), problem);
         return false;
     }
     appendLog(tr("%1：已接受 EULA，已将 eula=true 写入 eula.txt。").arg(serverId));
@@ -909,47 +1062,8 @@ void MainWindow::updateServerRow(const QString &serverId) {
     if (item == nullptr) {
         return;  // 这一行已经不在列表里了（删掉了 / 还没重扫出来）
     }
-    const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
-    const ServerRun::ServerProcess *process = m_serverWorkspace->process(serverId);
-    const ServerModel::Status status =
-        process != nullptr
-            ? process->status()
-            : (entry.installed ? ServerModel::Status::Ready : ServerModel::Status::NotInstalled);
-
-    // 和客户端同一种行（ListRowDelegate）：第一行自定义名，第二行「Minecraft 版本 · 端类型 · 状态」。
-    QStringList facts;
-    if (!entry.gameVersion.isEmpty()) {
-        facts << tr("Minecraft %1").arg(entry.gameVersion);
-    }
-    facts << ServerInstall::flavorName(entry.flavor) << ServerModel::statusName(status);
-    item->setText(0, entry.name);
-    item->setData(0, ListRowDelegate::SubtitleRole, facts.join(QStringLiteral(" · ")));
-    QString tip = entry.note;
-    if (!tip.isEmpty()) {
-        tip += QLatin1Char('\n');
-    }
-    tip += QDir::toNativeSeparators(entry.dirPath);
-    item->setToolTip(0, tip);
-
-    // 第三格（悬停才露）一行只有一个，按状态换身份：修复 / 停止 / 启动；其余项在「更多」与右键里。
-    ListRowDelegate::LaunchKind kind = ListRowDelegate::LaunchKind::Start;
-    QString text = MainWindowUI::serverStartText();
-    QString launchTip = tr("启动这个服务端");
-    if (!entry.installed) {
-        kind = ListRowDelegate::LaunchKind::Repair;
-        text = MainWindowUI::serverRepairText();
-        launchTip = tr("实例尚未安装完成。请选择补装以下载缺失文件。");
-    } else if (process != nullptr && process->isRunning()) {
-        const bool stopping = status == ServerModel::Status::Stopping;
-        kind = stopping ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Stop;
-        text = stopping ? MainWindowUI::serverStoppingText() : MainWindowUI::serverStopText();
-        launchTip = stopping ? tr("已发送停止请求，正在等待保存并退出")
-                             : tr("保存后自行退出（推荐）");
-    }
-    item->setData(0, ListRowDelegate::LaunchKindRole, static_cast<int>(kind));
-    item->setData(0, ListRowDelegate::LaunchTextRole, text);
-    item->setData(0, ListRowDelegate::ActionTipRole,
-                  QStringList{tr("打开服务端目录"), tr("更多操作"), launchTip});
+    fillServerRow(item, ServerRegistry::describe(serverId), m_serverWorkspace->process(serverId));
+    applyServerListFilters();
 }
 
 void MainWindow::onServerStatusChanged(const QString &serverId, ServerModel::Status status) {
@@ -973,7 +1087,7 @@ void MainWindow::onServerLineAppended(const QString &serverId, const QString &li
     // 只有长到离谱的那些才截断，而且**只截写进日志的这一份** —— 控制台那一页照旧是原话。
     QString logged = line;
     if (logged.size() > kMaxLoggedServerLineChars) {
-        logged = logged.left(kMaxLoggedServerLineChars) + QStringLiteral("…（这一行太长，截断了）");
+        logged = logged.left(kMaxLoggedServerLineChars) + tr("…（此行过长，已截断）");
     }
     appendLog(QStringLiteral("[%1] %2").arg(serverId, logged));
     // 控制台那一页正开着它的话，这一行也进那一页（认人认"这一页现在说的是谁"，见控制器）。
@@ -1007,7 +1121,7 @@ void MainWindow::updateNewServerSummary(NewServerPage *page) {
     const QString desiredId = ServerRegistry::sanitizeId(page->serverName());
     if (desiredId.isEmpty()) {
         page->setTargetDir(QString());
-        page->setSummary(QString(), QStringLiteral("先给它起个名字（会当成目录名）。"));
+        page->setSummary(QString(), tr("请先填写名称（将作为目录名）。"));
         return;
     }
     // 「目录」那一行：服务端根目录只有一份（`<数据目录>/servers`，就是左栏那一列里的根），

@@ -10,8 +10,11 @@
 
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <QUuid>
+
+#include <utility>
 
 AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
     : QObject(parent), m_client(client) {
@@ -114,7 +117,7 @@ Agent::Error AgentLoop::configurationError() const {
     Agent::Error error;
     error.kind = Agent::ErrorKind::NoConfiguration;
     if (m_client == nullptr) {
-        error.message = QStringLiteral("模型客户端未就绪。");
+        error.message = tr("模型客户端未就绪。");
         return error;
     }
     QString problem;
@@ -123,7 +126,7 @@ Agent::Error AgentLoop::configurationError() const {
         return error;
     }
     if (m_config.apiKey.isEmpty() && m_config.profile.authMode != QLatin1String("none")) {
-        error.message = QStringLiteral("没有可用的 API Key，请先在设置里配置。");
+        error.message = tr("无可用 API Key，需先在设置中配置。");
         return error;
     }
     return {};
@@ -134,7 +137,7 @@ void AgentLoop::start() {
     if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
-        error.message = QStringLiteral("没有可发送的用户消息。");
+        error.message = tr("无可用用户消息。");
         emit turnFailed(error);
         return;
     }
@@ -143,6 +146,9 @@ void AgentLoop::start() {
     m_toolSteps = 0;
     m_nextToolCall = 0;
     m_toolQueue.clear();
+    m_recentResults.clear();
+    m_reusedToolRounds = 0;
+    m_invokedToolThisRound = false;
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
@@ -158,7 +164,7 @@ void AgentLoop::retry() {
     if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
-        error.message = QStringLiteral("没有可重试的用户消息。");
+        error.message = tr("无可用重发用户消息。");
         emit turnFailed(error);
         return;
     }
@@ -167,6 +173,9 @@ void AgentLoop::retry() {
     m_toolSteps = 0;
     m_nextToolCall = 0;
     m_toolQueue.clear();
+    m_recentResults.clear();
+    m_reusedToolRounds = 0;
+    m_invokedToolThisRound = false;
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
@@ -181,14 +190,16 @@ void AgentLoop::beginRequest(bool isRetry) {
         return;
     }
     setState(State::Preparing);
+    const QString systemPrompt = AgentContextBuilder::withRuntimeContext(m_config.systemPrompt);
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
-        m_history, m_config.systemPrompt, m_config.profile.contextWindow,
+        m_history, systemPrompt, m_config.profile.contextWindow,
         m_config.profile.maxOutput, &report);
+    emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
     if (context.isEmpty() && m_history.constLast().role == Agent::Role::User) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ContextOverflow;
-        error.message = QStringLiteral("上下文预算不足以容纳当前消息。");
+        error.message = tr("上下文预算不足以容纳当前消息。");
         deliverFailure(error);
         return;
     }
@@ -206,7 +217,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.model = m_config.profile.model;
     request.apiKey = m_config.apiKey;
     request.messages = context;
-    request.systemPrompt = m_config.systemPrompt;
+    request.systemPrompt = systemPrompt;
     request.contextWindow = m_config.profile.contextWindow;
     request.maxOutput = m_config.profile.maxOutput;
     request.temperature = m_config.profile.temperature;
@@ -296,6 +307,7 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
 void AgentLoop::deliverFailure(const Agent::Error &error) {
     m_lastError = error;
     m_assistantAppended = false;
+    m_assistant = {};
     m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_assistant.role = Agent::Role::Assistant;
     m_assistant.status = Agent::MessageStatus::Error;
@@ -315,14 +327,34 @@ void AgentLoop::appendAssistantToHistory() {
     m_assistantAppended = true;
 }
 
+void AgentLoop::setSessionToolCalls(int used) { m_sessionToolCalls = qMax(0, used); }
+
 void AgentLoop::processToolCalls() {
     while (m_nextToolCall < m_toolQueue.size()) {
+        if (m_config.maxSessionToolCalls > 0 &&
+            m_sessionToolCalls >= m_config.maxSessionToolCalls) {
+            Agent::Error error;
+            error.kind = Agent::ErrorKind::ToolError;
+            error.message = tr("本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。")
+                                .arg(m_config.maxSessionToolCalls);
+            m_toolQueue.clear();
+            m_nextToolCall = 0;
+            deliverFailure(error);
+            return;
+        }
         const Agent::ToolCall call = m_toolQueue.at(m_nextToolCall);
+        const bool reusable = canReuseResult(call);
+        if (reusable && m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call) &&
+            reuseRepeatedResult(call)) {
+            ++m_nextToolCall;
+            continue;
+        }
+        if (!reusable) m_recentResults.clear();
         emit toolCallStarted(call);
         if (m_toolEngine == nullptr) {
             AgentToolResult result;
             result.status = AgentToolResult::Status::Error;
-            result.summary = QStringLiteral("工具未注册。");
+            result.summary = tr("工具未注册。");
             result.error.kind = Agent::ErrorKind::ToolError;
             result.error.message = result.summary;
             handleToolOutcome(call, result);
@@ -349,11 +381,20 @@ void AgentLoop::processToolCalls() {
     }
     m_toolQueue.clear();
     m_nextToolCall = 0;
-    m_toolSteps += 1;
-    if (m_toolSteps > m_config.maxToolSteps) {
+    m_reusedToolRounds = m_invokedToolThisRound ? 0 : m_reusedToolRounds + 1;
+    m_invokedToolThisRound = false;
+    if (m_reusedToolRounds >= kRepeatReuseWindow) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ToolError;
-        error.message = QStringLiteral("超过最大工具步数，已停止。");
+        error.message = tr("智能体因重复调用已停止。可基于现有结果继续提问。");
+        deliverFailure(error);
+        return;
+    }
+    m_toolSteps += 1;
+    if (m_config.maxToolSteps > 0 && m_toolSteps > m_config.maxToolSteps) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::ToolError;
+        error.message = tr("超过最大工具步数，已停止。");
         deliverFailure(error);
         return;
     }
@@ -361,7 +402,9 @@ void AgentLoop::processToolCalls() {
     beginRequest(false);
 }
 
-void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result) {
+void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
+                                  bool recordForReuse) {
+    if (!result.data.value(QStringLiteral("reusedRepeat")).toBool()) m_invokedToolThisRound = true;
     Agent::Message toolMessage;
     toolMessage.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     toolMessage.role = Agent::Role::Tool;
@@ -379,8 +422,66 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     if (!result.error.isEmpty()) body.insert(QStringLiteral("error"), result.error.toJson());
     toolMessage.content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
     m_history.append(toolMessage);
+    m_sessionToolCalls += 1;
+    // 失败也占用最近调用窗口，重试时仍走工具执行；只有成功结果可以复用。
+    if (recordForReuse && canReuseResult(call)) {
+        m_recentResults.append({callSignature(call), result});
+        while (m_recentResults.size() > kRepeatReuseWindow) m_recentResults.removeFirst();
+    }
     emit messageAdded(toolMessage);
     emit toolCallFinished(call, result);
+}
+
+bool AgentLoop::canReuseResult(const Agent::ToolCall &call) {
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    return !spec.name.isEmpty() && spec.risk == AgentRisk::ReadOnly &&
+           !name.startsWith(QStringLiteral("workflow.")) &&
+           name != QStringLiteral("launcher.openPage") && name != QStringLiteral("upgrade.openWizard");
+}
+
+QString AgentLoop::callSignature(const Agent::ToolCall &call) {
+    // 参数按键排序后序列化：同一份参数换一个键顺序不算「不同调用」。
+    QJsonObject sorted;
+    const QStringList keys = call.arguments.keys();
+    QStringList ordered = keys;
+    ordered.sort();
+    for (const QString &key : std::as_const(ordered)) sorted.insert(key, call.arguments.value(key));
+    return AgentToolRegistry::internalName(call.name) + QLatin1Char('\n') +
+           QString::fromUtf8(QJsonDocument(sorted).toJson(QJsonDocument::Compact));
+}
+
+bool AgentLoop::reuseRepeatedResult(const Agent::ToolCall &call) {
+    const QString signature = callSignature(call);
+    for (auto entry = m_recentResults.crbegin(); entry != m_recentResults.crend(); ++entry) {
+        if (entry->first != signature) continue;
+        if (entry->second.status != AgentToolResult::Status::Ok) return false;
+        AgentToolResult reused = entry->second;
+        reused.summary = tr("与上一次调用参数相同，已复用上次结果（没有重新执行）。") +
+                         (reused.summary.isEmpty() ? QString() : QLatin1Char('\n') + reused.summary);
+        reused.data.insert(QStringLiteral("reusedRepeat"), true);
+        handleToolOutcome(call, reused, false);  // 复用的不再入窗口，否则会无限续期
+        return true;
+    }
+    return false;
+}
+
+void AgentLoop::resolveSessionApproval() {
+    if (m_state != State::AwaitingApproval || m_toolEngine == nullptr) return;
+    const QString approvalId = m_approvalId;
+    m_approvalId.clear();
+    setState(State::ExecutingTool);
+    const AgentToolResult result = m_toolEngine->resolveSessionApproval(approvalId);
+    if (result.status == AgentToolResult::Status::Pending) {
+        m_asyncPending = true;
+        m_asyncGeneration = m_generation;
+        m_pendingCall = {};
+        return;
+    }
+    handleToolOutcome(m_pendingCall, result);
+    m_pendingCall = {};
+    ++m_nextToolCall;
+    processToolCalls();
 }
 
 void AgentLoop::resolveApproval(bool approved) {

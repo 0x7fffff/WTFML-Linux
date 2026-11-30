@@ -113,6 +113,11 @@ void runModInstallPlanTests() {
         plan = Presets::planModInstall(request);
         check(plan.ok && plan.alreadyInstalled == 1 && plan.download == 1,
               "PM 已安装父模组保留，只补缺少的前置");
+        request.ambiguousInstalledKeys.insert(QStringLiteral("modrinth:EXISTING-DEP"));
+        plan = Presets::planModInstall(request);
+        check(!plan.ok && plan.unknown == 2 && plan.download == 0,
+              "PM 身份有歧义的项目及其父项在同一份计划里阻止下载");
+        request.ambiguousInstalledKeys.clear();
         root.dependencies[0].versionId = QStringLiteral("dep-required");
         request.installedVersions[QStringLiteral("modrinth:EXISTING")] = root;
         request.installedKeys.insert(QStringLiteral("modrinth:EXISTING-DEP"));
@@ -534,6 +539,62 @@ void runModInstallPlanTests() {
               "failed necessary child blocks its optional parent while preserving an unrelated optional component");
     }
 
+    // ---------- PM14 锁定版本（ModReference::versionId，#167 升级页那一行 Fabric API）----------
+    {
+        auto beta = makeVersion(QStringLiteral("api-beta"), {QStringLiteral("1.20.1")}, {QStringLiteral("fabric")});
+        beta.versionType = QStringLiteral("beta");
+        const auto release =
+            makeVersion(QStringLiteral("api-release"), {QStringLiteral("1.20.1")}, {QStringLiteral("fabric")});
+        const QString apiKey = QStringLiteral("modrinth:P-API");
+        Presets::ModReference locked = makeReference(QStringLiteral("P-API"), QStringLiteral("API"));
+        locked.versionId = QStringLiteral("api-release");
+
+        Presets::ModInstallRequest request = base;
+        request.references.append(makeInput(locked, {beta, release}));
+        Presets::ModInstallPlan plan = Presets::planModInstall(request);
+        const Presets::ModInstallRow *row = findRow(plan, apiKey);
+        check(plan.ok && row != nullptr && row->status == Presets::ModInstallStatus::Download &&
+                  row->version.id == QStringLiteral("api-release"),
+              "★★ PM14 锁定了正式版：测试版排在前面，也只下锁定的那一版",
+              row != nullptr ? row->version.id : QStringLiteral("<缺>"));
+
+        Presets::ModReference loose = locked;
+        loose.versionId.clear();
+        request.references = {makeInput(loose, {beta, release})};
+        plan = Presets::planModInstall(request);
+        row = findRow(plan, apiKey);
+        check(row != nullptr && row->version.id == QStringLiteral("api-beta"),
+              "PM14 对照：不锁定时照旧取列表里第一个兼容的版本（预设模组行为不变）",
+              row != nullptr ? row->version.id : QStringLiteral("<缺>"));
+
+        Presets::ModReference gone = locked;
+        gone.versionId = QStringLiteral("api-gone");
+        request.references = {makeInput(gone, {beta, release})};
+        plan = Presets::planModInstall(request);
+        row = findRow(plan, apiKey);
+        check(!plan.ok && row != nullptr && row->status == Presets::ModInstallStatus::Missing &&
+                  row->version.id.isEmpty() && row->problem.contains(QStringLiteral("api-gone")),
+              "★★ PM14 锁定的那一版不在列表里：报出原因，不改挑别的版本",
+              row != nullptr ? row->problem : QStringLiteral("<缺>"));
+
+        // 另一项把它当必要前置带进来：锁定那一条排在前面 ⇒ 只出一行，版本是锁定的那一版。
+        const auto parent = makeVersion(QStringLiteral("parent-v"), {QStringLiteral("1.20.1")},
+                                        {QStringLiteral("fabric")},
+                                        {makeDependency(QStringLiteral("P-API"), QStringLiteral("required"))});
+        request.references = {makeInput(locked, {beta, release}),
+                              makeInput(makeReference(QStringLiteral("P-PARENT"), QStringLiteral("父模组")), {parent})};
+        request.dependencyAnswers.insert(apiKey, {beta, release});
+        plan = Presets::planModInstall(request);
+        int apiRows = 0;
+        for (const Presets::ModInstallRow &one : plan.rows)
+            if (one.key == apiKey) ++apiRows;
+        row = findRow(plan, apiKey);
+        check(plan.ok && plan.download == 2 && apiRows == 1 && row != nullptr &&
+                  row->version.id == QStringLiteral("api-release") && !row->fromDependency,
+              "★★ PM14 另一项也把它当必要前置：只下一份，版本仍是锁定的那一版",
+              QStringLiteral("rows=%1 download=%2").arg(apiRows).arg(plan.download));
+    }
+
     // ---------- PM12 落盘校验 ----------
     {
         const QByteArray payload = QByteArrayLiteral("wtfml-verify-download");
@@ -587,7 +648,7 @@ void runModInstallPlanTests() {
               "PM13 每一档状态有自己的字");
 
         Presets::ModInstallPlan empty;
-        check(Presets::modInstallSummaryText(empty) == QStringLiteral("没有要动的东西。"),
+        check(Presets::modInstallSummaryText(empty) == QStringLiteral("无待处理内容。"),
               "PM13 空计划一句人话", Presets::modInstallSummaryText(empty));
 
         Presets::ModInstallPlan summary;

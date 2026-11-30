@@ -70,14 +70,14 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
     const JavaMismatchDialog::Choice choice = dialog.choice();
 
     if (choice == JavaMismatchDialog::Choice::Abort) {
-        appendLog(tr("已取消启动：「%1」指定的是 Java %2，而这个版本要求 Java %3。")
+        appendLog(tr("已取消启动：「%1」指定的是 Java %2，而此版本要求 Java %3。")
                       .arg(instanceDisplayName(versionId))
                       .arg(actualMajor)
                       .arg(expectedMajor));
         return JavaMismatchAnswer::AbortLaunch;
     }
 
-    // 「以后不再提醒这个实例」是用户刚点下的一下**表态**，立刻落盘才对得上他的意思
+    // 「不再提醒此实例」是用户刚点下的一下**表态**，立刻落盘才对得上他的意思
     // （等他下次想起来去「实例设置…」里关，那个框会一直问下去）。
     //
     // NOTE: 写失败**只记日志、不拦启动**。这是全程唯一一处"错误不弹窗"：存不下一个
@@ -94,7 +94,7 @@ MainWindow::JavaMismatchAnswer MainWindow::askAboutJavaMismatch(
                 &error)) {
             appendLog(tr("无法保存「不再提醒」设置：%1").arg(error));
         } else {
-            appendLog(tr("「%1」以后不再提醒 Java 版本不符。").arg(instanceDisplayName(versionId)));
+            appendLog(tr("「%1」将不再提醒 Java 版本不符。").arg(instanceDisplayName(versionId)));
         }
     }
 
@@ -124,11 +124,14 @@ void MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaS
     // 谁也说不清的数字。对话框那边是同一件事的另一半 —— 自动档下那两行整行
     // 禁用，点确定时也不把它们写进 meta。
     if (!override.autoMemory.has_value()) {
-        // 自动这一档来自**全局**：refreshSuggestedMemory() 会按当前系统内存
-        // 重算并更新全局那份值（落盘由设置页 / 下次 save() 负责）。
+        // 自动这一档来自**全局**：先刷新全局那份基础值（设置页显示它），但**这次启动**
+        // 还要按这个实例启用的模组数再抬一档。否则全局自动档下，200 个模组的整合包
+        // 和原版会拿到同一个 Xmx —— 这正是自动档"不认整合包规模"的那条。
         m_javaSettings->refreshSuggestedMemory();
-        io.xmx = m_javaSettings->xmx();
-        io.xms = m_javaSettings->xms();
+        const SystemMemory::Usage usage = SystemMemory::read();
+        io.xmx = GlobalJavaSettings::suggestXmxMb(usage.totalMb, usage.availableMb,
+                                                  instanceModCount(versionId));
+        io.xms = GlobalJavaSettings::suggestXmsMb(io.xmx);
         return;
     }
 

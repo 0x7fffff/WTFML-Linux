@@ -51,6 +51,8 @@ struct Entry {
     QString serverId;  ///< 目录名（= 身份）
     QString dirPath;   ///< 绝对路径
     QString name;      ///< 显示名（我们记的那一份里没有就用 `serverId`）
+    /// 自定义封面（`<服务端目录>/icon.png`）；空 = 用按 serverId 生成的默认封面。
+    QString iconPath;
 
     ServerInstall::Flavor flavor = ServerInstall::Flavor::Vanilla;
     /// 这个档是**我们记的**（true）还是**从文件反推的**（false）。反推的那一档界面上要
@@ -62,6 +64,7 @@ struct Entry {
 
     QString gameVersion;    ///< 游戏版本（我们记的；反推出来的档没有）
     QString loaderVersion;  ///< 加载器版本（同上）
+    QString buildId;        ///< Paper/Purpur 构建号（同上）
     int port = -1;          ///< 端口（-1 = 读不出来 / 没这个文件）
     bool eulaAccepted = false;  ///< `eula.txt` 里写着接受了吗
 

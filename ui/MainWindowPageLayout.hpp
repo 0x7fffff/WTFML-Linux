@@ -5,9 +5,20 @@
 #include <QVBoxLayout>
 #include <QGridLayout>
 
+class ElidedLabel;
+
 namespace MainWindowPageLayout {
 QLabel *makeHomeTitle(const QString &text, QWidget *parent);
 QLabel *makeHomeHint(const QString &text, QWidget *parent);
+
+struct DetailHeader {
+    QWidget *widget;
+    QHBoxLayout *line;
+    QLabel *icon;
+    ElidedLabel *title;
+    QLabel *meta;
+};
+DetailHeader makeDetailHeader(QWidget *parent);
 /// 每个选项卡页面共用的边距：贴着选项卡内容区留一圈呼吸空间。
 /// **值本身在 MainWindowUI::pageMargin()** —— 内容区那个覆盖层（OverlayHost）也是一整个
 /// "页面"，它留白得和别的页面一样，所以那一边读的是同一个出处。
@@ -66,10 +77,8 @@ inline constexpr int kHomeHeroInset = 8;
 /// 右上账号胶囊的宽（设计稿按内容约 180；名字长了在里面省略）。
 inline constexpr int kHomeAccountPillWidth = 184;
 inline constexpr int kHomeAccountPillHeight = 44;
-/// 实例带卡片的宽 / 高（设计稿 .card：196 宽，封面 48 + 上下 8）。
-/// 196 是**下限**、320 是上限：卡片宽度跟着实例名走（名字整句放得下就宽一点，放不下
-/// 才在 320 那档省略），一排里不给它分"剩下的宽度"。
-inline constexpr int kHomeTileWidth = 196;
+/// 实例带等分可用宽度。放不下名称和版本时切换为图标加播放钮。
+inline constexpr int kHomeTileMinTextWidth = 160;
 inline constexpr int kHomeTileMaxWidth = 320;
 inline constexpr int kHomeTileHeight = 64;
 /// 主页启动区卡片底下给「启动游戏」柔光留的余量（光晕向下偏 10、模糊 30）。
@@ -102,7 +111,7 @@ inline constexpr int kJvmArgsEditHeight = 72;
 /// 不给下限就会各自缩成一小块、排在一起长短不齐。
 inline constexpr int kDownloadButtonMinWidth = 96;
 
-/// 「账号与外观…」那个入口按钮的最小宽度。文案固定，但给一个下限，免得以后换文案时
+/// 「管理账号与皮肤」那个入口按钮的最小宽度。文案固定，但给一个下限，免得以后换文案时
 /// 按钮缩成一小块。**主页那个和设置页那个共用这一个值** —— 它们说的是同一件事。
 inline constexpr int kAccountSkinButtonMinWidth = 140;
 
@@ -201,6 +210,8 @@ struct InlineRow {
 };
 
 void stabilizeDownloadTree(QTreeWidget *tree);
+/// 主标签页上单列的树：滑条常驻，行右缘离滑条左缘 Theme::contentToScrollBarGap()（#136）。
+void reserveTreeScrollGap(QTreeWidget *tree);
 
 void markSurface(QWidget *widget, const QString &value);
 
@@ -208,6 +219,10 @@ void markTextRole(QWidget *label, const QString &value);
 
 /// 搜索框左边那枚放大镜（跟着主题重新着色）。
 void addSearchIcon(QLineEdit *edit);
+/// 把搜索框的最小宽取成「占位字实测宽 + 图标与清除钮的留白」，夹在 [lo, hi]：中文占位短，落在 @p lo；
+/// 英文占位长，放宽到放得下（上限 @p hi），不再被省略号截断。
+void fitSearchWidth(QLineEdit *edit, int lo, int hi);
+QLineEdit *makeListFilterSearch(QWidget *parent, const QString &name, const QString &placeholder);
 
 void styleSidebarList(QListWidget *list);
 
@@ -239,7 +254,7 @@ void addHint(QWidget *box, const QString &text, QWidget *parent);
 // · `makeSectionCard()`：浅色面 + 一圈内边距 + 一条粗标题 —— 下载页那张安装页
 //   （「模组加载器」）和服务端表单（「服务端」）用的是它；
 // · `makePageSection()`：**不套卡片**，只有一条粗标题 + 下面那片内容 —— 实例设置页
-//   （「显示哪些页」）和预设详情（「预设内容」…）用的是它；
+//   （「显示页面」）和预设详情（「预设内容」…）用的是它；
 // · `makePageScroll()`：无边框 + 可伸缩 + 横向不滚的正文层（底下留出浮着的主按钮）。
 
 /// 一张小节卡片。@p layoutOut 拿回来的是卡片里的竖布局（标题已经在里面）。

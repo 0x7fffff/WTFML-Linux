@@ -107,12 +107,14 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
             // `installPresetRowRole()`，**插在「不装」前面**（于是「不装」的树上是 5、
             // 表里的下标仍旧是 4）。下面按"表里的下标 → 树上第几行"翻：
             // none 之前一对一，none 及其后整体后移一位。
+            // 树上第 1 行是「Fabric API」（紧贴 Fabric，#167），「不装」前面还有一条「预设」。
             const auto treeRowForLoader = [](int loaderIndex) {
-                return loaderIndex < MainWindowUI::modLoaderNoneIndex() ? loaderIndex
-                                                                        : loaderIndex + 1;
+                return loaderIndex == 0 ? 0
+                       : loaderIndex < MainWindowUI::modLoaderNoneIndex() ? loaderIndex + 1
+                                                                          : loaderIndex + 2;
             };
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 1,
-                  "树上 = 五条加载器 + 一条「预设」行",
+            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == texts.size() + 2,
+                  "树上 = 五条加载器 + 一条「Fabric API」行 + 一条「预设」行",
                   loaderTree != nullptr ? QString::number(loaderTree->topLevelItemCount())
                                         : QStringLiteral("<null>"));
             for (int i = 0; i < texts.size() && loaderTree != nullptr &&
@@ -135,20 +137,20 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
             }
             // 第 5 条是「不装」：五个加载器占 0..4 是有讲究的（见上）。树上它是第 6 行
             // （「预设」那一行插在它前面）。
-            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == 7 &&
-                      loaderTree->topLevelItem(6)->text(MainWindowUI::loaderTreeKeyColumn()) ==
-                          QStringLiteral("不装（纯原版）") &&
+            check(loaderTree != nullptr && loaderTree->topLevelItemCount() == 8 &&
+                      loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn()) ==
+                          QStringLiteral("不安装（纯原版）") &&
                       MainWindowUI::modLoaderNoneIndex() == 5,
                   "第 5 条是「不装（纯原版）」（0..4 留给五个加载器；树下标的映射没动，"
                   "只是树上多了一行预设）",
-                  loaderTree != nullptr && loaderTree->topLevelItemCount() == 7
-                      ? loaderTree->topLevelItem(6)->text(MainWindowUI::loaderTreeKeyColumn())
+                  loaderTree != nullptr && loaderTree->topLevelItemCount() == 8
+                      ? loaderTree->topLevelItem(7)->text(MainWindowUI::loaderTreeKeyColumn())
                       : QStringLiteral("<缺>"));
             // 那条「预设」行：字 / 身份 / 小字（「未选择」）三样。
             {
                 QTreeWidgetItem *presetRow = loaderTree != nullptr
                                                  ? loaderTree->topLevelItem(
-                                                       MainWindowUI::modLoaderNoneIndex())
+                                                       MainWindowUI::modLoaderNoneIndex() + 1)
                                                  : nullptr;
                 check(presetRow != nullptr &&
                           presetRow->text(MainWindowUI::loaderTreeKeyColumn()) ==
@@ -244,13 +246,15 @@ int UiNavigationChecks(QMainWindow &window, MainWindowUI &ui, QComboBox * &insta
               "「安装」不在主页（它只在下载页的安装页上）");
         check(instancePage != nullptr && isAncestor(instancePage, folderList) &&
                   isAncestor(instancePage, instanceList) &&
-                  instancePage->findChildren<QPushButton *>().size() == 13,
+                  instancePage->findChildren<QPushButton *>().size() == 17,
+              // 13 变 17：服务端模式的四颗筛选 chip（serverFilter0..3）也挂在实例页上，页内一共 17 颗。
               // UI 7b 从 11 变 14：页头那颗文件夹胶囊（instanceFolderPill，点开是文件夹浮层）
               // + 空状态那两颗（「去下载页装新版本」「导入整合包…」）。
               // 14 又变 13：空状态里的「导入整合包…」去掉（页头右上已有同一颗），只剩「去下载页装新版本」。
               // 十一个 = 下面那三颗 + 搜索行那四颗筛选 chip + 模式行那三颗
               // （客户端实例 / 服务端 / 预设）+ 右下那颗「新建服务端…」（M4）。
               // 模式行 从两颗变三颗：预设管理从「设置」里搬了过来，这一颗是三颗里的第三颗。
+              // 13 变 17：预设管理入口那一排新增了四颗操作按钮。
               // 三个 = 左栏「游戏文件夹」那一组的两个（「添加文件夹…」+「导入整合包…」）
               // + 「分组设置…」那一颗（它在「实例列表」那个框外面的右上角）。
               // 这个数字是**故意**钉死的：往这一页加控件时，要么它是这里数得着的一个，

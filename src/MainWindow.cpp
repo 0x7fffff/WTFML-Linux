@@ -71,6 +71,7 @@
 // `QMessageBox::warning(this, 标题, 正文)`。调用点一行一行对得上，
 // 语义一个字没变 —— 变的只是"这一句说在哪"。
 #include "..\ui\InlineMessage.hpp"
+#include "..\ui\SettingsPageParts.hpp"
 // 主页右栏那个小人怎么画：几何、投影、默认外观、头像裁切全在它里面（纯函数 + 值）。
 #include "..\ui\SkinModel.hpp"
 #include "..\ui\Theme.hpp"
@@ -176,6 +177,7 @@
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/FileOperationRecoveryController.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/DownloadQueueController.hpp"
 #include "controllers/InstanceDialogController.hpp"
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/ImportController.hpp"
@@ -210,7 +212,7 @@
 #include "manage/InstanceGroupStore.hpp"
 #include "manage/ModpackExport.hpp"
 #include "manage/ModpackImport.hpp"
-// 离线账号自己挑的那张皮肤（「账号与外观」→「换一张…」）。
+// 离线账号自己挑的那张皮肤（「账号与皮肤」→「更换皮肤…」）。
 #include "manage/OfflineSkin.hpp"
 #include "manage/PlayerSkinStore.hpp"
 #include "manage/VersionDisplay.hpp"
@@ -395,6 +397,9 @@ MainWindow::MainWindow(QWidget *parent)
     // 这一层负责把它们的信号翻成 begin() / setProgress() / succeed()（不把任务中心
     // 做成第二套业务逻辑）。
     m_activityCenter = new ActivityCenterController(this);
+    m_downloadQueue = new DownloadQueueController(*this);
+    // #130：智能体控制器建得比任务中心早，账本在这里补接。
+    if (m_agentController != nullptr) m_agentController->setTaskManager(m_activityCenter->tasks());
     m_serverSettingsController = new ServerSettingsController(m_serverWorkspace);
     // 「服务端设置」那一页：页对象 + 现在说的是谁 + 能不能改 + 端口那一次的结论全在这一层
     // （构造里就建，页面仍然懒建 —— 理由同上面 `m_resourcePage` 那段）。
@@ -478,10 +483,19 @@ MainWindow::MainWindow(QWidget *parent)
             },
             // 页头那句「N 份预设」：和「当前文件夹：…（N 个实例）」是页头同一格，
             // 换档时由 MainWindowUI 自己换着写（见 setInstanceMode）。
-            [this](const QString &text) { m_ui->setPresetSubtitle(text); }},
+            [this](const QString &text) { m_ui->setPresetSubtitle(text); },
+            [this](bool visible) { m_ui->setPresetDetailVisible(visible); },
+            [this] {
+                QHash<QString, QPair<bool, int>> priorities;
+                for (const auto &row : currentFolderInstancePickerRows({}))
+                    priorities.insert(row.id, qMakePair(row.favorite, row.recentRank));
+                return priorities;
+            }},
         this);
-    m_presetController->setEditorPrompt([this](const QString &title, const QString &text, const QStringList &buttons) {
-        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons, buttons.size()-1, buttons.size()-1);
+    m_presetController->setEditorPrompt([this](const QString &title, const QString &text,
+                                                const QStringList &buttons, int destructiveIndex) {
+        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons,
+                                  buttons.size() - 1, destructiveIndex);
     });
     m_ui->navigationGuard = [this] { return !m_presetController || m_presetController->leaveEditor(); };
     // 模组兼容检查里 CurseForge 那一侧要用同一个 key（设置里填过才算可用）。
@@ -494,7 +508,12 @@ MainWindow::MainWindow(QWidget *parent)
         this);
     m_crashReports = new CrashReportController(
         m_activityCenter, m_ui->overlay(), this,
-        CrashReportController::Host{[this](const QString &text) { appendLog(text); }}, this);
+        CrashReportController::Host{
+            [this](const QString &text) { appendLog(text); },
+            [this](const QString &context, const QString &instanceId) {
+                askAgentAboutCrash(context, instanceId);
+            }},
+        this);
     // 工具箱那九件小工具：页面、算术、线程全在那个 controller 里，这儿只有
     // "建它"和"把导航轨底部那颗『工具箱』接到它身上"两句话。
     m_toolboxController = new ToolboxController(
@@ -523,8 +542,11 @@ MainWindow::MainWindow(QWidget *parent)
             [this](InstanceSettingsDialog *dialog, const QString &worldDir) {
                 showWorldSettingsPage(dialog, worldDir);
             },
-            [this](const QString &serverId) { m_serverSettings->refreshIfShowing(serverId); },
-            // 还原一份实例期间它算「正在搬文件」：不能启动、不能删（见 restoreInstance()）。
+            [this](const QString &serverId) {
+                if (m_serverSettings->isShowing(serverId)) m_serverSettings->refreshIfShowing(serverId);
+                else refreshServerList();
+            },
+            // 还原一份实例期间它算「正在处理文件」：不能启动、不能删（见 restoreInstance()）。
             [this](const QString &id, bool busy) {
                 if (busy) {
                     markFileOperationBusy(id);
@@ -536,7 +558,10 @@ MainWindow::MainWindow(QWidget *parent)
             // 服务端世界正在备份 / 还原：那一个服务端不能启动、不能删（见
             // `ServerRunController::fileBusy()` / `removeServer()` 那两道闸）。服务端不是
             // 实例，记不进 `installingVersionIds()`。
-            [this](const QString &id, bool busy) { m_serverRun->setFileBusy(id, busy); }},
+            [this](const QString &id, bool busy) {
+                m_serverRun->setFileBusy(id, busy);
+                m_serverSettings->refreshRunStateIfShowing(id);
+            }},
         this);
     m_serverPingController = new ServerPingController(
         ServerPingController::Host{
@@ -795,7 +820,25 @@ MainWindow::MainWindow(QWidget *parent)
                 if (ok && m_toolboxController && m_toolboxController->ownsDownloadTask(id)) {
                     m_toolboxController->resumeDownloadTask(id); return;
                 }
-                if (ok && m_downloadBatches && m_downloadBatches->owns(id)) { m_downloadBatches->resume(id); return; }
+                // 已让位的那一件：按原参数重新排队（#355），不走冷恢复。
+                if (ok && m_downloadQueue && m_downloadQueue->resumeParked(id)) return;
+                if (ok && m_downloadBatches && m_downloadBatches->owns(id)) {
+                    const auto task = m_activityCenter->tasks()->snapshot(id);
+                    if (task.kind == Tasks::TaskKind::Import && retryWouldWork(task)) retryTaskFromDetail(key);
+                    else {
+                        // 冷恢复要独占下载器，忙时由 resume() 说明原因（不入队；已让位的走上面的 resumeParked）。
+                        // 拒绝时**说出来**：这条路上"现在不行"的原因不止一种（下载器忙、
+                        // 别的文件操作在跑、恢复记录读不回来），而屏幕上只写一句"没反应"
+                        // 的话，用户只能反复点同一颗按钮。
+                        QString problem;
+                        if (!m_downloadBatches->resume(id, &problem)) {
+                            InlineMessage::information(
+                                m_ui->overlay(), tr("暂时无法继续"),
+                                problem.isEmpty() ? tr("请稍后重试。") : problem);
+                        }
+                    }
+                    return;
+                }
                 if (ok && m_presetController && m_presetController->ownsModTask(id)) { m_presetController->resumeModDownload(id); return; }
                 if (!ok || m_fileRecovery == nullptr) return;
                 const Tasks::TaskSnapshot task = m_activityCenter->tasks()->snapshot(id);
@@ -806,6 +849,16 @@ MainWindow::MainWindow(QWidget *parent)
                 if (m_downloadBatches && m_downloadBatches->owns(id)) m_downloadBatches->pause(id);
                 else if (m_presetController && m_presetController->ownsModTask(id)) m_presetController->pauseModDownload(id);
                 else if (m_toolboxController) m_toolboxController->pauseDownloadTask(id);
+            },
+            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（另起会话 / 崩溃急救 / 锁实例）。
+            [this](const QString &context, const QString &instanceId) {
+                askAgentAboutCrash(context, instanceId);
+            },
+            [this](const QString &key) {
+                // 会话已删除时 openTaskSession() 自己弹「会话不存在」，详情页留着。
+                if (m_agentController == nullptr || !m_agentController->openTaskSession(key.toULongLong())) return;
+                m_ui->overlay()->dismiss();
+                m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
             }},
         this);
     connect(m_serverWorkspace, &ServerWorkspaceController::message, this,
@@ -964,14 +1017,7 @@ MainWindow::MainWindow(QWidget *parent)
                 openInstanceSettings(key);
                 return;
             }
-            if (action == MainWindowUI::HomeQuickAction::Stop) {
-                // 停的是这个实例名下在跑的每一份会话（多开时一起停）。
-                for (const LauncherManager::GameSession &game : m_launcherManager->runningGames()) {
-                    if (game.versionId == key) stopGameSession(game.sessionId);
-                }
-                return;
-            }
-            // Select = 设为当前实例；Launch = 设为当前再启动（实例带上那颗 ▶ 也走这里）。
+            // Select = 设为当前实例；Launch = 设为当前再启动（主按钮与实例带上那颗 ▶ 都走这里）。
             QComboBox *combo = m_ui->getInstalledVersionCombo();
             const int row = combo == nullptr ? -1 : combo->findData(key);
             if (row >= 0) {
@@ -1217,6 +1263,16 @@ void MainWindow::appendLog(const QString &text) {
     qDebug().noquote() << QStringLiteral("[WTFML]") << SecretRedactor::redact(text);
 }
 
+void MainWindow::showStartNotice(const QString &text) {
+    if (m_startNotice == nullptr) {
+        // 挂在中央控件上（不是某一页上）：换页、开着覆盖层时都看得见。
+        QTabWidget *tabs = m_ui->getTabWidget();
+        m_startNotice = new SettingsParts::SavedToast(tabs->parentWidget(), tabs);
+        m_startNotice->setObjectName(QStringLiteral("startNoticeToast"));
+    }
+    m_startNotice->ping(text);
+}
+
 // ---------- 实例树 / 已安装版本 / «启动» 那一行 ----------
 // 在 `src/MainWindowInstanceTree.cpp`（同一个类，另一个翻译单元）。
 
@@ -1270,7 +1326,7 @@ QTreeWidgetItem *MainWindow::addResourcePlaceholderRow(QTreeWidget *tree, const 
     }
     auto *item = new QTreeWidgetItem(tree);
     item->setText(MainWindowUI::versionTreeKeyColumn(), text);
-    // 灰的（禁用）—— 和加载器树里「正在获取…」「列表没取到」那两行是同一种样子、
+    // 灰的（禁用）—— 和加载器树里「正在获取…」「列表获取失败」那两行是同一种样子、
     // 也是同一种意思："这一行不是能点的东西"。判据见 onResourceItemActivated 开头。
     // NOTE: 不用 setFlags(Qt::ItemIsEnabled) 那一套"能看不能选"：代理是看 enabled 位
     // 整行淡 50% 的（见 VersionTreeDelegate 里 rowOpacity），禁用位才是"灰"的唯一出处。
@@ -1306,8 +1362,8 @@ void MainWindow::refreshDownloadCategory(int row) {
     m_downloadFilter->refreshDownloadCategory(row);
 }
 
-ResourceCatalog::Source MainWindow::downloadFilterSource(ResourceCatalog::Kind kind) const {
-    return m_downloadFilter->downloadFilterSource(kind);
+QList<ResourceCatalog::Source> MainWindow::downloadFilterSources(ResourceCatalog::Kind kind) const {
+    return m_downloadFilter->downloadFilterSources(kind);
 }
 
 QString MainWindow::downloadFilterGameVersion(ResourceCatalog::Kind kind) const {
@@ -1379,10 +1435,10 @@ void MainWindow::downloadResourceVersion(QTreeWidgetItem *item) {
 
 void MainWindow::installResourceVersion(ResourceCatalog::Kind kind, const QString &displayTitle,
                                         ResourceCatalog::VersionEntry version,
-                                        ResourceCatalog::Source source) {
+                                        ResourceCatalog::Source source, const QString &projectIconId) {
     // 薄壳：缺前置那一趟、以及"下到哪儿"全在 `ResourceInstallController`（见那边头文件
     // 第一段 —— 这一趟的形状和每一条判断的理由都写在那儿）。
-    m_resourceInstall->install(kind, displayTitle, version, source);
+    m_resourceInstall->install(kind, displayTitle, version, source, projectIconId);
 }
 
 // ---------- 装前置时"装进哪个实例、按哪个版本筛" ----------
@@ -1479,7 +1535,7 @@ void MainWindow::openInstallPresetPicker() {
 // 在 `src/MainWindowLaunch.cpp`（同一个类，另一个翻译单元）。
 
 
-// ---------- 「账号与外观」那一扇（登录 / 切号 / 皮肤 / 披风）----------
+// ---------- 「账号与皮肤」那一扇（登录 / 切号 / 皮肤 / 披风）----------
 // 在 `src/MainWindowAccount.cpp`（同一个类，另一个翻译单元）。
 
 

@@ -20,19 +20,35 @@
 #include <QJsonValue>
 #include <QList>
 #include <QString>
+
+#include <functional>
 #include <QStringList>
 
 struct AgentHostModEntry {
     QString fileName;   ///< 相对 `mods/` 的文件名（不含路径）
     bool enabled = true;
     qint64 bytes = 0;
+    /// 本机绝对路径，只在本地读盘用（声明解析、算 SHA-1）；不进模型输出。
+    QString path;
 };
 
 struct AgentHostCrashReport {
     QString fileName;      ///< `crash-reports/` 下的文件名
+    /// 本机绝对路径，**只在本地读盘用**；不要进模型输出（给出的是 fileName 与 label）。
+    QString path;
+    QString label;         ///< 来自哪个目录（`versions/<id>/crash-reports` 等）
     QDateTime modifiedAt;
     qint64 bytes = 0;
     QString headText;      ///< 开头一段（已脱敏、已去本机路径），可为空
+};
+
+/// 一份可被按行索引的日志（`logs.search` / `logs.readRange` 用它）。
+struct AgentHostLogSource {
+    QString key;      ///< instance / shared / launcher
+    QString label;    ///< 相对标签，不含盘符
+    QString path;     ///< 本机绝对路径，只在本地流式读盘时用
+    qint64 bytes = 0;
+    QDateTime modifiedAt;
 };
 
 struct AgentHostBackupRef {
@@ -41,6 +57,7 @@ struct AgentHostBackupRef {
     QString source;
     QString label;
     QString sourceSessionId;
+    QString instanceId;     ///< 备份来自哪个实例；恢复只准写回会话锁定的那一个
     QDateTime createdAt;
     qint64 bytes = 0;
     bool restorable = true;
@@ -78,8 +95,13 @@ public:
     /// `logs/latest.log` 末尾；`relativeSource` 回一个不含绝对路径的来源标签。
     virtual bool logTail(const QString &instanceId, int lines, QString *text,
                          QString *relativeSource, QString *problem) = 0;
+    /// 可搜索/可按行读取的日志候选（实例 → 数据根 → 启动器），带本机路径供本地索引。
+    virtual bool logSources(const QString &instanceId, QList<AgentHostLogSource> *items,
+                            QString *problem) = 0;
     virtual bool crashReports(const QString &instanceId, QList<AgentHostCrashReport> *items,
                               QString *problem) = 0;
+    /// `mods/` 目录的本机路径（mixin 配置归属扫描用）；目录不存在时回 false。
+    virtual bool modsDirectory(const QString &instanceId, QString *path, QString *problem) = 0;
 
     // ---------- 完整性 / 模组 ----------
     virtual bool integrity(const QString &instanceId, VersionIntegrity::Report *report,
@@ -105,6 +127,26 @@ public:
                               QString *problem) = 0;
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
                                QString *preRestoreBackupId, QString *problem) = 0;
+
+    // ---------- 加载器 ----------
+    /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。
+    /// @param loader 加载器键（fabric / forge / neoforge / quilt）；空 = 用实例当前那个。
+    /// @param versionsOut 载器版本号，新到旧；@p stableOut 同一顺序的稳定档标。
+    virtual bool loaderVersions(const QString &instanceId, const QString &loader,
+                                const QString &minecraftVersion, QStringList *versionsOut,
+                                QList<bool> *stableOut, QString *problem) = 0;
+
+    /// 装一个**独立的**加载器版本目录（`versions/<loaderId>/`），不碰任何实例的 json。
+    /// @param loaderVersion 钉死的加载器版本号（不是频道键）。
+    /// @param done 终态回调（装成 / 失败）；成功时给出装载器目录名。
+    /// 实例当前的加载器状态（只读）：`{loaderId, loaderType, loaderVersion, minecraftVersion, jsonExists}`。
+    virtual bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) = 0;
+
+    using LoaderInstallCompletion =
+        std::function<void(bool ok, const QString &loaderId, const QString &problem)>;
+    virtual bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                                      const QString &loaderVersion,
+                                      const LoaderInstallCompletion &done, QString *problem) = 0;
 
     // ---------- 升级 / 页面 ----------
     virtual bool upgradeInspect(const QString &instanceId, QJsonObject *data,

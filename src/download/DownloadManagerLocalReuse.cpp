@@ -87,10 +87,12 @@ void DownloadManager::pumpReuseQueue() {
                 const LocalFileReuse::Check check =
                     job.mode == VerifyMode::ExistsOnly ? LocalFileReuse::Check::Exists
                                                        : LocalFileReuse::Check::SizeAndSha1;
+                const bool allowHardLink =
+                    !job.relativePath.startsWith(QLatin1String("versions/"), Qt::CaseInsensitive);
                 QString error;
                 const LocalFileReuse::Method method = LocalFileReuse::reuseFrom(
                     job.destinationPath, job.relativePath, roots, currentRoot, job.expectedSha1,
-                    job.expectedSize, check, cancel.data(), /*allowHardLink=*/true, &error);
+                    job.expectedSize, check, cancel.data(), allowHardLink, &error);
                 // 后台线程**只**算这一份结论，记账 / 发信号一律回主线程做：DownloadStats、
                 // batchProgress 和 QObject 的信号都不是线程安全的。
                 QMetaObject::invokeMethod(

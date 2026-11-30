@@ -15,6 +15,7 @@
  * 拆开之后别的 .cpp 看不见 —— 匿名命名空间是内部链接）。
  */
 #include "InstanceSettingsDialog.hpp"
+#include "MainWindowPageLayout.hpp"
 #include "InstanceSettingsSignature.hpp"
 #include "InstanceSettingsPageChoices.hpp"
 #include "ResourcePackPage.hpp"
@@ -108,10 +109,10 @@ constexpr int kChoiceComboWidth = 110;
 /// 左栏那一列导航在算出来的宽度上再加多少余量（左右各一半）。
 /// `sizeHintForColumn` 给的是"字有多宽"，条目的字贴着边看着像被切了。
 constexpr int kNavListExtraWidth = 28;
-/// 两栏之间空多少。和整页外边距那一档（12）同一档。
-constexpr int kColumnSpacing = 16;
-/// 页眉实例名的字号下限：从 Display 26 往下收到这一号，再放不下才省略。
-constexpr int kHeaderTitleMinPixelSize = 20;
+/// 两栏之间空多少（第 3 档：左导航与右内容栏距 20 px）。
+constexpr int kColumnSpacing = 20;
+/// 覆盖层下页眉顶部留白（配合 OverlayHost 面包屑实现窗顶→页眉 76 px、面包屑底→页眉 7 px）。
+constexpr int kOuterTopMargin = 4;
 /// 单独拿出来用时的初始大小。宽是"一列导航 + 一块还放得下两列表格的内容"量出来的
 /// （见 .cpp 构造函数里那句 NOTE：嵌进覆盖层时这个数不作数）。
 constexpr int kDialogWidth = 820;
@@ -170,6 +171,7 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     : QDialog(parent), m_global(global), m_instanceId(instanceId) {
     // 在创建子控件前确定最终父容器与类型，避免挂载时整棵控件树重新继承样式。
     if (embedded) setWindowFlags(Qt::Widget);
+    setProperty("wtfmlSelfScrollingPage", true);
     setWindowTitle(tr("实例设置"));
     setAcceptDrops(true);
     // 比分组对话框宽得多：从左到右是**两栏**（左栏一列页 + 右栏一块内容），600 放不下。
@@ -192,44 +194,34 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     m_pendingWarnJavaMismatch = warnJavaMismatch;
 
     auto *outer = new QVBoxLayout(this);
-    // 左右不再留边：覆盖层自己两侧已经各留了 40，这一页再叠 12 会把右栏挤窄（UI问题 #6）。
-    outer->setContentsMargins(0, 12, 0, 12);
+    // 左右留白由覆盖层统一控制；顶部收紧至第 3 档避免面包屑与页眉之间空隙过大。
+    outer->setContentsMargins(0, kOuterTopMargin, 0, 12);
     outer->setSpacing(10);
 
     // UI 7b 页眉（设计稿 instance-*）：图标 + 实例名 + 一行元信息 | 打开目录（扁平）+ 启动实例（这一页唯一的实心钮）。
-    auto *header = new QWidget(this);
+    const auto identity = MainWindowPageLayout::makeDetailHeader(this);
+    auto *header = identity.widget;
     header->setObjectName(QStringLiteral("instanceSettingsHeader"));
-    auto *headerLine = new QHBoxLayout(header);
-    headerLine->setContentsMargins(4, 0, 4, 4);
-    headerLine->setSpacing(14);
-    m_headerIcon = new QLabel(header);
+    auto *headerLine = identity.line;
+    // 页眉右缘扣除滚动条宽度与内容间距，与下方内容控件右缘对齐。
+    headerLine->setContentsMargins(4, 0, Theme::scrollBarGutterInset(), 4);
+    m_headerIcon = identity.icon;
     m_headerIcon->setObjectName(QStringLiteral("instanceHeaderIcon"));
-    m_headerIcon->setFixedSize(48, 48);
     m_headerIcon->setScaledContents(true);
-    headerLine->addWidget(m_headerIcon);
-    auto *headerText = new QVBoxLayout;
-    headerText->setSpacing(2);
-    m_headerTitle = new ElidedLabel(header);
+    m_headerTitle = identity.title;
     m_headerTitle->setText(instanceName);
     m_headerTitle->setObjectName(QStringLiteral("instanceHeaderTitle"));
-    Theme::markDisplay(m_headerTitle, Theme::textFont(m_headerTitle->font(), Theme::TextRole::Display));
-    // 长名先收字号（Display 26 → 20），再放不下才省略、悬停看全名；高度按 26 钉死，页眉不随名字变高矮。
-    m_headerTitle->setFitPixelRange(Theme::textSize(Theme::TextRole::Display), kHeaderTitleMinPixelSize);
-    headerText->addWidget(m_headerTitle);
-    m_headerMeta = new QLabel(header);
+    m_headerMeta = identity.meta;
     m_headerMeta->setObjectName(headerMetaName());
-    {
-        QPalette pal = m_headerMeta->palette();
-        pal.setColor(QPalette::WindowText, Theme::tokens().secondary);
-        m_headerMeta->setPalette(pal);
-    }
     m_headerMeta->hide();  // 由 setHeaderMeta() 填；没填就不占行
-    headerText->addWidget(m_headerMeta);
-    headerLine->addLayout(headerText, 1);
     auto *folder = new QToolButton(header);
     folder->setObjectName(QStringLiteral("instanceHeaderFolder"));
     folder->setAutoRaise(true);
-    folder->setIcon(VersionIcons::line(QStringLiteral("folder"), 18, Theme::tokens().text));
+    const auto updateFolderIcon = [folder] {
+        folder->setIcon(VersionIcons::line(QStringLiteral("folder"), 18, Theme::tokens().text));
+    };
+    updateFolderIcon();
+    Theme::follow(folder, updateFolderIcon);
     folder->setIconSize(QSize(18, 18));
     folder->setToolTip(tr("打开实例目录"));
     connect(folder, &QToolButton::clicked, this, [this]() { emit openInstanceFolderRequested(m_instanceDir); });
@@ -283,6 +275,7 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
                 if (item != nullptr && !item->data(0, Qt::UserRole).toString().isEmpty())
                     showPage(item->data(0, Qt::UserRole).toString());
             });
+
     m_navigationTree->installEventFilter(this);
     // 组头那几行（「内容管理」「世界与联机」「创作工具」「维护」）：**整行**点下去就是
     // 展开 / 收起。原来只有最左边那颗小箭头管用 —— 组头不可选中、整行又没有别的动作，
@@ -388,6 +381,8 @@ InstanceSettingsDialog::InstanceSettingsDialog(const QString &instanceName,
     // 左栏那一列灌第一遍（内容和第一页都归它管）。**排在 watchEditors() 之后**：它会在
     // 那一列上挑一条（程序化 setCurrentRow()），接上接线之后才走"选中 → 换页"那条正常路。
     rebuildEntryList();
+    // 默认页（概览）已经摆完。之后用户/调用方切到「模组」页才允许自动检查更新。
+    m_autoCheckArmed = true;
     // 起点 = 现在这一份（灌值那一串 setChecked/setText 都已经跑完）。不记这一笔的话，
     // 打开页面之后的第一次交互会把"整份值"当成一次改动写一遍盘。
     m_lastSignature = valueSignature();
@@ -503,6 +498,7 @@ void InstanceSettingsDialog::setInstanceName(const QString &name) {
     // 也不需要挡什么 —— 这一句只是让控件和"磁盘上现在叫什么"重新对上（改名成功之后是
     // 新名字，失败之后退回老名字）。
     m_instanceNameEdit->setText(name);
+    m_instanceNameEdit->setCursorPosition(0);
 }
 
 void InstanceSettingsDialog::setInstanceDisplayName(const QString &displayName) {
@@ -612,13 +608,30 @@ QWidget *InstanceSettingsDialog::addPage(const QString &key) {
     auto *page = new QWidget(scroll);
     page->setObjectName(panelName(key));
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, Theme::contentToScrollBarGap(), 0);
     layout->setSpacing(10);
     scroll->setWidget(page);
     auto *slotLayout = new QVBoxLayout(slot);
     slotLayout->setContentsMargins(0, 0, 0, 0);
     slotLayout->setSpacing(0);
     slotLayout->addWidget(scroll);
+    return page;
+}
+
+QWidget *InstanceSettingsDialog::addViewportPage(const QString &key) {
+    QWidget *slot = pageSlot(key);
+    if (slot == nullptr) {
+        return nullptr;
+    }
+    auto *page = new QWidget(slot);
+    page->setObjectName(panelName(key));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+    auto *slotLayout = new QVBoxLayout(slot);
+    slotLayout->setContentsMargins(0, 0, 0, 0);
+    slotLayout->setSpacing(0);
+    slotLayout->addWidget(page);
     return page;
 }
 
@@ -786,12 +799,9 @@ void InstanceSettingsDialog::applyPageKey(const QString &requestedKey) {
     if (InstanceFilesPage *page = m_filesPages.value(key)) {
         page->refresh();
     }
-    // 点进去就自动测速。**排在 refresh() 之后**：这一页刚露出来
-    // 时先有那张表（表里那几行是这一页本来就有的东西），再谈"连上去问一遍"。
-    //
-    // NOTE: 这一发走的是**键**不是行号 ⇒ 左栏那一列怎么变（勾掉一条、可用性变了）都不影响
-    // 它：只要有人摆到「服务器列表」那一页上，它就该发。
-    if (key == QStringLiteral("mod") && !alreadyHere) {
+    // 构造期先把默认页摆好（m_autoCheckArmed 还是 false），这一步可能经过「模组」页，
+    // 但那时不跑检查；构造结束之后用户真正切到「模组」页才发。
+    if (key == QStringLiteral("mod") && !alreadyHere && m_autoCheckArmed) {
         QTimer::singleShot(0, this, [this] { emit checkUpdatesRequested(); });
     }
     if (key == serverPageKey() && !alreadyHere) {
@@ -1066,16 +1076,16 @@ QString InstanceSettingsDialog::filesHint(const QString &key) {
 
 QString InstanceSettingsDialog::filesEmptyText(const QString &key) {
     if (key == QStringLiteral("mod")) {
-        return tr("暂无模组，可通过“%1”添加。").arg(filesDownloadText(key));
+        return tr("暂无模组，可通过「%1」添加。").arg(filesDownloadText(key));
     }
     if (key == QStringLiteral("resourcepack")) {
-        return tr("暂无资源包，可通过“%1”添加。").arg(filesDownloadText(key));
+        return tr("暂无资源包，可通过「%1」添加。").arg(filesDownloadText(key));
     }
     if (key == QStringLiteral("datapack")) {
-        return tr("暂无数据包，可通过“%1”添加。").arg(filesDownloadText(key));
+        return tr("暂无数据包，可通过「%1」添加。").arg(filesDownloadText(key));
     }
     if (key == QStringLiteral("shader")) {
-        return tr("暂无光影，可通过“%1”添加。").arg(filesDownloadText(key));
+        return tr("暂无光影，可通过「%1」添加。").arg(filesDownloadText(key));
     }
     if (key == QStringLiteral("schematic")) {
         return tr("暂无结构或原理图");
@@ -1113,7 +1123,7 @@ QString InstanceSettingsDialog::datapackUnavailableText() {
 
 QString InstanceSettingsDialog::filesDownloadText(const QString &key) {
     // 「光影包」那一页上写的是「下载新光影」—— 这四个字要和
-    // **落地那一栏**对得上：下载页左栏那一栏叫「光影」（MainWindowUI::downloadCategoryTexts()），
+    // **落地那一栏**对得上：下载页左栏那一栏叫「光影包」（MainWindowUI::downloadCategoryTexts()），
     // 而实例设置左边那一列里这一页仍旧叫「光影包」。
     if (key == QStringLiteral("mod")) {
         return tr("下载新模组");
@@ -1141,7 +1151,7 @@ QString InstanceSettingsDialog::filesDownloadTip(const QString &key) {
         return QString();
     }
     // 提示里得说清"这一页会关掉"：用户按它是为了**换个地方**，不是就地多出一个东西。
-    return tr("打开“%1”下载页。").arg(texts.at(index));
+    return tr("打开「%1」下载页。").arg(texts.at(index));
 }
 
 QString InstanceSettingsDialog::filesDownloadCategoryKey(const QString &key) {
@@ -1187,12 +1197,12 @@ QString InstanceSettingsDialog::filesResourceTip(const QString &title) {
     }
     // 和 filesDownloadTip() 同一句话的规矩：**说清这一页会关掉** —— 用户点它是为了换个
     // 地方，不是就地多出一个东西。
-    return tr("打开“%1”下载页。").arg(title);
+    return tr("打开「%1」下载页。").arg(title);
 }
 
 // 那几页底下不挂说明文字，所以这里也没有一段讲"行尾那颗 ⓘ"的小字。要再挂说明，写的时候
 // **照着 `setBatchMode()` 里那段**写，别照抄记忆里的版本 —— 多选是 `MultiSelection`
-// （点一下切换，一个修饰键都不用），写成"按住 Ctrl"就是错的。
+// （照 PCL：点一下切换、点别的追加，一个修饰键都不用），写成"按住 Ctrl"就是错的。
 
 QString InstanceSettingsDialog::pageUnavailableText(const QString &key) {
     // **唯一分发处**：页里那句「用不上」和勾选表的悬停提示都走它。
@@ -1441,16 +1451,16 @@ void InstanceSettingsDialog::refreshFilePages() {
 }
 
 void InstanceSettingsDialog::setFileUpdates(const QStringList &outdatedPaths, bool checked) {
-    // 只有**开得了「可更新」那一格**的那几页接（判据逐字同构造里那一条：下载页里真有
-    // 对应一栏的那四页）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的
-    // 名单（而有名单就会有"下一次刷新之后它还在"这类问题）。
+    // 只有**开得了「可更新」那一格**的页接（现在只有模组页，见构造里 setCanFilterUpdates
+    // 那一条）。别的页上那一格根本不在，喂给它只是让它白白记着一份用不上的名单
+    // （而有名单就会有"下一次刷新之后它还在"这类问题）。
     if (filePagesPending()) {
         m_pendingOutdatedPaths = outdatedPaths;
         m_pendingUpdatesChecked = checked;
         m_hasPendingUpdates = true;
     }
     for (auto it = m_filesPages.constBegin(); it != m_filesPages.constEnd(); ++it) {
-        if (it.value() == nullptr || filesDownloadText(it.key()).isEmpty()) {
+        if (it.value() == nullptr || !it.value()->canFilterUpdates()) {
             continue;
         }
         it.value()->setUpdateResult(outdatedPaths, checked);
@@ -1555,6 +1565,7 @@ void InstanceSettingsDialog::setIcon(const QString &icon, const QPixmap &default
     // 初值不是"本地那张"就把那一份丢掉：留着它只会让人以为挑过了。
     if (m_iconChoice != localIconValue()) {
         m_pickedIconPath.clear();
+        m_pickedIconImage = QImage();
     }
     refreshIconRow();
 }
@@ -1662,7 +1673,7 @@ void InstanceSettingsDialog::refreshGroupMenuState() {
     const QString name = m_chosenGroupIndex >= 0 && m_chosenGroupIndex < m_groupRows.size()
                              ? m_groupRows.at(m_chosenGroupIndex)->text()
                              : ungroupedGroupText();
-    m_groupButton->setToolTip(tr("现在归在「%1」里。点开可以换一组。").arg(name));
+    m_groupButton->setToolTip(tr("当前归属分组「%1」。单击可更换分组。").arg(name));
 }
 
 void InstanceSettingsDialog::popUpMenuBelow(QWidget *menu, const QWidget *anchor) {
@@ -1691,16 +1702,18 @@ QString InstanceSettingsDialog::iconChoice() const { return m_iconChoice; }
 QString InstanceSettingsDialog::pickedIconPath() const { return m_pickedIconPath; }
 
 void InstanceSettingsDialog::markPickedIconSaved() {
-    if (m_pickedIconPath.isEmpty()) {
+    if (m_pickedIconPath.isEmpty() && m_pickedIconImage.isNull()) {
         return;
     }
     // 那一份字节现在就是实例目录里的图标 ⇒ 它成了「本地那张」的画法。不换的话，这一格
     // 下一次重画会退回**上一张**本地图（`m_localIconMark` 是 setIcon() 灌的旧值）。
-    const QPixmap picked(m_pickedIconPath);
+    const QPixmap picked = m_pickedIconImage.isNull() ? QPixmap(m_pickedIconPath)
+                                                      : QPixmap::fromImage(m_pickedIconImage);
     if (!picked.isNull()) {
         m_localIconMark = picked;
     }
     m_pickedIconPath.clear();
+    m_pickedIconImage = QImage();
     // 签名跟着挪到"本地那张"这一档，否则下一次任何改动都会拿 `local` 去和
     // `local|源路径` 比，白触发一次写盘（内容其实一模一样）。
     m_lastSignature = valueSignature();
@@ -1736,8 +1749,8 @@ void InstanceSettingsDialog::refreshIconRow() {
     // ② 内置候选 → 那一张。
     // ③ 本地那一档 → 调用方解好的那张；它要是空的（文件没了）→ 退回默认那张。
     // ④ 默认 → 调用方算好的 defaultMark。
-    QPixmap mark;
-    if (!m_pickedIconPath.isEmpty()) {
+    QPixmap mark = QPixmap::fromImage(m_pickedIconImage);
+    if (mark.isNull() && !m_pickedIconPath.isEmpty()) {
         const QPixmap picked(m_pickedIconPath);
         if (!picked.isNull()) {
             mark = picked;
@@ -1825,6 +1838,20 @@ QString InstanceSettingsDialog::currentPageKey() const {
     return m_stack == nullptr ? QString() : pageKeyAtStackIndex(m_stack->currentIndex());
 }
 
+int InstanceSettingsDialog::fittedNavigationTreeWidth(const QTreeWidget *tree) {
+    int widest = 0;
+    for (QTreeWidgetItemIterator it(const_cast<QTreeWidget *>(tree)); *it; ++it) {
+        int depth = 0;
+        for (const QTreeWidgetItem *p = (*it)->parent(); p != nullptr; p = p->parent()) ++depth;
+        const int textWidth = QFontMetrics((*it)->font(0)).horizontalAdvance((*it)->text(0));
+        // 36 = 右留白 12 + 树内部左右各约 12 的余量（按截图实测：整项可画宽比树宽少约 22）
+        widest = qMax(widest, depth * tree->indentation() + 8 + textWidth + 36);
+    }
+    // 分组展开后左栏要竖滚，滚动条占掉的宽也得让出来。
+    widest += tree->verticalScrollBar()->sizeHint().width();
+    return qBound(navigationTreeWidth(), widest, 240);
+}
+
 void InstanceSettingsDialog::rebuildNavigationTree() {
     if (m_navigationTree == nullptr) return;
     QSet<QString> collapsed;
@@ -1835,13 +1862,16 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
     }
     const QSignalBlocker blocker(m_navigationTree);
     m_navigationTree->clear();
-    const auto add = [this](QTreeWidgetItem *parent, const QString &text, const QString &key) {
+    const QFont navBodyFont = Theme::textFont(m_navigationTree->font(), Theme::TextRole::Body);
+    const int navRowHeight = qMax(30, QFontMetrics(navBodyFont).height() + 10);
+    m_navigationTree->setProperty("wtfmlMinRowHeight", navRowHeight);
+    const auto add = [this, navRowHeight](QTreeWidgetItem *parent, const QString &text, const QString &key) {
         auto *item = parent != nullptr ? new QTreeWidgetItem(parent)
                                       : new QTreeWidgetItem(m_navigationTree);
         item->setText(0, text);
         item->setData(0, Qt::UserRole, key);
         item->setToolTip(0, text);
-        item->setSizeHint(0, QSize(0, 32));  // 一级二级同一行高；36 时最小窗里左栏要竖着滚
+        item->setSizeHint(0, QSize(0, navRowHeight));  // 按正文字体度量收紧行高，默认展开态左栏不出滑条
         if (key.isEmpty()) item->setFlags(Qt::ItemIsEnabled);
         if (parent == nullptr) {
             // 一级目录（「概览」「启动设置」和四个分组头）同一档：正文字号、加粗、正文色；二级页才是常规字重。
@@ -1887,6 +1917,7 @@ void InstanceSettingsDialog::rebuildNavigationTree() {
             (*it)->setExpanded(rebuilding ? !collapsed.contains(id) : defaultExpanded);
         }
     }
+    m_navigationTree->setFixedWidth(fittedNavigationTreeWidth(m_navigationTree));
 }
 
 QWidget *InstanceSettingsDialog::addOverrideRow(QGridLayout *grid, int row, const QString &field,
@@ -2243,6 +2274,7 @@ void InstanceSettingsDialog::watchPage(QWidget *page) {
     // —— 无害：那个函数按 `valueSignature()` 去重，而那几个值不在签名里，所以一次盘都
     // 不会写。按"这一页上的哪些下拉框"去筛是**多一条会过期的名单**，不值当。
     for (QComboBox *combo : page->findChildren<QComboBox *>()) {
+        if (combo == m_javaRuntimeCombo) continue;  // Java 路径在选中或编辑完成时保存。
         connect(combo, &QComboBox::currentIndexChanged, this,
                 &InstanceSettingsDialog::notifyEdited, Qt::UniqueConnection);
     }
@@ -2264,7 +2296,7 @@ void InstanceSettingsDialog::watchPage(QWidget *page) {
 
     // NOTE: 【上面两条按类型的线接不到两种改动，各自在动手的地方补一发 notifyEdited()】
     // ①「浏览…」选完 java.exe：那是 `setText()`（程序化，不发 editingFinished）；
-    // ②「选一张图片…」挑完图：`clicked` 在**框弹出来之前**就发完了，等用户挑完，
+    // ②「选择图片…」挑完图：`clicked` 在**框弹出来之前**就发完了，等用户挑完，
     // 那一发早过去了（值是在那之后才变的）。
     // 往这一页再加"点一下、然后弹个系统框问点什么"的按钮时，记住同一件事。
 }
@@ -2291,7 +2323,10 @@ QStringList InstanceSettingsDialog::valueSignature() const {
     inputs.iconSignature = m_pickedIconPath.isEmpty()
                                ? iconChoice()
                                : localIconValue() + QLatin1Char('|') + m_pickedIconPath;
-    // 「显示哪些页」按 optionalPageKeys() 的**顺序**摆（不能按 QHash 的遍历顺序）。
+    if (!m_pickedIconImage.isNull()) {
+        inputs.iconSignature += QLatin1Char('|') + QString::number(m_pickedIconImage.cacheKey());
+    }
+    // 「显示页面」按 optionalPageKeys() 的**顺序**摆（不能按 QHash 的遍历顺序）。
     for (const QString &key : optionalPageKeys()) {
         const QCheckBox *check = m_pageChecks.value(key);
         inputs.pageChecks.append({key, check != nullptr && check->isChecked()});

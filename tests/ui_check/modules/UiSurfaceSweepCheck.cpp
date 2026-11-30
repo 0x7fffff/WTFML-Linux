@@ -10,6 +10,7 @@
 //   · 每个表面拍一张 900×620、出厂默认主题（暮色雪山 dark）的样张；
 //   · 扫出「还长着 Qt 默认样子」的控件，按类别计数；
 //   · 设 WTFML_SURFACE_SHOTS=<目录> 时写样张与 surfaces.tsv / findings.tsv。
+//   · 同一个开关下另写 textfit.tsv：「文字放不下」的开发期巡检，只报告、不进退出码。
 //   · 设 WTFML_SURFACE_THEME=emerald|ocean 时换主题（默认出厂暮色雪山）。
 //
 // 表面清单（哪个入口算什么键）在 `tests/ui_check/surface-registry.txt`，由
@@ -39,6 +40,7 @@
 #include "NewServerPage.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstallPicker.hpp"
+#include "PresetInstancePicker.hpp"
 #include "PresetManagePage.hpp"
 #include "PresetModEditor.hpp"
 #include "PresetModReview.hpp"
@@ -98,6 +100,8 @@ struct SurfaceRecord {
     QString shotFile;
     bool shotOk = false;
     QList<SurfaceFinding> findings;
+    /// 文字放不下的巡检记录（只在设了 WTFML_SURFACE_SHOTS 时采，不参与判据）。
+    QList<SurfaceScan::TextFitFinding> textFits;
     /// 强制画一遍这一整块（grab）的耗时。这是 offscreen `ui_check`（-O0）里的绘制成本，
     /// 不是产品 Release 的首帧；只用来在 95 个表面之间横向比，超过 50 ms 的进 B 类候选。
     double paintMs = -1.0;
@@ -107,8 +111,8 @@ struct SurfaceRecord {
 
 class Sweep {
 public:
-    Sweep(QApplication &app, QMainWindow &window, MainWindowUI &ui, const QString &shotDir)
-        : m_app(app), m_window(window), m_ui(ui), m_shotDir(shotDir) {}
+    Sweep(QApplication &app, QMainWindow &window, MainWindowUI &ui, const QString &shotDir, bool english)
+        : m_app(app), m_window(window), m_ui(ui), m_shotDir(shotDir), m_english(english) {}
 
     const QList<SurfaceRecord> &records() const { return m_records; }
 
@@ -144,12 +148,15 @@ public:
         }
         rec.findings = SurfaceScan::scanWidgets(root);
         rec.findings += SurfaceScan::probePageTransitions(root, m_app);
+        // 只报告：设了样张目录才量，量完单独写一张表，不进 rec.findings。
+        if (!m_shotDir.isEmpty()) rec.textFits = SurfaceScan::scanTextFit(root, m_english);
         pump();
         rec.shotOk = capture(rec, shotTarget != nullptr ? shotTarget : root);
         m_records.append(rec);
-        std::printf("== %-38s %-3d 处  paint %6.1f ms%s  %s\n", qPrintable(key),
+        std::printf("== %-38s %-3d 处  paint %6.1f ms%s%s  %s\n", qPrintable(key),
                     int(rec.findings.size()), rec.paintMs,
                     rec.openMs >= 0 ? qPrintable(QStringLiteral("  open %1 ms").arg(rec.openMs, 0, 'f', 1)) : "",
+                    rec.textFits.isEmpty() ? "" : qPrintable(QStringLiteral("  textfit %1").arg(rec.textFits.size())),
                     rec.shotOk ? qPrintable(rec.shotFile) : "无样张");
         for (const SurfaceFinding &finding : rec.findings) {
             std::printf("     - %-18s %-20s %-28s %s\n", qPrintable(finding.kind), qPrintable(finding.cls),
@@ -184,6 +191,24 @@ public:
                 }
             }
         }
+        // 文字放不下：只报告，不进判据。
+        QFile textfit(QDir(m_shotDir).filePath(QStringLiteral("textfit.tsv")));
+        if (textfit.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&textfit);
+            out.setEncoding(QStringConverter::Utf8);
+            out << "surface\tkind\tclass\twidget\ttext\tshown\tneed\tavail\n";
+            const auto cell = [](QString v) {
+                return v.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ');
+            };
+            for (const SurfaceRecord &rec : m_records) {
+                for (const SurfaceScan::TextFitFinding &fit : rec.textFits) {
+                    out << rec.key << '\t' << fit.kind << '\t' << fit.cls << '\t' << fit.name << '\t'
+                        << cell(fit.source) << '\t' << cell(fit.shown) << '\t'
+                        << (fit.need >= 0 ? QString::number(fit.need) : QString()) << '\t'
+                        << (fit.avail >= 0 ? QString::number(fit.avail) : QString()) << '\n';
+                }
+            }
+        }
     }
 
 private:
@@ -210,6 +235,7 @@ private:
     QMainWindow &m_window;
     MainWindowUI &m_ui;
     QString m_shotDir;
+    bool m_english = false;
     QList<SurfaceRecord> m_records;
 };
 
@@ -264,7 +290,9 @@ int UiSurfaceSweepCheck(QApplication &app) {
     window.show();
     for (int i = 0; i < 6; ++i) app.processEvents();
 
-    Sweep sweep(app, window, ui, shotDir);
+    const bool english =
+        qEnvironmentVariable("WTFML_SURFACE_LANGUAGE") == QLatin1String(UiLanguage::kEnglish);
+    Sweep sweep(app, window, ui, shotDir, english);
     const auto pump = [&sweep] { sweep.pump(); };
 
     // 覆盖层整页：开 → 摆 → 扫 → 收。
@@ -590,7 +618,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
                            false},
                           {QStringLiteral("uuid-2"), QStringLiteral("Alex"), QStringLiteral("2026-10-20"), false,
                            true}});
-        overlayDialog(QStringLiteral("account-skin"), QStringLiteral("账号与外观"),
+        overlayDialog(QStringLiteral("account-skin"), QStringLiteral("账号与皮肤"),
                       QStringLiteral("主窗口 → 主页左下账号 → 「账号与外观」"),
                       QStringLiteral("ui/AccountSkinDialog.cpp"), QStringLiteral("input-widths / ui-review-shots"),
                       &page, AccountSkinDialog::windowTitle());
@@ -942,6 +970,19 @@ int UiSurfaceSweepCheck(QApplication &app) {
                       QString(), &page, QStringLiteral("模组"));
     }
     {
+        const auto load = [](const QString &) {
+            PresetInstancePicker::Item item;
+            item.name = QStringLiteral("Sodium");
+            item.subtitle = QStringLiteral("Modrinth");
+            return QtFuture::makeReadyValueFuture(PresetInstancePicker::LoadResult{{item}, {}});
+        };
+        PresetInstancePicker page({{QStringLiteral("example"), QStringLiteral("测试实例")}}, load,
+                                  QStringLiteral("从实例选择模组"), QStringLiteral("搜索模组名称"));
+        overlayDialog(QStringLiteral("preset-instance-picker"), QStringLiteral("预设·从实例添加"),
+                      QStringLiteral("预设编辑 → 从实例添加"), QStringLiteral("ui/PresetInstancePicker.cpp"),
+                      QString(), &page, QStringLiteral("从实例选择模组"));
+    }
+    {
         PresetOptionsEditor page({{QStringLiteral("level-name"), QStringLiteral("world")},
                                   {QStringLiteral("server-port"), QStringLiteral("25565")}});
         overlayDialog(QStringLiteral("preset-options-editor"), QStringLiteral("预设·选项编辑"),
@@ -1114,6 +1155,27 @@ int UiSurfaceSweepCheck(QApplication &app) {
         overlayDialog(QStringLiteral("resource-pack-page"), QStringLiteral("资源包页"),
                       QStringLiteral("实例管理 → 资源包"), QStringLiteral("ui/ResourcePackPage.cpp"),
                       QStringLiteral("resource-packs"), wrapper.get(), QStringLiteral("资源包"));
+    }
+    // 配置编辑器的「条目」大纲浮层。
+    {
+        auto *page = new ConfigFileEditorPage;
+        page->setFile(QStringLiteral("C:/示例/config/sodium-options.json"),
+                      ConfigFileText::decode(R"({"quality": "high", "maxFps": 120})"));
+        std::unique_ptr<QDialog> wrapper(embedPage(page, QStringLiteral("surfaceConfigEditor")));
+        ui.getTabWidget()->setCurrentIndex(MainWindowUI::instancesTabIndex());
+        pump();
+        if (ui.overlay()->showPage(wrapper.get(), QStringLiteral("配置文件"), MainWindowUI::instancesTabIndex())) {
+            for (int i = 0; i < 4; ++i) pump();
+            page->openIndex();
+            pump();
+        }
+        sweep.record(QStringLiteral("config-outline"), QStringLiteral("配置编辑器·条目浮层"),
+                     QStringLiteral("实例设置 → 配置文件 → 打开文件 → 「条目」"),
+                     QStringLiteral("ui/ConfigFileEditorPage.cpp"), QString(),
+                     window.findChild<QWidget *>(QStringLiteral("configFileOutline")), &window);
+        GlassPopover::closeAllIn(&window);
+        ui.overlay()->closeOverlay();
+        pump();
     }
 
     // ---------------------------------------------------------------- 实例设置：逐页

@@ -58,13 +58,15 @@ bool jvmArguments(const QJsonArray &input, QJsonArray &output) {
 /// 启动时才炸，而用户看不出是哪一步被忽略了。所以认得出就点名说清楚。
 QString unsupportedFieldReason(const QString &field) {
     if (field == QLatin1String("+jarMods")) {
-        return QObject::tr("这个包用了 +jarMods（旧式核心 mod）：它要求把 jar 合并进游戏本体，本启动器不做这一步，装上也起不来。");
+        return QObject::tr("此整合包使用了 +jarMods（旧式核心 mod）：需要将 jar 合并进游戏本体，"
+                           "本启动器不支持此操作，即使安装也无法启动。");
     }
     if (field == QLatin1String("+files")) {
         return QObject::tr("整合包包含旧版 +files 文件表。该表依赖原启动器确定目标路径，当前导入流程仅处理 +libraries。");
     }
     if (field == QLatin1String("addnatives")) {
-        return QObject::tr("这个包用了 addnatives（额外 natives）：本启动器只从版本 json 的 libraries 里取 natives。");
+        return QObject::tr("此整合包使用了 addnatives（额外 natives）：本启动器仅从版本 json 的 libraries "
+                           "中获取 natives。");
     }
     if (field == QLatin1String("+traits")) {
         return QObject::tr("此整合包使用了 +traits（例如 legacyLaunch）来指定启动方式。当前版本不支持导入这些启动设置。");
@@ -91,7 +93,7 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
     QList<QJsonObject> ordered;
     QString gameVersion, loader, loaderVersion;
     const QSet<QString> allowedFields{"formatVersion", "uid", "version", "name", "order", "releaseTime", "type",
-        "volatile", "requires", "conflicts", "compatibleJavaMajors", "libraries", "mainClass", "mainJar",
+        "volatile", "requires", "conflicts", "compatibleJavaMajors", "compatibleJavaName", "libraries", "mainClass", "mainJar",
         "assetIndex", "minecraftArguments", "+tweakers", "+jvmArgs"};
     for (const auto &value : components) {
         if (!value.isObject()) return fail(QCoreApplication::translate("MultiMCPatchImport", "组件不是对象。"));
@@ -110,6 +112,13 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
             patch.value("order").toDouble() != patch.value("order").toInt())) return fail(QCoreApplication::translate("MultiMCPatchImport", "补丁顺序无效。"));
         for (auto it = patch.begin(); it != patch.end(); ++it) {
             if (allowedFields.contains(it.key())) {
+                continue;
+            }
+            // GTNH 2.9.2 的 +traits 只带一个 FirstThreadOnMacOS；Windows 上无动作，
+            // 空数组或别的 trait 仍然拒绝（那可能真的需要启动器额外做事）。
+            if (it.key() == QLatin1String("+traits") && it.value().isArray() &&
+                it.value().toArray().size() == 1 &&
+                it.value().toArray().first().toString() == QLatin1String("FirstThreadOnMacOS")) {
                 continue;
             }
             // 认得出的那几种点名说清楚（为什么不能只解析、以及它要求启动器多做什么）；
@@ -131,7 +140,7 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
             loader = key; loaderVersion = versions.value(uid);
         }
     }
-    if (gameVersion.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "没有 Minecraft 组件。"));
+    if (gameVersion.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "无 Minecraft 组件。"));
     // Preserve the ordinary parser's path exclusions/name handling without accepting custom components there.
     const QJsonObject baseComponent{{"uid", "net.minecraft"}, {"version", gameVersion}};
     result = parseMultiMCInstance(QJsonDocument(QJsonObject{{"components", QJsonArray{baseComponent}}}).toJson(),
@@ -184,10 +193,10 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
             if (minimum == 100) return fail(QCoreApplication::translate("MultiMCPatchImport", "Java 版本列表为空。"));
             if (hasJavaDeclaration) compatibleJava.intersect(declared); else compatibleJava = declared;
             hasJavaDeclaration = true;
-            if (compatibleJava.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "补丁之间的 Java 要求没有交集。"));
+            if (compatibleJava.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "各补丁的 Java 要求无交集。"));
         }
         if (patch.contains("+jvmArgs") && (!patch.value("+jvmArgs").isArray() || !jvmArguments(patch.value("+jvmArgs").toArray(), jvm)))
-            return fail(QCoreApplication::translate("MultiMCPatchImport", "补丁包含暂不支持或不安全的 JVM 参数，没有执行。"));
+            return fail(QCoreApplication::translate("MultiMCPatchImport", "补丁包含暂不支持或不安全的 JVM 参数，未执行。"));
         if (patch.contains("+tweakers") && !patch.value("+tweakers").isArray()) return fail(QCoreApplication::translate("MultiMCPatchImport", "Tweaker 字段无效。"));
         for (const auto &value : patch.value("+tweakers").toArray()) {
             static const QRegularExpression className(QStringLiteral("^[A-Za-z_$][A-Za-z0-9_$.]*$"));
@@ -234,7 +243,7 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
             } else if (lib.contains("natives")) {
                 // Retain official classifier downloads, filling their missing Maven-relative paths.
                 auto classifiers = downloads.value("classifiers").toObject();
-                if (classifiers.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "Native 库没有可校验的 classifier 清单。"));
+                if (classifiers.isEmpty()) return fail(QCoreApplication::translate("MultiMCPatchImport", "Native 库无可校验的 classifier 清单。"));
                 for (auto it = classifiers.begin(); it != classifiers.end(); ++it) {
                     auto item = it.value().toObject();
                     if (!httpsUrl(item.value("url").toString()) || !sha1Valid(item.value("sha1").toString())) return fail(QCoreApplication::translate("MultiMCPatchImport", "Native 库校验信息缺失。"));

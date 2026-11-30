@@ -24,6 +24,7 @@
 #include "controllers/ServerMenuController.hpp"
 #include "download/ResourceStore.hpp"
 #include "download/DownloadRate.hpp"
+#include <array>
 #include <memory>
 #include <QTimer>
 #include <QDesktopServices>
@@ -110,11 +111,11 @@ void ConnectionsController::setup() {
     // NOTE: 这里不接「离线模式」勾选框：让身份变的动作是**换账号 / 加一个离线账号**，
     // 而那两个槽自己就会调 m_owner->updateBottomBar()，所以这里不需要对应的接线
     // （底栏名字下面那行写的是"这次启动用哪种身份"）。
-    // 「账号与外观…」的隐藏兼容入口 + 设置页入口。这两条仍然直通那个窗。
+    // 「管理账号与皮肤」的隐藏兼容入口 + 设置页入口。这两条仍然直通那个窗。
     //
     // 主页那张账号卡片（`getAccountSkinButton()`）**不接在这一串里** ——
     // 它点开的是"最近用过的账号"那块面板（接线在 MainWindowUI 自己那儿，见
-    // `toggleAccountsPanel()`），而进「账号与外观」窗的那条路在面板**末行**那一颗。
+    // `toggleAccountsPanel()`），而进「账号与皮肤」窗的那条路在面板**末行**那一颗。
     // 两边都留着的话，点一下卡片会同时冒出面板和那个窗。
     connect(m_owner->m_ui->getAccountSkinSettingsButton(), &QPushButton::clicked, m_owner,
             &MainWindow::onAccountSkinButtonClicked);
@@ -151,6 +152,23 @@ void ConnectionsController::setup() {
         if (QPushButton *newServer = m_owner->m_ui->getNewServerButton()) {
             connect(newServer, &QPushButton::clicked, m_owner, &MainWindow::openNewServerPage);
         }
+        connect(m_owner->m_ui->getServerSearchEdit(), &QLineEdit::textChanged,
+                m_owner, &MainWindow::applyServerListFilters);
+        using ServerFilter = MainWindowUI::ServerFilterButton;
+        const std::array types{ServerFilter::Vanilla, ServerFilter::Plugins, ServerFilter::Mods};
+        for (const auto type : types) {
+            connect(m_owner->m_ui->getServerFilterButton(type), &QPushButton::clicked, m_owner,
+                    [this, types, type](bool checked) {
+                if (checked) {
+                    for (const auto other : types) {
+                        if (other != type) m_owner->m_ui->getServerFilterButton(other)->setChecked(false);
+                    }
+                }
+                m_owner->applyServerListFilters();
+            });
+        }
+        connect(m_owner->m_ui->getServerFilterButton(ServerFilter::Running), &QPushButton::clicked,
+                m_owner, &MainWindow::applyServerListFilters);
         // 服务端列表和客户端列表同一套手势：单击一行 = 进这个服务端的设置；悬停三格 =
         // 文件夹 / 更多（同右键菜单，含控制台）/ 启动·停止·修复；双击不再开控制台
         // （单击已经跳走，双击的第一下就把页换了）。
@@ -399,7 +417,7 @@ void ConnectionsController::setup() {
     m_owner->m_ui->setGroupActionHandler([this](const QString &groupId, int action) {
         m_owner->onGroupActionRequested(groupId, action);
     });
-    // 齿轮里「把选中的实例移入分组…」弹出的**第二个**框（挑目标）点了哪一组。
+    // 齿轮里「将所选实例移入分组…」弹出的**第二个**框（挑目标）点了哪一组。
     m_owner->m_ui->setGroupPickHandler([this](const QString &groupId) {
         m_owner->setSelectedInstanceHomeGroup(groupId);
     });
@@ -489,7 +507,7 @@ void ConnectionsController::setup() {
     // 加载器那棵树（安装页）：**点一下**那条里的两件事分开办 ——
     // · 点顶层（一个加载器）：**只展开/收起**那一条。展开是"看看有哪些版本"，
     // 看一眼不等于选了它 —— **选中是点版本号那一下的事**；
-    // · 点「不装（纯原版）」：它底下没有版本可展开，点它就是选中它。它也是换加载器的
+    // · 点「不安装（纯原版）」：它底下没有版本可展开，点它就是选中它。它也是换加载器的
     // 唯一退路 —— 选中某一条之后其余几条会变灰（见 m_owner->updateLoaderRows()），
     // 没有它就走不回去了；
     // · 点子条目（一个版本号）：选中它爹那条加载器 + 把这一条钉在这个版本上，**收起**
@@ -498,6 +516,11 @@ void ConnectionsController::setup() {
     // （版本树那边同一个理由，见 openFromTreeItem 上面那段）。
     const auto onLoaderTreeClicked = [this](QTreeWidgetItem *item) {
         if (item == nullptr) {
+            return;
+        }
+        // 末行「显示全部 / 收起」：不是版本号，转给盖在它上面的那颗按钮。
+        if (auto *more = qobject_cast<QAbstractButton *>(item->treeWidget()->itemWidget(item, 0))) {
+            more->click();
             return;
         }
         // 灰的那几条（选中某个加载器之后其余几条、"正在获取…"/"列表没取到"那两个占位）
@@ -510,9 +533,17 @@ void ConnectionsController::setup() {
             const int index =
                 item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
             // 「预设」那一行：不是加载器（UserRole 是哨兵），点它开弹窗、**不展开**。
-            // 这一段必须在「不装（纯原版）」那条判断之前 —— 否则它会被当成某个加载器。
+            // 这一段必须在「不安装（纯原版）」那条判断之前 —— 否则它会被当成某个加载器。
             if (index == MainWindowUI::installPresetRowRole()) {
                 m_owner->openInstallPresetPicker();
+                return;
+            }
+            // 「Fabric API」那一行：和加载器行一样只展开 / 收起；列表没到或没有时底下没有
+            // 子条目，点了什么都不做。
+            if (index == MainWindowUI::installFabricApiRowRole()) {
+                if (item->childCount() > 0) {
+                    item->setExpanded(!item->isExpanded());
+                }
                 return;
             }
             if (index == MainWindowUI::modLoaderNoneIndex()) {
@@ -530,6 +561,14 @@ void ConnectionsController::setup() {
         QTreeWidgetItem *loader = item->parent();
         const int index =
             loader->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toInt();
+        // 「Fabric API」底下的一条：钉住这一版（userData 是 Modrinth 版本 id），收起。
+        // 必须排在加载器那条路前面 —— 哨兵值进 selectLoader() 会被当成「不安装」。
+        if (index == MainWindowUI::installFabricApiRowRole()) {
+            m_owner->m_installPage->pinFabricApiVersion(
+                item->data(MainWindowUI::loaderTreeKeyColumn(), Qt::UserRole).toString());
+            loader->setExpanded(false);
+            return;
+        }
         // userData 里可能是那两档的键、也可能是一个具体版本号（见
         // MainWindowUI::loaderVersionLatestText 上面那段）—— 这里原样存下来，认它的是
         // 数据层（LoaderMeta::loaderRequestFromChoice，安装那条路开头解码一次）。
@@ -546,7 +585,7 @@ void ConnectionsController::setup() {
     };
     // 接线口和版本树那一条完全一样（鼠标单击 + 键盘回车），另外交待**哪些行是"开/关"**：
     // 点得快的第二发到的是双击事件，只有开关行才补那一发。按上面那三条判据划：
-    // 顶层那几条里除「不装」以外都是开关（「不装」点它是选中，算做事），
+    // 顶层那几条里除「不安装」以外都是开关（「不安装」点它是选中，算做事），
     // 灰的那几条点不动（handler 开头就 return 了，不算）；子条目（版本号）是选中，算做事。
     connectRowActivation(
         m_owner->m_ui->getLoaderTree(), onLoaderTreeClicked, [](QTreeWidgetItem *item) {
@@ -557,6 +596,10 @@ void ConnectionsController::setup() {
             // 哨兵那一行（「预设」）是**做事**（开弹窗），不是开关：双击不能补第二发。
             if (role == MainWindowUI::installPresetRowRole()) {
                 return false;
+            }
+            // 「Fabric API」那一行没有子条目时点了什么都不做，不算开关。
+            if (role == MainWindowUI::installFabricApiRowRole()) {
+                return item->childCount() > 0;
             }
             return role != MainWindowUI::modLoaderNoneIndex();
         });
@@ -821,6 +864,9 @@ void ConnectionsController::setup() {
             m_owner->m_resourceInstall, &ResourceInstallController::onVersionsFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner,
             &MainWindow::onUpdateCheckVersionsFinished);
+    // 安装页「Fabric API」那一行的版本列表（按它自己那把钥匙认，见 FabricApi::requestKey）。
+    connect(m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner->m_installPage,
+            &InstallPageController::onFabricApiVersionsFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::latestVersionsFinished, m_owner,
             &MainWindow::onUpdateCheckLatestFinished);
     connect(m_owner->m_resourceStore, &ResourceStore::projectsFinished,
@@ -869,6 +915,10 @@ void ConnectionsController::setup() {
     // 「语言」：落盘 + 提示重启（见 MainWindow::onLanguageChanged）。
     connect(m_owner->m_ui->getLanguageCombo(), &QComboBox::currentIndexChanged, m_owner,
             &MainWindow::onLanguageChanged);
+    connect(m_owner->m_ui->getClearLauncherCacheButton(), &QPushButton::clicked, m_owner,
+            &MainWindow::onClearLauncherCache);
+    connect(m_owner->m_ui->getFirstRunTestButton(), &QPushButton::clicked, m_owner,
+            &MainWindow::onOpenFirstRunTest);
     connect(m_owner->m_ui->getDownloadSourceCombo(), &QComboBox::currentIndexChanged, m_owner,
             &MainWindow::onDownloadSourceChanged);
     // 「同时最多下几个」。和上面那颗同一个形状：改完立刻生效。
@@ -993,7 +1043,12 @@ void ConnectionsController::setup() {
     // 登录三态都要在界面上有反应 —— 少接一条，「登录成功」这件事就在启动器上
     // 一点痕迹都没有：用户点完登录、在浏览器里看到「登录成功」，回到启动器还是原样，
     // 像什么都没发生。
+    //
+    // deviceCodeReady 是设备代码流程的第一步：那一头拿到的是一组用户代码，得摆到用户
+    // 眼前（复制到剪贴板）再把验证页打开 —— 这一步不做，用户看见的只是"正在登录…"。
     connect(m_owner->m_authManager, &AuthManager::loginStarted, m_owner, &MainWindow::onLoginStarted);
+    connect(m_owner->m_authManager, &AuthManager::deviceCodeReady, m_owner,
+            &MainWindow::onDeviceCodeReady);
     connect(m_owner->m_authManager, &AuthManager::loginSucceeded, m_owner, &MainWindow::onLoginSucceeded);
     connect(m_owner->m_authManager, &AuthManager::loginFailed, m_owner, &MainWindow::onLoginFailed);
     // 刷新令牌失效 / 重新登录成功会改「需要重新登录」标记；账号页开着时列表要跟着变。

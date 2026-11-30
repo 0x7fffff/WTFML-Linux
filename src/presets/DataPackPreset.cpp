@@ -72,7 +72,7 @@ PendingList readPendingList(const QString &instanceRoot) {
     const QByteArray bytes = file.readAll();
     if (file.error() != QFileDevice::NoError) {
         out.ok = false;
-        out.problem = QCoreApplication::translate("Presets", "读待应用清单「%1」读到一半出错了：%2")
+        out.problem = QCoreApplication::translate("Presets", "读取待应用清单「%1」中断：%2")
                           .arg(path, file.errorString());
         return out;
     }
@@ -143,11 +143,11 @@ bool writePendingList(const QString &instanceRoot, const QMap<QString, QStringLi
 
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        *problem = QCoreApplication::translate("Presets", "写不动待应用清单「%1」：%2").arg(path, file.errorString());
+        *problem = QCoreApplication::translate("Presets", "无法写入待应用清单「%1」：%2").arg(path, file.errorString());
         return false;
     }
     if (file.write(bytes) != bytes.size()) {
-        *problem = QCoreApplication::translate("Presets", "写待应用清单「%1」写到一半出错了：%2")
+        *problem = QCoreApplication::translate("Presets", "写入待应用清单「%1」中断：%2")
                        .arg(path, file.errorString());
         file.cancelWriting();
         return false;
@@ -177,7 +177,7 @@ bool removeTreeNoLinks(const QString &path, QString *problem) {
     }
     if (!info.isDir()) {
         if (!QFile::remove(path)) {
-            *problem = QCoreApplication::translate("Presets", "删不掉「%1」。").arg(path);
+            *problem = QCoreApplication::translate("Presets", "无法删除「%1」。").arg(path);
             return false;
         }
         return true;
@@ -193,7 +193,7 @@ bool removeTreeNoLinks(const QString &path, QString *problem) {
         }
     }
     if (!QDir().rmdir(path)) {
-        *problem = QCoreApplication::translate("Presets", "删不掉目录「%1」。").arg(path);
+        *problem = QCoreApplication::translate("Presets", "无法删除目录「%1」。").arg(path);
         return false;
     }
     return true;
@@ -257,7 +257,7 @@ bool writeJournal(const QString &parent, const QString &base, const QString &sta
                   const QString &displaced, const QString &state, QString *problem) {
     const QString path = txnJournalPath(parent, base);
     if (isLink(QFileInfo(path))) {
-        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "登记文件本身是一根链接"));
+        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "登记文件本身为链接"));
         return false;
     }
     QJsonObject root;
@@ -270,11 +270,11 @@ bool writeJournal(const QString &parent, const QString &base, const QString &sta
 
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        *problem = QCoreApplication::translate("Presets", "写不下换包登记「%1」：%2").arg(path, file.errorString());
+        *problem = QCoreApplication::translate("Presets", "无法写入换包登记「%1」：%2").arg(path, file.errorString());
         return false;
     }
     if (file.write(bytes) != bytes.size()) {
-        *problem = QCoreApplication::translate("Presets", "写换包登记「%1」写到一半出错了：%2").arg(path, file.errorString());
+        *problem = QCoreApplication::translate("Presets", "写入换包登记「%1」中断：%2").arg(path, file.errorString());
         file.cancelWriting();
         return false;
     }
@@ -301,7 +301,7 @@ bool readJournal(const QString &path, const QString &base, const QString &parent
     }
     const QByteArray bytes = file.readAll();
     if (file.error() != QFileDevice::NoError) {
-        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "登记文件读到一半出错"));
+        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "读取登记文件中断"));
         return false;
     }
     QJsonParseError error{};
@@ -339,7 +339,7 @@ bool recoverJournal(const QString &parent, const QString &base, QString *problem
     const QString path = txnJournalPath(parent, base);
     if (!pathExists(path)) return true;
     if (isLink(QFileInfo(path))) {
-        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "登记文件本身是一根链接"));
+        *problem = manualCheckText(base, parent, QCoreApplication::translate("Presets", "登记文件本身为链接"));
         return false;
     }
 
@@ -401,7 +401,7 @@ bool recoverJournal(const QString &parent, const QString &base, QString *problem
         } else if (!targetThere && displacedThere) {
             // 改名发生了；把原件放回去。
             if (!restoreDisplaced()) {
-                return keepAll(QCoreApplication::translate("Presets", "原件放不回原位"));
+                return keepAll(QCoreApplication::translate("Presets", "原件无法放回原位"));
             }
             if (stagingThere && !removeRegisteredTree(staging, base, parent, problem)) return false;
         } else {
@@ -415,7 +415,7 @@ bool recoverJournal(const QString &parent, const QString &base, QString *problem
         if (targetThere || !displacedThere) {
             return keepAll(QCoreApplication::translate("Presets", "目标和旧内容的实际状态与登记不符"));
         }
-        if (!restoreDisplaced()) return keepAll(QCoreApplication::translate("Presets", "原件放不回原位"));
+        if (!restoreDisplaced()) return keepAll(QCoreApplication::translate("Presets", "原件无法放回原位"));
         if (stagingThere && !removeRegisteredTree(staging, base, parent, problem)) return false;
         clearJournal(parent, base);
         return true;
@@ -429,7 +429,7 @@ bool recoverJournal(const QString &parent, const QString &base, QString *problem
         } else if (!targetThere && stagingThere) {
             // 还没换过去：回滚。
             if (displacedThere && !restoreDisplaced()) {
-                return keepAll(QCoreApplication::translate("Presets", "原件放不回原位"));
+                return keepAll(QCoreApplication::translate("Presets", "原件无法放回原位"));
             }
             if (!removeRegisteredTree(staging, base, parent, problem)) return false;
         } else {
@@ -450,13 +450,13 @@ bool recoverJournal(const QString &parent, const QString &base, QString *problem
 bool recoverJournalFile(const QString &parent, const QString &fileName, QString *problem) {
     const QString path = parent + QLatin1Char('/') + fileName;
     if (isLink(QFileInfo(path))) {
-        *problem = manualCheckText(fileName, parent, QCoreApplication::translate("Presets", "登记文件本身是一根链接"));
+        *problem = manualCheckText(fileName, parent, QCoreApplication::translate("Presets", "登记文件本身为链接"));
         return false;
     }
     ReplaceJournal journal;
     if (!readJournal(path, fileName, parent, &journal, problem)) return false;
     if (!isPlainComponent(journal.target)) {
-        *problem = manualCheckText(fileName, parent, QCoreApplication::translate("Presets", "登记里的目标名不能当目录名"));
+        *problem = manualCheckText(fileName, parent, QCoreApplication::translate("Presets", "登记中的目标名不能作为目录名"));
         return false;
     }
     if (txnJournalPath(parent, journal.target) != path) {
@@ -546,7 +546,7 @@ bool copyOverwrite(const QString &source, const QString &target, QString *proble
     if (!copyTreeWithoutFollowingLinks(source, staging, {}, &copyProblem)) {
         removeTreeNoLinks(staging, &scratch);
         clearJournal(parent, base);
-        *problem = QCoreApplication::translate("Presets", "拷不进去「%1」：%2").arg(target, copyProblem);
+        *problem = QCoreApplication::translate("Presets", "无法复制「%1」：%2").arg(target, copyProblem);
         return false;
     }
     if (!writeJournal(parent, base, stagingName, QString(), QStringLiteral("staged"), problem)) {
@@ -712,7 +712,7 @@ bool dataPackItemsFromSection(const PresetSection &section, QList<DataPackItem> 
     for (const QJsonValue &value : section.items) {
         if (!value.isObject()) {
             if (problemOut != nullptr) {
-                *problemOut = QCoreApplication::translate("Presets", "数据包这一段里有不是对象的一项。");
+                *problemOut = QCoreApplication::translate("Presets", "数据包段中存在非对象项。");
             }
             return false;
         }
@@ -728,7 +728,7 @@ bool dataPackItemsFromSection(const PresetSection &section, QList<DataPackItem> 
         const ParsedPath parsed = parseDataPackPath(relative);
         if (!parsed.ok) {
             if (problemOut != nullptr) {
-                *problemOut = QCoreApplication::translate("Presets", "「%1」不是 saves/<世界>/datapacks/<包> 这种路径。")
+                *problemOut = QCoreApplication::translate("Presets", "「%1」不是 saves/<世界>/datapacks/<包> 形式的路径。")
                                   .arg(relative);
             }
             return false;
@@ -792,7 +792,7 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
     DataPackCaptureReport report;
 
     if (instanceRoot.trimmed().isEmpty() || !QFileInfo(instanceRoot).isDir()) {
-        report.problem = QCoreApplication::translate("Presets", "找不到实例目录，无法提取数据包。");
+        report.problem = QCoreApplication::translate("Presets", "未找到实例目录，无法提取数据包。");
         return report;
     }
     if (presetFilesRoot.trimmed().isEmpty()) {
@@ -808,11 +808,11 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
         return report;
     }
     if (isLink(savesInfo)) {
-        report.problem = QCoreApplication::translate("Presets", "「%1」是一根链接，没有跟着它走。").arg(savesPath);
+        report.problem = QCoreApplication::translate("Presets", "「%1」为链接，未跟随。").arg(savesPath);
         return report;
     }
     if (!savesInfo.isDir()) {
-        report.problem = QCoreApplication::translate("Presets", "「%1」不是一个目录，没有扫它。").arg(savesPath);
+        report.problem = QCoreApplication::translate("Presets", "「%1」不是目录，未扫描。").arg(savesPath);
         return report;
     }
 
@@ -826,7 +826,7 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
 
     for (const QFileInfo &worldDir : worldDirs) {
         if (isLink(worldDir)) {
-            report.problems.append(QCoreApplication::translate("Presets", "存档「%1」是一根链接，没有跟着它走。")
+            report.problems.append(QCoreApplication::translate("Presets", "存档「%1」为链接，未跟随。")
                                        .arg(worldDir.fileName()));
             continue;
         }
@@ -877,12 +877,12 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
                 continue;
             }
             if (isLink(entry)) {
-                report.problems.append(QCoreApplication::translate("Presets", "「%1」里的「%2」是一根链接，没有收它。")
+                report.problems.append(QCoreApplication::translate("Presets", "「%1」中的「%2」为链接，未收集。")
                                            .arg(world, name));
                 continue;
             }
             if (!InstanceFiles::validatePathSegment(name).isEmpty()) {
-                report.problems.append(QCoreApplication::translate("Presets", "「%1」里有一项名字不能当文件名（%2），没有收它。")
+                report.problems.append(QCoreApplication::translate("Presets", "「%1」中一项名称不能作为文件名（%2），未收集。")
                                            .arg(world, name));
                 continue;
             }
@@ -908,7 +908,7 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
     if (items.isEmpty()) {
         report.ok = true;
         report.notes.append(sawAnyDatapacksDir
-                                ? QCoreApplication::translate("Presets", "存档里的 datapacks/ 都是空的。")
+                                ? QCoreApplication::translate("Presets", "存档中的 datapacks/ 均为空。")
                                 : QCoreApplication::translate("Presets", "未找到包含 datapacks/ 的世界存档。"));
         return report;
     }
@@ -922,7 +922,7 @@ DataPackCaptureReport captureDataPacks(const QString &instanceRoot,
     report.sections = made;
     report.worlds = static_cast<int>(worldsWithPacks.size());
     report.packs = static_cast<int>(items.size());
-    report.notes.append(QCoreApplication::translate("Presets", "收了 %1 个存档里的 %2 个数据包。")
+    report.notes.append(QCoreApplication::translate("Presets", "已收集 %1 个存档中的 %2 个数据包。")
                             .arg(report.worlds)
                             .arg(report.packs));
     report.ok = true;
@@ -950,7 +950,7 @@ DataPackPlan planDataPacks(const QString &instanceRoot, const QList<DataPackItem
         }
         const ParsedPath parsed = parseDataPackPath(item.relativePath);
         if (!parsed.ok || parsed.world != item.world || parsed.name != item.name) {
-            plan.problem = QCoreApplication::translate("Presets", "预设里的数据包项「%1」形状不对。").arg(item.relativePath);
+            plan.problem = QCoreApplication::translate("Presets", "预设中的数据包项「%1」格式无效。").arg(item.relativePath);
             return plan;
         }
 
@@ -959,14 +959,14 @@ DataPackPlan planDataPacks(const QString &instanceRoot, const QList<DataPackItem
             // 世界那一格是一根链接：不往里写。当成"没有这个世界"会悄悄记成待应用，
             // 但用户明明有那个存档 —— 所以整段做不了，理由说清楚。
             plan.problem =
-                QCoreApplication::translate("Presets", "目标上的存档「%1」是一根链接（或者 `saves/` 这一层是），没有往里写。")
+                QCoreApplication::translate("Presets", "目标存档「%1」为链接（或 `saves/` 为链接），未写入。")
                     .arg(item.world);
             return plan;
         }
         const QFileInfo worldInfo(instanceRoot + QLatin1Char('/') + QLatin1String(kSavesDir) +
                                   QLatin1Char('/') + item.world);
         if (!exists && worldInfo.exists()) {
-            plan.problem = QCoreApplication::translate("Presets", "目标上的「saves/%1」不是个目录，没有往里写。")
+            plan.problem = QCoreApplication::translate("Presets", "目标「saves/%1」不是目录，未写入。")
                                .arg(item.world);
             return plan;
         }
@@ -1019,7 +1019,7 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
     }
 
     if (instanceRoot.trimmed().isEmpty() || !QFileInfo(instanceRoot).isDir()) {
-        report.problem = QCoreApplication::translate("Presets", "找不到目标实例目录，无法应用数据包。");
+        report.problem = QCoreApplication::translate("Presets", "未找到目标实例目录，无法应用数据包。");
         return report;
     }
     if (presetFilesRoot.trimmed().isEmpty()) {
@@ -1034,7 +1034,7 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
     }
     if (mode == ApplyMode::Merge || mode == ApplyMode::Append) {
         // 数据包是游戏自己读的整份东西：我们不解释它里面的内容，"合并"无从谈起。
-        // 这一档一个字节都不写，只把"要你选"的数报回去（和通用文件组那一档同一条）。
+        // 这一档一个字节都不写，只把"待选择"的数报回去（和通用文件组那一档同一条）。
         report.ok = true;
         report.needsChoice = static_cast<int>(items.size());
         report.details.append(dataPackText("这一档下数据包做不了主（要做的是整份拷进去），"
@@ -1077,7 +1077,7 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
         const QString source = presetFilesRoot + QLatin1Char('/') + item.relativePath;
         const QFileInfo sourceInfo(source);
         if (!sourceInfo.exists()) {
-            report.problem = QCoreApplication::translate("Presets", "预设的 files/ 目录中找不到「%1」。")
+            report.problem = QCoreApplication::translate("Presets", "预设的 files/ 目录中未找到「%1」。")
                                  .arg(item.relativePath);
             // 已经落下去的那些留在盘上（和通用文件组那一条一致）。
             return report;
@@ -1090,7 +1090,7 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
         // 预设 `files/` 里这一条**路过的**某一层是链接（手改过的预设、或者别处塞进来的
         // 一棵树）：上面那一格只判最后那一个包名，判不到 `saves/` / `datapacks/` 中间层。
         if (InstanceFiles::pathHasLinkComponent(presetFilesRoot, item.relativePath)) {
-            report.problem = QCoreApplication::translate("Presets", "预设里「%1」的路上有一层是链接，没有跟着它走。")
+            report.problem = QCoreApplication::translate("Presets", "预设中「%1」路径包含链接，未跟随。")
                                  .arg(item.relativePath);
             return report;
         }
@@ -1118,7 +1118,7 @@ DataPackApplyReport applyDataPacks(const QString &presetFilesRoot, const QString
                              : QStringLiteral("%1/%2").arg(dataPackPendingDirName(), item.world);
         if (InstanceFiles::pathHasLinkComponent(instanceRoot, parentRelative)) {
             report.problem =
-                QCoreApplication::translate("Presets", "目标上的「%1」是一根链接（或者它上面一层是），没有往里写。")
+                QCoreApplication::translate("Presets", "目标「%1」为链接（或其上级目录为链接），未写入。")
                     .arg(parentRelative);
             return report;
         }

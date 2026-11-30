@@ -46,6 +46,12 @@ void runCurseForgeTests() {
               "ZG0 越界路径不读取、不算补齐");
         ModpackImport::Pack pack; pack.name = QStringLiteral("报告测试包");
         QString error;
+        ModpackImport::FileIssue missingJei{{238222, 7037120}, {}, {}, {}, -1, QStringLiteral("missing")};
+        ModpackImport::fillKnownCurseForgeIssue(missingJei);
+        check(missingJei.path == QStringLiteral("mods/jei-1.20.1-forge-15.20.0.116.jar") &&
+                  missingJei.sha1 == QStringLiteral("ebb8d9033c29538824281b3ac651c49135aba78e") &&
+                  missingJei.size == 1387236 && !ModpackImport::knownCurseForgeFile({238222, 7037121}),
+              "CF 恢复 JEI 精确文件编号对应的校验信息");
         check(ModpackInstallReport::write(root, pack, {issue}, false, &error),
               "ZG0 缺项报告原子写入", error);
         QFile report(root + QStringLiteral("/wtfml.import-report.json"));
@@ -396,34 +402,36 @@ void runCurseForgeTests() {
                                                      {999, 555}};  // 最后一个查不到
         const ModpackImport::CurseForgeFiles parsed =
             ModpackImport::parseCurseForgeFileInfo(reply, asked);
-        check(parsed.problem.isEmpty() && parsed.resolved.size() == 1 &&
-                  parsed.notDistributable == 1 && parsed.missing == 1,
-              "ZG3 三条问出去：换到 1 条、1 条平台标记不可用、1 条查不到（三类分得开）",
+        check(parsed.problem.isEmpty() && parsed.resolved.size() == 2 &&
+                  parsed.notDistributable == 0 && parsed.missing == 1,
+              "ZG3 三条问出去：两条都拿到 CDN 候选、1 条查不到（不可用标记不再直接丢弃）",
               parsed.problem.isEmpty()
                   ? QStringLiteral("换到 %1 / 不可用 %2 / 查不到 %3")
                         .arg(parsed.resolved.size())
                         .arg(parsed.notDistributable)
                         .arg(parsed.missing)
                   : parsed.problem);
-        check(parsed.issues.size() == 2 && parsed.issues.first().ref.fileId == 1000001 &&
-                  parsed.issues.last().ref.fileId == 555,
-              "ZG3 不可用与接口未返回的条目保留原清单编号，不只统计数量");
-        if (parsed.resolved.size() == 1) {
-            const ModpackImport::CurseForgeFile &file = parsed.resolved.first();
+        check(parsed.issues.size() == 1 && parsed.issues.first().ref.fileId == 555,
+              "ZG3 接口未返回的条目保留原清单编号，不只统计数量");
+        const auto aFile = std::find_if(parsed.resolved.cbegin(), parsed.resolved.cend(),
+                                        [](const ModpackImport::CurseForgeFile &file) {
+                                            return file.file.path == QStringLiteral("a.jar");
+                                        });
+        if (aFile != parsed.resolved.cend()) {
             // **这一条是这一节里最值钱的**：正文的次序和问的次序相反，按位置取会把
             // a.jar 的地址安到 b.jar 上（症状是"装完有几个 mod 是错的"，比少装可怕）。
-            check(file.file.path == QStringLiteral("a.jar") && file.modId == 238222 &&
-                      file.file.size == 1024 &&
-                      file.file.urls.value(0).contains(QStringLiteral("a.jar")),
+            check(aFile->modId == 238222 && aFile->file.size == 1024 &&
+                      aFile->file.urls.value(0).contains(QStringLiteral("a.jar")),
                   "ZG3 答复的次序被打乱也认得出哪条是哪条（按 fileId 归档，不按位置）",
-                  file.file.path + QStringLiteral(" / ") + file.file.urls.join(QStringLiteral(",")));
+                  aFile->file.path + QStringLiteral(" / ") + aFile->file.urls.join(QStringLiteral(",")));
             // `hashes` 里 algo==1 那条才是 sha1；拿 hashes[0] 的话这一条拿到的是 md5
             // （下载完每一条都会被判成"校验不过"，而字节数是对的 —— 极难查）。
-            check(file.file.sha1 == QStringLiteral("aaaa"),
-                  "ZG3 sha1 取的是 algo==1 那一条，不是数组的第 0 条", file.file.sha1);
+            check(aFile->file.sha1 == QStringLiteral("aaaa"),
+                  "ZG3 sha1 取的是 algo==1 那一条，不是数组的第 0 条", aFile->file.sha1);
         }
-        check(parsed.projectIds.size() == 1 && parsed.projectIds.value(0) == 238222,
-              "ZG3 只有换到了的才需要去问类目（不可用 / 查不到的那两个不用问）",
+        check(parsed.projectIds.size() == 3 && parsed.projectIds.contains(238222) &&
+                  parsed.projectIds.contains(306612) && parsed.projectIds.contains(999),
+              "ZG3 所有被引用的项目都问类目/项目页（含不可用和查不到的）",
               QStringLiteral("%1 个").arg(parsed.projectIds.size()));
 
         const auto fallback = ModpackImport::parseCurseForgeFileInfo(
@@ -516,6 +524,85 @@ void runCurseForgeTests() {
         check(!ModpackImport::parseCurseForgeFileInfo(QByteArray("不是 json"), asked)
                    .problem.isEmpty(),
               "ZG3 答复读不懂：problem 非空（这一档会让整件事停下来）");
+    }
+
+    // --- ZG3b. 批量接口漏项时，从公开文件页补文件名和字节数 -----------------
+    {
+        const QByteArray pageJson = R"json({
+            "data": [
+                {"id":7182006,"projectId":238222,"fileName":"newer.jar","fileLength":2048},
+                {"id":7037120,"projectId":238222,
+                 "fileName":"jei-1.20.1-forge-15.20.0.116.jar","fileLength":1387236},
+                {"id":7024690,"projectId":238222,"fileName":"older.jar","fileLength":1024}
+            ],
+            "pagination": {"index":34,"pageSize":50,"totalCount":3943}
+        })json";
+        const auto page = ModpackImport::parseCurseForgeWebFilePage(pageJson);
+        const auto target = std::find_if(page.files.cbegin(), page.files.cend(),
+                                         [](const ModpackImport::CurseForgeWebFile &file) {
+                                             return file.fileId == 7037120;
+                                         });
+        check(page.problem.isEmpty() && page.pageIndex == 34 && page.pageSize == 50 &&
+                  page.totalCount == 3943 && page.files.size() == 3 &&
+                  target != page.files.cend() && target->projectId == 238222 &&
+                  target->size == 1387236 &&
+                  target->fileName == QStringLiteral("jei-1.20.1-forge-15.20.0.116.jar"),
+              "ZG3b 公开文件页读出目标文件名、字节数和分页信息");
+        check(ModpackImport::curseForgeWebFilesUrl(238222, 34) ==
+                  QStringLiteral("https://www.curseforge.com/api/v1/mods/238222/files"
+                                 "?pageIndex=34&pageSize=50") &&
+                  ModpackImport::curseForgeWebFilesUrl(0, 0).isEmpty() &&
+                  ModpackImport::curseForgeWebFilesUrl(238222, -1).isEmpty() &&
+                  ModpackImport::curseForgeWebFilesUrl(238222, 0, 51).isEmpty(),
+              "ZG3b 公开文件页地址只接受正项目号、非负页号和不超过 50 的页大小");
+
+        const auto pageFor = [](int pageIndex) {
+            ModpackImport::CurseForgeWebFilePage out;
+            out.pageIndex = pageIndex;
+            out.pageSize = 50;
+            out.totalCount = 150;
+            if (pageIndex < 0 || pageIndex > 2) {
+                out.problem = QStringLiteral("out of range");
+                return out;
+            }
+            for (int offset = 0; offset < 50; ++offset) {
+                ModpackImport::CurseForgeWebFile file;
+                file.projectId = 7;
+                file.fileId = 1000 - (pageIndex * 50 + offset);
+                file.fileName = QStringLiteral("%1.jar").arg(file.fileId);
+                file.size = 1;
+                out.files.append(file);
+            }
+            return out;
+        };
+        int probes = 0;
+        const auto found = ModpackImport::findCurseForgeWebFile(
+            7, 900, [&](int pageIndex) {
+                ++probes;
+                return pageFor(pageIndex);
+            });
+        check(found.has_value() && found->fileId == 900 && probes == 3,
+              "ZG3b 在倒序公开分页里三次探到目标文件",
+              QStringLiteral("probes %1 / found %2")
+                  .arg(probes)
+                  .arg(found.has_value() ? found->fileId : 0));
+
+        probes = 0;
+        const auto absent = ModpackImport::findCurseForgeWebFile(
+            7, 800, [&](int pageIndex) {
+                ++probes;
+                return pageFor(pageIndex);
+            });
+        check(!absent.has_value() && probes <= 4,
+              "ZG3b 目标不在公开列表时保留缺项，不在页间无限绕");
+
+        ModpackImport::CurseForgeWebFilePage broken;
+        broken.problem = QStringLiteral("network");
+        check(!ModpackImport::findCurseForgeWebFile(7, 900, [&](int) { return broken; })
+                   .has_value() &&
+                  ModpackImport::parseCurseForgeWebFilePage(QByteArrayLiteral("not json"))
+                      .problem.size() > 0,
+              "ZG3b 网络失败或正文读不懂时不猜文件存在");
     }
 
     // --- ZG4. 落点：哪一类文件进哪个目录 -------------------------------------
@@ -712,10 +799,10 @@ void runCurseForgeTests() {
                 pack.format = ModpackImport::Format::CurseForge;
                 pack.pendingRefs = {{101,55}};
                 const auto problem = manager.resolveCurseForgeFiles(&pack);
-                check(problem.isEmpty() && pack.fileIssues.size() == 1 &&
-                      ModpackImport::curseForgeFileWebUrl(pack.fileIssues.first()) ==
-                          QStringLiteral("https://www.curseforge.com/minecraft/texture-packs/example/files/55"),
-                      "CF 真实解析接线将平台项目网页传到不可用文件缺项", problem);
+                check(problem.isEmpty() && pack.fileIssues.isEmpty() && pack.files.size() == 1 &&
+                      pack.files.first().urls.value(0) ==
+                          QStringLiteral("https://edge.forgecdn.net/files/0/55/pack.zip"),
+                      "CF 真实解析接线对 isAvailable=false 仍构造 CDN 候选", problem);
             }
         }
         check(api.start(), "ZG7 本机假接口起来了（起不来这一节就没意义，直接算失败）");

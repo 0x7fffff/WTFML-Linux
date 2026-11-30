@@ -338,18 +338,17 @@ public:
         m_reveal = child;
         syncReveal();
     }
-    void setStripWidths(QWidget *identity, int normalWidth, int compactWidth) {
+    void configureStripTile(QWidget *identity, int compactWidth) {
         m_stripIdentity = identity;
-        m_normalStripWidth = normalWidth;
         m_compactStripWidth = compactWidth;
-        setFixedWidth(normalWidth);
+        setFixedWidth(compactWidth);
     }
-    int stripWidth(bool compact) const { return compact ? m_compactStripWidth : m_normalStripWidth; }
-    void setStripCompact(bool compact) {
+    int compactStripWidth() const { return m_compactStripWidth; }
+    void setStripGeometry(int width, bool compact) {
+        if (minimumWidth() != width || maximumWidth() != width) setFixedWidth(width);
         if (compact == m_compactStrip) return;
         m_compactStrip = compact;
         m_stripIdentity->setVisible(!compact);
-        setFixedWidth(stripWidth(compact));
         syncReveal();
     }
     void setDashed(bool dashed) { m_dashed = dashed; }
@@ -438,7 +437,6 @@ private:
     Shape m_shape;
     QPointer<QWidget> m_reveal;
     QWidget *m_stripIdentity = nullptr;
-    int m_normalStripWidth = 0;
     int m_compactStripWidth = 0;
     bool m_compactStrip = false;
     bool m_dashed = false;
@@ -568,7 +566,7 @@ public:
         QString line1;
         if (failed) {
             reason->setText(card.reason);
-            stopAt->setText(QCoreApplication::translate("MainWindowUI", "停在「%1」").arg(card.stage));
+            stopAt->setText(QCoreApplication::translate("MainWindowUI", "停止于「%1」").arg(card.stage));
             line1 = card.reason;
             mark->finish(false);
         } else if (card.phase == Phase::Succeeded) {
@@ -801,13 +799,8 @@ private:
     qreal m_angle = 0.0;
 };
 
-/// 实例带那一排卡片的"取景框"：卡片按自己的宽度一张挨一张排，排不下就从右边裁掉，
-/// 最后 120px 渐隐（设计稿 `.cards { overflow: hidden; mask-image: … }`）。
-/// 里面那一排是个普通的 QHBoxLayout（`row()`），重建卡片的代码照旧往里塞。
-///
-/// 卡片**不摊开、不居中**：每张卡按自己名字的宽度定尺寸（`kHomeTileWidth` ~
-/// `kHomeTileMaxWidth`，见 `rebuildRow()` 里那段），从这一排的左缘一张挨一张摆，
-/// 剩下的宽度就空在右边 —— 和设计稿 `.cards` 的"一排卡片、超出的裁掉"是一回事。
+/// 实例带从左缘排列等宽卡片，单卡达到上限后剩余空间留在右侧。
+/// 可用宽度过小时保留图标与播放钮，超出取景框的部分从右侧渐隐。
 class HomeStripRow final : public QWidget {
 public:
     explicit HomeStripRow(QWidget *parent) : QWidget(parent), m_content(new QWidget(this)) {
@@ -822,6 +815,34 @@ public:
     QHBoxLayout *row() const { return m_row; }
     QSize sizeHint() const override { return QSize(0, m_content->sizeHint().height()); }
     QSize minimumSizeHint() const override { return sizeHint(); }
+    /// 按当前宽度分配卡片。重建卡片后必须直接调用：页面隐藏时 m_content 的布局停在未激活状态，
+    /// 第二次起的重建不会再收到 LayoutRequest。
+    void relayout() {
+        QList<HeroButton *> tiles;
+        int compactWidth = 0;
+        for (int i = 0; i < m_row->count(); ++i) {
+            if (auto *tile = dynamic_cast<HeroButton *>(m_row->itemAt(i)->widget())) {
+                tiles.append(tile);
+                compactWidth = qMax(compactWidth, tile->compactStripWidth());
+            }
+        }
+        if (!tiles.isEmpty()) {
+            const int count = int(tiles.size());
+            const auto margins = m_row->contentsMargins();
+            const int available = width() - margins.left() - margins.right() - (count - 1) * m_row->spacing();
+            // 整数余量留在行尾，避免布局把多出来的像素单独分给几张卡。
+            const int tileWidth = qBound(compactWidth, available / count, kHomeTileMaxWidth);
+            const bool compact = tileWidth < kHomeTileMinTextWidth;
+            for (auto *tile : tiles) tile->setStripGeometry(tileWidth, compact);
+        }
+        const QSize hint = m_content->sizeHint();
+        const int width = qMax(hint.width(), 0);
+        const int height = qMax(hint.height(), this->height());
+        if (m_content->geometry() != QRect(0, 0, width, height)) {
+            m_content->setGeometry(0, 0, width, height);
+        }
+        syncFade();
+    }
 
 protected:
     void resizeEvent(QResizeEvent *event) override {
@@ -841,31 +862,6 @@ protected:
     }
 
 private:
-    void relayout() {
-        QList<HeroButton *> tiles;
-        int normalWidth = m_row->contentsMargins().left() + m_row->contentsMargins().right();
-        for (int i = 0; i < m_row->count(); ++i) {
-            if (auto *tile = dynamic_cast<HeroButton *>(m_row->itemAt(i)->widget())) {
-                if (!tiles.isEmpty()) normalWidth += m_row->spacing();
-                tiles.append(tile);
-                normalWidth += tile->stripWidth(false);
-            }
-        }
-        qsizetype normalCount = tiles.size();
-        // 默认三张沿用原版式。更多卡片按优先顺序保留完整样式。
-        while (tiles.size() > 3 && normalCount > 0 && normalWidth > width()) {
-            const auto *tile = tiles.at(--normalCount);
-            normalWidth -= tile->stripWidth(false) - tile->stripWidth(true);
-        }
-        for (qsizetype i = 0; i < tiles.size(); ++i) tiles.at(i)->setStripCompact(i >= normalCount);
-        const QSize hint = m_content->sizeHint();
-        const int width = qMax(hint.width(), 0);
-        const int height = qMax(hint.height(), this->height());
-        if (m_content->geometry() != QRect(0, 0, width, height)) {
-            m_content->setGeometry(0, 0, width, height);
-        }
-        syncFade();
-    }
     void syncFade() {
         const bool overflow = m_content->width() > width() && width() > 160;
         auto *effect = qobject_cast<QGraphicsOpacityEffect *>(graphicsEffect());
@@ -970,6 +966,28 @@ const MainWindowUI::ThemeImageRow &MainWindowUI::getThemeImageRow(int index) con
 
 
 
+
+int MainWindowUI::versionTreeTrailWidth() {
+    // 行尾文字：「展开 / 收起」（版本树、实例分组头各一份译文，内容一致）与悬停动词「安装 / 下载」。
+    const QFont font = Theme::textFont(QApplication::font(), Theme::TextRole::Caption);
+    const QStringList words{QCoreApplication::translate("VersionTreeDelegate", "收起"),
+                            QCoreApplication::translate("VersionTreeDelegate", "展开"),
+                            QCoreApplication::translate("VersionTreeDelegate", "安装"),
+                            QCoreApplication::translate("MainWindowUI", "下载")};
+    static QString cachedKey;
+    static int cachedWidth = 28;
+    const QString key = words.join(QLatin1Char('|')) + QString::number(font.pixelSize());
+    if (key != cachedKey) {
+        const QFontMetrics metrics(font);
+        int widest = 0;
+        for (const QString &word : words) {
+            widest = qMax(widest, metrics.horizontalAdvance(word));
+        }
+        cachedWidth = qBound(28, widest + 2, 96);
+        cachedKey = key;
+    }
+    return cachedWidth;
+}
 
 QString MainWindowUI::runningDurationText(qint64 startedAtMs, qint64 nowMs) {
     // 负数（时钟被往回调过、或者 startedAtMs 是个没写过的 0）当"刚开始"：这一行是个说明，
@@ -1928,19 +1946,10 @@ QWidget *MainWindowUI::setupInstancePage() {
         instanceFilterRow->setObjectName(instanceFilterRowName());
         {
             auto *row = new QHBoxLayout(instanceFilterRow);
-            row->setContentsMargins(0, 0, 0, 0);
+            row->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             row->setSpacing(kFilterRowSpacing);
-            instanceSearchEdit = new QLineEdit(instanceFilterRow);
-            instanceSearchEdit->setObjectName(instanceSearchName());
-            instanceSearchEdit->setPlaceholderText(instanceSearchPlaceholder());
-            addSearchIcon(instanceSearchEdit);
-            // 一个 ✕（一行一次清干净）。**不加**"清空搜索"那颗独立按钮：要的是
-            // "清空搜索恢复原展开状态"，而那一格自己就带着这个动作，再摆一颗是同一件事
-            // 说两遍。
-            instanceSearchEdit->setClearButtonEnabled(true);
-            instanceSearchEdit->setFixedWidth(280);  // 设计稿：搜索框靠右、定宽，chip 在左
-            instanceSearchEdit->setFixedHeight(Theme::chipHeight());
-            instanceSearchEdit->setProperty("wtfmlChipHeight", true);
+            instanceSearchEdit = makeListFilterSearch(instanceFilterRow, instanceSearchName(),
+                                                        instanceSearchPlaceholder());
 
             // 四颗 chip **全都建着**（和下载页左栏那六个分类、文件页那四颗筛子同一套做法）：
             // 会变的是"露不露"和"亮不亮"，不是"有没有这一颗"—— 建/不建会让"这一页该有什么"
@@ -1968,7 +1977,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         QWidget::setTabOrder(importModpackButton, groupInstanceButton);
         QWidget::setTabOrder(instanceFilterButtons.last(), instanceSearchEdit);
 
-        // 「没有符合筛选条件的实例」那一行：摆在这儿（筛选行下面、树上面）而不是树的
+        // 「无符合筛选条件的实例」那一行：摆在这儿（筛选行下面、树上面）而不是树的
         // 下边 —— 筛空了的时候树是空的，那句话直接跟着筛选行读下来才对得上"是上面那些
         // 条件把它滤没的"。平时收着（`setVisible(false)`，连位置都不占）。
         instanceNoMatchLabel = new QLabel(instanceNoMatchText(), clientPage);
@@ -1980,6 +1989,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         // sizeHint 是"整句排成一行"的宽度）。
         instanceNoMatchLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         instanceNoMatchLabel->setVisible(false);
+        instanceNoMatchLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         clientLayout->addWidget(instanceNoMatchLabel);
         // 空文件夹那一句：同一个位置、同一档次要色，只是说的是另一件事（见 instanceEmptyText()）。
         // 设计稿 manage-empty：插画（不画虚线圈）+ 大标题 + 一句引导 + 一颗主操作，整块居中；
@@ -1988,7 +1998,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         emptyState->setObjectName(instanceEmptyStateName());
         emptyState->setVisible(false);
         auto *emptyLayout = new QVBoxLayout(emptyState);
-        emptyLayout->setContentsMargins(0, 0, 0, 40);
+        emptyLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 40);
         emptyLayout->setSpacing(10);
         emptyLayout->addStretch(1);
         auto *emptyArt = new QLabel(emptyState);
@@ -2076,6 +2086,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         // 展开/折叠动画：组行那一按，子条目是**滑**出来的。交给 Qt 自己
         // （`QTreeView::setAnimated`），规矩见 ui/Animations.hpp。
         Anim::animateExpansion(instanceList);
+        reserveTreeScrollGap(instanceList);
         clientLayout->addWidget(instanceList, 1);
 
         // ---------- 顶部模式切换 + 服务端那一页 ----------
@@ -2140,6 +2151,32 @@ QWidget *MainWindowUI::setupInstancePage() {
         serverLayout->setContentsMargins(0, 0, 0, 0);
         serverLayout->setSpacing(kFilterRowSpacing);
 
+        auto *serverFilterRow = new QWidget(serverPage);
+        serverFilterRow->setObjectName(serverFilterRowName());
+        auto *serverFilters = new QHBoxLayout(serverFilterRow);
+        serverFilters->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+        serverFilters->setSpacing(kFilterRowSpacing);
+        const QStringList serverFilterTexts{
+            instanceFilterText(InstanceFilterButton::Vanilla),
+            QCoreApplication::translate("MainWindowUI", "插件"),
+            instanceFilterText(InstanceFilterButton::Modded),
+            QCoreApplication::translate("MainWindowUI", "运行中"),
+        };
+        for (int i = 0; i < serverFilterTexts.size(); ++i) {
+            const auto which = static_cast<ServerFilterButton>(i);
+            auto *chip = new QPushButton(serverFilterTexts.at(i), serverFilterRow);
+            chip->setObjectName(serverFilterButtonName(which));
+            chip->setCheckable(true);
+            Theme::markChipButton(chip);
+            serverFilterButtons.append(chip);
+            serverFilters->addWidget(chip);
+        }
+        serverFilters->addStretch(1);
+        serverSearchEdit = makeListFilterSearch(serverFilterRow, serverSearchName(),
+            QCoreApplication::translate("MainWindowUI", "搜索服务端名称、版本号或类型"));
+        serverFilters->addWidget(serverSearchEdit);
+        serverLayout->addWidget(serverFilterRow);
+
         serverEmptyLabel = new QLabel(serverEmptyText(), serverPage);
         serverEmptyLabel->setObjectName(serverEmptyLabelName());
         markTextRole(serverEmptyLabel, Theme::secondaryTextRoleValue());
@@ -2147,6 +2184,7 @@ QWidget *MainWindowUI::setupInstancePage() {
         serverEmptyLabel->setWordWrap(true);
         serverEmptyLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         serverEmptyLabel->setVisible(false);
+        serverEmptyLabel->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         serverLayout->addWidget(serverEmptyLabel);
 
         serverList = new QTreeWidget(serverPage);
@@ -2171,7 +2209,8 @@ QWidget *MainWindowUI::setupInstancePage() {
         newServerButton->setObjectName(newServerButtonName());
         // 造一个新东西出来 = 这一页的主操作，走主题色那一档（和左栏「添加文件夹…」同一档）。
         Theme::markButton(newServerButton, Theme::ButtonKind::Accent);
-        serverLayout->addWidget(newServerButton);
+        Theme::addScrollGutterAligned(serverLayout, newServerButton);
+        reserveTreeScrollGap(serverList);
 
         instanceModeStack->addWidget(serverPage);  // 第 1 页 = 服务端
 
@@ -2238,6 +2277,27 @@ void MainWindowUI::setPresetSubtitle(const QString &text) {
     showInstanceFolderText();
 }
 
+void MainWindowUI::setPresetDetailVisible(bool visible) {
+    presetDetailVisible = visible;
+    if (!instanceModeStack) return;
+    auto *page = tabWidget->widget(instancesTabIndex());
+    if (!page) return;
+    const bool detail = instanceMode == InstanceMode::Preset && visible;
+    if (auto *header = page->findChild<QWidget *>(pageHeaderName(QStringLiteral("instance"))))
+        header->setVisible(!detail);
+    if (auto *modes = page->findChild<QWidget *>(instanceModeRowName()))
+        modes->setVisible(!detail);
+
+    // 只收放上边距，左右仍是整页那一档。
+    auto *workspace = instanceModeStack->parentWidget()->layout();
+    QMargins margins = workspace->contentsMargins();
+    margins.setTop(detail ? 0 : kSurfacePadding);
+    workspace->setContentsMargins(margins);
+    margins = page->layout()->contentsMargins();
+    margins.setTop(detail ? 0 : kPageMargin);
+    page->layout()->setContentsMargins(margins);
+}
+
 void MainWindowUI::setServerFormIntro(const QString &text) {
     if (serverFormIntroLabel != nullptr) {
         serverFormIntroLabel->setText(text);
@@ -2267,6 +2327,7 @@ void MainWindowUI::setInstanceMode(InstanceMode mode) {
     // 导入整合包只在客户端 / 服务端标签露面，预设标签收起。
     if (importModpackButton) importModpackButton->setVisible(mode != InstanceMode::Preset);
     instanceMode = mode;
+    setPresetDetailVisible(presetDetailVisible);
     // 页头路径行三个标签都有：换档只是换一份底稿。
     showInstanceFolderText();
     for (int i = 0; i < instanceModeButtons.size(); ++i) {
@@ -2290,7 +2351,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
     };
     // ---------- 左下启动区（设计稿 r2 home.html .launch）----------
     // 「当前实例」眉题 + 实例名（手写 40）+ 元信息一行，三样合成一块可点的面（点开实例切换弹层）；
-    // 下面「启动游戏」+ 实例设置。一个实例都没有时：「还没有实例」+「下载游戏」。
+    // 下面「启动游戏」+ 实例设置。一个实例都没有时：「暂无实例」+「下载游戏」。
     if (homeQuickCurrentSection != nullptr && homeQuickCurrentRow != nullptr) {
         closeHomeInstancePicker();  // 它贴着的那一块马上要重建
         if (m_launchRow != nullptr) {
@@ -2321,6 +2382,8 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
                 block = picker;
             }
             block->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+            // 实例切换弹层盖在这块上（左右各多 6）：长名在这里收省略号，右边不从弹层下露出来（#194）。
+            block->setMaximumWidth(kHomeInstancePickerWidth - 12);
             auto *blockColumn = new QVBoxLayout(block);
             // 左边只留 kHomeHeroInset：文字和上面的大标题对齐，悬停底往左多出这一截（样张是 14）。
             blockColumn->setContentsMargins(kHomeHeroInset, 6, 14, 10);
@@ -2340,9 +2403,9 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             }
             auto *name = new ElidedLabel(block);
             name->setObjectName(QStringLiteral("homeCurrentName"));
-            name->setText(item.empty ? QCoreApplication::translate("MainWindowUI", "还没有实例") : item.name);
+            name->setText(item.empty ? QCoreApplication::translate("MainWindowUI", "暂无实例") : item.name);
             name->setMinimumWidth(1);
-            // 零实例：「还没有实例」只是一句状态，用普通字阶（16），大标题才是这一屏唯一的手写大字。
+            // 零实例：「暂无实例」只是一句状态，用普通字阶（16），大标题才是这一屏唯一的手写大字。
             name->setMinimumHeight(item.empty ? 28 : 52);
             if (item.empty) {
                 name->setFont(Theme::textFont(name->font(), Theme::TextRole::Heading));
@@ -2443,15 +2506,14 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             Theme::follow(launch, applyGlow);
             Theme::follow(launch, [this]() { syncHomeLaunchButton(); });
             QObject::connect(launch, &QPushButton::clicked, launch, [this, launch, key = item.key]() {
-                // 动作看按钮此刻是哪一档（syncHomeLaunchButton 写在属性里）：启动 / 停止 / 下载 / 看进度。
+                // 动作看按钮此刻是哪一档（syncHomeLaunchButton 写在属性里）：启动 / 下载 / 看进度。
                 const QString mode = launch->property("wtfmlLaunchMode").toString();
                 if (mode == QStringLiteral("download")) {
                     if (tabWidget != nullptr) tabWidget->setCurrentIndex(downloadTabIndex());
                 } else if (mode == QStringLiteral("installing")) {
                     toggleActivityPopover();
                 } else if (m_homeQuickActionHandler) {
-                    m_homeQuickActionHandler(key, mode == QStringLiteral("stop") ? HomeQuickAction::Stop
-                                                                               : HomeQuickAction::Launch);
+                    m_homeQuickActionHandler(key, HomeQuickAction::Launch);
                 }
             });
             actions->addWidget(launch);
@@ -2484,7 +2546,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
     }
 
     // ---------- 实例带（设计稿 .strip .card）----------
-    // 196 宽，封面 48 + 名字 / 版本两行；平时无底，悬停（或键盘焦点）铺一层玻璃底并在右边出一颗
+    // 封面 48 + 名字 / 版本两行；平时无底，悬停（或键盘焦点）铺一层玻璃底并在右边出一颗
     // 播放钮。点卡片 = 设为当前实例；点播放钮 = 直接启动它。实例带不摆空卡。
     const auto rebuildRow = [this, &clearRow](QHBoxLayout *row, const QList<HomeQuickItem> &items) {
         if (row == nullptr) return;
@@ -2496,8 +2558,7 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             card->setAccessibleName(item.name);
             // QPushButton 的全局 QSS 也声明了 min-height；只写 setMinimumHeight() 会在 polish
             // 后被它压回普通按钮高度。属性选择器负责复位 QSS，这里再用布局尺寸表达卡片的
-            // 高度。宽度**跟着名字走**（下面按内容量出来，196 下限、320 上限），尺寸策略是
-            // Fixed —— 这一排**不把剩下的宽度分给卡片**，右边空着就空着。
+            // 高度。卡片宽度由 HomeStripRow 统一分配。
             card->setProperty("wtfmlQuickCard", true);
             card->setProperty("wtfmlQuickCardSize", QStringLiteral("normal"));
             card->setFixedHeight(kHomeTileHeight);
@@ -2562,7 +2623,6 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             QFont subFont = sub->font();
             subFont.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
             sub->setFont(subFont);
-            // 和名字一样按自己宽度排：卡片宽度取名字行与版本行里较宽的一行，放不下再收省略号。
             sub->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
             sub->setMinimumWidth(1);
             sub->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -2593,17 +2653,15 @@ void MainWindowUI::setHomeQuickRows(const QList<HomeQuickItem> &current,
             QObject::connect(card, &QPushButton::clicked, card, [this, key = item.key]() {
                 if (m_homeQuickActionHandler) m_homeQuickActionHandler(key, HomeQuickAction::Select);
             });
-            // 宽度按**内容**量：封面 + 名字（+「当前」）+ 播放钮。播放钮平时收着（悬停才露），
-            // 收着时也留那一格（retainSizeWhenHidden），名字的可用宽度才不随悬停 / 按下 / 焦点变。
-            // （以前手动加 `play->sizeHint().width()`：QPushButton 按图标算的是 17，它实际钉死
-            // 30 宽，每次少算 13，名字刚好放下的卡片一悬停就收成省略号 —— issue #41。）
+            // 紧凑态仍给固定尺寸的封面与播放钮留足空间。
             const int compactWidth = content->contentsMargins().left() + content->contentsMargins().right()
                                      + icon->width() + content->spacing() + play->width();
-            card->setStripWidths(identityWidget,
-                qBound(kHomeTileWidth, content->sizeHint().width(), kHomeTileMaxWidth), compactWidth);
+            card->configureStripTile(identityWidget, compactWidth);
             card->setToolTip(subtitle.isEmpty() ? item.name : item.name + QLatin1Char('\n') + subtitle);
             row->addWidget(card);
         }
+        // row → 内容控件 → HomeStripRow。
+        static_cast<HomeStripRow *>(row->parentWidget()->parentWidget())->relayout();
     };
     rebuildRow(homeFavoriteRow, favorites);
     rebuildRow(homeQuickRecentRow, recent);
@@ -2750,16 +2808,16 @@ void MainWindowUI::syncHomeLaunchButton() {
                               ? nullptr
                               : homeQuickCurrentSection->findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
     if (launch == nullptr) return;
-    // 主按钮只做动作：有实例 = 启动 / 停止；没实例 = 下载游戏，正在装 = 安装中（点开看进度）。
+    // 主按钮只做动作：有实例 = 始终启动（多开也点它，停止走底栏运行面板）；没实例 = 下载游戏，正在装 = 安装中（点开看进度）。
     const bool empty = launch->property("wtfmlHomeEmpty").toBool();
     const BottomBarTaskSummary &task = m_lastTaskSummary;
     const bool installing = empty && task.hasTask
                             && (task.state == TaskCenter::State::Running || task.state == TaskCenter::State::Queued);
     QString mode, text, icon;
     if (!empty) {
-        mode = m_homeLaunchRunning ? QStringLiteral("stop") : QStringLiteral("launch");
-        text = m_homeLaunchRunning ? QCoreApplication::translate("MainWindowUI", "停止游戏") : QCoreApplication::translate("MainWindowUI", "启动游戏");
-        icon = m_homeLaunchRunning ? QStringLiteral("power") : QStringLiteral("play");
+        mode = QStringLiteral("launch");
+        text = QCoreApplication::translate("MainWindowUI", "启动游戏");
+        icon = QStringLiteral("play");
     } else if (installing) {
         mode = QStringLiteral("installing");
         text = task.percent >= 0 ? QCoreApplication::translate("MainWindowUI", "安装中 %1%").arg(task.percent) : QCoreApplication::translate("MainWindowUI", "安装中");

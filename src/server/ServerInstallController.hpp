@@ -47,6 +47,7 @@
 #include <functional>
 
 #include "download/ServerInstall.hpp"
+#include "manage/VersionManager.hpp"
 
 class DownloadManager;
 class QNetworkReply;
@@ -109,9 +110,12 @@ public:
      * @param request 用户在「新建服务端…」那一页上填的东西。
      * @param javaPath 跑安装器用哪个 java（那一档不跑安装器时用不上）。空 = 那一档要跑安装器
      * 但没给 java ⇒ 直接失败，措辞见 `javaMissingMessage()`。
+     * @param instanceFiles 随服务端一起下进 `<服务端>/mods/` 的附带文件（如 Fabric API，#167），
+     * 和计划里那几个文件同一批下；`dir` 不看，落点一律按服务端目录拼。
      */
     void start(const ServerInstall::Request &request, const QString &serverId,
-               const QString &javaPath, const ServerInstall::Plan *resolved = nullptr);
+               const QString &javaPath, const ServerInstall::Plan *resolved = nullptr,
+               const QList<VersionManager::ResourceFile> &instanceFiles = {});
 
     /// 用户按了「取消」。
     void cancel();
@@ -141,6 +145,8 @@ private:
     /// `reply` 空 = 这一发没有回复（排队到点 / 被掐 / 管理器先没），`jobError` 是那句原因。
     void onVersionManifest(QNetworkReply *reply, const QString &jobError);
 
+    /// 任务中心那几步：`ServerInstallRun::stepNames()` 再在计划那几格下载后面接上附带文件。
+    QStringList stepNames() const;
     /// 第二段：按计划把文件都下下来。
     void beginDownloads();
     void onDownloadFinished(const QString &fileName, bool success, const QString &error);
@@ -180,6 +186,10 @@ private:
     int m_downloaded = 0;
     QString m_failedDownload;
     QString m_failedDownloadReason;
+    /// 失败的那个是附带文件时它的名称（失败文案用它；空 = 失败的是计划里的文件或没失败）。
+    QString m_failedInstanceTitle;
+    /// 随这一趟下进 `mods/` 的附带文件（见 `start()`）。
+    QList<VersionManager::ResourceFile> m_instanceFiles;
     /// 这一趟要下的那几个文件叫什么。下载器是**共用**的，别人下的文件也会从
     /// `downloadFinished()` 那儿过 —— 认名字才不会把别人的收尾算成自己的。
     QSet<QString> m_downloadNames;

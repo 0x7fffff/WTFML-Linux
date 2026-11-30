@@ -83,24 +83,29 @@ bool versionMatches(const ResourceCatalog::VersionEntry &version, const QString 
     return true;
 }
 
-/// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。
+/// 从列表里挑第一版「上下文对得上、而且真有文件可下」的。@p lockedId 非空时只认那一版。
 bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
-                   const QString &gameVersion, const QString &loader,
+                   const QString &gameVersion, const QString &loader, const QString &lockedId,
                    ResourceCatalog::VersionEntry *out, QString *why) {
     if (versions.isEmpty()) {
-        *why = QCoreApplication::translate("Presets", "平台没有给出任何可用的版本。");
+        *why = QCoreApplication::translate("Presets", "平台未提供可用版本。");
         return false;
     }
     bool sawMatch = false;
+    bool sawLocked = false;
     QString fileWhy;
     for (const ResourceCatalog::VersionEntry &version : versions) {
+        if (!lockedId.isEmpty()) {
+            if (version.id != lockedId) continue;
+            sawLocked = true;
+        }
         if (!versionMatches(version, gameVersion, loader)) {
             continue;
         }
         sawMatch = true;
         const ResourceCatalog::FileEntry *file = version.primaryFile();
         if (file == nullptr) {
-            fileWhy = QCoreApplication::translate("Presets", "这一版没有可下载的文件。");
+            fileWhy = QCoreApplication::translate("Presets", "此版本无可下载的文件。");
             continue;
         }
         if (!file->unavailableNote.trimmed().isEmpty()) {
@@ -108,19 +113,21 @@ bool chooseVersion(const QList<ResourceCatalog::VersionEntry> &versions,
             continue;
         }
         if (file->url.trimmed().isEmpty()) {
-            fileWhy = QCoreApplication::translate("Presets", "这一版的文件没有下载地址。");
+            fileWhy = QCoreApplication::translate("Presets", "此版本的文件无下载地址。");
             continue;
         }
         *out = version;
         return true;
     }
-    if (sawMatch && !fileWhy.isEmpty()) {
+    if (!lockedId.isEmpty() && !sawLocked) {
+        *why = QCoreApplication::translate("Presets", "版本列表中没有指定的发行版（%1）。").arg(lockedId);
+    } else if (sawMatch && !fileWhy.isEmpty()) {
         *why = fileWhy;
     } else {
         const QString context = contextText(gameVersion, loader);
         *why = context.isEmpty()
-                   ? QCoreApplication::translate("Presets", "版本列表里没有能装进这个实例的发行版。")
-                   : QCoreApplication::translate("Presets", "版本列表里没有匹配「%1」的发行版。").arg(context);
+                   ? QCoreApplication::translate("Presets", "版本列表中无兼容此实例的发行版。")
+                   : QCoreApplication::translate("Presets", "版本列表中无匹配「%1」的发行版。").arg(context);
     }
     return false;
 }
@@ -212,7 +219,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
                 cut.required = depRef.required;
                 cut.fromDependency = true;
                 cut.status = ModInstallStatus::Unknown;
-                cut.problem = QCoreApplication::translate("Presets", "前置链超过 %1 层，没有继续往下展开。").arg(request.maxDependencyDepth);
+                cut.problem = QCoreApplication::translate("Presets", "前置链超过 %1 层，未继续展开。").arg(request.maxDependencyDepth);
                 plan.rows.append(cut);
                 continue;
             }
@@ -293,7 +300,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         if (input->queryFailed) {
             row.status = ModInstallStatus::Unknown;
             row.problem = input->queryProblem.trimmed().isEmpty()
-                              ? QCoreApplication::translate("Presets", "问平台没成（网络或接口没有回答）。")
+                              ? QCoreApplication::translate("Presets", "平台查询失败（网络或接口无响应）。")
                               : input->queryProblem.trimmed();
             plan.rows.append(row);
             return;
@@ -303,7 +310,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         const QString loader = effectiveLoader(request, reference);
         ResourceCatalog::VersionEntry chosen;
         QString why;
-        if (!chooseVersion(input->versions, gameVersion, loader, &chosen, &why)) {
+        if (!chooseVersion(input->versions, gameVersion, loader, reference.versionId, &chosen, &why)) {
             // ---------- 缺失：先看有没有用户确认过的替代 ----------
             const QList<ModReference> alternatives = request.alternativesByKey.value(key);
             ModReference confirmed;
@@ -409,7 +416,7 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             row.problem = QCoreApplication::translate("Presets", "此版本与「%1」不兼容，未加入安装计划。")
                               .arg(otherTitle);
             plan.conflicts.append(
-                QCoreApplication::translate("Presets", "「%1」和「%2」不能一起装。").arg(row.title, otherTitle));
+                QCoreApplication::translate("Presets", "「%1」与「%2」不能同时安装。").arg(row.title, otherTitle));
             break;
         }
     }
@@ -486,6 +493,19 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
             if (!installed.isEmpty()) plan.conflicts.append(row.problem);
             break;
         }
+    }
+
+    for (auto &row : plan.rows) {
+        if (row.isFailure()) continue;
+        if (request.ambiguousInstalledKeys.contains(row.key)) {
+            row.problem = QCoreApplication::translate("PresetModInstaller", "已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。");
+        } else if (request.requireInstalledDependencyMetadata &&
+                   row.status == ModInstallStatus::AlreadyInstalled && !row.version.dependencyMetadataKnown) {
+            row.problem = QCoreApplication::translate("PresetModInstaller", "已安装发行版的依赖身份尚未确认，不能当作前置已满足。");
+        } else {
+            continue;
+        }
+        row.status = ModInstallStatus::Unknown;
     }
 
     // A dependency failure belongs to every parent that needs it, including
@@ -605,7 +625,7 @@ DownloadVerification verifyDownloadedFile(const QString &path, qint64 expectedSi
     while (!file.atEnd()) {
         const QByteArray chunk = file.read(1 << 16);
         if (chunk.isEmpty() && file.error() != QFileDevice::NoError) {
-            out.problem = QCoreApplication::translate("Presets", "读「%1」读到一半出错了：%2").arg(path, file.errorString());
+            out.problem = QCoreApplication::translate("Presets", "读取「%1」中断：%2").arg(path, file.errorString());
             return out;
         }
         total += chunk.size();
@@ -645,7 +665,7 @@ QString modInstallStatusText(ModInstallStatus status) {
     case ModInstallStatus::Download:
         return QCoreApplication::translate("Presets", "下载");
     case ModInstallStatus::AlreadyInstalled:
-        return QCoreApplication::translate("Presets", "已经在实例里");
+        return QCoreApplication::translate("Presets", "已在实例中");
     case ModInstallStatus::Missing:
         return QCoreApplication::translate("Presets", "缺失");
     case ModInstallStatus::Unknown:
@@ -655,7 +675,7 @@ QString modInstallStatusText(ModInstallStatus status) {
     case ModInstallStatus::AlternativeNeedsConfirm:
         return QCoreApplication::translate("Presets", "待确认的替代项目");
     case ModInstallStatus::Blocked:
-        return QCoreApplication::translate("Presets", "做不了");
+        return QCoreApplication::translate("Presets", "无法完成");
     }
     return QString();
 }
@@ -666,7 +686,7 @@ QString modInstallSummaryText(const ModInstallPlan &plan) {
         parts.append(QCoreApplication::translate("Presets", "下载 %1 个").arg(plan.download));
     }
     if (plan.alreadyInstalled > 0) {
-        parts.append(QCoreApplication::translate("Presets", "已经在实例里 %1 个").arg(plan.alreadyInstalled));
+        parts.append(QCoreApplication::translate("Presets", "已在实例中 %1 个").arg(plan.alreadyInstalled));
     }
     if (plan.missing > 0) {
         parts.append(QCoreApplication::translate("Presets", "缺失 %1 个").arg(plan.missing));
@@ -681,14 +701,14 @@ QString modInstallSummaryText(const ModInstallPlan &plan) {
         parts.append(QCoreApplication::translate("Presets", "有 %1 个替代项目待确认").arg(plan.needsConfirm));
     }
     if (plan.blocked > 0) {
-        parts.append(QCoreApplication::translate("Presets", "做不了 %1 个").arg(plan.blocked));
+        parts.append(QCoreApplication::translate("Presets", "无法完成 %1 个").arg(plan.blocked));
     }
     const int required = plan.requiredFailures();
     if (required > 0) {
         parts.append(QCoreApplication::translate("Presets", "其中必要项失败 %1 个").arg(required));
     }
     if (parts.isEmpty()) {
-        return QCoreApplication::translate("Presets", "没有要动的东西。");
+        return QCoreApplication::translate("Presets", "无待处理内容。");
     }
     return parts.join(QCoreApplication::translate("Presets", "，")) + QCoreApplication::translate("Presets", "。");
 }

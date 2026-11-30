@@ -59,6 +59,7 @@
 
 class QComboBox;
 class QLabel;
+class QPixmap;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -69,13 +70,15 @@ class QStackedWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
+class QFormLayout;
+class WorldSettingsPage;
 class ToggleSwitch;
 
 class ServerSettingsPage : public QDialog {
     Q_OBJECT
 
 public:
-    /// 左栏那六页（**顺序就是左栏那一列的顺序**）。
+    /// 内容栈的页号。左栏顺序和分组独立于内容栈。
     enum class Section {
         Common = 0,  ///< 常用设置（表单）
         RawText,     ///< 原始文本（整份 `server.properties`）
@@ -83,7 +86,41 @@ public:
         Backups,     ///< 世界备份
         Players,     ///< 玩家名单（白名单 / 管理员 / 封禁两个）
         Check,       ///< 体检
+        Overview,
+        Launch,
+        Logs,
+        Migration,
+        Upgrade,
+        Count,
     };
+
+    struct LaunchSettings {
+        QString javaPath;
+        int memoryMb = 0;
+        QString jvmArguments;
+        bool operator==(const LaunchSettings &) const = default;
+    };
+
+    /// 页眉身份：和实例设置同一套图标 + 名称 + 一行元信息。
+    void setServerIdentity(const QString &name, const QPixmap &icon, const QString &meta);
+    void setOverview(const QList<QPair<QString, QString>> &facts);
+    void setRunButtons(bool running, bool stopping);
+    void setLaunchSettings(const LaunchSettings &settings);
+    LaunchSettings launchSettings() const;
+    bool launchSettingsChanged() const { return launchSettings() != m_savedLaunch; }
+    void setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
+                   const QString &pending = QString());
+    QString selectedWorld() const;
+    void selectWorld(const QString &name);
+    WorldSettingsPage *worldEditor() const { return m_worldEditor; }
+    void setContentCapabilities(bool mods, bool plugins);
+    void setLogText(const QString &text);
+    QString upgradeVersion() const;
+    QString upgradeLoader() const;
+    QString upgradeInstaller() const;
+    QString upgradeBuild() const;
+    void setUpgradeFields(const QString &version, const QString &loader, const QString &installer,
+                          const QString &build, bool available);
 
     /// 一格表单摆成什么控件（和 `ServerPropertiesForm::Kind` 一一对应；**翻译在
     /// `MainWindow` 那一段**，这一层只认自己的这个枚举）。
@@ -92,6 +129,7 @@ public:
         Number,  ///< 数字框（`min`~`max`）
         Switch,  ///< 拨动开关
         Choice,  ///< 下拉框（`choiceTokens` / `choiceNames` 按下标对齐）
+        Multiline,
     };
 
     /// 表单里的一行（**全是显示用的字符串 + 值域**，由翻译点算好）。
@@ -109,6 +147,8 @@ public:
         bool preview = false;
         /// 这一行旁边要不要摆「选择本地 zip…」（目前只有 `resource-pack-sha1`）。
         bool zipPick = false;
+        bool extra = false;
+        bool secret = false;
     };
 
     /// 表单上的一项值（**顺序跟着字段表走**；`ui/` 自己的类型，见文件头那条界线）。
@@ -217,6 +257,7 @@ public:
     QString selectedBackup() const;
     /// 备份那一段顶上那句说明（世界在哪儿、备份落在哪儿 —— 由翻译点拼好）。
     void setBackupNote(const QString &text);
+    void setSplitWorldBackup(bool split);
 
     // ---------- ⑤ 玩家名单 ----------
     // / 现在选中哪一份名单（下标 = `ServerPlayers::List`，也是下拉框的下标）。
@@ -262,8 +303,20 @@ signals:
      * 接它的那一头要**便宜**：敲一个字就发一次。
      */
     void edited();
+    void serverNameChanged(const QString &name);
+    void serverIconChangeRequested();
     void saveRequested();
     void startRequested();
+    void stopRequested();
+    void consoleRequested();
+    void openDirectoryRequested();
+    void launchSaveRequested();
+    void worldChanged();
+    void activateWorldRequested();
+    void refreshLogRequested();
+    void migrationRequested();
+    void migrationImportRequested();
+    void upgradeRequested();
     void revertRequested();
     void backupNowRequested();
     void restoreBackupRequested(const QString &zipPath);
@@ -310,19 +363,55 @@ private:
     void refreshPlayerActions();
     /// 内容那一页那几颗按钮的灰亮（没选 / 只读 ⇒ 点不动；「打开文件夹」「刷新」一直能按）。
     void refreshContentActions();
+    void refreshSectionActions();
     QWidget *fieldEditor(const QString &key) const;
     QTreeWidgetItem *backupItemAt(int row) const;
 
     // ---------- 控件 ----------
     QLabel *m_titleLabel = nullptr;
     QLabel *m_statusLabel = nullptr;
+    QLabel *m_headerIcon = nullptr;
+    QLabel *m_headerMeta = nullptr;
+    QLabel *m_overviewIcon = nullptr;
+    QLineEdit *m_overviewNameEdit = nullptr;
+    QPushButton *m_overviewIconButton = nullptr;
     QTreeWidget *m_sectionList = nullptr;
     QStackedWidget *m_stack = nullptr;
+    QHash<int, QTreeWidgetItem *> m_sections;
+    QHash<int, QTreeWidgetItem *> m_contentSections;
+    QFormLayout *m_overviewFacts = nullptr;
+    QPushButton *m_consoleButton = nullptr;
+    QLineEdit *m_launchJava = nullptr;
+    QPushButton *m_launchBrowse = nullptr;
+    QSpinBox *m_launchMemory = nullptr;
+    QLineEdit *m_launchJvm = nullptr;
+    QPushButton *m_launchSave = nullptr;
+    LaunchSettings m_savedLaunch;
+    QComboBox *m_worldSelector = nullptr;
+    WorldSettingsPage *m_worldEditor = nullptr;
+    bool m_splitWorldBackup = false;
+    QPushButton *m_activateWorld = nullptr;
+    QString m_startupWorld;
+    QComboBox *m_playerSelector = nullptr;
+    QPlainTextEdit *m_log = nullptr;
+    QPushButton *m_migration = nullptr;
+    QPushButton *m_migrationImport = nullptr;
+    QLineEdit *m_upgradeVersion = nullptr;
+    QLineEdit *m_upgradeLoader = nullptr;
+    QLineEdit *m_upgradeInstaller = nullptr;
+    QLineEdit *m_upgradeBuild = nullptr;
+    QPushButton *m_upgrade = nullptr;
+    bool m_upgradeAvailable = false;
+    bool m_running = false;
+    bool m_stopping = false;
 
     QScrollArea *m_formScroll = nullptr;
     QWidget *m_formBody = nullptr;
     /// 表单那一竖排（弹簧在**收尾**，新加的行走它前面 —— 同实例设置那条规矩）。
     QVBoxLayout *m_formLayout = nullptr;
+
+    /// 表单名字列的宽（`setFields()` 按最长名字实测，见 .cpp）。
+    int m_fieldLabelWidth = 132;
 
     /// 「服务器简介」那一格下面那块"游戏里长什么样"（`FieldView::preview` 为真的那一行才有；
     /// 现在只有 `motd` 一行是那样）。**颜色与字形全照 `§` 码来**，见 `MotdText`。

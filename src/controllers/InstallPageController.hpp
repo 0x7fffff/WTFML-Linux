@@ -29,6 +29,9 @@
 #pragma once
 
 #include "download/LoaderMeta.hpp"
+#include "download/ResourceCatalog.hpp"
+#include "manage/VersionManager.hpp"
+#include "tasks/TaskId.hpp"
 #include "PresetController.hpp"
 
 #include <QHash>
@@ -47,7 +50,7 @@ public:
 
     /// 进安装页：@param gameVersion 树上点中的那个原版号（这一份要基于它装）。
     ///
-    /// 每次进都**回到「不装（纯原版）」**、清空钉住的版本号 —— 上一个实例选的加载器跟
+    /// 每次进都**回到「不安装（纯原版）」**、清空钉住的版本号 —— 上一个实例选的加载器跟
     /// 这一个没关系。名称框里那份"用户改过没有"也一起清（默认名重新跟着加载器走）。
     /// 用户已经挑好的**预设**不在这里清（见文件头最后那段）。
     void openPage(const QString &gameVersion);
@@ -68,10 +71,16 @@ public:
     /// 两处调用：「安装」按钮（本层），和「实例更新」那一趟准备核心的时候
     /// （`InstanceUpdateFlow`）。**不放回 MainWindow**：参数里那个加载器下标就是这一页
     /// 那棵树的下标（`loaderKindFromIndex`），摆在别处只会多一处翻译。
+    /// 排到这一趟安装时执行（参数在点击时已定死）。
+    void startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion, int loaderIndex,
+                      const QString &pinned, const QString &installerJava,
+                      const QList<QPair<QString, bool>> &pending, const QMap<QString, QString> &fingerprints,
+                      const QString &gameRoot, bool existedAtClick,
+                      const QList<VersionManager::ResourceFile> &instanceFiles = {});
     bool pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
 
-    /// 选中某一条加载器（传「不装（纯原版）」那个下标 = 取消加载器）。
-    /// 走这一句的是**点一条版本号**（选中它爹那条加载器）和**点「不装」**那一条 ——
+    /// 选中某一条加载器（传「不安装（纯原版）」那个下标 = 取消加载器）。
+    /// 走这一句的是**点一条版本号**（选中它爹那条加载器）和**点「不安装」**那一条 ——
     /// 点一条加载器**不**选中它，那一下只展开/收起。**不发任何请求**：版本列表是进安装页
     /// 时一次性全问好的。
     void selectLoader(int loaderIndex);
@@ -101,7 +110,7 @@ public:
 
     /// 这一页现在对着哪个原版号（空串 = 没进过安装页）。
     const QString &gameVersion() const { return m_gameVersion; }
-    /// 现在选中的是哪一条加载器（`modLoaderOptionTexts()` 的下标；「不装」也是一个合法值）。
+    /// 现在选中的是哪一条加载器（`modLoaderOptionTexts()` 的下标；「不安装」也是一个合法值）。
     int selectedLoader() const { return m_selectedLoader; }
     /// 某条加载器钉住的那一格：一个具体版本号 / `@latest` / `@stable` / 空串（没挑过）。
     /// **别当成"一定是版本号"** —— 空串在数据层那边按稳定档算。
@@ -128,13 +137,41 @@ public:
     QList<QPair<QString, QString>> currentPresetSelections() const;
 
     /// 这份要装的实例默认叫什么（目录名的形状 `1.18.2-Forge_40.3.12`）。
+    /// Fabric API 选哪一版**不进**默认名。
     QString defaultInstanceName() const;
+
+    // ---------- 「Fabric API」那一行（#167）----------
+    //
+    // 进安装页时和加载器版本一起问（Modrinth，按游戏版本 + fabric 筛）；选中 Fabric 才露出来。
+    // 选择只有三种：自动（列表到了就取最新正式版）/ 用户钉的某一版 / 用户点 × 不装。
+
+    /// 列表现在是什么状态。
+    enum class FabricApiState { Fetching, Failed, Empty, Ready };
+    FabricApiState fabricApiState() const { return m_fabricApiState; }
+    /// 这一次装的话带哪一版（空指针 = 不带：没选 Fabric / 用户点了 × / 列表没到或没有）。
+    const ResourceCatalog::VersionEntry *fabricApiChoice() const;
+    /// `ResourceStore::versionsFinished` 的回复：只认这一页这一个游戏版本那把钥匙。
+    void onFabricApiVersionsFinished(const QString &requestKey,
+                                     const QList<ResourceCatalog::VersionEntry> &versions,
+                                     const QString &problem);
+    /// 点了那一行底下的一条版本（@p versionId 是 Modrinth 的版本 id）：钉住，重新选上。
+    void pinFabricApiVersion(const QString &versionId);
+    /// 点了那一行行尾的 ×：这一次不装 Fabric API。
+    void declineFabricApi();
 
 private:
     /// 那棵树里某一条加载器的条目；找不到回 nullptr。
     QTreeWidgetItem *loaderItem(int loaderIndex) const;
     /// 那棵树里「预设」那一行（`UserRole == installPresetRowRole()`）；找不到回 nullptr。
     QTreeWidgetItem *presetRowItem() const;
+    /// 那棵树里「Fabric API」那一行；找不到回 nullptr。
+    QTreeWidgetItem *fabricApiRowItem() const;
+    /// 进安装页时问 Fabric API 的版本列表（游戏版本没定就不问）。
+    void requestFabricApiVersions();
+    /// 把 `m_fabricApiVersions` 灌成那一行底下的子条目。
+    void fillFabricApiItems();
+    /// 回到「自动」（进页、取消 Fabric 时）。
+    void resetFabricApiChoice();
 
     MainWindow &m_owner;
     /// 这一页正对着哪个原版号（空串 = 没进过安装页）。
@@ -157,4 +194,12 @@ private:
     /// 只有点「确定选择」时才整张表重建 —— 取消、点「前往预设管理」都不动它。
     /// **不跟着翻页重置**：换一个版本再看一眼，不该让他已经挑好的那几类悄悄没了。
     QMap<QString, QString> m_presetChoices;
+
+    FabricApiState m_fabricApiState = FabricApiState::Fetching;
+    /// 这一页那份 Fabric API 列表（新的在前）。
+    QList<ResourceCatalog::VersionEntry> m_fabricApiVersions;
+    /// 用户钉的那一版（Modrinth 版本 id）；空 = 自动。
+    QString m_fabricApiPinned;
+    /// 用户点了 ×。
+    bool m_fabricApiDeclined = false;
 };

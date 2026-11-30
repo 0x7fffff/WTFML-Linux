@@ -140,6 +140,29 @@ void runAgentWorkflowTests() {
           "工作流：不在白名单的工具被拒");
     check(workflow.stage() == AgentWorkflowStage::Collect, "工作流：计划被拒时状态不变");
 
+    AgentWorkflow launchWorkflow;
+    launchWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+    check(launchWorkflow.submitPlan(
+              QStringLiteral("关模组后测试启动"),
+              {stepFor(QStringLiteral("mods.setEnabled"),
+                       QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                   {QStringLiteral("enabled"), false}}),
+               stepFor(QStringLiteral("instance.testLaunch"), {}, QStringLiteral("测试启动验证"),
+                       true)},
+              &problem),
+          "工作流：instance.testLaunch 可作为验证步", problem);
+    AgentWorkflow repairWorkflow;
+    repairWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+    check(repairWorkflow.submitPlan(
+              QStringLiteral("事务修复"),
+              {stepFor(QStringLiteral("repair.begin"),
+                       QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+               stepFor(QStringLiteral("repair.verify"),
+                       QJsonObject{{QStringLiteral("transactionId"), QStringLiteral("tx-test")}},
+                       QStringLiteral("事务验证"), true)},
+              &problem),
+          "工作流：repair.verify 可作为验证步", problem);
+
     check(!workflow.submitPlan(QStringLiteral("修一下"),
                                {stepFor(QStringLiteral("mods.setEnabled"),
                                         QJsonObject{{QStringLiteral("fileName"),
@@ -242,6 +265,13 @@ void runAgentWorkflowTests() {
     check(workflow.evidenceIds().contains(QStringLiteral("E9")), "工作流：执行结果进证据账");
     check(workflow.statusJson().value(QStringLiteral("executedSteps")).toInt() == 1,
           "工作流：执行步数推进");
+    Agent::ToolCall resubmitted = submit;
+    resubmitted.arguments.insert(QStringLiteral("goal"), QStringLiteral("复核冲突模组"));
+    const AgentToolResult repeated = composite.invoke(resubmitted);
+    check(repeated.status == AgentToolResult::Status::Ok &&
+              repeated.data.value(QStringLiteral("reusedRepeat")).toBool() &&
+              workflow.planApproved() && workflow.nextStepIndex() == 1 && fileEngine.calls == 1,
+          "#163 重复提交同一计划时保留已批准的进度");
 
     // ---------- 顺序闸：不能跳步 ----------
     gated = composite.invoke(callFor(QStringLiteral("mods.setEnabled"),

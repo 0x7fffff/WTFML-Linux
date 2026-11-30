@@ -7,7 +7,8 @@
  * 菜单上八项里，七项只是转发（开控制台 / 开目录 / 设置页 / 修复 / 强制结束 / 删除都
  * 已经各有出处），真正有判断的只有两处：
  *
- * ① **用不上的那几项不摆**（而不是摆一颗灰的）：装好了就没有「修复」、没在跑就没有
+ * ① **用不上的那几项不摆**（而不是摆一颗灰的）：装好了就没有「修复」（附带文件缺着的除外，
+ *    见 `showsRepair`）、没在跑就没有
  *    「强制结束」。摆一颗永远点不动的项，比不摆它更容易让人以为界面坏了。
  * ② 「异常退出后自动重启」是一个**长期设置**：勾没勾读的是盘上那一份
  *    （`.wtfml-server` 的 `restartOnCrash`），勾一下就**读—改—写**回去 ——
@@ -39,6 +40,10 @@ public:
 
     /// 在 @p globalPos 处给 @p serverId 摆菜单（行尾「更多」与右键共用）。
     void showFor(const QString &serverId, const QPoint &globalPos);
+
+    /// 菜单里摆不摆「修复」：没装好的摆；装好了、但记录里随它装的附带文件（如 Fabric API，
+    /// #167）在 `mods/` 里缺着（且没有别的 `fabric-api*`）的也摆 —— 附带文件下载失败那句话指向它。
+    static bool showsRepair(const QString &serverId);
 
     /// 执行某一项（下标 = `MainWindowUI::ServerMenuAction`）。
     void run(const QString &serverId, int action);

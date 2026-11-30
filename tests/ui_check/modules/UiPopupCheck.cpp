@@ -12,15 +12,21 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QListView>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <qpa/qwindowsysteminterface.h>
 #include <QLineEdit>
 #include <QMenu>
 #include <QScreen>
 #include <QScrollBar>
+#include <QStyle>
 #include <QFrame>
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kPopupRowHeight = 34;
+constexpr int kPopupRowHeight = 30;  // Popups.cpp kRowHeight
+constexpr int kPopupGap = 4;         // Popups.cpp kPopupGap：弹层顶边离框底边
 }
 
 namespace {
@@ -268,18 +274,33 @@ int UiPopupCheck(QApplication &app) {
                "下拉弹层是透明底的独立窗口（磨砂才透得出来）");
         expect(view != nullptr && view->itemDelegate() != nullptr &&
                    view->itemDelegate()->property("wtfmlPopupDelegate").toBool(),
-               "下拉那一列换成了自绘代理（项高 34 / 悬停淡底 / 选中强调淡底）");
+               "下拉那一列换成了自绘代理（项高 30 / 悬停淡底 / 当前项强调淡底）");
         if (view != nullptr) {
             const QRect rowRect = view->visualRect(view->model()->index(0, 0));
-            expect(rowRect.height() == 34, "项高 34",
+            expect(rowRect.height() == kPopupRowHeight, "项高 30（照 PCL 收紧）",
                    QStringLiteral("量到 %1").arg(rowRect.height()));
         }
-        expect(popup != nullptr && popup->height() <= 34 * 8 + 12 + 4,
+        expect(popup != nullptr && popup->height() <= kPopupRowHeight * 8 + 12 + 4,
                "弹层高度压在 8 项以内",
                QStringLiteral("%1 px").arg(popup != nullptr ? popup->height() : -1));
         expect(popup != nullptr &&
                    popup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch")) == nullptr,
                "短列表（5 项）没有搜索框");
+        // #337：弹层**挂在框正下方**（不是 Fusion 那种当前项对齐、整张表盖在框上）。
+        if (popup != nullptr) {
+            const QRect frame = popup->frameGeometry();
+            const QPoint comboBottomLeft = shortCombo->mapToGlobal(QPoint(0, shortCombo->height()));
+            // ±1：`wtfml.popups-scale`（1.25 倍）下逻辑坐标来回换算会差一像素。
+            expect(qAbs(frame.top() - (comboBottomLeft.y() + kPopupGap)) <= 1 &&
+                       qAbs(frame.left() - comboBottomLeft.x()) <= 1 &&
+                       frame.width() >= shortCombo->width(),
+                   "弹层顶边 = 框底边 + 4、左缘对齐框左缘、宽度不小于框宽（不盖住框）",
+                   QStringLiteral("弹层 (%1,%2) 宽 %3 / 框底左 (%4,%5) 宽 %6")
+                       .arg(frame.left()).arg(frame.top()).arg(frame.width())
+                       .arg(comboBottomLeft.x()).arg(comboBottomLeft.y()).arg(shortCombo->width()));
+        }
+        expect(shortCombo->style()->styleHint(QStyle::SH_ComboBox_Popup, nullptr, shortCombo) == 0,
+               "样式不再要求「当前项盖在框上」那种弹法（SH_ComboBox_Popup = 0）");
         // 5 项装得下：这里**不该**有滚动（以前弹层矮一截，靠"内容溢出"才意外滚得起来）。
         const int shortScrollMax = view != nullptr ? view->verticalScrollBar()->maximum() : 0;
         expect(view != nullptr && shortScrollMax == 0, "5 项装得下就不滚（滚动上限 0）",
@@ -362,7 +383,32 @@ int UiPopupCheck(QApplication &app) {
         edgeCombo->hidePopup();
         QApplication::processEvents();
 
+        // 框贴在屏幕底边：下面放不下 ⇒ 翻到框**上方**，弹层底边 = 框顶边 − 4，仍不盖框。
+        QWidget bottomHost;
+        auto *bottomCombo = makeCombo(&bottomHost, 6);
+        bottomCombo->setFixedWidth(160);
+        bottomHost.resize(160, 40);
+        bottomHost.move(screenArea.left() + 40, screenArea.bottom() - bottomHost.height() + 1);
+        bottomHost.show();
+        QApplication::processEvents();
+        bottomCombo->showPopup();
+        QApplication::processEvents();
+        if (QWidget *bottomPopup = bottomCombo->view() != nullptr ? bottomCombo->view()->window() : nullptr) {
+            const QRect frame = bottomPopup->frameGeometry();
+            const QPoint comboTopLeft = bottomCombo->mapToGlobal(QPoint(0, 0));
+            expect(qAbs(frame.bottom() + 1 + kPopupGap - comboTopLeft.y()) <= 1 &&
+                       qAbs(frame.left() - comboTopLeft.x()) <= 1,
+                   "下方放不下才翻到框上方：弹层底边 = 框顶边 − 4、左缘对齐",
+                   QStringLiteral("弹层 %1..%2 / 框顶 %3 / 左 %4 vs %5")
+                       .arg(frame.top()).arg(frame.bottom()).arg(comboTopLeft.y())
+                       .arg(frame.left()).arg(comboTopLeft.x()));
+        }
+        bottomCombo->hidePopup();
+        bottomHost.hide();
+        QApplication::processEvents();
+
         // 长列表：顶上多一条搜索框，键入只留匹配项。
+        longCombo->setProperty("wtfmlLargeSearch", true);
         longCombo->showPopup();
         QApplication::processEvents();
         QAbstractItemView *longView = longCombo->view();
@@ -371,13 +417,78 @@ int UiPopupCheck(QApplication &app) {
                            ? longPopup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))
                            : nullptr;
         expect(search != nullptr, "长列表（45 项）顶上有一条搜索框");
+        expect(search && search->height() >= Theme::inputHeight() + 4,
+               "实例选择的下拉搜索框高于标准输入框",
+               QStringLiteral("高度 %1 / 最小高度 %2").arg(search ? search->height() : 0)
+                   .arg(search ? search->minimumHeight() : 0));
         // 45 项 > 8 项：弹层里必须能滚（滚轮 / 拖动 / 键盘），露出来的正好 8 行。
         const int longScrollMax =
             longView != nullptr ? longView->verticalScrollBar()->maximum() : 0;
         expect(longView != nullptr && longScrollMax > 0,
                "内容超出 8 项时弹层里能滚（滚轮 / 拖动 / 键盘）",
                QStringLiteral("45 项滚动上限 %1").arg(longScrollMax));
-        // 限高按**项数**算：8 项 × 34 + 内边距，再给顶上那条搜索框留出自己那一截。
+        // #352：逐像素滚 + 一格滚轮走一段缓动（不是整行 / 整段瞬间跳过去）。
+        if (longView != nullptr && longScrollMax > 0) {
+            expect(longView->verticalScrollMode() == QAbstractItemView::ScrollPerPixel,
+                   "#352 下拉弹层逐像素滚动（ScrollPerPixel，不按整行跳）");
+            QScrollBar *bar = longView->verticalScrollBar();
+            QWidget *viewport = longView->viewport();
+            const QPointF at(viewport->width() / 2.0, viewport->height() / 2.0);
+            const auto sendNotch = [viewport, &at] {  // 鼠标滚轮往下一格（pixelDelta 为空）
+                QWheelEvent wheel(at, viewport->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton,
+                                  Qt::NoModifier, Qt::NoScrollPhase, false);
+                QApplication::sendEvent(viewport, &wheel);
+            };
+            const int notch = QApplication::wheelScrollLines() * kPopupRowHeight;
+            // 跑一段事件循环，记下途中有没有出现过 (from, to) 之间的值、有没有往回走。
+            const auto settle = [bar](int from, int to, bool *sawMiddle, bool *backward) {
+                int last = bar->value();
+                QElapsedTimer clock;
+                clock.start();
+                while (clock.elapsed() < Anim::wheelEaseMs() * 2 + 150) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    const int v = bar->value();
+                    if (v > from && v < to) *sawMiddle = true;
+                    if (v < last) *backward = true;
+                    last = v;
+                }
+            };
+            Anim::setEnabled(true);
+            bar->setValue(0);
+            const int oneTarget = qMin(notch, bar->maximum());
+            bool sawMiddle = false;
+            bool backward = false;
+            sendNotch();
+            settle(0, oneTarget, &sawMiddle, &backward);
+            auto *thumbFx = qobject_cast<QGraphicsOpacityEffect *>(bar->graphicsEffect());
+            const qreal thumbAfter = thumbFx != nullptr ? thumbFx->opacity() : -1;
+            expect(sawMiddle && !backward && bar->value() == oneTarget,
+                   "#352 动效开：一格滚轮缓动过去（途中有中间值、不回弹，最后停在目标上）",
+                   QStringLiteral("目标 %1 / 停在 %2 / 中间值 %3 / 回退 %4")
+                       .arg(oneTarget).arg(bar->value()).arg(sawMiddle ? 1 : 0).arg(backward ? 1 : 0));
+            expect(thumbAfter > 0.9, "#352 缓动刚停时右缘细滑条还露着（停 600ms 后才收）",
+                   QStringLiteral("透明度 %1").arg(thumbAfter));
+            // 连续两格：第二格在第一格的目标上续接（累加），一路往下不回弹。
+            bar->setValue(0);
+            const int twoTarget = qMin(notch * 2, bar->maximum());
+            sawMiddle = false;
+            backward = false;
+            sendNotch();
+            QApplication::processEvents(QEventLoop::AllEvents, 30);
+            sendNotch();
+            settle(0, twoTarget, &sawMiddle, &backward);
+            expect(!backward && bar->value() == twoTarget, "#352 连续两格滚轮在目标上续接（累加两格、不回弹）",
+                   QStringLiteral("目标 %1 / 停在 %2 / 回退 %3").arg(twoTarget).arg(bar->value()).arg(backward ? 1 : 0));
+            // 动效关：一步到位。
+            Anim::setEnabled(false);
+            bar->setValue(0);
+            sendNotch();
+            expect(bar->value() == oneTarget, "#352 动效关时滚轮一步到位（测试 / 截图不等缓动）",
+                   QStringLiteral("目标 %1 / 实际 %2").arg(oneTarget).arg(bar->value()));
+            bar->setValue(0);
+            QApplication::processEvents();
+        }
+        // 限高按**项数**算：8 项 × 30 + 内边距，再给顶上那条搜索框留出自己那一截。
         const int longHeight = longPopup != nullptr ? longPopup->height() : -1;
         const int designHeight = kPopupRowHeight * 8 + 12;  // 项 8 个 + 上下内边距 6
         expect(longHeight <= designHeight + 48,
@@ -407,8 +518,8 @@ int UiPopupCheck(QApplication &app) {
     // ---------- ③b 弹层高度**恰好**装下露出来的那几项（2 / 4 / 8 / 45 项） ----------
     // 用户报的是「最后一项被裁掉一截」：125% 下弹层比「项数 × 项高」少 15 物理像素
     // （= 12 逻辑像素），末项下沿压在底部渐隐上。这里量的就是那条线：
-    // ① 弹层高度 ≥ 可见项数 × 34 + 上下内边距（有搜索框再加它那一截）；
-    // ② 视图高度 ≥ 可见项数 × 34；
+    // ① 弹层高度 ≥ 可见项数 × 项高 + 上下内边距（有搜索框再加它那一截）；
+    // ② 视图高度 ≥ 可见项数 × 项高；
     // ③ 凡是露在视口里的行都**整行**在里面，不许有半行。
     // 同一段在两个 CTest 条目里跑：`wtfml.popups`（本机 100%）和 `wtfml.popups-scale`
     // （`QT_SCALE_FACTOR=1.25`）—— 用户那台就是这个缩放。
@@ -478,9 +589,9 @@ int UiPopupCheck(QApplication &app) {
                     .arg(dpr);
                    (qobject_cast<QFrame *>(popup) ? qobject_cast<QFrame *>(popup)->frameWidth() : -1), view ? view->maximumHeight() : -1,
             expect(popup != nullptr && popup->height() >= needPopup,
-                   "弹层高度装得下露出来的项（项高 34 × 可见项数 + 内边距）", measured);
+                   "弹层高度装得下露出来的项（项高 30 × 可见项数 + 内边距）", measured);
             expect(view != nullptr && view->height() >= needView,
-                   "视图高度装得下露出来的项（每一行都有 34）", measured);
+                   "视图高度装得下露出来的项（每一行都有 30）", measured);
             expect(view != nullptr && clipped == 0 && fullyVisible >= rows,
                    "露在视口里的行都是整行（末项不被裁、不被底部渐隐盖住）",
                    QStringLiteral("%1 项：整行 %2 行 / 被裁 %3 行 / 视口 %4")
@@ -495,6 +606,67 @@ int UiPopupCheck(QApplication &app) {
         QApplication::processEvents();
     }
 
+
+    // ---------- ③g #368 上下渐隐只在那个方向还能滚时显示 ----------
+    {
+        QWidget host;
+        auto *column = new QVBoxLayout(&host);
+        host.resize(320, 120);
+        host.show();
+        auto *twoCombo = new QComboBox(&host);
+        twoCombo->addItems({QStringLiteral("自动分配"), QStringLiteral("手动分配")});
+        auto *longCombo = new QComboBox(&host);
+        for (int i = 0; i < 45; ++i) longCombo->addItem(QStringLiteral("选项 %1").arg(i + 1));
+        column->addWidget(twoCombo);
+        column->addWidget(longCombo);
+        const auto pump = [] {
+            for (int pass = 0; pass < 3; ++pass) QApplication::processEvents();
+        };
+        pump();
+        const auto expectFades = [&expect](QComboBox *combo, bool top, bool bottom, const QString &text) {
+            const QWidget *popup = combo->view()->window();
+            const auto *up = popup->findChild<QWidget *>(QStringLiteral("wtfmlPopupFadeTop"));
+            const auto *down = popup->findChild<QWidget *>(QStringLiteral("wtfmlPopupFadeBottom"));
+            const QScrollBar *bar = combo->view()->verticalScrollBar();
+            expect(up != nullptr && down != nullptr && up->isVisible() == top && down->isVisible() == bottom &&
+                       (!top || up->geometry().top() == combo->view()->geometry().top()) &&
+                       (!bottom || down->geometry().bottom() == combo->view()->geometry().bottom()),
+                   text,
+                   QStringLiteral("上 %1 / 下 %2 / 滚动值 %3（%4..%5）")
+                       .arg(up != nullptr && up->isVisible() ? 1 : 0)
+                       .arg(down != nullptr && down->isVisible() ? 1 : 0)
+                       .arg(bar->value()).arg(bar->minimum()).arg(bar->maximum()));
+        };
+        twoCombo->showPopup();
+        pump();
+        expectFades(twoCombo, false, false, QStringLiteral("#368 两项下拉：上下渐隐都不显示"));
+        twoCombo->hidePopup();
+        pump();
+
+        longCombo->showPopup();
+        pump();
+        QScrollBar *bar = longCombo->view()->verticalScrollBar();
+        expectFades(longCombo, false, true, QStringLiteral("#368 长列表在顶端：只显示下沿渐隐"));
+        bar->setValue(bar->maximum());
+        pump();
+        expectFades(longCombo, true, false, QStringLiteral("#368 滚到底：只显示上沿渐隐"));
+        bar->setValue(bar->maximum() / 2);
+        pump();
+        expectFades(longCombo, true, true, QStringLiteral("#368 滚到中间：上下渐隐都显示"));
+        if (auto *search = longCombo->view()->window()->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))) {
+            search->setText(QStringLiteral("选项 45"));
+            pump();
+            expectFades(longCombo, false, false, QStringLiteral("#368 筛到一项（范围变了）：上下渐隐都收起"));
+            search->clear();
+            pump();
+            bar->setValue(0);
+            pump();
+            expectFades(longCombo, false, true, QStringLiteral("#368 清掉筛选回到顶端：下沿渐隐回来"));
+        }
+        longCombo->hidePopup();
+        host.hide();
+        pump();
+    }
 
     // ---------- ③c 弹层窗口：无边框 + 半透明要在 HWND 建出来之前就挂上 ----------
     // 这一条决定真机上四角透不透明：Windows 上 Qt 只给「无边框**且**半透明」的窗口建
@@ -548,7 +720,149 @@ int UiPopupCheck(QApplication &app) {
                QStringLiteral("芯 %1 / 边 %2 / 差 %3")
                    .arg(fill.name(), edge.name())
                    .arg(colorDistance(edge, fill)));
+        // #337：可用的下拉框外圈有一圈 1px 细边（和不描线的输入框分开），禁用那一档才不画。
+        auto *live = new QComboBox(&host);
+        live->addItem(QStringLiteral("填充"));
+        column->addWidget(live);
+        QApplication::processEvents();
+        // 垫在页面底上量（底和细边都是半透明的，不垫的话深色那档两者同为白、只差 alpha）。
+        // 顶边那一行在 QSS 3px 透明边的最外侧，底只铺到边框中线 ⇒ 那一行底下是页面底：
+        // 有细边 = 「stroke 叠在页面底上」那一色；没画边就是页面底本身（所以不拿芯的底色比，那样没边也过）。
+        const QColor page = Theme::tokens().page;
+        const QImage liveShot = captureWidgetOn(live, page);
+        const QColor liveEdge = liveShot.pixelColor(liveShot.width() / 2, 0);
+        const QColor edgeInk = overOpaque(Theme::tokens().stroke, page);
+        expect(colorDistance(liveEdge, edgeInk) <= 12 && colorDistance(edgeInk, page) > 24,
+               "可用下拉框最外一圈有细边（收起态和输入框分得开）",
+               QStringLiteral("顶边 %1 该是 %2（页面底 %3）")
+                   .arg(liveEdge.name(), edgeInk.name(), page.name()));
         host.hide();
+        QApplication::processEvents();
+    }
+
+    // ---------- ③e #352 全启动器滚轮缓动：统一入口、默认逐像素、到底把滚轮让给外层 ----------
+    {
+        QScrollArea outer;
+        outer.setWidgetResizable(true);
+        auto *body = new QWidget;
+        auto *bodyLayout = new QVBoxLayout(body);
+        auto *inner = new QListWidget;  // 没显式设滚动模式：默认值来自代理样式
+        for (int i = 0; i < 40; ++i) inner->addItem(QStringLiteral("项 %1").arg(i));
+        inner->setFixedHeight(120);
+        bodyLayout->addWidget(inner);
+        bodyLayout->addSpacing(900);
+        auto *plainText = new QPlainTextEdit;  // 按行滚的那一种：刻意不接
+        bodyLayout->addWidget(plainText);
+        outer.setWidget(body);
+        outer.resize(300, 240);
+        outer.show();
+        for (int pass = 0; pass < 5; ++pass) QApplication::processEvents();
+        const auto hasSmooth = [](QAbstractScrollArea *area) {
+            return area->findChild<QObject *>(QStringLiteral("wtfmlSmoothWheel"),
+                                              Qt::FindDirectChildrenOnly) != nullptr;
+        };
+        expect(hasSmooth(&outer) && hasSmooth(inner) && !hasSmooth(plainText),
+               "#352 滚轮缓动由代理样式统一接上（QScrollArea 页面、列表都有；按行滚的 QPlainTextEdit 不接）",
+               QStringLiteral("页面 %1 / 列表 %2 / 纯文本框 %3")
+                   .arg(hasSmooth(&outer) ? 1 : 0).arg(hasSmooth(inner) ? 1 : 0).arg(hasSmooth(plainText) ? 1 : 0));
+        expect(inner->verticalScrollMode() == QAbstractItemView::ScrollPerPixel,
+               "#352 没显式设过的列表默认逐像素滚（SH_ItemView_ScrollMode）");
+        QScrollBar *innerBar = inner->verticalScrollBar();
+        QScrollBar *outerBar = outer.verticalScrollBar();
+        // 走窗口系统那条路投递：sendEvent 造的滚轮不会向父控件冒泡（量的正是冒泡）。
+        const auto wheelOverInner = [&outer, inner] {
+            const QPoint at = inner->viewport()->mapTo(&outer, QPoint(8, 8));
+            QWindowSystemInterface::handleWheelEvent(outer.windowHandle(), QPointF(at),
+                                                     QPointF(outer.mapToGlobal(at)), QPoint(), QPoint(0, -120));
+            for (int pass = 0; pass < 3; ++pass) QApplication::processEvents();
+        };
+        outerBar->setValue(0);
+        innerBar->setValue(0);
+        const int innerStep = QApplication::wheelScrollLines() * innerBar->singleStep();
+        wheelOverInner();
+        expect(innerBar->maximum() > 0 && innerBar->value() == qMin(innerStep, innerBar->maximum()) &&
+                   outerBar->value() == 0,
+               "#352 内层列表还能滚时滚的是内层（步长 = wheelScrollLines × singleStep），外层不动",
+               QStringLiteral("内 %1（该是 %2，上限 %3）/ 外 %4")
+                   .arg(innerBar->value()).arg(qMin(innerStep, innerBar->maximum()))
+                   .arg(innerBar->maximum()).arg(outerBar->value()));
+        innerBar->setValue(innerBar->maximum());
+        QApplication::processEvents();
+        wheelOverInner();
+        expect(innerBar->value() == innerBar->maximum() && outerBar->value() > 0,
+               "#352 内层列表已经到底再往下滚：滚轮让给外层，页面接着滚（不吞）",
+               QStringLiteral("内 %1/%2 / 外 %3").arg(innerBar->value()).arg(innerBar->maximum())
+                   .arg(outerBar->value()));
+        outer.hide();
+        QApplication::processEvents();
+    }
+
+    // ---------- ③f #166 短框配长项：展开后每一项的显示区都装得下整段字（中英各一遍） ----------
+    // 量的是**视口里看得见的那一截**（项比视口宽时 Qt 不压窄、视口边会把它切掉），不是弹层外框：
+    // 任务中心筛选那次弹层本身够宽，是竖条占着视口右边一截，「全部任务」被切成「全部任」。
+    {
+        // 每一项：视口内的行宽 − 左右各 12 ≥ 用画字那块设备量出来的字宽。返回第一处装不下的说明，全装得下返回空串。
+        const auto firstClipped = [](QAbstractItemView *view) {
+            const QFontMetrics metrics(Theme::textFont(view->font(), Theme::TextRole::Body), view->viewport());
+            for (int row = 0; row < view->model()->rowCount(); ++row) {
+                const QModelIndex index = view->model()->index(row, 0);
+                const QString text = index.data(Qt::DisplayRole).toString();
+                const int shown = view->visualRect(index).intersected(view->viewport()->rect()).width() - 24;
+                if (shown < metrics.horizontalAdvance(text)) {
+                    return QStringLiteral("「%1」显示区 %2 / 字宽 %3 / 视口 %4 / 视图 %5")
+                        .arg(text).arg(shown).arg(metrics.horizontalAdvance(text))
+                        .arg(view->viewport()->width()).arg(view->width());
+                }
+            }
+            return QString();
+        };
+        const QList<QStringList> cases = {
+            {QStringLiteral("全部任务"), QStringLiteral("正在进行"), QStringLiteral("已结束"), QStringLiteral("需要处理")},
+            {QStringLiteral("All tasks"), QStringLiteral("In progress"), QStringLiteral("Finished"),
+             QStringLiteral("Needs attention")},
+        };
+        for (const QStringList &items : cases) {
+            const QString lang = items.first().at(0).unicode() < 0x80 ? QStringLiteral("英文") : QStringLiteral("中文");
+            QWidget host;
+            auto *combo = new QComboBox(&host);
+            combo->addItems(items);
+            combo->setFixedWidth(60);  // 比最长那一项窄：被工具栏挤窄的筛选框
+            host.resize(200, 60);
+            host.show();
+            QApplication::processEvents();
+            combo->showPopup();
+            QApplication::processEvents();
+            QApplication::processEvents();  // fitPopup 排在 Show 之后那一拍
+            QAbstractItemView *view = combo->view();
+            const QString clipped = firstClipped(view);
+            expect(clipped.isEmpty(), QStringLiteral("#166 %1：短框配长项，展开后每一项都完整显示（不切字）").arg(lang),
+                   clipped);
+            expect(!view->verticalScrollBar()->isVisible(),
+                   QStringLiteral("#166 %1：4 项装得下，竖条不占视口").arg(lang));
+            combo->hidePopup();
+            QApplication::processEvents();
+        }
+
+        // 补全列表（可编辑下拉框的 PopupCompletion）：QCompleter 按输入框的宽摆，同样要按最长项撑开。
+        QWidget host;
+        auto *edit = new QLineEdit(&host);
+        edit->setFixedWidth(60);
+        auto *completer = new QCompleter(QStringList{QStringLiteral("Needs attention"),
+                                                     QStringLiteral("Needs another pass")},
+                                         edit);
+        completer->setCompletionMode(QCompleter::PopupCompletion);
+        edit->setCompleter(completer);
+        host.resize(200, 60);
+        host.show();
+        QApplication::processEvents();
+        completer->setCompletionPrefix(QStringLiteral("Needs"));
+        completer->complete();
+        QApplication::processEvents();
+        QApplication::processEvents();  // 撑宽排在 Show 之后那一拍
+        const QString clipped = firstClipped(completer->popup());
+        expect(completer->popup()->isVisible() && clipped.isEmpty(),
+               "#166 补全列表按最长项撑开，每一项都完整显示", clipped);
+        completer->popup()->hide();
         QApplication::processEvents();
     }
 

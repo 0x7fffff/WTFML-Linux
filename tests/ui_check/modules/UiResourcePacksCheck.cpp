@@ -1,4 +1,7 @@
 #include "Support.hpp"
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QMimeData>
 int UiResourcePacksCheck(QApplication &app) {
 
         const int fontId = QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
@@ -78,7 +81,7 @@ int UiResourcePacksCheck(QApplication &app) {
                 expect(token == original && exists, "selection carries original conflict token");
             });
         expect(available->count() == 1 && selected->item(0)->text() == QStringLiteral("Alpha"),
-               "two columns exclude active files from available, high priority first");
+               "two sections exclude active files from available, high priority first");
         available->setCurrentRow(0);
         enable->click();
         expect(requested == QStringList{"vanilla", "file/a.zip", "file/b.zip"}, "enable appends highest priority without file rename");
@@ -104,6 +107,61 @@ int UiResourcePacksCheck(QApplication &app) {
         const int before = requests;
         enable->click();
         expect(!enable->isEnabled() && requests == before, "read-only state blocks all selection changes");
+        {
+            // #136：「已启用」在上、「可用资源包」在下，两张表按行高摊开，整页只有外层一条竖滑条。
+            QList<ResourcePackPage::Pack> many;
+            QStringList active{"vanilla"};
+            for (int i = 0; i < 30; ++i) {
+                const QString id = QStringLiteral("file/p%1.zip").arg(i, 2, 10, QLatin1Char('0'));
+                many.append({id, QStringLiteral("Pack %1").arg(i), QString()});
+                if (i < 12) active.append(id);
+            }
+            page.setPacks(many, active, original, true);
+            page.resize(960, 620);
+            page.show();
+            app.processEvents();
+            int verticalBars = 0;
+            for (auto *bar : page.findChildren<QScrollBar *>())
+                if (bar->orientation() == Qt::Vertical && bar->isVisible()) ++verticalBars;
+            expect(selected->count() == 13 && available->count() == 18 &&
+                       selected->verticalScrollBar()->maximum() == 0 && available->verticalScrollBar()->maximum() == 0,
+                   "both pack lists fit their rows without inner scrolling");
+            expect(verticalBars <= 1 && selected->mapTo(&page, QPoint(0, selected->height())).y() <=
+                                            available->mapTo(&page, QPoint()).y(),
+                   "enabled section sits above available section with one vertical scrollbar");
+            available->setFocus();
+            available->setCurrentRow(0);
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            app.sendEvent(available, &enter);
+            expect(requested.size() == active.size() + 1 && requested.last() == QStringLiteral("file/p12.zip"),
+                   "Enter on an available pack enables it");
+            // 拖动排序：光标停在外层视口下边缘时外层持续往下滚，离开列表就停。
+            auto *scroll = page.findChild<QScrollArea *>(QStringLiteral("resourcePackScroll"));
+            QScrollBar *bar = scroll->verticalScrollBar();
+            QStringList all{"vanilla"};
+            for (const auto &pack : many) all.append(pack.id);
+            page.setPacks(many, all, original, true);
+            app.processEvents();
+            bar->setValue(0);
+            const QPoint edge = selected->viewport()->mapFrom(scroll->viewport(), QPoint(20, scroll->viewport()->height() - 2));
+            QMimeData mime;
+            QDragMoveEvent move(edge, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            // 直接交给页面装在视口上的过滤器：QApplication::notify 只把 DragMove / DragLeave 送给
+            // QDragManager 记下的当前目标，没有真拖动时它是空的，sendEvent 发出去谁都收不到；
+            // 而 InternalMove 列表又只认自己发起的拖动，补一发 DragEnter 也立不起这个目标。
+            page.eventFilter(selected->viewport(), &move);
+            QElapsedTimer clock;
+            clock.start();
+            while (bar->value() == 0 && clock.elapsed() < 2000) app.processEvents(QEventLoop::AllEvents, 20);
+            expect(bar->maximum() > 0 && bar->value() > 0, "dragging near the bottom edge scrolls the outer area");
+            QDragLeaveEvent leave;
+            page.eventFilter(selected->viewport(), &leave);
+            const int stopped = bar->value();
+            clock.restart();
+            while (clock.elapsed() < 100) app.processEvents(QEventLoop::AllEvents, 20);
+            expect(bar->value() == stopped, "leaving the list stops the outer scroll");
+            page.hide();
+        }
         if (app.arguments().contains(QStringLiteral("--resource-packs-preview"))) {
             page.setPacks(packs, {"vanilla", "file/a.zip"}, original, true);
             page.resize(820, 480);

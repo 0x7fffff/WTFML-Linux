@@ -19,7 +19,25 @@ int main(int argc, char **argv) {
   QFile marker(root + "/.watchdog-fixture.json");
   if (!marker.open(QIODevice::ReadOnly) || marker.size() > 4096) return 3;
   const auto fixture = QJsonDocument::fromJson(marker.readAll()).object();
-  if (fixture.value("format") != "wtfml-installer-watchdog-test/1" || fixture.value("root") != root) return 3;
+  if (fixture.value("root") != QDir::cleanPath(root)) return 3;
+  if (fixture.value("format") == "wtfml-neoforge-installer-test/1") {
+   const auto args = app.arguments();
+   if (args.value(3) == QLatin1String("--help")) {
+    std::puts("Usage: neoforge-installer --installClient <path>");
+    return 0;
+   }
+   const QString target = QDir::cleanPath(args.value(4));
+   const QString workParent = QDir::cleanPath(root + QStringLiteral("/../loader-work"));
+   if (args.value(3) != QLatin1String("--installClient") ||
+       target != QDir::currentPath() || !target.startsWith(workParent + QLatin1Char('/'))) return 3;
+   const QString id = QStringLiteral("neoforge-26.3.0.118");
+   const QString dir = target + QStringLiteral("/versions/") + id;
+   if (!QDir().mkpath(dir)) return 3;
+   QFile json(dir + QLatin1Char('/') + id + QStringLiteral(".json"));
+   const QByteArray body = QByteArrayLiteral(R"({"id":"neoforge-26.3.0.118","inheritsFrom":"26.3"})");
+   return json.open(QIODevice::WriteOnly) && json.write(body) == body.size() ? 0 : 3;
+  }
+  if (fixture.value("format") != "wtfml-installer-watchdog-test/1") return 3;
   QFile counter(root + "/attempts"); int attempts = 0;
   if (counter.open(QIODevice::ReadOnly)) { attempts = counter.readAll().toInt(); counter.close(); }
   if (!counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 3;

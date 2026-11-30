@@ -1,7 +1,9 @@
 #include "SettingsPageParts.hpp"
 
 #include "Animations.hpp"
+#include "InputSizing.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "Popups.hpp"
 #include "Theme.hpp"
 
 #include <QAbstractButton>
@@ -125,7 +127,9 @@ SettingsRow::SettingsRow(const RowSpec &spec, QWidget *control, QWidget *parent)
     m_label->setProperty("settingsItemLabel", true);
     m_label->setWordWrap(true);
     m_label->setFont(uiFont(14));
-    top->addWidget(m_label, 0, Qt::AlignVCenter);
+    m_label->ensurePolished();
+    m_label->setMaximumWidth(m_label->fontMetrics().horizontalAdvance(spec.label) + 2);
+    top->addWidget(m_label, 100, Qt::AlignVCenter);  // 吃到一行宽为止，行再窄才换行
     if (!spec.tip.isEmpty()) top->addWidget(new InfoDot(spec.tip, m_left), 0, Qt::AlignVCenter);
     top->addStretch(1);
     leftLayout->addLayout(top);
@@ -153,6 +157,13 @@ SettingsRow::SettingsRow(const RowSpec &spec, QWidget *control, QWidget *parent)
     if (spec.placement == Placement::Column) {
         control->setSizePolicy(QSizePolicy::Expanding, control->sizePolicy().verticalPolicy());
         control->setMinimumWidth(0);
+        // 占位文字比控件列还长（译文）就放宽这一格；中文短，不起作用。
+        if (auto *edit = qobject_cast<QLineEdit *>(control)) {
+            edit->ensurePolished();
+            const int wanted = edit->fontMetrics().horizontalAdvance(edit->placeholderText()) +
+                               InputSizing::kHorizontalChrome;
+            if (wanted > kControlColumn) edit->setMinimumWidth(wanted);
+        }
     }
 
     m_hoverAnim = new QVariantAnimation(this);
@@ -186,7 +197,7 @@ void SettingsRow::place() {
         m_grid->addWidget(m_left, 0, 0, Qt::AlignVCenter);
         m_grid->addWidget(m_cell, 0, 1, Qt::AlignRight | Qt::AlignVCenter);
         if (m_spec.placement == Placement::Column) {
-            m_cell->setFixedWidth(kControlColumn);
+            m_cell->setFixedWidth(qMax(kControlColumn, m_control->minimumWidth()));
         } else {
             m_cell->setMinimumWidth(0);
             m_cell->setMaximumWidth(QWIDGETSIZE_MAX);
@@ -237,12 +248,8 @@ void SettingsRow::leaveEvent(QEvent *event) {
 }
 
 void SettingsRow::paintEvent(QPaintEvent *) {
-    // --group：暗色 白 4.5%，浅色 白 42%；悬停 7.5% / 62%。
     const bool dark = Theme::isDark();
-    const qreal base = dark ? 0.045 : 0.42;
-    const qreal hover = dark ? 0.075 : 0.62;
-    QColor fill(255, 255, 255);
-    fill.setAlphaF(base + (hover - base) * m_hover);
+    const QColor fill = Theme::groupFill(m_hover);
     int index = 0;
     int count = 1;
     SettingsGroup::position(this, &index, &count);
@@ -507,10 +514,11 @@ ExpandSection::ExpandSection(const QString &title, QWidget *parent) : QWidget(pa
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto *header = Theme::makeFoldRow(this, title);
-    // 标题靠左（应用级样式表没写 text-align）。设置页另有一圈同样的样式兜它自己那几颗折叠行；
-    // 这里写上，设置页以外用 ExpandSection 的页面（API 与模型设置）也不会把「高级」摆到正中。
+    // 「高级」这一行单独做成卡片：透明折叠行在长设置页里太像普通正文，用户找不到入口。
+    Theme::markFoldCard(header);
+    // QSS 的高度不含卡片边框，应用级卡片规则是 42；这一行沿用原有高度（靠左由应用级规则管）。
     header->setStyleSheet(QStringLiteral(
-        "QPushButton[wtfmlFoldRow=\"true\"] { text-align: left; padding-left: 14px; min-height: 44px; max-height: 44px; }"));
+        "QPushButton[wtfmlFoldRow=\"true\"] { min-height: 44px; max-height: 44px; }"));
     header->setFixedHeight(44);
     m_header = header;
     layout->addWidget(header);
@@ -536,13 +544,15 @@ void ExpandSection::setExpanded(bool expanded, bool animate) {
 // SavedToast
 // ---------------------------------------------------------------------------
 
-SavedToast::SavedToast(QWidget *parent) : QWidget(parent) {
+SavedToast::SavedToast(QWidget *parent, QWidget *bottomOf) : QWidget(parent), m_bottomOf(bottomOf) {
     setAttribute(Qt::WA_TransparentForMouseEvents, true);
     setObjectName(QStringLiteral("settingsSavedToast"));
     setFixedSize(sizeHint());
+    if (parent != nullptr) parent->installEventFilter(this);
+    // 导航轨收起 / 展开只改内容区的几何，parent 尺寸不变。
+    if (bottomOf != nullptr) bottomOf->installEventFilter(this);
     m_hold = new QTimer(this);
     m_hold->setSingleShot(true);
-    m_hold->setInterval(1200);
     connect(m_hold, &QTimer::timeout, this, [this] { animateTo(0, 300); });
     m_anim = new QVariantAnimation(this);
     connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
@@ -557,13 +567,31 @@ SavedToast::SavedToast(QWidget *parent) : QWidget(parent) {
 
 QSize SavedToast::sizeHint() const {
     const QFontMetrics fm(uiFont(Theme::textSize(Theme::TextRole::Caption)));
-    return QSize(fm.horizontalAdvance(savedToastText()) + 42, 26);
+    return QSize(fm.horizontalAdvance(text()) + 42, 26);
+}
+
+QString SavedToast::text() const {
+    return m_text.isEmpty() ? savedToastText() : m_text;
 }
 
 void SavedToast::anchor() {
     if (parentWidget() == nullptr) return;
-    move(parentWidget()->width() - width() - 18, 10);
+    if (m_bottomOf) {
+        const QRect area = m_bottomOf->geometry();
+        move(area.x() + (area.width() - width()) / 2,
+             area.y() + area.height() - height() - MainWindowUI::pageMargin());
+    } else {
+        move(parentWidget()->width() - width() - 18, 10);
+    }
     raise();
+}
+
+bool SavedToast::eventFilter(QObject *watched, QEvent *event) {
+    // 排到下一拍：parent 刚改尺寸时里面的布局（m_bottomOf）还没摆好。
+    if ((watched == parentWidget() || watched == m_bottomOf) && !isHidden() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+        QTimer::singleShot(0, this, [this] { anchor(); });
+    return QWidget::eventFilter(watched, event);
 }
 
 void SavedToast::animateTo(qreal target, int ms) {
@@ -581,12 +609,18 @@ void SavedToast::animateTo(qreal target, int ms) {
     m_anim->start();
 }
 
-void SavedToast::ping() {
+void SavedToast::ping(const QString &message) {
+    m_text = message;
+    const int wanted = sizeHint().width();
+    const QWidget *area = m_bottomOf ? m_bottomOf.data() : parentWidget();
+    setFixedSize(area != nullptr ? qMin(wanted, area->width() - 36) : wanted, 26);
+    setAccessibleName(text());
+    update();
     anchor();
     show();
     raise();
     animateTo(1, 180);
-    m_hold->start();
+    m_hold->start(m_text.isEmpty() ? 1200 : 4000);
 }
 
 void SavedToast::paintEvent(QPaintEvent *) {
@@ -594,6 +628,8 @@ void SavedToast::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setOpacity(m_opacity);
+    // okSoft 是半透明的：长句会压在列表上，先垫一层浮层底，否则读不清。
+    if (!m_text.isEmpty()) Popups::paintSurface(p, QRectF(rect()), height() / 2.0);
     p.setPen(Qt::NoPen);
     p.setBrush(t.okSoft);
     p.drawRoundedRect(QRectF(rect()), height() / 2.0, height() / 2.0);
@@ -603,7 +639,7 @@ void SavedToast::paintEvent(QPaintEvent *) {
     p.drawPolyline(QPolygonF({QPointF(11, 13.5), QPointF(14.2, 16.5), QPointF(19, 10)}));
     p.setFont(uiFont(Theme::textSize(Theme::TextRole::Caption)));
     p.drawText(QRectF(24, 0, width() - 24, height()), Qt::AlignLeft | Qt::AlignVCenter,
-               savedToastText());
+               p.fontMetrics().elidedText(text(), Qt::ElideMiddle, width() - 36));
 }
 
 // ---------------------------------------------------------------------------

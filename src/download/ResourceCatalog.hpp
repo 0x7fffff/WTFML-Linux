@@ -32,6 +32,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 
 namespace ResourceCatalog {
 
@@ -70,7 +71,7 @@ bool kindFromCategoryKey(const QString &key, Kind *out);
 /// 存档里那份（`<存档>/datapacks/`），所以这里的产物**不会自动生效**，得用户自己搬进
 /// 某个存档（或者用 Modrinth 那类"全局数据包"的模组）。做"挑一个存档再放进去"那条路
 /// 要先有存档列表（`<实例>/saves/`）和一次选择，这一轮不做 —— 但界面上那句提示不能
-/// 撒谎，见 downloadSearchHints() 里数据包那一条。
+/// 撒谎，见 downloadSearchHint() 里数据包那一条。
 QString folderForKind(Kind kind);
 
 /// 人看的名字（「模组」「整合包」…）。界面上那几个字从这里取，免得两处各写一份。
@@ -88,8 +89,7 @@ QString modrinthApiRoot();
 // ---------- 来源（ 加的第二个数据源）----------
 //
 // 在此之前这一层**只有一个数据源**（Modrinth），所以"从哪儿搜的"这件事压根没有名字。
-// 用户要「按来源搜」（要求见 downloadFilterRow 那段）之后它就得是个东西了：一个页面上
-// 同时只搜一个来源，但**同一个资源在两边是两个不同的 id**，而且两边能筛的东西、
+// 搜索页允许并行查询两站，每个请求和结果行都保有自己的来源。两站使用独立的 ID 空间，能筛的东西、
 // 回来的形状、连"哪个字段是加载器"都不一样。
 //
 // | | Modrinth | CurseForge |
@@ -98,7 +98,7 @@ QString modrinthApiRoot();
 // | 筛游戏版本 | facets `versions:1.21.1` | 查询参数 `gameVersion=1.21.1` |
 // | 筛加载器 | facets `categories:fabric`（**不是** `loaders:`） | `modLoaderType=1`（**数字**） |
 // | 筛类型 | facets `categories:optimization` | `categoryId=6814`（**数字**） |
-// | 排序 | `index=relevance` / `downloads` | `sortField=6`（**两边都只用它**，见 searchUrl） |
+// | 接口排序 | `index=relevance` / `downloads` | `sortField=6&sortOrder=desc` |
 // | 要不要 key | 不要 | 官方那份要（默认走一台不要 key 的社区镜像，见 curseForgeApiBase） |
 // | 答复根 | `{"hits":[…]}` | `{"data":[…],"pagination":{…}}` |
 //
@@ -250,6 +250,18 @@ struct Hit {
     QString iconCacheId() const;
 };
 
+enum class SearchMatch { Exact, Prefix, Contains, Other };
+
+struct SearchRank {
+    SearchMatch match;
+    qint64 downloads;
+    Source source;
+
+    bool operator<(const SearchRank &other) const;
+};
+
+SearchRank searchRank(const Hit &hit, QStringView query);
+
 struct SearchResult {
     bool ok = false;
     QString problem; ///< 给用户看的中文话术（空 = 没问题）
@@ -257,6 +269,7 @@ struct SearchResult {
     int offset = 0;
     int limit = 0;
     QList<Hit> hits;
+    QString searchText; ///< 关键词排序使用的实际查询词（已处理版本前缀和别名）
 };
 
 /// 搜索请求的地址。`limit` 由调用方定（界面上是一页 20 条，`offset` 用于"加载更多"）。
@@ -643,7 +656,7 @@ struct VersionGroup {
     QString loader;      ///< 组头里那个加载器（小写，空 = 通用）
     QList<VersionEntry> versions;
 
-    /// 组头那行字：「Fabric 26.2」/「通用 1.21.1」/（两个都没有时）「其它版本」。
+    /// 组头那行字：「Fabric 26.2」/「通用 1.21.1」/（两个都没有时）「其他版本」。
     QString title() const;
 };
 

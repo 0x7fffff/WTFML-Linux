@@ -9,13 +9,14 @@
 
 #pragma once
 
+#include <QCoreApplication>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
 
 struct AgentProviderProfile {
     QString id = QStringLiteral("default");
-    QString name = QStringLiteral("默认模型服务");
+    QString name = QCoreApplication::translate("AgentSettings", "默认模型服务");
     QString baseUrl;
     QString model;
     int contextWindow = 32768;
@@ -24,6 +25,10 @@ struct AgentProviderProfile {
     int timeoutSec = 120;
     /// cloud / local。本地只影响外发说明，不改变 URL 校验。
     QString deployment = QStringLiteral("cloud");
+    /// 内置厂商目录里的 id（`AgentProviderCatalog`）；空 = 用户选了「自定义」或从旧配置读上来。
+    QString providerId;
+    /// 思考强度：off / low / medium / high。空 = 不发送（模型不支持时也留空）。
+    QString reasoningEffort;
     /// bearer / api-key-header / none。none 只用于本地服务。
     QString authMode = QStringLiteral("bearer");
     bool stream = true;
@@ -65,9 +70,13 @@ public:
     /// Stage 3：诊断命令总开关，**默认关闭**（§9.5.1）。
     static bool diagnoseCommandsEnabled();
     static void setDiagnoseCommandsEnabled(bool enabled);
+    /// P2 修复病例库，**默认关闭**：关着的时候既不落盘也不参与排序。
+    static bool repairCasesEnabled();
+    static void setRepairCasesEnabled(bool enabled);
 
     static QString webSearchKey() { return QStringLiteral("Agent/WebSearchEndpoint"); }
     static QString diagnoseCommandsKey() { return QStringLiteral("Agent/DiagnoseCommands"); }
+    static QString repairCasesKey() { return QStringLiteral("Agent/RepairCases"); }
 
     static QString profilesKey() { return QStringLiteral("Agent/Profiles"); }
     static QString activeKey() { return QStringLiteral("Agent/ActiveProfile"); }

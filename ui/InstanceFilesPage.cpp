@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include "FlowLayout.hpp"
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -238,6 +239,8 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
                 button->setObjectName(stateButtonName(filter));
                 button->setCheckable(true);
                 button->setAutoExclusive(true);
+                // 横向不许被挤到 sizeHint 以下：旁边那颗正在过渡变宽时（#183），挤的是搜索框，不是这颗的字。
+                button->setSizePolicy(QSizePolicy::Fixed, button->sizePolicy().verticalPolicy());
                 button->setText(stateFilterButtonText(filter, 0));
                 button->setToolTip(tr("仅显示%1。").arg(stateFilterText(filter)));
                 // 一般性那一档（黑字黑边）：这一排是"筛成什么样"，不是这一页的主语，
@@ -272,6 +275,8 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
     m_list->viewport()->setMouseTracking(true);
     // 行宽跟着视口走，不许出现横向滚动条，否则那一排按钮会跟着来回滑。
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 整页只有这张列表滚动（视口页）：滑条常驻最右一列，行右侧留出内容间距。
+    Theme::applyViewportScrollGutter(m_list);
     // 用 itemActivated 而不是 itemDoubleClicked：前者是 Qt 说的「用户激活了这一条」
     // —— 双击**和**选中之后按回车都会发它（各平台按自己的习惯），而那正是"打开一个
     // 文件"该有的两种手势。
@@ -299,7 +304,6 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         if (wantOn == item->data(disabledRole()).toBool()) requestToggle(item->data(pathRole()).toString());
     });
     connect(m_list, &QListWidget::itemSelectionChanged, this, [this] {
-        m_actionPanelDismissed = false;
         syncSelectedPaths();
         updateSelectionBar();
         updateInfoPanel();
@@ -439,8 +443,8 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         m_selectionCount->setText(selectionCountText(0));
         // 这一格**要多少给多少**：这一条**不进布局、宽度是
         // repositionSelectionBar() 现算的**，窗口窄的时候得压得住 —— 而承接压缩的该是
-        // 那七颗按钮（它们少几个像素也就是边距窄一点），不是这句「已选择 N 个文件」
-        // （它被压了就是少一个字，屏幕上是「已选择 2 个文」，而且 Qt **不给 QLabel
+        // 那七颗按钮（它们少几个像素也就是边距窄一点），不是这句「已选 N 项」
+        // （它被压了就是少一个字，屏幕上是「已选 2 」，而且 Qt **不给 QLabel
         // 省略号**，看着像写错了）。`Fixed` 就是"按 sizeHint 给，不多也不少"。
         // NOTE: 七颗的 `minimumWidth` 已经在下面那一段放到 0 了（不给就压不动）。
         m_selectionCount->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
@@ -454,7 +458,7 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             // 「窄窗口下这一条怎么让位」：给每一颗一个**按自己那两个字的
             // 宽度算出来的下限**（`QPushButton::minimumSizeHint()` 默认把 `padding: 6px`
             // 那 12 + 边框 2 也算进去，比这个还大 —— 七颗一加起来就顶得这一条比视口还宽，
-            // 于是布局开始按比例压，**被压掉的是最左边那句「已选择 N 个文件」**，屏幕上
+            // 于是布局开始按比例压，**被压掉的是最左边那句「已选 N 项」**，屏幕上
             // 看着像"字写错了"）。压到"刚好放得下这两个字"为止就有了下限，再窄也不会
             // 把字截掉，而多出来的那点宽度按 Qt 的规矩平分给七颗。
             button->setMinimumWidth(button->fontMetrics().horizontalAdvance(
@@ -661,10 +665,20 @@ void InstanceFilesPage::placeAboveList(QWidget *widget) {
 void InstanceFilesPage::setCompactHeader(QPushButton *leadingAction) {
     if (m_compactHeader) return;
     m_compactHeader = true;
-    auto *actions = qobject_cast<QHBoxLayout *>(m_pathRow->layout());
-    actions->removeWidget(m_pathLabel);
-    if (leadingAction) actions->insertWidget(0, leadingAction);
-    actions->insertStretch(actions->indexOf(m_join) + 1, 1);
+    // 路径挪去搜索行后这一排只剩按钮：换成可折行的布局，英文放不下时「刷新 / 打开文件夹」折下去。
+    delete m_pathRow->layout();
+    auto *actions = new FlowLayout(8, 8);
+    for (QPushButton *button : {leadingAction, m_download, m_batch, m_import, m_join})
+        if (button) actions->addWidget(button);
+    actions->addStretch();
+    auto *tail = new QWidget(m_pathRow);  // 这两颗成组，一起换行
+    auto *tailRow = new QHBoxLayout(tail);
+    tailRow->setContentsMargins(0, 0, 0, 0);
+    tailRow->setSpacing(8);
+    tailRow->addWidget(m_refresh);
+    tailRow->addWidget(m_openFolder);
+    actions->addWidget(tail);
+    m_pathRow->setLayout(actions);
     auto *search = qobject_cast<QHBoxLayout *>(m_searchRow->layout());
     search->setStretchFactor(m_search, 2);
     search->addWidget(m_pathLabel, 1);

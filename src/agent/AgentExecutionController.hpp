@@ -1,0 +1,162 @@
+/**
+ * @file AgentExecutionController.hpp
+ * @brief 模型与工具之间的执行控制器：状态机、参数校验、调用预算、重复检测、事务与证据。
+ *
+ * 【它是什么】
+ *
+ * `AgentLoop`（模型往返）→ **这一层** → `AgentCompositeToolEngine`（分派/白名单/计划闸/
+ * Auto-safe）→ 各工具引擎。
+ *
+ * 模型只负责"想下一步做什么"，"这一步能不能现在做、做过没有、还有没有额度、参数对不对"
+ * 全部在这一层判。这样提示词里就不必靠模型自觉 —— 规则写成代码，违反时回一条能自纠的错误。
+ *
+ * 【它管什么】
+ *
+ * - **状态机**：`Collecting → Diagnosing → SolutionReady → (verify) → Completed`，
+ *   另有 `Blocked`（缺能力/权限/信息，模型显式上报）与 `Failed`。
+ * - **参数校验**：按注册表里的 JSON Schema 判，不合法就回一条指出具体字段的错误，不派发。
+ * - **调用预算**：按工具计次（见 `Limits`）；状态变了才回额度，用完要 `workflow.requestBudget`
+ *   并写明理由。这不是"全局上限"，是"别把同一件事重复做"。
+ * - **重复检测**：工具名 + 规范化参数完全相同、且状态没变（`m_epoch` 没动）→ 直接回上次结果，
+ *   不派发。写盘/测试启动/事务收尾成功都会让 epoch +1，等于"状态变了，可以再查"。
+ * - **硬错误封口**：同一次调用（含参数）上次回的是不可重试的错，就不再执行第二次。
+ * - **写操作必须落到事务工作区**：事务开着时，写类工具不带 `workspaceId`（或不是当前那个）直接拒。
+ * - **计划闸**：计划只有批准后写工具才放行（判据在 `AgentWorkflow`/复合引擎），这一层额外
+ *   管"计划参数自动纠错最多一次"。
+ * - **证据**：每次调用的证据 id 与结果记进账，报告与状态行从这里取。
+ *
+ * 【它不做什么】
+ *
+ * 不执行具体工具、不读盘（除了自己那一份内存账）、不碰审批 UI。
+ */
+
+#pragma once
+
+#include "AgentTool.hpp"
+#include "AgentWorkflow.hpp"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+
+class AgentExecutionController final : public AgentToolEngine {
+public:
+    /// 诊断状态（提示词里要求模型维持的那几个，一一对应）。
+    enum class Phase {
+        Collecting,   ///< 还没拿到崩溃快照
+        Diagnosing,   ///< 有快照/日志，正在收敛
+        SolutionReady,///< 修复计划已提交
+        Blocked,      ///< 缺能力/权限/信息，已显式上报
+        Verifying,    ///< 验证步跑过
+        Completed,    ///< 报告已提交
+        Failed,       ///< 计划/验证失败
+    };
+
+    struct Limits {
+        /// 每个工具在**同一状态**下最多几次；没有条目 = 不限。
+        QHash<QString, int> perTool;
+        /// 计划参数自动纠错的次数（`workflow.submitPlan` 校验失败之后还允许再提交几次）。
+        int planCorrections = 1;
+        /// 内置默认值（没在 `perTool` 里覆盖时用）。
+        static Limits defaults();
+    };
+
+    AgentExecutionController();
+
+    /// 内层引擎（复合引擎）。不转移所有权。
+    void setEngine(AgentToolEngine *engine) { m_inner = engine; }
+    AgentToolEngine *engine() const { return m_inner; }
+    /// 计划/事务状态；为空时不做计划相关的记录。
+    void setWorkflow(AgentWorkflow *workflow) { m_workflow = workflow; }
+
+    void setLimits(const Limits &limits) { m_limits = limits; }
+    Limits limits() const { return m_limits; }
+
+    /// 新的一次故障处置开始（换会话/换模式/首次发送时调）：清计数、epoch+1、回到 Collecting。
+    void beginIncident();
+    /// 当前会话的处置还没开始过就 `beginIncident()`；已经有进度就不动。
+    void ensureIncident();
+
+    Phase phase() const { return m_phase; }
+    QString phaseName() const;
+    /// 只供界面显示的阶段名；`phaseName()` 是给模型和记录用的内部名。
+    QString phaseLabel() const;
+    QJsonObject statusJson() const;
+    /// @p workflowLine 非空（工作流进行中）时整行用它，受阻时补「缺少能力」；否则出本控制器自己的阶段与证据。
+    QString statusLine(const QString &workflowLine = {}) const;
+
+    /// 状态变了（写盘、启动、事务开合、用户改了实例）：清重复缓存、重置按状态计的预算。
+    void noteStateChange(const QString &reason);
+
+    /// 给界面/报告用：这一轮已经拿到的证据 id，与每次操作的账。
+    QStringList evidenceIds() const;
+    QJsonArray operations() const { return m_operations; }
+    /// 模型显式上报的阻塞（`workflow.reportBlocked`）；没报过就是空的。
+    QJsonObject blockedReport() const { return m_blocked; }
+
+    // ---------- AgentToolEngine ----------
+    QJsonArray schemas() const override;
+    AgentToolResult invoke(const Agent::ToolCall &call) override;
+    AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    AgentToolResult resolveSessionApproval(const QString &approvalId) override;
+    void cancelPending() override;
+    bool committing() const override;
+    bool handles(const QString &internalName) const override;
+    void setCompletionSink(AgentToolSink sink) override;
+    /// 重复检测在这一层做（要按状态失效），所以不让 Loop 自己再缓存一份。
+    bool allowsResultReuse(const Agent::ToolCall &) const override { return false; }
+
+    static QString budgetToolName() { return QStringLiteral("workflow.requestBudget"); }
+    static QString blockedToolName() { return QStringLiteral("workflow.reportBlocked"); }
+    static QJsonObject budgetSchema();
+    static QJsonObject blockedSchema();
+
+private:
+    /// 规范化签名：工具名 + 键排序后的参数。
+    static QString signatureOf(const Agent::ToolCall &call);
+    /// 这次调用会不会改变实例状态（成功了就要让 epoch 前进）。
+    static bool changesState(const QString &internal, AgentRisk risk,
+                             const AgentToolResult &result);
+    /// 自己的两个工具；不是就返回空结果（`handled=false`）。
+    AgentToolResult invokeOwnTool(const Agent::ToolCall &call, bool *handled);
+
+    void recordOperation(const Agent::ToolCall &call, const AgentToolResult &result,
+                         const QString &extra = QString());
+    void advancePhase(const QString &internal, const AgentToolResult &result);
+    int budgetFor(const QString &internal) const;
+    int usedFor(const QString &internal) const;
+    /// 记一次用量（按工具落在"按状态"或"按故障事件"那一份上）。
+    void countUse(const QString &internal);
+
+    AgentToolEngine *m_inner = nullptr;
+    AgentWorkflow *m_workflow = nullptr;
+    Limits m_limits;
+    /// 按故障事件计的预算（不随状态变化回额度）。
+    QSet<QString> m_perIncident;
+
+    Phase m_phase = Phase::Collecting;
+    bool m_started = false;
+    /// 状态代号：任何改变实例的动作成功一次就 +1；按状态计的预算与重复缓存都挂在这上面。
+    int m_epoch = 0;
+    /// 按**状态**计的用量：状态一变（写盘/启动/事务）就清零。
+    QHash<QString, int> m_used;
+    /// 按**故障事件**计的用量：整个处置里只有这些次数，状态变了也不回额度
+    /// （崩溃快照就是这类：一次事故只看一份现场）。
+    QHash<QString, int> m_usedIncident;
+    /// 额度外追加的次数（`workflow.requestBudget` 批的），跨 epoch 保留。
+    QHash<QString, int> m_bonus;
+
+    /// 签名 → 上一次成功结果（只在同一 epoch 里有效）。
+    QHash<QString, AgentToolResult> m_cache;
+    /// 上次回了不可重试错误的签名：不再执行第二次。
+    QSet<QString> m_hardFailures;
+    int m_planRejects = 0;
+
+    QStringList m_evidence;
+    QJsonArray m_operations;
+    QJsonObject m_blocked;
+    QString m_lastStateChange;
+};

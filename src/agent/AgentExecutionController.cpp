@@ -1,0 +1,609 @@
+/**
+ * @file AgentExecutionController.cpp
+ * @brief 执行控制器（见 .hpp）：状态机、参数校验、预算、去重、事务与证据。
+ */
+
+#include "AgentExecutionController.hpp"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+
+namespace {
+
+QJsonObject objectSchema(const QStringList &required,
+                         const QJsonObject &properties) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
+                       {QStringLiteral("required"), QJsonArray::fromStringList(required)},
+                       {QStringLiteral("properties"), properties},
+                       {QStringLiteral("additionalProperties"), false}};
+}
+
+QJsonObject stringField(int maxLength) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                       {QStringLiteral("maxLength"), maxLength}};
+}
+
+QJsonObject toolSchemaShape(const AgentToolSpec &spec) {
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("function")},
+        {QStringLiteral("function"),
+         QJsonObject{{QStringLiteral("name"), AgentToolRegistry::wireName(spec.name)},
+                     {QStringLiteral("description"), spec.description},
+                     {QStringLiteral("parameters"), spec.schema}}}};
+}
+
+bool isWriteRisk(AgentRisk risk) {
+    return risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
+           risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
+}
+
+/// 这些工具成功之后，实例状态就变了：旧证据可能失效，按状态计的预算与去重缓存都要重来。
+bool isStateChangingTool(const QString &internal) {
+    return internal == QStringLiteral("fs.write") ||
+           internal == QStringLiteral("settings.set") ||
+           internal == QStringLiteral("mods.setEnabled") ||
+           internal == QStringLiteral("mods.installFix") ||
+           internal == QStringLiteral("instance.repairCore") ||
+           internal == QStringLiteral("instance.testLaunch") ||
+           internal == QStringLiteral("mods.bisect") ||
+           internal == QStringLiteral("repair.begin") ||
+           internal == QStringLiteral("repair.verify") ||
+           internal == QStringLiteral("repair.finish") ||
+           internal == QStringLiteral("backup.restore");
+}
+
+}  // namespace
+
+AgentExecutionController::Limits AgentExecutionController::Limits::defaults() {
+    Limits limits;
+    // 一次故障处置里，"同一状态只值得做一次"的那几件。用完要用 workflow.requestBudget
+    // 申请追加并说明理由 —— 这是省钱，不是禁用。
+    limits.perTool.insert(QStringLiteral("diagnostics.crashSnapshot"), 1);
+    limits.perTool.insert(QStringLiteral("diagnostics.crash"), 1);
+    limits.perTool.insert(QStringLiteral("diagnostics.startup"), 1);
+    limits.perTool.insert(QStringLiteral("crash.readFull"), 1);
+    limits.perTool.insert(QStringLiteral("instance.context"), 2);
+    limits.perTool.insert(QStringLiteral("mods.analyzeCompatibility"), 1);
+    limits.perTool.insert(QStringLiteral("mods.verifyFiles"), 2);
+    limits.perTool.insert(QStringLiteral("mods.bisect"), 1);
+    limits.perTool.insert(QStringLiteral("logs.search"), 6);
+    limits.perTool.insert(QStringLiteral("logs.readRange"), 6);
+    limits.perTool.insert(QStringLiteral("logs.tail"), 3);
+    limits.perTool.insert(QStringLiteral("instance.testLaunch"), 6);
+    limits.perTool.insert(QStringLiteral("repair.finish"), 4);
+    limits.planCorrections = 1;
+    return limits;
+}
+
+AgentExecutionController::AgentExecutionController() : m_limits(Limits::defaults()) {
+    // 一次事故只看一份现场：这几个不随"状态变了"回额度。
+    m_perIncident = {QStringLiteral("diagnostics.crashSnapshot"),
+                     QStringLiteral("diagnostics.crash"),
+                     QStringLiteral("crash.readFull")};
+}
+
+void AgentExecutionController::beginIncident() {
+    m_started = true;
+    ++m_epoch;
+    m_phase = Phase::Collecting;
+    m_used.clear();
+    m_usedIncident.clear();
+    m_cache.clear();
+    m_hardFailures.clear();
+    m_planRejects = 0;
+    m_operations = QJsonArray{};
+    m_blocked = QJsonObject{};
+    m_lastStateChange.clear();
+    // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
+}
+
+void AgentExecutionController::ensureIncident() {
+    if (!m_started) beginIncident();
+}
+
+QString AgentExecutionController::phaseName() const {
+    switch (m_phase) {
+    case Phase::Collecting: return QStringLiteral("collecting");
+    case Phase::Diagnosing: return QStringLiteral("diagnosing");
+    case Phase::SolutionReady: return QStringLiteral("solution_ready");
+    case Phase::Blocked: return QStringLiteral("blocked");
+    case Phase::Verifying: return QStringLiteral("verifying");
+    case Phase::Completed: return QStringLiteral("completed");
+    case Phase::Failed: return QStringLiteral("failed");
+    }
+    return QStringLiteral("collecting");
+}
+
+QString AgentExecutionController::phaseLabel() const {
+    switch (m_phase) {
+    case Phase::Collecting: return QCoreApplication::translate("AgentExecutionController", "收集信息");
+    case Phase::Diagnosing: return QCoreApplication::translate("AgentExecutionController", "诊断问题");
+    case Phase::SolutionReady: return QCoreApplication::translate("AgentExecutionController", "方案就绪");
+    case Phase::Blocked: return QCoreApplication::translate("AgentExecutionController", "受阻");
+    case Phase::Verifying: return QCoreApplication::translate("AgentExecutionController", "验证结果");
+    case Phase::Completed: return QCoreApplication::translate("AgentExecutionController", "已完成");
+    case Phase::Failed: return QCoreApplication::translate("AgentExecutionController", "已失败");
+    }
+    return {};
+}
+
+void AgentExecutionController::noteStateChange(const QString &reason) {
+    ++m_epoch;
+    m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
+    m_cache.clear();
+    m_hardFailures.clear();
+    m_lastStateChange = reason;
+}
+
+QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
+
+int AgentExecutionController::budgetFor(const QString &internal) const {
+    const auto it = m_limits.perTool.constFind(internal);
+    const int base = it == m_limits.perTool.cend() ? 0 : it.value();
+    if (base <= 0) return 0;  // 0 = 不限
+    return base + m_bonus.value(internal, 0);
+}
+
+int AgentExecutionController::usedFor(const QString &internal) const {
+    return m_perIncident.contains(internal) ? m_usedIncident.value(internal, 0)
+                                            : m_used.value(internal, 0);
+}
+
+void AgentExecutionController::countUse(const QString &internal) {
+    if (m_perIncident.contains(internal)) {
+        m_usedIncident[internal] = m_usedIncident.value(internal, 0) + 1;
+        return;
+    }
+    m_used[internal] = m_used.value(internal, 0) + 1;
+}
+
+QJsonObject AgentExecutionController::statusJson() const {
+    QJsonObject budgets;
+    for (auto it = m_used.cbegin(); it != m_used.cend(); ++it) {
+        budgets.insert(it.key(), QJsonObject{{QStringLiteral("used"), it.value()},
+                                             {QStringLiteral("limit"), budgetFor(it.key())}});
+    }
+    return QJsonObject{
+        {QStringLiteral("phase"), phaseName()},
+        {QStringLiteral("epoch"), m_epoch},
+        {QStringLiteral("budgets"), budgets},
+        {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(m_evidence)},
+        {QStringLiteral("planRejects"), m_planRejects},
+        {QStringLiteral("blocked"), m_blocked},
+        {QStringLiteral("lastStateChange"), m_lastStateChange}};
+}
+
+QString AgentExecutionController::statusLine(const QString &workflowLine) const {
+    QString line = workflowLine;
+    if (line.isEmpty()) {
+        line = QCoreApplication::translate("AgentExecutionController", "阶段：%1").arg(phaseLabel());
+        if (!m_evidence.isEmpty()) {
+            line += QStringLiteral(" · ") + QCoreApplication::translate("AgentExecutionController",
+                                                                        "证据 %1 条")
+                                                .arg(m_evidence.size());
+        }
+    }
+    if (!m_blocked.isEmpty()) {
+        line += QStringLiteral(" · ") +
+                QCoreApplication::translate("AgentExecutionController", "缺少能力");
+    }
+    return line;
+}
+
+QJsonObject AgentExecutionController::budgetSchema() {
+    return objectSchema(
+        {QStringLiteral("tool"), QStringLiteral("reason")},
+        {{QStringLiteral("tool"), stringField(64)},
+         {QStringLiteral("reason"), stringField(300)},
+         {QStringLiteral("extraCalls"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                      {QStringLiteral("minimum"), 1},
+                      {QStringLiteral("maximum"), 20}}}});
+}
+
+QJsonObject AgentExecutionController::blockedSchema() {
+    return objectSchema(
+        {QStringLiteral("task"), QStringLiteral("reason"), QStringLiteral("detail")},
+        {{QStringLiteral("task"), stringField(200)},
+         {QStringLiteral("reason"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("enum"),
+                       QJsonArray::fromStringList(
+                           {QStringLiteral("missing_capability"),
+                            QStringLiteral("missing_permission"),
+                            QStringLiteral("missing_information"),
+                            QStringLiteral("not_retryable")})}}},
+         {QStringLiteral("requiredCapability"), stringField(120)},
+         {QStringLiteral("detail"), stringField(500)}});
+}
+
+QJsonArray AgentExecutionController::schemas() const {
+    QJsonArray result = m_inner != nullptr ? m_inner->schemas() : QJsonArray{};
+    // 自己的两个工具：申请追加预算、上报阻塞。白名单照旧由技能决定（见 invoke）。
+    const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
+    const auto append = [&result, &skill](const QString &name, const QString &description,
+                                          const QJsonObject &schema) {
+        if (!skill.allowedTools.isEmpty() && !skill.allows(name)) return;
+        AgentToolSpec spec;
+        spec.name = name;
+        spec.description = description;
+        spec.schema = schema;
+        result.append(toolSchemaShape(spec));
+    };
+    append(budgetToolName(),
+           QStringLiteral("Request extra calls for a tool's call budget and state the reason. "
+                          "Use it only when you really need to look up the same thing again."),
+           budgetSchema());
+    append(blockedToolName(),
+           QStringLiteral("Mark the current subtask as blocked: a missing tool capability, missing permission, "
+                          "missing information, or a hard error on the last attempt. "
+                          "After marking it, do not keep retrying the same approach."),
+           blockedSchema());
+    return result;
+}
+
+bool AgentExecutionController::handles(const QString &internalName) const {
+    if (internalName == budgetToolName() || internalName == blockedToolName()) return true;
+    return m_inner != nullptr && m_inner->handles(internalName);
+}
+
+QString AgentExecutionController::signatureOf(const Agent::ToolCall &call) {
+    QJsonObject sorted;
+    QStringList keys = call.arguments.keys();
+    keys.sort();
+    for (const QString &key : std::as_const(keys)) sorted.insert(key, call.arguments.value(key));
+    return AgentToolRegistry::internalName(call.name) + QLatin1Char('\n') +
+           QString::fromUtf8(QJsonDocument(sorted).toJson(QJsonDocument::Compact));
+}
+
+bool AgentExecutionController::changesState(const QString &internal, AgentRisk risk,
+                                            const AgentToolResult &result) {
+    if (result.status != AgentToolResult::Status::Ok) return false;
+    return isStateChangingTool(internal) || isWriteRisk(risk);
+}
+
+void AgentExecutionController::recordOperation(const Agent::ToolCall &call,
+                                               const AgentToolResult &result,
+                                               const QString &extra) {
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    QJsonArray ids;
+    for (const QJsonValue &value : result.data.value(QStringLiteral("evidence")).toArray()) {
+        const QString id = value.toObject().value(QStringLiteral("id")).toString();
+        if (id.isEmpty()) continue;
+        ids.append(id);
+        if (!m_evidence.contains(id)) m_evidence.append(id);
+    }
+    for (const QJsonValue &value : result.data.value(QStringLiteral("evidenceIds")).toArray()) {
+        const QString id = value.toString();
+        if (id.isEmpty()) continue;
+        ids.append(id);
+        if (!m_evidence.contains(id)) m_evidence.append(id);
+    }
+    QJsonObject operation{
+        {QStringLiteral("at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {QStringLiteral("tool"), internal},
+        {QStringLiteral("status"), result.status == AgentToolResult::Status::Ok
+                                       ? QStringLiteral("ok")
+                                       : QStringLiteral("error")},
+        {QStringLiteral("summary"), result.summary.left(300)},
+        {QStringLiteral("evidence"), ids}};
+    if (!extra.isEmpty()) operation.insert(QStringLiteral("note"), extra);
+    m_operations.append(operation);
+    while (m_operations.size() > 200) m_operations.removeFirst();
+}
+
+void AgentExecutionController::advancePhase(const QString &internal,
+                                            const AgentToolResult &result) {
+    if (m_phase == Phase::Blocked) return;  // 已经上报阻塞就不再回到"看着在干活"
+    if (result.status == AgentToolResult::Status::Error) {
+        if (internal == QStringLiteral("repair.finish") ||
+            internal == QStringLiteral("workflow.submitPlan")) {
+            // 计划被拒/事务收尾失败：不是"诊断失败"，阶段仍由工作流自己说。
+        }
+        return;
+    }
+    if (internal == QStringLiteral("workflow.submitPlan")) {
+        m_phase = Phase::SolutionReady;
+        m_planRejects = 0;
+        return;
+    }
+    if (internal == QStringLiteral("repair.verify") ||
+        internal == QStringLiteral("instance.testLaunch")) {
+        m_phase = Phase::Verifying;
+        return;
+    }
+    if (internal == QStringLiteral("workflow.finish")) {
+        m_phase = Phase::Completed;
+        return;
+    }
+    if (m_phase == Phase::Collecting) {
+        if (internal.startsWith(QStringLiteral("diagnostics.")) ||
+            internal.startsWith(QStringLiteral("logs.")) ||
+            internal == QStringLiteral("crash.readFull")) {
+            m_phase = Phase::Diagnosing;
+        }
+    }
+}
+
+AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &call, bool *handled) {
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    if (handled != nullptr) *handled = false;
+    if (internal != budgetToolName() && internal != blockedToolName()) return {};
+
+    AgentToolResult result;
+    if (handled != nullptr) *handled = true;
+    QString problem;
+    const AgentToolSpec spec = internal == budgetToolName()
+                                   ? AgentToolSpec{budgetToolName(), QString(),
+                                                   QString(), AgentRisk::ReadOnly, budgetSchema()}
+                                   : AgentToolSpec{blockedToolName(), QString(),
+                                                   QString(), AgentRisk::ReadOnly, blockedSchema()};
+    if (!AgentToolRegistry::validateArguments(spec.schema, call.arguments, &problem)) {
+        result.status = AgentToolResult::Status::Error;
+        result.summary = problem;
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = problem;
+        return result;
+    }
+
+    if (internal == budgetToolName()) {
+        const QString tool = AgentToolRegistry::internalName(
+            call.arguments.value(QStringLiteral("tool")).toString());
+        const QString reason = call.arguments.value(QStringLiteral("reason")).toString().trimmed();
+        const int extra = qBound(1, call.arguments.value(QStringLiteral("extraCalls")).toInt(1), 20);
+        const auto it = m_limits.perTool.constFind(tool);
+        if (it == m_limits.perTool.cend() || it.value() <= 0) {
+            result.status = AgentToolResult::Status::Ok;
+            result.summary = QCoreApplication::translate(
+                                 "AgentExecutionController", "%1 本来就不限次，不需要申请。")
+                                 .arg(tool);
+            result.data = QJsonObject{{QStringLiteral("granted"), false}};
+            return result;
+        }
+        m_bonus[tool] = m_bonus.value(tool, 0) + extra;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QCoreApplication::translate(
+                             "AgentExecutionController", "已为 %1 追加 %2 次（理由：%3）。")
+                             .arg(tool)
+                             .arg(extra)
+                             .arg(reason);
+        result.data = QJsonObject{{QStringLiteral("granted"), true},
+                                  {QStringLiteral("tool"), tool},
+                                  {QStringLiteral("extraCalls"), extra},
+                                  {QStringLiteral("reason"), reason}};
+        return result;
+    }
+
+    // reportBlocked：记下来，阶段转 Blocked，让后面的重复尝试直接吃闭门羹。
+    m_blocked = QJsonObject{
+        {QStringLiteral("task"), call.arguments.value(QStringLiteral("task")).toString().left(200)},
+        {QStringLiteral("reason"), call.arguments.value(QStringLiteral("reason")).toString()},
+        {QStringLiteral("requiredCapability"),
+         call.arguments.value(QStringLiteral("requiredCapability")).toString().left(120)},
+        {QStringLiteral("detail"),
+         call.arguments.value(QStringLiteral("detail")).toString().left(500)}};
+    m_phase = Phase::Blocked;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary = QCoreApplication::translate(
+                         "AgentExecutionController", "已记为阻塞（%1）；不要再重复尝试同一条路。")
+                         .arg(m_blocked.value(QStringLiteral("reason")).toString());
+    result.data = QJsonObject{{QStringLiteral("blocked"), m_blocked}};
+    return result;
+}
+
+AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
+    ensureIncident();
+    const QString internal = AgentToolRegistry::internalName(call.name);
+
+    // 0a. 工具根本不存在：这一条比"模式不允许"更准确，先判。
+    const bool ownTool = internal == budgetToolName() || internal == blockedToolName();
+    if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
+        AgentToolResult unknown;
+        unknown.status = AgentToolResult::Status::Error;
+        unknown.summary = QCoreApplication::translate("AgentExecutionController",
+                                                     "未知工具：%1。").arg(internal);
+        unknown.error.kind = Agent::ErrorKind::ToolError;
+        unknown.error.message = unknown.summary;
+        recordOperation(call, unknown);
+        return unknown;
+    }
+
+    // 0b. 白名单对**所有**调用生效，包括这一层自己的两个工具。
+    if (m_workflow != nullptr) {
+        const AgentSkill skill = m_workflow->skill();
+        if (!skill.allowedTools.isEmpty() && !skill.allows(internal)) {
+            AgentToolResult denied;
+            denied.status = AgentToolResult::Status::Error;
+            denied.summary = QCoreApplication::translate(
+                                 "AgentExecutionController", "当前模式（%1）不允许调用 %2。")
+                                 .arg(skill.name, internal);
+            denied.error.kind = Agent::ErrorKind::ToolError;
+            denied.error.message = denied.summary;
+            recordOperation(call, denied);
+            return denied;
+        }
+    }
+
+    bool ownHandled = false;
+    const AgentToolResult ownResult = invokeOwnTool(call, &ownHandled);
+    if (ownHandled) {
+        recordOperation(call, ownResult);
+        return ownResult;
+    }
+
+    const auto fail = [&call, this](const QString &message, const QString &hint,
+                                    bool hard) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Error;
+        result.summary = message;
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = message;
+        result.data = QJsonObject{{QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
+                                  {QStringLiteral("hint"), hint},
+                                  {QStringLiteral("hardFailure"), hard}};
+        if (hard) m_hardFailures.insert(signatureOf(call));
+        recordOperation(call, result, hint);
+        return result;
+    };
+
+    // 2a. 计划参数纠错次数：用完就一律拒绝（不再看具体错在哪）。
+    if (internal == QStringLiteral("workflow.submitPlan") &&
+        m_planRejects > m_limits.planCorrections) {
+        return fail(QCoreApplication::translate(
+                        "AgentExecutionController",
+                        "计划已经连续 %1 次没通过本地校验，不再接受重新提交。"
+                        "请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。")
+                        .arg(m_planRejects),
+                    QString(), true);
+    }
+
+    // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    if (!spec.name.isEmpty()) {
+        QString problem;
+        if (!AgentToolRegistry::validateArguments(spec.schema, call.arguments, &problem)) {
+            if (internal == QStringLiteral("workflow.submitPlan")) ++m_planRejects;
+            return fail(QCoreApplication::translate("AgentExecutionController", "参数无效：%1")
+                            .arg(problem),
+                        QCoreApplication::translate("AgentExecutionController",
+                                                    "按这条错误改正参数后重新提交；"
+                                                    "不要原样重试。"),
+                        false);
+        }
+    }
+
+    // 4. 硬错误封口：同一次调用（含参数）上次回的是不可重试的错，就不再执行。
+    const QString signature = signatureOf(call);
+    if (m_hardFailures.contains(signature)) {
+        return fail(QCoreApplication::translate(
+                        "AgentExecutionController",
+                        "这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。"),
+                    QString(), false);
+    }
+
+    // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
+    //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
+    const bool dedupeEligible = spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead;
+    if (auto cached = m_cache.find(signature);
+        dedupeEligible && cached != m_cache.end()) {
+        AgentToolResult reused = cached.value();
+        reused.summary = QCoreApplication::translate(
+                             "AgentExecutionController",
+                             "与上次调用完全相同且状态未变，已直接复用上次结果（没有重新执行）。") +
+                         (reused.summary.isEmpty() ? QString()
+                                                   : QLatin1Char('\n') + reused.summary);
+        reused.data.insert(QStringLiteral("reusedRepeat"), true);
+        recordOperation(call, reused, QStringLiteral("reused"));
+        return reused;
+    }
+
+    // 6. 预算：同一状态下做过的次数用完就要申请，不是硬上限。
+    const int limit = budgetFor(internal);
+    if (limit > 0 && usedFor(internal) >= limit) {
+        return fail(QCoreApplication::translate(
+                        "AgentExecutionController",
+                        "%1 在当前状态下已经调用 %2 次（预算 %3）。")
+                        .arg(internal)
+                        .arg(usedFor(internal))
+                        .arg(limit),
+                    QCoreApplication::translate("AgentExecutionController",
+                                                "确实还需要再查，就用 %1 申请追加并写明理由；"
+                                                "否则请换一条诊断路径。")
+                        .arg(budgetToolName()),
+                    false);
+    }
+
+    // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
+    if (isWriteRisk(spec.risk) && m_workflow != nullptr && m_workflow->active()) {
+        const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+        // 加载器三兄弟是**受控的真实写入**（有自己的快照与回滚），不属于工作区那一类，
+        // 所以不要求 workspaceId；它们的审批与 Auto-safe 拒绝在别处（见 AgentAutoSafe）。
+        const bool workspaceBound = internal == QStringLiteral("fs.write") ||
+                                    internal == QStringLiteral("mods.setEnabled") ||
+                                    internal == QStringLiteral("mods.installFix");
+        if (workspaceBound) {
+            if (workspaceId.trimmed().isEmpty()) {
+                return fail(QCoreApplication::translate(
+                                "AgentExecutionController",
+                                "%1 必须带 workspaceId（写操作只能落到事务工作区）。").arg(internal),
+                            QCoreApplication::translate("AgentExecutionController",
+                                                        "先 repair.begin 拿 workspaceId，"
+                                                        "再把每一步都带上它。"),
+                            false);
+            }
+        }
+    }
+
+    // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
+    const bool wasBlocked = m_phase == Phase::Blocked;
+    AgentToolResult result = m_inner->invoke(call);
+    if (result.status == AgentToolResult::Status::Pending) {
+        // 异步工具：结果从 sink 回来时再记账。
+        countUse(internal);
+        return result;
+    }
+
+    countUse(internal);
+    if (result.status == AgentToolResult::Status::Ok) {
+        if (dedupeEligible) m_cache.insert(signature, result);
+        if (changesState(internal, spec.risk, result)) {
+            // 状态变了：旧证据与旧缓存不再可靠，按状态计的预算放回。
+            noteStateChange(internal);
+        }
+    } else if (result.status == AgentToolResult::Status::Error && !result.error.retryable &&
+               internal == QStringLiteral("workflow.submitPlan")) {
+        ++m_planRejects;
+    } else if (result.status == AgentToolResult::Status::Error && !result.error.retryable) {
+        m_hardFailures.insert(signature);
+    }
+    if (wasBlocked) m_phase = Phase::Blocked;
+    else advancePhase(internal, result);
+    recordOperation(call, result);
+    return result;
+}
+
+AgentToolResult AgentExecutionController::resolveApproval(const QString &approvalId,
+                                                          bool approved) {
+    if (m_inner == nullptr) return {};
+    AgentToolResult result = m_inner->resolveApproval(approvalId, approved);
+    if (result.status == AgentToolResult::Status::Ok) {
+        // 审批放行之后真的动过东西：状态变了。
+        noteStateChange(QStringLiteral("approval"));
+        m_phase = m_phase == Phase::Blocked ? Phase::Blocked : m_phase;
+    }
+    return result;
+}
+
+AgentToolResult AgentExecutionController::resolveSessionApproval(const QString &approvalId) {
+    if (m_inner == nullptr) return {};
+    AgentToolResult result = m_inner->resolveSessionApproval(approvalId);
+    if (result.status == AgentToolResult::Status::Ok) noteStateChange(QStringLiteral("approval"));
+    return result;
+}
+
+void AgentExecutionController::cancelPending() {
+    if (m_inner != nullptr) m_inner->cancelPending();
+}
+
+bool AgentExecutionController::committing() const {
+    return m_inner != nullptr && m_inner->committing();
+}
+
+void AgentExecutionController::setCompletionSink(AgentToolSink sink) {
+    if (m_inner == nullptr) return;
+    m_inner->setCompletionSink([this, sink](const Agent::ToolCall &call,
+                                            const AgentToolResult &result) {
+        AgentToolResult copy = result;
+        if (copy.status == AgentToolResult::Status::Ok) {
+            m_cache.insert(signatureOf(call), copy);
+            const AgentToolSpec spec = AgentToolRegistry::find(call.name);
+            if (changesState(AgentToolRegistry::internalName(call.name), spec.risk, copy)) {
+                noteStateChange(AgentToolRegistry::internalName(call.name));
+            }
+        }
+        recordOperation(call, copy);
+        if (sink) sink(call, copy);
+    });
+}

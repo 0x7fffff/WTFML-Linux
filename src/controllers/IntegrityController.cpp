@@ -52,45 +52,52 @@ void IntegrityController::shutdown() {
     }
 }
 
-void IntegrityController::submit(const QString &versionId, const BusyFacts &busy) {
-    if (versionId.isEmpty() || scanning(versionId)) return;
-    if (!m_scanVersionId.isEmpty()) {
-        InlineMessage::information(m_overlay, tr("暂时无法操作"),
-            tr("「%1」正在做完整性检查，请完成后再检查这个实例。")
-                .arg(displayName(m_scanVersionId)));
-        return;
-    }
+bool IntegrityController::precheck(const QString &versionId, const BusyFacts &busy) {
+    if (versionId.isEmpty() || scanning(versionId)) return false;
     if (busy.targetBeingModified) {
         InlineMessage::information(m_overlay, tr("暂时无法操作"),
-            tr("「%1」正在安装、导入或检查，请完成后再试。")
+            tr("「%1」正在安装、导入或检查，请待其完成后再试。")
                 .arg(displayName(versionId)));
-        return;
-    }
-    if (busy.anotherDownloadRunning) {
-        InlineMessage::information(m_overlay, tr("暂时无法操作"),
-                                   tr("已有下载或安装任务正在进行，请结束后再检查这个实例。"));
-        return;
+        return false;
     }
     const QString inheritanceProblem = m_versions->inheritanceProblem(versionId);
     if (!inheritanceProblem.isEmpty()) {
         log(tr("无法检查 %1 的文件：版本继承链不完整").arg(versionId));
         InlineMessage::warning(m_overlay, tr("版本不完整"), inheritanceProblem);
-        return;
+        return false;
     }
+    QString planError;
+    m_versions->integrityPlan(versionId, &planError);
+    if (!planError.isEmpty()) {
+        log(tr("无法检查 %1 的文件：%2").arg(versionId, planError));
+        InlineMessage::warning(m_overlay, tr("版本信息缺失"), planError);
+        return false;
+    }
+    return true;
+}
+
+QString IntegrityController::taskTitle(const QString &versionId) const {
+    return tr("检查「%1」的文件").arg(displayName(versionId));
+}
+
+QList<Tasks::TaskStep> IntegrityController::taskSteps() {
+    QList<Tasks::TaskStep> steps;
+    for (VersionIntegrity::Group group : VersionIntegrity::allGroups())
+        steps.append({VersionIntegrity::groupName(group), Tasks::TaskStepState::Pending, {}});
+    return steps;
+}
+
+void IntegrityController::start(const QString &versionId, Tasks::TaskId task) {
+    // 排队期间实例可能被改动：清单在开始时重算，读不出就记失败（派发器发起的流程里不弹框，#160）。
     QString planError;
     const QList<VersionIntegrity::ExpectedFile> files =
         m_versions->integrityPlan(versionId, &planError);
     if (!planError.isEmpty()) {
         log(tr("无法检查 %1 的文件：%2").arg(versionId, planError));
-        InlineMessage::warning(m_overlay, tr("版本信息缺失"), planError);
+        m_activity->finish(task, false, planError, false);
         return;
     }
-    QList<Tasks::TaskStep> steps;
-    for (VersionIntegrity::Group group : VersionIntegrity::allGroups())
-        steps.append({VersionIntegrity::groupName(group), Tasks::TaskStepState::Pending, {}});
-    m_taskId = m_activity->begin(Tasks::TaskKind::Integrity,
-                                 tr("检查「%1」的文件").arg(displayName(versionId)),
-                                 versionId, steps);
+    m_taskId = task;
     m_activity->tasks()->setProgress(m_taskId, 0, qint64(files.size()));
     log(tr("正在检查「%1」的文件（%2 个）…").arg(displayName(versionId)).arg(files.size()));
     m_scanVersionId = versionId;
@@ -217,5 +224,5 @@ void IntegrityController::copyReport() {
     if (m_reportVersionId.isEmpty()) return;
     QGuiApplication::clipboard()->setText(
         VersionIntegrity::plainReport(m_report, displayName(m_reportVersionId)));
-    log(tr("完整性检查报告已经复制到剪贴板。"));
+    log(tr("完整性检查报告已复制到剪贴板。"));
 }

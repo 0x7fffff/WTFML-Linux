@@ -1,4 +1,5 @@
 #include "PresetModInstaller.hpp"
+#include "download/DownloadCheckpoint.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -28,7 +29,8 @@ void PresetModInstaller::deployOne(int index) {
         finish(tr("实例或模组目录已变化，未重新创建或继续写入。")); return;
     }
     const QString path = stagedPath(index);
-    const auto verified = verifyDownloadedFile(path, row.file.size, row.file.sha1);
+    const auto verified = !path.isEmpty() && DownloadCheckpoint::safePath(path)
+        ? verifyDownloadedFile(path, row.file.size, row.file.sha1) : DownloadVerification{};
     if (!verified.ok || verified.unverified) {
         if (row.required) { finish(tr("必要模组暂存内容已变化，已停止部署。")); return; }
         ++m_result.optionalFailures; m_fileStates[row.key] = QStringLiteral("skipped"); next(); return;
@@ -67,7 +69,7 @@ void PresetModInstaller::deployOne(int index) {
     // QTemporaryFile retains its native handle after close(); rename through the
     // same object so Qt releases that handle before the Windows rename operation.
     if (!output.rename(target)) {
-        finish(tr("发布模组失败或目标已被其它程序创建，未覆盖：%1").arg(row.file.filename)); return;
+        finish(tr("发布模组失败或目标已被其他程序创建，未覆盖：%1").arg(row.file.filename)); return;
     }
     output.setAutoRemove(false);
     m_fileStates[row.key] = QStringLiteral("enabled"); ++m_result.installed;

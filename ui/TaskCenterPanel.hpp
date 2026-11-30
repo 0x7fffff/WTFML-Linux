@@ -41,6 +41,7 @@ class QLineEdit;
 class QResizeEvent;
 
 namespace TaskVisuals { class ActionOverflow; }
+namespace Theme { class GutterScrollArea; }
 
 namespace TaskCenter {
 
@@ -58,6 +59,7 @@ struct Step {
     QString name;
     StepState state = StepState::Pending;
     QString note;
+    int percent = -1;
 };
 
 /// 这一项**当下允许哪些操作**。和 `Tasks::TaskCapabilities` 一一对应（唯一翻译点 =
@@ -75,6 +77,10 @@ struct Capabilities {
     /// 「导出错误报告」/「打开崩溃报告目录」：只有游戏异常退出那一项为真。
     bool exportReport = false;
     bool openCrashDir = false;
+    /// 「询问智能体」：和上面两颗同一份判据（手里有这次崩溃的会话事实）。
+    bool askAgent = false;
+    /// 「查看会话」：这一项是智能体发起的（账本那边记着会话号，且会话还在）。
+    bool openAgentSession = false;
     bool repairImport = false;
     /// 「继续未完成操作」：这一项留下了一份可续的文件操作报告（见 `OperationReport`）。
     bool recover = false;
@@ -95,8 +101,12 @@ struct Item {
     /// 不显示假百分比」——"已下载多少"那句走 `detail`）。
     int percent = -1;
     /// 字节级进度那一句（"已下载 12.3 MB / 45.6 MB"）。空 = 这一项不按字节记账。
-    /// **只有详情页用它**：面板上那一行装不下（那一行小字是 `detail`）。
+    /// 活动行及详情页显示这项，文件个数另从 detail 读取。
     QString bytesText;
+    /// 按批下文件的任务（安装 / 下载资源 / 导入整合包，按任务种类定，整个生命周期不变）：
+    /// 小字会在「阶段说明」（一行）和「计数 + 换行 + 文件名」（两行）之间来回换，字节那一行
+    /// 也时有时无。界面据此给它们固定占位，内容怎么换行高都不变；别的任务按实际内容排。
+    bool transfer = false;
     State state = State::Queued;
     /// 用户**还没看过**的一次失败：行尾挂一个红点（看见之后由 MainWindow 撤掉）。
     bool unreadFailure = false;
@@ -196,6 +206,7 @@ public:
 
     /// 作为覆盖层里的完整工作区使用。此时不做屏幕定位，也没有 Popup 的点击外部关闭语义。
     void showEmbedded();
+    void revealTask(const QString &key);
     QWidget *headerActions() const { return m_toolbar; }
 
     /// 内容变了重画一遍（面板开着的时候 MainWindow 会喊）。**不重播滑入动效** ——
@@ -273,8 +284,8 @@ private:
     /// 详情底部那排「主钮 + 两颗扁平钮 + 更多…」的记账（每次重建详情换新）。
     std::unique_ptr<TaskVisuals::ActionOverflow> m_detailActions;
     QWidget *m_detailPane = nullptr;
-    QScrollArea *m_scroll = nullptr;
-    QScrollArea *m_detailScroll = nullptr;
+    Theme::GutterScrollArea *m_scroll = nullptr;
+    Theme::GutterScrollArea *m_detailScroll = nullptr;
     QString m_selectedKey;
     bool m_compact = false;
     bool m_compactDetailOpen = false;

@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "TextMarks.hpp"
 #include "ActivityPopover.hpp"
+#include "MainWindowPageLayout.hpp"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -215,6 +216,15 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                     MainWindowUI::taskCenterPanelClearButtonName());
                 check(clear != nullptr,
                       "I2 有一件已完成 ⇒ 面板标题行里有那颗「清除已完成」");
+                auto *title = ui.overlay()->findChild<QLabel *>(OverlayHost::overlayTitleLabelName());
+                QWidget *crumb = title != nullptr ? title->parentWidget() : nullptr;
+                for (const QString &name : {QStringLiteral("taskCenterFilter"), QStringLiteral("taskCenterSearch"),
+                                            MainWindowUI::taskCenterPanelClearButtonName()}) {
+                    auto *control = window.findChild<QWidget *>(name);
+                    const int top = control != nullptr && crumb != nullptr ? control->mapTo(crumb, QPoint(0, 0)).y() : -1;
+                    check(top >= 0 && control->height() == 36 && top + control->height() <= crumb->height(),
+                          "I2 页头控件高 36 且完整落在面包屑行内", name);
+                }
                 if (clear != nullptr) {
                     clear->click();
                     QApplication::processEvents();
@@ -270,8 +280,10 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         outside->setGeometry(600, 20, 100, 30);
         host.show();
         QList<QPair<QString, TaskCenter::RowAction>> actions;
+        QString activatedKey;
         int clears = 0;
         ActivityPopover::Handlers handlers;
+        handlers.rowActivated = [&activatedKey](const QString &key) { activatedKey = key; };
         handlers.items = [] {
             QList<TaskCenter::Item> items;
             TaskCenter::Item run;
@@ -332,6 +344,28 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
                   actions.at(2) == qMakePair(QStringLiteral("f"), TaskCenter::RowAction::Retry) && clears == 1,
               "★ I2b 下移 / 移除 / 重试 / 清除各自转成对应的动作，一次一发",
               QString::number(actions.size()) + QStringLiteral(" / clear ") + QString::number(clears));
+        // 小窗里点“进度条”本身也要打开对应任务；只给文字挂点击是不够的。
+        // 打开任务会 close() 掉面板（DeleteOnClose，可能在 processEvents 里就删了），之后只经 QPointer 访问。
+        QPointer<ActivityPopover> opened(pop);
+        if (auto *bar = pop->findChild<QWidget *>(
+                ActivityPopover::partName(QStringLiteral("Bar"), QStringLiteral("r")))) {
+            const QPoint barLocal = bar->rect().center();
+            QMouseEvent openRow(QEvent::MouseButtonPress, QPointF(barLocal),
+                                bar->mapToGlobal(QPointF(barLocal)), Qt::LeftButton,
+                                Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(bar, &openRow);
+            QApplication::processEvents();
+        }
+        check(activatedKey == QStringLiteral("r") && (opened.isNull() || !opened->isVisible()),
+              "I2b 点小窗里的进度条也能打开对应任务", activatedKey);
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        if (opened.isNull()) {
+            pop = new ActivityPopover(anchor, handlers);
+            pop->show();
+            QApplication::processEvents();
+        } else {
+            pop->show();
+        }
         QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(pop, &esc);
         QApplication::processEvents();
@@ -347,6 +381,382 @@ int UiTaskCenterChecks(QMainWindow &window, MainWindowUI &ui, QTabWidget * &tabs
         QApplication::processEvents();
         check(watch.isNull() || !watch->isVisible(), "I2b 点在面板外面就收起");
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 下载中浮动面板不抖：文件名 / 计数 / 步骤注记 / 百分比怎么换，面板 geometry 都不变 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        int percent = 5;
+        QString detail = QStringLiteral("正在准备下载…");
+        QString note = QStringLiteral("1 / 3");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("j");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.percent = percent;
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            run.transfer = true;  // 整合包导入：小字会在一行 / 两行之间换
+            run.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString()}
+                      << TaskCenter::Step{QStringLiteral("下载模组与清单文件"), TaskCenter::StepState::Running, note}
+                      << TaskCenter::Step{QStringLiteral("解压覆盖文件"), TaskCenter::StepState::Pending, QString()};
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect shortGeometry = pop->geometry();
+        percent = 100;
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        note = QStringLiteral("正在下载整合包清单文件（共 1083 个，其中 12 个来自 CurseForge 镜像）\n第二行");
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect longGeometry = pop->geometry();
+        percent = 40;
+        detail = QStringLiteral("已下载 54 / 83 个文件\nA.jar");
+        note = QString();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect midGeometry = pop->geometry();
+        const auto text = [](const QRect &r) {
+            return QStringLiteral("%1,%2 %3×%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+        };
+        check(shortGeometry == longGeometry && longGeometry == midGeometry,
+              "★ #350 文件名 / 计数 / 步骤注记 / 百分比长短差很多时，浮动面板位置与尺寸不变（不抖）",
+              text(shortGeometry) + QStringLiteral(" / ") + text(longGeometry) + QStringLiteral(" / ") + text(midGeometry));
+        check(pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("j"))) != nullptr,
+              "#350 按批下文件的任务小字固定两行（第二行文件名那一格一直在）");
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 从来只有一行小字的任务：不留空的第二行，换字时面板也不动 ----------
+        QWidget host;
+        host.resize(900, 700);
+        auto *anchor = new QPushButton(QStringLiteral("任务"), &host);
+        anchor->setGeometry(20, 640, 160, 40);
+        host.show();
+        QString detail = QStringLiteral("正在启动…");
+        ActivityPopover::Handlers handlers;
+        handlers.items = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("l");
+            run.title = QStringLiteral("启动 1.21.4");
+            run.detail = detail;
+            run.state = TaskCenter::State::Running;
+            return QList<TaskCenter::Item>{run};
+        };
+        auto *pop = new ActivityPopover(anchor, handlers);
+        pop->show();
+        pop->refresh();
+        QApplication::processEvents();
+        const QRect before = pop->geometry();
+        detail = QStringLiteral("正在等待游戏窗口出现，Java 进程已启动并加载了 312 个模组（这一句故意写得很长很长很长）");
+        pop->refresh();
+        QApplication::processEvents();
+        auto *line = pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("Detail"), QStringLiteral("l")));
+        check(line != nullptr && line->height() == line->fontMetrics().height() &&
+                  pop->findChild<QLabel *>(ActivityPopover::partName(QStringLiteral("DetailMore"), QStringLiteral("l"))) == nullptr,
+              "#350 只有一行小字的任务：小字单行，没有空白的第二行");
+        check(pop->geometry() == before, "#350 只有一行小字的任务换成长句时面板也不动",
+              QStringLiteral("%1 → %2").arg(before.height()).arg(pop->geometry().height()));
+        pop->close();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // ---------- #350 整页任务中心：进行中下载任务的说明长短、字节行有无数据怎么换，行高不变、下面的行不挪 ----------
+        QString detail = QStringLiteral("正在准备下载…");
+        QString bytes;
+        const auto provider = [&] {
+            TaskCenter::Item run;
+            run.key = QStringLiteral("r");
+            run.title = QStringLiteral("安装整合包 Sodium Plus");
+            run.detail = detail;
+            run.bytesText = bytes;
+            run.percent = 40;
+            run.transfer = true;
+            run.state = TaskCenter::State::Running;
+            TaskCenter::Item done;
+            done.key = QStringLiteral("d");
+            done.title = QStringLiteral("下载光影包");
+            done.detail = QStringLiteral("已完成");
+            done.state = TaskCenter::State::Succeeded;
+            done.finishedAt = QDateTime::currentDateTime();
+            return QList<TaskCenter::Item>{run, done};
+        };
+        TaskCenterPanel panel(nullptr, provider, {}, {}, nullptr, true);
+        panel.resize(1000, 500);
+        panel.showEmbedded();
+        QApplication::processEvents();
+        const auto measure = [&panel] {
+            QWidget *first = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
+            QWidget *second = panel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(1));
+            return first == nullptr || second == nullptr
+                       ? QPoint(-1, -1)
+                       : QPoint(first->height(), second->mapTo(&panel, QPoint(0, 0)).y());
+        };
+        const QPoint shortLayout = measure();
+        detail = QStringLiteral("已下载 1054 / 1083 个文件，失败 12\n"
+                                "ViaFabricPlus-5.1.2-fabric-1.21.4-very-long-build-name-with-extra-suffix.jar");
+        bytes = QStringLiteral("已下载 123.4 MB / 456.7 MB / 12.3 MB/s");
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint longLayout = measure();
+        detail = QStringLiteral("正在解析清单与检查环境，这一句写得很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长"
+                                "很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长");
+        bytes.clear();
+        panel.refresh();
+        QApplication::processEvents();
+        const QPoint wrapLayout = measure();
+        check(shortLayout.x() > 0 && shortLayout == longLayout && longLayout == wrapLayout,
+              "★ #350 整页任务中心：进行中任务的说明长短、字节行有无数据怎么换，这一行高度不变、下一行不挪",
+              QStringLiteral("行高 / 下一行 y：%1,%2 → %3,%4 → %5,%6")
+                  .arg(shortLayout.x()).arg(shortLayout.y())
+                  .arg(longLayout.x()).arg(longLayout.y())
+                  .arg(wrapLayout.x()).arg(wrapLayout.y()));
+        panel.hide();
+    }
+    {
+        // ---------- #149 任务中心叠在覆盖页之上时，点击详情里的执行步骤不能把任务中心关掉 ----------
+        ui.setTaskCenterContent(
+            []() {
+                QList<TaskCenter::Item> items;
+                TaskCenter::Item running;
+                running.key = QStringLiteral("i149");
+                running.title = QStringLiteral("安装整合包 ATM9");
+                running.detail = QStringLiteral("已下载 128 / 342 个文件");
+                running.percent = 37;
+                running.state = TaskCenter::State::Running;
+                running.steps << TaskCenter::Step{QStringLiteral("读取整合包清单"), TaskCenter::StepState::Done, QString(), 100}
+                              << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Running,
+                                                  QStringLiteral("128 / 342"), 37};
+                items << running;
+                return items;
+            },
+            nullptr);
+        QWidget *underPage = ui.overlay() != nullptr
+                                 ? ui.overlay()->openPage(QStringLiteral("资源详情"))
+                                 : nullptr;
+        QApplication::processEvents();
+        check(underPage != nullptr && ui.overlay()->pageOpen(),
+              "#149 前提：覆盖层先开着一页（任务中心会作为全尺寸提示层叠在上面）");
+        if (underPage != nullptr) {
+            int promptDismissals = 0;
+            const QMetaObject::Connection spy = QObject::connect(
+                ui.overlay(), &OverlayHost::promptDismissed, ui.overlay(),
+                [&promptDismissals] { ++promptDismissals; });
+            if (QPushButton *summary = ui.getTaskSummaryButton()) {
+                summary->click();
+                QApplication::processEvents();
+                if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue())) {
+                    if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) {
+                        openAll->click();
+                    }
+                }
+            }
+            QApplication::processEvents();
+            QWidget *workspace = window.findChild<QWidget *>(QStringLiteral("taskCenterPromptWorkspace"));
+            check(workspace != nullptr && workspace->isVisible() && ui.overlay()->promptOpen(),
+                  "#149 任务中心作为全尺寸提示层叠在覆盖页之上打开");
+            if (workspace != nullptr) {
+                if (QWidget *row0 = workspace->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+                    // 点在**进度条**上：这是最容易被子控件接走 press 的位置。
+                    QWidget *target = row0->findChild<QWidget *>(
+                        MainWindowUI::taskCenterPanelRowBarName(0));
+                    if (target == nullptr) target = row0;
+                    const QPoint targetLocal = target->rect().center();
+                    QMouseEvent openDetail(QEvent::MouseButtonPress, QPointF(targetLocal),
+                                           target->mapToGlobal(QPointF(targetLocal)), Qt::LeftButton,
+                                           Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(target, &openDetail);
+                    QApplication::processEvents();
+                }
+                QWidget *stepLabel = workspace->findChild<QWidget *>(QStringLiteral("taskCenterFlowStepName_0"));
+                QWidget *stepRow = workspace->findChild<QWidget *>(QStringLiteral("taskCenterFlowStep_0"));
+                check(stepLabel != nullptr && stepLabel->isVisible() && stepRow != nullptr && stepRow->isVisible(),
+                      "#149 详情页展示出执行流程步骤");
+                if (stepLabel != nullptr) {
+                    const QPoint stepLocal = stepLabel->rect().center();
+                    QMouseEvent clickStep(QEvent::MouseButtonPress, QPointF(stepLocal),
+                                          stepLabel->mapToGlobal(QPointF(stepLocal)), Qt::LeftButton,
+                                          Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(stepLabel, &clickStep);
+                    QApplication::processEvents();
+                    check(promptDismissals == 0 && ui.overlay()->promptOpen() && workspace->isVisible(),
+                          "★ #149 点击任务中心详情中的步骤，不触发外部点击关闭，任务中心保持打开",
+                          QStringLiteral("dismiss=%1 promptOpen=%2 visible=%3")
+                              .arg(promptDismissals)
+                              .arg(ui.overlay()->promptOpen())
+                              .arg(workspace->isVisible()));
+                }
+                // 同时验证：非全尺寸提示卡片内点标签不会误关，点卡片外仍能正常关闭。
+                ui.overlay()->dismiss();
+                QApplication::processEvents();
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                check(promptDismissals == 1 && ui.overlay()->pageOpen(),
+                      "#149 主动关闭任务中心后回到原本的覆盖页");
+            }
+            QObject::disconnect(spy);
+            ui.overlay()->closeOverlay();
+            QApplication::processEvents();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+        ui.setTaskCenterContent(nullptr, nullptr);
+    }
+    {
+        // ---------- #178 默认窗口、分栏模式：右栏详情的宽度永远跟着右栏，长串撑不宽它 ----------
+        // 现场照 0x7fffff 那张图摆：当前文件名是 64 位十六进制、带「取消受阻」说明、带百分比、
+        // 执行流程里有一步在跑且说明较长。改坏的样子：整栏被那串哈希撑宽，右侧一整列被裁、
+        // 百分比看不见、行内进度条伸出栏外、竖滑条压在行上。
+        const QSize oldSize = window.size();
+        window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+        QApplication::processEvents();
+        const QString hash = QStringLiteral("c106e5ef000809049ce7d56e858898255c4f1a2b3c4d5e6f7a8b9c0d1e2f3a4b");
+        ui.setTaskCenterContent(
+            [hash]() {
+                TaskCenter::Item running;
+                running.key = QStringLiteral("i178");
+                running.title = QStringLiteral("安装整合包 All the Mods 9 - ATM9-2");
+                running.detail = hash;
+                running.percent = 100;
+                running.bytesText = QStringLiteral("已下载 20.7 MB / 20.7 MB");
+                running.state = TaskCenter::State::Running;
+                running.cancelBlockedReason = QStringLiteral("当前步骤无法安全中止。请在此步骤完成后取消。");
+                running.steps << TaskCenter::Step{QStringLiteral("下载整合包文件"), TaskCenter::StepState::Done, QString(), 100}
+                              << TaskCenter::Step{QStringLiteral("安装原版与加载器"), TaskCenter::StepState::Running,
+                                                  QStringLiteral("正在安装 Forge 47.4.0 与原版 1.20.1，并写入 ") + hash + QStringLiteral(".jar"), 100}
+                              << TaskCenter::Step{QStringLiteral("校验文件并完成"), TaskCenter::StepState::Pending, QString(), -1};
+                return QList<TaskCenter::Item>{running};
+            },
+            nullptr);
+        if (QPushButton *summary = ui.getTaskSummaryButton()) {
+            summary->click();
+            QApplication::processEvents();
+            if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) openAll->click();
+        }
+        QApplication::processEvents();
+        QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+        if (panel != nullptr) {
+            if (QWidget *row0 = panel->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+                const QPoint local = row0->rect().center();
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), row0->mapToGlobal(QPointF(local)),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(row0, &press);
+                QApplication::processEvents();
+            }
+        }
+        QWidget *list = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterTaskList")) : nullptr;
+        QWidget *content = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterDetailContent")) : nullptr;
+        QWidget *viewport = content != nullptr ? content->parentWidget() : nullptr;
+        auto *scroll = viewport != nullptr ? qobject_cast<QScrollArea *>(viewport->parentWidget()) : nullptr;
+        check(list != nullptr && list->isVisible() && content != nullptr && content->isVisible()
+                  && content->property("taskKey").toString() == QStringLiteral("i178"),
+              "#178 前提：默认窗口下任务中心是分栏模式，右栏开着这件任务的详情",
+              QStringLiteral("窗口 %1×%2").arg(window.width()).arg(window.height()));
+        if (content != nullptr && viewport != nullptr && scroll != nullptr) {
+            const int edge = viewport->width();
+            const int barLeft = scroll->verticalScrollBar()->mapTo(scroll, QPoint(0, 0)).x();
+            QStringList over;
+            if (content->width() > edge) over << QStringLiteral("内容区 %1 > 视口 %2").arg(content->width()).arg(edge);
+            for (QWidget *child : content->findChildren<QWidget *>()) {
+                if (!child->isVisible() || child->width() <= 0) continue;
+                const int right = child->mapTo(viewport, QPoint(child->width(), 0)).x();
+                const int rightInScroll = child->mapTo(scroll, QPoint(child->width(), 0)).x();
+                if (right > edge || rightInScroll > barLeft)
+                    over << QStringLiteral("%1 右缘 %2（视口 %3、竖条左缘 %4）")
+                                .arg(child->objectName().isEmpty() ? QString::fromLatin1(child->metaObject()->className()) : child->objectName())
+                                .arg(right).arg(edge).arg(barLeft);
+            }
+            check(over.isEmpty(), "★ #178 详情栏里每个可见控件的右缘都不超过视口、不进竖滑条那一格（长哈希撑不宽这一栏）",
+                  over.join(QStringLiteral("；")));
+            auto *percent = content->findChild<QLabel *>(QStringLiteral("taskCenterDetailPercent"));
+            check(percent != nullptr && percent->isVisible() && percent->width() > 0
+                      && percent->width() >= percent->fontMetrics().horizontalAdvance(percent->text()),
+                  "★ #178 详情进度条右边的百分比完整露出（宽度够画下整个数）",
+                  percent != nullptr ? QStringLiteral("宽 %1 / 需要 %2").arg(percent->width())
+                                           .arg(percent->fontMetrics().horizontalAdvance(percent->text()))
+                                     : QStringLiteral("<没找到>"));
+            auto *detail = content->findChild<QLabel *>(QStringLiteral("taskCenterDetailText"));
+            check(detail != nullptr && detail->text() == hash && detail->toolTip() == hash
+                      && detail->property("elideMode").toInt() == int(Qt::ElideMiddle)
+                      && detail->height() < 2 * detail->fontMetrics().lineSpacing(),
+                  "★ #178 没有断点的文件名单行、中间省略，悬停提示是全文",
+                  detail != nullptr ? QStringLiteral("elide=%1 高 %2 提示=%3").arg(detail->property("elideMode").toInt())
+                                          .arg(detail->height()).arg(detail->toolTip())
+                                    : QStringLiteral("<没找到>"));
+            auto *stepName = content->findChild<QWidget *>(QStringLiteral("taskCenterFlowStepName_1"));
+            auto *stepNote = content->findChild<QLabel *>(QStringLiteral("taskCenterFlowStepNote_1"));
+            check(stepName != nullptr && stepNote != nullptr && stepNote->height() > stepNote->fontMetrics().lineSpacing(),
+                  "#178 运行中那一步的长说明在栏内折行（不是一整行伸出去）",
+                  stepNote != nullptr ? QString::number(stepNote->height()) : QStringLiteral("<没找到>"));
+        }
+        if (ui.overlay() != nullptr) ui.overlay()->closeOverlay();
+        // closeOverlay() 不走「返回」那条路，面板不会被删：留着的话后面 findChild 先找到这块藏起来的旧面板（I6）。
+        if (panel != nullptr) panel->deleteLater();
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        ui.setTaskCenterContent(nullptr, nullptr);
+        window.resize(oldSize);
+        QApplication::processEvents();
+    }
+
+    // ---------- #401 右栏详情里的 '\n' 是强制换行：每条「资源名：原因」各占一行 ----------
+    {
+        const QSize oldSize = window.size();
+        window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+        QApplication::processEvents();
+        const QStringList names{QStringLiteral("Sodium"), QStringLiteral("Iris"), QStringLiteral("Lithium")};
+        ui.setTaskCenterContent(
+            [names]() {
+                TaskCenter::Item check401;
+                check401.key = QStringLiteral("i401");
+                check401.title = QStringLiteral("检查资源更新");
+                check401.detail = names.at(0) + QStringLiteral("：已是最新\n") + names.at(1) +
+                                  QStringLiteral("：网络错误\n") + names.at(2) + QStringLiteral("：已跳过");
+                check401.state = TaskCenter::State::Running;
+                return QList<TaskCenter::Item>{check401};
+            },
+            nullptr);
+        if (QPushButton *summary = ui.getTaskSummaryButton()) {
+            summary->click();
+            QApplication::processEvents();
+            if (auto *pop = window.findChild<QFrame *>(ActivityPopover::objectNameValue()))
+                if (auto *openAll = pop->findChild<QPushButton *>(ActivityPopover::openAllButtonName())) openAll->click();
+        }
+        QApplication::processEvents();
+        QWidget *panel = window.findChild<QWidget *>(MainWindowUI::taskCenterPanelName());
+        if (panel != nullptr) {
+            if (QWidget *row0 = panel->findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0))) {
+                const QPoint local = row0->rect().center();
+                QMouseEvent press(QEvent::MouseButtonPress, QPointF(local), row0->mapToGlobal(QPointF(local)),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(row0, &press);
+                QApplication::processEvents();
+            }
+        }
+        QWidget *content = panel != nullptr ? panel->findChild<QWidget *>(QStringLiteral("taskCenterDetailContent")) : nullptr;
+        auto *detail = content != nullptr ? content->findChild<QLabel *>(QStringLiteral("taskCenterDetailText")) : nullptr;
+        const QStringList shown = detail != nullptr ? detail->property("shownLines").toStringList() : QStringList();
+        bool eachStarts = shown.size() >= names.size();
+        for (int i = 0; eachStarts && i < names.size(); ++i) eachStarts = shown.at(i).startsWith(names.at(i));
+        check(detail != nullptr && eachStarts && detail->height() >= 3 * detail->fontMetrics().lineSpacing(),
+              "★ #401 右栏详情多行原文照原样分行：至少 3 行，每行以对应资源名开头",
+              QStringLiteral("排出 %1 行：%2；高 %3").arg(shown.size()).arg(shown.join(QStringLiteral(" | ")))
+                  .arg(detail != nullptr ? detail->height() : -1));
+        if (ui.overlay() != nullptr) ui.overlay()->closeOverlay();
+        if (panel != nullptr) panel->deleteLater();
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        ui.setTaskCenterContent(nullptr, nullptr);
+        window.resize(oldSize);
+        QApplication::processEvents();
     }
  return 0;
 }

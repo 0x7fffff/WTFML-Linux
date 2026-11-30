@@ -12,13 +12,25 @@
 #pragma once
 
 #include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentLauncherHost.hpp"
+#include "agent/AgentModHost.hpp"
+#include "agent/AgentRepairHost.hpp"
+
+#include <memory>
 
 class MainWindow;
+class AgentTestLaunchRunner;
+class AgentRepairRunner;
+class DownloadManager;
 
-class AgentLauncherHostImpl final : public AgentLauncherHost {
+class AgentLauncherHostImpl final : public AgentLauncherHost,
+                                    public AgentLaunchHost,
+                                    public AgentRepairHost,
+                                    public AgentModHost {
 public:
     explicit AgentLauncherHostImpl(MainWindow *owner);
+    ~AgentLauncherHostImpl() override;
 
     bool instanceList(QList<AgentDiagnosticProjection::InstanceFacts> *items,
                       QString *problem) override;
@@ -31,8 +43,11 @@ public:
                     QStringList *hints, QString *problem) override;
     bool logTail(const QString &instanceId, int lines, QString *text, QString *relativeSource,
                  QString *problem) override;
+    bool logSources(const QString &instanceId, QList<AgentHostLogSource> *items,
+                    QString *problem) override;
     bool crashReports(const QString &instanceId, QList<AgentHostCrashReport> *items,
                       QString *problem) override;
+    bool modsDirectory(const QString &instanceId, QString *path, QString *problem) override;
     bool integrity(const QString &instanceId, VersionIntegrity::Report *report,
                    QString *problem) override;
     bool mods(const QString &instanceId, QList<AgentHostModEntry> *items, QString *problem) override;
@@ -50,13 +65,58 @@ public:
     bool restoreBackup(const QString &sessionId, const QString &backupId,
                        QString *preRestoreBackupId, QString *problem) override;
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool loaderVersions(const QString &instanceId, const QString &loader,
+                        const QString &minecraftVersion, QStringList *versionsOut,
+                        QList<bool> *stableOut, QString *problem) override;
+    bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override;
+    bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
+                              const QString &loaderVersion,
+                              const LoaderInstallCompletion &done, QString *problem) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
+
+    // ---------- 测试启动（异步） ----------
+    bool startTestLaunch(const QString &instanceId, const QString &workspaceId,
+                         const AgentTestLaunchOptions &options, const Completion &done,
+                         QString *problem) override;
+    void cancelTestLaunch() override;
+
+    // ---------- 修复事务（异步） ----------
+    bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const BeginCompletion &done, QString *problem) override;
+    bool finishTransaction(const QString &transactionId, bool commit,
+                           const FinishCompletion &done, QString *problem) override;
+
+    // ---------- 模组平台查询 / 下载 / 核心修复（S5.4，异步） ----------
+    bool lookupModPlatform(const QString &instanceId, const QString &gameVersion,
+                           const QString &loaderVersion, const QString &loader,
+                           const QStringList &sha1s, const PlatformCompletion &done,
+                           QString *problem) override;
+    bool resolveModTarget(const QString &instanceId, const QString &projectId,
+                          const QString &versionId, const QString &expectedSha1,
+                          const ResolveCompletion &done, QString *problem) override;
+    bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
+                         const VersionListCompletion &done, QString *problem) override;
+    bool downloadModFile(const AgentHostModTarget &target, const QString &stagingDir,
+                         const DownloadCompletion &done, QString *problem) override;
+    bool repairCoreFiles(const QString &instanceId, const QStringList &flaggedPaths,
+                         const RepairCompletion &done, QString *problem) override;
 
 private:
     AgentDiagnosticProjection::InstanceFacts factsFor(const QString &instanceId) const;
     QString modsDir(const QString &instanceId) const;
     QString instanceDir(const QString &instanceId) const;
 
+    struct ModDownloadJob {
+        QString fileName;
+        DownloadCompletion done;
+    };
+
     MainWindow *m_owner = nullptr;
     AgentBackupIndex m_maintenance;
+    std::unique_ptr<AgentTestLaunchRunner> m_testLaunchRunner;
+    std::unique_ptr<AgentRepairRunner> m_repairRunner;
+    bool m_modPlatformBusy = false;
+    bool m_modResolveBusy = false;
+    DownloadManager *m_modDownloader = nullptr;
+    std::unique_ptr<ModDownloadJob> m_modDownloadJob;
 };

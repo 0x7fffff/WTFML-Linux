@@ -26,6 +26,10 @@ void runAgentCredentialStoreTests();
 void runAgentContextTests();
 void runAgentLoopTests();
 void runAgentSkillsTests();
+void runAgentWorkspaceStoreTests();
+void runAgentTestLaunchTests();
+void runAgentRepairTests();
+void runAgentRepairCaseTests();
 void runAgentMarkdownTests();
 void runAgentPathPolicyTests();
 void runAgentEgressPolicyTests();
@@ -33,6 +37,7 @@ void runAgentApprovalTests();
 void runAgentArtifactTests();
 void runAgentInstanceLockTests();
 void runAgentBackupLifecycleTests();
+void runAgentTaskLedgerTests();
 void runAgentToolTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
@@ -45,6 +50,15 @@ void runAgentWebPolicyTests();
 void runAgentWebToolsTests();
 void runAgentCommandToolsTests();
 void runAgentPerformanceTests();
+void runAgentInstancePathTests();
+void runAgentCrashSnapshotTests();
+void runAgentLogIndexTests();
+void runAgentModTests();
+void runAgentModBisectTests();
+void runAgentAutoSafeTests();
+void runAgentExecutionControllerTests();
+void runAgentLoaderTransactionTests();
+void runAgentPathLayoutTests();
 
 
 // ---------------------------------------------------------------------------
@@ -204,6 +218,10 @@ int main(int argc, char **argv) {
     runAgentContextTests();
     runAgentLoopTests();
     runAgentSkillsTests();
+    runAgentWorkspaceStoreTests();
+    runAgentTestLaunchTests();
+    runAgentRepairTests();
+    runAgentRepairCaseTests();
     runAgentMarkdownTests();
     runAgentPathPolicyTests();
     runAgentEgressPolicyTests();
@@ -211,6 +229,7 @@ int main(int argc, char **argv) {
     runAgentArtifactTests();
     runAgentInstanceLockTests();
     runAgentBackupLifecycleTests();
+    runAgentTaskLedgerTests();
     runAgentToolTests();
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();
@@ -223,6 +242,15 @@ int main(int argc, char **argv) {
     runAgentWebToolsTests();
     runAgentCommandToolsTests();
     runAgentPerformanceTests();
+    runAgentInstancePathTests();
+    runAgentCrashSnapshotTests();
+    runAgentLogIndexTests();
+    runAgentModTests();
+    runAgentModBisectTests();
+    runAgentAutoSafeTests();
+    runAgentExecutionControllerTests();
+    runAgentLoaderTransactionTests();
+    runAgentPathLayoutTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;

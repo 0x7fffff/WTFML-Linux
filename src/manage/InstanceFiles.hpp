@@ -33,6 +33,9 @@
 #pragma once
 
 #include <QByteArray>
+#include <QImage>
+#include <QList>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -116,6 +119,15 @@ Resolved resolve(const DirListing &listing);
 DirListing scanDir(const QString &versionId);
 
 /**
+ * @brief 这个实例实际跑的是哪个 Minecraft 版本（`26.2` / `1.21.4`）。
+ *
+ * 判定顺序：`inheritsFrom` 链走到最底那一层的 id；链底认不出来时看它自己像不像一个版本号。
+ * **空串表示不知道** —— 绝不拿实例 id 兜底：`hyperlands` 这种目录名被当成 Minecraft 版本
+ * 会让兼容性分析报出「声明不支持 Minecraft hyperlands」这种假问题（r138 真机事故）。
+ */
+QString minecraftVersionOf(const QString &versionId);
+
+/**
  * @brief scanDir() + resolve()。
  * @param versionId 实例 id（= 目录名）。
  */
@@ -164,6 +176,15 @@ QString jsonName(const QString &versionId);
  * @param versionId 实例 id（= 目录名）。
  */
 QString jarPath(const QString &versionId);
+
+/// 从本地客户端 JAR 批量读取一组原版物品贴图。
+QList<QPair<QString, QImage>> readGameItemIcons(const QStringList &jars);
+
+inline constexpr auto kModpackCoverFileName = "wtfml.cover.png";
+QString modpackCoverPath(const QString &versionId);
+
+/// 将已解码的图标原子写入由启动器指定的实例路径。
+bool saveIconImage(const QString &path, const QImage &image, QString *errorOut = nullptr);
 
 /**
  * @brief 客户端 jar 相对 <数据目录> 的路径（`versions/<主人>/<文件名>`），拼 classpath 用。
@@ -416,6 +437,13 @@ QString importManifestFingerprint(const QByteArray &manifestJson);
 /// 读 `<实例目录>/wtfml.importing` 里记着的清单指纹。
 /// 没有标记 / 老版本留下的纯时间戳标记 / 读不动 ⇒ 空串（= 认不出，不拿它拦人）。
 QString importMarkerFingerprint(const QString &id);
+
+/// 读 `<实例目录>/wtfml.importing` 记录的来源类型：`"named"`（命名安装）或 `"modpack"`（整合包导入）；
+/// 没有标记时返回空串。老版本纯时间戳标记或无 `kind` 字段的 JSON 一律按 `"modpack"` 处理。
+QString importMarkerKind(const QString &id);
+
+/// 这个目录是不是"一次没装完的命名实例安装"（`wtfml.importing` 存在且 `kind == "named"`）。
+bool isUnfinishedNamedInstall(const QString &id);
 
 /// 实例改名之后，把"按目录名认人"的缓存格子搬到新名字底下
 /// （`<每个根>/<oldId>` → `<每个根>/<newId>`）。

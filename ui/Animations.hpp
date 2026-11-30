@@ -11,12 +11,14 @@
  * 改，而且漏一处就是"有些按钮按下去没反应"）。
  * 2. **切换页面**（`pageAppear()` / `overlayAppear()`）：新那一页淡进来，顺带从下面抬
  * 一小段。
- * 3. **展开/折叠**（`animateExpansion()`）：`QTreeView::setAnimated(true)`，交给 Qt 自己
- * 放那一段动画。
+ * 3. **展开/折叠**（`animateExpansion()`）：关闭 Qt 自带会填 `palette().base()` 的展开动画，
+ * 改由本层在视口上用无底幕布平滑揭开/收起子行、推动下方行。
  * 4. **这一行是新来的**（`rowAppear()`）：同页里列表变了一趟（筛一下、禁一个）时，
  * **只有新冒出来的那几行**淡进来 —— 整页**不**重播。
  * 5. **进度条追值**（`smoothProgress()`）：把一格一格的下载进度追成连续的；真数字倒退、
  * 或者总量（范围）变了，原地落到真值上（同一条）。
+ * 6. **滚轮缓动**（`installSmoothWheel()`）：一格滚轮不再瞬间跳一段，而是缓出滚过去（#352）。
+ * 全启动器统一由代理样式 `polish()` 接上（`ui/Theme.cpp`），页面里不用逐个调。
  *
  * 【★ 硬要求：不许有元素超出】
  *
@@ -48,6 +50,8 @@
 #include <QRect>
 #include <functional>
 
+class QAbstractButton;
+class QAbstractScrollArea;
 class QApplication;
 class QColor;
 class QProgressBar;
@@ -72,6 +76,10 @@ constexpr int overlayMs() { return 250; }
 constexpr int panelMs() { return 250; }
 /// 收起 / 退出那一类转场：比展开短一点，避免"关个东西还要等 250 ms"。
 constexpr int exitMs() { return 200; }
+/// 树节点展开那一下（毫秒）。
+constexpr int expandMs() { return 200; }
+/// 树节点收起那一下（毫秒）：比展开略短，收得干脆。
+constexpr int collapseMs() { return 180; }
 /// 滚动条**冒出来**那一下。
 /// 和换页同一个量级 —— 它得跟页面那一下一起收住，单独更快或更慢都会看成"两件事"。
 constexpr int scrollBarMs() { return 180; }
@@ -127,6 +135,10 @@ constexpr int pressDepthPercent() { return 12; }
 bool enabled();
 /// 仅用于测试与验收截图跳到终态；产品流程始终保持开启。
 void setEnabled(bool on);
+/// 只给测试：开启后按 `stepMs()` 采样的动画不再按真实时间走，改由 `advanceForTest(ms)` 推进
+/// （每推一次按新时间 `setCurrentTime` 采一帧，并让段尾接力落地）。关掉时清空登记。
+void setManualClockForTest(bool on);
+void advanceForTest(int ms);
 
 /// 给整个应用装上"按下按钮"那个事件过滤器。**幂等**（`Theme::apply()` 会被调好几次，
 /// 这里也一样可能被调好几次）。`src/main.cpp` 调它一次，验证工程不调（它们不要动效）。
@@ -198,8 +210,9 @@ void finishPageAppear(QWidget *widget);
 
 /// 开程序「雾散开」：@p widget 先保持全透明 @p delayMs，再用 @p ms 淡入并从下面浮上 @p rise（位置弱回弹）。
 /// 复用换页那块幕布（`PageCurtain`）：底板随主页风景淡入每帧重拍；幕布不吃鼠标，动画中真控件照常可点。
-/// 调用方先把 @p widget 藏起来（保留占位），这里会把它显示出来。
-void riseIn(QWidget *widget, int delayMs, int ms, qreal rise);
+/// 调用方先把 @p widget 藏起来（保留占位），这里会把它显示出来。幕布收掉之后调 @p done
+/// （画在控件外面的东西 —— 比如柔光 —— 要等这时再出来，否则幕布那一格里盖着的是没柔光的底板）。
+void riseIn(QWidget *widget, int delayMs, int ms, qreal rise, const std::function<void()> &done = {});
 /// 关程序：整窗内容在 @p ms 内淡进磨砂底并下沉 @p sink，最后一帧只剩磨砂，然后调 @p done。
 void fogClose(QWidget *window, int ms, qreal sink, const std::function<void()> &done);
 
@@ -219,8 +232,11 @@ void layoutTransition(QWidget *surface, const std::function<void()> &change,
 void cancelLayoutTransition(QWidget *surface);
 
 /// 展开/折叠动画。**唯一出处**：所有会展开折叠的树/表都在自己搭好之后调它一次。
-/// 关掉动效时它把这一位关回去（等于回到 Qt 的出厂行为：瞬间展开）。
+/// 关掉 Qt 自带会刷 `palette().base()` 露白底的动画，挂上本层自绘的透明底展开/收起动效；
+/// 关掉动效总开关时瞬间展开/收起，不创建幕布。
 void animateExpansion(QTreeView *view);
+/// 是否已通过 `animateExpansion()` 挂载自绘展开/折叠动效。
+bool hasExpansionAnimation(const QTreeView *view);
 
 /// 底栏那两块上拉面板：从落点下面 `panelSlideDistance()` 滑上来。
 /// 调用方先把面板 `show()` 出来（顺序见 `BottomBarPanel::popUp()`）。
@@ -253,6 +269,18 @@ void rowAppear(QWidget *row);
 constexpr int rowAppearLimit() { return 20; }
 
 /**
+ * @brief 按状态出现 / 消失、或换字后变宽变窄的小按钮（筛选胶囊这类）：宽度与不透明度分段过渡，
+ * 并由这里换上 @p text。
+ *
+ * 规则「放大先让位、缩小先收字」，任何一帧都不出现被裁的字（#183）：
+ * 出现 = 透明着从 0 长到 `sizeHint()` 宽，到位再淡入；消失 = 先淡出，再收宽到 0，收尾才真隐藏；
+ * 都在而只换条数 = 变宽先长宽再换字，变窄先换字再收宽（换字不淡）。两段合计仍是 `expandMs()` / `collapseMs()`。
+ * 改的是真几何，同一排里的搜索框等跟着布局一起变宽变窄。连续调用（连点）从当前宽度与不透明度
+ * 掉头，不跳、不叠；收尾清掉宽度约束与效果。控件不在屏幕上或动效关着时直接落到终态。不挡点击。
+ */
+void fitWidth(QAbstractButton *button, bool visible, const QString &text);
+
+/**
  * @brief 进度条**追值**：把 `bar` 的一格一格往 `value` 追过去（`progressMs()`）。
  *
  * 「下载进度使用平滑追值，**但任务真实进度倒退或总量变化时必须
@@ -277,6 +305,27 @@ constexpr int rowAppearLimit() { return 20; }
  * 关掉动效时就是一句 `setValue()`。
  */
 void smoothProgress(QProgressBar *bar, int value);
+
+/// 一格滚轮滚过去要多久（毫秒）。
+constexpr int wheelEaseMs() { return 150; }
+
+/**
+ * @brief 给一个滚动区的竖向滚轮加一段缓动（#352）。
+ *
+ * 每格滚轮（`angleDelta` 120 = `wheelScrollLines()` 行；一行 @p lineStepPx 像素，传 0 = 事件发生时取
+ * 竖滑条的 `singleStep()`：文本框是行高、逐像素列表是项高、QScrollArea 是 20）把**目标**
+ * 累加上去，`OutCubic` 在 `wheelEaseMs()` 内滚到目标；连续快滚时从当前位置续接到新目标，
+ * 不卡、不回弹；目标钳在滑条范围里。已经停在顶 / 底、这一格朝那头一点也滚不动时**不拦**
+ * （不 accept、交回 Qt），嵌在页面里的列表滚到底，外层页面接着滚；没有可滚范围、竖条
+ * `ScrollBarAlwaysOff` 的也不拦。正朝底滚时内容变长，目标跟到新的底。
+ *
+ * 只管鼠标滚轮那一种：触控板高精度滚动（`pixelDelta` 非空）、横滚、带修饰键的滚轮照旧交给 Qt；
+ * 拖滑条、键盘、`scrollTo()` 不经这里，而且它们一改滚动值，正在走的缓动立刻让位。
+ * 动效关着（`enabled()` 为假）时一步到位。滚动区最好是逐像素滚（`ScrollPerPixel`），
+ * 否则 Qt 会把每一帧再吸回整行。**幂等**（再调只在 @p lineStepPx > 0 时改步长）；
+ * 过滤器挂在视口上、随滚动区销毁。
+ */
+void installSmoothWheel(QAbstractScrollArea *area, int lineStepPx = 0);
 
 }  // namespace Anim
 

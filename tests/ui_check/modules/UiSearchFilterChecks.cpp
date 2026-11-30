@@ -48,19 +48,20 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
               "★ U10P 开了批量的这一页上**那个下拉框和那个「显示」标签收着**（文字还是走"
               "唯一出处 stateLabelText() —— 没开批量的那几页照样看得到它）");
 
-        // Compact mod header: search/maintenance share a row, filters below,
-        // list below filters. The old dedicated directory toolbar is retired.
+        // 模组页头（#136 照 PCL）：搜索在最上面（筛选胶囊排得下就同排），常用操作一行在它下面、
+        // 列表正上方；旧的目录工具排收掉了。
         const int searchY = search != nullptr ? search->mapTo(page, QPoint(0, 0)).y() : -1;
         auto *headerMore = page->findChild<QPushButton *>(QStringLiteral("modHeaderMore"));
         const int stateY = state != nullptr ? state->mapTo(page, QPoint(0, 0)).y() : -1;
+        const int actionsY = headerMore != nullptr ? headerMore->mapTo(page, QPoint(0, 0)).y() : -1;
         const int listY = page->list()->mapTo(page, QPoint(0, 0)).y();
-        check(searchY >= 0 && searchY < stateY && stateY < listY && headerMore &&
-                  headerMore->isVisibleTo(page) && headerMore->parentWidget() == search->parentWidget() &&
-                  !page->refreshButton()->isVisibleTo(page),
-              "★★ U10P 搜索和维护菜单同排，筛选在下方，列表不被顶部工具覆盖",
-              QStringLiteral("搜索 y=%1 / 状态 y=%2 / 列表 y=%3")
+        check(searchY >= 0 && searchY <= stateY && stateY < actionsY && actionsY < listY && headerMore &&
+                  headerMore->isVisibleTo(page) && !page->refreshButton()->isVisibleTo(page),
+              "★★ U10P 搜索在上、常用操作一行在列表正上方，列表不被顶部工具覆盖",
+              QStringLiteral("搜索 y=%1 / 状态 y=%2 / 操作 y=%3 / 列表 y=%4")
                   .arg(searchY)
                   .arg(stateY)
+                  .arg(actionsY)
                   .arg(listY));
 
         // ---- U10P-2 那四颗：字（含条数）、顺序、默认档 ----
@@ -209,6 +210,19 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
                   itemPath(page, 0) == modsDir + QStringLiteral("/sodium.jar"),
               "★ U10P 点上去「可更新」只剩查出来有新版本的那几条",
               QStringLiteral("%1 条").arg(page->list()->count()));
+        // 批量更新部分失败（#143）：两条可更新、成了一条 ⇒ 仍停在「可更新」，数量是失败条数。
+        dialog.setFileUpdates({modsDir + QStringLiteral("/sodium.jar"),
+                               modsDir + QStringLiteral("/iris-1.6.5.jar")}, true);
+        const int updatableBefore = page->list()->count();
+        dialog.setFileUpdates({modsDir + QStringLiteral("/sodium.jar")}, true);
+        check(updatableBefore == 2 &&
+                  page->stateFilter() == InstanceFilesPage::StateFilter::Update &&
+                  page->list()->count() == 1 &&
+                  stateButton(InstanceFilesPage::StateFilter::Update)->text() ==
+                      InstanceFilesPage::stateFilterButtonText(
+                          InstanceFilesPage::StateFilter::Update, 1),
+              "★★ U10P 停在「可更新」时名单减到一条：仍停在这一档，数量跟着减（#143）",
+              QStringLiteral("%1 → %2 条").arg(updatableBefore).arg(page->list()->count()));
         // 「一条都不剩」再喂一遍：那一颗**缩回去**，而条件必须**退回「全部」** ——
         // 留着的话屏幕上是一条都不剩的列表，而四颗里没有任何一颗亮着。
         dialog.setFileUpdates({}, true);
@@ -405,10 +419,8 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
             showPage(dialog, QStringLiteral("mod"));
         }
 
-        // ---- U10P-7 哪几页有「可更新」：判据和「下载新 X」同一张表 ----
-        const QStringList withUpdate = {
-            QStringLiteral("mod"), QStringLiteral("resourcepack"),
-            QStringLiteral("datapack"), QStringLiteral("shader")};
+        // ---- U10P-7 「可更新」只有模组页有（#175：更新检查只查模组）----
+        const QStringList withUpdate = {QStringLiteral("mod")};
         bool updateOk = true;
         QString updateNote;
         for (const QString &key : Dlg::filePageKeys()) {
@@ -434,8 +446,8 @@ int UiSearchFilterChecks(InstanceSettingsDialog &dialog, const QString &modsDir)
             }
         }
         check(updateOk,
-              "★ U10P 「可更新」只有下载页里真有那一栏的那四页有（模组/资源包/数据包/光影）"
-              "—— 原理图 / 存档 / 配置文件那几页上，多一格永远筛不出东西的选项等于摆一个坏键",
+              "★ U10P 「可更新」只有模组页有 —— 资源包 / 数据包 / 光影包 / 原理图 / 存档 / "
+              "配置文件那几页上，多一格永远筛不出东西的选项等于摆一个坏键",
               updateNote);
         // 选着「可更新」的时候把那一档拿掉（`setCanFilterUpdates(false)`）：条件必须
         // **退回「全部」** —— 留着的话屏幕上是一条都不剩的列表，而那一栏里没有任何

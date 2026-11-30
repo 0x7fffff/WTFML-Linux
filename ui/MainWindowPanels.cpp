@@ -142,7 +142,7 @@ public:
             // 图标**对着两行字那一整块居中**（对第一行会显得偏高）。
             line->addWidget(icon, 0, Qt::AlignVCenter);
         } else if (roundIcon && !row.placeholder) {
-            // 账号面板里没头像的那一行（「账号与外观…」）：空出头像那一格，字和上面几行的名字对齐。
+            // 账号面板里没头像的那一行（「管理账号与皮肤」）：空出头像那一格，字和上面几行的名字对齐。
             // 占位格两边 Qt 不补布局间距，那 8 得自己加上。
             line->addSpacing(MainWindowUI::bottomBarPanelIconSize() + kPanelRowIconSpacing);
         }
@@ -303,7 +303,7 @@ public:
         if (rows.isEmpty()) {
             // 兜底：没装回调（或回调给了空列表）时面板里不留一块空白。
             MainWindowUI::PanelRow empty;
-            empty.title = QCoreApplication::translate("MainWindowPanels", "（没有可显示的内容）");
+            empty.title = QCoreApplication::translate("MainWindowPanels", "（无可显示的内容）");
             empty.placeholder = true;
             box->addWidget(new BottomBarPanelRowWidget(empty, 0, dispatch, alignRight, this));
             return;
@@ -491,6 +491,17 @@ protected:
         p.drawText(QRect(int(iconBox.right()) + 14, 0, width() - int(iconBox.right()) - 14, height()),
                    Qt::AlignVCenter | Qt::AlignLeft, text());
     }
+};
+
+/// 轨底任务卡那颗按钮：尺寸跟里面的布局（进度环 + 两行字）走。QPushButton 的 sizeHint 只算自己那行字，
+/// 而样式表里的 `min-height` 每次 polish 都会把最小高冲回 0（鼠标点中时焦点可见性那一路就地 polish，
+/// 换主题也 polish），之前靠布局写进去的最小高跟着丢，按钮被压回一行字高、环被裁成半截（#131）。
+/// 布局给的尺寸放在 sizeHint 里，polish 冲不掉。
+class TaskSummaryButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    QSize sizeHint() const override { return layout() ? layout()->totalSizeHint() : QPushButton::sizeHint(); }
+    QSize minimumSizeHint() const override { return layout() ? layout()->totalMinimumSize() : QPushButton::minimumSizeHint(); }
 };
 
 /// 轨底「运行状态」那颗按钮。展开轨里是整格（状态方块 + 两行字，装在 `runStateText` 里）；
@@ -729,7 +740,7 @@ public:
         gear->setCursor(Qt::PointingHandCursor);
         gear->setToolTip(row.assistant
                              ? QCoreApplication::translate("MainWindowUI", "更多操作。内置条目无法移除或删除。")
-                             : QCoreApplication::translate("MainWindowUI", "这一份的更多操作"));
+                             : QCoreApplication::translate("MainWindowUI", "更多操作"));
         applyPanelActionStyle(gear, palette(), false);
         // 点的是**哪一行**靠这里捕下来的值认（不认"第几行"）。菜单弹出来到用户点某一项
         // 之间隔着看两眼的时间，这中间列表是会变的（见 FolderRow::path 那段 NOTE）。
@@ -1066,8 +1077,8 @@ public:
             // 而"什么都没做"和"点了没反应"在用户眼里是一回事。
             button->setEnabled(!row.containsSelected);
             button->setToolTip(row.containsSelected
-                                   ? QCoreApplication::translate("MainWindowUI", "选中的实例已经在这一组里了")
-                                   : QCoreApplication::translate("MainWindowUI", "把这个实例放到这一组里"));
+                                   ? QCoreApplication::translate("MainWindowUI", "所选实例已在此分组中")
+                                   : QCoreApplication::translate("MainWindowUI", "将此实例移入此分组"));
             button->setCursor(Qt::PointingHandCursor);
             const QString groupId = row.groupId;
             QObject::connect(button, &QPushButton::clicked, button,
@@ -1329,7 +1340,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // 这一格**也是一整颗按钮**（整块可点击），做法跟两头那两颗一样：
     // 悬停高亮走 applyBottomBarButtonStyle()、整格都是一个点击区。
     // 宽度**不钉**（两头那两颗才钉）—— 中间这格本来就是"吃掉富余宽度"的那一份。
-    taskSummaryButton = new QPushButton(bottomBar);
+    taskSummaryButton = new TaskSummaryButton(bottomBar);
     taskSummaryButton->setObjectName(taskSummaryButtonName());
     // 竖直方向铺满，理由同另外两颗（QPushButton 默认 Fixed，会让这一格只有一行字那么高）。
     taskSummaryButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -1341,9 +1352,7 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
     // 设计稿：左边 28 的进度环，右边两行（任务名 13 / 「还有 N 项」+ 百分比 12）。
     auto *taskCard = new QHBoxLayout(taskSummaryButton);
     taskCard->setContentsMargins(10, 8, 10, 8);
-    // QPushButton 的 sizeHint 只算自己那行字（22 高），里面这套布局不算进去 ⇒ 导航轨底部
-    // 只给它 22，环和两行字被裁成半截。让按钮的最小尺寸跟着这套布局走。
-    taskCard->setSizeConstraint(QLayout::SetMinimumSize);
+    // 按钮的尺寸跟着这套布局走，见 TaskSummaryButton。
     taskCard->setSpacing(10);
     // 两行字装在一个透明格子里：导航轨折成图标轨时整格收起，只剩那枚环。
     auto *taskTextBox = new QWidget(taskSummaryButton);
@@ -1435,6 +1444,11 @@ void MainWindowUI::setupBottomBar(QWidget *parent) {
         pctFont = Theme::textFont(pctFont, Theme::TextRole::Caption);
         taskPercentLabel->setFont(pctFont);
     }
+    // 等宽数字、按「100%」定宽右对齐：数字跳的时候这一格不伸缩。
+    Theme::tabularDigits(taskPercentLabel);
+    taskPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    taskPercentLabel->setFixedWidth(
+        taskPercentLabel->fontMetrics().horizontalAdvance(MainWindowUI::taskCenterPercentText(100)));
     taskProgressRow->addWidget(taskPercentLabel, 0, Qt::AlignVCenter);
     taskLayout->addLayout(taskProgressRow);
 
@@ -1626,7 +1640,7 @@ QString MainWindowUI::folderActionTooltip(int action) {
         // 而它改的只是一个**显示用的名字**。所以正文里把"目录名不动"写死。
         return QCoreApplication::translate("MainWindowUI", "仅更改列表显示名称");
     case FolderActionOpen:
-        return QCoreApplication::translate("MainWindowUI", "用文件资源管理器打开这个文件夹");
+        return QCoreApplication::translate("MainWindowUI", "在文件资源管理器中打开此文件夹");
     case FolderActionRemove:
         return QCoreApplication::translate("MainWindowUI", "仅从列表中移除，保留本地文件。");
     case FolderActionDelete:
@@ -1680,11 +1694,11 @@ QString MainWindowUI::groupActionText(int action, const GroupRow &row) {
         // 带省略号：点了之后还要弹一个"移进哪一组"的小框问点什么（和「重命名…」同一条
         // 规矩）。那一项**必须**有 —— 一个实例都没有的组在树里是藏着的，把它放进第一个
         // 实例这件事只有这一个入口（见 openGroupPicker）。
-        return QCoreApplication::translate("MainWindowUI", "把选中的实例移入分组…");
+        return QCoreApplication::translate("MainWindowUI", "将所选实例移入分组…");
     case GroupActionClearMembers:
-        return QCoreApplication::translate("MainWindowUI", "把这一组里的实例都移出分组");
+        return QCoreApplication::translate("MainWindowUI", "将此分组中的实例全部移出分组");
     case GroupActionRename:
-        return QCoreApplication::translate("MainWindowUI", "重命名这一组…");
+        return QCoreApplication::translate("MainWindowUI", "重命名分组…");
     case GroupActionToggleExpand:
         // 状态**写在字里**（而不是摆一个勾字形）：菜单里只有这一项有状态，摆勾会变成
         // "有的项前面有东西、有的没有"，右边那列文字全对不齐。
@@ -1722,22 +1736,25 @@ QString MainWindowUI::groupActionTooltip(int action, const GroupRow &row) {
     switch (action) {
     case GroupActionMoveInto:
         if (!row.hasSelection) {
-            return QCoreApplication::translate("MainWindowUI", "请先在列表中选中实例，再选择分组。");
+            return QCoreApplication::translate("MainWindowUI", "请先在列表中选择实例，再选择分组。");
         }
-        return QCoreApplication::translate("MainWindowUI", "把选中的实例放进一个组（会离开原来的组）");
+        return QCoreApplication::translate("MainWindowUI", "将所选实例移入分组（将离开原分组）");
     case GroupActionClearMembers:
         if (row.memberCount <= 0) {
             return QCoreApplication::translate("MainWindowUI", "分组内暂无实例");
         }
-        return QCoreApplication::translate("MainWindowUI", "这一组里的 %1 个实例会回到未分组（组留着，实例一个都不删）")
+        return QCoreApplication::translate("MainWindowUI", "此分组中的 %1 个实例将归入未分组（保留分组，"
+                                                           "不删除任何实例）")
             .arg(row.memberCount);
     case GroupActionRename:
-        return QCoreApplication::translate("MainWindowUI", "给这一组换个名字（只改名字，组里的实例不动）");
+        return QCoreApplication::translate("MainWindowUI", "重命名此分组（仅修改名称，分组内的实例不变）");
     case GroupActionToggleExpand:
         // 这一步同时是"默认"和"当前"：树每次重灌都按它画（所以点完那一下，收着的组
         // 不会在下次刷新时自己弹开）。
-        return row.expanded ? QCoreApplication::translate("MainWindowUI", "这一组现在画成展开的。点一下改成默认收起")
-                            : QCoreApplication::translate("MainWindowUI", "这一组现在画成收着的。点一下改成默认展开");
+        return row.expanded ? QCoreApplication::translate("MainWindowUI", "此分组当前为展开状态，"
+                                                                          "单击改为默认收起")
+                            : QCoreApplication::translate("MainWindowUI", "此分组当前为收起状态，"
+                                                                          "单击改为默认展开");
     case GroupActionDelete:
         return QCoreApplication::translate("MainWindowUI", "删除分组后，其中 %1 个实例将移至未分组，实例本身不会被删除。")
             .arg(row.memberCount);
@@ -1960,7 +1977,7 @@ TaskCenterPanel *MainWindowUI::taskCenterPanel() const {
         bottomBar != nullptr ? bottomBar->findChild<QWidget *>(taskCenterPanelName()) : nullptr);
 }
 
-void MainWindowUI::openTaskCenterPanel() {
+void MainWindowUI::openTaskCenterPanel(const QString &taskKey) {
     if (bottomBar == nullptr || taskSummaryButton == nullptr || overlayHost == nullptr) {
         return;
     }
@@ -1973,11 +1990,12 @@ void MainWindowUI::openTaskCenterPanel() {
         const bool open = overlayHost->isOpen() && (panel->isVisible() || overlayHost->parked());
         if (open) {
             if (panel->isVisible()) {
-                overlayHost->dismiss();
+                if (taskKey.isEmpty()) overlayHost->dismiss();
+                else panel->revealTask(taskKey);
                 return;
             }
             if (overlayHost->evict()) {
-                QTimer::singleShot(0, taskSummaryButton, [this]() { openTaskCenterPanel(); });
+                QTimer::singleShot(0, taskSummaryButton, [this, taskKey] { openTaskCenterPanel(taskKey); });
             }
             return;
         }
@@ -2004,7 +2022,7 @@ void MainWindowUI::openTaskCenterPanel() {
     if (overlayHost->isOpen()) {
         // 覆盖页开着（实例设置等）时**不挤掉它**：任务中心作为提示层叠在上面，
         // 关掉就回原页，背景不重开、不播换页动画。
-        const auto openOverPage = [this, onOutsidePress] {
+        const auto openOverPage = [this, onOutsidePress, taskKey] {
         QWidget *content = overlayHost->openPrompt(true, /*fullSize=*/true);
         if (content == nullptr) return;
         auto *promptLayout = qobject_cast<QVBoxLayout *>(content->layout());
@@ -2057,11 +2075,12 @@ void MainWindowUI::openTaskCenterPanel() {
             }, false, tabWidget->geometry());
         }, Qt::SingleShotConnection);
         panel->showEmbedded();
+        if (!taskKey.isEmpty()) panel->revealTask(taskKey);
         };
         Anim::layoutTransition(overlayHost->parentWidget(), openOverPage, true, tabWidget->geometry());
         return;
     }
-    const auto openNow = [this, onOutsidePress]() {
+    const auto openNow = [this, onOutsidePress, taskKey]() {
     QWidget *page = overlayHost->openPage(QCoreApplication::translate("MainWindowPanels", "任务中心"));
     if (page == nullptr) {
         return;
@@ -2090,6 +2109,7 @@ void MainWindowUI::openTaskCenterPanel() {
     });
     overlayHost->setPageHeaderWidget(panel->headerActions());
     panel->showEmbedded();
+    if (!taskKey.isEmpty()) panel->revealTask(taskKey);
     };
         Anim::layoutTransition(overlayHost->parentWidget(), openNow, true, tabWidget->geometry());
 }
@@ -2271,7 +2291,7 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
         }
     }
     // 收起时那颗角标：同一个信号、同一颗点，只在图标轨上露（展开时标题前那颗管）。
-    // 未读失败在账本里一定占着这一格（优先级 1，不受「刚完成」时间窗限制），所以环一直在。
+    // 有可测的下载时环显示进度，未读失败继续在右上角显示红点。
     if (taskFailureBadge != nullptr) {
         taskFailureBadge->setPixmap(VersionIcons::runStateMark(
             MainWindowUI::taskCenterPanelFailureDotSize(), folderDangerColor(textPalette)));
@@ -2315,6 +2335,9 @@ void MainWindowUI::setBottomBarTaskSummary(const BottomBarTaskSummary &summary) 
         // 测不出总量（同步等待那几段、启动那一段、以及"刚点下载、清单还在路上"）：
         // 不确定态的滚动条 —— 绝不编一个百分比出来。数没有真值 ⇒ 那一格收起。
         progressBar->setRange(0, 0);
+        // `setRange(0,0)` 不保证触发一次重绘；没有重绘就进不了 paintEvent 里的
+        // syncBusyTimer()，那一截带子会停在上一帧的位置。显式踢一帧。
+        progressBar->update();
         if (taskPercentLabel != nullptr) {
             taskPercentLabel->clear();
             taskPercentLabel->hide();
@@ -2357,7 +2380,7 @@ void MainWindowUI::toggleActivityPopover() {
     handlers.items = m_taskCenterProvider;
     handlers.rowAction = m_taskCenterRowAction;
     handlers.clearFinished = m_taskCenterClearHandler;
-    handlers.rowActivated = m_taskCenterRowActivated;
+    handlers.rowActivated = [this](const QString &key) { openTaskCenterPanel(key); };
     handlers.openAll = [this] { openTaskCenterPanel(); };
     auto *popover = new ActivityPopover(taskSummaryButton, handlers);
     popover->popUp();

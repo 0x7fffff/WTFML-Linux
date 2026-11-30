@@ -4,15 +4,17 @@
     智能体发布前检查：明文密钥、测试假端点、调试后门、危险开关默认值、确认闸存在性。
 
 .DESCRIPTION
-    对应 docs/features/AGENT.md §14 的 Stage 4「发布检查」与
-    docs/features/AGENT_STAGE3_4_ACCEPTANCE.md 的 G4-16/G4-17。只读检查，不改任何文件：
+    对应 docs/features/AGENT.md §12/§13.3 的发布检查项。只读检查，不改任何文件：
 
     1. 产品源码（src/、ui/）里不许出现明文 API Key / 令牌字面量（`sk-…`、`Bearer <长串>`、
        测试用的假 key），tests/ 与 docs/ 不算；
     2. 产品源码里不许出现测试假端点（example.com / localhost:9 / 127.0.0.1 之类的默认地址）；
-    3. `command.run`（任意可执行文件）不许出现在工具注册表里；
-    4. `command.diagnose`、MCP、联网工具都必须有审批/确认闸的调用点；
-    5. 诊断命令与 MCP 服务器的默认值必须是关闭/未启用。
+    3. 技能提示词必须放在 `assets/agent/prompts/`、登记进 `agent.qrc`、不带 BOM，
+       `AgentSkill.cpp` 里不许再出现提示词正文；内嵌知识（`assets/agent/knowledge/`）
+       同样要登记、是有效 JSON、规则字段齐；
+    4. `command.run`（任意可执行文件）不许出现在工具注册表里；
+    5. `command.diagnose`、MCP、联网工具都必须有审批/确认闸的调用点；
+    6. 诊断命令与 MCP 服务器的默认值必须是关闭/未启用。
 
     有任一违规退出码 1。用法：`pwsh tools/check-agent-release.ps1`。
 
@@ -54,9 +56,10 @@ $endpointPatterns = @(
     '(?i)https?://[A-Za-z0-9.-]*example\.com',
     '(?i)api\.fake-'
 )
+# 厂商目录里 Ollama / LM Studio 的默认地址就是本机回环端口 —— 那是产品默认值，不是测试端点。
 $allowFileNames = @('AgentSecretStore.cpp', 'AgentSecretStore.hpp', 'SecretProtector.cpp',
                     'SecretProtector.hpp', 'OpenAiCompatibleClient.cpp', 'AgentProviderAdapters.cpp',
-                    'AgentSseParser.cpp')
+                    'AgentSseParser.cpp', 'AgentProviderCatalog.cpp')
 
 foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
     $lines = Get-Content -LiteralPath $file.FullName
@@ -80,7 +83,163 @@ foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
     }
 }
 
-# --- 3. `command.run` 不许出现在产品里 ----------------------------------------
+# --- 3. 技能提示词：外置、可加载、无正文回流 ---------------------------------
+$promptDir = Join-Path $repo 'assets/agent/prompts'
+$promptQrc = Join-Path $repo 'assets/agent/agent.qrc'
+$requiredPrompts = @('common.md', 'general.md', 'inspection.md', 'crash_rescue.md',
+                     'upgrade.md', 'mods.md', 'repair_protocol.md', 'README.md')
+if (-not (Test-Path -LiteralPath $promptDir)) {
+    $violations.Add('找不到 assets/agent/prompts（技能提示词必须外置）')
+} else {
+    foreach ($name in $requiredPrompts) {
+        if (-not (Test-Path -LiteralPath (Join-Path $promptDir $name))) {
+            $violations.Add("缺少技能提示词：assets/agent/prompts/$name")
+        }
+    }
+}
+if (-not (Test-Path -LiteralPath $promptQrc)) {
+    $violations.Add('找不到 assets/agent/agent.qrc（提示词资源清单）')
+} else {
+    $qrcText = Get-Content -LiteralPath $promptQrc -Raw
+    if ($qrcText -notmatch 'prefix="/agent"') {
+        $violations.Add('agent.qrc 的资源前缀不是 /agent')
+    }
+    if (Test-Path -LiteralPath $promptDir) {
+        Get-ChildItem -LiteralPath $promptDir -File -Filter *.md | ForEach-Object {
+            if ($qrcText -notmatch [regex]::Escape("prompts/$($_.Name)")) {
+                $violations.Add("提示词没有登记进 agent.qrc：$($_.Name)")
+            }
+            $bytes = [IO.File]::ReadAllBytes($_.FullName)
+            if ($bytes.Length -eq 0) {
+                $violations.Add("技能提示词为空：$($_.Name)")
+            }
+            if ($bytes.Length -gt 65536) {
+                $violations.Add("技能提示词超过 64 KB：$($_.Name)")
+            }
+            # S5.6 预算：common ≤4 KB、单个技能 ≤8 KB；超预算的规则进知识库或工具。
+            $budget = if ($_.Name -eq 'common.md') { 4096 } else { 8192 }
+            if ($bytes.Length -gt $budget) {
+                $violations.Add("技能提示词超过预算（${budget} 字节）：$($_.Name)")
+            }
+            if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+                $violations.Add("技能提示词带 UTF-8 BOM：$($_.Name)")
+            }
+            foreach ($line in (Get-Content -LiteralPath $_.FullName)) {
+                foreach ($pattern in $secretPatterns) {
+                    if ($line -match $pattern) {
+                        $violations.Add("技能提示词里出现密钥形态：$($_.Name)")
+                    }
+                }
+            }
+        }
+    }
+}
+$skillSource = Join-Path $repo 'src/agent/AgentSkill.cpp'
+if (Test-Path -LiteralPath $skillSource) {
+    $text = Get-Content -LiteralPath $skillSource -Raw
+    if ($text -match 'kCommonRules|systemPrompt\s*=\s*QStringLiteral|你在做|你是 WTFML 启动器内置') {
+        $violations.Add('AgentSkill.cpp 里仍有提示词正文（应放在 assets/agent/prompts）')
+    }
+} else {
+    $violations.Add('找不到 src/agent/AgentSkill.cpp')
+}
+$promptLibrary = Join-Path $repo 'src/agent/AgentPromptLibrary.cpp'
+if (Test-Path -LiteralPath $promptLibrary) {
+    $text = Get-Content -LiteralPath $promptLibrary -Raw
+    if ($text -notmatch 'Q_INIT_RESOURCE\(agent\)') {
+        $violations.Add('AgentPromptLibrary.cpp 缺少 Q_INIT_RESOURCE(agent)（静态库资源不会初始化）')
+    }
+} else {
+    $violations.Add('找不到 src/agent/AgentPromptLibrary.cpp')
+}
+
+# --- 3b. 内嵌诊断知识（S5.3）：存在、登记、JSON 可解析、规则字段齐 ----------------
+$knowledgeDir = Join-Path $repo 'assets/agent/knowledge'
+$knowledgeQrc = Join-Path $repo 'assets/agent/agent.qrc'
+$requiredKnowledge = @('crash_rules.json', 'launch_milestones.json')
+if (-not (Test-Path -LiteralPath $knowledgeDir)) {
+    $violations.Add('找不到 assets/agent/knowledge（崩溃规则与里程碑标记必须外置成数据）')
+} else {
+    $qrcKnowledge = if (Test-Path -LiteralPath $knowledgeQrc) {
+        Get-Content -LiteralPath $knowledgeQrc -Raw
+    } else { '' }
+    foreach ($name in $requiredKnowledge) {
+        $path = Join-Path $knowledgeDir $name
+        if (-not (Test-Path -LiteralPath $path)) {
+            $violations.Add("缺少内嵌知识文件：assets/agent/knowledge/$name")
+            continue
+        }
+        if ($qrcKnowledge -notmatch [regex]::Escape("knowledge/$name")) {
+            $violations.Add("内嵌知识没有登记进 agent.qrc：$name")
+        }
+        $bytes = [IO.File]::ReadAllBytes($path)
+        if ($bytes.Length -eq 0) { $violations.Add("内嵌知识文件为空：$name") }
+        if ($bytes.Length -gt 262144) { $violations.Add("内嵌知识文件超过 256 KB：$name") }
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            $violations.Add("内嵌知识文件带 UTF-8 BOM：$name")
+        }
+        try {
+            $data = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+        } catch {
+            $violations.Add("内嵌知识文件不是有效 JSON：$name")
+            continue
+        }
+        if ($name -eq 'crash_rules.json') {
+            $ids = @{}
+            $allowedPhases = @('startup', 'mod_initialization', 'config_load', 'world_load',
+                               'runtime', 'native', 'shutdown')
+            foreach ($rule in @($data.rules)) {
+                $id = [string]$rule.id
+                if ($id -notmatch '^[A-Z][A-Z0-9_]{2,31}$') {
+                    $violations.Add("崩溃规则 id 不合法：$id")
+                    continue
+                }
+                if ($ids.ContainsKey($id)) { $violations.Add("崩溃规则 id 重复：$id") }
+                $ids[$id] = 1
+                if ($allowedPhases -notcontains [string]$rule.phase) {
+                    $violations.Add("崩溃规则 $id 的 phase 不认识：$($rule.phase)")
+                }
+                if (@($rule.match).Count -eq 0) { $violations.Add("崩溃规则 $id 没有 match") }
+                if (-not $rule.ContainsKey('confidence')) {
+                    $violations.Add("崩溃规则 $id 没有 confidence")
+                }
+            }
+            if ($ids.Count -lt 10) { $violations.Add("崩溃规则少于 10 条，覆盖不够：$($ids.Count)") }
+        } else {
+            foreach ($key in @('main_menu', 'world_loaded', 'crash')) {
+                if (-not $data.milestones.ContainsKey($key) -or @($data.milestones[$key]).Count -eq 0) {
+                    $violations.Add("里程碑缺少标记：$key")
+                }
+            }
+        }
+    }
+}
+
+# --- 3c. 提示词里不许背崩溃类型表（S5.6）-------------------------------------
+$knowledgeRules = Join-Path $repo 'assets/agent/knowledge/crash_rules.json'
+if ((Test-Path -LiteralPath $knowledgeRules) -and (Test-Path -LiteralPath $promptDir)) {
+    try {
+        $ruleData = Get-Content -LiteralPath $knowledgeRules -Raw | ConvertFrom-Json -AsHashtable
+        $signatures = [Collections.Generic.List[string]]::new()
+        foreach ($rule in @($ruleData.rules)) {
+            foreach ($needle in @($rule.match) + @($rule.requires)) {
+                if ($needle -is [string] -and $needle.Length -ge 8) { $signatures.Add($needle) }
+            }
+        }
+        foreach ($file in Get-ChildItem -LiteralPath $promptDir -File -Filter *.md) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($needle in $signatures) {
+                if ($text.Contains($needle)) {
+                    $violations.Add("提示词里出现崩溃签名（应放在知识库）：$($file.Name) ← $needle")
+                }
+            }
+        }
+    } catch {
+        $violations.Add('读不了崩溃规则，无法核对提示词里的签名清单')
+    }
+}
+
+# --- 4. `command.run` 不许出现在产品里 ----------------------------------------
 $registry = Join-Path $repo 'src/agent/AgentToolRegistry.cpp'
 if (Test-Path -LiteralPath $registry) {
     $text = Get-Content -LiteralPath $registry -Raw
@@ -91,9 +250,15 @@ if (Test-Path -LiteralPath $registry) {
     $violations.Add('找不到 src/agent/AgentToolRegistry.cpp')
 }
 
-# --- 4. 审批/确认闸的调用点必须还在 -------------------------------------------
+# --- 5. 审批/确认闸的调用点必须还在 -------------------------------------------
 $gateChecks = @(
     @{ File = 'src/agent/AgentLauncherTools.cpp'; Pattern = 'AgentApprovalPolicy::request'; What = '启动器工具审批闸' },
+    @{ File = 'src/agent/AgentTestLaunchToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::request'; What = '测试启动审批闸' },
+    @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'AgentApprovalPolicy::request'; What = '模组工具审批闸' },
+    @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'loadByWorkspace';              What = '模组修复只认事务工作区' },
+    @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'cancelTestLaunch';             What = '二分取消时停测试进程' },
+    @{ File = 'src/agent/AgentAutoSafe.cpp';            Pattern = 'args.extraJvm';                What = 'Auto-safe 硬禁止 args.extraJvm' },
+    @{ File = 'src/agent/AgentCompositeToolEngine.cpp';  Pattern = 'applyAutoSafe';                What = 'Auto-safe 自动放行入口' },
     @{ File = 'src/agent/AgentWebTools.cpp';       Pattern = 'AgentApprovalPolicy::request'; What = '联网工具审批闸' },
     @{ File = 'src/agent/AgentCommandTools.cpp';   Pattern = 'AgentApprovalPolicy::request'; What = '诊断命令审批闸' },
     @{ File = 'src/agent/AgentMcpToolEngine.cpp';  Pattern = 'AgentApprovalPolicy::request'; What = 'MCP 工具审批闸' },
@@ -113,7 +278,7 @@ foreach ($check in $gateChecks) {
     }
 }
 
-# --- 5. 危险开关默认值 --------------------------------------------------------
+# --- 6. 危险开关默认值 --------------------------------------------------------
 $settings = Join-Path $repo 'src/agent/AgentSettings.cpp'
 if (Test-Path -LiteralPath $settings) {
     $text = Get-Content -LiteralPath $settings -Raw

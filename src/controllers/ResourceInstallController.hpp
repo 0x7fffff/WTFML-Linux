@@ -16,7 +16,7 @@
  * ② 一条不缺 → 连一个请求都不多发；
  * ③ 有缺的 → 问一次"这几个号叫什么"，再逐条问"它有哪些版本"（筛的是**目标实例**的
  *    游戏版本 + 加载器）；
- * ④ 全问完 → 弹一个框，把缺的那几个列出来，两颗按钮：「一起下载」/「只下这个」；
+ * ④ 全问完 → 弹一个框，把缺的那几个列出来，两颗按钮：「全部下载」/「仅下载此项」；
  * ⑤ 一起下载 → 把 `Plan::downloads` 和主模组**并成一批**下。
  *
  * 判断那一半（缺哪些 / 去哪问 / 挑哪一版 / 挑不出来怎么说）全在 `ModDependencies` 里
@@ -52,6 +52,9 @@
 
 #include "download/ModDependencies.hpp"
 #include "download/ResourceCatalog.hpp"
+#include "manage/VersionManager.hpp"
+#include "tasks/TaskId.hpp"
+#include "tasks/TaskSnapshot.hpp"
 
 class MainWindow;
 
@@ -61,7 +64,30 @@ public:
 
     /// 标题和版本按值收，选目标时的嵌套事件循环可能关闭详情页或刷新版本清单。
     void install(ResourceCatalog::Kind kind, QString displayTitle,
-                 ResourceCatalog::VersionEntry version, ResourceCatalog::Source source);
+                 ResourceCatalog::VersionEntry version, ResourceCatalog::Source source,
+                 const QString &projectIconId = {});
+
+    /// 验证用（#355）：跳过选落点、前置检查与加载器提示，把这一批文件直接按资源下载排进
+    /// 共享下载器队列。开始时走的是和正式入口同一条 `startQueuedDownload()`。
+    /// @p modpackName 非空时按整合包一键安装那一单排队（第一个文件就是 .mrpack，下完接着导入）。
+    bool enqueueFilesForTest(const QString &directory, const QString &label,
+                             const QList<VersionManager::ResourceFile> &files,
+                             const QString &modpackName = QString());
+
+    /// 验证用（#168）：跳过前置检查与询问，按实例直接走 `installDependenciesNow()`。
+    bool installDependenciesForTest(const QString &instanceId, const QList<ModDependencies::Resolved> &extras);
+
+    struct SourceModUpdates {
+        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+        QList<ModDependencies::UpdatedVersionPair> pairs;
+    };
+
+    /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
+    void checkMissingDependenciesForUpdates(const QString &instanceId,
+                                            const QList<SourceModUpdates> &updatesBySource,
+                                            const QSet<QString> &extraInstalledKeys = {});
+    /// 单批前置补全下载结束时继续处理混合来源批次里剩余来源的前置检查。
+    void onDependencyDownloadFinished();
 
     /// 名字那一发回来了（`ResourceStore::projectsFinished`）。
     void onProjectsFinished(const QString &requestKey, const QList<ResourceCatalog::Hit> &hits,
@@ -83,12 +109,23 @@ private:
     bool targetStillAvailable(const InstallTarget &target);
     void installNow(ResourceCatalog::Kind kind, const QString &displayTitle,
                     const ResourceCatalog::VersionEntry &version,
-                    const QList<ModDependencies::Resolved> &extras, const InstallTarget &target);
+                    const QList<ModDependencies::Resolved> &extras, const InstallTarget &target,
+                    const QString &projectIconId = {});
+    bool installDependenciesNow(const QList<ModDependencies::Resolved> &extras,
+                                const InstallTarget &target);
+    /// 排队任务的参数（按值存进入队闭包，定义在 .cpp）。
+    struct QueuedDownload;
+    /// 入队；失败（同名、同 label、队列满）时弹一句原因（这是对用户点击的响应）。
+    bool enqueueDownload(Tasks::TaskKind kind, const QString &title, const QString &target,
+                         const QList<Tasks::TaskStep> &steps, QueuedDownload request);
+    /// 排到这一项时执行：静默复核目标，再登记账本 / 整合包那一单并开始下载。不弹框。
+    void startQueuedDownload(Tasks::TaskId task, const QueuedDownload &request);
 
     /// 正在跑的这一趟前置检查（**只有一趟**：用户连点两下"下载"时第二下不该再起一趟 ——
     /// 两趟会各问一遍、各弹一个框，而第一趟已经弹着的那个框正转着嵌套事件循环）。
     struct DependencyCheck {
         bool active = false;
+        bool dependenciesOnly = false;
         ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
         QString title;
         ResourceCatalog::VersionEntry version;
@@ -124,11 +161,23 @@ private:
                               const ResourceCatalog::VersionEntry &version,
                               const InstallTarget &destination,
                               const ModDependencies::Target &target,
-                              const QList<ModDependencies::Lookup> &missing, bool installedKnown);
+                              const QList<ModDependencies::Lookup> &missing, bool installedKnown,
+                              bool dependenciesOnly = false);
     /// 全问完了：算 Plan、弹框、按用户那一按继续装（或者只装主模组）。
     void finishDependencyCheck();
+    void presentDependencyPlan(DependencyCheck check, ModDependencies::Plan plan,
+                               QStringList names, QString note);
+    void drainPendingUpdateChecks();
+
+    struct PendingUpdateDepCheck {
+        InstallTarget destination;
+        ModDependencies::Target target;
+        QList<ModDependencies::Lookup> missing;
+        bool installedKnown = false;
+    };
 
     MainWindow &m_owner;
     bool m_installing = false;
     DependencyCheck m_check;
+    QList<PendingUpdateDepCheck> m_pendingUpdateChecks;
 };

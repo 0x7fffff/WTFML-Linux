@@ -18,6 +18,9 @@
 #include "VersionTreeDelegate.hpp"
 #include "WindowChrome.hpp"
 #include "RowActivation.hpp"
+#include "AutoHeight.hpp"
+#include <QFocusEvent>
+#include <QKeyEvent>
 #include <QPointer>
 #include <QScrollBar>
 
@@ -69,7 +72,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
         const QStringList categoryKeys = downloadCategoryKeys();
         const QStringList categoryTexts = downloadCategoryTexts();
 
-        // ---- 页头：标题「下载」+ 说明（当前停在哪一类、那一类能干什么）+ 右上角那颗刷新 ----
+        // ---- 页头：标题「下载」+ 右上角那颗刷新（说明那行各类都收着，见 setDownloadHeaderRow()）----
         fillPageHeader(download.right, downloadPageTitle(),
                        downloadHeaderSubtitle(downloadCategoryGameIndex()));
         downloadHeaderSubtitleLabel = download.right.subtitle;
@@ -200,7 +203,7 @@ QWidget *MainWindowUI::setupDownloadPage() {
         chipRow->setObjectName(downloadCategoryChipsName());
         {
             auto *row = new QHBoxLayout(chipRow);
-            row->setContentsMargins(0, 0, 0, 0);
+            row->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             row->setSpacing(8);
             downloadBackButton->setParent(chipRow);
             downloadBackButton->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -304,7 +307,7 @@ void MainWindowUI::setupDownloadGamePage() {
     // 改用户的输入；而"找到 0 个"必须有个地方说，不然筛出来一片空白像坏了。
     QWidget *versionFilterBar = new QWidget(treePage);
     auto *versionFilterLayout = new QHBoxLayout(versionFilterBar);
-    versionFilterLayout->setContentsMargins(0, 0, 0, 0);
+    versionFilterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     versionFilterLayout->setSpacing(10);
     versionFilterEdit = new QLineEdit(versionFilterBar);
     versionFilterEdit->setObjectName(versionFilterEditName());
@@ -321,6 +324,7 @@ void MainWindowUI::setupDownloadGamePage() {
     versionFilterLayout->addWidget(versionFilterHint);
     // 设计稿 download：搜索框定宽靠左，不再横贯整行。
     versionFilterEdit->setMaximumWidth(360);
+    fitSearchWidth(versionFilterEdit, 0, 360);
     {
         // 分段：全部 / 正式版 / 快照 / 远古版（设计稿 download）。只藏 / 露那几条分类，
         // 和筛选框叠着生效（见 applyVersionFilter()）。各段的版本数在 tooltip 里。
@@ -379,7 +383,7 @@ void MainWindowUI::setupDownloadGamePage() {
     // 这里关掉的只是装饰格：分类从 x=0 起画，子条目照样缩进 indent 那么多。
     versionTree->setRootIsDecorated(false);
     versionTree->setColumnCount(1);
-    stabilizeDownloadTree(versionTree);
+    reserveTreeScrollGap(versionTree);
     // 每一行长什么样（草方块 + 版本号 + 下面那行发布时间 + 最右边的 >/V）全在这个代理里。
     // 条目还是普通 QTreeWidgetItem（身份、展开状态、点击那条路一个都没变）。
     versionTree->setItemDelegate(new VersionTreeDelegate(versionTree));
@@ -451,7 +455,7 @@ void MainWindowUI::setupDownloadGamePage() {
     installContentLayout->addWidget(installScroll, 0, 0);
     installLayout->addWidget(installContent, 1);
     // The floating action must not cover the last selectable row at the scroll limit.
-    installBodyLayout->setContentsMargins(0, 0, 0, qMax(48, installButtonMinHeight()) + 40);
+    installBodyLayout->setContentsMargins(0, 0, Theme::contentToScrollBarGap(), installFooterClearance());
 
     // 版本名称：实例的目录名（`versions/<这个名字>`）。默认名和名字不合法那句原因，
     // 都在 InstallPageController::updateInstallNameState() 一处刷（界面这边不持有
@@ -484,7 +488,7 @@ void MainWindowUI::setupDownloadGamePage() {
     // 那一行本身在下面「顶层五条」之后插（见 `installPresetRowRole()`）。
 
     // 加载器：**一棵树**，和上一页的版本树同一个模式（要求见头文件里那段）：
-    // 界面上是四条加载器（+ 一条预设行）；「不装（纯原版）」只留内部那条（默认值、
+    // 界面上是四条加载器（+ 一条预设行）；「不安装（纯原版）」只留内部那条（默认值、
     // 取消加载器后的落点），不摆成一个重复选项 —— 点一条展开它底下的版本号，
     // 点一个版本号就收起来、把选中的版本号写在那一行的第二行小字上。
     //
@@ -549,9 +553,9 @@ void MainWindowUI::setupDownloadGamePage() {
     loaderTree->setIconSize(QSize(versionTreeIconSize(), versionTreeIconSize()));
     loaderLayout->addWidget(loaderTree);
 
-    // 顶层五条：四个加载器 + 最后那条「不装（纯原版）」。顺序、下标、文案全走
+    // 顶层五条：四个加载器 + 最后那条「不安装（纯原版）」。顺序、下标、文案全走
     // modLoaderOptionNames()/modLoaderOptionTexts() 那两张表（见头文件里那段 NOTE）。
-    // 「不装」那条**建出来但藏起来**：下标 4 仍是内部身份（默认选中、取消加载器后的
+    // 「不安装」那条**建出来但藏起来**：下标 4 仍是内部身份（默认选中、取消加载器后的
     // 落点），只是界面上不长成一个和行尾 × 重复的选项。
     {
         const QStringList texts = modLoaderOptionTexts();
@@ -560,15 +564,15 @@ void MainWindowUI::setupDownloadGamePage() {
             item->setData(loaderTreeKeyColumn(), Qt::UserRole, i);
             item->setText(loaderTreeKeyColumn(), texts.at(i));
             // Preserve the internal vanilla identity/index, but do not render a duplicate choice.
-            // 「不装（纯原版）」只留内部状态（下标 4 仍是默认值、也是取消加载器后的落点），
+            // 「不安装（纯原版）」只留内部状态（下标 4 仍是默认值、也是取消加载器后的落点），
             // 界面上不摆成一条和行尾 × 重复的选项 —— 见上面那段 NOTE。
             if (i == modLoaderNoneIndex()) item->setHidden(true);
             // 每条前面那个标志（Fabric 的织纹 / Forge 的铁砧 / NeoForge 的狐狸 /
-            // OptiFine 的放大镜；「不装」那条是草方块 —— 那条路装出来的就是原版）。
+            // OptiFine 的放大镜；「不安装」那条是草方块 —— 那条路装出来的就是原版）。
             // 画法是 ui/VersionIcons.cpp，那几个图标的画法表和这张表**同序**；
             // 给的是整数下标，越界时它自己会退回草方块。
             item->setIcon(loaderTreeKeyColumn(), QIcon(VersionIcons::loaderMark(i, versionTreeIconSize())));
-            // 「不装（纯原版）」那条**没有**版本可选（原版没有加载器版本），所以它
+            // 「不安装（纯原版）」那条**没有**版本可选（原版没有加载器版本），所以它
             // 底下一直是空的、也不长展开箭头（代理按"有没有孩子"决定画不画）。
             // NOTE: 这一条**不是凑数**：它是"回到装纯原版"那条路，初始选中的就是它。
         }
@@ -576,7 +580,7 @@ void MainWindowUI::setupDownloadGamePage() {
     // 「预设」那一行（在 OptiFine 下面）—— **不是加载器**，是一条开弹窗的行。
     // UserRole 是哨兵（`installPresetRowRole()`）：`loaderItem()` 按加载器下标找条目，
     // 看见这个值就不能把它当成第几条加载器；点它开的是那张四类弹窗。
-    // 插在「不装（纯原版）」**前面**（`modLoaderNoneIndex()` 那个位置）：加载器那五条
+    // 插在「不安装（纯原版）」**前面**（`modLoaderNoneIndex()` 那个位置）：加载器那五条
     // 的 UserRole 一个都不动 —— 界面上多一行，数据层的身份不受影响。
     {
         auto *presetItem = new QTreeWidgetItem();
@@ -593,8 +597,28 @@ void MainWindowUI::setupDownloadGamePage() {
                             installPresetSummaryText(0));
         loaderTree->insertTopLevelItem(modLoaderNoneIndex(), presetItem);
     }
-    // 这棵树的高度**跟着"现在展开了几条"变**：五条全收着就是 5 行高，展开一条之后
-    // 按 5 + 那条的版本数往上长，长到 loaderTreeMaxRows() 行就停（再多出滚动条）。
+    // 「Fabric API」那一行（#167）：紧贴 Fabric 行下方，图标就是 Fabric 那个织纹。
+    // 建出来先藏着 —— 显隐、第二行小字、行尾 × 全由 InstallPageController::updateLoaderRows() 定。
+    {
+        auto *apiItem = new QTreeWidgetItem();
+        apiItem->setData(loaderTreeKeyColumn(), Qt::UserRole, installFabricApiRowRole());
+        apiItem->setText(loaderTreeKeyColumn(), QStringLiteral("Fabric API"));  // i18n-ignore
+        apiItem->setIcon(loaderTreeKeyColumn(),
+                         QIcon(VersionIcons::loaderMark(0, versionTreeIconSize())));
+        int fabricRow = 0;
+        for (int i = 0; i < loaderTree->topLevelItemCount(); ++i) {
+            if (loaderTree->topLevelItem(i)->data(loaderTreeKeyColumn(), Qt::UserRole).toInt() == 0) {
+                fabricRow = i;
+                break;
+            }
+        }
+        loaderTree->insertTopLevelItem(fabricRow + 1, apiItem);
+        // 藏起来这一步必须在插进树**之后**：还没挂进树时 `setHidden()` 会被丢掉（QTreeWidgetItem
+        // 此时给不出视图），插进去以后它就露着 —— 树按 7 行算高、那一行也在树上。
+        apiItem->setHidden(true);
+    }
+    // 这棵树的高度**跟着"现在露着几行"变**：五条全收着就是 5 行高，展开一条之后
+    // 按露出来的版本数往上长，不封顶、不自己滚（整页只靠 installScroll 那一条）。
     // 不这么做的话：写死 5 行高，展开之后版本号全挤在一条一行高的缝里看不见；
     // 写死"铺满整页"，那五条收着的时候底下空一大片、安装按钮还被推到窗口最底下。
     // 挂在 expanded/collapsed 上（而不是让 MainWindow 每次灌完数据记得调一下）：
@@ -602,20 +626,19 @@ void MainWindowUI::setupDownloadGamePage() {
     // NOTE: 这个 lambda 只捕获树的指针、**不捕获 this** —— 它挂在树上（context 也是树），
     // 而 MainWindowUI 本身不是 QObject（它只是搭界面的那个类，连着两句都用
     // 树自己当 context）。
-    const auto fitLoaderTreeHeight = [tree = loaderTree]() {
-        if (tree == nullptr) {
-            return;
-        }
-        int rows = 0;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *top = tree->topLevelItem(i);
-            if (top->isHidden()) continue;
-            rows += 1 + (top->isExpanded() ? top->childCount() : 0);
-        }
-        rows = qBound(1, rows, loaderTreeMaxRows());
-        const int frame = 2 * tree->frameWidth();
-        tree->setFixedHeight(rows * versionTreeRowHeight() + frame);
-    };
+    loaderTree->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    const auto fitLoaderTreeHeight = [tree = loaderTree]() { fitLoaderTree(tree); };
+    // 树自己没有行程了：键盘移动当前行时让整页跟过去。
+    QObject::connect(loaderTree, &QTreeWidget::currentItemChanged, loaderTree,
+                     [tree = loaderTree](QTreeWidgetItem *item) {
+                         if (item == nullptr || !tree->hasFocus()) return;
+                         QTimer::singleShot(0, tree, [tree] {
+                             if (auto *current = tree->currentItem()) {
+                                 AutoHeight::reveal(tree->viewport(), tree->visualItemRect(current),
+                                                    installFooterClearance());
+                             }
+                         });
+                     });
     // NOTE: 写 QObject::connect 而不是 connect —— MainWindowUI **不是** QObject
     // （见类声明），成员那版 connect 在这儿不存在；直接写 connect 编译器会
     // 去找一个叫 connect 的普通函数。这两句用树自己当 context。
@@ -649,7 +672,7 @@ void MainWindowUI::setupDownloadGamePage() {
     auto *installFooter = new QFrame(installContent);
     installFooter->setObjectName(installFooterName());
     auto *footerLayout = new QHBoxLayout(installFooter);
-    footerLayout->setContentsMargins(0, 12, 0, 0);
+    footerLayout->setContentsMargins(0, 12, Theme::scrollBarGutterInset(), 0);  // 和内容同一条中线
     footerLayout->setSpacing(kFilterRowSpacing);
     footerLayout->addWidget(installButton);
     installContentLayout->addWidget(installFooter, 0, 0, Qt::AlignHCenter | Qt::AlignBottom);
@@ -660,6 +683,115 @@ void MainWindowUI::setupDownloadGamePage() {
     // 于是"第 i 个分类 = 第 i 页"这条对应关系成立（验证工程会数一遍两边的条数）。
     downloadStack->addWidget(gamePage);
 
+}
+
+namespace {
+/// 盖在「显示全部 / 收起」那一行上的键盘焦点载体：自己什么都不画（行由 VersionTreeDelegate 画，
+/// 和版本行同一套），鼠标穿过去落到树上；Tab 能到达，空格 / 回车触发。
+class LoaderMoreButton : public QPushButton {
+public:
+    explicit LoaderMoreButton(QTreeWidgetItem *row) : m_row(row), m_tree(row->treeWidget()) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::TabFocus);
+        installEventFilter(this);
+        m_tree->installEventFilter(this);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {}
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (watched == m_tree) {  // 方向键停在这一行时空格同样触发（回车走树的行激活）
+            if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space &&
+                m_tree->currentItem() == m_row) {
+                click();
+                return true;
+            }
+            return false;
+        }
+        const auto type = event->type();
+        if (type == QEvent::FocusIn || type == QEvent::FocusOut || type == QEvent::DynamicPropertyChange) {
+            if (parentWidget() != nullptr) parentWidget()->update();  // 焦点框是代理画在视口上的
+        }
+        if (type == QEvent::FocusIn) {  // Tab 到这一行时别停在悬浮的「安装」底下
+            const auto reason = static_cast<QFocusEvent *>(event)->reason();
+            if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) {
+                QTimer::singleShot(0, this, [this] {
+                    AutoHeight::reveal(this, rect(), MainWindowUI::installFooterClearance());
+                });
+            }
+        }
+        return false;
+    }
+
+private:
+    QTreeWidgetItem *m_row;  // 行删掉时本控件跟着删（deleteLater），删之前它不再是当前行
+    QTreeWidget *m_tree;
+};
+}  // namespace
+
+void MainWindowUI::fitLoaderTree(QTreeWidget *tree) {
+    if (tree == nullptr) return;
+    int rows = 0;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *top = tree->topLevelItem(i);
+        if (top->isHidden()) continue;
+        ++rows;
+        if (!top->isExpanded()) continue;
+        for (int c = 0; c < top->childCount(); ++c) rows += top->child(c)->isHidden() ? 0 : 1;
+    }
+    tree->ensurePolished();
+    const int rowHeight = tree->topLevelItemCount() > 0 ? tree->sizeHintForRow(0) : versionTreeRowHeight();
+    tree->setFixedHeight(qMax(1, rows) * rowHeight + 2 * tree->frameWidth());
+    tree->verticalScrollBar()->setValue(0);
+}
+
+void MainWindowUI::foldLoaderVersions(QTreeWidgetItem *loader, int firstVersion) {
+    QTreeWidget *tree = loader != nullptr ? loader->treeWidget() : nullptr;
+    if (tree == nullptr) return;
+    const int count = loader->childCount();
+    const int total = count - firstVersion;
+    if (total <= loaderLatestVersions()) return;
+    for (int i = firstVersion + loaderLatestVersions(); i < count; ++i) loader->child(i)->setHidden(true);
+
+    // 看起来就是列表里的一行（悬停 / 选中和版本行一样）；它不是版本号，点它由行激活处转给按钮。
+    auto *row = new QTreeWidgetItem(loader);
+    row->setText(loaderTreeKeyColumn(), loaderShowAllText(total));
+    row->setData(loaderTreeKeyColumn(), rowMoreRole(), false);
+    auto *button = new LoaderMoreButton(row);
+    button->setText(loaderShowAllText(total));  // 不画出来，给读屏
+    button->setObjectName(loaderMoreButtonName());
+    tree->setItemWidget(row, loaderTreeKeyColumn(), button);
+    for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {  // 空格是按钮自带的，回车不是
+        auto *shortcut = new QShortcut(QKeySequence(key), button);
+        shortcut->setContext(Qt::WidgetShortcut);
+        shortcut->setAutoRepeat(false);
+        QObject::connect(shortcut, &QShortcut::activated, button, &QAbstractButton::click);
+    }
+    QObject::connect(button, &QPushButton::clicked, tree, [tree, loader, row, button, firstVersion, total] {
+        const int older = firstVersion + loaderLatestVersions();
+        const bool showAll = loader->child(older)->isHidden();
+        for (int i = older; i < loader->indexOfChild(row); ++i) loader->child(i)->setHidden(!showAll);
+        const QString label = showAll ? loaderShowLatestText() : loaderShowAllText(total);
+        button->setText(label);
+        row->setText(loaderTreeKeyColumn(), label);
+        row->setData(loaderTreeKeyColumn(), rowMoreRole(), showAll);
+        fitLoaderTree(tree);
+        // 展开时页面原地不动（新版本就出现在眼前）；收起后这一行跳到上面去了，跟过去。
+        if (showAll) return;
+        QTimer::singleShot(0, button, [button] {
+            AutoHeight::reveal(button, button->rect(), installFooterClearance());
+        });
+    });
+    // Tab 次序按画面从上到下：树 → 各条的这颗按钮。
+    QWidget *previous = tree;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *top = tree->topLevelItem(i);
+        if (top->childCount() == 0) continue;
+        if (QWidget *more = tree->itemWidget(top->child(top->childCount() - 1), loaderTreeKeyColumn())) {
+            QWidget::setTabOrder(previous, more);
+            previous = more;
+        }
+    }
 }
 
 /// 下载页「服务端」那一栏：和「游戏」**一个形状**（两层），不是另开一个界面。
@@ -699,12 +831,13 @@ void MainWindowUI::setupDownloadServerPage() {
     // 这一行留给"筛出来的结果"（和「游戏」那一页同一个位置、同一句话法）。
     auto *filterBar = new QWidget(listPage);
     auto *filterLayout = new QHBoxLayout(filterBar);
-    filterLayout->setContentsMargins(0, 0, 0, 0);
+    filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
     filterLayout->setSpacing(10);
     auto *search = new QLineEdit(filterBar);
     search->setObjectName(QStringLiteral("serverVersionFilter"));
     search->setPlaceholderText(versionFilterPlaceholderText());
     addSearchIcon(search);
+    fitSearchWidth(search, 0, 360);
     filterLayout->addWidget(search, 1);
     auto *hint = new QLabel(filterBar);
     hint->setObjectName(downloadServerHintName());
@@ -721,7 +854,7 @@ void MainWindowUI::setupDownloadServerPage() {
     versions->setRootIsDecorated(false);
     versions->setColumnCount(1);
     versions->setUniformRowHeights(true);
-    stabilizeDownloadTree(versions);
+    reserveTreeScrollGap(versions);
     versions->setItemDelegate(new VersionTreeDelegate(versions, true));
     versions->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     // 悬停那一行的加深底色要它（另一半在代理里那个 `&& hovered`）。
@@ -926,7 +1059,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         // 要占满剩下的宽度才好打字。
         QWidget *filterRow = new QWidget(page);
         auto *filterLayout = new QVBoxLayout(filterRow);
-        filterLayout->setContentsMargins(0, 0, 0, 0);
+        filterLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         filterLayout->setSpacing(kFilterRowSpacing);
         auto *filterTop = new QHBoxLayout;
         filterTop->setSpacing(kFilterRowSpacing);
@@ -1022,7 +1155,21 @@ void MainWindowUI::setupDownloadResourcePages() {
         typeLayout->addWidget(typeCombo);
         filterBottom->addWidget(typeBox);
 
-        filterBottom->addStretch(1);
+        if (categoryKey == QStringLiteral("datapack")) {
+            // 数据包那句「放进 datapacks 文件夹」挪到这一行右侧空白处（原在页头，只这一页页头
+            // 多一行，换页时版面跳一下）：单行、次要色、右对齐，装不下省略号收尾、全文进悬停提示；
+            // 宽度忽略自身字长只吃剩余空间，高度是一行字，不撑高这一行。
+            auto *hint = new ElidedLabel(filterRow);
+            hint->setObjectName(downloadDatapackHintName());
+            hint->setText(downloadHeaderSubtitle(i));
+            hint->setToolTip(hint->text());
+            hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            markTextRole(hint, Theme::secondaryTextRoleValue());
+            hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            filterBottom->addWidget(hint, 1);
+        } else {
+            filterBottom->addStretch(1);
+        }
 
         // 「搜索」和「清空条件」两颗键（一颗搜索键 + 一颗清空条件键）。
         // 这一层只把它们摆上；点下去干什么、以及"名字/版本那两个框里按回车"这条，
@@ -1064,7 +1211,7 @@ void MainWindowUI::setupDownloadResourcePages() {
         tree->setUniformRowHeights(true);
         tree->setRootIsDecorated(false);
         tree->setColumnCount(1);
-        stabilizeDownloadTree(tree);
+        reserveTreeScrollGap(tree);
         auto *resourceDelegate = new VersionTreeDelegate(tree, /*leafArrow=*/true, resourceTreeIconSize());
         resourceDelegate->setLeafVerb(QCoreApplication::translate("MainWindowUI", "下载"));  // 第三层点一下就是下它
         resourceDelegate->setResourceRows(true);
@@ -1113,9 +1260,9 @@ void MainWindowUI::setDownloadHeaderRow(int row) {
         return;
     }
     downloadHeaderSubtitleLabel->setText(downloadHeaderSubtitle(row));
-    // 说明是**这一页的状态**，永远露着（`fillPageHeader()` 那套"空串就收起来"在这儿
-    // 用不上：它管的是"这一页有没有说明"，而这里每一类都有一句）。
-    downloadHeaderSubtitleLabel->setVisible(downloadCategoryKeys().value(row) == QStringLiteral("datapack"));
+    // 页头说明在每一类都收着：各类页头一样高，换页时版面不跳。数据包那句提示改放在
+    // 那一页的筛选行右侧（见 `downloadDatapackHintName()`）。
+    downloadHeaderSubtitleLabel->setVisible(false);
     if (downloadHeaderRefreshButton != nullptr) {
         downloadHeaderRefreshButton->setVisible(true);
     }

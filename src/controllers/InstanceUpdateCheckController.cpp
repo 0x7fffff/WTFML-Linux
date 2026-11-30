@@ -36,45 +36,34 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
         return;
     }
 
-    // ① 候选文件（四个"能下载的资源"目录，不含存档/原理图 —— 那两样没有"更新"这回事）。
+    // ① 候选文件只有 `mods/`。资源包、数据包、光影包**不查**：这几类的文件玩家多半
+    // 自己也说不清来源，问出来大多是「读取版本列表失败」「当前文件版本不在兼容版本列表
+    // 中」，没有用处，还把详情挤满（#175 定下的方向）。存档 / 原理图本来就没有"更新"这回事。
+    // `selectedPaths` 那一拨（模组页里"检查选中的几条"）在这一份候选里按文件筛。
     QStringList paths;
     const QSet<QString> selectedScope(selectedPaths.begin(), selectedPaths.end());
-    QHash<QString, ResourceCatalog::Kind> pathKinds;
-    const QHash<QString, QString> dirs = m_owner.instanceFileDirs(instanceId);
-    const QStringList wantedDirs = {QStringLiteral("mod"), QStringLiteral("resourcepack"),
-                                    QStringLiteral("datapack"), QStringLiteral("shader")};
-    for (const QString &kindKey : wantedDirs) {
-        ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
-        if (!ResourceCatalog::kindFromCategoryKey(kindKey, &kind)) {
-            continue;  // 页键认不回类别 = 这张表改了名，那一类这一趟不查（宁可少一类）
-        }
-        const QString dir = dirs.value(kindKey);
-        if (dir.isEmpty()) {
+    const QString modDir = m_owner.instanceFileDirs(instanceId).value(QStringLiteral("mod"));
+    const QFileInfoList entries = modDir.isEmpty()
+        ? QFileInfoList()
+        : QDir(modDir).entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
+    for (const QFileInfo &info : entries) {
+        if (!selectedScope.isEmpty() && !selectedScope.contains(info.absoluteFilePath())) continue;
+        // 禁用中的文件（`X.jar.disabled`）这一趟跳过 —— 不是因为认不出（后缀不改
+        // 文件内容，sha1 照样能判），而是：那一行在屏幕上是被**划掉**的（名字一道
+        // 删除线、开关关着，见 InstanceFilesPage::makeRow），游戏根本不加载它 ⇒ 替它
+        // 问一趟"有没有新版本"是替一个**用不到的东西**问：真答了也只是让那一行多出
+        // 一个 ↑，而用户按不下去（更新那一发是要**装进这个实例**的，装一个被禁用的
+        // 文件没有意义）。
+        // 顺带这一趟也小一截（少读几个 jar、少发几发反查）。
+        //
+        // NOTE: 判据就是盘上那个名字的后缀 —— 和文件页"这一条是不是禁用着"**逐字同一
+        // 个**（`disabledSuffix()`，大小写不敏感，和 InstanceFilesPage 里那处一样）。
+        // NOTE: **不是**用 `identityPath()` 去重 —— 被跳过的那一条压根不进这份名单。
+        if (info.fileName().endsWith(InstanceFilesPage::disabledSuffix(),
+                                     Qt::CaseInsensitive)) {
             continue;
         }
-        QDir folder(dir);
-        const QFileInfoList entries =
-            folder.entryInfoList(QDir::Files | QDir::NoSymLinks, QDir::Name);
-        for (const QFileInfo &info : entries) {
-            if (!selectedScope.isEmpty() && !selectedScope.contains(info.absoluteFilePath())) continue;
-            // 禁用中的文件（`X.jar.disabled`）这一趟跳过 —— 不是因为认不出（后缀不改
-            // 文件内容，sha1 照样能判），而是：那一行在屏幕上是被**划掉**的（名字一道
-            // 删除线、开关关着，见 InstanceFilesPage::makeRow），游戏根本不加载它 ⇒ 替它
-            // 问一趟"有没有新版本"是替一个**用不到的东西**问：真答了也只是让那一行多出
-            // 一个 ↑，而用户按不下去（更新那一发是要**装进这个实例**的，装一个被禁用的
-            // 文件没有意义）。
-            // 顺带这一趟也小一截（少读几个 jar、少发几发反查）。
-            //
-            // NOTE: 判据就是盘上那个名字的后缀 —— 和文件页"这一条是不是禁用着"**逐字同一
-            // 个**（`disabledSuffix()`，大小写不敏感，和 InstanceFilesPage 里那处一样）。
-            // NOTE: **不是**用 `identityPath()` 去重 —— 被跳过的那一条压根不进这份名单。
-            if (info.fileName().endsWith(InstanceFilesPage::disabledSuffix(),
-                                         Qt::CaseInsensitive)) {
-                continue;
-            }
-            paths.append(info.absoluteFilePath());
-            pathKinds.insert(info.absoluteFilePath(), kind);
-        }
+        paths.append(info.absoluteFilePath());
     }
     if (paths.isEmpty()) {
         return;
@@ -83,7 +72,6 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
     m_updateCheck = UpdateCheckRun{};
     m_updateCheck.selectedScope = selectedScope;
     m_updateCheck.instanceId = instanceId;
-    m_updateCheck.pathKinds = pathKinds;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
     m_updateCheck.dialog = dialog;
     m_owner.appendLog(MainWindow::tr("正在检查「%1」的资源更新（%2 个文件）…")
@@ -122,11 +110,13 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
     // **不算失败**：认出来的那些照样判（那是真的）。
     if (!result.problem.isEmpty()) {
         m_updateCheck.lookupNote = result.problem;
+        m_updateCheck.lookupFailed = true;
     } else if (result.unreadable > 0) {
         m_updateCheck.lookupNote =
             MainWindow::tr("无法读取 %1 个文件，相关资源未完成检查。")
                 .arg(result.unreadable);
     }
+    m_updateCheck.unreadable = result.unreadable;
 
     const ModDependencies::Target target =
         m_owner.dependencyTargetFor(instanceId, ResourceCatalog::Source::Modrinth);
@@ -158,8 +148,8 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
         item.currentVersion = found.currentVersion;
         item.projectId = found.hit.projectId;
         item.source = found.hit.source;
-        item.loaderApplies = ModDependencies::kindUsesLoader(
-            m_updateCheck.pathKinds.value(found.path, ResourceCatalog::Kind::Mod));
+        // 候选只有 `mods/` 里的 jar，加载器这一格恒为真（见 `checkInstanceUpdates()` ①）。
+        item.loaderApplies = true;
         // NOTE: 只有 Modrinth 有这个接口 —— CurseForge 那些照旧一项目一发（它们通常
         // 只占一小撮，几发不成气候；而"两家的号不是一套"这件事在下面那把钥匙上
         // 已经带着来源了）。
@@ -213,18 +203,26 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
         return;
     }
 
-    // 逐个项目问版本列表。**一把钥匙一发**，互相不撞。
-    for (auto it = m_updateCheck.itemsByKey.constBegin();
-         it != m_updateCheck.itemsByKey.constEnd(); ++it) {
-        requestUpdateCheckVersions(it.key());
+    dispatchVersionChecks();
+}
+
+void InstanceUpdateCheckController::dispatchVersionChecks() {
+    // 给其它元数据请求留出 Control 名额。项目轮到出发时再开始请求计时。
+    constexpr qsizetype maxActive = 2;
+    const QSet<QString> pending = m_updateCheck.waitingKeys;
+    for (const QString &key : pending) {
+        if (m_updateCheck.activeVersionKeys.size() >= maxActive) break;
+        if (!m_updateCheck.waitingKeys.contains(key) || m_updateCheck.activeVersionKeys.contains(key)) continue;
+        requestUpdateCheckVersions(key);
     }
 }
 
 void InstanceUpdateCheckController::requestUpdateCheckVersions(const QString &requestKey) {
     const QList<ModDependencies::InstalledItem> items = m_updateCheck.itemsByKey.value(requestKey);
-    if (items.isEmpty()) {
+    if (items.isEmpty() || m_updateCheck.activeVersionKeys.contains(requestKey)) {
         return; // 这一把底下没人 = 不是这一趟的钥匙，不发
     }
+    m_updateCheck.activeVersionKeys.insert(requestKey);
     // 目标（游戏版本 / 加载器）每次现算：它读的是实例自己那几份文件，而这一趟的实例
     // 就在 `m_updateCheck.instanceId` 上。
     const ModDependencies::Target target =
@@ -239,8 +237,6 @@ void InstanceUpdateCheckController::requestUpdateCheckVersions(const QString &re
     }
     const QString projectId = dash > 0 ? any.iconKey.mid(dash + 1) : any.iconKey;
     const QString itemLoader = any.loaderApplies ? target.loader : QString();
-    // 先记账再发：答案回来时按 `waitingKeys` 认"是不是这一趟等的"，漏记就是"判了不算"。
-    m_updateCheck.waitingKeys.insert(requestKey);
     m_owner.m_resourceStore->fetchVersions(requestKey, projectId, source, target.gameVersion, itemLoader);
 }
 
@@ -300,7 +296,6 @@ void InstanceUpdateCheckController::onUpdateCheckLatestFinished(
     // **一条结论都不给** —— 它既不在 `itemsByKey`（不会被问、不会被判），也不在
     // `verdicts` 里 ⇒ 报告里凭空少一行、`checked` 数也比盘上的文件少。屏幕上完全
     // 看不出来（其余几条都正常），正是这一套最怕的那种"安静地少一条"。
-    QStringList refire;
     for (auto it = m_updateCheck.fallbackItems.constBegin();
          it != m_updateCheck.fallbackItems.constEnd(); ++it) {
         QList<ModDependencies::InstalledItem> unanswered;
@@ -320,16 +315,10 @@ void InstanceUpdateCheckController::onUpdateCheckLatestFinished(
         // 同一个项目的**另一条**（比如它底下还有一个只有 CurseForge 认出来的文件）如果
         // 已经发出去过了，就不再发第二发 —— 答案本来就是同一份（版本列表是按项目问的），
         // 而 `onUpdateCheckVersionsFinished()` 是按**答案回来时**那一组来判的，照样判得到。
-        if (!m_updateCheck.waitingKeys.contains(it.key())) {
-            refire.append(it.key());
-        }
+        m_updateCheck.waitingKeys.insert(it.key());
     }
-    // 先清空再发：`requestUpdateCheckVersions()` 会往 `waitingKeys` 里加，而这两件事的顺序
-    // 反过来就是"刚记上的账又被这一句抹掉"（也免得一边遍历 `fallbackItems` 一边动它）。
     m_updateCheck.fallbackItems.clear();
-    for (const QString &key : refire) {
-        requestUpdateCheckVersions(key);
-    }
+    dispatchVersionChecks();
 
     if (m_updateCheck.waitingKeys.isEmpty()) {
         finishUpdateCheck(m_updateCheck.instanceId);
@@ -339,7 +328,7 @@ void InstanceUpdateCheckController::onUpdateCheckLatestFinished(
 void InstanceUpdateCheckController::onUpdateCheckVersionsFinished(const QString &requestKey,
                                               const QList<ResourceCatalog::VersionEntry> &versions,
                                               const QString &problem) {
-    if (!m_updateCheck.waitingKeys.contains(requestKey)) {
+    if (!m_updateCheck.activeVersionKeys.remove(requestKey)) {
         return; // 不是这一趟等的（详情页那一发 / 前置那一趟 / 已经判过的那把）
     }
     m_updateCheck.waitingKeys.remove(requestKey);
@@ -354,6 +343,7 @@ void InstanceUpdateCheckController::onUpdateCheckVersionsFinished(const QString 
             m_updateCheck.latestByPath.insert(item.path, answer.first());
         }
     }
+    dispatchVersionChecks();
     // 这一节手上这两样是两条**互相独立**的线：`waitingKeys` 是"一项目一发"那一拨
     // （CurseForge 那些），`pendingBatchKeys` 是 Modrinth 那一拨的批量那几发。只看
     // `waitingKeys` 的话，一个**两家都有**的实例上（一部分走批量、一部分走单发）
@@ -406,16 +396,21 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
         }
     }
 
-    // 这一趟查出来的"哪几条有新版本"**必须留下来**：文件管理那几页状态栏里那一格
+    // 这一趟查出来的"哪几条有新版本"**必须留下来**：文件管理那一页状态栏里那一格
     // 「可更新」要的就是它 —— 不留的话，那趟检测只在弹框里活了几秒钟，
     // "筛出可更新的那几条"一次都做不到。
+    // 只查了**选中的几个文件**时范围之外的结论照旧留着（这一趟没问过它们，旧答案比
+    // 没有强）；不带 `selectedScope` 的那一趟整份换掉。
     MainWindow::UpdateCheckResult raw;
     raw.verdicts = ModDependencies::mergeScopedUpdates(
-        m_owner.m_instanceUpdateResults.value(instanceId).verdicts, run.verdicts, run.selectedScope);
+        m_owner.m_instanceUpdateResults.value(instanceId).verdicts, run.verdicts,
+        run.selectedScope);
     raw.lookupNote = run.lookupNote;
     m_owner.m_instanceUpdateResults.insert(instanceId, raw);
+    // 目标版本那一格同理：整份查换掉，按文件筛只动筛到的那几条。
     auto targets = run.selectedScope.isEmpty()
-        ? QHash<QString, ResourceCatalog::VersionEntry>() : m_owner.m_instanceUpdateTargets.value(instanceId);
+        ? QHash<QString, ResourceCatalog::VersionEntry>()
+        : m_owner.m_instanceUpdateTargets.value(instanceId);
     for (const auto &path : run.selectedScope) targets.remove(path);
     for (auto it = run.latestByPath.cbegin(); it != run.latestByPath.cend(); ++it)
         targets.insert(it.key(), it.value());
@@ -431,7 +426,8 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
             }
         }
         // Missing keys in a partial scan are not evidence of removed files.
-        if (run.selectedScope.isEmpty() && UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
+        if (run.selectedScope.isEmpty() &&
+            UpdatePolicy::dropStalePins(m_owner.m_updateCenter->policy(), instanceId, sha1ByKey) > 0) {
             m_owner.saveUpdatePolicy();
         }
     }
@@ -473,27 +469,47 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     }
 
     const int checked = run.verdicts.size();
-    const QString summary = ModDependencies::updateSummaryText(checked, outdated.size());
+    // 未能检查的 = 判不出结论的那几条 + 反查那一趟读不动的文件（后者连结论都没有）。
+    const int unchecked = unknown.size() + run.unreadable;
+    QString summary = ModDependencies::updateSummaryText(checked, outdated.size());
+    if (unchecked > 0) {
+        summary += QCoreApplication::translate("InstanceUpdateCheckController", "%1 个资源未能检查。")
+                       .arg(unchecked);
+    }
 
     m_owner.appendLog(MainWindow::tr("更新检测（%1）：%2").arg(m_owner.instanceDisplayName(instanceId), summary));
     for (const QString &line : lines) {
         m_owner.appendLog(QStringLiteral("  ") + line);
     }
-    if (!run.lookupNote.isEmpty() || !unknown.isEmpty()) {
-        QStringList problems;
-        if (!run.lookupNote.isEmpty()) problems.append(run.lookupNote);
-        for (const auto &verdict : unknown)
-            problems.append(QStringLiteral("%1：%2").arg(displayName(verdict), verdict.reason));
-        problems.removeDuplicates();
-        problems.sort();
-        const QString details = problems.join(QLatin1Char('\n'));
-        if (m_lastIncompleteReports.value(instanceId) == details) return;
-        m_lastIncompleteReports.insert(instanceId, details);
-        const auto task = m_owner.m_activityCenter->begin(Tasks::TaskKind::Other,
-            MainWindow::tr("资源更新检查"), instanceId);
+    if (run.lookupNote.isEmpty() && unchecked == 0) {
+        m_lastIncompleteReports.remove(instanceId);
+        return;
+    }
+    QStringList problems;
+    if (!run.lookupNote.isEmpty()) problems.append(run.lookupNote);
+    for (const auto &verdict : unknown)
+        problems.append(QStringLiteral("%1：%2").arg(displayName(verdict), verdict.reason));
+    problems.removeDuplicates();
+    problems.sort();
+    const QString details = problems.join(QLatin1Char('\n'));
+    if (m_lastIncompleteReports.value(instanceId) == details) return;
+    m_lastIncompleteReports.insert(instanceId, details);
+    const auto task = m_owner.m_activityCenter->begin(
+        Tasks::TaskKind::Other,
+        MainWindow::tr("资源更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
+        instanceId);
+    // **有查成的就记完成**：个别资源没查成（认不出来、那一发没回来、这一版不在列表里）是
+    // 这趟结果里的一条事实，写在详情里就够；记成失败会让「查了 80 个、1 个没查成」和
+    // 「一个都没查成」在任务中心里长得一模一样。
+    // 记失败只有一种情形：有东西没查成，而**一条都没查成**（或者反查整趟没跑完、一条结论
+    // 都没有）—— 那才是检查本身没进行下去。
+    const int succeeded = outdated.size() + current.size();
+    const bool wholeFailure = (unchecked > 0 && succeeded == 0) || (run.lookupFailed && checked == 0);
+    if (wholeFailure) {
         m_owner.m_activityCenter->finish(task, false,
             MainWindow::tr("更新检查结果可能不完整") + QLatin1Char('\n') + summary + QLatin1Char('\n') + details, false);
     } else {
-        m_lastIncompleteReports.remove(instanceId);
+        // 详情走**带结果详情的那一个**成功收尾：不带详情的 `succeed(id)` 会把它清掉。
+        m_owner.m_activityCenter->tasks()->succeed(task, summary + QLatin1Char('\n') + details);
     }
 }

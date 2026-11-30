@@ -378,7 +378,7 @@ QPixmap VersionIcons::loaderMark(int index, int size) {
     if (size <= 0) {
         return QPixmap();
     }
-    // 「不装（纯原版）」和越界的下标都是草方块 —— 那两条路装出来的就是原版。
+    // 「不安装（纯原版）」和越界的下标都是草方块 —— 那两条路装出来的就是原版。
     if (index < 0 || index > 4) {
         return grassBlock(size);
     }
@@ -793,6 +793,23 @@ QPixmap VersionIcons::infoMark(int size, const QColor &color) {
         painter.drawPoint(QPointF(12,8));
         painter.drawLine(QPointF(12,11.5), QPointF(12,16));
         return image;
+    });
+}
+
+QPixmap VersionIcons::iconPlaceholder(int size, const QColor &fill) {
+    if (size <= 0) {
+        return QPixmap();
+    }
+    return cached(QStringLiteral("slot/%1/%2").arg(size).arg(fill.name(QColor::HexArgb)), [size, fill]() {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        const qreal radius = qMax(qreal(3.0), size / 6.0);
+        p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), radius, radius);
+        return pixmap;
     });
 }
 

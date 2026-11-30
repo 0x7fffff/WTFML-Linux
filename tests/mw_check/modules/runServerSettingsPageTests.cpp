@@ -3,6 +3,8 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ServerSettingsController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
+#include "WorldSettingsPage.hpp"
+#include "manage/WorldFiles.hpp"
 void runServerSettingsPageTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -40,7 +42,7 @@ void runServerSettingsPageTests() {
     {
         QFile levelDat(serverDir + QStringLiteral("/world/level.dat"));
         if (levelDat.open(QIODevice::WriteOnly)) {
-            levelDat.write(QByteArrayLiteral("LEVEL-DATA"));
+            levelDat.write(QByteArray::fromHex("0a00000a0004446174610800094c6576656c4e616d650004546573740000"));
             levelDat.close();
         }
     }
@@ -48,6 +50,7 @@ void runServerSettingsPageTests() {
                                                 "motd=欢迎来到我的服务端\n"
                                                 "server-port=25565\n"
                                                 "level-name=world\n"
+                                                "accepts-transfers=false\n"
                                                 "view-distance=10\n");
     {
         QFile props(ServerRegistry::propertiesPath(serverId));
@@ -78,10 +81,22 @@ void runServerSettingsPageTests() {
 
     MainWindow w;
     w.show();
+    if (auto *tabs = w.findChild<QTabWidget *>(MainWindowUI::tabWidgetName()))
+        tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
+    if (auto *serverMode = w.findChild<QPushButton *>(MainWindowUI::instanceModeButtonName(
+            MainWindowUI::InstanceMode::Server))) serverMode->click();
     QApplication::processEvents();
+    auto *runningFilter = w.findChild<QPushButton *>(MainWindowUI::serverFilterButtonName(
+        MainWindowUI::ServerFilterButton::Running));
+    auto *serverList = w.findChild<QTreeWidget *>(MainWindowUI::serverListName());
+    const auto serverRow = [serverList] { return serverList ? serverList->topLevelItem(0) : nullptr; };
+    check(runningFilter && serverRow(), "服务端运行状态筛选和列表行都存在");
+    if (runningFilter) runningFilter->click();
+    check(runningFilter && runningFilter->isChecked() && serverRow() && serverRow()->isHidden(),
+          "运行中筛选会隐藏已停止的服务端");
 
     bool pageSeen = false;
-    QTimer::singleShot(0, [&pageSeen, &serverId, &originalProps, &propsTextOnDisk, &w] {
+    QTimer::singleShot(0, [&pageSeen, &serverId, &serverDir, &originalProps, &propsTextOnDisk, &w, serverRow] {
         OverlayHost *host = currentPageOverlay();
         if (host == nullptr) {
             return;
@@ -97,6 +112,7 @@ void runServerSettingsPageTests() {
             page->findChild<QTreeWidget *>(MainWindowUI::serverSettingsSectionListName());
         auto *stack = page->findChild<QStackedWidget *>(MainWindowUI::serverSettingsStackName());
         auto *save = page->findChild<QPushButton *>(MainWindowUI::serverSettingsSaveButtonName());
+        auto *revert = page->findChild<QPushButton *>(MainWindowUI::serverSettingsRevertButtonName());
         auto *saveNote = page->findChild<QLabel *>(MainWindowUI::serverSettingsSaveNoteName());
         auto *backupNow =
             page->findChild<QPushButton *>(MainWindowUI::serverSettingsBackupNowButtonName());
@@ -130,9 +146,17 @@ void runServerSettingsPageTests() {
         }
 
         // ---------- ① 顶上说的是谁 + 表单起手摆的是盘上那一份 ----------
-        check(title->text() == serverId &&
-                  sections->topLevelItemCount() == MainWindowUI::serverSettingsSectionCount() &&
-                  stack->count() == MainWindowUI::serverSettingsSectionCount(),
+        using Section = ServerSettingsPage::Section;
+        const auto selectSection = [sections](Section section) {
+            for (QTreeWidgetItemIterator it(sections); *it; ++it) {
+                if ((*it)->data(0, Qt::UserRole).toInt() == static_cast<int>(section)) {
+                    sections->setCurrentItem(*it);
+                    return;
+                }
+            }
+        };
+        check(title->text() == serverId && sections->topLevelItemCount() == 6 &&
+                  stack->count() == static_cast<int>(Section::Count) && page->section() == Section::Overview,
               "★ T42.1 顶上那行字是**用户认得的那一个名字**，左栏四页摆齐了",
               title->text());
         check(textFieldOf(QStringLiteral("motd"))->text() == QStringLiteral("欢迎来到我的服务端")
@@ -145,6 +169,60 @@ void runServerSettingsPageTests() {
                   saveNote->text() == MainWindowUI::serverSettingsCleanNote(),
               "★ T42.1 刚开页 = 什么都没改 ⇒ 「保存」点不动、那行小字是「没有改动」",
               saveNote->text());
+
+        selectSection(Section::Launch);
+        auto *jvm = page->findChild<QLineEdit *>(QStringLiteral("serverSettingsJvm"));
+        auto *saveLaunch = page->findChild<QPushButton *>(QStringLiteral("serverSettingsSaveLaunch"));
+        if (jvm && saveLaunch) {
+            jvm->setText(QStringLiteral("-Dwtfml.test=1"));
+            saveLaunch->click();
+        }
+        check(jvm && saveLaunch && ServerRegistry::readMeta(serverId).jvmArguments == QStringLiteral("-Dwtfml.test=1") &&
+                  propsTextOnDisk() == originalProps,
+              "T42 JVM 参数写入服务端启动记录，保留 server.properties");
+
+        const QString secondWorld = QDir(serverDir).filePath(QStringLiteral("second-world"));
+        QDir().mkpath(secondWorld);
+        QFile secondLevel(QDir(secondWorld).filePath(QStringLiteral("level.dat")));
+        if (secondLevel.open(QIODevice::WriteOnly)) secondLevel.close();
+        selectSection(Section::Backups);
+        auto *worldSelector = page->findChild<QComboBox *>(QStringLiteral("serverSettingsWorldSelector"));
+        auto *activateWorld = page->findChild<QPushButton *>(QStringLiteral("serverSettingsActivateWorld"));
+        auto *worldEditor = page->worldEditor();
+        worldEditor->setFileEditingOpen(true);
+        auto *worldNameEdit = worldEditor->findChild<QLineEdit *>(WorldSettingsPage::nameEditName());
+        check(worldNameEdit && worldNameEdit->text() == QStringLiteral("Test"),
+              "T42 服务端世界使用客户端存档编辑器读取 level.dat");
+        if (worldNameEdit && worldNameEdit->text() == QStringLiteral("Test")) {
+            worldNameEdit->setText(QStringLiteral("Server test world"));
+            {
+                PromptAnswerer prompts({0});
+                prompts.start();
+                worldEditor->saveButton()->click();
+            }
+            WorldFiles::LevelData savedWorld;
+            check(WorldFiles::readLevelData(QDir(serverDir).filePath(QStringLiteral("world")), &savedWorld) &&
+                      savedWorld.info.levelName == QStringLiteral("Server test world") &&
+                      propsTextOnDisk() == originalProps,
+                  "T42 服务端存档编辑保存 level.dat，保留启动世界配置");
+        }
+        if (worldSelector) worldSelector->setCurrentIndex(worldSelector->findData(QStringLiteral("second-world")));
+        check(worldSelector && page->selectedWorld() == QStringLiteral("second-world") &&
+                  ServerRegistry::readProperties(serverId).value(QStringLiteral("level-name")) == QStringLiteral("world"),
+              "T42 浏览另一个存档不会改动启动世界");
+        if (activateWorld && worldSelector && revert) {
+            activateWorld->click();
+            selectSection(Section::RawText);
+            check(rawEdit->toPlainText().contains(QStringLiteral("level-name=second-world")) &&
+                      !propsTextOnDisk().contains(QStringLiteral("level-name=second-world")),
+                  "T42 启动世界与原始文本共用待保存的配置");
+            revert->click();
+            worldSelector->setCurrentIndex(worldSelector->findData(QStringLiteral("world")));
+        }
+        selectSection(Section::Common);
+        auto *extra = textFieldOf(QStringLiteral("accepts-transfers"));
+        check(extra && extra->text() == QStringLiteral("false"),
+              "T42 其他属性出现在设置表单");
 
         // ---------- ② 表单改一格 → 保存带亮 → 保存 → 盘上只动了那一行 ----------
         textFieldOf(QStringLiteral("motd"))->setText(QStringLiteral("新的说明"));
@@ -171,13 +249,16 @@ void runServerSettingsPageTests() {
                   !save->isEnabled(),
               "★★ T42.2 存完那一行小字换成「已保存」、按钮又灭了（按过就没了）",
               saveNote->text());
+        extra = textFieldOf(QStringLiteral("accepts-transfers"));
+        if (extra) extra->setText(QStringLiteral("true"));
 
         // ---------- ③ 切到「原始文本」：表单那笔改动**已经合进文本**了 ----------
         // 这一步量的是"两页看到的不是两份东西"（见 `mergeServerSettingsEdits`）。
-        sections->setCurrentItem(sections->topLevelItem(static_cast<int>(ServerSettingsPage::Section::RawText)));
+        selectSection(Section::RawText);
         QApplication::processEvents();
         check(stack->currentIndex() == static_cast<int>(ServerSettingsPage::Section::RawText) &&
-                  rawEdit->toPlainText() == afterSave,
+                  rawEdit->toPlainText() == QString(afterSave).replace(
+                      QStringLiteral("accepts-transfers=false"), QStringLiteral("accepts-transfers=true")),
               "★★★ T42.3 切到「原始文本」⇒ 文本框里就是**刚存下去的那一份**（表单那笔改动"
               "早合进来了 —— 用户马上要看的正是「我改完之后这份文件长什么样」）",
               rawEdit->toPlainText());
@@ -192,13 +273,14 @@ void runServerSettingsPageTests() {
         QApplication::processEvents();
         const QString afterRaw = propsTextOnDisk();
         check(afterRaw.contains(QStringLiteral("pvp=false")) &&
+                  afterRaw.contains(QStringLiteral("accepts-transfers=true")) &&
                   afterRaw.contains(QStringLiteral("motd=\\u65B0\\u7684\\u8BF4\\u660E")),
               "★★★ T42.4 文本框里加的那一行真的写下去了（保存写回去的就是**这一份原文**；"
               "中文以 `\\uXXXX` 的样子放在原文里 —— 游戏按 ISO-8859-1 读）",
               afterRaw);
 
         // ---------- ⑤ 切回表单：按新那份重摆，基线也跟着换 ----------
-        sections->setCurrentItem(sections->topLevelItem(static_cast<int>(ServerSettingsPage::Section::Common)));
+        selectSection(Section::Common);
         QApplication::processEvents();
         check(stack->currentIndex() == static_cast<int>(ServerSettingsPage::Section::Common) &&
                   textFieldOf(QStringLiteral("motd"))->text() == QStringLiteral("新的说明") &&
@@ -260,8 +342,7 @@ void runServerSettingsPageTests() {
         {
             auto *playerNote =
                 page->findChild<QLabel *>(MainWindowUI::serverSettingsPlayerNoteName());
-            auto *playerCombo =
-                sections->topLevelItem(static_cast<int>(ServerSettingsPage::Section::Players));
+            auto *playerCombo = page->findChild<QComboBox *>(QStringLiteral("serverSettingsPlayerSelector"));
             auto *playerTree =
                 page->findChild<QTreeWidget *>(MainWindowUI::serverSettingsPlayerTreeName());
             auto *playerAdd = page->findChild<QPushButton *>(
@@ -274,20 +355,20 @@ void runServerSettingsPageTests() {
             check(playersWired,
                   "★ T42.10 玩家名单那一块整块找得到（下拉框 / 名单 / 两颗按钮 / 那行小字）");
             if (playersWired) {
-                sections->setCurrentItem(sections->topLevelItem(static_cast<int>(ServerSettingsPage::Section::Players)));
+                selectSection(Section::Players);
                 QApplication::processEvents();
                 check(stack->currentIndex()
                               == static_cast<int>(ServerSettingsPage::Section::Players)
-                          && playerCombo->childCount()
+                          && playerCombo->count()
                                  == MainWindowUI::serverSettingsPlayerListCount(),
                       "★ T42.10 切到玩家那一页：四份名单都在那个下拉框里"
                       "（`serverSettingsPlayerListCount()` 是上限）",
-                      QString::number(playerCombo->childCount()));
+                      QString::number(playerCombo->count()));
                 bool comboOk = true;
                 QStringList comboTitles;
-                for (int i = 0; i < playerCombo->childCount(); ++i) {
-                    comboTitles << playerCombo->child(i)->text(0);
-                    if (playerCombo->child(i)->text(0)
+                for (int i = 0; i < playerCombo->count(); ++i) {
+                    comboTitles << playerCombo->itemText(i);
+                    if (playerCombo->itemText(i)
                         != MainWindowUI::serverSettingsPlayerListTitle(i)) {
                         comboOk = false;
                     }
@@ -380,7 +461,7 @@ void runServerSettingsPageTests() {
             check(statusLabel != nullptr && workspace != nullptr,
                   "T42.11 前提：顶上那行状态和服务端工作区都找得到");
             if (statusLabel != nullptr && workspace != nullptr) {
-                sections->setCurrentItem(sections->topLevelItem(static_cast<int>(ServerSettingsPage::Section::Common)));
+                selectSection(Section::Common);
                 QApplication::processEvents();
                 // 改一格、**不保存**：下面要证明"只翻状态"不会把没保存的改动冲掉。
                 textFieldOf(QStringLiteral("motd"))->setText(QStringLiteral("还没保存的说明"));
@@ -389,10 +470,15 @@ void runServerSettingsPageTests() {
                 process->start(serverId, serverRunDir.path(),
                                QCoreApplication::applicationFilePath(),
                                {QStringLiteral("--fake-server"), QStringLiteral("normal")}, 4000);
+                const auto *runningExtra = textFieldOf(QStringLiteral("accepts-transfers"));
+                check(worldSelector && !worldSelector->isEnabled() && !worldEditor->isEnabled() &&
+                          rawEdit->isReadOnly() && runningExtra && !runningExtra->isEnabled(),
+                      "T42 进程进入启动中即锁定世界选择、存档编辑和全部属性");
                 const bool running = pumpUntil(
                     [process] { return process->status() == ServerModel::Status::Running; }, 20000);
                 check(running, "T42.11 前提：假服务端起来了（没起来后面那几条没有意义）",
                       ServerModel::statusName(process->status()));
+                check(serverRow() && !serverRow()->isHidden(), "服务端启动后自动进入运行中筛选结果");
                 check(statusLabel->text() == ServerModel::statusName(ServerModel::Status::Running),
                       "★★★ T42.11 服务端一起来，正开着这一页顶上的状态**当场**翻成「运行中」"
                       "（以前要等重开这一页才看得见）",
@@ -408,10 +494,13 @@ void runServerSettingsPageTests() {
                     pumpUntil([process] { return !process->isRunning(); }, 20000);
                 check(stopped, "T42.11 前提：假服务端停下来了",
                       ServerModel::statusName(process->status()));
+                check(serverRow() && serverRow()->isHidden(), "服务端停止后自动退出运行中筛选结果");
                 check(statusLabel->text() == ServerModel::statusName(process->status()),
                       "★★ T42.11 停下来之后状态那行也跟着翻回去", statusLabel->text());
                 check(textFieldOf(QStringLiteral("motd"))->isEnabled(),
                       "★★ T42.11 停了 ⇒ 这一页又能改");
+                check(worldSelector && worldSelector->isEnabled() && worldEditor->isEnabled() && !rawEdit->isReadOnly(),
+                      "T42 服务端停止后恢复世界和配置编辑");
             }
         }
 
@@ -423,6 +512,7 @@ void runServerSettingsPageTests() {
     QMetaObject::invokeMethod(&w, "openServerSettingsPage", Qt::DirectConnection,
                               Q_ARG(QString, serverId));
     QApplication::processEvents();
+    if (runningFilter && runningFilter->isChecked()) runningFilter->click();
 
     check(pageSeen, "★★ T42.0 点出来的是那一页（`openServerSettingsPage` 经元对象系统驱动）");
     check(currentOverlay() == nullptr, "★ T42.8 按返回箭头 ⇒ 那一页收掉了（没卡在嵌套循环里）");
@@ -440,7 +530,28 @@ void runServerSettingsPageTests() {
         row.data(Qt::UserRole).toString() == serverId && ServerRegistry::acceptEula(serverId);
     check(startFixtureReady, "T42.12 服务端列表有一份已同意 EULA 的启动夹具");
     if (startFixtureReady) {
-        const auto toggleServer = [&] { delegate->actionTriggered(row, ListRowDelegate::Action::Launch); };
+        // **每次点击之前重新找那一行**。服务端启停会让 `refreshServerList()` 把整棵树
+        // `clear()` 掉再重建 ⇒ 上面那个 `row`（以及任何存下来的 QModelIndex）到那时指向的
+        // `QTreeWidgetItem` 已经释放；接的人第一句 `index.data(Qt::UserRole)` 就在读那块
+        // 内存。多数时候没崩只是因为那块内存还没被别人用走（2026-11-28 在 ctest 里崩过一次：
+        // `mw_check.exe.45268.dmp`，`0xc0000005`，栈在 `QModelIndex::data` → `QTreeModel::data`）。
+        const auto serverIndex = [&] {
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                if (QTreeWidgetItem *item = tree->topLevelItem(i);
+                    item->data(0, Qt::UserRole).toString() == serverId) {
+                    return tree->indexFromItem(item);
+                }
+            }
+            return QModelIndex();
+        };
+        const auto toggleServer = [&] {
+            const QModelIndex current = serverIndex();
+            if (current.isValid()) {
+                delegate->actionTriggered(current, ListRowDelegate::Action::Launch);
+            } else {
+                check(false, "T42.12 服务端列表里找不到那个服务端的那一行");
+            }
+        };
         auto *tasks = activity->tasks();
         const auto activeLaunch = [&] {
             for (const auto &task : tasks->active()) {

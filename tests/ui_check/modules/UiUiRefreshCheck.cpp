@@ -1,11 +1,15 @@
 #include "Support.hpp"
 #include "ActivityPopover.hpp"
 #include "MainWindowPageLayout.hpp"
+#include "Popups.hpp"
 #include "ResourceDetailPage.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QHelpEvent>
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QThread>
+#include <QTimer>
 int UiUiRefreshCheck(QApplication &app) {
 
         const int fontId = QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
@@ -25,6 +29,28 @@ int UiUiRefreshCheck(QApplication &app) {
             printf("%s %s\n", ok ? "PASS" : "FAIL", message);
             if (!ok) ++failures;
         };
+        {
+            using Dialog = InstanceSettingsDialog;
+            Dialog dialog(QStringLiteral("Cover"), QStringLiteral("cover"), Dialog::Override{}, {}, {}, true);
+            QImage gameIcon(16, 16, QImage::Format_ARGB32);
+            gameIcon.fill(Qt::green);
+            const QString name = QStringLiteral("Fixture item");
+            dialog.setGameIconChoices({{name, gameIcon}});
+            QToolButton *itemButton = nullptr;
+            if (auto *menu = dialog.findChild<QWidget *>(Dialog::iconMenuName())) {
+                for (auto *button : menu->findChildren<QToolButton *>()) {
+                    if (button->text() == name) itemButton = button;
+                }
+            }
+            if (itemButton != nullptr) itemButton->click();
+            expect(itemButton != nullptr && dialog.iconChoice() == Dialog::localIconValue() &&
+                       dialog.pickedIconImage() == gameIcon && dialog.pickedIconPath().isEmpty(),
+                   "game item selection submits the decoded texture");
+            dialog.markPickedIconSaved();
+            auto *iconPreview = dialog.findChild<QLabel *>(Dialog::iconPreviewName());
+            expect(dialog.pickedIconImage().isNull() && iconPreview && !iconPreview->pixmap().isNull(),
+                   "saving the game item cover clears pending data and keeps the preview");
+        }
         {
             ResourceDetailPage detail(&preview);
             detail.setModSettingsSlot(true);
@@ -115,6 +141,59 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(!ui.homeInstancePickerOpen(), "escape closes home picker");
         ui.closeHomeInstancePicker();
+        {
+            // #194：弹层定宽，不随当前实例名变；长名那块收省略号、右边不从弹层下露出来；
+            // 列表里名字被截断的行才出全名提示。
+            MainWindowUI::HomePickerInstance longInstance = instance;
+            longInstance.id = QStringLiteral("long-instance");
+            longInstance.title = QStringLiteral("All the Mods 10 - ATM10-2-1.21.1-NeoForge（为检查截断提示而加长的一段整合包名称）");
+            longInstance.current = false;
+            struct Shot { int width = -1; bool covered = false; QListWidget *list = nullptr; };
+            const auto openWith = [&](const MainWindowUI::HomePickerInstance &cur) {
+                ui.closeHomeInstancePicker();
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                MainWindowUI::HomeQuickItem current;
+                current.key = cur.id;
+                current.name = cur.title;
+                ui.setHomeQuickRows({current}, {}, {});
+                app.processEvents();
+                ui.openHomeInstancePicker({}, {instance, longInstance}, {}, {});
+                app.processEvents();
+                Shot shot;
+                auto *picker = preview.findChild<QWidget *>(MainWindowUI::homeInstancePickerName());
+                auto *anchor = preview.findChild<QWidget *>(MainWindowUI::homeCurrentPickerName());
+                if (picker == nullptr || anchor == nullptr || picker->parentWidget() == nullptr) return shot;
+                shot.width = picker->width();
+                const int anchorRight = anchor->mapTo(picker->parentWidget(), QPoint(anchor->width(), 0)).x();
+                shot.covered = anchorRight <= picker->geometry().right() + 1;
+                shot.list = picker->findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+                return shot;
+            };
+            const Shot shortShot = openWith(instance);
+            const Shot longShot = openWith(longInstance);
+            expect(shortShot.width > 0 && shortShot.width == longShot.width,
+                   QStringLiteral("home picker width stays fixed across short/long current names (%1 vs %2)")
+                       .arg(shortShot.width).arg(longShot.width).toUtf8().constData());
+            expect(shortShot.covered && longShot.covered, "the name block never pokes out from under the picker");
+            if (QListWidget *list = longShot.list) {
+                const QString sentinel = QStringLiteral("哨兵");
+                const auto tipFor = [list, &sentinel](const QString &id) {
+                    for (int i = 0; i < list->count(); ++i) {
+                        if (list->item(i)->data(Qt::UserRole).toString() != id) continue;
+                        const QPoint pos = list->visualItemRect(list->item(i)).center();
+                        Popups::showTooltip(sentinel, list->viewport()->mapToGlobal(pos), list->viewport());
+                        QHelpEvent event(QEvent::ToolTip, pos, list->viewport()->mapToGlobal(pos));
+                        QApplication::sendEvent(list->viewport(), &event);
+                        return Popups::tooltipText();
+                    }
+                    return QString();
+                };
+                expect(tipFor(longInstance.id) == longInstance.title, "a truncated picker row shows its full name on hover");
+                expect(tipFor(instance.id) != instance.title, "a picker row whose name fits shows no tooltip");
+                Popups::hideTooltip();
+            } else expect(false, "home picker list exists");
+            ui.closeHomeInstancePicker();
+        }
         auto *button = ui.getToolboxButton();
         // 7a：工具箱是左导航轨底部的一项，和导航项一样铺满轨宽（不再按字宽收缩）。
         expect(button->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding &&
@@ -241,6 +320,27 @@ int UiUiRefreshCheck(QApplication &app) {
                    "instance settings are constructed as a child of the final page container");
             expect(accountHost->showPage(&embedded, QStringLiteral("Embedded instance")),
                    "preconstructed instance settings mount without changing parents");
+            embedded.showPage(InstanceSettingsDialog::launchCategoryKey());
+            const QString oldJava = QStringLiteral("C:/test/java8-old/bin/java.exe");
+            const QString newJava = QStringLiteral("C:/test/java8-new/bin/java.exe");
+            int javaEdits = 0;
+            QObject::connect(&embedded, &InstanceSettingsDialog::settingsEdited, &embedded, [&] { ++javaEdits; });
+            const auto objectName = InstanceSettingsDialog::javaRuntimeComboName();
+            auto *javaChoice = embedded.findChild<QComboBox *>(objectName);
+            auto *javaPath = embedded.findChild<QLineEdit *>(InstanceSettingsDialog::javaPathEditName());
+            expect(javaChoice && javaPath && javaChoice->lineEdit() == javaPath && javaChoice->isEditable(),
+                   "the Java selection and manual entry share one editable control");
+            if (javaPath) javaPath->setText(oldJava);
+            embedded.setJavaRuntimeChoices({{8, {oldJava, newJava}}});
+            expect(javaChoice && javaChoice->count() == 2 && javaChoice->currentText() == oldJava &&
+                       !embedded.override().javaPath && javaEdits == 0,
+                   "discovering multiple Java runtimes leaves the global selection unchanged");
+            if (javaChoice) {
+                javaChoice->setCurrentIndex(1);
+                javaChoice->activated(1);
+            }
+            expect(embedded.override().javaPath == newJava && javaEdits == 1,
+                   "picking a Java runtime writes its path as an override for this instance");
             embedded.reject();
             expect(!accountHost->isOpen(), "embedded instance settings retain normal close semantics");
         }
@@ -269,9 +369,17 @@ int UiUiRefreshCheck(QApplication &app) {
             TaskCenter::Item longItem;
             longItem.key = QStringLiteral("long");
             longItem.title = QString(90, QLatin1Char('W')) + QStringLiteral(".jar");
+            const QString summary = QStringLiteral("资源检查摘要 ").repeated(20).trimmed();
+            longItem.detail = summary + QStringLiteral("\n检查结果\n").repeated(60);
             longItem.state = TaskCenter::State::Running;
             longItem.capabilities.cancel = true;
             longTasks << longItem;
+            TaskCenter::Item doneItem = longItem;  // 同一份长说明，已结束那一档
+            doneItem.key = QStringLiteral("longDone");
+            doneItem.state = TaskCenter::State::Succeeded;
+            doneItem.capabilities.cancel = false;
+            doneItem.finishedAt = QDateTime::currentDateTime();
+            longTasks << doneItem;
             TaskCenterPanel longPanel(nullptr, [&longTasks] { return longTasks; }, {},
                                       {}, nullptr, true);
             longPanel.setRowActionHandler(
@@ -283,6 +391,27 @@ int UiUiRefreshCheck(QApplication &app) {
                 longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(0));
             auto *longCancel = longPanel.findChild<QPushButton *>(
                 MainWindowUI::taskCenterPanelRowCancelName(0));
+            // 行号 → 那一行的说明（按 key 认行，不假定进行中 / 已结束谁排前面）。
+            const auto previewOf = [&longPanel](const QString &key) -> QLabel * {
+                for (int i = 0; i < 4; ++i) {
+                    QWidget *row = longPanel.findChild<QWidget *>(MainWindowUI::taskCenterPanelRowName(i));
+                    if (row != nullptr && row->property(MainWindowUI::taskCenterPanelRowKeyProperty()).toString() == key)
+                        return longPanel.findChild<QLabel *>(MainWindowUI::taskCenterPanelRowDetailName(i));
+                }
+                return nullptr;
+            };
+            // 进行中：固定两行高，放不下省略号收尾、全文进悬停提示（说明一直在变，行高不能跟着伸缩）。
+            auto *preview = previewOf(QStringLiteral("long"));
+            expect(preview && preview->height() == 2 * preview->fontMetrics().lineSpacing() &&
+                       preview->text().startsWith(summary) && preview->toolTip().startsWith(summary),
+                   "running task details take a fixed two-line preview and keep the full report in the tooltip");
+            // 已结束：说明不会再变，保持最多折三行的预览。
+            auto *donePreview = previewOf(QStringLiteral("longDone"));
+            expect(donePreview && donePreview->wordWrap() && donePreview->text() == summary &&
+                       donePreview->toolTip() == doneItem.detail &&
+                       donePreview->height() > donePreview->fontMetrics().height() &&
+                       donePreview->height() <= 3 * donePreview->fontMetrics().lineSpacing(),
+                   "finished task details keep a wrapped, bounded preview and preserve the full report");
             auto *list = longPanel.findChild<QScrollArea *>(QStringLiteral("taskCenterTaskList"));
             expect(longRow && longCancel && list && list->viewport(),
                    "long task name still shows the row and its cancel button");
@@ -304,7 +433,7 @@ int UiUiRefreshCheck(QApplication &app) {
             choice.key = QStringLiteral("choice"); choice.title = QStringLiteral("等待选择"); choice.state = TaskCenter::State::WaitingUser;
             choice.percent = 70;
             choice.steps = {{QStringLiteral("检查启动文件"), TaskCenter::StepState::Done, {}},
-                            {QStringLiteral("登录"), TaskCenter::StepState::Running, QStringLiteral("正在校验")},
+                            {QStringLiteral("登录"), TaskCenter::StepState::Running, QStringLiteral("正在校验"), 35},
                             {QStringLiteral("等待启动"), TaskCenter::StepState::Pending, {}},
                             {QStringLiteral("完成"), TaskCenter::StepState::Pending, {}}};
             TaskCenter::Item interrupted;
@@ -345,8 +474,9 @@ int UiUiRefreshCheck(QApplication &app) {
             expect(row(choice.key)->property("taskCenterSelected").toBool() && !row(error.key)->property("taskCenterSelected").toBool(),
                    "task selection is exclusive");
             expect(!tasks[1].attentionAcknowledged, "viewing a choice does not resolve it");
-            expect(panel.findChild<QWidget *>(QStringLiteral("taskCenterFlowStep_3")) &&
-                       panel.findChild<TaskProgressBar *>(QStringLiteral("taskCenterFlowProgress")),
+            auto *stepBar = panel.findChild<TaskProgressBar *>(QStringLiteral("taskCenterFlowProgress"));
+            expect(panel.findChild<QWidget *>(QStringLiteral("taskCenterFlowStep_3")) && stepBar &&
+                       stepBar->maximum() == 100 && stepBar->value() == 35,
                    "details retain completed, current and pending workflow stages with active stage progress");
             click(row(choice.key));
             expect(attention(2) && !row(choice.key)->property("taskCenterSelected").toBool(),
@@ -472,10 +602,20 @@ int UiUiRefreshCheck(QApplication &app) {
             QWidget *page = host->openPage(QStringLiteral("任务工具栏测试"));
             expect(page != nullptr, "header actions can be attached to an open page");
             if (page) {
+                auto *crumb = host->findChild<QLabel *>(OverlayHost::overlayTitleLabelName())->parentWidget();
+                expect(crumb->height() == 30, "page without header widget keeps the 30px breadcrumb row");
                 host->setPageHeaderWidget(panel.headerActions());
                 expect(panel.headerActions()->parentWidget() != &panel, "task toolbar occupies the page title row");
+                app.processEvents();
+                for (QWidget *control : {static_cast<QWidget *>(filter), static_cast<QWidget *>(search),
+                                         static_cast<QWidget *>(clear)}) {
+                    expect(control && control->height() == 36 && control->mapTo(crumb, QPoint(0, 0)).y() >= 0 &&
+                               control->mapTo(crumb, QPoint(0, 0)).y() + control->height() <= crumb->height(),
+                           "36px header control fits inside the breadcrumb row");
+                }
                 host->closeOverlay();
                 expect(panel.headerActions()->parentWidget() == &panel, "closing the page returns toolbar ownership safely");
+                expect(crumb->height() == 30, "breadcrumb row returns to 30px once the header widget leaves");
             }
         }
         Anim::setEnabled(true);
@@ -564,14 +704,15 @@ int UiUiRefreshCheck(QApplication &app) {
         const int normalHeight = launchCard ? launchCard->height() : 0;
         auto *launchButton = home->findChild<QPushButton *>(QStringLiteral("homeCurrentLaunch"));
         ui.setHomeLaunchRunning(true);
-        expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("stop") &&
-                   launchButton->text() == QStringLiteral("停止游戏") && launchButton->iconSize() == QSize(20, 20) &&
-                   launchButton->icon().pixmap(QSize(20, 20), 1.0).toImage() ==
-                       VersionIcons::power(20, Theme::tokens().onPrimary).toImage(),
-               "the running home instance uses the power icon without changing its stop action");
+        expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("launch") &&
+                   launchButton->text() == QStringLiteral("启动游戏") && launchButton->iconSize() == QSize(18, 18) &&
+                   launchButton->icon().pixmap(QSize(18, 18), 1.0).toImage() ==
+                       VersionIcons::line(QStringLiteral("play"), 18, Theme::tokens().onPrimary, 2.0).toImage(),
+               "even when the selected instance is running, the home primary button stays on launch for multi-launch");
         ui.setHomeLaunchRunning(false);
-        expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("launch"),
-               "the home button returns to the launch action when the game stops");
+        expect(launchButton && launchButton->property("wtfmlLaunchMode").toString() == QStringLiteral("launch") &&
+                   launchButton->text() == QStringLiteral("启动游戏"),
+               "the home button stays in launch action");
         // 实例切换是浮在页上的毛玻璃弹层：开着时启动区一像素都不动，也不起换页那层幕布。
         ui.openHomeInstancePicker({}, {instance}, {}, {});
         settle();
@@ -632,28 +773,42 @@ int UiUiRefreshCheck(QApplication &app) {
             expect(preview.findChild<QWidget *>(QStringLiteral("homeQuickPopup")) == nullptr,
                    "the strip has no per-card popup any more");
         }
-        // 实例带的版本串：卡片宽度同时计入名字行和版本行，较长的版本串完整显示（196~320 之间）。
+        // 名称和版本长度差异较大时，最近和收藏仍按相同宽度分配卡片。
         {
             MainWindowUI::HomeQuickItem wide = quick;
             wide.key = QStringLiteral("wide-version");
             wide.name = QStringLiteral("Pack");
             wide.detail = QStringLiteral("Minecraft 1.21.11-pre1 / NeoForge 21.11.0");
-            ui.setHomeQuickRows({quick}, {wide}, {quick});
+            auto longTile = longCard;
+            longTile.key = QStringLiteral("long-preview");
+            const QList<MainWindowUI::HomeQuickItem> items{quick, longTile, wide};
+            ui.setHomeQuickRows({quick}, items, items);
             settle();
-            auto *favSection = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
-            auto *wideCard = favSection ? favSection->findChild<QPushButton *>(QStringLiteral("homeQuickCard_wide-version"))
-                                        : nullptr;
-            auto *wideVersion = wideCard ? wideCard->findChild<QLabel *>(QStringLiteral("homeQuickTileVersion")) : nullptr;
-            const int need = wideVersion ? wideVersion->fontMetrics().horizontalAdvance(wideVersion->text()) : -1;
-            expect(wideCard && wideVersion && wideVersion->text() == QStringLiteral("NeoForge 1.21.11-pre1") &&
-                       wideVersion->width() >= need && wideCard->width() > MainWindowPageLayout::kHomeTileWidth &&
-                       wideCard->width() <= MainWindowPageLayout::kHomeTileMaxWidth,
-                   "a card whose version line is wider than its name widens to show the whole version");
+            for (const auto mode : {MainWindowUI::HomeQuickMode::Favorite, MainWindowUI::HomeQuickMode::Recent}) {
+                ui.setHomeQuickMode(mode);
+                settle();
+                const auto sectionName = mode == MainWindowUI::HomeQuickMode::Favorite
+                    ? QStringLiteral("homeFavoriteSection") : QStringLiteral("homeQuickRecentSection");
+                auto *section = home->findChild<QWidget *>(sectionName);
+                const auto findCard = [section](const QString &name) {
+                    return section ? section->findChild<QPushButton *>(name) : nullptr;
+                };
+                auto *first = findCard(QStringLiteral("homeQuickCard_preview"));
+                auto *second = findCard(QStringLiteral("homeQuickCard_long-preview"));
+                auto *third = findCard(QStringLiteral("homeQuickCard_wide-version"));
+                expect(first && second && third && first->width() == second->width() && second->width() == third->width() &&
+                           third->mapTo(section, QPoint(third->width(), 0)).x() <= section->width() &&
+                           third->toolTip().contains(QStringLiteral("NeoForge 1.21.11-pre1")),
+                       "short and long quick cards share equal widths and keep their full labels in tooltips");
+            }
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
         }
         // 实例带收起 / 展开：点箭头卡片排隐藏、页签留着，再点恢复；收起时点页签先展开再切过去。
         {
+            const QSize previousSize = preview.size();
+            preview.resize(MainWindowPageLayout::kMainWindowMinWidth, previousSize.height());
             QList<MainWindowUI::HomeQuickItem> tiles;
             for (int i = 0; i < 4; ++i) {
                 auto item = longCard;
@@ -664,13 +819,63 @@ int UiUiRefreshCheck(QApplication &app) {
             ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
             auto *section = home->findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+            auto *first = section ? section->findChild<QPushButton *>(QStringLiteral("homeQuickCard_compact-0")) : nullptr;
             auto *last = section ? section->findChild<QPushButton *>(QStringLiteral("homeQuickCard_compact-3")) : nullptr;
             auto *version = last ? last->findChild<QLabel *>(QStringLiteral("homeQuickTileVersion")) : nullptr;
-            auto *play = last ? last->findChild<QPushButton *>(QStringLiteral("homeQuickPlay")) : nullptr;
-            expect(section && last && version && play && !version->isVisibleTo(last) && !play->isHidden() &&
+            expect(section && first && last && version && first->width() == last->width() && version->isVisibleTo(last) &&
                        last->mapTo(section, QPoint(last->width(), 0)).x() <= section->width(),
-                   "overflowing recent or favorite cards shrink to icon and play without clipping");
+                   "four long cards fit the minimum window width with equal widths and visible version labels");
+            preview.resize(previousSize);
             ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            settle();
+        }
+        // T46.1 / T46.2：主页隐藏时改实例带数量（增 / 减，各连改两次），回到主页后卡宽与可见时一致。
+        {
+            const auto items = [&quick](int count) {
+                QList<MainWindowUI::HomeQuickItem> list;
+                for (int i = 0; i < count; ++i) {
+                    auto item = quick;
+                    item.key = QStringLiteral("count-%1").arg(i);
+                    list.append(item);
+                }
+                return list;
+            };
+            const auto setCount = [&](int count) {
+                ui.setHomeQuickRows({quick}, items(count), items(count));
+                settle();
+            };
+            const auto widths = [&](MainWindowUI::HomeQuickMode mode) {
+                ui.setHomeQuickMode(mode);
+                settle();
+                auto *section = home->findChild<QWidget *>(mode == MainWindowUI::HomeQuickMode::Favorite
+                    ? QStringLiteral("homeFavoriteSection") : QStringLiteral("homeQuickRecentSection"));
+                QList<int> result;
+                for (auto *card : section->findChildren<QPushButton *>(
+                         QRegularExpression(QStringLiteral("^homeQuickCard_count-"))))
+                    result.append(card->width());
+                return result;
+            };
+            setCount(2);
+            const QList<int> two = widths(MainWindowUI::HomeQuickMode::Recent);
+            setCount(4);
+            const QList<int> four = widths(MainWindowUI::HomeQuickMode::Recent);
+            const auto changeWhileHidden = [&](int from, int via, int to) {
+                setCount(from);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
+                settle();
+                setCount(via);
+                setCount(to);
+                ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+                settle();
+            };
+            changeWhileHidden(2, 3, 4);
+            expect(four.size() == 4 && widths(MainWindowUI::HomeQuickMode::Recent) == four && widths(MainWindowUI::HomeQuickMode::Favorite) == four,
+                   "T46.1 strip cards keep the visible-state width after the count grows while home is hidden");
+            changeWhileHidden(4, 3, 2);
+            expect(two.size() == 2 && widths(MainWindowUI::HomeQuickMode::Recent) == two && widths(MainWindowUI::HomeQuickMode::Favorite) == two,
+                   "T46.2 strip cards keep the visible-state width after the count shrinks while home is hidden");
+            ui.setHomeQuickRows({quick}, {longCard}, {quick});
+            ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Favorite);
             settle();
         }
         {
@@ -735,16 +940,118 @@ int UiUiRefreshCheck(QApplication &app) {
         ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
         expect(!ui.homeInstancePickerOpen() && !home->findChild<QWidget *>(QStringLiteral("wtfmlLayoutCurtain")),
                "switching tabs closes the picker without restoring stale content");
+        {
+            TaskCenter::Item item;
+            item.key = QStringLiteral("popover-test-task");
+            item.title = QStringLiteral("Open this task from the popover");
+            item.state = TaskCenter::State::Running;
+            ui.setTaskCenterContent([item] { return QList{item}; }, {});
+            ui.getTaskSummaryButton()->click();
+            auto *row = preview.findChild<QWidget *>(ActivityPopover::partName(QStringLiteral("Row"), item.key));
+            if (row) {
+                const QPointF local(row->rect().center());
+                const QPointF global(row->mapToGlobal(local.toPoint()));
+                QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                app.sendEvent(row, &press);
+                app.sendEvent(row, &release);
+                // 行点击要等这一轮事件派发完才关面板（回调里会析构这一行）。
+                QApplication::processEvents();
+            }
+            const auto *detail = preview.findChild<QLabel *>(MainWindowUI::taskDetailTitleName());
+            expect(preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) &&
+                       detail && detail->text() == item.title,
+                   "clicking a popover item opens the workspace with that task selected");
+            ui.getTaskSummaryButton()->click();
+            settle();
+            ui.setTaskCenterContent({}, {});
+        }
         ui.getTaskSummaryButton()->click();
         ActivityPopover::openAllIn(ui.getTaskSummaryButton()->window());
         expect(preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) && curtainCount() == 1,
                "task center open starts a bounded content transition");
         auto *curtain = preview.findChild<QWidget *>(QStringLiteral("wtfmlLayoutCurtain"));
         expect(curtain && curtain->testAttribute(Qt::WA_TransparentForMouseEvents) &&
-                   curtain->geometry() == ui.getTabWidget()->geometry(),
-               "task center transition excludes top navigation and bottom bar and does not intercept input");
+                   curtain->geometry() == ui.overlay()->parentWidget()->rect(),
+               "task center transition covers the full window surface for seamless backdrop fade without intercepting input");
         expect(curtain && curtain->parentWidget()->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly).last()==curtain,
                "task center opening snapshot is stacked above the page overlay");
+        // 打开 / 收起任务中心中间帧：整窗背景一起过渡，内容区上边界与左边界内外两侧亮度不出现 L 形阶跃。
+        {
+            const auto sampleRowGray = [](const QImage &img, int x0, int x1, int y) {
+                const qreal dpr = qMax(qreal(1.0), img.devicePixelRatio());
+                const int py = qBound(0, qRound(y * dpr), img.height() - 1);
+                const int px0 = qBound(0, qRound(x0 * dpr), img.width() - 1);
+                const int px1 = qBound(px0, qRound(x1 * dpr), img.width() - 1);
+                double sum = 0.0;
+                int count = 0;
+                for (int px = px0; px <= px1; ++px) {
+                    sum += qGray(img.pixel(px, py));
+                    ++count;
+                }
+                return count > 0 ? sum / count : 0.0;
+            };
+            const auto sampleColGray = [](const QImage &img, int x, int y0, int y1) {
+                const qreal dpr = qMax(qreal(1.0), img.devicePixelRatio());
+                const int px = qBound(0, qRound(x * dpr), img.width() - 1);
+                const int py0 = qBound(0, qRound(y0 * dpr), img.height() - 1);
+                const int py1 = qBound(py0, qRound(y1 * dpr), img.height() - 1);
+                double sum = 0.0;
+                int count = 0;
+                for (int py = py0; py <= py1; ++py) {
+                    sum += qGray(img.pixel(px, py));
+                    ++count;
+                }
+                return count > 0 ? sum / count : 0.0;
+            };
+            const auto checkMidFrameContinuity = [&](const char *label) {
+                QEventLoop waitReady;
+                QTimer::singleShot(35, &waitReady, &QEventLoop::quit);
+                waitReady.exec();
+                auto *activeCurtain = preview.findChild<QWidget *>(QStringLiteral("wtfmlLayoutCurtain"));
+                auto anims = activeCurtain ? activeCurtain->findChildren<QVariantAnimation *>()
+                                           : QList<QVariantAnimation *>();
+                if (!anims.isEmpty()) {
+                    anims.first()->setCurrentTime(anims.first()->duration() / 2);
+                    if (activeCurtain) activeCurtain->repaint();
+                }
+                const QImage mid = preview.grab().toImage();
+                const QRect tabRect(ui.getTabWidget()->mapTo(&preview, QPoint(0, 0)),
+                                    ui.getTabWidget()->size());
+                const int topX0 = tabRect.left() + tabRect.width() * 35 / 100;
+                const int topX1 = tabRect.left() + tabRect.width() * 55 / 100;
+                const double topOut = sampleRowGray(mid, topX0, topX1, tabRect.top() - 3);
+                const double topIn = sampleRowGray(mid, topX0, topX1, tabRect.top() + 3);
+                const int leftY0 = tabRect.top() + tabRect.height() * 48 / 100;
+                const int leftY1 = tabRect.top() + tabRect.height() * 68 / 100;
+                const double leftOut = sampleColGray(mid, tabRect.left() - 3, leftY0, leftY1);
+                const double leftIn = sampleColGray(mid, tabRect.left() + 3, leftY0, leftY1);
+                const double topDiff = qAbs(topOut - topIn);
+                const double leftDiff = qAbs(leftOut - leftIn);
+                expect(activeCurtain != nullptr && !anims.isEmpty() && topDiff <= 12.0 && leftDiff <= 12.0, label);
+            };
+            checkMidFrameContinuity("task center open mid-frame has no luminance step across top or left content boundary");
+            settle();
+            ui.overlay()->dismiss();
+            checkMidFrameContinuity("task center close mid-frame has no luminance step across top or left content boundary");
+            settle();
+            expect(!preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) && curtainCount() == 0,
+                   "task center closes cleanly after mid-frame boundary check");
+        }
+        // 小提示弹窗打开时，外圈暗纱（overlayScrimVeil）与内容覆盖层同步淡入。
+        {
+            if (QWidget *prompt = ui.overlay()->openPrompt(true, false)) {
+                Q_UNUSED(prompt);
+                auto *veil = preview.findChild<QWidget *>(QStringLiteral("overlayScrimVeil"));
+                expect(veil != nullptr && veil->isVisible() && veil->graphicsEffect() != nullptr &&
+                           ui.overlay()->graphicsEffect() != nullptr,
+                       "small prompt fades outer scrim veil together with the overlay content");
+                ui.overlay()->closeOverlay();
+                settle();
+            }
+        }
+        ui.getTaskSummaryButton()->click();
+        ActivityPopover::openAllIn(ui.getTaskSummaryButton()->window());
         ui.getTaskSummaryButton()->click();
         settle();
         expect(!preview.findChild<QWidget *>(MainWindowUI::taskCenterPanelName()) && curtainCount() == 0,
@@ -939,7 +1246,7 @@ int UiUiRefreshCheck(QApplication &app) {
                     {
                         const QImage image = shot();
                         const QColor got = image.pixelColor(rowSpot);
-                        const QColor want = overOpaque(Theme::selectionFill(list->palette().color(QPalette::Base)),
+                        const QColor want = overOpaque(Theme::selectionFill(Theme::rowBase(list->palette())),
                                                        image.pixelColor(emptySpot));
                         expect(near(got, want), "embedded row shows exactly one selected layer over the list base");
                     }
@@ -974,6 +1281,46 @@ int UiUiRefreshCheck(QApplication &app) {
                            "clicking the only selected row clears selection and closes action panel");
                 }
             }
+        }
+        {
+            // #147：浮动面板里测不出进度的那件，条要滚，标题下那行跟着任务走。
+            const bool animWas = Anim::enabled();
+            Anim::setEnabled(true);
+            QWidget host;
+            host.resize(900, 700);
+            auto *anchor = new QPushButton(QStringLiteral("Tasks"), &host);
+            anchor->setGeometry(20, 640, 160, 40);
+            host.show();
+            QString detail = QStringLiteral("preparing");
+            ActivityPopover::Handlers handlers;
+            handlers.items = [&detail] {
+                TaskCenter::Item run;
+                run.key = QStringLiteral("i147");
+                run.title = QStringLiteral("Install modpack");
+                run.detail = detail;
+                run.state = TaskCenter::State::Running;
+                return QList<TaskCenter::Item>{run};
+            };
+            auto *pop = new ActivityPopover(anchor, handlers);
+            pop->popUp();
+            app.processEvents();
+            const auto ticking = [pop] {
+                auto *bar = pop->findChild<TaskProgressBar *>(
+                    ActivityPopover::partName(QStringLiteral("Bar"), QStringLiteral("i147")));
+                auto *timer = bar != nullptr ? bar->findChild<QTimer *>() : nullptr;
+                return bar != nullptr && bar->minimum() == bar->maximum() && timer != nullptr && timer->isActive();
+            };
+            expect(ticking(), "popover indeterminate bar is a ticking TaskProgressBar");
+            detail = QStringLiteral("installing loader");
+            pop->refresh();
+            app.processEvents();
+            auto *line = pop->findChild<QLabel *>(
+                ActivityPopover::partName(QStringLiteral("Detail"), QStringLiteral("i147")));
+            expect(line != nullptr && line->text() == detail && ticking(),
+                   "popover refresh updates the detail line and the rebuilt bar keeps ticking");
+            pop->close();
+            QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            Anim::setEnabled(animWas);
         }
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WTFMinecraftLauncher VERSION 0.6.2 LANGUAGES CXX)
+project(WTFMinecraftLauncher VERSION 0.6.3 LANGUAGES CXX)
 include(${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindowPages.cmake)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -46,7 +46,9 @@ if(WTFML_I18N)
             endif()
             find_program(_wtfml_lrelease_found NAMES lrelease lrelease.exe
                 HINTS "${_wtfml_qt_bin}" "${QT6_INSTALL_PREFIX}/bin" "$ENV{QTDIR}/bin"
-                PATHS "D:/Qt/Qt/6.10.1/mingw_64/bin")
+                # 兜底位置：两台开发机的 Qt 布局不同（D:/Qt 与 D:/Qt/Qt），两处都列上；
+                # 都对不上就用 -DWTFML_LRELEASE=<路径> 或把 Qt 的 bin 放进 PATH。
+                PATHS "D:/Qt/6.10.1/mingw_64/bin" "D:/Qt/Qt/6.10.1/mingw_64/bin")
             if(_wtfml_lrelease_found)
                 set(_wtfml_lrelease "${_wtfml_lrelease_found}")
             endif()
@@ -188,7 +190,6 @@ set(HEADER_FILES
     src/launcher/VersionInheritance.hpp
     src/auth/AuthManager.hpp
     src/auth/AccountStore.hpp
-    src/auth/OAuthEndpoints.hpp
     src/auth/SkinApi.hpp
     src/auth/TokenStore.hpp
     src/util/SecretProtector.hpp
@@ -207,8 +208,21 @@ set(HEADER_FILES
     src/agent/AgentContextBuilder.hpp
     src/agent/AgentLoop.hpp
     src/agent/AgentSkill.hpp
+    src/agent/AgentPromptLibrary.hpp
+    src/agent/AgentWorkspaceStore.hpp
+    src/agent/AgentLaunchHost.hpp
+    src/agent/AgentTestLaunch.hpp
+    src/agent/AgentTestLaunchToolEngine.hpp
+    src/agent/AgentRepairHost.hpp
+    src/agent/AgentRepairTransaction.hpp
+    src/agent/AgentRepairToolEngine.hpp
+    src/agent/AgentRepairCases.hpp
     src/agent/AgentWinPath.hpp
     src/agent/AgentEgressPolicy.hpp
+    src/agent/AgentExecutionController.hpp
+    src/agent/AgentFabricResolution.hpp
+    src/agent/AgentLoaderTransaction.hpp
+    src/agent/AgentModGraph.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
     src/agent/AgentInstanceLock.hpp
@@ -228,13 +242,27 @@ set(HEADER_FILES
     src/agent/McpClient.hpp
     src/agent/McpManager.hpp
     src/agent/AgentMcpToolEngine.hpp
+    src/agent/AgentInstancePaths.hpp
+    src/agent/AgentKnowledgeRules.hpp
+    src/agent/AgentLogIndex.hpp
+    src/agent/AgentCrashSnapshot.hpp
+    src/agent/AgentMixinOwnership.hpp
+    src/agent/AgentModHost.hpp
+    src/agent/AgentAutoSafe.hpp
+    src/agent/AgentModBisect.hpp
+    src/agent/AgentModCompat.hpp
+    src/agent/AgentModToolEngine.hpp
     src/agent/AgentWebPolicy.hpp
     src/agent/AgentWebTransport.hpp
     src/agent/QtAgentWebTransport.hpp
     src/agent/AgentWebTools.hpp
     src/agent/AgentCommandTools.hpp
     src/controllers/AgentController.hpp
+    src/controllers/AgentTaskLedger.hpp
     src/controllers/AgentLauncherHostImpl.hpp
+    src/controllers/AgentModPlatform.hpp
+    src/controllers/AgentTestLaunchRunner.hpp
+    src/controllers/AgentRepairRunner.hpp
     ui/AgentMarkdown.hpp
     ui/AgentViewTypes.hpp
     ui/AgentMessageView.hpp
@@ -243,6 +271,7 @@ set(HEADER_FILES
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
     ui/AgentSettingsPage.hpp
+    ui/AgentProviderCatalog.hpp
     ui/AgentToolCard.hpp
     ui/AgentPanelPaint.hpp
     ui/AgentApprovalCard.hpp
@@ -321,6 +350,7 @@ set(HEADER_FILES
     # 迁移 / 升级副本：计划只读盘，落盘在
     # TransferApply。目标版本 / 加载器不一致时如实说不一致，不替用户猜。
     src/operations/TransferPlanner.hpp
+    src/operations/ModDeclarations.hpp
     # 迁移式升级的九类选择：稳定键、默认值、指纹与依赖提示（纯逻辑）。
     src/operations/UpgradeSelection.hpp
     src/operations/UpgradePageState.hpp
@@ -342,6 +372,7 @@ set(HEADER_FILES
     src/download/ServerInstall.hpp
     src/download/ResourceCatalog.hpp
     src/download/ModDependencies.hpp
+    src/download/FabricApi.hpp
     src/download/ResourceStore.hpp
     # 任务中心那一套：账本的形状（TaskSnapshot / TaskId，
     # 纯值 + 几条纯函数）、账本自己（TaskManager）、以及它的落盘（TaskHistory）。
@@ -394,6 +425,8 @@ set(HEADER_FILES
     src/util/ServerPing.hpp
     src/util/ErrorReport.hpp
     src/util/DownloadDiagnostics.hpp
+    # 几个完整句子接成一段：中文直接相接，英文那一个空格在译文里。
+    src/util/SentenceJoin.hpp
     # 工具箱那五件：纯逻辑层，各自的"照什么规矩、不做什么"
     # 都写在头文件开头那一段里。
     src/tools/TextFormat.hpp
@@ -480,6 +513,7 @@ set(SOURCE_FILES
     src/controllers/DirectDownloadController.cpp
     src/controllers/DirectDownloadRecovery.cpp
     src/controllers/DownloadBatchController.cpp
+    src/controllers/DownloadQueueController.cpp
     src/controllers/DownloadInstallContinuation.cpp
     src/controllers/BackupController.cpp
     src/controllers/ServerPingController.cpp
@@ -549,8 +583,19 @@ set(SOURCE_FILES
     src/agent/AgentContextBuilder.cpp
     src/agent/AgentLoop.cpp
     src/agent/AgentSkill.cpp
+    src/agent/AgentPromptLibrary.cpp
+    src/agent/AgentWorkspaceStore.cpp
+    src/agent/AgentTestLaunch.cpp
+    src/agent/AgentTestLaunchToolEngine.cpp
+    src/agent/AgentRepairTransaction.cpp
+    src/agent/AgentRepairToolEngine.cpp
+    src/agent/AgentRepairCases.cpp
     src/agent/AgentWinPath.cpp
     src/agent/AgentEgressPolicy.cpp
+    src/agent/AgentExecutionController.cpp
+    src/agent/AgentFabricResolution.cpp
+    src/agent/AgentLoaderTransaction.cpp
+    src/agent/AgentModGraph.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
@@ -569,12 +614,25 @@ set(SOURCE_FILES
     src/agent/McpClient.cpp
     src/agent/McpManager.cpp
     src/agent/AgentMcpToolEngine.cpp
+    src/agent/AgentInstancePaths.cpp
+    src/agent/AgentKnowledgeRules.cpp
+    src/agent/AgentLogIndex.cpp
+    src/agent/AgentCrashSnapshot.cpp
+    src/agent/AgentMixinOwnership.cpp
+    src/agent/AgentAutoSafe.cpp
+    src/agent/AgentModBisect.cpp
+    src/agent/AgentModCompat.cpp
+    src/agent/AgentModToolEngine.cpp
     src/agent/AgentWebPolicy.cpp
     src/agent/QtAgentWebTransport.cpp
     src/agent/AgentWebTools.cpp
     src/agent/AgentCommandTools.cpp
     src/controllers/AgentController.cpp
+    src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
+    src/controllers/AgentModPlatform.cpp
+    src/controllers/AgentTestLaunchRunner.cpp
+    src/controllers/AgentRepairRunner.cpp
     src/net/HttpClient.cpp
     src/manage/DroppedResource.cpp
     src/manage/FolderManager.cpp
@@ -648,6 +706,7 @@ set(SOURCE_FILES
     src/diagnose/StartupDiagnosis.cpp
     # 迁移 / 升级副本。
     src/operations/TransferPlanner.cpp
+    src/operations/ModDeclarations.cpp
     src/operations/UpgradeSelection.cpp
     src/operations/UpgradePageState.cpp
     src/operations/UpgradeReport.cpp
@@ -676,6 +735,7 @@ set(SOURCE_FILES
     src/download/ZipMagic.hpp
     src/download/ResourceCatalog.cpp
     src/download/ModDependencies.cpp
+    src/download/FabricApi.cpp
     src/download/ResourceStore.cpp
     # 任务中心那一套：账本 + 它的落盘。
     src/tasks/TaskManager.cpp
@@ -735,6 +795,7 @@ set(SOURCE_FILES
     ui/AgentPage.cpp
     ui/AgentSecretEdit.cpp
     ui/AgentSettingsPage.cpp
+    ui/AgentProviderCatalog.cpp
     ui/AgentToolCard.cpp
     ui/AgentApprovalCard.cpp
     ui/AgentMcpPage.cpp
@@ -784,11 +845,13 @@ set(SOURCE_FILES
     ui/GameRuleNames.cpp
     ui/ConfigEntries.cpp
     ui/InlineMessage.cpp
+    ui/MicrosoftLoginPrompt.cpp
     ui/JavaMismatchDialog.cpp
     ui/JavaManageDialog.cpp
     ui/PresetEditorPage.cpp
     ui/PresetManagePage.cpp
     ui/PresetModEditor.cpp
+    ui/PresetInstancePicker.cpp
     ui/PresetOptionsEditor.cpp
     ui/PresetInstallPicker.cpp
     ui/OverlayHost.cpp
@@ -798,6 +861,9 @@ set(SOURCE_FILES
     # 列在这儿就够了、不用再写 qt_add_resources。验证工程也要各自列一份（见那几个
     # CMakeLists 里同一行的注释）：漏了的表现是那几张图**静默变回草方块**。
     assets/icons.qrc
+    # 技能提示词与后续诊断知识。提示词正文不在 AgentSkill.cpp 里；改 .md 后
+    # 只重编这份资源。验证工程通过 wtfml_core_runtime 带同一份 qrc。
+    assets/agent/agent.qrc
     ui/VersionTreeDelegate.cpp
     ui/LoadingState.cpp
     ui/ResourceDetailPage.cpp
@@ -915,15 +981,13 @@ if(WTFML_DIAG_DOWNLOAD)
 endif()
 
 # 正版登录默认使用 WTFML 自己的 Microsoft Entra 应用。客户端 ID 是 OAuth 的公开标识。
+# 登录走 OAuth 2.0 设备代码流程（RFC 8628）：没有回调地址、没有本机监听，
+# 所以这里只有客户端 ID 一个配置项。
 set(WTFML_CLIENT_ID "b24d0030-cedb-454a-96f4-690ba85fcf98" CACHE STRING
     "Microsoft OAuth 客户端 ID（空 = 禁用在线授权）")
-set(WTFML_REDIRECT_URI "" CACHE STRING "OAuth 本地回调基址（空 = http://localhost/，端口由系统分配）")
 
 if(WTFML_CLIENT_ID)
     target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_CLIENT_ID="${WTFML_CLIENT_ID}")
-endif()
-if(WTFML_REDIRECT_URI)
-    target_compile_definitions(WTFMinecraftLauncher PRIVATE WTFML_REDIRECT_URI="${WTFML_REDIRECT_URI}")
 endif()
 
 # MainWindow.cpp is still large while its controllers are being extracted.  A
@@ -981,6 +1045,18 @@ if(WIN32)
 endif()
 
 if(WTFML_BUILD_TESTS)
+    # Windows 从 PATH 找 libstdc++/Qt DLL。测试和 tools/network_diag 是兄弟目录，
+    # 这个 PATH 必须在顶层算好再各自取用，不能只在 tests/ 的作用域里设。
+    get_filename_component(WTFML_TEST_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_target_property(WTFML_TEST_QT_CORE Qt6::Core IMPORTED_LOCATION_RELEASE)
+    if(NOT WTFML_TEST_QT_CORE)
+        get_target_property(WTFML_TEST_QT_CORE Qt6::Core IMPORTED_LOCATION)
+    endif()
+    get_filename_component(WTFML_TEST_QT_BIN "${WTFML_TEST_QT_CORE}" DIRECTORY)
+    set(WTFML_TEST_PATH "${WTFML_TEST_COMPILER_BIN};${WTFML_TEST_QT_BIN};$ENV{PATH}")
+    string(REPLACE ";" "\\;" WTFML_TEST_PATH "${WTFML_TEST_PATH}")
+    set(WTFML_TEST_RUNTIME_ENVIRONMENT "PATH=${WTFML_TEST_PATH}")
+
     enable_testing()
     add_subdirectory(tests)
 endif()

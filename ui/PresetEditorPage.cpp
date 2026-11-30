@@ -6,6 +6,7 @@
 #include "PresetModEditor.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "Theme.hpp"
+#include "VersionIcons.hpp"
 #include "VersionTreeDelegate.hpp"
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -17,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -27,7 +29,7 @@
 
 namespace {
 const QStringList parts{"gameSettings", "mods", "resourcePacks", "dataPacks", "shaderPacks"};
-QPushButton *button(const QString &text, QWidget *parent, QVBoxLayout *layout,
+QPushButton *button(const QString &text, QWidget *parent, QBoxLayout *layout,
                     Theme::ButtonKind kind = Theme::ButtonKind::Neutral) {
     auto *b = new QPushButton(text, parent);
     Theme::markButton(b, kind);
@@ -35,6 +37,21 @@ QPushButton *button(const QString &text, QWidget *parent, QVBoxLayout *layout,
     layout->addWidget(b);
     return b;
 }
+void appendPackRow(QTableWidget *table, const QJsonObject &item, const QString &label,
+                   const QIcon &icon = {}) {
+    const int row = table->rowCount();
+    table->insertRow(row);
+    auto *name = new QTableWidgetItem(icon, label);
+    name->setData(Qt::UserRole, item);
+    name->setFlags(name->flags() & ~Qt::ItemIsEditable);
+    table->setItem(row, 0, name);
+    table->setRowHeight(row, 40);
+    auto *enabled = new QTableWidgetItem;
+    enabled->setCheckState(!item.contains("enabled") ? Qt::PartiallyChecked
+        : (item.value("enabled").toBool() ? Qt::Checked : Qt::Unchecked));
+    table->setItem(row, 1, enabled);
+}
+
 QString partFor(const QJsonObject &section) {
     const auto kind = section.value("kind").toString();
     if (kind == "vanillaOptions" || kind == "vanillaKeys" || kind == "serverList")
@@ -49,11 +66,11 @@ QString partFor(const QJsonObject &section) {
     }
     return {};
 }
-void embed(QDialog *dialog) {
+void embed(QDialog *dialog, Qt::ScrollBarPolicy horizontalPolicy = Qt::ScrollBarAlwaysOff) {
     dialog->setWindowFlags(Qt::Widget);
     dialog->setMinimumSize(0, 0);
     for (auto *table : dialog->findChildren<QTableWidget *>())
-        table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        table->setHorizontalScrollBarPolicy(horizontalPolicy);
     for (auto *box : dialog->findChildren<QDialogButtonBox *>())
         box->hide();
     // Explanatory text belongs in tooltips; the editor shows only actionable content.
@@ -61,43 +78,94 @@ void embed(QDialog *dialog) {
         if (!label->text().isEmpty())
             label->hide();
 }
+/// 内嵌时外层不滚：表格直通页面右缘（滑条和别的页同一列），同页其余各行让出滑条列（#136）。
+void alignEmbeddedPage(QWidget *page) {
+    auto *layout = qobject_cast<QBoxLayout *>(page->layout());
+    if (!layout) return;
+    auto *table = page->findChild<QTableWidget *>();
+    QMargins margins = layout->contentsMargins();
+    margins.setRight(table ? 0 : Theme::scrollBarGutterInset());
+    layout->setContentsMargins(margins);
+    if (!table) return;
+    Theme::applyViewportScrollGutter(table);
+    for (int i = 0; i < layout->count(); ++i) {
+        QLayoutItem *item = layout->itemAt(i);
+        if (QLayout *row = item->layout()) {
+            Theme::alignToScrollGutter(row);
+        } else if (QWidget *widget = item->widget(); widget && widget != table) {
+            layout->removeWidget(widget);
+            auto *row = new QHBoxLayout;
+            row->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+            row->addWidget(widget);
+            layout->insertLayout(i, row);
+        }
+    }
+}
 } // namespace
-PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent) : QDialog(parent) {
+QStringList PresetEditorPage::sectionTitles() {
+    return {
+        QCoreApplication::translate("PresetEditorPage", "概览"),
+        QCoreApplication::translate("PresetEditorPage", "游戏选项"),
+        QCoreApplication::translate("PresetEditorPage", "按键绑定"),
+        QCoreApplication::translate("PresetEditorPage", "模组"),
+        QCoreApplication::translate("PresetEditorPage", "资源包"),
+        QCoreApplication::translate("PresetEditorPage", "数据包"),
+    };
+}
+
+PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent,
+                                   Presentation presentation, bool lazySections)
+    : QDialog(parent), m_lazySections(lazySections) {
     setObjectName("presetEditorPage");
+    if (presentation == Presentation::Embedded) setWindowFlags(Qt::Widget);
     auto *outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(16);
-    auto *left = new QWidget(this);
-    left->setFixedWidth(204);
-    auto *side = new QVBoxLayout(left);
-    side->setContentsMargins(0, 0, 0, 0);
-    // 左上角那颗「返回」**不摆了**：这一页由覆盖层整块铺在内容区上，返回箭头在页眉上
-    // （和实例设置一模一样）。`backRequested` 那条路仍然通 —— 走 reject()。
-    m_navigation = new QListWidget(left);
-    m_navigation->setObjectName("presetEditorNavigation");
-    m_navigation->setFrameShape(QFrame::NoFrame);
-    m_navigation->setProperty("wtfmlNav", "sidebar");
-    m_navigation->setItemDelegate(new VersionTreeDelegate(m_navigation, false, 0, true));
-    m_navigation->setMouseTracking(true);
-    m_navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_navigation->setFont(Theme::textFont(m_navigation->font(), Theme::TextRole::Body));
-    m_navigation->addItems(
-        {
-            QCoreApplication::translate("PresetEditorPage", "概览"),
-            QCoreApplication::translate("PresetEditorPage", "游戏选项"),
-            QCoreApplication::translate("PresetEditorPage", "按键"),
-            QCoreApplication::translate("PresetEditorPage", "模组"),
-            QCoreApplication::translate("PresetEditorPage", "资源包"),
-            QCoreApplication::translate("PresetEditorPage", "数据包"),
-        });
-    side->addWidget(m_navigation, 1);
-    auto *draft = button(QCoreApplication::translate("PresetEditorPage", "保存为草稿"), left, side);
+    auto *right = new QVBoxLayout;
+    m_pages = new QStackedWidget(this);
+    m_pages->setObjectName("presetEditorSections");
+    right->addWidget(m_pages, 1);
+    m_problem = new QLabel(this);
+    m_problem->setObjectName("presetEditorProblem");
+    m_problem->setWordWrap(true);
+    right->addWidget(m_problem);
+
+    QWidget *actionParent = this;
+    QBoxLayout *actions = nullptr;
+    if (presentation == Presentation::Embedded) {
+        actions = new QHBoxLayout;
+        right->addLayout(actions);
+        Theme::alignToScrollGutter(actions);
+        m_problem->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
+    } else {
+        auto *left = new QWidget(this);
+        left->setFixedWidth(204);
+        auto *side = new QVBoxLayout(left);
+        side->setContentsMargins(0, 0, 0, 0);
+        m_navigation = new QListWidget(left);
+        m_navigation->setObjectName("presetEditorNavigation");
+        m_navigation->setFrameShape(QFrame::NoFrame);
+        m_navigation->setProperty("wtfmlNav", "sidebar");
+        m_navigation->setItemDelegate(new VersionTreeDelegate(m_navigation, false, 0, true));
+        m_navigation->setMouseTracking(true);
+        m_navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_navigation->setFont(Theme::textFont(m_navigation->font(), Theme::TextRole::Body));
+        m_navigation->addItems(sectionTitles());
+        side->addWidget(m_navigation, 1);
+        connect(m_navigation, &QListWidget::currentRowChanged, m_pages,
+                &QStackedWidget::setCurrentIndex);
+        outer->addWidget(left);
+        actionParent = left;
+        actions = side;
+    }
+    outer->addLayout(right, 1);
+    auto *draft = button(QCoreApplication::translate("PresetEditorPage", "保存为草稿"), actionParent, actions);
     draft->setObjectName("presetEditorSaveDraft");
-    auto *save = button(QCoreApplication::translate("PresetEditorPage", "保存为预设"), left, side, Theme::ButtonKind::Primary);
+    auto *save = button(QCoreApplication::translate("PresetEditorPage", "保存为预设"), actionParent, actions, Theme::ButtonKind::Primary);
     save->setObjectName("presetEditorPublish");
-    auto *restore = button(QCoreApplication::translate("PresetEditorPage", "恢复到上次"), left, side);
+    auto *restore = button(QCoreApplication::translate("PresetEditorPage", "恢复到上次"), actionParent, actions);
     restore->setObjectName("presetEditorRestore");
-    auto *clear = button(QCoreApplication::translate("PresetEditorPage", "全部清空"), left, side, Theme::ButtonKind::Danger);
+    auto *clear = button(QCoreApplication::translate("PresetEditorPage", "全部清空"), actionParent, actions, Theme::ButtonKind::Danger);
     clear->setObjectName("presetEditorClear");
     connect(draft, &QPushButton::clicked, this, [this] {
         if (saveRequested)
@@ -108,45 +176,83 @@ PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent)
             saveRequested(false);
     });
     connect(restore, &QPushButton::clicked, this, [this] {
-        if (!isDirty() || (confirmReset && confirmReset(QCoreApplication::translate("PresetEditorPage", "丢弃未保存的修改？"))))
+        if (!isDirty() || (confirmReset && confirmReset(QCoreApplication::translate("PresetEditorPage", "放弃未保存的修改"))))
             setDocument(m_original);
     });
     connect(clear, &QPushButton::clicked, this, [this] {
-        if ((!confirmReset || !confirmReset(QCoreApplication::translate("PresetEditorPage", "清空各部分内容？名称和图标保留。"))))
+        if ((!confirmReset || !confirmReset(QCoreApplication::translate("PresetEditorPage", "清空各部分内容（名称和图标保留）"))))
             return;
         auto state = this->document();
         state["sections"] = QJsonArray();
         state["modReferences"] = QJsonArray();
         setDocument(state);
     });
-    outer->addWidget(left);
-    auto *right = new QVBoxLayout;
-    m_pages = new QStackedWidget(this);
-    right->addWidget(m_pages, 1);
-    m_problem = new QLabel(this);
-    m_problem->setObjectName("presetEditorProblem");
-    m_problem->setWordWrap(true);
-    right->addWidget(m_problem);
-    outer->addLayout(right, 1);
-    connect(m_navigation, &QListWidget::currentRowChanged, m_pages,
-            &QStackedWidget::setCurrentIndex);
     setDocument(document);
     m_original = this->document();
 }
 void PresetEditorPage::reject() {
-    // 一个字都不关：要不要保存是控制器的决定（见 .hpp 那段）。控制器收页走 accept()。
     if (backRequested)
         backRequested();
 }
 
+void PresetEditorPage::selectSection(int section) {
+    // 概览先只建本身；真正点进某个分节时才把后面的编辑器一次性建出来。
+    if (m_lazySections && !m_fullBuilt && section > 0) {
+        // 先收下概览里已经改过的名称 / 图标 / 勾选，再用它重建后面的分节；
+        // 直接拿旧的 m_base 重建会把用户刚选的图标和名称丢掉。
+        m_base = document();
+        m_lazySections = false;
+        m_fullBuilt = true;
+        rebuildPages(m_base);
+    }
+    if (m_navigation) m_navigation->setCurrentRow(section);
+    m_pages->setCurrentIndex(section);
+}
+
 void PresetEditorPage::setDocument(const QJsonObject &document) {
-    const int page = qMax(0, m_navigation->currentRow());
+    const int page = qMax(0, m_pages->currentIndex());
     rebuildPages(document);
-    m_navigation->setCurrentRow(page);
-    m_pages->setCurrentIndex(page);
+    selectSection(page);
     showProblem({});
 }
+void PresetEditorPage::setOverviewExtra(QWidget *widget) {
+    if (m_overviewExtra == widget) return;
+    if (m_overviewExtra != nullptr) {
+        m_overviewExtra->setParent(this);
+        m_overviewExtra->hide();
+    }
+    m_overviewExtra = widget;
+    if (m_overviewExtra != nullptr) m_overviewExtra->hide();
+    setDocument(document());
+}
+
+void PresetEditorPage::setInstalledModProvider(PresetModEditor::InstalledProvider provider) {
+    m_installedModProvider = std::move(provider);
+    if (m_mods != nullptr) setDocument(document());
+}
+
+void PresetEditorPage::setModIconProvider(
+    std::function<QString(const PresetModEditor::Entry &)> provider) {
+    m_modIconProvider = std::move(provider);
+    if (m_mods != nullptr) setDocument(document());
+}
+
+void PresetEditorPage::setModProjectLookup(std::function<void(PresetModEditor *)> connectLookup) {
+    m_connectModProjectLookup = std::move(connectLookup);
+    if (m_mods && m_connectModProjectLookup) m_connectModProjectLookup(m_mods);
+}
+
+void PresetEditorPage::setPackPickerProvider(
+    std::function<QList<PresetInstancePicker::Item>(const QString &)> provider) {
+    m_packPickerProvider = std::move(provider);
+}
+
 void PresetEditorPage::rebuildPages(const QJsonObject &state) {
+    // 概览页每次重建都会删掉旧页；先把外部内容摘出来，免得跟着旧页一起析构。
+    if (m_overviewExtra != nullptr && m_overviewExtra->parentWidget() != this) {
+        m_overviewExtra->setParent(this);
+        m_overviewExtra->hide();
+    }
     while (m_pages->count())
         delete m_pages->widget(0);
     m_enabled.clear();
@@ -154,30 +260,63 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     m_base = state;
     auto *overview = new QWidget(m_pages);
     auto *layout = new QVBoxLayout(overview);
-    layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "名称"), overview));
+    // 和实例设置概览的头两排同构：左标题、右控件。
+    auto *nameRow = new QHBoxLayout;
+    nameRow->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "名称"), overview));
+    nameRow->addStretch(1);
     m_name = new QLineEdit(state.value("name").toString(), overview);
     m_name->setObjectName("presetEditorName");
     InputSizing::shortValue(m_name, InputSizing::kNameChars, InputSizing::Script::Han);
-    layout->addWidget(m_name);
-    layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "图标"), overview));
+    m_name->setFixedWidth(260);
+    nameRow->addWidget(m_name);
+    layout->addLayout(nameRow);
     auto *iconRow = new QHBoxLayout;
+    iconRow->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "图标"), overview));
+    iconRow->addStretch(1);
+    m_iconPreview = new QLabel(overview);
+    m_iconPreview->setObjectName("presetEditorIconPreview");
+    m_iconPreview->setFixedSize(44, 44);
+    m_iconPreview->setAlignment(Qt::AlignCenter);
+    iconRow->addWidget(m_iconPreview, 0, Qt::AlignVCenter);
     m_icon = new QLineEdit(state.value("icon").toString(), overview);
     m_icon->setReadOnly(true);
     m_icon->setObjectName("presetEditorIcon");
-    InputSizing::longValue(m_icon, "只读：图标文件路径，旁边是「选择图片」");  // i18n-ignore
-    iconRow->addWidget(m_icon, 1);
-    auto *choose = new QPushButton(QCoreApplication::translate("PresetEditorPage", "选择图片"), overview);
+    m_icon->hide();
+    InputSizing::longValue(m_icon, "只读：图标文件路径，旁边是「更改图标」");  // i18n-ignore
+    iconRow->addSpacing(8);
+    auto *choose = new QPushButton(QCoreApplication::translate("PresetEditorPage", "更改图标"), overview);
     Theme::markButton(choose, Theme::ButtonKind::Neutral);
-    iconRow->addWidget(choose);
+    iconRow->addWidget(choose, 0, Qt::AlignVCenter);
     layout->addLayout(iconRow);
+    const auto updateIconPreview = [this] {
+        if (m_iconPreview == nullptr) return;
+        const QPixmap pixmap(m_icon->text());
+        if (pixmap.isNull()) {
+            // 没选自定义图标时，预览跟页头同一个默认封面（按预设 id 取那一档），
+            // 不再拿固定 0 号方块，避免页头黄、预览绿。
+            const int kind = VersionIcons::isoBlockKindFor(m_base.value("id").toString());
+            m_iconPreview->setPixmap(VersionIcons::isoBlock(kind, m_iconPreview->width()));
+            return;
+        }
+        m_iconPreview->setPixmap(pixmap.scaled(m_iconPreview->size(), Qt::KeepAspectRatio,
+                                               Qt::SmoothTransformation));
+    };
+    connect(m_icon, &QLineEdit::textChanged, this, updateIconPreview);
     connect(choose, &QPushButton::clicked, this, [this] {
         auto path =
             QFileDialog::getOpenFileName(this, QCoreApplication::translate("PresetEditorPage", "选择图标"), {}, QCoreApplication::translate("PresetEditorPage", "图片 (*.png *.jpg *.webp)"));
         if (!path.isEmpty())
             m_icon->setText(path);
     });
+    updateIconPreview();
     layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "启用部分"), overview));
     const auto enabled = state.value("enabledParts").toObject();
+    const auto sections = state.value("sections").toArray();
+    // 勾选框始终可操作；只有「游戏设置」在没有内容时默认不勾（其余分节沿用原来的默认）。
+    const bool hasGameSettings = std::any_of(sections.cbegin(), sections.cend(), [](const auto &value) {
+        const auto section = value.toObject();
+        return partFor(section) == "gameSettings" && !section.value("items").toArray().isEmpty();
+    });
     const QStringList titles{
         QCoreApplication::translate("PresetEditorPage", "游戏设置"),
         QCoreApplication::translate("PresetEditorPage", "模组"),
@@ -191,14 +330,31 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         const bool legacyShaderDisabled = parts[i] == QStringLiteral("shaderPacks") &&
             !enabled.contains(parts[i]) && enabled.contains(QStringLiteral("resourcePacks")) &&
             !enabled.value(QStringLiteral("resourcePacks")).toBool();
-        check->setChecked(!legacyShaderDisabled && (!enabled.contains(parts[i]) || enabled.value(parts[i]).toBool()));
+        const bool checkedByDefault = parts[i] != QStringLiteral("gameSettings") || hasGameSettings;
+        check->setChecked(checkedByDefault && !legacyShaderDisabled &&
+                          (!enabled.contains(parts[i]) || enabled.value(parts[i]).toBool()));
+        // 不置灰：空分节也让用户能主动勾选。
         m_enabled[parts[i]] = check;
         layout->addWidget(check);
     }
+    if (m_overviewExtra != nullptr) {
+        layout->addWidget(m_overviewExtra);
+        m_overviewExtra->show();
+    }
     layout->addStretch();
-    m_pages->addWidget(overview);
+    auto *overviewScroll = new QScrollArea(m_pages);
+    overviewScroll->setWidgetResizable(true);
+    overviewScroll->setFrameShape(QFrame::NoFrame);
+    overviewScroll->setWidget(overview);
+    m_pages->addWidget(overviewScroll);
+    if (m_lazySections && !m_fullBuilt) {
+        // 概览之外先放空占位页；用户点进哪一节时再一次性建完整编辑器。
+        // 页数必须和完整版一致，否则 setCurrentIndex(section) 会落到空栈。
+        for (int i = 1; i < 7; ++i) m_pages->addWidget(new QWidget(m_pages));
+        return;
+    }
     QList<PresetOptionsEditor::Entry> options, keys;
-    for (const auto &value : state.value("sections").toArray()) {
+    for (const auto &value : sections) {
         auto section = value.toObject();
         const auto kind = section.value("kind").toString();
         if (kind != "vanillaOptions" && kind != "vanillaKeys")
@@ -222,8 +378,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
                      r.value("name").toString(), r.value("gameVersion").toString(),
                      r.value("loader").toString(), r.value("required").toBool(true)});
     }
-    m_mods = new PresetModEditor(refs, m_pages);
-    embed(m_mods);
+    m_mods = new PresetModEditor(refs, m_pages, m_installedModProvider, m_modIconProvider);
+    embed(m_mods, Qt::ScrollBarAsNeeded);
+    if (m_connectModProjectLookup) m_connectModProjectLookup(m_mods);
     m_pages->addWidget(m_mods);
     for (const auto &part : QStringList{"resourcePacks", "dataPacks", "shaderPacks"}) {
         auto *page = new QWidget(m_pages);
@@ -235,6 +392,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        table->setIconSize(QSize(28, 28));
         layout->addWidget(table, 1);
         QList<QJsonObject> fileItems;
         for (const auto &value : state.value("sections").toArray()) {
@@ -251,19 +409,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         if (part != "resourcePacks") table->hideColumn(1);
         table->horizontalHeaderItem(0)->setToolTip(QCoreApplication::translate("PresetEditorPage", "资源包列表上方优先。"));
         for (const auto &item : fileItems) {
-            const int row = table->rowCount();
-            table->insertRow(row);
-            auto *name = new QTableWidgetItem(item.value("path").toString());
-            name->setData(Qt::UserRole, item);
-            name->setFlags(name->flags() & ~Qt::ItemIsEditable);
-            table->setItem(row, 0, name);
-            auto *on = new QTableWidgetItem;
-            on->setCheckState(!item.contains("enabled")
-                                  ? Qt::PartiallyChecked
-                                  : (item.value("enabled").toBool() ? Qt::Checked : Qt::Unchecked));
-            if (item.value("path").toString().startsWith("shaderpacks/"))
-                on->setFlags(Qt::NoItemFlags);
-            table->setItem(row, 1, on);
+            appendPackRow(table, item, item.value("path").toString());
         }
         auto *actions = new QHBoxLayout;
         auto add = [&](const QString &label, auto action) {
@@ -272,7 +418,17 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
             actions->addWidget(b);
             connect(b, &QPushButton::clicked, this, action);
         };
-        add(QCoreApplication::translate("PresetEditorPage", "添加"), [this, part] { addPack(part); });
+        add(QCoreApplication::translate("PresetEditorPage", "从文件添加"), [this, part] { addPack(part); });
+        add(QCoreApplication::translate("PresetEditorPage", "从实例添加"), [this, part] {
+            if (!m_packPickerProvider) return;
+            auto *table = m_packs.value(part);
+            for (const auto &item : m_packPickerProvider(part)) {
+                auto value = item.data.toJsonObject();
+                if (value.value("path").toString().isEmpty() || value.value("_source").toString().isEmpty()) continue;
+                value["enabled"] = true;
+                appendPackRow(table, value, item.name, QIcon(QPixmap::fromImage(item.icon)));
+            }
+        });
         add(QCoreApplication::translate("PresetEditorPage", "移除"), [table] {
             for (int i = table->rowCount() - 1; i >= 0; --i)
                 if (table->selectionModel()->isRowSelected(i, {}))
@@ -294,6 +450,8 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         layout->addLayout(actions);
         m_pages->addWidget(page);
     }
+    if (!m_navigation)  // 没有自带左栏 = 内嵌在预设详情里
+        for (int i = 0; i < m_pages->count(); ++i) alignEmbeddedPage(m_pages->widget(i));
 }
 void PresetEditorPage::addPack(const QString &part) {
     QString world;
@@ -313,8 +471,6 @@ void PresetEditorPage::addPack(const QString &part) {
         QFileDialog::getOpenFileNames(this, QCoreApplication::translate("PresetEditorPage", "添加文件"), {}, QCoreApplication::translate("PresetEditorPage", "压缩包 (*.zip)"));
     auto *table = m_packs.value(part);
     for (const auto &path : paths) {
-        const int row = table->rowCount();
-        table->insertRow(row);
         QJsonObject item{{"path", (part == "resourcePacks" ? QStringLiteral("resourcepacks/")
                                    : part == "shaderPacks" ? QStringLiteral("shaderpacks/")
                                                            : QStringLiteral("saves/") + world +
@@ -326,13 +482,8 @@ void PresetEditorPage::addPack(const QString &part) {
             item["world"] = world;
             item["name"] = QFileInfo(path).fileName();
         }
-        auto *name = new QTableWidgetItem(QFileInfo(path).fileName());
-        name->setData(Qt::UserRole, item);
-        name->setFlags(name->flags() & ~Qt::ItemIsEditable);
-        table->setItem(row, 0, name);
-        auto *on = new QTableWidgetItem;
-        on->setCheckState(Qt::Checked);
-        table->setItem(row, 1, on);
+        item["enabled"] = true;
+        appendPackRow(table, item, QFileInfo(path).fileName());
     }
 }
 QJsonObject PresetEditorPage::document() const {
@@ -343,6 +494,8 @@ QJsonObject PresetEditorPage::document() const {
     for (const auto &part : parts)
         enabled[part] = m_enabled[part]->isChecked();
     state["enabledParts"] = enabled;
+    // 懒构建时后面的分节编辑器还没建；它们的内容保持 m_base 里原样，不能被当成空。
+    if (m_lazySections && !m_fullBuilt) return state;
     QJsonArray sections;
     // Preserve supported server-list sections and unsupported legacy content without silently
     // applying it.

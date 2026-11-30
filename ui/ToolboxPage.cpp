@@ -11,6 +11,7 @@
 #include "DownloadToolPanel.hpp"
 #include "GlassPopover.hpp"
 #include "MotdText.hpp"
+#include "AutoHeight.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -44,6 +45,7 @@
 #include <QStyledItemDelegate>
 #include <QTextBlock>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <functional>
@@ -62,12 +64,12 @@ struct ToolInfo {
 };
 
 const ToolInfo kToolInfos[] = {
-    {ToolboxPage::Tool::Anvil, "anvil", QT_TRANSLATE_NOOP("ToolboxPage", "附魔助手"), QT_TRANSLATE_NOOP("ToolboxPage", "算最省等级的合并顺序")},
+    {ToolboxPage::Tool::Anvil, "anvil", QT_TRANSLATE_NOOP("ToolboxPage", "附魔助手"), QT_TRANSLATE_NOOP("ToolboxPage", "计算最省等级的合并顺序")},
     {ToolboxPage::Tool::Coord, "coord", QT_TRANSLATE_NOOP("ToolboxPage", "坐标换算"), QT_TRANSLATE_NOOP("ToolboxPage", "主世界与下界坐标互换")},
     {ToolboxPage::Tool::Beacon, "beacon", QT_TRANSLATE_NOOP("ToolboxPage", "信标计算"), QT_TRANSLATE_NOOP("ToolboxPage", "底座方块与效果范围")},
     {ToolboxPage::Tool::Brewing, "brewing", QT_TRANSLATE_NOOP("ToolboxPage", "酿造助手"), QT_TRANSLATE_NOOP("ToolboxPage", "从水瓶起的配方与效果")},
     {ToolboxPage::Tool::Text, "text", QT_TRANSLATE_NOOP("ToolboxPage", "彩色文本"), QT_TRANSLATE_NOOP("ToolboxPage", "§ 文本与 JSON 互转")},
-    {ToolboxPage::Tool::Banner, "banner", QT_TRANSLATE_NOOP("ToolboxPage", "旗帜设计"), QT_TRANSLATE_NOOP("ToolboxPage", "叠图案，算织布机步骤")},
+    {ToolboxPage::Tool::Banner, "banner", QT_TRANSLATE_NOOP("ToolboxPage", "旗帜设计"), QT_TRANSLATE_NOOP("ToolboxPage", "叠加图案，计算织布机步骤")},
     {ToolboxPage::Tool::Trim, "trim", QT_TRANSLATE_NOOP("ToolboxPage", "纹饰搭配"), QT_TRANSLATE_NOOP("ToolboxPage", "盔甲纹饰与材料搭配")},
     {ToolboxPage::Tool::Download, "download", QT_TRANSLATE_NOOP("ToolboxPage", "高速下载"), QT_TRANSLATE_NOOP("ToolboxPage", "直链下载，可断点续传")},
     {ToolboxPage::Tool::Server, "server", QT_TRANSLATE_NOOP("ToolboxPage", "延迟测试"), QT_TRANSLATE_NOOP("ToolboxPage", "服务器状态与延迟")},
@@ -282,11 +284,10 @@ QPlainTextEdit *makeOutputBox(QFrame *card, const QString &objectName = QString(
     box->setFrameShape(QFrame::NoFrame);
     box->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     box->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    // 高度按两行钉一档（**不设 maximumHeight**：窗口拉高时这些框跟着长，读长命令舒服）。
-    // 固定三行高（长内容在框里滚）：四个框一样高，页面不会被某一格撑出一大块空。
-    box->setFixedHeight(box->fontMetrics().lineSpacing() * 3 + 12);
     // 卡片自己已经是那个面了 —— 框里不要再铺一层底（两层底会变成一块深色的疙瘩）。
     box->setStyleSheet(QStringLiteral("QPlainTextEdit { background: transparent; }"));
+    // 至少三行；高度跟着卡片，内容再长就撑高，由工具页那一条滚动。
+    AutoHeight::install(box, box->fontMetrics().lineSpacing() * 3 + 12, /*stretch=*/true);
     return box;
 }
 
@@ -440,6 +441,12 @@ QWidget *makeNumberField(QWidget *parent, QAbstractSpinBox *spin, bool steppers,
     row->setSpacing(2);
     spin->setParent(field);
     styleNumberSpin(spin);
+    // width 是中文口径的下限；译文后缀更长时按「最大值 + 后缀」放宽。
+    if (const auto *whole = qobject_cast<QSpinBox *>(spin)) {
+        spin->ensurePolished();
+        const QString widest = whole->prefix() + QString::number(whole->maximum()) + whole->suffix();
+        width = qMax(width, spin->fontMetrics().horizontalAdvance(widest) + InputSizing::kHorizontalChrome);
+    }
     spin->setFixedWidth(width);
     if (steppers) {
         auto *minus = makeGlyphButton(field, spin->objectName() + QStringLiteral("Minus"), Glyph::Minus,
@@ -632,7 +639,7 @@ ResultBox makeResultBox(QWidget *parent, const QString &caption, const QString &
     box.card->box()->addWidget(box.details);
     if (withCopy) {
         box.copy = makeGlyphButton(box.card, objectName + QStringLiteral("Copy"), Glyph::Copy,
-                                   QCoreApplication::translate("ToolboxPage", "把结果复制到剪贴板"), QCoreApplication::translate("ToolboxPage", "复制"));
+                                   QCoreApplication::translate("ToolboxPage", "复制结果到剪贴板"), QCoreApplication::translate("ToolboxPage", "复制"));
         box.copy->setEnabled(false);
         box.head->addWidget(box.copy);
         QLabel *headline = box.headline;
@@ -764,7 +771,6 @@ void paintBeamPreview(QLabel *preview, const QList<QColor> &segments) {
 // 目录页：自适应网格 + 一格
 // ---------------------------------------------------------------------------
 
-constexpr int kSidePadding = 28;      ///< 页面左右留白（和设置页同一档）
 constexpr int kHeaderBleed = 8;       ///< 页头比内容两侧各多出的宽度（面包屑按钮的内边距）
 constexpr int kCellMinWidth = 240;    ///< 目录格最小列宽
 constexpr int kCellHeight = 64;
@@ -863,15 +869,38 @@ protected:
         QFont summaryFont = font();
         summaryFont.setPixelSize(Theme::textSize(Theme::TextRole::Caption));
         const QFontMetrics nameMetrics(nameFont), summaryMetrics(summaryFont);
-        const int top = (height() - nameMetrics.height() - summaryMetrics.height() - 2) / 2;
+        // 用途句放不下一行时折成两行（第二行省略号收尾）；一行放得下的（中文）与原来一致。
+        QStringList summaryLines;
+        {
+            QTextLayout layout(m_summary, summaryFont);
+            layout.beginLayout();
+            int start = 0;
+            for (int i = 0; i < 2 && start < m_summary.size(); ++i) {
+                QTextLine line = layout.createLine();
+                if (!line.isValid()) break;
+                line.setLineWidth(w);
+                if (i == 1 || line.textStart() + line.textLength() >= m_summary.size()) {
+                    summaryLines << summaryMetrics.elidedText(m_summary.mid(start).trimmed(), Qt::ElideRight, w);
+                    break;
+                }
+                summaryLines << m_summary.mid(start, line.textLength()).trimmed();
+                start += line.textLength();
+            }
+            layout.endLayout();
+        }
+        if (summaryLines.isEmpty()) summaryLines << QString();
+        const int summaryHeight = summaryMetrics.height() * int(summaryLines.size());
+        const int top = (height() - nameMetrics.height() - summaryHeight - 2) / 2;
         p.setFont(nameFont);
         p.setPen(t.text);
         p.drawText(QRect(x, top, w, nameMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
                    nameMetrics.elidedText(text(), Qt::ElideRight, w));
         p.setFont(summaryFont);
         p.setPen(t.secondary);
-        p.drawText(QRect(x, top + nameMetrics.height() + 2, w, summaryMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                   summaryMetrics.elidedText(m_summary, Qt::ElideRight, w));
+        for (int i = 0; i < summaryLines.size(); ++i) {
+            p.drawText(QRect(x, top + nameMetrics.height() + 2 + i * summaryMetrics.height(), w, summaryMetrics.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter, summaryLines.at(i));
+        }
     }
     void focusInEvent(QFocusEvent *event) override {
         QPushButton::focusInEvent(event);
@@ -918,8 +947,10 @@ public:
         f.setWeight(QFont::Medium);
         p->setFont(f);
         p->setPen(ink);
-        p->drawText(QRect(r.left() + 40, r.top(), r.width() - 52, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                    index.data(Qt::DisplayRole).toString());
+        // #166：浮层定宽 236，放不下的工具名带省略号，不硬切。
+        const QRect textRect(r.left() + 40, r.top(), r.width() - 52, r.height());
+        p->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+                    p->fontMetrics().elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, textRect.width()));
         p->restore();
     }
 };
@@ -1027,10 +1058,31 @@ QPushButton *makeCrumbButton(QWidget *parent, const QString &objectName, const Q
 // ---------------------------------------------------------------------------
 
 constexpr int kAnvilNarrowBelow = 640;
-constexpr int kAnvilLevelWidth = 72;
-constexpr int kAnvilKindWidth = 128;
-constexpr int kAnvilUsesWidth = 88;
+constexpr int kAnvilLevelWidth = 72;   // 等级列宽的下限
+constexpr int kAnvilKindWidth = 128;   // 物品列宽的下限
+constexpr int kAnvilUsesWidth = 88;    // 已用次数列宽的下限
 constexpr int kAnvilRemoveWidth = 32;
+
+/// 三列的实际宽：按当前语言的译文实测（文字宽 + 框内左右留白），下限是上面三个原值、上限 200，
+/// 所以中文不变、英文长词（Enchanted Book）不再被切半个字母。表头列宽与行内控件用同一个值。
+int anvilFittedWidth(const QStringList &texts, int floorWidth) {
+    const QFontMetrics metrics(Theme::textFont(QApplication::font(), Theme::TextRole::Body));
+    int widest = 0;
+    for (const QString &text : texts) widest = qMax(widest, metrics.horizontalAdvance(text));
+    return qBound(floorWidth, widest + 30, 200);
+}
+int anvilLevelWidth() {
+    return anvilFittedWidth({QStringLiteral("9") + QCoreApplication::translate("ToolboxPage", " 级")}, kAnvilLevelWidth);
+}
+int anvilKindWidth() {
+    return anvilFittedWidth({QCoreApplication::translate("ToolboxPage", "附魔书"),
+                             QCoreApplication::translate("ToolboxPage", "装备"),
+                             QCoreApplication::translate("ToolboxPage", "同上一件")},
+                            kAnvilKindWidth);
+}
+int anvilUsesWidth() {
+    return anvilFittedWidth({QStringLiteral("9") + QCoreApplication::translate("ToolboxPage", " 次")}, kAnvilUsesWidth);
+}
 
 QSpinBox *makeUnitSpin(QWidget *parent, int minimum, int maximum, const QString &unit, int width) {
     auto *spin = new QSpinBox(parent);
@@ -1056,13 +1108,13 @@ public:
         enchant->setFixedHeight(Theme::inputHeight());
         enchant->setMinimumWidth(200);
         enchant->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        level = makeUnitSpin(this, 1, 9, QCoreApplication::translate("ToolboxPage", " 级"), kAnvilLevelWidth);  // 附魔等级没有超过 5 的，给到 9 留余地
+        level = makeUnitSpin(this, 1, 9, QCoreApplication::translate("ToolboxPage", " 级"), anvilLevelWidth());  // 附魔等级没有超过 5 的，给到 9 留余地
         level->setValue(1);
         kind = new QComboBox(this);
-        kind->setFixedSize(kAnvilKindWidth, Theme::inputHeight());
-        uses = makeUnitSpin(this, 0, 9, QCoreApplication::translate("ToolboxPage", " 次"), kAnvilUsesWidth);
-        uses->setToolTip(QCoreApplication::translate("ToolboxPage", "在铁砧上用过几次。"));
-        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveRow"), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除这一行"),
+        kind->setFixedSize(anvilKindWidth(), Theme::inputHeight());
+        uses = makeUnitSpin(this, 0, 9, QCoreApplication::translate("ToolboxPage", " 次"), anvilUsesWidth());
+        uses->setToolTip(QCoreApplication::translate("ToolboxPage", "在铁砧上使用过的次数。"));
+        remove = makeGlyphButton(this, QStringLiteral("anvilRemoveRow"), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除此行"),
                                  QString(), kAnvilRemoveWidth);
         // 悬停才出现；键盘到达时（焦点在行里）也出现。
         auto *fade = new QGraphicsOpacityEffect(remove);
@@ -1157,7 +1209,7 @@ public:
         grid->setHorizontalSpacing(10);
         const QStringList names{QCoreApplication::translate("ToolboxPage", "附魔"), QCoreApplication::translate("ToolboxPage", "等级"), QCoreApplication::translate("ToolboxPage", "物品"),
                                 QCoreApplication::translate("ToolboxPage", "已用次数")};
-        const int widths[] = {0, kAnvilLevelWidth, kAnvilKindWidth, kAnvilUsesWidth};
+        const int widths[] = {0, anvilLevelWidth(), anvilKindWidth(), anvilUsesWidth()};
         for (int i = 0; i < 4; ++i) {
             auto *label = makeMutedLabel(this);
             label->setText(names.at(i));
@@ -1279,7 +1331,7 @@ ToolboxPage::ToolboxPage(QWidget *parent) : QWidget(parent) {
     m_tools = tools();
 
     auto *box = new QVBoxLayout(this);
-    box->setContentsMargins(0, 0, 0, 0);
+    box->setContentsMargins(0, 0, Theme::pageInsetRight(), 0);  // 滑条外缘 → 窗口右缘
     box->setSpacing(0);
     box->addWidget(buildHeader());
 
@@ -1300,10 +1352,10 @@ QWidget *ToolboxPage::buildHeader() {
     header->setObjectName(QStringLiteral("toolboxHeader"));
     auto *outer = new QHBoxLayout(header);
     // 页头两侧各比内容多出 8px：面包屑按钮自带 8px 内边距，这样按钮上的字和内容左缘对齐；
-    // 目录页的标题与「记住输入」自己补回这 8px。左缘、上沿走一级页统一落点（Theme::pageTitleInset*）。
+    // 目录页的标题与「记住输入」自己补回这 8px。左缘、上沿走一级页统一落点（Theme::pageInsetLeft / pageTitleInsetTop）。
     // 内容区右边常留一条滚动条的位置（GutterScrollArea），页头也让出来，这样两者右缘对得上。
-    outer->setContentsMargins(Theme::pageTitleInsetLeft() - kHeaderBleed, Theme::pageTitleInsetTop(),
-                              kSidePadding - kHeaderBleed + Theme::scrollBarThickness(), 14);
+    outer->setContentsMargins(Theme::pageInsetLeft() - kHeaderBleed, Theme::pageTitleInsetTop(),
+                              Theme::scrollBarGutterInset() - kHeaderBleed, 14);
     m_headerInner = new QWidget(header);
     m_headerInner->setMaximumWidth(kCatalogMaxWidth + 2 * kHeaderBleed);
     m_headerInner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1350,7 +1402,7 @@ QWidget *ToolboxPage::buildHeader() {
     crumbRow->setContentsMargins(0, 0, 0, 0);
     crumbRow->setSpacing(2);
     m_crumbRoot = makeCrumbButton(m_crumbHead, crumbRootName(), pageTitle(), false);
-    m_crumbRoot->setToolTip(QCoreApplication::translate("ToolboxPage", "回到工具箱目录"));
+    m_crumbRoot->setToolTip(QCoreApplication::translate("ToolboxPage", "返回工具箱目录"));
     crumbRow->addWidget(m_crumbRoot);
     auto *slash = new QLabel(QStringLiteral("/"), m_crumbHead);
     {
@@ -1379,7 +1431,7 @@ QWidget *ToolboxPage::buildCatalog() {
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *holder = new QWidget(scroll);
     auto *row = new QHBoxLayout(holder);
-    row->setContentsMargins(Theme::pageTitleInsetLeft(), 4, kSidePadding, 40);
+    row->setContentsMargins(Theme::pageInsetLeft(), 4, Theme::contentToScrollBarGap(), 40);
     row->setSpacing(0);
     m_catalogBody = new QWidget(holder);
     m_catalogBody->setMaximumWidth(kCatalogMaxWidth);
@@ -1438,7 +1490,7 @@ QWidget *ToolboxPage::ensureTool(Tool tool) {
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *holder = new QWidget(scroll);
     auto *row = new QHBoxLayout(holder);
-    row->setContentsMargins(Theme::pageTitleInsetLeft(), 0, kSidePadding, 40);
+    row->setContentsMargins(Theme::pageInsetLeft(), 0, Theme::contentToScrollBarGap(), 40);
     row->setSpacing(0);
     panel->setParent(holder);
     panel->setMaximumWidth(kToolMaxWidth);
@@ -1508,15 +1560,15 @@ QWidget *ToolboxPage::buildAnvilPanel() {
     rowButtons->setContentsMargins(0, 6, 0, 0);
     rowButtons->setSpacing(10);
     auto *addRow = makeGlyphButton(panel, QStringLiteral("anvilAddRow"), Glyph::Plus,
-                                   QCoreApplication::translate("ToolboxPage", "在末尾加一行"), QCoreApplication::translate("ToolboxPage", "加一行"), 36);
-    auto *renameLabel = new QLabel(QCoreApplication::translate("ToolboxPage", "顺带改名"), panel);
+                                   QCoreApplication::translate("ToolboxPage", "在末尾添加一行"), QCoreApplication::translate("ToolboxPage", "添加一行"), 36);
+    auto *renameLabel = new QLabel(QCoreApplication::translate("ToolboxPage", "同时重命名"), panel);
     renameLabel->setProperty(Theme::textRolePropertyName().toUtf8().constData(), Theme::secondaryTextRoleValue());
     auto *rename = new QCheckBox(panel);
     rename->setObjectName(QStringLiteral("anvilRename"));
-    rename->setText(QCoreApplication::translate("ToolboxPage", "顺带改名"));  // 开关只画胶囊；文字作无障碍名
+    rename->setText(QCoreApplication::translate("ToolboxPage", "同时重命名"));  // 开关只画胶囊；文字作无障碍名
     Theme::markSwitch(rename);
     // 铁砧改名只加在一次操作上：合的时候顺手改（+1 级），或合完单独改一次；规则在结果那一句里说明。
-    rename->setToolTip(QCoreApplication::translate("ToolboxPage", "按「要改名」算，多 1 级。"));
+    rename->setToolTip(QCoreApplication::translate("ToolboxPage", "勾选「同时重命名」时增加 1 级。"));
     renameLabel->setToolTip(rename->toolTip());
     m_anvilRename = rename;
     auto *plan = new QPushButton(QCoreApplication::translate("ToolboxPage", "计算"), panel);
@@ -1717,11 +1769,9 @@ void ToolboxPage::setAnvilView(const AnvilView &view) {
         html.append(QStringLiteral("<div style='color:%1;margin-bottom:6px'>%2</div>")
                         .arg(Theme::tokens().secondary.name(QColor::HexRgb), notes.join(QStringLiteral("<br>"))));
     }
-    html.append(QStringLiteral("<ol style='margin:0 0 0 -16px'>"));
     for (const QString &step : view.steps) {
-        html.append(QStringLiteral("<li style='margin-top:3px'>%1</li>").arg(step.toHtmlEscaped()));
+        html.append(QStringLiteral("<div style='margin-top:3px'>%1</div>").arg(step.toHtmlEscaped()));
     }
-    html.append(QStringLiteral("</ol>"));
     m_anvilResult->setText(html);
 }
 
@@ -1750,7 +1800,7 @@ QWidget *ToolboxPage::buildTextPanel() {
     m_textPreview->setObjectName(QStringLiteral("textPreview"));
     m_textPreview->setAcceptRichText(false);
     m_textPreview->setPlaceholderText(QCoreApplication::translate("ToolboxPage", "输入或粘贴文本，再为选中文字设置颜色和格式。"));
-    m_textPreview->setFixedHeight(96);
+    AutoHeight::install(m_textPreview, 96);
     connect(m_textPreview, &QTextEdit::textChanged, this, &ToolboxPage::textPreviewEdited);
 
     // 色码 + 字形那两排（按钮全部由 controller 喂进来的表生成 —— 十六色那张表在
@@ -1774,7 +1824,7 @@ QWidget *ToolboxPage::buildTextPanel() {
     m_textHex->setFixedWidth(104);
     m_textHex->setToolTip(QCoreApplication::translate("ToolboxPage", "需 1.16 起。"));
     auto *hexInsert = makeGlyphButton(inputCard, QStringLiteral("textHexInsert"), Glyph::Plus,
-                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插自定颜色"), 32);
+                                      m_textHex->toolTip(), QCoreApplication::translate("ToolboxPage", "插入自定义颜色"), 32);
     connect(hexInsert, &QPushButton::clicked, this,
             [this]() { emit textHexColorRequested(m_textHex->text().trimmed()); });
     connect(m_textHex, &QLineEdit::returnPressed, this,
@@ -1782,7 +1832,7 @@ QWidget *ToolboxPage::buildTextPanel() {
 
     auto *fromJson = new QPushButton(QCoreApplication::translate("ToolboxPage", "应用 JSON"), inputCard);
     fromJson->setObjectName(QStringLiteral("textFromJson"));
-    fromJson->setToolTip(QCoreApplication::translate("ToolboxPage", "把下面 JSON 里的内容读回原文。"));
+    fromJson->setToolTip(QCoreApplication::translate("ToolboxPage", "将下方 JSON 的内容还原为原文。"));
     Theme::markButton(fromJson, Theme::ButtonKind::Ghost);
     auto *clear = new QPushButton(QCoreApplication::translate("ToolboxPage", "清空"), inputCard);
     clear->setObjectName(QStringLiteral("textClear"));
@@ -1818,8 +1868,9 @@ QWidget *ToolboxPage::buildTextPanel() {
         QString tooltip;
     } kOutputs[] = {
         {"textSource", QCoreApplication::translate("ToolboxPage", "§ 源码"), QCoreApplication::translate("ToolboxPage", "输入或粘贴 § 文本，同步更新预览。")},
-        {"textJson", "JSON", QCoreApplication::translate("ToolboxPage", "命令里的 text 字段、物品名称用它。")},
-        {"textMotd", "motd", QCoreApplication::translate("ToolboxPage", "整行写进 server.properties，非 ASCII 已转成 \\uXXXX。")},
+        {"textJson", "JSON", QCoreApplication::translate("ToolboxPage", "用于命令中的 text 字段和物品名称。")},
+        {"textMotd", "motd", QCoreApplication::translate("ToolboxPage", "整行写入 server.properties，非 "
+                                                                        "ASCII 字符已转为 \\uXXXX。")},
     };
     QFrame *outCard = makeSectionCard(panel);
     auto *outBox = static_cast<QVBoxLayout *>(outCard->layout());
@@ -1841,8 +1892,6 @@ QWidget *ToolboxPage::buildTextPanel() {
         segmentLayout->addWidget(button);
         segments.append(button);
         QPlainTextEdit *box = makeOutputBox(outCard, QString::fromLatin1(spec.objectName));
-        box->setMinimumHeight(60);
-        box->setMaximumHeight(QWIDGETSIZE_MAX);  // 高度跟着卡片，不钉三行
         box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         outStack->addWidget(box);
         if (qstrcmp(spec.objectName, "textSource") == 0) {
@@ -1866,7 +1915,7 @@ QWidget *ToolboxPage::buildTextPanel() {
     outHead->addWidget(segment);
     outHead->addStretch(1);
     auto *copy = makeGlyphButton(outCard, QStringLiteral("textOutputCopy"), Glyph::Copy,
-                                 QCoreApplication::translate("ToolboxPage", "复制当前这一种写法"), QCoreApplication::translate("ToolboxPage", "复制"));
+                                 QCoreApplication::translate("ToolboxPage", "复制当前写法"), QCoreApplication::translate("ToolboxPage", "复制"));
     outHead->addWidget(copy);
     outBox->addLayout(outHead);
     outBox->addWidget(outStack, 1);
@@ -2046,7 +2095,7 @@ QList<ToolboxPage::TextRun> ToolboxPage::textPreviewRuns() const {
 void ToolboxPage::applyTextPreviewColor(const QColor &color, const QString &code) {
     if (m_textPreview == nullptr) return;
     QTextCharFormat format;
-    format.setForeground(MotdText::readableOn(color, m_textPreview->palette().color(QPalette::Base)));
+    format.setForeground(MotdText::readableOn(color, Theme::shownRowBase(m_textPreview->palette())));
     format.setProperty(QTextFormat::UserProperty, code);
     m_textPreview->mergeCurrentCharFormat(format);
     m_textPreview->setFocus();
@@ -2125,10 +2174,10 @@ QWidget *ToolboxPage::buildCoordPanel() {
     // 「粘贴命令」：读剪贴板里 F3+C 那一行，当场认维度 + 坐标再换算。
     // 原先那一行「从命令读」输入框 + 「认一下」按钮在 bfeca25 收文案时删掉了，只剩"往坐标
     // 框里 Ctrl+V"这条没人看得出来的暗路（用户报的就是它没了）。
-    auto *pasteCommand = new QPushButton(QStringLiteral("粘贴命令"), panel);
+    auto *pasteCommand = new QPushButton(QCoreApplication::translate("ToolboxPage", "粘贴命令"), panel);
     pasteCommand->setObjectName(QStringLiteral("coordPasteTp"));
     pasteCommand->setToolTip(
-        QStringLiteral("读剪贴板里 F3+C 复制的那一行，认出维度和坐标并直接换算。"));
+        QCoreApplication::translate("ToolboxPage", "读取剪贴板中 F3+C 复制的内容，识别维度和坐标并直接换算。"));
     pasteCommand->setAutoDefault(false);
     Theme::markButton(pasteCommand, Theme::ButtonKind::Neutral);
     // 「换算」是这一块唯一的主钮，紧跟在三格坐标后面（同一行、靠右）。
@@ -2167,17 +2216,25 @@ QWidget *ToolboxPage::buildCoordPanel() {
     auto *commandRow = new QHBoxLayout;
     commandRow->setContentsMargins(0, 6, 0, 0);
     commandRow->setSpacing(6);
+    auto *targetLabel = makeMutedLabel(result.card);
+    targetLabel->setText(QCoreApplication::translate("ToolboxPage", "目标维度"));
+    targetLabel->setWordWrap(false);
+    m_tpDimension = new QComboBox(result.card);
+    m_tpDimension->setObjectName(QStringLiteral("coordTpDimension"));
+    m_tpDimension->setMinimumWidth(110);
     m_tpCommand = new QLineEdit(result.card);
     m_tpCommand->setObjectName(QStringLiteral("coordTpCommand"));
     m_tpCommand->setReadOnly(true);
-    InputSizing::longValue(m_tpCommand, QCoreApplication::translate("ToolboxPage", "只读结果：整条 tp 命令，方便选中复制"));
+    InputSizing::longValue(m_tpCommand, QStringLiteral("只读结果：整条 tp 命令，方便选中复制"));  // i18n-ignore
     m_tpCommand->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     auto *makeCommand = new QPushButton(QCoreApplication::translate("ToolboxPage", "生成 tp 命令"), result.card);
     makeCommand->setObjectName(QStringLiteral("coordMakeTp"));
     makeCommand->setAutoDefault(false);
     Theme::markButton(makeCommand, Theme::ButtonKind::Ghost);
     auto *copyCommand = makeGlyphButton(result.card, QStringLiteral("coordCopyTp"), Glyph::Copy,
-                                        QCoreApplication::translate("ToolboxPage", "复制这条 tp 命令"));
+                                        QCoreApplication::translate("ToolboxPage", "复制 tp 命令"));
+    commandRow->addWidget(targetLabel);
+    commandRow->addWidget(m_tpDimension);
     commandRow->addWidget(m_tpCommand, 1);
     commandRow->addWidget(makeCommand);
     commandRow->addWidget(copyCommand);
@@ -2189,7 +2246,8 @@ QWidget *ToolboxPage::buildCoordPanel() {
         const QString text = QGuiApplication::clipboard()->text().trimmed();
         if (text.isEmpty()) {
             setTeleportParse(false,
-                             QStringLiteral("剪贴板里没有东西。先在游戏里按 F3+C 复制坐标，再点这里。"));
+                             QCoreApplication::translate("ToolboxPage", "剪贴板为空。请先在游戏中按 F3+C "
+                                                                        "复制坐标，再单击此处。"));
             return;
         }
         emit teleportParseRequested(text);
@@ -2199,11 +2257,25 @@ QWidget *ToolboxPage::buildCoordPanel() {
                                  m_coordY->value(), m_coordZ->value());
     });
     connect(makeCommand, &QPushButton::clicked, this, [this]() {
-        emit teleportCommandRequested(m_coordDimension->currentIndex(), m_coordX->value(),
+        emit teleportCommandRequested(m_coordDimension->currentIndex(),
+                                      m_tpDimension->currentIndex(), m_coordX->value(),
                                       m_coordY->value(), m_coordZ->value());
     });
     connect(copyCommand, &QPushButton::clicked, this,
             [this]() { copyToClipboard(m_tpCommand->text()); });
+    // 换源维度时，若目标维度正好跟成了同一维，自动挪到另一个（用户自己选的同维度不动）。
+    connect(m_coordDimension, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (m_tpDimension == nullptr || m_tpDimension->count() == 0
+            || m_tpDimension->currentIndex() != index) {
+            return;
+        }
+        for (int candidate = 0; candidate < m_tpDimension->count(); ++candidate) {
+            if (candidate != index) {
+                m_tpDimension->setCurrentIndex(candidate);
+                return;
+            }
+        }
+    });
     return panel;
 }
 
@@ -2212,10 +2284,35 @@ void ToolboxPage::setDimensionChoices(const QStringList &names) {
         return;
     }
     const int previous = m_coordDimension->currentIndex();
-    m_coordDimension->clear();
-    m_coordDimension->addItems(names);
-    if (previous >= 0 && previous < m_coordDimension->count()) {
-        m_coordDimension->setCurrentIndex(previous);
+    const int previousTarget = m_tpDimension != nullptr ? m_tpDimension->currentIndex() : -1;
+    {
+        // 灌表时的 -1/0/旧值几次跳变不该触发「目标维度自动挪位」。
+        const QSignalBlocker blocker(m_coordDimension);
+        m_coordDimension->clear();
+        m_coordDimension->addItems(names);
+        if (previous >= 0 && previous < m_coordDimension->count()) {
+            m_coordDimension->setCurrentIndex(previous);
+        }
+    }
+    if (m_tpDimension == nullptr) {
+        return;
+    }
+    m_tpDimension->clear();
+    m_tpDimension->addItems(names);
+    if (previousTarget >= 0 && previousTarget < m_tpDimension->count()) {
+        m_tpDimension->setCurrentIndex(previousTarget);
+        return;
+    }
+    // 第一次灌表：默认挑一个与源维度不同的目标（主世界 → 下界，下界 → 主世界）。
+    const int source = m_coordDimension->currentIndex();
+    for (int candidate = 0; candidate < m_tpDimension->count(); ++candidate) {
+        if (candidate != source) {
+            m_tpDimension->setCurrentIndex(candidate);
+            return;
+        }
+    }
+    if (m_tpDimension->count() > 0) {
+        m_tpDimension->setCurrentIndex(0);
     }
 }
 
@@ -2326,12 +2423,12 @@ QWidget *ToolboxPage::buildServerPanel() {
     card->hide();  // 没有结果不画
     layout->addWidget(card);
     auto *history = new SoftPanel(panel);
-    history->box()->addWidget(makePanelCaption(history, QStringLiteral("本次检测记录")));
+    history->box()->addWidget(makePanelCaption(history, QCoreApplication::translate("ToolboxPage", "本次检测记录")));
     m_serverHistory = new QListWidget(history);
     m_serverHistory->setObjectName(QStringLiteral("serverHistory"));
     m_serverHistory->setUniformItemSizes(true);
     m_serverHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_serverHistory->setFixedHeight(112);
+    AutoHeight::install(m_serverHistory);
     history->box()->addWidget(m_serverHistory);
     history->hide();
     layout->addWidget(history);
@@ -2425,7 +2522,7 @@ void ToolboxPage::setServerView(const ServerView &view) {
     }
     if (view.timedOut) ++stat.timeouts;
     const QString result = view.ok ? view.latency : !view.kind.isEmpty() ? view.kind
-                          : view.timedOut ? QStringLiteral("超时") : QStringLiteral("检测失败");
+                          : view.timedOut ? QCoreApplication::translate("ToolboxPage", "超时") : QCoreApplication::translate("ToolboxPage", "检测失败");
     QString label = QStringLiteral("%1 · %2").arg(view.address, result);
     if (stat.attempts > 1) {
         if (stat.successes > 0) {
@@ -2505,8 +2602,8 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     m_beaconLevel->setRange(1, 4);
     m_beaconLevel->setValue(4);
     m_beaconLevel->setSuffix(QCoreApplication::translate("ToolboxPage", " 级"));
-    form.add(QCoreApplication::translate("ToolboxPage", "现在已有"), makeNumberField(panel, m_beaconFrom, true, 64),
-             QCoreApplication::translate("ToolboxPage", "想搭到"), makeNumberField(panel, m_beaconLevel, true, 64));
+    form.add(QCoreApplication::translate("ToolboxPage", "当前等级"), makeNumberField(panel, m_beaconFrom, true, 64),
+             QCoreApplication::translate("ToolboxPage", "目标等级"), makeNumberField(panel, m_beaconLevel, true, 64));
 
     // 第二排：底座材质 + 同一座金字塔上放几颗（「矿物折算」「多信标共用底座」）。
     m_beaconMaterial = new QComboBox(panel);
@@ -2517,10 +2614,17 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     m_beaconCount->setObjectName(beaconCountSpinName());
     m_beaconCount->setRange(1, 9);
     m_beaconCount->setValue(1);
-    m_beaconCount->setSuffix(QCoreApplication::translate("ToolboxPage", " 颗"));
+    // 后缀分单复数：先按最大值摆上复数形式，下面 makeNumberField 量宽才量得到「9 beacons」。
+    const auto setBeaconSuffix = [this](int n) {
+        m_beaconCount->setSuffix(QCoreApplication::translate("ToolboxPage", " 颗", nullptr, n));
+    };
+    setBeaconSuffix(m_beaconCount->maximum());
+    QObject::connect(m_beaconCount, &QSpinBox::valueChanged, m_beaconCount, setBeaconSuffix);
     m_beaconCount->setToolTip(QCoreApplication::translate("ToolboxPage", "可共用底座，最多 9 颗。"));
+    QWidget *beaconCountField = makeNumberField(panel, m_beaconCount, true, 64);
+    setBeaconSuffix(m_beaconCount->value());
     form.add(QCoreApplication::translate("ToolboxPage", "底座方块"), m_beaconMaterial,
-             QCoreApplication::translate("ToolboxPage", "信标颗数"), makeNumberField(panel, m_beaconCount, true, 64));
+             QCoreApplication::translate("ToolboxPage", "信标颗数"), beaconCountField);
     layout->addLayout(form.grid);
 
     // 下半：左边结果，右边光柱配色（玻璃清单 + 光柱示意），整页在 900×620 下不出纵向滚动条。
@@ -2539,7 +2643,8 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     auto *beamHead = new QHBoxLayout;
     beamHead->setContentsMargins(0, 0, 0, 0);
     beamHead->setSpacing(4);
-    beamHead->addWidget(makePanelCaption(beamCard, QCoreApplication::translate("ToolboxPage", "光柱配色 · 从下往上")));
+    beamHead->addWidget(makePanelCaption(beamCard, QCoreApplication::translate("ToolboxPage", "光柱配色 "
+                                                                                              "· 自下而上")));
     beamHead->addStretch(1);
     beamCard->box()->addLayout(beamHead);
 
@@ -2547,15 +2652,14 @@ QWidget *ToolboxPage::buildBeaconPanel() {
     glassColor->setObjectName(QStringLiteral("beamGlassColor"));
     glassColor->setMinimumWidth(110);
     auto *glassAdd = makeGlyphButton(beamCard, QStringLiteral("beamGlassAdd"), Glyph::Plus,
-                                     QCoreApplication::translate("ToolboxPage", "把这一色玻璃加到最上面"), QCoreApplication::translate("ToolboxPage", "添加玻璃"), 32);
+                                     QCoreApplication::translate("ToolboxPage", "将所选玻璃添加到最上层"), QCoreApplication::translate("ToolboxPage", "添加玻璃"), 32);
     auto *glassList = new QListWidget(beamCard);
     glassList->setObjectName(QStringLiteral("beamGlassList"));
     glassList->setFrameShape(QFrame::NoFrame);
     glassList->setIconSize(QSize(14, 14));
-    glassList->setMinimumHeight(kBeamBodyHeight);
-    glassList->setMaximumHeight(kBeamBodyHeight);
     glassList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; }"
                                             "QListWidget::item { padding: 3px 6px; border-radius: 6px; }"));
+    AutoHeight::install(glassList, kBeamBodyHeight);  // 与旁边光柱预览同高起步
     // 上移 / 下移 / 删除：一组小图标钮，靠右挨着「添加」那一行。
     const QList<QPair<Glyph, QString>> actions{{Glyph::Up, QCoreApplication::translate("ToolboxPage", "上移")},
                                                {Glyph::Down, QCoreApplication::translate("ToolboxPage", "下移")},
@@ -2728,23 +2832,30 @@ QWidget *ToolboxPage::buildBrewingPanel() {
     m_brewingPotion->setObjectName(brewingPotionComboName());
     m_brewingForm = new QComboBox(panel);
     m_brewingForm->setObjectName(brewingFormComboName());
-    form.add(QCoreApplication::translate("ToolboxPage", "要做"), m_brewingPotion, QCoreApplication::translate("ToolboxPage", "形态"), m_brewingForm);
+    form.add(QCoreApplication::translate("ToolboxPage", "目标药水"), m_brewingPotion, QCoreApplication::translate("ToolboxPage", "形态"), m_brewingForm);
 
     m_brewingBottles = new QSpinBox(panel);
     m_brewingBottles->setObjectName(brewingBottlesSpinName());
     m_brewingBottles->setRange(1, 64);
     m_brewingBottles->setValue(1);
-    m_brewingBottles->setSuffix(QCoreApplication::translate("ToolboxPage", " 瓶"));
+    // 同上：量宽按复数（64 bottles），显示按当前值。
+    const auto setBottlesSuffix = [this](int n) {
+        m_brewingBottles->setSuffix(QCoreApplication::translate("ToolboxPage", " 瓶", nullptr, n));
+    };
+    setBottlesSuffix(m_brewingBottles->maximum());
+    QObject::connect(m_brewingBottles, &QSpinBox::valueChanged, m_brewingBottles, setBottlesSuffix);
     auto *version = new QComboBox(panel);
     version->setObjectName(brewingVersionComboName());
-    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), makeNumberField(panel, m_brewingBottles, true, 72),
+    QWidget *brewingBottlesField = makeNumberField(panel, m_brewingBottles, true, 72);
+    setBottlesSuffix(m_brewingBottles->value());
+    form.add(QCoreApplication::translate("ToolboxPage", "瓶数"), brewingBottlesField,
              QCoreApplication::translate("ToolboxPage", "目标版本"), version);
 
     m_brewingExtended = new QCheckBox(QCoreApplication::translate("ToolboxPage", "延时（红石）"), panel);
     m_brewingExtended->setObjectName(brewingExtendedName());
     m_brewingLevel2 = new QCheckBox(QCoreApplication::translate("ToolboxPage", "升一级（荧石）"), panel);
     m_brewingLevel2->setObjectName(brewingLevel2Name());
-    form.addRow(QCoreApplication::translate("ToolboxPage", "加料"), {m_brewingExtended, m_brewingLevel2})->setSpacing(24);
+    form.addRow(QCoreApplication::translate("ToolboxPage", "附加材料"), {m_brewingExtended, m_brewingLevel2})->setSpacing(24);
     layout->addLayout(form.grid);
 
     ResultBox result = makeResultBox(panel, QCoreApplication::translate("ToolboxPage", "结果"), brewingResultName());
@@ -2871,7 +2982,7 @@ QWidget *ToolboxPage::buildBannerPanel() {
     for (bool save : {true, false}) {
         auto *button = new QPushButton(save ? QCoreApplication::translate("ToolboxPage", "保存设计…") : QCoreApplication::translate("ToolboxPage", "载入设计…"), panel);
         button->setObjectName(save ? QStringLiteral("bannerSaveDesign") : QStringLiteral("bannerLoadDesign"));
-        button->setToolTip(save ? QCoreApplication::translate("ToolboxPage", "保存 / 导出这面旗的设计") : QCoreApplication::translate("ToolboxPage", "载入 / 导入一份旗帜设计"));
+        button->setToolTip(save ? QCoreApplication::translate("ToolboxPage", "保存 / 导出旗帜设计") : QCoreApplication::translate("ToolboxPage", "载入 / 导入旗帜设计"));
         button->setAutoDefault(false);
         Theme::markButton(button, Theme::ButtonKind::Ghost);
         versionLine->addWidget(button, 0, Qt::AlignTop);
@@ -2891,13 +3002,14 @@ QWidget *ToolboxPage::buildBannerPanel() {
     auto *layerHead = new QHBoxLayout;
     layerHead->setContentsMargins(0, 0, 0, 0);
     layerHead->setSpacing(2);
-    layerHead->addWidget(makePanelCaption(layerCard, QCoreApplication::translate("ToolboxPage", "图层（从下往上）")));
+    layerHead->addWidget(makePanelCaption(layerCard, QCoreApplication::translate("ToolboxPage", "图层（自下而上）")));
     layerHead->addStretch(1);
     m_bannerUp = makeGlyphButton(layerCard, bannerUpName(), Glyph::Up, QCoreApplication::translate("ToolboxPage", "上移"));
     m_bannerDown = makeGlyphButton(layerCard, bannerDownName(), Glyph::Down, QCoreApplication::translate("ToolboxPage", "下移"));
-    m_bannerRemove = makeGlyphButton(layerCard, bannerRemoveName(), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除这一层"));
+    m_bannerRemove = makeGlyphButton(layerCard, bannerRemoveName(), Glyph::Remove, QCoreApplication::translate("ToolboxPage", "删除此图层"));
     m_bannerUndo = makeGlyphButton(layerCard, bannerUndoName(), Glyph::Undo,
-                                   QCoreApplication::translate("ToolboxPage", "撤销：把列表退回上一步（最多留最近二十步）"));
+                                   QCoreApplication::translate("ToolboxPage", "撤销：列表回退一步（最多保留"
+                                                                              "最近二十步）"));
     for (QPushButton *button : {m_bannerUp, m_bannerDown, m_bannerRemove, m_bannerUndo}) layerHead->addWidget(button);
     layerCard->box()->addLayout(layerHead);
 
@@ -2908,7 +3020,7 @@ QWidget *ToolboxPage::buildBannerPanel() {
     m_bannerColor = new QComboBox(layerCard);
     m_bannerColor->setObjectName(bannerColorComboName());
     m_bannerColor->setMinimumWidth(96);
-    m_bannerAdd = new QPushButton(QCoreApplication::translate("ToolboxPage", "加一层"), layerCard);
+    m_bannerAdd = new QPushButton(QCoreApplication::translate("ToolboxPage", "添加一层"), layerCard);
     m_bannerAdd->setObjectName(bannerAddName());
     m_bannerAdd->setAutoDefault(false);
     Theme::markButton(m_bannerAdd, Theme::ButtonKind::Primary);
@@ -2941,9 +3053,9 @@ QWidget *ToolboxPage::buildBannerPanel() {
     m_bannerList->setDropIndicatorShown(true);
     m_bannerList->setFrameShape(QFrame::NoFrame);
     m_bannerList->setIconSize(QSize(14, 14));
-    m_bannerList->setFixedHeight(kBannerBodyHeight);
     m_bannerList->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; }"
                                                "QListWidget::item { padding: 4px 6px; border-radius: 6px; }"));
+    AutoHeight::install(m_bannerList, kBannerBodyHeight);
     bannerPreviewRow->addWidget(m_bannerList, 1);
     layerCard->box()->addLayout(bannerPreviewRow);
 
@@ -2973,7 +3085,7 @@ QWidget *ToolboxPage::buildBannerPanel() {
     ResultBox result = makeResultBox(panel, QCoreApplication::translate("ToolboxPage", "结果"), bannerResultName(), false);
     m_bannerResult = result.headline;
     m_bannerCopy = makeGlyphButton(result.card, QStringLiteral("toolboxBannerCopy"), Glyph::Copy,
-                                   QCoreApplication::translate("ToolboxPage", "把 /give 指令复制走（1.13–1.20.4 的写法）"),
+                                   QCoreApplication::translate("ToolboxPage", "复制 /give 指令（写法随目标版本变化）"),
                                    QCoreApplication::translate("ToolboxPage", "复制指令"));
     m_bannerCopy->setEnabled(false);
     result.head->addWidget(m_bannerCopy);
@@ -2982,7 +3094,7 @@ QWidget *ToolboxPage::buildBannerPanel() {
     result.details->hide();  // 细项改由下面三个分段框装，这一格不再显示
     {
         const struct { const char *objectName; QString title; } kTabs[] = {
-            {"bannerStepsBox", QCoreApplication::translate("ToolboxPage", "步骤")}, {"bannerMaterialsBox", QCoreApplication::translate("ToolboxPage", "材料")}, {"bannerCommandBox", QCoreApplication::translate("ToolboxPage", "指令")}};
+            {"bannerStepsBox", QCoreApplication::translate("ToolboxPage", "步骤")}, {"bannerMaterialsBox", QCoreApplication::translate("ToolboxPage", "材料", "banner materials tab")}, {"bannerCommandBox", QCoreApplication::translate("ToolboxPage", "指令")}};
         auto *segment = new QWidget(result.card);
         segment->setObjectName(QStringLiteral("bannerResultSegments"));
         auto *segmentLayout = new QHBoxLayout(segment);
@@ -2996,8 +3108,6 @@ QWidget *ToolboxPage::buildBannerPanel() {
             segmentLayout->addWidget(tab);
             tabs.append(tab);
             QPlainTextEdit *box = makeOutputBox(result.card, QString::fromLatin1(spec.objectName));
-            box->setMinimumHeight(60);
-            box->setMaximumHeight(QWIDGETSIZE_MAX);  // 高度跟着卡片，不钉三行
             box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
             if (qstrcmp(spec.objectName, "bannerCommandBox") != 0) box->setFont(QApplication::font());  // 步骤 / 材料是人话，不用等宽
             resultStack->addWidget(box);
@@ -3156,7 +3266,7 @@ void ToolboxPage::syncBannerList() {
         m_bannerUndo->setEnabled(!m_bannerUndoStack.isEmpty());
     }
     if (m_bannerAdd != nullptr) {
-        m_bannerAdd->setEnabled(m_bannerLayers.size() < 6);  // 原版最多叠 6 层，到上限「加一层」置灰
+        m_bannerAdd->setEnabled(m_bannerLayers.size() < 6);  // 原版最多叠 6 层，到上限「添加一层」置灰
     }
 }
 
@@ -3214,7 +3324,7 @@ void ToolboxPage::setBannerResult(const QString &text) {
             continue;
         }
         if (line.isEmpty()) continue;
-        if (line == QCoreApplication::translate("ToolboxPage", "一步一步：")) current = &steps;
+        if (line == QCoreApplication::translate("ToolboxPage", "步骤：")) current = &steps;
         else if (line == QCoreApplication::translate("ToolboxPage", "材料清单：")) current = &materials;
         else if (line.startsWith(QCoreApplication::translate("ToolboxPage", "指令（"))) current = &command;
         else if (line.startsWith(QCoreApplication::translate("ToolboxPage", "（")) && line.endsWith(QCoreApplication::translate("ToolboxPage", "）"))) notes << line;
@@ -3315,7 +3425,7 @@ QWidget *ToolboxPage::buildTrimPanel() {
     auto *form = new QGridLayout; form->setHorizontalSpacing(8); form->setVerticalSpacing(10);
     form->setColumnMinimumWidth(0, kFormLabelWidth - 24);
     const QStringList parts{tr("头盔"),tr("胸甲"),tr("护腿"),tr("靴子")};
-    const QStringList rows{tr("材质"),tr("纹饰"),tr("材料")};
+    const QStringList rows{tr("材质"),tr("纹饰"),tr("材料", "armor trim material")};
     const auto muted = [panel](const QString &text) {
         auto *label = makeMutedLabel(panel);
         label->setText(text);
@@ -3348,7 +3458,7 @@ QWidget *ToolboxPage::buildTrimPanel() {
     versionForm.addRow(tr("目标版本"), {trimVersion});
     left->addLayout(versionForm.grid);
     left->addLayout(form);
-    ResultBox result = makeResultBox(panel, tr("要准备"), trimResultName());
+    ResultBox result = makeResultBox(panel, tr("准备清单"), trimResultName());
     m_trimResult = result.headline;
     setReport(m_trimResult, QString());
     left->addWidget(result.card); left->addStretch(1);
@@ -3375,11 +3485,11 @@ QWidget *ToolboxPage::buildTrimPanel() {
     m_trimResourceStatus->setText(tr("未载入盔甲资源"));
     right->addWidget(m_trimResourceStatus);
     // 资源操作：三颗次要的小钮成一组靠右；「取消」只在读取 / 下载中出现。
-    auto *actions=new QHBoxLayout; actions->setContentsMargins(0,0,0,0); actions->setSpacing(2);
-    actions->addStretch(1);
+    auto *actions=new FlowLayout(2,2);  // 英文三颗排不下时折行
+    actions->alignRight();
     const QStringList titles{tr("读取本地"),tr("选择 JAR"),tr("下载资源"),tr("取消")};
-    const QStringList tips{tr("从本机已装的游戏里读取盔甲贴图"),tr("手动选一个客户端 JAR"),
-                           tr("联网下载这一版的盔甲资源"),tr("取消正在进行的读取 / 下载")};
+    const QStringList tips{tr("从本机已安装的游戏读取盔甲贴图"),tr("手动选择客户端 JAR"),
+                           tr("联网下载此版本的盔甲资源"),tr("取消正在进行的读取 / 下载")};
     for(int i=0;i<titles.size();++i) {
         auto *button=new QPushButton(titles[i],previewCard);
         button->setObjectName(QStringLiteral("trimResourceAction%1").arg(i)); button->setAutoDefault(false);
@@ -3465,7 +3575,7 @@ void ToolboxPage::setTrimCapeAvailable(bool available) {
         m_trimCape->setChecked(false);
     }
     m_trimCape->setEnabled(available);
-    m_trimCape->setToolTip(available ? QString() : tr("当前账号没有可用的披风。"));
+    m_trimCape->setToolTip(available ? QString() : tr("当前账号无可用披风。"));
 }
 
 bool ToolboxPage::trimShowCape() const {

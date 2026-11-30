@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "manage/ModpackImport.hpp"
+#include "manage/VersionManagerInternals.hpp"
 
 void runLoaderInstallTests() {
     section("V. 加载器安装（纯函数：地址 / 挑版本 / profile 检查 / 下标翻译）");
@@ -1584,8 +1585,8 @@ void runLoaderInstallTests() {
                 check(!ok, "V6i 它被判成失败（不是「什么都没发生」）");
                 check(dm.stats().failed == 1, "V6i 失败数记上了",
                       QString::number(dm.stats().failed));
-                check(failure.contains(QStringLiteral("gave up")),
-                      "V6i 失败原因说的是「等不到数据、放弃了」", failure);
+                check(failure == QStringLiteral("下载源 127.0.0.1 在 3 秒内未返回数据。"),
+                      "V6i 无数据超时失败原因包含节点和时长", failure);
                 check(!QFile::exists(destPath), "V6i 没有落下半个文件", destPath);
                 check(tookMs >= 2500 && tookMs < 25000,
                       "V6i 是「到点才判」那个时间（不是立刻失败，也不是等到 30 秒传输超时）",
@@ -2211,6 +2212,112 @@ void runLoaderInstallTests() {
                   !LoaderMeta::isUnsupportedGameVersionMetaReply(true, 404, QByteArrayLiteral("<html>404</html>")) &&
                   !LoaderMeta::isUnsupportedGameVersionMetaReply(true, 404, QByteArray()),
               "V9 500 / HTML 错误页 / 空正文不被误判为版本不支持");
+    }
+
+    // --- V10. 隔离工作区安全删除 / 共享库校验覆盖同步 / 过期回收 / 客户端 JAR 复制复用 ---
+    section("V10. 隔离工作区与共享库同步守卫");
+    {
+        using namespace VersionManagerInternals;
+        QTemporaryDir tempRoot;
+        check(tempRoot.isValid(), "V10 临时测试根目录创建成功");
+        if (tempRoot.isValid()) {
+            const QString workRoot = tempRoot.path() + QStringLiteral("/cache/loader-work");
+            QDir().mkpath(workRoot);
+            const QString validUuid = newInstanceId();
+            const QString validDir = workRoot + QLatin1Char('/') + validUuid;
+            const QString nonUuidDir = workRoot + QStringLiteral("/not-a-uuid");
+            const QString outsideDir = tempRoot.path() + QStringLiteral("/versions/26.3");
+            QDir().mkpath(validDir);
+            QDir().mkpath(nonUuidDir);
+            QDir().mkpath(outsideDir);
+            writeFileAt(validDir + QStringLiteral("/temp.txt"), QByteArray("work"));
+            writeFileAt(nonUuidDir + QStringLiteral("/keep.txt"), QByteArray("keep"));
+            writeFileAt(outsideDir + QStringLiteral("/26.3.jar"), QByteArray("vanilla"));
+
+            check(isUuidDirName(validUuid) && !isUuidDirName(QStringLiteral("26.3")) &&
+                      !isUuidDirName(QStringLiteral("../") + validUuid),
+                  "V10 UUID 目录名校验只放行无花括号的标准 UUID");
+            check(isSafeWorkDir(workRoot, validDir) && !isSafeWorkDir(workRoot, nonUuidDir) &&
+                      !isSafeWorkDir(workRoot, outsideDir),
+                  "V10 安全工作区校验拒绝非 UUID 与越界目录");
+            check(!removeWorkDirSafely(workRoot, nonUuidDir) && QDir(nonUuidDir).exists(),
+                  "V10 拒绝删除非 UUID 子目录");
+            check(!removeWorkDirSafely(workRoot, outsideDir) && QDir(outsideDir).exists(),
+                  "V10 拒绝删除工作区根之外的目录（已有 versions/26.3 不受影响）");
+            check(removeWorkDirSafely(workRoot, validDir) && !QDir(validDir).exists(),
+                  "V10 合法 UUID 工作区安全删除成功");
+
+            // 过期工作区回收：锁住的不删、未过期的不删、过期且未锁的 UUID 目录被删、非 UUID 不动
+            const QString lockedUuid = newInstanceId();
+            const QString staleUuid = newInstanceId();
+            const QString lockedDir = workRoot + QLatin1Char('/') + lockedUuid;
+            const QString staleDir = workRoot + QLatin1Char('/') + staleUuid;
+            QDir().mkpath(lockedDir);
+            QDir().mkpath(staleDir);
+            writeFileAt(lockedDir + QStringLiteral("/in-use.txt"), QByteArray("busy"));
+            writeFileAt(staleDir + QStringLiteral("/old.txt"), QByteArray("stale"));
+            QLockFile activeLock(workRoot + QLatin1Char('/') + lockedUuid + QStringLiteral(".lock"));
+            activeLock.setStaleLockTime(0);
+            check(activeLock.tryLock(), "V10 活跃工作区加锁成功");
+            check(cleanupStaleWorkDirs(workRoot, kStaleWorkDirMs) == 0 && QDir(staleDir).exists(),
+                  "V10 新建工作区未满 30 分钟不被回收");
+            const int cleaned = cleanupStaleWorkDirs(workRoot, 0);
+            check(cleaned == 1 && !QDir(staleDir).exists() && QDir(lockedDir).exists() &&
+                      QDir(nonUuidDir).exists(),
+                  "V10 过期回收只删除未加锁的旧 UUID 目录，保留加锁目录与非 UUID 目录",
+                  QString::number(cleaned));
+            activeLock.unlock();
+
+            // 共享 libraries/ 同步：缺文件补齐、坏文件（同大小不同内容 / 不同大小）覆盖、同内容跳过、不删无关文件
+            const QString workLibs = tempRoot.path() + QStringLiteral("/work-libs");
+            const QString sharedLibs = tempRoot.path() + QStringLiteral("/shared-libs");
+            writeFileAt(workLibs + QStringLiteral("/com/example/new.jar"), QByteArray("new-jar-bytes"));
+            writeFileAt(workLibs + QStringLiteral("/com/example/same.jar"), QByteArray("same-bytes"));
+            writeFileAt(workLibs + QStringLiteral("/com/example/fixed-size.jar"), QByteArray("good-1234"));
+            writeFileAt(workLibs + QStringLiteral("/com/example/fixed-diff-len.jar"), QByteArray("good-longer-body"));
+
+            writeFileAt(sharedLibs + QStringLiteral("/com/example/same.jar"), QByteArray("same-bytes"));
+            writeFileAt(sharedLibs + QStringLiteral("/com/example/fixed-size.jar"), QByteArray("bad!-1234"));
+            writeFileAt(sharedLibs + QStringLiteral("/com/example/fixed-diff-len.jar"), QByteArray("bad"));
+            writeFileAt(sharedLibs + QStringLiteral("/com/unrelated/keep.jar"), QByteArray("keep-me"));
+
+            check(syncLibrariesInto(workLibs, sharedLibs), "V10 同步工作区 libraries 到共享目录成功");
+            check(readBytesAt(sharedLibs + QStringLiteral("/com/example/new.jar")) == QByteArray("new-jar-bytes"),
+                  "V10 缺失的新库已复制到共享 libraries/");
+            check(readBytesAt(sharedLibs + QStringLiteral("/com/example/same.jar")) == QByteArray("same-bytes"),
+                  "V10 内容相同的库保持完好");
+            check(readBytesAt(sharedLibs + QStringLiteral("/com/example/fixed-size.jar")) == QByteArray("good-1234"),
+                  "V10 同大小但 SHA-1 不同的坏库被新产物原子覆盖");
+            check(readBytesAt(sharedLibs + QStringLiteral("/com/example/fixed-diff-len.jar")) == QByteArray("good-longer-body"),
+                  "V10 大小不同的坏库被新产物原子覆盖");
+            check(readBytesAt(sharedLibs + QStringLiteral("/com/unrelated/keep.jar")) == QByteArray("keep-me"),
+                  "V10 共享 libraries/ 中无关的已有文件绝不被删除");
+
+            // 客户端 JAR 复用：按 SHA-1 复制一份（不用硬链接）
+            const QString prevRoot = AppPaths::minecraftDir();
+            const QString mcRoot = tempRoot.path() + QStringLiteral("/mc-copy-test");
+            AppPaths::setMinecraftDir(mcRoot);
+            const QByteArray clientBody("real-client-jar-content-for-copy-test");
+            const QString sha1 = QString::fromLatin1(
+                QCryptographicHash::hash(clientBody, QCryptographicHash::Sha1).toHex());
+            const QString existingJar = mcRoot + QStringLiteral("/versions/ExistingPack/ExistingPack.jar");
+            const QString targetJar = mcRoot + QStringLiteral("/versions/NewPack/NewPack.jar");
+            writeFileAt(existingJar, clientBody);
+            QJsonObject vanillaObj;
+            vanillaObj[QStringLiteral("downloads")] = QJsonObject{
+                {QStringLiteral("client"),
+                 QJsonObject{{QStringLiteral("sha1"), sha1},
+                             {QStringLiteral("size"), clientBody.size()}}},
+            };
+            check(reuseLocalClientJarByCopy(vanillaObj, targetJar, {}),
+                  "V10 本机已有同 SHA-1 客户端 JAR 时成功复用");
+            check(readBytesAt(targetJar) == clientBody, "V10 复用后的客户端 JAR 内容一致");
+            // 验证不是硬链接：改写目标文件不得影响源文件
+            writeFileAt(targetJar, QByteArray("mutated-target"));
+            check(readBytesAt(existingJar) == clientBody,
+                  "V10 客户端 JAR 复用采用复制而非硬链接（修改副本不影响原文件）");
+            AppPaths::setMinecraftDir(prevRoot);
+        }
     }
 }
 

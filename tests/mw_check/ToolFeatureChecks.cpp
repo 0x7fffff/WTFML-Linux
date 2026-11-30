@@ -215,6 +215,69 @@ int runToolFeatureChecks() {
         "network executor follows reordered A-C-B queue, not original A-B-C order");
     expect(downloads.tasks()->snapshot(cancelled).state == Tasks::TaskState::Cancelled && !QFileInfo::exists(root.filePath(QStringLiteral("cancelled.bin"))),
         "cancelling waiting download never contacts server or creates target");
+    {
+        // #355：「可以开始」判据、占用者让位、继续插队首、取消、owner 销毁、64 项上限。
+        ActivityCenterController queue;
+        queue.tasks()->setHistoryPath(root.filePath(QStringLiteral("queue-history.json")));
+        QObject queueOwner;
+        QList<Tasks::TaskId> queueStarted;
+        bool blockedReady = false;
+        const QString lane = QStringLiteral("shared-downloader");
+        const auto job = [&](const QString &title, std::function<bool()> ready = {}) {
+            return queue.enqueue(Tasks::TaskKind::Download, title, {}, {}, lane, &queueOwner,
+                [&queueStarted](Tasks::TaskId id) { queueStarted.append(id); }, std::move(ready));
+        };
+        const auto settle = [&] { for (int i = 0; i < 20; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 5); };
+        const auto holder = job(QStringLiteral("holder"));
+        expect(pump([&] { return queueStarted.size() == 1; }) && queueStarted.value(0) == holder, "shared lane starts its first job");
+        const auto blocked = job(QStringLiteral("blocked"), [&blockedReady] { return blockedReady; });
+        const auto later = job(QStringLiteral("later"));
+        settle();
+        expect(queueStarted.size() == 1 && queue.laneHolder(lane) == holder && queue.queuedCount(lane) == 2,
+            "running lane holder keeps the rest of its lane queued");
+        queue.tasks()->succeed(holder);
+        expect(pump([&] { return queueStarted.size() == 2; }) && queueStarted.value(1) == later,
+            "a job that is not ready is skipped and the later ready job starts first");
+        queue.tasks()->succeed(later);
+        settle();
+        expect(queueStarted.size() == 2 && queue.isQueued(blocked), "a job that is not ready stays queued while the lane is free");
+        blockedReady = true;
+        expect(pump([&] { return queueStarted.size() == 3; }, 4000) && queueStarted.value(2) == blocked,
+            "a job that is not ready starts on the periodic recheck once it becomes ready");
+        int yields = 0;
+        queue.setYield(blocked, [&yields] { ++yields; return true; });
+        auto caps = queue.tasks()->snapshot(blocked).capabilities; caps.canPause = true;
+        queue.tasks()->setCapabilities(blocked, caps);
+        expect(queue.tasks()->pause(blocked), "lane holder can be paused");
+        settle();
+        expect(yields == 0 && queue.laneHolder(lane) == blocked, "paused holder does not yield while nobody waits");
+        const auto inserted = job(QStringLiteral("inserted"));
+        expect(pump([&] { return queueStarted.size() == 4; }) && queueStarted.value(3) == inserted && yields == 1,
+            "paused holder yields its lane when a job waits behind it");
+        expect(queue.tasks()->snapshot(blocked).state == Tasks::TaskState::Paused, "yielded holder stays paused");
+        const auto tail = job(QStringLiteral("tail"));
+        queue.tasks()->setRecovery(blocked, QStringLiteral("parked"), true);
+        expect(queue.queueRecovery(blocked, &queueOwner, [&queueStarted](Tasks::TaskId id) { queueStarted.append(id); }, lane, true),
+            "yielded holder requeues on resume");
+        expect(queue.tasks()->snapshot(blocked).state == Tasks::TaskState::Queued, "resumed holder shows as queued");
+        queue.tasks()->succeed(inserted);
+        expect(pump([&] { return queueStarted.size() == 5; }) && queueStarted.value(4) == blocked,
+            "resumed job goes to the front of its lane, ahead of jobs queued before it");
+        const auto cancelled = job(QStringLiteral("cancelled"));
+        expect(queue.tasks()->cancel(cancelled) && !queue.isQueued(cancelled) && queue.queuedCount(lane) == 1,
+            "cancelling a queued job removes it from the lane");
+        auto *shortOwner = new QObject;
+        const auto orphan = queue.enqueue(Tasks::TaskKind::Download, QStringLiteral("orphan"), {}, {}, lane, shortOwner,
+            [&queueStarted](Tasks::TaskId id) { queueStarted.append(id); });
+        delete shortOwner;
+        expect(queue.tasks()->snapshot(orphan).state == Tasks::TaskState::Cancelled, "owner destruction cancels its queued job");
+        int accepted = 0;
+        for (int i = 0; i < 80; ++i) if (job(QStringLiteral("fill")) != Tasks::invalidTaskId()) ++accepted;
+        expect(queue.queuedCount(lane) == 64 && accepted == 63 && job(QStringLiteral("over")) == Tasks::invalidTaskId(),
+            "queue refuses jobs beyond 64 waiting entries");
+        expect(queueStarted.size() == 5 && queue.laneHolder(lane) == blocked && tail != Tasks::invalidTaskId(),
+            "no queued job starts while the resumed holder runs");
+    }
     auto *shortLived = new ActivityCenterController;
     shortLived->tasks()->setHistoryPath(root.filePath(QStringLiteral("short-history.json")));
     DirectDownloadController survivor(shortLived, nullptr);
@@ -340,6 +403,42 @@ int runToolFeatureChecks() {
         if (copy != nullptr) copy->click();
         expect(QGuiApplication::clipboard()->text() == tp,
                "copy-tp puts the generated command back on the clipboard");
+    }
+    // ---- 坐标换算：生成 tp 命令时按目标维度换算（UI 问题 #133） ----
+    {
+        ToolboxPage tpPage;
+        tpPage.showTool(ToolboxPage::Tool::Coord);
+        tpPage.setDimensionChoices({QStringLiteral("主世界"), QStringLiteral("下界"),
+                                    QStringLiteral("末地")});
+        tpPage.setCoordinates(0, 80.5, 63.0, -76.5);
+        auto *targetCombo = tpPage.findChild<QComboBox *>(QStringLiteral("coordTpDimension"));
+        expect(targetCombo != nullptr && targetCombo->count() == 3
+                   && targetCombo->currentIndex() == 1,
+               "coord tool defaults the tp target to the converted dimension (overworld -> nether)");
+        int fromIndex = -1;
+        int toIndex = -1;
+        double gotX = 0.0;
+        double gotY = 0.0;
+        double gotZ = 0.0;
+        QObject::connect(&tpPage, &ToolboxPage::teleportCommandRequested, &tpPage,
+                         [&](int from, int to, double x, double y, double z) {
+                             fromIndex = from;
+                             toIndex = to;
+                             gotX = x;
+                             gotY = y;
+                             gotZ = z;
+                         });
+        auto *make = tpPage.findChild<QPushButton *>(QStringLiteral("coordMakeTp"));
+        if (make != nullptr) make->click();
+        expect(fromIndex == 0 && toIndex == 1 && gotX == 80.5 && gotY == 63.0 && gotZ == -76.5,
+               "make-tp hands over both dimensions and the unconverted coordinates");
+        if (targetCombo != nullptr) targetCombo->setCurrentIndex(2);
+        if (make != nullptr) make->click();
+        expect(fromIndex == 0 && toIndex == 2, "the target dimension picker reaches the command");
+        if (targetCombo != nullptr) targetCombo->setCurrentIndex(1);
+        tpPage.setCoordinates(1, 10.0, 64.0, -9.5);
+        expect(targetCombo != nullptr && targetCombo->currentIndex() == 0,
+               "changing the source dimension moves the tp target off the same dimension");
     }
     ToolboxPage equipmentPage;
     equipmentPage.showTool(ToolboxPage::Tool::Trim);

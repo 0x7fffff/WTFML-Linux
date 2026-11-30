@@ -981,6 +981,49 @@ return runVersionManagerFetchFail(app);
               "（解码侧只有一个开关，混搭编码无论取哪边都是错的）");
     }
 
+    section("C3b. IPv6（#138）：不替 JVM 关掉 IPv6，json 自己声明的那条照传");
+    // -----------------------------------------------------------------
+    // 曾经无条件加 -Djava.net.preferIPv4Stack=true：JVM 就完全不用 IPv6，DNS 里只有 AAAA
+    // 的服务器必然连不上。Java 默认 preferIPv6Addresses=false，双栈时本来就先试 IPv4，
+    // 那一条只砍掉了 IPv6。反过来，version.json 自己声明的 -Djava.net.prefer*（NeoForge
+    // 26.2 就写着 =system）要原样传，我们不加也不覆盖。
+    {
+        const auto countPrefer = [](const QStringList &list) {
+            int n = 0;
+            for (const QString &item : list) {
+                if (item.startsWith(QStringLiteral("-Djava.net.prefer"))) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+        for (const QString &v : versions) {
+            GlobalJavaSettings s;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), v, QStringLiteral("1"), jsons[v], s, true, 21);
+            check(countPrefer(args) == 0,
+                  QString("%1: 默认命令行里没有 -Djava.net.prefer*（不替 JVM 关 IPv6）").arg(v));
+        }
+
+        // 真数据：NeoForge 26.2 的 profile 原样写着 -Djava.net.preferIPv6Addresses=system
+        //（tests/meta/neoforge-26.2.0.88.json:18）。合并父版本之后它必须还在命令行上。
+        const QJsonObject neoforgeJson = loadJson(metaDir + "/neoforge-26.2.0.88.json");
+        const QJsonObject vanilla262 = loadJson(metaDir + "/26.2.json");
+        check(!neoforgeJson.isEmpty() && !vanilla262.isEmpty(),
+              "C3b 两份真数据都读到了（neoforge-26.2.0.88 + 26.2）");
+        if (!neoforgeJson.isEmpty() && !vanilla262.isEmpty()) {
+            const QJsonObject merged = VersionInheritance::merge(neoforgeJson, vanilla262);
+            GlobalJavaSettings s;
+            const QStringList args = launcher.generateJvmArguments(
+                QString(), QStringLiteral("neoforge-26.2.0.88"), QStringLiteral("1"), merged, s,
+                true, 25);
+            check(args.contains(QStringLiteral("-Djava.net.preferIPv6Addresses=system")),
+                  "★★ C3b version.json 声明的 -Djava.net.preferIPv6Addresses=system 原样保留");
+            check(!args.contains(QStringLiteral("-Djava.net.preferIPv4Stack=true")),
+                  "C3b 版本 json 声明了 preferIPv6Addresses 时也不再叠一条关 IPv6 的");
+        }
+    }
+
     section("C4. --gameDir / --assetsDir 是绝对路径（两个分支都要）");
     // -----------------------------------------------------------------
     // --gameDir / --assetsDir 是绝对路径，不依赖 cwd —— 所以这里既断言"是绝对的"，
@@ -1217,7 +1260,7 @@ return runVersionManagerFetchFail(app);
         };
 
         for (const bool offline : {true, false}) {
-            const QString branch = offline ? QStringLiteral("离线") : QStringLiteral("正版");
+            const QString branch = offline ? QStringLiteral("离线") : QStringLiteral("微软");
             GlobalJavaSettings s;
             const QStringList args = launcher.generateJvmArguments(
                 QStringLiteral("fake-token"), QStringLiteral("1.19"), QStringLiteral("1"),
@@ -1888,12 +1931,12 @@ runToolboxExtraTests();
 #endif
 
     // -----------------------------------------------------------------
-    // 正版登录那两格随构建配置走的常数，见上面 ZA 节。
-    // **纯函数**：一串地址进去、端口出来（不联网、不开监听；真绑端口那一半在 AuthManager
-    // 里，归 mw_check）。
+    // 微软登录：构建配置、刷新策略和设备代码流程（见上面 ZA–ZC 节）。
+    // 设备代码那一段在本机模拟服务端上跑：申请代码、轮询、失败分类、取消 —— 不联网，
+    // 也不打开浏览器（那是 MainWindow 那一侧的事）。
 
 #ifndef WTFML_CORE_BASELINE
-runOAuthEndpointTests();
+runMicrosoftLoginTests();
 #endif
 
 #ifndef WTFML_CORE_BASELINE

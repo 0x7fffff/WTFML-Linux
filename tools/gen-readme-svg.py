@@ -15,7 +15,8 @@ OUT = ROOT / "assets" / "readme"
 
 ACCENT, SECONDARY, ON_ACCENT = "#B7B3EE", "#A9ADBF", "#1C1B30"
 HEADINGS = {"features": ("Features", "功能"), "home": ("Home", "主页"),
-            "contributing": ("Contributing", "参与开发"), "license": ("License", "许可")}
+            "contributing": ("Contributing", "参与开发"), "contributors": ("Contributors", "贡献者"),
+            "license": ("License", "许可")}
 BUTTONS = {"en": "Download", "zh": "下载最新版"}
 # 下载箭头图标，按钮里左起 38 px
 ICON = "M48 17v15M41.5 26l6.5 6.5 6.5-6.5M38 35.5v2.5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2.5"

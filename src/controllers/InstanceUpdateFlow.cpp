@@ -15,6 +15,8 @@
 #include "InlineMessage.hpp"
 #include "LoadingState.hpp"
 #include "Theme.hpp"
+#include "controllers/DownloadQueueController.hpp"
+#include "controllers/ImportController.hpp"
 #include "controllers/InstanceTransferController.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "controllers/DownloadCompletionController.hpp"
@@ -29,6 +31,7 @@
 #include "operations/UpgradeHistory.hpp"
 #include "operations/OperationReport.hpp"
 #include "presets/PresetModInstaller.hpp"
+#include "controllers/UpgradeAssessment.hpp"
 #include "manage/FolderManager.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -39,6 +42,7 @@
 #include <QCompleter>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFileInfo>
@@ -46,6 +50,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLockFile>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -59,7 +64,8 @@
 
 namespace {
 struct Selection {
-    QString root, source, game, loader, loaderVersion, core, problem;
+    QString root, source, game, loader, loaderVersion, core, coreDir, coreBaseRoot, coreLockPath, problem;
+    std::unique_ptr<QLockFile> coreLock;
     bool preparing = false;
     bool executing = false;
     bool finished = false;
@@ -79,6 +85,30 @@ struct Selection {
     QString replacementReportId;
     QStringList replacementPreview;
     bool engineCancelled = false;
+
+    void clearStagedCore() {
+        const QString dir = coreDir;
+        const QString base = coreBaseRoot;
+        const QString lockPath = coreLockPath;
+        core.clear();
+        coreDir.clear();
+        coreBaseRoot.clear();
+        coreLockPath.clear();
+        if (!dir.isEmpty() && !base.isEmpty()) {
+            removeWorkDirSafely(base, dir);
+        }
+        if (coreLock) {
+            coreLock->unlock();
+            coreLock.reset();
+        }
+        if (!lockPath.isEmpty()) {
+            QFile::remove(lockPath);
+        }
+    }
+
+    ~Selection() {
+        clearStagedCore();
+    }
 };
 VersionManager::LoaderKind loaderKind(const QString &id) {
     if (id == QStringLiteral("forge")) return VersionManager::LoaderKind::Forge;
@@ -187,9 +217,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     modeRow->addWidget(new QLabel(QObject::tr("2. 更新方式"), selectors)); modeRow->addWidget(mode, 1); modeRow->addWidget(copyName, 1);
     modeRow->setContentsMargins(0, 0, 0, 0);
     auto *modePanel = new QWidget(page); modePanel->setLayout(modeRow);
-    auto *note = new QLabel(QObject::tr("兼容声明不是运行保证。未知项必须明确选择处理方式，不会自动禁用；"
-                                     "只有平台明确给出目标发行版的模组才提供「替换为平台适配版」，"
-                                     "必要前置会自动补齐，替换失败会整趟回滚。"), page);
+    auto *note = new QLabel(QObject::tr("兼容声明不是运行保证。未知项必须明确选择处理方式，"
+                                        "不会自动禁用；只有平台明确给出目标发行版的模组才提供「替换为"
+                                        "平台适配版」，必要前置会自动补齐，替换失败时整个更新流程回滚。"), page);
     note->setWordWrap(true);
     auto *status = new QLabel(page); status->setObjectName("instanceUpdateStatus"); status->setWordWrap(true);
     auto *start = new QPushButton(QObject::tr("开始更新"), page); start->setObjectName("instanceUpdateStart");
@@ -246,7 +276,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         Theme::follow(panel, paintPanel);
     }
     // 空的时候在面板正中写一句灰字，不留一块空框。
-    auto *stepsEmpty = new QLabel(QObject::tr("点击“开始更新”后在这里显示进度"), steps->viewport());
+    auto *stepsEmpty = new QLabel(QObject::tr("点击「开始更新」后在此处显示进度"), steps->viewport());
     stepsEmpty->setObjectName("instanceUpdateExecutionStepsEmpty");
     stepsEmpty->setForegroundRole(QPalette::PlaceholderText);
     stepsEmpty->setAlignment(Qt::AlignCenter);
@@ -293,11 +323,11 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (!requested) owner->m_downloadTaskLedger->setUserCancelInFlight(false);
             else state->prepCancelled = true;
             status->setText(requested ? QObject::tr("已请求取消核心准备，原实例未改变。")
-                : QObject::tr("当前安装阶段暂不能取消，请等待阶段结束。")); return false;
+                : QObject::tr("当前安装阶段暂时无法取消，请待该阶段结束。")); return false;
         }
         if (state->downloading) {
             if (state->modInstaller) state->modInstaller->cancel();
-            status->setText(QObject::tr("已请求取消下载适配模组；停下后整趟更新不会执行。"));
+            status->setText(QObject::tr("已请求取消下载适配模组；下载停止后更新流程将不再执行。"));
             return false;
         }
         if (state->executing) { status->setText(QObject::tr("正在提交文件，请等待完成。")); return false; }
@@ -418,11 +448,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     {
         auto *gate = new QTimer(dialog);
         gate->setInterval(300);
-        QObject::connect(gate, &QTimer::timeout, dialog, [dialog, upgradePage, tree] {
-            const bool reading = dialog->property("upgradeAssessmentReading").toBool();
-            const bool querying = dialog->property("upgradeAssessmentQuerying").toBool();
-            const bool noRows = tree->property("upgradeModCount").toInt() == 0;
-            upgradePage->setCheckPending(reading || querying || noRows);
+        QObject::connect(gate, &QTimer::timeout, dialog, [dialog, upgradePage] {
+            upgradePage->setCheckPending(UpgradeAssessment::checkPending(dialog));
         });
         gate->start();
     }
@@ -467,8 +494,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                          QList<UpgradeReport::Row> rows = UpgradeReport::fromAssessmentRows(raw);
                          if (rows.isEmpty()) {
                              UpgradeReport::Row pending;
-                             pending.name = QObject::tr("还没有检查结果");
-                             pending.detail = QObject::tr("选好目标版本后会自动检查；这一页只显示检查过的项。");
+                             pending.name = QObject::tr("暂无检查结果");
+                             pending.detail = QObject::tr("选择目标版本后自动检查；此页仅显示已检查的项目。");
                              pending.bucket = UpgradeReport::Bucket::Unknown;
                              pending.required = false;
                              rows.append(pending);
@@ -515,7 +542,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                          if (customLaunch
                              && !InlineMessage::question(
                                  owner->m_ui->overlay(),
-                                 QObject::tr("这个整合包带自定义启动配置"),
+                                 QObject::tr("此整合包含自定义启动配置"),
                                  QObject::tr("升级后，主类、JVM 参数或专用库可能与新版本不兼容，导致实例无法启动。\n\n建议先备份实例。确认继续？"),
                                  QObject::tr("仍要继续"), QObject::tr("取消"), false)) {
                              return;
@@ -566,21 +593,25 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         wizard->setRunning(state->preparing || state->executing);
         stopQuery->setEnabled(dialog->property("upgradeAssessmentQuerying").toBool());
         const int kept = dialog->upgradeKeptMods().size();
-        const int replaced = dialog->upgradeReplaceMods().size();
+        // 新增的那一行（#167 Fabric API）不是「替换」，也不在「模组数」里（见 setUpgradeModChecks）。
+        const QStringList replacing = dialog->upgradeReplaceMods();
+        const int replaced =
+            int(replacing.size()) - (replacing.contains(UpgradeAssessment::fabricApiRowKey()) ? 1 : 0);
         const int pending = dialog->upgradePendingModCount();
-        QString summaryText = QObject::tr("当前实例：%1\n目标：Minecraft %2 / %3 %4\n\n保留启用：%5　替换适配版：%6　禁用但保留文件：%7　待确认：%8\n\n%9\n\n存档跨版本后可能无法降级；执行前会检查磁盘空间。%11%10")
+        QString summaryText = QObject::tr("当前实例：%1\n目标：Minecraft %2 / %3 %4\n\n保留启用：%5　替换适配版：%6　禁用但保留文件：%7　待确认：%8\n\n%9\n\n存档跨版本后可能无法降级；执行前会检查磁盘空间。\n%11%10")
             .arg(state->source, state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion)
             .arg(kept).arg(replaced)
             .arg(qMax(0, tree->property("upgradeModCount").toInt() - kept - pending - replaced))
             .arg(pending)
             .arg(mode->currentData().toBool() ? QObject::tr("更新当前实例：完整快照并校验后替换，保留回滚。")
                 : QObject::tr("创建更新副本：%1，原实例保持不变。").arg(name))
-            .arg(!copyValid ? QObject::tr("\n副本名称无效或已经存在，请修改。") : !correctRoot ? QObject::tr("\n游戏目录已改变，请关闭向导重新进入。") : QString())
+            .arg(!copyValid ? QObject::tr("\n副本名称无效或已存在，请修改。") : !correctRoot ? QObject::tr("\n游戏目录已改变，请关闭向导后重新进入。") : QString())
             .arg(mode->currentData().toBool()
-                ? QObject::tr("更新当前实例：先创建并逐文件校验完整 ZIP 快照（约需 2 倍实例空间），原目录另行保留，可用「回滚上次更新」恢复。")
+                ? QObject::tr("更新当前实例：先创建并逐文件校验完整 ZIP 快照（约需 2 倍实例空间），原目录另行保留，可用「回滚上次更新…」恢复。")
                 : QObject::tr("创建独立副本并逐文件校验，约需一份实例空间；保留源实例，不重复创建 ZIP 快照。"));
         if (replaced > 0) {
-            summaryText += QObject::tr("\n\n将下载并替换 %1 个模组；必要前置失败或任一替换失败时整趟回滚，并写出原因报告。")
+            summaryText += QObject::tr("\n\n将下载并替换 %1 个模组；必要前置失败或任一替换失败时"
+                                       "整个更新流程回滚，并生成原因报告。")
                                .arg(replaced);
         }
         summary->setText(summaryText);
@@ -633,7 +664,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         }
         state->evaluated = true; state->game = selectedGame;
         state->loader = loader->currentData().toString(); state->loaderVersion = loaderVersion->currentData().toString();
-        state->core.clear();
+        state->clearStagedCore();
         state->problem.clear();
         dialog->setProperty("upgradeTargetLoader", state->loader);
         dialog->setProperty("upgradeTargetLoaderVersion", state->loaderVersion);
@@ -749,11 +780,12 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         const bool inPlace = mode->currentData().toBool();
         const QString name = copyName->text().trimmed();
         const auto completed = [owner, state, refreshEnabled, status](bool changed, const QString &problem) {
-            // 引擎一收尾就把下载暂存收掉：成功时它已经复制进候选目录，失败时更不该再占空间。
+            // 引擎一收尾就把下载暂存和核心暂存收掉：成功时已发布进目标实例，失败时更不该再占空间。
             if (!state->modStageDir.isEmpty()) {
                 removeTreeWithoutFollowingLinks(state->modStageDir);
                 state->modStageDir.clear();
             }
+            state->clearStagedCore();
             // 替换已经在候选目录里试过了，但事务在发布前失败：也写一份统一原因报告，
             // 说明是哪一步、哪个文件失败（引擎的 problem 已点名）。
             QString applyFailurePath;
@@ -798,7 +830,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             state->executing = false;
             state->finished = true; state->requiresReload = changed;
             state->problem = !problem.isEmpty() ? problem : changed ? QObject::tr("更新已完成。点击完成返回；实例设置将重新读取新版本。")
-                : QObject::tr("本次更新未执行或已取消，原实例没有发布新核心。");
+                : QObject::tr("本次更新未执行或已取消，未向原实例发布新核心。");
             if (!applyFailurePath.isEmpty()) {
                 state->problem += QObject::tr("\n\n替换失败原因报告：\n%1")
                                       .arg(QDir::toNativeSeparators(applyFailurePath));
@@ -848,8 +880,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 Tasks::TaskCapabilities caps;
                 caps.canCancel = false;
                 caps.cancelBlockedReason = QObject::tr(
-                    "文件事务已经开始：复制、校验和发布要保证副本/原目录是一整份，中途停下会留下半份；"
-                    "这一段不支持取消。");
+                    "文件事务已开始：复制、校验和发布须保证副本或原目录完整，中途停止会留下不完整的目录；"
+                    "此阶段不支持取消。");
                 owner->m_activityCenter->tasks()->setCapabilities(state->parent, caps);
                 owner->m_activityCenter->tasks()->setDetail(state->parent,
                     QObject::tr("正在执行文件事务…"));
@@ -857,12 +889,12 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (inPlace) {
                 owner->m_instanceTransferController->upgradeInPlace(
                     state->source, state->core, completed, keep, true, state->parent, parentSteps,
-                    settled, replacements);
+                    settled, replacements, state->coreDir);
             } else {
                 owner->m_instanceTransferController->upgradeToCopy(
                     state->source, name, state->core, completed, keep, true, state->parent,
                     parentSteps, settled, replacements,
-                    dialog->property("upgradeCopyRoots").toStringList());
+                    dialog->property("upgradeCopyRoots").toStringList(), state->coreDir);
             }
         };
         // 没有勾选任何适配替换：直接进文件事务。
@@ -870,7 +902,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (state->parent != 0) {
                 owner->m_activityCenter->tasks()->setStepState(
                     state->parent, 1, Tasks::TaskStepState::Done,
-                    QObject::tr("本次没有勾选替换，按保留/禁用处理。"));
+                    QObject::tr("本次未勾选替换，按保留/禁用处理。"));
             }
             status->setText(inPlace ? QObject::tr("正在执行完整快照更新，请等待事务结果…")
                                     : QObject::tr("正在复制更新副本并校验，请等待事务结果…"));
@@ -884,23 +916,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         const QString reportId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString stageDir = OperationReport::stagingDirectory(AppPaths::minecraftDir(), reportId);
         state->modStageDir = stageDir;
-        QList<Presets::ModReference> references;
+        // 新增的那一行（#167 Fabric API）排第一、锁定预览时那一版（见 replacementReferences）。
         QHash<QString, QVariantMap> selectedByProject;
-        for (const QString &file : replaceFiles) {
-            const QVariantMap info = replaceInfo.value(file).toMap();
-            const QString projectKey = info.value(QStringLiteral("projectKey")).toString();
-            if (projectKey.isEmpty() || info.value(QStringLiteral("platform")).toString().isEmpty()
-                || info.value(QStringLiteral("projectId")).toString().isEmpty()) {
-                completed(false, QObject::tr("「%1」的适配信息不完整，未开始替换。").arg(file));
-                return;
-            }
-            Presets::ModReference reference;
-            reference.platform = info.value(QStringLiteral("platform")).toString();
-            reference.projectId = info.value(QStringLiteral("projectId")).toString();
-            reference.name = info.value(QStringLiteral("title")).toString();
-            reference.required = true;
-            references.append(reference);
-            selectedByProject.insert(projectKey, info);
+        QString badFile;
+        const QList<Presets::ModReference> references = UpgradeAssessment::replacementReferences(
+            replaceFiles, replaceInfo, &selectedByProject, &badFile);
+        if (!badFile.isEmpty()) {
+            completed(false, QObject::tr("「%1」的适配信息不完整，未开始替换。").arg(badFile));
+            return;
         }
         if (state->parent != 0) {
             state->downloading = true;
@@ -1014,8 +1037,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                  refreshEnabled();
                              };
                              if (result.cancelled) {
-                                 failReplacement(QObject::tr("已取消下载适配模组；整趟更新未执行，"
-                                                             "源实例没有任何改动。"),
+                                 failReplacement(QObject::tr("已取消下载适配模组；整个更新流程未执行，"
+                                                             "源实例未作任何改动。"),
                                                  {}, true);
                                  return;
                              }
@@ -1025,7 +1048,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                      details.append(QObject::tr("必要前置或适配文件缺失/校验失败。"));
                                  }
                                  failReplacement(QObject::tr("模组适配下载或必要前置失败；"
-                                                             "整趟更新已回滚，源实例没有任何改动。"),
+                                                             "整个更新流程已回滚，源实例未作任何改动。"),
                                                  details);
                                  return;
                              }
@@ -1033,7 +1056,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              QFile audit(QDir(stageDir).filePath(
                                  QStringLiteral("wtfml.preset-mod-install.json")));
                              if (!audit.open(QIODevice::ReadOnly) || audit.size() > 8 * 1024 * 1024) {
-                                 failReplacement(QObject::tr("读不到适配模组的下载清单，整趟更新未执行。"),
+                                 failReplacement(QObject::tr("无法读取适配模组的下载清单，"
+                                                             "整个更新流程未执行。"),
                                                  {});
                                  return;
                              }
@@ -1104,14 +1128,15 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                              for (auto it = selectedByProject.cbegin(); it != selectedByProject.cend(); ++it) {
                                  if (!seenProjects.contains(it.key())) {
                                      failReplacement(
-                                         QObject::tr("没有从平台拿到「%1」的适配文件；整趟更新已回滚。")
+                                         QObject::tr("未从平台获取到「%1」的适配文件；整个更新流程已回滚。")
                                              .arg(it.value().value(QStringLiteral("title")).toString()),
-                                         {QObject::tr("项目 %1 没有可下载的适配文件").arg(it.key())});
+                                         {QObject::tr("项目 %1 无可下载的适配文件").arg(it.key())});
                                      return;
                                  }
                              }
                              if (replacements.isEmpty()) {
-                                 failReplacement(QObject::tr("适配下载完成但没有可用的文件；整趟更新未执行。"),
+                                 failReplacement(QObject::tr("适配下载已完成，但无可用文件；"
+                                                             "整个更新流程未执行。"),
                                                  {});
                                  return;
                              }
@@ -1124,8 +1149,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                            .arg(int(actualChanges.size() - preview.size()))
                                      : QString();
                              const QString question = QObject::tr(
-                                 "将要替换/新增以下 %1 个模组文件；嵌套 JAR 随父 JAR 一起替换。\n\n%2%3\n\n"
-                                 "替换失败或必要前置失败时整趟回滚，并写出原因报告。")
+                                 "将要替换/新增以下 %1 个模组文件；嵌套 JAR 随父 JAR 一起替换。"
+                                 "\n\n%2%3\n\n替换失败或必要前置失败时整个更新流程回滚，并生成原因报告。")
                                  .arg(int(replacements.size()))
                                  .arg(preview.join(QLatin1Char('\n')))
                                  .arg(extraFiles);
@@ -1134,8 +1159,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                                                           question,
                                                           QObject::tr("执行替换"),
                                                           QObject::tr("取消并回滚"), false)) {
-                                 failReplacement(QObject::tr("用户取消了替换；整趟更新未执行，"
-                                                             "源实例没有任何改动。"),
+                                 failReplacement(QObject::tr("用户取消了替换；整个更新流程未执行，"
+                                                             "源实例未作任何改动。"),
                                                  {}, true);
                                  return;
                              }
@@ -1160,10 +1185,21 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (state->preparing || state->executing || dialog->property("upgradeAssessmentReading").toBool()
                 || dialog->property("upgradeAssessmentQuerying").toBool() || dialog->upgradePendingModCount() != 0) return;
             state->finished = false; state->problem.clear();
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || owner->m_instanceTransferController->copying()
+            const auto notifyImportBlock = [owner] {
+                const QString reason = owner->m_importController->downloadBlockReason();
+                if (reason.isEmpty()) return false;
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"), reason);
+                return true;
+            };
+            if (notifyImportBlock()) return;
+            // 这一路开始后还要弹替换确认（见 execute），不能排进派发器：仍是拒绝。但暂停着的
+            // 下载任务先让位（#355），不该因为它挡住更新；正在下的照旧拒绝。
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
+                || owner->m_instanceTransferController->copying()
                 || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) {
-                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时不能更新"), QObject::tr("游戏目录已改变，或当前实例/下载/文件操作正在运行。请完成后重试。")); return;
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"), QObject::tr("游戏目录已改变，或当前实例/下载/文件操作正在运行。请完成后重试。")); return;
             }
             if (!mode->currentData().toBool()) {
                 const QString name = copyName->text().trimmed();
@@ -1177,7 +1213,8 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("请创建更新副本"),
                     QObject::tr("当前实例是共享的原版核心，不能直接替换。选择创建更新副本即可保留原版和用户文件。")); return;
             }
-            if (!state->core.isEmpty() && QFileInfo::exists(AppPaths::versionDir(state->core) + '/' + state->core + ".json")) {
+            if (!state->core.isEmpty() && !state->coreDir.isEmpty() &&
+                QFileInfo::exists(state->coreDir + QLatin1Char('/') + state->core + QStringLiteral(".json"))) {
                 beginParentTask();
                 owner->m_activityCenter->tasks()->setStepState(state->parent, 0,
                     Tasks::TaskStepState::Done);
@@ -1197,14 +1234,43 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             if (!state->loader.isEmpty() && !owner->m_installPage->pickInstallerJava(state->game,
                 VersionManager::loaderIndexForKind(loaderKind(state->loader)), &installerJava)) return;
             if (!InlineMessage::question(owner->m_ui->overlay(), QObject::tr("确认实例更新"),
-                    QObject::tr("更新到 Minecraft %1 / %2 %3。\n\n有目标发行版的模组可替换为适配版（缺的前置会自动补齐），其余按保留或禁用处理；无法确认的需先选处理方式。\n替换失败或前置失败会整趟回滚，并写出报告。\n存档跨版本后可能无法降级；请勿同时运行实例。")
+                    QObject::tr("更新到 Minecraft %1 / %2 %3。\n\n"
+                                "有目标发行版的模组可替换为适配版（缺的前置会自动补齐），"
+                                "其余按保留或禁用处理；无法确认的需先选处理方式。\n"
+                                "替换失败或前置失败时整个更新流程回滚，并生成报告。\n"
+                                "存档跨版本后可能无法降级；请勿同时运行实例。")
                         .arg(state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion),
                     QObject::tr("准备并继续"), QObject::tr("取消"), false)) return;
             // Confirmation runs a nested event loop: recheck ownership before any write.
-            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight
+            if (notifyImportBlock()) return;
+            if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
+            if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()
                 || owner->m_instanceTransferController->copying() || owner->installingVersionIds().contains(state->source)
                 || owner->m_launcherManager->isVersionRunning(state->source)) return;
-            state->core = QStringLiteral("wtfml-update-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            state->clearStagedCore();
+            const QString coreBaseRoot = AppPaths::upgradeCoreStagingRootDir();
+            const QFileInfo coreBaseInfo(coreBaseRoot);
+            if (coreBaseInfo.isSymLink() || coreBaseInfo.isJunction() || !QDir().mkpath(coreBaseRoot)) {
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"),
+                    QObject::tr("无法创建升级核心暂存目录：%1").arg(QDir::toNativeSeparators(coreBaseRoot)));
+                return;
+            }
+            const QString stageUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            const QString stageDir = coreBaseRoot + QLatin1Char('/') + stageUuid;
+            const QString lockPath = coreBaseRoot + QLatin1Char('/') + stageUuid + QStringLiteral(".lock");
+            auto stageLock = std::make_unique<QLockFile>(lockPath);
+            stageLock->setStaleLockTime(0);
+            if (!stageLock->tryLock() || !QDir().mkpath(stageDir)) {
+                stageLock->unlock();
+                InlineMessage::warning(owner->m_ui->overlay(), QObject::tr("暂时无法更新"),
+                    QObject::tr("无法初始化升级核心暂存目录：%1").arg(QDir::toNativeSeparators(stageDir)));
+                return;
+            }
+            state->core = stageUuid;
+            state->coreDir = stageDir;
+            state->coreBaseRoot = coreBaseRoot;
+            state->coreLockPath = lockPath;
+            state->coreLock = std::move(stageLock);
             state->prepCancelled = false;
             // 父任务必须在 `setDownloadUiBusy(true)` **之前**建好：那一下会调
             // `DownloadTaskLedgerController::begin()`，它按父任务决定核心准备是挂在这一步底下
@@ -1256,12 +1322,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         }
                     };
                     if (!guard) {
+                        state->clearStagedCore();
                         failParent(cancelled, problem);
                         return;
                     }
                     if (selectors) selectors->setEnabled(true);
                     if (!ok || AppPaths::minecraftDir() != state->root) {
-                        if (!ok) state->core.clear();
+                        state->clearStagedCore();
                         state->finished = true;
                         state->problem = ok ? QObject::tr("游戏目录已改变，未继续更新。")
                             : cancelled ? QObject::tr("已取消准备核心，原实例没有改变。")
@@ -1288,9 +1355,14 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             QTimer::singleShot(900000, vm, [vm, core] {
                 if (vm->property("instanceUpdatePreparedId").toString() == core) vm->cancelActiveDownload();
             });
-            if (state->loader.isEmpty()) vm->installNamedVanilla(state->core, state->game);
-            else vm->installNamedLoader(state->core, state->game, loaderKind(state->loader), state->loaderVersion, installerJava);
+            if (state->loader.isEmpty()) vm->prepareStagedVanillaCore(state->core, state->coreDir, state->game);
+            else vm->prepareStagedLoaderCore(state->core, state->coreDir, state->game, loaderKind(state->loader), state->loaderVersion, installerJava);
         });
+    QObject::connect(dialog, &QObject::destroyed, owner, [state] {
+        if (!state->preparing && !state->executing) {
+            state->clearStagedCore();
+        }
+    });
     populate();
 }
 
