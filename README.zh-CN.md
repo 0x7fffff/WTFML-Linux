@@ -91,16 +91,7 @@
 
 ## <img src="assets/readme/h-contributors.svg" alt="贡献者" height="40">
 
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><a href="https://github.com/mydosu"><img src="https://github.com/mydosu.png?size=160" width="80" alt="mydosu"><br><sub><b>mydosu</b></sub></a></td>
-    <td align="center"><a href="https://github.com/0x7fffff"><img src="https://github.com/0x7fffff.png?size=160" width="80" alt="0x7fffff"><br><sub><b>0x7fffff</b></sub></a></td>
-    <td align="center"><a href="https://github.com/LoserKugua"><img src="https://github.com/LoserKugua.png?size=160" width="80" alt="LoserKugua"><br><sub><b>LoserKugua</b></sub></a></td>
-    <td align="center"><a href="https://github.com/awa108"><img src="https://github.com/awa108.png?size=160" width="80" alt="awa108"><br><sub><b>awa108</b></sub></a></td>
-  </tr>
-</table>
-</div>
+<a href="https://github.com/wtfml/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=wtfml/WTFML" alt="贡献者"></a>
 
 ## <img src="assets/readme/h-license.svg" alt="许可" height="40">
 
