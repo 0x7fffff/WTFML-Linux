@@ -32,8 +32,27 @@ AgentToolEngine *AgentCompositeToolEngine::findEngine(const QString &internalNam
 void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
     m_sink = std::move(sink);
     for (AgentToolEngine *engine : m_engines) {
-        engine->setCompletionSink([this](const Agent::ToolCall &call,
-                                         AgentToolResult result) {
+        engine->setCompletionSink([this, engine](const Agent::ToolCall &call,
+                                                 AgentToolResult result) {
+            // 异步工具也能在结果里要一次审批（`play.install` 先查在线列表再弹卡就是这一种）。
+            // 这一段与 `invoke()` 里那一趟同义：Auto-safe 授权内替用户点「允许」，范围外交回
+            // UI，并记住这一发是哪个引擎在处理。
+            if (result.status == AgentToolResult::Status::ApprovalRequired) {
+                result = applyAutoSafe(call, result, engine);
+                if (result.status == AgentToolResult::Status::ApprovalRequired) {
+                    const QString approvalId =
+                        result.approval.value(QStringLiteral("approvalId")).toString();
+                    if (!approvalId.isEmpty()) {
+                        m_approvalOwner.insert(approvalId, engine);
+                        m_approvalCalls.insert(approvalId, call);
+                    }
+                    if (m_sink) m_sink(call, result);
+                    return;
+                }
+                // 放行之后又是一发异步（`resolveApproval()` 回 Pending）：结果还会从 sink
+                // 回来，这一发不往 UI 交。
+                if (result.status == AgentToolResult::Status::Pending) return;
+            }
             observeResult(call, &result);
             if (m_workflow != nullptr) m_workflow->recordResult(call, result);
             if (m_sink) m_sink(call, result);

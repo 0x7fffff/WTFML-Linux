@@ -19,6 +19,7 @@
 
 #include "agent/AgentPlayHost.hpp"
 
+#include "download/FabricApi.hpp"
 #include "download/ResourceCatalog.hpp"
 #include "manage/VersionManager.hpp"
 
@@ -27,6 +28,9 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
+#include <optional>
 
 class MainWindow;
 class PlayAfterInstall;
@@ -52,7 +56,8 @@ public:
     bool modpackVersions(const QString &source, const QString &projectId,
                          const QString &minecraftVersion, const VersionListCompletion &done,
                          QString *problem) override;
-    bool validateInstall(const QJsonObject &args, QJsonObject *out) override;
+    bool validateInstall(const QJsonObject &args, const InstallValidationCompletion &done,
+                         QString *problem) override;
     bool install(const QJsonObject &args, const InstallCompletion &done,
                  QString *problem) override;
 
@@ -69,6 +74,9 @@ private:
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QString modpackTitle;
         ResourceCatalog::VersionEntry modpack;  ///< 含下载地址，只在本层用
+        /// 跟这一趟一起下的 Fabric API 默认版（安装页那颗「安装」的默认一致，见 #167）。
+        /// 有值 = 审批卡多一行、`InstallRequest::fabricApi` 填它；查不到 / 列表为空时留空。
+        std::optional<ResourceCatalog::VersionEntry> fabricApi;
         QString downloadSize;
     };
 
@@ -79,6 +87,13 @@ private:
     QList<AgentPlayGameVersion> gameVersionList(const QString &filter, const QString &query) const;
     /// 异步交付：一律排到下一轮，别在工具调用栈里回调。
     void deliverLater(const InstallCompletion &done, const QJsonObject &result);
+    void deliverValidation(const InstallValidationCompletion &done, bool ok, const QJsonObject &rows);
+    using FabricApiVersionsCompletion =
+        std::function<void(const QList<ResourceCatalog::VersionEntry> &versions)>;
+    /// 查一次某个游戏版本的 Fabric API 版本列表（与安装页同一个请求、同一个来源）。
+    /// 缓存里有就直接回；没有就发一发 `ResourceStore::fetchVersions()`，结果走 `done`
+    /// （失败或空表都给空表 —— 与安装页「列表没回来就不带」一致）。
+    void requestFabricApiVersions(const QString &gameVersion, const FabricApiVersionsCompletion &done);
 
     MainWindow *m_owner = nullptr;
     PlayAfterInstall *m_afterInstall = nullptr;
@@ -87,4 +102,7 @@ private:
     QHash<QString, QString> m_modpackTitles;
     /// `(minecraftVersion|loader)` → 上次 `play.loaderVersions` 的结果（`play.install` 拿它校版本号）。
     QHash<QString, QStringList> m_loaderVersionsCache;
+    /// `minecraftVersion` → 查到的 Fabric API 版本列表（查过就记，空了也记：同一次会话里
+    /// 不为了「列表是空的」反复发请求）。
+    QHash<QString, QList<ResourceCatalog::VersionEntry>> m_fabricApiVersions;
 };

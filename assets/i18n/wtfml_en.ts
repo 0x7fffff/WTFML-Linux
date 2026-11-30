@@ -3422,6 +3422,10 @@ Location: %4
             <translation>Missing minecraftVersion or unknown loader.</translation>
         </message>
         <message>
+            <source>加载器版本列表获取失败。</source>
+            <translation>Couldn't fetch the loader version list.</translation>
+        </message>
+        <message>
             <source>认不出来源「%1」。</source>
             <translation>Unknown source "%1".</translation>
         </message>
@@ -3623,6 +3627,14 @@ Location: %4
         <message>
             <source>安装参数不合法。</source>
             <translation>Invalid install arguments.</translation>
+        </message>
+        <message>
+            <source>安装校验没有开始。</source>
+            <translation>The install check didn't start.</translation>
+        </message>
+        <message>
+            <source>正在核对安装参数…</source>
+            <translation>Checking the install settings…</translation>
         </message>
         <message>
             <source>安装「%1」并启动。</source>

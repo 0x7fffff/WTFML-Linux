@@ -369,7 +369,12 @@ AgentToolResult AgentPlayToolEngine::handleLoaderVersions(const Agent::ToolCall 
     QString problem;
     const bool started = m_host->loaderVersions(
         minecraftVersion, loader,
-        [this, call](const QStringList &versions, const QList<bool> &stable) {
+        [this, call](const QStringList &versions, const QList<bool> &stable, const QString &error) {
+            if (!error.isEmpty()) {
+                // 没查到 ≠ 一个都没有：按工具失败回模型，别回一张空表让它读成「没有版本」。
+                deliver(call, errorResult(Agent::ErrorKind::ToolError, error));
+                return;
+            }
             const int count = qMin(versions.size(), kMaxLoaderVersions);
             QJsonArray versionsJson;
             QJsonArray stableJson;
@@ -499,16 +504,41 @@ AgentToolResult AgentPlayToolEngine::handleModpackVersions(const Agent::ToolCall
 }
 
 AgentToolResult AgentPlayToolEngine::handleInstall(const Agent::ToolCall &call) {
-    // 先同步校验：不合格直接回错误，不弹审批卡（方案 P11）。
-    QJsonObject rows;
-    if (!m_host->validateInstall(call.arguments, &rows)) {
-        const QString message = rows.value(QStringLiteral("error")).toString();
-        AgentToolResult result = errorResult(
-            Agent::ErrorKind::ToolError,
-            message.isEmpty() ? QCoreApplication::translate("AgentPlayToolEngine", "安装参数不合法。") : message);
-        result.data = rows;
-        return result;
+    // 先校验：不合格直接报错、不弹审批卡（方案 P11）。校验本身可能是异步的（装 Fabric 时
+    // 要先查一次 Fabric API 的版本列表），所以结果一律经 sink 交回。
+    m_async.insert(call.id, call);
+    QString problem;
+    const bool started = m_host->validateInstall(
+        call.arguments,
+        [this, call](bool ok, const QJsonObject &rows) {
+            if (!ok) {
+                const QString message = rows.value(QStringLiteral("error")).toString();
+                AgentToolResult result = errorResult(
+                    Agent::ErrorKind::ToolError,
+                    message.isEmpty()
+                        ? QCoreApplication::translate("AgentPlayToolEngine", "安装参数不合法。")
+                        : message);
+                result.data = rows;
+                deliver(call, result);
+                return;
+            }
+            deliver(call, approvalResult(call, rows));
+        },
+        &problem);
+    if (!started) {
+        m_async.remove(call.id);
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty() ? QCoreApplication::translate("AgentPlayToolEngine", "安装校验没有开始。")
+                                             : problem);
     }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Pending;
+    result.summary = QCoreApplication::translate("AgentPlayToolEngine", "正在核对安装参数…");
+    return result;
+}
+
+AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
+                                                    const QJsonObject &rows) {
     PendingInstall pending;
     pending.call = call;
     pending.arguments = call.arguments;
@@ -519,8 +549,8 @@ AgentToolResult AgentPlayToolEngine::handleInstall(const Agent::ToolCall &call) 
     // 审批卡的行来自 validateInstall；没有的行不写（方案 §6.2）。
     QString preview;
     const QStringList rowKeys{QStringLiteral("gameVersion"), QStringLiteral("loader"),
-                              QStringLiteral("modpack"), QStringLiteral("source"),
-                              QStringLiteral("downloadSize")};
+                              QStringLiteral("fabricApi"), QStringLiteral("modpack"),
+                              QStringLiteral("source"), QStringLiteral("downloadSize")};
     for (const QString &key : rowKeys) {
         const QString value = rows.value(key).toString();
         if (!value.isEmpty()) preview += value + QLatin1Char('\n');

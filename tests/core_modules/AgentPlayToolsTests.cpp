@@ -80,13 +80,17 @@ public:
         Q_UNUSED(problem);
         lastLoader = loader;
         lastMc = minecraftVersion;
+        if (!loaderError.isEmpty()) {
+            done({}, {}, loaderError);
+            return true;
+        }
         QStringList versions;
         QList<bool> stable;
         for (int i = 0; i < 50; ++i) {
             versions.append(QStringLiteral("0.15.%1").arg(i));
             stable.append(i == 0);
         }
-        done(versions, stable);
+        done(versions, stable, QString());
         return true;
     }
 
@@ -150,30 +154,39 @@ public:
         return true;
     }
 
-    bool validateInstall(const QJsonObject &args, QJsonObject *out) override {
+    bool validateInstall(const QJsonObject &args, const InstallValidationCompletion &done,
+                         QString *problem) override {
+        Q_UNUSED(problem);
         validateCalled = true;
         const QString name = args.value(QStringLiteral("instanceName")).toString();
         if (name == QStringLiteral("bad/name") || name.isEmpty()) {
-            *out = QJsonObject{{QStringLiteral("error"), QStringLiteral("实例名称不合法。")},
-                               {QStringLiteral("suggestedName"), QStringLiteral("新实例")}};
-            return false;
+            done(false, QJsonObject{{QStringLiteral("error"), QStringLiteral("实例名称不合法。")},
+                                    {QStringLiteral("suggestedName"), QStringLiteral("新实例")}});
+            return true;
         }
         if (name == QStringLiteral("已存在")) {
-            *out = QJsonObject{{QStringLiteral("error"), QStringLiteral("已有同名实例。")},
-                               {QStringLiteral("suggestedName"), QStringLiteral("已存在-2")}};
-            return false;
+            done(false, QJsonObject{{QStringLiteral("error"), QStringLiteral("已有同名实例。")},
+                                    {QStringLiteral("suggestedName"), QStringLiteral("已存在-2")}});
+            return true;
         }
-        *out = QJsonObject{{QStringLiteral("instanceName"), name},
-                           {QStringLiteral("gameVersion"), QStringLiteral("1.20.1")},
-                           {QStringLiteral("modpack"), QStringLiteral("Create")},
-                           {QStringLiteral("source"), QStringLiteral("Modrinth")},
-                           {QStringLiteral("downloadSize"), QStringLiteral("12.3 MB")}};
+        QJsonObject rows{{QStringLiteral("instanceName"), name},
+                         {QStringLiteral("gameVersion"), QStringLiteral("1.20.1")},
+                         {QStringLiteral("modpack"), QStringLiteral("Create")},
+                         {QStringLiteral("source"), QStringLiteral("Modrinth")},
+                         {QStringLiteral("downloadSize"), QStringLiteral("12.3 MB")}};
+        if (withFabricApi) {
+            rows.insert(QStringLiteral("fabricApi"), QStringLiteral("Fabric API 0.119.3"));
+            rows.insert(QStringLiteral("loader"), QStringLiteral("fabric latest"));
+        }
+        done(true, rows);
         return true;
     }
 
     int rowCount = 3;
     bool validateCalled = false;
     bool installCalled = false;
+    bool withFabricApi = false;
+    QString loaderError;
     int lastLimit = 0;
     QString lastLaunchId;
     QString lastQuery;
@@ -323,6 +336,20 @@ void runAgentPlayToolsTests() {
               delivered.constLast().data.value(QStringLiteral("truncated")).toBool(),
           "启动游戏：加载器版本最多 40 条");
 
+    // 宿主回错误：按工具失败交回，不回一张空表（模型分不清「没有」和「没查到」）。
+    delivered.clear();
+    host.loaderError = QStringLiteral("加载器版本列表获取失败。");
+    engine.invoke(callFor(QStringLiteral("play.loaderVersions"),
+                          QJsonObject{{QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+                                      {QStringLiteral("loader"), QStringLiteral("fabric")}}));
+    check(delivered.size() == 1 &&
+              delivered.constLast().status == AgentToolResult::Status::Error &&
+              delivered.constLast().summary == QStringLiteral("加载器版本列表获取失败。") &&
+              delivered.constLast().data.value(QStringLiteral("versions")).toArray().isEmpty(),
+          "★ 启动游戏：宿主回错误时 play.loaderVersions 算失败，不回空表",
+          delivered.isEmpty() ? QString() : delivered.constLast().summary);
+    host.loaderError.clear();
+
     delivered.clear();
     engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
                           QJsonObject{{QStringLiteral("query"), QStringLiteral("create")},
@@ -352,14 +379,21 @@ void runAgentPlayToolsTests() {
                                       QStringLiteral("versionNumber")}),
           "启动游戏：版本行只有白名单字段", versionKeys.join(QLatin1Char(',')));
 
-    // play.install：校验失败直接报错、不弹审批（P11）。
+    // play.install：校验失败直接报错、不弹审批（P11）。校验的结果一律经 sink 交回
+    // （装 Fabric 时那一发要联网，所以 `invoke()` 只能先回 Pending）。
     host.validateCalled = false;
-    const AgentToolResult invalid = engine.invoke(
+    delivered.clear();
+    const AgentToolResult invalidCall = engine.invoke(
         callFor(QStringLiteral("play.install"),
                 QJsonObject{{QStringLiteral("kind"), QStringLiteral("vanilla")},
                             {QStringLiteral("instanceName"), QStringLiteral("已存在")},
                             {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")}}));
-    check(invalid.status == AgentToolResult::Status::Error, "启动游戏：重名直接报错");
+    check(invalidCall.status == AgentToolResult::Status::Pending,
+          "启动游戏：安装先等校验，" + invalidCall.summary);
+    check(delivered.size() == 1 &&
+              delivered.constLast().status == AgentToolResult::Status::Error,
+          "启动游戏：重名直接报错");
+    const AgentToolResult invalid = delivered.constLast();
     check(host.validateCalled && !host.installCalled, "启动游戏：校验失败不调宿主安装");
     check(invalid.data.value(QStringLiteral("suggestedName")).toString() ==
               QStringLiteral("已存在-2"),
@@ -375,10 +409,15 @@ void runAgentPlayToolsTests() {
                      {QStringLiteral("projectId"), QStringLiteral("proj0")},
                      {QStringLiteral("versionId"), QStringLiteral("ver0")}}},
     };
-    const AgentToolResult approval =
+    delivered.clear();
+    const AgentToolResult approvalCall =
         engine.invoke(callFor(QStringLiteral("play.install"), installArgs));
-    check(approval.status == AgentToolResult::Status::ApprovalRequired,
-          "启动游戏：有效参数弹审批", approval.summary);
+    check(approvalCall.status == AgentToolResult::Status::Pending,
+          "启动游戏：审批卡也经 sink 交回");
+    check(delivered.size() == 1 &&
+              delivered.constLast().status == AgentToolResult::Status::ApprovalRequired,
+          "启动游戏：有效参数弹审批");
+    const AgentToolResult approval = delivered.constLast();
     check(approval.approval.value(QStringLiteral("approveText")).toString() ==
                   QStringLiteral("安装并启动") &&
               approval.approval.value(QStringLiteral("denyText")).toString() ==
@@ -406,10 +445,11 @@ void runAgentPlayToolsTests() {
 
     // 批准：宿主收到的参数逐字相同，结果照表回来。
     delivered.clear();
-    const AgentToolResult second =
-        engine.invoke(callFor(QStringLiteral("play.install"), installArgs));
-    const QString secondId = second.approval.value(QStringLiteral("approvalId")).toString();
+    engine.invoke(callFor(QStringLiteral("play.install"), installArgs));
+    const QString secondId =
+        delivered.constLast().approval.value(QStringLiteral("approvalId")).toString();
     check(!secondId.isEmpty(), "启动游戏：第二次审批请求");
+    delivered.clear();  // 这一发只看批准之后的那个结果
     const AgentToolResult approved = engine.resolveApproval(secondId, true);
     check(host.installCalled, "启动游戏：批准后调宿主安装");
     check(host.lastInstall == installArgs, "启动游戏：宿主收到的参数逐字相同");
@@ -420,6 +460,48 @@ void runAgentPlayToolsTests() {
               QStringLiteral("task-1"),
           "启动游戏：结果带 taskId");
     check(!hasUrl(delivered.constLast().data), "启动游戏：安装结果不含地址");
+
+    // 装 Fabric：审批卡多一行 Fabric API（宿主查回来的默认版，与安装页那颗「安装」一致），
+    // 列表没回来时那一行不写、照样装。
+    host.withFabricApi = true;
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.install"),
+                          QJsonObject{{QStringLiteral("kind"), QStringLiteral("loader")},
+                                      {QStringLiteral("instanceName"), QStringLiteral("Fabric 实例")},
+                                      {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+                                      {QStringLiteral("loader"),
+                                       QJsonObject{{QStringLiteral("type"), QStringLiteral("fabric")},
+                                                   {QStringLiteral("version"), QStringLiteral("latest")}}}}));
+    const AgentToolResult fabricCard = delivered.constLast();
+    check(fabricCard.status == AgentToolResult::Status::ApprovalRequired &&
+              fabricCard.approval.value(QStringLiteral("rows"))
+                      .toObject()
+                      .value(QStringLiteral("fabricApi"))
+                      .toString() == QStringLiteral("Fabric API 0.119.3") &&
+              fabricCard.approval.value(QStringLiteral("preview"))
+                  .toString()
+                  .contains(QStringLiteral("Fabric API 0.119.3")),
+          "★ 启动游戏：装 Fabric 的审批卡带 Fabric API 那一行",
+          fabricCard.approval.value(QStringLiteral("preview")).toString());
+    host.withFabricApi = false;
+
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.install"),
+                          QJsonObject{{QStringLiteral("kind"), QStringLiteral("loader")},
+                                      {QStringLiteral("instanceName"), QStringLiteral("Fabric 实例")},
+                                      {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+                                      {QStringLiteral("loader"),
+                                       QJsonObject{{QStringLiteral("type"), QStringLiteral("fabric")},
+                                                   {QStringLiteral("version"), QStringLiteral("latest")}}}}));
+    const AgentToolResult noFabricCard = delivered.constLast();
+    check(noFabricCard.status == AgentToolResult::Status::ApprovalRequired &&
+              !noFabricCard.approval.value(QStringLiteral("rows"))
+                   .toObject()
+                   .contains(QStringLiteral("fabricApi")) &&
+              !noFabricCard.approval.value(QStringLiteral("preview"))
+                   .toString()
+                   .contains(QStringLiteral("Fabric API")),
+          "★ 启动游戏：列表没回来时卡片不写 Fabric API 那一行");
 
     // 审批策略：按工具名特判（P9/P10）。
     check(AgentApprovalPolicy::decide(QStringLiteral("play.launch"), AgentRisk::Write, false) ==
