@@ -23,6 +23,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'core-toolbox' = @('core-toolbox')
         'core-agent' = @('core-agent')
         'ui-agent' = @('ui-agent')
+        'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
         runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
@@ -42,6 +43,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/ui_check/modules/UiToolboxLayoutCheck.cpp' = 'toolbox'
         'tests/ui_check/modules/UiResourcePacksCheck.cpp' = 'resources'
         'tests/ui_check/modules/UiAgentCheck.cpp' = 'ui-agent'
+        'tests/ui_check/modules/UiHudChecks.cpp' = 'ui-hud'
         'tests/mw_check/modules/MwAgentCheck.cpp' = 'agent-window'
         'tests/ui_check/modules/UiLifecycleCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiWindowMotionCheck.cpp' = 'ui'
@@ -122,6 +124,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # 截图与验收工具（EXCLUDE_FROM_ALL，不进 ctest）：只跑 runner 那几项自检，不落进 default ⇒ 整个 full。
             '^tests/acceptance/' { @('runner'); break }
             '^ui/Agent' { @('ui-agent'); break }
+            '^ui/Hud' { @('ui-hud'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }
             '^ui/' { @('ui','theme','window'); break }
@@ -137,7 +140,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     $suites = [Collections.Generic.List[string]]::new()
     if ($modules.Contains('app')) { $suites.Add('ci-app') }
     if (@($modules | Where-Object { $_ -eq 'core' -or $_ -like 'core-*' -or $_ -eq 'runner' }).Count) { $suites.Add('ci-core') }
-    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','popups') }).Count) { $suites.Add('ci-ui') }
+    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','ui-hud','popups') }).Count) { $suites.Add('ci-ui') }
     if (@($modules | Where-Object { $_ -in @('window','agent-window','workspace','java','mods','upgrade','network','presets','toolbox') }).Count) { $suites.Add('ci-integration') }
     [pscustomobject]@{ full = $all; modules = @($modules | Sort-Object); tests = $tests; suites = @($suites.ToArray());
         reasons = @($reasons.ToArray()); paths = @($Paths); testMap = $catalog }

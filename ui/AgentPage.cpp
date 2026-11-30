@@ -967,6 +967,8 @@ AgentPage::~AgentPage() {
     if (qApp != nullptr) qApp->removeEventFilter(this);
 }
 
+QString AgentPage::unconfiguredPlaceholder() { return QCoreApplication::translate("AgentPage", "配置 API 后可输入"); }
+
 int AgentPage::sidebarWidth() { return 236; }
 int AgentPage::sidebarNarrowWidth() { return 216; }
 
@@ -1553,7 +1555,7 @@ void AgentPage::updateEmptyState() {
     m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
     m_emptyText->setText(m_configured ? QCoreApplication::translate("AgentPage", "可查看关联实例的文件；写入文件前会先征得确认。")
                                       : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
-    if (!m_configured) m_composer->setPlaceholderText(QCoreApplication::translate("AgentPage", "配置 API 后可输入"));
+    if (!m_configured) m_composer->setPlaceholderText(unconfiguredPlaceholder());
     else m_composer->setPlaceholderText(empty ? QCoreApplication::translate("AgentPage", "描述遇到的问题…") : QCoreApplication::translate("AgentPage", "继续追问…"));
 }
 
