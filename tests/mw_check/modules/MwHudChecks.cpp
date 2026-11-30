@@ -1,24 +1,35 @@
 /**
  * @file MwHudChecks.cpp
- * @brief 真 MainWindow 上的 HUD 接线：两种形态互斥、自动展开、托盘、置顶、默认位置、▷、登录卡、「启动后」。
+ * @brief 真 MainWindow 上的 HUD 接线：两种形态互斥、自动展开、托盘、置顶、默认位置、▷、登录卡、「启动后」，
+ *        以及 B7：输入框交给智能体（hud* 信号、停止提示、会话分段、展开选中）和装完自动启动的进度。
  *
  * HudWindow 本身（外形、列表、拖动、临时挪位）在 ui_check 的 UiHudChecks 里量，这里只量它和主窗口之间那几条线。
  */
 
 #include "Support.hpp"
 
+#include "AgentApprovalCard.hpp"
+#include "AgentPage.hpp"
+#include "HudConversation.hpp"
 #include "HudWindow.hpp"
 #include "InlineMessage.hpp"
 #include "MicrosoftLoginPrompt.hpp"
 #include "OverlayHost.hpp"
 #include "TitleBar.hpp"
+#include "agent/AgentLoop.hpp"
+#include "agent/AgentModelClient.hpp"
 #include "auth/AccountStore.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/LaunchController.hpp"
+#include "controllers/PlayAfterInstall.hpp"
+#include "tasks/TaskManager.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QCloseEvent>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QScreen>
 #include <QSystemTrayIcon>
@@ -48,6 +59,47 @@ void writeInstance(const QString &id) {
                                           {QStringLiteral("type"), QStringLiteral("release")}})
                     .toJson(QJsonDocument::Compact));
     writeFileAt(dir + QLatin1Char('/') + id + QStringLiteral(".jar"), QByteArrayLiteral("hud-jar"));
+}
+
+/// 假模型：流两段字后回完；`holdNext` 时只流不回（停在半路，给「停止」用）。
+class HudFakeModel : public AgentModelClient {
+public:
+    using AgentModelClient::AgentModelClient;
+    void start(const Agent::ModelRequest &request) override {
+        ++starts;
+        const bool hold = holdNext;
+        holdNext = false;
+        QTimer::singleShot(0, this, [this, request, hold] {
+            emit textDelta(request.requestId, QStringLiteral("好的，"));
+            if (hold) return;
+            emit textDelta(request.requestId, QStringLiteral("要装哪个版本？"));
+            Agent::ModelReply reply;
+            reply.message.role = Agent::Role::Assistant;
+            reply.message.content = QStringLiteral("好的，要装哪个版本？");
+            reply.message.status = Agent::MessageStatus::Complete;
+            emit finished(request.requestId, reply);
+        });
+    }
+    void cancel(const QString &) override {}
+    void testConnection(const Agent::ModelRequest &request) override {
+        emit connectionTested(request.requestId, true, 200, QString());
+    }
+    int starts = 0;
+    bool holdNext = false;
+};
+
+/// 在 HUD 输入框里打一句回车（走 HudWindow 自己的提交路径）。
+void submitOnHud(HudWindow *hud, const QString &text) {
+    auto *input = hud->findChild<QLineEdit *>(QStringLiteral("hudInput"));
+    if (input == nullptr) return;
+    input->setText(text);
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(input, &press);
+}
+
+QString labelText(QWidget *root, const QString &name) {
+    auto *label = root->findChild<QLabel *>(name);
+    return label != nullptr ? label->text() : QStringLiteral("<无 %1>").arg(name);
 }
 
 /// 主覆盖层上那条提示的框（没有就是空）。
@@ -299,6 +351,158 @@ int MwHudChecks(QApplication &app) {
         check(heading.contains(QStringLiteral("正在启动")),
               "HUD-12 向 HUD 发关窗事件：走到主窗口 closeEvent（问「正在启动」）", heading);
         check(window.isVisible(), "HUD-12 要确认时自动展开完整界面；答「继续启动」后不退出");
+        launch->setStartingForTest(false);
+    }
+
+    // ================= B7：输入框交给「启动游戏」 =================
+    auto *model = new HudFakeModel(&window);  // 跟着窗口走：窗口析构时控制器可能还碰它
+    agent->setModelClientForTest(model);
+    AgentProviderProfile profile;
+    profile.id = QStringLiteral("hud-b7");
+    profile.name = QStringLiteral("假服务");
+    profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+    profile.model = QStringLiteral("fake-model");
+    agent->applyProfileForTest(profile, QStringLiteral("sk-hud-b7-0000000000"));
+    window.showHud();
+    settle();
+    check(hud->agentConfigured(), "B7-0 配好 API 后 HUD 输入框可写");
+    HudConversation *conv = hud->conversation();
+    const auto loopIs = [&](AgentLoop::State state) {
+        return waitUntil([&] { return agent->loop() != nullptr && agent->loop()->state() == state; });
+    };
+
+    // ---- 1. 提交 → sendFromHud；hudMessage / hudStreaming 回到 HUD ----
+    model->holdNext = true;
+    submitOnHud(hud, QStringLiteral("装一个整合包"));
+    check(loopIs(AgentLoop::State::Requesting) && agent->isHudSession(),
+          "B7-1 HUD 回车：控制器开了 HUD 会话并发出请求");
+    check(waitUntil([&] { return labelText(conv, QStringLiteral("hudAssistantLine")).contains(QStringLiteral("好的")); }),
+          "B7-1 流式回话（hudMessage）显示在 HUD", labelText(conv, QStringLiteral("hudAssistantLine")));
+    check(labelText(conv, QStringLiteral("hudUserLine")) == QStringLiteral("装一个整合包") &&
+              conv->state() == HudAgentState::Thinking,
+          "B7-1 用户那句在 HUD 上，状态 Thinking（▷ 位是「停止」）",
+          QString::number(int(conv->state())));
+
+    // ---- 2. 工具状态行：进行中「<名>…」，空串收起 ----
+    emit agent->hudToolStatus(QStringLiteral("搜索整合包"));
+    check(!conv->toolLine()->isHidden() && conv->toolLine()->text() == QStringLiteral("搜索整合包…"),
+          "B7-2 hudToolStatus：工具行显示「搜索整合包…」", conv->toolLine()->text());
+    emit agent->hudToolStatus(QString());
+    check(conv->toolLine()->isHidden(), "B7-2 hudToolStatus 空串：工具行收起");
+
+    // ---- 确认卡（hudApproval / hudApprovalHidden） ----
+    emit agent->hudApproval(QJsonObject{{QStringLiteral("id"), QStringLiteral("hud-approval")},
+                                        {QStringLiteral("tool"), QStringLiteral("fs.read")},
+                                        {QStringLiteral("summary"), QStringLiteral("读一个文件")}});
+    check(!conv->approvalCard()->isHidden() && conv->state() == HudAgentState::Confirming,
+          "B7-2 hudApproval：HUD 摆出确认卡，进 Confirming");
+    emit agent->hudApprovalHidden();
+    check(conv->approvalCard()->isHidden() && conv->state() == HudAgentState::Thinking,
+          "B7-2 hudApprovalHidden：卡收起，回到 Thinking", QString::number(int(conv->state())));
+
+    // ---- 3. 停止：控制器那句提示，不是失败 ----
+    const QString firstSession = agent->currentSessionId();
+    if (auto *play = hud->findChild<QAbstractButton *>(QStringLiteral("hudPlay"))) play->click();
+    settle();
+    check(agent->loop()->state() == AgentLoop::State::Cancelled, "B7-3 HUD 点「停止」：控制器停下这一轮");
+    auto *endExpand = conv->findChild<QPushButton *>(QStringLiteral("hudEndExpand"));
+    check(conv->state() == HudAgentState::Cancelled && conv->state() != HudAgentState::Failed,
+          "B7-3 停止后是 Cancelled，不进 Failed", QString::number(int(conv->state())));
+    check(!conv->endLine()->isHidden() &&
+              conv->endLine()->text() == QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。") &&
+              endExpand != nullptr && endExpand->isHidden(),
+          "B7-3 停止后显示控制器那句提示（hudNotice），不带「打开完整界面」", conv->endLine()->text());
+
+    // ---- 4. 终态之后再提交：另起一条会话；Asking 时提交接着用同一条 ----
+    submitOnHud(hud, QStringLiteral("装 1.21 原版"));
+    check(loopIs(AgentLoop::State::Completed), "B7-4 停止后再提交：请求跑完");
+    const QString secondSession = agent->currentSessionId();
+    check(agent->isHudSession() && !secondSession.isEmpty() && secondSession != firstSession,
+          "B7-4 Cancelled 之后的提交另起一条 HUD 会话（endHudSession）", secondSession);
+    check(conv->state() == HudAgentState::Asking, "B7-4 只回了文字：Asking", QString::number(int(conv->state())));
+    submitOnHud(hud, QStringLiteral("最新版"));
+    check(waitUntil([&] { return model->starts >= 3; }) && loopIs(AgentLoop::State::Completed),
+          "B7-4 Asking 时回答：请求跑完");
+    check(agent->currentSessionId() == secondSession, "B7-4 Asking 时的提交接着用同一条会话");
+
+    // ---- 5. 展开：切到智能体页并选中 HUD 会话 ----
+    if (auto *page = window.findChild<AgentPage *>(QStringLiteral("agentPage"))) emit page->newSessionRequested();
+    settle();
+    check(!agent->isHudSession(), "B7-5 完整界面另开了一条新对话：当前不是 HUD 会话");
+    window.ui()->getTabWidget()->setCurrentIndex(0);
+    window.showHud();
+    settle();
+    emit hud->expandRequested();
+    settle();
+    check(window.isVisible() && window.ui()->getTabWidget()->currentIndex() == MainWindowUI::agentTabIndex(),
+          "B7-5 展开：完整界面切到智能体页", QString::number(window.ui()->getTabWidget()->currentIndex()));
+    check(agent->currentSessionId() == secondSession && agent->isHudSession(), "B7-5 展开：选中 HUD 那条会话",
+          agent->currentSessionId());
+
+    // ---- 6. 装完自动启动：进度、取消、启动结果都到 HUD ----
+    auto *activity = window.findChild<ActivityCenterController *>();
+    auto *after = window.findChild<PlayAfterInstall *>();
+    check(activity != nullptr && after != nullptr, "B7-6 任务中心与 PlayAfterInstall 都在");
+    if (activity != nullptr && after != nullptr && launch != nullptr) {
+        Tasks::TaskManager *tasks = activity->tasks();
+        window.showHud();
+        settle();
+        const auto installTask = [&] {
+            const Tasks::TaskId id = tasks->begin(
+                Tasks::TaskKind::Install, QStringLiteral("安装 %1").arg(idA), idA,
+                {Tasks::TaskStep{QStringLiteral("下载模组"), Tasks::TaskStepState::Running, QString()}});
+            after->watch(id, idA);
+            return id;
+        };
+        const Tasks::TaskId cancelled = installTask();
+        tasks->setProgress(cancelled, 37, 100);
+        check(conv->state() == HudAgentState::Installing &&
+                  labelText(conv, QStringLiteral("hudProgressTitle")) == QStringLiteral("安装 %1").arg(idA) &&
+                  labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("下载模组") &&
+                  labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("37%"),
+              "B7-6 安装进度到 HUD：标题、步骤原文、百分比",
+              labelText(conv, QStringLiteral("hudProgressTitle")) + QLatin1Char('|') +
+                  labelText(conv, QStringLiteral("hudProgressPercent")));
+        tasks->cancel(cancelled);
+        check(conv->state() == HudAgentState::Cancelled && conv->endLine()->text() == QStringLiteral("已取消安装。"),
+              "B7-6 任务中心取消：HUD「已取消安装。」", conv->endLine()->text());
+
+        // 装成功 → 「启动 <实例>」；新建的启动任务被认领，成功 → Done。
+        launch->setStartingForTest(true);  // 回调里那一趟 launchInstance 走到开头就返回，不真起游戏
+        const Tasks::TaskId installed = installTask();
+        tasks->succeed(installed);
+        check(conv->state() == HudAgentState::Launching &&
+                  labelText(conv, QStringLiteral("hudProgressTitle")) == QStringLiteral("启动 %1").arg(idA),
+              "B7-6 装成功：HUD 立刻进「启动 <实例>」", labelText(conv, QStringLiteral("hudProgressTitle")));
+        const Tasks::TaskId launched = tasks->begin(
+            Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA,
+            {Tasks::TaskStep{QStringLiteral("校验登录状态"), Tasks::TaskStepState::Done, QString()},
+             Tasks::TaskStep{QStringLiteral("检查启动文件"), Tasks::TaskStepState::Running, QString()}});
+        check(labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("检查启动文件") &&
+                  labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("50%"),
+              "B7-6 启动进度到 HUD：步骤原文与百分比", labelText(conv, QStringLiteral("hudProgressPercent")));
+        tasks->succeed(launched);
+        settle();
+        check(conv->state() == HudAgentState::Done, "B7-6 启动任务成功：HUD 进 Done", QString::number(int(conv->state())));
+
+        // 启动任务失败：对话区一行原因，列表上方那条失败行不重复。
+        const Tasks::TaskId installed2 = installTask();
+        tasks->succeed(installed2);
+        const Tasks::TaskId failedLaunch =
+            tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
+        tasks->fail(failedLaunch, QStringLiteral("找不到可用的 Java"));
+        settle();
+        auto *failRow = hud->findChild<QWidget *>(QStringLiteral("hudFailRow"));
+        check(conv->state() == HudAgentState::Failed && conv->endLine()->text() == QStringLiteral("找不到可用的 Java") &&
+                  failRow != nullptr && failRow->isHidden(),
+              "B7-6 启动失败：HUD Failed 带原因，▷ 那条失败行不重复", conv->endLine()->text());
+
+        // 回调那一趟早退、一个启动任务都没建：按失败收尾，不卡在「启动」。
+        const Tasks::TaskId installed3 = installTask();
+        tasks->succeed(installed3);
+        check(waitUntil([&] { return conv->state() == HudAgentState::Failed; }) &&
+                  !conv->endLine()->text().isEmpty(),
+              "B7-6 启动早退没建任务：HUD 按失败收尾", conv->endLine()->text());
         launch->setStartingForTest(false);
     }
 

@@ -22,6 +22,7 @@
 
 #include "MainWindow.hpp"
 
+#include "..\ui\HudConversation.hpp"
 #include "..\ui\HudWindow.hpp"
 #include "..\ui\MainWindowUI.hpp"
 #include "..\ui\OverlayHost.hpp"
@@ -30,6 +31,7 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/HudInstanceOrder.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "tasks/TaskManager.hpp"
@@ -60,7 +62,13 @@ bool anchorOnSomeScreen(const QPoint &anchor) {
 
 void MainWindow::setupHud() {
     m_hud = new HudWindow();
-    connect(m_hud, &HudWindow::expandRequested, this, &MainWindow::expandToFull);
+    // 品牌标、失败行「打开完整界面」：有 HUD 会话就切到智能体页并选中它（§9 B7）。
+    connect(m_hud, &HudWindow::expandRequested, this, [this] {
+        expandToFull();
+        if (m_agentController->showHudSession()) {
+            m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        }
+    });
     connect(m_hud, &HudWindow::closeRequested, this, &MainWindow::quitFromSurface);
     connect(m_hud, &HudWindow::minimizeRequested, this, &MainWindow::minimizeToTray);
     // 和主页「设为当前实例」同一件事：下拉框就是唯一的「当前实例」。
@@ -82,6 +90,36 @@ void MainWindow::setupHud() {
     connect(m_hud, &HudWindow::dragFinished, this, [this] { m_settings->setHudAnchor(m_hud->anchor()); });
     m_hud->setAgentConfigured(m_agentController->isConfigured());
     connect(m_agentController, &AgentController::configuredChanged, m_hud, &HudWindow::setAgentConfigured);
+
+    // ---- 输入框交给「启动游戏」：控制器的 hud* 信号一一接到 HUD，HUD 的操作接回控制器 ----
+    AgentController *agent = m_agentController;
+    connect(agent, &AgentController::hudMessage, m_hud, &HudWindow::showAgentMessage);
+    connect(agent, &AgentController::hudToolStatus, m_hud, &HudWindow::showToolStatus);  // 空串收起
+    connect(agent, &AgentController::hudApproval, m_hud, &HudWindow::showApproval);
+    connect(agent, &AgentController::hudApprovalHidden, m_hud, &HudWindow::hideApproval);
+    connect(agent, &AgentController::hudStreaming, m_hud, &HudWindow::setAgentStreaming);
+    connect(agent, &AgentController::hudNotice, m_hud, &HudWindow::showNotice);
+    connect(m_hud->conversation(), &HudConversation::stateChanged, this, [this](HudAgentState state) {
+        if (state != HudAgentState::Idle && hudAgentSegmentOver(state)) m_hudSegmentOver = true;
+    });
+    connect(m_hud, &HudWindow::submitted, this, [this](const QString &text) {
+        // 停止时 Cancelled 在提示之前就到了，所以不在进终态那一刻结束会话，等下一次提交再另起。
+        if (m_hudSegmentOver) m_agentController->endHudSession();
+        m_hudSegmentOver = false;
+        m_agentController->sendFromHud(text);
+    });
+    connect(m_hud, &HudWindow::approvalAnswered, agent, &AgentController::approveFromHud);
+    connect(m_hud, &HudWindow::stopRequested, agent, &AgentController::stopFromHud);
+
+    // ---- 「确认一次」之后的安装与启动：进度、结果从 PlayAfterInstall 来（HUD 不轮询任务账本） ----
+    PlayAfterInstall *after = m_playAfterInstall;
+    connect(after, &PlayAfterInstall::installProgress, m_hud, &HudWindow::setInstallProgress);
+    connect(after, &PlayAfterInstall::installFailed, m_hud,
+            [this](const QString &, const QString &reason) { m_hud->showAgentFailure(reason); });
+    connect(after, &PlayAfterInstall::installCancelled, m_hud, [this] { m_hud->setInstallCancelled(); });
+    connect(after, &PlayAfterInstall::launchProgress, m_hud, &HudWindow::setLaunchProgress);
+    connect(after, &PlayAfterInstall::launchResult, m_hud,
+            [this](const QString &, bool started, const QString &reason) { m_hud->setLaunchResult(started, reason); });
 
     // 主覆盖层要弹东西：HUD 是当前形态就先展开（提示不能弹在看不见的窗口上）。
     OverlayHost *overlay = m_ui->overlay();
@@ -127,6 +165,8 @@ void MainWindow::setupHud() {
     Tasks::TaskManager *tasks = m_activityCenter->tasks();
     connect(tasks, &Tasks::TaskManager::taskFinished, this, [this, tasks](Tasks::TaskId id, bool success) {
         if (success || activeSurface() != m_hud || !m_hud->isVisible()) return;
+        // 装完自动启动的那一次：失败原因已在对话区那一行，列表上方不再重复。
+        if (m_playAfterInstall->ownsLaunchTask(id)) return;
         const Tasks::TaskSnapshot task = tasks->snapshot(id);
         if (task.kind == Tasks::TaskKind::Launch && task.state == Tasks::TaskState::Failed) {
             m_hud->showLaunchFailure(task.errorSummary);

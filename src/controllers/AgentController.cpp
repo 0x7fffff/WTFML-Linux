@@ -1094,11 +1094,20 @@ void AgentController::onStop() {
     m_loop->cancel();
     m_saveTimer->stop();
     flushSave(true);
-    if (m_page != nullptr) {
-        setPageStreaming(false);
-        m_page->showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。"));
-    }
+    setPageStreaming(false);
+    const QString notice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
+    if (m_page != nullptr) m_page->showNotice(notice);
+    if (isHudSession()) emit hudNotice(notice);
     refreshSessions();
+}
+
+bool AgentController::showHudSession() {
+    if (m_hudSessionId.isEmpty()) return false;
+    if (m_session.meta.id != m_hudSessionId) {
+        selectSession(m_hudSessionId);
+        refreshSessions();
+    }
+    return true;
 }
 
 void AgentController::onRetry(const QString &messageId) {

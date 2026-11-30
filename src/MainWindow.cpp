@@ -408,7 +408,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_playAfterInstall->setTaskManager(m_activityCenter->tasks());
     m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
         // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
-        QTimer::singleShot(0, this, [this, instanceName] { launchInstance(instanceName); });
+        QTimer::singleShot(0, this, [this, instanceName] {
+            launchInstance(instanceName);
+            m_playAfterInstall->launchReturned(instanceName);  // 早退没建任务：HUD 那一行按失败收尾
+        });
     });
     if (m_agentController != nullptr) {
         m_agentPlayHost = std::make_unique<AgentPlayHostImpl>(this);

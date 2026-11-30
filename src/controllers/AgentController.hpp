@@ -128,6 +128,10 @@ public:
     void sendFromHud(const QString &text);
     /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
     void approveFromHud(bool approved) { onApproval(approved); }
+    /// HUD 的「停止」：和智能体页的停止同一条路（`onStop()`）。
+    void stopFromHud() { onStop(); }
+    /// 展开到完整界面：有 HUD 会话就选中它（已经在眼前就不动），返回有没有。
+    bool showHudSession();
     /// 这一段 HUD 会话走完了（Done / Failed / Cancelled）：下一次提交另起一条（§4.1）。
     /// HUD 的状态机在 HUD 那一侧（A3/B7），走到终态时由它叫这一声。
     void endHudSession() { m_hudSessionId.clear(); }
@@ -145,6 +149,8 @@ signals:
     void hudApproval(const QJsonObject &request);
     void hudApprovalHidden();
     void hudStreaming(bool streaming);
+    /// 一行提示（停止后「已停止生成，已保留收到的部分。」），与智能体页的 `showNotice` 同一句。
+    void hudNotice(const QString &text);
 
 public slots:
     /// 切到别的选项卡时调用：Stage 1A 选择取消不可见的后台请求，避免悄悄花钱。

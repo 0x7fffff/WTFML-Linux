@@ -3211,6 +3211,8 @@ private:
     QPointer<QWidget> m_lastSurface;
     /// HUD 上点 ▷ 时没账号：登录成功后接着启动这一个。
     QString m_hudPendingLaunchId;
+    /// HUD 对话这一段走到了终态（Done / Failed / Cancelled）：下一次提交先 `endHudSession()` 另起一条（§4.1）。
+    bool m_hudSegmentOver = false;
 };
 
 
