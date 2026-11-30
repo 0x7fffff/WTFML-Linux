@@ -1097,6 +1097,12 @@ int MwHighSpeedDownloadCheck(QApplication &app);
 int MwDownloadRetryCheck();
 int MwActivitySelectionCheck();
 int MwWorkspaceCheck(QApplication &app);
+/// HUD 的非交互安装入口（#444）：`InstallPageController::enqueueInstall()` /
+/// `resolveInstallerJava()` / `ResourceInstallController::installModpackConfirmed()`。
+///
+/// 判据只有两条：该查的一条不少（名字、未完成的导入、重名、Fabric API、安装器 Java、label、
+/// 入队），以及**一个框都不弹** —— 出问题只写进 `problem`，由调用方决定怎么给用户看。
+int MwNonInteractiveInstallCheck(QApplication &app);
 int MwPlayerSkinChecks(MainWindow &window);
 int MwHomeQuickCollapseChecks(MainWindow &window);
 int MwJavaPreferencesChecks(const bool settingsWired, MainWindow &window, QPushButton * &javaManageButton, QLabel * &javaLabel, QCheckBox * &javaWarn, QComboBox * &memoryMode, QLabel * &memoryHint, QSpinBox * &maxSpin, QComboBox * &behaviourCombo, QComboBox * &sourceCombo, QPlainTextEdit * &jvmEdit, MemorySlider * &maxSlider);

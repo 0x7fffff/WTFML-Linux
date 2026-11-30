@@ -77,6 +77,23 @@ public:
     /// 验证用（#168）：跳过前置检查与询问，按实例直接走 `installDependenciesNow()`。
     bool installDependenciesForTest(const QString &instanceId, const QList<ModDependencies::Resolved> &extras);
 
+    /// 不弹任何框的整合包一键安装：`installNow()` 走 `kind == Modpack` 那一支、去掉所有
+    /// 交互之后剩下的那些步骤（落点、文件与名字校验、label 冲突、入队）。
+    ///
+    /// 完整界面的「安装」按钮和 HUD 的 `play.install` 共用它：前者在 `installNow()` 里先问完
+    /// 实例名（还要排队等提示关掉、举着"先别换文件夹"的牌子），再来这里。
+    ///
+    /// @param displayTitle 项目标题（和详情页那一行同一个）。
+    /// @param version 详情页选中的那一版（含下载地址；地址不经过模型）。
+    /// @param confirmedName 调用方已经确认过的实例名（**不再问**）。
+    /// @param iconId 图标缓存键（`m_resourceHits` 的键；空 = 不收那一页）。
+    /// @param problem 失败时写一句给用户看的中文原因（沿用原句），成功时清空。
+    /// @return 任务号；失败回 `Tasks::invalidTaskId()`。
+    Tasks::TaskId installModpackConfirmed(const QString &displayTitle,
+                                          const ResourceCatalog::VersionEntry &version,
+                                          const QString &confirmedName, const QString &iconId,
+                                          QString *problem);
+
     struct SourceModUpdates {
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QList<ModDependencies::UpdatedVersionPair> pairs;
@@ -115,9 +132,15 @@ private:
                                 const InstallTarget &target);
     /// 排队任务的参数（按值存进入队闭包，定义在 .cpp）。
     struct QueuedDownload;
-    /// 入队；失败（同名、同 label、队列满）时弹一句原因（这是对用户点击的响应）。
+    /// 入队，失败时弹一句原因（这是对用户点击的响应）。
+    ///
+    /// @param taskId 非空时写入任务号（失败时是 `Tasks::invalidTaskId()`）。
+    /// @param problem 非空时**只写原因、不弹窗** —— 无界面入口（`installModpackConfirmed()`）
+    ///        用它把话带回去给调用方；空着就照旧弹「无法加入任务队列」。现有调用方都不传，
+    ///        行为一个字不变。
     bool enqueueDownload(Tasks::TaskKind kind, const QString &title, const QString &target,
-                         const QList<Tasks::TaskStep> &steps, QueuedDownload request);
+                         const QList<Tasks::TaskStep> &steps, QueuedDownload request,
+                         Tasks::TaskId *taskId = nullptr, QString *problem = nullptr);
     /// 排到这一项时执行：静默复核目标，再登记账本 / 整合包那一单并开始下载。不弹框。
     void startQueuedDownload(Tasks::TaskId task, const QueuedDownload &request);
 

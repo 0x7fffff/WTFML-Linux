@@ -31,6 +31,12 @@ public:
     void handleWindowDrop(const QStringList &paths);
     /// 导入流程（预览 / 问名字 / 提示排队）是否已起：下载队列判忙要问（`sharedDownloaderIdle()`）。
     bool importFlowActive() const { return m_importFlow || m_importPromptQueued; }
+    /// 现在**有没有一个看得见的提示挡着路**（`queueImportPrompt()` 排队的前提）。
+    ///
+    /// `queueImportPrompt()` 问的是同一件事；无界面入口（`ResourceInstallController::
+    /// installModpackConfirmed()`）不能排队等提示关掉，只好拿它当"现在做不了"的判据 ——
+    /// 两边同一处判据，不各写一遍。
+    bool importPromptBlocking() const;
     QString downloadBlockReason() const;
 private:
     friend class ResourceInstallController;

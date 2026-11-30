@@ -644,17 +644,13 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
         // 而屏幕上只说了一个模组的名字，会以为下错了）。
         label += MainWindow::tr("（含 %1 个前置）").arg(extras.size());
     }
-    // 下完接着走导入那条路（那边会问实例名、挑 Java，然后解包、下清单里那几百个文件）。
-    // 路径按**接口给的文件名**算 —— 落盘用的就是它（见 downloadResourceFiles），这里
-    // 不另编一套命名。
-    const QString modpackPath =
-        isModpack ? destinationDir + QLatin1Char('/') + file->filename : QString();
+    // 下完接着走导入那条路的那一半（整合包）在上面就交出去了：`modpackPath` 与
+    // `confirmedName` 只对整合包有意义，现在都在 `installModpackConfirmed()` 里算。
     // instanceId 传空的有两路：整合包下到缓存里（盘上没有任何实例在被写），以及用户
     // 自己挑了实例之外的目录那一路 —— 两路都不该锁住谁（见上面算落点那一段）。
     //
     // 共享下载器忙时不再弹「暂时无法操作」，而是排进任务队列（#355）。交互（加载器、
     // 实例名、续装提示）全在这里、入队之前问完；排到它时只静默复核，不弹框。
-    QString confirmedName;
     if (isModpack) {
         auto *imports = owner.m_importController;
         if (imports->importFlowActive()) {
@@ -673,41 +669,63 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
             InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), labelClash);
             return;
         }
-        const QScopedValueRollback naming(imports->m_importFlow, true);
+        // 牌子举到**入队完成**：问名字那一段要挡住换文件夹，`installModpackConfirmed()`
+        // 里的入队也在它返回之前 —— 和抽取之前的作用域跨度一样。
         owner.beginFolderSwitchHold();
         const auto releaseFolder = qScopeGuard([&owner] { owner.endFolderSwitchHold(); });
-        const QString titleCopy = displayTitle;
-        const ModpackImport::OneClickInstanceName suggested =
-            ModpackImport::suggestOneClickInstanceName(titleCopy);
-        confirmedName = suggested.name;
-        while (true) {
-            // 通过 checkImportTargetName 统一校验合法性后再判是否续装，避免非法路径名误查盘。
-            const bool resumePrompt =
-                InstanceFiles::checkImportTargetName(confirmedName, nullptr, QString())
-                == InstanceFiles::ImportNameVerdict::OkResume;
-            const QString promptText =
-                resumePrompt
-                    ? MainWindow::tr("「%1」上次未安装完成，将继续安装，已下载的文件不再重复下载。")
-                          .arg(confirmedName)
-                    : MainWindow::tr("整合包「%1」将安装到当前游戏目录，请确认实例名称。")
-                          .arg(titleCopy);
-            bool ok = false;
-            const QString input = InlineMessage::getText(
-                owner.m_ui->overlay(), MainWindow::tr("安装整合包"), promptText, confirmedName, &ok);
-            if (!ok) {
-                return;
+        QString confirmedName = ModpackImport::suggestOneClickInstanceName(displayTitle).name;
+        {
+            // 「导入流程中」这块牌子只举到问完名字为止**就要放下**：入队那一刻它还举着的话，
+            // `sharedDownloaderIdle()` 会把本次导入自己算成"别人占着下载器"，于是一路报排队
+            // （同 `ImportController` 里 `asked` 那一段的理由）。
+            const QScopedValueRollback naming(imports->m_importFlow, true);
+            while (true) {
+                // 通过 checkImportTargetName 统一校验合法性后再判是否续装，避免非法路径名误查盘。
+                const bool resumePrompt =
+                    InstanceFiles::checkImportTargetName(confirmedName, nullptr, QString())
+                    == InstanceFiles::ImportNameVerdict::OkResume;
+                const QString promptText =
+                    resumePrompt
+                        ? MainWindow::tr("「%1」上次未安装完成，将继续安装，已下载的文件不再重复下载。")
+                              .arg(confirmedName)
+                        : MainWindow::tr("整合包「%1」将安装到当前游戏目录，请确认实例名称。")
+                              .arg(displayTitle);
+                bool ok = false;
+                const QString input = InlineMessage::getText(
+                    owner.m_ui->overlay(), MainWindow::tr("安装整合包"), promptText, confirmedName, &ok);
+                if (!ok) {
+                    return;
+                }
+                confirmedName = input.trimmed();
+                QString problem;
+                // 下载前尚未拿到压缩包清单指纹，传空指纹放行未完成导入以便后续续装或分流。
+                if (InstanceFiles::checkImportTargetName(confirmedName, &problem, QString())
+                    != InstanceFiles::ImportNameVerdict::Taken) {
+                    // 排队中、运行中的任务将新建的实例名也算占用。
+                    problem = owner.m_downloadQueue->reservationProblem(confirmedName);
+                    if (problem.isEmpty()) break;
+                }
+                InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("更换名称"), problem);
             }
-            confirmedName = input.trimmed();
-            QString problem;
-            // 下载前尚未拿到压缩包清单指纹，传空指纹放行未完成导入以便后续续装或分流。
-            if (InstanceFiles::checkImportTargetName(confirmedName, &problem, QString())
-                != InstanceFiles::ImportNameVerdict::Taken) {
-                // 排队中、运行中的任务将新建的实例名也算占用。
-                problem = owner.m_downloadQueue->reservationProblem(confirmedName);
-                if (problem.isEmpty()) break;
-            }
-            InlineMessage::warning(owner.m_ui->overlay(), MainWindow::tr("更换名称"), problem);
         }
+        // 名字问完了：剩下的（再查一遍导入流程 / label / 名字，再组一单、入队）全在
+        // `installModpackConfirmed()` 里 —— 和 HUD 那条无界面入口同一处。
+        //
+        // 失败时弹哪一句：抽取之前，问完名字之后**只可能**栽在「入队被拒」那一处（那句
+        // information「无法加入任务队列」）。今天多出来的那一种失败是「另一个整合包仍在导入」，
+        // 它在抽取之前根本走不到（那一段牌子还举着），所以照它的原话弹「当前正忙」——
+        // 两种都不会冒出一句谁也看不懂的话。
+        QString problem;
+        if (installModpackConfirmed(displayTitle, version, confirmedName, projectIconId, &problem)
+            == Tasks::invalidTaskId()) {
+            const bool importBusy =
+                problem == MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。");
+            InlineMessage::information(owner.m_ui->overlay(),
+                                       importBusy ? MainWindow::tr("当前正忙")
+                                                  : MainWindow::tr("无法加入任务队列"),
+                                       problem);
+        }
+        return;
     }
 
     QueuedDownload request;
@@ -717,18 +735,111 @@ void ResourceInstallController::installNow(ResourceCatalog::Kind kind, const QSt
     request.files = files;
     request.target = target;
     request.gameRoot = AppPaths::minecraftDir();
-    request.modpackPath = modpackPath;
-    request.confirmedName = confirmedName;
     request.projectIconId = projectIconId;
     request.displayTitle = displayTitle;
     request.dependencyCount = static_cast<int>(extras.size());
     request.dependencyDir = dependencyDir;
-    if (isModpack) {
-        enqueueDownload(Tasks::TaskKind::Import, MainWindow::tr("安装整合包 %1").arg(confirmedName),
-                        confirmedName, MainWindowViewData::modpackOneClickSteps(), std::move(request));
-    } else {
-        enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+    // 整合包那一支在上面就交出去了（`installModpackConfirmed()`，问完名字之后）；
+    // 走到这里的一定不是整合包。
+    enqueueDownload(Tasks::TaskKind::Download, label, QString(), {}, std::move(request));
+}
+
+Tasks::TaskId ResourceInstallController::installModpackConfirmed(
+    const QString &displayTitle, const ResourceCatalog::VersionEntry &version,
+    const QString &confirmedName, const QString &iconId, QString *problem) {
+    // 全程不问、不弹框：完整界面里那些问话（等提示关掉、问实例名、重名就再问一遍）全在
+    // installNow() 里，问完才来这里；HUD 那条无界面入口则由模型问完再来。
+    MainWindow &owner = m_owner;
+    const auto fail = [problem](const QString &why) {
+        if (problem != nullptr) *problem = why;
+        return Tasks::invalidTaskId();
+    };
+    if (problem != nullptr) problem->clear();
+
+    // 整合包一律自动先缓存到 modpackCacheDir() 再直接安装进当前游戏目录（同 installNow()）。
+    const QString destinationDir = AppPaths::modpackCacheDir();
+    QDir().mkpath(destinationDir);
+
+    const ResourceCatalog::FileEntry *file = version.primaryFile();
+    if (file == nullptr || file->url.isEmpty()) {
+        // 「接口没给地址」有两种，**不是同一句话**（同 installNow() 那一段）。
+        const QString note = file == nullptr ? QString() : file->unavailableNote;
+        return fail(note.isEmpty() ? MainWindow::tr("此版本无可下载的文件。") : note);
     }
+    const QString fileNameProblem = InstanceFiles::validateFileName(file->filename);
+    if (!fileNameProblem.isEmpty()) {
+        return fail(MainWindow::tr("版本文件名无效，已取消下载（%1）：%2")
+                        .arg(file->filename, fileNameProblem));
+    }
+
+    // ---- 导入那一路的两道闸 ----
+    auto *imports = owner.m_importController;
+    if (imports == nullptr) {
+        return fail(MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。"));
+    }
+    // ① `importFlowActive()`：真的有一趟导入在走。
+    // ② 一个看得见的提示挡着路：`installNow()` 那一路遇到这种会 `queueImportPrompt()`
+    //    排到提示关掉之后再问 —— 那条路要等人点，无界面入口不能等，于是直接报同一句话。
+    if (imports->importFlowActive() || imports->importPromptBlocking()) {
+        return fail(MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。"));
+    }
+
+    QString label = QStringLiteral("%1 %2").arg(displayTitle, version.versionNumber);
+    // 同一个整合包 label 只能有一单（`m_pendingModpackImports` 按 label 记）。
+    const QString labelClash = owner.m_downloadQueue->reservationProblem(QString(), label);
+    if (!labelClash.isEmpty()) {
+        return fail(labelClash);
+    }
+
+    // 名字：Taken 才拒（OkResume 是"接着上次没导完的那一份装"，允许）。顺序和 installNow()
+    // 问名字那一圈完全一样（先 `checkImportTargetName` 再 `reservationProblem`）。
+    QString nameProblem;
+    if (InstanceFiles::checkImportTargetName(confirmedName, &nameProblem, QString())
+        == InstanceFiles::ImportNameVerdict::Taken) {
+        return fail(nameProblem);
+    }
+    // 排队中、运行中的任务将新建的实例名也算占用。
+    const QString nameClash = owner.m_downloadQueue->reservationProblem(confirmedName);
+    if (!nameClash.isEmpty()) {
+        return fail(nameClash);
+    }
+
+    QList<VersionManager::ResourceFile> files;
+    VersionManager::ResourceFile resourceFile;
+    resourceFile.url = file->url;
+    resourceFile.filename = file->filename;
+    resourceFile.sha1 = file->sha1;
+    resourceFile.size = file->size;
+    files.append(resourceFile);
+
+    QueuedDownload request;
+    request.destinationDir = destinationDir;
+    request.label = label;
+    request.files = files;
+    // instanceId 传空：整合包下到缓存里，盘上没有任何实例在被写，不该锁住谁。
+    request.target = InstallTarget{destinationDir, {}, {}};
+    request.gameRoot = AppPaths::minecraftDir();
+    // 路径按**接口给的文件名**算 —— 落盘用的就是它（见 downloadResourceFiles）。
+    request.modpackPath = destinationDir + QLatin1Char('/') + file->filename;
+    request.confirmedName = confirmedName;
+    request.projectIconId = iconId;
+    request.displayTitle = displayTitle;
+
+    // NOTE: 这里**不**举「导入流程中」那块牌子：`sharedDownloaderIdle()` 会把它算成
+    // "别人占着下载器"，于是空闲时也一路报「已加入队列」。抽取之前入队那一刻那块牌子
+    // 也已经放下了（`installNow()` 里那一层作用域到问完名字为止），这里保持一致。
+    Tasks::TaskId taskId = Tasks::invalidTaskId();
+    QString why;
+    // 一定把 `&why` 递进去（哪怕调用方没要原因）：传空问题的那个重载会弹窗，而这条路
+    // 不许弹。原因要不要带回去，由 `problem` 决定。
+    if (!enqueueDownload(Tasks::TaskKind::Import,
+                         MainWindow::tr("安装整合包 %1").arg(confirmedName), confirmedName,
+                         MainWindowViewData::modpackOneClickSteps(), std::move(request), &taskId,
+                         &why)) {
+        if (problem != nullptr) *problem = why;
+        return Tasks::invalidTaskId();
+    }
+    return taskId;
 }
 
 bool ResourceInstallController::installDependenciesForTest(const QString &instanceId,
@@ -758,8 +869,11 @@ bool ResourceInstallController::enqueueFilesForTest(const QString &directory, co
 bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QString &title,
                                                 const QString &target,
                                                 const QList<Tasks::TaskStep> &steps,
-                                                QueuedDownload request) {
+                                                QueuedDownload request, Tasks::TaskId *taskId,
+                                                QString *problem) {
     MainWindow &owner = m_owner;
+    if (problem != nullptr) problem->clear();
+    if (taskId != nullptr) *taskId = Tasks::invalidTaskId();
     DownloadQueueController::Job job;
     job.kind = kind;
     job.title = title;
@@ -779,12 +893,19 @@ bool ResourceInstallController::enqueueDownload(Tasks::TaskKind kind, const QStr
     job.start = [guard, request = std::move(request)](Tasks::TaskId task) {
         if (guard) guard->startQueuedDownload(task, request);
     };
-    QString problem;
+    QString why;
     bool waiting = false;
-    if (owner.m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
-        InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
+    const Tasks::TaskId queuedId = owner.m_downloadQueue->enqueue(std::move(job), &why, &waiting);
+    if (queuedId == Tasks::invalidTaskId()) {
+        // 传了 problem 的调用方（无界面入口）只要原因，不弹窗；其余调用方照旧弹一句。
+        if (problem != nullptr) {
+            *problem = why;
+        } else {
+            InlineMessage::information(owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), why);
+        }
         return false;
     }
+    if (taskId != nullptr) *taskId = queuedId;
     QString notice;
     if (isModpack) {
         notice = waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")

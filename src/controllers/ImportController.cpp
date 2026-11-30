@@ -204,15 +204,22 @@ bool ImportController::importTaskPending(Tasks::TaskId taskId) const {
     return task.id == taskId && !Tasks::isTerminalState(task.state);
 }
 
-bool ImportController::queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume) {
-    if (!importTaskPending(taskId)) return false;
+bool ImportController::importPromptBlocking() const {
     auto *overlay = m_owner->m_ui->overlay();
-    // 只有**真的看得见**的提示才值得等。`promptOpen()` 可能是上一轮留下的状态，
+    // 只有**真的看得见**的提示才挡路。`promptOpen()` 可能是上一轮留下的状态，
     // 也可能是一条已经收在别的选项卡上的整页提示：按它排队，用户会看到任务一直
     // 停在“解析清单”，却找不到任何可关的提示。
     if (!overlay || !overlay->promptVisible()) return false;
     // 任务中心开着时，需要作答的提示会叠在任务中心卡片内部，不需要先关掉它。
     if (InlineMessage::isTaskCenterPrompt(overlay)) return false;
+    return true;
+}
+
+bool ImportController::queueImportPrompt(Tasks::TaskId taskId, std::function<void()> resume) {
+    if (!importTaskPending(taskId)) return false;
+    // 「有没有一个看得见的提示挡着路」只有一处判据（见 importPromptBlocking()）。
+    if (!importPromptBlocking()) return false;
+    auto *overlay = m_owner->m_ui->overlay();
     const QPointer<ImportController> guard(this);
     if (!overlay->queueNotification([guard, taskId, resume = std::move(resume)] {
             if (!guard) return;
