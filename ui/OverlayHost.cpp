@@ -369,7 +369,7 @@ void OverlayHost::placeVeil() {
         return;
     }
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
-    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
+    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize && !m_barePrompts;
     if (!on) {
         Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
@@ -563,6 +563,7 @@ QWidget *OverlayHost::openPage(const QString &title, int ownerTab) {
         // 照样是 nullptr —— 那一位没被释放，收起来的页面只是看不见而已。
         return nullptr;
     }
+    emit aboutToOpen();
     m_mode = Mode::Page;
     // 整页要摆上来了：浮在页上的弹层（实例切换、账号、活动）先让位收掉，不然会盖在新页上。
     GlassPopover::closeAllIn(window());
@@ -588,6 +589,7 @@ QWidget *OverlayHost::openPrompt(bool dismissOnOutsideClick, bool fullSize) {
         // 这一条在外面会被 InlineMessage::ask() 当成"没问成"（返回 -1）。
         return nullptr;
     }
+    emit aboutToOpen();
     const bool overPage = (m_mode == Mode::Page);
     m_overPage = overPage;
     m_dismissOnOutsideClick = dismissOnOutsideClick;
@@ -647,6 +649,7 @@ void OverlayHost::closeOverlay() {
             }
             // 提示收掉了、底下那一页还在：排着的那几条纯报信提示照样该出来。
             scheduleNotificationDrain();
+            emit promptClosed();
             return;
         }
         m_mode = Mode::None;
@@ -655,6 +658,7 @@ void OverlayHost::closeOverlay() {
         scheduleNotificationDrain();
         // 这一层整个空出来了：后台等着的那几页也轮到它们了。
         schedulePageDrain();
+        emit promptClosed();
         return;
     }
     if (m_mode == Mode::Page) {
@@ -717,6 +721,7 @@ bool OverlayHost::queueNotification(std::function<void()> show) {
     if (!promptOpen()) {
         return false;
     }
+    emit aboutToOpen();
     m_queuedNotifications.append(std::move(show));
     return true;
 }
@@ -850,14 +855,14 @@ void OverlayHost::relayout() {
     // 窄一点就成了另一种弹窗，矮一点只是内容滚。显式设了比例属性的弹窗随窗口缩放并留出边距。
     int preferredWidth = promptWidth();
     int wanted = -1;
-    int margin = promptMargin();
+    int margin = m_barePrompts ? 0 : promptMargin();
     if (m_promptContentLayout && m_promptContentLayout->count() > 0) {
         if (QWidget *content = m_promptContentLayout->itemAt(0)->widget()) {
             const double widthRatio = content->property("wtfmlPromptWidthRatio").toDouble();
             const double heightRatio = content->property("wtfmlPromptHeightRatio").toDouble();
             if (widthRatio > 0.0 || heightRatio > 0.0) {
                 const int customMargin = content->property("wtfmlPromptMargin").toInt();
-                if (customMargin > 0) margin = qMax(promptMargin(), customMargin);
+                if (customMargin > 0 && !m_barePrompts) margin = qMax(promptMargin(), customMargin);
                 const int availW = qMax(0, this->width() - 2 * margin);
                 const int availH = qMax(0, height() - 2 * margin);
                 if (widthRatio > 0.0) {
@@ -1249,8 +1254,8 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
         paintBase();
         return;
     }
-    if (m_mode != Mode::Prompt) {
-        return;
+    if (m_mode != Mode::Prompt || m_barePrompts) {
+        return;  // 素提示：面由宿主画
     }
     // 提示：先铺底图（开之前拍下来的那一层），再压一层半透明黑。用户要的是"四周变暗"，
     // 不是"四周消失"。

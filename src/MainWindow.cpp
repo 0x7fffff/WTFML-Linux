@@ -798,12 +798,9 @@ MainWindow::MainWindow(QWidget *parent)
             },
             [this](int sessionId) { exportGameLog(sessionId); },
             [this](int sessionId) { exportGameErrorReport(sessionId); },
-            [this] { return frameGeometry(); },
-            [this] {
-                showNormal();
-                raise();
-                activateWindow();
-            }},
+            // 「启动后」作用在当前形态上（HUD 或完整界面），恢复也回到藏起来之前那个。
+            [this] { return activeSurface()->frameGeometry(); },
+            [this] { restoreFromTray(); }},
         this);
     m_taskDetail = new TaskDetailController(
         m_activityCenter, m_crashReports, m_versionManager, m_gameSessionController,
@@ -1017,13 +1014,15 @@ MainWindow::MainWindow(QWidget *parent)
                 openInstanceSettings(key);
                 return;
             }
-            // Select = 设为当前实例；Launch = 设为当前再启动（主按钮与实例带上那颗 ▶ 都走这里）。
+            // Launch = 设为当前再启动（主按钮与实例带上那颗 ▶ 都走这里，HUD 的 ▷ 也是这一条）。
+            if (action == MainWindowUI::HomeQuickAction::Launch) {
+                launchInstance(key);
+                return;
+            }
+            // Select = 设为当前实例。
             QComboBox *combo = m_ui->getInstalledVersionCombo();
             const int row = combo == nullptr ? -1 : combo->findData(key);
-            if (row >= 0) {
-                combo->setCurrentIndex(row);
-                if (action == MainWindowUI::HomeQuickAction::Launch) onStartButtonClicked();
-            }
+            if (row >= 0) combo->setCurrentIndex(row);
         });
     // ---------- 主页「每日一言」 ----------
     // 建在 setupConnections() 之前：设置页那个开关的槽要它。取句全在后台异步，
@@ -1238,6 +1237,7 @@ MainWindow::MainWindow(QWidget *parent)
     Theme::follow(m_ui->getBottomBar(), [this]() { updateBottomBar(); });
 
     m_versionManager->fetchAvailableVersions();
+    setupHud();
 }
 
 // ---------- 窗口的生命周期（析构里的四趟后台活 / 外框消息 / 关窗那一刻）----------

@@ -691,6 +691,13 @@ void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {
            QCoreApplication::translate("MainWindowSettingsPage", "启动时按上次关闭时的大小打开。"),
            QCoreApplication::translate("MainWindowSettingsPage", "默认 %1×%2，最小 %3×%4。")
                .arg(kMainWindowDefaultWidth).arg(kMainWindowDefaultHeight).arg(kMainWindowMinWidth).arg(kMainWindowMinHeight));
+    // 「启动时打开」（#432 §2.4）：itemData 是 `Launcher/StartupView` 存的记号 full / hud，选中与落盘在 MainWindow。
+    startupViewCombo = new QComboBox(form);
+    startupViewCombo->setObjectName(startupViewComboName());
+    startupViewCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "完整界面"), QStringLiteral("full"));
+    startupViewCombo->addItem(QCoreApplication::translate("MainWindowSettingsPage", "HUD"), QStringLiteral("hud"));
+    WheelGuard::install(startupViewCombo);
+    addRow(look, QCoreApplication::translate("MainWindowSettingsPage", "启动时打开"), startupViewCombo, Placement::Column);
     {
         // 切换界面语言后，重启以重建界面控件。
         languageCombo = new QComboBox(form);

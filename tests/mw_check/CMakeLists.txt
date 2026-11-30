@@ -127,6 +127,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/util/FileAssociations.cpp
     ${REPO_ROOT}/src/MainWindowUpdateCenter.cpp
     ${REPO_ROOT}/src/MainWindowBottomBar.cpp
+    ${REPO_ROOT}/src/MainWindowHud.cpp
     ${REPO_ROOT}/src/MainWindowEventFilter.cpp
     ${REPO_ROOT}/src/MainWindowLifecycle.cpp
     ${REPO_ROOT}/src/MainWindowResourceDependency.cpp
@@ -579,6 +580,8 @@ target_link_libraries(wtfml_mw_fixture PUBLIC wtfml_mw_runtime)
 file(GLOB _cases CONFIGURE_DEPENDS modules/*.cpp)
 list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/Support.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/ModuleMain.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/PromptProbe.cpp")
 list(FILTER _cases EXCLUDE REGEX "/Mw[^/]*Check\\.cpp$")
+# HUD 那一套自己立主窗口（要从「启动时打开 HUD」那一刻量起），单独成一个模块。
+list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/MwHudChecks.cpp")
 add_library(mw_legacy_cases STATIC ${_cases})
 target_link_libraries(mw_legacy_cases PUBLIC wtfml_mw_fixture)
 add_executable(mw_check main.cpp modules/LiveProbes.cpp)
@@ -612,6 +615,7 @@ function(add_mw_module target source)
  add_dependencies(wtfml_specialist_modules ${target})
 endfunction()
 add_mw_module(mw_check_agent modules/MwAgentCheck.cpp MwAgentChecks)
+add_mw_module(mw_check_hud modules/MwHudChecks.cpp MwHudChecks)
 add_mw_module(mw_check_high_speed_download modules/MwHighSpeedDownloadCheck.cpp MwHighSpeedDownloadCheck)
 target_sources(mw_check_high_speed_download_case PRIVATE DownloadBatchChecks.cpp)
 add_mw_module(mw_check_download_retry modules/MwDownloadRetryCheck.cpp MwDownloadRetryCheck)
@@ -641,6 +645,12 @@ endif()
 wtfml_add_test(NAME wtfml.main-window-agent COMMAND mw_check_agent)
 set_tests_properties(wtfml.main-window-agent PROPERTIES
     LABELS "ui;agent;integration"
+    TIMEOUT 90
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+wtfml_add_test(NAME wtfml.hud-window COMMAND mw_check_hud)
+set_tests_properties(wtfml.hud-window PROPERTIES
+    LABELS "ui;integration"
     TIMEOUT 90
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )

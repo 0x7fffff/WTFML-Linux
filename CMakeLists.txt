@@ -499,6 +499,7 @@ set(SOURCE_FILES
     src/MainWindowDropImport.cpp
     src/MainWindowUpdateCenter.cpp
     src/MainWindowBottomBar.cpp
+    src/MainWindowHud.cpp
     src/MainWindowEventFilter.cpp
     src/MainWindowLifecycle.cpp
     src/MainWindowResourceDependency.cpp

@@ -23,7 +23,9 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'core-toolbox' = @('core-toolbox')
         'core-agent' = @('core-agent')
         'ui-agent' = @('ui-agent')
+        'ui-hud' = @('ui-hud', 'surface-sweep')
         'agent-window' = @('main-window-agent')
+        'hud-window' = @('hud-window')
         runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
                'ui-daily-quote', 'ui-long-instance-name', 'surface-sweep', 'fold-motion', 'loading-state',
@@ -42,7 +44,9 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/ui_check/modules/UiToolboxLayoutCheck.cpp' = 'toolbox'
         'tests/ui_check/modules/UiResourcePacksCheck.cpp' = 'resources'
         'tests/ui_check/modules/UiAgentCheck.cpp' = 'ui-agent'
+        'tests/ui_check/modules/UiHudChecks.cpp' = 'ui-hud'
         'tests/mw_check/modules/MwAgentCheck.cpp' = 'agent-window'
+        'tests/mw_check/modules/MwHudChecks.cpp' = 'hud-window'
         'tests/ui_check/modules/UiLifecycleCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiWindowMotionCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiLanguageChecks.cpp' = 'ui-history'
@@ -102,6 +106,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
             '^src/controllers/(ImportController|ResourceInstallController)\.(cpp|hpp)$' { @('core-resources','window','resources','network'); break }
+            # HUD 小窗实例列表的次序：纯头，只有 core-launch 那一节钉它。
+            '^src/controllers/HudInstanceOrder\.hpp$' { @('core-launch'); break }
             '^src/manage/VersionManager\.(cpp|hpp)$' { @('core','window','network','presets'); break }
             '(?i)(InstanceUpdate|InstanceUpgrade|UpgradeAssessment|InstanceTransfer)' { @('upgrade','ui'); break }
             '(?i)(Preset|Modpack)' { @('core','presets','network','mods','ui'); break }
@@ -122,6 +128,9 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             # 截图与验收工具（EXCLUDE_FROM_ALL，不进 ctest）：只跑 runner 那几项自检，不落进 default ⇒ 整个 full。
             '^tests/acceptance/' { @('runner'); break }
             '^ui/Agent' { @('ui-agent'); break }
+            '^ui/Hud' { @('ui-hud', 'hud-window'); break }
+            # HUD 与托盘的 MainWindow 接线：真主窗口那一套 + 完整界面回归。
+            '^src/MainWindowHud\.cpp$' { @('hud-window', 'window'); break }
             '^src/controllers/(AgentController|AgentLauncherHostImpl|AgentTestLaunchRunner)' { @('agent-window','window'); break }
             '^ui/Popups\.(cpp|hpp)$' { @('ui','theme','window','popups'); break }
             '^ui/' { @('ui','theme','window'); break }
@@ -137,8 +146,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     $suites = [Collections.Generic.List[string]]::new()
     if ($modules.Contains('app')) { $suites.Add('ci-app') }
     if (@($modules | Where-Object { $_ -eq 'core' -or $_ -like 'core-*' -or $_ -eq 'runner' }).Count) { $suites.Add('ci-core') }
-    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','popups') }).Count) { $suites.Add('ci-ui') }
-    if (@($modules | Where-Object { $_ -in @('window','agent-window','workspace','java','mods','upgrade','network','presets','toolbox') }).Count) { $suites.Add('ci-integration') }
+    if (@($modules | Where-Object { $_ -in @('ui','ui-history','theme','resources','toolbox','ui-agent','ui-hud','popups') }).Count) { $suites.Add('ci-ui') }
+    if (@($modules | Where-Object { $_ -in @('window','agent-window','hud-window','workspace','java','mods','upgrade','network','presets','toolbox') }).Count) { $suites.Add('ci-integration') }
     [pscustomobject]@{ full = $all; modules = @($modules | Sort-Object); tests = $tests; suites = @($suites.ToArray());
         reasons = @($reasons.ToArray()); paths = @($Paths); testMap = $catalog }
 }

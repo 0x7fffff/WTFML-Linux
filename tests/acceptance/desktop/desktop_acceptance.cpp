@@ -29,6 +29,7 @@
 #include "DesktopLaunchCardShots.hpp"
 #include "DesktopHomeStripShots.hpp"
 #include "DesktopRailRunShots.hpp"
+#include "DesktopHudShots.hpp"
 #include <QProcess>
 #include "auth/AccountStore.hpp"
 #include "launcher/LauncherManager.hpp"
@@ -39,11 +40,13 @@ int main(int argc, char **argv) {
     bool launchCardShots = false;
     bool homeStripShots = false;
     bool railRunShots = false;
+    bool hudShots = false;
     for (int i = 1; i < argc; ++i) pageShots |= qstrcmp(argv[i], "--page-shots") == 0;
     for (int i = 1; i < argc; ++i) launchCardShots |= qstrcmp(argv[i], "--launch-card-shots") == 0;
     for (int i = 1; i < argc; ++i) homeStripShots |= qstrcmp(argv[i], "--home-strip-shots") == 0;
     for (int i = 1; i < argc; ++i) railRunShots |= qstrcmp(argv[i], "--rail-run-shots") == 0;
-    for (int i = 1; i < argc; ++i) designShots |= qstrcmp(argv[i], "--design-shots") == 0 || pageShots || launchCardShots || homeStripShots || railRunShots;
+    for (int i = 1; i < argc; ++i) hudShots |= qstrcmp(argv[i], "--hud-shots") == 0;
+    for (int i = 1; i < argc; ++i) designShots |= qstrcmp(argv[i], "--design-shots") == 0 || pageShots || launchCardShots || homeStripShots || railRunShots || hudShots;
     // grab() 也要截到毛玻璃底下的风景；真屏抓边缘样张时可从外面指定别的档（如 acrylic）。
     if (designShots && qEnvironmentVariableIsEmpty("WTFML_BACKDROP")) qputenv("WTFML_BACKDROP", "scene");
     // 离屏平台在 Windows 上用 FreeType 字库，只扫 Qt 自己的 lib/fonts（没有这个目录）：系统字体一支
@@ -75,6 +78,7 @@ int main(int argc, char **argv) {
     parser.addOption({"launch-card-shots", "Home launch card (#65): three themes x four states, plus W frame strips"});
     parser.addOption({"home-strip-shots", "Home strip (#250): expand / collapse / full-row screenshots and card-fit measurements"});
     parser.addOption({"rail-run-shots", "Rail run-state entry (#85): collapsed / expanded, idle / running, task center"});
+    parser.addOption({"hud-shots", "HUD window (#432): collapsed / dropdown above and below / empty / unconfigured / login card / failed"});
     parser.process(app);
     const bool extended = parser.isSet("extended");
     const int sceneCount = extended ? 10 : 4;
@@ -144,7 +148,9 @@ int main(int argc, char **argv) {
     window.show();
     if (designShots) {
         Anim::setEnabled(false);  // 截图要确定的终态
-        if (railRunShots) {
+        if (hudShots) {
+            HudShots::run(app, window, root);
+        } else if (railRunShots) {
             RailRunShots::run(app, window, root);
         } else if (homeStripShots) {
             HomeStripShots::run(app, window, root);

@@ -59,6 +59,8 @@ namespace BackupFiles { enum class Kind; }
 #include "server/ServerCheck.hpp"
 
 #include "..\ui\MainWindowUI.hpp"
+class HudWindow;
+class QSystemTrayIcon;
 class QDragEnterEvent;  // 拖进来的文件（只用指针，所以前置声明够）
 class QDropEvent;
 class InstanceUpdateCheckController;
@@ -188,6 +190,29 @@ public:
     MainWindowUI *ui() const { return m_ui; }
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
     AgentController *agentController() const { return m_agentController; }
+
+    // ---------- HUD 小窗与托盘（实现在 MainWindowHud.cpp） ----------
+    /// 收起完整界面、显示 HUD（标题栏「切换到 HUD」、托盘「打开 HUD」、启动时打开 HUD）。
+    /// 主覆盖层正摆着提示时不切：提示得有人答，改为把完整界面摆到前面。
+    void showHud();
+    /// 收起 HUD、显示完整界面（W 标、托盘「打开完整界面」、主覆盖层要弹东西时自动走这里）。
+    void expandToFull();
+    /// 用户眼下在用的界面：HUD 或完整界面。收进托盘、被「启动后」藏起来时仍是藏之前那个。
+    QWidget *activeSurface() const;
+    /// 选中 @p id 并启动：主页 ▶、HUD ▷ 共用这一条。
+    void launchInstance(const QString &id);
+    /// 设置里「启动时打开」选的是不是 HUD（main.cpp 按它决定先开哪个）。
+    bool startsInHud() const;
+    /// 把当前界面收进托盘（HUD 的「–」、完整界面的最小化、启动后「最小化」）。
+    void minimizeToTray();
+    /// 托盘左键：恢复收起前那个界面。
+    void restoreFromTray();
+    HudWindow *hudWindow() const { return m_hud; }
+    QSystemTrayIcon *trayIcon() const { return m_tray; }
+    /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
+    void syncHudPinnedForTest(int running) { syncHudPinned(running); }
+    /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
+    void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
 
     /**
      * @brief **给验证工程摆现场用**：把"上一次点启动是什么时刻"直接摆成某个值。
@@ -3151,6 +3176,30 @@ private:
 
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);
+
+    // ---------- HUD 小窗与托盘（MainWindowHud.cpp） ----------
+    /// 构造末尾调一次：建 HUD、托盘，接上标题栏、设置行、覆盖层、游戏起停那几条线。
+    void setupHud();
+    /// 把当前文件夹的实例按 `HudInstanceOrder` 排好灌进 HUD（`updateHomeRecent()` 末尾调）。
+    void refreshHudInstances();
+    /// HUD 的 ▷：没账号先登录（成功后接着启动），有账号就排到下一轮启动。
+    void launchFromHud(const QString &id);
+    /// 游戏运行期间取消 HUD 置顶，全部退出后恢复。
+    void syncHudPinned(int running);
+    /// 主覆盖层正摆着提示时「切换到 HUD」置灰。
+    void syncHudSwitchEnabled();
+    /// HUD Alt+F4、托盘「退出」：走主窗口的 closeEvent，放行了就退出程序。
+    void quitFromSurface();
+    /// 登录卡摆在哪：HUD 正显示时摆在 HUD 自己的覆盖层，否则摆在主覆盖层。
+    OverlayHost *loginOverlay() const;
+
+    /// 无父窗口的工具窗（不占任务栏按钮、不挡最后一个窗口关闭就退出），析构里自己删。
+    HudWindow *m_hud = nullptr;
+    QSystemTrayIcon *m_tray = nullptr;
+    /// 最近一次用户在用的界面（HUD 或 this）；空 = 完整界面。
+    QPointer<QWidget> m_lastSurface;
+    /// HUD 上点 ▷ 时没账号：登录成功后接着启动这一个。
+    QString m_hudPendingLaunchId;
 };
 
 

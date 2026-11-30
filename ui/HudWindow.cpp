@@ -1,0 +1,1059 @@
+#include "HudWindow.hpp"
+
+#include "AgentPage.hpp"
+#include "Animations.hpp"
+#include "GlassPopover.hpp"
+#include "OverlayHost.hpp"
+#include "PopupPlacement.hpp"
+#include "Popups.hpp"
+#include "Theme.hpp"
+#include "TitleBar.hpp"
+#include "VersionIcons.hpp"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QFrame>
+#include <QGraphicsOpacityEffect>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QParallelAnimationGroup>
+#include <QPropertyAnimation>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QVariantAnimation>
+#include <QWindow>
+
+#include <algorithm>
+
+
+namespace HudParts {
+namespace {
+constexpr int kRowH = 40;
+constexpr int kFailH = 32;
+constexpr int kPopupPadding = 6;   // 和下拉弹层同一个内边距
+constexpr int kPopupSlide = 4;     // 和下拉弹层同一段滑入
+constexpr int kPanelPadding = 8;
+constexpr int kOpenRise = 12;      // 开窗：从下方 12 px 浮上
+constexpr int kOpenMs = 220;
+constexpr int kExitFadeMs = 120;
+constexpr int kNoticeFadeMs = 200;
+
+bool keyboardReason(Qt::FocusReason reason) {
+    return reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason;
+}
+
+QFont pixelFont(QFont font, int px) {
+    font.setPixelSize(px);
+    return font;
+}
+
+/// 淡入 + 朝 @p from 反方向滑 kPopupSlide（下拉弹层那一套；动效关着时直接落到位）。
+void popIn(QWidget *window, int from) {
+    if (!Anim::enabled()) {
+        window->setWindowOpacity(1.0);
+        return;
+    }
+    const QPoint target = window->pos();
+    window->setWindowOpacity(0.0);
+    window->move(target + QPoint(0, from));
+    auto *group = new QParallelAnimationGroup(window);
+    auto *fade = new QPropertyAnimation(window, "windowOpacity", group);
+    fade->setDuration(GlassPopover::kFadeMs);
+    fade->setStartValue(0.0);
+    fade->setEndValue(1.0);
+    fade->setEasingCurve(QEasingCurve::OutCubic);
+    auto *slide = new QPropertyAnimation(window, "pos", group);
+    slide->setDuration(GlassPopover::kFadeMs);
+    slide->setStartValue(target + QPoint(0, from));
+    slide->setEndValue(target);
+    slide->setEasingCurve(QEasingCurve::OutCubic);
+    group->addAnimation(fade);
+    group->addAnimation(slide);
+    group->start(QAbstractAnimation::DeleteWhenStopped);
+}
+}  // namespace
+
+/// 圆形小按钮的公共部分：悬停 / 按下重画、键盘焦点才画焦点圈。
+class RoundButton : public QAbstractButton {
+public:
+    explicit RoundButton(int side, QWidget *parent) : QAbstractButton(parent) {
+        setFixedSize(side, side);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::TabFocus);
+    }
+
+protected:
+    bool event(QEvent *event) override {
+        if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverLeave) update();
+        return QAbstractButton::event(event);
+    }
+    void focusInEvent(QFocusEvent *event) override {
+        m_keyboardFocus = keyboardReason(event->reason());
+        QAbstractButton::focusInEvent(event);
+        update();
+    }
+    void focusOutEvent(QFocusEvent *event) override {
+        m_keyboardFocus = false;
+        QAbstractButton::focusOutEvent(event);
+        update();
+    }
+    void paintFocus(QPainter &p) const {
+        if (!m_keyboardFocus || !hasFocus()) return;
+        p.setPen(QPen(Theme::tokens().focus, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(rect()).adjusted(1, 1, -1, -1));
+    }
+    bool hot() const { return isEnabled() && (underMouse() || isDown()); }
+
+private:
+    bool m_keyboardFocus = false;
+};
+
+/// 当前实例的图标（条上只有图标，名字在悬停提示里）：点它开实例列表。
+class InstanceChip final : public RoundButton {
+public:
+    explicit InstanceChip(QWidget *parent) : RoundButton(36, parent) {}
+    void setInstance(const HudWindow::Instance *item) {
+        m_has = item != nullptr;
+        m_icon = m_has ? item->icon : QIcon();
+        m_title = m_has ? item->title : QString();
+        update();
+    }
+    void setOpen(bool open) { m_open = open; update(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        const Theme::Tokens t = Theme::tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        if (m_open || hot()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(m_open ? t.selected : t.fillPress);
+            p.drawRoundedRect(QRectF(rect()), 10, 10);
+        }
+        const QRect box(width() / 2 - 12, height() / 2 - 12, 24, 24);
+        if (!m_has) p.setOpacity(0.4);  // 没有实例：灰着的方块
+        if (m_has && !m_icon.isNull()) {
+            m_icon.paint(&p, box);
+        } else {
+            p.drawPixmap(box, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_title), 24));
+        }
+        p.setOpacity(1.0);
+        paintFocus(p);
+    }
+
+private:
+    QIcon m_icon;
+    QString m_title;
+    bool m_has = false;
+    bool m_open = false;
+};
+
+/// 实例一行：26 封面 + 名字 + 右边加载器和版本小字（画法同主页「切换实例」弹层）。
+class InstanceRow final : public QAbstractButton {
+public:
+    explicit InstanceRow(QWidget *parent) : QAbstractButton(parent) {
+        setFixedHeight(kRowH);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::NoFocus);
+    }
+    void setInstance(const HudWindow::Instance &item) {
+        m_item = item;
+        setText(item.title);
+        setAccessibleName(item.title);
+        setAccessibleDescription(item.subtitle);
+        setProperty("hudInstanceId", item.id);
+        update();
+    }
+    QString id() const { return m_item.id; }
+    void setCurrent(bool on) { m_current = on; update(); }
+    bool isCurrent() const { return m_current; }
+    void setKeyHot(bool on) { m_keyHot = on; update(); }
+    QSize sizeHint() const override { return QSize(200, kRowH); }
+
+protected:
+    bool event(QEvent *event) override {
+        if (event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverLeave) update();
+        return QAbstractButton::event(event);
+    }
+    void paintEvent(QPaintEvent *) override {
+        const Theme::Tokens t = Theme::tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRect r = rect();
+        const bool hot = underMouse() || isDown() || m_keyHot;
+        if (m_current || hot) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(m_current ? t.selected : t.fillPress);
+            p.drawRoundedRect(QRectF(r), 8, 8);
+        }
+        const QRect cover(r.left() + 10, r.center().y() - 13 + 1, 26, 26);
+        if (!m_item.icon.isNull()) {
+            m_item.icon.paint(&p, cover);
+        } else {
+            p.drawPixmap(cover, VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(m_item.title), 26));
+        }
+        const int right = r.right() - 10;
+        const QColor ink = m_current ? Theme::textTone(t.accentInk, t.deep) : t.text;
+        const QFont name = pixelFont(font(), Theme::textSize(Theme::TextRole::Body));
+        const QFont small = pixelFont(font(), Theme::textSize(Theme::TextRole::Caption));
+        const int subWidth = m_item.subtitle.isEmpty() ? 0 : QFontMetrics(small).horizontalAdvance(m_item.subtitle);
+        const int textLeft = r.left() + 46;
+        const QRect nameBox(textLeft, r.top(), qMax(0, right - textLeft - (subWidth > 0 ? subWidth + 12 : 0)), r.height());
+        p.setFont(name);
+        p.setPen(ink);
+        p.drawText(nameBox, Qt::AlignLeft | Qt::AlignVCenter,
+                   QFontMetrics(name).elidedText(m_item.title, Qt::ElideRight, nameBox.width()));
+        if (subWidth > 0) {
+            QColor subInk = m_current ? ink : t.secondary;
+            if (m_current) subInk.setAlphaF(0.8);
+            p.setFont(small);
+            p.setPen(subInk);
+            p.drawText(QRect(right - subWidth, r.top(), subWidth, r.height()), Qt::AlignRight | Qt::AlignVCenter,
+                       m_item.subtitle);
+        }
+    }
+
+private:
+    HudWindow::Instance m_item;
+    bool m_current = false;
+    bool m_keyHot = false;
+};
+
+/// ▷：主题色实心圆 + 实心三角；启动中换成环形进度。
+class PlayButton final : public RoundButton {
+public:
+    explicit PlayButton(QWidget *parent) : RoundButton(36, parent) {
+        m_spin = new QVariantAnimation(this);
+        m_spin->setStartValue(0.0);
+        m_spin->setEndValue(360.0);
+        m_spin->setDuration(900);
+        m_spin->setLoopCount(-1);
+        connect(m_spin, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            m_angle = value.toReal();
+            update();
+        });
+    }
+    void setStarting(bool on) {
+        m_starting = on;
+        on ? m_spin->start() : m_spin->stop();
+        setCursor(on ? Qt::ArrowCursor : Qt::PointingHandCursor);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        const Theme::Tokens t = Theme::tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        if (m_starting) {
+            const QRectF ring = r.adjusted(4, 4, -4, -4);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(t.fillPress, 3));
+            p.drawEllipse(ring);
+            QPen arc(t.primary, 3);
+            arc.setCapStyle(Qt::RoundCap);
+            p.setPen(arc);
+            p.drawArc(ring, qRound((90.0 - m_angle) * 16), -100 * 16);
+            paintFocus(p);
+            return;
+        }
+        const QColor fill = !isEnabled() ? t.fillPress
+                            : isDown()   ? Theme::primaryPressedFill()
+                            : hot()      ? Theme::primaryHoverFill()
+                                         : t.primary;
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawEllipse(r);
+        // 三角形视觉重心偏左，往右挪 1.5 px 才看着居中。
+        const QPointF c = r.center() + QPointF(1.5, 0);
+        QPainterPath tri;
+        tri.moveTo(c + QPointF(-4.5, -6.5));
+        tri.lineTo(c + QPointF(6.5, 0));
+        tri.lineTo(c + QPointF(-4.5, 6.5));
+        tri.closeSubpath();
+        p.setPen(QPen(isEnabled() ? t.onPrimary : t.disabled, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(isEnabled() ? t.onPrimary : t.disabled);
+        p.drawPath(tri);
+        paintFocus(p);
+    }
+
+private:
+    QVariantAnimation *m_spin = nullptr;
+    qreal m_angle = 0.0;
+    bool m_starting = false;
+};
+
+/// 输入条右端的小圆钮（最小化）：无底，悬停 / 按下走中性灰。
+class IconButton final : public RoundButton {
+public:
+    IconButton(const QString &icon, QWidget *parent) : RoundButton(28, parent), m_icon(icon) {}
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        const Theme::Tokens t = Theme::tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        if (hot()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(t.fillPress);
+            p.drawEllipse(QRectF(rect()));
+        }
+        const QRectF box(width() / 2.0 - 7, height() / 2.0 - 7, 14, 14);
+        VersionIcons::paintLine(p, m_icon, box, hot() ? t.text : t.secondary, 1.6);
+        paintFocus(p);
+    }
+
+private:
+    QString m_icon;
+};
+
+/// 实例列表弹层：`Qt::Popup` 顶层窗，建窗、底面、动效都照启动器的下拉弹层。
+class InstancePopup final : public QFrame {
+public:
+    explicit InstancePopup(QWidget *owner) : QFrame(owner, Qt::Popup) {
+        setObjectName(QStringLiteral("hudInstancePopup"));
+        Popups::preparePopup(this);
+        setFrameShape(QFrame::NoFrame);
+    }
+    /// 点在这块矩形（实例图标）上 = 再点一次收回：关掉，并且别把这一下重放给图标（否则又开了）。
+    QRect toggleArea;
+    bool above = true;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        Popups::paintSurface(p, QRectF(rect()), GlassPopover::kRadius);
+    }
+    void showEvent(QShowEvent *event) override {
+        QFrame::showEvent(event);
+        Popups::preparePopup(this);  // 上屏了才挂得上 DWM 背板
+    }
+    void mousePressEvent(QMouseEvent *event) override {
+        if (toggleArea.contains(event->globalPosition().toPoint())) {
+            setAttribute(Qt::WA_NoMouseReplay, true);
+            close();
+            event->accept();
+            return;
+        }
+        QFrame::mousePressEvent(event);
+    }
+};
+
+/// 下方那块浮层：无边框工具窗，面和下拉弹层同一种；点外面不关。
+class BelowPanel final : public QWidget {
+public:
+    explicit BelowPanel(QWidget *owner) : QWidget(owner, Qt::Tool | Qt::FramelessWindowHint) {
+        setObjectName(QStringLiteral("hudBelowPanel"));
+        setAttribute(Qt::WA_ShowWithoutActivating, true);  // 出现时不抢输入框的焦点
+        Popups::preparePopup(this);
+    }
+    bool above = false;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        Popups::paintSurface(p, QRectF(rect()), GlassPopover::kRadius);
+    }
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        Popups::preparePopup(this);
+    }
+};
+
+/// 一行失败原因 + 「展开」。6 秒后淡出，淡完调 onGone。
+class NoticeRow final : public QWidget {
+public:
+    explicit NoticeRow(QWidget *parent) : QWidget(parent) {
+        setObjectName(QStringLiteral("hudFailRow"));
+        setFixedHeight(kFailH);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(12, 0, 4, 0);
+        row->setSpacing(8);
+        m_text = new QLabel(this);
+        m_text->setObjectName(QStringLiteral("hudFailText"));
+        m_text->setFont(pixelFont(m_text->font(), Theme::textSize(Theme::TextRole::Caption)));
+        m_text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        row->addWidget(m_text, 1);
+        expand = new QPushButton(HudWindow::tr("打开完整界面"), this);
+        expand->setObjectName(QStringLiteral("hudFailExpand"));
+        expand->setCursor(Qt::PointingHandCursor);
+        Theme::markButton(expand, Theme::ButtonKind::Ghost);
+        row->addWidget(expand);
+        m_timer = new QTimer(this);
+        m_timer->setSingleShot(true);
+        connect(m_timer, &QTimer::timeout, this, [this]() { vanish(); });
+    }
+    void showReason(const QString &reason) {
+        m_reason = reason;
+        setToolTip(reason);
+        setGraphicsEffect(nullptr);
+        elide();
+        show();
+        m_timer->start(HudWindow::failureVisibleMs());
+    }
+    void restyle() {
+        const Theme::Tokens t = Theme::tokens();
+        QPalette pal = m_text->palette();
+        pal.setColor(QPalette::WindowText, Theme::textTone(t.dangerInk, t.danger));
+        m_text->setPalette(pal);
+        update();
+    }
+
+    QPushButton *expand = nullptr;
+    std::function<void()> onGone;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Theme::tokens().dangerSoft);
+        p.drawRoundedRect(QRectF(rect()), 8, 8);
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        elide();
+    }
+
+private:
+    void elide() {
+        m_text->setText(m_text->fontMetrics().elidedText(m_reason, Qt::ElideRight, qMax(0, m_text->width())));
+    }
+    void vanish() {
+        const auto gone = [this]() {
+            hide();
+            setGraphicsEffect(nullptr);
+            if (onGone) onGone();
+        };
+        if (!Anim::enabled()) {  // 只有验证工程会关动效
+            gone();
+            return;
+        }
+        auto *effect = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(effect);
+        auto *fade = new QPropertyAnimation(effect, "opacity", this);
+        fade->setDuration(kNoticeFadeMs);
+        fade->setStartValue(1.0);
+        fade->setEndValue(0.0);
+        connect(fade, &QPropertyAnimation::finished, this, [this, gone]() { QTimer::singleShot(0, this, gone); });
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    QLabel *m_text = nullptr;
+    QTimer *m_timer = nullptr;
+    QString m_reason;
+};
+}  // namespace HudParts
+
+using namespace HudParts;
+
+HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
+    setObjectName(QStringLiteral("hudWindow"));
+    setWindowTitle(QStringLiteral("WTFML"));
+    // 窗口就是那条胶囊：无边框、透明底，胶囊外什么都不画（不挂 DWM 背板、不铺风景）。
+    // 无边框 + 透明底在 Windows 上是分层窗口，alpha 为 0 的像素不接鼠标，胶囊外的四角点得穿，边缘也不会有锯齿。
+    // 工具窗：不占任务栏按钮（最小化收进托盘，§12.1）；默认置顶，游戏运行期间由 MainWindow 临时取消。
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setFixedSize(kWidth, kHeight);
+
+    // ---- 胶囊条：尺寸、内边距、间距照第一版（ff1a4230）那条 ----
+    auto *bar = new QHBoxLayout(this);
+    bar->setContentsMargins(14, 8, 10, 8);
+    bar->setSpacing(10);
+    m_brand = new TitleBarButton(TitleBarButton::Glyph::Logo, QColor(), QColor(), this);
+    m_brand->setObjectName(QStringLiteral("hudBrand"));
+    m_brand->setToolTip(tr("打开完整界面"));
+    m_brand->setAccessibleName(tr("打开完整界面"));
+    m_brand->installEventFilter(this);
+    connect(m_brand, &QAbstractButton::clicked, this, &HudWindow::expandRequested);
+    bar->addWidget(m_brand);
+    // 当前实例图标在 ▷ 左边（用户 11-30 看 d9cf2cdd 样张后定）；先建先进 Tab 序：W → 图标 → ▷ → 输入框 → 最小化。
+    m_chip = new InstanceChip(this);
+    m_chip->setObjectName(QStringLiteral("hudInstanceChip"));
+    connect(m_chip, &QAbstractButton::clicked, this, [this]() { isListExpanded() ? collapseList() : expandList(); });
+    bar->addWidget(m_chip);
+    m_play = new PlayButton(this);
+    m_play->setObjectName(QStringLiteral("hudPlay"));
+    connect(m_play, &QAbstractButton::clicked, this, &HudWindow::triggerLaunch);
+    bar->addWidget(m_play);
+    m_input = new QLineEdit(this);
+    m_input->setObjectName(QStringLiteral("hudInput"));
+    m_input->setFrame(false);
+    m_input->setStyleSheet(QStringLiteral("QLineEdit { background: transparent; border: none; padding: 0; }"));
+    m_input->installEventFilter(this);
+    bar->addWidget(m_input, 1);
+    m_hint = new QLabel(tr("Enter 发送"), this);
+    m_hint->setObjectName(QStringLiteral("hudEnterHint"));
+    m_hint->setFont(pixelFont(m_hint->font(), Theme::textSize(Theme::TextRole::Caption)));
+    m_hint->setForegroundRole(QPalette::PlaceholderText);
+    bar->addWidget(m_hint);
+    m_minimize = new IconButton(QStringLiteral("min"), this);
+    m_minimize->setObjectName(QStringLiteral("hudMinimize"));
+    m_minimize->setToolTip(QCoreApplication::translate("TitleBar", "最小化"));
+    m_minimize->setAccessibleName(QCoreApplication::translate("TitleBar", "最小化"));
+    // 最小化后去哪（托盘）由 B3 接线定，这里只交出去。
+    connect(m_minimize, &QAbstractButton::clicked, this, &HudWindow::minimizeRequested);
+    bar->addWidget(m_minimize);
+
+    // ---- 实例列表弹层 ----
+    m_popup = new InstancePopup(this);
+    m_popup->installEventFilter(this);
+    auto *popupLayout = new QVBoxLayout(m_popup);
+    popupLayout->setContentsMargins(kPopupPadding, kPopupPadding, kPopupPadding, kPopupPadding);
+    popupLayout->setSpacing(0);
+    m_scroll = new QScrollArea(m_popup);
+    m_scroll->setObjectName(QStringLiteral("hudInstanceList"));
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scroll->setAutoFillBackground(false);
+    m_scroll->viewport()->setAutoFillBackground(false);
+    m_scroll->setFocusPolicy(Qt::NoFocus);  // 键盘留给弹层本身（eventFilter）
+    m_rowsHost = new QWidget;
+    m_rowsHost->setObjectName(QStringLiteral("hudInstanceRows"));
+    m_rowsHost->setAutoFillBackground(false);
+    m_rowsLayout = new QVBoxLayout(m_rowsHost);
+    m_rowsLayout->setContentsMargins(0, 0, 0, 0);
+    m_rowsLayout->setSpacing(0);
+    m_scroll->setWidget(m_rowsHost);
+    Anim::installSmoothWheel(m_scroll, kRowH);
+    popupLayout->addWidget(m_scroll);
+    m_empty = new QWidget(m_popup);
+    m_empty->setObjectName(QStringLiteral("hudEmpty"));
+    m_empty->setFixedHeight(kRowH);
+    {
+        auto *row = new QHBoxLayout(m_empty);
+        row->setContentsMargins(10, 0, 2, 0);
+        row->setSpacing(8);
+        auto *text = new QLabel(QCoreApplication::translate("MainWindowUI", "暂无实例"), m_empty);
+        text->setObjectName(QStringLiteral("hudEmptyText"));
+        row->addWidget(text);
+        row->addStretch(1);
+        auto *download = new QPushButton(QCoreApplication::translate("MainWindowUI", "下载游戏"), m_empty);
+        download->setObjectName(QStringLiteral("hudDownload"));
+        download->setCursor(Qt::PointingHandCursor);
+        Theme::markButton(download, Theme::ButtonKind::Ghost);
+        connect(download, &QPushButton::clicked, this, [this]() {
+            collapseList();
+            emit downloadRequested();
+        });
+        row->addWidget(download);
+    }
+    popupLayout->addWidget(m_empty);
+
+    // ---- 下方浮层：失败原因、登录卡（之后还有对话） ----
+    m_panel = new BelowPanel(this);
+    m_panel->setFixedWidth(kWidth);
+    auto *panelLayout = new QVBoxLayout(m_panel);
+    panelLayout->setContentsMargins(kPanelPadding, kPanelPadding, kPanelPadding, kPanelPadding);
+    panelLayout->setSpacing(kPanelPadding);
+    panelLayout->setSizeConstraint(QLayout::SetNoConstraint);
+    m_failRow = new NoticeRow(m_panel);
+    m_failRow->hide();
+    m_failRow->onGone = [this]() { fitPanel(); };
+    connect(m_failRow->expand, &QPushButton::clicked, this, &HudWindow::expandRequested);
+    panelLayout->addWidget(m_failRow);
+    m_overlayArea = new QWidget(m_panel);
+    m_overlayArea->setObjectName(QStringLiteral("hudOverlayArea"));
+    m_overlayArea->hide();
+    panelLayout->addWidget(m_overlayArea);
+    // 素提示：卡片铺满这块浮层，面由浮层自己画（不压暗、不叠第二张卡面）。
+    m_overlay = new OverlayHost(m_overlayArea, m_panel);
+    m_overlay->setObjectName(QStringLiteral("hudOverlay"));
+    m_overlay->setBarePrompts(true);
+    m_overlay->installEventFilter(this);
+
+    Theme::follow(this, [this]() { restyle(); });
+    restyle();
+    refreshInput();
+    syncState();
+}
+
+HudWindow::~HudWindow() = default;
+
+QString HudWindow::configuredPlaceholder() { return tr("描述想玩的版本或整合包…"); }
+
+QWidget *HudWindow::instancePopup() const { return m_popup; }
+
+QWidget *HudWindow::belowPanel() const { return m_panel; }
+
+bool HudWindow::isListExpanded() const { return m_popup->isVisible(); }
+
+void HudWindow::restyle() {
+    const Theme::Tokens t = Theme::tokens();
+    m_brand->setInkColor(t.text);
+    if (auto *text = m_empty->findChild<QLabel *>(QStringLiteral("hudEmptyText"))) {
+        QPalette pal = text->palette();
+        pal.setColor(QPalette::WindowText, t.secondary);
+        text->setPalette(pal);
+    }
+    m_failRow->restyle();
+    for (QWidget *w : findChildren<QWidget *>()) w->update();
+    update();
+}
+
+void HudWindow::setInstances(const QList<Instance> &instances, const QString &currentId) {
+    m_instances = instances;
+    m_currentId = currentId;
+    const auto found = std::find_if(m_instances.cbegin(), m_instances.cend(),
+                                    [&](const Instance &item) { return item.id == currentId; });
+    if (found == m_instances.cend()) m_currentId = m_instances.isEmpty() ? QString() : m_instances.first().id;
+    rebuildRows();
+    syncState();
+    if (isListExpanded()) placePopup();
+}
+
+void HudWindow::rebuildRows() {
+    // 行可能正处在自己的 clicked 里（选中 → 调用方立刻重灌列表），不能当场删。
+    for (InstanceRow *row : std::as_const(m_rows)) {
+        m_rowsLayout->removeWidget(row);
+        row->hide();
+        row->deleteLater();
+    }
+    m_rows.clear();
+    for (const Instance &item : std::as_const(m_instances)) {
+        auto *row = new InstanceRow(m_rowsHost);
+        row->setObjectName(QStringLiteral("hudInstanceRow"));
+        row->setInstance(item);
+        connect(row, &QAbstractButton::clicked, this, [this, row]() { pick(int(m_rows.indexOf(row))); });
+        m_rows.append(row);
+    }
+    // 摆放顺序在 placePopup() 里定（列表在上方时第 0 行贴着输入条，所以倒着摆）。
+    for (InstanceRow *row : std::as_const(m_rows)) m_rowsLayout->addWidget(row);
+}
+
+void HudWindow::syncState() {
+    const auto it = std::find_if(m_instances.cbegin(), m_instances.cend(),
+                                 [this](const Instance &item) { return item.id == m_currentId; });
+    const Instance *current = it != m_instances.cend() ? &*it : nullptr;
+    m_chip->setInstance(current);
+    const QString chipTip = current != nullptr ? current->title : QCoreApplication::translate("MainWindowUI", "暂无实例");
+    m_chip->setToolTip(chipTip);
+    m_chip->setAccessibleName(chipTip);
+    for (InstanceRow *row : std::as_const(m_rows)) row->setCurrent(row->id() == m_currentId);
+    const bool empty = m_instances.isEmpty();
+    m_play->setEnabled(!empty);
+    m_play->setToolTip(m_starting ? tr("正在启动")
+                       : empty    ? QCoreApplication::translate("MainWindowUI", "暂无实例")
+                                  : QCoreApplication::translate("MainWindowUI", "启动游戏"));
+    m_play->setAccessibleName(m_play->toolTip());
+}
+
+QPoint HudWindow::anchor() const {
+    const QRect g = geometry();
+    return QPoint(g.x() + kWidth / 2, g.y() + kHeight);
+}
+
+void HudWindow::setAnchor(const QPoint &point) {
+    // 按客户区摆（move() 摆的是外框，差一圈边框）。
+    setGeometry(point.x() - kWidth / 2, point.y() - kHeight, kWidth, kHeight);
+}
+
+QPoint HudWindow::defaultAnchor(const QRect &available) {
+    return QPoint(available.left() + available.width() / 2, available.top() + available.height() / 3 + kHeight / 2);
+}
+
+void HudWindow::setPinned(bool pinned) {
+    if (isPinned() == pinned) return;
+    // QWidget::setWindowFlag 会重建原生窗口、把它藏起来；只改标志再交给 QWindow，窗口原地换层。
+    const Qt::WindowFlags flags = windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
+    overrideWindowFlags(flags);
+    if (QWindow *window = windowHandle()) window->setFlags(flags);
+    const Qt::WindowFlags panelFlags = m_panel->windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
+    m_panel->overrideWindowFlags(panelFlags);
+    if (QWindow *window = m_panel->windowHandle()) window->setFlags(panelFlags);
+}
+
+void HudWindow::nudgeInside(int extra) {
+    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+    const QRect avail = where->availableGeometry().adjusted(8, 8, -8, -8);  // 和 PopupPlacement 留一样的边
+    const QRect bar = geometry();
+    QPoint to = bar.topLeft();
+    to.setX(std::clamp(bar.left(), avail.left(), qMax(avail.left(), avail.right() - kWidth + 1)));
+    const int gap = 7;
+    const bool fitsAbove = bar.top() - gap - extra >= avail.top();
+    const bool fitsBelow = bar.bottom() + gap + extra <= avail.bottom();
+    if (!fitsAbove && !fitsBelow) to.setY(avail.top() + extra + gap);  // 上下都放不下：挪到上方刚好放得下
+    to.setY(std::clamp(to.y(), avail.top(), qMax(avail.top(), avail.bottom() - kHeight + 1)));
+    if (to == bar.topLeft()) return;
+    if (!m_nudged) {
+        m_home = pos();
+        m_nudged = true;
+    }
+    move(to);
+}
+
+void HudWindow::settleBack() {
+    if (!m_nudged || isListExpanded() || m_panel->isVisible()) return;
+    m_nudged = false;
+    move(m_home);
+}
+
+void HudWindow::placePopup() {
+    const bool empty = m_instances.isEmpty();
+    m_scroll->setVisible(!empty);
+    m_empty->setVisible(empty);
+    const int rows = empty ? 1 : qMin(int(m_rows.size()), kMaxVisibleRows);
+    m_scroll->setFixedHeight(empty ? 0 : rows * kRowH);
+    const QSize size(kWidth, rows * kRowH + 2 * kPopupPadding);  // 和胶囊同宽、左右对齐
+    m_popup->setFixedSize(size);
+    nudgeInside(size.height());
+    const QRect chip(m_chip->mapToGlobal(QPoint(0, 0)), m_chip->size());
+    const QRect bar = geometry();
+    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+    const QRect placed = PopupPlacement::around(bar, size, where->availableGeometry());
+    m_popup->above = placed.top() < bar.top();
+    m_popup->toggleArea = chip;
+    m_popup->move(placed.topLeft());
+    // 第 0 行（当前实例）贴着输入条：列表在上方时倒着摆，在下方时正着摆。
+    for (InstanceRow *row : std::as_const(m_rows)) m_rowsLayout->removeWidget(row);
+    for (int i = 0; i < m_rows.size(); ++i) {
+        InstanceRow *row = m_rows.at(m_popup->above ? int(m_rows.size()) - 1 - i : i);
+        m_rowsLayout->addWidget(row);
+    }
+    m_rowsLayout->activate();
+}
+
+void HudWindow::expandList() {
+    if (isListExpanded() || !isVisible()) return;
+    placePopup();
+    int highlight = 0;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows.at(i)->isCurrent()) highlight = i;
+    }
+    for (int i = 0; i < m_rows.size(); ++i) m_rows.at(i)->setKeyHot(i == highlight);
+    m_popup->setProperty("hudHighlight", highlight);
+    m_popup->show();
+    m_popup->raise();
+    m_popup->activateWindow();
+    m_chip->setOpen(true);
+    const auto reveal = [this, highlight]() {
+        if (!isListExpanded() || highlight >= m_rows.size()) return;
+        m_scroll->widget()->adjustSize();
+        m_scroll->ensureWidgetVisible(m_rows.at(highlight), 0, 0);
+    };
+    reveal();
+    QTimer::singleShot(0, this, reveal);
+    // 从输入条那一侧滑出来（在上方时往上滑），同时淡入。
+    popIn(m_popup, m_popup->above ? kPopupSlide : -kPopupSlide);
+}
+
+void HudWindow::collapseList() {
+    if (isListExpanded()) m_popup->close();
+}
+
+void HudWindow::pick(int index) {
+    if (index < 0 || index >= m_rows.size()) return;
+    const QString id = m_rows.at(index)->id();
+    m_currentId = id;
+    collapseList();
+    syncState();
+    emit instanceSelected(id);
+}
+
+void HudWindow::setStarting(bool starting) {
+    m_starting = starting;
+    m_play->setStarting(starting);
+    syncState();
+}
+
+void HudWindow::triggerLaunch() {
+    if (m_starting || m_currentId.isEmpty()) return;
+    emit launchRequested(m_currentId);
+}
+
+void HudWindow::showLaunchFailure(const QString &reason) {
+    m_failRow->showReason(reason);
+    fitPanel();
+}
+
+void HudWindow::setAgentConfigured(bool configured) {
+    m_configured = configured;
+    refreshInput();
+}
+
+void HudWindow::refreshInput() {
+    m_input->setReadOnly(!m_configured);
+    m_input->setPlaceholderText(m_configured ? configuredPlaceholder() : AgentPage::unconfiguredPlaceholder());
+    m_input->setCursor(m_configured ? Qt::IBeamCursor : Qt::PointingHandCursor);
+    m_hint->setVisible(m_configured);
+}
+
+void HudWindow::fitPanel() {
+    bool prompt = false;
+    // 浮层藏着时覆盖层的 isVisible() 恒为假，只能看它自己有没有被藏。
+    if (!m_overlay->isHidden() && m_overlay->promptOpen()) {
+        if (QWidget *card = m_overlay->promptCardWidget()) {
+            prompt = true;
+            if (m_watchedCard != card) {
+                m_watchedCard = card;
+                card->installEventFilter(this);
+            }
+            m_overlayArea->setFixedHeight(card->sizeHint().height());
+        }
+    }
+    m_overlayArea->setVisible(prompt);
+    const bool content = prompt || !m_failRow->isHidden();
+    if (!content || !isVisible() || isMinimized()) {
+        m_panel->hide();
+        settleBack();
+        return;
+    }
+    m_panel->layout()->activate();
+    const int height = m_panel->layout()->sizeHint().height();
+    m_panel->setFixedHeight(height);
+    nudgeInside(height);
+    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+    // 挂在输入条下方、隔一道缝；下方放不下才翻到上方。
+    const QRect placed = PopupPlacement::around(geometry(), m_panel->size(), where->availableGeometry(), true);
+    m_panel->above = placed.top() < geometry().top();
+    const bool appearing = !m_panel->isVisible();
+    m_panel->move(placed.topLeft());
+    m_panel->show();
+    m_panel->raise();
+    if (appearing) popIn(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
+}
+
+void HudWindow::showAnimated() {
+    show();
+    raise();
+    activateWindow();
+    if (!Anim::enabled()) return;
+    const QPoint target = pos();
+    auto *group = new QParallelAnimationGroup(this);
+    auto *fade = new QPropertyAnimation(this, "windowOpacity", group);
+    fade->setDuration(kOpenMs);
+    fade->setStartValue(0.0);
+    fade->setEndValue(1.0);
+    fade->setEasingCurve(QEasingCurve::OutCubic);
+    auto *rise = new QPropertyAnimation(this, "pos", group);
+    rise->setDuration(kOpenMs);
+    rise->setStartValue(target + QPoint(0, kOpenRise));
+    rise->setEndValue(target);
+    rise->setEasingCurve(QEasingCurve::OutCubic);
+    group->addAnimation(fade);
+    group->addAnimation(rise);
+    setWindowOpacity(0.0);
+    move(target + QPoint(0, kOpenRise));
+    group->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void HudWindow::fadeOut(const std::function<void()> &done) {
+    collapseList();
+    m_panel->hide();
+    if (!Anim::enabled() || !isVisible()) {  // 关动效只在验证工程里
+        if (done) done();
+        return;
+    }
+    auto *fade = new QPropertyAnimation(this, "windowOpacity", this);
+    fade->setDuration(kExitFadeMs);
+    fade->setStartValue(windowOpacity());
+    fade->setEndValue(0.0);
+    connect(fade, &QPropertyAnimation::finished, this, [done]() {
+        if (done) done();
+    });
+    fade->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+void HudWindow::paintEvent(QPaintEvent *) {
+    // 第一版那条胶囊（全圆角、玻璃色 + 1px 描边）。单独浮在桌面上时，玻璃色底下先垫不透明的页底色，
+    // 和下拉弹层的面一样实（Popups::paintSurface 同一个做法），亮色、暗色桌面上字都看得清。
+    const Theme::Tokens t = Theme::tokens();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = r.height() / 2;
+    QPainterPath capsule;
+    capsule.addRoundedRect(r, radius, radius);
+    p.fillPath(capsule, t.page);
+    p.fillPath(capsule, t.glass);
+    p.setPen(QPen(t.stroke, 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(capsule);
+}
+
+void HudWindow::mousePressEvent(QMouseEvent *event) {
+    // 空白处（布局缝、「Enter 发送」）按住拖窗。自己搬，不进系统移动过程，没有贴靠。
+    if (event->button() == Qt::LeftButton) {
+        m_dragging = true;
+        m_dragMoved = false;
+        m_dragOffset = event->globalPosition().toPoint() - pos();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void HudWindow::mouseMoveEvent(QMouseEvent *event) {
+    if (m_dragging && (event->buttons() & Qt::LeftButton)) {
+        const QPoint to = event->globalPosition().toPoint() - m_dragOffset;
+        if (to != pos()) {
+            m_dragMoved = true;
+            m_nudged = false;  // 用户自己摆的位置就是新的原处
+            move(to);
+        }
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void HudWindow::mouseReleaseEvent(QMouseEvent *event) {
+    if (m_dragging && m_dragMoved) emit dragFinished();
+    m_dragging = false;
+    m_dragMoved = false;
+    QWidget::mouseReleaseEvent(event);
+}
+
+void HudWindow::closeEvent(QCloseEvent *event) {
+    // 任务栏右键「关闭窗口」/ Alt+F4：窗口自己不关，交给 MainWindow 那条 close()（需要确认时它会展开）。
+    event->ignore();
+    emit closeRequested();
+}
+
+void HudWindow::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Down && event->modifiers() == Qt::AltModifier) {
+        expandList();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void HudWindow::moveEvent(QMoveEvent *event) {
+    QWidget::moveEvent(event);
+    if (m_panel->isVisible()) fitPanel();  // 拖窗时浮层跟着走
+}
+
+void HudWindow::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    QTimer::singleShot(0, this, [this]() { fitPanel(); });
+}
+
+void HudWindow::hideEvent(QHideEvent *event) {
+    QWidget::hideEvent(event);
+    collapseList();
+    m_panel->hide();
+}
+
+void HudWindow::changeEvent(QEvent *event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) {
+        if (isMinimized()) collapseList();
+        fitPanel();
+    }
+}
+
+bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
+    const QEvent::Type type = event->type();
+    if (watched == m_brand) {
+        // 品牌标：单击 = 打开完整界面；按住拖过一小段 = 拖窗。
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (type == QEvent::MouseButtonPress && me->button() == Qt::LeftButton) {
+            m_brandPressAt = me->globalPosition().toPoint();
+            m_brandDragging = false;
+        } else if (type == QEvent::MouseMove && (me->buttons() & Qt::LeftButton)) {
+            const QPoint at = me->globalPosition().toPoint();
+            if (!m_brandDragging && (at - m_brandPressAt).manhattanLength() >= QApplication::startDragDistance()) {
+                m_brandDragging = true;
+                m_brand->setDown(false);  // 这一下不再算单击
+                m_dragOffset = m_brandPressAt - pos();
+            }
+            if (m_brandDragging) {
+                m_nudged = false;
+                move(at - m_dragOffset);
+                return true;
+            }
+        } else if (type == QEvent::MouseButtonRelease && m_brandDragging) {
+            m_brandDragging = false;
+            emit dragFinished();
+            return true;
+        }
+        return false;
+    }
+    if (watched == m_input) {
+        if (!m_configured) {
+            // 只读：鼠标松开、回车、空格都去打开 API 设置。按下也吃掉，免得出选区。
+            if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) {
+                if (static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+                    m_input->setFocus(Qt::MouseFocusReason);
+                    return true;
+                }
+            } else if (type == QEvent::MouseButtonRelease) {
+                if (static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton &&
+                    m_input->rect().contains(static_cast<QMouseEvent *>(event)->position().toPoint())) {
+                    emit apiSettingsRequested();
+                    return true;
+                }
+            } else if (type == QEvent::KeyPress) {
+                const auto *key = static_cast<QKeyEvent *>(event);
+                if (key->modifiers() == Qt::NoModifier &&
+                    (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Space)) {
+                    emit apiSettingsRequested();
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (type == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                const QString text = m_input->text().trimmed();
+                if (!text.isEmpty()) emit promptSubmitted(text);
+                return true;
+            }
+        }
+        return false;
+    }
+    if (watched == m_popup) {
+        if (type == QEvent::Hide) {
+            m_chip->setOpen(false);
+            QTimer::singleShot(0, this, [this]() { settleBack(); });
+        } else if (type == QEvent::KeyPress) {
+            const int highlight = m_popup->property("hudHighlight").toInt();
+            const auto move = [this, highlight](int step) {
+                if (m_rows.isEmpty()) return;
+                const int next = qBound(0, highlight + step, int(m_rows.size()) - 1);
+                m_popup->setProperty("hudHighlight", next);
+                for (int i = 0; i < m_rows.size(); ++i) m_rows.at(i)->setKeyHot(i == next);
+                m_scroll->ensureWidgetVisible(m_rows.at(next), 0, 0);
+            };
+            // 第 0 行贴着输入条：列表在上方时往上 = 序号加一，在下方时往下 = 序号加一。
+            const int up = m_popup->above ? 1 : -1;
+            switch (static_cast<QKeyEvent *>(event)->key()) {
+            case Qt::Key_Up: move(up); return true;
+            case Qt::Key_Down: move(-up); return true;
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Space: pick(highlight); return true;
+            case Qt::Key_Escape: collapseList(); return true;
+            default: return false;
+            }
+        }
+        return false;
+    }
+    // 浮层藏着时覆盖层露面只收到 ShowToParent（收不到 Show）。
+    if ((watched == m_overlay && (type == QEvent::ShowToParent || type == QEvent::HideToParent)) ||
+        (watched == m_watchedCard && type == QEvent::LayoutRequest)) {
+        // 调用方 openPrompt() 之后才往卡片里填内容：下一拍再量。
+        QTimer::singleShot(0, this, [this]() { fitPanel(); });
+    }
+    return QWidget::eventFilter(watched, event);
+}

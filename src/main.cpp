@@ -380,9 +380,25 @@ int main(int argc, char *argv[]) {
     if (acceptance.enabled() && acceptance.windowWidth > 0) {
         window.resize(acceptance.windowWidth, acceptance.windowHeight);
     }
-    // 开程序「雾散开」：首帧画成起手样子（磨砂、四组内容藏着、品牌标空着），首帧之后才动。
-    WindowMotion::armOpening(&window);
-    window.show();
+    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
+    QString externalFile;
+    for (int i = 1; i < argc; ++i) {
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
+        if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
+            externalFile = argument;
+            break;
+        }
+    }
+    // 设置里「启动时打开」选了 HUD：只开 HUD。首次使用测试、验收档、带着文件打开时
+    // 仍开完整界面（那几条都要在完整界面里接着走）。
+    if (window.startsInHud() && firstRunRoot.isEmpty() && !acceptance.enabled() && externalFile.isEmpty()) {
+        window.showHud();
+    } else {
+        // 开程序「雾散开」：首帧画成起手样子（磨砂、四组内容藏着、品牌标空着），首帧之后才动。
+        WindowMotion::armOpening(&window);
+        window.show();
+    }
 
     // 日志文件到这一刻才开：窗口立起来 = FolderManager 已经把「当前游戏文件夹」从
     // QSettings 里恢复好了，落点才是对的（见 installFileLog 的 NOTE）。
@@ -390,21 +406,8 @@ int main(int argc, char *argv[]) {
     qInfo() << "[WTFML] version" << app.applicationVersion();
     StartupAcceptance::attach(acceptance, window);
 
-    // 关联/命令行带进来的文件：第一个"存在且能打开"的普通参数就是它。
-    {
-        QString externalFile;
-        for (int i = 1; i < argc; ++i) {
-            const QString argument = QString::fromLocal8Bit(argv[i]);
-            if (argument.startsWith(QStringLiteral("--")) || !QFileInfo::exists(argument)) continue;
-            if (FileAssociations::isOpenable(QLatin1Char('.') + QFileInfo(argument).suffix())) {
-                externalFile = argument;
-                break;
-            }
-        }
-        if (!externalFile.isEmpty()) {
-            const QString file = externalFile;
-            QTimer::singleShot(0, &window, [&window, file] { window.openExternalFile(file); });
-        }
+    if (!externalFile.isEmpty()) {
+        QTimer::singleShot(0, &window, [&window, externalFile] { window.openExternalFile(externalFile); });
     }
 
     // 特供版（-DWTFML_DIAG_DOWNLOAD=ON）的下载明细：和 wtfml.log 同一个目录、同一份

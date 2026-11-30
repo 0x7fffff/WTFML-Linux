@@ -41,6 +41,8 @@ add_library(wtfml_ui_runtime STATIC
                                 # 所以归这一层验。
                                 ${REPO_ROOT}/ui/OverlayHost.cpp
                                 ${REPO_ROOT}/ui/InlineMessage.cpp
+                                # 登录卡：HUD 验证（UiHudChecks）要把它摆进 HUD 自己的覆盖层量宽。
+                                ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
                                 ${REPO_ROOT}/ui/InstanceSettingsDialog.cpp
 ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/InstanceUpdateWizard.cpp
@@ -273,6 +275,7 @@ function(add_ui_module target source)
 endfunction()
 add_ui_module(ui_check_install_layout modules/UiInstallLayoutCheck.cpp UiInstallLayoutCheck)
 add_ui_module(ui_check_agent modules/UiAgentCheck.cpp UiAgentCheck)
+add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
 add_ui_module(ui_check_toolbox_polish modules/UiToolboxPolishCheck.cpp UiToolboxPolishCheck)
 add_ui_module(ui_check_toolbox_layout modules/UiToolboxLayoutCheck.cpp UiToolboxLayoutCheck)
 add_ui_module(ui_check_window_size modules/UiWindowSizeCheck.cpp UiWindowSizeCheck)
@@ -320,6 +323,13 @@ endif()
 wtfml_add_test(NAME wtfml.ui-agent COMMAND ui_check_agent)
 set_tests_properties(wtfml.ui-agent PROPERTIES
     LABELS "ui;agent"
+    TIMEOUT 60
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# HUD 小窗（#432）：只测 HudWindow 本身，不立主窗口。
+wtfml_add_test(NAME wtfml.ui-hud COMMAND ui_check_hud)
+set_tests_properties(wtfml.ui-hud PROPERTIES
+    LABELS "ui"
     TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
