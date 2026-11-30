@@ -522,6 +522,7 @@ void AgentController::refreshApiState() {
                                 : QCoreApplication::translate("AgentController", "未配置模型");
         m_page->setModelLabel(modelLabel);
     }
+    emit configuredChanged(m_configured);
 }
 
 void AgentController::loadInitialSession() {

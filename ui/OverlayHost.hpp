@@ -410,6 +410,11 @@ QWidget *promptCardWidget() const { return m_promptCard; }
     bool barePrompts() const { return m_barePrompts; }
 
 signals:
+    /// 这一层**马上要摆出**页面或提示（`openPage()` / `openPrompt()` 里、真的要开之前；
+    /// `showPage()` / `execPage()` / `execPrompt()` 都经过这两处，`execPrompt()` 在进嵌套循环之前）。
+    /// `queueNotification()` 排上队时也发一次。HUD 显示时 MainWindow 接它先展开完整界面（#432 §2.2）。
+    void aboutToOpen();
+
     /// 返回箭头被点了。`showPage()` / `execPage()` 把它接到 reject 上；自己搭页面的调用方直接接。
     void backPressed();
 

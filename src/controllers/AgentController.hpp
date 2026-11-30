@@ -113,6 +113,15 @@ public:
     void chooseSkillForTest(const QString &skillId) { onSkillChosen(skillId); }
     QString currentSessionId() const { return m_session.meta.id; }
 
+    /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
+    bool isConfigured() const { return m_configured; }
+    /// HUD 点只读输入框：打开 API 设置。就是 `openSettings()`，覆盖层被占着时它自己会让位后排到下一轮。
+    void openSettingsFromHud() { openSettings(); }
+
+signals:
+    /// 每次 `refreshApiState()` 算完都发（值可能没变）。
+    void configuredChanged(bool configured);
+
 public slots:
     /// 切到别的选项卡时调用：Stage 1A 选择取消不可见的后台请求，避免悄悄花钱。
     void onPageHidden();

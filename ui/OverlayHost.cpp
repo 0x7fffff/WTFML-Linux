@@ -563,6 +563,7 @@ QWidget *OverlayHost::openPage(const QString &title, int ownerTab) {
         // 照样是 nullptr —— 那一位没被释放，收起来的页面只是看不见而已。
         return nullptr;
     }
+    emit aboutToOpen();
     m_mode = Mode::Page;
     // 整页要摆上来了：浮在页上的弹层（实例切换、账号、活动）先让位收掉，不然会盖在新页上。
     GlassPopover::closeAllIn(window());
@@ -588,6 +589,7 @@ QWidget *OverlayHost::openPrompt(bool dismissOnOutsideClick, bool fullSize) {
         // 这一条在外面会被 InlineMessage::ask() 当成"没问成"（返回 -1）。
         return nullptr;
     }
+    emit aboutToOpen();
     const bool overPage = (m_mode == Mode::Page);
     m_overPage = overPage;
     m_dismissOnOutsideClick = dismissOnOutsideClick;
@@ -717,6 +719,7 @@ bool OverlayHost::queueNotification(std::function<void()> show) {
     if (!promptOpen()) {
         return false;
     }
+    emit aboutToOpen();
     m_queuedNotifications.append(std::move(show));
     return true;
 }
