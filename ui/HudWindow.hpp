@@ -6,8 +6,9 @@
  * 只是视图：不 include `src/`，数据由 MainWindow 灌进来（`setInstances` 等），动作全部以信号交出去。
  * 接线在 `src/MainWindowHud.cpp`（B3）。方案见 `.tongxi/任务书/方案-HUD模式.md` §12.2（覆盖 §2、§3 的窗口结构）。
  *
- * 几何：窗口就是那条输入条，宽 560、高 `kHeight` 恒定，不随列表、浮层变化。位置按**输入条底边中点**
- * （`anchor()`）记。
+ * 几何：窗口就是第一版（ff1a4230）那条胶囊，宽 `kWidth`、高 `kHeight` 恒定，不随列表、浮层变化。
+ * 无边框、透明底：胶囊外全透明（不挂 DWM 背板、不铺风景、点得穿），胶囊面垫页底色再压玻璃色，和下拉弹层一样实。
+ * 位置按**输入条底边中点**（`anchor()`）记。
  * - 实例列表：`Qt::Popup` 顶层弹层（`Popups::preparePopup` + `paintSurface`），默认在输入条上方，
  *   上方放不下才翻到下方（`PopupPlacement::around`）。点外面、Esc 关。
  * - 下方浮层：无边框的工具窗（同一种面），挂在输入条下方、隔一道缝；有内容才出现，点外面不关；
@@ -33,7 +34,6 @@ class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
 class TitleBarButton;
-class WindowChrome;
 
 namespace HudParts {
 class InstanceChip;
@@ -60,7 +60,7 @@ public:
     explicit HudWindow(QWidget *parent = nullptr);
     ~HudWindow() override;
 
-    static constexpr int kWidth = 560;
+    static constexpr int kWidth = 540;
     static constexpr int kHeight = 52;
     static constexpr int kMaxVisibleRows = 6;
 
@@ -122,10 +122,12 @@ signals:
     void apiSettingsRequested();
 
 protected:
-    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void moveEvent(QMoveEvent *event) override;
     void showEvent(QShowEvent *event) override;
@@ -142,7 +144,6 @@ private:
     void fitPanel();
     void placePopup();
 
-    WindowChrome *m_chrome = nullptr;
     TitleBarButton *m_brand = nullptr;
     HudParts::PlayButton *m_play = nullptr;
     HudParts::InstanceChip *m_chip = nullptr;
@@ -168,5 +169,7 @@ private:
     bool m_starting = false;
     bool m_configured = false;
     bool m_brandDragging = false;
+    bool m_dragging = false;
+    QPoint m_dragOffset;  ///< 拖窗：按下点相对窗口左上角
     QPoint m_brandPressAt;
 };

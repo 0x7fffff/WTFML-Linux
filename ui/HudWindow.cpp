@@ -2,7 +2,6 @@
 
 #include "AgentPage.hpp"
 #include "Animations.hpp"
-#include "ChromeDialog.hpp"
 #include "GlassPopover.hpp"
 #include "OverlayHost.hpp"
 #include "PopupPlacement.hpp"
@@ -10,7 +9,6 @@
 #include "Theme.hpp"
 #include "TitleBar.hpp"
 #include "VersionIcons.hpp"
-#include "WindowChrome.hpp"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -38,15 +36,11 @@
 
 #include <algorithm>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
 
 namespace HudParts {
 namespace {
 constexpr int kRowH = 40;
 constexpr int kFailH = 32;
-constexpr int kPopupWidth = 360;   // 行里放得下名字和「NeoForge 1.21.1」
 constexpr int kPopupPadding = 6;   // 和下拉弹层同一个内边距
 constexpr int kPopupSlide = 4;     // 和下拉弹层同一段滑入
 constexpr int kPanelPadding = 8;
@@ -474,15 +468,18 @@ using namespace HudParts;
 HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     setObjectName(QStringLiteral("hudWindow"));
     setWindowTitle(QStringLiteral("WTFML"));
+    // 窗口就是那条胶囊：无边框、透明底，胶囊外什么都不画（不挂 DWM 背板、不铺风景）。
+    // 无边框 + 透明底在 Windows 上是分层窗口，alpha 为 0 的像素不接鼠标，胶囊外的四角点得穿，边缘也不会有锯齿。
     // 不要最大化框（双击不放大）；最小化框留着（任务栏去留由 B3 的托盘定）。
-    setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinimizeButtonHint |
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowSystemMenuHint | Qt::WindowMinimizeButtonHint |
                    Qt::WindowCloseButtonHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
     setFixedSize(kWidth, kHeight);
 
-    // ---- 输入条：窗口本身就是这一条 ----
+    // ---- 胶囊条：尺寸、内边距、间距照第一版（ff1a4230）那条 ----
     auto *bar = new QHBoxLayout(this);
-    bar->setContentsMargins(12, 8, 10, 8);
-    bar->setSpacing(8);
+    bar->setContentsMargins(14, 8, 10, 8);
+    bar->setSpacing(10);
     m_brand = new TitleBarButton(TitleBarButton::Glyph::Logo, QColor(), QColor(), this);
     m_brand->setObjectName(QStringLiteral("hudBrand"));
     m_brand->setToolTip(tr("打开完整界面"));
@@ -501,7 +498,7 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_input = new QLineEdit(this);
     m_input->setObjectName(QStringLiteral("hudInput"));
     m_input->setFrame(false);
-    m_input->setStyleSheet(QStringLiteral("QLineEdit { background: transparent; border: none; padding: 0 4px; }"));
+    m_input->setStyleSheet(QStringLiteral("QLineEdit { background: transparent; border: none; padding: 0; }"));
     m_input->installEventFilter(this);
     bar->addWidget(m_input, 1);
     m_hint = new QLabel(tr("Enter 发送"), this);
@@ -584,11 +581,6 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_overlay->setObjectName(QStringLiteral("hudOverlay"));
     m_overlay->setBarePrompts(true);
     m_overlay->installEventFilter(this);
-
-    // 没有标题栏：拖窗靠输入条空白处和品牌标（按住拖动，见 eventFilter）。自己拖窗，不带出贴靠。
-    m_chrome = new WindowChrome(this, nullptr, this);
-    m_chrome->setOwnMove(true);
-    m_chrome->addDragStrip(m_brand);
 
     Theme::follow(this, [this]() { restyle(); });
     restyle();
@@ -682,15 +674,12 @@ void HudWindow::placePopup() {
     m_empty->setVisible(empty);
     const int rows = empty ? 1 : qMin(int(m_rows.size()), kMaxVisibleRows);
     m_scroll->setFixedHeight(empty ? 0 : rows * kRowH);
-    const QSize size(kPopupWidth, rows * kRowH + 2 * kPopupPadding);
+    const QSize size(kWidth, rows * kRowH + 2 * kPopupPadding);  // 和胶囊同宽、左右对齐
     m_popup->setFixedSize(size);
-    // 竖直方向贴着整条输入条（不盖住它），水平方向让行里的图标和条上的图标对齐。
     const QRect chip(m_chip->mapToGlobal(QPoint(0, 0)), m_chip->size());
     const QRect bar = geometry();
-    const QRect anchorRect(chip.left() - (kPopupPadding + 10 - (m_chip->width() - 26) / 2), bar.top(), chip.width(),
-                           bar.height());
     QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
-    const QRect placed = PopupPlacement::around(anchorRect, size, where->availableGeometry());
+    const QRect placed = PopupPlacement::around(bar, size, where->availableGeometry());
     m_popup->above = placed.top() < bar.top();
     m_popup->toggleArea = chip;
     m_popup->move(placed.topLeft());
@@ -842,7 +831,46 @@ void HudWindow::fadeOut(const std::function<void()> &done) {
     fade->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
-void HudWindow::paintEvent(QPaintEvent *) { ChromeDialog::paintBackdrop(this); }
+void HudWindow::paintEvent(QPaintEvent *) {
+    // 第一版那条胶囊（全圆角、玻璃色 + 1px 描边）。单独浮在桌面上时，玻璃色底下先垫不透明的页底色，
+    // 和下拉弹层的面一样实（Popups::paintSurface 同一个做法），亮色、暗色桌面上字都看得清。
+    const Theme::Tokens t = Theme::tokens();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = r.height() / 2;
+    QPainterPath capsule;
+    capsule.addRoundedRect(r, radius, radius);
+    p.fillPath(capsule, t.page);
+    p.fillPath(capsule, t.glass);
+    p.setPen(QPen(t.stroke, 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(capsule);
+}
+
+void HudWindow::mousePressEvent(QMouseEvent *event) {
+    // 空白处（布局缝、「Enter 发送」）按住拖窗。自己搬，不进系统移动过程，没有贴靠。
+    if (event->button() == Qt::LeftButton) {
+        m_dragging = true;
+        m_dragOffset = event->globalPosition().toPoint() - pos();
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void HudWindow::mouseMoveEvent(QMouseEvent *event) {
+    if (m_dragging && (event->buttons() & Qt::LeftButton)) {
+        move(event->globalPosition().toPoint() - m_dragOffset);
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void HudWindow::mouseReleaseEvent(QMouseEvent *event) {
+    m_dragging = false;
+    QWidget::mouseReleaseEvent(event);
+}
 
 void HudWindow::closeEvent(QCloseEvent *event) {
     // 任务栏右键「关闭窗口」/ Alt+F4：窗口自己不关，交给 MainWindow 那条 close()（需要确认时它会展开）。
@@ -885,19 +913,20 @@ void HudWindow::changeEvent(QEvent *event) {
 bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
     const QEvent::Type type = event->type();
     if (watched == m_brand) {
-        // 品牌标：单击 = 展开；按住拖过一小段 = 拖窗（转给 WindowChrome，那颗已登记成拖拽区）。
+        // 品牌标：单击 = 打开完整界面；按住拖过一小段 = 拖窗。
         auto *me = static_cast<QMouseEvent *>(event);
         if (type == QEvent::MouseButtonPress && me->button() == Qt::LeftButton) {
             m_brandPressAt = me->globalPosition().toPoint();
             m_brandDragging = false;
         } else if (type == QEvent::MouseMove && (me->buttons() & Qt::LeftButton)) {
-            if (m_brandDragging) return true;
-            if ((me->globalPosition().toPoint() - m_brandPressAt).manhattanLength() >= QApplication::startDragDistance()) {
+            const QPoint at = me->globalPosition().toPoint();
+            if (!m_brandDragging && (at - m_brandPressAt).manhattanLength() >= QApplication::startDragDistance()) {
                 m_brandDragging = true;
                 m_brand->setDown(false);  // 这一下不再算单击
-                QMouseEvent press(QEvent::MouseButtonPress, mapFromGlobal(m_brandPressAt), m_brandPressAt,
-                                  Qt::LeftButton, Qt::LeftButton, me->modifiers());
-                QCoreApplication::sendEvent(this, &press);
+                m_dragOffset = m_brandPressAt - pos();
+            }
+            if (m_brandDragging) {
+                move(at - m_dragOffset);
                 return true;
             }
         } else if (type == QEvent::MouseButtonRelease && m_brandDragging) {
@@ -973,22 +1002,4 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
         QTimer::singleShot(0, this, [this]() { fitPanel(); });
     }
     return QWidget::eventFilter(watched, event);
-}
-
-bool HudWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result) {
-    if (!m_chrome) return QWidget::nativeEvent(eventType, message, result);  // 构造途中建出原生窗口时
-#ifdef Q_OS_WIN
-    const MSG *msg = static_cast<const MSG *>(message);
-    if (msg->message == WM_NCHITTEST) {
-        // 宽高恒定：WindowChrome 给的上沿缩放边、系统那圈边框，一律改成不能拖的边。
-        qintptr hit = 0;
-        if (!m_chrome->handleNativeEvent(message, &hit))
-            hit = DefWindowProcW(msg->hwnd, msg->message, msg->wParam, msg->lParam);
-        if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT) hit = HTBORDER;
-        *result = hit;
-        return true;
-    }
-#endif
-    if (m_chrome->handleNativeEvent(message, result)) return true;
-    return QWidget::nativeEvent(eventType, message, result);
 }

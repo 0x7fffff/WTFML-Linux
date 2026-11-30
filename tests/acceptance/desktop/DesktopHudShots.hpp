@@ -3,6 +3,7 @@
 // 每张截输入条 + 开着的下拉弹层 + 下方浮层合起来那一块屏幕（外扩一圈，看得见阴影）。
 // 暮色雪山（出厂默认，深色）：收起 / 下拉打开（在上方）/ 下拉翻到下方（HUD 摆在屏幕上缘）/ 空列表 / 未配置 /
 // 登录卡（下方浮层）/ 启动失败（下方浮层，最后拍）；冰川碧湖（浅色）：收起 / 下拉打开。
+// 另拍收起态叠在纯白、纯黑两块底上（HUD 后面垫一块白 / 黑窗），看透明边缘和胶囊面在亮、暗桌面上的样子。
 // 实例行、登录码是写进界面的演示数据。开发工具，不进启动器。
 #include "HudWindow.hpp"
 #include "MainWindow.hpp"
@@ -75,6 +76,20 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         hud->overlay()->closeOverlay();
         QGuiApplication::clipboard()->setText(savedClipboard);
     };
+    // 垫在 HUD 后面的纯色窗（只在亮 / 暗桌面那两张里露面）。
+    auto *backing = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    backing->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    backing->setAutoFillBackground(true);
+    QObject::connect(hud, &QObject::destroyed, backing, &QObject::deleteLater);
+    const auto backWith = [hud, backing](const QColor &color) {
+        QPalette pal = backing->palette();
+        pal.setColor(QPalette::Window, color);
+        backing->setPalette(pal);
+        backing->setGeometry(hud->geometry().adjusted(-60, -40, 60, 40));
+        backing->show();
+        hud->raise();
+        hud->activateWindow();
+    };
     struct Stage { int delay; std::function<void()> work; };
     auto *stages = new QList<Stage>{
         {100, [=]() { theme(QStringLiteral("dark")); reset(true); hud->show(); hud->raise(); hud->activateWindow(); }},
@@ -86,7 +101,9 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         {400, [=]() { shot(QStringLiteral("dark-unconfigured")); reset(true); openLogin(); }},
         {800, [=]() { shot(QStringLiteral("dark-login")); closeLogin(); theme(QStringLiteral("emerald")); reset(true); }},
         {600, [=]() { shot(QStringLiteral("emerald-collapsed")); hud->expandList(); }},
-        {500, [=]() { shot(QStringLiteral("emerald-dropdown")); theme(QStringLiteral("dark")); reset(true);
+        {500, [=]() { shot(QStringLiteral("emerald-dropdown")); theme(QStringLiteral("dark")); reset(true); backWith(Qt::white); }},
+        {500, [=]() { shot(QStringLiteral("dark-on-light")); backWith(Qt::black); }},
+        {500, [=]() { shot(QStringLiteral("dark-on-dark")); backing->hide(); reset(true);
                       hud->showLaunchFailure(QCoreApplication::translate("MainWindow", "版本不完整")); }},
         // 失败行要 6 秒才自己收，放最后拍，免得混进别的样张。
         {600, [=]() { shot(QStringLiteral("dark-failed")); }},

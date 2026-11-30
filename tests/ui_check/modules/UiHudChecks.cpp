@@ -11,6 +11,7 @@
 #include <QAbstractButton>
 #include <QCloseEvent>
 #include <QDesktopServices>
+#include <QImage>
 #include <QEventLoop>
 #include <QKeyEvent>
 #include <QLabel>
@@ -80,8 +81,23 @@ int UiHudChecks(QApplication &app) {
         hud.setAnchor(QPoint(800, 900));
         hud.show();
         pump();
-        check(hud.width() == HudWindow::kWidth && hud.minimumWidth() == 560 && hud.maximumWidth() == 560,
-              "HUD 宽恒为 560", QString::number(hud.width()));
+        check(hud.width() == HudWindow::kWidth && hud.minimumWidth() == HudWindow::kWidth &&
+                  hud.maximumWidth() == HudWindow::kWidth,
+              "HUD 宽恒为胶囊宽", QString::number(hud.width()));
+        // 外形是第一版那条胶囊：无边框透明底（分层窗口挂不上 DWM 背板），不铺风景。
+        check(hud.windowFlags().testFlag(Qt::FramelessWindowHint) && hud.testAttribute(Qt::WA_TranslucentBackground),
+              "HUD 无边框、透明底（不挂 DWM 背板）");
+        {
+            const QImage img = hud.grab().toImage();
+            const int w = img.width() - 1, h = img.height() - 1;
+            const bool cornersClear = qAlpha(img.pixel(0, 0)) == 0 && qAlpha(img.pixel(w, 0)) == 0 &&
+                                      qAlpha(img.pixel(0, h)) == 0 && qAlpha(img.pixel(w, h)) == 0;
+            check(cornersClear, "胶囊外的四角全透明（没有风景、没有底）",
+                  QStringLiteral("%1 %2 %3 %4").arg(qAlpha(img.pixel(0, 0))).arg(qAlpha(img.pixel(w, 0)))
+                      .arg(qAlpha(img.pixel(0, h))).arg(qAlpha(img.pixel(w, h))));
+            check(qAlpha(img.pixel(img.width() / 2, 2)) == 255 && qAlpha(img.pixel(img.width() / 2, h - 2)) == 255,
+                  "胶囊面不透明（单独浮在桌面上也看得清）");
+        }
         check(hud.height() == HudWindow::kHeight && hud.minimumHeight() == hud.maximumHeight(),
               "HUD 高恒为一条输入条", QString::number(hud.height()));
         check(hud.windowTitle() == QStringLiteral("WTFML"), "任务栏标题是 WTFML", hud.windowTitle());
@@ -358,7 +374,7 @@ int UiHudChecks(QApplication &app) {
         check(settings == 3, "已配置：点输入框不再发 apiSettingsRequested");
     }
 
-    // ---- 6. 登录卡摆进下方浮层：宽 560 下不被截断，HUD 高度不变 ----
+    // ---- 6. 登录卡摆进下方浮层：胶囊宽下不被截断，HUD 高度不变 ----
     {
         HudWindow hud;
         hud.setInstances(sampleInstances(2), QStringLiteral("inst-0"));
@@ -379,7 +395,7 @@ int UiHudChecks(QApplication &app) {
         check(panel != nullptr && panel->isVisible(), "开登录卡时下方浮层出现");
         if (card != nullptr && panel != nullptr) {
             const QRect inPanel(card->mapTo(panel, QPoint()), card->size());
-            // 登录卡想要的宽跟着说明文字走（主窗口里约 712），浮层恒宽 560 放不下：照 OverlayHost 一贯做法夹窄、
+            // 登录卡想要的宽跟着说明文字走（主窗口里约 712），浮层和胶囊同宽、放不下：照 OverlayHost 一贯做法夹窄、
             // 文字折行变高。所以不比宽，只验整张落在浮层里、高度没被夹（折行后的内容全露出来）。
             check(card->window() == panel, "登录卡在下方浮层里");
             check(card->width() >= OverlayHost::promptWidth(), "登录卡不窄于 480", QString::number(card->width()));
