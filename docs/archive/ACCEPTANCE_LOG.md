@@ -364,7 +364,14 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-11-29｜#193 精简命名实例安装完成提示｜`core-install`、`window`、`network` 共 7 项通过，变基后 `network` 4 项复验通过。离线 NeoForge 夹具确认一次成功终态，完整正文与预期单句一致｜Fabric、Quilt 与旧版 Forge 保留批次统计。未运行联网真实安装器验收。
 
-
 2026-11-29｜补齐 r138 计划的三项：加载器安装/切换/回滚、模组版本列表、依赖图与嵌套 JAR｜affected 59/59，`core-agent` 新增 `AgentLoaderTransactionTests`（快照先落盘并回读校验、回滚只恢复一个文件、幂等、原来没有 json 时回滚=删除、回滚不删加载器目录）与模组工具新断言（图 + graphRef 过期被拒 + 版本列表**不含下载地址**），`check-i18n`/`check-agent-release`/`check-test-modules`/`check-doc-links`/`check-repo-layout` PASS｜①`loader.install` 装独立目录、`loader.attach` 先快照再原子改 json、`loader.rollback` 只恢复 json 且幂等，三者 Auto-safe 硬拒绝；②`mods.listVersions` 走平台版本表，只回元数据与 sha1，不回下载地址；③`AgentModGraph` 输出带语义的依赖图（depends/breaks/provides/nested），graphRef 绑清单指纹；④声明解析补 `provides` 与 `jars[].file`，嵌套 JAR 按声明路径有界递归（深度 3 / 32 个 / 64 MB）。未做：`loader.cleanup`、依赖求解器、installFix 按 fileName 挑文件；微软登录卡的 22 条英文未翻（#184 作者负责）。
 2026-11-29｜#427 智能体页未配置 API 时输入岛照常显示（只读），发送位换成「配置 API」，空态不再另放按钮；删掉无调用方的 `updateConfiguredState()`｜affected 11/11，改前 ui-agent 138 过 5 败、改后 143/143｜用户机器没有任何 Agent 配置，不是误判
 2026-11-29｜#197 补齐框无缺项时写明原因与下一步；智能体状态行「阶段」只出现一次并用中文显示名｜修前 core-agent 3 条、main-window 424 断言红，修后绿见提交｜i18n-update.ps1 在当前 dev 上会清掉 61 条陈旧条目，本次只手工插入新条目
+
+2026-11-30｜梳理模组预设计划、下载校验及实例多选入口，复核 MultiMC 补丁字段｜预设、资源核心及界面相关 CTest 18/18 通过。覆盖共享暂存文件校验、身份歧义、切换实例后的过期结果、隐藏项过滤和 Windows 启动配置等价｜使用离屏界面和本机测试服务，实际整合包导入及平台联网未验。
+
+2026-11-30｜修正预设模组表头裁字并补全正式名称与图标｜`wtfml.preset-install` 通过，覆盖旧 JAR 名替换、自定义名称保留、按正式项目 ID 命中图标和末列表头留白｜专项使用本机 HTTP 服务和隔离图标缓存。
+
+2026-11-30｜修正综合预设类别、实例选择排序和筛选，优先读取模组 JAR 图标｜`wtfml.preset-install` 通过，覆盖详情页眉、收藏与启动排序、模组与数据包兼容筛选、占位图和分批换图、从文件添加文案｜分类筛选按类别键匹配，列表预读详情时延后创建概览编辑器。
+
+2026-11-30｜补齐预设模组的 CurseForge 识别与名称缓存，调整实例选择搜索框｜`wtfml.preset-install`、`wtfml.popups`、`wtfml.popups-scale` 通过，覆盖查询中状态、指纹命中、未匹配状态及不保存即重开时读回名称｜平台使用本机模拟接口，搜索框高度在默认和缩放环境均通过。
