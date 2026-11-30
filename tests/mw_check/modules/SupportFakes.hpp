@@ -369,7 +369,8 @@ struct FakeResourceApi {
     QByteArray searchBody;   ///< `/mods/search` 那一发的答复
     QByteArray filesBody;    ///< `/mods/{id}/files` 那一发的答复
     int searchStatus = 200;
-    int searchDelayMs = 0;
+    bool holdSearchReplies = false;
+    QList<std::function<void()>> heldSearchReplies;
     int filesStatus = 200;
     QStringList requests;    ///< 每一发的请求行（`GET /v1/mods/search?… HTTP/1.1`）
     QStringList apiKeys;     ///< 每一发带的 x-api-key（**没带 = 空串**）
@@ -398,6 +399,13 @@ struct FakeResourceApi {
 
     /// 最后那一发的请求行（断言里看的就是它）。
     QString lastRequest() const { return requests.isEmpty() ? QString() : requests.last(); }
+
+    void releaseSearchReplies() {
+        holdSearchReplies = false;
+        QList<std::function<void()>> replies;
+        replies.swap(heldSearchReplies);
+        for (const auto &reply : replies) reply();
+    }
 
     void answer(QTcpSocket *socket) {
         if (socket->property("answered").toBool()) {
@@ -462,8 +470,13 @@ struct FakeResourceApi {
             socket->flush();
             socket->disconnectFromHost();
         };
-        if (isSearch && searchDelayMs > 0) QTimer::singleShot(searchDelayMs, socket, send);
-        else send();
+        if (isSearch && holdSearchReplies) {
+            heldSearchReplies.append([guard = QPointer<QTcpSocket>(socket), send] {
+                if (guard && guard->state() == QAbstractSocket::ConnectedState) send();
+            });
+            return;
+        }
+        send();
     }
 };
 
