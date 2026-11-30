@@ -404,6 +404,11 @@ QWidget *promptCardWidget() const { return m_promptCard; }
     /// 出厂值是 `rgba(0, 0, 0, 96)`。
     static QColor scrimColor() { return Theme::partBackground(Theme::Part::Scrim); }
 
+    /// 「素」提示：不压暗四周、不画卡面、不留四周的边距，卡片铺满这一层的宽、高随内容。
+    /// 给自己就是一块浮层面的宿主用（HUD 输入条下方那块浮层，面由它自己画）。默认关。
+    void setBarePrompts(bool bare) { m_barePrompts = bare; }
+    bool barePrompts() const { return m_barePrompts; }
+
 signals:
     /// 返回箭头被点了。`showPage()` / `execPage()` 把它接到 reject 上；自己搭页面的调用方直接接。
     void backPressed();
@@ -545,6 +550,7 @@ private:
     QWidget *m_promptContent = nullptr;
     QVBoxLayout *m_promptContentLayout = nullptr;
     bool m_dismissOnOutsideClick = false;
+    bool m_barePrompts = false;
 
     /// 提示开着时铺在最底下那张"开之前拍下来的样子"：底下是内容页时拍那一页，底下是
     /// 整页覆盖层时拍那一层。见 openPrompt 里那段 NOTE（覆盖层和内容页是**兄弟**，

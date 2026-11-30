@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
     parser.addOption({"launch-card-shots", "Home launch card (#65): three themes x four states, plus W frame strips"});
     parser.addOption({"home-strip-shots", "Home strip (#250): expand / collapse / full-row screenshots and card-fit measurements"});
     parser.addOption({"rail-run-shots", "Rail run-state entry (#85): collapsed / expanded, idle / running, task center"});
-    parser.addOption({"hud-shots", "HUD window (#432): collapsed / expanded / empty / unconfigured / failed, plus animation frames"});
+    parser.addOption({"hud-shots", "HUD window (#432): collapsed / dropdown above and below / empty / unconfigured / login card / failed"});
     parser.process(app);
     const bool extended = parser.isSet("extended");
     const int sceneCount = extended ? 10 : 4;

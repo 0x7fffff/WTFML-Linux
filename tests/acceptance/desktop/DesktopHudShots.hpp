@@ -1,14 +1,18 @@
 #pragma once
-// HUD 小窗（#432）真窗口样张：主窗口藏起来，单独摆一个 HudWindow，灌演示实例。
-// 暮色雪山（出厂默认，深色）拍收起 / 展开 / 空列表 / 未配置 / 启动失败（最后拍）五张，冰川碧湖（浅色）拍收起 / 展开两张；
-// 再开着动效连拍展开、收起两段逐帧（hud-anim-*），核对一步改高有没有撕裂。
-// 实例行是写进界面的演示数据。开发工具，不进启动器。
-#include "Animations.hpp"
+// HUD 小窗（#432，§12.2 新结构）真窗口样张：主窗口藏起来，单独摆一个 HudWindow，灌演示实例。
+// 每张截输入条 + 开着的下拉弹层 + 下方浮层合起来那一块屏幕（外扩一圈，看得见阴影）。
+// 暮色雪山（出厂默认，深色）：收起 / 下拉打开（在上方）/ 下拉翻到下方（HUD 摆在屏幕上缘）/ 空列表 / 未配置 /
+// 登录卡（下方浮层）/ 启动失败（下方浮层，最后拍）；冰川碧湖（浅色）：收起 / 下拉打开。
+// 实例行、登录码是写进界面的演示数据。开发工具，不进启动器。
 #include "HudWindow.hpp"
 #include "MainWindow.hpp"
+#include "MicrosoftLoginPrompt.hpp"
+#include "OverlayHost.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
 
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
@@ -36,11 +40,16 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
     auto *hud = new HudWindow;
     QScreen *screen = QGuiApplication::primaryScreen();
     const QRect avail = screen->availableGeometry();
-    const QPoint anchor(avail.center().x(), avail.bottom() - 72);  // 默认位置：主屏底部居中、离底边 72
+    // 默认位置（§12.1，B3 定）：主屏水平居中、约三分之一高处。
+    const QPoint anchor(avail.center().x(), avail.top() + avail.height() / 3 + HudWindow::kHeight);
+    const QPoint topAnchor(avail.center().x(), avail.top() + HudWindow::kHeight);  // 贴屏幕上缘：列表上方放不下
     const auto shot = [hud, root](const QString &name) {
         QApplication::processEvents();
-        const QRect g = hud->geometry();
-        hud->screen()->grabWindow(0, g.x(), g.y(), g.width(), g.height())
+        QRect area = hud->geometry();
+        for (QWidget *extra : {hud->instancePopup(), hud->belowPanel()})
+            if (extra != nullptr && extra->isVisible()) area |= extra->geometry();
+        area.adjust(-24, -24, 24, 24);
+        hud->screen()->grabWindow(0, area.x(), area.y(), area.width(), area.height())
             .save(QStringLiteral("%1/i-hud-%2.png").arg(root, name));
     };
     const auto theme = [&app](const QString &id) {
@@ -53,36 +62,44 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         hud->setInstances(demoInstances(), QStringLiteral("spring"));
         hud->setAnchor(anchor);
     };
+    // 登录卡：拦掉打开浏览器那一发，剪贴板拍完还原（它会把登录码拷进去）。
+    auto *noBrowser = new QObject(hud);
+    auto *login = new MicrosoftLoginPrompt(hud);
+    const QString savedClipboard = QGuiApplication::clipboard()->text();
+    const auto openLogin = [hud, login, noBrowser]() {
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), noBrowser, "wtfmlHudNoBrowser");
+        login->show(hud->overlay(), QStringLiteral("K7QF-M2XD"), QUrl(QStringLiteral("https://www.microsoft.com/link")));
+    };
+    const auto closeLogin = [hud, login, savedClipboard]() {
+        login->close();
+        hud->overlay()->closeOverlay();
+        QGuiApplication::clipboard()->setText(savedClipboard);
+    };
     struct Stage { int delay; std::function<void()> work; };
     auto *stages = new QList<Stage>{
         {100, [=]() { theme(QStringLiteral("dark")); reset(true); hud->show(); hud->raise(); hud->activateWindow(); }},
         {700, [=]() { shot(QStringLiteral("dark-collapsed")); hud->expandList(); }},
-        {500, [=]() { shot(QStringLiteral("dark-expanded")); reset(true); hud->setInstances({}, QString()); hud->setAnchor(anchor); }},
-        {400, [=]() { shot(QStringLiteral("dark-empty")); reset(false); }},
-        {400, [=]() { shot(QStringLiteral("dark-unconfigured")); theme(QStringLiteral("emerald")); reset(true); }},
+        {500, [=]() { shot(QStringLiteral("dark-dropdown")); hud->collapseList(); hud->setAnchor(topAnchor); }},
+        {300, [=]() { hud->expandList(); }},
+        {500, [=]() { shot(QStringLiteral("dark-dropdown-below")); reset(true); hud->setInstances({}, QString()); hud->expandList(); }},
+        {500, [=]() { shot(QStringLiteral("dark-empty")); reset(false); }},
+        {400, [=]() { shot(QStringLiteral("dark-unconfigured")); reset(true); openLogin(); }},
+        {800, [=]() { shot(QStringLiteral("dark-login")); closeLogin(); theme(QStringLiteral("emerald")); reset(true); }},
         {600, [=]() { shot(QStringLiteral("emerald-collapsed")); hud->expandList(); }},
-        {500, [=]() { shot(QStringLiteral("emerald-expanded")); theme(QStringLiteral("dark")); reset(true); }},
-        // 开着动效连拍：展开（一步改高 + 行逐个浮上）、收起（行先淡出 + 收高）。
-        {600, [=]() { Anim::setEnabled(true); hud->expandList(); shot(QStringLiteral("anim-expand-00")); }},
-        {30, [=]() { shot(QStringLiteral("anim-expand-01")); }},
-        {30, [=]() { shot(QStringLiteral("anim-expand-02")); }},
-        {30, [=]() { shot(QStringLiteral("anim-expand-03")); }},
-        {40, [=]() { shot(QStringLiteral("anim-expand-04")); }},
-        {60, [=]() { shot(QStringLiteral("anim-expand-05")); }},
-        {300, [=]() { shot(QStringLiteral("anim-expand-06")); hud->collapseList(); }},
-        {40, [=]() { shot(QStringLiteral("anim-collapse-01")); }},
-        {50, [=]() { shot(QStringLiteral("anim-collapse-02")); }},
-        {60, [=]() { shot(QStringLiteral("anim-collapse-03")); }},
-        {300, [=]() { shot(QStringLiteral("anim-collapse-04")); Anim::setEnabled(false); reset(true);
+        {500, [=]() { shot(QStringLiteral("emerald-dropdown")); theme(QStringLiteral("dark")); reset(true);
                       hud->showLaunchFailure(QCoreApplication::translate("MainWindow", "版本不完整")); }},
         // 失败行要 6 秒才自己收，放最后拍，免得混进别的样张。
-        {400, [=]() { shot(QStringLiteral("dark-failed")); }},
+        {600, [=]() { shot(QStringLiteral("dark-failed")); }},
     };
     auto *at = new int(0);
     auto *next = new std::function<void()>;
     *next = [stages, at, next, &app, hud]() {
         if (*at >= stages->size()) {
-            QTimer::singleShot(200, &app, [&app, hud]() { hud->deleteLater(); app.exit(0); });
+            QTimer::singleShot(200, &app, [&app, hud]() {
+                QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+                hud->deleteLater();
+                app.exit(0);
+            });
             return;
         }
         const Stage s = stages->at((*at)++);

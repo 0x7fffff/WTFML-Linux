@@ -1025,7 +1025,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
     {
-        // HUD 小窗（#432）：独立顶层窗口，展开态（胶囊条 + 列表）一起扫。
+        // HUD 小窗（#432）：独立顶层窗口（输入条），打开实例下拉弹层一起扫。
         HudWindow hud;
         QList<HudWindow::Instance> rows;
         for (int i = 0; i < 7; ++i)

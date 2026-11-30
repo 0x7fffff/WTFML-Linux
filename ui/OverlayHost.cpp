@@ -369,7 +369,7 @@ void OverlayHost::placeVeil() {
         return;
     }
     // 整页那一档和铺满的提示（任务中心）本身就站在整窗磨砂上，不压暗；只有小提示卡才要。
-    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize;
+    const bool on = isVisible() && m_mode == Mode::Prompt && !m_promptFullSize && !m_barePrompts;
     if (!on) {
         Anim::clearOpacityEffect(m_veil);
         m_veil->hide();
@@ -850,14 +850,14 @@ void OverlayHost::relayout() {
     // 窄一点就成了另一种弹窗，矮一点只是内容滚。显式设了比例属性的弹窗随窗口缩放并留出边距。
     int preferredWidth = promptWidth();
     int wanted = -1;
-    int margin = promptMargin();
+    int margin = m_barePrompts ? 0 : promptMargin();
     if (m_promptContentLayout && m_promptContentLayout->count() > 0) {
         if (QWidget *content = m_promptContentLayout->itemAt(0)->widget()) {
             const double widthRatio = content->property("wtfmlPromptWidthRatio").toDouble();
             const double heightRatio = content->property("wtfmlPromptHeightRatio").toDouble();
             if (widthRatio > 0.0 || heightRatio > 0.0) {
                 const int customMargin = content->property("wtfmlPromptMargin").toInt();
-                if (customMargin > 0) margin = qMax(promptMargin(), customMargin);
+                if (customMargin > 0 && !m_barePrompts) margin = qMax(promptMargin(), customMargin);
                 const int availW = qMax(0, this->width() - 2 * margin);
                 const int availH = qMax(0, height() - 2 * margin);
                 if (widthRatio > 0.0) {
@@ -1249,8 +1249,8 @@ void OverlayHost::paintEvent(QPaintEvent *event) {
         paintBase();
         return;
     }
-    if (m_mode != Mode::Prompt) {
-        return;
+    if (m_mode != Mode::Prompt || m_barePrompts) {
+        return;  // 素提示：面由宿主画
     }
     // 提示：先铺底图（开之前拍下来的那一层），再压一层半透明黑。用户要的是"四周变暗"，
     // 不是"四周消失"。
