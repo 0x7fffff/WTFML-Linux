@@ -387,7 +387,7 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                                if (auto *play = window.hudWindow()->findChild<QAbstractButton *>(QStringLiteral("hudPlay")))
                                    play->click(); }},
         {600, [=, &window]() { shotOf(window.hudWindow(), QStringLiteral("b7-stop-notice"));
-                               if (auto *model = window.findChild<B7Model *>(QStringLiteral("b7Model"))) {
+                               if (auto *model = static_cast<B7Model *>(window.findChild<AgentModelClient *>(QStringLiteral("b7Model")))) {
                                    model->hold = false;
                                    model->reply = QStringLiteral("好的，安装前请确认：");
                                }
