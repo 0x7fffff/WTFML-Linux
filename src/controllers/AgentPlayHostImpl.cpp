@@ -212,6 +212,9 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
         });
         return true;
     }
+    // HUD 的「启动 <实例>」在排队之前就摆出来（同 ▷ 的环形进度，§11）；进度、结果、早退都走
+    // PlayAfterInstall 那一组信号（#453）。交给模型的结果仍按下面自己判断。
+    if (m_afterInstall != nullptr) m_afterInstall->expectLaunch(instanceId);
     // 排到下一轮再启动：`onStartButtonClicked()` 是同步路径（会转嵌套事件循环、可能等几分钟），
     // 不能在工具调用的栈里直接进（方案 §11 第二条）。
     QTimer::singleShot(0, m_owner, [this, instanceId, done] {
@@ -220,6 +223,7 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
         // 以前某次失败的原因当成这一次的。
         const QDateTime since = QDateTime::currentDateTime();
         m_owner->launchInstance(instanceId);
+        if (m_afterInstall != nullptr) m_afterInstall->launchReturned(instanceId);
         bool started = false;
         for (const LauncherManager::GameSession &session : m_owner->m_launcherManager->runningGames()) {
             if (session.versionId == instanceId) {

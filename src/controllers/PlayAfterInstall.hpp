@@ -12,7 +12,8 @@
  * - 与窗口无关：HUD 收起、展开、切回完整界面都照常接着启动。
  *
  * 进度（B7）：安装任务的进度、终态，和装完之后那一次启动的进度、结果，都从这里发信号给 HUD
- * （HUD 自己不轮询任务账本）。启动那一项认的是「装成功之后、同一个实例新建的 Launch 任务」。
+ * （HUD 自己不轮询任务账本）。启动那一项认的是「登记之后、同一个实例新建的 Launch 任务」。
+ * `play.launch`（启动已有实例）也走同一套：宿主启动前 `expectLaunch()`、回来后 `launchReturned()`（#453）。
  */
 
 #pragma once
@@ -51,6 +52,8 @@ public:
     void onTaskFinished(Tasks::TaskId id, bool success);
     /// 任务有变化（`TaskManager::taskChanged` 喂）：盯着的安装、认领到的启动发进度。
     void onTaskChanged(Tasks::TaskId id);
+    /// 马上要启动这个实例：登记下来认领接下来新建的 Launch 任务，并先报一次「启动 <实例>」（不确定进度）。
+    void expectLaunch(const QString &instanceName);
     /// 启动回调那一趟（同步路径）走完了：一个启动任务都没建出来（早退）就按失败收尾。
     void launchReturned(const QString &instanceName);
     /// 这个启动任务是不是装完自动启动的那一次（HUD 的 ▷ 失败行据此让位给对话区那一行）。

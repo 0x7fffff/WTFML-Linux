@@ -48,9 +48,14 @@ void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
         return;
     }
     if (!m_launch) return;
+    expectLaunch(instanceName);
+    m_launch(instanceName);
+}
+
+void PlayAfterInstall::expectLaunch(const QString &instanceName) {
+    if (instanceName.isEmpty()) return;
     m_launching.insert(instanceName);
     emit launchProgress(instanceName, QString(), -1);
-    m_launch(instanceName);
 }
 
 void PlayAfterInstall::onTaskChanged(Tasks::TaskId id) {

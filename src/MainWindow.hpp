@@ -213,6 +213,8 @@ public:
     QSystemTrayIcon *trayIcon() const { return m_tray; }
     /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
     void syncHudPinnedForTest(int running) { syncHudPinned(running); }
+    /// 测试钩子：「启动游戏」模式的宿主（play.* 工具的实现），直接调它的 `launch()` 量 HUD 那一行。
+    AgentPlayHostImpl *agentPlayHostForTest() const { return m_agentPlayHost.get(); }
     /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
     void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
 

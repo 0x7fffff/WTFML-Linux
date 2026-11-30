@@ -21,6 +21,7 @@
 #include "auth/AccountStore.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/LaunchController.hpp"
 #include "controllers/PlayAfterInstall.hpp"
 #include "tasks/TaskManager.hpp"
@@ -503,6 +504,46 @@ int MwHudChecks(QApplication &app) {
         check(waitUntil([&] { return conv->state() == HudAgentState::Failed; }) &&
                   !conv->endLine()->text().isEmpty(),
               "B7-6 启动早退没建任务：HUD 按失败收尾", conv->endLine()->text());
+
+        // ---- 7. play.launch（智能体启动已有实例）：同一套认领，启动中 → 成功 / 失败 / 早退（#453） ----
+        AgentPlayHostImpl *host = window.agentPlayHostForTest();
+        check(host != nullptr, "B7-7 「启动游戏」宿主在");
+        if (host != nullptr) {
+            int answered = 0;
+            const auto done = [&answered](bool, const QString &) { ++answered; };
+            QString problem;
+            check(host->launch(idA, done, &problem) &&
+                      conv->state() == HudAgentState::Launching &&
+                      labelText(conv, QStringLiteral("hudProgressTitle")) == QStringLiteral("启动 %1").arg(idA),
+                  "B7-7 play.launch：排队之前 HUD 就进「启动 <实例>」",
+                  problem + labelText(conv, QStringLiteral("hudProgressTitle")));
+            const Tasks::TaskId ok = tasks->begin(
+                Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA,
+                {Tasks::TaskStep{QStringLiteral("校验登录状态"), Tasks::TaskStepState::Done, QString()},
+                 Tasks::TaskStep{QStringLiteral("检查启动文件"), Tasks::TaskStepState::Running, QString()}});
+            check(labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("检查启动文件") &&
+                      labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("50%"),
+                  "B7-7 play.launch 的启动任务被认领：步骤与百分比到 HUD",
+                  labelText(conv, QStringLiteral("hudProgressPercent")));
+            tasks->succeed(ok);
+            check(waitUntil([&] { return answered == 1; }) && conv->state() == HudAgentState::Done,
+                  "B7-7 启动中 → 成功：HUD 进 Done（回调那一趟走完也不改）", QString::number(int(conv->state())));
+
+            host->launch(idA, done, &problem);
+            const Tasks::TaskId bad =
+                tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
+            tasks->fail(bad, QStringLiteral("内存不足，无法创建 Java 虚拟机"));
+            check(waitUntil([&] { return answered == 2; }) && conv->state() == HudAgentState::Failed &&
+                      conv->endLine()->text() == QStringLiteral("内存不足，无法创建 Java 虚拟机"),
+                  "B7-7 启动中 → 失败：HUD 显示任务的失败原因", conv->endLine()->text());
+
+            host->launch(idA, done, &problem);
+            check(conv->state() == HudAgentState::Launching, "B7-7 第三次：又进「启动中」");
+            check(waitUntil([&] { return answered == 3; }) && conv->state() == HudAgentState::Failed &&
+                      conv->endLine()->text() ==
+                          QCoreApplication::translate("AgentPlayHostImpl", "启动没有完成，原因见任务中心。"),
+                  "B7-7 早退一个任务都没建：HUD 显示兜底句", conv->endLine()->text());
+        }
         launch->setStartingForTest(false);
     }
 
