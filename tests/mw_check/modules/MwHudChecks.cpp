@@ -179,6 +179,24 @@ int MwHudChecks(QApplication &app) {
     settle();
     check(window.isVisible() && !hud->isVisible(), "HUD-6 托盘左键：回到收起前的完整界面");
 
+    // 系统那边的最小化（任务栏按钮、Win+M、Win+↓）：同样收进托盘，恢复时不带「最小化」。
+    for (const bool maximized : {false, true}) {
+        const QString tag = maximized ? QStringLiteral("（之前最大化）") : QString();
+        window.setWindowState(maximized ? Qt::WindowMaximized : Qt::WindowNoState);
+        settle();
+        window.setWindowState(window.windowState() | Qt::WindowMinimized);
+        settle();
+        check(!window.isVisible() && !hud->isVisible() && window.trayIcon() != nullptr,
+              QStringLiteral("HUD-6 系统最小化完整界面：藏起来收进托盘%1").arg(tag));
+        emit window.trayIcon()->activated(QSystemTrayIcon::Trigger);
+        settle();
+        check(window.isVisible() && !window.isMinimized() && window.isMaximized() == maximized,
+              QStringLiteral("HUD-6 托盘恢复：不是最小化，最大化与否照旧%1").arg(tag),
+              QStringLiteral("state %1").arg(int(window.windowState())));
+    }
+    window.setWindowState(Qt::WindowNoState);
+    settle();
+
     QStringList menuTexts;
     if (QMenu *menu = window.trayIcon()->contextMenu()) {
         for (QAction *action : menu->actions()) {

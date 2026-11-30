@@ -42,6 +42,7 @@
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QWindowStateChangeEvent>
 
 namespace {
 
@@ -192,6 +193,19 @@ void MainWindow::minimizeToTray() {
     QWidget *surface = activeSurface();
     if (surface == m_hud) m_hud->collapseList();
     surface->hide();
+}
+
+void MainWindow::changeEvent(QEvent *event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange || !isMinimized() || m_tray == nullptr) return;
+    // 任务栏按钮、Win+M、Win+↓ 的最小化都收进托盘。这一发还在系统最小化的半路上，排到下一轮：
+    // 先藏起来再去掉「最小化」（反过来会先弹回桌面闪一下），之前是最大化的恢复后仍是最大化。
+    const bool wasMaximized = static_cast<QWindowStateChangeEvent *>(event)->oldState() & Qt::WindowMaximized;
+    QTimer::singleShot(0, this, [this, wasMaximized] {
+        if (!isMinimized()) return;
+        minimizeToTray();
+        setWindowState(wasMaximized ? Qt::WindowMaximized : Qt::WindowNoState);
+    });
 }
 
 void MainWindow::restoreFromTray() {

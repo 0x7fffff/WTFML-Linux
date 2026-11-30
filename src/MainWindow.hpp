@@ -1365,11 +1365,14 @@ protected:
     /// 而 `m_widget` 是那个顶层窗。
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
-    /// 关窗口 = 退出启动器（全仓没有别的退出路径：没有托盘图标、没有 qApp->quit()）。
+    /// 关窗口 = 退出启动器（托盘「退出」、HUD Alt+F4 也绕回这里，见 MainWindowHud.cpp）。
     ///
     /// 游戏还在跑的时候这里要拦一下，理由见 .cpp 里那段：MainWindow 是 main() 里的栈对象，
     /// 它一析构，链子上那个 QProcess 的析构就会把游戏 **kill()** 掉。
     void closeEvent(QCloseEvent *event) override;
+
+    /// 完整界面不管怎么最小化（任务栏按钮、Win+M、Win+↓）都改成收进托盘（实现在 MainWindowHud.cpp）。
+    void changeEvent(QEvent *event) override;
 
     /**
      * @brief 有东西被拖到**窗口**上。
