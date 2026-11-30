@@ -871,6 +871,10 @@ You can repair without it too; every write then needs a separate Allow click.</t
 %1</translation>
         </message>
         <message>
+            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
+            <translation>The Launch Game prompt is unavailable. Restart the launcher and try again.</translation>
+        </message>
+        <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
             <translation>The prompt for the current mode isn't available; restart the launcher and try again.</translation>
         </message>
@@ -3372,6 +3376,117 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentPlayHostImpl</name>
+        <message>
+            <source>启动器还没接好，读不到实例清单。</source>
+            <translation>The launcher isn't ready, so the instance list can't be read.</translation>
+        </message>
+        <message>
+            <source>读不到实例清单。</source>
+            <translation>Couldn't read the instance list.</translation>
+        </message>
+        <message>
+            <source>启动器还没接好，不能启动实例。</source>
+            <translation>The launcher isn't ready, so no instance can be launched.</translation>
+        </message>
+        <message>
+            <source>缺 instanceId。</source>
+            <translation>Missing instanceId.</translation>
+        </message>
+        <message>
+            <source>当前游戏目录里没有实例「%1」。</source>
+            <translation>No instance "%1" in the current game directory.</translation>
+        </message>
+        <message>
+            <source>「%1」正在安装、导入或搬运文件，现在不能操作。</source>
+            <translation>"%1" is being installed, imported, or moved, so it can't be used right now.</translation>
+        </message>
+        <message>
+            <source>「%1」的整合包还没导入完成。</source>
+            <translation>The modpack for "%1" hasn't finished importing.</translation>
+        </message>
+        <message>
+            <source>还没有可用的登录账号，已在 HUD 里打开登录；登录成功后会自动启动。</source>
+            <translation>No account is signed in, so sign-in is open in the HUD; the game launches as soon as you're signed in.</translation>
+        </message>
+        <message>
+            <source>启动没有完成，原因见任务中心。</source>
+            <translation>The launch didn't finish. See the task center for the reason.</translation>
+        </message>
+        <message>
+            <source>版本管理还没接好。</source>
+            <translation>Version management isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion 或认不出加载器。</source>
+            <translation>Missing minecraftVersion or unknown loader.</translation>
+        </message>
+        <message>
+            <source>认不出来源「%1」。</source>
+            <translation>Unknown source "%1".</translation>
+        </message>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation>Resource search isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>缺 source 或 projectId。</source>
+            <translation>Missing source or projectId.</translation>
+        </message>
+        <message>
+            <source>启动器还没接好。</source>
+            <translation>The launcher isn't ready yet.</translation>
+        </message>
+        <message>
+            <source>「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。</source>
+            <translation>"%1" holds an unfinished modpack import. Pick another name, or import the original modpack again.</translation>
+        </message>
+        <message>
+            <source>实例「%1」已存在，请换一个名称。</source>
+            <translation>Instance "%1" already exists. Pick another name.</translation>
+        </message>
+        <message>
+            <source>整合包参数不完整：需要 source、projectId 与 versionId。</source>
+            <translation>Incomplete modpack arguments: source, projectId, and versionId are all required.</translation>
+        </message>
+        <message>
+            <source>这个整合包版本不在本次会话的缓存里：先查一次版本列表，再从里面挑。</source>
+            <translation>That modpack version isn't cached in this session. List the versions first, then pick one from the list.</translation>
+        </message>
+        <message>
+            <source>kind 只能是 vanilla、loader 或 modpack。</source>
+            <translation>kind must be vanilla, loader, or modpack.</translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion。</source>
+            <translation>Missing minecraftVersion.</translation>
+        </message>
+        <message>
+            <source>在线版本清单里没有「%1」。</source>
+            <translation>The online version list has no "%1".</translation>
+        </message>
+        <message>
+            <source>加载器参数不完整：需要 type 与 version。</source>
+            <translation>Incomplete loader arguments: type and version are both required.</translation>
+        </message>
+        <message>
+            <source>「%1 %2」不在 %3 的加载器版本列表里：先查一次 play.loaderVersions。</source>
+            <translation>"%1 %2" isn't in the loader version list for %3. Call play.loaderVersions first.</translation>
+        </message>
+        <message>
+            <source>整合包安装还没接好。</source>
+            <translation>Modpack install isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>安装页还没接好。</source>
+            <translation>The install page isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>认不出加载器「%1」。</source>
+            <translation>Unknown loader "%1".</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentPlayToolEngine</name>
         <message>
             <source>查看实例</source>
@@ -3400,6 +3515,10 @@ Location: %4
         <message>
             <source>安装并启动</source>
             <translation>Install and launch</translation>
+        </message>
+        <message>
+            <source>未知工具。</source>
+            <translation>Unknown tool.</translation>
         </message>
         <message>
             <source>启动游戏宿主未接入。</source>
@@ -3516,6 +3635,14 @@ Location: %4
         <message>
             <source>安装只写本机目录</source>
             <translation>The install only writes to local folders</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>审批请求已失效。</source>
+            <translation>Approval request expired.</translation>
         </message>
         <message>
             <source>用户拒绝了本次安装。</source>
@@ -10082,6 +10209,25 @@ Restore defaults?</translation>
         </message>
     </context>
     <context>
+        <name>HudWindow</name>
+        <message>
+            <source>打开完整界面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Enter 发送</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>描述想玩的版本或整合包…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在启动</source>
+            <translation type="unfinished">Launching</translation>
+        </message>
+    </context>
+    <context>
         <name>ImportController</name>
         <message>
             <source>选择安装文件夹</source>
@@ -15869,20 +16015,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>level.dat is backed up before saving. Server settings may override some rules on startup.</translation>
         </message>
         <message>
-            <source>未设置</source>
-            <translation>Not set</translation>
-        </message>
-        <message>
             <source>服务端类型</source>
             <translation>Server type</translation>
-        </message>
-        <message>
-            <source>Minecraft 版本</source>
-            <translation>Minecraft version</translation>
-        </message>
-        <message>
-            <source>连接地址</source>
-            <translation>Connection address</translation>
         </message>
         <message>
             <source>启动世界</source>
@@ -15893,20 +16027,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Max players</translation>
         </message>
         <message>
-            <source>服务器简介</source>
-            <translation>Server MOTD</translation>
-        </message>
-        <message>
             <source>服务端目录</source>
             <translation>Server folder</translation>
-        </message>
-        <message>
-            <source>加载器版本</source>
-            <translation>Loader version</translation>
-        </message>
-        <message>
-            <source>构建号</source>
-            <translation>Build number</translation>
         </message>
         <message>
             <source>请选择可访问的世界存档。</source>
@@ -15935,6 +16057,34 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>Java 归档 (*.jar);;所有文件 (*.*)</source>
             <translation>Java archives (*.jar);;All files (*.*)</translation>
+        </message>
+        <message>
+            <source>服务端名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取服务端记录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存服务端名称：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更改服务端图标</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp)</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取这张图片。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入图标文件。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>请先保存或放弃修改。</source>
@@ -16525,6 +16675,10 @@ Verify and repair missing or corrupted files?</translation>
         <message>
             <source>已开始安装「%1」，可在任务中心查看进度。</source>
             <translation>Started installing "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
+            <source>实例「%1」已存在。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>游戏目录已切换，未开始安装。</source>
@@ -18866,6 +19020,14 @@ You can undo the last update in "Update center".</translation>
             <source>启动器关闭时尚未开始，已取消。</source>
             <translation>Canceled because the launcher closed before it started.</translation>
         </message>
+        <message>
+            <source>打开 HUD</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>退出</source>
+            <translation type="unfinished">Exit</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -19123,6 +19285,18 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>默认 %1×%2，最小 %3×%4。</source>
             <translation>Default %1×%2, minimum %3×%4.</translation>
+        </message>
+        <message>
+            <source>完整界面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>HUD</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动时打开</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>每天从 hitokoto 和 ZenQuotes（zenquotes.io）获取一句，不附带个人信息；关闭后不发起请求。</source>
@@ -24353,6 +24527,14 @@ Not captured: %1</translation>
             <source>、</source>
             <translation>, </translation>
         </message>
+        <message>
+            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
+            <translation type="unfinished">Existing file has ambiguous or duplicate project/release ID; not overwritten automatically.</translation>
+        </message>
+        <message>
+            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
+            <translation type="unfinished">Installed release's dependency identity isn't confirmed; can't treat dependency as satisfied.</translation>
+        </message>
     </context>
     <context>
         <name>PresetModReview</name>
@@ -26905,28 +27087,8 @@ Not captured: %1</translation>
             <translation>Exact dependency lookup exceeds safety limit (256 items); mods not installed.</translation>
         </message>
         <message>
-            <source>多个模组要求不同的精确前置版本，未安装：%1</source>
-            <translation>Mods require conflicting exact dependency versions; not installed: %1</translation>
-        </message>
-        <message>
-            <source>精确前置约束未收敛，未安装模组。</source>
-            <translation>Exact dependency constraints didn't converge; mods not installed.</translation>
-        </message>
-        <message>
             <source>无法识别的模组平台。</source>
             <translation>Unrecognized mod platform.</translation>
-        </message>
-        <message>
-            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
-            <translation>Existing file has ambiguous or duplicate project/release ID; not overwritten automatically.</translation>
-        </message>
-        <message>
-            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
-            <translation>Installed release's dependency identity isn't confirmed; can't treat dependency as satisfied.</translation>
-        </message>
-        <message>
-            <source>必要前置未解决：%1；%2</source>
-            <translation>Required dependency unresolved: %1; %2</translation>
         </message>
         <message>
             <source>替代项目无效或原项状态不允许替代，未继续应用。</source>
@@ -26947,18 +27109,6 @@ Not captured: %1</translation>
         <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
             <translation>Required mods or dependencies are missing, unknown, or conflicting; no mod files written.</translation>
-        </message>
-        <message>
-            <source>已有模组文件可能对应「%1」的多个项目或发行版，无法确认是否重复，未写入。</source>
-            <translation>Existing mod files may match multiple projects or releases of "%1"; can't confirm duplicates, not written.</translation>
-        </message>
-        <message>
-            <source>已安装「%1」有重复文件或发行版依赖身份尚未确认，未自动覆盖。</source>
-            <translation>Installed "%1" has duplicate files or unconfirmed release dependency identity; not overwritten automatically.</translation>
-        </message>
-        <message>
-            <source>必要前置的已有文件身份不安全，未允许安装。</source>
-            <translation>Existing file for required dependency has an unsafe identity; installation blocked.</translation>
         </message>
         <message>
             <source>模组「%1」要求精确前置版本，当前解析结果不满足，未写入模组。</source>
@@ -31771,6 +31921,18 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Player lists</translation>
         </message>
         <message>
+            <source>名称</source>
+            <translation type="unfinished">Name</translation>
+        </message>
+        <message>
+            <source>图标</source>
+            <translation type="unfinished">Icon</translation>
+        </message>
+        <message>
+            <source>更改图标</source>
+            <translation type="unfinished">Change icon</translation>
+        </message>
+        <message>
             <source>Java 路径</source>
             <translation>Java path</translation>
         </message>
@@ -32947,6 +33109,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>最小化</source>
             <translation>Minimize</translation>
+        </message>
+        <message>
+            <source>切换到 HUD</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>关闭</source>
