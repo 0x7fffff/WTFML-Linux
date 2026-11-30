@@ -1224,8 +1224,12 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
     }
     const QString libraryRoot = AppPaths::libraryDir();
     for (const auto &library : libraries) {
-        const QString primary = downloadManager->endpoint(library.url);
-        const QString fallback = primary != library.url ? library.url : DownloadManager::mirrorUrl(library.url);
+        // 官方 maven.neoforged.net 在国内网络里经常整段超时（neoform 尤其明显），
+        // 而 BMCLAPI 的 /maven/ 有同一批 releases。预取先走镜像，镜像不认/挂了
+        // 再退回官方；两条都带着同一份 SHA-1 和大小，谁成功都要过校验。
+        const QString mirror = DownloadManager::mirrorUrl(library.url);
+        const QString primary = mirror != library.url ? mirror : downloadManager->endpoint(library.url);
+        const QString fallback = primary != library.url ? library.url : QString();
         downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
                                       library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
     }
