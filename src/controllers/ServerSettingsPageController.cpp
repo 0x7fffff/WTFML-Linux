@@ -55,15 +55,10 @@
 #include <memory>
 
 namespace {
-QPixmap serverHeaderIcon(ServerInstall::Flavor flavor, const QString &serverId) {
-    constexpr int size = 48;
-    switch (flavor) {
-    case ServerInstall::Flavor::Fabric: return VersionIcons::loaderMark(0, size);
-    case ServerInstall::Flavor::Forge: return VersionIcons::loaderMark(1, size);
-    case ServerInstall::Flavor::NeoForge: return VersionIcons::loaderMark(2, size);
-    case ServerInstall::Flavor::Vanilla: return VersionIcons::grassBlock(size);
-    default: return VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(serverId), size);
-    }
+QPixmap serverHeaderIcon(const QString &serverId) {
+    // 和实例页眉同一层：页眉画的是“这个对象自己的封面”，不是加载器小标。
+    // 服务端列表 CoverRole 用的也是这一张（`serverRowMark` 那套只给类型列）。
+    return VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(serverId), 48);
 }
 }  // namespace
 
@@ -289,7 +284,7 @@ void ServerSettingsPageController::refresh() {
     if (!entry.gameVersion.isEmpty()) identity += QStringLiteral(" · Minecraft ") + entry.gameVersion;
     if (!entry.loaderVersion.isEmpty()) identity += QLatin1String(" · ") + entry.loaderVersion;
     page->setServerIdentity(entry.name.isEmpty() ? serverId : entry.name,
-                            serverHeaderIcon(entry.flavor, serverId), identity);
+                            serverHeaderIcon(serverId), identity);
     using Flavor = ServerInstall::Flavor;
     page->setContentCapabilities(entry.flavor == Flavor::Fabric || entry.flavor == Flavor::Forge ||
         entry.flavor == Flavor::NeoForge || entry.flavor == Flavor::Quilt,

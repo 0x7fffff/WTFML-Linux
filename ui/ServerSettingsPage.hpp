@@ -370,6 +370,9 @@ private:
     QLabel *m_statusLabel = nullptr;
     QLabel *m_headerIcon = nullptr;
     QLabel *m_headerMeta = nullptr;
+    QLabel *m_overviewIcon = nullptr;
+    QLabel *m_overviewName = nullptr;
+    QLabel *m_overviewMeta = nullptr;
     QTreeWidget *m_sectionList = nullptr;
     QStackedWidget *m_stack = nullptr;
     QHash<int, QTreeWidgetItem *> m_sections;
