@@ -1227,12 +1227,18 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
     // 这批明明能从 BMCLAPI 拿到的库全部绕回官方。预取开始前先清掉这个降级。
     downloadManager->clearMirrorDemotion();
     for (const auto &library : libraries) {
-        // 官方 maven.neoforged.net 在国内网络里经常整段超时（neoform 尤其明显），
-        // 而 BMCLAPI 的 /maven/ 有同一批 releases。预取先走镜像，镜像不认/挂了
-        // 再退回官方；两条都带着同一份 SHA-1 和大小，谁成功都要过校验。
-        const QString mirror = DownloadManager::mirrorUrl(library.url);
-        const QString primary = mirror != library.url ? mirror : downloadManager->endpoint(library.url);
-        const QString fallback = primary != library.url ? library.url : QString();
+        // BMCLAPI 对部分 NeoForge 大文件会 302 到 openbmclapi 的随机端口，代理/VPN
+        // 常常只放行 443；CreeperHost 是同一批 Maven 内容的直连镜像，先走它。
+        // 再退回原官方地址；两条都带 SHA-1 和大小，谁成功都要过校验。
+        QString preferred = library.url;
+        const QUrl officialUrl(library.url);
+        if (officialUrl.host() == QLatin1String("maven.neoforged.net") &&
+            officialUrl.path().startsWith(QLatin1String("/releases/"))) {
+            preferred = QStringLiteral("https://maven.creeperhost.net/") +
+                        officialUrl.path().mid(10);
+        }
+        const QString fallback = preferred != library.url ? library.url : QString();
+        const QString primary = preferred;
         qInfo().noquote() << "NeoForge prefetch source:" << primary
                           << "fallback:" << (fallback.isEmpty() ? QStringLiteral("-") : fallback);
         downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
