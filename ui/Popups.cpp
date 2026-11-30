@@ -811,6 +811,7 @@ private:
             m_search->setObjectName(QStringLiteral("wtfmlPopupSearch"));
             m_search->setPlaceholderText(QObject::tr("搜索…"));
             m_search->setClearButtonEnabled(true);
+            if (m_combo->property("wtfmlLargeSearch").toBool()) m_search->setProperty("wtfmlLargeSearch", true);
             m_search->installEventFilter(this);
             if (auto *layout = qobject_cast<QBoxLayout *>(popup->layout())) {
                 layout->insertWidget(0, m_search);

@@ -865,6 +865,25 @@ void PresetManagePage::showDetailLayer(bool detail) {
     if (next == m_layers->currentWidget()) return;
     emit detailVisibilityChanged(detail);
     m_layers->setCurrentWidget(next);
+    if (detail) requestOverviewEditor();
+}
+
+void PresetManagePage::requestOverviewEditor() {
+    const QString id = m_currentId;
+    const auto ready = [this, id] {
+        if (m_layers->currentWidget() != m_detailLayer || m_embeddedEditor ||
+            !m_detailsAvailable || id.isEmpty() || id != m_currentId || id != currentPresetId()) {
+            return false;
+        }
+        const auto *current = m_detailNav->currentItem();
+        return current && current == m_detailNav->topLevelItem(0) &&
+               current->data(0, kEditorSectionRole).isValid();
+    };
+    if (!ready()) return;
+    // 等详情页先排版，再建概览编辑器。列表预读时仍允许切换选中的预设。
+    QTimer::singleShot(0, this, [this, id, ready] {
+        if (ready()) emit editSectionRequested(id, 0);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -906,11 +925,11 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
         if (!ordered.contains(key)) ordered.append(key);
     }
 
-    auto makeGroup = [this](const QString &text) {
+    auto makeGroup = [this](const QString &key, const QString &text) {
         auto *group = new QTreeWidgetItem(m_presetList);
         group->setText(0, text);
-        // 组头这一格是 `InstanceGroupDelegate` 认"这是组"的判据（和实例页同一把钥匙）。
-        group->setData(0, MainWindowUI::groupIdRole(), text);
+        // 筛选与默认项按类别键查找，组名可以随界面语言变化。
+        group->setData(0, MainWindowUI::groupIdRole(), key);
         group->setFlags(Qt::ItemIsEnabled);
         group->setFirstColumnSpanned(true);
         return group;
@@ -922,7 +941,7 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
             text = buckets.value(key).first()->categoryText;
         }
         if (text.isEmpty()) text = key;
-        auto *group = makeGroup(text);
+        auto *group = makeGroup(key, text);
         for (const PresetItem *preset : buckets.value(key)) {
             auto *item = new QTreeWidgetItem(group);
             QString label = preset->name;
@@ -956,10 +975,7 @@ void PresetManagePage::rebuildPresetList(const QString &selectId, bool emitSelec
     // 这一组**不跟着搜索走**（它们没有可信的名字可比），和原先"在全部那一档里一直露着"
     // 是同一条规矩。
     if (!m_broken.isEmpty()) {
-        auto *group = makeGroup(tr("无法读取"));
-        // 这一组的钥匙要**真的**写成 `brokenGroupKey()`：下面按搜索藏行时靠它把这一组
-        // 摘出去（组里那几行没有可比的名字，跟着搜索一起消失才是撒谎）。
-        group->setData(0, MainWindowUI::groupIdRole(), brokenGroupKey());
+        auto *group = makeGroup(brokenGroupKey(), tr("无法读取"));
         for (const BrokenItem &one : m_broken) {
             auto *item = new QTreeWidgetItem(group);
             QString name = one.id;
@@ -1254,20 +1270,7 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
     }
     clearPlan();
     refreshActions();
-    // 概览第一次打开时编辑页还没嵌进来；先请求第 0 段，让名称 / 图标 / 启用部分
-    // 和下面的预设内容一起出现。否则用户看到的只有内容列表，切走再回来才正常。
-    if (!m_embeddedEditor && m_detailNav != nullptr && !id.isEmpty()) {
-        const QTreeWidgetItem *current = m_detailNav->currentItem();
-        if (current != nullptr && current->data(0, kEditorSectionRole).toInt() == 0 &&
-            current->data(0, kEditorSectionRole).isValid()) {
-            // 先让详情页完成这一帧的排版/淡入，再构建编辑页；否则第一次打开预设时
-            // 会在页面切换的同一帧里同步建完整个编辑器，明显卡一下。
-            QTimer::singleShot(0, this, [this, id] {
-                if (m_embeddedEditor || m_currentId != id) return;
-                emit editSectionRequested(id, 0);
-            });
-        }
-    }
+    requestOverviewEditor();
 }
 
 void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem> &instances,
@@ -1659,17 +1662,12 @@ bool PresetManagePage::defaultAppliesToSelection() const {
     if (item == nullptr || item->parent() == nullptr || itemIsBroken(item) || itemIsGroup(item)) {
         return false;
     }
-    // 行所在的组头**存的是组名，不是钥匙**（`groupIdRole()` 那一格是 `InstanceGroupDelegate`
-    // 认"这是组"用的，见 `rebuildPresetList()` 的 `makeGroup()`）—— 所以按 `m_groupText`
-    // 反过来对：哪一项组名跟它一样、又不是筛选专用的，就是它的类别。
-    // "是不是四类"这一层**不认识**，只认灌进来的选项：`filterOnly = false` 的那几项才是
-    // 能新建的四类（「全部 / 旧版 / 综合预设 / 草稿」都标着 `filterOnly`）。
-    const QString groupText = item->parent()->data(0, MainWindowUI::groupIdRole()).toString();
+    const QString groupKey = item->parent()->data(0, MainWindowUI::groupIdRole()).toString();
     for (const CategoryOption &option : m_categoryOptions) {
         if (option.filterOnly || option.key.isEmpty()) {
             continue;
         }
-        if (m_groupText.value(option.key) == groupText) {
+        if (option.key == groupKey) {
             return true;
         }
     }

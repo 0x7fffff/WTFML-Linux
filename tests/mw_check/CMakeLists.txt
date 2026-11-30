@@ -415,6 +415,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/ui/PresetEditorPage.cpp
     ${REPO_ROOT}/ui/PresetManagePage.cpp
     ${REPO_ROOT}/ui/PresetModEditor.cpp
+    ${REPO_ROOT}/ui/PresetInstancePicker.cpp
     ${REPO_ROOT}/ui/PresetOptionsEditor.cpp
     # 安装页「预设」那一行点开的紧凑弹窗：MainWindow.cpp 直接 new 它。
     ${REPO_ROOT}/ui/PresetInstallPicker.cpp

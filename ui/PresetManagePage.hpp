@@ -305,6 +305,7 @@ private:
     QWidget *buildApplySection(QWidget *parent);
     /// 在两层之间翻（细节那一层要把"现在看的是哪一份"写进标题）。
     void showDetailLayer(bool detail);
+    void requestOverviewEditor();
     /// 按 `setCategories()` 灌进来的次序把类别 chip 摆一遍（「全部」= 空钥匙那一项）。
     void rebuildCategoryChips();
     /// 亮不亮只看 `m_categoryFilterKey` 这一处（摆完、点完都走它）。

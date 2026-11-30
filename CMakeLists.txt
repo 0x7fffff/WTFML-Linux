@@ -849,6 +849,7 @@ set(SOURCE_FILES
     ui/PresetEditorPage.cpp
     ui/PresetManagePage.cpp
     ui/PresetModEditor.cpp
+    ui/PresetInstancePicker.cpp
     ui/PresetOptionsEditor.cpp
     ui/PresetInstallPicker.cpp
     ui/OverlayHost.cpp

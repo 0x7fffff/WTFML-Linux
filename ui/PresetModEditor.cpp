@@ -1,5 +1,6 @@
 #include "PresetModEditor.hpp"
 #include <QCoreApplication>
+#include "DesignDefaults.hpp"
 #include "InputSizing.hpp"
 #include "FlowLayout.hpp"
 #include "Theme.hpp"
@@ -7,20 +8,57 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
+#include <QHash>
 #include <QIcon>
 #include <QImageReader>
-#include <QInputDialog>
 #include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QSet>
 #include <QRegularExpression>
 #include <QLineEdit>
+#include <QSignalBlocker>
 #include <QUrl>
 #include <utility>
 
 namespace {
+constexpr int kProjectTitleRole = Qt::UserRole;
+constexpr int kProjectKeyRole = Qt::UserRole + 1;
+
+class ModNameItem final : public QTableWidgetItem {
+public:
+    using QTableWidgetItem::QTableWidgetItem;
+
+    QVariant data(int role) const override {
+        const auto original = QTableWidgetItem::data(role);
+        if (role == Qt::DisplayRole) {
+            const auto projectTitle = QTableWidgetItem::data(kProjectTitleRole);
+            if (projectTitle.isValid()) return projectTitle;
+        }
+        return original;
+    }
+};
+
+class ModTableHeader final : public QHeaderView {
+public:
+    explicit ModTableHeader(QTableWidget *table) : QHeaderView(Qt::Horizontal, table) {}
+
+protected:
+    QSize sectionSizeFromContents(int index) const override {
+        QSize size = QHeaderView::sectionSizeFromContents(index);
+        QFont labelFont = font();
+        labelFont.setBold(true);
+        const QString label = model() ? model()->headerData(index, Qt::Horizontal).toString() : QString();
+        const int gutter = visualIndex(index) == count() - 1
+            ? parentWidget()->property("wtfmlScrollContentGap").toInt() : 0;
+        size.setWidth(qMax(size.width(), QFontMetrics(labelFont).horizontalAdvance(label) +
+                          2 * DesignDefaults::cellTextInset()) + gutter);
+        return size;
+    }
+};
+
 bool normalizeProject(QString *platform, QString *id) {
     *id = id->trimmed();
     if (!id->contains(QLatin1String("://"))) return true;
@@ -40,7 +78,7 @@ bool normalizeProject(QString *platform, QString *id) {
 }
 
 PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
-                                 std::function<QList<Entry>()> installedProvider,
+                                 InstalledProvider installedProvider,
                                  std::function<QString(const Entry &)> iconProvider)
     : QDialog(parent), m_installedProvider(std::move(installedProvider)),
       m_iconProvider(std::move(iconProvider)) {
@@ -68,6 +106,7 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
     quickRow->addWidget(link, 1); quickRow->addWidget(quickAdd);
     layout->addLayout(quickRow);
     m_table = new QTableWidget(0, 6, this);
+    m_table->setHorizontalHeader(new ModTableHeader(m_table));
     m_table->setObjectName(QStringLiteral("presetModEditorTable"));
     m_table->setHorizontalHeaderLabels({
         QCoreApplication::translate("PresetModEditor", "平台"),
@@ -87,13 +126,18 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    // 视觉顺序：名称（带图标）在前，平台 / 项目 ID 往后；内部列号不变。
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
+    m_table->setColumnWidth(1, 104);
+    // 保留平台与项目 ID 的编辑入口，提取到的未知项也从这里补身份。
     m_table->horizontalHeader()->moveSection(2, 0);
-    // 平台和项目 ID 只用于数据 / 识别，不占界面宽度；否则末列会被挤出去。
-    m_table->setColumnHidden(0, true);
-    m_table->setColumnHidden(1, true);
     m_table->verticalHeader()->hide();  // 行号没有用处（顺序不影响安装），和预设选项表一样不显示
     layout->addWidget(m_table, 1);
+    m_projectRefresh = new QTimer(this);
+    m_projectRefresh->setSingleShot(true);
+    connect(m_projectRefresh, &QTimer::timeout, this, &PresetModEditor::refreshProjects);
+    connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+        if (item->column() == 1 || item->column() == 2) m_projectRefresh->start(0);
+    });
     for (const auto &entry : entries) append(entry);
     auto *actions = new FlowLayout(6, 6);  // 嵌在预设编辑器里时右栏窄，要能折行
     auto *add = new QPushButton(QCoreApplication::translate("PresetModEditor", "添加模组"), this);
@@ -131,8 +175,10 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
                                : QCoreApplication::translate("PresetModEditor", "无未识别的模组。"));
     });
     connect(add, &QPushButton::clicked, this, [this] {
+        m_onlyUnknown->setChecked(false);
         append({QStringLiteral("modrinth"), {}, {}, {}, {}, true});
-        applyUnknownFilter();
+        m_table->setCurrentCell(m_table->rowCount() - 1, 1);
+        m_table->editItem(m_table->currentItem());
     });
     connect(remove, &QPushButton::clicked, this, [this] {
         for (int row = m_table->rowCount() - 1; row >= 0; --row)
@@ -169,38 +215,35 @@ PresetModEditor::PresetModEditor(const QList<Entry> &entries, QWidget *parent,
                 "PresetModEditor", "当前没有可读取的实例；请先在「从实例提取」里选择实例。"));
             return;
         }
-        const QList<Entry> choices = m_installedProvider();
+        QList<Entry> choices;
+        if (!m_installedProvider(choices)) return;
         if (choices.isEmpty()) {
             m_problem->setText(QCoreApplication::translate(
                 "PresetModEditor", "这个实例的 mods/ 里没有识别出可用的模组。"));
             return;
         }
-        QStringList names;
-        for (const Entry &entry : choices)
-            names.append(entry.name.isEmpty() ? entry.projectId : entry.name);
-        bool ok = false;
-        const QString picked = QInputDialog::getItem(
-            this, QCoreApplication::translate("PresetModEditor", "从实例选择模组"),
-            QCoreApplication::translate("PresetModEditor", "选择已启用的模组："), names, 0, false, &ok);
-        if (!ok) return;
-        const int index = names.indexOf(picked);
-        if (index < 0 || index >= choices.size()) return;
-        const Entry &entry = choices.at(index);
-        for (int row = 0; row < m_table->rowCount(); ++row) {
-            auto *source = qobject_cast<QComboBox *>(m_table->cellWidget(row, 0));
-            if (source && source->currentData().toString() == entry.platform &&
-                m_table->item(row, 1)->text().trimmed() == entry.projectId) {
-                if (m_onlyUnknown->isChecked()) m_onlyUnknown->setChecked(false);
-                m_table->selectRow(row);
-                m_table->scrollToItem(m_table->item(row, 1));
-                m_problem->clear();
-                return;
-            }
+        if (m_onlyUnknown && m_onlyUnknown->isChecked()) m_onlyUnknown->setChecked(false);
+        QHash<QPair<QString, QString>, int> rowsByProject;
+        const auto current = this->entries();
+        for (int row = 0; row < current.size(); ++row) {
+            rowsByProject.insert(qMakePair(current.at(row).platform, current.at(row).projectId), row);
         }
-        append(entry);
-        applyUnknownFilter();
-        m_table->selectRow(m_table->rowCount() - 1);
-        m_table->scrollToBottom();
+        int last = -1;
+        for (const Entry &entry : choices) {
+            const auto key = qMakePair(entry.platform, entry.projectId);
+            auto index = rowsByProject.constFind(key);
+            if (index != rowsByProject.cend()) {
+                last = *index;
+                continue;
+            }
+            last = m_table->rowCount();
+            rowsByProject.insert(key, last);
+            append(entry);
+        }
+        if (last >= 0) {
+            m_table->selectRow(last);
+            m_table->scrollToItem(m_table->item(last, 2));
+        }
         m_problem->clear();
     });
     // 不用标准钮（QDialogButtonBox::Save/Cancel/…）：它的字在 LanguageChange 时会被 Qt 刷回自带的英文，
@@ -247,20 +290,10 @@ void PresetModEditor::append(const Entry &entry) {
     }
     platform->setCurrentIndex(index);
     m_table->setCellWidget(row, 0, platform);
+    connect(platform, &QComboBox::currentIndexChanged, this, [this] { m_projectRefresh->start(0); });
     for (const auto &pair : {qMakePair(1, entry.projectId), qMakePair(4, entry.gameVersion), qMakePair(5, entry.loader)})
         m_table->setItem(row, pair.first, new QTableWidgetItem(pair.second));
-    auto *name = new QTableWidgetItem(entry.name.isEmpty() ? entry.projectId : entry.name);
-    // 只画真实的本地缓存图；没有缓存就不画，不拿颜色随机的方块冒充模组图标。
-    const QString iconPath = m_iconProvider ? m_iconProvider(entry) : QString();
-    if (!iconPath.isEmpty()) {
-        // 缓存后缀是 `.icon`，字节可能是 PNG / WebP；按内容认格式，不能按后缀让 QIcon 猜。
-        QImageReader reader(iconPath);
-        reader.setDecideFormatFromContent(true);
-        reader.setAutoTransform(true);
-        const QImage image = reader.read();
-        if (!image.isNull()) name->setIcon(QIcon(QPixmap::fromImage(image)));
-    }
-    name->setToolTip(QStringLiteral("%1 / %2").arg(entry.platform, entry.projectId));
+    auto *name = new ModNameItem(entry.name.isEmpty() ? entry.projectId : entry.name);
     m_table->setItem(row, 2, name);
     m_table->setRowHeight(row, 44);
     auto *required = new QTableWidgetItem;
@@ -268,6 +301,82 @@ void PresetModEditor::append(const Entry &entry) {
     required->setCheckState(entry.required ? Qt::Checked : Qt::Unchecked);
     m_table->setItem(row, 3, required);
 }
+
+void PresetModEditor::showEvent(QShowEvent *event) {
+    QDialog::showEvent(event);
+    refreshProjects();
+}
+
+PresetModEditor::ProjectKey PresetModEditor::projectAt(int row) const {
+    auto *platform = qobject_cast<QComboBox *>(m_table->cellWidget(row, 0));
+    QString source = platform->currentData().toString();
+    QString id = m_table->item(row, 1)->text().trimmed();
+    if (!normalizeProject(&source, &id)) return {};
+    return {source, id};
+}
+
+void PresetModEditor::refreshProjects() {
+    if (!isVisible()) return;
+    QList<ProjectKey> pending;
+    const QSignalBlocker blocker(m_table);
+    static const QRegularExpression projectId(QStringLiteral("\\A[A-Za-z0-9_-]+\\z"));
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        const auto key = projectAt(row);
+        auto *name = m_table->item(row, 2);
+        const auto original = name->data(Qt::EditRole).toString().trimmed();
+        const bool supported = key.first == QLatin1String("modrinth") || key.first == QLatin1String("curseforge");
+        const bool requestable = m_projectTitleReader && supported && projectId.match(key.second).hasMatch();
+        if (requestable && !m_requestedProjects.contains(key)) {
+            m_requestedProjects.insert(key);
+            const auto cached = m_projectTitleReader(key);
+            if (!cached.isEmpty()) m_projectTitles.insert(key, cached);
+            pending.append(key);
+        }
+        // 旧文件名和项目号可由平台名称补齐，自定义名称仍用编辑值。
+        const bool automatic = original.isEmpty() || original == key.second ||
+                               original.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive);
+        QVariant displayed;
+        if (automatic) {
+            const auto title = m_projectTitles.constFind(key);
+            if (title != m_projectTitles.cend() && !title->isEmpty()) displayed = *title;
+            if (requestable && title == m_projectTitles.cend())
+                displayed = QCoreApplication::translate("PresetModEditor", "正在读取名称…");
+        }
+        if (name->data(kProjectTitleRole) != displayed) name->setData(kProjectTitleRole, displayed);
+        if (name->data(kProjectKeyRole).value<ProjectKey>() != key) {
+            name->setData(kProjectKeyRole, QVariant::fromValue(key));
+            if (m_iconProvider && !m_projectIcons.contains(key) && !key.second.isEmpty()) {
+                const auto path = m_iconProvider({key.first, key.second, {}, {}, {}, true});
+                if (!path.isEmpty()) {
+                    QImageReader reader(path);
+                    reader.setDecideFormatFromContent(true);
+                    const auto image = reader.read();
+                    if (!image.isNull()) m_projectIcons.insert(key, QIcon(QPixmap::fromImage(image)));
+                }
+            }
+        }
+        const auto icon = m_projectIcons.value(key);
+        if (name->icon().cacheKey() != icon.cacheKey()) name->setIcon(icon);
+    }
+    if (!pending.isEmpty()) emit projectLookupRequested(pending);
+}
+
+void PresetModEditor::setProjectTitleReader(std::function<QString(const ProjectKey &)> reader) {
+    m_projectTitleReader = std::move(reader);
+    m_projectRefresh->start(0);
+}
+
+void PresetModEditor::setProjectTitle(const ProjectKey &key, const QString &title) {
+    if (!title.isEmpty() || !m_projectTitles.contains(key)) m_projectTitles.insert(key, title);
+    m_projectRefresh->start(0);
+}
+
+void PresetModEditor::setProjectIcon(const ProjectKey &key, const QIcon &icon) {
+    if (icon.isNull()) return;
+    m_projectIcons.insert(key, icon);
+    m_projectRefresh->start(0);
+}
+
 QList<PresetModEditor::Entry> PresetModEditor::entries() const {
     QList<Entry> result;
     for (int row = 0; row < m_table->rowCount(); ++row) {
@@ -275,7 +384,8 @@ QList<PresetModEditor::Entry> PresetModEditor::entries() const {
         auto *platform = qobject_cast<QComboBox *>(m_table->cellWidget(row, 0));
         QString source = platform->currentData().toString(), id = text(1);
         normalizeProject(&source, &id);
-        result.append({source, id, text(2), text(4), text(5).toLower(), m_table->item(row, 3)->checkState() == Qt::Checked});
+        result.append({source, id, m_table->item(row, 2)->data(Qt::EditRole).toString().trimmed(),
+                       text(4), text(5).toLower(), m_table->item(row, 3)->checkState() == Qt::Checked});
     }
     return result;
 }

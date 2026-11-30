@@ -13,24 +13,33 @@
 #include "download/ResourceStore.hpp"
 #include "PresetModEditor.hpp"
 #include "PresetEditorPage.hpp"
+#include "PresetInstancePicker.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "PresetManagePage.hpp"
 #include "PresetModReview.hpp"
+#include "DesignDefaults.hpp"
+#include "manage/ModpackExport.hpp"
 #include "manage/VersionManager.hpp"
 #include "util/AppPaths.hpp"
+#include "util/ZipUtil.hpp"
 #include <QDialogButtonBox>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QHeaderView>
 #include <QTableWidget>
 #include <QLineEdit>
 #include <QLabel>
 #include <QTreeWidget>
 #include <QListView>
+#include <QListWidget>
+#include <QPromise>
 #include <QSortFilterProxyModel>
 #include <QPersistentModelIndex>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStackedWidget>
 #include "presets/PresetStore.hpp"
 #include "presets/PresetCatalog.hpp"
 #include "controllers/PresetController.hpp"
@@ -40,6 +49,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -293,6 +303,7 @@ int runPresetInstallChecks() {
             check(written, "install picker fixture writes four presets plus a composite");
             if (written) {
                 QWidget host;
+                host.show();
                 PresetController controller(nullptr, &host, PresetController::Host{});
                 const PresetController::InstallPickerData picker = controller.installPickerData();
                 const auto idsOf = [&picker](Presets::PresetCategory category) {
@@ -310,6 +321,28 @@ int runPresetInstallChecks() {
                 // 复合预设那几段跟着父项次序排在普通预设后面，子项带着父项的名字。
                 check(idsOf(Presets::PresetCategory::Mods) == QStringList{modsId, childModsId},
                       "install picker offers a composite preset's mod part under mods");
+                controller.open();
+                check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+                      "composite category fixture opens");
+                auto *page = host.findChild<PresetManagePage *>();
+                check(page && !page->hasEmbeddedEditor(), "catalog selection does not open a hidden editor");
+                auto *chip = page ? page->findChild<QPushButton *>(
+                    PresetManagePage::categoryChipName(QStringLiteral("composite"))) : nullptr;
+                if (chip) chip->click();
+                auto *list = page ? page->findChild<QTreeWidget *>(PresetManagePage::presetListName()) : nullptr;
+                auto *row = list ? list->currentItem() : nullptr;
+                const bool selectedComposite = chip && chip->isChecked() && row &&
+                    page->currentPresetId() == compositeId;
+                check(selectedComposite, "composite category filter selects the composite preset",
+                      page ? page->currentPresetId() : QStringLiteral("missing preset page"));
+                if (selectedComposite) list->itemClicked(row, 0);
+                auto *meta = host.findChild<QLabel *>(QStringLiteral("presetMetaLabel"));
+                const bool headerMatches = selectedComposite && meta && pump([&] {
+                    return page->hasEmbeddedEditor() && meta->isVisible() &&
+                           meta->text().contains(QStringLiteral("综合预设"));
+                });
+                check(headerMatches, "composite preset detail header agrees with the catalog category",
+                    meta ? meta->text() : QStringLiteral("missing preset header"));
                 check(idsOf(Presets::PresetCategory::ResourcePacks)
                           == QStringList{packsId, childPacksId},
                       "install picker offers a composite preset's pack part under resource packs");
@@ -356,7 +389,16 @@ int runPresetInstallChecks() {
     bool validHashRequests = true;
     bool holdPresetDownload = false;
     int presetFileRequests = 0;
+    int presetProjectRequests = 0;
+    bool failPresetProjects = false;
+    QPointer<QTcpSocket> deferredFingerprints;
+    QJsonArray requestedFingerprints;
     bool expireNextPresetFile = false;
+    const auto sendReply = [](QTcpSocket *socket, int status, const QByteArray &body) {
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Length: " + QByteArray::number(body.size()) +
+                      "\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + body);
+        socket->disconnectFromHost();
+    };
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
         while (auto *socket = server.nextPendingConnection()) {
             QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
@@ -390,6 +432,16 @@ int runPresetInstallChecks() {
                     if (changed.open(QIODevice::WriteOnly)) changed.write("externally-changed");
                 }
                 int status = 200;
+                if (request.startsWith("GET /projects?")) {
+                    ++presetProjectRequests;
+                    if (failPresetProjects) status = 503;
+                    body = R"([{"id":"mod-a","slug":"sodium-fixture","title":"Sodium"},{"id":"mod-b","title":"AppleSkin"},{"id":"mod-c","title":"Published name"}])";
+                }
+                if (request.startsWith("POST /v1/fingerprints ")) {
+                    requestedFingerprints = QJsonDocument::fromJson(request.mid(headerEnd)).object().value("fingerprints").toArray();
+                    deferredFingerprints = socket;
+                    return;
+                }
                 if (request.contains("/project/")) {
                     const bool missing = request.contains("/missing/");
                     const bool dependency = request.contains("/dep/");
@@ -402,7 +454,7 @@ int runPresetInstallChecks() {
                         if (!dependency && scenario == 8) {
                             auto pin = dependencies[0].toObject(); pin.insert("version_id", "dep-old"); dependencies[0] = pin;
                         }
-                        if (!dependency && scenario >= 11) {
+                        if (!dependency && scenario >= 11 && scenario < 41) {
                             dependencies = QJsonArray{QJsonObject{{"version_id", "dep-exact"}, {"dependency_type", "required"}}};
                             if (scenario == 16) dependencies.append(dependencies[0]);
                         }
@@ -410,7 +462,8 @@ int runPresetInstallChecks() {
                             {"version_number", "1"}, {"game_versions", QJsonArray{"1.20.1"}}, {"loaders", QJsonArray{"fabric"}},
                             {"dependencies", dependencies}, {"files", QJsonArray{QJsonObject{
                                 {"url", QStringLiteral("http://127.0.0.1:%1/file.jar").arg(server.serverPort())},
-                                {"filename", dependency ? "dep.jar" : "main.jar"}, {"size", payload.size()}, {"primary", true},
+                                {"filename", dependency ? "dep.jar" : scenario == 41 ? "main.txt" : "main.jar"},
+                                {"size", payload.size()}, {"primary", true},
                                 {"hashes", QJsonObject{{"sha1", hash}}}}}}});
                         if (dependency && scenario == 8) {
                             auto old = versions[0].toObject(); old.insert("id", "dep-old");
@@ -479,9 +532,7 @@ int runPresetInstallChecks() {
                     if (scenario == 34) status = 429;
                     body = scenario == 35 ? QByteArray("invalid-json") : QJsonDocument(found).toJson(QJsonDocument::Compact);
                 }
-                socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fixture\r\nContent-Length: " + QByteArray::number(body.size()) +
-                              "\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + body);
-                socket->disconnectFromHost();
+                sendReply(socket, status, body);
             });
             QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
         }
@@ -815,10 +866,203 @@ int runPresetInstallChecks() {
             check(retained, "success or failure preserves previously recorded installed identities");
         }
     }
+    {
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        bool iconReady = image.save(&buffer, "PNG");
+        for (const auto &id : {QStringLiteral("mod-a"), QStringLiteral("mod-b"), QStringLiteral("mod-c")}) {
+            const auto cacheId = QStringLiteral("modrinth-") + id;
+            iconReady = iconReady && ResourceStore::saveIconToCache(cacheId, png) &&
+                ResourceStore::saveIconValidators(cacheId, {}, ResourceCatalog::iconUrlForProject(id));
+        }
+        check(iconReady, "preset editor fixture seeds isolated icons for the project responses");
+        auto manifest = Presets::create(PresetController::presetsRoot(), QStringLiteral("Project metadata"), {},
+                                        Presets::PresetCategory::Mods);
+        Presets::ModReference sodium, apple, custom;
+        sodium.platform = apple.platform = custom.platform = QStringLiteral("modrinth");
+        sodium.projectId = QStringLiteral("sodium-fixture");
+        sodium.name = QStringLiteral("renamed-sodium.jar");
+        apple.projectId = QStringLiteral("mod-b");
+        apple.name = QStringLiteral("[Apple] appleskin.jar");
+        custom.projectId = QStringLiteral("mod-c");
+        custom.name = QStringLiteral("Custom label");
+        manifest.modReferences = {sodium, apple, custom};
+        check(Presets::saveManifest(PresetController::presetsRoot(), manifest), "project metadata preset is saved");
+        QWidget host;
+        host.resize(760, 620);
+        host.setStyleSheet(Theme::widgetStyleSheet());
+        host.show();
+        VersionManager versions;
+        versions.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
+        versions.setCurseForgeApiBaseOverride(QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()));
+        const auto write = [](const QString &path, const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const auto addInstance = [&](const QString &id, const QString &game, const QString &loader) {
+            const QDir dir(AppPaths::versionDir(id));
+            return QDir().mkpath(dir.path()) && write(dir.filePath(id + ".jar"), "fixture") &&
+                write(dir.filePath(id + ".json"), QJsonDocument(QJsonObject{{"id", id}, {"clientVersion", game}}).toJson()) &&
+                versions.updateVersionMeta(id, {{"realVersion", game}, {"loaderName", loader}, {"loaderVersion", "1"}});
+        };
+        check(addInstance("a-recent-fabric", "1.20.1", "Fabric") &&
+              addInstance("b-favorite-forge", "1.12.2", "Forge") &&
+              addInstance("c-favorite-fabric", "1.20.1", "Fabric") &&
+              addInstance("d-recent-vanilla", "1.20.1", {}) &&
+              addInstance("e-optifine", "1.20.1", "OptiFine"),
+              "preset instance picker fixtures are installed with isolated version metadata");
+        const QDir sourceInstance(AppPaths::versionDir(QStringLiteral("c-favorite-fabric")));
+        check(QDir().mkpath(sourceInstance.filePath("mods")), "picker fixture creates a mods directory");
+        const QByteArray curseForgeJar("curseforge-only-fixture");
+        const QByteArray unmatchedJar("unmatched-mod-fixture");
+        check(write(sourceInstance.filePath("mods/curseforge.jar"), curseForgeJar) &&
+                  write(sourceInstance.filePath("mods/unmatched.jar"), unmatchedJar),
+              "picker fixture writes CurseForge and unmatched mods without install records");
+        image.fill(Qt::red);
+        const QString embeddedIcon = scratch.filePath("picker-icon.png");
+        const QString modMetadata = scratch.filePath("picker-fabric.json");
+        const QString jar = sourceInstance.filePath("mods/picker.jar");
+        check(image.save(embeddedIcon) && write(modMetadata, R"({"id":"picker","icon":"assets/picker.png"})") &&
+            ZipUtil::createZip(jar, {{QStringLiteral("fabric.mod.json"), modMetadata},
+                                    {QStringLiteral("assets/picker.png"), embeddedIcon}}),
+            "picker mod JAR embeds a red Fabric icon");
+        QFile mod(jar);
+        check(mod.open(QIODevice::ReadOnly), "picker fixture reads JAR identity");
+        const QString sha1 = QString::fromLatin1(QCryptographicHash::hash(mod.readAll(), QCryptographicHash::Sha1).toHex());
+        mod.close();
+        check(write(sourceInstance.filePath("wtfml.preset-mod-install.json"),
+            QJsonDocument(QJsonObject{{"format", "wtfml-preset-mod-result/1"},
+                {"plannedFiles", QJsonArray{QJsonObject{{"filename", "picker.jar"}, {"project", "modrinth:mod-a"},
+                                                     {"sha1", sha1}}}}}).toJson()),
+            "picker fixture records a project with a conflicting green cached icon");
+
+        PresetController::Host callbacks;
+        callbacks.pickerPriorities = [] {
+            return QHash<QString, QPair<bool, int>>{
+                {"a-recent-fabric", {false, 0}}, {"b-favorite-forge", {true, -1}},
+                {"c-favorite-fabric", {true, 2}}, {"d-recent-vanilla", {false, 1}}};
+        };
+        PresetController controller(&versions, &host, callbacks);
+        controller.open();
+        check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+              "preset catalog is ready for the metadata fixture");
+        auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+        const auto matches = list ? list->findItems(manifest.name, Qt::MatchExactly | Qt::MatchRecursive)
+                                  : QList<QTreeWidgetItem *>();
+        if (!matches.isEmpty()) list->itemClicked(matches.first(), 0);
+        const int before = presetProjectRequests;
+        controller.openEditor(manifest.id, false, 3);
+        auto *table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
+        check(table && table->item(0, 2)->text() == QStringLiteral("正在读取名称…"),
+              "uncached platform titles show a loading label before the request completes");
+        check(table && pump([&] {
+            return table->rowCount() == 3 && table->item(0, 2)->text() == QStringLiteral("Sodium") &&
+                   table->item(1, 2)->text() == QStringLiteral("AppleSkin") &&
+                   !table->item(0, 2)->icon().isNull();
+        }), "preset loads project titles and uses the canonical ID for its icon");
+        check(table && table->rowCount() == 3 && table->item(2, 2)->text() == custom.name &&
+                  table->item(0, 2)->data(Qt::EditRole).toString() == sodium.name &&
+                  presetProjectRequests == before + 1,
+              "project metadata is batched and preserves stored names and custom labels");
+        if (table) {
+            const auto *header = table->horizontalHeader();
+            QFont font = header->font();
+            font.setBold(true);
+            const int minimum = QFontMetrics(font).horizontalAdvance(table->horizontalHeaderItem(5)->text()) +
+                2 * DesignDefaults::cellTextInset() + table->property("wtfmlScrollContentGap").toInt();
+            check(table->columnWidth(5) >= minimum && table->horizontalScrollBarPolicy() == Qt::ScrollBarAsNeeded,
+                  "embedded mod header reserves room for the full loader label and scrollbar gutter");
+        }
+        const auto readCombo = [](const PresetInstancePicker *picker) {
+            QStringList ids;
+            const auto *combo = picker->findChild<QComboBox *>();
+            for (int i = 0; i < combo->count(); ++i) ids.append(combo->itemData(i).toString());
+            return ids;
+        };
+        auto *fromInstance = host.findChild<QPushButton *>(QStringLiteral("presetModFromInstanceButton"));
+        check(fromInstance != nullptr, "mod editor shows its instance picker action");
+        if (fromInstance) {
+            QTimer::singleShot(0, &host, [&] {
+                auto *picker = host.findChild<PresetInstancePicker *>();
+                check(picker && readCombo(picker) == QStringList{"c-favorite-fabric", "b-favorite-forge", "a-recent-fabric"},
+                      "mod picker ranks favorites by recency and excludes vanilla and OptiFine-only instances");
+                if (!picker) return;
+                const auto *choices = picker->findChild<QListWidget *>();
+                check(pump([&] {
+                    if (choices->count() != 3) return false;
+                    const auto icon = choices->item(1)->icon().pixmap(16, 16).toImage();
+                    return !icon.isNull() && icon.pixelColor(8, 8) == Qt::red;
+                }), "picker uses the embedded mod image ahead of its cached project icon");
+                const auto curseForgeFingerprint = ModpackExport::curseForgeFingerprintOfBytes(curseForgeJar);
+                const auto unmatchedFingerprint = ModpackExport::curseForgeFingerprintOfBytes(unmatchedJar);
+                check(pump([&] { return !deferredFingerprints.isNull(); }) && choices->count() == 3 &&
+                          choices->item(0)->toolTip().contains(QStringLiteral("正在识别来源…")) &&
+                          !choices->item(0)->flags().testFlag(Qt::ItemIsSelectable) &&
+                          requestedFingerprints.size() == 2 && requestedFingerprints.contains(qint64(curseForgeFingerprint)) &&
+                          requestedFingerprints.contains(qint64(unmatchedFingerprint)),
+                      "unresolved rows stay pending while CurseForge checks the untracked JAR fingerprints");
+                if (deferredFingerprints) {
+                    const auto cfSha1 = QString::fromLatin1(QCryptographicHash::hash(curseForgeJar, QCryptographicHash::Sha1).toHex());
+                    const QJsonObject file{{"id", 456}, {"modId", 123}, {"fileFingerprint", qint64(curseForgeFingerprint)},
+                        {"hashes", QJsonArray{QJsonObject{{"algo", 1}, {"value", cfSha1}}}}};
+                    const QJsonObject data{{"exactMatches", QJsonArray{QJsonObject{{"file", file}}}}};
+                    sendReply(deferredFingerprints, 200, QJsonDocument(QJsonObject{{"data", data}}).toJson());
+                    check(pump([&] { return choices->item(0)->toolTip().contains(QStringLiteral("CurseForge / 123")); }) &&
+                              choices->item(0)->flags().testFlag(Qt::ItemIsSelectable) &&
+                              choices->item(2)->toolTip().endsWith(QStringLiteral("未识别来源")),
+                          "CurseForge exact matches become selectable and a completed miss gets the concise label");
+                }
+                picker->reject();
+            });
+            fromInstance->click();
+        }
+        auto *pageWidget = host.findChild<QWidget *>(QStringLiteral("presetEditorPage"));
+        check(pageWidget != nullptr, "picker fixture is hosted in the preset editor");
+        if (pageWidget) {
+            auto *editorPage = static_cast<PresetEditorPage *>(pageWidget);
+            editorPage->selectSection(5);
+            const auto *sections = editorPage->findChild<QStackedWidget *>(QStringLiteral("presetEditorSections"));
+            auto *packPage = sections ? sections->currentWidget() : nullptr;
+            QPushButton *addPack = nullptr;
+            bool hasFileAction = false;
+            if (packPage) {
+                for (auto *button : packPage->findChildren<QPushButton *>()) {
+                    if (button->text() == QStringLiteral("从实例添加")) addPack = button;
+                    if (button->text() == QStringLiteral("从文件添加")) hasFileAction = true;
+                }
+            }
+            if (addPack) {
+                QTimer::singleShot(0, &host, [&] {
+                    auto *picker = host.findChild<PresetInstancePicker *>();
+                    check(picker && readCombo(picker) == QStringList{"c-favorite-fabric", "a-recent-fabric",
+                          "d-recent-vanilla", "e-optifine"}, "data pack picker omits the older Forge instance");
+                    if (picker) picker->reject();
+                });
+                addPack->click();
+            }
+            check(addPack && hasFileAction, "data pack editor names the file and instance actions clearly");
+        }
+        failPresetProjects = true;
+        check(controller.leaveEditor() && pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+              "retrieving project titles leaves the preset editor clean");
+        controller.openEditor(manifest.id, false, 3);
+        table = host.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
+        check(table && table->item(0, 2)->text() == QStringLiteral("Sodium") &&
+                  table->item(1, 2)->text() == QStringLiteral("AppleSkin") &&
+                  table->item(0, 2)->data(Qt::EditRole).toString() == sodium.name,
+              "reopened preset displays cached names immediately without saving");
+        failPresetProjects = false;
+    }
     PresetModEditor editor({{QStringLiteral("modrinth"), QStringLiteral("abc123"), QStringLiteral("Example"), {}, {}, false}});
     const auto values = editor.entries();
     check(values.size() == 1 && values[0].projectId == QStringLiteral("abc123") && !values[0].required,
           "mod preset editor round-trips stable identity and optional status");
+    auto *modTable = editor.findChild<QTableWidget *>(QStringLiteral("presetModEditorTable"));
+    check(modTable && !modTable->isColumnHidden(0) && !modTable->isColumnHidden(1),
+          "the mod editor exposes platform and project ID for manual fixes");
     auto *quickInput = editor.findChild<QLineEdit *>(QStringLiteral("presetModQuickAdd"));
     auto *quickAdd = editor.findChild<QPushButton *>(QStringLiteral("presetModQuickAddButton"));
     quickInput->setText(QStringLiteral("https://modrinth.com/mod/sodium?from=test")); quickAdd->click();
@@ -868,6 +1112,69 @@ int runPresetInstallChecks() {
             check(problem->text().contains(QStringLiteral("无未识别的模组")),
                   "★ 再点一次 ⇒ 说「没有没认出来的行」，不是默默无反应", problem->text());
         }
+    }
+    {
+        scenario = 41;
+        const QString root = scratch.filePath(QStringLiteral("invalid-filename"));
+        check(QDir().mkpath(root), "invalid filename fixture has an isolated instance");
+        ResourceStore store;
+        store.setModrinthApiBaseOverride(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()));
+        QPointer<Presets::PresetModInstaller> task = new Presets::PresetModInstaller(&store, &store);
+        Presets::ModReference ref;
+        ref.platform = QStringLiteral("modrinth");
+        ref.projectId = QStringLiteral("main");
+        bool completed = false;
+        Presets::PresetModInstaller::Result result;
+        const int requestsBefore = presetFileRequests;
+        task->start({ref}, root, QStringLiteral("1.20.1"), QStringLiteral("fabric"), {},
+            [] { return false; }, [&](auto value) { result = std::move(value); completed = true; });
+        check(pump([&] { return completed; }) && !result.ok && result.installed == 0 &&
+                  presetFileRequests == requestsBefore + 1 &&
+                  !QFile::exists(root + QStringLiteral("/mods/main.txt")) &&
+                  !QFile::exists(root + QStringLiteral("/mods/dep.jar")),
+              "a required file with invalid metadata cannot reuse a valid dependency's staged bytes");
+        if (!completed && task) task->cancel();
+    }
+    {
+        QPromise<PresetInstancePicker::LoadResult> slow, fast;
+        slow.start();
+        fast.start();
+        PresetInstancePicker picker({{QStringLiteral("slow"), QStringLiteral("Slow")},
+                                     {QStringLiteral("fast"), QStringLiteral("Fast")}},
+            [&](const QString &id) { return id == QLatin1String("slow") ? slow.future() : fast.future(); },
+            QStringLiteral("Choose"), QStringLiteral("Filter"));
+        auto *instances = picker.findChild<QComboBox *>();
+        auto *list = picker.findChild<QListWidget *>();
+        auto *search = picker.findChild<QLineEdit *>();
+        instances->setCurrentIndex(1);
+        PresetInstancePicker::Item visible, unknown, stale;
+        visible.name = QStringLiteral("Fast result");
+        unknown.name = QStringLiteral("Unknown");
+        unknown.selectable = false;
+        stale.name = QStringLiteral("Stale result");
+        fast.addResult({{visible, unknown}, {}});
+        check(pump([&] { return list->count() == 2; }), "picker shows rows before the background load finishes");
+        slow.addResult({{stale}, {}});
+        slow.finish();
+        QApplication::processEvents();
+        check(list->count() == 2 && list->item(0)->text() == visible.name,
+              "a late picker response cannot replace the current instance");
+        if (list->count() == 2) {
+            list->item(0)->setSelected(true);
+            check(picker.selectedItems().size() == 1 && !list->item(0)->icon().isNull(),
+                  "picker offers a selectable row with a fallback icon");
+            visible.icon = QImage(16, 16, QImage::Format_RGB32);
+            visible.icon.fill(Qt::blue);
+            fast.addResult({{visible}, {}, 0});
+            check(pump([&] {
+                const auto selected = picker.selectedItems();
+                return selected.size() == 1 && !selected.front().icon.isNull();
+            }), "a later icon update preserves the selected row");
+            search->setText(unknown.name);
+            list->item(1)->setSelected(true);
+            check(picker.selectedItems().isEmpty(), "picker excludes hidden selections and unknown entries");
+        }
+        fast.finish();
     }
     PresetOptionsEditor options({{QStringLiteral("fov"), QStringLiteral("0.5")},
                                 {QStringLiteral("key_key.jump"), QStringLiteral("key.keyboard.space")}});

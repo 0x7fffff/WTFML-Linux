@@ -39,6 +39,7 @@ int UiTopLevelDialogChecks(QApplication &app) {
         {QStringLiteral("NewServerPage"), QStringLiteral("setWindowFlags(Qt::Widget) 嵌在服务器页的表单宿主里（MainWindowServer）")},
         {QStringLiteral("PresetManagePage"), QStringLiteral("以 Qt::Widget 嵌在实例页第三档（PresetController / PerfProbe）")},
         {QStringLiteral("PresetModEditor"), QStringLiteral("预设编辑页里的子页，PresetEditorPage 设成 Qt::Widget")},
+        {QStringLiteral("PresetInstancePicker"), QStringLiteral("预设编辑器的临时选择弹窗，和 PresetModEditor 同一层")},
         {QStringLiteral("PresetOptionsEditor"), QStringLiteral("预设编辑页里的子页，PresetEditorPage 设成 Qt::Widget")},
     };
 

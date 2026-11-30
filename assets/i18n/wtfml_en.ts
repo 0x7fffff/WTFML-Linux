@@ -22668,6 +22668,18 @@ How to complete: Open the project page above, find the file matching the game ve
     <context>
         <name>PresetController</name>
         <message>
+            <source>正在识别来源…</source>
+            <translation>Identifying source…</translation>
+        </message>
+        <message>
+            <source>未识别来源</source>
+            <translation>Unidentified source</translation>
+        </message>
+        <message>
+            <source>未能确认来源</source>
+            <translation>Could not verify source</translation>
+        </message>
+        <message>
             <source>正在读取预设…</source>
             <translation>Loading presets…</translation>
         </message>
@@ -22944,6 +22956,22 @@ Not supported by this preset category: %1.</translation>
         <message>
             <source>当前界面不能打开预设编辑器。</source>
             <translation>Can't open the preset editor from this view.</translation>
+        </message>
+        <message>
+            <source>从实例选择模组</source>
+            <translation>Choose mods from instance</translation>
+        </message>
+        <message>
+            <source>搜索模组名称</source>
+            <translation>Search mods…</translation>
+        </message>
+        <message>
+            <source>从实例添加</source>
+            <translation>Add from instance</translation>
+        </message>
+        <message>
+            <source>搜索文件</source>
+            <translation>Search files…</translation>
         </message>
         <message>
             <source>放弃修改</source>
@@ -23375,8 +23403,12 @@ Not captured: %1</translation>
             <translation>Icon</translation>
         </message>
         <message>
-            <source>选择图片</source>
-            <translation>Choose image</translation>
+            <source>从文件添加</source>
+            <translation>Add from file</translation>
+        </message>
+        <message>
+            <source>从实例添加</source>
+            <translation>Add from instance</translation>
         </message>
         <message>
             <source>选择图标</source>
@@ -23401,10 +23433,6 @@ Not captured: %1</translation>
         <message>
             <source>资源包列表上方优先。</source>
             <translation>Top items in the resource pack list take priority.</translation>
-        </message>
-        <message>
-            <source>添加</source>
-            <translation>Add</translation>
         </message>
         <message>
             <source>移除</source>
@@ -23445,6 +23473,10 @@ Not captured: %1</translation>
         <message>
             <source>清空各部分内容（名称和图标保留）</source>
             <translation>Clear all section contents (keeps name and icon)</translation>
+        </message>
+        <message>
+            <source>更改图标</source>
+            <translation type="unfinished">Change icon</translation>
         </message>
         <message>
             <source>光影包</source>
@@ -23591,6 +23623,29 @@ Not captured: %1</translation>
         <message>
             <source>兼容性详情</source>
             <translation>Compatibility details</translation>
+        </message>
+    </context>
+    <context>
+        <name>PresetInstancePicker</name>
+        <message>
+            <source>取消</source>
+            <translation>Cancel</translation>
+        </message>
+        <message>
+            <source>正在读取实例内容…</source>
+            <translation>Loading instance contents…</translation>
+        </message>
+        <message>
+            <source>实例</source>
+            <translation>Instance</translation>
+        </message>
+        <message>
+            <source>没有可添加的内容。</source>
+            <translation>Nothing to add.</translation>
+        </message>
+        <message>
+            <source>添加选中</source>
+            <translation>Add selected</translation>
         </message>
     </context>
     <context>
@@ -23993,6 +24048,10 @@ Not captured: %1</translation>
     <context>
         <name>PresetModEditor</name>
         <message>
+            <source>正在读取名称…</source>
+            <translation>Loading name…</translation>
+        </message>
+        <message>
             <source>编辑模组预设</source>
             <translation>Edit mod preset</translation>
         </message>
@@ -24083,14 +24142,6 @@ Not captured: %1</translation>
         <message>
             <source>这个实例的 mods/ 里没有识别出可用的模组。</source>
             <translation>No usable mods were identified in this instance's mods/ folder.</translation>
-        </message>
-        <message>
-            <source>从实例选择模组</source>
-            <translation>Choose mods from instance</translation>
-        </message>
-        <message>
-            <source>选择已启用的模组：</source>
-            <translation>Choose an enabled mod:</translation>
         </message>
         <message>
             <source>保存</source>

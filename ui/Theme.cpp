@@ -2804,6 +2804,7 @@ QString widgetStyleSheet() {
         " { background-color: palette(shadow); }"
         // 和 chip 并排的搜索框（`wtfmlChipHeight`）：QSS 的 min-height 会冲掉 setFixedHeight，高度也写在这儿。
         "QLineEdit[wtfmlChipHeight=\"true\"] { min-height: %2px; max-height: %2px; }"
+        "QLineEdit[wtfmlLargeSearch=\"true\"] { min-height: %5px; }"
         // 鼠标焦点：底提亮一档，四边仍是透明（**不画线**）。
         "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QComboBox:on"
         " { background-color: palette(shadow); border-color: transparent; }"
@@ -2912,7 +2913,8 @@ QString widgetStyleSheet() {
         .arg(controlRadius())
         .arg(chipHeight() - 8)    // 内容盒 = chipHeight − 上下 3px 边 − 上下 1px padding
         .arg(inputHeight() - 8)   // 同上，默认 36
-        .arg(inputHeight() - 11); // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() - 11)  // 数字框：再让 3px 给基样式多算的那一圈框
+        .arg(inputHeight() + 4);  // 实例搜索框的布局高度下限
     // 分段（设计稿 .seg）：容器 fill-hover；段 ink-2，悬停 fill-hover + ink，按下 fill-press，勾上 accent-soft + accent。
     qss += QStringLiteral(
         "QWidget[wtfmlSegmented=\"true\"] { background-color: palette(light); border-radius: 12px; }"

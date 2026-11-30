@@ -1,5 +1,6 @@
 #pragma once
 #include "PresetModEditor.hpp"
+#include "PresetInstancePicker.hpp"
 #include <QHash>
 #include <QJsonObject>
 #include <QDialog>
@@ -35,9 +36,13 @@ class PresetEditorPage final : public QDialog {
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
     /// 「从实例选择」模组时的候选项提供者。
-    void setInstalledModProvider(std::function<QList<PresetModEditor::Entry>()> provider);
+    void setInstalledModProvider(PresetModEditor::InstalledProvider provider);
     /// 按平台 + 项目 ID 给真实图标路径（本地缓存）；返回空则不画图标。
     void setModIconProvider(std::function<QString(const PresetModEditor::Entry &)> provider);
+    void setModProjectLookup(std::function<void(PresetModEditor *)> connectLookup);
+    /// 选中项的 data 存放可直接加入预设文档的文件条目。
+    void setPackPickerProvider(
+        std::function<QList<PresetInstancePicker::Item>(const QString &part)> provider);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -51,8 +56,10 @@ class PresetEditorPage final : public QDialog {
     QLineEdit *m_icon = nullptr;
     QLabel *m_iconPreview = nullptr;
     QWidget *m_overviewExtra = nullptr;
-    std::function<QList<PresetModEditor::Entry>()> m_installedModProvider;
+    PresetModEditor::InstalledProvider m_installedModProvider;
     std::function<QString(const PresetModEditor::Entry &)> m_modIconProvider;
+    std::function<void(PresetModEditor *)> m_connectModProjectLookup;
+    std::function<QList<PresetInstancePicker::Item>(const QString &)> m_packPickerProvider;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;

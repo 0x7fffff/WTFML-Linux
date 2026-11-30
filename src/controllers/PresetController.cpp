@@ -366,7 +366,8 @@ void PresetController::refreshInstances() {
     pushInstances();
 }
 
-QString PresetController::categoryText(Presets::PresetCategory category) {
+QString PresetController::categoryText(Presets::PresetCategory category, bool composite) {
+    if (composite) return tr("综合预设");
     switch (category) {
     case Presets::PresetCategory::Unset:
         return tr("旧版（未分类）");
@@ -576,10 +577,11 @@ void PresetController::pushCatalog(const Presets::CatalogSnapshot &snapshot, con
         item.sectionCount = summary.sectionCount;
         item.isDefault = summary.isDefault;
         item.categoryKey = categoryFilterKey(summary.category);
-        item.categoryText = categoryText(summary.category);
+        const bool composite = !summary.componentCategories.isEmpty();
+        item.categoryText = categoryText(summary.category, composite);
         item.categoryKeys = summary.componentCategories;
         item.iconPath = summary.iconPath;
-        if (!summary.componentCategories.isEmpty()) { item.categoryKey = QStringLiteral("composite"); item.categoryText = tr("综合预设"); }
+        if (composite) item.categoryKey = QStringLiteral("composite");
         if (summary.id.startsWith(QStringLiteral("draft:"))) { item.categoryKey = QStringLiteral("draft"); item.categoryText = tr("草稿"); item.name = tr("%1（草稿）").arg(item.name); }
         items.append(item);
     }
@@ -663,7 +665,8 @@ void PresetController::pushPresetToPage(const QString &id) {
             return;
         }
         const auto &manifest = snapshot.manifest;
-        page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category),
+        const bool composite = !manifest.editorState.value("components").toObject().isEmpty();
+        page->showPreset(snapshot.id, manifest.name, manifest.description, categoryText(manifest.category, composite),
                        sectionItems(manifest));
         if (auto *edit = page->findChild<QPushButton *>(QStringLiteral("presetEditModsButton")))
             edit->hide();
@@ -1988,9 +1991,7 @@ void PresetController::installModsAfterInstallImpl(const QStringList &presetIds,
     if (references.isEmpty()) { completed(true, {}); return; }
     QString loader, loaderVersion;
     m_versions->instanceLoaderInfo(instanceId, &loader, &loaderVersion);
-    const QString normalizedLoader = Presets::normalizeCompatibilityLoader(loader);
-    if (normalizedLoader != QStringLiteral("fabric") && normalizedLoader != QStringLiteral("forge") &&
-        normalizedLoader != QStringLiteral("neoforge") && normalizedLoader != QStringLiteral("quilt")) {
+    if (!Presets::supportsModPresets(loader)) {
         completed(false, tr("应用模组预设需要先安装模组加载器。")); return;
     }
     auto *task = new Presets::PresetModInstaller(this);

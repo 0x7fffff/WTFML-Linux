@@ -38,6 +38,7 @@
 class ActivityCenterController;
 
 #include "PresetManagePage.hpp"
+#include "PresetInstancePicker.hpp"
 #include "presets/PresetApply.hpp"
 #include "presets/PresetCapture.hpp"
 #include "presets/PresetCompatibility.hpp"
@@ -111,6 +112,8 @@ public:
         /// 和实例页那句「当前文件夹：…（N 个实例）」是同一条路：页头说明由这一层灌。
         std::function<void(const QString &)> presetSubtitle = {};
         std::function<void(bool)> presetDetailVisible = {};
+        /// 实例 ID → 收藏状态与最近启动名次，未启动时名次为 -1。
+        std::function<QHash<QString, QPair<bool, int>>()> pickerPriorities = {};
         /// Optional thread-safe reader for isolated tests; production reads PresetStore.
         std::function<Presets::CatalogSnapshot(const QString &)> readCatalog = {};
         std::function<Presets::ManifestSnapshot(const QString &, const QString &)> readManifest = {};
@@ -351,9 +354,10 @@ private:
                                                    const Presets::CaptureSelection &selection,
                                                    QStringList *skipped);
     /// 类别 → 界面上的中文。★ 只有这一处（`ui/` 不认识 `PresetCategory`）。
-    static QString categoryText(Presets::PresetCategory category);
+    static QString categoryText(Presets::PresetCategory category, bool composite = false);
     QList<PresetManagePage::SectionItem> sectionItems(const Presets::PresetManifest &manifest) const;
     QList<PresetManagePage::InstanceItem> instanceItems() const;
+    QList<PresetInstancePicker::Instance> editorPickerInstances(const QString &part) const;
     QString newPresetName() const;
     QString captureSummary(const Presets::CaptureReport &report) const;
     QString rowText(const Presets::ApplyPlanRow &row) const;

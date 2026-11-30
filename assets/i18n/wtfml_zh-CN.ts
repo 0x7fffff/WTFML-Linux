@@ -22165,6 +22165,18 @@ SHA-256：%2
     <context>
         <name>PresetController</name>
         <message>
+            <source>正在识别来源…</source>
+            <translation>正在识别来源…</translation>
+        </message>
+        <message>
+            <source>未识别来源</source>
+            <translation>未识别来源</translation>
+        </message>
+        <message>
+            <source>未能确认来源</source>
+            <translation>未能确认来源</translation>
+        </message>
+        <message>
             <source>正在读取预设…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -22439,6 +22451,22 @@ SHA-256：%2
         </message>
         <message>
             <source>当前界面不能打开预设编辑器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>从实例选择模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索模组名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>从实例添加</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索文件</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22870,7 +22898,11 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择图片</source>
+            <source>从文件添加</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>从实例添加</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22895,10 +22927,6 @@ SHA-256：%2
         </message>
         <message>
             <source>资源包列表上方优先。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>添加</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22939,6 +22967,10 @@ SHA-256：%2
         </message>
         <message>
             <source>清空各部分内容（名称和图标保留）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更改图标</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23085,6 +23117,29 @@ SHA-256：%2
         </message>
         <message>
             <source>兼容性详情</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>PresetInstancePicker</name>
+        <message>
+            <source>取消</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>正在读取实例内容…</source>
+            <translation>正在读取实例内容…</translation>
+        </message>
+        <message>
+            <source>实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可添加的内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>添加选中</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -23487,6 +23542,10 @@ SHA-256：%2
     <context>
         <name>PresetModEditor</name>
         <message>
+            <source>正在读取名称…</source>
+            <translation>正在读取名称…</translation>
+        </message>
+        <message>
             <source>编辑模组预设</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23576,14 +23635,6 @@ SHA-256：%2
         </message>
         <message>
             <source>这个实例的 mods/ 里没有识别出可用的模组。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>从实例选择模组</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>选择已启用的模组：</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

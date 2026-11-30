@@ -40,6 +40,7 @@
 #include "NewServerPage.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstallPicker.hpp"
+#include "PresetInstancePicker.hpp"
 #include "PresetManagePage.hpp"
 #include "PresetModEditor.hpp"
 #include "PresetModReview.hpp"
@@ -967,6 +968,19 @@ int UiSurfaceSweepCheck(QApplication &app) {
         overlayDialog(QStringLiteral("preset-mod-editor"), QStringLiteral("预设·模组编辑"),
                       QStringLiteral("预设管理 → 「编辑」→ 模组段"), QStringLiteral("ui/PresetModEditor.cpp"),
                       QString(), &page, QStringLiteral("模组"));
+    }
+    {
+        const auto load = [](const QString &) {
+            PresetInstancePicker::Item item;
+            item.name = QStringLiteral("Sodium");
+            item.subtitle = QStringLiteral("Modrinth");
+            return QtFuture::makeReadyValueFuture(PresetInstancePicker::LoadResult{{item}, {}});
+        };
+        PresetInstancePicker page({{QStringLiteral("example"), QStringLiteral("测试实例")}}, load,
+                                  QStringLiteral("从实例选择模组"), QStringLiteral("搜索模组名称"));
+        overlayDialog(QStringLiteral("preset-instance-picker"), QStringLiteral("预设·从实例添加"),
+                      QStringLiteral("预设编辑 → 从实例添加"), QStringLiteral("ui/PresetInstancePicker.cpp"),
+                      QString(), &page, QStringLiteral("从实例选择模组"));
     }
     {
         PresetOptionsEditor page({{QStringLiteral("level-name"), QStringLiteral("world")},

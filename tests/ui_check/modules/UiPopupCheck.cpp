@@ -408,6 +408,7 @@ int UiPopupCheck(QApplication &app) {
         QApplication::processEvents();
 
         // 长列表：顶上多一条搜索框，键入只留匹配项。
+        longCombo->setProperty("wtfmlLargeSearch", true);
         longCombo->showPopup();
         QApplication::processEvents();
         QAbstractItemView *longView = longCombo->view();
@@ -416,6 +417,10 @@ int UiPopupCheck(QApplication &app) {
                            ? longPopup->findChild<QLineEdit *>(QStringLiteral("wtfmlPopupSearch"))
                            : nullptr;
         expect(search != nullptr, "长列表（45 项）顶上有一条搜索框");
+        expect(search && search->height() >= Theme::inputHeight() + 4,
+               "实例选择的下拉搜索框高于标准输入框",
+               QStringLiteral("高度 %1 / 最小高度 %2").arg(search ? search->height() : 0)
+                   .arg(search ? search->minimumHeight() : 0));
         // 45 项 > 8 项：弹层里必须能滚（滚轮 / 拖动 / 键盘），露出来的正好 8 行。
         const int longScrollMax =
             longView != nullptr ? longView->verticalScrollBar()->maximum() : 0;

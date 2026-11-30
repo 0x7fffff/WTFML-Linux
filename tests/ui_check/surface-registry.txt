@@ -52,6 +52,7 @@ upgrade-report | UpgradeReportDialog | 升级兼容报告
 upgrade-history | UpgradeHistoryDialog | 升级历史
 schematic-info | SchematicInfoDialog | 原理图信息
 preset-mod-editor | PresetModEditor | 预设·模组编辑
+preset-instance-picker | PresetInstancePicker | 预设·从实例添加
 preset-options-editor | PresetOptionsEditor | 预设·选项编辑
 schematic-block-counts | ChromeDialog#schematicDetailsDialog | 原理图·方块统计
 preset-reasons | ChromeDialog#presetCompatibilityDetails | 实例预设·兼容性详情
