@@ -13,6 +13,10 @@
 // 原版号）在盘上就拦下来了，一字节都不下；`installModpackConfirmed()` 那两条失败路
 // （同名 Taken、同一个 label 排了第二单）也一样。下载器一律先标成忙，排进去的任务停在
 // 队列里、验完就取消，一个文件都不下。
+//
+// 一处**不该拦**的判据（T47.10）：覆盖层上开着一条看得见的提示时，整合包入口照样入队。
+// 它入队前什么都不问，提示关不关不影响；下载完进导入阶段后，那边 `ImportController`
+// 自己拿 `queueImportPrompt()` 排队等提示关闭。
 #include "Support.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
@@ -312,6 +316,45 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                       g_modalTitle);
                 if (first != Tasks::invalidTaskId()) queue->cancelQueued(first);
                 window.seedDownloadInFlightForTest(false);
+                QApplication::processEvents();
+            }
+
+            // ---- T47.10 覆盖层上开着一个看得见的提示，installModpackConfirmed 照常入队 ----
+            //
+            // 提示不挡这条路：它入队前什么都不问，下载完进导入阶段之后由 `ImportController`
+            // 自己 `queueImportPrompt()` 排队等提示关闭。拿一张**空提示**当那个"看得见、
+            // 但不该拦"的样本（`overlay->openPrompt()`，T25.9 / AA14 那几节都是这么摆的：
+            // 它不卡调用方、也不产生 `InlineMessageBox`，所以 `currentPrompt()` 仍为空）。
+            {
+                auto *overlay = window.ui()->overlay();
+                const bool opened = overlay != nullptr && overlay->openPrompt(false) != nullptr;
+                QApplication::processEvents();
+                const bool visible =
+                    pumpUntil([overlay] { return overlay != nullptr && overlay->promptVisible(); },
+                              2000);
+                check(opened && visible, "T47.10 前提：覆盖层上摆着一张看得见的提示");
+                if (opened && visible) {
+                    window.seedDownloadInFlightForTest(true);
+                    const int promptsBefore = promptsNow();
+                    g_modalTitle.clear();
+                    QString problem;
+                    const Tasks::TaskId task = installer->installModpackConfirmed(
+                        QStringLiteral("T47 Prompt"),
+                        modpackVersion(QStringLiteral("t47-v3"),
+                                       QStringLiteral("t47-pack-prompted.mrpack")),
+                        QStringLiteral("t47-pack-prompted"), QString(), &problem);
+                    QApplication::processEvents();
+                    check(task != Tasks::invalidTaskId() && problem.isEmpty(),
+                          "★ T47.10 提示开着时 installModpackConfirmed 照常入队：回有效任务号",
+                          problem);
+                    check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
+                          "★ T47.10 提示开着也不弹新的框（也没去等它关掉）", g_modalTitle);
+                    check(overlay->promptVisible(), "T47.10 原来那张提示没被动过");
+                    if (task != Tasks::invalidTaskId()) queue->cancelQueued(task);
+                    window.seedDownloadInFlightForTest(false);
+                    QApplication::processEvents();
+                }
+                if (overlay != nullptr && overlay->isOpen()) overlay->closeOverlay();
                 QApplication::processEvents();
             }
 

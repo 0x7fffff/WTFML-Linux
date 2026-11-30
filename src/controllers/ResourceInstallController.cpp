@@ -772,15 +772,15 @@ Tasks::TaskId ResourceInstallController::installModpackConfirmed(
                         .arg(file->filename, fileNameProblem));
     }
 
-    // ---- 导入那一路的两道闸 ----
+    // ---- 导入那一路的闸 ----
     auto *imports = owner.m_importController;
     if (imports == nullptr) {
         return fail(MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。"));
     }
-    // ① `importFlowActive()`：真的有一趟导入在走。
-    // ② 一个看得见的提示挡着路：`installNow()` 那一路遇到这种会 `queueImportPrompt()`
-    //    排到提示关掉之后再问 —— 那条路要等人点，无界面入口不能等，于是直接报同一句话。
-    if (imports->importFlowActive() || imports->importPromptBlocking()) {
+    // 这里只拦「真的有一趟导入在走」。看得见的提示不拦：这条路入队前什么都不问，
+    // 不需要等提示关掉；下载完进导入阶段后，`ImportController` 自己用
+    // `queueImportPrompt()` 排队等提示。
+    if (imports->importFlowActive()) {
         return fail(MainWindow::tr("另一个整合包仍在导入，请待其结束后再试。"));
     }
 
