@@ -487,14 +487,15 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     m_brand->installEventFilter(this);
     connect(m_brand, &QAbstractButton::clicked, this, &HudWindow::expandRequested);
     bar->addWidget(m_brand);
-    m_play = new PlayButton(this);
-    m_play->setObjectName(QStringLiteral("hudPlay"));
-    connect(m_play, &QAbstractButton::clicked, this, &HudWindow::triggerLaunch);
-    bar->addWidget(m_play);
+    // 当前实例图标在 ▷ 左边（用户 11-30 看 d9cf2cdd 样张后定）；先建先进 Tab 序：W → 图标 → ▷ → 输入框 → 最小化。
     m_chip = new InstanceChip(this);
     m_chip->setObjectName(QStringLiteral("hudInstanceChip"));
     connect(m_chip, &QAbstractButton::clicked, this, [this]() { isListExpanded() ? collapseList() : expandList(); });
     bar->addWidget(m_chip);
+    m_play = new PlayButton(this);
+    m_play->setObjectName(QStringLiteral("hudPlay"));
+    connect(m_play, &QAbstractButton::clicked, this, &HudWindow::triggerLaunch);
+    bar->addWidget(m_play);
     m_input = new QLineEdit(this);
     m_input->setObjectName(QStringLiteral("hudInput"));
     m_input->setFrame(false);

@@ -115,6 +115,28 @@ int UiHudChecks(QApplication &app) {
                   brand->accessibleName() == HudWindow::tr("打开完整界面"),
               "品牌标悬停提示 / 无障碍名「打开完整界面」", brand != nullptr ? brand->toolTip() : QString());
         check(hud.belowPanel() != nullptr && !hud.belowPanel()->isVisible(), "没有内容时下方浮层不出现");
+        // 条内顺序（用户 11-30 看 d9cf2cdd 样张后定）：W 标、当前实例图标、▷、输入框、最小化；Tab 序同此。
+        auto *play = hud.findChild<QAbstractButton *>(QStringLiteral("hudPlay"));
+        auto *input = hud.findChild<QWidget *>(QStringLiteral("hudInput"));
+        auto *minimize = hud.findChild<QWidget *>(QStringLiteral("hudMinimize"));
+        if (brand != nullptr && chip != nullptr && play != nullptr && input != nullptr && minimize != nullptr) {
+            check(brand->x() < chip->x() && chip->x() < play->x() && play->x() < input->x() && input->x() < minimize->x(),
+                  "条内从左到右：W 标、实例图标、▷、输入框、最小化",
+                  QStringLiteral("%1 %2 %3 %4 %5").arg(brand->x()).arg(chip->x()).arg(play->x()).arg(input->x()).arg(minimize->x()));
+            QStringList chain;
+            QWidget *w = brand;
+            for (int i = 0; i < 12 && w != nullptr; ++i) {
+                if (w->focusPolicy() & Qt::TabFocus) chain.append(w->objectName());
+                w = w->nextInFocusChain();
+                if (w == brand) break;
+            }
+            const QStringList head = chain.mid(0, 5);
+            check(head == QStringList{QStringLiteral("hudBrand"), QStringLiteral("hudInstanceChip"), QStringLiteral("hudPlay"),
+                                      QStringLiteral("hudInput"), QStringLiteral("hudMinimize")},
+                  "Tab 序：W 标 → 实例图标 → ▷ → 输入框 → 最小化", chain.join(QLatin1Char(' ')));
+        } else {
+            check(false, "条上五个控件都找得到");
+        }
     }
 
     // ---- 1. 实例列表：另开的下拉弹层，默认在输入条上方；≤6 行可滚；选中、Esc、↑↓ 回车、Alt+↓ ----
