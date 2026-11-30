@@ -178,10 +178,20 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
 
     // ---------- 顶上：哪一个服务端 + 它现在什么状态 ----------
     {
+        // 和实例设置同一套页眉：图标 + 名称 + 一行元信息，右侧状态与动作。
         auto *row = new QWidget(this);
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
-        layout->setSpacing(8);
+        layout->setSpacing(10);
+        m_headerIcon = new QLabel(row);
+        m_headerIcon->setObjectName(QStringLiteral("serverHeaderIcon"));
+        m_headerIcon->setFixedSize(48, 48);
+        m_headerIcon->setAlignment(Qt::AlignCenter);
+        m_headerIcon->setScaledContents(true);
+        layout->addWidget(m_headerIcon, 0, Qt::AlignVCenter);
+        auto *titleColumn = new QVBoxLayout;
+        titleColumn->setContentsMargins(0, 0, 0, 0);
+        titleColumn->setSpacing(2);
         m_titleLabel = new QLabel(row);
         m_titleLabel->setObjectName(MainWindowUI::serverSettingsTitleName());
         QFont titleFont = m_titleLabel->font();
@@ -190,7 +200,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_titleLabel->setFont(titleFont);
         // 名字可能很长（用户起的）：不许它把状态那半截挤出去。
         m_titleLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        layout->addWidget(m_titleLabel, 1);
+        titleColumn->addWidget(m_titleLabel);
+        m_headerMeta = makeMutedLabel(row, QStringLiteral("serverHeaderMeta"));
+        m_headerMeta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        m_headerMeta->hide();
+        titleColumn->addWidget(m_headerMeta);
+        layout->addLayout(titleColumn, 1);
         m_statusLabel = makeMutedLabel(row, MainWindowUI::serverSettingsStatusName());
         layout->addWidget(m_statusLabel);
         auto addAction = [&](const QString &label, Theme::ButtonKind kind, auto signal) {
@@ -808,6 +823,19 @@ void ServerSettingsPage::setServerName(const QString &name) {
         m_titleLabel->setText(name);
     }
     setWindowTitle(name.isEmpty() ? windowTitle() : name);
+}
+
+void ServerSettingsPage::setServerIdentity(const QString &name, const QPixmap &icon,
+                                           const QString &meta) {
+    setServerName(name);
+    if (m_headerIcon != nullptr) {
+        m_headerIcon->setPixmap(icon);
+        m_headerIcon->setVisible(!icon.isNull());
+    }
+    if (m_headerMeta != nullptr) {
+        m_headerMeta->setText(meta);
+        m_headerMeta->setVisible(!meta.isEmpty());
+    }
 }
 
 void ServerSettingsPage::setOverview(const QList<QPair<QString, QString>> &facts) {

@@ -16,6 +16,7 @@
 #include <QCoreApplication>
 
 #include "InlineMessage.hpp"
+#include "VersionIcons.hpp"
 #include "MainWindow.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
@@ -52,6 +53,19 @@
 
 #include <utility>
 #include <memory>
+
+namespace {
+QPixmap serverHeaderIcon(ServerInstall::Flavor flavor, const QString &serverId) {
+    constexpr int size = 48;
+    switch (flavor) {
+    case ServerInstall::Flavor::Fabric: return VersionIcons::loaderMark(0, size);
+    case ServerInstall::Flavor::Forge: return VersionIcons::loaderMark(1, size);
+    case ServerInstall::Flavor::NeoForge: return VersionIcons::loaderMark(2, size);
+    case ServerInstall::Flavor::Vanilla: return VersionIcons::grassBlock(size);
+    default: return VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(serverId), size);
+    }
+}
+}  // namespace
 
 ServerSettingsPageController::ServerSettingsPageController(MainWindow *owner)
     : QObject(owner), m_owner(*owner) {}
@@ -271,7 +285,11 @@ void ServerSettingsPageController::refresh() {
         return;
     }
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
-    page->setServerName(entry.name.isEmpty() ? serverId : entry.name);
+    QString identity = ServerInstall::flavorName(entry.flavor);
+    if (!entry.gameVersion.isEmpty()) identity += QStringLiteral(" · Minecraft ") + entry.gameVersion;
+    if (!entry.loaderVersion.isEmpty()) identity += QLatin1String(" · ") + entry.loaderVersion;
+    page->setServerIdentity(entry.name.isEmpty() ? serverId : entry.name,
+                            serverHeaderIcon(entry.flavor, serverId), identity);
     using Flavor = ServerInstall::Flavor;
     page->setContentCapabilities(entry.flavor == Flavor::Fabric || entry.flavor == Flavor::Forge ||
         entry.flavor == Flavor::NeoForge || entry.flavor == Flavor::Quilt,

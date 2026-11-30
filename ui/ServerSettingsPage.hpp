@@ -59,6 +59,7 @@
 
 class QComboBox;
 class QLabel;
+class QPixmap;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -100,6 +101,8 @@ public:
         bool operator==(const LaunchSettings &) const = default;
     };
 
+    /// 页眉身份：和实例设置同一套图标 + 名称 + 一行元信息。
+    void setServerIdentity(const QString &name, const QPixmap &icon, const QString &meta);
     void setOverview(const QList<QPair<QString, QString>> &facts);
     void setRunButtons(bool running, bool stopping);
     void setLaunchSettings(const LaunchSettings &settings);
@@ -365,6 +368,8 @@ private:
     // ---------- 控件 ----------
     QLabel *m_titleLabel = nullptr;
     QLabel *m_statusLabel = nullptr;
+    QLabel *m_headerIcon = nullptr;
+    QLabel *m_headerMeta = nullptr;
     QTreeWidget *m_sectionList = nullptr;
     QStackedWidget *m_stack = nullptr;
     QHash<int, QTreeWidgetItem *> m_sections;
