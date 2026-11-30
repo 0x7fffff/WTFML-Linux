@@ -32,6 +32,7 @@
 #include "download/ResourceCatalog.hpp"
 #include "manage/VersionManager.hpp"
 #include "tasks/TaskId.hpp"
+#include "MainWindowUI.hpp"
 #include "PresetController.hpp"
 
 #include <QHash>
@@ -40,12 +41,50 @@
 #include <QObject>
 #include <QPair>
 #include <QString>
+#include <optional>
 
 class MainWindow;
 class QTreeWidgetItem;
 
 class InstallPageController final : public QObject {
 public:
+    /// 一次「装一个命名实例」的请求：装什么、叫什么、带不带加载器与 Fabric API、带哪些预设。
+    ///
+    /// 【为什么是值，不是"从这一页读"】
+    ///
+    /// `installClicked()` 读的全是**这一页的选择**（版本号 / 加载器树 / 名称框），而 HUD 那条
+    /// 无界面入口根本没有那一页 —— 它只有"模型已经问清楚的那几样"。所以把"装什么"摊成一份
+    /// 可以按值传的东西，两个入口（完整界面的按钮、HUD 的 play.install）走同一个
+    /// `enqueueInstall()`，入队之后那段只有一处。
+    ///
+    /// 默认值与安装页的默认一致：**不带预设、不带 Fabric API、allowExisting 为假**。
+    /// Fabric API 那条默认是"空"，因为安装页只有在列表回来了、用户没点 × 时才带 —— 那份
+    /// 判断留在 `installClicked()`（`fabricApiChoice()`），这一层只认调用方给的。
+    struct InstallRequest {
+        QString name;
+        QString gameVersion;
+        /// 沿用现有下标语义（`VersionManager::loaderKindFromIndex`）；默认「不安装（纯原版）」。
+        int loaderIndex = MainWindowUI::modLoaderNoneIndex();
+        /// 空 = 与 `pinnedLoaderVersion()` 为空时一样（数据层按稳定档算）。
+        QString pinnedLoaderVersion;
+        /// 调用方已选好的 Fabric API 版本；空 = 不带（与用户点了 × / 列表没回来一致）。
+        ///
+        /// NOTE: `instanceFiles` 为空时才看它 —— 安装页那一趟会自己把这一版算成文件、顺手写
+        /// 日志（见 `installClicked()` 里那段，日志的顺序在那儿定死），算好了就填进
+        /// `instanceFiles`，这里便不再算第二遍。
+        std::optional<ResourceCatalog::VersionEntry> fabricApi;
+        /// 已经算好的「跟这一趟一起下」的文件（目前只有 Fabric API 那一份）。
+        /// 空 + `fabricApi` 有值 = 由 `enqueueInstall()` 自己算（HUD 那条路）。
+        QList<VersionManager::ResourceFile> instanceFiles;
+        /// 调用方已经确认过「校验并修复」或「继续未完成的安装」：重名照样往下装。
+        bool allowExisting = false;
+        /// 这一趟排上的预设（id + 装完要不要再问一次覆盖）与各自的指纹。
+        QList<QPair<QString, bool>> pendingPresets;
+        QMap<QString, QString> presetFingerprints;
+        /// 跑加载器安装器的 Java；空 = 由 `enqueueInstall()` 自己静默选（`resolveInstallerJava()`）。
+        QString installerJava;
+    };
+
     explicit InstallPageController(MainWindow *owner);
 
     /// 进安装页：@param gameVersion 树上点中的那个原版号（这一份要基于它装）。
@@ -60,9 +99,37 @@ public:
     /// 点「安装」：把这一页的选择变成一次安装请求。原来在
     /// `MainWindow::onInstallButtonClicked()`（连同 `pickInstallerJava()` 一起搬过来）。
     ///
-    /// 它先问三件事（有没有别的下载在跑 / 原版号在不在 / 名字合不合法），再摊开预设计划、
-    /// 挑安装器要的 Java，最后**先记「安装」那一档占用再置忙**（顺序见那段的 NOTE）。
+    /// 问话全在这里（有没有别的下载在跑 / 原版号在不在 / 名字合不合法 / 续装 / 校验并修复 /
+    /// Fabric API 列表没回来 / 预设计划），问完组一份 `InstallRequest` 交给 `enqueueInstall()`，
+    /// 成功之后再收页、提示。**问话的次序和那几句话一个字都不能动**。
     void installClicked();
+
+    /// `enqueueInstall()` 失败时**是哪一类**。界面据此挑弹窗的标题和级别（warning / information），
+    /// 让「完整界面里看到的那一句」和抽取之前一模一样；无界面的调用方不看它。
+    enum class InstallFailure {
+        None,             ///< 没失败
+        NoGameVersion,    ///< 请求里没给原版号（安装页那条路走不到：它进页就带着一个）
+        Name,             ///< 名字不合法，或排队中的任务已占用这个名字（「名称不可用」）
+        UnfinishedImport,  ///< 同名目录里有未完成的整合包导入记录（也是「名称不可用」）
+        AlreadyExists,    ///< 同名实例已存在，而调用方没确认过「校验并修复 / 继续安装」
+        FabricApi,        ///< Fabric API 那一版落不了盘（「无法安装 Fabric API」）
+        InstallerJava,    ///< 挑不出跑加载器安装器的 Java（「Java 版本过低」）
+        Enqueue,          ///< 任务队列不收（同名 / 同 label 已在队里、队列满）
+    };
+
+    /// 不弹任何框的那一半：把一份已经问清楚的请求排进任务队列，回任务号。
+    ///
+    /// 完整界面的「安装」按钮（`installClicked()`）和 HUD 的 `play.install` 共用它：前者问完
+    /// 再来，后者由模型问完再来。**它自己不问、不弹框、不收页、不提示** —— 收页和那句
+    /// 「已开始安装」是界面的事，留在 `installClicked()`。
+    ///
+    /// @param problem 失败时写一句给用户看的中文原因（沿用各处原有的句子），成功时清空。
+    /// @param waiting 非空时写这一项要不要排在别人后面（界面据此说「已开始」还是「已加入队列」）。
+    /// @param failure 非空时写失败的种类（只为「标题和级别按各处原样」那一件事）。
+    /// @return 任务号；失败回 `Tasks::invalidTaskId()`。
+    Tasks::TaskId enqueueInstall(const InstallRequest &request, QString *problem,
+                                 bool *waiting = nullptr,
+                                 InstallFailure *failure = nullptr);
 
     /// 装加载器那一路要**先**挑出跑安装器的 Java：Forge / NeoForge / OptiFine 的安装器
     /// 自己是个 Java 程序，要的环境就是"这个版本要的 Java"（判据在
@@ -77,6 +144,15 @@ public:
                       const QList<QPair<QString, bool>> &pending, const QMap<QString, QString> &fingerprints,
                       const QString &gameRoot, bool existedAtClick,
                       const QList<VersionManager::ResourceFile> &instanceFiles = {});
+    /// 上面那一挑的**不弹窗**版本：同上，但失败时只写日志 + 把原因写进 @p problem。
+    ///
+    /// 判据和弹窗那一条完全一样（它就是那一条拆出来的）。今天这条路只有一种失败：找不到
+    /// 够版本的 Java —— 方案原写「需要在完整界面中选择 Java。」，读代码后这里没有选择框，
+    /// 所以直接给 `javaReason`（那句「此版本需要 Java N；当前使用…」比一句笼统的话有用）。
+    /// Fabric / Quilt（以及一个加载器都没选）一个外部安装器都不起，直接回 true。
+    bool resolveInstallerJava(const QString &gameVersion, int loaderIndex, QString *out,
+                              QString *problem);
+    /// 弹窗版本：失败时照旧弹「Java 版本过低」，再回 false。
     bool pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
 
     /// 选中某一条加载器（传「不安装（纯原版）」那个下标 = 取消加载器）。

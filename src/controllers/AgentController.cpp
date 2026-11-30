@@ -18,6 +18,8 @@
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentPlayHost.hpp"
+#include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/McpTypes.hpp"
 
@@ -191,8 +193,10 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_loop = new AgentLoop(m_client, this);
     m_taskLedger = new AgentTaskLedger(&m_workflow, this);
     m_taskLedger->setContextProvider([this] {
-        return AgentTaskLedger::Context{m_session.meta.id, m_session.meta.instanceLock.id,
-                                        m_session.meta.instanceLock.name};
+        AgentTaskLedger::Context context{m_session.meta.id, m_session.meta.instanceLock.id,
+                                         m_session.meta.instanceLock.name};
+        context.hudSession = isHudSession();
+        return context;
     });
     m_taskLedger->attach(m_loop);
     m_toolEngine = new AgentFileToolEngine(
@@ -228,6 +232,9 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         m_webTransport, [this](QString *problem) { return toolContext(problem); }, this);
     m_commandTools = new AgentCommandTools(
         [this](QString *problem) { return toolContext(problem); }, this);
+    // 「启动游戏」（HUD 的 play 技能）：7 个工具只认宿主那张表，宿主由主窗口事后接上
+    // （`setPlayHost()`）。不接上时工具调用一律回「宿主未接入」，不会偷偷降级。
+    m_playTools = new AgentPlayToolEngine(nullptr);
     m_compositeEngine = new AgentCompositeToolEngine;
     m_compositeEngine->addEngine(m_toolEngine);
     m_compositeEngine->addEngine(m_launcherTools);
@@ -238,6 +245,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->addEngine(m_mcpTools);
     m_compositeEngine->addEngine(m_webTools);
     m_compositeEngine->addEngine(m_commandTools);
+    m_compositeEngine->addEngine(m_playTools);
     m_compositeEngine->setWorkflow(&m_workflow);
     // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
@@ -276,7 +284,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::stateChanged, this, [this](AgentLoop::State state) {
         const bool busy = state == AgentLoop::State::Preparing ||
                           state == AgentLoop::State::Requesting;
-        if (m_page != nullptr) m_page->setStreaming(busy);
+        setPageStreaming(busy);
         if (busy) refreshApiState();
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
@@ -287,8 +295,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         m_saveTimer->stop();
         flushSave(true);
         if (m_page != nullptr) {
-            m_page->setStreaming(false);
-            m_page->hideApproval();
+            setPageStreaming(false);
+            hidePageApproval();
             // 出错的那句已经在消息行上（带「重试」），不再弹居中提示条重复一遍；
             // 只有这条消息没 id、进不了消息列（upsertAssistant 直接丢）时才用提示条兜底。
             if (message.id.isEmpty() && !message.errorText.isEmpty()) m_page->showNotice(message.errorText);
@@ -298,8 +306,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
         m_session.pendingApproval = {};
         if (m_page != nullptr) {
-            m_page->setStreaming(false);
-            m_page->hideApproval();
+            setPageStreaming(false);
+            hidePageApproval();
             m_page->showNotice(error.message);
         }
     });
@@ -324,7 +332,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         card.detail = QString::fromUtf8(
             QJsonDocument(call.arguments).toJson(QJsonDocument::Indented));
         card.status = AgentView::ToolCardStatus::Running;
-        m_page->upsertToolCard(card);
+        upsertPageToolCard(card);
     });
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
@@ -347,7 +355,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 card.status = result.status == AgentToolResult::Status::Ok
                                   ? AgentView::ToolCardStatus::Done
                                   : AgentView::ToolCardStatus::Error;
-                m_page->upsertToolCard(card);
+                upsertPageToolCard(card);
             });
     connect(m_loop, &AgentLoop::approvalRequested, this,
             [this](const QString &approvalId, const Agent::ToolCall &call,
@@ -362,7 +370,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 m_session.pendingApproval = request;
                 m_session.pendingApproval.insert(QStringLiteral("approvalId"), approvalId);
                 flushSave(true);
-                if (m_page != nullptr) m_page->showApproval(m_session.pendingApproval);
+                showPageApproval(m_session.pendingApproval);
             });
 
     loadInitialSession();
@@ -503,6 +511,8 @@ void AgentController::shutdown() {
         m_webTools = nullptr;
         delete m_commandTools;
         m_commandTools = nullptr;
+        delete m_playTools;
+        m_playTools = nullptr;
         delete m_toolEngine;
         m_toolEngine = nullptr;
     }
@@ -662,12 +672,12 @@ void AgentController::updateHeader() {
     m_page->setMessages(viewMessages(m_session.messages));
     m_page->setToolCards(toolCardsFromHistory());
     if (!m_session.pendingApproval.isEmpty()) {
-        m_page->showApproval(m_session.pendingApproval);
+        showPageApproval(m_session.pendingApproval);
     } else {
-        m_page->hideApproval();
+        hidePageApproval();
     }
     m_page->setEncryptionChecked(m_session.meta.encrypted);
-    m_page->setStreaming(m_loop->busy());
+    setPageStreaming(m_loop->busy());
     updateInstanceChip();
 }
 
@@ -699,8 +709,37 @@ void AgentController::upsertAssistant(const Agent::Message &message) {
     if (!replaced) {
         m_session.messages.append(message);
     }
-    if (m_page != nullptr) m_page->upsertMessage(viewMessage(message));
+    upsertPageMessage(viewMessage(message));
     scheduleSave();
+}
+
+void AgentController::upsertPageMessage(const AgentView::Message &message) {
+    if (m_page != nullptr) m_page->upsertMessage(message);
+    if (isHudSession()) emit hudMessage(message);
+}
+
+void AgentController::upsertPageToolCard(const AgentView::ToolCard &card) {
+    if (m_page != nullptr) m_page->upsertToolCard(card);
+    if (!isHudSession()) return;
+    // HUD 不画工具卡，只留一行状态（方案 §4.2）：进行中写「<显示名>…」，结束就收起这一行。
+    emit hudToolStatus(card.status == AgentView::ToolCardStatus::Running
+                           ? card.title + QStringLiteral("…")
+                           : QString());
+}
+
+void AgentController::showPageApproval(const QJsonObject &request) {
+    if (m_page != nullptr) m_page->showApproval(request);
+    if (isHudSession()) emit hudApproval(request);
+}
+
+void AgentController::hidePageApproval() {
+    if (m_page != nullptr) m_page->hideApproval();
+    if (isHudSession()) emit hudApprovalHidden();
+}
+
+void AgentController::setPageStreaming(bool streaming) {
+    if (m_page != nullptr) m_page->setStreaming(streaming);
+    if (isHudSession()) emit hudStreaming(streaming);
 }
 
 void AgentController::removeTrailingFailedAssistant() {
@@ -913,6 +952,43 @@ QString AgentController::carryOverSummary() const {
         .arg(parts.join(QLatin1Char('\n')));
 }
 
+bool AgentController::startHudSession() {
+    // 空会话复用与新建都走「新对话」那条路（`ensureBlankSession()`）；在飞的那一段先停。
+    if (!ensureBlankSession()) return false;
+    m_hudSessionId = m_session.meta.id;
+    updateHeader();
+    refreshSessions();
+    return true;
+}
+
+void AgentController::sendFromHud(const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty() || m_loop->busy()) return;
+    // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
+    // 下一次提交因此另起一条。
+    if (!isHudSession() && !startHudSession()) return;
+    // HUD 的每一句话都走「启动游戏」：不进模式胶囊（P4），也不锁实例（§5.2）。
+    const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
+    if (play.id.isEmpty() || !play.promptAvailable()) {
+        logPromptProblem(play);
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。"));
+        }
+        return;
+    }
+    if (m_workflow.skill().id != play.id) {
+        disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
+        m_workflow.setSkill(play);
+        if (m_execution != nullptr) m_execution->beginIncident();
+        m_taskLedger->onWorkflowReset();
+    }
+    m_session.meta.skill = play.id;
+    applySkillToLoop();
+    refreshSkillUi();
+    onSend(trimmed);
+}
+
 void AgentController::onSend(const QString &text) {
     if (m_loop->busy()) return;
     const QString trimmed = text.trimmed();
@@ -992,7 +1068,7 @@ void AgentController::onSend(const QString &text) {
                                           {QStringLiteral("model"), m_profile.model},
                                           {QStringLiteral("deployment"), m_profile.deployment}};
     if (m_page != nullptr) {
-        m_page->upsertMessage(viewMessage(user));
+        upsertPageMessage(viewMessage(user));
         m_page->setTitle(m_session.meta.title);
         m_page->composer()->clear();
         m_page->showNotice(QString());
@@ -1019,7 +1095,7 @@ void AgentController::onStop() {
     m_saveTimer->stop();
     flushSave(true);
     if (m_page != nullptr) {
-        m_page->setStreaming(false);
+        setPageStreaming(false);
         m_page->showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。"));
     }
     refreshSessions();
@@ -1593,6 +1669,10 @@ void AgentController::setLauncherHost(AgentLauncherHost *host) {
     }
 }
 
+void AgentController::setPlayHost(AgentPlayHost *host) {
+    if (m_playTools != nullptr) m_playTools->setHost(host);
+}
+
 void AgentController::applySkillToLoop() {
     if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
@@ -1751,7 +1831,7 @@ void AgentController::onSessionApproval() {
     if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return;
     m_session.pendingApproval = {};
     flushSave(true);
-    if (m_page != nullptr) m_page->hideApproval();
+    hidePageApproval();
     m_taskLedger->onApprovalResolved(true);
     m_loop->resolveSessionApproval();
 }
@@ -1766,7 +1846,7 @@ void AgentController::onApproval(bool approved) {
                                                           : QStringLiteral("no")));
     m_session.pendingApproval = {};
     flushSave(true);
-    if (m_page != nullptr) m_page->hideApproval();
+    hidePageApproval();
     m_taskLedger->onApprovalResolved(approved);
     m_loop->resolveApproval(approved);
 }
@@ -1821,6 +1901,9 @@ void AgentController::showToolCardsFromHistory() {
 }
 
 void AgentController::onPageHidden() {
+    // HUD 会话不在这条页签上，离页不该停它（方案 §4.4 第 4 条）：HUD 收起、切页、
+    // 展开到完整界面都接着跑。
+    if (isHudSession()) return;
     if (m_loop->busy()) onStop();
 }
 

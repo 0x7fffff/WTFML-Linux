@@ -180,6 +180,9 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.cpp
     ${REPO_ROOT}/src/controllers/AgentController.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostImpl.cpp
+    # 「启动游戏」（HUD 的 play 技能）的宿主与「装完就启动」：主窗口在这里建它们。
+    ${REPO_ROOT}/src/controllers/AgentPlayHostImpl.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
     ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.cpp
     ${REPO_ROOT}/src/controllers/AgentTestLaunchRunner.hpp
@@ -635,6 +638,9 @@ target_sources(mw_check_preset_install_case PRIVATE PresetManifestChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetPreviewChecks.cpp)
 target_sources(mw_check_preset_install_case PRIVATE PresetDependencyChecks.cpp)
 add_mw_module(mw_check_instance_upgrade InstanceUpgradeChecks.cpp runInstanceUpgradeChecks)
+# HUD 的非交互安装入口（#444）：enqueueInstall / resolveInstallerJava / installModpackConfirmed。
+# 判据是「该查的一条不少 + 一个框都不弹」，要真 MainWindow 才摆得出那个现场。
+add_mw_module(mw_check_non_interactive_install modules/MwNonInteractiveInstallCheck.cpp MwNonInteractiveInstallCheck)
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_mw_fixture mw_legacy_cases mw_check)
@@ -688,6 +694,10 @@ set_tests_properties(wtfml.tool-features PROPERTIES
 wtfml_add_test(NAME wtfml.preset-install COMMAND mw_check_preset_install)
 set_tests_properties(wtfml.preset-install PROPERTIES TIMEOUT 90
     LABELS "presets;network;integration"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}")
+wtfml_add_test(NAME wtfml.non-interactive-install COMMAND mw_check_non_interactive_install)
+set_tests_properties(wtfml.non-interactive-install PROPERTIES TIMEOUT 90
+    LABELS "ui;install;queue;integration"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}")
 set_tests_properties(wtfml.segmented-download PROPERTIES
     LABELS "network;integration;resume"

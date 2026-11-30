@@ -1083,7 +1083,6 @@ void InstallPageController::installClicked() {
                              MainWindow::tr("未指定原版依赖，请返回版本列表重新选择。"));
         return;
     }
-
     const QString name = m_owner.m_ui->getInstallNameEdit()->text().trimmed();
     QString invalid = InstanceFiles::validateDirName(name);
     // 排队中、运行中的任务将新建（或校验）的实例名也算占用。
@@ -1099,6 +1098,9 @@ void InstallPageController::installClicked() {
 
     // 点击时就已有版本 json：开始时的同名复核据此区分「本来就在」与「排队期间才出现」。
     const bool existedAtClick = QFile::exists(AppPaths::versionJsonPath(name));
+    // 用户在这几问里确认过「继续未完成的安装」或「校验并修复」时置上：`enqueueInstall()` 拿到
+    // 它才允许往已有的同名实例里装（它自己不看问答，只看这一格）。
+    bool allowExisting = false;
     // 未完成的命名安装可直接继续安装（复用已校验文件）；未完成的整合包导入不允许被普通安装覆盖；
     // 已安装完成的实例仍按既有规矩询问是否校验并修复。
     if (InstanceFiles::isUnfinishedNamedInstall(name)) {
@@ -1112,6 +1114,7 @@ void InstallPageController::installClicked() {
             return;
         }
         m_owner.appendLog(MainWindow::tr("正在继续安装未完成的实例 %1…").arg(name));
+        allowExisting = true;
     } else if (InstanceFiles::isUnfinishedImport(name)) {
         InlineMessage::warning(
             m_owner.m_ui->overlay(), MainWindow::tr("名称不可用"),
@@ -1134,9 +1137,16 @@ void InstallPageController::installClicked() {
             return;
         }
         m_owner.appendLog(MainWindow::tr("正在校验 %1 的文件，跳过已存在的文件…").arg(name));
+        allowExisting = true;
     }
 
     // ---- Fabric API：点击这一刻就定死带哪一版（排队、让位、续装都带着同一份）----
+    //
+    // 这一段**留在这里**、不搬进 `enqueueInstall()`：它写的那两句日志和那声
+    // 「无法安装 Fabric API」在抽取之前就排在这个位置（预设计划那几张框**之前**；
+    // 用户取消预设时，原来也不会写下「将同时安装 Fabric API …」这句）。
+    // 算出来的文件直接填进请求（`instanceFiles`），无界面入口没有这一层，由
+    // `enqueueInstall()` 按 `request.fabricApi` 自己算一份 —— 两边同一个 `FabricApi::toInstanceFile()`。
     QList<VersionManager::ResourceFile> instanceFiles;
     if (withLoader && kind == VersionManager::LoaderKind::Fabric && !m_fabricApiDeclined) {
         if (m_fabricApiState == FabricApiState::Fetching) {
@@ -1243,9 +1253,135 @@ void InstallPageController::installClicked() {
         }
     }
 
+    // 装加载器那一路：Java 仍在**原位置**用弹窗版本选（失败时它自己弹「Java 版本过低」）。
+    // 选好了就填进请求里，`enqueueInstall()` 见到非空就不再自己挑一次。
     QString installerJava = m_owner.m_javaSettings->javaPath();
     if (withLoader && !pickInstallerJava(gameVersion, loaderIndex, &installerJava)) {
         return;  // 里面已经弹过窗说清原因了，界面还没进忙态，直接退出就是干净的状态
+    }
+
+    InstallRequest request;
+    request.name = name;
+    request.gameVersion = gameVersion;
+    request.loaderIndex = loaderIndex;
+    request.pinnedLoaderVersion = withLoader ? pinnedLoaderVersion(loaderIndex) : QString();
+    // NOTE: 这里**不**填 `fabricApi` —— 上面那一段已经把这一版算成文件、日志也写过了；
+    // 再填一次会让 `enqueueInstall()` 又算一遍、再写一句一样的日志。
+    request.instanceFiles = instanceFiles;
+    request.allowExisting = allowExisting;
+    request.pendingPresets = pending;
+    request.presetFingerprints = fingerprints;
+    request.installerJava = installerJava;
+
+    QString problem;
+    bool waiting = false;
+    InstallFailure failure = InstallFailure::None;
+    if (enqueueInstall(request, &problem, &waiting, &failure) == Tasks::invalidTaskId()) {
+        // 弹窗的标题和级别按各处原样：名称类（含「有未完成的整合包导入记录」）用
+        // warning「名称不可用」，Fabric API 落不了盘用 warning「无法安装 Fabric API」，
+        // 安装器 Java 挑不出来用 warning「Java 版本过低」，入队被拒用
+        // information「无法加入任务队列」。**用户看到的和抽取之前一模一样**。
+        switch (failure) {
+        case InstallFailure::Name:
+        case InstallFailure::UnfinishedImport:
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("名称不可用"), problem);
+            break;
+        case InstallFailure::FabricApi:
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法安装 Fabric API"),
+                                   problem);
+            break;
+        case InstallFailure::InstallerJava:
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), problem);
+            break;
+        case InstallFailure::None:
+        case InstallFailure::NoGameVersion:
+        case InstallFailure::AlreadyExists:
+        case InstallFailure::Enqueue:
+            InlineMessage::information(m_owner.m_ui->overlay(),
+                                       MainWindow::tr("无法加入任务队列"), problem);
+            break;
+        }
+        return;
+    }
+    // 排进去了才收页（照 PCL）；上面任何一处取消或被拒都留在本页。
+    backToVersionTree();
+    m_owner.showStartNotice((waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
+                                     : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。"))
+                                .arg(name));
+}
+
+Tasks::TaskId InstallPageController::enqueueInstall(const InstallRequest &request, QString *problem,
+                                                   bool *waiting, InstallFailure *failure) {
+    // 全程不问、不弹框：完整界面里那些问话全在 installClicked()（问完才来这里），HUD 那条
+    // 无界面入口则由模型问完再来。这一段只做**静默复核**加排进队列。
+    const auto fail = [problem, failure](InstallFailure kind, const QString &why) {
+        if (problem != nullptr) *problem = why;
+        if (failure != nullptr) *failure = kind;
+        return Tasks::invalidTaskId();
+    };
+    const QString name = request.name.trimmed();
+    if (request.gameVersion.isEmpty()) {
+        return fail(InstallFailure::NoGameVersion,
+                    MainWindow::tr("未指定原版依赖，请返回版本列表重新选择。"));
+    }
+
+    QString invalid = InstanceFiles::validateDirName(name);
+    // 排队中、运行中的任务将新建（或校验）的实例名也算占用。
+    if (invalid.isEmpty()) invalid = m_owner.m_downloadQueue->reservationProblem(name);
+    if (!invalid.isEmpty()) {
+        return fail(InstallFailure::Name, invalid);
+    }
+
+    // 未完成的命名安装可以直接接着装（复用已校验文件），但它**不是**"重名"：
+    // `allowExisting` 只由问过「继续未完成的安装 / 校验并修复」的调用方置上。
+    const bool unfinishedNamedInstall = InstanceFiles::isUnfinishedNamedInstall(name);
+    if (!unfinishedNamedInstall && InstanceFiles::isUnfinishedImport(name)) {
+        return fail(InstallFailure::UnfinishedImport,
+                    MainWindow::tr("「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。")
+                        .arg(name));
+    }
+    // 点击时就已有版本 json：开始时的同名复核据此区分「本来就在」与「排队期间才出现」。
+    // 未完成的命名安装也算"盘上已经有一份"，与安装页那次点击的判据一致。
+    const bool existedAtClick = QFile::exists(AppPaths::versionJsonPath(name));
+    if ((existedAtClick || unfinishedNamedInstall) && !request.allowExisting) {
+        return fail(InstallFailure::AlreadyExists, MainWindow::tr("实例「%1」已存在。").arg(name));
+    }
+
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    const bool withLoader = VersionManager::loaderKindFromIndex(request.loaderIndex, &kind);
+
+    // ---- Fabric API：调用方已经定死带哪一版（排队、让位、续装都带着同一份）----
+    //
+    // `request.instanceFiles` 已经有东西（安装页那一趟自己算好了）就照用；否则由
+    // `request.fabricApi` 现算一份 —— HUD 那条无界面入口走后者。
+    QList<VersionManager::ResourceFile> instanceFiles = request.instanceFiles;
+    if (instanceFiles.isEmpty() && withLoader && kind == VersionManager::LoaderKind::Fabric
+        && request.fabricApi.has_value()) {
+        // 已有实例（校验并修复 / 继续未完成的安装）里已经有一份：不再下第二份
+        // （两份 Fabric API 游戏会因重复模组直接崩），也不替用户换版本。
+        const bool onDisk = existedAtClick || unfinishedNamedInstall;
+        if (onDisk && FabricApi::installedIn(AppPaths::versionDir(name) + QStringLiteral("/mods"))) {
+            m_owner.appendLog(MainWindow::tr("实例中已有 Fabric API，未重复安装。"));
+        } else {
+            VersionManager::ResourceFile file;
+            QString why;
+            if (!FabricApi::toInstanceFile(*request.fabricApi, AppPaths::versionDir(name), &file, &why)) {
+                return fail(InstallFailure::FabricApi, why);
+            }
+            instanceFiles.append(file);
+            m_owner.appendLog(MainWindow::tr("将同时安装 Fabric API %1。")
+                                  .arg(FabricApi::displayVersion(request.fabricApi->versionNumber)));
+        }
+    }
+
+    // 跑加载器安装器的 Java：调用方给了就用（完整界面那一趟由 `pickInstallerJava()` 弹窗选过），
+    // 没给就**静默**挑一次 —— HUD 那条路上没有 Java 选择框，挑不出来只能把原因带回去。
+    QString installerJava = request.installerJava;
+    if (withLoader && installerJava.isEmpty()) {
+        QString why;
+        if (!resolveInstallerJava(request.gameVersion, request.loaderIndex, &installerJava, &why)) {
+            return fail(InstallFailure::InstallerJava, why);
+        }
     }
 
     DownloadQueueController::Job job;
@@ -1254,7 +1390,12 @@ void InstallPageController::installClicked() {
     job.target = name;
     job.reservedName = name;
     job.ready = [this, name] { return !m_owner.installingVersionIds().contains(name); };
-    const QString pinned = withLoader ? pinnedLoaderVersion(loaderIndex) : QString();
+    // 只在不装加载器时把钉住的版本清空（与安装页那次点击同一个判据）。
+    const QString pinned = withLoader ? request.pinnedLoaderVersion : QString();
+    const QList<QPair<QString, bool>> pending = request.pendingPresets;
+    const QMap<QString, QString> fingerprints = request.presetFingerprints;
+    const QString gameVersion = request.gameVersion;
+    const int loaderIndex = request.loaderIndex;
     const QString gameRoot = AppPaths::minecraftDir();
     const QPointer<InstallPageController> guard(this);
     job.start = [guard, name, gameVersion, loaderIndex, pinned, installerJava, pending, fingerprints,
@@ -1264,17 +1405,17 @@ void InstallPageController::installClicked() {
                                 fingerprints, gameRoot, existedAtClick, instanceFiles);
         }
     };
-    QString problem;
-    bool waiting = false;
-    if (m_owner.m_downloadQueue->enqueue(std::move(job), &problem, &waiting) == Tasks::invalidTaskId()) {
-        InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("无法加入任务队列"), problem);
-        return;
+    QString why;
+    bool behindOthers = false;
+    const Tasks::TaskId taskId =
+        m_owner.m_downloadQueue->enqueue(std::move(job), &why, &behindOthers);
+    if (taskId == Tasks::invalidTaskId()) {
+        return fail(InstallFailure::Enqueue, why);
     }
-    // 排进去了才收页（照 PCL）；上面任何一处取消或被拒都留在本页。
-    backToVersionTree();
-    m_owner.showStartNotice((waiting ? MainWindow::tr("「%1」已加入队列，轮到后开始安装。")
-                                     : MainWindow::tr("已开始安装「%1」，可在任务中心查看进度。"))
-                                .arg(name));
+    if (problem != nullptr) problem->clear();
+    if (failure != nullptr) *failure = InstallFailure::None;
+    if (waiting != nullptr) *waiting = behindOthers;
+    return taskId;
 }
 
 void InstallPageController::startInstall(Tasks::TaskId task, const QString &name, const QString &gameVersion,
@@ -1326,6 +1467,18 @@ void InstallPageController::startInstall(Tasks::TaskId task, const QString &name
 }
 
 bool InstallPageController::pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out) {
+    // 弹窗那一条只剩"弹一句"：判据全在 `resolveInstallerJava()` 里（HUD 那条无界面入口
+    // 走的是同一个函数、只是不弹）。**失败时照旧弹「Java 版本过低」**。
+    QString problem;
+    if (!resolveInstallerJava(gameVersion, loaderIndex, out, &problem)) {
+        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), problem);
+        return false;
+    }
+    return true;
+}
+
+bool InstallPageController::resolveInstallerJava(const QString &gameVersion, int loaderIndex,
+                                                 QString *out, QString *problem) {
     // 安装器自己就是个 Java 程序（Forge/NeoForge 是 `java -jar <安装器>.jar --installClient
     // <目录>`，OptiFine 那个是无界面入口 + 换 APPDATA，见 VersionManager::runInstaller），
     // 所以要的运行环境和"这个版本要的 Java"是同一件事：版本 json 里的 javaVersion。
@@ -1336,6 +1489,7 @@ bool InstallPageController::pickInstallerJava(const QString &gameVersion, int lo
     // 危险（见启动那条路上"拿不到 version.json 就不能猜"那段注释）。
     // 参数收下标、在这里翻一次枚举（和界面别处同一处翻译，见 VersionManager 里那段注释）。
     // 翻不出来 = 没勾加载器 / 勾的是「不安装」：一个外部安装器都不跑，直接放行。
+    if (problem != nullptr) problem->clear();
     VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
     if (!VersionManager::loaderKindFromIndex(loaderIndex, &kind)) {
         return true;
@@ -1355,14 +1509,15 @@ bool InstallPageController::pickInstallerJava(const QString &gameVersion, int lo
     QString javaReason;
     if (!m_owner.m_javaSettings->installerJavaFor(requiredJavaMajor, configuredJava, &installerJava,
                                           &javaReason)) {
+        // 日志和弹窗版本写的是同一句（HUD 那条路上没有弹窗，只剩日志和 problem）。
         m_owner.appendLog(MainWindow::tr("无法获取此版本所需的 Java：%1").arg(javaReason));
-        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), javaReason);
+        if (problem != nullptr) *problem = javaReason;
         return false;
     }
     if (installerJava != configuredJava) {
         m_owner.appendLog(MainWindow::tr("此版本需要 Java %1，"
                                          "安装时将改用 %2").arg(requiredJavaMajor).arg(installerJava));
     }
-    *out = installerJava;
+    if (out != nullptr) *out = installerJava;
     return true;
 }

@@ -964,6 +964,39 @@ int MwAgentChecks(QApplication &app) {
               "#163 新消息携带本轮工作流阶段", last);
     }
 
+    {
+        // 方案 §4.4：HUD 的输入框提交走「启动游戏」，并且这一段会话记成 HUD 会话。
+        const QString previousSession = controller->currentSessionId();
+        controller->sendFromHud(QStringLiteral("我想玩机械动力"));
+        check(controller->workflow()->skill().id == QStringLiteral("play"),
+              "HUD 提交后模式切到「启动游戏」", controller->workflow()->skill().id);
+        check(controller->isHudSession() && controller->currentSessionId() != previousSession,
+              "HUD 第一次提交另起一条会话", controller->currentSessionId());
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "HUD 那一轮请求完成");
+        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Launch Game")),
+              "HUD 请求带的是启动游戏的提示词");
+        AgentSession hudSession;
+        QString hudProblem;
+        check(controller->sessionStore()->load(controller->currentSessionId(), &hudSession,
+                                               &hudProblem) &&
+                  hudSession.meta.skill == QStringLiteral("play"),
+              "HUD 会话在盘上记着 play 模式", hudProblem);
+
+        // 离页不停 HUD 会话；换回非 HUD 会话之后离页照旧停（§4.4 第 4 条）。
+        fake.holdNext = true;
+        const int cancelledBefore = fake.cancelled.size();
+        controller->sendFromHud(QStringLiteral("再来一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Requesting; }),
+              "HUD 第二轮进入 Requesting");
+        controller->onPageHidden();
+        check(controller->loop()->busy() && fake.cancelled.size() == cancelledBefore,
+              "离开智能体页不停 HUD 会话", QString::number(fake.cancelled.size()));
+        controller->endHudSession();
+        controller->onPageHidden();
+        check(!controller->loop()->busy(), "非 HUD 会话离页照旧停");
+    }
+
     controller->shutdown();
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
               !controller->loop()->busy(),

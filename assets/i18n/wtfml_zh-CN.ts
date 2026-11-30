@@ -836,6 +836,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3321,6 +3325,300 @@
         </message>
     </context>
     <context>
+        <name>AgentPlayHostImpl</name>
+        <message>
+            <source>启动器还没接好，读不到实例清单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读不到实例清单。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器还没接好，不能启动实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 instanceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录里没有实例「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」正在安装、导入或搬运文件，现在不能操作。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的整合包还没导入完成。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还没有可用的登录账号，已在 HUD 里打开登录；登录成功后会自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动没有完成，原因见任务中心。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本管理还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion 或认不出加载器。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出来源「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 source 或 projectId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动器还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」中有未完成的整合包导入记录，请更换名称，或重新导入原整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例「%1」已存在，请换一个名称。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包参数不完整：需要 source、projectId 与 versionId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个整合包版本不在本次会话的缓存里：先查一次版本列表，再从里面挑。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>kind 只能是 vanilla、loader 或 modpack。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在线版本清单里没有「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器参数不完整：需要 type 与 version。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1 %2」不在 %3 的加载器版本列表里：先查一次 play.loaderVersions。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装页还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出加载器「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentPlayToolEngine</name>
+        <message>
+            <source>查看实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看游戏版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看加载器版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索整合包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看整合包版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装并启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知工具。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动游戏宿主未接入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个实例%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>，只列出前 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 instanceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已启动「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在启动「%1」…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可用版本 %1 个%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（已截断）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本清单没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读版本清单…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion 或 loader。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个加载器版本%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器版本没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读加载器版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 query。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有搜到整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜到 %1 个整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在搜索整合包…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 source 或 projectId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个版本%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本列表没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读整合包版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装参数不合法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装「%1」并启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装由下载队列执行，完成后自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>审批请求已失效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用户拒绝了本次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装没有排队。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始安装，完成后自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在排队安装…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本次启动游戏操作已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentProviderAdapters</name>
         <message>
             <source>Base URL 不能为空。</source>
@@ -4131,6 +4429,14 @@
         </message>
         <message>
             <source>查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动游戏</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -9730,6 +10036,25 @@
         </message>
         <message>
             <source>晚上好</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>HudWindow</name>
+        <message>
+            <source>打开完整界面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Enter 发送</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>描述想玩的版本或整合包…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在启动</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -15977,6 +16302,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>实例「%1」已存在。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>游戏目录已切换，未开始安装。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18210,6 +18539,14 @@ Minecraft %2 / %3 %4</source>
             <source>启动器关闭时尚未开始，已取消。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>打开 HUD</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>退出</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -18466,6 +18803,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>默认 %1×%2，最小 %3×%4。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>完整界面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>HUD</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动时打开</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32141,6 +32490,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <name>TitleBar</name>
         <message>
             <source>最小化</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>切换到 HUD</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

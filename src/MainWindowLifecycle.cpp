@@ -29,6 +29,7 @@
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/BackupController.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/GameSessionController.hpp"

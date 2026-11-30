@@ -75,6 +75,8 @@ class ServerMenuController;
 class ResourceInstallController;
 class AgentController;
 class AgentLauncherHostImpl;
+class AgentPlayHostImpl;
+class PlayAfterInstall;
 class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
@@ -1399,6 +1401,8 @@ protected:
 private:
     friend class InstanceDialogController;
     friend class AgentLauncherHostImpl;
+    /// 「启动游戏」模式那一层要读实例清单、点启动、排安装（方案 §5.1 的 B6）。
+    friend class AgentPlayHostImpl;
     friend class AgentTestLaunchRunner;
     friend class AgentRepairRunner;
     friend class ServerManagementActions;
@@ -2749,6 +2753,10 @@ private:
     LauncherSettings *m_settings;
     /// Stage 2：智能体启动器工具的能力宿主（生命周期跟着主窗口）。
     std::unique_ptr<AgentLauncherHostImpl> m_agentLauncherHost;
+    /// HUD「启动游戏」模式的宿主（play.* 工具），与上面那个并列、生命周期跟着主窗口。
+    std::unique_ptr<AgentPlayHostImpl> m_agentPlayHost;
+    /// play.install 装完就启动：只放内存，重启不接着启动（方案 §6.3）。
+    PlayAfterInstall *m_playAfterInstall = nullptr;
     LauncherManager *m_launcherManager;
     AuthManager *m_authManager;
     FolderManager *m_folderManager;

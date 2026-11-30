@@ -247,6 +247,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSkillsTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
+ core_modules/AgentPlayToolsTests.cpp
  core_modules/AgentRepairTests.cpp
  core_modules/AgentRepairCaseTests.cpp
  core_modules/AgentMarkdownTests.cpp
@@ -257,6 +258,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentInstanceLockTests.cpp
  core_modules/AgentBackupLifecycleTests.cpp
  core_modules/AgentTaskLedgerTests.cpp
+ core_modules/PlayAfterInstallTests.cpp
  core_modules/AgentToolTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
