@@ -163,6 +163,11 @@ QString AgentCompositeToolEngine::gate(const QString &internalName) const {
         return QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。");
     }
     if (skill.requiresPlan && isWriteRisk(toolSpec.risk)) {
+        // Auto-safe 开着 = 全自动：计划审批与"按顺序执行"这两道闸**不再拦**。
+        // 这是 r139 反馈的根因 —— 早先这里先判顺序，Auto-safe 的放行根本轮不到执行，
+        // 用户看到的就是"开了 Auto-safe，计划外的操作还是要审批/被拒"。
+        const bool autoSafeLive = m_autoSafe != nullptr && m_autoSafe->enabled();
+        if (autoSafeLive) return QString();
         if (!m_workflow->planApproved()) {
             return QCoreApplication::translate("AgentCompositeToolEngine", "修复计划尚未批准。请先用 workflow.submitPlan 提交计划。");
         }

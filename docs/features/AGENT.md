@@ -25,7 +25,7 @@
 | D9 | 第一版只开放固定诊断命令 + 参数白名单，默认关闭；任意可执行文件未开放 |
 | D10 | 删除会话不删备份；备份带来源实例与 `sourceSessionId`；智能体备份并入启动器备份（#129），在实例设置「备份与操作」页的「从快照恢复…」里与快照一起列出、可还原 |
 | D11 | 外发按内容判定：自动读取脱敏日志/崩溃报告/实例与目录元数据；配置/完整文件名/完整实例清单逐次确认；凭据与二进制硬阻断 |
-| D12 | Auto-safe（2026-11-24 产品确认；2026-11-27 改口去掉时效与启动次数）：用户显式打开后，**一次批准一个事务**，事务内按已批准计划执行写/启动/提交，不再逐次确认；范围来自计划与 `repair.begin`（工具、文件、设置键、模组、项目号），**开着就一直有效**，不再有 60 分钟或 20 次启动的上限，启动次数只进审计；`java.path`、`args.extraJvm`、`saves/`、删除、`backup.restore`、`instance.repairCore`、别的工区一律拒绝；默认关闭、不随会话记忆；换模式/换会话/关窗/事务结束/每次调用前的复核失败都当场失效；每次事务结束写审计。计划审批始终要过。这是 D5 的唯一例外，其它路径仍逐次确认 |
+| D12 | Auto-safe（2026-11-24 产品确认；2026-11-27 去掉时效与启动次数；2026-11-30 改为开着即全自动）：用户显式打开后，**写/启停/启动测试/提交一律自动执行，计划外也放行**，只剩计划审批这一个入口；范围来自计划与 `repair.begin`（工具、文件、设置键、模组、项目号），**开着就一直有效**，不再有 60 分钟或 20 次启动的上限，启动次数只进审计；`java.path`、`args.extraJvm`、`saves/`、删除、`backup.restore`、`instance.repairCore`、别的工区一律拒绝；默认关闭、不随会话记忆；换模式/换会话/关窗/事务结束/每次调用前的复核失败都当场失效；每次事务结束写审计。计划审批始终要过。这是 D5 的唯一例外，其它路径仍逐次确认 |
 
 ## 3. 架构与依赖
 
@@ -191,6 +191,12 @@ agent/
 
 限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。
 
+### 8.0.1 会话日志（诊断入口）
+
+`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别是 `session` / `send` / `tool` / `approval` / `autosafe` / `error`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.1.log`（只留一份旧档）。
+
+限制：日志只在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。
+
 ### 8.1 状态机
 
 `Idle → Preparing → Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
@@ -236,7 +242,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 ### 9.2 风险与审批矩阵
 
-只读自动；完整实例清单、完整模组文件名、配置读取、设置写、模组启停、备份创建与恢复逐次审批；命令与外部 MCP 逐次审批。联网工具（`web.search` / `web.fetch`）额外提供“本会话允许此来源”：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。唯一另一处例外是 D12 Auto-safe：用户显式打开且计划已批准后，计划范围内的写/启动/提交不再逐次确认，范围外与硬禁止项照旧。
+只读自动；完整实例清单、完整模组文件名、配置读取、设置写、模组启停、备份创建与恢复逐次审批；命令与外部 MCP 逐次审批。联网工具（`web.search` / `web.fetch`）额外提供“本会话允许此来源”：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，写/启停/启动测试/提交一律自动执行（计划外也放行），硬禁止项照旧拒绝。
 
 ### 9.3 文件工具（5 个，只作用于锁定实例）
 
@@ -413,9 +419,9 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 项 | 行为 |
 | --- | --- |
 | 打开 | 只在崩溃急救/模组维护显示开关；需要先锁定实例；默认关闭，不随会话记忆。崩溃卡片转发进崩溃急救后会问一次要不要打开（默认落在「逐步确认」） |
-| 范围 | 已批准计划里的写工具、`fs.write` 路径、`settings.set` 键、`mods.setEnabled` 文件名、`mods.installFix` 项目号，加 `repair.begin/verify/finish/diff/status` 与启动测试/二分 |
+| 范围 | **开着就是全自动**：写工具、`settings.set`、`mods.setEnabled`、`mods.installFix`、`backup.create`、`repair.*`、启动测试与二分，**计划内计划外都放行**；计划审批仍是唯一入口，计划顺序闸在开启期间不拦。写操作仍须落在已打开的事务工作区（先 `repair.begin`） |
 | 时效 | **没有**（2026-11-27 产品确认）：开着就一直有效，启动次数只记账不设上限 |
-| 硬禁止 | `settings.set` 的 `java.path` / `args.extraJvm`；`fs.write` 的 `saves/` 与带 `..` 的路径；`backup.restore`；`instance.repairCore`；不在本事务工作区的写入 |
+| 硬禁止 | `settings.set` 的 `java.path` / `args.extraJvm`；`fs.write` 的 `saves/` 与带 `..` 的路径；`backup.restore`；`instance.repairCore`；`loader.install/attach/rollback`；不在本事务工作区的写入。这些换参数也绕不过去 |
 | 自动回滚 | `repair.verify` 失败时事务工具自己调 `repair.finish(rollback)`，把回滚结果并进验证结果 |
 | 失效 | 换模式、换会话、关窗、事务结束（commit/rollback）；`AgentCompositeToolEngine` 在**每次**工具调用前调 `Authorizer::revalidate()` 复核会话与实例，对不上就当场关掉；关窗时停测试进程 |
 | 审计 | 事务结束写 `agent/transactions/<id>/audit.json`：范围、限制、实际操作、启动次数、验证、最终状态、回滚结果；同时挂进 `repair.finish` 的结果数据 |

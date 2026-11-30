@@ -478,8 +478,16 @@ Select "Sign out" to try again.</translation>
             <translation>Setting key can alter code execution; blocked by Auto-safe: %1</translation>
         </message>
         <message>
-            <source>设置键 %1 不在已批准的计划里</source>
-            <translation>Setting key %1 isn't in the approved plan</translation>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation>Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation>Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
+            <translation>Mod changes must land in this transaction's workspace</translation>
         </message>
         <message>
             <source>世界/存档不在事务授权范围</source>
@@ -490,32 +498,8 @@ Select "Sign out" to try again.</translation>
             <translation>Paths containing .. aren't covered by authorization</translation>
         </message>
         <message>
-            <source>文件 %1 不在已批准的计划里</source>
-            <translation>File %1 isn't in the approved plan</translation>
-        </message>
-        <message>
             <source>写入必须落在本事务的工作区里</source>
             <translation>Writes must stay within this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>模组 %1 不在已批准的计划里</source>
-            <translation>Mod %1 isn't in the approved plan</translation>
-        </message>
-        <message>
-            <source>模组启停必须落在本事务的工作区里</source>
-            <translation>Mod enable/disable actions must target this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>模组修复必须落在本事务的工作区里</source>
-            <translation>Mod repair must target this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>项目 %1 不在已批准的计划里</source>
-            <translation>Project %1 isn't in the approved plan</translation>
-        </message>
-        <message>
-            <source>备份不在已批准的计划里</source>
-            <translation>Backup isn't in the approved plan</translation>
         </message>
         <message>
             <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
@@ -705,10 +689,6 @@ Select "Sign out" to try again.</translation>
             <translation>Auto-read logs or metadata may be sent to the current model service: %1</translation>
         </message>
         <message>
-            <source>Auto-safe 已绑定事务 %1：计划内的写入与启动不再逐步确认。</source>
-            <translation>Auto-safe bound to transaction %1: planned writes and launches won't prompt step by step.</translation>
-        </message>
-        <message>
             <source>事务结束：Auto-safe 审计已写入 %1（%2 次启动）。</source>
             <translation>Transaction ended: Auto-safe audit written to %1 (%2 launches).</translation>
         </message>
@@ -823,6 +803,10 @@ You can repair without it too; every write then needs a separate Allow click.</t
         <message>
             <source>保存实例锁定设置失败：%1</source>
             <translation>Couldn't save instance lock setting: %1</translation>
+        </message>
+        <message>
+            <source>Auto-safe 已绑定事务 %1：写入与启动都不再逐步确认。</source>
+            <translation>Auto-safe bound to transaction %1: writes and launches no longer prompt step by step.</translation>
         </message>
         <message>
             <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
@@ -1057,8 +1041,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Auto-safe is only available in Crash rescue and Mod maintenance.</translation>
         </message>
         <message>
-            <source>先锁定一个实例，再打开 Auto-safe。</source>
-            <translation>Lock an instance before enabling Auto-safe.</translation>
+            <source>Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。开着就一直有效，事务结束写审计。</source>
+            <translation>Auto-safe enabled: writes, mod toggles, test launches and the commit no longer prompt step by step (outside the plan too). It stays in effect while on; an audit is written when the transaction ends.</translation>
         </message>
         <message>
             <source>等待事务</source>
@@ -1087,10 +1071,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>模式「%1」不可用，请重启启动器后再试。</source>
             <translation>Mode "%1" isn't available; restart the launcher and try again.</translation>
-        </message>
-        <message>
-            <source>Auto-safe 已打开：提交并批准计划后，计划内的写入/启动不再逐步确认。开着就一直有效，事务结束写审计。</source>
-            <translation>Auto-safe enabled: once a plan is submitted and approved, planned writes and launches run without per-step approval. It stays in effect as long as it's on; an audit is written when the transaction ends.</translation>
         </message>
         <message>
             <source>Auto-safe：%1，已启动 %2 次</source>
@@ -3248,6 +3228,10 @@ Location: %4
             <translation>Delete chat</translation>
         </message>
         <message>
+            <source>开着就一直有效：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。</source>
+            <translation>Stays in effect while on: writes, mod toggles, test launches and the commit stop prompting (outside the plan too). Hard-prohibited actions are still refused, and an audit is written when the transaction ends.</translation>
+        </message>
+        <message>
             <source>配置 API</source>
             <translation>Configure API</translation>
         </message>
@@ -3258,10 +3242,6 @@ Location: %4
         <message>
             <source>Ctrl+End 回到最新消息</source>
             <translation>Ctrl+End jumps to latest message</translation>
-        </message>
-        <message>
-            <source>一次批准一个事务：按已批准计划执行，不再逐步确认。开着就一直有效，事务结束写审计。</source>
-            <translation>One approval covers a whole transaction: the approved plan runs without step-by-step prompts. It stays in effect as long as it's on, and an audit is written when the transaction ends.</translation>
         </message>
         <message>
             <source>思考强度</source>
@@ -15690,20 +15670,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>level.dat is backed up before saving. Server settings may override some rules on startup.</translation>
         </message>
         <message>
-            <source>未设置</source>
-            <translation>Not set</translation>
-        </message>
-        <message>
             <source>服务端类型</source>
             <translation>Server type</translation>
-        </message>
-        <message>
-            <source>Minecraft 版本</source>
-            <translation>Minecraft version</translation>
-        </message>
-        <message>
-            <source>连接地址</source>
-            <translation>Connection address</translation>
         </message>
         <message>
             <source>启动世界</source>
@@ -15714,20 +15682,8 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Max players</translation>
         </message>
         <message>
-            <source>服务器简介</source>
-            <translation>Server MOTD</translation>
-        </message>
-        <message>
             <source>服务端目录</source>
             <translation>Server folder</translation>
-        </message>
-        <message>
-            <source>加载器版本</source>
-            <translation>Loader version</translation>
-        </message>
-        <message>
-            <source>构建号</source>
-            <translation>Build number</translation>
         </message>
         <message>
             <source>请选择可访问的世界存档。</source>
@@ -15756,6 +15712,34 @@ Change its Java path in Instance settings or switch to Global.</translation>
         <message>
             <source>Java 归档 (*.jar);;所有文件 (*.*)</source>
             <translation>Java archives (*.jar);;All files (*.*)</translation>
+        </message>
+        <message>
+            <source>服务端名称</source>
+            <translation>Server name</translation>
+        </message>
+        <message>
+            <source>无法读取服务端记录：%1</source>
+            <translation>Couldn't read the server record: %1</translation>
+        </message>
+        <message>
+            <source>无法保存服务端名称：%1</source>
+            <translation>Couldn't save the server name: %1</translation>
+        </message>
+        <message>
+            <source>更改服务端图标</source>
+            <translation>Change server icon</translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp)</source>
+            <translation>Images (*.png *.jpg *.jpeg *.webp)</translation>
+        </message>
+        <message>
+            <source>无法读取这张图片。</source>
+            <translation>Couldn't read this image.</translation>
+        </message>
+        <message>
+            <source>无法写入图标文件。</source>
+            <translation>Couldn't write the icon file.</translation>
         </message>
         <message>
             <source>请先保存或放弃修改。</source>
@@ -24174,6 +24158,14 @@ Not captured: %1</translation>
             <source>、</source>
             <translation>, </translation>
         </message>
+        <message>
+            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
+            <translation type="unfinished">Existing file has ambiguous or duplicate project/release ID; not overwritten automatically.</translation>
+        </message>
+        <message>
+            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
+            <translation type="unfinished">Installed release's dependency identity isn't confirmed; can't treat dependency as satisfied.</translation>
+        </message>
     </context>
     <context>
         <name>PresetModReview</name>
@@ -26726,28 +26718,8 @@ Not captured: %1</translation>
             <translation>Exact dependency lookup exceeds safety limit (256 items); mods not installed.</translation>
         </message>
         <message>
-            <source>多个模组要求不同的精确前置版本，未安装：%1</source>
-            <translation>Mods require conflicting exact dependency versions; not installed: %1</translation>
-        </message>
-        <message>
-            <source>精确前置约束未收敛，未安装模组。</source>
-            <translation>Exact dependency constraints didn't converge; mods not installed.</translation>
-        </message>
-        <message>
             <source>无法识别的模组平台。</source>
             <translation>Unrecognized mod platform.</translation>
-        </message>
-        <message>
-            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
-            <translation>Existing file has ambiguous or duplicate project/release ID; not overwritten automatically.</translation>
-        </message>
-        <message>
-            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
-            <translation>Installed release's dependency identity isn't confirmed; can't treat dependency as satisfied.</translation>
-        </message>
-        <message>
-            <source>必要前置未解决：%1；%2</source>
-            <translation>Required dependency unresolved: %1; %2</translation>
         </message>
         <message>
             <source>替代项目无效或原项状态不允许替代，未继续应用。</source>
@@ -26768,18 +26740,6 @@ Not captured: %1</translation>
         <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
             <translation>Required mods or dependencies are missing, unknown, or conflicting; no mod files written.</translation>
-        </message>
-        <message>
-            <source>已有模组文件可能对应「%1」的多个项目或发行版，无法确认是否重复，未写入。</source>
-            <translation>Existing mod files may match multiple projects or releases of "%1"; can't confirm duplicates, not written.</translation>
-        </message>
-        <message>
-            <source>已安装「%1」有重复文件或发行版依赖身份尚未确认，未自动覆盖。</source>
-            <translation>Installed "%1" has duplicate files or unconfirmed release dependency identity; not overwritten automatically.</translation>
-        </message>
-        <message>
-            <source>必要前置的已有文件身份不安全，未允许安装。</source>
-            <translation>Existing file for required dependency has an unsafe identity; installation blocked.</translation>
         </message>
         <message>
             <source>模组「%1」要求精确前置版本，当前解析结果不满足，未写入模组。</source>
@@ -31590,6 +31550,18 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>玩家名单</source>
             <translation>Player lists</translation>
+        </message>
+        <message>
+            <source>名称</source>
+            <translation type="unfinished">Name</translation>
+        </message>
+        <message>
+            <source>图标</source>
+            <translation type="unfinished">Icon</translation>
+        </message>
+        <message>
+            <source>更改图标</source>
+            <translation type="unfinished">Change icon</translation>
         </message>
         <message>
             <source>Java 路径</source>

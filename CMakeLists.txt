@@ -199,6 +199,7 @@ set(HEADER_FILES
     src/agent/AgentRedaction.hpp
     src/agent/AgentSecretStore.hpp
     src/agent/AgentSessionCrypto.hpp
+    src/agent/AgentSessionLog.hpp
     src/agent/AgentSession.hpp
     src/agent/AgentSessionStore.hpp
     src/agent/AgentSseParser.hpp
@@ -575,6 +576,7 @@ set(SOURCE_FILES
     src/agent/AgentRedaction.cpp
     src/agent/AgentSecretStore.cpp
     src/agent/AgentSessionCrypto.cpp
+    src/agent/AgentSessionLog.cpp
     src/agent/AgentSession.cpp
     src/agent/AgentSessionStore.cpp
     src/agent/AgentSseParser.cpp

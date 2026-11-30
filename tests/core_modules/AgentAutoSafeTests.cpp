@@ -150,8 +150,8 @@ void runAgentAutoSafeTests() {
         check(decide(callFor(QStringLiteral("mods.setEnabled"),
                              {{QStringLiteral("fileName"), QStringLiteral("y.jar")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
-                  AgentAutoSafe::Decision::RequireApproval,
-              "Auto-safe：计划外的模组仍要确认");
+                  AgentAutoSafe::Decision::Allow,
+              "Auto-safe：计划外的模组也放行（开着就是全自动）");
         check(decide(callFor(QStringLiteral("mods.setEnabled"),
                              {{QStringLiteral("fileName"), QStringLiteral("x.jar")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}})) ==
@@ -165,8 +165,8 @@ void runAgentAutoSafeTests() {
         check(decide(callFor(QStringLiteral("fs.write"),
                              {{QStringLiteral("path"), QStringLiteral("options.txt")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
-                  AgentAutoSafe::Decision::RequireApproval,
-              "Auto-safe：计划外的 options.txt 仍要确认", reason);
+                  AgentAutoSafe::Decision::Allow,
+              "Auto-safe：计划外的 options.txt 也放行", reason);
         check(decide(callFor(QStringLiteral("fs.write"),
                              {{QStringLiteral("path"), QStringLiteral("saves/level.dat")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
@@ -186,8 +186,8 @@ void runAgentAutoSafeTests() {
               "Auto-safe：java.path 直接拒绝", reason);
         check(decide(callFor(QStringLiteral("settings.set"),
                              {{QStringLiteral("key"), QStringLiteral("memory.xms")}})) ==
-                  AgentAutoSafe::Decision::RequireApproval,
-              "Auto-safe：计划外的设置键仍要确认");
+                  AgentAutoSafe::Decision::Allow,
+              "Auto-safe：计划外的设置键也放行");
         check(decide(callFor(QStringLiteral("mods.installFix"),
                              {{QStringLiteral("projectId"), QStringLiteral("proj-1")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
@@ -196,8 +196,8 @@ void runAgentAutoSafeTests() {
         check(decide(callFor(QStringLiteral("mods.installFix"),
                              {{QStringLiteral("projectId"), QStringLiteral("proj-2")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
-                  AgentAutoSafe::Decision::RequireApproval,
-              "Auto-safe：计划外的项目仍要确认");
+                  AgentAutoSafe::Decision::Allow,
+              "Auto-safe：计划外的项目也放行");
         check(decide(callFor(QStringLiteral("backup.restore"))) ==
                   AgentAutoSafe::Decision::Deny,
               "Auto-safe：恢复备份直接拒绝");
@@ -337,6 +337,62 @@ void runAgentAutoSafeTests() {
         composite.setAutoSafe(&authorizer);
         composite.setAutoSafeContext(QStringLiteral("session-1"), QStringLiteral("inst-1"));
 
+        // 计划外的写操作：开着 Auto-safe 就自动放行（r139 反馈的那条）。
+        {
+            AgentAutoSafe::Authorizer outside;
+            outside.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                           QDateTime::currentDateTimeUtc());
+            outside.bindTransaction(QStringLiteral("tx-outside"), QStringLiteral("ws-1"));
+            AgentWorkflow outsideWorkflow;
+            outsideWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("mods")));
+            QString outsideProblem;
+            AgentPlanStep verifyStep = stepFor(QStringLiteral("logs.search"),
+                                               {{QStringLiteral("query"), QStringLiteral("ERROR")}});
+            verifyStep.verify = true;
+            check(outsideWorkflow.submitPlan(
+                      QStringLiteral("只改一个键"),
+                      {stepFor(QStringLiteral("settings.set"),
+                               {{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                {QStringLiteral("value"), QStringLiteral("4096")}}),
+                       verifyStep},
+                      &outsideProblem),
+                  "Auto-safe 计划外：计划提交成功", outsideProblem);
+            outsideWorkflow.approvePlan(true);
+
+            FakeWriteEngine outsideEngine;
+            AgentCompositeToolEngine outsideComposite;
+            outsideComposite.addEngine(&outsideEngine);
+            outsideComposite.setWorkflow(&outsideWorkflow);
+            outsideComposite.setAutoSafe(&outside);
+            outsideComposite.setAutoSafeContext(QStringLiteral("session-1"),
+                                                QStringLiteral("inst-1"));
+
+            const AgentToolResult options = outsideComposite.invoke(callFor(
+                QStringLiteral("fs.write"),
+                {{QStringLiteral("path"), QStringLiteral("options.txt")},
+                 {QStringLiteral("content"), QStringLiteral("x")},
+                 {QStringLiteral("expectedSha256"), QString(64, QLatin1Char('b'))},
+                 {QStringLiteral("fileIdentityToken"), QStringLiteral("token")},
+                 {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+            check(options.status == AgentToolResult::Status::Ok,
+                  "Auto-safe：计划外的 options.txt 也自动放行", options.summary);
+
+            // 没有事务工作区时写操作仍要拒：不得绕过事务直接改原实例。
+            outside.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                           QDateTime::currentDateTimeUtc());
+            const AgentToolResult noWorkspace = outsideComposite.invoke(callFor(
+                QStringLiteral("fs.write"),
+                {{QStringLiteral("path"), QStringLiteral("options.txt")},
+                 {QStringLiteral("content"), QStringLiteral("x")},
+                 {QStringLiteral("expectedSha256"), QString(64, QLatin1Char('b'))},
+                 {QStringLiteral("fileIdentityToken"), QStringLiteral("token")},
+                 {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+            check(noWorkspace.status == AgentToolResult::Status::Error &&
+                      noWorkspace.data.value(QStringLiteral("autoSafeDenied")).toBool(),
+                  "Auto-safe：没有事务工作区时写操作仍被拒", noWorkspace.summary);
+            outsideComposite.cancelPending();
+        }
+
         // 计划里没有 args.extraJvm：硬禁止（不消耗计划步骤）。
         AgentToolResult result = composite.invoke(callFor(
             QStringLiteral("settings.set"),
@@ -355,20 +411,6 @@ void runAgentAutoSafeTests() {
         check(result.status == AgentToolResult::Status::Ok && engine.resolveCalls == 1,
               "Auto-safe：计划内的设置写入不再弹审批", result.summary);
         check(workflow.nextStepIndex() == 1, "Auto-safe：执行过的步骤推进计划");
-
-        // 计划外的 options.txt：仍弹审批，并写明原因。
-        result = composite.invoke(callFor(
-            QStringLiteral("fs.write"),
-            {{QStringLiteral("path"), QStringLiteral("options.txt")},
-             {QStringLiteral("content"), QStringLiteral("x")},
-             {QStringLiteral("expectedSha256"), QString(64, QLatin1Char('b'))},
-             {QStringLiteral("fileIdentityToken"), QStringLiteral("token")},
-             {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
-        check(result.status == AgentToolResult::Status::ApprovalRequired,
-              "Auto-safe：计划外的 options.txt 仍弹审批", result.summary);
-        check(!result.approval.value(QStringLiteral("autoSafeReason")).toString().isEmpty(),
-              "Auto-safe：审批卡说明为什么没自动放行");
-        engine.cancelPending();
 
         result = composite.invoke(callFor(
             QStringLiteral("fs.write"),

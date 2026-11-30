@@ -116,6 +116,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSecretStore.hpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.cpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.hpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.cpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.hpp
     ${REPO_ROOT}/src/agent/AgentSession.cpp
     ${REPO_ROOT}/src/agent/AgentSession.hpp
     ${REPO_ROOT}/src/agent/AgentSessionStore.cpp
