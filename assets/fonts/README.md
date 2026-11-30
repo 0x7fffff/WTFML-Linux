@@ -10,4 +10,6 @@
 
 文楷两支子集到 GB2312 一级字 + `ui/`、`src/` 源码里出现过的全部汉字 + ASCII（约 3900 字），Dancing Script 整套保留；三支合计约 3.9 MB。
 
+`assets/icons.qrc` 对两套文楷启用 zlib 无损压缩。Qt 加载字体时解包为原始 TTF，保留原有字形和字重。
+
 界面加了新汉字标题却显示成系统字体时，说明子集里没有那个字：把原始字体放进一个目录，跑 `python tools/subset-title-fonts.py <目录>` 重新生成。

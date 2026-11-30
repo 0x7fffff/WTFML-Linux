@@ -74,6 +74,18 @@ ld.exe: .ltrans1.ltrans.o: undefined reference to `DownloadManager::beginBatch()
 
 证据目录：`build/tmp-wtfml-size/`（`perf-static-base`、`perf-static-slim`、`perf-os-base`、`perf-slim-softwaregl`、各份 `release-copy.json`、`build*.log`）。
 
+## 2026-11-30 静态发布副本复测
+
+在 `cdff0688` 上增量构建 `build/static-release`，用同一份 EXE 经 `prepare-release-copy.ps1` 生成去符号副本。按文件字节数比较，原件 91,858,669 字节，副本 57,734,406 字节，减少 37.15%。原件 SHA-256 和 49 项导入 DLL 清单复核一致，调试信息单独留存。
+
+此前的 `build/release-server-icon-local-20261130/` 已从同一 SHA-256 的构建原件生成 57,734,406 字节的发布副本。试验相对此发布基准的体积变化为 0 字节，37.15% 是现有发布流程相对未去符号构建的差值。
+
+使用内置 Qt Windows 平台插件和各自的 `--acceptance-profile` 启动原件与副本。两份均显示主窗口并正常退出，主窗口 PNG 的 SHA-256 一致。证据在 `build/tmp-WTFML-release-size-7b2d/`。本次测量覆盖发布体积和启动冒烟，启动耗时未测。
+
+## 2026-11-30 文楷资源无损压缩
+
+保持 `cdff0688` 的其他内容和静态构建配置一致，仅在 `assets/icons.qrc` 中为两套文楷指定 zlib 级别 9。两份 EXE 均经同一去符号流程，已有发布副本 57,734,406 字节，压缩资源后的副本 56,256,262 字节，减少 1,478,144 字节（2.56%）。原始 TTF 未修改，两份 EXE 均通过 Windows 隔离启动，主窗口截图的 SHA-256 一致。证据在 `build/tmp-WTFML-font-pack-31ec/`。
+
 ## 未覆盖
 
 | 项 | 状态 |
