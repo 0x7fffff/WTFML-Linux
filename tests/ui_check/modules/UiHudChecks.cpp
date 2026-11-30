@@ -12,6 +12,8 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QImage>
+#include <QMouseEvent>
+#include <QScreen>
 #include <QEventLoop>
 #include <QKeyEvent>
 #include <QLabel>
@@ -74,7 +76,7 @@ QString rectText(const QRect &r) {
 
 int UiHudChecks(QApplication &app) {
     Q_UNUSED(app);
-    // ---- 外框：窗口就是一条输入条，宽高恒定、任务栏标题 WTFML、不能最大化、保留最小化框 ----
+    // ---- 外框：窗口就是一条输入条，宽高恒定、置顶、不占任务栏按钮（§12.1 托盘） ----
     {
         HudWindow hud;
         hud.setInstances(sampleInstances(3), QStringLiteral("inst-0"));
@@ -100,9 +102,17 @@ int UiHudChecks(QApplication &app) {
         }
         check(hud.height() == HudWindow::kHeight && hud.minimumHeight() == hud.maximumHeight(),
               "HUD 高恒为一条输入条", QString::number(hud.height()));
-        check(hud.windowTitle() == QStringLiteral("WTFML"), "任务栏标题是 WTFML", hud.windowTitle());
+        check(hud.windowTitle() == QStringLiteral("WTFML"), "窗口标题是 WTFML", hud.windowTitle());
         check(!(hud.windowFlags() & Qt::WindowMaximizeButtonHint), "HUD 没有最大化框（双击不放大）");
-        check(hud.windowFlags().testFlag(Qt::WindowMinimizeButtonHint), "HUD 保留最小化框（任务栏单击能最小化 / 还原）");
+        check((hud.windowFlags() & Qt::WindowType_Mask) == Qt::Tool, "HUD 是工具窗：不占任务栏按钮（最小化收进托盘，§12.1）");
+        check(hud.isPinned() && hud.windowFlags().testFlag(Qt::WindowStaysOnTopHint), "HUD 默认置顶（§12.1）");
+        hud.setPinned(false);
+        pump();
+        check(!hud.isPinned() && !hud.windowFlags().testFlag(Qt::WindowStaysOnTopHint) && hud.isVisible(),
+              "取消置顶：标志去掉，窗口不因换标志藏起来");
+        hud.setPinned(true);
+        pump();
+        check(hud.isPinned() && hud.windowFlags().testFlag(Qt::WindowStaysOnTopHint) && hud.isVisible(), "恢复置顶");
         check(hud.anchor() == QPoint(800, 900), "锚点 = 输入条底边中点，摆在哪就在哪",
               QStringLiteral("%1,%2").arg(hud.anchor().x()).arg(hud.anchor().y()));
         check(hud.findChild<QWidget *>(QStringLiteral("hudQuit")) == nullptr, "输入条上没有 ✕（§12 P2 改）");
@@ -463,8 +473,61 @@ int UiHudChecks(QApplication &app) {
         QObject::connect(&hud, &HudWindow::closeRequested, [&]() { ++closes; });
         const bool closed = hud.close();
         pump();
-        check(!closed && hud.isVisible(), "关窗（任务栏「关闭窗口」/ Alt+F4）HUD 自己不关");
+        check(!closed && hud.isVisible(), "关窗（Alt+F4）HUD 自己不关");
         check(closes == 1, "关窗只发 closeRequested", QString::number(closes));
+    }
+
+    // ---- §12.1 默认位置、拖完发信号、弹层放不下时整窗临时往里移 ----
+    {
+        const QRect avail(100, 40, 1200, 900);
+        const QPoint def = HudWindow::defaultAnchor(avail);
+        check(def.x() == avail.left() + avail.width() / 2 && def.y() - HudWindow::kHeight / 2 == avail.top() + avail.height() / 3,
+              "默认锚点：水平居中，胶囊中线在可用区三分之一高处",
+              QStringLiteral("%1,%2").arg(def.x()).arg(def.y()));
+
+        HudWindow hud;
+        hud.setInstances(sampleInstances(3), QStringLiteral("inst-0"));
+        hud.show();
+        pump();
+        const QRect screen = hud.screen()->availableGeometry();
+        // 胶囊一半伸出屏幕左边：开列表时整窗挪进来，弹层和胶囊左对齐；收起后回原处。
+        hud.setAnchor(QPoint(screen.left() + 40, screen.top() + screen.height() / 2));
+        pump();
+        const QPoint home = hud.pos();
+        hud.expandList();
+        pump();
+        check(hud.isListExpanded() && hud.geometry().left() >= screen.left(), "列表开着时胶囊整条挪进屏幕",
+              QStringLiteral("%1 vs %2").arg(hud.geometry().left()).arg(screen.left()));
+        check(hud.instancePopup() != nullptr && hud.instancePopup()->x() == hud.x(), "挪进来后弹层仍和胶囊左对齐",
+              hud.instancePopup() != nullptr ? QStringLiteral("%1 vs %2").arg(hud.instancePopup()->x()).arg(hud.x()) : QString());
+        hud.collapseList();
+        pump();
+        check(hud.pos() == home, "列表收起后回到原处",
+              QStringLiteral("%1,%2 vs %3,%4").arg(hud.x()).arg(hud.y()).arg(home.x()).arg(home.y()));
+
+        // 用户按住空白处拖动：松手发一次 dragFinished()；位置由 MainWindow 记。
+        hud.setAnchor(HudWindow::defaultAnchor(screen));
+        pump();
+        int drags = 0;
+        QObject::connect(&hud, &HudWindow::dragFinished, [&]() { ++drags; });
+        const QPoint grip(4, HudWindow::kHeight / 2);
+        const QPoint start = hud.mapToGlobal(grip);
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(grip), QPointF(start), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&hud, &press);
+        const QPoint to = start + QPoint(30, 20);
+        QMouseEvent move(QEvent::MouseMove, QPointF(hud.mapFromGlobal(to)), QPointF(to), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&hud, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(hud.mapFromGlobal(to)), QPointF(to), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&hud, &release);
+        pump();
+        check(drags == 1, "拖完松手发一次 dragFinished()", QString::number(drags));
+        // 只按一下不动：不算拖。
+        QMouseEvent tap(QEvent::MouseButtonPress, QPointF(grip), QPointF(hud.mapToGlobal(grip)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&hud, &tap);
+        QMouseEvent tapUp(QEvent::MouseButtonRelease, QPointF(grip), QPointF(hud.mapToGlobal(grip)), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&hud, &tapUp);
+        pump();
+        check(drags == 1, "按一下没拖动不发 dragFinished()", QString::number(drags));
     }
     return 0;
 }

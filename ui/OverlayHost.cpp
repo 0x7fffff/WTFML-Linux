@@ -649,6 +649,7 @@ void OverlayHost::closeOverlay() {
             }
             // 提示收掉了、底下那一页还在：排着的那几条纯报信提示照样该出来。
             scheduleNotificationDrain();
+            emit promptClosed();
             return;
         }
         m_mode = Mode::None;
@@ -657,6 +658,7 @@ void OverlayHost::closeOverlay() {
         scheduleNotificationDrain();
         // 这一层整个空出来了：后台等着的那几页也轮到它们了。
         schedulePageDrain();
+        emit promptClosed();
         return;
     }
     if (m_mode == Mode::Page) {

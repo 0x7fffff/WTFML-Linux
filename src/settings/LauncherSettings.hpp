@@ -8,6 +8,7 @@
 
 #include <QDate>
 #include <QObject>
+#include <QPoint>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -200,6 +201,12 @@ public:
 
     /// 设置档位并立刻落盘。
     void setStartupView(StartupView view);
+
+    /// HUD 输入条底边中点（`Launcher/HudAnchor`，用户拖过才记）。没记过时 `hasHudAnchor()` 为假，用默认位置；
+    /// 记下的点落不落在哪块屏幕上由 MainWindow 核对（屏幕会被拔掉）。
+    bool hasHudAnchor() const { return m_hasHudAnchor; }
+    QPoint hudAnchor() const { return m_hudAnchor; }
+    void setHudAnchor(const QPoint &anchor);
 
     // ------------------------------------------------------------------
     // 下载源
@@ -474,6 +481,8 @@ private:
     LauncherBehaviour m_launcherBehaviour = LauncherBehaviour::Unchanged;
     /// 默认**完整界面**：谁都不动这一项时，行为和加这一项之前一个字都不变。
     StartupView m_startupView = StartupView::Full;
+    bool m_hasHudAnchor = false;
+    QPoint m_hudAnchor;
     DownloadSource m_downloadSource = DownloadSource::Official;
     /// 同时最多几个下载（见上面那一节）。默认取判据层那个出厂值 —— 别在这儿另写一个 24。
     int m_downloadConcurrency = DownloadConcurrency::kDefault;

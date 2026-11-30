@@ -436,6 +436,10 @@ signals:
     /// 有别的页开着的时候不会误伤。
     void pageClosed(QWidget *page);
 
+    /// 提示那一层收掉了（`closeOverlay()` 里，所有收提示的路都汇到这里）。
+    /// 「切换到 HUD」提示开着时置灰，靠这一发恢复。
+    void promptClosed();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;

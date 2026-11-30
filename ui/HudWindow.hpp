@@ -14,9 +14,11 @@
  * - 下方浮层：无边框的工具窗（同一种面），挂在输入条下方、隔一道缝；有内容才出现，点外面不关；
  *   跟着输入条走（拖窗时一起动）。下方放不下时翻到上方。
  *
- * 最小化按钮只发 `minimizeRequested()`，去哪（托盘）由 B3 定。
- * 退出：HUD 上没有 ✕（方案 §12 P2 改）。任务栏右键「关闭窗口」、Alt+F4 进 `closeEvent`，这里不关窗，
+ * 窗口是工具窗（不占任务栏按钮）、默认置顶（§12.1）；游戏运行期间由 MainWindow 用 `setPinned(false)` 临时取消。
+ * 最小化按钮只发 `minimizeRequested()`，收进托盘由 MainWindow 做。
+ * 退出：HUD 上没有 ✕（方案 §12 P2 改）。Alt+F4 进 `closeEvent`，这里不关窗，
  * 只发 `closeRequested()`，由 MainWindow 走自己那条 `close()`（要确认时它会展开完整界面）。
+ * 弹层或浮层在当前位置放不下（胶囊伸出屏幕、上下都没地方）时整窗临时往里挪，都收起后回原处。
  */
 #pragma once
 
@@ -97,6 +99,12 @@ public:
     QPoint anchor() const;
     /// 把输入条底边中点摆到 @p point。不做屏幕范围校验（B3 负责兜底）。
     void setAnchor(const QPoint &point);
+    /// 默认位置（§12.1）：在 @p available 里水平居中，胶囊中线落在高度约三分之一处。
+    static QPoint defaultAnchor(const QRect &available);
+
+    /// 置顶（默认开）。游戏运行期间 MainWindow 临时关掉；换标志不会把窗口藏起来。
+    void setPinned(bool pinned);
+    bool isPinned() const { return windowFlags().testFlag(Qt::WindowStaysOnTopHint); }
 
     /// 显示并播开窗动效：输入条从下方 12 px 浮上、淡入（220 ms）。
     void showAnimated();
@@ -106,10 +114,12 @@ public:
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。
     void expandRequested();
-    /// 任务栏右键「关闭窗口」、Alt+F4：窗口没关，B3 接到 `MainWindow::close()`。
+    /// Alt+F4：窗口没关，B3 接到 `MainWindow::close()`。
     void closeRequested();
     /// 输入条右端的最小化按钮。窗口自己不动：收进托盘由 B3 做。
     void minimizeRequested();
+    /// 用户拖完窗口松手（品牌标或空白处）。MainWindow 据此记住位置。
+    void dragFinished();
     /// 列表里选了一行（弹层已关）。
     void instanceSelected(const QString &id);
     /// ▷：启动当前实例。
@@ -143,6 +153,10 @@ private:
     void restyle();
     void fitPanel();
     void placePopup();
+    /// 要在胶囊上方或下方摆一块高 @p extra 的东西：放不下就把整窗临时挪进屏幕（记下原处）。
+    void nudgeInside(int extra);
+    /// 弹层、浮层都收了：临时挪过的话回原处。
+    void settleBack();
 
     TitleBarButton *m_brand = nullptr;
     HudParts::PlayButton *m_play = nullptr;
@@ -170,6 +184,9 @@ private:
     bool m_configured = false;
     bool m_brandDragging = false;
     bool m_dragging = false;
+    bool m_dragMoved = false;
     QPoint m_dragOffset;  ///< 拖窗：按下点相对窗口左上角
     QPoint m_brandPressAt;
+    bool m_nudged = false;  ///< 现在是不是临时挪开的（m_home 是原处）
+    QPoint m_home;
 };

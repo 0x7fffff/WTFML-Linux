@@ -470,9 +470,8 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     setWindowTitle(QStringLiteral("WTFML"));
     // 窗口就是那条胶囊：无边框、透明底，胶囊外什么都不画（不挂 DWM 背板、不铺风景）。
     // 无边框 + 透明底在 Windows 上是分层窗口，alpha 为 0 的像素不接鼠标，胶囊外的四角点得穿，边缘也不会有锯齿。
-    // 不要最大化框（双击不放大）；最小化框留着（任务栏去留由 B3 的托盘定）。
-    setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowSystemMenuHint | Qt::WindowMinimizeButtonHint |
-                   Qt::WindowCloseButtonHint);
+    // 工具窗：不占任务栏按钮（最小化收进托盘，§12.1）；默认置顶，游戏运行期间由 MainWindow 临时取消。
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setFixedSize(kWidth, kHeight);
 
@@ -669,6 +668,46 @@ void HudWindow::setAnchor(const QPoint &point) {
     setGeometry(point.x() - kWidth / 2, point.y() - kHeight, kWidth, kHeight);
 }
 
+QPoint HudWindow::defaultAnchor(const QRect &available) {
+    return QPoint(available.left() + available.width() / 2, available.top() + available.height() / 3 + kHeight / 2);
+}
+
+void HudWindow::setPinned(bool pinned) {
+    if (isPinned() == pinned) return;
+    // QWidget::setWindowFlag 会重建原生窗口、把它藏起来；只改标志再交给 QWindow，窗口原地换层。
+    const Qt::WindowFlags flags = windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
+    overrideWindowFlags(flags);
+    if (QWindow *window = windowHandle()) window->setFlags(flags);
+    const Qt::WindowFlags panelFlags = m_panel->windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
+    m_panel->overrideWindowFlags(panelFlags);
+    if (QWindow *window = m_panel->windowHandle()) window->setFlags(panelFlags);
+}
+
+void HudWindow::nudgeInside(int extra) {
+    QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
+    const QRect avail = where->availableGeometry().adjusted(8, 8, -8, -8);  // 和 PopupPlacement 留一样的边
+    const QRect bar = geometry();
+    QPoint to = bar.topLeft();
+    to.setX(std::clamp(bar.left(), avail.left(), qMax(avail.left(), avail.right() - kWidth + 1)));
+    const int gap = 7;
+    const bool fitsAbove = bar.top() - gap - extra >= avail.top();
+    const bool fitsBelow = bar.bottom() + gap + extra <= avail.bottom();
+    if (!fitsAbove && !fitsBelow) to.setY(avail.top() + extra + gap);  // 上下都放不下：挪到上方刚好放得下
+    to.setY(std::clamp(to.y(), avail.top(), qMax(avail.top(), avail.bottom() - kHeight + 1)));
+    if (to == bar.topLeft()) return;
+    if (!m_nudged) {
+        m_home = pos();
+        m_nudged = true;
+    }
+    move(to);
+}
+
+void HudWindow::settleBack() {
+    if (!m_nudged || isListExpanded() || m_panel->isVisible()) return;
+    m_nudged = false;
+    move(m_home);
+}
+
 void HudWindow::placePopup() {
     const bool empty = m_instances.isEmpty();
     m_scroll->setVisible(!empty);
@@ -677,6 +716,7 @@ void HudWindow::placePopup() {
     m_scroll->setFixedHeight(empty ? 0 : rows * kRowH);
     const QSize size(kWidth, rows * kRowH + 2 * kPopupPadding);  // 和胶囊同宽、左右对齐
     m_popup->setFixedSize(size);
+    nudgeInside(size.height());
     const QRect chip(m_chip->mapToGlobal(QPoint(0, 0)), m_chip->size());
     const QRect bar = geometry();
     QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
@@ -775,11 +815,13 @@ void HudWindow::fitPanel() {
     const bool content = prompt || !m_failRow->isHidden();
     if (!content || !isVisible() || isMinimized()) {
         m_panel->hide();
+        settleBack();
         return;
     }
     m_panel->layout()->activate();
     const int height = m_panel->layout()->sizeHint().height();
     m_panel->setFixedHeight(height);
+    nudgeInside(height);
     QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
     // 挂在输入条下方、隔一道缝；下方放不下才翻到上方。
     const QRect placed = PopupPlacement::around(geometry(), m_panel->size(), where->availableGeometry(), true);
@@ -853,6 +895,7 @@ void HudWindow::mousePressEvent(QMouseEvent *event) {
     // 空白处（布局缝、「Enter 发送」）按住拖窗。自己搬，不进系统移动过程，没有贴靠。
     if (event->button() == Qt::LeftButton) {
         m_dragging = true;
+        m_dragMoved = false;
         m_dragOffset = event->globalPosition().toPoint() - pos();
         event->accept();
         return;
@@ -862,14 +905,21 @@ void HudWindow::mousePressEvent(QMouseEvent *event) {
 
 void HudWindow::mouseMoveEvent(QMouseEvent *event) {
     if (m_dragging && (event->buttons() & Qt::LeftButton)) {
-        move(event->globalPosition().toPoint() - m_dragOffset);
+        const QPoint to = event->globalPosition().toPoint() - m_dragOffset;
+        if (to != pos()) {
+            m_dragMoved = true;
+            m_nudged = false;  // 用户自己摆的位置就是新的原处
+            move(to);
+        }
         return;
     }
     QWidget::mouseMoveEvent(event);
 }
 
 void HudWindow::mouseReleaseEvent(QMouseEvent *event) {
+    if (m_dragging && m_dragMoved) emit dragFinished();
     m_dragging = false;
+    m_dragMoved = false;
     QWidget::mouseReleaseEvent(event);
 }
 
@@ -927,11 +977,13 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
                 m_dragOffset = m_brandPressAt - pos();
             }
             if (m_brandDragging) {
+                m_nudged = false;
                 move(at - m_dragOffset);
                 return true;
             }
         } else if (type == QEvent::MouseButtonRelease && m_brandDragging) {
             m_brandDragging = false;
+            emit dragFinished();
             return true;
         }
         return false;
@@ -973,6 +1025,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_popup) {
         if (type == QEvent::Hide) {
             m_chip->setOpen(false);
+            QTimer::singleShot(0, this, [this]() { settleBack(); });
         } else if (type == QEvent::KeyPress) {
             const int highlight = m_popup->property("hudHighlight").toInt();
             const auto move = [this, highlight](int step) {

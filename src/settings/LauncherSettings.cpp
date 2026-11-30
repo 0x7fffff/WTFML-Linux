@@ -29,6 +29,7 @@ static constexpr const char kHomeQuickCollapsed[] = "Home/QuickCollapsed";
 static constexpr const char kAfterLaunch[] = "Launcher/AfterLaunch";
 // 启动时开哪个窗口（`full` / `hud`）。和 AfterLaunch 同一个前缀：都是"启动时怎么摆"。
 static constexpr const char kStartupView[] = "Launcher/StartupView";
+static constexpr const char kHudAnchor[] = "Launcher/HudAnchor";
 static constexpr const char kFolders[] = "Launcher/Folders";
 static constexpr const char kCurrentFolder[] = "Launcher/CurrentFolder";
 static constexpr const char kFolderNames[] = "Launcher/FolderNames";
@@ -239,6 +240,15 @@ void LauncherSettings::setStartupView(StartupView view) {
         return;
     }
     m_startupView = view;
+    save();
+}
+
+void LauncherSettings::setHudAnchor(const QPoint &anchor) {
+    if (m_hasHudAnchor && m_hudAnchor == anchor) {
+        return;
+    }
+    m_hasHudAnchor = true;
+    m_hudAnchor = anchor;
     save();
 }
 
@@ -521,6 +531,10 @@ void LauncherSettings::load() {
         settings.value(kAfterLaunch, behaviourKey(m_launcherBehaviour)).toString());
     m_startupView = startupViewFromKey(
         settings.value(kStartupView, startupViewKey(m_startupView)).toString());
+    if (const QVariant anchor = settings.value(kHudAnchor); anchor.canConvert<QPoint>() && !anchor.toPoint().isNull()) {
+        m_hasHudAnchor = true;
+        m_hudAnchor = anchor.toPoint();
+    }
     m_downloadSource = downloadSourceFromKey(
         settings.value(kDownloadSource, downloadSourceKey(m_downloadSource)).toString());
     // 默认值取当前成员（构造时 = 判据层那个出厂值）：load() 被调第二次而盘上是空的时值留着。
@@ -632,6 +646,7 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kFolderNames), m_folderNames);
     values.insert(QString::fromLatin1(kAfterLaunch), behaviourKey(m_launcherBehaviour));
     values.insert(QString::fromLatin1(kStartupView), startupViewKey(m_startupView));
+    if (m_hasHudAnchor) values.insert(QString::fromLatin1(kHudAnchor), QVariant(m_hudAnchor));
     values.insert(QString::fromLatin1(kDownloadSource), downloadSourceKey(m_downloadSource));
     values.insert(QString::fromLatin1(kDownloadConcurrency), QVariant(m_downloadConcurrency));
     values.insert(QString::fromLatin1(kDownloadSpeedLimit), QVariant(m_downloadSpeedLimit));
