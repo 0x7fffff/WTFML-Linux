@@ -1223,6 +1223,9 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
         installerTimer->start();
     }
     const QString libraryRoot = AppPaths::libraryDir();
+    // 安装器 jar 那一发如果先慢过一次，整个镜像主机会被降级 5 分钟；那会让下面
+    // 这批明明能从 BMCLAPI 拿到的库全部绕回官方。预取开始前先清掉这个降级。
+    downloadManager->clearMirrorDemotion();
     for (const auto &library : libraries) {
         // 官方 maven.neoforged.net 在国内网络里经常整段超时（neoform 尤其明显），
         // 而 BMCLAPI 的 /maven/ 有同一批 releases。预取先走镜像，镜像不认/挂了
@@ -1230,6 +1233,8 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
         const QString mirror = DownloadManager::mirrorUrl(library.url);
         const QString primary = mirror != library.url ? mirror : downloadManager->endpoint(library.url);
         const QString fallback = primary != library.url ? library.url : QString();
+        qInfo().noquote() << "NeoForge prefetch source:" << primary
+                          << "fallback:" << (fallback.isEmpty() ? QStringLiteral("-") : fallback);
         downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
                                       library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
     }
