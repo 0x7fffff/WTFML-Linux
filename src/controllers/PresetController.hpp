@@ -129,7 +129,10 @@ public:
     void openEditor(const QString &id = QString(), bool draft = false, int section = -1);
     bool leaveEditor();
     void captureForEditor(const QString &instanceId);
-    void setEditorPrompt(std::function<int(const QString &, const QString &, const QStringList &)> prompt) { m_editorPrompt = std::move(prompt); }
+    void setEditorPrompt(
+        std::function<int(const QString &, const QString &, const QStringList &, int)> prompt) {
+        m_editorPrompt = std::move(prompt);
+    }
 
     bool catalogLoading() const;
     bool detailsLoading() const;
@@ -373,7 +376,7 @@ private:
     QPointer<PresetEditorPage> m_editor;
     bool m_editorSaving = false;
     bool m_editorPrompting = false;
-    std::function<int(const QString &, const QString &, const QStringList &)> m_editorPrompt;
+    std::function<int(const QString &, const QString &, const QStringList &, int)> m_editorPrompt;
     void saveEditor(bool draft, const std::function<void(bool)> &done = {});
     void closeEditor();
 

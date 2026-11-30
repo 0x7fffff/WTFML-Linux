@@ -238,7 +238,9 @@ int runPresetPreviewChecks() {
         };
         PresetController editorController(nullptr,&host,editorCallbacks);
         int choice=3;
-        editorController.setEditorPrompt([&](const QString &,const QString &,const QStringList &){return choice;});
+        int destructiveIndex=-1;
+        editorController.setEditorPrompt([&](const QString &,const QString &,const QStringList &,
+                                              int destructive){destructiveIndex=destructive;return choice;});
         const auto visibleEditor=[&host]{
             for(auto *page:host.findChildren<QWidget *>(QStringLiteral("presetEditorPage")))
                 if(!page->isHidden())return static_cast<PresetEditorPage *>(page);
@@ -263,6 +265,7 @@ int runPresetPreviewChecks() {
             name->setText("Editor leave test");
             check(!editorController.leaveEditor()&&name->text()=="Editor leave test",
                   "cancel departure retains the complete unsaved editor");
+            check(destructiveIndex==2, "departure dialog marks only「不保存」as destructive");
             choice=1;
             check(!editorController.leaveEditor()&&editor->isDirty(),
                   "failed publication keeps the editor and its unsaved changes");

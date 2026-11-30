@@ -415,7 +415,7 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
     editor->backRequested = [this] { leaveEditor(); };
     editor->confirmReset = [this](const QString &text) {
         return m_editorPrompt &&
-               m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}) == 0;
+               m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}, 0) == 0;
     };
     m_editor = editor;
     if (embedded) {
@@ -509,7 +509,7 @@ bool PresetController::leaveEditor() {
     m_editorPrompting = true;
     const int choice =
         m_editorPrompt(tr("未保存的修改"), tr("当前修改的处理方式"),
-                       {tr("保存为草稿"), tr("保存为预设"), tr("不保存"), tr("取消")});
+                       {tr("保存为草稿"), tr("保存为预设"), tr("不保存"), tr("取消")}, 2);
     m_editorPrompting = false;
     if (choice == 2) {
         closeEditor();
