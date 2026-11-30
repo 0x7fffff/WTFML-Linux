@@ -247,6 +247,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSkillsTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
+ core_modules/AgentPlayToolsTests.cpp
  core_modules/AgentRepairTests.cpp
  core_modules/AgentRepairCaseTests.cpp
  core_modules/AgentMarkdownTests.cpp

@@ -3372,6 +3372,177 @@ Location: %4
         </message>
     </context>
     <context>
+        <name>AgentPlayToolEngine</name>
+        <message>
+            <source>查看实例</source>
+            <translation>List instances</translation>
+        </message>
+        <message>
+            <source>启动实例</source>
+            <translation>Launch instance</translation>
+        </message>
+        <message>
+            <source>查看游戏版本</source>
+            <translation>List game versions</translation>
+        </message>
+        <message>
+            <source>查看加载器版本</source>
+            <translation>List loader versions</translation>
+        </message>
+        <message>
+            <source>搜索整合包</source>
+            <translation>Search modpacks</translation>
+        </message>
+        <message>
+            <source>查看整合包版本</source>
+            <translation>List modpack versions</translation>
+        </message>
+        <message>
+            <source>安装并启动</source>
+            <translation>Install and launch</translation>
+        </message>
+        <message>
+            <source>启动游戏宿主未接入。</source>
+            <translation>Launch-game host not connected.</translation>
+        </message>
+        <message>
+            <source>共 %1 个实例%2。</source>
+            <translation>Instances: %1%2.</translation>
+        </message>
+        <message>
+            <source>，只列出前 %1 个</source>
+            <translation>; only the first %1 are listed</translation>
+        </message>
+        <message>
+            <source>缺 instanceId。</source>
+            <translation>Missing instanceId.</translation>
+        </message>
+        <message>
+            <source>已启动「%1」。</source>
+            <translation>Launched "%1".</translation>
+        </message>
+        <message>
+            <source>启动失败。</source>
+            <translation>Launch failed.</translation>
+        </message>
+        <message>
+            <source>启动没有开始。</source>
+            <translation>Launch didn't start.</translation>
+        </message>
+        <message>
+            <source>正在启动「%1」…</source>
+            <translation>Launching "%1"…</translation>
+        </message>
+        <message>
+            <source>可用版本 %1 个%2。</source>
+            <translation>Versions available: %1%2.</translation>
+        </message>
+        <message>
+            <source>（已截断）</source>
+            <translation> (truncated)</translation>
+        </message>
+        <message>
+            <source>版本清单没有取到。</source>
+            <translation>Couldn't fetch the game version list.</translation>
+        </message>
+        <message>
+            <source>正在读版本清单…</source>
+            <translation>Reading the game version list…</translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion 或 loader。</source>
+            <translation>Missing minecraftVersion or loader.</translation>
+        </message>
+        <message>
+            <source>%1 个加载器版本%2。</source>
+            <translation>Loader versions: %1%2.</translation>
+        </message>
+        <message>
+            <source>加载器版本没有取到。</source>
+            <translation>Couldn't fetch the loader version list.</translation>
+        </message>
+        <message>
+            <source>正在读加载器版本…</source>
+            <translation>Reading the loader version list…</translation>
+        </message>
+        <message>
+            <source>缺 query。</source>
+            <translation>Missing query.</translation>
+        </message>
+        <message>
+            <source>没有搜到整合包。</source>
+            <translation>No modpacks found.</translation>
+        </message>
+        <message>
+            <source>搜到 %1 个整合包。</source>
+            <translation>Modpacks found: %1.</translation>
+        </message>
+        <message>
+            <source>搜索没有开始。</source>
+            <translation>The search didn't start.</translation>
+        </message>
+        <message>
+            <source>正在搜索整合包…</source>
+            <translation>Searching modpacks…</translation>
+        </message>
+        <message>
+            <source>缺 source 或 projectId。</source>
+            <translation>Missing source or projectId.</translation>
+        </message>
+        <message>
+            <source>%1 个版本%2。</source>
+            <translation>Versions: %1%2.</translation>
+        </message>
+        <message>
+            <source>版本列表没有取到。</source>
+            <translation>Couldn't fetch the version list.</translation>
+        </message>
+        <message>
+            <source>正在读整合包版本…</source>
+            <translation>Reading modpack versions…</translation>
+        </message>
+        <message>
+            <source>安装参数不合法。</source>
+            <translation>Invalid install arguments.</translation>
+        </message>
+        <message>
+            <source>安装「%1」并启动。</source>
+            <translation>Install "%1" and launch it.</translation>
+        </message>
+        <message>
+            <source>安装由下载队列执行，完成后自动启动。</source>
+            <translation>The download queue runs the install and starts the game when it finishes.</translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation>The install only writes to local folders</translation>
+        </message>
+        <message>
+            <source>用户拒绝了本次安装。</source>
+            <translation>The user denied this install.</translation>
+        </message>
+        <message>
+            <source>安装没有排队。</source>
+            <translation>The install wasn't queued.</translation>
+        </message>
+        <message>
+            <source>已开始安装，完成后自动启动。</source>
+            <translation>Install started; the game launches when it finishes.</translation>
+        </message>
+        <message>
+            <source>安装没有开始。</source>
+            <translation>The install didn't start.</translation>
+        </message>
+        <message>
+            <source>正在排队安装…</source>
+            <translation>Queueing the install…</translation>
+        </message>
+        <message>
+            <source>本次启动游戏操作已取消。</source>
+            <translation>Launch-game action canceled.</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentProviderAdapters</name>
         <message>
             <source>Base URL 不能为空。</source>
@@ -4184,6 +4355,14 @@ Location: %4
         <message>
             <source>查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。</source>
             <translation>Lists mods, checks compatibility and dependencies, enables/disables or backs up mods, and repairs files from platform records.</translation>
+        </message>
+        <message>
+            <source>启动游戏</source>
+            <translation>Launch game</translation>
+        </message>
+        <message>
+            <source>查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。</source>
+            <translation>Finds, installs, and launches instances: starts an existing one directly, or confirms step by step to install a new one.</translation>
         </message>
     </context>
     <context>

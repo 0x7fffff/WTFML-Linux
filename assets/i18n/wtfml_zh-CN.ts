@@ -3341,6 +3341,177 @@
         </message>
     </context>
     <context>
+        <name>AgentPlayToolEngine</name>
+        <message>
+            <source>查看实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看游戏版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看加载器版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索整合包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看整合包版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装并启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动游戏宿主未接入。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个实例%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>，只列出前 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 instanceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已启动「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在启动「%1」…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可用版本 %1 个%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（已截断）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本清单没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读版本清单…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 minecraftVersion 或 loader。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个加载器版本%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>加载器版本没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读加载器版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 query。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有搜到整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜到 %1 个整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在搜索整合包…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺 source 或 projectId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个版本%2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本列表没有取到。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在读整合包版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装参数不合法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装「%1」并启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装由下载队列执行，完成后自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>用户拒绝了本次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装没有排队。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始安装，完成后自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在排队安装…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本次启动游戏操作已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentProviderAdapters</name>
         <message>
             <source>Base URL 不能为空。</source>
@@ -4151,6 +4322,14 @@
         </message>
         <message>
             <source>查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动游戏</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

@@ -142,6 +142,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentTestLaunch.hpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayHost.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentRepairHost.hpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.hpp
