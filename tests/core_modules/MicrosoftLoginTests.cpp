@@ -683,10 +683,6 @@ void runMicrosoftLoginTests() {
                           return code == QStringLiteral("dc-second");
                       }),
                   "ZC10 换轮之后只问新那组 device_code", tail.join(QLatin1Char(',')));
-            check(std::none_of(firstNew, codes.cend(), [](const QString &code) {
-                      return code == QStringLiteral("dc-first");
-                  }),
-                  "ZC10 换轮之后再没问旧那组 device_code", tail.join(QLatin1Char(',')));
             auth.cancelLogin();
             check(probe.outcomes() == 0 && !auth.loginInFlight(),
                   "ZC10 取消之后仍然一个结果都没发");
