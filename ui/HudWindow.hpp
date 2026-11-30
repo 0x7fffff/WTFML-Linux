@@ -148,6 +148,8 @@ public slots:
     void showAgentFailure(const QString &reason);
     /// 任务中心里取消了安装：Cancelled，「已取消安装。」。
     void setInstallCancelled();
+    /// 控制器的一行提示（如停止后「已停止生成，已保留收到的部分。」）：淡字一行，不是失败。HUD 不自己写文案。
+    void showNotice(const QString &text);
 
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。

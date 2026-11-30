@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -61,6 +62,17 @@ protected:
 private:
     bool m_user = false;
 };
+
+/// 淡字挂应用样式表的 `wtfmlTextRole=secondary`，绘制时按当前主题取色。只写调色板留不住：真窗口样张里
+/// 工具行画成了正文色。最可能的来路是换主题时 Theme::repolishWidgets 对每个控件 polish，QStyleSheetStyle
+/// 先把第一次 polish 时存下的调色板还原回去，而这几行第一次 polish 早于 restyle() 着色。
+void markSecondary(QLabel *label, bool on) {
+    const QByteArray role = Theme::textRolePropertyName().toUtf8();
+    if (label->property(role.constData()).isValid() == on) return;
+    label->setProperty(role.constData(), on ? QVariant(Theme::secondaryTextRoleValue()) : QVariant());
+    label->style()->unpolish(label);  // 属性变了要重算样式表
+    label->style()->polish(label);
+}
 
 /// 收尾行：Failed 垫一层淡危险色，Cancelled 不垫。
 class EndRow final : public QWidget {
@@ -175,10 +187,16 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     m_scroll->hide();
     layout->addWidget(m_scroll);
 
-    // 新内容到了（内容变高）就滚到底。
+    // 和智能体页一个规矩（AgentPage::atBottom）：原本停在底部（差 8 px 以内）才跟着新内容走，往上翻过就不拽回去。
     QScrollBar *bar = m_scroll->verticalScrollBar();
-    connect(bar, &QScrollBar::rangeChanged, bar, [bar](int, int max) { bar->setValue(max); });
+    connect(bar, &QScrollBar::rangeChanged, bar, [this, bar](int, int max) {
+        if (m_stickToBottom) bar->setValue(max);
+    });
+    connect(bar, &QScrollBar::valueChanged, this, [this, bar](int value) {
+        m_stickToBottom = bar->maximum() <= 0 || value >= bar->maximum() - 8;
+    });
 
+    for (QLabel *label : {m_progressPercent, m_progressStep, m_toolLine, m_endText}) markSecondary(label, true);
     Theme::follow(this, [this]() { restyle(); });
     restyle();
 }
@@ -232,6 +250,8 @@ void HudConversation::beginTurn() {
     if (hudAgentSegmentOver(m_state)) clearSegment();
     m_stopRequested = false;
     m_modelError.clear();
+    m_stickToBottom = true;  // 用户刚说了一句：回到底部看回话
+    m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
     if (m_state != HudAgentState::Confirming) setState(HudAgentState::Thinking);
 }
 
@@ -399,6 +419,7 @@ void HudConversation::setLaunchResult(bool started, const QString &reason) {
 void HudConversation::showEnd(const QString &text, bool failure) {
     static_cast<EndRow *>(m_endRow)->failure = failure;
     m_endText->setText(text);
+    markSecondary(m_endText, !failure);  // 失败那行用危险色（restyle 里写调色板）
     m_endExpand->setVisible(failure);
     m_endRow->show();
     restyle();
@@ -419,6 +440,11 @@ void HudConversation::setInstallCancelled() {
     m_progressKind = Progress::None;
     showEnd(tr("已取消安装。"), false);
     setState(HudAgentState::Cancelled);
+    touched();
+}
+
+void HudConversation::showNotice(const QString &text) {
+    showEnd(text, false);
     touched();
 }
 

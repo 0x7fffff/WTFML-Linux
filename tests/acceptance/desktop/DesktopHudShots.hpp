@@ -7,7 +7,8 @@
 // 之后换真主窗口拍 B3 那几张：标题栏「切换到 HUD」、设置页「启动时打开」那一行、HUD 默认位置整屏、
 // 托盘右键菜单整屏（整屏那两张在 HUD 后面垫一块铺满可用区的纯色窗，不拍到桌面上别的东西，任务栏照常露着）。
 // 对话态（#447 A3）另起一个 HudWindow、垫一整块暗色桌面底拍：Thinking（流式 + 停止）/ 工具状态行 / Asking /
-// Confirming（另一张浅色底）/ Installing 排队中、百分比 / Failed / Cancelled / 长对话封顶滚动。对话是演示数据。
+// Confirming（另一张浅色底）/ Installing 排队中、百分比 / Failed / Cancelled / 停止后的淡字提示 / 长对话封顶滚动 /
+// 往上翻过再来新内容（翻前、来后各一张，位置不动）。对话是演示数据。
 // 实例行、登录码是写进界面的演示数据。开发工具，不进启动器。
 #include "HudConversation.hpp"
 #include "HudWindow.hpp"
@@ -26,6 +27,7 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -210,6 +212,14 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       chat->setInstallProgress(QStringLiteral("All the Mods 10"), QStringLiteral("下载游戏本体"), 12);
                       chat->setInstallCancelled(); }},
         {500, [=]() { shotOf(chat, QStringLiteral("a3-cancelled"));
+                      // 停止：照 AgentController::onStop 的顺序，先收流、再给控制器那句提示。
+                      ask(QStringLiteral("u3s"), QStringLiteral("再推荐一个轻量些的"));
+                      say(QStringLiteral("a3s"), false,
+                          QStringLiteral("轻量一些的可以看看 **Create: Astral**，模组约 200 个，"), true);
+                      chat->conversation()->markStopRequested();
+                      chat->setAgentStreaming(false);
+                      chat->showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。")); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-stop-notice"));
                       ask(QStringLiteral("u4"), QStringLiteral("帮我比较几个科技整合包"));
                       const QStringList packs{QStringLiteral("机械动力：飞升之上"), QStringLiteral("All the Mods 10"),
                                               QStringLiteral("格雷科技：新视野"), QStringLiteral("Enigmatica 9"),
@@ -228,7 +238,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       say(QStringLiteral("u7"), true, QStringLiteral("好，装它"));
                       say(QStringLiteral("a7"), false, QStringLiteral("好的，正在准备安装。"));
                       chat->setAgentStreaming(false); }},
-        {700, [=]() { shotOf(chat, QStringLiteral("a3-long")); chat->hide(); desk->hide();
+        {700, [=]() { shotOf(chat, QStringLiteral("a3-long"));
+                      chat->conversation()->scrollArea()->verticalScrollBar()->setValue(0); }},
+        {400, [=]() { shotOf(chat, QStringLiteral("a3-scrolled-up"));
+                      say(QStringLiteral("a8"), false,
+                          QStringLiteral("补充一句：飞升之上首次进入世界较慢，约需一两分钟，属正常现象。")); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-scrolled-new")); chat->hide(); desk->hide();
                       reset(true); hud->show(); hud->raise(); hud->activateWindow();
                       hud->showLaunchFailure(QCoreApplication::translate("MainWindow", "版本不完整")); }},
         // 失败行要 6 秒才自己收，放最后拍，免得混进别的样张。

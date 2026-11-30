@@ -325,6 +325,11 @@ bool AgentApprovalCard::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void AgentApprovalCard::paintEvent(QPaintEvent *) {
+    // HUD 的「安装并启动」是一步确认、不是风险提示：用和工具卡同一档的中性抬升面，不垫警示暖色。
+    if (isPlayMode()) {
+        paintAgentSoftPanel(this, 12);
+        return;
+    }
     QColor tint = Theme::tokens().warnSoft;
     // 浅色的 warnSoft 是棕色，透明度给高了整张卡发重（#136 批 4）；两档都约为 token 原透明度的 1.6 倍。
     tint.setAlpha(Theme::isDark() ? 60 : 48);

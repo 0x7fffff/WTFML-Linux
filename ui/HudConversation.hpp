@@ -54,6 +54,8 @@ public:
     void setFailed(const QString &reason);
     /// 任务中心里取消了安装：Cancelled，「已取消安装。」。
     void setInstallCancelled();
+    /// 控制器给的一行提示（停止后「已停止生成，已保留收到的部分。」）：和「已取消安装。」同款淡字，不改状态。
+    void showNotice(const QString &text);
     /// 回答确认卡（卡上的按钮、Confirming 时的 Esc / 停止都走这里）。
     void answerApproval(bool approved);
     /// ▷ 位的「停止」被点了：模型这一轮停下后算 Cancelled。
@@ -107,5 +109,6 @@ private:
     QString m_progressName;
     bool m_streaming = false;
     bool m_stopRequested = false;
+    bool m_stickToBottom = true;  ///< 停在底部（差 8 px 以内）才跟着新内容滚
     QString m_modelError;
 };

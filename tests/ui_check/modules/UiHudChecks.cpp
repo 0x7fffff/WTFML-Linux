@@ -74,13 +74,31 @@ void placeDefault(HudWindow &hud) {
     hud.setAnchor(QPoint(a.center().x(), a.top() + a.height() / 3 + HudWindow::kHeight));
 }
 
+/// 实际画出来的字色：只画控件本身（不铺底）到透明图上，取最不透明的那个像素（抗锯齿边上半透明，笔画中间才是原色）。
+QColor inkOf(QWidget *w) {
+    QImage canvas(w->size(), QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    w->render(&canvas, QPoint(), QRegion(), QWidget::DrawChildren);
+    const QImage img = canvas.convertToFormat(QImage::Format_ARGB32);
+    QRgb best = 0;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            if (qAlpha(img.pixel(x, y)) > qAlpha(best)) best = img.pixel(x, y);
+    return QColor::fromRgba(best);
+}
+
+bool sameColor(const QColor &a, const QColor &b) {
+    return qAbs(a.red() - b.red()) <= 16 && qAbs(a.green() - b.green()) <= 16 && qAbs(a.blue() - b.blue()) <= 16;
+}
+
+QString rgbText(const QColor &c) { return QStringLiteral("(%1,%2,%3)").arg(c.red()).arg(c.green()).arg(c.blue()); }
+
 QString rectText(const QRect &r) {
     return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
 }
 }  // namespace
 
 int UiHudChecks(QApplication &app) {
-    Q_UNUSED(app);
     // ---- 外框：窗口就是一条输入条，宽高恒定、置顶、不占任务栏按钮（§12.1 托盘） ----
     {
         HudWindow hud;
@@ -614,8 +632,17 @@ int UiHudChecks(QApplication &app) {
         check(stops == 1 && launches == 0, "Thinking：点「停止」发 stopRequested、不启动",
               QStringLiteral("stops=%1 launches=%2").arg(stops).arg(launches));
         hud.setAgentStreaming(false);
+        // 照 AgentController::onStop：先收流，再给控制器那句提示（HUD 不自己写）。
+        const QString stopNotice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
+        hud.showNotice(stopNotice);
         pump();
         check(hud.agentState() == State::Cancelled && !conv->toolLine()->isVisible(), "停止后流结束：Cancelled，工具行收起");
+        {
+            auto *noticeExpand = conv->findChild<QPushButton *>(QStringLiteral("hudEndExpand"));
+            check(conv->endLine()->isVisible() && conv->endLine()->text() == stopNotice && noticeExpand != nullptr &&
+                      !noticeExpand->isVisible(),
+                  "停止后：一行控制器给的提示，不带按钮、不是失败", conv->endLine()->text());
+        }
         check(play->toolTip() == launchTip, "Cancelled：▷ 换回启动", play->toolTip());
         play->click();
         check(launches == 1, "非 Thinking：▷ 照旧启动");
@@ -664,6 +691,13 @@ int UiHudChecks(QApplication &app) {
         pump();
         AgentApprovalCard *card = conv->approvalCard();
         check(hud.agentState() == State::Confirming && card->isVisible() && card->isPlayMode(), "Confirming：确认卡出现");
+        {
+            const QImage face = card->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            const QColor c = QColor::fromRgba(face.pixel(4, face.height() / 2));
+            check(qAlpha(face.pixel(4, face.height() / 2)) > 0 && qAbs(c.red() - c.blue()) <= 4 &&
+                      qAbs(c.red() - c.green()) <= 4,
+                  "play 卡：中性抬升面，不垫警示暖色", rgbText(c));
+        }
         check(play->toolTip() == stopTip, "Confirming：▷ 是「停止」");
         {
             QScrollBar *fits = conv->scrollArea()->verticalScrollBar();
@@ -793,10 +827,23 @@ int UiHudChecks(QApplication &app) {
               "长对话：浮层高度封顶 420", QString::number(panel->height()));
         check(bar->maximum() > 0 && bar->value() == bar->maximum(), "长对话：滚动区可滚、停在最底",
               QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+        // 跟到底的规矩同智能体页：往上翻过就不拽回去；离底 8 px 以内照样跟；自己提交一句回到底部。
         bar->setValue(0);
         hud.showAgentMessage(msg(QStringLiteral("long-tail"), false, QStringLiteral("新的一段")));
         pump();
-        check(bar->value() == bar->maximum(), "新内容到了滚到底", QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+        check(bar->value() == 0 && bar->maximum() > 0, "往上翻过：新内容到了位置不动",
+              QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+        bar->setValue(bar->maximum() - 6);
+        hud.showAgentMessage(msg(QStringLiteral("long-tail2"), false, QStringLiteral("又一段：离底不到 8 px 时照样跟到底。")));
+        pump();
+        check(bar->value() == bar->maximum(), "离底 8 px 以内：新内容到了跟到底",
+              QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
+        bar->setValue(0);
+        submit(QStringLiteral("再说说"));
+        hud.showAgentMessage(msg(QStringLiteral("long-u"), true, QStringLiteral("再说说")));
+        pump();
+        check(bar->value() == bar->maximum() && bar->maximum() > 0, "提交一句：滚到底",
+              QStringLiteral("%1/%2").arg(bar->value()).arg(bar->maximum()));
     }
 
     // ---- 确认卡两个可选字段；智能体页那张（不带 play、不带字段）外观行为不变 ----
@@ -819,6 +866,12 @@ int UiHudChecks(QApplication &app) {
         const QString genericTitle = AgentApprovalCard::tr("需要确认：%1").arg(QStringLiteral("写入文件"));
         check(!card.isPlayMode() && title->text() == genericTitle, "智能体页卡：标题照旧「需要确认：…」", title->text());
         check(!target->isHidden() && rows->isHidden(), "智能体页卡：目标行在、没有 play 行");
+        {
+            card.resize(360, card.sizeHint().height());
+            const QImage face = card.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            const QColor c = QColor::fromRgba(face.pixel(4, face.height() / 2));
+            check(c.red() > c.blue() + 20, "智能体页卡：仍垫警示暖色", rgbText(c));
+        }
         check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝"),
               "智能体页卡：默认字「允许本次」「拒绝」");
         check(deny->isDefault() && !allow->property("wtfmlButtonKind").isValid(), "智能体页卡：拒绝是默认钮、允许不挂按钮档");
@@ -836,6 +889,79 @@ int UiHudChecks(QApplication &app) {
         check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝") &&
                   deny->isDefault() && rows->isHidden() && !target->isHidden() && title->text() == genericTitle,
               "play 卡之后再来通用请求：恢复原样");
+    }
+
+    // ---- 浮层里几行淡字实际画成次要字色：要挂上应用样式表才量得出（产品里一直挂着）。放最后，免得影响上面各块 ----
+    {
+        // 照截图工具的顺序：HUD 先建好，之后换过几次主题才露面（暮色雪山 → 冰川碧湖 → 暮色雪山）。
+        app.setStyle(Theme::createStyle());
+        const auto applyPreset = [&app](const QString &id) {
+            Theme::setSpec(Theme::presetSpec(id));
+            Theme::apply(app);
+        };
+        applyPreset(QStringLiteral("dark"));
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        pump();
+        applyPreset(QStringLiteral("emerald"));
+        pump();
+        applyPreset(QStringLiteral("dark"));
+        pump();
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        const Theme::Tokens t = Theme::tokens();
+        const auto inkCheck = [&](QWidget *w, const QColor &want, const QColor &notWant, const QString &what) {
+            const QColor ink = w != nullptr ? inkOf(w) : QColor();
+            check(w != nullptr && sameColor(ink, want) && !sameColor(ink, notWant), what,
+                  rgbText(ink) + QStringLiteral(" 应为 ") + rgbText(want));
+        };
+        conv->beginTurn();
+        hud.setAgentStreaming(true);
+        AgentView::Message user;
+        user.id = QStringLiteral("u");
+        user.user = true;
+        user.content = QStringLiteral("装一个整合包");
+        hud.showAgentMessage(user);
+        hud.showToolStatus(QStringLiteral("搜索整合包"));
+        pump();
+        inkCheck(conv->toolLine(), t.secondary, t.text, QStringLiteral("工具状态行画成次要字色（不是正文色）"));
+        inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudUserLine")), t.text, t.secondary, QStringLiteral("对话正文仍是正文色"));
+        conv->markStopRequested();
+        hud.setAgentStreaming(false);
+        hud.showNotice(QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。"));
+        pump();
+        inkCheck(conv->endLine(), t.secondary, t.text, QStringLiteral("停止后的提示画成次要字色"));
+        conv->beginTurn();
+        hud.setInstallProgress(QStringLiteral("A"), QStringLiteral("下载模组 (37/212)"), 42);
+        pump();
+        inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep")), t.secondary, t.text,
+                 QStringLiteral("进度副行画成次要字色"));
+        inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent")), t.secondary, t.text,
+                 QStringLiteral("进度百分比画成次要字色"));
+        inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressTitle")), t.text, t.secondary,
+                 QStringLiteral("进度标题是正文色"));
+        // 淡字靠样式表的次要字规则取色：只写调色板时，真窗口样张里工具行画成了正文色。
+        const QByteArray role = Theme::textRolePropertyName().toUtf8();
+        const auto secondaryRole = [&](QWidget *w) {
+            return w != nullptr && w->property(role.constData()).toString() == Theme::secondaryTextRoleValue();
+        };
+        check(secondaryRole(conv->toolLine()) && secondaryRole(conv->endLine()) &&
+                  secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep"))) &&
+                  secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent"))),
+              "工具行、提示行、进度副行与百分比挂次要字角色");
+        hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
+        pump();
+        check(!secondaryRole(conv->endLine()), "失败那行摘掉次要字角色");
+        inkCheck(conv->endLine(), Theme::textTone(t.dangerInk, t.danger), t.secondary, QStringLiteral("失败那行画成危险色"));
+        conv->beginTurn();
+        hud.setInstallProgress(QStringLiteral("A"), QString(), 5);
+        hud.setInstallCancelled();
+        pump();
+        check(secondaryRole(conv->endLine()), "失败之后再来「已取消安装。」：换回次要字角色");
+        inkCheck(conv->endLine(), t.secondary, t.text, QStringLiteral("「已取消安装。」画成次要字色"));
     }
 
     return 0;

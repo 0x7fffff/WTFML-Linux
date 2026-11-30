@@ -920,6 +920,8 @@ void HudWindow::showAgentFailure(const QString &reason) { m_conv->setFailed(reas
 
 void HudWindow::setInstallCancelled() { m_conv->setInstallCancelled(); }
 
+void HudWindow::showNotice(const QString &text) { m_conv->showNotice(text); }
+
 void HudWindow::showAnimated() {
     show();
     raise();
