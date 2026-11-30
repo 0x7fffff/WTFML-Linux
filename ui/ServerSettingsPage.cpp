@@ -664,6 +664,35 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
 
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsOverview"));
+        // 和实例设置的概览头两排同构：左标题、右控件。
+        auto *nameRow = new QHBoxLayout;
+        nameRow->addWidget(new QLabel(tr("名称")));
+        nameRow->addStretch(1);
+        m_overviewNameEdit = new QLineEdit;
+        m_overviewNameEdit->setObjectName(QStringLiteral("serverOverviewName"));
+        m_overviewNameEdit->setFixedWidth(260);
+        nameRow->addWidget(m_overviewNameEdit);
+        layout->addLayout(nameRow);
+        auto *iconRow = new QHBoxLayout;
+        iconRow->addWidget(new QLabel(tr("图标")));
+        iconRow->addStretch(1);
+        m_overviewIcon = new QLabel;
+        m_overviewIcon->setObjectName(QStringLiteral("serverOverviewIcon"));
+        m_overviewIcon->setFixedSize(40, 40);
+        m_overviewIcon->setAlignment(Qt::AlignCenter);
+        m_overviewIcon->setScaledContents(true);
+        iconRow->addWidget(m_overviewIcon, 0, Qt::AlignVCenter);
+        m_overviewIconButton = new QPushButton(tr("更改图标"));
+        m_overviewIconButton->setObjectName(QStringLiteral("serverOverviewChangeIcon"));
+        Theme::markButton(m_overviewIconButton, Theme::ButtonKind::Neutral);
+        connect(m_overviewIconButton, &QPushButton::clicked, this,
+                &ServerSettingsPage::serverIconChangeRequested);
+        iconRow->addWidget(m_overviewIconButton, 0, Qt::AlignVCenter);
+        layout->addLayout(iconRow);
+        connect(m_overviewNameEdit, &QLineEdit::editingFinished, this, [this] {
+            if (m_overviewNameEdit != nullptr && !m_overviewNameEdit->text().trimmed().isEmpty())
+                emit serverNameChanged(m_overviewNameEdit->text().trimmed());
+        });
         m_overviewFacts = new QFormLayout;
         m_overviewFacts->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         m_overviewFacts->setVerticalSpacing(12);
@@ -835,6 +864,14 @@ void ServerSettingsPage::setServerIdentity(const QString &name, const QPixmap &i
     if (m_headerMeta != nullptr) {
         m_headerMeta->setText(meta);
         m_headerMeta->setVisible(!meta.isEmpty());
+    }
+    if (m_overviewIcon != nullptr) {
+        m_overviewIcon->setPixmap(icon);
+        m_overviewIcon->setVisible(!icon.isNull());
+    }
+    if (m_overviewNameEdit != nullptr) {
+        const QSignalBlocker blocker(m_overviewNameEdit);
+        m_overviewNameEdit->setText(name);
     }
 }
 
@@ -1045,6 +1082,8 @@ void ServerSettingsPage::setEditable(bool editable, const QString &reason) {
         // 用户多半正是要来抄一行配置出去。
         m_rawEdit->setReadOnly(!editable);
     }
+    if (m_overviewNameEdit != nullptr) m_overviewNameEdit->setEnabled(editable);
+    if (m_overviewIconButton != nullptr) m_overviewIconButton->setEnabled(editable);
     if (m_backupNowButton != nullptr) {
         m_backupNowButton->setEnabled(editable);
     }

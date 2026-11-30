@@ -260,12 +260,16 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     m_base = state;
     auto *overview = new QWidget(m_pages);
     auto *layout = new QVBoxLayout(overview);
-    layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "名称"), overview));
+    // 和实例设置概览的头两排同构：左标题、右控件。
+    auto *nameRow = new QHBoxLayout;
+    nameRow->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "名称"), overview));
+    nameRow->addStretch(1);
     m_name = new QLineEdit(state.value("name").toString(), overview);
     m_name->setObjectName("presetEditorName");
     InputSizing::shortValue(m_name, InputSizing::kNameChars, InputSizing::Script::Han);
-    layout->addWidget(m_name);
-    // 和实例设置那一行同构：左边「图标」标题，右边预览 + 更改按钮。
+    m_name->setFixedWidth(260);
+    nameRow->addWidget(m_name);
+    layout->addLayout(nameRow);
     auto *iconRow = new QHBoxLayout;
     iconRow->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "图标"), overview));
     iconRow->addStretch(1);

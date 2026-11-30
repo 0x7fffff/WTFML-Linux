@@ -21,8 +21,8 @@
         <file alias="scenes/dark.jpg">scenes/dark.jpg</file>
         <file alias="scenes/emerald.jpg">scenes/emerald.jpg</file>
         <file alias="scenes/ocean.jpg">scenes/ocean.jpg</file>
-        <file alias="fonts/LXGWWenKai-Regular.ttf">fonts/LXGWWenKai-Regular.ttf</file>
-        <file alias="fonts/LXGWWenKai-Light.ttf">fonts/LXGWWenKai-Light.ttf</file>
+        <file alias="fonts/LXGWWenKai-Regular.ttf" compression-algorithm="zlib" compress="9" threshold="0">fonts/LXGWWenKai-Regular.ttf</file>
+        <file alias="fonts/LXGWWenKai-Light.ttf" compression-algorithm="zlib" compress="9" threshold="0">fonts/LXGWWenKai-Light.ttf</file>
         <file alias="fonts/DancingScript-Regular.ttf">fonts/DancingScript-Regular.ttf</file>
         <file alias="skins/default.png">skins/default.png</file>
         <file alias="app/wtfml-256.png">app/wtfml-256.png</file>

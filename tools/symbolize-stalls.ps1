@@ -27,10 +27,14 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProbeJson,
     [string]$Exe = '',
-    [string]$Addr2Line = 'D:/Qt/Qt/Tools/mingw1310_64/bin/addr2line.exe'
+    # 空 = 按本机布局现探（tools/qt-layout.ps1）。
+    [string]$Addr2Line = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
+if (-not $Addr2Line) { $Addr2Line = (Get-WtfmlQtLayout).Addr2Line }
 
 $repo = Split-Path $PSScriptRoot -Parent
 function Resolve-RepoPath([string]$Path) {

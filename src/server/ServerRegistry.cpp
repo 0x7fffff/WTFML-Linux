@@ -198,6 +198,9 @@ Entry describe(const QString &serverId, QString *problemOut) {
         return entry;
     }
 
+    const QString customIcon = QDir(entry.dirPath).filePath(QStringLiteral("icon.png"));
+    if (QFileInfo::exists(customIcon)) entry.iconPath = customIcon;
+
     QStringList notes;
 
     // 1) 我们记的那一份（用户挑的档、版本、Java…）。

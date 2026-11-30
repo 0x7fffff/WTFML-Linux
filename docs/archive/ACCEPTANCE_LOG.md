@@ -375,3 +375,11 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-30｜修正综合预设类别、实例选择排序和筛选，优先读取模组 JAR 图标｜`wtfml.preset-install` 通过，覆盖详情页眉、收藏与启动排序、模组与数据包兼容筛选、占位图和分批换图、从文件添加文案｜分类筛选按类别键匹配，列表预读详情时延后创建概览编辑器。
 
 2026-11-30｜补齐预设模组的 CurseForge 识别与名称缓存，调整实例选择搜索框｜`wtfml.preset-install`、`wtfml.popups`、`wtfml.popups-scale` 通过，覆盖查询中状态、指纹命中、未匹配状态及不保存即重开时读回名称｜平台使用本机模拟接口，搜索框高度在默认和缩放环境均通过。
+2026-11-30｜修正 CMakePresets 与脚本里写错的 Qt/MinGW 路径｜三套 preset（dev-debug / release / verification）各自独立配置成功，`dev-build.ps1` 在 Makefile 丢失时能自动重新配置并构建通过（13.6 s 增量），`check-doc-links`/`check-repo-layout`/`check-i18n`/`check-agent-release` 与 runner 套件 PASS｜原来的路径是 `D:/Qt/Qt/...`（多一层），本机实际是 `D:/Qt/...`，所以 `cmake --preset` 直接失败；顺带修 `dev-build.ps1` 只判 CMakeCache.txt 的问题（构建被中断后目录里只剩缓存、没有 Makefile，脚本会跳过配置然后 make 报错）。docs/archive 里的历史命令行按规矩不改。
+
+2026-11-30｜复测静态 EXE 去符号发布副本｜相对已有发布副本体积变化 0 字节，相对未去符号构建减少 37.15%；原件哈希及导入 DLL 清单复核一致，原件与试验副本均通过 Windows 隔离启动且主窗口截图一致｜已有发布副本源自同一构建原件。
+
+2026-11-30｜无损压缩两套内嵌文楷资源｜相对已有发布副本减少 1,478,144 字节，Windows 隔离启动通过，主窗口截图一致｜保留原始 TTF 和两套字重。
+
+2026-11-30｜试验只读整合包更新预览｜从实例菜单进入预览的主窗口验收未通过，已回退功能及测试改动｜实验版 EXE 已移出发布副本目录。
+2026-11-30｜Qt 布局改为脚本现探，两台开发机的 `D:/Qt` 与 `D:/Qt/Qt` 都能从零配置｜`tools/qt-layout.ps1` 统一探测（`WTFML_QT_ROOT` 优先，其次 `D:/Qt`、`D:/Qt/Qt`）；`test.ps1` / `dev-build.ps1` 新建构建目录时显式传 `-DCMAKE_CXX_COMPILER` / `-DCMAKE_PREFIX_PATH`，`dev-run` / `i18n-update` / `perf-build` / `perf-startup` / `symbolize-stalls` / `defocus-glass` / `network_diag` 共用同一函数。两种布局各删一个构建目录重配：`wtfml.test-runner` 等 4 项通过（43 s / 41 s）；`dev-build.ps1` 从零构建产品成功（205.7 s）；`network_diag/build.ps1` 配置并构建成功；`dev-run.ps1` 两种布局的 PATH 与 `QT_PLUGIN_PATH` 正确；仓库四项检查 PASS｜第二套布局用指向本机 Qt 的目录联接 + `WTFML_QT_ROOT` 模拟（本机没有 `D:/Qt/Qt`），B 布局真机未实测。

@@ -492,8 +492,10 @@ MainWindow::MainWindow(QWidget *parent)
                 return priorities;
             }},
         this);
-    m_presetController->setEditorPrompt([this](const QString &title, const QString &text, const QStringList &buttons) {
-        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons, buttons.size()-1, buttons.size()-1);
+    m_presetController->setEditorPrompt([this](const QString &title, const QString &text,
+                                                const QStringList &buttons, int destructiveIndex) {
+        return InlineMessage::ask(m_ui->overlay(), MessageKind::Question, title, text, buttons,
+                                  buttons.size() - 1, destructiveIndex);
     });
     m_ui->navigationGuard = [this] { return !m_presetController || m_presetController->leaveEditor(); };
     // 模组兼容检查里 CurseForge 那一侧要用同一个 key（设置里填过才算可用）。

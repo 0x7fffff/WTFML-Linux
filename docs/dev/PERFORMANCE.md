@@ -42,8 +42,8 @@
 | 项 | 值 |
 | --- | --- |
 | 机器 | Intel Core Ultra 9 275HX / 31.4 GB / Windows 11 家庭版 中文版 26200 |
-| 编译器 | MinGW 13.1.0（`D:/Qt/Qt/Tools/mingw1310_64`）；静态发布用 `C:/mingw64`（GCC 15.2） |
-| Qt | 6.10.1（`D:/Qt/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1/install` |
+| 编译器 | MinGW 13.1.0（`D:/Qt/Tools/mingw1310_64`）；静态发布用 `C:/mingw64`（GCC 15.2） |
+| Qt | 6.10.1（`D:/Qt/6.10.1/mingw_64`）；静态版 `D:/Qt/static-6.10.1/install` |
 | 构建 | MinGW Makefiles / `CMAKE_BUILD_TYPE=Release` / 并行 8（各节另注） |
 | 提交 | 2026-10-25 的首批数字在 `1473e52` + 未提交工作区（`tools/perf-*.ps1`、`src/perf/`、`CMakeLists.txt` 的探针开关）上量；之后每节自注日期与构建 |
 
@@ -366,8 +366,8 @@ CI 在那天没有真正跑过，所以分片/缓存耗时没有可测对象，�
 验证工程是 `-O0`，量不了产品的手感，所以有一份只用于测量的产品构建 `-DWTFML_PERF_PROBE=ON`（默认 OFF，和 `WTFML_DIAG_DOWNLOAD` 同一模式）：
 
 ```powershell
-$Compiler = 'D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe'   # tools/perf-build.ps1 的默认值
-$QtPrefix = 'D:/Qt/Qt/6.10.1/mingw_64'
+$Compiler = 'D:/Qt/Tools/mingw1310_64/bin/g++.exe'   # tools/perf-build.ps1 的默认值
+$QtPrefix = 'D:/Qt/6.10.1/mingw_64'
 cmake -S . -B build/perf-probe -G "MinGW Makefiles" `
     '-DCMAKE_BUILD_TYPE=Release' `
     "-DCMAKE_CXX_COMPILER=$Compiler" `
@@ -635,8 +635,8 @@ B 比 A 多做了一件事：纹饰页那十二个下拉框改成一个框一次
 ```powershell
 cmake -S . -B build/perf-download -G "MinGW Makefiles" `
   -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_CXX_COMPILER=D:/Qt/Qt/Tools/mingw1310_64/bin/g++.exe `
-  -DCMAKE_PREFIX_PATH=D:/Qt/Qt/6.10.1/mingw_64 `
+  -DCMAKE_CXX_COMPILER=D:/Qt/Tools/mingw1310_64/bin/g++.exe `
+  -DCMAKE_PREFIX_PATH=D:/Qt/6.10.1/mingw_64 `
   -DWTFML_BUILD_TESTS=OFF -DWTFML_PERF_DOWNLOAD=ON
 cmake --build build/perf-download --target WTFMLPerfDownload -j 8
 pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一部分

@@ -40,9 +40,9 @@ if (-not (Test-Path -LiteralPath $exe)) {
     throw "找不到 exe：$exe`n先跑 ./tools/dev-build.ps1 编出来，再回来运行。"
 }
 
-# ---- Qt / MinGW 路径：优先读构建缓存，缓存里一般只有 Qt6Core_DIR ----
-$defaultQt = 'D:/Qt/Qt/6.10.1/mingw_64'
-$defaultMinGw = 'D:/Qt/Qt/Tools/mingw1310_64/bin'
+# ---- Qt / MinGW 路径：优先读构建缓存，缓存里一般只有 Qt6Core_DIR；缺的现探本机布局 ----
+# 探测规则只在 tools/qt-layout.ps1 里（两台开发机的布局不同：D:/Qt 与 D:/Qt/Qt）。
+. (Join-Path $PSScriptRoot 'qt-layout.ps1')
 $cachePath = Join-Path $build 'CMakeCache.txt'
 if (-not $QtPrefix -or -not $MinGwBin) {
     $cache = @{}
@@ -54,10 +54,15 @@ if (-not $QtPrefix -or -not $MinGwBin) {
     if (-not $QtPrefix) {
         $QtPrefix = if ($cache['CMAKE_PREFIX_PATH']) { ($cache['CMAKE_PREFIX_PATH'] -split ';')[0] }
             elseif ($cache['Qt6Core_DIR']) { [IO.Path]::GetFullPath((Join-Path $cache['Qt6Core_DIR'] '../../..')) }
-            else { $defaultQt }
+            else { '' }
     }
     if (-not $MinGwBin) {
-        $MinGwBin = if ($cache['CMAKE_CXX_COMPILER']) { Split-Path -Parent $cache['CMAKE_CXX_COMPILER'] } else { $defaultMinGw }
+        $MinGwBin = if ($cache['CMAKE_CXX_COMPILER']) { Split-Path -Parent $cache['CMAKE_CXX_COMPILER'] } else { '' }
+    }
+    if (-not $QtPrefix -or -not $MinGwBin) {
+        $qt = Get-WtfmlQtLayout
+        if (-not $QtPrefix) { $QtPrefix = $qt.QtPrefix }
+        if (-not $MinGwBin) { $MinGwBin = $qt.MinGwBin }
     }
 }
 $qtBin = Join-Path $QtPrefix 'bin'
