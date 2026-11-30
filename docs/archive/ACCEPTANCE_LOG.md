@@ -387,3 +387,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-11-30｜同步 `origin/dev` 至 `f90615a0`，修正主窗口测试的请求时序｜`wtfml.main-window`、`wtfml.window-chrome` 通过，覆盖取消 Fabric API 请求后切换 Quilt，以及模组、整合包在两种双平台回包顺序下的排序和展开状态｜旧 CI 的 Quilt 断言可能计入迟到的 Fabric 请求，本地复跑另发现双平台固定回包延时偶发失效。
 2026-11-30｜实例下载入口支持逐项选择前置并定位模组详情版本组｜`wtfml.core-resources`、`wtfml.main-window`、`wtfml.window-chrome` 通过，开发版 EXE 构建通过｜回归覆盖改名 JAR 识别、默认保留、另下兼容版本、同名跳过和定位回调随列表重建失效；已有 Fabric API 用例偶发失败，整组复跑通过。
+2026-11-30｜修正 NeoForge 安装器映射旁路的参数断言｜wtfml.core-install 通过，481/481 项断言｜Windows CI 46422683682 的 V6c 将旧启动参数整段与新版比较，实际应比较保留的安装目标和镜像参数。
