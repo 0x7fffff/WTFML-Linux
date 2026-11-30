@@ -682,6 +682,12 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_overviewIcon->setAlignment(Qt::AlignCenter);
         m_overviewIcon->setScaledContents(true);
         iconRow->addWidget(m_overviewIcon, 0, Qt::AlignVCenter);
+        m_overviewIconButton = new QPushButton(tr("更改图标"));
+        m_overviewIconButton->setObjectName(QStringLiteral("serverOverviewChangeIcon"));
+        Theme::markButton(m_overviewIconButton, Theme::ButtonKind::Neutral);
+        connect(m_overviewIconButton, &QPushButton::clicked, this,
+                &ServerSettingsPage::serverIconChangeRequested);
+        iconRow->addWidget(m_overviewIconButton, 0, Qt::AlignVCenter);
         layout->addLayout(iconRow);
         connect(m_overviewNameEdit, &QLineEdit::editingFinished, this, [this] {
             if (m_overviewNameEdit != nullptr && !m_overviewNameEdit->text().trimmed().isEmpty())
@@ -1077,6 +1083,7 @@ void ServerSettingsPage::setEditable(bool editable, const QString &reason) {
         m_rawEdit->setReadOnly(!editable);
     }
     if (m_overviewNameEdit != nullptr) m_overviewNameEdit->setEnabled(editable);
+    if (m_overviewIconButton != nullptr) m_overviewIconButton->setEnabled(editable);
     if (m_backupNowButton != nullptr) {
         m_backupNowButton->setEnabled(editable);
     }

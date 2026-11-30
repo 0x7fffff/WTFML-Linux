@@ -304,6 +304,7 @@ signals:
      */
     void edited();
     void serverNameChanged(const QString &name);
+    void serverIconChangeRequested();
     void saveRequested();
     void startRequested();
     void stopRequested();
@@ -373,6 +374,7 @@ private:
     QLabel *m_headerMeta = nullptr;
     QLabel *m_overviewIcon = nullptr;
     QLineEdit *m_overviewNameEdit = nullptr;
+    QPushButton *m_overviewIconButton = nullptr;
     QTreeWidget *m_sectionList = nullptr;
     QStackedWidget *m_stack = nullptr;
     QHash<int, QTreeWidgetItem *> m_sections;

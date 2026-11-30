@@ -196,9 +196,10 @@ void MainWindow::refreshServerList() {
     for (const ServerRegistry::Entry &entry : entries) {
         auto *item = new QTreeWidgetItem(tree);
         item->setData(0, Qt::UserRole, entry.serverId);
-        // 封面按服务端 ID 分配稳定颜色，和类型小图标各自显示。
-        item->setData(0, ListRowDelegate::CoverRole,
-                      QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(entry.serverId), 48)));
+        // 自定义 icon.png 优先；没有才按服务端 ID 分配稳定颜色——和实例封面同一套。
+        QPixmap cover(entry.iconPath);
+        if (cover.isNull()) cover = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(entry.serverId), 48);
+        item->setData(0, ListRowDelegate::CoverRole, QIcon(cover));
         item->setSizeHint(0, rowSize);
         fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId));
         if (entry.serverId == keepId) preferred = item;

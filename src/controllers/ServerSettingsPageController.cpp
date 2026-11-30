@@ -42,6 +42,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTemporaryDir>
@@ -55,10 +56,12 @@
 #include <memory>
 
 namespace {
-QPixmap serverHeaderIcon(const QString &serverId) {
+QPixmap serverHeaderIcon(const QString &serverId, const QString &iconPath) {
     // 和实例页眉同一层：页眉画的是“这个对象自己的封面”，不是加载器小标。
     // 服务端列表 CoverRole 用的也是这一张（`serverRowMark` 那套只给类型列）。
-    return VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(serverId), 48);
+    QPixmap custom(iconPath);
+    return custom.isNull() ? VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(serverId), 48)
+                           : custom;
 }
 }  // namespace
 
@@ -105,6 +108,30 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("服务端名称"),
                                            MainWindow::tr("无法保存服务端名称：%1").arg(problem));
                 refresh();
+                return;
+            }
+            m_owner.refreshServerList();
+            refresh();
+        });
+        connect(m_page, &ServerSettingsPage::serverIconChangeRequested, this, [this] {
+            if (!m_editable || m_serverId.isEmpty()) return;
+            const QString source = QFileDialog::getOpenFileName(
+                m_page, MainWindow::tr("更改服务端图标"), QString(),
+                MainWindow::tr("图片 (*.png *.jpg *.jpeg *.webp)"));
+            if (source.isEmpty()) return;
+            QImage image(source);
+            if (image.isNull()) {
+                InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"),
+                                           MainWindow::tr("无法读取这张图片。"));
+                return;
+            }
+            if (image.width() > 512 || image.height() > 512)
+                image = image.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            const QString target = ServerRegistry::describe(m_serverId).dirPath + QStringLiteral("/icon.png");
+            QSaveFile file(target);
+            if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
+                InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("更改服务端图标"),
+                                           MainWindow::tr("无法写入图标文件。"));
                 return;
             }
             m_owner.refreshServerList();
@@ -306,7 +333,7 @@ void ServerSettingsPageController::refresh() {
     if (!entry.gameVersion.isEmpty()) identity += QStringLiteral(" · Minecraft ") + entry.gameVersion;
     if (!entry.loaderVersion.isEmpty()) identity += QLatin1String(" · ") + entry.loaderVersion;
     page->setServerIdentity(entry.name.isEmpty() ? serverId : entry.name,
-                            serverHeaderIcon(serverId), identity);
+                            serverHeaderIcon(serverId, entry.iconPath), identity);
     using Flavor = ServerInstall::Flavor;
     page->setContentCapabilities(entry.flavor == Flavor::Fabric || entry.flavor == Flavor::Forge ||
         entry.flavor == Flavor::NeoForge || entry.flavor == Flavor::Quilt,
@@ -325,17 +352,12 @@ void ServerSettingsPageController::refresh() {
         const auto *field = ServerPropertiesForm::fieldFor(key);
         return field ? ServerPropertiesForm::valueOf(properties, *field) : properties.value(key);
     };
-    const QString notSet = MainWindow::tr("未设置");
     QList<QPair<QString, QString>> facts{
         {MainWindow::tr("服务端类型"), ServerInstall::flavorName(entry.flavor)},
-        {MainWindow::tr("Minecraft 版本"), entry.gameVersion.isEmpty() ? notSet : entry.gameVersion},
         {MainWindow::tr("启动世界"), m_owner.serverWorldName(serverId)},
         {MainWindow::tr("最大玩家数"), property(QStringLiteral("max-players"))},
-        {MainWindow::tr("服务器简介"), property(QStringLiteral("motd"))},
         {MainWindow::tr("服务端目录"), QDir::toNativeSeparators(entry.dirPath)}
     };
-    if (!entry.loaderVersion.isEmpty()) facts.insert(2, {MainWindow::tr("加载器版本"), entry.loaderVersion});
-    if (!entry.buildId.isEmpty()) facts.insert(2, {MainWindow::tr("构建号"), entry.buildId});
     page->setOverview(facts);
     refreshForm(properties);
     page->setRawText(raw);
