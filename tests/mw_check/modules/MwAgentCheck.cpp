@@ -19,7 +19,9 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "tasks/TaskManager.hpp"
+#include "auth/AccountStore.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
@@ -995,6 +997,58 @@ int MwAgentChecks(QApplication &app) {
         controller->endHudSession();
         controller->onPageHidden();
         check(!controller->loop()->busy(), "非 HUD 会话离页照旧停");
+    }
+
+    // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----
+    //
+    // 造法：先给这个实例留一条上次启动失败的任务，再让它这一次启动不建任务
+    // （实例写进 versions/ 之后不刷新主页那份清单 ⇒ `launchInstance()` 找不着它、直接早退）。
+    // 期望是兜底句，不是那条旧任务的原因。
+    {
+        auto *activity = window.findChild<ActivityCenterController *>();
+        Tasks::TaskManager *tasks = activity != nullptr ? activity->tasks() : nullptr;
+        check(tasks != nullptr, "HUD 启动：任务账本找得到");
+        const QString instanceId = QStringLiteral("mw-hud-launch-stale");
+        const QString offlineName = QStringLiteral("hud_offline");
+        QString accountProblem;
+        const bool offline = AccountStore::addOffline(offlineName, &accountProblem);
+        check(offline || AccountStore::isOffline(AccountStore::activeUuid()),
+              "HUD 启动：离线身份就位（跳过登录卡那一条）", accountProblem);
+        if (tasks != nullptr) {
+            // 一份落成的加载器型实例：json 只要 id + inheritsFrom，`wtfml.meta` 在场才算装完
+            // （否则 `isUnfinishedImport()` 会把这份薄 json 认成没导完的导入，别从列表里看见）。
+            writeFileAt(AppPaths::versionJsonPath(instanceId),
+                        QByteArrayLiteral("{\"id\":\"mw-hud-launch-stale\",\"inheritsFrom\":\"1.20.1\"}"));
+            writeFileAt(AppPaths::versionMetaPath(instanceId), QByteArrayLiteral("{}"));
+            const Tasks::TaskId stale =
+                activity->begin(Tasks::TaskKind::Launch,
+                                QStringLiteral("启动 上一次那个"), instanceId);
+            activity->finish(
+                stale, false,
+                QStringLiteral("上一次的失败原因（不该被这一次拿去用）"), false);
+            QThread::msleep(20);  // 让两条时间戳分得开（毫秒精度）
+
+            AgentPlayHostImpl host(&window);
+            bool answered = false;
+            bool started = true;
+            QString reason = QStringLiteral("kept");
+            QString problem;
+            const bool began = host.launch(
+                instanceId,
+                [&](bool ok, const QString &failReason) {
+                    started = ok;
+                    reason = failReason;
+                    answered = true;
+                },
+                &problem);
+            check(began, "HUD 启动：launch 开得起来", problem);
+            check(pumpUntil([&] { return answered; }, 8000), "HUD 启动：这一次的结果回来了");
+            check(!started && reason == QStringLiteral("启动没有完成，原因见任务中心。"),
+                  "★ HUD 启动：这一次没建任务时回兜底句，不拿旧任务的原因",
+                  reason);
+            QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+        }
+        if (offline) AccountStore::remove(AccountStore::offlineUuidFor(offlineName));
     }
 
     controller->shutdown();

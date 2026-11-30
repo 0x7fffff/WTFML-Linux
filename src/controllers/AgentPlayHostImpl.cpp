@@ -26,6 +26,7 @@
 
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -100,6 +101,12 @@ QString suggestedNameFor(const QString &name) {
 
 bool isLoaderChannel(const QString &version) {
     return version == QLatin1String("latest") || version == QLatin1String("stable");
+}
+
+/// 审批卡上那一行 Fabric API 的写法，与安装页那一格一致：`Fabric API 0.119.3`。
+QString fabricApiRowText(const ResourceCatalog::VersionEntry &version) {
+    return QStringLiteral("%1 %2").arg(FabricApi::title(),
+                                       FabricApi::displayVersion(version.versionNumber));
 }
 
 }  // namespace
@@ -209,6 +216,9 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
     // 不能在工具调用的栈里直接进（方案 §11 第二条）。
     QTimer::singleShot(0, m_owner, [this, instanceId, done] {
         if (m_owner == nullptr) return;
+        // 只认这一次启动建出来的那条任务：`launchInstance()` 早退时（没建任务）不能把
+        // 以前某次失败的原因当成这一次的。
+        const QDateTime since = QDateTime::currentDateTime();
         m_owner->launchInstance(instanceId);
         bool started = false;
         for (const LauncherManager::GameSession &session : m_owner->m_launcherManager->runningGames()) {
@@ -228,6 +238,7 @@ bool AgentPlayHostImpl::launch(const QString &instanceId, const LaunchCompletion
         if (tasks != nullptr) {
             for (const Tasks::TaskSnapshot &task : tasks->finished()) {
                 if (task.kind != Tasks::TaskKind::Launch || task.targetId != instanceId) continue;
+                if (task.startedAt < since) continue;  // 这一个之前的旧任务，不是这次的原因
                 failReason = task.errorSummary;
                 break;
             }
@@ -322,20 +333,27 @@ bool AgentPlayHostImpl::loaderVersions(const QString &minecraftVersion, const QS
         m_owner->m_versionManager, &VersionManager::loaderVersionsFetched, m_owner,
         [this, done, game, kind, cacheKey, answered, connection](
             const QString &gameVersion, VersionManager::LoaderKind fetched, bool success,
-            const LoaderMeta::LoaderVersionList &list, const QString &) {
+            const LoaderMeta::LoaderVersionList &list, const QString &error) {
             if (*answered || fetched != kind || gameVersion != game) return;
             *answered = true;
             QObject::disconnect(*connection);
             QStringList versions;
             QList<bool> stable;
+            QString failure;
             if (success) {
                 for (const LoaderMeta::LoaderVersionEntry &entry : list) {
                     versions.append(entry.version);
                     stable.append(entry.stable);
                 }
                 m_loaderVersionsCache.insert(cacheKey, versions);
+            } else {
+                // 没查到 ≠ 一个都没有：把原因交回去，由引擎按工具失败回模型。
+                failure = error.isEmpty()
+                              ? QCoreApplication::translate("AgentPlayHostImpl",
+                                                            "加载器版本列表获取失败。")
+                              : error;
             }
-            if (done) done(versions, stable);
+            if (done) done(versions, stable, failure);
         });
     m_owner->m_versionManager->requestLoaderVersions(game, kind);
     return true;
@@ -559,6 +577,19 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
                                 .arg(plan->loaderType, plan->loaderVersion, plan->gameVersion));
             }
         }
+        // 装 Fabric 时与安装页的默认一致：带上当前游戏版本下的 Fabric API 默认版
+        // （版本列表由 `validateInstall()` 那一发查回来记在这儿；查不到就不带）。
+        if (plan->loaderKind == VersionManager::LoaderKind::Fabric) {
+            const QList<ResourceCatalog::VersionEntry> fabricVersions =
+                m_fabricApiVersions.value(plan->gameVersion);
+            const int index = FabricApi::defaultVersionIndex(fabricVersions);
+            if (index >= 0) {
+                plan->fabricApi = fabricVersions.at(index);
+                if (rows != nullptr) {
+                    rows->insert(QStringLiteral("fabricApi"), fabricApiRowText(*plan->fabricApi));
+                }
+            }
+        }
         if (rows != nullptr) {
             rows->insert(QStringLiteral("loader"),
                          QStringLiteral("%1 %2").arg(plan->loaderType, plan->loaderVersion));
@@ -567,12 +598,82 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
     return true;
 }
 
-bool AgentPlayHostImpl::validateInstall(const QJsonObject &args, QJsonObject *out) {
+void AgentPlayHostImpl::deliverValidation(const InstallValidationCompletion &done, bool ok,
+                                          const QJsonObject &rows) {
+    if (!done) return;
+    if (m_owner == nullptr) {
+        done(ok, rows);
+        return;
+    }
+    QTimer::singleShot(0, m_owner, [done, ok, rows] {
+        if (done) done(ok, rows);
+    });
+}
+
+void AgentPlayHostImpl::requestFabricApiVersions(const QString &gameVersion,
+                                                 const FabricApiVersionsCompletion &done) {
+    using Versions = QList<ResourceCatalog::VersionEntry>;
+    if (m_owner == nullptr) {
+        if (done) done(Versions());
+        return;
+    }
+    if (m_fabricApiVersions.contains(gameVersion)) {
+        const Versions cached = m_fabricApiVersions.value(gameVersion);
+        QTimer::singleShot(0, m_owner, [done, cached] {
+            if (done) done(cached);
+        });
+        return;
+    }
+    if (m_owner->m_resourceStore == nullptr) {
+        if (done) done(Versions());
+        return;
+    }
+    // 和安装页那条路同一个请求（`FabricApi::modrinthProjectId()`，按游戏版本过滤），只是钥匙
+    // 分开：同一把钥匙的第二发会把页面那一发的回复顶掉。
+    const QString requestKey = FabricApi::hudRequestKey(gameVersion);
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = QObject::connect(
+        m_owner->m_resourceStore, &ResourceStore::versionsFinished, m_owner,
+        [this, gameVersion, requestKey, done, connection](
+            const QString &key, const QList<ResourceCatalog::VersionEntry> &versions,
+            const QString &problem) {
+            if (key != requestKey) return;
+            QObject::disconnect(*connection);
+            // 失败与空表同一条路：不写这一行、照样装（与安装页「列表没回来就不带」一致）。
+            const Versions result = problem.isEmpty() ? versions : Versions();
+            m_fabricApiVersions.insert(gameVersion, result);
+            if (done) done(result);
+        });
+    m_owner->m_resourceStore->fetchVersions(requestKey, FabricApi::modrinthProjectId(),
+                                            ResourceCatalog::Source::Modrinth, gameVersion,
+                                            QStringLiteral("fabric"));
+}
+
+bool AgentPlayHostImpl::validateInstall(const QJsonObject &args,
+                                        const InstallValidationCompletion &done, QString *problem) {
+    Q_UNUSED(problem);  // 校验本身都开得起来；不合格走 `done(false, rows)`
     InstallPlan plan;
     QJsonObject rows;
-    const bool ok = planInstall(args, &plan, &rows);
-    if (out != nullptr) *out = rows;
-    return ok;
+    if (!planInstall(args, &plan, &rows)) {
+        deliverValidation(done, false, rows);
+        return true;
+    }
+    if (plan.withLoader && plan.loaderKind == VersionManager::LoaderKind::Fabric) {
+        // 装 Fabric：先查一次 Fabric API 的版本列表，默认版填进审批卡（要联网，所以结果走
+        // `done`；这一层不开嵌套事件循环）。
+        requestFabricApiVersions(
+            plan.gameVersion, [this, rows, done](const QList<ResourceCatalog::VersionEntry> &versions) {
+                QJsonObject out = rows;
+                const int index = FabricApi::defaultVersionIndex(versions);
+                if (index >= 0) {
+                    out.insert(QStringLiteral("fabricApi"), fabricApiRowText(versions.at(index)));
+                }
+                deliverValidation(done, true, out);
+            });
+        return true;
+    }
+    deliverValidation(done, true, rows);
+    return true;
 }
 
 void AgentPlayHostImpl::deliverLater(const InstallCompletion &done, const QJsonObject &result) {
@@ -635,6 +736,9 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const InstallCompletion
         // 频道键（latest / stable）交给数据层按稳定档挑；具体版本号原样钉住。
         request.pinnedLoaderVersion = isLoaderChannel(plan.loaderVersion) ? QString()
                                                                          : plan.loaderVersion;
+        // Fabric API 的默认版：`validateInstall()` 查回来的那一版（没查到就不带）。
+        // B4 的 `enqueueInstall()` 认「`fabricApi` 有值、`instanceFiles` 空」，自己算文件。
+        request.fabricApi = plan.fabricApi;
     }
     QString why;
     bool waiting = false;

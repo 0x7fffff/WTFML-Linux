@@ -18,15 +18,24 @@
 // 它入队前什么都不问，提示关不关不影响；下载完进导入阶段后，那边 `ImportController`
 // 自己拿 `queueImportPrompt()` 排队等提示关闭。
 #include "Support.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include "download/FabricApi.hpp"
+#include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QFile>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTcpServer>
+#include <QTcpSocket>
 
 namespace {
 
@@ -35,6 +44,69 @@ template <typename T> T *childOf(QObject &root) {
     for (QObject *child : root.findChildren<QObject *>())
         if (auto *typed = dynamic_cast<T *>(child)) return typed;
     return nullptr;
+}
+
+/// HUD 那条路问一次 Fabric API 的版本列表（`/project/P7dR8mSH/version`）：本机回一份清单。
+class FabricApiReplyServer {
+public:
+    bool start() {
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                    if (socket->property("answered").toBool()) return;
+                    const QByteArray input = socket->readAll();
+                    if (!input.contains("\r\n\r\n")) return;
+                    socket->setProperty("answered", true);
+                    const QString path =
+                        QString::fromLatin1(input.split(' ').value(1)).section(QLatin1Char('?'), 0, 0);
+                    const bool wanted =
+                        path == QStringLiteral("/project/%1/version").arg(FabricApi::modrinthProjectId());
+                    const QByteArray body = wanted ? m_body : QByteArrayLiteral("[]");
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) +
+                                  "\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        return m_server.listen(QHostAddress::LocalHost, 0);
+    }
+    QString base() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+    void setBody(const QByteArray &body) { m_body = body; }
+
+private:
+    QTcpServer m_server;
+    QByteArray m_body = QByteArrayLiteral("[]");
+};
+
+/// 这一节自己收一段日志：`appendLog()` 走的是 `qDebug()`（界面里没有日志面板，见
+/// `MainWindow::appendLog()`），而 `messagesSnapshot()` 那套只在主窗口那个二进制里装了
+/// 收集器 —— 这个模块要自己装一个。
+QStringList g_capturedLog;
+void captureLog(QtMsgType, const QMessageLogContext &, const QString &message) {
+    g_capturedLog.append(message);
+}
+
+/// 一条 Fabric API 版本（字段照 Modrinth 真回复的形状，只留解析要用的那几个）。
+QJsonObject fabricApiVersion(const QString &id, const QString &number, const QString &type) {
+    return QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("project_id"), FabricApi::modrinthProjectId()},
+        {QStringLiteral("name"), number},
+        {QStringLiteral("version_number"), number},
+        {QStringLiteral("version_type"), type},
+        {QStringLiteral("game_versions"), QJsonArray{QStringLiteral("1.21.4"), QStringLiteral("1.21.3")}},
+        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+        {QStringLiteral("date_published"), QStringLiteral("2025-01-01T00:00:00Z")},
+        {QStringLiteral("dependencies"), QJsonArray{}},
+        {QStringLiteral("files"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("url"), QStringLiteral("https://example.invalid/fabric-api.jar")},
+             {QStringLiteral("filename"), QStringLiteral("fabric-api-%1.jar").arg(number)},
+             {QStringLiteral("primary"), true},
+             {QStringLiteral("size"), 2048},
+             {QStringLiteral("hashes"), QJsonObject{{QStringLiteral("sha1"), QString(40, QLatin1Char('a'))}}}}}},
+    };
 }
 
 /// 一条「能下载」的整合包版本（地址指向一个不会被真正打到的本机端口）。
@@ -356,6 +428,103 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                 }
                 if (overlay != nullptr && overlay->isOpen()) overlay->closeOverlay();
                 QApplication::processEvents();
+            }
+
+            // ---- T47.11 HUD 的 play.install：装 Fabric 与安装页的默认一致，带上 Fabric API ----
+            //
+            // 两条判据：审批卡里有那一行（版本号写法照安装页），批准之后 `enqueueInstall()`
+            // 那边真的照这一版下一份；列表为空时不加这一行、照样装。
+            {
+                FabricApiReplyServer api;
+                check(api.start(), "T47.11 前提：本机 Modrinth 夹具起来了");
+                auto *store = window.findChild<ResourceStore *>();
+                check(store != nullptr, "T47.11 前提：资源仓库找得到");
+                if (store != nullptr) {
+                    store->setModrinthApiBaseOverride(api.base());
+                    api.setBody(QJsonDocument(QJsonArray{
+                        fabricApiVersion(QStringLiteral("fa-beta"),
+                                         QStringLiteral("0.120.0-beta.1+1.21.4"),
+                                         QStringLiteral("beta")),
+                        fabricApiVersion(QStringLiteral("fa-v4"), QStringLiteral("0.119.4+1.21.4"),
+                                         QStringLiteral("release")),
+                    }).toJson(QJsonDocument::Compact));
+
+                    AgentPlayHostImpl host(&window);
+                    const auto loaderArgs = [](const QString &name, const QString &gameVersion) {
+                        return QJsonObject{
+                            {QStringLiteral("kind"), QStringLiteral("loader")},
+                            {QStringLiteral("instanceName"), name},
+                            {QStringLiteral("minecraftVersion"), gameVersion},
+                            {QStringLiteral("loader"),
+                             QJsonObject{{QStringLiteral("type"), QStringLiteral("fabric")},
+                                         {QStringLiteral("version"), QStringLiteral("latest")}}}};
+                    };
+                    const auto validate = [&host](const QJsonObject &args, bool *okOut) {
+                        QJsonObject rows;
+                        bool answered = false;
+                        QString problem;
+                        const bool started = host.validateInstall(
+                            args,
+                            [&](bool result, const QJsonObject &out) {
+                                *okOut = result;
+                                rows = out;
+                                answered = true;
+                            },
+                            &problem);
+                        check(started, "T47.11 校验开得起来", problem);
+                        check(pumpUntil([&] { return answered; }, 8000), "T47.11 校验的结果回来了");
+                        return rows;
+                    };
+
+                    bool withApiOk = false;
+                    const QJsonObject withApi = validate(loaderArgs(QStringLiteral("t47-hud-fa"),
+                                                                   QStringLiteral("1.21.4")),
+                                                         &withApiOk);
+                    check(withApiOk && withApi.value(QStringLiteral("fabricApi")).toString() ==
+                                          QStringLiteral("Fabric API 0.119.4"),
+                          "★ T47.11 HUD 装 Fabric 的审批卡带「Fabric API 0.119.4」那一行",
+                          withApi.value(QStringLiteral("fabricApi")).toString());
+
+                    // 批准之后那一步：请求里真的带着这一版。
+                    window.seedDownloadInFlightForTest(true);
+                    g_capturedLog.clear();
+                    const QtMessageHandler previousHandler = qInstallMessageHandler(captureLog);
+                    QJsonObject installResult;
+                    bool installed = false;
+                    QString installProblem;
+                    const bool installStarted = host.install(
+                        loaderArgs(QStringLiteral("t47-hud-fa"), QStringLiteral("1.21.4")),
+                        [&](const QJsonObject &value) {
+                            installResult = value;
+                            installed = true;
+                        },
+                        &installProblem);
+                    check(installStarted, "T47.11 安装开得起来", installProblem);
+                    check(pumpUntil([&] { return installed; }, 8000), "T47.11 安装的结果回来了");
+                    qInstallMessageHandler(previousHandler);
+                    const Tasks::TaskId queuedTask =
+                        Tasks::TaskId(installResult.value(QStringLiteral("taskId")).toDouble());
+                    check(queuedTask != Tasks::invalidTaskId() &&
+                              countOccurrences(g_capturedLog,
+                                               QStringLiteral("将同时安装 Fabric API 0.119.4。")) == 1,
+                          "★ T47.11 HUD 那条路真的把 Fabric API 0.119.4 带进了安装",
+                          g_capturedLog.join(QStringLiteral(" / ")));
+                    if (queuedTask != Tasks::invalidTaskId()) queue->cancelQueued(queuedTask);
+                    window.seedDownloadInFlightForTest(false);
+                    QApplication::processEvents();
+
+                    // 列表为空：不加那一行、照样装（与安装页「列表没回来就不带」一致）。
+                    // 换一个游戏版本，避开上一次那份缓存。
+                    api.setBody(QByteArrayLiteral("[]"));
+                    bool emptyOk = false;
+                    const QJsonObject withoutApi = validate(
+                        loaderArgs(QStringLiteral("t47-hud-fa-empty"), QStringLiteral("1.21.3")),
+                        &emptyOk);
+                    check(emptyOk && withoutApi.value(QStringLiteral("error")).toString().isEmpty() &&
+                              !withoutApi.contains(QStringLiteral("fabricApi")),
+                          "★ T47.11 列表为空时审批卡不写 Fabric API 那一行",
+                          QString::fromUtf8(QJsonDocument(withoutApi).toJson(QJsonDocument::Compact)));
+                }
             }
 
             pumpUntil([] { return currentPrompt() == nullptr; }, 2000);

@@ -82,8 +82,11 @@ public:
     virtual bool gameVersions(const QString &query, const QString &type,
                               const GameVersionsCompletion &done, QString *problem) = 0;
 
+    /// `error` 为空 = 查到了（`versions` 可以是空表：这个游戏版本确实没有）；非空 = 没查到，
+    /// 此时 `versions` 无意义。引擎按失败回模型，别让模型把「没查到」读成「一个都没有」。
     using LoaderVersionsCompletion =
-        std::function<void(const QStringList &versions, const QList<bool> &stable)>;
+        std::function<void(const QStringList &versions, const QList<bool> &stable,
+                           const QString &error)>;
     // play.loaderVersions —— B6 用 `AgentLauncherHost::loaderVersions("", loader, mc, …)`，
     // 与 `loader.listVersions` 同一份列表；空 `instanceId` 不被接受时补一个不带实例的重载。
     virtual bool loaderVersions(const QString &minecraftVersion, const QString &loader,
@@ -110,11 +113,18 @@ public:
     // 回调交回 `{queued, taskId, instanceName, waiting}`。
     virtual bool install(const QJsonObject &args, const InstallCompletion &done, QString *problem) = 0;
 
-    // play.install 审批前的同步校验 —— B6 用 `InstanceFiles::validateDirName()`、
+    using InstallValidationCompletion =
+        std::function<void(bool ok, const QJsonObject &rows)>;
+    // play.install 审批前的校验 —— B6 用 `InstanceFiles::validateDirName()`、
     // `DownloadQueueController::reservationProblem()`、在线清单 / `play.loaderVersions` 的结果，
     // 以及自己的整合包版本缓存。
-    // 不合格返回 false 并写 `{error, suggestedName?}`；合格返回 true，写审批卡要显示的行
-    // （`instanceName` / `gameVersion` / `loader` / `modpack` / `source` / `downloadSize`，
-    // 没有的行不写）。
-    virtual bool validateInstall(const QJsonObject &args, QJsonObject *out) = 0;
+    //
+    // 结果一律走 `done`（宿主排到下一轮再回，别在 `invoke()` 的栈里回调）：装 Fabric 时
+    // 要先查一次 Fabric API 的版本列表，那一发是网络的。不合格时 `ok` 为假、`rows` 写
+    // `{error, suggestedName?}`；合格时 `ok` 为真、`rows` 写审批卡要显示的行
+    // （`instanceName` / `gameVersion` / `loader` / `fabricApi` / `modpack` / `source` /
+    // `downloadSize`，没有的行不写）。
+    // 返回假 = 连校验都开不了（`problem` 写一句给模型的原因）。
+    virtual bool validateInstall(const QJsonObject &args, const InstallValidationCompletion &done,
+                                 QString *problem) = 0;
 };

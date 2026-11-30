@@ -50,6 +50,8 @@ private:
     AgentToolResult handleSearchModpacks(const Agent::ToolCall &call);
     AgentToolResult handleModpackVersions(const Agent::ToolCall &call);
     AgentToolResult handleInstall(const Agent::ToolCall &call);
+    /// 校验通过之后那张审批卡（`rows` 是宿主给的行）。
+    AgentToolResult approvalResult(const Agent::ToolCall &call, const QJsonObject &rows);
     void startApproved(const PendingInstall &pending);
     /// 异步终态经 sink 交回；没接 sink 时丢弃（与其它异步引擎一致）。
     void deliver(const Agent::ToolCall &call, AgentToolResult result);

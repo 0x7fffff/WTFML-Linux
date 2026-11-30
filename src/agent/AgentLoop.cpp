@@ -516,6 +516,15 @@ void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResu
     if (m_generation != m_asyncGeneration) return;  // 换会话/取消后的旧回调
     if (m_state != State::ExecutingTool) return;
     m_asyncPending = false;
+    if (result.status == AgentToolResult::Status::ApprovalRequired) {
+        // 异步工具也能在结果里要一次审批：先查一次在线列表、查回来再弹确认卡那一类
+        // （`play.install` 装 Fabric 时要先查 Fabric API 的默认版）。与同步那一趟同样处理。
+        m_pendingCall = call;
+        m_approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+        setState(State::AwaitingApproval);
+        emit approvalRequested(m_approvalId, call, result.approval);
+        return;
+    }
     handleToolOutcome(call, result);
     ++m_nextToolCall;
     processToolCalls();

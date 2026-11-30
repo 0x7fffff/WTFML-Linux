@@ -3371,6 +3371,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>加载器版本列表获取失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>认不出来源「%1」。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3571,6 +3575,14 @@
         </message>
         <message>
             <source>安装参数不合法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装校验没有开始。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在核对安装参数…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
