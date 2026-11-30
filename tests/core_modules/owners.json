@@ -149,6 +149,7 @@
   "AgentAutoSafeTests.cpp": "agent",
   "AgentExecutionControllerTests.cpp": "agent",
   "AgentLoaderTransactionTests.cpp": "agent",
+  "AgentSessionLogTests.cpp": "agent",
   "AgentPathLayoutTests.cpp": "agent",
   "DailyQuoteTests.cpp": "resources",
   "HomeGreetingTests.cpp": "resources"

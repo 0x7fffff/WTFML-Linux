@@ -990,6 +990,13 @@ public:
                                                const QString &mavenRoot,
                                                bool supportsMirror = true);
 
+    /// 把 `-jar <installer> --installClient <dir> ...` 换成带映射旁路目录的
+    /// `-cp <installer><sep><addon> <mainClass> --installClient <dir> ...`。
+    /// 纯函数；旁路目录为空或参数形状不对时原样返回。
+    static QStringList installerArgumentsWithClasspath(const QString &installerPath,
+                                                       const QString &classpathAddon,
+                                                       const QStringList &baseArguments);
+
     /// 一个安装器的命令行开关认到什么程度（跑一次 `--help` 探出来的）。
     ///
     /// NOTE: 为什么要探：Forge 1.8.9 那个年代的安装器（SimpleInstaller）**没有**

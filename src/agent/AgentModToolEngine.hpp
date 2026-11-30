@@ -66,9 +66,15 @@ public:
         int hashed = 0;
         bool truncated = false;
     };
+    /// 真有依赖解不开时，才去解"声明了 `jars` 的模组"的嵌套 JAR（有界 + 按外层 SHA-1 缓存）。
+    /// 没有缺口就一个进程都不起 —— 这是把兼容分析从"分钟级"拉回"秒级"的关键。
+    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target);
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
+    /// @param expandNested 是否解声明里的嵌套 JAR（会起 PowerShell，慢；只有
+    ///        `mods.dependencyGraph` 才要，`mods.analyzeCompatibility` 一律 false）。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
-                              const AgentModCompat::Target &target, int hashBudgetMs = 60000);
+                              const AgentModCompat::Target &target, int hashBudgetMs = 60000,
+                              bool expandNested = false);
 
     /// 平台查询一次最多多少个哈希（和 `Modrinth` 的分批上限一致）。
     static int platformHashLimit();
@@ -186,6 +192,8 @@ private:
     AgentLaunchHost *m_launchHost = nullptr;
     std::unique_ptr<AgentModBisect::Bisect> m_bisect;
     BisectState m_bisectState;
+    /// `mods.analyzeCompatibility` 从开始到出结果的时间（进会话日志，用来量化"卡住"）。
+    QElapsedTimer m_analysisClock;
     /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
     AgentModGraph::Graph m_graph;
     ContextProvider m_provider;

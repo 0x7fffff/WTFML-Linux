@@ -277,6 +277,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp
  core_modules/AgentLoaderTransactionTests.cpp
+ core_modules/AgentSessionLogTests.cpp
  core_modules/AgentPathLayoutTests.cpp
 )
 wtfml_core_compile(core_cases_agent)

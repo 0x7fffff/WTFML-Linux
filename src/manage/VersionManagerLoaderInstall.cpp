@@ -984,6 +984,25 @@ QStringList VersionManager::forgeInstallerArguments(const QString &installerPath
     return args;
 }
 
+QStringList VersionManager::installerArgumentsWithClasspath(
+    const QString &installerPath, const QString &classpathAddon,
+    const QStringList &baseArguments) {
+    if (classpathAddon.isEmpty() || baseArguments.size() < 4 ||
+        baseArguments.at(0) != QLatin1String("-jar") ||
+        baseArguments.at(2) != QLatin1String("--installClient")) {
+        return baseArguments;
+    }
+    QStringList arguments{
+        QStringLiteral("-cp"),
+        installerPath + QDir::listSeparator() + classpathAddon,
+        QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
+    // 前两项是 `-jar <installer>`；从第 3 项起才是 `--installClient <目录>` 和
+    // `--mirror <根>`。切 `mid(4)` 会把 `--installClient <目录>` 整段丢掉，安装器
+    // 就退回图形界面并去 `%APPDATA%/.minecraft` 找 launcher profile。
+    arguments.append(baseArguments.mid(2));
+    return arguments;
+}
+
 bool VersionManager::switchInstallerSource() {
     // 老安装器没有 --mirror，换根没有意义；已经切过一次也不再绕圈。
     if (m_installerSourceSwitched || !m_installerOptions.supportsMirror ||
@@ -1204,9 +1223,24 @@ bool VersionManager::prefetchNeoForgeInstallerLibraries() {
         installerTimer->start();
     }
     const QString libraryRoot = AppPaths::libraryDir();
+    // 安装器 jar 那一发如果先慢过一次，整个镜像主机会被降级 5 分钟；那会让下面
+    // 这批明明能从 BMCLAPI 拿到的库全部绕回官方。预取开始前先清掉这个降级。
+    downloadManager->clearMirrorDemotion();
     for (const auto &library : libraries) {
-        const QString primary = downloadManager->endpoint(library.url);
-        const QString fallback = primary != library.url ? library.url : DownloadManager::mirrorUrl(library.url);
+        // BMCLAPI 对部分 NeoForge 大文件会 302 到 openbmclapi 的随机端口，代理/VPN
+        // 常常只放行 443；CreeperHost 是同一批 Maven 内容的直连镜像，先走它。
+        // 再退回原官方地址；两条都带 SHA-1 和大小，谁成功都要过校验。
+        QString preferred = library.url;
+        const QUrl officialUrl(library.url);
+        if (officialUrl.host() == QLatin1String("maven.neoforged.net") &&
+            officialUrl.path().startsWith(QLatin1String("/releases/"))) {
+            preferred = QStringLiteral("https://maven.creeperhost.net/") +
+                        officialUrl.path().mid(10);
+        }
+        const QString fallback = preferred != library.url ? library.url : QString();
+        const QString primary = preferred;
+        qInfo().noquote() << "NeoForge prefetch source:" << primary
+                          << "fallback:" << (fallback.isEmpty() ? QStringLiteral("-") : fallback);
         downloadManager->downloadFile(primary, QDir(libraryRoot).filePath(library.path),
                                       library.sha1.toLower(), library.size, VerifyMode::SizeAndSha1, fallback);
     }
@@ -1440,14 +1474,9 @@ void VersionManager::startInstallerProcess() {
         // `-jar` 只能带一个归档；装上映射旁路时改用 `-cp`，让安装器按它自己的
         // `Downloader.LOCAL` 只读查找本项目预取的那份映射，避免 Java 再直连 Mojang。
         if (m_loaderInstall.kind == LoaderKind::NeoForge &&
-            !m_installerClasspathAddon.isEmpty() && arguments.size() >= 4 &&
-            arguments.at(0) == QLatin1String("-jar")) {
-            QStringList classpathArguments{
-                QStringLiteral("-cp"),
-                m_loaderInstall.installerPath + QDir::listSeparator() + m_installerClasspathAddon,
-                QStringLiteral("net.minecraftforge.installer.SimpleInstaller")};
-            classpathArguments.append(arguments.mid(4));
-            arguments = classpathArguments;
+            !m_installerClasspathAddon.isEmpty()) {
+            arguments = installerArgumentsWithClasspath(
+                m_loaderInstall.installerPath, m_installerClasspathAddon, arguments);
         }
         installerProcess->setArguments(arguments);
     }

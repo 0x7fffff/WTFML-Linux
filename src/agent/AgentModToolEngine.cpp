@@ -9,6 +9,7 @@
 #include "AgentPaths.hpp"
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentModGraph.hpp"
+#include "AgentSessionLog.hpp"
 #include "AgentRepairTransaction.hpp"
 
 #include "../operations/ModDeclarations.hpp"
@@ -23,6 +24,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSaveFile>
 #include <QMetaObject>
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
@@ -388,7 +390,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         target.loader = ModDeclarations::loaderKey(ModDeclarations::loaderFromKey(facts.loaderName));
         target.loaderVersion = facts.loaderVersion;
         target.javaMajor = facts.usedJavaMajor;
-        const LocalScan scan = scanMods(modsDir, modFiles, target, 15000);
+        const LocalScan scan = scanMods(modsDir, modFiles, target, 15000, /*expandNested=*/true);
         const AgentModGraph::Graph graph = AgentModGraph::build(scan.files, target);
         // 指纹绑清单：模型拿旧 graphRef 来问时直接说"图作废"，不拿旧图制定方案。
         if (!wantedRef.isEmpty() && wantedRef != AgentModGraph::refFor(graph.hash)) {
@@ -678,10 +680,99 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     }
 }
 
+namespace {
+
+QString nestedCachePath(const QString &sha1) {
+    return AgentPaths::dataDir() + QStringLiteral("/cache/nested/") + sha1 + QStringLiteral(".json");
+}
+
+/// 读缓存（空 = 没有）。缓存里只存 id 列表。
+QStringList readNestedCache(const QString &sha1) {
+    if (sha1.isEmpty()) return {};
+    QFile file(nestedCachePath(sha1));
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QStringList ids;
+    for (const QJsonValue &value :
+         QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("ids")).toArray()) {
+        const QString id = value.toString().trimmed();
+        if (!id.isEmpty()) ids.append(id);
+    }
+    return ids;
+}
+
+void writeNestedCache(const QString &sha1, const QStringList &ids) {
+    if (sha1.isEmpty()) return;
+    QDir().mkpath(AgentPaths::dataDir() + QStringLiteral("/cache/nested"));
+    QSaveFile file(nestedCachePath(sha1));
+    if (!file.open(QIODevice::WriteOnly)) return;
+    QJsonObject object{{QStringLiteral("schema"), 1},
+                       {QStringLiteral("ids"), QJsonArray::fromStringList(ids)}};
+    file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
+    file.commit();
+}
+
+}  // namespace
+
+/// 只在"真有依赖解不开"时解嵌套 JAR，并按外层 SHA-1 缓存。声明里没有 `jars` 的模组
+/// 一个进程都不会起。
+void AgentModToolEngine::expandNestedIfNeeded(LocalScan *scan,
+                                              const AgentModCompat::Target &target) {
+    Q_UNUSED(target);
+    if (scan == nullptr || scan->files.isEmpty()) return;
+    // 第一遍（不解包）的结论：只跑依赖解析那一段太绕，这里用"声明的 required 里有没有
+    // 谁都提供不了的"来判。没有缺口就什么都不做。
+    QSet<QString> provided;
+    QSet<QString> required;
+    for (const AgentModCompat::InstalledFile &file : std::as_const(scan->files)) {
+        if (!file.enabled) continue;
+        const QString own = file.declaration.modId.toLower();
+        if (!own.isEmpty()) provided.insert(own);
+        for (const QString &id : file.declaration.providedIds) provided.insert(id.toLower());
+        for (const QString &id : file.declaration.requiredModIds) required.insert(id.toLower());
+    }
+    QSet<QString> missing;
+    for (const QString &id : std::as_const(required)) {
+        if (!provided.contains(id)) missing.insert(id);
+    }
+    if (missing.isEmpty()) return;  // 没有缺口：一个嵌套包都不解
+
+    // 有缺口才动手，而且只动"声明了 jars 的模组"，按 SHA-1 缓存。
+    const QString staging = AgentPaths::dataDir() + QStringLiteral("/staging/nested");
+    QDir().mkpath(staging);
+    bool expanded = false;
+    for (AgentModCompat::InstalledFile &file : scan->files) {
+        if (file.path.isEmpty()) continue;
+        if (ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) continue;
+        const QString sha1 = file.sha1.isEmpty() ? QString() : file.sha1.toLower();
+        QStringList ids = readNestedCache(sha1);
+        if (ids.isEmpty()) {
+            ModDeclarations::collectEmbeddedIds(&file.declaration, file.path, 2, 8,
+                                                16 * 1024 * 1024, staging);
+            ids = file.declaration.embeddedIds;
+            if (!ids.isEmpty()) writeNestedCache(sha1, ids);
+        } else {
+            for (const QString &id : std::as_const(ids)) {
+                if (!file.declaration.embeddedIds.contains(id)) {
+                    file.declaration.embeddedIds.append(id);
+                }
+                if (!file.declaration.providedIds.contains(id)) {
+                    file.declaration.providedIds.append(id);
+                }
+            }
+        }
+        if (!ids.isEmpty()) expanded = true;
+    }
+    if (expanded) {
+        // 补进来的 id 可能把缺口填掉一部分，调用方直接拿新的 providedIds 去分析就行。
+        qDebug("agent: nested jars expanded for %lld mod(s)", qint64(scan->files.size()));
+    }
+}
+
 AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDir,
                                                           const QList<AgentHostModFile> &mods,
                                                           const AgentModCompat::Target &target,
-                                                          int hashBudgetMs) {
+                                                          int hashBudgetMs,
+                                                          bool expandNested) {
     LocalScan scan;
     if (mods.isEmpty()) return scan;
     QList<AgentHostModFile> resolved;
@@ -723,14 +814,6 @@ AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDi
         } else {
             ModDeclarations::parse(mod.fileName, record->entries, record->entryProblems,
                                    &file.declaration);
-            // 嵌套 JAR：只读声明里点名的那些条目，有界递归；读不到的跳过（不据此报缺前置）。
-            // 解包落在 agent 的暂存目录里，读完即删。
-            if (!ModDeclarations::nestedJarEntries(file.declaration).isEmpty()) {
-                const QString staging = AgentPaths::dataDir() + QStringLiteral("/staging/nested");
-                QDir().mkpath(staging);
-                ModDeclarations::collectEmbeddedIds(&file.declaration, mod.path, 3, 32,
-                                                    64 * 1024 * 1024, staging);
-            }
         }
         if (file.readProblem.isEmpty() && file.bytes > 0) {
             if (file.bytes > kMaxHashBytes) {
@@ -748,6 +831,12 @@ AgentModToolEngine::LocalScan AgentModToolEngine::scanMods(const QString &modsDi
         }
         scan.files.append(file);
     }
+    // 嵌套 JAR **不在这里解**：这段跑在 QtConcurrent 的工作线程里，而解包要起
+    // PowerShell 进程（`ZipUtil` 走的是那条路），87 个模组里几十个声明了 `jars` 时
+    // 会把分析拖到分钟级、还把工作线程占死（r139 反馈的"卡死/等很久"）。
+    // 只在"确实需要知道某个 id 谁提供"时才解，而且只在调用方**显式要求**时
+    // （`mods.dependencyGraph` 那条路），结果按外层 SHA-1 缓存。
+    if (expandNested) expandNestedIfNeeded(&scan, target);
     scan.analysis = AgentModCompat::analyzeLocal(scan.files, target);
     return scan;
 }
@@ -761,6 +850,7 @@ AgentToolResult AgentModToolEngine::startAnalyzeOrVerify(const Pending &pending)
     run.generation = ++m_generation;
     m_run = run;
     m_active = true;
+    if (pending.job == Job::Analyze) m_analysisClock.start();
     const Run captured = run;
     const QList<AgentHostModFile> mods = pending.mods;
     const QString modsDir = pending.modsDir;
@@ -828,6 +918,17 @@ void AgentModToolEngine::beginPlatformLookup(Run run, const LocalScan &scan) {
 void AgentModToolEngine::finishAnalyze(Run run, const LocalScan &scan,
                                        const QList<AgentModCompat::PlatformEntry> &entries,
                                        bool platformComplete, const QString &platformProblem) {
+    // 单行计时进会话日志：卡住/等很久的时候先看这条（扫描了多少文件、耗时、走了几个平台请求）。
+    AgentSessionLog::append(
+        run.pending.context.sessionId, QStringLiteral("tool"),
+        QStringLiteral("analyze scanned=%1 hashed=%2 issues=%3 platform=%4 elapsed=%5ms")
+            .arg(scan.files.size())
+            .arg(scan.hashed)
+            .arg(scan.analysis.issues.size())
+            .arg(run.pending.platform ? (platformComplete ? QStringLiteral("done")
+                                                          : QStringLiteral("partial"))
+                                      : QStringLiteral("off"))
+            .arg(m_analysisClock.isValid() ? m_analysisClock.elapsed() : -1));
     AgentModCompat::Analysis analysis = scan.analysis;
     if (run.pending.platform && (platformComplete || !entries.isEmpty())) {
         AgentModCompat::applyPlatform(&analysis, scan.files, entries, run.pending.target,
@@ -1571,10 +1672,20 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     const QString instanceId = pending.context.instanceId;
     const int limit = pending.limit;
     AgentToolSink sink = m_sink;
+    // 和其它异步任务一样占住 Run：**回调里必须用模型发来的那个 call**（含它自己的 id），
+    // 不能自己造一个。造 id 的后果是会话里 assistant 的 tool_calls 与 tool 消息的
+    // tool_call_id 对不上，下一次请求直接被服务端拒绝：
+    // "The following tool_call_ids did not have response messages: versions-<实例>"。
     m_active = true;
+    m_generation += 1;
+    Run run;
+    run.pending = pending;
+    run.generation = m_generation;
+    m_run = run;  // cancelPending() 要拿这个 call 回一条取消
     const bool started = m_modHost->listModVersions(
         instanceId, pending.projectId, limit,
-        [this, sink, instanceId](const QJsonArray &versions, const QString &problem) {
+        [this, sink, run](const QJsonArray &versions, const QString &problem) {
+            if (!runAlive(run)) return;  // 已取消/换代：丢弃迟到的结果
             m_active = false;
             AgentToolResult out;
             if (!problem.isEmpty() && versions.isEmpty()) {
@@ -1603,12 +1714,7 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
                                        {QStringLiteral("versions"), versions},
                                        {QStringLiteral("evidence"), evidence}};
             }
-            if (sink) {
-                Agent::ToolCall call;
-                call.name = QStringLiteral("mods.listVersions");
-                call.id = QStringLiteral("versions-%1").arg(instanceId);
-                sink(call, out);
-            }
+            if (sink) sink(run.pending.call, out);
         },
         nullptr);
     if (!started) {

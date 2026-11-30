@@ -466,7 +466,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>设置键 %1 不在已批准的计划里</source>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -478,31 +486,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>文件 %1 不在已批准的计划里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>写入必须落在本事务的工作区里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组 %1 不在已批准的计划里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组启停必须落在本事务的工作区里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组修复必须落在本事务的工作区里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>项目 %1 不在已批准的计划里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>备份不在已批准的计划里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -693,10 +677,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Auto-safe 已绑定事务 %1：计划内的写入与启动不再逐步确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>事务结束：Auto-safe 审计已写入 %1（%2 次启动）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -806,6 +786,10 @@
         </message>
         <message>
             <source>保存实例锁定设置失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Auto-safe 已绑定事务 %1：写入与启动都不再逐步确认。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1031,7 +1015,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>先锁定一个实例，再打开 Auto-safe。</source>
+            <source>Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。开着就一直有效，事务结束写审计。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1060,10 +1044,6 @@
         </message>
         <message>
             <source>模式「%1」不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 已打开：提交并批准计划后，计划内的写入/启动不再逐步确认。开着就一直有效，事务结束写审计。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3217,6 +3197,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>开着就一直有效：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>配置 API</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3226,10 +3210,6 @@
         </message>
         <message>
             <source>Ctrl+End 回到最新消息</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>一次批准一个事务：按已批准计划执行，不再逐步确认。开着就一直有效，事务结束写审计。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15358,19 +15338,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>服务端类型</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Minecraft 版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>连接地址</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15382,19 +15350,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>服务器简介</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>服务端目录</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>加载器版本</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>构建号</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15423,6 +15379,34 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>Java 归档 (*.jar);;所有文件 (*.*)</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>服务端名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取服务端记录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存服务端名称：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更改服务端图标</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图片 (*.png *.jpg *.jpeg *.webp)</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法读取这张图片。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入图标文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22166,15 +22150,15 @@ SHA-256：%2
         <name>PresetController</name>
         <message>
             <source>正在识别来源…</source>
-            <translation>正在识别来源…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未识别来源</source>
-            <translation>未识别来源</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未能确认来源</source>
-            <translation>未能确认来源</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在读取预设…</source>
@@ -23124,11 +23108,11 @@ SHA-256：%2
         <name>PresetInstancePicker</name>
         <message>
             <source>取消</source>
-            <translation>取消</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在读取实例内容…</source>
-            <translation>正在读取实例内容…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>实例</source>
@@ -23543,7 +23527,7 @@ SHA-256：%2
         <name>PresetModEditor</name>
         <message>
             <source>正在读取名称…</source>
-            <translation>正在读取名称…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>编辑模组预设</source>
@@ -23666,6 +23650,14 @@ SHA-256：%2
         </message>
         <message>
             <source>、</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -26220,27 +26212,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>多个模组要求不同的精确前置版本，未安装：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>精确前置约束未收敛，未安装模组。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>无法识别的模组平台。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已安装发行版的依赖身份尚未确认，不能当作前置已满足。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>必要前置未解决：%1；%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -26261,18 +26233,6 @@ SHA-256：%2
         </message>
         <message>
             <source>必要模组或前置缺失、未知或冲突；未写入模组文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已有模组文件可能对应「%1」的多个项目或发行版，无法确认是否重复，未写入。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已安装「%1」有重复文件或发行版依赖身份尚未确认，未自动覆盖。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>必要前置的已有文件身份不安全，未允许安装。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -31006,6 +30966,18 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>玩家名单</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>名称</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>图标</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>更改图标</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

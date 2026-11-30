@@ -89,6 +89,10 @@ Issues and pull requests are welcome. When reporting a problem, attaching `logs/
 - Documentation index: [docs/README.md](docs/README.md)
 - Repository rules (layout, docs, commits): [AGENTS.md](AGENTS.md)
 
+## <img src="assets/readme/h-contributors-en.svg" alt="Contributors" height="40">
+
+<a href="https://github.com/wtfml/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=wtfml/WTFML" alt="Contributors"></a>
+
 ## <img src="assets/readme/h-license-en.svg" alt="License" height="40">
 
 WTFML is released under the [GNU GPL v3](LICENSE). Dancing Script and LXGW WenKai, used in the interface, are under the SIL Open Font License. The theme landscapes come from Wikimedia Commons; authors and licenses are listed in [assets/scenes/README.md](assets/scenes/README.md).
