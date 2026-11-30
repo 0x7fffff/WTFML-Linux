@@ -209,6 +209,8 @@ set(HEADER_FILES
     src/agent/AgentPromptLibrary.hpp
     src/agent/AgentWorkspaceStore.hpp
     src/agent/AgentLaunchHost.hpp
+    src/agent/AgentPlayHost.hpp
+    src/agent/AgentPlayToolEngine.hpp
     src/agent/AgentTestLaunch.hpp
     src/agent/AgentTestLaunchToolEngine.hpp
     src/agent/AgentRepairHost.hpp
@@ -585,6 +587,7 @@ set(SOURCE_FILES
     src/agent/AgentWorkspaceStore.cpp
     src/agent/AgentTestLaunch.cpp
     src/agent/AgentTestLaunchToolEngine.cpp
+    src/agent/AgentPlayToolEngine.cpp
     src/agent/AgentRepairTransaction.cpp
     src/agent/AgentRepairToolEngine.cpp
     src/agent/AgentRepairCases.cpp

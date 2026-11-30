@@ -28,6 +28,7 @@ void runAgentLoopTests();
 void runAgentSkillsTests();
 void runAgentWorkspaceStoreTests();
 void runAgentTestLaunchTests();
+void runAgentPlayToolsTests();
 void runAgentRepairTests();
 void runAgentRepairCaseTests();
 void runAgentMarkdownTests();
@@ -220,6 +221,7 @@ int main(int argc, char **argv) {
     runAgentSkillsTests();
     runAgentWorkspaceStoreTests();
     runAgentTestLaunchTests();
+    runAgentPlayToolsTests();
     runAgentRepairTests();
     runAgentRepairCaseTests();
     runAgentMarkdownTests();

@@ -12,6 +12,11 @@ bool allowsSessionApproval(const QString &toolName) {
 }
 
 Decision decide(const QString &toolName, AgentRisk risk, bool egressNeedsConfirmation) {
+    // 方案 P9/P10：`play.*` 只出现在 `play` 技能的白名单里，按工具名特判就等于按模式限定。
+    // 启动已有实例与启动器自家的平台查询都自动；新建实例是「确认一次」，逐次审批。
+    if (toolName.startsWith(QStringLiteral("play."))) {
+        return toolName == QStringLiteral("play.install") ? Decision::PerAction : Decision::Auto;
+    }
     if (risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
         risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp) {
         return Decision::PerAction;
