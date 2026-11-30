@@ -104,6 +104,8 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
             '^src/controllers/(ImportController|ResourceInstallController)\.(cpp|hpp)$' { @('core-resources','window','resources','network'); break }
+            # HUD 小窗实例列表的次序：纯头，只有 core-launch 那一节钉它。
+            '^src/controllers/HudInstanceOrder\.hpp$' { @('core-launch'); break }
             '^src/manage/VersionManager\.(cpp|hpp)$' { @('core','window','network','presets'); break }
             '(?i)(InstanceUpdate|InstanceUpgrade|UpgradeAssessment|InstanceTransfer)' { @('upgrade','ui'); break }
             '(?i)(Preset|Modpack)' { @('core','presets','network','mods','ui'); break }

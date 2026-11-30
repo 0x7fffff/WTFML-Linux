@@ -154,6 +154,8 @@ add_library(core_cases_launch OBJECT
  core_modules/LaunchHistoryTests.cpp
  core_modules/StartupDiagnosisTests.cpp
  core_modules/StorageAvailabilityTests.cpp
+ # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
+ core_modules/HudInstanceOrderTests.cpp
 )
 wtfml_core_compile(core_cases_launch)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_launch>)

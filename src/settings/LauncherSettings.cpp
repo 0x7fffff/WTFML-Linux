@@ -27,6 +27,8 @@ static constexpr const char kHomeQuickCollapsed[] = "Home/QuickCollapsed";
 // （「版本名格式」那四个开关）。UI 问题 #14 删掉了那一组设置，这四个键**不再读也不再写**；
 // 盘上留着的旧值没人看，显示名一律按出厂那一份拼。
 static constexpr const char kAfterLaunch[] = "Launcher/AfterLaunch";
+// 启动时开哪个窗口（`full` / `hud`）。和 AfterLaunch 同一个前缀：都是"启动时怎么摆"。
+static constexpr const char kStartupView[] = "Launcher/StartupView";
 static constexpr const char kFolders[] = "Launcher/Folders";
 static constexpr const char kCurrentFolder[] = "Launcher/CurrentFolder";
 static constexpr const char kFolderNames[] = "Launcher/FolderNames";
@@ -90,6 +92,8 @@ static constexpr const char kBehaviourUnchanged[] = "unchanged";
 static constexpr const char kBehaviourMinimize[] = "minimize";
 static constexpr const char kBehaviourClose[] = "close";
 static constexpr const char kBehaviourCloseAndRestore[] = "closeAndRestore";
+static constexpr const char kStartupViewFull[] = "full";
+static constexpr const char kStartupViewHud[] = "hud";
 static constexpr const char kSourceOfficial[] = "official";
 static constexpr const char kSourceMirror[] = "mirror";
 static constexpr const char kPriorityLow[] = "low";
@@ -227,6 +231,14 @@ void LauncherSettings::setLauncherBehaviour(LauncherBehaviour behaviour) {
         return;
     }
     m_launcherBehaviour = behaviour;
+    save();
+}
+
+void LauncherSettings::setStartupView(StartupView view) {
+    if (m_startupView == view) {
+        return;
+    }
+    m_startupView = view;
     save();
 }
 
@@ -428,6 +440,19 @@ LauncherBehaviour LauncherSettings::behaviourFromKey(const QString &key) {
     return LauncherBehaviour::Unchanged;
 }
 
+QString LauncherSettings::startupViewKey(StartupView view) {
+    return QString::fromLatin1(view == StartupView::Hud ? kStartupViewHud : kStartupViewFull);
+}
+
+StartupView LauncherSettings::startupViewFromKey(const QString &key) {
+    if (key == QLatin1String(kStartupViewHud)) {
+        return StartupView::Hud;
+    }
+    // 认不出来（别的名字写下的值、用户手改的注册表）就当完整界面：那一档是加这一项之前
+    // 所有人都在用的行为，猜错的代价只是"又开了一次完整界面"。
+    return StartupView::Full;
+}
+
 QString LauncherSettings::downloadSourceKey(DownloadSource source) {
     return QString::fromLatin1(source == DownloadSource::Mirror ? kSourceMirror : kSourceOfficial);
 }
@@ -494,6 +519,8 @@ void LauncherSettings::load() {
     m_folderNames = settings.value(kFolderNames, m_folderNames).toStringList();
     m_launcherBehaviour = behaviourFromKey(
         settings.value(kAfterLaunch, behaviourKey(m_launcherBehaviour)).toString());
+    m_startupView = startupViewFromKey(
+        settings.value(kStartupView, startupViewKey(m_startupView)).toString());
     m_downloadSource = downloadSourceFromKey(
         settings.value(kDownloadSource, downloadSourceKey(m_downloadSource)).toString());
     // 默认值取当前成员（构造时 = 判据层那个出厂值）：load() 被调第二次而盘上是空的时值留着。
@@ -604,6 +631,7 @@ QVariantMap LauncherSettings::persistedValues() const {
     values.insert(QString::fromLatin1(kCurrentFolder), m_currentFolder);
     values.insert(QString::fromLatin1(kFolderNames), m_folderNames);
     values.insert(QString::fromLatin1(kAfterLaunch), behaviourKey(m_launcherBehaviour));
+    values.insert(QString::fromLatin1(kStartupView), startupViewKey(m_startupView));
     values.insert(QString::fromLatin1(kDownloadSource), downloadSourceKey(m_downloadSource));
     values.insert(QString::fromLatin1(kDownloadConcurrency), QVariant(m_downloadConcurrency));
     values.insert(QString::fromLatin1(kDownloadSpeedLimit), QVariant(m_downloadSpeedLimit));
