@@ -120,8 +120,10 @@ int UiHudChecks(QApplication &app) {
             check(cornersClear, "胶囊外的四角全透明（没有风景、没有底）",
                   QStringLiteral("%1 %2 %3 %4").arg(qAlpha(img.pixel(0, 0))).arg(qAlpha(img.pixel(w, 0)))
                       .arg(qAlpha(img.pixel(0, h))).arg(qAlpha(img.pixel(w, h))));
-            check(qAlpha(img.pixel(img.width() / 2, 2)) == 255 && qAlpha(img.pixel(img.width() / 2, h - 2)) == 255,
-                  "胶囊面不透明（单独浮在桌面上也看得清）");
+            // 半透明玻璃面：透得出桌面，但压暗过、透明度不低于 .84（浅色桌面上不发白）。
+            const int top = qAlpha(img.pixel(img.width() / 2, 4)), bottom = qAlpha(img.pixel(img.width() / 2, h - 4));
+            check(top >= 210 && top < 255 && bottom >= 210 && bottom < 255, "胶囊面半透明（α ≥ .84，不垫实底）",
+                  QStringLiteral("%1 %2").arg(top).arg(bottom));
         }
         check(hud.height() == HudWindow::kHeight && hud.minimumHeight() == hud.maximumHeight(),
               "HUD 高恒为一条输入条", QString::number(hud.height()));

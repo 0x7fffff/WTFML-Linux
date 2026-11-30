@@ -3,7 +3,8 @@
 // 每张截输入条 + 开着的下拉弹层 + 下方浮层合起来那一块屏幕（外扩一圈，看得见阴影）。
 // 暮色雪山（出厂默认，深色）：收起 / 下拉打开（在上方）/ 下拉翻到下方（HUD 摆在屏幕上缘）/ 空列表 / 未配置 /
 // 登录卡（下方浮层）/ 启动失败（下方浮层，最后拍）；冰川碧湖（浅色）：收起 / 下拉打开。
-// 另拍收起态叠在纯白、纯黑两块底上（HUD 后面垫一块白 / 黑窗），看透明边缘和胶囊面在亮、暗桌面上的样子。
+// 另拍收起态叠在纯白、纯黑、风景三块底上（HUD 后面垫一块窗），深浅两套主题各一组，看半透明胶囊面在亮、暗、
+// 花桌面上的样子；再拍一张胶囊带对话浮层叠在风景上。
 // 之后换真主窗口拍 B3 那几张：标题栏「切换到 HUD」、设置页「启动时打开」那一行、HUD 默认位置整屏、
 // 托盘右键菜单整屏（整屏那两张在 HUD 后面垫一块铺满可用区的纯色窗，不拍到桌面上别的东西，任务栏照常露着）。
 // 对话态（#447 A3）另起一个 HudWindow、垫一整块暗色桌面底拍：Thinking（流式 + 停止）/ 工具状态行 / Asking /
@@ -109,6 +110,18 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         hud->raise();
         hud->activateWindow();
     };
+    // 风景底：内置的落日海崖图铺满垫窗（胶囊后面有亮有暗）。
+    const auto backWithScene = [hud, backing]() {
+        backing->setGeometry(hud->geometry().adjusted(-60, -40, 60, 40));
+        QPalette pal = backing->palette();
+        pal.setBrush(QPalette::Window, QBrush(QPixmap(QStringLiteral(":/assets/scenes/ocean.jpg"))
+                                                  .scaled(backing->size(), Qt::KeepAspectRatioByExpanding,
+                                                          Qt::SmoothTransformation)));
+        backing->setPalette(pal);
+        backing->show();
+        hud->raise();
+        hud->activateWindow();
+    };
     const auto grabGlobal = [screen, root](const QRect &area, const QString &name) {
         QApplication::processEvents();
         screen->grabWindow(0, area.x(), area.y(), area.width(), area.height())
@@ -171,9 +184,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         {400, [=]() { shot(QStringLiteral("dark-unconfigured")); reset(true); openLogin(); }},
         {800, [=]() { shot(QStringLiteral("dark-login")); closeLogin(); theme(QStringLiteral("emerald")); reset(true); }},
         {600, [=]() { shot(QStringLiteral("emerald-collapsed")); hud->expandList(); }},
-        {500, [=]() { shot(QStringLiteral("emerald-dropdown")); theme(QStringLiteral("dark")); reset(true); backWith(Qt::white); }},
+        {500, [=]() { shot(QStringLiteral("emerald-dropdown")); reset(true); backWith(Qt::white); }},
+        {500, [=]() { shot(QStringLiteral("emerald-on-light")); backWith(Qt::black); }},
+        {500, [=]() { shot(QStringLiteral("emerald-on-dark")); backWithScene(); }},
+        {500, [=]() { shot(QStringLiteral("emerald-on-scenery")); theme(QStringLiteral("dark")); reset(true); backWith(Qt::white); }},
         {500, [=]() { shot(QStringLiteral("dark-on-light")); backWith(Qt::black); }},
-        {500, [=]() { shot(QStringLiteral("dark-on-dark")); backing->hide(); hud->hide();
+        {500, [=]() { shot(QStringLiteral("dark-on-dark")); backWithScene(); }},
+        {500, [=]() { shot(QStringLiteral("dark-on-scenery")); backing->hide(); hud->hide();
                       deskColor(QColor(24, 28, 36)); desk->setGeometry(avail); desk->show();
                       chat->setAgentConfigured(true);
                       chat->setInstances(demoInstances(), QStringLiteral("spring"));
@@ -193,7 +210,13 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                                          "流程有引导、配方围绕机械动力展开。\n\n"
                                          "它只有 1.18.2 的版本，下载约 400 MB。要装这个吗？"));
                       chat->setAgentStreaming(false); }},
-        {500, [=]() { shotOf(chat, QStringLiteral("a3-asking"));
+        {500, [=]() { QPalette pal = desk->palette();
+                      pal.setBrush(QPalette::Window, QBrush(QPixmap(QStringLiteral(":/assets/scenes/ocean.jpg"))
+                                                                .scaled(desk->size(), Qt::KeepAspectRatioByExpanding,
+                                                                        Qt::SmoothTransformation)));
+                      desk->setPalette(pal); desk->update(); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("capsule-panel-on-scenery")); deskColor(QColor(24, 28, 36)); }},
+        {400, [=]() { shotOf(chat, QStringLiteral("a3-asking"));
                       ask(QStringLiteral("u2"), QStringLiteral("就装这个"));
                       say(QStringLiteral("a2"), false, QStringLiteral("好的，安装前请确认："));
                       chat->showApproval(playCard);

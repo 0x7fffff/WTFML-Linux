@@ -964,8 +964,8 @@ void HudWindow::fadeOut(const std::function<void()> &done) {
 }
 
 void HudWindow::paintEvent(QPaintEvent *) {
-    // 第一版那条胶囊（全圆角、玻璃色 + 1px 描边）。单独浮在桌面上时，玻璃色底下先垫不透明的页底色，
-    // 和下拉弹层的面一样实（Popups::paintSurface 同一个做法），亮色、暗色桌面上字都看得清。
+    // 全圆角胶囊，半透明玻璃面（#451 定的 c-translucent）：透得出桌面，不垫实底、不贴风景、不模糊。
+    // 玻璃色原样（深色 α .74）放在浅色桌面上会发白、条上的浅色字发虚，所以底色压暗、透明度提到至少 .84。
     const Theme::Tokens t = Theme::tokens();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -973,10 +973,15 @@ void HudWindow::paintEvent(QPaintEvent *) {
     const qreal radius = r.height() / 2;
     QPainterPath capsule;
     capsule.addRoundedRect(r, radius, radius);
-    p.fillPath(capsule, t.page);
-    p.fillPath(capsule, t.glass);
-    p.setPen(QPen(t.stroke, 1));
+    QColor fill = t.glass.darker(Theme::isDark() ? 150 : 107);
+    fill.setAlphaF(qMax(t.glass.alphaF(), 0.84f));
+    p.fillPath(capsule, fill);
+    QPainterPath inner;  // 内侧 1px 高光，玻璃的边
+    inner.addRoundedRect(r.adjusted(1, 1, -1, -1), radius - 1, radius - 1);
+    p.setPen(QPen(t.glassEdge, 1));
     p.setBrush(Qt::NoBrush);
+    p.drawPath(inner);
+    p.setPen(QPen(t.stroke, 1));
     p.drawPath(capsule);
 }
 
