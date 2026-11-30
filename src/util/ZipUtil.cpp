@@ -527,9 +527,10 @@ try {
     return result;
 }
 
-QHash<QString, QByteArray> ZipUtil::readIconsBatch(const QStringList &archives) {
+QHash<QString, QByteArray> ZipUtil::readIconsBatch(const QStringList &archives,
+                                                const std::function<bool()> &cancelled) {
     QHash<QString, QByteArray> result;
-    const auto metadata = readMetadataBatch(archives, {QStringLiteral("@wtfml-icon")});
+    const auto metadata = readMetadataBatch(archives, {QStringLiteral("@wtfml-icon")}, nullptr, cancelled);
     for (auto it = metadata.cbegin(); it != metadata.cend(); ++it) {
         const auto bytes = it.value().entries.value(QStringLiteral("@wtfml-icon"));
         if (!bytes.isEmpty()) result.insert(it.key(), bytes);

@@ -78,6 +78,9 @@ struct ModInstallRequest {
     /// 平台发行版 ID（不是展示版本号）。仅确认项目存在不能证明精确前置满足。
     QHash<QString, QString> installedVersionIds;
     QHash<QString, ResourceCatalog::VersionEntry> installedVersions;
+    /// 安装器完成反查后才填写，身份有歧义或重复的项目不能加入最终计划。
+    QSet<QString> ambiguousInstalledKeys;
+    bool requireInstalledDependencyMetadata = false;
 
     /// 某一条缺失时**候选的替代项目**（键 = 原引用 `key()`）。空 = 没有候选。
     QHash<QString, QList<ModReference>> alternativesByKey;

@@ -32,6 +32,12 @@ QString normalizeCompatibilityLoader(const QString &raw) {
     return value;
 }
 
+bool supportsModPresets(const QString &loader) {
+    const QString key = normalizeCompatibilityLoader(loader);
+    return key == QLatin1String("fabric") || key == QLatin1String("forge") ||
+           key == QLatin1String("neoforge") || key == QLatin1String("quilt");
+}
+
 QString CompatibilityContext::cacheKey() const {
     // 次序和分隔符都是格式的一部分（缓存键只在本进程里用，但验证工程会读它）。
     return QStringLiteral("%1|%2|%3|%4|%5|%6")

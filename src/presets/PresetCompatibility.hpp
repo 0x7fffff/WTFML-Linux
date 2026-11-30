@@ -69,6 +69,7 @@ struct CompatibilityContext {
 
 /// 加载器名归一：大小写、`vanilla` / `原版` / `none` 都折成空串（= 原版）。
 QString normalizeCompatibilityLoader(const QString &raw);
+bool supportsModPresets(const QString &loader);
 
 // ---------------------------------------------------------------------------
 // 结论

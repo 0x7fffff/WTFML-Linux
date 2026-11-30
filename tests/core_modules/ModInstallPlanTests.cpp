@@ -113,6 +113,11 @@ void runModInstallPlanTests() {
         plan = Presets::planModInstall(request);
         check(plan.ok && plan.alreadyInstalled == 1 && plan.download == 1,
               "PM 已安装父模组保留，只补缺少的前置");
+        request.ambiguousInstalledKeys.insert(QStringLiteral("modrinth:EXISTING-DEP"));
+        plan = Presets::planModInstall(request);
+        check(!plan.ok && plan.unknown == 2 && plan.download == 0,
+              "PM 身份有歧义的项目及其父项在同一份计划里阻止下载");
+        request.ambiguousInstalledKeys.clear();
         root.dependencies[0].versionId = QStringLiteral("dep-required");
         request.installedVersions[QStringLiteral("modrinth:EXISTING")] = root;
         request.installedKeys.insert(QStringLiteral("modrinth:EXISTING-DEP"));

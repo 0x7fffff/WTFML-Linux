@@ -495,6 +495,19 @@ static ModInstallPlan planModInstallPass(const ModInstallRequest &request) {
         }
     }
 
+    for (auto &row : plan.rows) {
+        if (row.isFailure()) continue;
+        if (request.ambiguousInstalledKeys.contains(row.key)) {
+            row.problem = QCoreApplication::translate("PresetModInstaller", "已有文件的项目 / 发行版身份存在歧义或重复，未自动覆盖。");
+        } else if (request.requireInstalledDependencyMetadata &&
+                   row.status == ModInstallStatus::AlreadyInstalled && !row.version.dependencyMetadataKnown) {
+            row.problem = QCoreApplication::translate("PresetModInstaller", "已安装发行版的依赖身份尚未确认，不能当作前置已满足。");
+        } else {
+            continue;
+        }
+        row.status = ModInstallStatus::Unknown;
+    }
+
     // A dependency failure belongs to every parent that needs it, including
     // optional roots. Resolve the graph to a fixed point; valid cycles remain valid.
     QHash<QString, int> rowByKey;

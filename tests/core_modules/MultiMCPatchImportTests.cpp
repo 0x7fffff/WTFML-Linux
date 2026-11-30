@@ -14,6 +14,14 @@ void runMultiMCPatchImportTests(const QString &sandbox) {
     };
     const auto result = convert(patches, files);
     check(result.ok, "Patch conversion succeeds without executing code", result.problem);
+    auto macOnly = patches;
+    auto macPatch = QJsonDocument::fromJson(special).object();
+    macPatch.insert("+traits", QJsonArray{QStringLiteral("FirstThreadOnMacOS")});
+    macPatch.insert("compatibleJavaName", QStringLiteral("Java 17+"));
+    macOnly["special.runtime"] = QJsonDocument(macPatch).toJson();
+    const auto withMacMetadata = convert(macOnly, files);
+    check(withMacMetadata.ok && withMacMetadata.pack.patchedRuntime == result.pack.patchedRuntime,
+          "macOS-only launch trait and Java display name preserve the Windows runtime", withMacMetadata.problem);
     check(result.pack.patchedRuntime.value("mainClass").toString() == "com.gtnewhorizons.retrofuturabootstrap.Main" &&
           result.pack.patchedRuntime.value("javaVersion").toObject().value("majorVersion").toInt() == 17,
           "Patch order preserves RFB entry point and Java 17 requirement");

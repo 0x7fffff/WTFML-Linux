@@ -26,6 +26,7 @@
 
 - **声明式启动补丁（GTNH 等）**：支持清单组件对应的本地 patches：按 order 排序，检查身份、版本、依赖/冲突及 Java 版本交集，转换主类、官方 mainJar、资源索引、库、`+tweakers` 与受限 `+jvmArgs`；未知字段/操作符明确拒绝。补丁客户端须与刚获取的官方原版 SHA-1 一致，不安装重新打包的 Minecraft 客户端。缺失本地组件补丁、未实现操作符及不支持的 JVM 参数仍拒绝。当前支持常用标准补丁结构。
 - **GTNH 2.8.4 Java 17–25 包**：RFB 主类、专用 ClassLoader、forgePatches 本地库和模块参数已接通；LWJGL3 原生库翻译为标准 Maven classifier 及明确 CPU 架构，防止 x86 DLL 混入 x64。包内库校验后原子写入 libraries，同名内容不同则拒绝覆盖；断点身份包含补丁与本地库内容摘要。原版客户端与运行库沿用生产下载器；自定义运行配置单独保存，不继承会重新带入 LWJGL2 的原版库数组。
+- **Windows 的补丁元数据**：接受 `compatibleJavaName` 和只包含 `FirstThreadOnMacOS` 的 `+traits`。Java 版本仍按 `compatibleJavaMajors` 求交集，其他 trait 组合会拒绝并显示字段名。
 - **不执行**：不启动来源启动器，不执行 `instance.cfg` 的前后置命令、脚本、javaagent 或任意 JVM 参数；不继承来源启动器的账号和任意 Java 路径。压缩包路径检查、覆盖文件排除及目录锁仍生效。
 - **启动目录**：隔离实例的进程工作目录与 `--gameDir` 一致（含 Java 8 的 ASCII 别名），共享库和资源仍用绝对路径。旧共享根目录下由模组生成的 config 等文件不会被删，也不自动覆盖实例内配置。现代 Forge/NeoForge 的 BootstrapLauncher `ignoreList` 补上继承链中实际客户端 JAR 文件名，避免实例名与原版 JAR 名不同导致重复 Minecraft 模块；不改实例身份、不从 classpath 删客户端资源。分段探测返回 404 时尝试一次完整 GET，仍检查 HTTP 状态、大小与 SHA-1。
 - **实例 Java**：在实例设置的「启动 → Java 路径」可直接输入路径，也可从同一个框的下拉选单选已发现的 Java。同一主版本下保留多条路径，选择只应用到这个实例。安装在其他位置的 Java 可用「浏览…」指定。

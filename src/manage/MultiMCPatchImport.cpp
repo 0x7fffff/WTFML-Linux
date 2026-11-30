@@ -93,7 +93,7 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
     QList<QJsonObject> ordered;
     QString gameVersion, loader, loaderVersion;
     const QSet<QString> allowedFields{"formatVersion", "uid", "version", "name", "order", "releaseTime", "type",
-        "volatile", "requires", "conflicts", "compatibleJavaMajors", "libraries", "mainClass", "mainJar",
+        "volatile", "requires", "conflicts", "compatibleJavaMajors", "compatibleJavaName", "libraries", "mainClass", "mainJar",
         "assetIndex", "minecraftArguments", "+tweakers", "+jvmArgs"};
     for (const auto &value : components) {
         if (!value.isObject()) return fail(QCoreApplication::translate("MultiMCPatchImport", "组件不是对象。"));
@@ -112,6 +112,13 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
             patch.value("order").toDouble() != patch.value("order").toInt())) return fail(QCoreApplication::translate("MultiMCPatchImport", "补丁顺序无效。"));
         for (auto it = patch.begin(); it != patch.end(); ++it) {
             if (allowedFields.contains(it.key())) {
+                continue;
+            }
+            // GTNH 2.9.2 的 +traits 只带一个 FirstThreadOnMacOS；Windows 上无动作，
+            // 空数组或别的 trait 仍然拒绝（那可能真的需要启动器额外做事）。
+            if (it.key() == QLatin1String("+traits") && it.value().isArray() &&
+                it.value().toArray().size() == 1 &&
+                it.value().toArray().first().toString() == QLatin1String("FirstThreadOnMacOS")) {
                 continue;
             }
             // 认得出的那几种点名说清楚（为什么不能只解析、以及它要求启动器多做什么）；
