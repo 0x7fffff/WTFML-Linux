@@ -640,8 +640,10 @@ void AgentPlayHostImpl::requestFabricApiVersions(const QString &gameVersion,
             if (key != requestKey) return;
             QObject::disconnect(*connection);
             // 失败与空表同一条路：不写这一行、照样装（与安装页「列表没回来就不带」一致）。
+            // 只缓存成功的结果：失败这一发不记，下次同一游戏版本还会重新查；成功但列表为空
+            // 照样缓存（= 这个版本确实没有 Fabric API，不用再问）。
             const Versions result = problem.isEmpty() ? versions : Versions();
-            m_fabricApiVersions.insert(gameVersion, result);
+            if (problem.isEmpty()) m_fabricApiVersions.insert(gameVersion, result);
             if (done) done(result);
         });
     m_owner->m_resourceStore->fetchVersions(requestKey, FabricApi::modrinthProjectId(),
