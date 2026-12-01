@@ -51,7 +51,7 @@ bool splitDeferred(const QJsonObject &arguments, QJsonObject *staticOut,
             if (problem != nullptr) {
                 *problem = QCoreApplication::translate(
                                "AgentWorkflow",
-                               "参数 %1 的引用写法不对（%2）；只支持 step:<步骤号>.result.data.<字段>。")
+                               "参数 %1 的引用格式有误（%2）；仅支持 step:<步骤号>.result.data.<字段>。")
                                .arg(it.key(), path);
             }
             return false;

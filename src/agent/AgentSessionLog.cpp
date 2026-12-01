@@ -10,6 +10,7 @@
 #include "AgentTypes.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -72,6 +73,15 @@ void appendLine(const QString &path, const QString &category, const QString &bod
 namespace AgentSessionLog {
 
 qint64 rotateBytes() { return kRotateBytes; }
+
+QString protectSensitiveText(const QString &text, bool encrypted) {
+    if (!encrypted) {
+        return text;
+    }
+    const QByteArray digest =
+        QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("sha256:") + QString::fromLatin1(digest.left(32));
+}
 
 QString pathFor(const QString &sessionId) {
     if (!safeId(sessionId)) return {};

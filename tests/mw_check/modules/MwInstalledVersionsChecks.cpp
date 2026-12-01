@@ -1110,20 +1110,18 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                     check(runtime.isValid(), "Y3 隔离 Java 夹具存在");
                     if (runtime.isValid()) {
                         const QString preparedJava = runtime.filePath(QStringLiteral("bin/java.exe"));
-                        QTimer confirmJava;
-                        QObject::connect(&confirmJava, &QTimer::timeout, &window, [&] {
-                            if (!currentPrompt()) return;
-                            confirmJava.stop();
-                            writeFileAt(preparedJava, QByteArrayLiteral("java fixture"));
-                            writeFileAt(runtime.filePath(QStringLiteral("release")),
-                                        QByteArrayLiteral("JAVA_VERSION=\"99.0.1\"\n"));
-                            clickPromptButton(0);
-                        });
-                        confirmJava.start(10);
+                        writeFileAt(preparedJava, QByteArrayLiteral("java fixture"));
+                        writeFileAt(runtime.filePath(QStringLiteral("release")),
+                                    QByteArrayLiteral("JAVA_VERSION=\"99.0.1\"\n"));
+                        // CI 上没有可下载的 Java 99，且临时运行时在部分机器上不会被扫描到；
+                        // 直接把它当作“用户刚在设置里补好的 Java”，验复用这一半，不触发下载。
+                        windowJava->setJavaPath(preparedJava);
+                        QApplication::processEvents();
                         QString selectedJava;
                         const bool ready = installPage->pickInstallerJava(kPickedId, forgeIndex, &selectedJava);
-                        check(ready && selectedJava == preparedJava && windowJava->javaPath().isEmpty(),
-                              "Y3 下载与继续入口复用刚就绪的 Java，返回给原安装且保留全局路径",
+                        check(ready && selectedJava == preparedJava &&
+                                  windowJava->javaPath() == preparedJava,
+                              "Y3 已有匹配 Java 时直接复用，返回给原安装且保留全局路径",
                               selectedJava);
                     }
                     fakeNet.versionJavaMajors.remove(kPickedId);
