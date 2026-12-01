@@ -8,6 +8,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentFileTools.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "agent/OpenAiCompatibleClient.hpp"
 
 #include <QCryptographicHash>
@@ -16,6 +17,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -123,6 +125,7 @@ void runAgentOpenAiClientTests() {
     // 判据不看错误体：带 stream_options 的 400 一律去掉重试一次，所以这里两次请求、
     // 两条用量记录；重试仍是同一份 400，报的是重试那次的错误。
     check(wireRequests.size() == 2 && records.size() == 2 && failures == 1 &&
+              records.value(0).second.purpose == QStringLiteral("chat") &&
               records.value(0).second.usage.promptTokens == -1 &&
               records.value(0).second.usage.completionTokens == -1 &&
               !payload(wireRequests.value(1)).contains(QStringLiteral("stream_options")),
@@ -153,6 +156,7 @@ void runAgentOpenAiClientTests() {
         R"({"choices":[{"message":{"content":"ready"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":2,"prompt_cache_hit_tokens":1024,"prompt_cache_miss_tokens":176}})");
     requestBody.clear();
     request.requestId = QStringLiteral("req-cache-json");
+    request.purpose = QStringLiteral("compaction");
     request.stream = false;
     request.reasoningEcho = QStringLiteral("send-back");
     request.messages.first().modelContext = QStringLiteral("Workflow state: collect");
@@ -165,8 +169,10 @@ void runAgentOpenAiClientTests() {
     client.start(request);
     loop.exec();
     check(usage.cachedPromptTokens == 1024 && usage.cacheMissTokens == 176 && usage.promptTokens == 1200 &&
-              !records.isEmpty() && records.constLast().second.usage.cacheMissTokens == 176,
-          "#207 客户端读取 DeepSeek 非流式缓存命中和未命中");
+              !records.isEmpty() && records.constLast().second.usage.cacheMissTokens == 176 &&
+              records.constLast().second.purpose == QStringLiteral("compaction"),
+          "#207 客户端读取 DeepSeek 非流式缓存命中和未命中，压缩请求标为 compaction");
+    request.purpose = QStringLiteral("chat");
     check(Agent::Usage::fromJson(usage.toJson()).cachedPromptTokens == 1024 &&
               Agent::Usage::fromJson({}).cachedPromptTokens == -1,
           "#163 缓存统计可往返保存，旧会话缺省为未知");
@@ -214,6 +220,36 @@ void runAgentOpenAiClientTests() {
         deadline.stop();
         check(failures + successes == 1, "#207 对外仅发送一次终止信号", id);
     };
+
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"This model's maximum context length is 8192 tokens. However, you requested 9000 tokens. Please reduce the length of the messages."}})");
+    runChat(QStringLiteral("req-context-overflow"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::ContextOverflow,
+          "#207 端点报上下文超长时归到 ContextOverflow，Loop 据此压缩重试",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"The input token count exceeds the maximum number of tokens allowed."}})");
+    runChat(QStringLiteral("req-input-token-count-exceeds"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::ContextOverflow,
+          "#211 input token count exceeds 归到 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    // #211 收窄关键词反例：输出上限错误不得误判为 ContextOverflow。
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"max_tokens is too large: 65536 exceeds output limit."}})");
+    runChat(QStringLiteral("req-max-tokens-too-large"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::Protocol,
+          "#211 max_tokens is too large 不判为 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"Requested output exceeds completion token limit."}})");
+    runChat(QStringLiteral("req-completion-token-limit"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::Protocol,
+          "#211 completion token limit 不判为 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
     const QString streamOptions = QStringLiteral("stream_options");
     const QByteArray readySse =
         "data: {\"choices\":[{\"delta\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}]}\n\n"
@@ -572,4 +608,149 @@ void runAgentOpenAiClientTests() {
     }
     QNetworkProxy::setApplicationProxy(previousProxy);
     check(records.isEmpty(), "#207 列模型 GET 不产生聊天用量记录");
+
+    // ---------------------------------------------------------------- #207 R16 客户端路径
+    // 评审要求：纯函数之外还要覆盖客户端。开关关闭时日志里没有 prefix-diff；
+    // 开关打开时那条记录只含哈希与区块名，不含提示词原文。
+    {
+        const QString diagSession = QStringLiteral("session-prefix-diag");
+        const QString logPath = AgentSessionLog::pathFor(diagSession);
+        QFile::remove(logPath);
+
+        request.sessionId = diagSession;
+        request.profileId = QStringLiteral("profile-prefix");
+        request.systemPrompt = QStringLiteral("SYSTEM-PROMPT-SECRET-TEXT");
+        request.messages = {user};
+        user.content = QStringLiteral("hi");
+        request.messages = {user};
+
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+        runChat(QStringLiteral("req-diag-off"));
+        const auto readLog = [](const QString &path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString offText = readLog(logPath);
+        check(!offText.contains(QStringLiteral("prefix-diff")),
+              "#207 R16 诊断开关关闭时日志里没有 prefix-diff", offText.left(120));
+
+        qputenv("WTFML_AGENT_PREFIX_DIAGNOSTICS", "1");
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-on"));
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+        const QString onText = readLog(logPath);
+        check(onText.contains(QStringLiteral("prefix-diff")),
+              "#207 R16 开关打开时写入 prefix-diff 记录", onText.left(120));
+        // 记录体必须是「区块名 → 64 位十六进制哈希」，只带首处差异的位置信息。
+        QString diffLine;
+        for (const QString &line : onText.split(QLatin1Char('\n'))) {
+            if (line.contains(QStringLiteral("prefix-diff"))) diffLine = line;
+        }
+        check(!diffLine.isEmpty() &&
+                  !diffLine.contains(QStringLiteral("SYSTEM-PROMPT-SECRET-TEXT")) &&
+                  !diffLine.contains(QStringLiteral("\"hi\"")),
+              "#207 R16 prefix-diff 记录不含提示词与消息原文", diffLine.left(160));
+        const qsizetype marker = diffLine.indexOf(QStringLiteral("prefix-diff"));
+        const QString json = marker < 0 ? QString() : diffLine.mid(marker + 11).trimmed();
+        const QJsonObject diff = QJsonDocument::fromJson(json.toUtf8()).object();
+        const QJsonObject hashes = diff.value(QStringLiteral("hashes")).toObject();
+        bool allHashes64 = !hashes.isEmpty();
+        for (auto it = hashes.begin(); it != hashes.end(); ++it) {
+            const QString value = it.value().toString();
+            if (value.size() != 64 || value.contains(QRegularExpression(
+                                              QStringLiteral("[^0-9a-f]")))) {
+                allHashes64 = false;
+            }
+        }
+        check(allHashes64,
+              "#207 R16 prefix-diff 的区块值都是 64 位十六进制哈希", json.left(160));
+        check(hashes.contains(QStringLiteral("system")) &&
+                  hashes.contains(QStringLiteral("tools")) &&
+                  hashes.contains(QStringLiteral("history")),
+              "#207 R16 prefix-diff 覆盖 system / tools / history 区块", hashes.keys().join(','));
+
+        // #212：purpose=compaction 的请求不参与前缀比较（不写 prefix-diff、不更新上一次基准），
+        // 压缩前后的两次正常请求比较应定位到 history[0]，system / tools 不变。
+        const QString compactDiagSession = QStringLiteral("session-prefix-compaction");
+        const QString compactLogPath = AgentSessionLog::pathFor(compactDiagSession);
+        QFile::remove(compactLogPath);
+
+        request.sessionId = compactDiagSession;
+        request.profileId = QStringLiteral("profile-prefix-compact");
+        request.systemPrompt = QStringLiteral("COMMON-PREFIX\nSKILL-SUFFIX");
+        request.commonPromptLength = 13;
+        request.tools = QJsonArray{
+            QJsonObject{{QStringLiteral("type"), QStringLiteral("function")},
+                        {QStringLiteral("function"),
+                         QJsonObject{{QStringLiteral("name"), QStringLiteral("fs_list")}}}}};
+        Agent::Message u0;
+        u0.id = QStringLiteral("u0");
+        u0.role = Agent::Role::User;
+        u0.content = QStringLiteral("first question");
+        Agent::Message a0;
+        a0.id = QStringLiteral("a0");
+        a0.role = Agent::Role::Assistant;
+        a0.content = QStringLiteral("first answer");
+        Agent::Message u1;
+        u1.id = QStringLiteral("u1");
+        u1.role = Agent::Role::User;
+        u1.content = QStringLiteral("follow-up");
+
+        qputenv("WTFML_AGENT_PREFIX_DIAGNOSTICS", "1");
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        request.purpose = QStringLiteral("chat");
+        request.messages = {u0, a0, u1};
+        runChat(QStringLiteral("req-diag-pre-compact"));
+
+        // 插入一次压缩请求：不同的系统提示、无工具；不应写 prefix-diff 也不应覆盖上一次快照。
+        const QString savedSystem = request.systemPrompt;
+        const QJsonArray savedTools = request.tools;
+        request.purpose = QStringLiteral("compaction");
+        request.systemPrompt = QStringLiteral("COMPACTION-ONLY-PROMPT");
+        request.tools = {};
+        request.messages = {u0};
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-compaction"));
+
+        // 压缩后的正常请求：恢复系统提示与工具，消息换为摘要 + u1。
+        request.purpose = QStringLiteral("chat");
+        request.systemPrompt = savedSystem;
+        request.tools = savedTools;
+        Agent::Message compactedUser = u1;
+        compactedUser.content =
+            QStringLiteral("Summary of the earlier conversation:\ncompact\n\nfollow-up");
+        request.messages = {compactedUser};
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-post-compact"));
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+
+        QList<QJsonObject> compactDiffs;
+        for (const QString &line : readLog(compactLogPath).split(QLatin1Char('\n'))) {
+            const qsizetype pos = line.indexOf(QStringLiteral("prefix-diff"));
+            if (pos < 0) continue;
+            compactDiffs.append(
+                QJsonDocument::fromJson(line.mid(pos + 11).trimmed().toUtf8()).object());
+        }
+        check(compactDiffs.size() == 2,
+              "#212 compaction 请求不写 prefix-diff，只记录压缩前后两次正常请求",
+              QString::number(compactDiffs.size()));
+        if (compactDiffs.size() == 2) {
+            const QJsonObject firstHashes = compactDiffs.at(0).value(QStringLiteral("hashes")).toObject();
+            const QJsonObject second = compactDiffs.at(1);
+            const QJsonObject secondHashes = second.value(QStringLiteral("hashes")).toObject();
+            check(second.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                      second.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0 &&
+                      firstHashes.value(QStringLiteral("system")) ==
+                          secondHashes.value(QStringLiteral("system")) &&
+                      firstHashes.value(QStringLiteral("skill")) ==
+                          secondHashes.value(QStringLiteral("skill")) &&
+                      firstHashes.value(QStringLiteral("tools")) ==
+                          secondHashes.value(QStringLiteral("tools")),
+                  "#212 跳过 compaction 后，压缩前后正常请求首变区块为 history[0] 且 system/tools 不变",
+                  QString::fromUtf8(QJsonDocument(second).toJson(QJsonDocument::Compact)));
+        }
+
+        request.sessionId = QStringLiteral("session-a");
+    }
 }

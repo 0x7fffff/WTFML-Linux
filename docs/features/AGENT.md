@@ -123,7 +123,7 @@ agent/
 
 ### 6.2 元数据与消息
 
-消息状态 `complete/streaming/interrupted/error/tool_pending/awaiting_approval`；审批只存请求、不存「已批准」，重启后作废。正文 8 MB / 2000 条上限。
+消息状态 `complete/streaming/interrupted/error/tool_pending/awaiting_approval`；审批只存请求、不存「已批准」，重启后作废。正文 8 MB / 2000 条上限。正文的 `summary` 存摘要压缩状态（`schema=1`，见 §7.3），与完整消息一起留给重启后继续使用。
 
 ### 6.3 原子写、快照与损坏隔离
 
@@ -161,19 +161,32 @@ agent/
 
 ### 7.2 预算
 
-保守估算 token（CJK 1、ASCII 0.3、其它 1），预算 = `contextWindow − maxOutput − 512`；优先级：系统提示 → 工具 schema → 环境快照 → 最近完整轮次 → 工具结果摘要 → 更早摘要 → 省略标记；永远保留最后一条用户消息与进行中的 assistant/tool 配对。
+保守估算 token（CJK 1、ASCII 0.3、其它 1）。可用输入为 `contextWindow − maxOutput − 512`，先扣掉实际下发的系统提示和工具定义，再计算消息占用。可用的输入预算全部用于本次请求，不再按轮裁掉历史；放不下时由摘要压缩处理。
 
-### 7.3 上下文预算、裁剪与自动另起一段
+### 7.3 摘要压缩与长会话提醒
 
-预算 = 模型上下文上限 − 预留输出 − 512；上限取所选模型在 `ui/AgentProviderCatalog` 里的真实值（选模型时自动填，手改可覆盖）。历史从最新往回装，超预算就裁掉最旧的一段并在原位置插「（更早的 N 条消息已省略）」；assistant/tool 配对不拆开。
+上下文接近上限时，先让模型把此前的对话写成交接摘要，再用摘要替换早先历史。压缩替代了按轮滑动与省略说明：两次压缩之间，请求开头保持不变，服务端前缀缓存能继续命中。
 
-每轮发出去之前把用量报给控制器（`AgentLoop::contextBudgetUpdated`，0–100）。**上一轮用掉 ≥ 90% 时，下一次发送另起一条会话**，并在正文前缀带上一段的一句话要点（会话标题 + 最后三条你说的话 + 用过的工具名去重，`carryOverSummary()`）。这里不做 LLM 压缩，原文仍在会话文件里。
+- **触发**：发送前估算的输入达到输入预算的 85%，先压缩再发送；一轮之中（两次工具调用之间）同样适用，压缩后继续这一轮；端点返回上下文超长错误时压缩后重试一次。摘要覆盖点之后已经没有更早的消息可压时不再触发，直接按预算判断发不发。
+- **压缩请求**：用当前配置和模型发一次不带工具的请求，系统提示是 `assets/agent/prompts/compaction.md`。摘要保留用户目标、当前实例（游戏版本、加载器）、已确认的诊断结论及其证据 id、已执行的改动与事务状态（已提交 / 已回滚）、待办与待批准事项、未解决的问题；不编造证据、不写密钥。这次请求按 R14 记录，`purpose=compaction`。
+- **压缩后发给模型的内容**：系统提示、技能提示、工具（稳定前缀不变），然后是摘要与最近用户原话拼进的那条用户消息，再接摘要覆盖点之后的原始消息（包括最近一组完整的工具调用）。摘要加最近原话合计不超过输入预算的 10%。投影不产生 system 消息、不出现连续两条 user、不留孤立工具结果。
+- **会话文件**：保留完整原始消息，压缩只影响发给模型的内容。摘要存进会话正文的 `summary`（`schema=1`，含 `summary`、`coveredThroughId`、`compactCount`、`summarizedAt`），重启后继续使用，不重复压缩。
+- **兜底**：压缩请求遇上下文超长错误、返回空摘要，或压缩后仍放不下本轮内容时，本轮停止，提示「上下文已超出模型上限，请新建会话。」并给「新建会话」按钮；不再自动另起一段。压缩请求遇到 429、5xx、超时等其他错误按原分类报出，可重试的保留重试入口。
+- **提醒**：发生压缩时在对话里插一行「早先的对话已压缩为摘要。」；本会话压缩过，或上一次请求的输入达到预算的 70% 时，输入框上方显示提示条，右侧给「新建会话」按钮。新建会话后不再显示。HUD 不显示提示条。
+
+每轮发出去之前把用量报给控制器（`AgentLoop::contextBudgetUpdated`，0–100），供提示条判断。
+
+限制：估算按字符启发式，不等同于服务商的 tokenizer；真实上下文是否放得下仍以端点和压缩后的估算为准。
 
 ### 7.4 消息转换
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
-当前工作流状态随新用户消息追加并保存在该消息中。模式、语言和工具定义相同时，预算内的相邻请求沿用旧消息作为前缀。会话统计保存服务商返回的 `cachedPromptTokens`，缺字段表示服务商未报告。
+系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
+
+压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
+
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加，与是否下发全量无关；工具移除或定义变更时，按当前注册表更新。默认只下发当前模式的工具；评测设置 `WTFML_AGENT_FULL_TOOL_INVENTORY=1` 后下发完整工具定义，工具实际权限继续由当前模式和执行闸判定，完整列表的启用范围由 #208 的评测确定。
 
 ## 8. 运行时
 
@@ -207,7 +220,7 @@ agent/
 
 ### 8.0.1 会话日志（诊断入口）
 
-`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别包括 `session` / `send` / `tool` / `approval` / `autosafe` / `error` / `request-usage`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.log.1`（只留一份旧档）。
+`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别包括 `session` / `send` / `tool` / `approval` / `autosafe` / `error` / `compaction` / `request-usage`。`compaction` 行只记摘要长度、压缩次数和覆盖点，不记摘要正文。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.log.1`（只留一份旧档）。
 
 加密会话的用户消息、会话标题（取自首条消息）、工具参数与结果摘要不落原文，只写 `sha256:<32 位十六进制>` 指纹，键名相应换成 `textHash` / `titleHash` / `argsHash` / `summaryHash`（#215）。类别、工具名、计数、审批 id、Auto-safe 开关与拒绝理由照旧是明文：它们来自代码常量，不是用户写的正文。
 
@@ -220,17 +233,26 @@ agent/
 | 字段 | 含义 |
 | --- | --- |
 | `requestId`、`model` | HTTP 尝试的唯一 ID 与模型 ID。兼容重试使用独立 ID |
+| `purpose` | `chat`（普通对话）或 `compaction`（摘要压缩请求） |
 | `systemPromptHash`、`toolsSchemaHash`、`toolsOrderHash` | 线上系统提示、按名称整理的工具定义、按下发顺序排列的工具名的 SHA-256 |
 | `messageCount`、`durationMs` | 实际发出的消息数与该 HTTP 尝试的耗时 |
 | `promptTokens`、`cacheHitTokens`、`cacheMissTokens`、`completionTokens` | 服务商用量。`-1` 表示未知，`0` 表示明确返回零值或由已知值算得零值 |
 
-失败、取消与兼容重试各记一条。会话正文的 `usage` 累加已知的 token 数，`usageRequestCount` 记录累计覆盖的请求数。旧会话保存的最后一笔快照在收到首条新记录后由新累计值替换。评测从 `<id>.log.1` 和 `<id>.log` 按先旧后新的顺序读取，汇总命中率时使用同时具备提示和命中 token 数的记录，并统计缺失用量的请求。
+失败、取消、兼容重试与压缩请求各记一条。会话正文的 `usage` 累加已知的 token 数，`usageRequestCount` 记录累计覆盖的请求数。旧会话保存的最后一笔快照在收到首条新记录后由新累计值替换。评测从 `<id>.log.1` 和 `<id>.log` 按先旧后新的顺序读取，汇总命中率时使用同时具备提示和命中 token 数的记录，并统计缺失用量的请求。
 
 限制：日志只保存在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。请求用量记录只含模型 ID、哈希和计数，提示词、工具原文、响应正文和密钥均不写入该类记录。
 
+### 8.0.2 请求前缀诊断
+
+以 `WTFML_AGENT_PREFIX_DIAGNOSTICS=1` 启动后，`prefix-diff` 行记录实际请求的 `system`、`skill`、`tools`、`history`、`dynamic` 五块 SHA-256，以及相邻请求首个改变的区块。消息索引从该区块的第 0 条开始。只增加尾部消息时，首变区块为空。`purpose=compaction` 的压缩请求不参与前缀比较（不写记录，也不更新上一次快照）。重新切换会话、配置、端点或模型时开始新一组对照。诊断默认关闭。
+
+限制：区块哈希用于定位客户端请求变化。缓存命中率按服务商报告的请求级用量计算。
+
 ### 8.1 状态机
 
-`Idle → Preparing → Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
+`Idle → Preparing →（需要压缩时 Compacting → Preparing）→ Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
+
+取消时，这一轮已经发出去、还没拿到结果的工具调用逐条补成 `status=error`、`data.notExecuted=true` 的消息写进会话；这种情况下可以重试。旧会话里缺失结果的调用只在请求里补一条「不可用」，不重新执行工具。
 
 ### 8.2 一轮的步骤
 
@@ -321,7 +343,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
 | `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>` |
-| `logs.readRange` | 行号从 1 开始；≤500 行、≤256 KB；起点越界回空表并标 `truncated` |
+| `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
@@ -699,7 +721,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查
 - 会话与凭据：元数据/正文往返、损坏隔离、快照、整会话加密、Credential Manager + DPAPI 后备、脱敏。
 - 工具与安全：路径攻击矩阵、句柄级校验、审批矩阵、D11 边界表、artifact 分离、实例锁、备份生命周期、诊断投影、工作流闸门、MCP 协议/确认闸/假服务器、联网地址策略（假传输）、诊断命令、测试启动参数/审批/里程碑、工作区登记与清理、事务基线/差异/设置增量/审批、崩溃规则加载与坏规则跳过、崩溃报告解析、嫌疑角色与置信度、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（六类条款、五个报告状态、预算、无崩溃签名、工具引用都在白名单内、自由对话不放行修复工具）、Auto-safe（范围/时效/启动预算/硬禁止/审计落盘、复合层替用户点允许、验证失败自动回滚）。
 - UI/集成：页面几何与状态、模式胶囊、工具卡/审批卡、真窗口里只读模式拒绝写、MCP 管理器接线、实例目录日志/崩溃报告读取。
-- 性能基线：2000 条会话读写/加密、上下文裁剪、智能体页 2000 条消息（只摆末尾 200 条，数字见 perf-notes）。
+- 性能基线：2000 条会话读写/加密、上下文投影、智能体页 2000 条消息（只摆末尾 200 条，数字见 perf-notes）。
 - 会话与配额：单会话工具调用总数（跨回合累计、切会话带过来的计数、超限不执行）、artifact 单会话配额（写到上限就停、已写内容仍可读、0 表示不限）。
 - 联网会话放行：审批卡给出「本会话允许」、同一 host 不再逐次确认、换 host 与换会话仍要审批。
 - 日志字段投影：启动参数的账户字段、MAC、SID、硬件标识字段、点名账户名的整词替换与短名字豁免。

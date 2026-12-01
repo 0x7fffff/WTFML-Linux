@@ -11,6 +11,8 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentLaunchHost.hpp"
@@ -68,6 +70,7 @@ AgentView::Message viewMessage(const Agent::Message &message) {
     AgentView::Message view;
     view.id = message.id;
     view.user = message.role == Agent::Role::User;
+    view.system = message.role == Agent::Role::System;
     view.content = message.content;
     view.reasoning = message.reasoning;
     view.status = viewStatus(message.status);
@@ -284,9 +287,13 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     wirePage();
     connect(m_loop, &AgentLoop::stateChanged, this, [this](AgentLoop::State state) {
         const bool busy = state == AgentLoop::State::Preparing ||
+                          state == AgentLoop::State::Compacting ||
                           state == AgentLoop::State::Requesting;
         setPageStreaming(busy);
         if (busy) refreshApiState();
+        if (state == AgentLoop::State::Compacting && m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "正在压缩上下文…"));
+        }
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
             [this](const Agent::Message &message) { upsertAssistant(message); });
@@ -309,7 +316,11 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (m_page != nullptr) {
             setPageStreaming(false);
             hidePageApproval();
-            m_page->showNotice(error.message);
+            m_page->showNotice(
+                error.message,
+                error.kind == Agent::ErrorKind::ContextOverflow
+                    ? QCoreApplication::translate("AgentController", "新建会话")
+                    : QString());
         }
     });
     connect(m_loop, &AgentLoop::streamUsageUnsupported, this, [this](const QString &profileId) {
@@ -442,6 +453,46 @@ void AgentController::wirePage() {
             [this](int usedPercent, int estimatedTokens) {
                 m_lastContextPercent = usedPercent;
                 m_lastContextTokens = estimatedTokens;
+                updateLongConversationHint();
+            });
+    connect(m_loop, &AgentLoop::compacted, this,
+            [this](const AgentContextCompactor::State &state) {
+                m_session.summary = state.toJson();
+                // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
+                // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
+                while (!m_session.messages.isEmpty()) {
+                    const Agent::Message &tail = m_session.messages.constLast();
+                    if (tail.role != Agent::Role::Assistant ||
+                        tail.status != Agent::MessageStatus::Streaming ||
+                        !tail.content.isEmpty() || !tail.reasoning.isEmpty() ||
+                        !tail.toolCalls.isEmpty()) {
+                        break;
+                    }
+                    const QString staleId = tail.id;
+                    m_session.messages.removeLast();
+                    if (m_page != nullptr) m_page->removeMessage(staleId);
+                }
+                Agent::Message note;
+                note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                note.role = Agent::Role::System;
+                note.status = Agent::MessageStatus::Complete;
+                note.createdAt = QDateTime::currentDateTimeUtc();
+                note.content = QCoreApplication::translate("AgentController",
+                                                           "早先的对话已压缩为摘要。");
+                m_session.messages.append(note);
+                if (m_page != nullptr) {
+                    upsertPageMessage(viewMessage(note));
+                    m_page->showNotice(QString());
+                }
+                AgentSessionLog::append(
+                    m_session.meta.id, QStringLiteral("compaction"),
+                    QStringLiteral("summary chars=%1 compactCount=%2 covered=%3")
+                        .arg(state.summary.size())
+                        .arg(state.compactCount)
+                        .arg(state.coveredThroughId));
+                updateLongConversationHint();
+                flushSave(true);
+                refreshSessions();
             });
     // 每条工具结果都进这一行的会话日志：诊断"卡住/等很久/id 对不上"时先看这里。
     connect(m_loop, &AgentLoop::toolCallStarted, this,
@@ -696,7 +747,7 @@ void AgentController::selectSession(const QString &sessionId) {
                 .arg(m_session.meta.instanceLock.id));
     }
     m_lastContextPercent = 0;
-    m_pendingCarryOver.clear();
+    updateLongConversationHint();
     loadRepairState();
     refreshSkillUi();
 }
@@ -837,6 +888,8 @@ bool AgentController::ensureBlankSession() {
 
 void AgentController::onNewSession() {
     if (!ensureBlankSession()) return;
+    m_lastContextPercent = 0;
+    updateLongConversationHint();
     refreshSessions();
     updateHeader();
     refreshApiState();
@@ -951,42 +1004,10 @@ void AgentController::offerAutoSafeForCrash() {
     }
 }
 
-QString AgentController::carryOverSummary() const {
-    if (m_session.messages.isEmpty()) return {};
-    QStringList parts;
-    const QString title = m_session.meta.title.trimmed();
-    if (!title.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "上一段对话：%1").arg(title));
-    }
-    // 最后三条你说的话（截短）：比整段历史短得多，又能说明当时在做什么。
-    QStringList userLines;
-    for (int i = m_session.messages.size() - 1; i >= 0 && userLines.size() < 3; --i) {
-        const Agent::Message &message = m_session.messages.at(i);
-        if (message.role != Agent::Role::User) continue;
-        const QString text = message.content.simplified();
-        if (text.isEmpty()) continue;
-        userLines.prepend(text.left(120));
-    }
-    if (!userLines.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "当时问过：")
-                     + userLines.join(QStringLiteral(" / ")));
-    }
-    // 用过的工具名去重：说明"已经查过什么"，新会话不用从头再来。
-    QStringList tools;
-    for (const Agent::Message &message : m_session.messages) {
-        if (message.role != Agent::Role::Tool || message.toolName.isEmpty()) continue;
-        const QString name = AgentToolRegistry::internalName(message.toolName);
-        if (!tools.contains(name)) tools.append(name);
-        if (tools.size() >= 12) break;
-    }
-    if (!tools.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "已经用过：")
-                     + tools.join(QStringLiteral(", ")));
-    }
-    if (parts.isEmpty()) return {};
-    return QCoreApplication::translate("AgentController",
-                                       "下面接着这一段继续（上下文太长，已经另起一段对话）：\n%1")
-        .arg(parts.join(QLatin1Char('\n')));
+void AgentController::updateLongConversationHint() {
+    if (m_page == nullptr) return;
+    const bool compacted = AgentContextCompactor::State::fromJson(m_session.summary).valid();
+    m_page->setLongConversationHint(compacted || m_lastContextPercent >= kLongConversationPercent);
 }
 
 bool AgentController::startHudSession() {
@@ -1057,22 +1078,7 @@ void AgentController::onSend(const QString &text) {
         loadRepairState();  // 同上：新会话的状态从 fresh() 开始
     }
 
-    // 上一轮已经把上下文顶满了（≥ 90%）：另起一段对话，把上一段要点带成一句前缀。
-    // 这就是 ChatGPT 网页版那个手感 —— 话题太长就自然切开，不用人手动按「新对话」。
-    if (m_lastContextPercent >= kAutoNewSessionPercent && !m_session.messages.isEmpty()) {
-        const QString carry = carryOverSummary();
-        if (!ensureBlankSession()) return;
-        m_pendingCarryOver = carry;
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate(
-                "AgentController", "上一段对话已经接近模型上限，已另起一段。"));
-        }
-    }
     QString textForSend = trimmed;
-    if (!m_pendingCarryOver.isEmpty()) {
-        textForSend = m_pendingCarryOver + QStringLiteral("\n\n") + trimmed;
-        m_pendingCarryOver.clear();
-    }
     removeTrailingFailedAssistant();
     const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
     if (redacted.containsCredentials()) {
@@ -1091,8 +1097,9 @@ void AgentController::onSend(const QString &text) {
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    user.modelContext = AgentContextBuilder::runtimeContextLine();
     if (m_workflow.active()) {
-        user.modelContext = QStringLiteral("Workflow state at the start of this turn (launcher metadata): %1")
+        user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
                                 .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
                                                            .toJson(QJsonDocument::Compact)));
     }
@@ -1166,8 +1173,20 @@ bool AgentController::showHudSession() {
 void AgentController::onRetry(const QString &messageId) {
     if (m_loop->busy()) return;
     if (m_session.messages.isEmpty()) return;
-    const Agent::Message last = m_session.messages.constLast();
-    if (last.id != messageId || last.role != Agent::Role::Assistant) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0) {
+        const auto &message = m_session.messages.at(assistantIndex);
+        if (message.role != Agent::Role::Tool) break;
+        const auto result = QJsonDocument::fromJson(message.content.toUtf8()).object();
+        if (message.errorKind != Agent::ErrorKind::Cancelled ||
+            !result.value(QStringLiteral("data")).toObject().value(QStringLiteral("notExecuted")).toBool()) return;
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        (last.status != Agent::MessageStatus::Interrupted && last.status != Agent::MessageStatus::Error)) return;
+    m_session.messages.resize(assistantIndex + 1);
     removeTrailingFailedAssistant();
     flushSave(false);
     applySkillToLoop();
@@ -1813,7 +1832,10 @@ void AgentController::applySkillToLoop() {
     config.sessionId = m_session.meta.id;
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
+    config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
+    m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
 
 void AgentController::refreshSkillUi() {

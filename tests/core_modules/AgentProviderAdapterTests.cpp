@@ -5,6 +5,8 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 
 void runAgentProviderAdapterTests() {
@@ -82,10 +84,89 @@ void runAgentProviderAdapterTests() {
     check(!request.contains(QStringLiteral("tool_choice")),
           "adapter：tool_choice 可以省略");
     const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+    {
+        const auto original = AgentProviderAdapters::snapshotPrefix(request, 6, true);
+        auto appendedMessages = messages;
+        appendedMessages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                           {QStringLiteral("content"), QStringLiteral("next turn")}});
+        auto next = request;
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto expanded = AgentProviderAdapters::snapshotPrefix(next, 6, true);
+        const auto appendDiff = AgentProviderAdapters::comparePrefix(original, expanded);
+        check(appendDiff.value(QStringLiteral("firstChangedBlock")).toString().isEmpty() &&
+                  original.hashes.value(QStringLiteral("dynamic")) != expanded.hashes.value(QStringLiteral("dynamic")),
+              "adapter：用户动态消息转为历史时，纯追加不改变旧请求前缀");
+
+        QJsonObject changedUser = appendedMessages.at(1).toObject();
+        changedUser.insert(QStringLiteral("content"), QStringLiteral("edited"));
+        appendedMessages.replace(1, changedUser);
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto historyDiff = AgentProviderAdapters::comparePrefix(expanded,
+            AgentProviderAdapters::snapshotPrefix(next, 6, true));
+        check(historyDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  historyDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0,
+              "adapter：定位首个改动历史消息，无原文输出");
+
+        const auto skillOnly = AgentProviderAdapters::buildRequest(
+            profile, {user, assistant}, QStringLiteral("system alternate"), tools);
+        const auto skillDiff = AgentProviderAdapters::comparePrefix(original,
+            AgentProviderAdapters::snapshotPrefix(skillOnly, 6, true));
+        check(skillDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("skill"),
+              "adapter：公共提示不变时先定位到模式提示");
+
+        // #212：压缩前后的两次正常请求，system / skill / tools 不变，首变区块为 history、索引为 0。
+        Agent::Message u0 = user;
+        u0.id = QStringLiteral("u0");
+        u0.content = QStringLiteral("first question");
+        Agent::Message a0 = assistant;
+        a0.id = QStringLiteral("a0");
+        a0.content = QStringLiteral("first answer");
+        Agent::Message u1 = user;
+        u1.id = QStringLiteral("u1");
+        u1.content = QStringLiteral("follow-up");
+        const QList<Agent::Message> beforeHistory{u0, a0, u1};
+        AgentContextCompactor::State compactedState;
+        compactedState.summary = QStringLiteral("compacted hand-off");
+        compactedState.coveredThroughId = QStringLiteral("a0");
+        const auto projected = AgentContextCompactor::project(beforeHistory, compactedState, 4000);
+        const auto preCompactReq = AgentProviderAdapters::buildRequest(
+            profile, beforeHistory, QStringLiteral("system prompt"), tools);
+        const auto postCompactReq = AgentProviderAdapters::buildRequest(
+            profile, projected.messages, QStringLiteral("system prompt"), tools);
+        const auto preSnap = AgentProviderAdapters::snapshotPrefix(preCompactReq, 6, true);
+        const auto postSnap = AgentProviderAdapters::snapshotPrefix(postCompactReq, 6, true);
+        const auto compactDiff = AgentProviderAdapters::comparePrefix(preSnap, postSnap);
+        check(projected.problem.isEmpty() &&
+                  compactDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  compactDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0 &&
+                  preSnap.hashes.value(QStringLiteral("system")) ==
+                      postSnap.hashes.value(QStringLiteral("system")) &&
+                  preSnap.hashes.value(QStringLiteral("skill")) ==
+                      postSnap.hashes.value(QStringLiteral("skill")) &&
+                  preSnap.hashes.value(QStringLiteral("tools")) ==
+                      postSnap.hashes.value(QStringLiteral("tools")),
+              "#212 adapter：压缩前后两次正常请求首变区块为 history[0]，system 与 tools 不变");
+    }
     check(messages.size() == 3, "adapter：system + user + assistant", QString::number(messages.size()));
     check(messages.at(0).toObject().value(QStringLiteral("role")).toString() ==
               QStringLiteral("developer"),
           "adapter：system role 可映射成 developer");
+    {
+        // 本地 system 说明（压缩提示这类）只在界面显示，不进消息数组。
+        Agent::Message local;
+        local.role = Agent::Role::System;
+        local.content = QStringLiteral("local-only");
+        const auto retained = AgentContextBuilder::build(
+            {user, assistant, local}, QStringLiteral("system prompt"), 1024, 256);
+        const auto sent = AgentProviderAdapters::buildMessages(profile, retained,
+                                                               QStringLiteral("system prompt"));
+        check(sent.size() == 3 &&
+                  sent.at(0).toObject().value(QStringLiteral("role")) == QLatin1String("developer") &&
+                  sent.at(0).toObject().value(QStringLiteral("content")) ==
+                      QStringLiteral("system prompt") &&
+                  sent.at(1).toObject().value(QStringLiteral("role")) == QLatin1String("user"),
+              "adapter：本地 system 说明不进请求，系统提示用配置的系统角色");
+    }
     check(messages.at(2).toObject().value(QStringLiteral("reasoning_content")).toString() ==
               QStringLiteral("think"),
           "adapter：reasoning 按 send-back 回传");
