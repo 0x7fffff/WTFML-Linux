@@ -171,7 +171,7 @@ agent/
 - **压缩请求**：用当前配置和模型发一次不带工具的请求，系统提示是 `assets/agent/prompts/compaction.md`。摘要保留用户目标、当前实例（游戏版本、加载器）、已确认的诊断结论及其证据 id、已执行的改动与事务状态（已提交 / 已回滚）、待办与待批准事项、未解决的问题；不编造证据、不写密钥。这次请求按 R14 记录，`purpose=compaction`。
 - **压缩后发给模型的内容**：系统提示、技能提示、工具（稳定前缀不变），然后是摘要与最近用户原话拼进的那条用户消息，再接摘要覆盖点之后的原始消息（包括最近一组完整的工具调用）。摘要加最近原话合计不超过输入预算的 10%。投影不产生 system 消息、不出现连续两条 user、不留孤立工具结果。
 - **会话文件**：保留完整原始消息，压缩只影响发给模型的内容。摘要存进会话正文的 `summary`（`schema=1`，含 `summary`、`coveredThroughId`、`compactCount`、`summarizedAt`），重启后继续使用，不重复压缩。
-- **兜底**：压缩请求失败，或压缩后仍放不下本轮内容时，本轮停止，提示「上下文已超出模型上限，请新建会话。」并给「新建会话」按钮；不再自动另起一段。
+- **兜底**：压缩请求遇上下文超长错误、返回空摘要，或压缩后仍放不下本轮内容时，本轮停止，提示「上下文已超出模型上限，请新建会话。」并给「新建会话」按钮；不再自动另起一段。压缩请求遇到 429、5xx、超时等其他错误按原分类报出，可重试的保留重试入口。
 - **提醒**：发生压缩时在对话里插一行「早先的对话已压缩为摘要。」；本会话压缩过，或上一次请求的输入达到预算的 70% 时，输入框上方显示提示条，右侧给「新建会话」按钮。新建会话后不再显示。HUD 不显示提示条。
 
 每轮发出去之前把用量报给控制器（`AgentLoop::contextBudgetUpdated`，0–100），供提示条判断。
@@ -184,9 +184,9 @@ agent/
 
 系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
 
-压缩生效后，用户消息前面带一段摘要（「以下为此前对话的摘要，早先的原始消息已压缩：」+ 摘要正文 +「最近的原话（从新到旧）：」）。窗口从 assistant 开始时，另起一条用户消息放这段摘要和当前轮用户原话。
+压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
 
-工具定义按内置工具、MCP 工具以及各组的名称排列。评测设置 `WTFML_AGENT_FULL_TOOL_INVENTORY=1` 后，完整工具定义在同一会话、配置、端点及模型内维持现有工具的相对位置，新增工具追加。工具移除或定义变更时，按当前注册表更新。工具实际权限继续由当前模式和执行闸判定。默认只下发当前模式的工具，完整列表的启用范围由 #208 的评测确定。
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加，与是否下发全量无关；工具移除或定义变更时，按当前注册表更新。默认只下发当前模式的工具；评测设置 `WTFML_AGENT_FULL_TOOL_INVENTORY=1` 后下发完整工具定义，工具实际权限继续由当前模式和执行闸判定，完整列表的启用范围由 #208 的评测确定。
 
 ## 8. 运行时
 
@@ -244,7 +244,7 @@ agent/
 
 ### 8.0.2 请求前缀诊断
 
-以 `WTFML_AGENT_PREFIX_DIAGNOSTICS=1` 启动后，`prefix-diff` 行记录实际请求的 `system`、`skill`、`tools`、`history`、`dynamic` 五块 SHA-256，以及相邻请求首个改变的区块。消息索引从该区块的第 0 条开始。只增加尾部消息时，首变区块为空。重新切换会话、配置、端点或模型时开始新一组对照。诊断默认关闭。
+以 `WTFML_AGENT_PREFIX_DIAGNOSTICS=1` 启动后，`prefix-diff` 行记录实际请求的 `system`、`skill`、`tools`、`history`、`dynamic` 五块 SHA-256，以及相邻请求首个改变的区块。消息索引从该区块的第 0 条开始。只增加尾部消息时，首变区块为空。`purpose=compaction` 的压缩请求不参与前缀比较（不写记录，也不更新上一次快照）。重新切换会话、配置、端点或模型时开始新一组对照。诊断默认关闭。
 
 限制：区块哈希用于定位客户端请求变化。缓存命中率按服务商报告的请求级用量计算。
 
@@ -343,7 +343,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
 | `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>` |
-| `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
+| `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
