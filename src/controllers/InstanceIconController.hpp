@@ -91,6 +91,11 @@ public:
     /// 现在摊着的那一页是不是**这个实例**的 —— 也就是"这个实例的 files 到底认过没有"。
     bool recognizedInstanceIs(const QString &instanceId) const;
 
+    /// 验证用：把一个实例直接标成"已认过 mods/"（不读盘、不发网络请求）。
+    /// 无界面安装的依赖检查在没认过时按 `dependency_unverified` 失败，夹具需要这个入口
+    /// 才能走到正常下载那一段。产品代码不要调。
+    void markInstanceRecognizedForTest(const QString &instanceId);
+
     /// 这一条文件是哪个资源（`Hit::iconCacheId()`）。没认出来 = 返回 false，@p iconKey
     /// 不动。
     bool fileResourceIconKey(const QString &path, QString *iconKey) const;

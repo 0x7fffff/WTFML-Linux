@@ -139,6 +139,8 @@ public:
         QString title;
         /// 本次新增的文件（**不含**盘上本来就有的同名文件；那是覆盖，不是新增）。
         QList<HeadlessInstalledFile> files;
+        /// 开始下载前就存在、因此没有下载的同名文件（绝对路径）。
+        QStringList skippedFiles;
         QStringList unresolved;  ///< 解不开的必装前置，一条一句。
         QString errorCode;       ///< 失败代码（成功时为空）。
         QString error;           ///< 给调用方看的原因。
@@ -150,6 +152,9 @@ public:
     /// 只装进 @p request.instanceId 这一个实例；不弹框、不选落点、不问前置。
     /// 返回 true = 这一趟开起来了（结果走 @p done）；false = 连开都开不了，@p problem 写原因。
     // 下载走共享下载器队列；排队中被取消会以 `cancelled = true` 回调。
+    ///
+    /// NOTE: `ResourceStore` 有些早退路径会**同步**发信号，所以 @p done 可能在
+    /// `installHeadless()` 返回之前就被调用。D2 按「先返回、后回调」写会漏掉那些结果。
     bool installHeadless(HeadlessInstallRequest request, HeadlessCompletion done,
                          QString *problem = nullptr);
 
@@ -271,7 +276,7 @@ private:
     /// 各用各的（`ResourceStore` 同一把钥匙的第二发会掐掉第一发且不回调）。
     struct HeadlessJob {
         quint64 id = 0;
-        enum class Stage { Search, Versions, Dependencies, Downloading } stage = Stage::Search;
+        enum class Stage { Search, Versions, Dependencies, Queued, Downloading } stage = Stage::Search;
         HeadlessInstallRequest request;
         HeadlessCompletion done;
         QString consumer;
@@ -288,8 +293,12 @@ private:
         ResourceCatalog::VersionEntry version;
         QList<VersionManager::ResourceFile> files;
         QString targetDir;
-        /// 下载前不存在、装完要记进清单的绝对路径（大小写折叠后）。
-        QSet<QString> newPaths;
+        /// 第一次真正开始下载时才算：下载前不存在的文件（绝对路径）。
+        /// 续跑（暂停让位后重跑）时不重算，避免把已经下好的文件当成用户原有的文件。
+        QStringList newFilePaths;
+        /// 开始下载前就存在的同名文件；不下载、不写进记录。
+        QStringList skippedFiles;
+        bool prepared = false;
         QString installId;
         QString label;
         QString gameRoot;

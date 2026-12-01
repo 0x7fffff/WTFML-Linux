@@ -5,6 +5,7 @@
 
 #include "ModDependencies.hpp"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <algorithm>
 #include "DependencyInspection.hpp"
 #include "FabricApi.hpp"
@@ -12,6 +13,34 @@
 namespace ModDependencies {
 
 namespace {
+QDateTime publishedAt(const QString &text) {
+    if (text.isEmpty()) return {};
+    QDateTime parsed = QDateTime::fromString(text, Qt::ISODateWithMs);
+    if (!parsed.isValid()) parsed = QDateTime::fromString(text, Qt::ISODate);
+    return parsed;
+}
+
+/// 接口给的顺序不一定是发布日期，而"最新"是按发布日期说的。稳定的降序排序：
+/// 时间读不出来的条目排在能读出来的后面，彼此保持原序。
+QList<ResourceCatalog::VersionEntry> newestFirst(
+    const QList<ResourceCatalog::VersionEntry> &versions) {
+    QList<ResourceCatalog::VersionEntry> out = versions;
+    std::stable_sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
+        const QDateTime leftTime = publishedAt(left.datePublished);
+        const QDateTime rightTime = publishedAt(right.datePublished);
+        if (leftTime.isValid() != rightTime.isValid()) return leftTime.isValid();
+        if (leftTime.isValid() && rightTime.isValid() && leftTime != rightTime) {
+            return leftTime > rightTime;
+        }
+        return false;
+    });
+    return out;
+}
+
+bool isRelease(const ResourceCatalog::VersionEntry &version) {
+    return version.versionType == QStringLiteral("release");
+}
+
 bool knownDependencyType(const QString &type) {
     return type == QStringLiteral("required") || type == QStringLiteral("optional") ||
            type == QStringLiteral("incompatible") || type == QStringLiteral("embedded");
@@ -453,8 +482,9 @@ bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
     }
 
     const ResourceCatalog::VersionEntry *picked = nullptr;
+    const QList<ResourceCatalog::VersionEntry> ordered = newestFirst(versions);
     if (!versionId.isEmpty()) {
-        for (const ResourceCatalog::VersionEntry &version : versions) {
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
             if (version.id == versionId) {
                 picked = &version;
                 break;
@@ -466,14 +496,14 @@ bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
                             .arg(versionId));
         }
     } else {
-        // 正式版优先；一条正式版都没有才退到列表第一条（接口顺序 = 新的在前）。
-        for (const ResourceCatalog::VersionEntry &version : versions) {
-            if (version.versionType == QStringLiteral("release")) {
+        // 先取日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
+            if (isRelease(version)) {
                 picked = &version;
                 break;
             }
         }
-        if (picked == nullptr) picked = &versions.first();
+        if (picked == nullptr) picked = &ordered.first();
     }
 
     const ResourceCatalog::FileEntry *file = picked->primaryFile();
@@ -516,9 +546,18 @@ Plan buildPlan(const QList<Lookup> &lookups,
         QString why;
         const auto &versions = answersIt.value();
         if (lookup.dependency.versionId.isEmpty()) {
-            for (const auto &version : versions) {
+            const QList<ResourceCatalog::VersionEntry> ordered = newestFirst(versions);
+            const auto appendChoice = [&](const ResourceCatalog::VersionEntry &version) {
                 const auto *file = version.primaryFile();
-                if (file && !file->url.isEmpty()) choices.append({lookup.dependency, version, *file, label});
+                if (file == nullptr || file->url.isEmpty()) return;
+                choices.append({lookup.dependency, version, *file, label});
+            };
+            // 默认那一版给日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+            for (const auto &version : ordered) {
+                if (isRelease(version)) appendChoice(version);
+            }
+            for (const auto &version : ordered) {
+                if (!isRelease(version)) appendChoice(version);
             }
         }
         if (choices.isEmpty()) {

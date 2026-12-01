@@ -224,9 +224,9 @@ QList<ResourceCatalog::VersionEntry> compatibleVersions(
 
 /// 从**已经按目标实例筛过**的版本列表里挑一版（无界面安装用）。
 ///
-/// 钉了 `versionId` 就只认那一条，找不到 = 失败（不退而求其次）；没钉就取第一条正式版，
-/// 一条都没有才取第一条（列表顺序是接口给的，不自己比版本号）。挑出来的那一版还得有主文件
-/// 和下载地址。@p why 写失败原因。
+/// 钉了 `versionId` 就只认那一条，找不到 = 失败（不退而求其次）；没钉就先按发布日期
+/// 降序稳定排序，再取日期最新的正式版，一条都没有才取日期最新的那条。挑出来的那一版
+/// 还得有主文件和下载地址。@p why 写失败原因。
 bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
                  const QString &versionId, ResourceCatalog::VersionEntry *out, QString *why);
 

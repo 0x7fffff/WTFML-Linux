@@ -19,7 +19,9 @@
 // 自己拿 `queueImportPrompt()` 排队等提示关闭。
 #include "Support.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
+#include "controllers/DownloadBatchController.hpp"
 #include "controllers/DownloadQueueController.hpp"
+#include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ResourceInstallController.hpp"
@@ -37,6 +39,7 @@
 #include <QJsonObject>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 
 namespace {
 
@@ -143,6 +146,30 @@ QByteArray readHeadlessFile(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+const ResourceInstallController::HeadlessInstalledFile *headlessFileNamed(
+    const ResourceInstallController::HeadlessInstallResult &result, const QString &name) {
+    for (const auto &file : result.files) {
+        if (QFileInfo(file.path).fileName() == name) return &file;
+    }
+    return nullptr;
+}
+
+QJsonObject headlessRecordFileNamed(const QJsonObject &record, const QString &name) {
+    for (const QJsonValue &value : record.value(QStringLiteral("files")).toArray()) {
+        const QJsonObject row = value.toObject();
+        if (QFileInfo(row.value(QStringLiteral("path")).toString()).fileName() == name) {
+            return row;
+        }
+    }
+    return {};
+}
+
+/// 把一个实例标成“已认过 mods/”：无界面安装的依赖检查在认不全时按
+/// `dependency_unverified` 失败（N5），夹具需要这个入口才能走到正常下载那一段。
+void recognizeHeadlessInstance(MainWindow &window, const QString &instanceId) {
+    window.markInstanceFilesKnownForTest(instanceId);
+}
+
 /// 无界面安装（#209 D1）的本机接口：搜索 / 版本列表 / 文件下载。
 ///
 /// 这一节要的是「产品自己那条无界面路真的把文件装进了指定实例」——所以版本正文和文件字节
@@ -167,7 +194,18 @@ public:
                     const QString path = target.section(QLatin1Char('?'), 0, 0);
                     requests.append(target);
                     if (files.contains(path)) {
-                        send(socket, 200, files.value(path), QByteArrayLiteral("application/octet-stream"));
+                        const QByteArray body = files.value(path);
+                        if (m_fileDelayMs <= 0) {
+                            send(socket, 200, body, QByteArrayLiteral("application/octet-stream"));
+                            return;
+                        }
+                        // 延迟回文件正文：让用例有机会在下载途中暂停 / 让位。
+                        QPointer<QTcpSocket> guard(socket);
+                        QTimer::singleShot(m_fileDelayMs, socket, [guard, body] {
+                            if (guard) {
+                                send(guard, 200, body, QByteArrayLiteral("application/octet-stream"));
+                            }
+                        });
                         return;
                     }
                     if (path == QStringLiteral("/search")) {
@@ -198,6 +236,7 @@ public:
     QHash<QString, QByteArray> versions;  ///< 项目号 -> `/project/<id>/version` 的正文
     QHash<QString, QByteArray> files;     ///< 路径 -> 文件字节
     QStringList requests;
+    int m_fileDelayMs = 0;                ///< 文件正文延迟多少毫秒再发（0 = 立即）
 
 private:
     static void send(QTcpSocket *socket, int status, const QByteArray &body,
@@ -728,6 +767,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     store->setModrinthApiBaseOverride(api.base());
                     seedHeadlessInstance(QStringLiteral("t47h-mod"), QStringLiteral("1.20.1"),
                                          QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, QStringLiteral("t47h-mod"));
                     const QByteArray modBytes("headless-mod-bytes");
                     const QByteArray depBytes("headless-dependency-bytes");
                     api.files.insert(QStringLiteral("/files/headless-mod.jar"), modBytes);
@@ -814,17 +854,36 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                           "★ T47.12 模组和它的必装前置都落在指定实例的 mods/ 里");
                     check(result.files.size() == 2,
                           "★ T47.12 返回本次新增的两个文件", QString::number(result.files.size()));
+                    const auto *modRow = headlessFileNamed(result, QStringLiteral("headless-mod.jar"));
+                    const auto *depRow = headlessFileNamed(result, QStringLiteral("headless-dep.jar"));
+                    check(modRow != nullptr && modRow->size == modBytes.size() &&
+                              modRow->sha1.compare(headlessSha1(modBytes), Qt::CaseInsensitive) == 0 &&
+                              depRow != nullptr && depRow->size == depBytes.size() &&
+                              depRow->sha1.compare(headlessSha1(depBytes), Qt::CaseInsensitive) == 0,
+                          "★ T47.12 结果里每个文件的大小与 SHA-1 都是盘上重算的那一份",
+                          modRow == nullptr ? QStringLiteral("no mod row") : modRow->sha1);
                     const QString recordPath =
                         ResourceInstallController::installRecordPath(result.installId);
                     const QJsonObject record =
                         QJsonDocument::fromJson(readHeadlessFile(recordPath)).object();
+                    const QJsonObject recordMod =
+                        headlessRecordFileNamed(record, QStringLiteral("headless-mod.jar"));
+                    const QJsonObject recordDep =
+                        headlessRecordFileNamed(record, QStringLiteral("headless-dep.jar"));
                     check(!result.installId.isEmpty() && QFileInfo::exists(recordPath) &&
                               record.value(QStringLiteral("instanceId")).toString() ==
                                   QStringLiteral("t47h-mod") &&
                               record.value(QStringLiteral("kind")).toString() ==
                                   QStringLiteral("mod") &&
-                              record.value(QStringLiteral("files")).toArray().size() == 2,
-                          "★ T47.12 安装记录按 id 写进了盘上，含实例、类别与两个文件", recordPath);
+                              record.value(QStringLiteral("files")).toArray().size() == 2 &&
+                              recordMod.value(QStringLiteral("size")).toDouble() == modBytes.size() &&
+                              recordMod.value(QStringLiteral("sha1")).toString().compare(
+                                  headlessSha1(modBytes), Qt::CaseInsensitive) == 0 &&
+                              recordDep.value(QStringLiteral("size")).toDouble() == depBytes.size() &&
+                              recordDep.value(QStringLiteral("sha1")).toString().compare(
+                                  headlessSha1(depBytes), Qt::CaseInsensitive) == 0,
+                          "★ T47.12 安装记录按 id 写进了盘上，含实例、类别与两个文件的大小 / SHA-1",
+                          recordPath);
                     check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
                           "★ T47.12 整条路一个框都没弹", g_modalTitle);
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-mod"))).removeRecursively();
@@ -889,6 +948,23 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     check(result.files.size() == 1 && result.files.first().size == body.size(),
                           "★ T47.13 返回的文件带盘上的大小",
                           QString::number(result.files.size()));
+                    const auto *packRow = headlessFileNamed(result, QStringLiteral("headless-rp.zip"));
+                    check(packRow != nullptr &&
+                              packRow->sha1.compare(headlessSha1(body), Qt::CaseInsensitive) == 0,
+                          "★ T47.13 返回的文件带盘上重算的 SHA-1",
+                          packRow == nullptr ? QStringLiteral("no row") : packRow->sha1);
+                    const QJsonObject record = QJsonDocument::fromJson(
+                        readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
+                                                  .object();
+                    const QJsonObject recordRow =
+                        headlessRecordFileNamed(record, QStringLiteral("headless-rp.zip"));
+                    check(!result.installId.isEmpty() &&
+                              record.value(QStringLiteral("kind")).toString() == QStringLiteral("resourcepack") &&
+                              record.value(QStringLiteral("files")).toArray().size() == 1 &&
+                              recordRow.value(QStringLiteral("size")).toDouble() == body.size() &&
+                              recordRow.value(QStringLiteral("sha1")).toString().compare(
+                                  headlessSha1(body), Qt::CaseInsensitive) == 0,
+                          "★ T47.13 安装记录含资源包的大小与 SHA-1");
                     check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
                           "★ T47.13 整条路一个框都没弹", g_modalTitle);
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-rp"))).removeRecursively();
@@ -904,6 +980,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     store->setModrinthApiBaseOverride(api.base());
                     seedHeadlessInstance(QStringLiteral("t47h-sh"), QStringLiteral("1.20.1"),
                                          QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, QStringLiteral("t47h-sh"));
                     const QByteArray body("headless-shader-bytes");
                     api.files.insert(QStringLiteral("/files/headless-shader.zip"), body);
                     api.versions.insert(
@@ -946,13 +1023,508 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     const QJsonObject record = QJsonDocument::fromJson(
                         readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
                                                   .object();
+                    const QJsonObject recordRow =
+                        headlessRecordFileNamed(record, QStringLiteral("headless-shader.zip"));
                     check(record.value(QStringLiteral("kind")).toString() ==
                                   QStringLiteral("shader") &&
-                              record.value(QStringLiteral("files")).toArray().size() == 1,
-                          "★ T47.14 光影的安装记录类别与文件数对得上");
+                              record.value(QStringLiteral("files")).toArray().size() == 1 &&
+                              recordRow.value(QStringLiteral("size")).toDouble() == body.size() &&
+                              recordRow.value(QStringLiteral("sha1")).toString().compare(
+                                  headlessSha1(body), Qt::CaseInsensitive) == 0,
+                          "★ T47.14 光影安装记录的类别、文件数、大小与 SHA-1 对得上");
                     check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
                           "★ T47.14 整条路一个框都没弹", g_modalTitle);
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-sh"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.15 目标文件已存在：不覆盖、不记进记录、结果里列出跳过项 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.15 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-existing"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray remoteBytes("headless-existing-remote");
+                    const QByteArray userBytes("headless-existing-user-file");
+                    api.files.insert(QStringLiteral("/files/headless-existing.zip"), remoteBytes);
+                    api.versions.insert(
+                        QStringLiteral("head-existing"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-existing-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-existing.zip")),
+                                                QStringLiteral("headless-existing.zip"), remoteBytes),
+                        }).toJson(QJsonDocument::Compact));
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-existing")))
+                                            .filePath(QStringLiteral("resourcepacks"));
+                    QDir().mkpath(dir);
+                    const QString existingPath = QDir(dir).filePath(QStringLiteral("headless-existing.zip"));
+                    writeFileAt(existingPath, userBytes);
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-existing");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-existing");
+                    request.title = QStringLiteral("Headless Existing");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.15 无界面装资源包开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.15 结果回来了");
+                    check(result.ok && readHeadlessFile(existingPath) == userBytes,
+                          "★ T47.15 已存在的同名文件没有被覆盖", result.error);
+                    check(result.files.isEmpty() && result.skippedFiles.size() == 1 &&
+                              result.skippedFiles.first() == existingPath,
+                          "★ T47.15 结果把跳过的文件列出来、不把它算成新增",
+                          QString::number(result.files.size()));
+                    check(!api.requests.contains(QStringLiteral("/files/headless-existing.zip")),
+                          "★ T47.15 已存在的文件根本没有发起下载", api.requests.join(QStringLiteral(" ")));
+                    const QJsonObject record = QJsonDocument::fromJson(
+                        readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
+                                                  .object();
+                    check(!result.installId.isEmpty() &&
+                              record.value(QStringLiteral("files")).toArray().isEmpty(),
+                          "★ T47.15 安装记录里没有这个用户原有文件", result.installId);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-existing"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.16 钉了不存在的版本号：no_compatible_version，一个文件都不下 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.16 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-pin"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-pin-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-pin.zip"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-pin"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-pin-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-pin.zip")),
+                                                QStringLiteral("headless-pin.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-pin");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-pin");
+                    request.versionId = QStringLiteral("no-such-version");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.16 无界面装资源包开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.16 结果回来了");
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-pin")))
+                                            .filePath(QStringLiteral("resourcepacks"));
+                    check(!result.ok && result.errorCode == QStringLiteral("no_compatible_version") &&
+                              QDir(dir).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty(),
+                          "★ T47.16 钉了不存在的版本号就失败，目录里没有文件",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-pin"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.17 搜索无结果：search_no_result，不落任何文件 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.17 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-empty-search"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    api.searchBody = QJsonDocument(QJsonObject{
+                        {QStringLiteral("hits"), QJsonArray{}},
+                        {QStringLiteral("offset"), 0},
+                        {QStringLiteral("limit"), 20},
+                        {QStringLiteral("total_hits"), 0}}).toJson(QJsonDocument::Compact);
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-empty-search");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.query = QStringLiteral("Nothing Here");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.17 无界面安装开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.17 结果回来了");
+                    check(!result.ok && result.errorCode == QStringLiteral("search_no_result"),
+                          "★ T47.17 搜索无结果回 search_no_result",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-empty-search"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.18 前置解不开：dependency_unresolved，目录无残留 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.18 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-depfail"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, QStringLiteral("t47h-depfail"));
+                    const QByteArray body("headless-depfail-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-depfail.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-depfail-main"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-depfail-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-depfail.jar")),
+                                                QStringLiteral("headless-depfail.jar"), body,
+                                                QJsonArray{QJsonObject{
+                                                    {QStringLiteral("project_id"),
+                                                     QStringLiteral("head-missing-dep")},
+                                                    {QStringLiteral("version_id"), QString()},
+                                                    {QStringLiteral("dependency_type"),
+                                                     QStringLiteral("required")}}}),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-depfail");
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-depfail-main");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.18 无界面装模组开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.18 结果回来了");
+                    const QString mods = QDir(AppPaths::versionDir(QStringLiteral("t47h-depfail")))
+                                             .filePath(QStringLiteral("mods"));
+                    check(!result.ok && result.errorCode == QStringLiteral("dependency_unresolved") &&
+                              !result.unresolved.isEmpty() &&
+                              result.unresolved.join(QLatin1Char(' '))
+                                  .contains(QStringLiteral("head-missing-dep")) &&
+                              QDir(mods).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty(),
+                          "★ T47.18 前置解不开就整次失败，目录里没有文件",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-depfail"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.19 下载失败：删掉本次新增的文件、不写记录 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.19 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-404"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-404-bytes");
+                    api.versions.insert(
+                        QStringLiteral("head-404"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-404-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-404.zip")),
+                                                QStringLiteral("headless-404.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-404");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-404");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.19 无界面装资源包开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 30000),
+                          "T47.19 结果回来了");
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-404")))
+                                            .filePath(QStringLiteral("resourcepacks"));
+                    // `QSaveFile` 的临时文件在 StreamedFile 析构时才收，终态信号发出那一刻
+                    // 它可能还在；等事件循环转完再断言目录干净。
+                    pumpUntil(
+                        [&] {
+                            return QDir(dir)
+                                .entryList(QDir::Files | QDir::NoDotAndDotDot)
+                                .isEmpty();
+                        },
+                        3000);
+                    const QStringList leftovers =
+                        QDir(dir).entryList(QDir::Files | QDir::NoDotAndDotDot);
+                    check(!result.ok && result.errorCode == QStringLiteral("download_failed") &&
+                              result.installId.isEmpty() && leftovers.isEmpty(),
+                          "★ T47.19 下载失败后目录无残留、不交回安装记录 id",
+                          QStringLiteral("code=%1 id=%2 files=[%3] %4")
+                              .arg(result.errorCode, result.installId,
+                                   leftovers.join(QLatin1Char(',')), result.error));
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-404"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.20 实例没认过 mods：dependency_unverified，不照着装 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.20 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-unknown"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-unknown-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-unknown.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-unknown-main"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-unknown-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-unknown.jar")),
+                                                QStringLiteral("headless-unknown.jar"), body,
+                                                QJsonArray{QJsonObject{
+                                                    {QStringLiteral("project_id"),
+                                                     QStringLiteral("head-unknown-dep")},
+                                                    {QStringLiteral("version_id"), QString()},
+                                                    {QStringLiteral("dependency_type"),
+                                                     QStringLiteral("required")}}}),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-unknown");
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-unknown-main");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.20 无界面装模组开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.20 结果回来了");
+                    check(!result.ok && result.errorCode == QStringLiteral("dependency_unverified"),
+                          "★ T47.20 实例的 mods 没认过就回 dependency_unverified",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-unknown"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.21 安装记录 id 只接 newInstallId() 的格式，不能拼路径 ----
+            {
+                check(ResourceInstallController::installRecordPath(QStringLiteral("../../escape"))
+                          .isEmpty(),
+                      "★ T47.21 带路径穿越的安装记录 id 回空串");
+                check(ResourceInstallController::installRecordPath(
+                          QStringLiteral("install-20260101-000000-DEADBEEF"))
+                          .isEmpty(),
+                      "★ T47.21 大写十六进制的安装记录 id 也不接");
+                check(!ResourceInstallController::installRecordPath(
+                           QStringLiteral("install-20260101-000000-deadbeef"))
+                           .isEmpty(),
+                      "★ T47.21 newInstallId() 那一种格式照常给路径");
+
+                ResourceInstallController::HeadlessInstallRequest escape;
+                escape.instanceId = QStringLiteral("..\\..\\escape");
+                escape.kind = ResourceCatalog::Kind::ResourcePack;
+                escape.projectId = QStringLiteral("head-escape");
+                QString problem;
+                const bool started = installer->installHeadless(
+                    escape, [](const ResourceInstallController::HeadlessInstallResult &) {}, &problem);
+                check(!started && !problem.isEmpty(),
+                      "★ T47.21 实例 id 带路径穿越时直接拒绝", problem);
+            }
+
+            // ---- T47.22 只有 version_id、没有 project_id 的必装前置：整次失败 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.22 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-versiononly"),
+                                         QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    const QByteArray body("headless-versiononly-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-versiononly.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-versiononly-main"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-versiononly-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-versiononly.jar")),
+                                                QStringLiteral("headless-versiononly.jar"), body,
+                                                QJsonArray{QJsonObject{
+                                                    {QStringLiteral("project_id"), QString()},
+                                                    {QStringLiteral("version_id"),
+                                                     QStringLiteral("dep-version-only")},
+                                                    {QStringLiteral("dependency_type"),
+                                                     QStringLiteral("required")}}}),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-versiononly");
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-versiononly-main");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.22 无界面装模组开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.22 结果回来了");
+                    const QString mods = QDir(AppPaths::versionDir(QStringLiteral("t47h-versiononly")))
+                                             .filePath(QStringLiteral("mods"));
+                    check(!result.ok && result.errorCode == QStringLiteral("dependency_unresolved") &&
+                              result.unresolved.join(QLatin1Char(' '))
+                                  .contains(QStringLiteral("dep-version-only")) &&
+                              QDir(mods).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty(),
+                          "★ T47.22 只有 version_id 的前置解不开就整次失败，不静默跳过",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-versiononly"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.23 暂停让位后续跑：让位那发终态不算失败，恢复后接着装完 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                auto *ledger = childOf<DownloadTaskLedgerController>(window);
+                auto *batches = childOf<DownloadBatchController>(window);
+                if (store != nullptr && ledger != nullptr && batches != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.23 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    api.m_fileDelayMs = 1200;
+                    seedHeadlessInstance(QStringLiteral("t47h-yield"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-yield-bytes");
+                    const QString filePath = QStringLiteral("/files/headless-yield.zip");
+                    api.files.insert(filePath, body);
+                    api.versions.insert(
+                        QStringLiteral("head-yield"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-yield-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(filePath),
+                                                QStringLiteral("headless-yield.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-yield");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-yield");
+                    check(installer->installHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  result = value;
+                                  finished = true;
+                              },
+                              &problem),
+                          "T47.23 无界面装资源包开得起来", problem);
+                    check(pumpUntil([&] { return api.requests.contains(filePath); }, 5000),
+                          "T47.23 文件下载开始了");
+                    const Tasks::TaskId task = ledger->task();
+                    check(task != Tasks::invalidTaskId(), "T47.23 下载任务号在账本上");
+                    bool paused = false;
+                    pumpUntil([&] {
+                        if (batches->pause(task)) {
+                            paused = true;
+                        }
+                        return paused;
+                    }, 5000);
+                    check(paused, "T47.23 暂停得住（批次已有检查点）");
+                    check(queue->yieldPaused(), "T47.23 暂停的任务让出了下载队列");
+                    check(pumpUntil([&] { return queue->isParked(task); }, 3000),
+                          "T47.23 任务进入让位状态");
+                    QApplication::processEvents();
+                    check(!finished, "★ T47.23 让位那发终态没有被当成下载失败收尾");
+                    check(queue->resumeParked(task), "T47.23 能继续这一单");
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.23 续跑之后结果回来了");
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-yield")))
+                                            .filePath(QStringLiteral("resourcepacks"));
+                    check(result.ok &&
+                              readHeadlessFile(QDir(dir).filePath(QStringLiteral("headless-yield.zip"))) ==
+                                  body,
+                          "★ T47.23 续跑把文件装完，结果成功",
+                          result.error + QLatin1Char(' ') + result.errorCode);
+                    const QJsonObject record = QJsonDocument::fromJson(
+                        readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
+                                                  .object();
+                    check(!result.installId.isEmpty() &&
+                              record.value(QStringLiteral("files")).toArray().size() == 1,
+                          "★ T47.23 续跑完成之后照常写安装记录", result.installId);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-yield"))).removeRecursively();
                 }
             }
 
