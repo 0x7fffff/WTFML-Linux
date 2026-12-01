@@ -233,9 +233,9 @@ public:
      * @brief 安装加载器要用的 Java。判据只要"够新"，不像启动那样要**精确**主版本。
      *
      * @param requiredMajor 版本 json 里 javaVersion.majorVersion 声明的主版本；
-     * <= 0 表示不知道（原版还没装、读不到那份 json），此时原样返回 configuredPath。
-     * @param configuredPath 「设置」里配的那份（空字符串 = 没指定，走 PATH 上的 java）。
-     * @param javaPathOut 这次安装该用的路径（可能 == configuredPath，也可能是空）。
+     * <= 0 时接受已识别的本机 Java。
+     * @param configuredPath 「设置」里配的那份（空字符串 = 查找本机运行时）。
+     * @param javaPathOut 这次安装该用的可执行文件路径。
      * @param reasonOut 失败原因（给用户看的一句话）。
      * @return 能定下来用哪份就返回 true；配的那份太老、本机又找不到够新的，返回 false。
      *
@@ -349,35 +349,23 @@ public:
     SystemMemory::Usage refreshSuggestedMemory();
 
     /**
-     * @brief 建议的最大内存（MB）。
+     * @brief 受机器当前预算限制的最大堆内存（MiB）。
      * @param totalMb 系统物理内存总量；<= 0 表示读不到。
      * @param availableMb 当前可用内存；<= 0 表示读不到。
-     * @param modCount 这个实例装了多个模组；<= 0（默认）表示"不知道 / 原版"。
-     * **全局那一档恒传默认值** —— 全局设置没有"哪个实例"这个概念，
-     * 能给这个数的只有实例那一层（见 MainWindow::resolveMemoryForLaunch()）。
+     * @param modCount 实例中启用的模组数；全局设置传默认值 0。
+     * @param packRecommendedMb 整合包为当前物理内存声明的推荐值，默认 0。
+     * @param packMinimumMb 整合包声明的客户端最低值，默认 0。
      *
-     * 规则（纯函数，验证工程直接钉这张表，不用去问真的系统），按这个先后顺序：
-     * 1. total/4 —— "这台机器该分多少给游戏"的经验值，**加上整合包规模那一档的加成**
-     * （每 64 个模组 +512 MB，最多 +4096；见 .cpp 里 kAutoXmxModsPerStep 那段）
-     * 2. available/2 —— "现在还剩多少能拿，留一半给别的程序"，和上面取小的
-     * 3. 夹进 [1024, 12288]
-     * 4. 再套物理内存一半的硬顶（小机器上这一步会压过下限，见下）
-     * 5. 向下取整到 256 的整数倍，但不小于 256（JVM 侧 setXmx 的下限）
-     *
-     * 为什么是这几个数：
-     * - 上限 12288：**只给自动档**（手动档能填到 65536）—— 自动算出来的数不该比用户
-     * 自己敢填的更激进。整合包那档加成的天花板是 +4096；32 GB 机器上 base 8192
-     * 加上满额加成正好到这个上限。
-     * - 下限 1024：再小的 Xmx 连原版 1.20 都紧张。
-     * - 4 排在 3 之后是有意的：2 GB 的机器给 1024 已经是一半内存了，1 GB 的机器只该给
-     * 512 —— 在一条本来就紧张的机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来。
-     * - 256 的整数倍：和界面那两个框的步长一致，免得框里出现 3071 这种数。
-     *
-     * NOTE: 加成排在**第 1 步**而不是最后：它抬的是"目标值"，第 2、4 步那两条机器侧的
-     * 硬顶（半个可用内存、半个物理内存）照旧说了算。把加成加在最后，等于让一个
-     * 整合包把"留一半给别的程序"这条规矩踩过去。
+     * 在 12 GiB 和物理内存一半的预算内分配。原版和小型实例按可用量的一半限制，
+     * 大包或声明了建议值的包保留可用量的 20%，一般至少留 2 GiB。
+     * 最终向下取整到 256 MiB，最低为 JVM 所需的 256 MiB。
      */
-    static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0);
+    static int suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount = 0,
+                            int packRecommendedMb = 0, int packMinimumMb = 0);
+
+    /// 整合包目标堆内存，未计入机器当前的可用余量。没有包级建议时返回 0。
+    static int recommendedPackXmxMb(qint64 totalMb, int modCount, int packRecommendedMb = 0,
+                                    int packMinimumMb = 0);
 
     /**
      * @brief 建议的最小内存（MB）：Xmx 的四分之一，夹在 [512, Xmx]。

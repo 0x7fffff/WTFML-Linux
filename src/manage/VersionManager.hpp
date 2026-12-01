@@ -169,6 +169,9 @@ public:
     // Version fetching from Mojang API
     void fetchAvailableVersions();
     void fetchVersionDetails(const QString &versionId);
+    /// 仅供检查的版本详情，结果不进入安装状态机。
+    void inspectVersionDetails(const QString &versionId, QObject *context,
+                               std::function<void(const QJsonObject &)> completed);
 
     // Version downloading
     void downloadVersion(const QString &versionId, const QString &destinationPath);
@@ -990,6 +993,13 @@ public:
                                                const QString &mavenRoot,
                                                bool supportsMirror = true);
 
+    /// 把 `-jar <installer> --installClient <dir> ...` 换成带映射旁路目录的
+    /// `-cp <installer><sep><addon> <mainClass> --installClient <dir> ...`。
+    /// 纯函数；旁路目录为空或参数形状不对时原样返回。
+    static QStringList installerArgumentsWithClasspath(const QString &installerPath,
+                                                       const QString &classpathAddon,
+                                                       const QStringList &baseArguments);
+
     /// 一个安装器的命令行开关认到什么程度（跑一次 `--help` 探出来的）。
     ///
     /// NOTE: 为什么要探：Forge 1.8.9 那个年代的安装器（SimpleInstaller）**没有**
@@ -1355,7 +1365,8 @@ public:
      * label 撞上这道闸，然后拿着同一个 label 发一次假失败，把记录吃掉）。
      */
     bool downloadResourceFiles(const QString &destinationDir, const QString &busyInstanceId,
-                               const QString &label, const QList<ResourceFile> &files);
+                               const QString &label, const QList<ResourceFile> &files,
+                               bool preserveExisting = false);
 
 signals:
     void versionsFetched(const QStringList &versions);
@@ -1918,6 +1929,7 @@ private:
     /// "版本 xxx 的文件已全部就绪"（而那个版本根本没有在下载）。
     struct ResourceDownload {
         bool running = false;
+        bool preserveExisting = false;
         QString label;
         void reset() { *this = ResourceDownload(); }
     };
@@ -1931,6 +1943,7 @@ private:
         /// 是下载页那几类资源那一批 —— 收尾那一段靠它决定发 `resourceDownloadFinished`
         /// 还是 `versionDownloadFinished`（重试之后终态还能报对，全靠这两个快照）。
         bool resource = false;
+        bool preserveExisting = false;
         QString id;
         QString label;
         QString gameRoot;

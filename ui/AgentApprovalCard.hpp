@@ -4,6 +4,14 @@
  *
  * `sessionAllowAvailable` 只对允许会话放行的工具（`web.search` / `web.fetch`）为真；
  * 其它工具的按钮一直隐藏。
+ *
+ * 两个可选字段（HUD 方案 §6.2）：`approveText` / `denyText` 有值就用作两颗按钮的字，
+ * 没有就照旧「允许本次」「拒绝」。
+ *
+ * play 模式（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
+ * 「名称 值」（`instanceName` / `minecraftVersion` / `loader` / `modpack` / `source` / `downloadSize`，
+ * 没有的行不显示），允许那颗是主按钮，默认字「安装并启动」「取消」。不带 `play` 的请求（智能体页）
+ * 外观和行为一点不变。
  */
 
 #pragma once
@@ -11,6 +19,7 @@
 #include <QJsonObject>
 #include <QWidget>
 
+class QFormLayout;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -23,6 +32,8 @@ public:
 
     void setRequest(const QJsonObject &request);
     QString approvalId() const { return m_approvalId; }
+    /// 当前这张是不是 play 模式（「安装并启动」）。
+    bool isPlayMode() const { return m_playMode; }
 
 signals:
     void allowed(const QString &approvalId);
@@ -36,6 +47,7 @@ protected:
 
 private:
     void updatePreviewHeight();
+    void setPlayRows(const QJsonObject &play);
     void updatePreviewToggleStyle();
 
     QString m_approvalId;
@@ -49,6 +61,9 @@ private:
     QPushButton *m_allow = nullptr;
     QPushButton *m_deny = nullptr;
     QPushButton *m_sessionAllow = nullptr;
+    QWidget *m_playRows = nullptr;
+    QFormLayout *m_playForm = nullptr;
+    bool m_playMode = false;
     bool m_previewExpanded = false;
     bool m_fittingPreview = false;
 };

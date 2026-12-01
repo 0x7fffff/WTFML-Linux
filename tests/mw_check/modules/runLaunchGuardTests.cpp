@@ -342,6 +342,43 @@ void runLaunchGuardTests() {
                 pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000);
             check(empty, "AJ8 会话全停（活着的 holder / 假 java 会锁住 exe，下次构建写不进去）",
                   QString::number(manager->runningGames().size()));
+
+            if (auto *javaSettings = w.findChild<GlobalJavaSettings *>(); empty && javaSettings) {
+                const bool wasAuto = javaSettings->autoMemory();
+                javaSettings->setAutoMemory(true);
+                writeFileAt(instanceDir.filePath(QStringLiteral("mods/memorysettings-test.jar")), "stub");
+                writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
+                            R"json({"recommendedMemory":{"memory values":["16000:8192"]}})json");
+                const QByteArray previousAvailable = qgetenv("WTFML_AVAILABLE_MB");
+                qputenv("WTFML_AVAILABLE_MB", "1536");
+                const QStringList memoryTitle{QStringLiteral("整合包内存分配偏低")};
+                const auto cancelled = startWith({0});
+                const PromptAnswerer::Answered prompt = cancelled.value(0);
+                check(titlesOf(cancelled) == memoryTitle && runningCount() == 0 &&
+                          prompt.buttons == QStringList({QStringLiteral("取消"),
+                                                        QStringLiteral("低内存启动"),
+                                                        QStringLiteral("推荐内存启动")}) &&
+                          prompt.defaultButton == 0 && prompt.text.contains(QStringLiteral("2048 MiB")),
+                      "AJ9 低于 2 GiB 时显示两种分配并默认取消", prompt.text);
+
+                for (const int choice : {1, 2}) {
+                    // 意外弹出第二个对话框时取消，便于断言实际的弹窗数量。
+                    const auto answered = startWith({choice, 0});
+                    const auto games = manager->runningGames();
+                    const int expectedMb = choice == 1 ? 2048 : 8192;
+                    check(titlesOf(answered) == memoryTitle && games.size() == 1 &&
+                              games.first().xmxMb == expectedMb,
+                          QStringLiteral("AJ9 一次确认后使用 %1 MiB 启动").arg(expectedMb),
+                          titlesOf(answered).join(QStringLiteral(" | ")));
+                    for (const auto &game : games) manager->stopGame(game.sessionId);
+                    check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                          "AJ9 关闭测试会话");
+                }
+                qputenv("WTFML_AVAILABLE_MB", previousAvailable);
+                if (!wasAuto) javaSettings->restoreManualMemory();
+            } else {
+                check(false, "AJ9 整合包内存选择测试前置条件");
+            }
         }
     }
 

@@ -95,6 +95,18 @@ QStringList generalTools() {
             QStringLiteral("mcp__*")};
 }
 
+/// 启动游戏模式：白名单**恰好**是这 7 个工具（方案 §5.3、D13）。不锁实例，也没有任何
+/// 按会话实例工作的 `fs.*` / `mods.*` 工具。
+QStringList playTools() {
+    return {QStringLiteral("play.instances"),
+            QStringLiteral("play.launch"),
+            QStringLiteral("play.gameVersions"),
+            QStringLiteral("play.loaderVersions"),
+            QStringLiteral("play.searchModpacks"),
+            QStringLiteral("play.modpackVersions"),
+            QStringLiteral("play.install")};
+}
+
 /// 写类工具：必须在已批准的计划里才放行。
 QStringList repairTools() {
     return {QStringLiteral("settings.set"),
@@ -161,7 +173,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, QStringList(readOnlyTools() + repairTools()), false,
          true, {QStringLiteral("diagnostics.crash")},
          QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-         8));
+         9));
 
     list.append(make(
         QStringLiteral("upgrade"), QCoreApplication::translate("AgentSkill", "版本升级 / 移植"),
@@ -179,6 +191,14 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
          {QStringLiteral("mods.list")},
          QStringLiteral("Mod inventory backed by evidence; outcomes for every change; uncertainties explicitly noted."),  // i18n-ignore
          8));
+
+    // 启动游戏：只由 HUD 发起，不进模式胶囊（方案 P4）。
+    list.append(make(
+        QStringLiteral("play"), QCoreApplication::translate("AgentSkill", "启动游戏"),
+        QCoreApplication::translate("AgentSkill", "查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。"),
+        QStringLiteral("play"), false, playTools(), false, false, {},
+        QStringLiteral("Requested instance launched, or an install approved once and queued for auto-launch."),  // i18n-ignore
+        1));
 
     return list;
 }

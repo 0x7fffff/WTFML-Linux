@@ -1,0 +1,315 @@
+/**
+ * @file MainWindowHud.cpp
+ * @brief HUD 小窗与托盘的接线：HUD 和完整界面两种形态之间怎么切、谁收进托盘、谁置顶。
+ *
+ * 【两种形态】
+ *
+ * 同一个启动器只有一份状态（当前实例、账号、覆盖层），HUD（`ui/HudWindow`）只是另一扇入口。
+ * 同一时刻只显示一种：`showHud()` 藏起完整界面，`expandToFull()` 藏起 HUD。`m_lastSurface`
+ * 记最近一次在用哪一种，收进托盘、被「启动后」藏起来以后，托盘左键和游戏退出后的恢复都回到它。
+ *
+ * 【自动展开】
+ *
+ * 主覆盖层（`m_ui->overlay()`）要摆提示或页面时发 `aboutToOpen()`；当前形态是 HUD 就先展开完整界面，
+ * 几百处弹在主覆盖层上的提示一处都不用改。只有微软登录卡摆在 HUD 自己的覆盖层（`loginOverlay()`）。
+ *
+ * 【退出】
+ *
+ * HUD 是无父窗口的 `Qt::Tool`（不占任务栏按钮），Qt 不把它算进「最后一个窗口关了就退出」。
+ * HUD Alt+F4、托盘「退出」都走主窗口的 `closeEvent`（游戏在跑、正在安装那些确认都在那里），
+ * 放行了就自己 `quit()`：主窗口这时可能是藏着的，靠不上 Qt 自己那条路。
+ */
+
+#include "MainWindow.hpp"
+
+#include "..\ui\HudConversation.hpp"
+#include "..\ui\HudWindow.hpp"
+#include "..\ui\MainWindowUI.hpp"
+#include "..\ui\OverlayHost.hpp"
+#include "..\ui\TitleBar.hpp"
+#include "auth/AuthManager.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/AgentController.hpp"
+#include "controllers/HudInstanceOrder.hpp"
+#include "controllers/PlayAfterInstall.hpp"
+#include "launcher/LauncherManager.hpp"
+#include "settings/LauncherSettings.hpp"
+#include "tasks/TaskManager.hpp"
+
+#include <QAbstractButton>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QMenu>
+#include <QScreen>
+#include <QSystemTrayIcon>
+#include <QTimer>
+#include <QWindowStateChangeEvent>
+
+namespace {
+
+/// 存下的位置还落在某块屏幕的可用区里吗（拔掉副屏、改分辨率之后可能不在了）。
+bool anchorOnSomeScreen(const QPoint &anchor) {
+    const QRect capsule(anchor.x() - HudWindow::kWidth / 2, anchor.y() - HudWindow::kHeight,
+                        HudWindow::kWidth, HudWindow::kHeight);
+    for (const QScreen *screen : QGuiApplication::screens()) {
+        if (screen->availableGeometry().contains(capsule)) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+void MainWindow::setupHud() {
+    m_hud = new HudWindow();
+    // 品牌标、失败行「打开完整界面」：有 HUD 会话就切到智能体页并选中它（§9 B7）。
+    connect(m_hud, &HudWindow::expandRequested, this, [this] {
+        expandToFull();
+        if (m_agentController->showHudSession()) {
+            m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+        }
+    });
+    connect(m_hud, &HudWindow::closeRequested, this, &MainWindow::quitFromSurface);
+    connect(m_hud, &HudWindow::minimizeRequested, this, &MainWindow::minimizeToTray);
+    // 和主页「设为当前实例」同一件事：下拉框就是唯一的「当前实例」。
+    connect(m_hud, &HudWindow::instanceSelected, this, [this](const QString &id) {
+        QComboBox *combo = m_ui->getInstalledVersionCombo();
+        const int row = combo == nullptr ? -1 : combo->findData(id);
+        if (row >= 0) combo->setCurrentIndex(row);
+        refreshHudInstances();
+    });
+    connect(m_hud, &HudWindow::launchRequested, this, &MainWindow::launchFromHud);
+    connect(m_hud, &HudWindow::downloadRequested, this, [this] {
+        expandToFull();
+        m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
+    });
+    connect(m_hud, &HudWindow::apiSettingsRequested, this, [this] {
+        expandToFull();
+        m_agentController->openSettingsFromHud();
+    });
+    connect(m_hud, &HudWindow::dragFinished, this, [this] { m_settings->setHudAnchor(m_hud->anchor()); });
+    m_hud->setAgentConfigured(m_agentController->isConfigured());
+    connect(m_agentController, &AgentController::configuredChanged, m_hud, &HudWindow::setAgentConfigured);
+
+    // ---- 输入框交给「启动游戏」：控制器的 hud* 信号一一接到 HUD，HUD 的操作接回控制器 ----
+    AgentController *agent = m_agentController;
+    connect(agent, &AgentController::hudMessage, m_hud, &HudWindow::showAgentMessage);
+    connect(agent, &AgentController::hudToolStatus, m_hud, &HudWindow::showToolStatus);  // 空串收起
+    connect(agent, &AgentController::hudApproval, m_hud, &HudWindow::showApproval);
+    connect(agent, &AgentController::hudApprovalHidden, m_hud, &HudWindow::hideApproval);
+    connect(agent, &AgentController::hudStreaming, m_hud, &HudWindow::setAgentStreaming);
+    connect(agent, &AgentController::hudNotice, m_hud, &HudWindow::showNotice);
+    connect(m_hud->conversation(), &HudConversation::stateChanged, this, [this](HudAgentState state) {
+        if (state != HudAgentState::Idle && hudAgentSegmentOver(state)) m_hudSegmentOver = true;
+    });
+    connect(m_hud, &HudWindow::submitted, this, [this](const QString &text) {
+        // 停止时 Cancelled 在提示之前就到了，所以不在进终态那一刻结束会话，等下一次提交再另起。
+        if (m_hudSegmentOver) m_agentController->endHudSession();
+        m_hudSegmentOver = false;
+        m_agentController->sendFromHud(text);
+    });
+    connect(m_hud, &HudWindow::approvalAnswered, agent, &AgentController::approveFromHud);
+    connect(m_hud, &HudWindow::approvalSessionAllowed, agent, &AgentController::approveSessionFromHud);
+    connect(m_hud, &HudWindow::stopRequested, agent, &AgentController::stopFromHud);
+
+    // ---- 「确认一次」之后的安装与启动：进度、结果从 PlayAfterInstall 来（HUD 不轮询任务账本） ----
+    PlayAfterInstall *after = m_playAfterInstall;
+    connect(after, &PlayAfterInstall::installProgress, m_hud, &HudWindow::setInstallProgress);
+    connect(after, &PlayAfterInstall::installFailed, m_hud,
+            [this](const QString &, const QString &reason) { m_hud->showAgentFailure(reason); });
+    connect(after, &PlayAfterInstall::installCancelled, m_hud, [this] { m_hud->setInstallCancelled(); });
+    connect(after, &PlayAfterInstall::launchProgress, m_hud, &HudWindow::setLaunchProgress);
+    connect(after, &PlayAfterInstall::launchResult, m_hud,
+            [this](const QString &, bool started, const QString &reason) { m_hud->setLaunchResult(started, reason); });
+
+    // 主覆盖层要弹东西：HUD 是当前形态就先展开（提示不能弹在看不见的窗口上）。
+    OverlayHost *overlay = m_ui->overlay();
+    connect(overlay, &OverlayHost::aboutToOpen, this, [this] {
+        if (activeSurface() == m_hud) expandToFull();
+        // 这一发在摆出来之前，提示开没开要等这一轮走完再看。
+        QTimer::singleShot(0, this, &MainWindow::syncHudSwitchEnabled);
+    });
+    connect(overlay, &OverlayHost::promptClosed, this, &MainWindow::syncHudSwitchEnabled);
+
+    TitleBar *bar = m_ui->titleBar();
+    QObject::disconnect(bar, &TitleBar::minimizeRequested, this, &QMainWindow::showMinimized);
+    connect(bar, &TitleBar::minimizeRequested, this, &MainWindow::minimizeToTray);
+    connect(bar, &TitleBar::hudRequested, this, &MainWindow::showHud);
+
+    if (QComboBox *startup = m_ui->getStartupViewCombo()) {
+        connect(startup, &QComboBox::currentIndexChanged, this, [this, startup] {
+            m_settings->setStartupView(LauncherSettings::startupViewFromKey(startup->currentData().toString()));
+        });
+    }
+
+    m_tray = new QSystemTrayIcon(QGuiApplication::windowIcon(), this);
+    m_tray->setToolTip(QStringLiteral("WTFML"));
+    auto *menu = new QMenu(this);
+    menu->addAction(tr("打开 HUD"), this, &MainWindow::showHud);
+    menu->addAction(HudWindow::tr("打开完整界面"), this, &MainWindow::expandToFull);
+    menu->addSeparator();
+    menu->addAction(tr("退出"), this, &MainWindow::quitFromSurface);
+    m_tray->setContextMenu(menu);
+    connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger) restoreFromTray();
+    });
+    if (QSystemTrayIcon::isSystemTrayAvailable()) m_tray->show();
+
+    // 游戏在跑时 HUD 不压在游戏窗口上。结束信号发出时会话可能还没从表里摘掉，排到下一轮再数。
+    const auto syncPin = [this] {
+        QTimer::singleShot(0, this, [this] { syncHudPinned(m_launcherManager->runningCount()); });
+    };
+    connect(m_launcherManager, &LauncherManager::gameStarted, this, syncPin);
+    connect(m_launcherManager, &LauncherManager::gameFinished, this, syncPin);
+
+    // 启动失败：HUD 还在显示（没有弹提示把它展开）时，在下方浮层说一句原因。
+    Tasks::TaskManager *tasks = m_activityCenter->tasks();
+    connect(tasks, &Tasks::TaskManager::taskFinished, this, [this, tasks](Tasks::TaskId id, bool success) {
+        if (success || activeSurface() != m_hud || !m_hud->isVisible()) return;
+        // 装完自动启动的那一次：失败原因已在对话区那一行，列表上方不再重复。
+        if (m_playAfterInstall->ownsLaunchTask(id)) return;
+        const Tasks::TaskSnapshot task = tasks->snapshot(id);
+        if (task.kind == Tasks::TaskKind::Launch && task.state == Tasks::TaskState::Failed) {
+            m_hud->showLaunchFailure(task.errorSummary);
+        }
+    });
+
+    refreshHudInstances();
+}
+
+void MainWindow::showHud() {
+    if (m_hud == nullptr) return;
+    // 有提示等着回答：不藏起它，改为把完整界面摆到前面（托盘「打开 HUD」也走这里）。
+    if (m_ui->overlay()->promptOpen()) {
+        expandToFull();
+        return;
+    }
+    const bool wasVisible = m_hud->isVisible();
+    m_lastSurface = m_hud;
+    if (!wasVisible) {
+        QPoint anchor = m_settings->hudAnchor();
+        if (!m_settings->hasHudAnchor() || !anchorOnSomeScreen(anchor)) {
+            anchor = HudWindow::defaultAnchor(screen()->availableGeometry());
+        }
+        m_hud->setAnchor(anchor);
+    }
+    hide();
+    refreshHudInstances();
+    m_hud->setWindowOpacity(1.0);  // 退出时淡出过、又没退成的那一趟
+    if (wasVisible) {
+        m_hud->raise();
+        m_hud->activateWindow();
+    } else {
+        m_hud->showAnimated();
+    }
+}
+
+void MainWindow::expandToFull() {
+    m_lastSurface = this;
+    if (m_hud != nullptr && m_hud->isVisible()) m_hud->hide();
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
+    raise();
+    activateWindow();
+}
+
+QWidget *MainWindow::activeSurface() const {
+    if (m_lastSurface != nullptr) return m_lastSurface.data();
+    return const_cast<MainWindow *>(this);
+}
+
+void MainWindow::launchInstance(const QString &id) {
+    QComboBox *combo = m_ui->getInstalledVersionCombo();
+    const int row = combo == nullptr ? -1 : combo->findData(id);
+    if (row < 0) return;
+    combo->setCurrentIndex(row);
+    onStartButtonClicked();
+}
+
+bool MainWindow::startsInHud() const {
+    return m_settings->startupView() == StartupView::Hud;
+}
+
+void MainWindow::minimizeToTray() {
+    QWidget *surface = activeSurface();
+    if (surface == m_hud) m_hud->collapseList();
+    surface->hide();
+}
+
+void MainWindow::changeEvent(QEvent *event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange || !isMinimized() || m_tray == nullptr) return;
+    // 任务栏按钮、Win+M、Win+↓ 的最小化都收进托盘。这一发还在系统最小化的半路上，排到下一轮：
+    // 先藏起来再去掉「最小化」（反过来会先弹回桌面闪一下），之前是最大化的恢复后仍是最大化。
+    const bool wasMaximized = static_cast<QWindowStateChangeEvent *>(event)->oldState() & Qt::WindowMaximized;
+    QTimer::singleShot(0, this, [this, wasMaximized] {
+        if (!isMinimized()) return;
+        minimizeToTray();
+        setWindowState(wasMaximized ? Qt::WindowMaximized : Qt::WindowNoState);
+    });
+}
+
+void MainWindow::restoreFromTray() {
+    if (activeSurface() == m_hud) {
+        showHud();
+    } else {
+        expandToFull();
+    }
+}
+
+void MainWindow::refreshHudInstances() {
+    if (m_hud == nullptr) return;
+    QComboBox *combo = m_ui->getInstalledVersionCombo();
+    const QString currentId = combo != nullptr ? combo->currentData().toString() : QString();
+    QList<HudWindow::Instance> rows;
+    for (const MainWindowUI::HomePickerInstance &row :
+         HudInstanceOrder::sorted(currentFolderInstancePickerRows(currentId))) {
+        rows.append(HudWindow::Instance{row.id, row.title, row.subtitle, row.icon});
+    }
+    m_hud->setInstances(rows, currentId);
+}
+
+void MainWindow::launchFromHud(const QString &id) {
+    if (!offlineIdentity() && !m_authManager->loggedIn()) {
+        // 没有可用账号：登录卡摆在 HUD 里（loginOverlay()），登录成功后 onLoginSucceeded() 接着启动。
+        m_hudPendingLaunchId = id;
+        m_authManager->loginMicrosoft();
+        return;
+    }
+    m_hud->setStarting(true);
+    // onStartButtonClicked() 是同步路径、会转嵌套循环，不在按钮信号的栈里直接进。
+    QTimer::singleShot(0, this, [this, id] {
+        launchInstance(id);
+        m_hud->setStarting(false);
+    });
+}
+
+void MainWindow::syncHudPinned(int running) {
+    if (m_hud != nullptr) m_hud->setPinned(running == 0);
+}
+
+void MainWindow::syncHudSwitchEnabled() {
+    if (QAbstractButton *button = m_ui->titleBar()->hudButton()) {
+        button->setEnabled(!m_ui->overlay()->promptOpen());
+    }
+}
+
+void MainWindow::quitFromSurface() {
+    const auto attempt = [this] {
+        if (close()) {
+            QCoreApplication::quit();
+            return;
+        }
+        // 没关成、也没有提示把完整界面摆出来：别让两种界面都不见。
+        if (!isVisible()) showHud();
+    };
+    if (m_hud != nullptr && m_hud->isVisible()) {
+        m_hud->fadeOut(attempt);
+        return;
+    }
+    attempt();
+}
+
+OverlayHost *MainWindow::loginOverlay() const {
+    return m_hud != nullptr && m_hud->isVisible() ? m_hud->overlay() : m_ui->overlay();
+}

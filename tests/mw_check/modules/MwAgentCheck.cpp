@@ -6,9 +6,11 @@
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
+#include "AgentMcpPage.hpp"
 #include "AgentPage.hpp"
 #include "AgentToolCard.hpp"
 #include "AgentSettingsPage.hpp"
+#include "HudWindow.hpp"
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
@@ -19,11 +21,14 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "tasks/TaskManager.hpp"
+#include "auth/AccountStore.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
+#include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentModelClient.hpp"
+#include "agent/OpenAiCompatibleClient.hpp"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -33,7 +38,12 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QDialog>
+#include <QComboBox>
+#include <QHostAddress>
+#include <QTcpSocket>
+#include <QTcpServer>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QThread>
@@ -88,6 +98,8 @@ public:
     void testConnection(const Agent::ModelRequest &request) override {
         emit connectionTested(request.requestId, true, 200, QStringLiteral("连接成功（假）。"));
     }
+    // 列模型只记下请求，回包由用例手动发（好测「只认最新一次请求」）。
+    void listModels(const Agent::ModelRequest &request) override { listRequests.append(request); }
 
     int starts = 0;
     int toolRounds = 0;
@@ -95,6 +107,7 @@ public:
     bool toolCallNext = false;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
+    QList<Agent::ModelRequest> listRequests;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 3000) {
@@ -114,6 +127,38 @@ QStringList filesUnder(const QString &root) {
     return files;
 }
 
+// isSignalConnected 是 protected：经派生类的 using 取成员指针，不碰 Qt 私有头。
+struct SignalPeek : QObject {
+    using QObject::isSignalConnected;
+};
+
+// obj 本类（不含基类）声明的信号里，没有任何接收方的那些。
+QStringList unconnectedSignals(const QObject *obj) {
+    QStringList out;
+    const QMetaObject *mo = obj->metaObject();
+    bool (QObject::*connected)(const QMetaMethod &) const = &SignalPeek::isSignalConnected;
+    for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
+        const QMetaMethod m = mo->method(i);
+        if (m.methodType() != QMetaMethod::Signal || (m.attributes() & QMetaMethod::Cloned)) continue;
+        if (!(obj->*connected)(m))
+            out << QString::fromLatin1(mo->className()) + QStringLiteral("::") +
+                       QString::fromLatin1(m.methodSignature());
+    }
+    return out;
+}
+
+// root 本身，加上它名下类名以 Agent 或 Hud 开头的子对象（我们自己的控件），逐个查。
+QStringList unconnectedSignalsUnder(const QObject *root) {
+    QStringList out = unconnectedSignals(root);
+    for (const QObject *child : root->findChildren<QObject *>()) {
+        const QString cls = QString::fromLatin1(child->metaObject()->className());
+        if (cls.startsWith(QStringLiteral("Agent")) || cls.startsWith(QStringLiteral("Hud")))
+            out << unconnectedSignals(child);
+    }
+    out.removeDuplicates();
+    return out;
+}
+
 }  // namespace
 
 int MwAgentChecks(QApplication &app) {
@@ -129,6 +174,19 @@ int MwAgentChecks(QApplication &app) {
           "真窗口：智能体页由 MainWindowUI 持有");
     AgentController *controller = window.agentController();
     check(controller != nullptr, "真窗口：AgentController 已接线");
+
+    // 接线检查：界面按钮发了信号却没人接（#206 那类）。四处页面各自的信号都得有接收方。
+    {
+        const QStringList loose = page == nullptr ? QStringList{QStringLiteral("<智能体页没找到>")}
+                                                  : unconnectedSignalsUnder(page);
+        check(loose.isEmpty(), "接线：智能体页每个信号都有接收方", loose.join(QStringLiteral(", ")));
+    }
+    {
+        HudWindow *hud = window.hudWindow();
+        const QStringList loose =
+            hud == nullptr ? QStringList{QStringLiteral("<HUD 没建>")} : unconnectedSignalsUnder(hud);
+        check(loose.isEmpty(), "接线：HUD 每个信号都有接收方", loose.join(QStringLiteral(", ")));
+    }
 
     FakeAgentModelClient fake;
     controller->setModelClientForTest(&fake);
@@ -624,6 +682,113 @@ int MwAgentChecks(QApplication &app) {
             check(waitFor([&] { return window.findChild<AgentSettingsPage *>() != nullptr && overlay->pageOpen(); }),
                   "真窗口：覆盖层被别的页占着时点「API 设置」照样打开");
             check(otherGuard.isNull() || !otherGuard->isVisible(), "真窗口：占着的那页被静默收掉");
+
+            // #456 模型列表：本机地址没密钥也自动拉（防抖）；连发两次只认最新一次；失败按错误显示原因。
+            auto *settings = window.findChild<AgentSettingsPage *>();
+            {
+                const QStringList loose =
+                    settings == nullptr ? QStringList{QStringLiteral("<设置页没打开>")}
+                                        : unconnectedSignalsUnder(settings);
+                check(loose.isEmpty(), "接线：智能体设置页每个信号都有接收方",
+                      loose.join(QStringLiteral(", ")));
+            }
+            auto *provider = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentProviderCombo")) : nullptr;
+            auto *baseUrl = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit")) : nullptr;
+            auto *modelCombo = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentModelCombo")) : nullptr;
+            auto *modelEdit = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentModelEdit")) : nullptr;
+            auto *note = settings != nullptr ? settings->findChild<QLabel *>(QStringLiteral("agentModelListNote")) : nullptr;
+            auto *refresh = settings != nullptr ? settings->findChild<QPushButton *>(QStringLiteral("agentRefreshModelsButton")) : nullptr;
+            check(provider != nullptr && baseUrl != nullptr && modelCombo != nullptr && modelEdit != nullptr &&
+                      note != nullptr && refresh != nullptr,
+                  "#456 设置页模型行控件齐全");
+            if (provider != nullptr && baseUrl != nullptr && modelCombo != nullptr && modelEdit != nullptr &&
+                note != nullptr && refresh != nullptr) {
+                provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+                waitFor([] { return false; }, 800);  // 等掉换厂商排上的那次防抖
+                fake.listRequests.clear();
+                baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+                check(fake.listRequests.isEmpty(), "#456 改地址后不立即发请求（防抖）");
+                check(waitFor([&] { return fake.listRequests.size() == 1; }, 2000) &&
+                          fake.listRequests.first().baseUrl == QStringLiteral("http://127.0.0.1:3425/v1"),
+                      "#456 本机地址停手后自动拉一次模型列表",
+                      QString::number(fake.listRequests.size()));
+                check(note->text().contains(QStringLiteral("正在获取")), "#456 拉取中有状态字", note->text());
+                refresh->click();
+                check(fake.listRequests.size() == 2, "#456 「重新获取」立即再拉一次");
+                if (fake.listRequests.size() == 2) {
+                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true, {QStringLiteral("stale-model")},
+                                           QString());
+                    QCoreApplication::processEvents();
+                    check(modelCombo->findData(QStringLiteral("stale-model")) < 0,
+                          "#456 旧请求的回包被丢掉");
+                    emit fake.modelsListed(fake.listRequests.at(1).requestId, true,
+                                           {QStringLiteral("group/ds"), QStringLiteral("gpt-test")}, QString());
+                    QCoreApplication::processEvents();
+                    check(modelCombo->count() == 2 && modelCombo->findData(QStringLiteral("group/ds")) >= 0 &&
+                              modelCombo->isVisibleTo(settings) && !modelEdit->isVisibleTo(settings),
+                          "#456 最新一次的列表填进下拉，下拉是主选择",
+                          QString::number(modelCombo->count()));
+                    check(note->text().contains(QStringLiteral("已获取 2 个模型")), "#456 写明拉到几个", note->text());
+                    modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("group/ds")));
+                    check(settings->profile().model == QStringLiteral("group/ds"), "#456 选中项就是保存的模型 id");
+                }
+                refresh->click();
+                check(fake.listRequests.size() == 3, "#456 再拉一次");
+                if (fake.listRequests.size() == 3) {
+                    emit fake.modelsListed(fake.listRequests.at(2).requestId, false, {},
+                                           QStringLiteral("接口返回 401：密钥无效或未填写。"));
+                    QCoreApplication::processEvents();
+                    check(note->text().contains(QStringLiteral("未能获取模型列表")) &&
+                              note->text().contains(QStringLiteral("401")),
+                          "#456 失败时写明原因", note->text());
+                    check(modelEdit->isVisibleTo(settings) && modelEdit->text() == QStringLiteral("group/ds"),
+                          "#456 自定义厂商无内置清单：失败后退到手填，保住已选的 id", modelEdit->text());
+                }
+
+                // 端到端：真客户端 + 本地假服务器，点「重新获取」必须真的发出 GET /models 并填进下拉
+                // （这条线曾因控制器漏接 modelsRequested 而断，按钮点了什么都不发生）。
+                QTcpServer server;
+                QByteArray received;
+                check(server.listen(QHostAddress::LocalHost, 0), "#456 端到端：假服务器启动");
+                QObject::connect(&server, &QTcpServer::newConnection, &server, [&server, &received] {
+                    QTcpSocket *socket = server.nextPendingConnection();
+                    if (socket == nullptr) return;
+                    QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &received] {
+                        received.append(socket->readAll());
+                        if (!received.contains("\r\n\r\n")) return;
+                        const QByteArray body = R"({"data":[{"id":"group/ds"},{"id":"local-b"}]})";
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                                      "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        socket->flush();
+                        socket->disconnectFromHost();
+                    });
+                });
+                OpenAiCompatibleClient realClient;
+                controller->setModelClientForTest(&realClient);
+                baseUrl->setText(QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()));
+                refresh->click();
+                check(waitFor([&] { return modelCombo->findData(QStringLiteral("local-b")) >= 0; }, 5000) &&
+                          received.startsWith("GET /v1/models HTTP/1.1"),
+                      "#456 端到端：点「重新获取」发出 GET /v1/models，拉到的模型进下拉",
+                      QString::fromLatin1(received.left(60)) + QStringLiteral(" / ") + note->text());
+                waitFor([] { return false; }, 800);  // 等掉改地址排上的那次自动拉取
+                controller->setModelClientForTest(&fake);
+            }
+            // MCP 页：设置页还开着时点「MCP 服务器…」，等页开出来再查接线。
+            if (settings != nullptr) {
+                QPushButton *mcpButton =
+                    settings->findChild<QPushButton *>(QStringLiteral("agentSettingsMcpButton"));
+                check(mcpButton != nullptr, "接线：找得到设置页的「MCP 服务器…」钮");
+                if (mcpButton != nullptr) mcpButton->click();
+                check(waitFor([&] { return window.findChild<AgentMcpPage *>() != nullptr; }),
+                      "接线：点「MCP 服务器…」打得开 MCP 页");
+                auto *mcpPage = window.findChild<AgentMcpPage *>();
+                const QStringList loose =
+                    mcpPage == nullptr ? QStringList{QStringLiteral("<MCP 页没打开>")}
+                                       : unconnectedSignalsUnder(mcpPage);
+                check(loose.isEmpty(), "接线：MCP 页每个信号都有接收方",
+                      loose.join(QStringLiteral(", ")));
+            }
             overlay->evict();
             QCoreApplication::processEvents();
         }
@@ -962,6 +1127,91 @@ int MwAgentChecks(QApplication &app) {
                               .value(QStringLiteral("content")).toString();
         check(last.contains(QStringLiteral("\"stage\":\"report\"")),
               "#163 新消息携带本轮工作流阶段", last);
+    }
+
+    {
+        // 方案 §4.4：HUD 的输入框提交走「启动游戏」，并且这一段会话记成 HUD 会话。
+        const QString previousSession = controller->currentSessionId();
+        controller->sendFromHud(QStringLiteral("我想玩机械动力"));
+        check(controller->workflow()->skill().id == QStringLiteral("play"),
+              "HUD 提交后模式切到「启动游戏」", controller->workflow()->skill().id);
+        check(controller->isHudSession() && controller->currentSessionId() != previousSession,
+              "HUD 第一次提交另起一条会话", controller->currentSessionId());
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "HUD 那一轮请求完成");
+        check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Launch Game")),
+              "HUD 请求带的是启动游戏的提示词");
+        AgentSession hudSession;
+        QString hudProblem;
+        check(controller->sessionStore()->load(controller->currentSessionId(), &hudSession,
+                                               &hudProblem) &&
+                  hudSession.meta.skill == QStringLiteral("play"),
+              "HUD 会话在盘上记着 play 模式", hudProblem);
+
+        // 离页不停 HUD 会话；换回非 HUD 会话之后离页照旧停（§4.4 第 4 条）。
+        fake.holdNext = true;
+        const int cancelledBefore = fake.cancelled.size();
+        controller->sendFromHud(QStringLiteral("再来一句"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Requesting; }),
+              "HUD 第二轮进入 Requesting");
+        controller->onPageHidden();
+        check(controller->loop()->busy() && fake.cancelled.size() == cancelledBefore,
+              "离开智能体页不停 HUD 会话", QString::number(fake.cancelled.size()));
+        controller->endHudSession();
+        controller->onPageHidden();
+        check(!controller->loop()->busy(), "非 HUD 会话离页照旧停");
+    }
+
+    // ---- #446 返工②：启动失败的原因只认「这次启动」建出来的任务 ----
+    //
+    // 造法：先给这个实例留一条上次启动失败的任务，再让它这一次启动不建任务
+    // （实例写进 versions/ 之后不刷新主页那份清单 ⇒ `launchInstance()` 找不着它、直接早退）。
+    // 期望是兜底句，不是那条旧任务的原因。
+    {
+        auto *activity = window.findChild<ActivityCenterController *>();
+        Tasks::TaskManager *tasks = activity != nullptr ? activity->tasks() : nullptr;
+        check(tasks != nullptr, "HUD 启动：任务账本找得到");
+        const QString instanceId = QStringLiteral("mw-hud-launch-stale");
+        const QString offlineName = QStringLiteral("hud_offline");
+        QString accountProblem;
+        const bool offline = AccountStore::addOffline(offlineName, &accountProblem);
+        check(offline || AccountStore::isOffline(AccountStore::activeUuid()),
+              "HUD 启动：离线身份就位（跳过登录卡那一条）", accountProblem);
+        if (tasks != nullptr) {
+            // 一份落成的加载器型实例：json 只要 id + inheritsFrom，`wtfml.meta` 在场才算装完
+            // （否则 `isUnfinishedImport()` 会把这份薄 json 认成没导完的导入，别从列表里看见）。
+            writeFileAt(AppPaths::versionJsonPath(instanceId),
+                        QByteArrayLiteral("{\"id\":\"mw-hud-launch-stale\",\"inheritsFrom\":\"1.20.1\"}"));
+            writeFileAt(AppPaths::versionMetaPath(instanceId), QByteArrayLiteral("{}"));
+            const Tasks::TaskId stale =
+                activity->begin(Tasks::TaskKind::Launch,
+                                QStringLiteral("启动 上一次那个"), instanceId);
+            activity->finish(
+                stale, false,
+                QStringLiteral("上一次的失败原因（不该被这一次拿去用）"), false);
+            QThread::msleep(20);  // 让两条时间戳分得开（毫秒精度）
+
+            AgentPlayHostImpl host(&window);
+            bool answered = false;
+            bool started = true;
+            QString reason = QStringLiteral("kept");
+            QString problem;
+            const bool began = host.launch(
+                instanceId,
+                [&](bool ok, const QString &failReason) {
+                    started = ok;
+                    reason = failReason;
+                    answered = true;
+                },
+                &problem);
+            check(began, "HUD 启动：launch 开得起来", problem);
+            check(pumpUntil([&] { return answered; }, 8000), "HUD 启动：这一次的结果回来了");
+            check(!started && reason == QStringLiteral("启动没有完成，原因见任务中心。"),
+                  "★ HUD 启动：这一次没建任务时回兜底句，不拿旧任务的原因",
+                  reason);
+            QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+        }
+        if (offline) AccountStore::remove(AccountStore::offlineUuidFor(offlineName));
     }
 
     controller->shutdown();

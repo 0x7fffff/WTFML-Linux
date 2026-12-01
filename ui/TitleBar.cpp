@@ -192,7 +192,7 @@ int TitleBar::windowButtonsRightMargin() { return kWindowButtonsRightMargin; }
 TitleBarButton::TitleBarButton(Glyph glyph, const QColor &hoverColor, const QColor &hoverInk, QWidget *parent)
     : QAbstractButton(parent), m_glyph(glyph), m_hoverColor(hoverColor), m_hoverInk(hoverInk) {
     m_ink = palette().color(QPalette::WindowText);
-    if (glyph == Glyph::Minimize || glyph == Glyph::Maximize || glyph == Glyph::Close) {
+    if (glyph == Glyph::Minimize || glyph == Glyph::Maximize || glyph == Glyph::Close || glyph == Glyph::Hud) {
         setFixedSize(kWindowButtonWidth, kCaptionHeight);
     } else if (glyph == Glyph::Logo) {
         setFixedSize(kLogoSize, kLogoSize);
@@ -395,7 +395,7 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
             shape.lineTo(r.bottomLeft());
             shape.closeSubpath();
             p.drawPath(shape);
-        } else if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize) {
+        } else if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize || m_glyph == Glyph::Hud) {
             p.drawRect(rect());
         } else {
             p.drawRoundedRect(QRectF(rect()), kRadius, kRadius);
@@ -403,7 +403,7 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
     }
     // 窗口按钮压在用户自定义的亮背景图上时，墨按底下实测的颜色补到 3:1（关闭那颗悬停是红底白字，不动）。
     QColor rest = m_ink, hoverInk = m_hoverInk;
-    if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize || m_glyph == Glyph::Close) {
+    if (m_glyph == Glyph::Minimize || m_glyph == Glyph::Maximize || m_glyph == Glyph::Close || m_glyph == Glyph::Hud) {
         if (const Glass::Backdrop *backdrop = Glass::Backdrop::of(this)) {
             const QList<QColor> under = backdrop->colorsUnder(this);
             rest = legibleCaptionInk(m_ink, under);
@@ -433,6 +433,9 @@ void TitleBarButton::paintEvent(QPaintEvent *) {
     case Glyph::Maximize:
         VersionIcons::paintLine(p, m_restore ? QStringLiteral("restore") : QStringLiteral("max"),
                                 QRectF((width() - 15) / 2.0, (height() - 15) / 2.0, 15, 15), ink, 1.4 * 24 / 15);
+        return;
+    case Glyph::Hud:
+        VersionIcons::paintLine(p, QStringLiteral("hud"), QRectF((width() - 16) / 2.0, (height() - 16) / 2.0, 16, 16), ink, 1.4 * 24 / 16);
         return;
     case Glyph::Close:
         VersionIcons::paintLine(p, QStringLiteral("close"), QRectF((width() - 16) / 2.0, (height() - 16) / 2.0, 16, 16), ink, 1.4 * 24 / 16);
@@ -474,14 +477,20 @@ TitleBar::TitleBar(QWidget *parent) : QWidget(parent) {
     captionLayout->setContentsMargins(0, 0, kWindowButtonsRightMargin, 0);
     captionLayout->setSpacing(0);
     captionLayout->addStretch(1);
+    m_hud = new TitleBarButton(TitleBarButton::Glyph::Hud, QColor(), QColor(), m_caption);
+    m_hud->setObjectName(QStringLiteral("titleBarHud"));
+    m_hud->setToolTip(tr("切换到 HUD"));
+    m_hud->setAccessibleName(tr("切换到 HUD"));
     m_minimize = new TitleBarButton(TitleBarButton::Glyph::Minimize, QColor(), QColor(), m_caption);
     m_minimize->setObjectName(QStringLiteral("titleBarMinimize"));
     m_minimize->setToolTip(tr("最小化"));
     m_close = new TitleBarButton(TitleBarButton::Glyph::Close, QColor(), QColor(), m_caption);
     m_close->setObjectName(QStringLiteral("titleBarClose"));
     m_close->setToolTip(tr("关闭"));
+    captionLayout->addWidget(m_hud, 0, Qt::AlignTop);
     captionLayout->addWidget(m_minimize, 0, Qt::AlignTop);
     captionLayout->addWidget(m_close, 0, Qt::AlignTop);
+    connect(m_hud, &QAbstractButton::clicked, this, &TitleBar::hudRequested);
     connect(m_minimize, &QAbstractButton::clicked, this, &TitleBar::minimizeRequested);
     connect(m_close, &QAbstractButton::clicked, this, &TitleBar::closeRequested);
 
@@ -523,7 +532,7 @@ void TitleBar::applyColors() {
     railPalette.setColor(QPalette::Inactive, QPalette::WindowText, t.text);
     setPalette(railPalette);
     setAutoFillBackground(false);
-    styleCaptionButtons(m_minimize, nullptr, m_close, m_heroOpacity);
+    styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
     // 品牌标补对比度时往这一处的字色挪：固定正文色，不随主页换（换页不变色）。
     if (auto *logo = qobject_cast<TitleBarButton *>(m_logo)) logo->setInkColor(t.text);
     for (int i = 0; i < m_navButtons.size(); ++i) {
@@ -622,7 +631,7 @@ void TitleBar::layoutForWidth(int w) {
 void TitleBar::setHeroOpacity(qreal opacity) {
     if (m_heroOpacity == opacity) return;
     m_heroOpacity = opacity;
-    styleCaptionButtons(m_minimize, nullptr, m_close, m_heroOpacity);
+    styleCaptionButtons(m_minimize, m_hud, m_close, m_heroOpacity);
 }
 
 void TitleBar::setNavItems(const QStringList &labels) {

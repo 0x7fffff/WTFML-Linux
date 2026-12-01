@@ -4,10 +4,10 @@
 
 ## 1. 定位与边界
 
-启动器内置的**实例维护助手**：观察实例事实、解释异常、给出计划，用户批准后执行受控操作。不做通用代码助手，不做无人值守维护，不执行模型生成的任意脚本。
+启动器内置的**实例维护助手**，另带一个「启动游戏」模式供 HUD 使用（见 §2 D13）：按玩家的一句话启动已有实例，或在玩家确认一次后安装并启动新实例。观察实例事实、解释异常、给出计划，用户批准后执行受控操作。不做通用代码助手，不做无人值守维护，不执行模型生成的任意脚本。
 
-- 能做的：锁定实例内读目录/读文本/写配置白名单；跑启动诊断与崩溃诊断；看日志结尾与崩溃报告；改启动器设置（白名单键）；启停模组；建/恢复维护备份；只读检查升级并按需打开现有向导；联网抓取/搜索；固定诊断命令；stdio MCP。
-- 不做的：任意命令（`command.run`）、资源安装工具、HTTP/SSE MCP、后台自动维护、跨用户数据。
+- 能做的：锁定实例内读目录/读文本/写配置白名单；跑启动诊断与崩溃诊断；看日志结尾与崩溃报告；改启动器设置（白名单键）；启停模组；建/恢复维护备份；只读检查升级并按需打开现有向导；联网抓取/搜索；固定诊断命令；stdio MCP。启动游戏模式下：列出实例、正式启动已有实例、搜索版本与整合包、确认一次后新建实例（原版/加载器/整合包）并启动。
+- 不做的：任意命令（`command.run`）、单个资源（模组/资源包/光影）的安装工具、HTTP/SSE MCP、后台自动维护、跨用户数据。
 - 不配置智能体也能正常用启动器其它功能；智能体故障不阻断启动。
 
 ## 2. 设计约定（不可随手改）
@@ -17,15 +17,16 @@
 | D1 | 导航顺序 主页/管理/下载/设置/智能体，启动默认主页 |
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；技能编译进程序，不从远程下载 |
-| D4 | 用户看到的是"模式"（技能），Stage 1 只有自由对话 |
-| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动" |
+| D4 | 用户看到的是"模式"（技能），Stage 1 只有自由对话；`play`（启动游戏）只由 HUD 发起，不进模式胶囊 |
+| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。例外两条：D12（修复事务）与 D13（启动游戏） |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
-| D8 | 首次实例工具调用锁定实例；之后不跟主页切换；工具不接受模型传的实例 id |
+| D8 | 首次实例工具调用锁定实例；之后不跟主页切换；工具不接受模型传的实例 id（实例维护类模式；启动游戏模式见 D13） |
 | D9 | 第一版只开放固定诊断命令 + 参数白名单，默认关闭；任意可执行文件未开放 |
 | D10 | 删除会话不删备份；备份带来源实例与 `sourceSessionId`；智能体备份并入启动器备份（#129），在实例设置「备份与操作」页的「从快照恢复…」里与快照一起列出、可还原 |
-| D11 | 外发按内容判定：自动读取脱敏日志/崩溃报告/实例与目录元数据；配置/完整文件名/完整实例清单逐次确认；凭据与二进制硬阻断 |
-| D12 | Auto-safe（2026-11-24 产品确认；2026-11-27 改口去掉时效与启动次数）：用户显式打开后，**一次批准一个事务**，事务内按已批准计划执行写/启动/提交，不再逐次确认；范围来自计划与 `repair.begin`（工具、文件、设置键、模组、项目号），**开着就一直有效**，不再有 60 分钟或 20 次启动的上限，启动次数只进审计；`java.path`、`args.extraJvm`、`saves/`、删除、`backup.restore`、`instance.repairCore`、别的工区一律拒绝；默认关闭、不随会话记忆；换模式/换会话/关窗/事务结束/每次调用前的复核失败都当场失效；每次事务结束写审计。计划审批始终要过。这是 D5 的唯一例外，其它路径仍逐次确认 |
+| D11 | 外发按内容判定：自动读取脱敏日志/崩溃报告/实例与目录元数据；配置/完整文件名/完整实例清单逐次确认（启动游戏模式的 `play.instances` 例外：只发 id、名称、游戏版本、加载器，自动）；凭据与二进制硬阻断 |
+| D12 | Auto-safe（2026-11-24 产品确认；2026-11-27 去掉时效与启动次数；2026-11-30 改为开着即全自动）：用户显式打开后，**写/启停/启动测试/提交一律自动执行，计划外也放行**，只剩计划审批这一个入口；范围来自计划与 `repair.begin`（工具、文件、设置键、模组、项目号），**开着就一直有效**，不再有 60 分钟或 20 次启动的上限，启动次数只进审计；`java.path`、`args.extraJvm`、`saves/`、删除、`backup.restore`、`instance.repairCore`、别的工区一律拒绝；默认关闭、不随会话记忆；换模式/换会话/关窗/事务结束/每次调用前的复核失败都当场失效；每次事务结束写审计。计划审批始终要过。这是 D5 的唯一例外，其它路径仍逐次确认 |
+| D13 | 启动游戏（`play`，2026-11-29 产品确认）：启动已有实例不审批；新建实例只审批一次（`play.install` 确认卡），批准即同意安装并在完成后正式启动，中间不再询问、不经过模型。工具可带 `instanceId`，宿主每次对照当前游戏目录的已安装实例现查；不锁会话实例；白名单只有 `play.*`；Auto-safe 打开时同样出这张确认卡 |
 
 ## 3. 架构与依赖
 
@@ -44,13 +45,16 @@
 - 输入岛上方一行**模式胶囊**：自由对话 / 实例诊断 / 崩溃急救 / 版本升级 / 模组维护（`agentSkill_<id>`）；下面一行工作流状态（模式/阶段/计划步数/证据数），空串收起。阶段显示中文名且整行只出现一次：工作流进行中用工作流那句（受阻时补「缺少能力」），否则用执行控制器那句。
 - 消息区：用户气泡、助手 Markdown、推理折叠、错误/中断、工具卡、审批卡（计划卡复用审批卡）。思考过程两种折叠方式：「思考过程」那颗按钮，或直接点思考正文（拖选文字不算点击）；收起后按钮上写「思考过程（已折叠 · N 字）」。滚动跟随只在用户本来就贴着底部时生效：上翻阅读后，流式正文/工具卡/提示的更新不再把画面拽回最下方，折叠或展开思考过程同理；`Ctrl+End`（对话视图有焦点时）或滚轮回到最底部恢复跟随。
 - API 设置页另有「MCP 服务器…」入口与「联网与诊断」组（SearXNG 地址、允许诊断命令开关，默认关）。
+- HUD 是智能体的第二个入口，只显示文字回复、一行工具状态、确认卡与进度条；未配置 API 时输入框只读，点击打开 API 设置。见 [HUD](HUD.md)。
 - 主题、尺寸、无障碍沿用现有 Theme 令牌与 `objectName`。
 
 ## 5. API 与网络安全
 
 ### 5.1 Provider 与模型
 
-设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式；模型是一颗**可编辑下拉**，「拉取模型列表」走 `GET /models`（复用已有客户端，新增 `AgentModelClient::listModels()`），401/网络/该服务不支持时回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+
+本机 / 云端不由用户设置：主机是 127.0.0.1、localhost 或 ::1 即为本机服务，允许 http://；其他主机必须 https://（`AgentProviderAdapters::validateBaseUrl()`）。保存时控制器按地址推断写入配置的 `deployment` 与 `localHttpAllowed`，旧配置无需迁移。
 
 厂商目录只是界面侧的默认值，不参与策略判定：URL 仍过 `AgentProviderAdapters::validateBaseUrl()`，密钥仍只走 `AgentSecretStore`。订阅制/plan 类入口（OAuth）暂不支持。手调参数（上下文长度、单次最多输出、温度、等待超时、协议适配）收在设置页「高级」里，默认收起。
 
@@ -78,7 +82,7 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 
 ### 5.4 网络边界
 
-Base URL 只接受 `https://`；loopback `http://` 需显式勾选并持续提示；拒绝 userinfo、片段、查询串。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。
+接口地址只接受 `https://`；回环地址（127.0.0.1 / localhost / ::1）也可用 `http://`，按地址自动判定，无需勾选；拒绝 userinfo、片段、查询参数。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。
 
 ### 5.6 模型上下文的数据外发范围（D11）
 
@@ -185,11 +189,23 @@ agent/
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
 | 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
+| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId` |
+| 受阻终止 | `workflow.reportBlocked` 把工作流推到 `Blocked`，此后 `workflow.finish` 只要求 `report` / `unresolved` 非空，结论是 `needs_user`；不再要求已批准的计划、全执行、已验证 |
+| 失败收尾配对 | 这一轮已经发出去、还没拿到结果的 `tool_calls`，在失败/取消/超限收尾时逐条补一条 `status=error` 的 tool 消息。不补的话历史里会留下没有 response 的 `tool_call_id`，下一次请求被服务端整轮拒绝 |
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；记进状态与报告 |
+| 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
+| 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
+| 处置状态 | `sessions/<id>.state.json` 记 `incidentId`、阶段、诊断摘要、证据指纹表、事务/工作区 id、要求的验证里程碑与已达成的那个。重启或用户只说"继续"时先读它，把已知进度压成一段本机记录随消息带给模型；换模式/换会话时重来 |
 | 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
 
 限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。
+
+### 8.0.1 会话日志（诊断入口）
+
+`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别是 `session` / `send` / `tool` / `approval` / `autosafe` / `error`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.1.log`（只留一份旧档）。
+
+限制：日志只在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。
 
 ### 8.1 状态机
 
@@ -221,10 +237,11 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 - 开始就记：`instance.integrity`、`mods.verifyFiles`（Integrity）、`backup.create/restore`（Backup）、`mods.installFix`（Download）、`mods.analyzeCompatibility`、`instance.testLaunch`、`mods.bisect`（Other；测试启动不记成 Launch）。
 - 弹确认才记：`fs.write`、`mods.setEnabled`、`settings.set`。Auto-safe 自动放行不弹确认，不记。
 - 计划任务：`workflow.submitPlan` 获批时建「智能体修复计划：实例」，详情是目标，步骤是计划步骤（理由截 60 字，空理由用工具名）；计划内的步骤（含 Auto-safe 放行的）只推进这一项，不另记。
-- 状态：等确认 → 等待用户「等待确认」；执行 → 进行中；回合结束而计划未完 → 等待用户「等待在会话中继续」；拒绝 → 已取消（「已拒绝，未修改任何内容。」/「已拒绝第 N 步，计划未继续。」）；停止或离开智能体页 → 已取消；工作流失败 → 失败（带原因）；`workflow.finish` → 已完成；换会话 / 换模式 → 已取消「计划已作废。」。
+- 状态：等确认 → 等待用户「等待确认」；执行 → 进行中；回合结束而计划未完 → 等待用户「等待在会话中继续」；拒绝 → 已取消（「已拒绝，未修改任何内容。」/「已拒绝第 N 步，计划未继续。」）；停止或离开智能体页 → 已取消（HUD 会话不受「离开智能体页」影响）；工作流失败 → 失败（带原因）；`workflow.finish` → 已完成；换会话 / 换模式 → 已取消「计划已作废。」。
 - 任务中心「取消」：停掉当前回复；计划任务另把工作流标为失败（「已在任务中心取消。」）。`repair.finish` 写回期间不能取消。不回滚未提交的修复事务，详情写「修复事务未提交，原实例未改动。」。
 - 「查看会话」：切到智能体页并打开发起它的会话；会话已删除时提示「会话不存在」。任务号 → 会话号只记在内存里，重启后历史任务不带这颗按钮。
 - `instance.repairCore` 不另记：和实例页「补全文件」走同一条忙态（任务中心「校验并补全 实例」、实例标为占用），结束不弹「检查完成」框，结果由工具卡说明。
+- `play.install` 不另记：安装本身是下载队列里的普通任务。
 
 ## 9. 工具
 
@@ -236,7 +253,21 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 ### 9.2 风险与审批矩阵
 
-只读自动；完整实例清单、完整模组文件名、配置读取、设置写、模组启停、备份创建与恢复逐次审批；命令与外部 MCP 逐次审批。联网工具（`web.search` / `web.fetch`）额外提供“本会话允许此来源”：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。唯一另一处例外是 D12 Auto-safe：用户显式打开且计划已批准后，计划范围内的写/启动/提交不再逐次确认，范围外与硬禁止项照旧。
+审批按**会动到哪一层盘**分五档，不是按风险等级一刀切（`AgentApprovalPolicy::tierOf()`）：
+
+| 档 | 谁在这一档 | 默认 | 本会话放行 |
+| --- | --- | --- | --- |
+| `local_read` 本地只读诊断 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`command.diagnose` | 自动 | — |
+| `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet`、`web.*`、外部 MCP | 逐次 | 可以 |
+| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 可以 |
+| `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
+| `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
+
+审批卡上带 `approvalTier` 与 `batchForbidden`，用户能看出这一下"允许"会动到哪一层。后两档不可批量放行，也不受 Auto-safe 影响（D12 的硬禁止项另行列出）。完整实例清单、完整模组文件名、配置读取仍逐次确认。
+
+联网工具（`web.search` / `web.fetch`）额外提供"本会话允许此来源"：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，写/启停/启动测试/提交一律自动执行（计划外也放行），硬禁止项照旧拒绝。
+
+启动游戏模式另一条：`play.launch` 自动；`play.searchModpacks` / `play.modpackVersions` 是启动器自己的平台查询，自动；`play.install` 每次审批。
 
 ### 9.3 文件工具（5 个，只作用于锁定实例）
 
@@ -252,7 +283,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 ### 9.4 启动器工具（28 个，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
 
-分两部分：基础表（下面两张表）+ Stage 5 的六个专节——§9.4.2 测试启动、§9.4.3 修复事务、§9.4.4 崩溃快照与日志检索、§9.4.5 模组兼容与文件修复、§9.4.6 依赖感知二分、§9.4.7 Auto-safe 事务授权。
+分两部分：基础表（下面两张表）+ Stage 5 的六个专节——§9.4.2 测试启动、§9.4.3 修复事务、§9.4.4 崩溃快照与日志检索、§9.4.5 模组兼容与文件修复、§9.4.6 依赖感知二分、§9.4.7 Auto-safe 事务授权。另外 §9.4.8 是加载器、§9.4.9 是启动游戏模式的 7 个 `play.*`（经 `AgentPlayHost`）。
 
 只读自动：
 
@@ -283,12 +314,14 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536 |
-| `mods.setEnabled` | 只改扩展名 `.jar` ↔ `.jar.disabled`；目标已存在拒绝 |
+| `mods.setEnabled` | 只改扩展名 `.jar` ↔ `.jar.disabled`；剥掉的是整个 `.disabled`（9 字符），改完还有一道“必须仍是 `.jar`”的尾校验。已经是目标状态时回 `Ok` + `noop=true`，不当错误；目标名已存在时回 `transaction_conflict` 并说明两条出路，默认不覆盖，原文件不动 |
 | `backup.create` | 范围 config/mods/options/servers；单文件 ≤8 MB、总量 ≤32 MB、≤400 文件；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙时拒绝；恢复前先做备份，失败回滚；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
-| `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本（≤100 条）：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析 |
+| `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
+| `mods.resolveProject` | 每次（平台查询） | 把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` |
+| `mods.resolveCompatibleSet` | 每次（平台查询） | 兼容版本集求解：`targets[{projectId, modId}]` + `keep[]` + `allowDisable`。逐个目标拉候选版本，再在本地做确定性的回溯求解（`depends` / `breaks` / 嵌套 `provides` / 游戏版本 / 加载器）。返回 `solved` / `changes[]`（keep / enable / disable / upgrade / downgrade / install）/ `selectedVersions` / `disabledMods` / `unsatisfiedConstraints[]` / `explanation` / `verificationRequired`。代价按"禁用 100 > 换版本 10 > 新装 1"排，所以先少禁用再少改；无解或搜索被上限截断时如实说，不猜版本号。只读：不装、不改盘 |
 | `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
 
@@ -296,7 +329,9 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 #### 9.4.1 诊断结果字段白名单
 
-**实例版本字段分三样写**（r138 事故后固定下来）：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
+**实例版本字段分三样写**（r138 事故后固定下来）：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）。
+
+同一个对象里还带 `minecraftVersionSource`（`meta` / `inheritsfrom` / `manifest` / `empty`）与可选的 `versionConflicts`（`{"meta":"26.2","inheritsfrom":"26.1"}`）。前面几档取值不一致时不再静默取第一档：这两个字段让调用方看见矛盾并决定报错；`mods.listVersions` / `mods.installFix` / `loader.inspect` 遇到冲突或版本为空直接回一句明确原因，不带着推错的版本去问平台。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
 
 `diagnostics.startup`、`diagnostics.crash`、`instance.integrity` 自动执行，但结果先经 `AgentDiagnosticProjection`：只留实例名/版本/加载器、Java 主版本、Xmx/Xms、模组数、退出码、崩溃分类、OOM/缺前置等布尔事实、发现的 severity/code/title/hint 与证据 id；Java 路径、数据根、日志/崩溃报告绝对路径、账户、环境变量、原始 stack trace 一律剔除。空结果不报成功。
 
@@ -311,6 +346,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 里程碑 | `process_started` / `main_menu` / `world_loaded`；标记在 `assets/agent/knowledge/launch_milestones.json`（读不到时判定一律 false，宁可超时）；另看进程退出码、新崩溃报告与 `hs_err_pid` |
 | 上限 | 超时 1–600 s，观察窗口 0–60 s，重复 1–3 次；每个启动器窗口一次只允许一个测试启动；进程树用 Job Object 清理 |
 | 结束与重试 | 每轮等游戏进程退出后再返回结果或开始下一轮。取消后可以立即发起新的测试，原任务的后台准备结果会被丢弃。 |
+| 验证目标 | 验证要打到**原来那个失败**上，不是"能进主菜单就算好"。目标按故障类型定（`AgentRepairState::milestoneForFault()`）：Fabric 依赖冲突 / 缺前置 / 加载器版本不足 / Mixin 初始化失败 / Java 版本 / 内存不足 → `main_menu`；世界崩溃 → `world_loaded`；资源包问题 → `resources_loaded`；随机崩溃 → `sustained_run`；图形驱动 → `render_ready`。达到目标才算"已修复并验证"，否则报告里只能是"已修复未验证" |
 | 只进副本世界 | `quickPlay.world` 只接受工作区 `saves/` 里已有的世界；源存档不参与启动 |
 | 拒绝 | 实例正在运行、缺 Java、`-javaagent`/`-agentlib`/`-Xbootclasspath` 等能加载本地代码的 JVM 参数、工作区路径不匹配 |
 | 结果 | `processStarted`、`exitCode`、`startupPhase`、`milestoneReached`、`crashed`、`timedOut`、`newCrashReport`、`durationMs`、日志引用与证据 id；工作区默认保留，日志留在本地；自动清理尚未实现 |
@@ -413,9 +449,9 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 项 | 行为 |
 | --- | --- |
 | 打开 | 只在崩溃急救/模组维护显示开关；需要先锁定实例；默认关闭，不随会话记忆。崩溃卡片转发进崩溃急救后会问一次要不要打开（默认落在「逐步确认」） |
-| 范围 | 已批准计划里的写工具、`fs.write` 路径、`settings.set` 键、`mods.setEnabled` 文件名、`mods.installFix` 项目号，加 `repair.begin/verify/finish/diff/status` 与启动测试/二分 |
+| 范围 | **开着就是全自动**：写工具、`settings.set`、`mods.setEnabled`、`mods.installFix`、`backup.create`、`repair.*`、启动测试与二分，**计划内计划外都放行**；计划审批仍是唯一入口，计划顺序闸在开启期间不拦。写操作仍须落在已打开的事务工作区（先 `repair.begin`） |
 | 时效 | **没有**（2026-11-27 产品确认）：开着就一直有效，启动次数只记账不设上限 |
-| 硬禁止 | `settings.set` 的 `java.path` / `args.extraJvm`；`fs.write` 的 `saves/` 与带 `..` 的路径；`backup.restore`；`instance.repairCore`；不在本事务工作区的写入 |
+| 硬禁止 | `settings.set` 的 `java.path` / `args.extraJvm`；`fs.write` 的 `saves/` 与带 `..` 的路径；`backup.restore`；`instance.repairCore`；`loader.install/attach/rollback`；不在本事务工作区的写入。这些换参数也绕不过去 |
 | 自动回滚 | `repair.verify` 失败时事务工具自己调 `repair.finish(rollback)`，把回滚结果并进验证结果 |
 | 失效 | 换模式、换会话、关窗、事务结束（commit/rollback）；`AgentCompositeToolEngine` 在**每次**工具调用前调 `Authorizer::revalidate()` 复核会话与实例，对不上就当场关掉；关窗时停测试进程 |
 | 审计 | 事务结束写 `agent/transactions/<id>/audit.json`：范围、限制、实际操作、启动次数、验证、最终状态、回滚结果；同时挂进 `repair.finish` 的结果数据 |
@@ -427,8 +463,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 工具 | 风险/审批 | 说明 |
 | --- | --- | --- |
 | `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
-| `loader.inspect` | 只读（元数据） | 对比实例当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability` |
-| `loader.install` | 写，每次审批，**Auto-safe 硬拒绝** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在 |
+| `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `canInstall` / `requiredCapability`。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
+| `loader.install` | 写，每次审批，**Auto-safe 硬拒绝** | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完按 json 与 `libraries/` 核对，核对不过不报成功 |
 | `loader.attach` | 写，每次审批，**Auto-safe 硬拒绝** | 先存可校验快照，再原子改写实例 json 的 `inheritsFrom`；写后回读核对 |
 | `loader.verify` | 只读 | 实例挂在哪，目录在不在，与期望版本是否一致 |
 | `loader.rollback` | 写，每次审批 | 只恢复那一份 json；幂等 |
@@ -436,12 +472,38 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 设计要点（r138 复盘后的产品决定）：
 
 - **不覆盖旧加载器目录**：新版本装成新目录，切换是单独一步。旧目录与 `libraries/` 都可能被别的实例共享。
+- **安装留一份记录**：`AgentLoaderInstall::prepare()` 在下载之前把 `agent/transactions/installs/install-<id>/manifest.json` 落稳（加载器种类、版本、Minecraft 版本、目标 id、staging、状态），回读核对之后才允许下载。装完用 `verifyInstalled()` 核 json、`inheritsFrom` 与声明的库文件；失败把状态记成 `failed` 并保留 staging 记录，下一次定向恢复从它开始，不重新下一遍。
 - **先快照再写**：`AgentLoaderTransaction::prepare()` 把旧 json 原字节写进 `agent/transactions/loader-<id>/snapshots/`，**回读核对 sha256 之后**才允许动真实文件；清单记 `{instanceId, relativeJsonPath, oldSha256, oldLoaderId, newLoaderId, state}`。
 - **原子写 + 回读**：`QSaveFile` 写实例 json，写完再读一次确认 `inheritsFrom` 就是目标。
 - **回滚不承担垃圾回收**：只恢复 json、把档案标 `rolled_back`；新装目录与共享库保留，报 `cleanupRequired: false`。重复回滚是"已经一致"，不报错。
 - **Auto-safe 绕不过去**：三兄弟在 `AgentAutoSafe::authorize()` 里直接 Deny（换参数也没用），也不要求 `workspaceId` —— 它们是受控的真实写入，不属于工作区事务那一类。
 
 限制：没有 `loader.cleanup`（无人引用的加载器目录清理还没做，回滚只报"目录留着"）；`loader.install` 等 `versionDownloadFinished`，最长 15 分钟。
+
+#### 9.4.9 启动游戏工具（`AgentPlayHost`）
+
+「启动游戏」模式的 7 个工具。引擎是 `src/agent/AgentPlayToolEngine.cpp`，只认宿主接口 `src/agent/AgentPlayHost.hpp`，实现 `src/controllers/AgentPlayHostImpl.cpp`。参数一律 `additionalProperties=false`；异步工具先回 `Pending`，终态经 `AgentToolSink` 交回，不开嵌套事件循环。
+
+| 工具 | 参数 | 审批 | 返回 |
+| --- | --- | --- | --- |
+| `play.instances` | 无 | 只读，自动 | ≤200 条 `{id, name, minecraftVersion, loader{type, version}, favorite, recentRank}`，超了标 `truncated`；不含路径 |
+| `play.launch` | `{instanceId}` | 写工具，**启动游戏模式下自动** | `Pending`；启动任务结束回 `{started, instanceId, failReason?}` |
+| `play.gameVersions` | `{query?, type: release\|snapshot\|all = release, limit ≤50 = 20}` | 只读，自动 | `{versions[{id, type}], truncated}` |
+| `play.loaderVersions` | `{minecraftVersion, loader: fabric\|forge\|neoforge\|quilt}` | 只读，自动 | `{versions[], stable[], truncated}`，新到旧，≤40 |
+| `play.searchModpacks` | `{query, minecraftVersion?, loader?, source: modrinth\|curseforge = modrinth, limit ≤10 = 5}` | 平台查询，自动 | `{hits[{source, projectId, title, summary, downloads, gameVersions[], loaders[]}]}`；不含地址 |
+| `play.modpackVersions` | `{source, projectId, minecraftVersion?}` | 平台查询，自动 | ≤20 条 `{versionId, name, versionNumber, gameVersions[], loaders[], fileSize, published}`；完整的 `VersionEntry` 按 `(source, projectId, versionId)` 留在宿主的会话缓存里，下载地址不进模型 |
+| `play.install` | `{kind: vanilla\|loader\|modpack, instanceName, minecraftVersion?, loader?{type, version}, modpack?{source, projectId, versionId}}` | 写工具，**每次审批** | 批准后回 `{queued, taskId, instanceName, waiting}`；拒绝回 `denied` |
+
+`play.launch` 的 `instanceId` 取自 `play.instances`，宿主每次对照当前游戏目录的已安装实例现查，不存在或正在安装、导入的回 `InstanceUnavailable`。启动前先做登录判断：没有可用账号时先登微软账号，登录成功后接着启动。
+
+`play.install` 的校验与执行：
+
+- **审批前**（宿主同步校验，不合格直接回错误，不弹卡）：名称过 `InstanceFiles::validateDirName()` 与 `DownloadQueueController::reservationProblem()`；与已有实例或未完成安装重名时回错误并给 `suggestedName`，由模型再问用户，不弹「校验并修复」；有未完成的整合包导入记录直接报错；`vanilla` / `loader` 的 `minecraftVersion` 必须在在线清单里，`loader.version` 必须在 `play.loaderVersions` 的结果里，或者是 `latest` / `stable`；`modpack` 的 `(source, projectId, versionId)` 必须在本会话缓存里。
+- **审批卡**：标题「安装并启动」，行取「实例名称」「游戏版本」「加载器」「整合包」「来源」「下载大小」，装 Fabric 时多一行「Fabric API」，没有的行不显示；按钮「安装并启动」「取消」（`approveText` / `denyText`）。启动游戏模式的卡不设默认按钮，回车不误触安装。
+- **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()`；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上，不再收到后续结果。
+- **取消**：会话停止或取消时，引擎把在飞的调用逐个回 `Cancelled`。
+
+限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动。
 
 ### 9.5 联网与固定诊断命令
 
@@ -494,6 +556,7 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 | `crash-rescue` | 崩溃急救 | 否 | 是 | `diagnostics.crash` |
 | `upgrade` | 版本升级 / 移植 | 否 | 是 | `upgrade.inspect` |
 | `mods` | 模组维护 | 否 | 是 | `mods.list` |
+| `play` | 启动游戏 | 否 | 否 | — |
 
 每个模式都有一份**显式工具白名单**（S5.6），白名单在每个模式下都生效；技能只能缩小工具集合，改不了审批/外发策略。末尾带 `*` 的条目按前缀放行，只有 `mcp__*` 用到。
 
@@ -503,8 +566,9 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 | 实例诊断 | 只读诊断 + 分析/校验 | 一切写工具、启动测试、事务 |
 | 崩溃急救 / 模组维护 | 只读诊断 + 分析与校验 + 写工具 + 事务/启动测试/修复/二分 + `workflow.*` | — |
 | 版本升级 / 移植 | 只读诊断 + `backup.create` + 升级入口 | 设置写、事务、启动测试 |
+| 启动游戏 | `play.*`（7 个） | 其它一切 |
 
-模式记在会话 `skill` 字段；换模式作废旧计划、证据保留。联网与诊断命令只在自由对话可用；修复工具只在崩溃急救/模组维护里放行。Auto-safe（D12）是修复类模式里的一个开关，不是第六个模式；换模式/换会话即关。
+模式记在会话 `skill` 字段；换模式作废旧计划、证据保留。联网与诊断命令只在自由对话可用；修复工具只在崩溃急救/模组维护里放行。Auto-safe（D12）是修复类模式里的一个开关，不是第六个模式；换模式/换会话即关。`play` 只由 HUD 发起，不进模式胶囊，也不锁定实例（§9.4.9）。
 
 ### 11.2 工作流
 
@@ -551,7 +615,7 @@ Collect → AwaitPlanApproval → Execute*（每步审批）→ Verify → Repor
 
 共享规则（`common.md`，对所有技能生效）原文：
 
-> 你在 WTFML 启动器里操作**本会话锁定的那个实例**，只能调用当前模式白名单里的工具。工具和权限允许做的直接做完，不要把“请用户自己去点”当成结果；做不到时说明缺的是工具、权限还是信息。
+> 你在 WTFML 启动器里工作。实例类工具只作用于本会话锁定的那个实例；启动游戏模式按工具返回的实例 id 操作。只能调用当前模式白名单里的工具。工具和权限允许做的直接做完，不要把“请用户自己去点”当成结果；做不到时说明缺的是工具、权限还是信息。
 >
 > 没有用工具读到的文件、日志或实例信息，不要假装读过；不知道就说不确定。任何凭据、令牌、账户信息都不要索要或复述。每条结论引用证据 id（E1、E2…）；拿不到证据就写“无法确认”并说明还需要什么。
 >
@@ -612,6 +676,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查
 - 联网会话放行：审批卡给出「本会话允许」、同一 host 不再逐次确认、换 host 与换会话仍要审批。
 - 日志字段投影：启动参数的账户字段、MAC、SID、硬件标识字段、点名账户名的整词替换与短名字豁免。
 - 修复病例库：默认关闭时空转、落盘与读回、同键合并计数、本地排序、结果更新、键与条数上限。
+- 启动游戏模式（`play.*`）：7 个工具的 schema 与上限、`play.instances` 不带路径、`play.launch` 未知或正在安装的 id 回 `InstanceUnavailable`、`play.install` 各类参数不合格时不弹审批直接报错、有效参数回 `ApprovalRequired` 且带 `approveText`、拒绝不调宿主、批准后宿主收到的参数逐字相同、整合包版本缓存不出现在任何返回给模型的 JSON 里；装完就启动（成功启动一次，失败与取消不启动，同一任务重复终态只启动一次）；HUD 会话在离开智能体页时不被记成已取消。
 
 ### 13.3 待人工验证（核心）
 
@@ -632,12 +697,21 @@ pwsh tools/check-agent-release.ps1                             # 发布检查
 | A11 | 真机 120 模组整合包：`mods.bisect` 在 12 次启动内定位已知问题模组；双模组冲突报 `pair`；取消后无孤儿进程、工作区恢复基线 | 必需前置始终启用；不误报 `not_found` |
 | A12 | 真实模型 + Mixin 夹具：先调 `diagnostics.crashSnapshot` 再决定是否二分；自由对话模式调不到修复工具 | 不直接提交“禁用日志里第一个模组”；被拒时说明切模式 |
 | A13 | 真机打开 Auto-safe：一次批准计划后完成「禁用模组 → 测试启动 → 提交」不再逐步弹审批；计划外改 `options.txt`/`args.extraJvm` 被拒；验证失败自动回滚；取消/超时/关窗停进程并留审计 | 审计文件完整；事务只动工作区 |
+| G1B | 文件工具复测：脱敏变体、凭据文件识别、artifact 文案与取回边界、重启后审批作废、提交阶段删除；真实路径、junction、长路径；真实文件系统竞争与占用。补测方法见 [ACCEPTANCE_LOG](../archive/ACCEPTANCE_LOG.md)「G1B 修复后须复测」 | 脱敏内容不外泄；旧审批不自动执行；越界与竞争时阻断并报错 |
+| N1 | 网络错误矩阵：401/403、429、断网（首字节前与流开始后）、重定向、TLS 证书错误、代理、400 错误体。逐项清单见 ACCEPTANCE_LOG「待网络环境复核」 | 每类错误有人话与下一步；3xx 不跟随，key 不发到新 host；已收内容保留 |
 
 限制：A1–A10 需要真机与真实账号/服务，记录写进 [ACCEPTANCE_LOG](../archive/ACCEPTANCE_LOG.md)（一行：日期｜做了什么｜结论｜意外发现）。
 
+### 13.4 开发与验收口径
+
+- 一次一个条目，一提交一件事，测试通过再进下一条；遇到架构限制先写清原因与影响，不靠提示词绕过程序缺陷。
+- 工具返回 `Ok` 不等于游戏已修好；求解器给出方案不等于已执行；执行成功不等于已验证。三者分开报。
+- 不靠猜版本号、猜路径、猜下载地址完成修复；缺证据就回 `missing_required_context`。
+- 缓存结论必须有请求级 `usage` 与前缀 diff 两组数据支撑，否则只记「未确认」。
+
 ## 14. 现状、未覆盖与剩余计划
 
-已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、模式与证据、提示词资源化（Prompt V2）、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、Auto-safe 事务授权、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
+已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、模式与证据、提示词资源化（Prompt V2）、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、Auto-safe 事务授权、启动游戏模式与 HUD 入口、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
 
 ### 14.1 自主修复能力与缺口
 
@@ -656,7 +730,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查
 | 显卡 / Native 崩溃 | `diagnostics.crashSnapshot` 认 `hs_err_pid` 与 `EXCEPTION_ACCESS_VIOLATION`，与内存/模组问题分开报；可测试启动复现 | 不解析 native 模块归属，不改驱动或渲染后端 |
 | 世界 / 存档崩溃 | 有限的崩溃诊断；可复制世界到工作区用 `quickPlay` 验证；可在副本里二分 | 事务不提交世界/存档，也不做原件提交后验证 |
 
-Stage 5 的八个阶段已于 2026-11-24 全部完成，P2 修复病例库于 2026-11-25 补齐（默认关闭，见 §9.4.3 与 §12），交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。剩余工作只有人工验收项与 Stage 3 未开放的工具，见 [ROADMAP](../ROADMAP.md)。
+Stage 5 的八个阶段已于 2026-11-24 全部完成，P2 修复病例库于 2026-11-25 补齐（默认关闭，见 §9.4.3 与 §12），交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。剩余工作只有人工验收项与 Stage 3 未开放的工具：人工验收见 §13.3，资源搜索与安装并入 [ROADMAP](../ROADMAP.md) 的智能体结构改造，其余已移出计划。
 
 未覆盖：
 
@@ -672,7 +746,7 @@ Stage 5 的八个阶段已于 2026-11-24 全部完成，P2 修复病例库于 20
 | 病例库对模型的影响 | 只作为 `priorCases` 提示，不改变工具判据、不自动重放历史动作 |
 | 日志字段投影的边界 | 只认固定形态（启动参数名、MAC、SID、几个硬件标识字段、本机账户名）；显卡/驱动/音频型号保留作证据，自造字段名不处理 |
 | 长会话窗口 | 只保留末尾 200 条视图，更早的点按钮补一页；搜索/跳转到窗口外消息未做 |
-| 资源搜索/安装/更新工具、Brave/Tavily、HTTP/SSE MCP、`command.run` | 未实现（见 [ROADMAP](../ROADMAP.md)） |
+| 资源搜索/安装/更新工具、Brave/Tavily、HTTP/SSE MCP、`command.run` | 未实现；资源搜索与安装见 [ROADMAP](../ROADMAP.md) 第 3 节，其余已移出计划 |
 | 高 DPI/读屏/长路径/换用户解密/视觉套件 | 人工项，见 §13.3 |
 
-剩余计划只在 [ROADMAP](../ROADMAP.md) 维护：G1B 复测、网络错误验收、A1–A13 中未做的人工项、Stage 3 剩余工具、其它列表与复杂页面的性能收口。
+人工验收项见 §13.3。剩余计划只在 [ROADMAP](../ROADMAP.md) 维护：智能体按 4.1 智能化、4.2 缓存与 Token、4.3 提示词与回归集推进，结构改造等 4.1 交付后定稿。可靠性与智能化主体已完成，写在本文 §8.0 / §9.2 / §9.4.1 / §9.4.2 / §9.4.8。

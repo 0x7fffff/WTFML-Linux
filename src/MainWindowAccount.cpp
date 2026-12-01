@@ -46,6 +46,7 @@
 #include "util/ImageDecode.hpp"
 
 #include <QClipboard>
+#include <utility>
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
@@ -698,6 +699,7 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
         m_loginPrompt = new MicrosoftLoginPrompt(this);
         connect(m_loginPrompt, &MicrosoftLoginPrompt::cancelled, this, [this] {
             m_authManager->cancelLogin();
+            m_hudPendingLaunchId.clear();  // HUD 上取消登录：什么都不做
             // cancelLogin() 不发信号：那个窗的忙态在这里松开。
             if (m_accountSkinDialog != nullptr) {
                 m_accountSkinDialog->setBusy(false);
@@ -707,7 +709,8 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
         connect(m_loginPrompt, &MicrosoftLoginPrompt::retryRequested, this,
                 [this] { m_authManager->loginMicrosoft(); });
     }
-    if (m_loginPrompt->show(m_ui->overlay(), userCode, verificationUri)) {
+    // HUD 正显示时登录卡摆在 HUD 自己的覆盖层，不展开完整界面。
+    if (m_loginPrompt->show(loginOverlay(), userCode, verificationUri)) {
         return;
     }
     // 覆盖层被别的提示占着、卡片摆不上：退回只复制、开网页，流程照样走得通。
@@ -740,12 +743,19 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         refreshAccountSkin();
     }
     if (m_loginPrompt != nullptr) m_loginPrompt->close();
+    // HUD 上点 ▷ 起的这次登录：接着启动刚才那个实例。不再弹「登录成功」—— 那一句弹在主覆盖层，
+    // 会把 HUD 展开成完整界面，而用户要的是进游戏。
+    if (!m_hudPendingLaunchId.isEmpty()) {
+        launchFromHud(std::exchange(m_hudPendingLaunchId, QString()));
+        return;
+    }
     // 用户刚在浏览器里看到过「登录成功」，这里再说一声是为了把**登录到的是哪个账户**
     // 摆出来：拿错微软账户登录（家里共用的机器上很常见）只有这句话能看出来。
     InlineMessage::information(m_ui->overlay(), tr("登录成功"), tr("已登录为「%1」。").arg(playerName));
 }
 
 void MainWindow::onLoginFailed(const QString &errorMessage) {
+    m_hudPendingLaunchId.clear();  // 失败后不再自动接着启动；原因照常摆在登录卡或提示里
     if (m_accountSkinDialog != nullptr) {
         // 那个窗上也可能有一个人在等（它是从「添加账号」→「微软账号」起的流程）。忙态必须在这里
         // 松开，否则弹窗关掉之后它那几个按钮一直灰着，看着像卡死了。

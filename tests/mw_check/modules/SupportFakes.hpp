@@ -152,6 +152,7 @@ struct FakeNetwork {
     QTcpServer server;
     /// 请求路径（去掉查询串）→ 次数。
     QHash<QString, int> hits;
+    QHash<QString, int> versionJavaMajors;
     QStringList paths;  ///< 每一发的路径（带查询串），排查用
     /// 没有路由、被 404 掉的请求数。夹具没演到的路由会落在这里 —— 它比"某条断言
     /// 意外地没红"更早说明这一跑其实没测到东西。
@@ -261,11 +262,15 @@ struct FakeNetwork {
                     ? QStringLiteral(R"("downloads":{"server":{"url":"%1/server/%2.jar","sha1":"0000","size":1024}},)")
                           .arg(base(), id)
                     : QStringLiteral(R"("downloads":{},)");
+            const int javaMajor = versionJavaMajors.value(id);
+            const QString javaVersion = javaMajor > 0
+                ? QStringLiteral(R"("javaVersion":{"majorVersion":%1},)").arg(javaMajor) : QString();
             send(200, QStringLiteral(R"({"id":"%1","type":"release",%2)"
+                                     R"(%3)"
                                      R"("mainClass":"net.minecraft.client.main.Main",)"
                                      R"("assets":"1.20","libraries":[],)"
                                      R"("arguments":{"game":[],"jvm":[]}})")
-                          .arg(id, downloads)
+                          .arg(id, downloads, javaVersion)
                           .toUtf8());
             return;
         }
@@ -369,7 +374,8 @@ struct FakeResourceApi {
     QByteArray searchBody;   ///< `/mods/search` 那一发的答复
     QByteArray filesBody;    ///< `/mods/{id}/files` 那一发的答复
     int searchStatus = 200;
-    int searchDelayMs = 0;
+    bool holdSearchReplies = false;
+    QList<std::function<void()>> heldSearchReplies;
     int filesStatus = 200;
     QStringList requests;    ///< 每一发的请求行（`GET /v1/mods/search?… HTTP/1.1`）
     QStringList apiKeys;     ///< 每一发带的 x-api-key（**没带 = 空串**）
@@ -398,6 +404,13 @@ struct FakeResourceApi {
 
     /// 最后那一发的请求行（断言里看的就是它）。
     QString lastRequest() const { return requests.isEmpty() ? QString() : requests.last(); }
+
+    void releaseSearchReplies() {
+        holdSearchReplies = false;
+        QList<std::function<void()>> replies;
+        replies.swap(heldSearchReplies);
+        for (const auto &reply : replies) reply();
+    }
 
     void answer(QTcpSocket *socket) {
         if (socket->property("answered").toBool()) {
@@ -462,8 +475,13 @@ struct FakeResourceApi {
             socket->flush();
             socket->disconnectFromHost();
         };
-        if (isSearch && searchDelayMs > 0) QTimer::singleShot(searchDelayMs, socket, send);
-        else send();
+        if (isSearch && holdSearchReplies) {
+            heldSearchReplies.append([guard = QPointer<QTcpSocket>(socket), send] {
+                if (guard && guard->state() == QAbstractSocket::ConnectedState) send();
+            });
+            return;
+        }
+        send();
     }
 };
 
@@ -506,6 +524,7 @@ static bool waitForVersions(ResourceStore &store, const QString &key,
 /// 一份半截的请求体答话，而产品那边读到的是一个"人已经走了"的连接。
 struct FakeLookupApi {
     QTcpServer server;
+    QHash<QString, QByteArray> extraGetReplies;
     QByteArray modrinthReply;   ///< `POST /v2/version_files` 的答复正文
     QByteArray modrinthVersionFilesUpdateReply;
     QByteArray curseForgeVersionListReply;
@@ -696,7 +715,11 @@ struct FakeLookupApi {
             }
         }
         QByteArray payload;
-        if (isModrinthUpdate) {
+        const auto extra = extraGetReplies.constFind(target.section(QLatin1Char('?'), 0, 0));
+        if (verb == QStringLiteral("GET") && extra != extraGetReplies.cend()) {
+            status = 200;
+            payload = *extra;
+        } else if (isModrinthUpdate) {
             payload = modrinthVersionFilesUpdateReply;
         } else if (isModrinth) {
             payload = modrinthReply;

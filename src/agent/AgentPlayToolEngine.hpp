@@ -1,0 +1,63 @@
+/**
+ * @file AgentPlayToolEngine.hpp
+ * @brief 「启动游戏」模式的 7 个工具：列实例、启动、查版本/整合包、确认一次后安装。
+ *
+ * 只认 `AgentPlayHost`（B6 实现）；同步工具直接回结果，其余先回 `Status::Pending`，
+ * 终态经 `AgentToolSink` 交回，写法照 `AgentTestLaunchToolEngine`。
+ *
+ * 下载地址不进模型：`play.modpackVersions` 只回版本号、支持版本、大小与日期，完整的
+ * `VersionEntry` 留在宿主的会话缓存里；`play.install` 只把 `(source, projectId, versionId)`
+ * 原样交给宿主。审批策略与 `play.*` 外发特判在 `AgentApprovalPolicy` / `AgentEgressPolicy`
+ * （方案 P9/P10）。
+ */
+
+#pragma once
+
+#include "AgentPlayHost.hpp"
+#include "AgentTool.hpp"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QString>
+
+class AgentPlayToolEngine : public AgentToolEngine {
+public:
+    explicit AgentPlayToolEngine(AgentPlayHost *host);
+
+    static QList<AgentToolSpec> specs();
+    static AgentToolSpec specFor(const QString &internalName);
+
+    QJsonArray schemas() const override;
+    AgentToolResult invoke(const Agent::ToolCall &call) override;
+    AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    void cancelPending() override;
+    bool handles(const QString &internalName) const override;
+    void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
+    void setHost(AgentPlayHost *host) { m_host = host; }
+
+private:
+    struct PendingInstall {
+        Agent::ToolCall call;
+        QJsonObject arguments;
+        QString instanceName;
+    };
+
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    AgentToolResult handleInstances(const Agent::ToolCall &call);
+    AgentToolResult handleLaunch(const Agent::ToolCall &call);
+    AgentToolResult handleGameVersions(const Agent::ToolCall &call);
+    AgentToolResult handleLoaderVersions(const Agent::ToolCall &call);
+    AgentToolResult handleSearchModpacks(const Agent::ToolCall &call);
+    AgentToolResult handleModpackVersions(const Agent::ToolCall &call);
+    AgentToolResult handleInstall(const Agent::ToolCall &call);
+    /// 校验通过之后那张审批卡（`rows` 是宿主给的行）。
+    AgentToolResult approvalResult(const Agent::ToolCall &call, const QJsonObject &rows);
+    void startApproved(const PendingInstall &pending);
+    /// 异步终态经 sink 交回；没接 sink 时丢弃（与其它异步引擎一致）。
+    void deliver(const Agent::ToolCall &call, AgentToolResult result);
+
+    AgentPlayHost *m_host = nullptr;
+    AgentToolSink m_sink;
+    QHash<QString, PendingInstall> m_pending;
+    QHash<QString, Agent::ToolCall> m_async;  ///< call.id → 正在等的异步调用
+};

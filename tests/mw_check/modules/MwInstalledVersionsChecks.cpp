@@ -1,6 +1,7 @@
 #include "Support.hpp"
+#include "controllers/InstallPageController.hpp"
 #include <QScopeGuard>
-int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
+int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet) {
     {
         // 用别名而不是 `using VersionManager::LoaderKind`：后者在块作用域里
         // GCC 直接报「using-declaration for member at non-class scope」。
@@ -1014,7 +1015,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                   "那一条的第二行小字写着它现在钉的是哪一档（还没挑具体版本，所以是「稳定版」）",
                   rowSubText(rows.at(forgeIndex)));
             // Y3. 勾一个**接通了、但这一次装不了**的加载器：版本 json 要的 Java 本机给不出来，
-            // 就得在"还没开始装"那一刻停下 —— 弹「Java 版本不够」、界面不进忙态、一个
+            // 就得在"还没开始装"那一刻停下 —— 弹「安装需要 Java」、界面不进忙态、一个
             // 字节都不下，也不许拿着一份认不出来的 Java 硬上（那样用户等半天等来一句
             // "下载失败"，永远猜不到该去装个新 Java）。
             //
@@ -1027,9 +1028,7 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
             // 为什么写 majorVersion = 99：这条得在**任何**机器上离线跑绿，不能依赖
             // "本机最高是 Java 多少"。99 是个没有机器能满足的要求，于是
             // installerJavaFor() 必然走到"挑不出够新的"那一支。
-            // 为什么先把配置指到一个不存在的路径上：空路径 = 走 PATH 上那份，那条路
-            // （"压根没配过"就是这个状态）会原样往下装。这里走的是设置页那个组合框 ——
-            // 用户真会走的那条线，顺带验了它落盘。
+            // 先从设置页指定无效路径，再单独覆盖既无本地清单也无已配置路径的首次安装。
             writeFileAt(pickedJson,
                         QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
             const QString kBogusJava = QStringLiteral("C:/没有这个目录/java.exe");
@@ -1045,16 +1044,18 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
 
                 const int installsBeforeJava =
                     countOccurrences(messagesSnapshot(), QStringLiteral("开始安装"));
-                dismissNextPrompt();
+                PromptAnswerer javaPrompt({2});
+                javaPrompt.start();
                 installBtn->click();
+                javaPrompt.stop();
                 QApplication::processEvents();
-                check(g_modalTitle == QStringLiteral("Java 版本过低"),
-                      "点「安装」弹的是「Java 版本不够」",
-                      g_modalTitle + QStringLiteral(" / ") + g_modalText);
-                check(g_modalWasWarning, "它是警告框（这是一条错误，不是「还没做」那种提示）");
-                check(g_modalText.contains(QStringLiteral("Java 99")) &&
-                          g_modalText.contains(QStringLiteral("设置")),
-                      "弹窗说清了要哪个 Java、以及该去哪儿指路径", g_modalText);
+                const auto javaPromptInfo = javaPrompt.answered.value(0);
+                check(javaPrompt.answered.size() == 1 &&
+                          javaPromptInfo.title == QStringLiteral("安装需要 Java") &&
+                          javaPromptInfo.text.contains(QStringLiteral("Java 99")) &&
+                          javaPromptInfo.buttons == QStringList({QStringLiteral("下载 Java 并继续"),
+                              QStringLiteral("选择 java.exe…"), QStringLiteral("取消")}),
+                      "Y3 安装前可下载、手选 Java 或取消", javaPromptInfo.text);
                 check(installBtn->isEnabled() && installNameEdit->isEnabled(),
                       "界面没进忙态（「安装」按钮和名称框还是亮的）");
                 check(loaderTree->isEnabled() && !rows.at(forgeIndex)->isDisabled(),
@@ -1072,6 +1073,64 @@ int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStac
                 check(countOccurrences(messagesSnapshot(),
                                        QStringLiteral("无法获取此版本所需的 Java")) >= 1,
                       "日志里也留了一句");
+
+                auto *manager = window.findChild<VersionManager *>();
+                auto *downloads = manager ? manager->findChild<DownloadManager *>() : nullptr;
+                InstallPageController *installPage = nullptr;
+                for (QObject *child : window.children()) {
+                    installPage = dynamic_cast<InstallPageController *>(child);
+                    if (installPage) break;
+                }
+                const bool freshFixture = downloads && installPage && QFile::remove(pickedJson);
+                check(freshFixture, "Y3 首次安装夹具准备完成");
+                if (freshFixture) {
+                    const bool usedMirror = downloads->useMirror();
+                    downloads->setUseMirror(false);
+                    const auto restoreSource = qScopeGuard([=] { downloads->setUseMirror(usedMirror); });
+                    manager->clearVersionJsonCache();
+                    fakeNet.versionJavaMajors.insert(kPickedId, 99);
+                    windowJava->setJavaPath(QString());
+                    const QString jsonRoute = QStringLiteral("/versions/1.21.4.json");
+                    const int detailsBefore = fakeNet.count(jsonRoute);
+                    PromptAnswerer firstInstallPrompt({2});
+                    firstInstallPrompt.start();
+                    installBtn->click();
+                    firstInstallPrompt.stop();
+                    check(firstInstallPrompt.answered.size() == 1 &&
+                              firstInstallPrompt.answered.value(0).text.contains(QStringLiteral("Java 99")) &&
+                              fakeNet.count(jsonRoute) == detailsBefore + 1 &&
+                              !QFile::exists(pickedJson) && windowJava->javaPath().isEmpty() &&
+                              countOccurrences(messagesSnapshot(), QStringLiteral("开始安装")) == installsBeforeJava,
+                          "Y3 未配置 Java 时读取远端版本要求，取消后保留原选择且不开始安装",
+                          QStringLiteral("弹窗=%1 请求数=%2→%3").arg(firstInstallPrompt.answered.value(0).text)
+                              .arg(detailsBefore).arg(fakeNet.count(jsonRoute)));
+
+                    QDir().mkpath(AppPaths::javaDir());
+                    QTemporaryDir runtime(AppPaths::javaDir() + QStringLiteral("/WTFML-java-inspection-XXXXXX"));
+                    check(runtime.isValid(), "Y3 隔离 Java 夹具存在");
+                    if (runtime.isValid()) {
+                        const QString preparedJava = runtime.filePath(QStringLiteral("bin/java.exe"));
+                        QTimer confirmJava;
+                        QObject::connect(&confirmJava, &QTimer::timeout, &window, [&] {
+                            if (!currentPrompt()) return;
+                            confirmJava.stop();
+                            writeFileAt(preparedJava, QByteArrayLiteral("java fixture"));
+                            writeFileAt(runtime.filePath(QStringLiteral("release")),
+                                        QByteArrayLiteral("JAVA_VERSION=\"99.0.1\"\n"));
+                            clickPromptButton(0);
+                        });
+                        confirmJava.start(10);
+                        QString selectedJava;
+                        const bool ready = installPage->pickInstallerJava(kPickedId, forgeIndex, &selectedJava);
+                        check(ready && selectedJava == preparedJava && windowJava->javaPath().isEmpty(),
+                              "Y3 下载与继续入口复用刚就绪的 Java，返回给原安装且保留全局路径",
+                              selectedJava);
+                    }
+                    fakeNet.versionJavaMajors.remove(kPickedId);
+                    windowJava->setJavaPath(kBogusJava);
+                }
+                writeFileAt(pickedJson,
+                            QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
 
                 // 收拾：翻回「自动」那一档。**路径本身清不掉**（产品有意不让"自动"这一档
                 // 顺手抹掉上次挑中的路径 —— 见 onJavaUseAuto() 里那句注释），所以盘上还

@@ -18,6 +18,7 @@
 #include "AgentModBisect.hpp"
 #include "AgentModGraph.hpp"
 #include "AgentModHost.hpp"
+#include "AgentModSolve.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkspaceStore.hpp"
 
@@ -66,15 +67,30 @@ public:
         int hashed = 0;
         bool truncated = false;
     };
+    /// 真有依赖解不开时，才去解"声明了 `jars` 的模组"的嵌套 JAR（有界 + 按外层 SHA-1 缓存）。
+    /// 没有缺口就一个进程都不起 —— 这是把兼容分析从"分钟级"拉回"秒级"的关键。
+    static void expandNestedIfNeeded(LocalScan *scan, const AgentModCompat::Target &target);
     /// @param hashBudgetMs 算 SHA-1 的时间上限；超过后剩下的文件不带哈希（平台查询跳过它们）。
+    /// @param expandNested 是否解声明里的嵌套 JAR（会起 PowerShell，慢；只有
+    ///        `mods.dependencyGraph` 才要，`mods.analyzeCompatibility` 一律 false）。
     static LocalScan scanMods(const QString &modsDir, const QList<AgentHostModFile> &mods,
-                              const AgentModCompat::Target &target, int hashBudgetMs = 60000);
+                              const AgentModCompat::Target &target, int hashBudgetMs = 60000,
+                              bool expandNested = false);
 
     /// 平台查询一次最多多少个哈希（和 `Modrinth` 的分批上限一致）。
     static int platformHashLimit();
 
+    /// `mods.listVersions` 的过滤 + 排序 + 分页（纯函数，给测试单独钉）。
+    ///
+    /// 排序是"精确匹配当前 Minecraft 版本 → 加载器匹配 → 稳定版 → 版本号降序"：
+    /// 模型看到的第一条就是最该试的那一个，不必再靠抬 `limit` 拿全量自己挑。
+    /// @param cursor 上一页回的 `nextCursor`；空 = 第一页。游标是偏移量的十进制串。
+    static QJsonObject pageVersions(const QJsonArray &versions, const QString &versionType,
+                                    const QString &gameVersion, const QString &loader,
+                                    int limit, const QString &cursor, int *totalOut = nullptr);
+
 private:
-    enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph };
+    enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph, ResolveProject, ResolveSet };
 
     struct Pending {
         Job job = Job::Analyze;
@@ -100,6 +116,17 @@ private:
         QString versionId;
         QString expectedSha1;
         QStringList flaggedPaths;
+        // mods.listVersions 的过滤/分页
+        QString versionType;      ///< release / beta / alpha；空 = 不过滤
+        QString cursor;           ///< 分页游标（上一页回的 `nextCursor`）
+        // mods.resolveProject
+        QString wantModId;        ///< 按 mod id 认（从本地 jar 的 fabric.mod.json）
+        QString wantFileName;     ///< 按 mods/ 下的文件名认
+        QString resolvedSha1;     ///< invoke 时本地算好的哈希（审批之后直接用它，不再重扫）
+        // mods.resolveCompatibleSet
+        QList<QPair<QString, QString>> targets;  ///< (projectId, modId)
+        QStringList keep;         ///< 必须保留启用的 mod id
+        bool allowDisable = true;
         // mods.bisect
         QStringList prioritizedCandidates;
         int maxLaunches = 8;
@@ -137,6 +164,16 @@ private:
         QString platformProblem;
         int generation = 0;
     };
+
+    /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
+    bool fillInstanceMods(const QString &instanceId, Pending *pending, QString *problem);
+    /// `mods.resolveProject` 的执行：本地找文件 → 算 SHA-1 → 平台按哈希认领。
+    AgentToolResult startResolveProject(const Pending &pending);
+    /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
+    AgentToolResult startResolveSet(const Pending &pending);
+    void querySetTargets(const Run &run, int index, QList<AgentModSolve::Candidate> *collected);
+    void finishSet(const Run &run, const QList<AgentModSolve::Candidate> &candidates,
+                   const QString &problem);
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
@@ -186,6 +223,8 @@ private:
     AgentLaunchHost *m_launchHost = nullptr;
     std::unique_ptr<AgentModBisect::Bisect> m_bisect;
     BisectState m_bisectState;
+    /// `mods.analyzeCompatibility` 从开始到出结果的时间（进会话日志，用来量化"卡住"）。
+    QElapsedTimer m_analysisClock;
     /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
     AgentModGraph::Graph m_graph;
     ContextProvider m_provider;

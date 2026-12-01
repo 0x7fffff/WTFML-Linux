@@ -403,16 +403,20 @@ QImage readModpackCover(const QString &archive, const ModpackImport::Pack &pack,
     QStringList roots{QString()};
     if (!pack.overridesDir.isEmpty()) roots.append(pack.overridesDir + QLatin1Char('/'));
     if (!pack.clientOverridesDir.isEmpty()) roots.append(pack.clientOverridesDir + QLatin1Char('/'));
-    if (pack.overridesDir.endsWith(QLatin1String("/.minecraft"))) {
+    if (pack.overridesDir.endsWith(QLatin1String("/.minecraft")) ||
+        (pack.format == ModpackImport::Format::MultiMC &&
+         pack.overridesDir.endsWith(QLatin1String("/minecraft")))) {
         roots.append(pack.overridesDir.section(QLatin1Char('/'), 0, -2) + QLatin1Char('/'));
     }
     QStringList paths;
+    if (!pack.instanceIconEntry.isEmpty()) paths.append(pack.instanceIconEntry);
     for (const QString &root : roots) {
         for (const QString &name : {QStringLiteral("icon.png"), QStringLiteral("cover.png"),
                                     QStringLiteral("pack.png"), QStringLiteral("logo.png")}) {
             paths.append(root + name);
         }
     }
+    paths.removeDuplicates();
     const auto files = ZipUtil::readMetadataBatch({archive}, paths, nullptr, cancelled).value(archive).entries;
     for (const QString &path : paths) {
         const QImage image = ImageDecode::decode(files.value(path), {1024, 1024 * 1024});

@@ -16,4 +16,7 @@ set(WTFML_UI_PAGE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/InstanceSettingsOverviewPage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/InstanceSettingsLaunchPage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/InstanceSettingsFilePages.cpp
+    # HUD 小窗（#432）：纯视图，产品和两层验证工程都要。
+    ${CMAKE_CURRENT_LIST_DIR}/HudWindow.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/HudConversation.cpp
 )

@@ -3066,7 +3066,7 @@ int main(int argc, char *argv[]) {
     if (const int result = MwRunStateLifecycleChecks(root, versionsDir); result != 0) return result;
 
     header("Y. 下载页「模组加载器」那组钮的接线");
-    if (const int result = MwInstalledVersionsChecks(versionsDir, window, gameStack, installNameEdit, installNameError, installBtn, installBackBtn, windowJava, pinGlobalJava, unpinGlobalJava); result != 0) return result;
+    if (const int result = MwInstalledVersionsChecks(versionsDir, window, gameStack, installNameEdit, installNameError, installBtn, installBackBtn, windowJava, pinGlobalJava, unpinGlobalJava, fakeNet); result != 0) return result;
 
     header("Y2. 下载页左栏那份分类：点哪个，右栏就翻到哪一页");
     if (const int result = MwDownloadNavigationChecks(window); result != 0) return result;

@@ -62,7 +62,7 @@ struct EffectiveJavaSettings {
     int xmx = 0;
     int xms = 0;
     /// 内存是不是自动档（按系统内存现算）。设置页最右边那颗「自动分配 / 手动分配」
-    /// 下拉框决定全局这一位；实例覆盖里的 autoMemory 字段仍然只读不用（这一页没有入口）。
+    /// 下拉框决定全局这一位；实例的自定义最大内存优先于全局自动值。
     bool autoMemory = false;
     /// 给 JVM 的额外参数（空格分隔的一条串，要拆开用）。
     QString extraJvmArgs;
@@ -77,6 +77,7 @@ struct EffectiveJavaSettings {
  * 并且**先定 Xmx 再拿它当 Xms 的上界** —— Xms > Xmx 会让 JVM 直接拒绝启动
  * （Initial heap size ... larger than the maximum heap size）。用户可以只覆盖
  * Xmx 不覆盖 Xms，也可以只覆盖 Xms 不覆盖 Xmx，两个方向都得兜住；
+ * - 实例明确设置 Xmx 时，使用该值并关闭这次启动的自动重算；
  * - **不**做"自动内存"的重算：那需要读系统内存、还可能要把结果写回磁盘，
  * 这不是纯函数该干的事（见 MainWindow::resolveMemoryForLaunch()）。
  * 所以这里的结果在 autoMemory 为真时只是"两个占位的数"，别拿它当最终值用。

@@ -752,8 +752,8 @@ AgentPage::AgentPage(QWidget *parent)
     m_autoSafeButton->setCursor(Qt::PointingHandCursor);
     m_autoSafeButton->setToolTip(
         QCoreApplication::translate("AgentPage",
-                                    "一次批准一个事务：按已批准计划执行，不再逐步确认。"  // i18n-ignore
-                                    "开着就一直有效，事务结束写审计。"));  // i18n-ignore
+                                    "开着就一直有效：写入、启停、测试启动与提交都不再逐步确认"  // i18n-ignore
+                                    "（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。"));  // i18n-ignore
     m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
     Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
     connect(m_autoSafeButton, &QPushButton::toggled, this,
@@ -932,7 +932,6 @@ AgentPage::AgentPage(QWidget *parent)
     connect(m_composer, &QPlainTextEdit::textChanged, this, [this] {
         updateSendEnabled();
         updateComposerHint();
-        emit textChanged();
     });
     connect(m_sessionList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item != nullptr && !item->data(kGroupHeaderRole).toBool()) {
@@ -966,6 +965,8 @@ AgentPage::AgentPage(QWidget *parent)
 AgentPage::~AgentPage() {
     if (qApp != nullptr) qApp->removeEventFilter(this);
 }
+
+QString AgentPage::unconfiguredPlaceholder() { return QCoreApplication::translate("AgentPage", "配置 API 后可输入"); }
 
 int AgentPage::sidebarWidth() { return 236; }
 int AgentPage::sidebarNarrowWidth() { return 216; }
@@ -1553,7 +1554,7 @@ void AgentPage::updateEmptyState() {
     m_emptyTitle->setText(m_configured ? QCoreApplication::translate("AgentPage", "开始对话") : QCoreApplication::translate("AgentPage", "请先配置 API"));
     m_emptyText->setText(m_configured ? QCoreApplication::translate("AgentPage", "可查看关联实例的文件；写入文件前会先征得确认。")
                                       : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
-    if (!m_configured) m_composer->setPlaceholderText(QCoreApplication::translate("AgentPage", "配置 API 后可输入"));
+    if (!m_configured) m_composer->setPlaceholderText(unconfiguredPlaceholder());
     else m_composer->setPlaceholderText(empty ? QCoreApplication::translate("AgentPage", "描述遇到的问题…") : QCoreApplication::translate("AgentPage", "继续追问…"));
 }
 

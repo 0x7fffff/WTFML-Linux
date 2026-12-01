@@ -572,6 +572,20 @@ void runLoaderInstallTests() {
               mirror.join(QLatin1Char(' ')));
         check(mirror.mid(0, 4) == noRoot,
               "V6c 加不加 --mirror，前面那四个参数一字不差");
+
+        const QString addon = QStringLiteral("C:/cache/installers/neoforge-mappings-1.21.1");
+        const QStringList withClasspath =
+            VersionManager::installerArgumentsWithClasspath(jar, addon, mirror);
+        // 映射旁路把「-jar 安装器」换成 classpath 和主类，其余安装参数原样保留。
+        check(withClasspath.size() == 7 &&
+                  withClasspath.at(0) == QStringLiteral("-cp") &&
+                  withClasspath.at(1) == jar + QDir::listSeparator() + addon &&
+                  withClasspath.at(2) == QStringLiteral("net.minecraftforge.installer.SimpleInstaller") &&
+                  withClasspath.mid(3) == mirror.mid(2),
+              "V6c 接映射旁路时保留 --installClient 目标目录与 --mirror",
+              withClasspath.join(QLatin1Char(' ')));
+        check(VersionManager::installerArgumentsWithClasspath(jar, QString(), mirror) == mirror,
+              "V6c 没有映射旁路时命令行原样不变");
         check(LoaderMeta::neoForgeMavenRoot() ==
                   QStringLiteral("https://maven.neoforged.net/releases/"),
               "V6c NeoForge 用自己的官方 maven 根（它的库不在 Forge 那个根上）",

@@ -116,6 +116,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentSecretStore.hpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.cpp
     ${REPO_ROOT}/src/agent/AgentSessionCrypto.hpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.cpp
+    ${REPO_ROOT}/src/agent/AgentSessionLog.hpp
     ${REPO_ROOT}/src/agent/AgentSession.cpp
     ${REPO_ROOT}/src/agent/AgentSession.hpp
     ${REPO_ROOT}/src/agent/AgentSessionStore.cpp
@@ -142,6 +144,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentTestLaunch.hpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.cpp
     ${REPO_ROOT}/src/agent/AgentTestLaunchToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayHost.hpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentPlayToolEngine.hpp
     ${REPO_ROOT}/src/agent/AgentRepairHost.hpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentRepairTransaction.hpp
@@ -158,10 +163,16 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentExecutionController.hpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.cpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.hpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentLoaderInstall.hpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.hpp
     ${REPO_ROOT}/src/agent/AgentModGraph.cpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.cpp
     ${REPO_ROOT}/src/agent/AgentModGraph.hpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.hpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.cpp
+    ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.hpp
     ${REPO_ROOT}/src/agent/AgentBackupIndex.cpp
@@ -172,6 +183,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentFileTools.hpp
     ${REPO_ROOT}/src/agent/AgentTool.hpp
     ${REPO_ROOT}/src/agent/AgentToolRegistry.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.hpp
+    ${REPO_ROOT}/src/agent/AgentToolError.cpp
+    ${REPO_ROOT}/src/agent/AgentToolError.hpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.cpp
@@ -183,6 +198,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
+    # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
+    # 它 include MainWindow，而这一套验证工程不链主窗口。
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.cpp
+    ${REPO_ROOT}/src/controllers/PlayAfterInstall.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.cpp
     ${REPO_ROOT}/src/agent/AgentWorkflowEngine.hpp

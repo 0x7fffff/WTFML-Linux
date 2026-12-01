@@ -11,6 +11,7 @@
 #include "AgentCrashSnapshot.hpp"
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentKnowledgeRules.hpp"
+#include "AgentLoaderInstall.hpp"
 #include "AgentLoaderTransaction.hpp"
 #include "AgentLogIndex.hpp"
 #include "AgentMixinOwnership.hpp"
@@ -372,9 +373,13 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("loader.inspect"),
                      QCoreApplication::translate("AgentLauncherTools", "检查加载器升级"),
                      QStringLiteral("只读：对比实例当前加载器版本与可用版本，给出能不能升、"
-                                    "升到哪个；不能升时写明缺什么能力。"),
+                                    "升到哪个。同时回报实例的 Minecraft 版本与它的来源"
+                                    "（meta / inheritsfrom / manifest / empty）；可传 "
+                                    "minecraftVersion 显式指定要查的版本。"),
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("targetVersion"),
+                                        stringField(QStringLiteral("string"), 32)},
+                                       {QStringLiteral("minecraftVersion"),
                                         stringField(QStringLiteral("string"), 32)}})));
     list.append(spec(QStringLiteral("upgrade.openWizard"),
                      QCoreApplication::translate("AgentLauncherTools", "打开升级向导"),
@@ -1373,10 +1378,50 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
     }
+    // 实例那一栏先摆出来：模型问"这个实例到底是什么版本、什么加载器"时，一个接口答完，
+    // 不必再去拼 instance.context 与别的工具。版本来源与冲突一起给，缺的时候不静默。
+    QJsonObject data;
+    AgentDiagnosticProjection::InstanceFacts facts;
+    QString problem;
+    if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    data = facts.toJson();
+    if (data.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "实例不存在或读不出它的版本信息。"));
+    }
+    // 显式传版本时用它查；没传就用实例自己的（它能解析出来才有得查）。
+    const QString explicitGame =
+        call.arguments.value(QStringLiteral("minecraftVersion")).toString().trimmed();
+    const QString targetGame = explicitGame.isEmpty()
+                                   ? data.value(QStringLiteral("minecraftVersion")).toString()
+                                   : explicitGame;
+    data.insert(QStringLiteral("queriedMinecraftVersion"), targetGame);
+    data.insert(QStringLiteral("minecraftVersionExplicit"), !explicitGame.isEmpty());
+    data.insert(QStringLiteral("canInstall"), false);
+    data.insert(QStringLiteral("requiredCapability"), QStringLiteral("loader.install"));
+
+    // 版本认不出来或来源互相矛盾：报明确原因，不拿猜的版本去查列表（那会得到
+    // 「这个版本没有可用版本」的假结论，模型接着就会去猜版本号）。
+    if (targetGame.isEmpty() || data.contains(QStringLiteral("versionConflicts"))) {
+        data.insert(QStringLiteral("available"), false);
+        data.insert(QStringLiteral("note"),
+                    data.contains(QStringLiteral("versionConflicts"))
+                        ? QStringLiteral("实例的 Minecraft 版本来源互相矛盾，停止比对加载器版本。")  // i18n-ignore
+                        : QStringLiteral("认不出这个实例的 Minecraft 版本，无法比对加载器版本。")  // i18n-ignore
+        );
+        return deliverRead(
+            context, call, AgentEgressPolicy::Kind::InstanceMetadata, QString(),
+            QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)),
+            QCoreApplication::translate("AgentLauncherTools", "加载器升级检查"),
+            data.value(QStringLiteral("note")).toString(), targetGame, data);
+    }
+
     QStringList versions;
     QList<bool> stable;
-    QString problem;
-    if (!m_host->loaderVersions(context.instanceId, QString(), QString(), &versions, &stable,
+    if (!m_host->loaderVersions(context.instanceId, QString(), explicitGame, &versions, &stable,
                                 &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
@@ -1385,13 +1430,11 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
                                             : wanted;
     const bool available = versions.contains(target);
     // 版本号比较只用来回答"是不是比现在新"，判据是索引位置（列表新到旧），不做字符串大小比较。
-    QJsonObject data{{QStringLiteral("targetVersion"), target},
-                     {QStringLiteral("available"), available},
-                     {QStringLiteral("candidateCount"), int(versions.size())},
-                     {QStringLiteral("canInstall"), false},
-                     {QStringLiteral("requiredCapability"), QStringLiteral("loader.install")},
-                     {QStringLiteral("note"),
-                      QStringLiteral("本模式只读：能查、能比，装/回滚要走启动器自己的安装流程。")}};  // i18n-ignore
+    data.insert(QStringLiteral("targetVersion"), target);
+    data.insert(QStringLiteral("available"), available);
+    data.insert(QStringLiteral("candidateCount"), int(versions.size()));
+    data.insert(QStringLiteral("note"),
+                QStringLiteral("本模式只读：能查、能比，装/回滚要走启动器自己的安装流程。"));  // i18n-ignore
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("loader.inspect"),
                 QStringLiteral("target %1 available=%2")
@@ -1804,6 +1847,23 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
                            QCoreApplication::translate("AgentLauncherTools", "只能处理 .jar 和 .jar.disabled 文件。"));
     }
     const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    // 已经是目标状态：直接回成功 + noop。重复启用/禁用不是故障，不应该让模型
+    // 把它当成“没改成功”去换一种写法重试。
+    const auto alreadyDone = [&]() {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = enable
+                             ? QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经启用：%1")
+                                   .arg(fileName)
+                             : QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经禁用：%1")
+                                   .arg(fileName);
+        result.data = QJsonObject{{QStringLiteral("fileName"), fileName},
+                                  {QStringLiteral("enabled"), enable},
+                                  {QStringLiteral("previous"), fileName},
+                                  {QStringLiteral("noop"), true},
+                                  {QStringLiteral("egress"), writeEgress(QStringLiteral("file-name-list"))}};
+        return result;
+    };
     if (!workspaceId.isEmpty()) {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;
@@ -1817,11 +1877,7 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
         if (!QFileInfo(path).isFile()) {
             return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"));
         }
-        if (fileName.endsWith(QStringLiteral(".jar")) == enable) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               enable ? QCoreApplication::translate("AgentLauncherTools", "该模组已启用。")
-                                      : QCoreApplication::translate("AgentLauncherTools", "该模组已禁用。"));
-        }
+        if (fileName.endsWith(QStringLiteral(".jar")) == enable) return alreadyDone();
     } else {
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord active;
@@ -1834,19 +1890,17 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
             return errorResult(Agent::ErrorKind::ToolError, problem);
         }
         bool found = false;
+        bool alreadyMatches = false;
         for (const AgentHostModEntry &entry : mods) {
             if (entry.fileName == fileName) {
                 found = true;
-                if (entry.enabled == enable) {
-                    return errorResult(Agent::ErrorKind::ToolError,
-                                       enable ? QCoreApplication::translate("AgentLauncherTools", "该模组已启用。")
-                                              : QCoreApplication::translate("AgentLauncherTools", "该模组已禁用。"));
-                }
+                alreadyMatches = entry.enabled == enable;
             }
         }
         if (!found) {
             return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "mods 目录中没有该文件。"));
         }
+        if (alreadyMatches) return alreadyDone();
     }
     Pending pending;
     pending.kind = Pending::Kind::ModToggle;
@@ -2039,12 +2093,30 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                    QCoreApplication::translate("AgentLauncherTools", "工作区中的模组重命名失败。"));
             }
             resultingName = toName;
-        } else if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName,
-                                          pending.enable, &previous, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
         } else {
+            bool noop = false;
+            if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName,
+                                       pending.enable, &previous, &problem, &noop)) {
+                return errorResult(Agent::ErrorKind::ToolError, problem);
+            }
+            if (noop) {
+                // 宿主那边发现已经是目标状态（计划里的重复步骤、或失败重试）：回 Ok + noop，
+                // 不再报“已启用/已禁用”这种听起来像出错的错。
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = pending.enable
+                                     ? QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经启用：%1").arg(pending.fileName)
+                                     : QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经禁用：%1").arg(pending.fileName);
+                result.data = QJsonObject{{QStringLiteral("fileName"), pending.fileName},
+                                          {QStringLiteral("enabled"), pending.enable},
+                                          {QStringLiteral("previous"), pending.fileName},
+                                          {QStringLiteral("noop"), true},
+                                          {QStringLiteral("egress"), pending.egress}};
+                return result;
+            }
             // 原实例那一侧由宿主做的重命名：结果名按"启用去掉 .disabled / 禁用加上"算一遍，
             // 和宿主那边的判据同一套写法（`.disabled` 是 9 个字符）。
+            resultingName = pending.fileName;
             if (pending.enable && resultingName.endsWith(QStringLiteral(".disabled"))) {
                 resultingName.chop(int(qstrlen(".disabled")));
             } else if (!pending.enable && !resultingName.endsWith(QStringLiteral(".disabled"))) {
@@ -2100,9 +2172,32 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         return result;
     }
     case Pending::Kind::LoaderInstall: {
-        // 装一个**独立**的加载器目录：不碰任何实例的 json，所以这里不需要快照。
+        // 装一个**独立**的加载器目录：不碰任何实例的 json，所以这里不需要实例快照。
+        // 但要留一份**安装记录**：装失败之后盘上会留下半成品目录，下一次得知道
+        // 这次要装的是哪个 id、staging 在哪、哪些库没落下来。
         AgentToolResult out;
         QString problem;
+        AgentLoaderInstall::Record record;
+        // 目标 id 先算一个估计值（Fabric/Quilt 由平台规则决定，Forge 系是
+        // `<mc>-forge-<ver>` 那种形状）；算不出来也照装，只是核对那一步会跳过。
+        const QString expectedId = [&] {
+            const QString kind = pending.loaderKind.trimmed().toLower();
+            if (kind == QStringLiteral("fabric") || kind.contains(QStringLiteral("fabric"))) {
+                return QStringLiteral("fabric-loader-%1-%2")
+                    .arg(pending.loaderVersion, pending.minecraftVersion);
+            }
+            if (kind == QStringLiteral("quilt")) {
+                return QStringLiteral("quilt-loader-%1-%2")
+                    .arg(pending.loaderVersion, pending.minecraftVersion);
+            }
+            return QString();
+        }();
+        if (!AgentLoaderInstall::prepare(pending.context.instanceId, pending.loaderKind,
+                                         pending.loaderVersion, pending.minecraftVersion,
+                                         expectedId, {}, &record, &problem)) {
+            // 记录都没落下来就不开始下载：否则失败之后无处可查。
+            return errorResult(Agent::ErrorKind::ToolError, problem);
+        }
         bool failed = false;
         QString failure;
         const bool started = m_host->installLoaderVersion(
@@ -2115,19 +2210,35 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                 Q_UNUSED(loaderId);
             },
             &problem);
-        if (!started) {
+        if (!started || failed) {
+            const QString reason = failed ? failure : problem;
+            // 失败时**保留** staging 与记录：下一次定向恢复从它们开始，不重新下一遍。
+            AgentLoaderInstall::setState(
+                record.id, QStringLiteral("failed"),
+                reason.isEmpty()
+                    ? QCoreApplication::translate("AgentLauncherTools", "加载器安装没能开始或中途失败。")
+                    : reason,
+                nullptr);
             return errorResult(Agent::ErrorKind::ToolError,
-                               problem.isEmpty()
-                                   ? QCoreApplication::translate("AgentLauncherTools",
-                                                                 "加载器安装没能开始。")
-                                   : problem);
-        }
-        if (failed) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               failure.isEmpty()
+                               reason.isEmpty()
                                    ? QCoreApplication::translate("AgentLauncherTools",
                                                                  "加载器安装失败。")
-                                   : failure);
+                                   : reason);
+        }
+        // 装完核对：目录在、json 可解析、声明的库都在。核对不过不谎报成功。
+        record.targetVersionId = expectedId;
+        QString verifyProblem;
+        const bool verified = !expectedId.isEmpty() &&
+                              AgentLoaderInstall::verifyInstalled(record, &verifyProblem);
+        AgentLoaderInstall::setState(
+            record.id, verified ? QStringLiteral("installed") : QStringLiteral("failed"),
+            verified ? QString() : verifyProblem, nullptr);
+        if (!verified && !expectedId.isEmpty()) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               verifyProblem.isEmpty()
+                                   ? QCoreApplication::translate("AgentLauncherTools",
+                                                                 "加载器安装完但核对未通过。")
+                                   : verifyProblem);
         }
         QJsonObject status;
         if (!m_host->loaderStatus(pending.context.instanceId, &status, nullptr)) status = {};
@@ -2139,6 +2250,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             {QStringLiteral("loaderKind"), pending.loaderKind},
             {QStringLiteral("loaderVersion"), pending.loaderVersion},
             {QStringLiteral("minecraftVersion"), pending.minecraftVersion},
+            {QStringLiteral("targetVersionId"), expectedId},
+            {QStringLiteral("installRecordId"), record.id},
+            {QStringLiteral("verified"), verified},
             {QStringLiteral("attached"), false},
             {QStringLiteral("nextStep"), QStringLiteral("loader.attach")},
             {QStringLiteral("currentLoaderId"), status.value(QStringLiteral("loaderId"))}};

@@ -41,18 +41,20 @@
 using namespace MainWindowViewData;
 
 void MainWindow::applyLauncherBehaviourAfterLaunch() {
+    // 作用在当前形态上（HUD 或完整界面），藏起来的那一个可以从托盘叫回来。
+    QWidget *surface = activeSurface();
     switch (m_settings->launcherBehaviour()) {
     case LauncherBehaviour::Minimize:
-        showMinimized();
+        minimizeToTray();
         break;
     case LauncherBehaviour::Close:
         // hide() 而不是 close()：close() 是"关窗口"，启动器是最后一个窗口时那等于
         // 退出进程，而游戏是它的子进程 —— 用户以为只是把启动器收起来，游戏跟着没了。
-        hide();
+        surface->hide();
         break;
     case LauncherBehaviour::CloseAndRestore:
         m_gameSessionController->noteHiddenForGame();
-        hide();
+        surface->hide();
         break;
     case LauncherBehaviour::Unchanged:
         break;
@@ -150,6 +152,7 @@ void MainWindow::updateHomeRecent() {
         installed, m_launchHistory->records(), currentId, m_settings->homeFavoriteCount(),
         m_settings->homeRecentCount());
     m_ui->setHomeQuickRows(rows.current, rows.favorites, rows.recent);
+    refreshHudInstances();
 }
 
 QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerRows(const QString &currentId) const {

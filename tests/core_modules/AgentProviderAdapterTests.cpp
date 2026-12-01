@@ -10,28 +10,29 @@
 void runAgentProviderAdapterTests() {
     QString problem;
     bool loopback = false;
-    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", false, &loopback,
-                                                  &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("http://api.example.com/v1", &loopback, &problem),
           "URL：远程 http 被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", true, &loopback,
-                                                 &problem) &&
+    check(AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", &loopback, &problem) &&
               loopback,
-          "URL：显式允许的 loopback http 通过");
-    check(!AgentProviderAdapters::validateBaseUrl("http://127.0.0.1:11434/v1", false, &loopback,
+          "URL：本机回环地址的 http 直接通过，不再另设开关");
+    check(AgentProviderAdapters::validateBaseUrl("http://localhost:1234/v1", &loopback, &problem) &&
+              loopback &&
+              AgentProviderAdapters::validateBaseUrl("http://[::1]:8080/v1", &loopback, &problem) &&
+              loopback,
+          "URL：localhost 与 ::1 也按本机处理");
+    check(!AgentProviderAdapters::validateBaseUrl("http://192.168.1.5:3425/v1", &loopback, &problem) &&
+              !loopback,
+          "URL：局域网地址按云端处理，http 被拒绝");
+    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", &loopback,
                                                   &problem),
-          "URL：loopback 没勾选“允许本地明文 HTTP”也拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://user:pass@api.example.com/v1", false,
-                                                  &loopback, &problem),
           "URL：userinfo 被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", false,
-                                                  &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1?x=1", &loopback, &problem),
           "URL：查询串被拒绝");
-    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", false,
-                                                  &loopback, &problem),
+    check(!AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1#frag", &loopback, &problem),
           "URL：片段被拒绝");
-    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", false, &loopback,
-                                                 &problem),
-          "URL：https 通过");
+    check(AgentProviderAdapters::validateBaseUrl("https://api.example.com/v1/", &loopback, &problem) &&
+              !loopback,
+          "URL：https 通过，按云端处理");
 
     AgentProviderProfile profile;
     profile.id = QStringLiteral("p");

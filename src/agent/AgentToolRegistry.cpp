@@ -8,6 +8,7 @@
 #include "AgentCommandTools.hpp"
 #include "AgentLauncherTools.hpp"
 #include "AgentModToolEngine.hpp"
+#include "AgentPlayToolEngine.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
 #include "AgentRepairToolEngine.hpp"
 #include "AgentWebTools.hpp"
@@ -232,6 +233,9 @@ QList<AgentToolSpec> AgentToolRegistry::builtins() {
     list.append(AgentWorkflowEngine::specs());
     list.append(AgentWebTools::specs());
     list.append(AgentCommandTools::specs());
+    // 「启动游戏」（HUD 的 play 技能）：线上名 `play_*`，内部名 `play.*`。登记进这里才认得出
+    // 谁来处理、以及每条的风险等级（D13：launch 不审批、install 每次审批）。
+    list.append(AgentPlayToolEngine::specs());
     return list;
 }
 

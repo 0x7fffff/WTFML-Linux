@@ -1,0 +1,81 @@
+/**
+ * @file AgentSessionLogTests.cpp
+ * @brief 会话日志：文件名 = 会话 id、一行一条、凭据被遮挡、超阈值轮转。
+ */
+
+#include "Support.hpp"
+
+#include "agent/AgentPaths.hpp"
+#include "agent/AgentSessionLog.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+namespace {
+
+QString readAll(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+}  // namespace
+
+void runAgentSessionLogTests() {
+    const QString sessionId = QStringLiteral("11111111-2222-3333-4444-555555555555");
+
+    // 路径：`agent/logs/<sessionId>.log`，和 `sessions/<sessionId>.json` 同名。
+    const QString path = AgentSessionLog::pathFor(sessionId);
+    check(path == AgentPaths::logsDir() + QLatin1Char('/') + sessionId + QStringLiteral(".log"),
+          "会话日志：路径是 logs/<会话 id>.log", path);
+    // 不安全 id 直接不写（它同时是文件名）。
+    check(AgentSessionLog::pathFor(QStringLiteral("../evil")).isEmpty(),
+          "会话日志：非法 id 不给路径");
+
+    QFile::remove(path);
+    QFile::remove(path + QStringLiteral(".1"));
+
+    AgentSessionLog::begin(sessionId, QStringLiteral("crash-rescue"), QStringLiteral("m"));
+    QString text = readAll(path);
+    check(text.contains(QStringLiteral("start id=")) &&
+              text.contains(sessionId) && text.contains(QStringLiteral("crash-rescue")),
+          "会话日志：begin 写了带会话 id 的头", text.left(120));
+
+    // 多行压成一行，保证"一行一条"。
+    AgentSessionLog::append(sessionId, QStringLiteral("tool"),
+                            QStringLiteral("第一行\n第二行\r\n第三行"));
+    text = readAll(path);
+    const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    bool sawFlattened = false;
+    for (const QString &line : lines) {
+        if (line.contains(QStringLiteral("第一行")) && line.contains(QStringLiteral("第三行")) &&
+            line.contains(QStringLiteral("⏎"))) {
+            sawFlattened = true;
+        }
+    }
+    check(sawFlattened, "会话日志：多行压成一行（带 ⏎ 标记）");
+
+    // 凭据遮挡：token 不进日志。
+    AgentSessionLog::append(sessionId, QStringLiteral("api"),
+                            QStringLiteral("Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"));
+    text = readAll(path);
+    check(!text.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
+          "会话日志：凭据被遮挡", text.right(160));
+
+    // 超阈值轮转：造一个超过阈值的文件，再写一条。
+    {
+        QFile big(path);
+        check(big.open(QIODevice::WriteOnly | QIODevice::Truncate), "会话日志：夹具打开大文件");
+        QByteArray filler(int(AgentSessionLog::rotateBytes()) + 64, 'x');
+        big.write(filler);
+        big.close();
+    }
+    AgentSessionLog::append(sessionId, QStringLiteral("session"), QStringLiteral("滚动之后"));
+    check(QFileInfo::exists(path + QStringLiteral(".1")),
+          "会话日志：超过阈值后旧档改名成 .1");
+    check(readAll(path).contains(QStringLiteral("滚动之后")),
+          "会话日志：轮转后新内容写进新文件");
+
+    QFile::remove(path);
+    QFile::remove(path + QStringLiteral(".1"));
+}

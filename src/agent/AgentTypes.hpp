@@ -212,7 +212,6 @@ struct ModelRequest {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
-    bool localHttpAllowed = false;
 };
 
 struct ModelReply {

@@ -32,6 +32,8 @@
 
 #pragma once
 
+#include "AgentPlanArguments.hpp"
+#include "AgentRepairState.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkflow.hpp"
 
@@ -41,6 +43,8 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+
+#include <functional>
 
 class AgentExecutionController final : public AgentToolEngine {
 public:
@@ -96,6 +100,29 @@ public:
     QJsonArray operations() const { return m_operations; }
     /// 模型显式上报的阻塞（`workflow.reportBlocked`）；没报过就是空的。
     QJsonObject blockedReport() const { return m_blocked; }
+
+    // ---------- 跨回合的处置状态（R7 / R12） ----------
+
+    /// 接上持久化的处置状态。@p sessionId 是写入目标；@p fingerprint 返回实例现场的
+    /// 内容指纹（空 = 不确定，按"要重采"处理）。
+    ///
+    /// 为什么在这一层：证据有没有过期是"这次调用能不能直接复用"的判断，和去重缓存同一处。
+    /// 区别在于去重缓存只看进程内的 `epoch`，这一份看的是**磁盘上的现场**。
+    void setRepairState(const QString &sessionId, AgentRepairState::State state,
+                        std::function<QString()> fingerprint);
+    /// 当前那份状态（给控制器落盘/展示用）。
+    AgentRepairState::State repairState() const { return m_repairState; }
+    /// 有改动（采到新证据/阶段变了/拿到事务与工作区）时调一次，交给外面落盘。
+    /// 这一层不自己写盘：写盘时机（保存节流、崩溃恢复）属于控制器。
+    std::function<void(const AgentRepairState::State &)> onRepairStateChanged;
+    /// 记一次阶段（与 workflow 的阶段同步，但跨重启仍然在）。
+    void setStage(const QString &stage);
+    /// 记下事务/工作区 id（由 `repair.begin` 的结果带出来）。
+    void noteTransaction(const QString &transactionId, const QString &workspaceId);
+    /// 要求的验证里程碑与已经达到的那个。
+    void setRequiredMilestone(const QString &milestone);
+    bool milestoneReached() const;
+    QJsonObject verificationJson() const;
 
     // ---------- AgentToolEngine ----------
     QJsonArray schemas() const override;
@@ -159,4 +186,17 @@ private:
     QJsonArray m_operations;
     QJsonObject m_blocked;
     QString m_lastStateChange;
+    /// 持久化的处置状态（跨回合、跨重启）。
+    AgentRepairState::State m_repairState;
+    std::function<QString()> m_fingerprint;
+    /// 记一次证据（同签名覆盖：最新那次才算数）。
+    void recordEvidence(const Agent::ToolCall &call, const AgentToolResult &result,
+                        const QString &internal);
+    /// 已有有效证据时，直接回一条"仍有效"的短结果；没有就返回 false。
+    bool reuseValidEvidence(const Agent::ToolCall &call, const QString &internal,
+                            const QString &signature, AgentToolResult *out);
+
+    /// 已执行完的计划步骤结果（从 0 起）。计划里的 `$from` 引用就靠它解析：
+    /// `workspaceId` 这类值只有跑完前一步才有，不能要求模型在计划里填一个还没生成的值。
+    QList<AgentPlanArguments::StepResult> m_stepResults;
 };

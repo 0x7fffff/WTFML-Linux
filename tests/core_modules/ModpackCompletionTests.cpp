@@ -396,11 +396,10 @@ void runModpackCompletionTests(const QString &sandbox) {
                   QFileInfo::exists(preserveRoot + QStringLiteral("/versions/fresh-pack/fresh-pack.json")),
               "ZG12 新整合包在独立单目录中产出完整客户端 JAR 与扁平 JSON");
     }
-    section("ZG13. 资源索引：镜像 /indexes/<id>.json 404 → 退官方后核心校验必须通过（#197）");
+    section("ZG13. 同名游戏目录整合包保留新版资源索引和版本清单（#197）");
     {
-        // #197 的那条链：整合包导入时镜像的资源索引地址返回 404，下载器退回 version.json
-        // 里登记的官方地址重取一次，然后收尾的核心校验（ModpackCompletion::capture）必须
-        // 认下这份索引。镜像用本地假服务器冒充（127.0.0.1），全程不碰外网。
+        // 镜像索引 404 后从官方地址取得新版索引。包内实例与导入目标同名，
+        // 它的旧清单记录了相同的索引号，但大小和 SHA-1 不同。
         const QString indexedRoot = sandbox + QStringLiteral("/index-import");
         QDir().mkpath(indexedRoot);
         const QByteArray clientBytes("client-fixture-indexed");
@@ -486,18 +485,37 @@ void runModpackCompletionTests(const QString &sandbox) {
         writeFileAt(indexedRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
             QJsonObject{{"id", "1.99.81"}, {"type", "release"},
                         {"url", QUrl::fromLocalFile(indexedRoot + "/base.json").toString()}}}}}).toJson());
-        const QString indexedArchive = indexedRoot + "/pack.zip";
-        check(ZipUtil::createZip(indexedArchive,
-                                 {{"overrides/config/test.txt", root + "/config.txt"}}, &error),
-              "ZG13 准备覆盖内容测试包", error);
+        const QString indexedInstance = QStringLiteral("Index fallback [test]");
+        const QString archiveRoot = QStringLiteral(".minecraft/versions/") + indexedInstance + '/';
+        QJsonObject bundledJson = indexedJson;
+        bundledJson.insert(QStringLiteral("id"), indexedInstance);
+        bundledJson.insert(QStringLiteral("clientVersion"), QStringLiteral("1.99.81"));
+        QJsonObject bundledIndex = indexedJson.value("assetIndex").toObject();
+        const QByteArray oldIndexBytes = QJsonDocument(indexDocument).toJson(QJsonDocument::Compact);
+        bundledIndex.insert(QStringLiteral("size"), oldIndexBytes.size());
+        bundledIndex.insert(QStringLiteral("sha1"), hash(oldIndexBytes));
+        bundledJson.insert(QStringLiteral("assetIndex"), bundledIndex);
+        const QByteArray bundledBytes = QJsonDocument(bundledJson).toJson();
+        const QString bundledPath = indexedRoot + QStringLiteral("/bundled.json");
+        writeFileAt(bundledPath, bundledBytes);
+        const QString bundledClient = indexedRoot + QStringLiteral("/bundled-client.bin");
+        writeFileAt(bundledClient, "old-client");
 
-        ModpackImport::Pack indexedPack;
-        indexedPack.format = ModpackImport::Format::Modrinth;
-        indexedPack.gameVersion = QStringLiteral("1.99.81");
-        indexedPack.name = QStringLiteral("索引回退的包");
-        indexedPack.overridesDir = QStringLiteral("overrides");
+        const QString indexedArchive = indexedRoot + "/pack.zip";
+        const QList<ZipUtil::ZipSource> entries{
+            {archiveRoot + indexedInstance + ".json", bundledPath},
+            {archiveRoot + indexedInstance + ".jar", bundledClient},
+            {archiveRoot + indexedInstance + ".json.backup", root + "/config.txt"},
+            {archiveRoot + "config/test.txt", root + "/config.txt"}};
+        check(ZipUtil::createZip(indexedArchive, entries, &error), "ZG13 准备游戏目录测试包", error);
+        QStringList names;
+        for (const auto &entry : entries) names.append(entry.entryName);
+        const auto layout = ModpackImport::detectArchiveLayout(names);
+        const auto parsed = ModpackImport::parseGameFolderInstance(
+            names, bundledBytes, layout.rootPrefix, indexedInstance);
+        check(layout.format == ModpackImport::Format::GameFolder && parsed.ok,
+              "ZG13 识别包内实例目录及其 Minecraft 版本", parsed.problem);
         AppPaths::setMinecraftDir(indexedRoot);
-        const QString indexedInstance = QStringLiteral("index-fallback");
         {
             VersionManager manager;
             manager.setUseMirror(true);
@@ -507,6 +525,11 @@ void runModpackCompletionTests(const QString &sandbox) {
             QEventLoop loop;
             bool done = false, succeeded = false;
             QString text;
+            QObject::connect(&manager, &VersionManager::modpackImportStageChanged, &loop,
+                [&](VersionManager::ModpackStage stage, const QString &) {
+                    if (stage == VersionManager::ModpackStage::ExtractingOverrides)
+                        manager.clearVersionJsonCache();
+                });
             QObject::connect(&manager, &VersionManager::versionDownloadFinished, &loop,
                 [&](const QString &finished, bool ok, const QString &message) {
                     if (finished != indexedInstance) return;
@@ -514,7 +537,7 @@ void runModpackCompletionTests(const QString &sandbox) {
                 });
             QTimer::singleShot(30000, &loop, &QEventLoop::quit);
             QTimer::singleShot(0, &manager, [&] {
-                manager.importModpack(indexedArchive, indexedInstance, indexedPack, {}, fingerprint);
+                manager.importModpack(indexedArchive, indexedInstance, parsed.pack, {}, fingerprint);
             });
             loop.exec();
             check(done && succeeded, "ZG13 镜像索引 404 退回官方后整合包导入成功", text);
@@ -526,9 +549,16 @@ void runModpackCompletionTests(const QString &sandbox) {
                       DownloadManager::calculateFileSha1(landed) == hash(indexBytes),
                   "ZG13 退回官方取回的索引按 version.json 记的 sha1/size 落盘",
                   QString::number(QFileInfo(landed).size()));
-            check(QFileInfo::exists(AppPaths::versionDir(indexedInstance) +
-                                    QStringLiteral("/config/test.txt")),
-                  "ZG13 覆盖文件照常解压");
+            const QDir target(AppPaths::versionDir(indexedInstance));
+            const QJsonObject installed = QJsonDocument::fromJson(
+                readBytesAt(target.filePath(indexedInstance + ".json"))).object();
+            check(installed.value("assetIndex") == indexedJson.value("assetIndex"),
+                  "ZG13 解压后安装的版本清单仍引用新版索引");
+            check(readBytesAt(target.filePath(indexedInstance + ".jar")) == clientBytes,
+                  "ZG13 解压后仍保留已校验的客户端 JAR");
+            check(QFileInfo::exists(target.filePath("config/test.txt")) &&
+                      QFileInfo::exists(target.filePath(indexedInstance + ".json.backup")),
+                  "ZG13 普通配置和名称相近的文件照常解压");
         }
         DownloadManager::setMirrorBaseOverride(QString());
     }

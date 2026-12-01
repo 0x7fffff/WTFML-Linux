@@ -59,6 +59,8 @@ namespace BackupFiles { enum class Kind; }
 #include "server/ServerCheck.hpp"
 
 #include "..\ui\MainWindowUI.hpp"
+class HudWindow;
+class QSystemTrayIcon;
 class QDragEnterEvent;  // 拖进来的文件（只用指针，所以前置声明够）
 class QDropEvent;
 class InstanceUpdateCheckController;
@@ -73,6 +75,8 @@ class ServerMenuController;
 class ResourceInstallController;
 class AgentController;
 class AgentLauncherHostImpl;
+class AgentPlayHostImpl;
+class PlayAfterInstall;
 class ServerSettingsController;
 class ServerManagementActions;
 class InstanceUpdateFlow;
@@ -188,6 +192,31 @@ public:
     MainWindowUI *ui() const { return m_ui; }
     /// 智能体控制器（Stage 1A：无工具对话）。验证工程用它注入假模型客户端。
     AgentController *agentController() const { return m_agentController; }
+
+    // ---------- HUD 小窗与托盘（实现在 MainWindowHud.cpp） ----------
+    /// 收起完整界面、显示 HUD（标题栏「切换到 HUD」、托盘「打开 HUD」、启动时打开 HUD）。
+    /// 主覆盖层正摆着提示时不切：提示得有人答，改为把完整界面摆到前面。
+    void showHud();
+    /// 收起 HUD、显示完整界面（W 标、托盘「打开完整界面」、主覆盖层要弹东西时自动走这里）。
+    void expandToFull();
+    /// 用户眼下在用的界面：HUD 或完整界面。收进托盘、被「启动后」藏起来时仍是藏之前那个。
+    QWidget *activeSurface() const;
+    /// 选中 @p id 并启动：主页 ▶、HUD ▷ 共用这一条。
+    void launchInstance(const QString &id);
+    /// 设置里「启动时打开」选的是不是 HUD（main.cpp 按它决定先开哪个）。
+    bool startsInHud() const;
+    /// 把当前界面收进托盘（HUD 的「–」、完整界面的最小化、启动后「最小化」）。
+    void minimizeToTray();
+    /// 托盘左键：恢复收起前那个界面。
+    void restoreFromTray();
+    HudWindow *hudWindow() const { return m_hud; }
+    QSystemTrayIcon *trayIcon() const { return m_tray; }
+    /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
+    void syncHudPinnedForTest(int running) { syncHudPinned(running); }
+    /// 测试钩子：「启动游戏」模式的宿主（play.* 工具的实现），直接调它的 `launch()` 量 HUD 那一行。
+    AgentPlayHostImpl *agentPlayHostForTest() const { return m_agentPlayHost.get(); }
+    /// 测试钩子：按设置里「启动后」那一档收窗（真实入口是启动成功那一刻）。
+    void applyLauncherBehaviourAfterLaunchForTest() { applyLauncherBehaviourAfterLaunch(); }
 
     /**
      * @brief **给验证工程摆现场用**：把"上一次点启动是什么时刻"直接摆成某个值。
@@ -1340,11 +1369,14 @@ protected:
     /// 而 `m_widget` 是那个顶层窗。
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
-    /// 关窗口 = 退出启动器（全仓没有别的退出路径：没有托盘图标、没有 qApp->quit()）。
+    /// 关窗口 = 退出启动器（托盘「退出」、HUD Alt+F4 也绕回这里，见 MainWindowHud.cpp）。
     ///
     /// 游戏还在跑的时候这里要拦一下，理由见 .cpp 里那段：MainWindow 是 main() 里的栈对象，
     /// 它一析构，链子上那个 QProcess 的析构就会把游戏 **kill()** 掉。
     void closeEvent(QCloseEvent *event) override;
+
+    /// 完整界面不管怎么最小化（任务栏按钮、Win+M、Win+↓）都改成收进托盘（实现在 MainWindowHud.cpp）。
+    void changeEvent(QEvent *event) override;
 
     /**
      * @brief 有东西被拖到**窗口**上。
@@ -1371,6 +1403,8 @@ protected:
 private:
     friend class InstanceDialogController;
     friend class AgentLauncherHostImpl;
+    /// 「启动游戏」模式那一层要读实例清单、点启动、排安装（方案 §5.1 的 B6）。
+    friend class AgentPlayHostImpl;
     friend class AgentTestLaunchRunner;
     friend class AgentRepairRunner;
     friend class ServerManagementActions;
@@ -1855,11 +1889,10 @@ private:
     /// @param io 进参是合成好的有效值，出参是定下来的内存。
     /// @param override 这个实例的覆盖（用来判断"自动这一档是谁要的"）。
     ///
-    /// NOTE: 数模组这件事**只有走到"这个实例自己要自动档"那一支才做**（全局那一支走
-    /// refreshSuggestedMemory()，那里没有实例可分）。数一次是读一个目录，但那两处
-    /// 调用都在启动/导出的同步路径上，能省则省。
-    void resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                                const JavaSettingsOverride &override);
+    /// @param availableMb 启动检查所用的可用内存快照；负数表示由此函数读取。
+    /// @return 整合包的推荐堆内存，0 表示沿用常规启动检查。
+    int resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                               const JavaSettingsOverride &override, qint64 availableMb = -1);
     /// 这个实例的 `mods/` 目录里有多少个模组（按 `*.jar` 数）。
     ///
     /// 只数 `*.jar`：禁用的模组在盘上是 `X.jar.disabled`（见 InstanceFilesPage 的
@@ -2721,6 +2754,10 @@ private:
     LauncherSettings *m_settings;
     /// Stage 2：智能体启动器工具的能力宿主（生命周期跟着主窗口）。
     std::unique_ptr<AgentLauncherHostImpl> m_agentLauncherHost;
+    /// HUD「启动游戏」模式的宿主（play.* 工具），与上面那个并列、生命周期跟着主窗口。
+    std::unique_ptr<AgentPlayHostImpl> m_agentPlayHost;
+    /// play.install 装完就启动：只放内存，重启不接着启动（方案 §6.3）。
+    PlayAfterInstall *m_playAfterInstall = nullptr;
     LauncherManager *m_launcherManager;
     AuthManager *m_authManager;
     FolderManager *m_folderManager;
@@ -3151,6 +3188,32 @@ private:
 
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);
+
+    // ---------- HUD 小窗与托盘（MainWindowHud.cpp） ----------
+    /// 构造末尾调一次：建 HUD、托盘，接上标题栏、设置行、覆盖层、游戏起停那几条线。
+    void setupHud();
+    /// 把当前文件夹的实例按 `HudInstanceOrder` 排好灌进 HUD（`updateHomeRecent()` 末尾调）。
+    void refreshHudInstances();
+    /// HUD 的 ▷：没账号先登录（成功后接着启动），有账号就排到下一轮启动。
+    void launchFromHud(const QString &id);
+    /// 游戏运行期间取消 HUD 置顶，全部退出后恢复。
+    void syncHudPinned(int running);
+    /// 主覆盖层正摆着提示时「切换到 HUD」置灰。
+    void syncHudSwitchEnabled();
+    /// HUD Alt+F4、托盘「退出」：走主窗口的 closeEvent，放行了就退出程序。
+    void quitFromSurface();
+    /// 登录卡摆在哪：HUD 正显示时摆在 HUD 自己的覆盖层，否则摆在主覆盖层。
+    OverlayHost *loginOverlay() const;
+
+    /// 无父窗口的工具窗（不占任务栏按钮、不挡最后一个窗口关闭就退出），析构里自己删。
+    HudWindow *m_hud = nullptr;
+    QSystemTrayIcon *m_tray = nullptr;
+    /// 最近一次用户在用的界面（HUD 或 this）；空 = 完整界面。
+    QPointer<QWidget> m_lastSurface;
+    /// HUD 上点 ▷ 时没账号：登录成功后接着启动这一个。
+    QString m_hudPendingLaunchId;
+    /// HUD 对话这一段走到了终态（Done / Failed / Cancelled）：下一次提交先 `endHudSession()` 另起一条（§4.1）。
+    bool m_hudSegmentOver = false;
 };
 
 

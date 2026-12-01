@@ -30,6 +30,7 @@
 #include "GlassPopover.hpp"
 #include "GroupDialog.hpp"
 #include "GameLogWindow.hpp"
+#include "HudWindow.hpp"
 #include "InlineMessage.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceUpdateWizard.hpp"
@@ -1022,6 +1023,21 @@ int UiSurfaceSweepCheck(QApplication &app) {
         page->setAttribute(Qt::WA_DeleteOnClose, false);
         page->deleteLater();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    {
+        // HUD 小窗（#432）：独立顶层窗口（输入条），打开实例下拉弹层一起扫。
+        HudWindow hud;
+        QList<HudWindow::Instance> rows;
+        for (int i = 0; i < 7; ++i)
+            rows.append(HudWindow::Instance{QStringLiteral("hud-%1").arg(i), QStringLiteral("实例 %1").arg(i), QStringLiteral("Fabric 1.21.%1").arg(i), QIcon()});
+        hud.setInstances(rows, QStringLiteral("hud-0"));
+        hud.show();
+        hud.expandList();
+        pump();
+        sweep.record(QStringLiteral("hud"), QStringLiteral("HUD 小窗"), QStringLiteral("设置「启动时打开」选 HUD / 标题栏「切换到 HUD」"),
+                     QStringLiteral("ui/HudWindow.cpp"), QString(), &hud, &hud);
+        hud.hide();
+        pump();
     }
     {
         // src/controllers/InstanceDialogController.cpp:63 那一块「方块统计」：ChromeDialog + 原生 QTableWidget。

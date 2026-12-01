@@ -714,6 +714,30 @@ pwsh -File tools/perf-download.ps1            # 全表；-Only '*seg*' 只跑一
 
 2026-11-01：静态 Qt 的 `-O3` 单文件 73,531,415 字节，`strip --strip-unneeded` 后 43,288,540（−41.1%），导入 DLL 清单逐条相同；启动三跑 visible 原件 188 / 199 / 189 ms、去符号副本 171 / 185 / 190 ms，没有变慢。`-Os`（MinSizeRel）再去 4.9 MB，但启动中位 189 → 238 ms，不采用；`-flto=auto` 在这条工具链上链接不过（16 个自家符号被判未定义），不引入。工具是 `tools/prepare-release-copy.ps1`（只动副本、留 `.debug`、写 `release-copy.json`）。构建口径（必须用 `C:/mingw64` 编译器）、证据目录和未验项见 [RELEASE_SIZE.md](perf-notes/RELEASE_SIZE.md)。
 
+## 整合包推荐堆内存
+
+2026-12-01 采集了 13 份客户端整合包的模组数与推荐最大堆内存。FTB 使用版本接口的 `specs.recommended`，统计 `type == mod`、以 `.jar` 结尾、非纯服务端且非可选的文件。Enigmatica 统计对应仓库的 `MODLIST.md`，推荐值取维护者的内存指南。其余从本地版本或归档统计启用的 JAR。作者给出范围时取上界。依赖打包方式会影响统计口径。 [FTB 版本接口说明](https://website.staging.ftb.dev/blog/p/ftb-api) · [Enigmatica 内存指南](https://wiki.enigmatica.net/main/help-desk/guides/allocating-memory)
+
+| 客户端样本 | 模组数 | 推荐堆（MiB） | 样本来源 |
+| --- | ---: | ---: | --- |
+| Enigmatica 2 Light | 178 | 5120 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica2Light/blob/da46303f74489401f0f3dc69ed85444a8b58e22a/MODLIST.md) |
+| Enigmatica 4 | 199 | 4096 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica4/blob/22afcd414e8a3c664d2e266f7169f5a3b989d69a/MODLIST.md) |
+| Enigmatica 8 | 297 | 6144 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica8/blob/39eb372de87e181df41b5e53c9e3c50be5e821b0/MODLIST.md) |
+| Enigmatica 9 | 232 | 6656 | [维护者模组清单](https://github.com/EnigmaticaModpacks/Enigmatica9/blob/14d5ed857f787c38ff1a3a96b2b4ad07e79a4dc0/MODLIST.md) |
+| FTB StoneBlock 3 1.11.7 | 224 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/100/100638) |
+| FTB Direwolf20 1.20 1.17.1 | 317 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/119/100646) |
+| FTB Skies 1.9.2 | 327 | 6144 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/103/100645) |
+| FTB StoneBlock 4 1.24.2 | 410 | 8192 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/130/100647) |
+| FTB Evolution 1.49.0 | 530 | 8092 | [版本接口](https://api.feed-the-beast.com/v1/modpacks/public/modpack/125/100653) |
+| RLCraft | 180 | 4096 | 本地实例 · [作者推荐值](https://www.curseforge.com/minecraft/modpacks/rlcraft) |
+| GT New Horizons 2.9.2 | 243 | 6144 | 导入归档 · [单人客户端推荐值](https://gtnh.huijiwiki.com/wiki/%E5%AE%89%E8%A3%85%E6%B8%B8%E6%88%8F) |
+| Better MC [FORGE] BMC4 | 352 | 6000 | 本地实例的 `memorysettings.json`，16000 MiB 物理内存档 |
+| All the Mods 10 - ATM10-2 | 494 | 8000 | 本地实例的 `memorysettings.json`，16000 MiB 物理内存档 |
+
+对上表执行最小二乘回归，得到 `3219 + 9.82 × 模组数` MiB，样本内 R² 为 0.728。启动器使用偏高的兜底式 `3840 + 10 × 模组数` MiB，向上取整到 256 MiB，达到 13 份样本中 12 份的推荐值。Enigmatica 9 低 256 MiB。实例策略从 128 个模组起使用此式，同时保留按机器总量算出的基础目标。包内声明优先。
+
+限制：样本的目标是作者推荐的最大堆，尚未收集这些整合包进入世界后的实测占用。
+
 ## 未覆盖
 
 | 项 | 状态 |

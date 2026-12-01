@@ -12,7 +12,7 @@
  * https / 回环规则照旧逐条生效；用户改成自建端点也照样能存。
  *
  * **拉不到就用这张表兜底**：设置页会先试 `GET /models`，401/网络/该厂商不支持时回落到
- * 这里的 `models`，并在旁边写一句"已用内置清单"。
+ * 这里的 `models`，并把失败原因按错误写在下拉下面。
  *
  * 【它为什么在 ui/】
  *
@@ -43,10 +43,6 @@ struct AgentCatalogProvider {
     QString baseUrl;     ///< 自动填进「接口地址」的那个值
     /// bearer / api-key-header / none；和 `AgentProviderProfile::authMode` 同一套取值。
     QString authMode = QStringLiteral("bearer");
-    /// cloud / local；和 `AgentProviderProfile::deployment` 同一套取值。
-    QString deployment = QStringLiteral("cloud");
-    /// 本机服务（Ollama / LM Studio / vLLM）要允许 http://127.0.0.1。
-    bool localHttpAllowed = false;
     /// 这家支不支持 `GET /models` 列模型（不支持就直接用下面的内置清单）。
     bool listsModels = true;
     QString note;  ///< 界面上那句补充说明（可空）
@@ -65,6 +61,9 @@ AgentCatalogProvider matchBaseUrl(const QString &baseUrl);
 AgentCatalogModel findModel(const QString &providerId, const QString &modelId);
 /// 所有厂商里见过这个模型 id 的第一条（用于"用户手填了 id"时补上下文上限）。
 AgentCatalogModel findModelAnywhere(const QString &modelId);
+/// 接口地址的主机是不是本机回环（127.0.0.1 / localhost / ::1）：设置页据此显示本机或云端。
+/// 和 `AgentProviderAdapters::validateBaseUrl()` 的判定一致；那边才是安全规则。
+bool isLocalBaseUrl(const QString &baseUrl);
 
 /// 自检：每条 baseUrl 形如 https://…/v1 或 http://127.0.0.1（本机服务），模型 id 非空且不重复，
 /// 超限值在合理范围。返回问题清单（空 = 全部通过）。给验证工程用 —— 这一层不依赖

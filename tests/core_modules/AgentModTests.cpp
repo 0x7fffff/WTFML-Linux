@@ -176,12 +176,13 @@ public:
         return true;
     }
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                       QString *previous, QString *problem) override {
+                       QString *previous, QString *problem, bool *noopOut = nullptr) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(fileName);
         Q_UNUSED(enabled);
         Q_UNUSED(previous);
         Q_UNUSED(problem);
+        Q_UNUSED(noopOut);
         return false;
     }
     bool settings(AgentHostSettings *settings, QString *problem) override {
@@ -789,6 +790,14 @@ displayName="Forge Example"
     launcher.modEntries.append(brokenEntry);
 
     FakeModHost modHost;
+    // R8 那一段用一个**函数作用域**的引擎与 collector：块内声明的会被排队的回调引用到，
+    // 块一结束就是悬空引用（真机上表现为后面用例读到乱七八糟的 summary）。
+    Collector resolveCollector;
+    AgentModToolEngine resolveEngine(&launcher, &modHost,
+                                     [](QString *) { return testContext(); },
+                                     QCoreApplication::instance());
+    resolveCollector.attach(&resolveEngine);
+
     AgentModToolEngine engine(&launcher, &modHost,
                               [](QString *) { return testContext(); },
                               QCoreApplication::instance());
@@ -865,6 +874,119 @@ displayName="Forge Example"
           "模组工具：同一实例已确认过，不再弹审批");
     check(waitFor(collector), "模组工具：第二次平台查询在时限内交付");
     engine.cancelPending();
+
+    // R8：按哈希认领项目号 —— 本地先按 mod id 找到文件，再把 SHA-1 发给平台。
+    // 这一段用独立的 collector：共用那个会被上一段还没送完的异步结果串到。
+    {
+        modHost.platformEntries.clear();
+        AgentModCompat::PlatformEntry claimed;
+        claimed.sha1 = QString();
+        claimed.projectId = QStringLiteral("proj-example");
+        claimed.versionId = QStringLiteral("ver-example");
+        claimed.versionNumber = QStringLiteral("1.2.0");
+        modHost.platformEntries.append(claimed);
+        modHost.platformProblem.clear();
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("examplemod")}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：解析项目号前要确认（只发哈希）");
+        check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
+                      QStringLiteral("platform_query") &&
+                  result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "模组工具：解析项目号属于平台查询档，可本会话放行");
+        const int callsBeforeResolve = modHost.platformCalls;
+        const AgentToolResult resolving = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(resolving.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步认领");
+        check(waitFor(resolveCollector), "模组工具：认领在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：认领成功", resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("projectId")).toString() ==
+                      QStringLiteral("proj-example") &&
+                  resolveCollector.result.data.value(QStringLiteral("matchedBy")).toString() ==
+                      QStringLiteral("sha1"),
+              "模组工具：按 SHA-1 认领，不按名字猜");
+        check(modHost.platformCalls == callsBeforeResolve + 1 && modHost.platformSha1s.size() == 1 &&
+                  modHost.platformSha1s.first().size() == 40,
+              "模组工具：只把这一个文件的 SHA-1 发出去");
+
+        // 认不出：明确说没认出，不给一个猜的项目号。
+        modHost.platformEntries.clear();
+        modHost.platformProblem = QStringLiteral("no match");
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("examplemod")}}));
+        const AgentToolResult unknownProject =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(unknownProject.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：认不出也要有终态");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error &&
+                  resolveCollector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found"),
+              "模组工具：认不出时回 not_found，不编项目号", resolveCollector.result.summary);
+
+        // mods/ 里没有这个 id：本地就拒，不发请求。
+        const int callsBeforeMissing = modHost.platformCalls;
+        result = resolveEngine.invoke(callFor(QStringLiteral("mods.resolveProject"),
+                                       QJsonObject{{QStringLiteral("modId"),
+                                                    QStringLiteral("ghost-mod")}}));
+        check(result.status == AgentToolResult::Status::Error &&
+                  result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found"),
+              "模组工具：本地找不到该 mod id 时直接说 not_found", result.summary);
+        check(modHost.platformCalls == callsBeforeMissing,
+              "模组工具：本地就失败的没有发平台请求");
+    }
+
+    // R9：求解兼容版本集 —— 候选来自平台、约束判定在本地纯函数里。
+    {
+        modHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("sodium-0.9.2")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("0.9.2")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}}};
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：求解前要确认（要拉候选版本）");
+        check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
+                  QStringLiteral("platform_query"),
+              "模组工具：求解属于平台查询档");
+        const AgentToolResult solving = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(solving.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解");
+        check(waitFor(resolveCollector), "模组工具：求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：求解成功", resolveCollector.result.summary);
+        const QJsonObject solution = resolveCollector.result.data;
+        check(solution.value(QStringLiteral("solved")).toBool() &&
+                  solution.value(QStringLiteral("verificationRequired")).toBool(),
+              "模组工具：方案标明仍需验证");
+        check(!solution.value(QStringLiteral("selectedVersions"))
+                   .toObject()
+                   .value(QStringLiteral("sodium"))
+                   .toString()
+                   .isEmpty(),
+              "模组工具：方案里给出选定的版本号");
+        check(solution.contains(QStringLiteral("changes")) &&
+                  solution.contains(QStringLiteral("disabledMods")) &&
+                  solution.contains(QStringLiteral("unsatisfiedConstraints")),
+              "模组工具：方案带变更、禁用与未满足约束三份字段");
+
+        // 实例版本认不出来时直接拒，不去拉候选。
+        resolveEngine.cancelPending();
+    }
 
     // 严格模式：每次都确认。
     AgentModToolEngine strictEngine(&launcher, &modHost,

@@ -129,6 +129,8 @@ struct Pack {
     QString clientOverridesDir = QStringLiteral("client-overrides");
     /// 下载页已知的项目封面缓存键，按来源隔离。
     QString coverCacheId;
+    /// 包内与 instance.cfg 同级的 MultiMC / Prism 图标条目。
+    QString instanceIconEntry;
     /// 清单里点了名的文件总数（**不管下不下得成**）。确认框上那句"要下载的文件：N 个"
     /// 用它：CurseForge 的 N 条在这一步还只是号，但用户要知道的正是"这个包有多大"。
     int fileCount() const { return files.size() + pendingRefs.size(); }
@@ -200,6 +202,10 @@ struct ArchiveLayout {
  * 否则 Mac 上打的包永远判不出根前缀。
  */
 ArchiveLayout detectArchiveLayout(const QStringList &entries);
+
+/// 在 MultiMC / Prism 实例根目录中按 instance.cfg 的 iconKey 找图标条目。
+QString multiMCIconEntry(const QStringList &entries, const QString &rootPrefix,
+                         const QByteArray &instanceCfg);
 
 /// 条目表里有没有这个**相对路径前缀**（目录以 `/` 结尾也行）。大小写不敏感、
 /// `\` 当 `/`。给"空清单的包到底有没有 overrides/"这一问用。

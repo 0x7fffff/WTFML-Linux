@@ -461,14 +461,17 @@ void runDownloadFilterTests() {
         };
         api.requests.clear();
         modrinth.requests.clear();
-        modrinth.searchDelayMs = 1200;
+        modrinth.holdSearchReplies = true;
         versionCombo->setCurrentText(QStringLiteral("1.21.1"));
         pickFromCombo(sourceCombo, allIndex);
-        const bool early = pumpUntil([&] { return rowForSource(ResourceCatalog::Source::CurseForge) != nullptr; }, 10000);
+        const bool early = pumpUntil([&] {
+            return !modrinth.heldSearchReplies.isEmpty() && rowForSource(ResourceCatalog::Source::CurseForge);
+        }, 10000);
         auto *cfRow = rowForSource(ResourceCatalog::Source::CurseForge);
         check(early && !rowForSource(ResourceCatalog::Source::Modrinth),
               "ZI11 先返回的来源立即显示，另一个来源继续加载");
         if (cfRow) cfRow->setExpanded(true);
+        modrinth.releaseSearchReplies();
         check(pumpUntil([&] { return rowForSource(ResourceCatalog::Source::Modrinth) != nullptr; }, 10000),
               "ZI11 两个来源的结果都进入同一列表");
         auto *mrRow = rowForSource(ResourceCatalog::Source::Modrinth);
@@ -486,7 +489,6 @@ void runDownloadFilterTests() {
                   ui->getDownloadFilterTypeBox(key)->isHidden(),
               "ZI11 两站请求分别使用各自的版本与加载器键，隐藏站点专属分类");
 
-        modrinth.searchDelayMs = 0;
         api.searchStatus = 503;
         searchButton->click();
         check(pumpUntil([&] {
@@ -532,15 +534,20 @@ void runDownloadFilterTests() {
 
             for (const auto firstSource : ResourceCatalog::allSources()) {
                 const bool cfFirst = firstSource == ResourceCatalog::Source::CurseForge;
-                api.searchDelayMs = cfFirst ? 0 : 1000;
-                modrinth.searchDelayMs = cfFirst ? 1000 : 0;
+                auto &secondApi = cfFirst ? modrinth : api;
+                secondApi.holdSearchReplies = true;
                 search->click();
-                const bool firstArrived = pumpUntil([&] { return resultIds(results).size() >= 3; }, 5000);
+                const bool firstArrived = pumpUntil([&] {
+                    return !secondApi.heldSearchReplies.isEmpty() && resultIds(results).size() >= 3;
+                }, 10000);
                 check(firstArrived && resultIds(results) == (cfFirst ? cfOrder : mrOrder),
                       label + QStringLiteral(" 先返回的平台即时显示，按匹配档和下载量排序"),
-                      resultIds(results).join(u','));
+                      QStringLiteral("%1 先返回，暂存 %2 个响应，列表：%3")
+                          .arg(ResourceCatalog::sourceKey(firstSource))
+                          .arg(secondApi.heldSearchReplies.size()).arg(resultIds(results).join(u',')));
                 auto *firstRow = firstArrived ? results->topLevelItem(0) : nullptr;
                 if (firstRow) firstRow->setExpanded(true);
+                secondApi.releaseSearchReplies();
                 const bool bothArrived = pumpUntil([&] { return resultIds(results).size() == 6; }, 5000);
                 check(bothArrived && resultIds(results) == cfOrder + mrOrder,
                       label + QStringLiteral(" 两种回包顺序得到相同的六条结果"), resultIds(results).join(u','));

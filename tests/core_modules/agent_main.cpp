@@ -28,6 +28,7 @@ void runAgentLoopTests();
 void runAgentSkillsTests();
 void runAgentWorkspaceStoreTests();
 void runAgentTestLaunchTests();
+void runAgentPlayToolsTests();
 void runAgentRepairTests();
 void runAgentRepairCaseTests();
 void runAgentMarkdownTests();
@@ -38,6 +39,7 @@ void runAgentArtifactTests();
 void runAgentInstanceLockTests();
 void runAgentBackupLifecycleTests();
 void runAgentTaskLedgerTests();
+void runPlayAfterInstallTests();
 void runAgentToolTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
@@ -58,7 +60,10 @@ void runAgentModBisectTests();
 void runAgentAutoSafeTests();
 void runAgentExecutionControllerTests();
 void runAgentLoaderTransactionTests();
+void runAgentSessionLogTests();
 void runAgentPathLayoutTests();
+void runAgentReliabilityTests();
+void runAgentIntelligenceTests();
 
 
 // ---------------------------------------------------------------------------
@@ -220,6 +225,7 @@ int main(int argc, char **argv) {
     runAgentSkillsTests();
     runAgentWorkspaceStoreTests();
     runAgentTestLaunchTests();
+    runAgentPlayToolsTests();
     runAgentRepairTests();
     runAgentRepairCaseTests();
     runAgentMarkdownTests();
@@ -230,6 +236,7 @@ int main(int argc, char **argv) {
     runAgentInstanceLockTests();
     runAgentBackupLifecycleTests();
     runAgentTaskLedgerTests();
+    runPlayAfterInstallTests();
     runAgentToolTests();
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();
@@ -250,7 +257,10 @@ int main(int argc, char **argv) {
     runAgentAutoSafeTests();
     runAgentExecutionControllerTests();
     runAgentLoaderTransactionTests();
+    runAgentSessionLogTests();
     runAgentPathLayoutTests();
+    runAgentReliabilityTests();
+    runAgentIntelligenceTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;
