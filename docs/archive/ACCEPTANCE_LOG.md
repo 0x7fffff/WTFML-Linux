@@ -395,3 +395,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-01｜Prism / MultiMC 包按 iconKey 导入实例图标，启动前提示整合包内存下限｜`core-resources` 1099/1099、`core-launch` 396/396、`core-java` 280/280，GTNH 2.9.2 原包图标解码通过，本地 ATM10 配置读得 6000 MB｜原包验证中两条固定的旧 GTNH 启动配置断言与 2.9.2 样本不符。
 2026-12-01｜按包内声明或模组数计算整合包自动堆，内存紧张时支持低内存或推荐内存启动｜`core-java` 283/283、`core-launch` 400/400、`main-window`、`window-chrome` 通过，独立目录构建和隔离启动通过｜模拟系统可用 1536 MiB 时默认取消，两种按钮各确认一次后分别以 2048 MiB 和 8192 MiB 启动夹具。
 2026-12-01｜加载器安装前准备 Java，缺少运行时时可下载或手动选择｜`core-launch` 400/400、`core-instances` 1897/1897、`main-window` 通过；Y3 覆盖无本地版本清单时先取远端 Java 要求、取消后不开始安装，以及复用刚下载的 Java 继续安装｜安装页不再只报「Java 版本过低」；实例更新和整合包导入沿用同一条预检链路。
+
+2026-12-01｜整合包文件导入先读取 Java 要求并准备安装器运行时｜`main-window` 通过；首次导入时原版 json 尚未落盘，导入前先取远端 `javaVersion`，缺 Java 时沿用下载 / 手选 / 取消入口，再入队｜修复日志中 Forge 安装器连续报「无法启动安装器的 Java 进程」、Java 下载队列在安装开始后才补运行时的时序问题。

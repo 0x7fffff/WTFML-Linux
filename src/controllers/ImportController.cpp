@@ -669,7 +669,23 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
     }
 
     int requiredJavaMajor = 0;
-    const QJsonObject gameJson = m_owner->m_versionManager->getVersionJson(pack.gameVersion);
+    QJsonObject gameJson = m_owner->m_versionManager->getVersionJson(pack.gameVersion);
+    if (gameJson.isEmpty()) {
+        // 首次导入时原版还没落盘，缓存里也没有这份 json；先在安装前问一次远端，
+        // 否则 requiredJavaMajor 是 0，会把“随便哪份 Java”当成满足要求。
+        m_owner->enterSyncWait(tr("正在读取 Minecraft %1 的 Java 要求…").arg(pack.gameVersion));
+        QEventLoop loop;
+        QTimer::singleShot(70000, &loop, &QEventLoop::quit);
+        bool completed = false;
+        m_owner->m_versionManager->inspectVersionDetails(
+            pack.gameVersion, &loop, [&](const QJsonObject &json) {
+                gameJson = json;
+                completed = true;
+                loop.quit();
+            });
+        if (!completed) loop.exec();
+        m_owner->leaveSyncWait();
+    }
     if (!gameJson.isEmpty()) {
         requiredJavaMajor = gameJson["javaVersion"].toObject()["majorVersion"].toInt();
     }
@@ -1118,10 +1134,20 @@ void ImportController::confirmLocalImport(PreparedModpack &prepared, const QStri
 
     // 交互（加载器检查、换地址、重名、挑安装器 Java）全在入队之前做完。
     QString installerJava;
+    bool javaCancelled = false;
+    QString javaReason;
+    if (!resolveInstallerJavaForPack(pack, true, &installerJava, &javaCancelled, &javaReason)) {
+        if (javaCancelled) {
+            m_owner->appendLog(tr("已取消导入 %1。").arg(pack.name));
+        } else {
+            m_owner->appendLog(tr("无法准备安装此整合包所需的 Java：%1").arg(javaReason));
+        }
+        return;
+    }
     bool resuming = false;
     ModpackImport::Pack queuedPack = pack;
-    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, QString(), &installerJava,
-                                      &resuming)) {
+    if (!prepareResolvedModpackImport(&queuedPack, name, prepared.manifestFingerprint, installerJava,
+                                      &installerJava, &resuming)) {
         return;
     }
     // 排进共享下载器队列（#355）。临时内包排到它时才交给 `m_tempArchives`：那张表在
