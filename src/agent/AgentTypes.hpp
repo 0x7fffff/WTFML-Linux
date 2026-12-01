@@ -181,6 +181,8 @@ struct Usage {
 struct RequestUsage {
     QString requestId;
     QString model;
+    /// `chat`（普通对话）或 `compaction`（摘要压缩请求）。
+    QString purpose = QStringLiteral("chat");
     QString systemPromptHash;
     QString toolsSchemaHash;
     QString toolsOrderHash;
@@ -232,6 +234,8 @@ struct ModelRequest {
     /// 这个配置上的端点已知拒绝 `stream_options`（见 `AgentProviderProfile`）：
     /// 有它就不再发这个选项，省掉每次启动撞一次 400。
     bool streamUsageUnsupported = false;
+    /// 请求用途：`chat`（默认）或 `compaction`。用量记录按它标注。
+    QString purpose = QStringLiteral("chat");
 };
 
 struct ModelReply {

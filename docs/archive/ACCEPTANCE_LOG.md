@@ -398,3 +398,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-12-01｜整合包文件导入先读取 Java 要求并准备安装器运行时｜`main-window` 通过；首次导入时原版 json 尚未落盘，导入前先取远端 `javaVersion`，缺 Java 时沿用下载 / 手选 / 取消入口，再入队｜修复日志中 Forge 安装器连续报「无法启动安装器的 Java 进程」、Java 下载队列在安装开始后才补运行时的时序问题。
 2026-12-01｜#207 R14 记录智能体逐请求用量｜`core-agent`、`agent-window` 2/2 通过。回环夹具验证明确拒绝流式选项后仅降级一次、同配置后续省略该选项、各家缓存计数解析、失败取消分别记账；窗口测试验证记录与累计落入所属会话｜合入独立工作树改动时需刷新文件时间戳，避免增量编译复用旧适配器。真实缓存命中率由 R16 随 #208 评测验收。
+
+2026-12-01｜#207 R15：上下文改为摘要压缩（替代分段裁剪与省略说明），加长会话提醒与压缩说明行｜`core-agent` 2179+（新增压缩状态 JSON、压缩请求内容、覆盖点、投影不变式、两次工具调用之间压缩后继续本轮、端点超长重试、用量 `purpose=compaction`）、`ui-agent` 163/163、`main-window-agent` 188/188 通过；离屏样张 `build/shots/{dark,emerald}/` 的 `long-conversation` 与空会话各一张；`check-i18n` / `check-agent-release` / `check-test-modules` / `check-doc-links` / `check-repo-layout` PASS｜真实缓存命中率仍等 #208 固定场景；离屏样张要先收 `DeferredDelete`，否则旧消息行会叠在新行上。
