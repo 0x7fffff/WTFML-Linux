@@ -244,7 +244,7 @@ agent/
 
 ### 8.1 状态机
 
-`Idle → Preparing → Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
+`Idle → Preparing →（需要压缩时 Compacting → Preparing）→ Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
 
 ### 8.2 一轮的步骤
 
