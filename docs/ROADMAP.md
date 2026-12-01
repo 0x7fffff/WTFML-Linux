@@ -37,7 +37,7 @@
 
 ## 4. 智能体（Agent）
 
-后续改造方案在讨论中，定稿后替换本节。
+后续改造分两条线：[#207](https://github.com/wtfml/WTFML/issues/207)（A 线：真实模型评测集、崩溃知识、Token 与缓存、按需安装资源）与 [#208](https://github.com/wtfml/WTFML/issues/208)（B 线：拆大文件、合并状态、单一对话入口、审批简化）。下文 R14–R22 并入 A 线；两条线认领后替换本节。
 
 现行行为、工具上限与待人工验证清单见 [AGENT](features/AGENT.md)，安全边界见 [SECURITY_BOUNDARIES](features/SECURITY_BOUNDARIES.md)。Stage 5 已完成，交付与代码位置见 [AGENT_AUTONOMY](dev/AGENT_AUTONOMY.md)。
 
