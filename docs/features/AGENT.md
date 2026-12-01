@@ -702,6 +702,13 @@ pwsh tools/check-agent-release.ps1                             # 发布检查
 
 限制：A1–A10 需要真机与真实账号/服务，记录写进 [ACCEPTANCE_LOG](../archive/ACCEPTANCE_LOG.md)（一行：日期｜做了什么｜结论｜意外发现）。
 
+### 13.4 开发与验收口径
+
+- 一次一个条目，一提交一件事，测试通过再进下一条；遇到架构限制先写清原因与影响，不靠提示词绕过程序缺陷。
+- 工具返回 `Ok` 不等于游戏已修好；求解器给出方案不等于已执行；执行成功不等于已验证。三者分开报。
+- 不靠猜版本号、猜路径、猜下载地址完成修复；缺证据就回 `missing_required_context`。
+- 缓存结论必须有请求级 `usage` 与前缀 diff 两组数据支撑，否则只记「未确认」。
+
 ## 14. 现状、未覆盖与剩余计划
 
 已实现：聊天底座、文件工具、启动器工具、工作流、stdio MCP、联网与固定诊断命令、模式与证据、提示词资源化（Prompt V2）、隔离测试启动、修复事务、崩溃快照与日志检索、模组兼容与文件修复、依赖感知二分、Auto-safe 事务授权、启动游戏模式与 HUD 入口、发布检查脚本。核心计数与最近一次自动化结果见 [TEST_RUN_HISTORY](../archive/TEST_RUN_HISTORY.md)，Stage 5 的交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
