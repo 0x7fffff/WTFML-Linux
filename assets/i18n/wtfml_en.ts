@@ -709,6 +709,14 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentController</name>
         <message>
+            <source>正在压缩上下文…</source>
+            <translation>Compacting the conversation…</translation>
+        </message>
+        <message>
+            <source>早先的对话已压缩为摘要。</source>
+            <translation>Earlier messages were compacted into a summary.</translation>
+        </message>
+        <message>
             <source>默认模型服务</source>
             <translation>Default model service</translation>
         </message>
@@ -2444,6 +2452,10 @@ Location: %4
             <translation>No usable user message to resend.</translation>
         </message>
         <message>
+            <source>上下文已超出模型上限，请新建会话。</source>
+            <translation>The context exceeds the model's limit. Start a new chat.</translation>
+        </message>
+        <message>
             <source>上下文预算不足以容纳当前消息。</source>
             <translation>Context budget isn't enough for the current message.</translation>
         </message>
@@ -3024,6 +3036,18 @@ Location: %4
             <translation>Mod dependency graph</translation>
         </message>
         <message>
+            <source>模组兼容性问题</source>
+            <translation>Mod compatibility issues</translation>
+        </message>
+        <message>
+            <source>兼容性问题：本页 %1 条，共 %2 条</source>
+            <translation>Compatibility issues: %1 of %2</translation>
+        </message>
+        <message>
+            <source>问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。</source>
+            <translation>The issue list is stale or missing. Run mods.analyzeCompatibility again.</translation>
+        </message>
+        <message>
             <source>查询模组版本</source>
             <translation>List mod versions</translation>
         </message>
@@ -3266,6 +3290,20 @@ Location: %4
     </context>
     <context>
         <name>AgentPage</name>
+        <message>
+            <source>新建会话</source>
+            <translation>New chat</translation>
+        </message>
+        <message>
+            <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
+            <translation>This chat is getting long and may affect the model’s judgement. Starting a new chat is recommended; start a separate chat for each separate question.</translation>
+        </message>
+        <message>
+            <source>可查看关联实例的文件；写入文件前会先征得确认。
+不同的问题请分别新建会话。</source>
+            <translation>Files of the linked instance can be viewed; writes are confirmed first.
+Start a separate chat for each separate question.</translation>
+        </message>
         <message>
             <source>显示更早的 %1 条消息</source>
             <translation>Show %1 earlier messages</translation>
@@ -22947,6 +22985,10 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。</source>
             <translation>Model service returned a redirect (HTTP %1); redirects aren't followed.</translation>
+        </message>
+        <message>
+            <source>输入超出模型上下文上限。</source>
+            <translation>The input exceeds the model's context limit.</translation>
         </message>
         <message>
             <source>模型服务返回 HTTP %1。</source>

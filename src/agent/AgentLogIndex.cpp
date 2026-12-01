@@ -35,6 +35,7 @@ struct CacheEntry {
     qint64 size = -1;
     qint64 modifiedMs = 0;
     QVector<qint64> offsets;   ///< 每行起始字节
+    bool complete = true;
     quint64 lastUsed = 0;
 };
 
@@ -88,10 +89,13 @@ bool buildIndex(const QString &path, const QFileInfo &info, CacheEntry *entry, Q
         if (entry->offsets.size() > kMaxIndexLines) break;
         if (position > kMaxIndexBytes) break;
     }
-    // 文件以换行结尾时最后一个偏移是空行起点，不算一行。
-    if (entry->offsets.size() > 1 && entry->offsets.constLast() >= info.size()) {
-        entry->offsets.removeLast();
+    // 丢掉文件末尾的偏移，空文件也计为零行。
+    if (entry->offsets.constLast() >= info.size()) entry->offsets.removeLast();
+    if (file.error() != QFileDevice::NoError) {
+        if (problem != nullptr) *problem = tr("日志读不动。");
+        return false;
     }
+    entry->complete = position >= info.size() && entry->offsets.size() <= kMaxIndexLines;
     entry->size = info.size();
     entry->modifiedMs = info.lastModified().toMSecsSinceEpoch();
     entry->lastUsed = ++clockValue();
@@ -309,11 +313,12 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
         return false;
     }
     const int count = qBound(1, lineCount, kMaxLines);
-    const int charBudget = qBound(1000, maxChars, kMaxChars);
+    const int charBudget = qBound(1, maxChars, kMaxChars);
     CacheEntry entry;
     if (!ensureIndex(path, &entry, problem)) return false;
     const int total = entry.offsets.size();
     range->totalLines = total;
+    range->indexComplete = entry.complete;
     if (startLine > total) {
         range->truncated = true;
         return true;
@@ -323,40 +328,72 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
         if (problem != nullptr) *problem = tr("日志读不动。");
         return false;
     }
-    const qint64 start = entry.offsets.at(startLine - 1);
-    const int lastIndex = qMin(startLine + count - 1, total);
-    const qint64 end = lastIndex < total ? entry.offsets.at(lastIndex) : file.size();
-    if (lastIndex < startLine + count - 1) range->truncated = true;
-    if (!file.seek(start)) {
-        if (problem != nullptr) *problem = tr("日志定位失败。");
-        return false;
-    }
-    // 一行最多 4 字节/字符（UTF-8 上界），多读 4 KB 兜住最后一行。
-    QByteArray buffer = file.read(qMin<qint64>(end - start, qint64(charBudget) * 4 + 4096));
-    int index = 0;
+    const int lastRequestedLine = startLine + count - 1;
+    const int lastLine = qMin(lastRequestedLine, total);
+    range->truncated = lastLine < lastRequestedLine;
     int chars = 0;
-    while (range->lines.size() < count) {
-        const int newline = buffer.indexOf('\n', index);
-        if (newline < 0) break;
-        const QString text = lineText(buffer.mid(index, newline - index));
-        index = newline + 1;
-        chars += text.size();
-        if (chars > charBudget) {
+    for (int line = startLine; line <= lastLine; ++line) {
+        const qint64 offset = entry.offsets.at(line - 1);
+        // 读到长行前缀后，用索引跳过该行剩余字节。
+        if (file.pos() != offset && !file.seek(offset)) {
+            if (problem != nullptr) *problem = tr("日志定位失败。");
+            return false;
+        }
+        const int remaining = charBudget - chars;
+        // 多读一个字符判断是否超预算，再给 CRLF 留空间。
+        const qint64 maxBytes = (qMin(remaining, kMaxStoredLineChars) + 1) * 4 + 3;
+        QByteArray raw = file.readLine(maxBytes);
+        if (raw.isEmpty()) {
+            if (file.error() != QFileDevice::NoError) {
+                if (problem != nullptr) *problem = tr("日志读不动。");
+                return false;
+            }
             range->truncated = true;
             break;
         }
-        range->lines.append(Line{startLine + int(range->lines.size()), text});
-    }
-    if (index < buffer.size() && range->lines.size() < count && !range->truncated) {
-        const QString text = lineText(buffer.mid(index));
-        if (chars + text.size() > charBudget) {
+        const bool hadNewline = raw.endsWith('\n');
+        if (hadNewline) raw.chop(1);
+        if (raw.endsWith('\r')) raw.chop(1);
+        const QString fullText = QString::fromUtf8(raw);
+        const bool exceededStored =
+            (!hadNewline && !file.atEnd()) || fullText.size() > kMaxStoredLineChars;
+        QString text = fullText.size() > kMaxStoredLineChars
+                           ? fullText.left(kMaxStoredLineChars)
+                           : fullText;
+        bool budgetTruncated = false;
+        if (text.size() > remaining) {
             range->truncated = true;
-        } else {
-            range->lines.append(Line{startLine + int(range->lines.size()), text});
+            // 后续行留给下一页；当前这一行只返回预算内的前缀。
+            if (!range->lines.isEmpty()) break;
+            // 预算连一个字符都放不下（或首字符是代理对的一半）：不返回空行，
+            // 让续页从本行重新开始 —— 否则这一行会被永远跳过。
+            if (remaining <= 0) {
+                range->truncatedLine = true;
+                break;
+            }
+            int length = remaining;
+            if (length < text.size() && text.at(length - 1).isHighSurrogate()) --length;
+            if (length <= 0) {
+                range->truncatedLine = true;
+                break;
+            }
+            text.truncate(length);
+            range->truncatedLine = true;
+            budgetTruncated = true;
+        } else if (exceededStored) {
+            range->truncated = true;
+            range->truncatedLine = true;
         }
+        chars += text.size();
+        range->lines.append(Line{line, text});
+        if (budgetTruncated) break;
     }
     range->firstLine = startLine;
     range->lastLine = range->lines.isEmpty() ? startLine - 1 : range->lines.constLast().number;
+    // 续页起点：已返回至少一行（含首行被截断的情况）时前进到下一行，避免超长行原地打转；
+    // 仅当预算放不下任何字符（如 maxChars=1 遇代理对）时才停在本行。
+    const int resume = range->lines.isEmpty() ? startLine : range->lastLine + 1;
+    range->nextStartLine = resume <= total ? resume : 0;
     return true;
 }
 

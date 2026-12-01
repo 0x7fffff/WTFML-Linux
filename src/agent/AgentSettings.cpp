@@ -31,6 +31,7 @@ QJsonObject AgentProviderProfile::toJson() const {
         {QStringLiteral("sendTemperature"), sendTemperature},
         {QStringLiteral("sendToolChoice"), sendToolChoice},
         {QStringLiteral("localHttpAllowed"), localHttpAllowed},
+        {QStringLiteral("streamUsageUnsupported"), streamUsageUnsupported},
         {QStringLiteral("egressAcknowledged"), egressAcknowledged},
         {QStringLiteral("egressPolicyVersion"), egressPolicyVersion},
         {QStringLiteral("storageBackend"), storageBackend},
@@ -61,6 +62,8 @@ AgentProviderProfile AgentProviderProfile::fromJson(const QJsonObject &object) {
     profile.sendTemperature = object.value(QStringLiteral("sendTemperature")).toBool(true);
     profile.sendToolChoice = object.value(QStringLiteral("sendToolChoice")).toBool(true);
     profile.localHttpAllowed = object.value(QStringLiteral("localHttpAllowed")).toBool(false);
+    profile.streamUsageUnsupported =
+        object.value(QStringLiteral("streamUsageUnsupported")).toBool(false);
     profile.egressAcknowledged = object.value(QStringLiteral("egressAcknowledged")).toBool(false);
     profile.egressPolicyVersion = object.value(QStringLiteral("egressPolicyVersion")).toInt(0);
     profile.storageBackend =

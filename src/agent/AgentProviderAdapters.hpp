@@ -16,6 +16,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace AgentProviderAdapters {
 
@@ -34,8 +35,20 @@ QByteArray authHeaderValue(const AgentProviderProfile &profile, const QString &a
 QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent::Message> &messages,
                          const QString &systemPrompt);
 
-/// 完整的请求体（含 stream / max_tokens / temperature / tools / tool_choice）。
+/// 完整的请求体。流式请求默认通过 stream_options.include_usage 请求用量。
 QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent::Message> &messages,
                          const QString &systemPrompt, const QJsonArray &tools = {});
+
+struct PrefixSnapshot {
+    QJsonObject hashes;
+    QStringList messageHashes;
+    qsizetype historyCount = 0;
+};
+
+/// 从实际发送的 JSON 摘取区块哈希，保留消息与工具的顺序。
+PrefixSnapshot snapshotPrefix(const QJsonObject &payload, qsizetype commonPromptLength,
+                              bool hasSystemPrompt);
+/// 识别旧前缀中的首处差异，尾部追加不报差异。
+QJsonObject comparePrefix(const PrefixSnapshot &before, const PrefixSnapshot &after);
 
 }  // namespace AgentProviderAdapters

@@ -225,6 +225,7 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 | 账号入口回主页右上（圆头像 + 名字 + 小状态胶囊，淡底无描边）、删导航轨账号格、去零实例英文副题 | ui_check 3260/3260（新增：胶囊在主页右栏、轨上无账号格、高 44、未登录写「登录」、1280×800 / 900×620 下整颗在窗里且不压拖动条不挤标题、四套预设下名字在花背景上 ≥ 4.5:1、弹层从胶囊下 8 弹出右对齐）；mw_check 2787/2787（新增：离线 Alex 胶囊写「离线」、切到 Carol 写「微软账号」、全删账号后写「登录」且弹层「未登录」）；ui-refresh 128、theme 109、window-chrome 62、main-window-agent、toolbox-polish、toolbox-layout、install-layout 全过；离屏样张 24 张（已登录 / 弹层开 / 未登录 / 未登录弹层开 × 暗 · 青瓷 · 海蓝 × 两档）+ 零实例 4 张 | 设计验收程序的 `--root` 必须是**不存在**的目录（存在就直接退 2）；海蓝 / 青瓷在亮天空上那层浅色淡底几乎看不出（深字压浅底，对比度本来就够），暗色主题上底才明显；退出登录后弹层仍列着留在列表里的账号（只有一个账号都没有时才是「未登录」+「登录」），这是现有弹层行为，没动 |
 | 工具箱信标 / 彩色文本 / 旗帜三页重排为左右两栏（最小窗口不出纵向滚动条） | toolbox-layout 466 条（新增三页 900×620 无纵向滚动范围；窄宽检查附最小宽数字）、quick 套件 16/16、wtfml.ui、main-window 全过；离屏样张 12 张（三页 × 暗 · 青瓷 × 两档）| 彩色文本并排的最小宽约 690，翻成上下叠放的阈值设为 720；旗帜结果的步骤框在 6 层时仍会在框内滚动（框内限高，页面不滚）；光柱逐层文字改由清单色点表达，说明里只留汇总，复制仍拿整份 |
 | 主页风景 ↔ 其他页磨砂：风景层约 250ms 淡出 / 淡入（导航轨不动），换页幕布在淡变期间每拍重拍底板 | window-chrome 92/0（新增：主页→设置中途 0<α<1 且单调变小、终值恰为 0；设置→主页单调变大、终值恰为 1；淡完撤掉「正在淡」窗口标记；动效关着换页当下直接 0 / 1）、ui_check 3260/3260、main-window 2787/2787、main-window-agent 36/0、ui-refresh 128、theme 109、install-layout 80、toolbox-polish 55、toolbox-layout 466；离屏样张 40 张（暗 / 翡翠 / 海蓝 / 跟随系统 × 900×620、1280×800 × 主页→出主页中途→设置→回主页中途→主页），中途帧平均色都落在两端之间 | 首轮 window-chrome 失败：该用例前面把主窗口隐藏再显示过，摆在屏外的窗口重显后 Windows 不送 WM_PAINT，Backdrop 按「还没上屏」直接跳终值（这是给启动 / 从托盘回来留的）；用例里先画一帧再量。亚克力 / 云母真机上的中途帧（风景半透盖在 DWM 材质上）离屏拍不到 |
+
 2026-11-13｜打磨 B/C/D：实例设置页眉去掉重复小标题、一级页标题统一落点（设置/工具箱窄栏改贴左）、主按钮左右内边距 20 且最小宽 88｜相关套件 ui/ui-refresh/theme/toolbox-layout/install-layout/toolbox-polish/main-window 全过，src 零告警｜智能体页无页标题，未纳入对齐
 2026-11-13｜整页开合（账号与外观、实例设置等）并入换页过渡：覆盖层铺底带上正在淡的主页风景、开页 / 返回都走 pageAppear；导航轨从整页切走不再硬切；整页上弹提示时风景不回来、不透出主页，半路的幕布先收到终点｜真机 1280×800 录帧：修前开页一帧内硬切成磨砂、弹「登录失败」时主页整块透上来，修后开页 / 返回约 250ms 渐变 + 内容淡入上抬，与导航轨一致；window-chrome 100/0（新增 6b 整页过渡段）、ui、ui-refresh、main-window、core-accounts 全过，src 零告警｜首轮 6b 用 255 比提示底的不透明度失败：用例里背板是亚克力 / 云母档，底本来就半透，改为和同一页没弹提示时比
 2026-11-13｜账号与外观页「正版 / 离线」改成页签、只露所选那种入口；没配应用 ID 时正版页签事先摆说明、开页落在「离线」；AuthManager 两句报错改成玩家话｜核实点主页「登录」只进账号页、不拉起微软登录（报错来自页内「登录新账号…」）；ui（含新页签断言）、main-window、core-accounts 全过；离屏样张暗 / 翡翠 × 1280×800 / 900×620 × 两页签 8 张 + 总览｜1280 三栏下左栏只有约 160px，说明折成四行；左栏宽和离线名字框宽同一处，归步骤 95 一起定
@@ -241,6 +242,7 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-13｜步骤 107 自造弹层统一无边框半透明（第三轮反馈第 4 条：智能体页实例下拉圆角面外套直角黑框）：根因是 `PopMenu` 只有 `Qt::Popup` + 半透明、没有无边框，Windows 不建分层窗口；建窗收成 `Popups::preparePopup()`（无边框 + 半透明 + 有 HWND 时挂瞬态亚克力，`glassify()` 并入），PopMenu、tooltip、下拉弹层容器、QMenu、补全列表（新接手）、底栏面板、文件夹 / 分组齿轮菜单、实例设置浮层、任务中心浮层态、实例页文件夹浮层都走它；底栏面板、任务中心浮层态、文件夹浮层从不透明面板色 / 卡片色 / 方角改成 `paintSurface()` 磨砂面；版本列表行尾按钮提示从系统 `QToolTip` 改走自绘；删掉 `Theme.cpp` 里与 MenuGlass 重复的菜单 Polish｜popups、popups-scale、ui-agent、ui、main-window-agent、theme、window-chrome、test-modules 全过，quick 16/16，0 告警；新增 `PopupWindowGuard`（ui_check 每块顶层浮层上屏即验）与 popups ⑦、ui-agent 实例下拉两条显式断言；样张 `ui_check_review_shots --popups`，三主题 × 1280/900 共 48 组（含补全列表）｜守卫首跑就抓到 QMenu 漏网：Qt6 的 `QMenu::popup()` 在 Polish 前已建平台窗口，按「HWND 在不在」判会跳过无边框，改按「是否已显示」判；任务中心浮层态现无调用方（两处都是嵌入态）；离屏样张拍不到分层窗口与 DWM，黑框本身只能靠守卫和真机看
 2026-11-13｜步骤 107 后续：实例页文件夹浮层列表的选中 / 悬停改成内缩圆角块（只这张列表换代理 `FolderRowDelegate`，`styleSidebarList()` 共用部分不动，下载页分类列表不受影响；悬停按行控件 `underMouse()` 认）；列表高度按行数定、最多 5 行再多滚动，去掉最小三行高与吃剩余高度的伸缩，浮层跟着内容收；「添加文件夹…」由描边按钮改成浮层动作行（objectName / 文字不变）。样张夹具里补全列表的临时输入框挪到「运行时」小标题那行空档。`MwFolderSwitchingChecks` 的 P2 行高 / 齿轮贴行尾两条原先量的是从没打开过的浮层里未排版的行（改前即失败），改为先点胶囊打开再量。wtfml.ui / ui-refresh / install-layout / popups / main-window / theme / test-modules 全过，零告警；r107 六组样张重拍。
 2026-11-13｜步骤 108 r104 真机自审打回小改：发送钮禁用态在冰川碧湖下看不见（圆钮自己的样式表盖掉了主按钮控件级样式，禁用落到近白全局底、白箭头淡成近白）——圆钮禁用改中性按下淡底 + 禁用字色箭头，三套配色都看得出是颗按钮且是灰的；会话自动标题超长改 23 字 +「…」、不劈英文单词；发送失败只在消息行出一次（turn 结束不再另弹居中提示条，消息无 id 时兜底）；API 设置「生成」组四个数字框按 8 位同宽（`InputSizing::shortValue` 数字框传字符数即钉宽，输入宽度检查认登记值）；认证方式「不认证」时 API Key 一行提示「用不到 API Key，留空即可」；判断项：右键非当前会话后选中放回当前会话、空会话切走即丢、⋯ 菜单加密说明与行字左缘对齐、面包屑「返回 / 标题」两侧间距对称 8；次级按钮内边距没动（只加中性档破坏「换 kind 几何不变」，全档加宽撑破工具箱窄宽重排）。样张 `.tongxi/shots/r108/`（`ui_check_review_shots --agent-polish`）｜ui-agent、main-window-agent、ui、theme、popups、popups-scale、main-window、input-widths、core-agent、window-chrome、toolbox-polish、toolbox-layout、ui-refresh、ui-daily-quote、test-modules 全过，0 告警｜右键 / 悬停没用真鼠标走过；离屏拍不到真机字体渲染。
+
 2026-11-14｜步骤 109：验收模式补隔离智能体数据目录（`--acceptance-profile` 除 settings / game 外再建 `<目录>/agent`、设 `wtfml.testAgentDataDir`，`startup-<pid>.json` 多记一条 `agentDataDir`）；空「新对话」切走没丢的根因是判断标题写成 `QLatin1String("新对话")`（UTF-8 字节按 Latin-1 解，跟盘上读回的标题永不相等），「+」复用空会话那条判断同一个病，两处一起改走新加的 `AgentSessionTitle::isDefault()`｜core-agent、ui-agent、main-window-agent、test-modules 全过（mw_check_agent 59/59，其中新增 23 条：空会话切走从盘上和列表里没了、改过名 / 有消息的不丢、「+」复用现成空会话）；`tools/dev-run.ps1 -AcceptanceProfile -CloseAfterSeconds 10` 起停一趟，`<临时目录>/agent` 建出 sessions/artifacts/backups/logs/mcp/.recovery，`startup-<pid>.json` 的 `agentDataDir` 指到沙盒，真实 `%LOCALAPPDATA%\WTFML\WTFML\WTFML\agent` 与它下面 `sessions` 的修改时间未变｜真实那个 agent 目录下没有会话文件（只有空的 `.recovery`），主脑提到的 3 条会话不在本机这一份里；API Key 仍写 Windows 凭据管理器，不在验收隔离内
 2026-11-14｜步骤 110 生成中「停止」钮没圆底（主脑冰川碧湖真机复看：钮处像素与输入岛底同为 239,245,247，只剩 10px 深色空心小框）：根因是 `markIconButton` 那条全局规则把图标钮底刷透明，圆钮自己的样式表只补了禁用底；`markRoundButton` 给中性圆钮补常态 / 悬停 / 按下三档底（fillPress 即字色 9% 透明度，悬停 ×1.7、按下 ×2.4，深浅主题同一套取法；常态与禁用发送钮同底），停止图标改实心 10px 圆角方块（字色），发送钮不动（r108 / r110 三配色放大样张逐像素一致）｜ui-agent（新增：生成中停止钮圆内 / 钮外取色必须不同，退回旧代码时此条失败）、main-window-agent、ui、theme、popups、test-modules 全过，0 告警；样张 `.tongxi/shots/r110/`（`ui_check_review_shots --agent-polish` 新增 streaming 与停止钮常态 / 悬停 / 按下放大）｜离屏悬停要喂 HoverEnter + MouseMove 才生效，只挂 WA_UnderMouse 不够；真机鼠标悬停没走过。
 2026-11-14｜步骤 110 补：发送钮（Primary 圆钮）可用时悬停 / 按下各一档：圆钮控件级样式表盖掉了 `markButton(Primary)` 挂的悬停 / 按下，把全局主按钮那两档取色抽成 `Theme::primaryHoverFill()` / `primaryPressedFill()`（预设色走 primaryHover / primaryPressed，自定主题色按亮暗 lighter / darker），`kindButtonStyleSheet` 与圆钮共用；常态底和同色边仍走应用级规则不碰｜常态 / 禁用放大样张与 r108 三配色逐像素一致；ui-agent 新增「发送钮悬停色 ≠ 常态色」（退回上一提交时此条失败）；ui-agent、main-window-agent、ui、theme、popups、test-modules 全过，0 告警；样张 `.tongxi/shots/r110/` 新增 send-hover-zoom / send-pressed-zoom｜真机鼠标悬停没走过。
@@ -248,18 +250,25 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-14｜步骤 128 小改 B：五笔卡界面线程的活挪后台（版本清单回来时的实例扫盘走 QtConcurrent + 代数/取消/析构守卫、安装页预设弹框改走 CatalogLoader 异步快照、截图缩略图后台解码并按路径+mtime 缓存、Glass::enabled 四档判据缓存、主题背景图按路径+mtime 缓存解码）｜Release 产品 exe + --acceptance-profile 夹具（20/200 实例、40 预设、24 张 1920×1080 截图、4K 背景图）量到界面线程阻塞：实例刷新 5 / 31–34 ms → 0 ms（收尾 3 / 17 ms 排到下一轮）、预设弹框 25–26 → 0 ms（后台 20–21 ms）、24 张缩略图 274–280 → 0 ms（后台 40–45 ms）、enabled()×2000 70–78 → 0 ms、同图解码×5 164–210 → 34–38 ms；verify_instances 的 K128 两段与 ui_check_theme 新增四项、check-test-modules PASS｜主题背景图那四笔原来各解一遍（同一张图 5 次 164–210 ms），Glass 那 64 ms 的栈来自每次重绘都读注册表 + SystemParametersInfo；截图缩略图原有实现在「头里写得荒唐」的图上仍会整张解码，顺手改成直接跳过
 2026-11-14｜步骤 129：`tools/perf-startup.ps1` 不再换用户注册表，改每次用 `--acceptance-profile <报告目录>/profile` 起 exe（设置 / 游戏夹具 / 智能体数据都在这一份里，跑完整个删掉；脚本里的 reg export / delete / import 与 restore.ps1 全删），探针加首帧守卫（Release 探针，阈值 50 ms，`waitMs` 不算首帧，允许名单 `tools/perf-firstframe-allowlist.txt` 7 条、全部来自加载盘点草案，只许删不许加）；顺手修预设弹框探针步骤（128 改成后台快照后，原来的 50 / 400 ms 定时器早于弹框上屏，覆盖层留着把账号弹框挡掉）｜20 实例 + 60 模组夹具实跑一趟（`build/perf-firstframe-final7`）：65 个表面，7 个超过 50 ms（nav:toolbox 160.8、instance:open-settings 252.3、instance:page:mod 72、instance:page:mod-second 66.2、instance:close 168.5、instance:open-settings-again 235.7、instance:close-again 108.8）都在名单里，其余表面最大 40.4 ms，守卫通过；同机 97% 负载下重跑一次，shader / config / save / screenshots-second / account:open 涨到 50–70 ms 判失败，守卫按负载会红、要在空闲机器上跑；`grep HKCU\Software\WTFML tools/perf-startup.ps1` 无结果；脚本语法解析与 check-test-modules PASS｜预设弹框现在首帧 31.4 ms（后台快照到位后上屏）；account:open 37 ms 恢复可测
 2026-11-14｜步骤 138（130a）：实例设置按页懒建（堆叠页每格先占空位、只建概览与「备份与操作」，其余页第一次切过去才建；导航/勾选表/文件目录表都不靠"先把页建出来"；灌值跟着页走，服务器列表、迁移计划、诊断正文这些先存后摆）+ 收页不再换父容器（`OverlayHost::releaseContent()` 对声明了 `wtfmlOverlayDisposesOnClose` 的页只 hide，删除仍由主人 `pageClosed()` 里 `deleteLater()`）+ 「日志/截图/Replay/崩溃/结构」那几页列表开 `setUniformItemSizes(true)`｜探针构建（Release + WTFML_PERF_PROBE，4 实例夹具、首份 60 模组）改前/改后同一夹具背靠背各一趟：`instance:open-settings` 212.1 → 88.9 ms、`-again` 202.4 → 79.5、`instance:close` 131.4 → 10.7、`close-again` 92.1 → 9.3、`page:launch` 16.1 → 26.1（现在含建页）、`page:logs` 15.1 → 14.4、`page:mod-second` 47.5 → 47.5；允许名单删掉 `instance:close` / `instance:close-again` / `instance:page:mod-second` 三条（只删没加）；ctest `wtfml.lifecycle` / `wtfml.input-widths` / `wtfml.fold-motion` / `wtfml.instance-upgrade` 全过，`wtfml.ui` 只剩一条**改前就在红**的断言（HEAD 上先 stash 掉本步骤改动复跑确认：U0h「灰着的那一行配了一句为什么」的 tooltip 为空）；check-doc-links / check-repo-layout PASS｜打开那一下仍有 89 ms，其中 ctor 10 + 覆盖层挂载 42–49（换父容器 + 首帧）+ 控制器接线；`instance:page:mod` 56 ms 属 139（文件页模型/代理）没动；探针两趟都在 `install:*` 被 100 s 硬收尾截断（机器上另有成员在编译，负载 60%），正式判定要空闲时重跑
+
 2026-11-15｜UI 问题 B（#4 #12 #15 #19 #23 五条）：内存自动档的圆圈落到虚条头上（`JavaSettingsController` 把条设到自动值，`MemorySlider` 自动档按虚条头画把手）；没焦点的数字框 / 下拉框 / 滑条把滚轮转给外层滚动区（新增 `ui/WheelForward.hpp`，`WheelGuard` 与 `WheelSafeComboBox` 共用）；内层换页时收掉外层还在跑的那块幕布（`Animations.cpp`，首次进设置切标签不再闪上一页）；坐标换算补回「粘贴命令」按钮（bfeca25 删掉的那条路，粘上 F3+C 那一行即认即换算，结果仍可一键复制成 `/tp`）；下拉弹层宽度按最长一项撑开（`Popups.cpp`，任务中心「全部任务」不再切字）｜ui_check 3173/3173、ui_check_popups 46 PASS 0 FAIL（新增「弹层宽度 ≥ 最宽一项 + 12px」，量到 60 → 98）、mw_check 2836/2836、mw_check_tool_features 全 PASS（新增粘贴 / 复制两条）、check-doc-links / check-repo-layout PASS；样张 `.tongxi/shots/ui-issues/b-*.png`｜#12 / #15 是过程性画面，截图只能给页面参考（#4 那张是手动档，自动档由「两种 value 画出来必须一模一样」的断言守着）；没起真 exe，出图走离屏走查工具 `ui_check_review_shots`，未碰 HKCU\Software\WTFML
 2026-11-15｜UI 问题 A 六条删改（#3 左上角固定商标 WTFML、删「主页标题」与它的读写；#11 启动页「窗口大小」加「恢复默认」854×480；#14 删「版本名格式」四个开关、显示名按出厂那一档固定；#18 纹饰搭配结果区不再列材料来源；#21 删背景图「图片」右边的 i；#22「活动中心」改名「任务中心」）｜quick 16/16、window 3/3（含 main-window 111 s）、core 15/15、ci-ui 22/23（唯一失败 wtfml.ui-daily-quote 的 HG-UI5 在 909d6ea 上复跑同样失败，44 过 1 败，非本轮引入）；样张 `.tongxi/shots/ui-issues/a-3-*.png`、`a-11-*.png`、`a-21-*.png`、`a-22-*.png`（`tools/acceptance_desktop.ps1 -PageShots`，隔离 profile）｜「材料来源」按「结果区那句『这枚…来自…；复制用…』」理解删除（`Plan::source` 留着、界面不画），材料账与其余提示保留；#18 没有现成截图入口，未出图
+
 2026-11-16｜模组页进入时静默检查更新、失败记入任务中心、操作栏单列及窄窗图标提示｜快速套件 16/16，最终主窗口、完整界面、模组专项 3/3 通过；文档引用及仓库布局通过｜受限环境首轮凭据与本机接口失败，正常权限复测通过。
+
 2026-11-17｜原生 Windows 模组列表拖拽空白复现与修复｜52 个临时文件实际拖拽，修复前出现空白，限制鼠标事件拦截后行内容持续可见、选择与滚动位置保留；按住已选行重绘回归修复前失败、修复后模组专项通过｜证据 build/tmp-WTFML-drag-20261117-01 与 -02，测试 build/test-runs/20261117-080645-91841e41。
 2026-11-17｜更新标记压住文件名修复｜使用画笔实际字体度量与 drawText 返回边界定位，150% 缩放模组专项及长文件名像素不覆盖检查通过，截图 build/tmp-WTFML-update-marker-20261117-01/update-marker.png｜独立构造 QFontMetrics 与实际画笔字体解析结果不一致。
 2026-11-17｜更新检查统一汇总提示、历史文案规范化及深色操作栏对比度｜两项无法确认资源仅生成一条不完整报告，重复结果不新增通知；主窗口、资源、主题、模组及任务详情专项通过，历史首项错误保留，深色删除文字对比度与禁用状态区分通过｜资源测试一条旧文案断言同步更新；截图 build/tmp-WTFML-dark-actions-20261117-02/mods-dark.png。
+
 2026-11-18｜issue #21：删除文件关联入口与首次启动询问；启动时只清旧版本程序注册的那几条关联（ProgID / 默认值 / OpenWithProgids），别人的关联与用户默认值不动，重复跑无副作用；拖入文件后选实例沿用既有流程｜mw_check 2881/2881（FA5 清理自检、T30.12 两个实例选中哪一个就装进哪一个、T30.15 原理图拖入打开预览）、ui_check 3187/3187、`mw_check assoc-live` PASS、产品 `--assoc-self-test` PASS、隔离 profile 起真 exe 验证启动清理后 `.nbt` 默认值清掉、`.zip` 的 7-Zip 默认值与候选保留；check-doc-links / check-repo-layout / check-surface-registry / check-test-modules PASS；样张 `.tongxi/shots/issues/21/settings-launch-dark.png`｜`FileAssociations::runSelfTest` 覆盖别人的 `.zip` 默认值保留与第二次清理返回 0；清理测试子键写在 `HKCU\Software\WTFMLSelfTestClasses`，不碰真实 `HKCU\Software\Classes`；顺手修正 bcfb57fc 后过时的两条界面断言（存档/原理图行尾删除、世界设置页按钮分排与配色）。
+
 2026-11-19｜智能体 Stage 2B（维护工作流 + 启动器工具）交付待人工验收｜`verify_agent` 535/535、`ui_check_agent` 64/64、`mw_check_agent` 70/70；check-test-modules / check-repo-layout / check-doc-links PASS；G2B 未做｜`instance.integrity` 有 8 秒预算，大实例上只回部分结果；启动器自己的 zip 备份只列出不恢复。
 2026-11-19｜智能体 Stage 2A（stdio MCP）交付待人工验收｜`verify_agent` 641/641（含用 `--mcp-fake-server` 起的真子进程用例）、`ui_check_agent` 72/72、`mw_check_agent` 74/74；check-doc-links / check-repo-layout / check-test-modules PASS；G2A 未做｜单次调用超时会终止整个服务器进程（随后要手动重连+重新确认）；环境变量只透传父进程同名变量，不存秘密值。
 2026-11-19｜智能体 Stage 3（联网 + 固定诊断命令）交付待人工验收｜`verify_agent` 749/749、`ui_check_agent` 75/75、`mw_check_agent` 76/76；G3 真网/代理/证书项未做｜搜索只支持 SearXNG；诊断命令只在 PATH 上找可执行文件；`command.run` 未开放。
 2026-11-19｜智能体 Stage 4 收口：回归、性能基线、发布检查、文档｜core 15/15、window 3/3、network 6/6、ci-ui 23/23；`verify_agent` 767、`ui_check_agent` 77、`mw_check_agent` 76；`check-agent-release.ps1` PASS；智能体页 2000 条消息重摆 3820 ms、会话 2000 条加密往返 91 ms｜首轮 core 红的 `core-resources` 是工作区里 `known-sets.json` 被检出成 CRLF（仓库为 LF），恢复后通过；视觉套件未跑。
+
 2026-11-21｜启动、任务中心、实例列表和资源选择器修复｜`core`、`activity-selection`、`instance-upgrade`、`ui`、`ui-refresh`、`launch-card`、`main-window` 通过；主页跨文件夹切换与游玩时长断言通过；选择器深浅色样张在 `build/tmp-WTFML-issues-picker-shots-f79e`｜`instance-upgrade` 单独复跑通过，首轮与 `main-window` 并行时出现过一次临时目录相关失败。
+
 2026-11-22｜版本列表、依赖选择、离线名称、搜索排序、自动内存、Forge 原版补全和卷根目录保护｜核心回归 5/5，资源搜索和依赖下载专项通过，`verify_install vm-batch` 验证 Forge 下载前修复原版 JAR 与 JSON，并核对卷根目录映射｜Forge 回归使用本地文件模拟，在启动外部安装器之前取消。
 2026-11-22｜修复外观请求、加载器换源、资源筛选与下载日志｜启动器构建成功，核心回归 5/5，筛选、资源来源、资源详情和下载重试专项通过｜DNS 换源用模拟回复验证，正版账号与真实上游待复测。
 2026-11-22｜设置页清除缓存与首次使用测试｜启动器构建、双窗口档案隔离、缓存确认与数据保留、智能体凭据和窗口框架检查通过｜主窗口套件的披风刷新期间可应用断言失败，新增缓存断言通过。
@@ -270,117 +279,72 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-22｜修复智能体读不到崩溃报告/游戏日志（查的是数据根，实际在实例目录）｜`logs.tail` 与 `crash.list` 改为实例目录优先、数据根兜底、同名去重；`diagnostics.startup` 的 crashDir 与 `diagnostics.crash` 的日志来源同规则；新增 `AgentInstancePathTests`（16 条）与 mw_check 真窗口用例（7 条）；`verify_agent` 783/783、`mw_check_agent` 83/83｜路径判据收进 `AgentInstancePaths`，以后改 `--gameDir` 规则只改这一处。
 
 2026-11-23｜客户端实例列表按有无自定义名称显示一行或两行｜Windows x64 构建和隔离启动通过，`core-instances` 1864 项和目录切换专项通过｜未命名实例可悬停查看累计游玩时长。
-
 2026-11-23｜客户端实例封面支持本地游戏物品与自动整合包封面，左侧版本文字去除重复加载器信息｜Windows x64 构建和隔离启动通过，`core-instances`、`core-resources`、`ui-refresh` 通过｜旧版书和红石粉使用旧贴图名，默认包封面与手动图标分别保存。
-
 2026-11-23｜统一本地数据路径到 `%LOCALAPPDATA%\WTFML` 一层（智能体 `agent/`、断点续传 `cache/`），不再出现三层 WTFML｜新增 `AppPaths::localDataRoot()` 作为唯一出处，`AgentPaths::dataDir()` 与 `DownloadCache::root()` 改走它；启动时一次性迁移旧的三层目录；新增 `AgentPathLayoutTests` 22 条；`verify_agent` 806/806｜旧目录只在搬空后 rmdir，新位置已有内容时不动旧的；测试隔离（`wtfml.testAgentDataDir`）下不迁移。
-
 2026-11-23｜修复游戏设置预设编辑器右栏文字重影｜修复前新增断言复现，修复后 `install-layout`、`design-defaults`、Windows x64 构建与隔离启动通过｜透明输入控件下方的表格代理曾重复绘制原始值。
-
 2026-11-23｜预设详情左栏直接显示编辑标签｜`install-layout`、`preset-install`、Windows x64 构建与隔离启动通过｜编辑标签共用一份文档，取消离开时恢复原标签。
-
 2026-11-23｜预设详情与实例设置统一页头和左右栏布局｜`install-layout`、`lifecycle`、`preset-install`、Windows x64 构建与隔离启动通过｜返回预设列表时恢复文件夹路径和模式切换。
 
 2026-11-24｜服务端列表增加筛选和搜索，预设列表改为左分类右搜索｜`install-layout`、`main-window` 3182 项、Windows x64 构建与隔离启动通过｜运行中筛选随服务端起停更新，最小窗口下仅折行左侧预设分类。
-
 2026-11-24｜服务端与预设采用实例列表的彩色方块封面和类型列｜`install-layout`、`main-window`、`preset-install`、Windows x64 构建与隔离启动通过｜颜色按标识稳定分配，服务端类型列可显示加载器版本或构建号，预设类型列显示类别。
-
 2026-11-24｜服务端左栏按管理对象分组并接入启动参数、世界选择、插件管理和维护操作｜`main-window` 3192/3192、服务端界面 94/94、`core-servers` 796/796、`core-instances` 1869/1869，Windows x64 构建与隔离启动通过｜独立维度用整服迁移包备份，导入防覆盖，升级使用同类型副本。
-
 2026-11-24｜英文界面截断修正：折叠行、设置导航、服务端表单名列、工具箱卡片、智能体实例胶囊、升级页与下载页搜索框｜`ui_check_modules` 全部 24 项通过，`check-i18n` 无新增，中英文各 28 张站点图重拍｜中文界面宽度保持原值（按实测取宽、原值作下限）；设置页搜索框「Search settings…」在 900 宽窗口放不下，已列交 Neon。
-
 2026-11-24｜补齐服务端概览、扩宽 MOTD、开放其他属性并接入客户端存档编辑器｜`main-window` 3197/3197、服务端界面 95/95、`core-servers` 797/797，Windows x64 构建与隔离启动通过｜准备启动时锁定世界选择、存档编辑和配置，停服后恢复编辑。
-
 2026-11-24｜预设游戏选项按 Minecraft Java 1.21.1 菜单位置分组，使用滑条和下拉框｜`install-layout`、离屏预览、Windows x64 构建与隔离启动通过｜搜索可单独显示一对选项中的一项，滑条修改保留游戏原始数值格式，未识别的导入项可原样保存。
-
 2026-11-24｜预设游戏选项直接编辑，由基本设置控制整组覆盖｜`install-layout` 107 项、`preset-install`、Windows x64 构建与隔离启动通过｜启用后未改动的默认值也写入对应键，关闭后保留编辑值。安装套件允许连接本机模拟服务后通过。
-
 2026-11-24｜智能体崩溃快照与日志检索（S5.3）｜`verify_agent` 1166/1166、`verify_launch` 370/370、`ui_check_agent` 77/77、`mw_check_agent` 91/91，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1` PASS｜100 MB 日志首次行索引 + 读 200 行 98 ms、全文搜索 353 ms；ASCII 搜索词走字节匹配后有 2.4 倍收益；真机 1.20.1 整合包仍需复跑。
-
 2026-11-24｜智能体模组兼容与文件修复（S5.4）｜`verify_agent` 1268/1268、`mw_check_agent` 93/93、`mw_check` 3192/3192、`verify_launch` 370/370、`ui_check_agent` 77/77，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1` PASS｜`UpgradeAssessment` 改用共用 `ModDeclarations` 后升级夹具零差异；真实 Modrinth 查询、真实下载与提交未跑（A9/A10）。
-
 2026-11-24｜智能体依赖感知二分（S5.5）｜`verify_agent` 1327/1327、`mw_check_agent` 94/94、`mw_check` 3192/3192、`verify_launch` 370/370、`ui_check_agent` 77/77，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1` PASS｜120 模组 + 嫌疑候选时 5 次启动定位；依赖被闭包保留、`app` 需要 `lib` 时报 `single` 且 culprit 只有 `app`；真机 120 模组与取消清理未跑（A11）。
-
 2026-11-24｜智能体 Prompt V2 与知识分层（S5.6）｜`verify_agent` 1359/1359、`mw_check_agent` 98/98、`mw_check` 3192/3192、`verify_launch` 370/370、`ui_check_agent` 77/77，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1` PASS｜自由对话白名单摘掉 Stage 5 修复工具后，真实模型行为仍需人工验收（A12）；提示词总量 7.7 KB，最长的崩溃急救 1.9 KB。
-
 2026-11-24｜智能体 Auto-safe 事务授权（S5.7，D12 产品确认）｜`verify_agent` 1413/1413、`mw_check_agent` 101/101、`ui_check_agent` 84/84、`mw_check` 3192/3192、`verify_launch` 370/370，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1` PASS｜计划内写/启动/提交不再逐步确认，`options.txt`（计划外）仍审批、`args.extraJvm` 直接拒绝；验证失败自动回滚；真机一次批准跑完并提交、关窗清理未跑（A13）。
 
 2026-11-25｜收窄预设选项名称列，按键绑定直接编辑并采用原版中英文案｜`install-layout`、`design-defaults`、`preset-install`、双语离屏预览、Windows x64 构建与隔离启动通过｜启用「游戏设置」后，未改动的按键绑定默认值也写入实例。
-
 2026-11-25｜智能体 P2 修复病例库与四项未覆盖上限（会话工具总数、artifact 配额、联网本会话放行、日志字段投影）｜`verify_agent` 1496/1496、`ui_check_agent` 97/97、`mw_check_agent` 101/101，产品目标严格编译通过，`check-agent-release.ps1`/`check-i18n.ps1`/`check-test-modules.ps1`/`check-doc-links.ps1`/`check-repo-layout.ps1`/`check-surface-registry.ps1` PASS｜智能体页 2000 条消息从 3820 ms 降到 56 ms（只摆末尾 200 条）；病例库只在本机存结构化字段，`priorCases` 里不含相对路径明细；日志投影保留显卡/驱动型号作证据。
-
 2026-11-25｜主页最近与收藏实例卡片按行等宽｜`ui-refresh`、`launch-card`、Windows x64 构建与隔离启动通过｜长短名称混排等宽，最小窗口下四张卡片完整可见。
 2026-11-25｜预设详情左栏采用实例设置的分组导航｜`install-layout`、`preset-install`、离屏预览、Windows x64 构建与隔离启动通过｜分组标题可折叠，取消离开时保留原选中项和未保存修改。
-
 2026-11-25｜预设设置独立成页，左栏分为游戏设置、内容管理和实例操作｜`install-layout`、`preset-install`、离屏预览、Windows x64 构建与隔离启动通过｜名称、图标和启用部分从一级入口打开，切到游戏选项时复用编辑文档。
-
 2026-11-25｜游戏设置逐项重置、最大帧率按十帧跳档，补全 26.2 原版键位及常用设置｜`core-presets`、`ui-language`、`ui-refresh`、`install-layout`、`preset-install` 和 Windows x64 构建通过｜未绑定和原版共享默认键位不报冲突，超出范围的旧值可重置回对应控件。
 
 2026-11-26｜智能体工具名/技能名走翻译、模型侧说明与内嵌资源校验报错不翻译（#112）｜`verify_agent` 1502/1502、`ui_check_agent` 97/97、`mw_check_agent`（compact 入口）102/102，affected 59/59（738.32 s），`check-i18n`（基线 1047 → 1007）/`check-test-modules`/`check-surface-registry`/`check-agent-release`/`check-doc-links`/`check-repo-layout` PASS｜工具卡原来显示线上名 `fs.read`，现在显示注册表里的显示名；`confidenceBasis` 改为不翻译的 `规则 + 分档: 细节`；提示词坏掉时界面只剩一句兜底，细节进日志。
-
 2026-11-26｜崩溃卡片「使用智能体询问」改为另起崩溃急救会话并询问 Auto-safe｜`main-window-agent` 118/118（新增 13 条：另起会话、会话元数据记 `crash-rescue`、锁定崩溃实例、提问带「直接开工」与退出码、这一轮系统提示是崩溃急救）、`core-agent` 通过，产品目标严格编译通过，`check-i18n`/`check-doc-links`/`check-repo-layout` PASS｜已锁别的实例的会话也会被改成这次崩的实例；Auto-safe 问话默认落在「逐步确认」；合并 dev 后 `inspection` 统一叫「实例诊断」、44 条 `unfinished` 全部来自 #129 的备份文案，真机弹窗未跑。
 
 2026-11-27｜任务详情页加「询问智能体」，与崩溃卡片同一入口｜merged origin/dev 后 affected 59/59（740 s，含 `main-window-agent` 126 断言里的新增 5 条：账本那一条进了、另起会话、崩溃急救 + 锁实例、提问要求直接开工并带退出码、点下去自动发出一问），产品目标严格编译通过，`check-i18n`/`check-doc-links`/`check-repo-layout`/`check-surface-registry` PASS｜那颗钮先收页再排到下一轮转发（`evict()` 是请求，同一次调用里开新页会撞在没让开的那一层上）；和 #130 的「查看会话」并存，两颗各按各的能力位露；真机点按未跑。
 2026-11-27｜去掉工具调用次数上限与 Auto-safe 时效/启动预算，加重复调用复用与思考过程点击折叠｜`core-agent` 通过、`ui-agent` 102/102（新增：点思考正文折叠、再点展开、拖选不折叠、折叠后按钮写字数），产品目标严格编译通过，`check-i18n`/`check-doc-links` PASS｜`maxToolSteps`/`maxSessionToolCalls` 默认 0（不限），计划步数上限也去掉；同一工具同参数最近 3 次内成功过就复用结果（`data.reusedRepeat`）；Auto-safe 改由复合引擎每次调用前 `revalidate()` 复核会话与实例，换一个当场关掉；真实模型长会话与真机 Auto-safe 跑满未验。
 2026-11-27｜智能体模型目录、上下文顶满与自动另起一段、思考强度胶囊｜merged origin/dev（#136 实例设置改版等）后 affected 59/59（846 s），`core-agent` 含新增的 128K 不截断 / 32K 报 90% 两条，`ui-agent` 115/115（新增 13 条：目录自检、选厂商填地址、模型清单兜底、选模型填上限、高级默认收起、思考胶囊换档与收起、点思考正文折叠），产品目标严格编译通过，`check-i18n`/`check-doc-links`/`check-repo-layout`/`check-surface-registry` PASS｜厂商目录放 `ui/`（ui 不许 include src）；`GET /models` 拉不到回落内置清单；上一轮上下文 ≥90% 时下一次发送自动另起一段并带一句摘要（不做 LLM 压缩）；首轮并行跑 `core-presets` 的 PL7 因临时目录被占失败过一次，单跑与复跑均通过；订阅制/OAuth 入口记进 ROADMAP 暂不做；真实各厂商列表接口与真机自动切段未验。
-
 2026-11-27｜CurseForge 客户端版本、整合包收尾与续装、Modrinth 回退和版本页重试（#146、#148、#152、#153、#160）｜core-downloads、core-instances、core-resources、window、四项网络测试及国际化、文档链接、仓库布局和表面登记检查通过｜DeceasedCraft 两条服务端包均为 isServerPack: true。SkyFactory 4 的 Integrated Dynamics、Topography 和 ATM9 的 ZeroCore2 经 MCIM 下载后 SHA-1 一致。未测整包安装总耗时。
 
 2026-11-28｜核对 #164 的 AllTheLeaks 1.0.4 文件（CurseForge 文件 6967574）｜ForgeCDN 入口、MCIM 两种编码和 `mediafilez` 的 `%2B` 直连均返回 1,137,043 字节，SHA-1 均为 `4aafc8d482e3da5d9c59029f8614d44c93c6d86f`，与文件接口一致｜`mediafilez` 直连使用裸 `+` 返回 403。实网仅下载单文件，整包安装耗时未测。
-
 2026-11-28｜排查 #162，修复取消测试启动后旧准备回调影响新任务，以及进程退出前销毁 `QProcess`｜修复前取消后立即重启可在 `QFutureWatcher::result()` 处触发 `0xC0000005`，修复后取消重启 15/15、启停模组后游戏替身自行退出 20/20、自动结束 20/20，自动结束无 `QProcess` 析构警告｜原报告的任务栏缩略图发黑未复现，待原实例和现场日志核对。
-
 2026-11-28｜排查 #163 的测试启动进程、相邻模型请求、重复计划与 Auto-safe｜`core-agent` 1600/1600、`main-window-agent` 144/144。Windows 游戏替身在修复前留下子进程，改为创建进程时加入 Job Object 后，子进程创建可见窗口并随测试结束退出 10/10｜相邻请求的前缀和缓存统计用本地 HTTP 夹具验证，原整合包和服务商实际缓存命中率待复验。
 2026-11-28｜核对下载失败后「继续未完成操作」没反应与日志里反复出现的版本 json 读取失败｜失败批次收尾时下载器不再攥着恢复记录（修前 `resume()` 在 `DownloadCheckpoint::load()` 处因锁被占返回 false，新用例先红后绿），拒绝时给出原因；父版本缺失的那份 json 每次会话只读一遍、只告警一遍，父版本装好后下一次询问即可见。`mw_check_high_speed_download`、`verify_instances` 新增回归，core-downloads、core-install、core-instances、network、window、workspace、presets、mods 共 13 项通过｜未复跑真机 26.4-pre-2-Fabric 安装（缺当时那条网络失败），英文译文按新增条目补齐。
-
 2026-11-28｜修设置页两处交互：未聚焦的滑条被滚轮改值（文字不透明度、背景图不透明度、预设选项滑条）、切到等效界面语言仍弹重启提示｜应用级 `WheelFocusFilter` 加 `QSlider`（不含滚动条）；`onLanguageChanged()` 按 `UiLanguage::needsRestart()` 比较新档位与当前运行语言，相同只落盘。`ui` 等 30 项测试通过；新增滑条滚轮三条与 `needsRestart` 六条断言，去掉滑条判断时新断言先红（值 47、页面未滚）｜滚动条继续吃滚轮；真机未逐页点验。
-
 2026-11-28｜排查 #175 的资源更新检查：部分资源未能检查时任务记完成并列出未检查项；从哪个资源列表页发起只查本页那一类｜本地按模块跑 core、core-activity、workspace、window、mods、resources、theme、ui、ui-history、agent-window 共 40 项，全部通过；`main-window` 的 T32.3 验证一个查成、一个没查成时任务为完成且详情含「1 个资源未能检查。」，T32.4 验证模组页只查 2 个模组、资源包页只查 1 个资源包且模组结论保留、概览页发起查 3 个文件｜任务账本成功收尾时会清空详情，新增 `TaskManager::succeed(id, resultDetail)` 保留结果详情。概览页的手动「检查更新」按钮在产品里不存在，进入列表页是唯一检查入口，自动检查因此从模组页扩到四个资源列表页。两家平台都没认出的文件不计入未能检查。
-
 2026-11-28｜排查 `wtfml.main-window` 在 ctest 中的一次 SEGFAULT（T42.12 服务端启动任务）｜系统转储 `mw_check.exe.45268.dmp`：主线程，`runServerSettingsPageTests` 的 `toggleServer` → `ListRowDelegate::actionTriggered` → 服务端行处理函数里 `index.data(Qt::UserRole)` 读已释放内存（`0xc0000005`）。测试存了一次 `QModelIndex` 反复使用，而服务端每次启停都会 `refreshServerList()` 清空并重建整棵树。改为每次点击前按服务端 ID 重新取行｜gdb 连跑 4 遍均 3288/3288，未复现；该崩溃取决于已释放内存是否被复用。这种写法自 `ef69f3e0`（2026-11-21）起存在。
-
 2026-11-28｜`mw_check` 在本机重复运行中的两次未复现失败｜T28.7「撤销之后模组乙回到可更新」失败一次（失败信息显示撤销根本没有执行：文件内容仍是新版、没有撤销日志），T31.1b / T31.2「内置选择器默认选中详情页所属实例」失败一次（四条断言，同一次运行）。两次分别出现在 14 遍里的第 3 遍（重跑前）和第 10 遍，其余各遍通过；失败信息已补上「撤销那一问弹没弹、点了哪颗」的记录，补完之后 6 遍里 T28.7 全过｜两处都不在 #175 的改动路径上：撤销的文件复制发生在结论记账之前，T31 走的是资源详情页与安装落点。现场留在 `build/issue-175/`。
-
-2026-11-29｜`5aaba7c2` 之上三笔改动（#175 与 T42.12 测试修复）的全量验证｜`ctest --preset verification` 59 项里 58 项通过，唯一失败是 `wtfml.core-instances` 的 `ZU3 rejected retry after interrupted copy preserves last good rollback`（1891/1892）。单独重跑 `verify_instances` 5 遍：4 遍 1892/1892，1 遍复现同一条｜该断言在测试刚建出半份回滚目录后立刻删除/改名，Windows 上遇到文件占用或扫描会短暂失败（产品按设计返回「未创建新快照」）；`UpdateRollback` 与这条测试自 2026-10-21 起未改，和本次改动没有交集。未改这条测试。
-
 2026-11-28｜修复 ATM9 的 JEI 缺项与大文件下载拖尾｜`core-downloads`、`core-resources`、`segment-install` 和 Windows 构建、隔离启动通过｜JEI 两站副本 SHA-1 一致，旧实例凭据中的 5469 个文件只读核对一致，Cataclysm 直连节点支持 Range。整包重装耗时待测。
 
+2026-11-29｜`5aaba7c2` 之上三笔改动（#175 与 T42.12 测试修复）的全量验证｜`ctest --preset verification` 59 项里 58 项通过，唯一失败是 `wtfml.core-instances` 的 `ZU3 rejected retry after interrupted copy preserves last good rollback`（1891/1892）。单独重跑 `verify_instances` 5 遍：4 遍 1892/1892，1 遍复现同一条｜该断言在测试刚建出半份回滚目录后立刻删除/改名，Windows 上遇到文件占用或扫描会短暂失败（产品按设计返回「未创建新快照」）；`UpdateRollback` 与这条测试自 2026-10-21 起未改，和本次改动没有交集。未改这条测试。
 2026-11-29｜按 #175 的新方向把资源更新检查收回只查模组｜`window` + `ui-history` 4 项、`ui` 15 项全部通过（`main-window` 3289/3289）。T32.4 验证从模组页和概览页发起都只查 2 个模组、资源包页不发起检查且资源包一次都没被问；T32.5 验证模组页 → 资源包页 → 模组页，任务中心只多一件｜资源包、数据包、光影包三页撤掉了「可更新」筛选和批量操作里的「更新」，其余批量操作不变；界面文字没有增删。
-
 2026-11-29｜加执行控制器（状态机/校验/预算/去重/事务/证据）并重写五个模式提示词｜affected 59/59（668 s），`core-agent` 含新增的 `AgentExecutionControllerTests`（去重与状态失效、写操作 workspaceId 闸、按故障事件/按状态的预算与追加、计划自动纠错只给一次、硬错误封口、阻塞上报与阶段推进、白名单与未知工具），`check-agent-release`（含「提示词不许出现崩溃签名」）/`check-i18n`/`check-doc-links`/`check-repo-layout`/`check-test-modules` PASS｜`AgentLoop → AgentExecutionController → AgentCompositeToolEngine` 三层层级落地；`workflow.requestBudget` / `workflow.reportBlocked` 两个新工具进全部模式白名单；提示词：common 加执行纪律（信息增益/不重复读/预算/阻塞），crash_rescue 加故障分类表与停止条件，repair_protocol 补字段契约（arguments 不叫 args、repair.begin 为第一步、验证步规则、纠错一次）；真实模型下的表现与真机修复未验。
-
 2026-11-29｜#184 微软登录改设备代码流程（后端，分支 tongxi/dsh-win-f93bc09b）｜`wtfml.core-accounts` 全过、`wtfml.main-window` 3539/3539、`wtfml.ui` 与十二个 ui 专项 15/15 通过；check-i18n / check-test-modules / check-doc-links / check-repo-layout PASS｜设备代码那几节的轮询间隔靠 EndpointOverrides 压到毫秒级，生产路径仍按服务端 interval 走；真机授权未跑（本单不做真实登录）。
-
 2026-11-29｜#184 返工（申请代码那一发回来先认代次；忙态文字改「正在等待网页登录完成…」）并合入 origin/dev（58c0880c）｜`wtfml.core-accounts` 454/454（含新 ZC11）、`wtfml.main-window` 3540/3540、`wtfml.ui` 3409/3409；check-i18n PASS｜合并只冲突了 `docs/archive/ACCEPTANCE_LOG.md`（两边都在末尾追加），保留双方条目。真机授权仍未跑，留给 405 登录框做完后由用户验。
-
 2026-11-29｜#186 模组搜索按匹配度和下载量排序｜ZH2 四档、大小写、短名命中、同下载量保序和空词浏览通过。ZI12 两种回包顺序均得到 1.2 亿、6070 万、3502.9 万、14.3 万、4 万、2.1 万，先显示行保持展开｜同档同下载量的跨站结果按来源顺序合并，搜索页当前查询各站首页。
-
 2026-11-29｜#190 导入等待提示期间预留共享下载器｜旧代码在本机夹具中开始补全，关闭提示后待导入任务因忙态失败。修复后 T45.12 验证补全和智能体修复被拒、库文件零请求、关闭提示后同一任务成功导入并写入实例。`window`、`agent-window`、`upgrade`、`core-launch`、`core-agent`、`core-resources`、`mods`、`resources` 共 9 项通过｜补全仍保留缺失文件明细。实例更新原有空闲检查已涵盖导入，现补充导入期间的明确提示。
-
 2026-11-29｜r138 复盘：版本混淆、Fabric 依赖解析、`.jar.dis` 与验证日志定位｜affected 59/59（742 s），`core-agent` 含新增断言（Fabric 解析 8 条、`.jar.dis` 回归 4 条、loader 两个只读工具 6 条），`check-agent-release`/`check-i18n`/`check-doc-links`/`check-repo-layout`/`check-test-modules` PASS｜①`minecraftVersion` 与 `instanceId` 彻底分开，认不出来就留空（不再拿 `hyperlands` 当版本）；②新增 `AgentFabricResolution` 结构化解析 HARD_DEP/NEG_HARD_DEP/depends/breaks/Fix，快照 phase 不再是 unknown；③工作区启用模组时 `.jar.disabled` 去掉的是 `.disabled`（9 字符），以前 chop(5) 会留下 `.jar.dis`；④`repair.verify` 顶层给 success/milestone/exitCode/crashDetected/logArtifactId/logTail，模型不用猜工作区路径；⑤兼容性分析：实例版本认不出来时跳过判断、没声明 Minecraft 范围不再报 unknown、Fabric API 模块依赖算已满足（这两条是 r138 那 70 条 Unknown 的主要来源）；⑥新增 `loader.listVersions`/`loader.inspect` 只读工具。未做：`loader.install/verify/rollback`、模组版本查询与原子替换、依赖图与独立 SemVer 求解（已记 ROADMAP）。合并 dev 后 affected 59/59（含 dev 自己那条 `preset-install` 失败——它与 `origin/dev` 逐字节相同、由 dev 的预设编辑器改动引起，dev 次日的「按分节懒加载」提交修掉）。
-
 2026-11-29｜#186 按审查意见统一五类资源的关键词排序｜`window`、`core-resources`、`resources` 共 4 项通过。ZI12 模组及 ZI13 整合包在两种回包顺序下结果一致，先显示行保持展开，两站确实请求了整合包分类｜空关键词继续沿用平台顺序，界面文案无改动。
 2026-11-29｜预设管理的分类按钮改为单行｜`wtfml.preset-install` 通过。离屏验证中，980 px 宽时九个分类与搜索框同排，680 px 宽时可以横向滚动并选中「草稿」，恢复宽度后滚动条收起｜受限沙箱拒绝了网络夹具的本机回环连接，允许回环连接后通过。
-
 2026-11-29｜#193 精简命名实例安装完成提示｜`core-install`、`window`、`network` 共 7 项通过，变基后 `network` 4 项复验通过。离线 NeoForge 夹具确认一次成功终态，完整正文与预期单句一致｜Fabric、Quilt 与旧版 Forge 保留批次统计。未运行联网真实安装器验收。
-
 2026-11-29｜补齐 r138 计划的三项：加载器安装/切换/回滚、模组版本列表、依赖图与嵌套 JAR｜affected 59/59，`core-agent` 新增 `AgentLoaderTransactionTests`（快照先落盘并回读校验、回滚只恢复一个文件、幂等、原来没有 json 时回滚=删除、回滚不删加载器目录）与模组工具新断言（图 + graphRef 过期被拒 + 版本列表**不含下载地址**），`check-i18n`/`check-agent-release`/`check-test-modules`/`check-doc-links`/`check-repo-layout` PASS｜①`loader.install` 装独立目录、`loader.attach` 先快照再原子改 json、`loader.rollback` 只恢复 json 且幂等，三者 Auto-safe 硬拒绝；②`mods.listVersions` 走平台版本表，只回元数据与 sha1，不回下载地址；③`AgentModGraph` 输出带语义的依赖图（depends/breaks/provides/nested），graphRef 绑清单指纹；④声明解析补 `provides` 与 `jars[].file`，嵌套 JAR 按声明路径有界递归（深度 3 / 32 个 / 64 MB）。未做：`loader.cleanup`、依赖求解器、installFix 按 fileName 挑文件；微软登录卡的 22 条英文未翻（#184 作者负责）。
 2026-11-29｜#427 智能体页未配置 API 时输入岛照常显示（只读），发送位换成「配置 API」，空态不再另放按钮；删掉无调用方的 `updateConfiguredState()`｜affected 11/11，改前 ui-agent 138 过 5 败、改后 143/143｜用户机器没有任何 Agent 配置，不是误判
 2026-11-29｜#197 补齐框无缺项时写明原因与下一步；智能体状态行「阶段」只出现一次并用中文显示名｜修前 core-agent 3 条、main-window 424 断言红，修后绿见提交｜i18n-update.ps1 在当前 dev 上会清掉 61 条陈旧条目，本次只手工插入新条目
 
 2026-11-30｜梳理模组预设计划、下载校验及实例多选入口，复核 MultiMC 补丁字段｜预设、资源核心及界面相关 CTest 18/18 通过。覆盖共享暂存文件校验、身份歧义、切换实例后的过期结果、隐藏项过滤和 Windows 启动配置等价｜使用离屏界面和本机测试服务，实际整合包导入及平台联网未验。
-
 2026-11-30｜修正预设模组表头裁字并补全正式名称与图标｜`wtfml.preset-install` 通过，覆盖旧 JAR 名替换、自定义名称保留、按正式项目 ID 命中图标和末列表头留白｜专项使用本机 HTTP 服务和隔离图标缓存。
-
 2026-11-30｜修正综合预设类别、实例选择排序和筛选，优先读取模组 JAR 图标｜`wtfml.preset-install` 通过，覆盖详情页眉、收藏与启动排序、模组与数据包兼容筛选、占位图和分批换图、从文件添加文案｜分类筛选按类别键匹配，列表预读详情时延后创建概览编辑器。
-
 2026-11-30｜补齐预设模组的 CurseForge 识别与名称缓存，调整实例选择搜索框｜`wtfml.preset-install`、`wtfml.popups`、`wtfml.popups-scale` 通过，覆盖查询中状态、指纹命中、未匹配状态及不保存即重开时读回名称｜平台使用本机模拟接口，搜索框高度在默认和缩放环境均通过。
 2026-11-30｜修正 CMakePresets 与脚本里写错的 Qt/MinGW 路径｜三套 preset（dev-debug / release / verification）各自独立配置成功，`dev-build.ps1` 在 Makefile 丢失时能自动重新配置并构建通过（13.6 s 增量），`check-doc-links`/`check-repo-layout`/`check-i18n`/`check-agent-release` 与 runner 套件 PASS｜原来的路径是 `D:/Qt/Qt/...`（多一层），本机实际是 `D:/Qt/...`，所以 `cmake --preset` 直接失败；顺带修 `dev-build.ps1` 只判 CMakeCache.txt 的问题（构建被中断后目录里只剩缓存、没有 Makefile，脚本会跳过配置然后 make 报错）。docs/archive 里的历史命令行按规矩不改。
-
 2026-11-30｜复测静态 EXE 去符号发布副本｜相对已有发布副本体积变化 0 字节，相对未去符号构建减少 37.15%；原件哈希及导入 DLL 清单复核一致，原件与试验副本均通过 Windows 隔离启动且主窗口截图一致｜已有发布副本源自同一构建原件。
-
 2026-11-30｜无损压缩两套内嵌文楷资源｜相对已有发布副本减少 1,478,144 字节，Windows 隔离启动通过，主窗口截图一致｜保留原始 TTF 和两套字重。
-
 2026-11-30｜试验只读整合包更新预览｜从实例菜单进入预览的主窗口验收未通过，已回退功能及测试改动｜实验版 EXE 已移出发布副本目录。
 2026-11-30｜Qt 布局改为脚本现探，两台开发机的 `D:/Qt` 与 `D:/Qt/Qt` 都能从零配置｜`tools/qt-layout.ps1` 统一探测（`WTFML_QT_ROOT` 优先，其次 `D:/Qt`、`D:/Qt/Qt`）；`test.ps1` / `dev-build.ps1` 新建构建目录时显式传 `-DCMAKE_CXX_COMPILER` / `-DCMAKE_PREFIX_PATH`，`dev-run` / `i18n-update` / `perf-build` / `perf-startup` / `symbolize-stalls` / `defocus-glass` / `network_diag` 共用同一函数。两种布局各删一个构建目录重配：`wtfml.test-runner` 等 4 项通过（43 s / 41 s）；`dev-build.ps1` 从零构建产品成功（205.7 s）；`network_diag/build.ps1` 配置并构建成功；`dev-run.ps1` 两种布局的 PATH 与 `QT_PLUGIN_PATH` 正确；仓库四项检查 PASS｜第二套布局用指向本机 Qt 的目录联接 + `WTFML_QT_ROOT` 模拟（本机没有 `D:/Qt/Qt`），B 布局真机未实测。
 2026-11-30｜会话日志按会话 id 落盘；修 Auto-safe 不生效、崩溃弹窗无效、tool_call_id 不配对与兼容分析卡死｜全量非 visual 59/59 通过（839 s，连跑两遍）；`core-agent` 新增 `AgentSessionLogTests`（路径=会话 id、多行压一行、凭据遮挡、超阈值轮转）与 Auto-safe 全自动语义断言；`check-i18n`/`check-agent-release`/`check-doc-links`/`check-repo-layout`/`check-test-modules` PASS｜①`mods.listVersions` 回调原先自造 `call.id`（`versions-<实例>`），assistant 的 tool_calls 与 tool 消息对不上，服务端直接拒绝并让整轮卡住——改成回传模型发来的那个 call；②Auto-safe 开着时计划顺序闸先拦，Auto-safe 的放行根本轮不到执行，用户看到的就是"开了没用"——开着即全自动（计划外也放行），硬禁止项照旧拒绝；③崩溃弹窗排在 `onSend` 之后、覆盖层被审批卡占住导致`ask`返回-1，且实例锁为空时静默返回——改成先问再发、锁不到也允许开；④嵌套 JAR 解包原先在 `analyzeCompatibility` 的分析线程里跑（每个包一个 PowerShell），87 模组可拖到分钟级——改成只在 `mods.dependencyGraph` 按需解、按外层 SHA-1 缓存。
@@ -390,19 +354,22 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-11-30｜实例下载入口支持逐项选择前置并定位模组详情版本组｜`wtfml.core-resources`、`wtfml.main-window`、`wtfml.window-chrome` 通过，开发版 EXE 构建通过｜回归覆盖改名 JAR 识别、默认保留、另下兼容版本、同名跳过和定位回调随列表重建失效；已有 Fabric API 用例偶发失败，整组复跑通过。
 2026-11-30｜修正 NeoForge 安装器映射旁路的参数断言｜wtfml.core-install 通过，481/481 项断言｜Windows CI 46422683682 的 V6c 将旧启动参数整段与新版比较，实际应比较保留的安装目标和镜像参数。
 2026-11-30｜智能体可靠性一批（版本来源与冲突、计划参数引用、受阻终止、工具结果配对、启停幂等、加载器安装记录）｜`core-agent` 3668/3668 通过（新增 `AgentReliabilityTests` 29 条，`AgentLauncherToolsTests` 里"状态没变"改成 Ok+noop），`ui-agent` + `window` 全过；`check-doc-links` / `check-repo-layout` PASS｜①`InstanceFacts` 只给版本值不给来源，三档不一致时静默取第一档——补 `minecraftVersionSource` 与 `versionConflicts`，`listModVersions` / `resolveModTarget` / `loader.inspect` 遇冲突或空版本直接回明确原因；②计划在提交时就要写死 `workspaceId`，而它由 `repair.begin` 执行后才产生——新增 `{"$from":"step:N.result.data.<字段>"}` 引用与 `AgentPlanArguments`，提交期只校写法与顺序；③`workflow.reportBlocked` 之后 `canFinish()` 仍要求已批准计划→报告必然失败——`Blocked` 成为独立终止路径，报告结论 `needs_user`；④`deliverFailure()` 清空 assistant 后这一轮的 `toolCalls` 全部没有 tool 结果，下一轮被服务端整轮拒绝——收尾时逐条补 `status=error` 的 tool 消息；⑤启停重复调用回错误、目标名并存时只说"已存在"——改为 Ok+`noop=true`、`transaction_conflict` 说明两条出路；⑥`loader.install` 失败后盘上只剩半成品目录且无记录——新增 `AgentLoaderInstall`（下载前落 manifest、装完核 json/`inheritsFrom`/库文件、失败保留 staging）。
+
 2026-12-01｜智能体智能化一批（错误分类、处置状态与证据新鲜度、分层验证、审批分档、版本列表过滤分页、项目号解析、兼容版本集求解）｜`core-agent` 2018/2018 通过（连跑三遍），新增 `AgentIntelligenceTests` 与控制器/模组工具的端到端用例；`ui-agent` + `window` + `mods` 全过；`check-doc-links` / `check-repo-layout` / `check-test-modules` PASS｜①回溯求解里持有了 `stack.last()` 的引用，`append` 之后悬空，ctest 表现为 `core-agent` 段错误（改成按值拷贝）；②`mods.resolveProject` / `resolveCompatibleSet` 只设了 `job` 没设 `kind`，审批放行后落到 `startRepairCore`（真机表现是"认领项目号"回了"核心文件已修复"）；③区间匹配把 `[a,b]` 按逗号拆成两个原子，且预发布（`0.9.4-beta.1`）被当成正式版 0.9.4——重写成按括号层次切分 + 预发布低于同数字段正式版，`>=0.9.2-` 才把预发布算进来；④`fs.write` 不带 `workspaceId` 时一度被算进"工作区修改"档（可会话放行），改成落到真实写入档；⑤`resolveProject` 原先先弹审批再在本地找文件，找不到也要用户点一次——改为本地先认，失败直接回 `not_found`。
 2026-12-01｜修复 #197 同名游戏目录整合包覆盖已安装核心文件｜`wtfml.core-resources` 1097/1097，通过原始 Cobblemon ZIP 续装并解压 1086 项，开发版 EXE 构建通过｜包内版本 JSON 指向 449557 字节的旧版索引 17。跳过包内版本 JSON 和客户端 JAR 后，实例清单声明的大小和 SHA-1 与 449757 字节的新版索引一致。
 2026-12-01｜Prism / MultiMC 包按 iconKey 导入实例图标，启动前提示整合包内存下限｜`core-resources` 1099/1099、`core-launch` 396/396、`core-java` 280/280，GTNH 2.9.2 原包图标解码通过，本地 ATM10 配置读得 6000 MB｜原包验证中两条固定的旧 GTNH 启动配置断言与 2.9.2 样本不符。
 2026-12-01｜按包内声明或模组数计算整合包自动堆，内存紧张时支持低内存或推荐内存启动｜`core-java` 283/283、`core-launch` 400/400、`main-window`、`window-chrome` 通过，独立目录构建和隔离启动通过｜模拟系统可用 1536 MiB 时默认取消，两种按钮各确认一次后分别以 2048 MiB 和 8192 MiB 启动夹具。
 2026-12-01｜加载器安装前准备 Java，缺少运行时时可下载或手动选择｜`core-launch` 400/400、`core-instances` 1897/1897、`main-window` 通过；Y3 覆盖无本地版本清单时先取远端 Java 要求、取消后不开始安装，以及复用刚下载的 Java 继续安装｜安装页不再只报「Java 版本过低」；实例更新和整合包导入沿用同一条预检链路。
-
 2026-12-01｜整合包文件导入先读取 Java 要求并准备安装器运行时｜`main-window` 通过；首次导入时原版 json 尚未落盘，导入前先取远端 `javaVersion`，缺 Java 时沿用下载 / 手选 / 取消入口，再入队｜修复日志中 Forge 安装器连续报「无法启动安装器的 Java 进程」、Java 下载队列在安装开始后才补运行时的时序问题。
-
 2026-12-01｜加密会话的工具参数与结果摘要日志只留指纹｜`verify_agent` 2028/2028 通过；新增 `AgentSessionLogTests` 覆盖加密文本不出现路径/搜索词、未加密仍保留原文｜未加密会话的诊断信息不变。
-
 2026-12-01｜任务中心不再在没有实际传输时显示下载速度｜静态产品构建通过；速度统计按每个采样间隔的接收字节判断，准备/校验/排队阶段隐藏速度｜之前的实现只看下载器 `isBusy()`，会把上一段估算继续挂着。
-
 2026-12-01｜加密会话的会话日志不再落用户消息、会话标题与工具参数原文（#215）｜`core-agent` 通过、`main-window-agent` 186/186 通过（新增 #215 端到端：加密会话发一条消息 + 一次工具调用后日志只有 `textHash`/`titleHash`/`argsHash`）、`window-chrome` 与 `network-diag` 通过；`main-window` 在本机超时，卡在 Java 99 安装前提示：本机扫 `Program Files` 的 Java 要 20.6 s，超过 `PromptAnswerer` 20 s 兜底，与本次改动无关｜审批行的 `reason` 仍是明文，它只由固定短语和代码侧常量拼成。
 2026-12-01｜修复 #216 主窗口测试在 Java 99 提示前停止应答｜`ci-integration -Modules window` 通过，`wtfml.main-window` 3605/3605，275.75 秒｜安装和整合包用例在操作返回前持续应答。服务端回退用例改用本地版本文件，消除镜像响应时序波动。
+2026-12-01｜现场指纹去掉按目录修改时间的缓存（#221 第 15 项）｜大实例（300 jar + 600 config + 20 崩溃报告）实测 20 次取中位 6.1–9.7 ms，删掉缓存；新增"原地改写 config/ 里已有文件、不增删条目"的回归用例在改动前的 dev 上失败、改后通过；`tools/test.ps1 -BaseRef origin/dev` 通过（`core-agent` 2116/2116、`network-diag`）；`ctest -R "wtfml\.core-agent$" --repeat until-fail:20` 20 次全过；`check-doc-links` / `check-repo-layout` PASS｜两轮测量差 3 ms，差别来自刚写完 900 个文件时盘缓存还冷，两次都远低于 15 ms 的取舍线。
+2026-12-01｜#207 R14 记录智能体逐请求用量｜`core-agent`、`agent-window` 2/2 通过。回环夹具验证明确拒绝流式选项后仅降级一次、同配置后续省略该选项、各家缓存计数解析、失败取消分别记账；窗口测试验证记录与累计落入所属会话｜合入独立工作树改动时需刷新文件时间戳，避免增量编译复用旧适配器。真实缓存命中率由 R16 随 #208 评测验收。
+2026-12-01｜#207 R17 余项：`mods.analyzeCompatibility` 的问题列表按严重度排序去重、只回前 20 条，新增 `mods.listIssues` 按 graphRef 分页取｜`core-agent` 2276/2276 通过（新增"问题列表：排序去重、occurrences/fileNames/evidenceBasis 并集"与"问题分页：25 条去重问题 → 前 20 条 + offset=20 取余 5 条、issueTotal=25、nextOffset=20/null、过期 graphRef 被拒且不扫盘"）；`check-agent-release.ps1`/`check-i18n.ps1`/`check-doc-links.ps1`/`check-test-modules.ps1`/`check-repo-layout.ps1` PASS｜①去重键是 (type, severity, modId, detail)，"JAR 里没有可识别的模组声明"这类没有文件标识的条目会并成一条，`fileNames` 只留前 5 个；②本分支的 `wtfml_en.ts` 落后于源码，直接跑 `tools/i18n-update.ps1` 会带进 67 条未译条目并清掉 17 条 obsolete，这次只手工补了新条目，目录全量刷新留给合入 dev 后统一做。
+2026-12-01｜#207 R17 余项：`mods.listIssues` 翻页前比对顶层清单指纹，摘要与报错改写｜`core-agent` 2283/2283 通过（新增"分析后新增/删掉/启停变了/换实例 → 原 graphRef 报过期""清单恢复后同一 graphRef 仍能翻页""摘要给本页条数与总数""翻页只列一次目录"）；`check-i18n.ps1` / `check-agent-release.ps1` PASS｜分析时另存的清单指纹取自 `m_launcherHost->mods()`（`entryInfoList` 列目录，不解析 jar），所以翻页只多一次目录列举；`mods.dependencyGraph` 分支头部注释原写"优先用分析缓存"，实际每次现场扫描，同轮改正。
+2026-12-01｜#207 R15：上下文改为摘要压缩（替代分段裁剪与省略说明），加长会话提醒与压缩说明行｜`core-agent` 2179+（新增压缩状态 JSON、压缩请求内容、覆盖点、投影不变式、两次工具调用之间压缩后继续本轮、端点超长重试、用量 `purpose=compaction`）、`ui-agent` 163/163、`main-window-agent` 188/188 通过；离屏样张 `build/shots/{dark,emerald}/` 的 `long-conversation` 与空会话各一张；`check-i18n` / `check-agent-release` / `check-test-modules` / `check-doc-links` / `check-repo-layout` PASS｜真实缓存命中率仍等 #208 固定场景；离屏样张要先收 `DeferredDelete`，否则旧消息行会叠在新行上。
+2026-12-01｜#207 评审收尾（#211 摘要压缩、#212 前缀诊断、#213 日志续页 13 项修正并同步 dev）｜`core-agent` 2354/2354、`ui-agent` 163/163、`main-window-agent` 193/193 全过（3/3，27.80 s）；`check-i18n` / `check-agent-release` / `check-test-modules` / `check-doc-links` / `check-repo-layout` 全 PASS；脱敏样张存 `.tongxi/out/207-samples.md`｜控制器端到端重试回归顺带发现端点返回 ContextOverflow 触发压缩时，末尾空流式助手占位泡留在压缩说明行之前导致 `onRetry` 找不到失败消息，在 `AgentController` 的 `compacted` 处理里先移掉空占位泡后再插说明行，修复后 193/193 通过。
 
 2026-12-01｜崩溃急救用例库与新增规则：20 份脱敏现场回放根因、阶段和建议动作；扩充 Fabric 依赖冲突、加载器版本、安装失败、导入中断、下载校验、共享库、Java 缺失和事务回滚规则｜`verify_agent` 2132/2132、`check-agent-release` PASS｜未接入真实模型评测运行器。
