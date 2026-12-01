@@ -804,6 +804,11 @@ add_executable(wtfml_modpack_boundary EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/accept
 target_link_libraries(wtfml_modpack_boundary PRIVATE wtfml_core_runtime Qt6::Network)
 add_subdirectory(mw_check)
 
+add_executable(wtfml_agent_rescue_eval EXCLUDE_FROM_ALL
+    ${REPO_ROOT}/tests/acceptance/agent_rescue/main.cpp)
+target_link_libraries(wtfml_agent_rescue_eval PRIVATE wtfml_mw_runtime wtfml_core_runtime)
+target_compile_definitions(wtfml_agent_rescue_eval PRIVATE WTFML_EVAL_REPO_ROOT="${REPO_ROOT}")
+
 
 # Audited modules use independent settings, default/current data roots and temporary fixtures.
 # They do not launch shared helper processes. Expand this list only with overlap evidence.
