@@ -192,6 +192,7 @@ inline QWidget *task(MainWindow &window, const QString &key) {
 /// 不接控制器、不发网络请求：列表与失败原因是演示数据，直接灌给页面。
 inline QWidget *agentApi(MainWindow &w, int kind) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();  // 筛选后可能排第一张，开局 seed 的崩溃弹窗还开着
     auto *page = new AgentSettingsPage;
     page->setAttribute(Qt::WA_DeleteOnClose);
     AgentView::ProviderDraft draft;
@@ -212,7 +213,10 @@ inline QWidget *agentApi(MainWindow &w, int kind) {
     } else {
         page->setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
     }
-    w.ui()->overlay()->showPage(page, QStringLiteral("API 与模型设置"), MainWindowUI::agentTabIndex());
+    // 提示的嵌套事件循环要先退出，下一拍再开页，否则页面会跟着被冲掉。
+    QTimer::singleShot(300, &w, [&w, page] {
+        w.ui()->overlay()->showPage(page, QStringLiteral("API 与模型设置"), MainWindowUI::agentTabIndex());
+    });
     return &w;
 }
 
