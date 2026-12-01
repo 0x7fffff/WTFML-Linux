@@ -406,3 +406,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-01｜修复 #216 主窗口测试在 Java 99 提示前停止应答｜`ci-integration -Modules window` 通过，`wtfml.main-window` 3605/3605，275.75 秒｜安装和整合包用例在操作返回前持续应答。服务端回退用例改用本地版本文件，消除镜像响应时序波动。
 
 2026-12-01｜崩溃急救用例库与新增规则：20 份脱敏现场回放根因、阶段和建议动作；扩充 Fabric 依赖冲突、加载器版本、安装失败、导入中断、下载校验、共享库、Java 缺失和事务回滚规则｜`verify_agent` 2132/2132、`check-agent-release` PASS｜未接入真实模型评测运行器。
+
+2026-12-02｜#208 R19b 用脚本模型回放崩溃急救，覆盖 Schema 纠错、多轮继续、诊断复用、计划引用和中断回滚｜`core-agent` 2148/2148、`main-window-agent` 通过，启动器回滚恢复了原文件并移除了提交中断前新增的文件｜修复异步事务结果漏记计划步号、取消后工具历史缺项、工作区停用模组的后缀校验。

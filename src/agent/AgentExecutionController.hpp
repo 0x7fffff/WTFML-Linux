@@ -153,6 +153,8 @@ private:
     void recordOperation(const Agent::ToolCall &call, const AgentToolResult &result,
                          const QString &extra = QString());
     void advancePhase(const QString &internal, const AgentToolResult &result);
+    void recordSuccess(const Agent::ToolCall &call, const AgentToolResult &result, int stepIndex);
+    void finishApproval(const QString &approvalId, const AgentToolResult &result);
     int budgetFor(const QString &internal) const;
     int usedFor(const QString &internal) const;
     /// 记一次用量（按工具落在"按状态"或"按故障事件"那一份上）。
@@ -199,4 +201,11 @@ private:
     /// 已执行完的计划步骤结果（从 0 起）。计划里的 `$from` 引用就靠它解析：
     /// `workspaceId` 这类值只有跑完前一步才有，不能要求模型在计划里填一个还没生成的值。
     QList<AgentPlanArguments::StepResult> m_stepResults;
+    // Loop 每次只执行一个工具；等审批或异步结果时保留派发时的步号。
+    struct PendingCall {
+        Agent::ToolCall call;
+        int stepIndex = -1;
+        QString approvalId;
+    };
+    PendingCall m_pendingCall;
 };

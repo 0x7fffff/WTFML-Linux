@@ -7,12 +7,11 @@
 
 #include "AgentToolError.hpp"
 
-#include <QDateTime>
-
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <utility>
 
 namespace {
 
@@ -230,6 +229,7 @@ void AgentExecutionController::beginIncident() {
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
     m_stepResults.clear();
+    m_pendingCall = {};
     m_lastStateChange.clear();
     // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
 }
@@ -617,12 +617,14 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 3b. 计划里带执行期引用（`$from`）：现在就把它们换成真值，换不出来就不派发。
     //     典型场景：`workspaceId` 由 `repair.begin` 生成，提交计划时它还不存在。
     Agent::ToolCall routed = call;
-    const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
-    if (m_workflow != nullptr && planIndex >= 0 &&
-        planIndex < m_workflow->planSteps().size()) {
-        const AgentPlanStep planned = m_workflow->planSteps().at(planIndex);
-        if (!planned.deferredArguments.isEmpty() &&
-            AgentToolRegistry::internalName(planned.tool) == internal) {
+    int planIndex = -1;
+    const auto steps = m_workflow != nullptr ? m_workflow->planSteps() : QList<AgentPlanStep>{};
+    const int nextStep = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
+    if (nextStep >= 0 && nextStep < steps.size() && m_workflow->planApproved() &&
+        steps.at(nextStep).tool == internal) {
+        planIndex = nextStep;
+        const AgentPlanStep &planned = steps.at(planIndex);
+        if (!planned.deferredArguments.isEmpty()) {
             const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
                 planned.arguments, planned.deferredArguments, m_stepResults);
             if (!resolved.ok) {
@@ -719,23 +721,20 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
     const bool wasBlocked = m_phase == Phase::Blocked;
     AgentToolResult result = m_inner->invoke(routed);
-    if (result.status == AgentToolResult::Status::Pending) {
-        // 异步工具：结果从 sink 回来时再记账。
-        countUse(internal);
+    countUse(internal);
+    if (result.status == AgentToolResult::Status::Pending ||
+        result.status == AgentToolResult::Status::ApprovalRequired) {
+        m_pendingCall = {routed, planIndex,
+                         result.approval.value(QStringLiteral("approvalId")).toString()};
         return result;
     }
-
-    countUse(internal);
     if (result.status == AgentToolResult::Status::Ok) {
         if (dedupeEligible) m_cache.insert(signature, result);
         if (changesState(internal, spec.risk, result)) {
             // 状态变了：旧证据与旧缓存不再可靠，按状态计的预算放回。
             noteStateChange(internal);
         }
-        // 计划步骤的结果也按步号存一份：后面步骤的 `$from` 从这里取值。
-        if (planIndex >= 0) {
-            m_stepResults.append(AgentPlanArguments::StepResult{planIndex, result.data});
-        }
+        recordSuccess(routed, result, planIndex);
     }
     if (result.status != AgentToolResult::Status::Ok &&
         result.status != AgentToolResult::Status::Pending &&
@@ -752,29 +751,6 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             m_hardFailures.insert(signature);
         }
     }
-    if (result.status == AgentToolResult::Status::Ok) {
-        recordEvidence(routed, result, internal);
-        if (internal == QStringLiteral("repair.begin")) {
-            noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
-                            result.data.value(QStringLiteral("workspaceId")).toString());
-        }
-        if (internal == QStringLiteral("repair.verify") ||
-            internal == QStringLiteral("instance.testLaunch")) {
-            const QString milestone = result.data.value(QStringLiteral("milestone")).toString();
-            if (!milestone.isEmpty() && m_repairState.reachedMilestone != milestone) {
-                m_repairState.reachedMilestone = milestone;
-                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
-            }
-        }
-        if (internal == QStringLiteral("repair.finish")) {
-            // 事务收尾：不管提交还是回滚，先把 id 清掉——留着会把"还有活动事务"说成现状。
-            if (!m_repairState.transactionId.isEmpty() || !m_repairState.workspaceId.isEmpty()) {
-                m_repairState.transactionId.clear();
-                m_repairState.workspaceId.clear();
-                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
-            }
-        }
-    }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);
     // 阶段同步到跨重启的那一份：重启后"继续"要看到上次停在哪。
@@ -783,27 +759,63 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     return result;
 }
 
+void AgentExecutionController::recordSuccess(const Agent::ToolCall &call,
+                                             const AgentToolResult &result, int stepIndex) {
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    if (stepIndex >= 0) m_stepResults.append({stepIndex, result.data});
+    recordEvidence(call, result, internal);
+    if (internal == QStringLiteral("repair.begin")) {
+        noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
+                        result.data.value(QStringLiteral("workspaceId")).toString());
+    } else if (internal == QStringLiteral("repair.verify") ||
+               internal == QStringLiteral("instance.testLaunch")) {
+        const QString milestone = result.data.value(QStringLiteral("milestone")).toString();
+        if (!milestone.isEmpty() && m_repairState.reachedMilestone != milestone) {
+            m_repairState.reachedMilestone = milestone;
+            if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+        }
+    } else if (internal == QStringLiteral("repair.finish") &&
+               (!m_repairState.transactionId.isEmpty() || !m_repairState.workspaceId.isEmpty())) {
+        m_repairState.transactionId.clear();
+        m_repairState.workspaceId.clear();
+        if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+    }
+}
+
+void AgentExecutionController::finishApproval(const QString &approvalId,
+                                              const AgentToolResult &result) {
+    if (result.status == AgentToolResult::Status::Ok) noteStateChange(QStringLiteral("approval"));
+    if (approvalId != m_pendingCall.approvalId || result.status == AgentToolResult::Status::Pending)
+        return;
+    const PendingCall pending = std::exchange(m_pendingCall, {});
+    const QString internal = AgentToolRegistry::internalName(pending.call.name);
+    if (result.status == AgentToolResult::Status::Ok) {
+        if (internal == QStringLiteral("workflow.submitPlan")) m_stepResults.clear();
+        recordSuccess(pending.call, result, pending.stepIndex);
+    }
+    if (m_phase != Phase::Blocked) advancePhase(internal, result);
+    setStage(phaseName());
+    recordOperation(pending.call, result);
+}
+
 AgentToolResult AgentExecutionController::resolveApproval(const QString &approvalId,
                                                           bool approved) {
     if (m_inner == nullptr) return {};
     AgentToolResult result = m_inner->resolveApproval(approvalId, approved);
-    if (result.status == AgentToolResult::Status::Ok) {
-        // 审批放行之后真的动过东西：状态变了。
-        noteStateChange(QStringLiteral("approval"));
-        m_phase = m_phase == Phase::Blocked ? Phase::Blocked : m_phase;
-    }
+    finishApproval(approvalId, result);
     return result;
 }
 
 AgentToolResult AgentExecutionController::resolveSessionApproval(const QString &approvalId) {
     if (m_inner == nullptr) return {};
     AgentToolResult result = m_inner->resolveSessionApproval(approvalId);
-    if (result.status == AgentToolResult::Status::Ok) noteStateChange(QStringLiteral("approval"));
+    finishApproval(approvalId, result);
     return result;
 }
 
 void AgentExecutionController::cancelPending() {
     if (m_inner != nullptr) m_inner->cancelPending();
+    m_pendingCall = {};
 }
 
 bool AgentExecutionController::committing() const {
@@ -815,11 +827,27 @@ void AgentExecutionController::setCompletionSink(AgentToolSink sink) {
     m_inner->setCompletionSink([this, sink](const Agent::ToolCall &call,
                                             const AgentToolResult &result) {
         AgentToolResult copy = result;
+        const QString internal = AgentToolRegistry::internalName(call.name);
+        if (m_pendingCall.call.id == call.id &&
+            AgentToolRegistry::internalName(m_pendingCall.call.name) == internal) {
+            if (copy.status == AgentToolResult::Status::ApprovalRequired) {
+                m_pendingCall.approvalId =
+                    copy.approval.value(QStringLiteral("approvalId")).toString();
+                if (sink) sink(call, copy);
+                return;
+            }
+            const PendingCall pending = std::exchange(m_pendingCall, {});
+            if (copy.status == AgentToolResult::Status::Ok)
+                recordSuccess(pending.call, copy, pending.stepIndex);
+            if (m_phase != Phase::Blocked)
+                advancePhase(internal, copy);
+            setStage(phaseName());
+        }
         if (copy.status == AgentToolResult::Status::Ok) {
             m_cache.insert(signatureOf(call), copy);
             const AgentToolSpec spec = AgentToolRegistry::find(call.name);
-            if (changesState(AgentToolRegistry::internalName(call.name), spec.risk, copy)) {
-                noteStateChange(AgentToolRegistry::internalName(call.name));
+            if (changesState(internal, spec.risk, copy)) {
+                noteStateChange(internal);
             }
         }
         recordOperation(call, copy);

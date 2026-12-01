@@ -14,6 +14,7 @@
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
@@ -956,6 +957,63 @@ int MwAgentChecks(QApplication &app) {
         check(!window.instanceBusyForTest(instanceId),
               "备份闸：恢复结束后实例不再记成忙");
         QDir(root).removeRecursively();
+    }
+
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = QStringLiteral("mw-interrupted-repair");
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QDir source(AppPaths::versionDir(workspace.sourceInstanceId));
+        const QDir copy(workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId);
+        const QString modified = QStringLiteral("config/changed.toml");
+        const QString added = QStringLiteral("config/added.toml");
+        const QByteArray original("value = 1\n");
+        const QByteArray updated("value = 2\n");
+        writeFileAt(source.filePath(modified), original);
+
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = workspace.sourceInstanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("committing");
+        record.scopes = {QStringLiteral("config")};
+        QString problem;
+        record.baseline = AgentRepairTransactionStore::captureBaseline(source.path(), record.scopes,
+                                                                      &problem);
+        check(problem.isEmpty() && record.baseline.contains(modified) &&
+                  workspaces.create(workspace, &problem) && transactions.create(record, &problem),
+              "#208 事务回滚：登记中断前的基线与工作区", problem);
+        // 写出提交中途的现场。一个原文件已被替换，另一个文件已新增。
+        const QDir backups(AgentPaths::transactionsDir() + QLatin1Char('/') + record.id +
+                           QStringLiteral("/backups"));
+        writeFileAt(backups.filePath(modified), original);
+        writeFileAt(copy.filePath(modified), updated);
+        writeFileAt(copy.filePath(added), updated);
+        writeFileAt(source.filePath(modified), updated);
+        writeFileAt(source.filePath(added), updated);
+
+        QList<AgentRepairFinishResult> completions;
+        AgentLauncherHostImpl host(&window);
+        const bool started = host.finishTransaction(record.id, false,
+            [&](const AgentRepairFinishResult &result) { completions.append(result); }, &problem);
+        check(started && waitFor([&] { return !completions.isEmpty(); }) &&
+                  completions.size() == 1 && completions.first().ok &&
+                  !completions.first().committed && completions.first().transactionId == record.id &&
+                  completions.first().changedFiles.contains(modified) &&
+                  completions.first().changedFiles.contains(added),
+              "#208 事务回滚：启动器宿主报告两份已回滚的文件", problem);
+        QFile restored(source.filePath(modified));
+        check(restored.open(QIODevice::ReadOnly) && restored.readAll() == original &&
+                  !QFile::exists(source.filePath(added)) && QFile::exists(copy.filePath(added)) &&
+                  transactions.load(record.id, &record, &problem) && !record.active() &&
+                  workspaces.load(workspace.id, &workspace, &problem) &&
+                  workspace.status == QStringLiteral("rolled_back"),
+              "#208 事务回滚：恢复备份、移除新增文件并保留工作区", problem);
     }
 
     // 崩溃卡片「使用智能体询问」：另起一条会话、切崩溃急救、锁崩的那个实例、要求直接开工。

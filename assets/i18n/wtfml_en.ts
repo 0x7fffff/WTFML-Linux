@@ -2452,6 +2452,10 @@ Location: %4
             <translation>This turn has ended; the call wasn't executed.</translation>
         </message>
         <message>
+            <source>工具调用已中断。</source>
+            <translation>The tool call was interrupted.</translation>
+        </message>
+        <message>
             <source>本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。</source>
             <translation>This chat has reached its tool-call limit (%1). Start a new chat to keep troubleshooting.</translation>
         </message>

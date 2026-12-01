@@ -2079,8 +2079,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             } else if (!toName.endsWith(QStringLiteral(".disabled"))) {
                 toName += QStringLiteral(".disabled");
             }
-            // 换完之后必须还是个 `.jar`：这条是最后一道闸，改后缀的逻辑再歪也过不去。
-            if (!toName.endsWith(QStringLiteral(".jar"))) {
+            const QString expectedSuffix = pending.enable ? QStringLiteral(".jar")
+                                                          : QStringLiteral(".jar.disabled");
+            if (!toName.endsWith(expectedSuffix)) {
                 return errorResult(Agent::ErrorKind::ToolError,
                                    QCoreApplication::translate(
                                        "AgentLauncherTools",
