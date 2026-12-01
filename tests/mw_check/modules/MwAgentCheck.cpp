@@ -26,6 +26,7 @@
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentModelClient.hpp"
+#include "agent/OpenAiCompatibleClient.hpp"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -36,6 +37,9 @@
 #include <QJsonDocument>
 #include <QDialog>
 #include <QComboBox>
+#include <QHostAddress>
+#include <QTcpSocket>
+#include <QTcpServer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -686,6 +690,35 @@ int MwAgentChecks(QApplication &app) {
                     check(modelEdit->isVisibleTo(settings) && modelEdit->text() == QStringLiteral("group/ds"),
                           "#456 自定义厂商无内置清单：失败后退到手填，保住已选的 id", modelEdit->text());
                 }
+
+                // 端到端：真客户端 + 本地假服务器，点「重新获取」必须真的发出 GET /models 并填进下拉
+                // （这条线曾因控制器漏接 modelsRequested 而断，按钮点了什么都不发生）。
+                QTcpServer server;
+                QByteArray received;
+                check(server.listen(QHostAddress::LocalHost, 0), "#456 端到端：假服务器启动");
+                QObject::connect(&server, &QTcpServer::newConnection, &server, [&server, &received] {
+                    QTcpSocket *socket = server.nextPendingConnection();
+                    if (socket == nullptr) return;
+                    QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &received] {
+                        received.append(socket->readAll());
+                        if (!received.contains("\r\n\r\n")) return;
+                        const QByteArray body = R"({"data":[{"id":"group/ds"},{"id":"local-b"}]})";
+                        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                                      "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        socket->flush();
+                        socket->disconnectFromHost();
+                    });
+                });
+                OpenAiCompatibleClient realClient;
+                controller->setModelClientForTest(&realClient);
+                baseUrl->setText(QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()));
+                refresh->click();
+                check(waitFor([&] { return modelCombo->findData(QStringLiteral("local-b")) >= 0; }, 5000) &&
+                          received.startsWith("GET /v1/models HTTP/1.1"),
+                      "#456 端到端：点「重新获取」发出 GET /v1/models，拉到的模型进下拉",
+                      QString::fromLatin1(received.left(60)) + QStringLiteral(" / ") + note->text());
+                waitFor([] { return false; }, 800);  // 等掉改地址排上的那次自动拉取
+                controller->setModelClientForTest(&fake);
             }
             overlay->evict();
             QCoreApplication::processEvents();

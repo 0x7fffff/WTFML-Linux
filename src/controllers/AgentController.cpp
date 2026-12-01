@@ -1958,6 +1958,8 @@ void AgentController::openSettings() {
     page->setRepairCases(AgentSettings::repairCasesEnabled());
     connect(page, &AgentSettingsPage::saveRequested, this, &AgentController::onSettingsSave);
     connect(page, &AgentSettingsPage::testRequested, this, &AgentController::onSettingsTest);
+    // #456：这条原先漏接，「拉取模型列表」点了什么都不发生；MwAgentCheck 有用例守着。
+    connect(page, &AgentSettingsPage::modelsRequested, this, &AgentController::onSettingsModelsRequested);
     connect(page, &AgentSettingsPage::mcpSettingsRequested, this,
             &AgentController::openMcpSettings);
     connect(page, &AgentSettingsPage::deleteProfileRequested, this,
