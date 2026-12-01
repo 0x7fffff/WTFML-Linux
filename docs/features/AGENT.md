@@ -82,7 +82,7 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 
 ### 5.4 网络边界
 
-Base URL 只接受 `https://`；loopback `http://` 需显式勾选并持续提示；拒绝 userinfo、片段、查询串。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。
+接口地址只接受 `https://`；回环地址（127.0.0.1 / localhost / ::1）也可用 `http://`，按地址自动判定，无需勾选；拒绝 userinfo、片段、查询参数。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。
 
 ### 5.6 模型上下文的数据外发范围（D11）
 

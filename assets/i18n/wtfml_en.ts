@@ -1101,6 +1101,14 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No API key available. Enter or save one before testing.</translation>
         </message>
         <message>
+            <source>请先填写接口地址。</source>
+            <translation>Enter an endpoint URL first.</translation>
+        </message>
+        <message>
+            <source>正在获取模型列表…</source>
+            <translation>Fetching model list…</translation>
+        </message>
+        <message>
             <source>会话已导出：%1</source>
             <translation>Chat exported: %1</translation>
         </message>
@@ -1127,22 +1135,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>正在测试连接…</source>
             <translation>Testing connection…</translation>
-        </message>
-        <message>
-            <source>先填 API Key（或保存过）才能拉模型列表。</source>
-            <translation>Enter an API key (or save one) before listing models.</translation>
-        </message>
-        <message>
-            <source>先填接口地址。</source>
-            <translation>Enter the API base URL first.</translation>
-        </message>
-        <message>
-            <source>正在拉取模型列表…</source>
-            <translation>Listing models…</translation>
-        </message>
-        <message>
-            <source>（已用内置清单）</source>
-            <translation> (using the built-in list)</translation>
         </message>
         <message>
             <source>删除模型配置</source>
@@ -3798,48 +3790,40 @@ Location: %4
     <context>
         <name>AgentProviderAdapters</name>
         <message>
-            <source>Base URL 不能为空。</source>
-            <translation>Base URL can't be empty.</translation>
+            <source>接口地址不能为空。</source>
+            <translation>Endpoint URL can't be empty.</translation>
         </message>
         <message>
-            <source>Base URL 格式无效。</source>
-            <translation>Invalid Base URL format.</translation>
+            <source>接口地址格式无效。</source>
+            <translation>Endpoint URL is invalid.</translation>
         </message>
         <message>
-            <source>Base URL 不能包含用户名或密码。</source>
-            <translation>Base URL cannot include a username or password.</translation>
+            <source>接口地址不能包含用户名或密码。</source>
+            <translation>Endpoint URL can't contain a username or password.</translation>
         </message>
         <message>
-            <source>Base URL 不能包含 # 片段。</source>
-            <translation>Base URL cannot include a # fragment.</translation>
+            <source>接口地址不能包含 # 片段。</source>
+            <translation>Endpoint URL can't contain a # fragment.</translation>
         </message>
         <message>
-            <source>Base URL 不能包含查询串。</source>
-            <translation>Base URL cannot include a query string.</translation>
+            <source>接口地址不能包含查询参数。</source>
+            <translation>Endpoint URL can't contain query parameters.</translation>
         </message>
         <message>
             <source>远程服务必须使用 https://，http:// 仅允许本机回环地址。</source>
             <translation>Remote services must use https://; http:// is only allowed for localhost loopback.</translation>
         </message>
         <message>
-            <source>本机 http:// 地址需先在「连接」中启用「允许本机 HTTP」。</source>
-            <translation>Local http:// endpoints require enabling "Allow local HTTP" in Connection first.</translation>
+            <source>接口地址仅支持 https://；本机回环地址也可使用 http://。</source>
+            <translation>Endpoint URL must use https://; loopback addresses on this computer can also use http://.</translation>
         </message>
         <message>
-            <source>Base URL 仅支持 https://（本机回环地址可显式启用 http://）。</source>
-            <translation>Base URL requires https:// (http:// can be explicitly enabled for localhost loopback).</translation>
-        </message>
-        <message>
-            <source>部署类型为本地，但 Base URL 不是回环地址。</source>
-            <translation>Deployment is set to local, but Base URL isn't a loopback address.</translation>
+            <source>请选择模型，或手动填写模型 ID。</source>
+            <translation>Select a model or enter a model ID.</translation>
         </message>
         <message>
             <source>无认证模式仅限本机回环服务。</source>
             <translation>No-auth mode is only allowed for localhost loopback services.</translation>
-        </message>
-        <message>
-            <source>模型 ID 不能为空。</source>
-            <translation>Model ID can't be empty.</translation>
         </message>
     </context>
     <context>
@@ -3857,32 +3841,32 @@ Location: %4
             <translation>Zhipu GLM</translation>
         </message>
         <message>
-            <source>OpenRouter 的模型 id 带厂商前缀，例如 openai/gpt-4.1。</source>
-            <translation>OpenRouter model IDs carry a vendor prefix, for example openai/gpt-4.1.</translation>
+            <source>OpenRouter 的模型 ID 带厂商前缀，例如 openai/gpt-4.1。</source>
+            <translation>OpenRouter model IDs include a provider prefix, such as openai/gpt-4.1.</translation>
+        </message>
+        <message>
+            <source>本机 Ollama 默认不校验密钥，使用前请先运行 `ollama serve`。</source>
+            <translation>Local Ollama doesn't check API keys by default. Run `ollama serve` before use.</translation>
+        </message>
+        <message>
+            <source>使用前请先在 LM Studio 中启动 Local Server。</source>
+            <translation>Start Local Server in LM Studio before use.</translation>
+        </message>
+        <message>
+            <source>适用于自建端点及未列出的服务，请填写接口地址。</source>
+            <translation>For self-hosted endpoints and unlisted services. Enter the endpoint URL.</translation>
         </message>
         <message>
             <source>Ollama（本机）</source>
             <translation>Ollama (local)</translation>
         </message>
         <message>
-            <source>本机 Ollama 默认不校验密钥；先 `ollama serve`，模型名用 `ollama list` 里的那个。</source>
-            <translation>Local Ollama doesn't check keys by default; run `ollama serve` first and use a model name from `ollama list`.</translation>
-        </message>
-        <message>
             <source>LM Studio（本机）</source>
             <translation>LM Studio (local)</translation>
         </message>
         <message>
-            <source>在 LM Studio 里先开 Local Server。</source>
-            <translation>Start Local Server in LM Studio first.</translation>
-        </message>
-        <message>
             <source>自定义（OpenAI 兼容）</source>
             <translation>Custom (OpenAI-compatible)</translation>
-        </message>
-        <message>
-            <source>自建端点或上面没列的服务：自己填接口地址与模型 id。</source>
-            <translation>Self-hosted endpoints or services not listed above: fill in the base URL and model ID yourself.</translation>
         </message>
     </context>
     <context>
@@ -4235,10 +4219,6 @@ Location: %4
             <translation>Endpoint URL</translation>
         </message>
         <message>
-            <source>例如 deepseek-chat</source>
-            <translation>e.g. deepseek-chat</translation>
-        </message>
-        <message>
             <source>模型</source>
             <translation>Model</translation>
         </message>
@@ -4247,20 +4227,16 @@ Location: %4
             <translation>Maximum tokens per reply.</translation>
         </message>
         <message>
-            <source>服务位置</source>
-            <translation>Hosting</translation>
-        </message>
-        <message>
-            <source>云端：对话会发送给第三方服务商。本机：仅在本机处理。</source>
-            <translation>Cloud: chats are sent to a third-party provider. Local: processed only on this PC.</translation>
-        </message>
-        <message>
-            <source>仅对 127.0.0.1、localhost 生效；本机运行的模型服务常用。</source>
-            <translation>Applies only to 127.0.0.1 and localhost; common for local model servers.</translation>
-        </message>
-        <message>
             <source>发送内容</source>
             <translation>What gets sent</translation>
+        </message>
+        <message>
+            <source>选择模型后按该模型的上限自动填写，可手动修改。</source>
+            <translation>Filled in from the selected model's limit. You can change it.</translation>
+        </message>
+        <message>
+            <source>多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。</source>
+            <translation>Most services use Bearer; Azure and some others use the api-key header.</translation>
         </message>
         <message>
             <source>流式输出</source>
@@ -4304,7 +4280,7 @@ Location: %4
         </message>
         <message>
             <source>填写服务商提供的地址，一般以 /v1 结尾；实际请求发送至 &lt;地址&gt;/chat/completions</source>
-            <translation>Enter your provider's base URL (usually ending in /v1); requests go to &lt;URL&gt;/chat/completions</translation>
+            <translation>Enter the endpoint URL from your provider, usually ending in /v1. Requests go to &lt;URL&gt;/chat/completions</translation>
         </message>
         <message>
             <source>实际请求发送至 %1/chat/completions</source>
@@ -4323,8 +4299,36 @@ Location: %4
             <translation>Clear saved key</translation>
         </message>
         <message>
+            <source>选择厂商后自动填写接口地址。未列出的服务请选择「自定义（OpenAI 兼容）」。</source>
+            <translation>Selecting a provider fills in the endpoint URL. For unlisted services, choose "Custom (OpenAI-compatible)".</translation>
+        </message>
+        <message>
+            <source>请选择模型</source>
+            <translation>Select a model</translation>
+        </message>
+        <message>
+            <source>输入模型 ID，区分大小写</source>
+            <translation>Model ID (case-sensitive)</translation>
+        </message>
+        <message>
+            <source>重新获取</source>
+            <translation>Refresh</translation>
+        </message>
+        <message>
+            <source>手动填写</source>
+            <translation>Enter manually</translation>
+        </message>
+        <message>
+            <source>列表通过接口地址的 /models 获取；服务不提供列表时，可手动填写模型 ID。</source>
+            <translation>The list comes from /models at the endpoint URL. If the service doesn't provide one, enter the model ID manually.</translation>
+        </message>
+        <message>
             <source>生成</source>
             <translation>Generation</translation>
+        </message>
+        <message>
+            <source>适用于支持推理的模型（如 o3、o4-mini、deepseek-reasoner），其他模型请选择「不发送」。</source>
+            <translation>For reasoning models such as o3, o4-mini, and deepseek-reasoner. For other models, choose "Don't send".</translation>
         </message>
         <message>
             <source>上下文长度</source>
@@ -4351,24 +4355,8 @@ Location: %4
             <translation>Request timeout</translation>
         </message>
         <message>
-            <source>连接</source>
-            <translation>Connection</translation>
-        </message>
-        <message>
             <source>厂商</source>
             <translation>Provider</translation>
-        </message>
-        <message>
-            <source>选一家就把接口地址填好，模型可以下拉挑；上面没有的服务选「自定义」，自己填地址与模型 id。</source>
-            <translation>Pick one to fill in the base URL and pick a model from the list; choose Custom for anything not listed.</translation>
-        </message>
-        <message>
-            <source>拉取模型列表</source>
-            <translation>List models</translation>
-        </message>
-        <message>
-            <source>下拉里是这个厂商的常见模型；也可以直接手填，区分大小写。</source>
-            <translation>The list shows this provider's common models; you can also type one in — IDs are case-sensitive.</translation>
         </message>
         <message>
             <source>不发送</source>
@@ -4389,22 +4377,6 @@ Location: %4
         <message>
             <source>思考强度</source>
             <translation>Thinking effort</translation>
-        </message>
-        <message>
-            <source>发给支持推理的模型（如 o3、o4-mini、deepseek-reasoner）；别的模型选「不发送」。</source>
-            <translation>Sent to models that support reasoning (o3, o4-mini, deepseek-reasoner); choose Don't send for others.</translation>
-        </message>
-        <message>
-            <source>云端服务</source>
-            <translation>Cloud</translation>
-        </message>
-        <message>
-            <source>本机服务</source>
-            <translation>Local</translation>
-        </message>
-        <message>
-            <source>允许本机 HTTP</source>
-            <translation>Allow local HTTP</translation>
         </message>
         <message>
             <source>隐私</source>
@@ -4447,10 +4419,6 @@ Location: %4
             <translation>Context and sampling</translation>
         </message>
         <message>
-            <source>选完模型会按该模型的上限填好；手改会覆盖它。</source>
-            <translation>Filled in from the model's limit once you pick one; editing it overrides that.</translation>
-        </message>
-        <message>
             <source>协议适配</source>
             <translation>Protocol compatibility</translation>
         </message>
@@ -4469,10 +4437,6 @@ Location: %4
         <message>
             <source>认证方式</source>
             <translation>Authentication</translation>
-        </message>
-        <message>
-            <source>大多数服务用 Bearer；Azure 一类用 api-key 请求头。</source>
-            <translation>Most services use Bearer; Azure and similar providers use the api-key header.</translation>
         </message>
         <message>
             <source>输出上限字段</source>
@@ -4551,20 +4515,28 @@ Location: %4
             <translation>Sends text you type along with the linked instance's log tail, latest crash report, and version info (account info is stripped). Reading configs or other files requires approval.</translation>
         </message>
         <message>
-            <source>上下文上限 %1 token；这个模型支持思考强度。</source>
-            <translation>Context limit %1 tokens; this model supports thinking effort.</translation>
+            <source>从列表选择</source>
+            <translation>Choose from list</translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token，支持思考强度。</source>
+            <translation>Context limit %1 tokens. Supports thinking effort.</translation>
+        </message>
+        <message>
+            <source>已获取 %1 个模型。</source>
+            <translation>Models found: %1.</translation>
+        </message>
+        <message>
+            <source>未能获取模型列表。%1</source>
+            <translation>Couldn't fetch the model list. %1</translation>
+        </message>
+        <message>
+            <source>已显示内置清单。</source>
+            <translation>Showing the built-in list.</translation>
         </message>
         <message>
             <source>上下文上限 %1 token。</source>
             <translation>Context limit %1 tokens.</translation>
-        </message>
-        <message>
-            <source>没有拉到模型列表，已用内置清单。</source>
-            <translation>Couldn't list models; using the built-in list.</translation>
-        </message>
-        <message>
-            <source>已从服务端拉到 %1 个模型。</source>
-            <translation>Listed %1 models from the server.</translation>
         </message>
     </context>
     <context>
@@ -22761,20 +22733,32 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>No usable API key; configure one in Settings first.</translation>
         </message>
         <message>
-            <source>没有可用的 API Key，无法列出模型。</source>
-            <translation>No API key available; can't list models.</translation>
+            <source>接口返回 401：密钥无效或未填写。</source>
+            <translation>The endpoint returned 401: the API key is invalid or missing.</translation>
         </message>
         <message>
-            <source>列出模型失败（HTTP %1）。</source>
-            <translation>Listing models failed (HTTP %1).</translation>
+            <source>接口返回 403：密钥无权访问。</source>
+            <translation>The endpoint returned 403: the API key doesn't have access.</translation>
         </message>
         <message>
-            <source>服务端没有返回任何模型。</source>
-            <translation>The server returned no models.</translation>
+            <source>接口返回 404：该服务不提供模型列表。</source>
+            <translation>The endpoint returned 404: this service doesn't provide a model list.</translation>
         </message>
         <message>
-            <source>已列出 %1 个模型。</source>
-            <translation>Listed %1 models.</translation>
+            <source>接口返回 %1：地址被重定向，请填写最终地址。</source>
+            <translation>The endpoint returned %1: the URL redirects. Enter the final URL.</translation>
+        </message>
+        <message>
+            <source>接口返回 %1。</source>
+            <translation>The endpoint returned %1.</translation>
+        </message>
+        <message>
+            <source>接口未返回任何模型。</source>
+            <translation>The endpoint returned no models.</translation>
+        </message>
+        <message>
+            <source>已获取 %1 个模型。</source>
+            <translation>Models found: %1.</translation>
         </message>
         <message>
             <source>模型响应超过 16 MB 上限，已中止。</source>

@@ -1075,6 +1075,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>请先填写接口地址。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在获取模型列表…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>会话已导出：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1100,22 +1108,6 @@
         </message>
         <message>
             <source>正在测试连接…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>先填 API Key（或保存过）才能拉模型列表。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>先填接口地址。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>正在拉取模型列表…</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>（已用内置清单）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3767,23 +3759,23 @@
     <context>
         <name>AgentProviderAdapters</name>
         <message>
-            <source>Base URL 不能为空。</source>
+            <source>接口地址不能为空。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Base URL 格式无效。</source>
+            <source>接口地址格式无效。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Base URL 不能包含用户名或密码。</source>
+            <source>接口地址不能包含用户名或密码。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Base URL 不能包含 # 片段。</source>
+            <source>接口地址不能包含 # 片段。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Base URL 不能包含查询串。</source>
+            <source>接口地址不能包含查询参数。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3791,23 +3783,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>本机 http:// 地址需先在「连接」中启用「允许本机 HTTP」。</source>
+            <source>接口地址仅支持 https://；本机回环地址也可使用 http://。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Base URL 仅支持 https://（本机回环地址可显式启用 http://）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>部署类型为本地，但 Base URL 不是回环地址。</source>
+            <source>请选择模型，或手动填写模型 ID。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无认证模式仅限本机回环服务。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模型 ID 不能为空。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -3826,7 +3810,19 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>OpenRouter 的模型 id 带厂商前缀，例如 openai/gpt-4.1。</source>
+            <source>OpenRouter 的模型 ID 带厂商前缀，例如 openai/gpt-4.1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本机 Ollama 默认不校验密钥，使用前请先运行 `ollama serve`。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用前请先在 LM Studio 中启动 Local Server。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>适用于自建端点及未列出的服务，请填写接口地址。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3834,23 +3830,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>本机 Ollama 默认不校验密钥；先 `ollama serve`，模型名用 `ollama list` 里的那个。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>LM Studio（本机）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>在 LM Studio 里先开 Local Server。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>自定义（OpenAI 兼容）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>自建端点或上面没列的服务：自己填接口地址与模型 id。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4203,10 +4187,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>例如 deepseek-chat</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>模型</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4215,19 +4195,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>服务位置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>云端：对话会发送给第三方服务商。本机：仅在本机处理。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅对 127.0.0.1、localhost 生效；本机运行的模型服务常用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>发送内容</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择模型后按该模型的上限自动填写，可手动修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4291,7 +4267,35 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>选择厂商后自动填写接口地址。未列出的服务请选择「自定义（OpenAI 兼容）」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请选择模型</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入模型 ID，区分大小写</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新获取</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>手动填写</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>列表通过接口地址的 /models 获取；服务不提供列表时，可手动填写模型 ID。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>生成</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>适用于支持推理的模型（如 o3、o4-mini、deepseek-reasoner），其他模型请选择「不发送」。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4319,23 +4323,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>连接</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>厂商</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>选一家就把接口地址填好，模型可以下拉挑；上面没有的服务选「自定义」，自己填地址与模型 id。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>拉取模型列表</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>下拉里是这个厂商的常见模型；也可以直接手填，区分大小写。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4356,22 +4344,6 @@
         </message>
         <message>
             <source>思考强度</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>发给支持推理的模型（如 o3、o4-mini、deepseek-reasoner）；别的模型选「不发送」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>云端服务</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>本机服务</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>允许本机 HTTP</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4415,10 +4387,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选完模型会按该模型的上限填好；手改会覆盖它。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>协议适配</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4436,10 +4404,6 @@
         </message>
         <message>
             <source>认证方式</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>大多数服务用 Bearer；Azure 一类用 api-key 请求头。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4519,19 +4483,27 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token；这个模型支持思考强度。</source>
+            <source>从列表选择</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token，支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已获取 %1 个模型。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未能获取模型列表。%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已显示内置清单。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>上下文上限 %1 token。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>没有拉到模型列表，已用内置清单。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已从服务端拉到 %1 个模型。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -22258,19 +22230,31 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>没有可用的 API Key，无法列出模型。</source>
+            <source>接口返回 401：密钥无效或未填写。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>列出模型失败（HTTP %1）。</source>
+            <source>接口返回 403：密钥无权访问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>服务端没有返回任何模型。</source>
+            <source>接口返回 404：该服务不提供模型列表。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已列出 %1 个模型。</source>
+            <source>接口返回 %1：地址被重定向，请填写最终地址。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口返回 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>接口未返回任何模型。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已获取 %1 个模型。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

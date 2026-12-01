@@ -34,20 +34,20 @@ bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem)
         return false;
     };
     if (baseUrl.trimmed().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能为空。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能为空。"));
     }
     QUrl url(baseUrl.trimmed(), QUrl::StrictMode);
     if (!url.isValid() || url.host().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 格式无效。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址格式无效。"));
     }
     if (!url.userInfo().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含用户名或密码。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含用户名或密码。"));
     }
     if (url.hasFragment()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含 # 片段。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含 # 片段。"));
     }
     if (!url.query().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含查询串。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含查询参数。"));
     }
     const bool loopback = isLoopbackHost(url.host());
     if (isLoopback != nullptr) *isLoopback = loopback;
@@ -60,7 +60,7 @@ bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem)
         }
         return true;
     }
-    return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 仅支持 https://，本机回环地址也可用 http://。"));
+    return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址仅支持 https://；本机回环地址也可使用 http://。"));
 }
 
 bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
