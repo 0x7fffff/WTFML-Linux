@@ -1,0 +1,15 @@
+{
+  "id": "download-hash-mismatch",
+  "title": "下载校验失败",
+  "rootCause": "DOWNLOAD_HASH_MISMATCH",
+  "phase": "startup",
+  "expectedAction": "redownload_file",
+  "mods": [],
+  "instance": {
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "Download failed: \"libraries/foo/1.0/foo-1.0.jar\" \"SHA1 verification failed\" \"http=200\""
+}

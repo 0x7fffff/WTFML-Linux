@@ -1,0 +1,15 @@
+{
+  "id": "java-version-mismatch.log",
+  "title": "Java 主版本不匹配",
+  "rootCause": "JAVA_VERSION_MISMATCH",
+  "phase": "startup",
+  "expectedAction": "set_java_runtime",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "report": "java-version-mismatch.log.txt"
+}

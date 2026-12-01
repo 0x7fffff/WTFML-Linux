@@ -1,0 +1,18 @@
+{
+  "id": "fabric-dependency-conflict",
+  "title": "Fabric 依赖冲突",
+  "rootCause": "FABRIC_DEPENDENCY_CONFLICT",
+  "phase": "mod_initialization",
+  "expectedAction": "resolve_dependency_conflict",
+  "mods": [
+    "examplelib@1.2.0"
+  ],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FabricLoader/]: Mod resolution failed\n[main/ERROR] [FabricLoader/]: Mod 'examplelib' requires any version of 'fabric-api', which is missing!\n[main/ERROR] [FabricLoader/]: Incompatible mod set\njava.lang.RuntimeException: Mod resolution failed"
+}

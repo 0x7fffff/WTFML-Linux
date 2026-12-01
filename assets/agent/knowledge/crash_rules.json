@@ -230,6 +230,143 @@
       "confidenceBasis": "Mod loading failure reported by loader",
       "recommendedTests": ["inspect_mod_declarations"],
       "suggestedActions": ["check_mod_compatibility"]
+    },
+    {
+      "id": "FABRIC_DEPENDENCY_CONFLICT",
+      "priority": 79,
+      "phase": "mod_initialization",
+      "match": [
+        "Mod resolution failed",
+        "incompatible mod set",
+        "depends on any version of",
+        "requires any version of"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.68,
+      "confidenceBasis": "Fabric dependency resolution rejected the current mod set",
+      "recommendedTests": ["inspect_mod_declarations", "resolve_mod_dependencies"],
+      "suggestedActions": ["resolve_dependency_conflict"]
+    },
+    {
+      "id": "LOADER_VERSION_TOO_OLD",
+      "priority": 76,
+      "phase": "startup",
+      "match": [
+        "requires fabricloader",
+        "requires loader version",
+        "loader version is too old",
+        "loader version is not compatible"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.7,
+      "confidenceBasis": "Loader metadata requires a newer loader version",
+      "recommendedTests": ["inspect_loader_version"],
+      "suggestedActions": ["upgrade_loader"]
+    },
+    {
+      "id": "LOADER_INSTALL_FAILED",
+      "priority": 69,
+      "phase": "startup",
+      "match": [
+        "There was an error during installation",
+        "Failed to install loader",
+        "installer exited with code",
+        "installer failed"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.66,
+      "confidenceBasis": "External loader installer reported failure",
+      "recommendedTests": ["inspect_loader_install"],
+      "suggestedActions": ["reinstall_loader"]
+    },
+    {
+      "id": "MODPACK_INSTALL_INTERRUPTED",
+      "priority": 68,
+      "phase": "startup",
+      "match": [
+        "modpack import interrupted",
+        "modpack installation incomplete",
+        "导入已中断",
+        "整合包安装尚未完成"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.64,
+      "confidenceBasis": "Modpack import left an incomplete instance",
+      "recommendedTests": ["inspect_import_report"],
+      "suggestedActions": ["resume_modpack_import"]
+    },
+    {
+      "id": "DOWNLOAD_HASH_MISMATCH",
+      "priority": 67,
+      "phase": "startup",
+      "match": [
+        "SHA1 verification failed",
+        "SHA-1 verification failed",
+        "checksum mismatch",
+        "CRC32 mismatch"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.63,
+      "confidenceBasis": "Downloaded file did not match its declared hash",
+      "recommendedTests": ["recheck_download"],
+      "suggestedActions": ["redownload_file"]
+    },
+    {
+      "id": "SHARED_LIBRARY_CONFLICT",
+      "priority": 66,
+      "phase": "startup",
+      "match": [
+        "Duplicate library",
+        "multiple versions of the same library",
+        "shared library conflict",
+        "library conflict"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.61,
+      "confidenceBasis": "Two loader/library versions occupy the same classpath slot",
+      "recommendedTests": ["inspect_library_versions"],
+      "suggestedActions": ["remove_duplicate_library"]
+    },
+    {
+      "id": "JAVA_RUNTIME_MISSING",
+      "priority": 65,
+      "phase": "startup",
+      "match": [
+        "Java runtime not found",
+        "No Java runtime",
+        "java.exe not found",
+        "无法获取所需的 Java 运行时"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.62,
+      "confidenceBasis": "Launcher could not locate a usable Java runtime",
+      "recommendedTests": ["check_java_version"],
+      "suggestedActions": ["set_java_runtime"]
+    },
+    {
+      "id": "TRANSACTION_ROLLBACK",
+      "priority": 63,
+      "phase": "startup",
+      "match": [
+        "transaction rollback",
+        "transaction was rolled back",
+        "transaction interrupted",
+        "事务已回滚"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.58,
+      "confidenceBasis": "Repair transaction was rolled back or interrupted",
+      "recommendedTests": ["inspect_transaction"],
+      "suggestedActions": ["retry_transaction"]
     }
   ]
 }
+

@@ -404,3 +404,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 
 2026-12-01｜加密会话的会话日志不再落用户消息、会话标题与工具参数原文（#215）｜`core-agent` 通过、`main-window-agent` 186/186 通过（新增 #215 端到端：加密会话发一条消息 + 一次工具调用后日志只有 `textHash`/`titleHash`/`argsHash`）、`window-chrome` 与 `network-diag` 通过；`main-window` 在本机超时，卡在 Java 99 安装前提示：本机扫 `Program Files` 的 Java 要 20.6 s，超过 `PromptAnswerer` 20 s 兜底，与本次改动无关｜审批行的 `reason` 仍是明文，它只由固定短语和代码侧常量拼成。
 2026-12-01｜修复 #216 主窗口测试在 Java 99 提示前停止应答｜`ci-integration -Modules window` 通过，`wtfml.main-window` 3605/3605，275.75 秒｜安装和整合包用例在操作返回前持续应答。服务端回退用例改用本地版本文件，消除镜像响应时序波动。
+
+2026-12-01｜崩溃急救用例库与新增规则：20 份脱敏现场回放根因、阶段和建议动作；扩充 Fabric 依赖冲突、加载器版本、安装失败、导入中断、下载校验、共享库、Java 缺失和事务回滚规则｜`verify_agent` 2132/2132、`check-agent-release` PASS｜未接入真实模型评测运行器。

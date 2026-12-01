@@ -1,0 +1,16 @@
+{
+  "id": "transaction-rollback",
+  "title": "修复事务回滚",
+  "rootCause": "TRANSACTION_ROLLBACK",
+  "phase": "startup",
+  "expectedAction": "retry_transaction",
+  "mods": [],
+  "instance": {
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[WTFML] repair transaction interrupted\n[WTFML] transaction rollback completed; transaction was rolled back"
+}
+
