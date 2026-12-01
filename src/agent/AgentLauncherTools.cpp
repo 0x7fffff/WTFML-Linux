@@ -39,6 +39,8 @@ namespace {
 
 constexpr int kLogTailLinesDefault = 120;
 constexpr int kLogTailLinesMax = 500;
+constexpr int kLogRangeLinesDefault = 50;
+constexpr int kLogRangeCharsDefault = 4096;
 constexpr int kModNameLimit = 2000;
 constexpr int kEvidenceExcerpt = 400;
 /// 崩溃快照/全文的读盘上限（docs/dev/AGENT_AUTONOMY.md S5.3：报告 8 MB）。
@@ -240,7 +242,12 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                     integerField(AgentLogIndex::maxMatchesLimit())}})));
     list.append(spec(QStringLiteral("logs.readRange"),
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
-                     QStringLiteral("从第 startLine 行开始读一段日志，最多 500 行；已脱敏。"),  // i18n-ignore
+                     QStringLiteral("从第 startLine 行开始读脱敏日志，默认 %1 行，最多 %2 行。"  // i18n-ignore
+                                    "续读时将 nextStartLine 传给 startLine，将 resolvedSource 传给 source。"  // i18n-ignore
+                                    "默认最多返回 4096 字符，可用 maxChars 进一步缩小。"  // i18n-ignore
+                                    "nextStartLine 为 null 表示无下一页；indexComplete 为 false 表示达索引上限。")  // i18n-ignore
+                         .arg(kLogRangeLinesDefault)
+                         .arg(AgentLogIndex::maxLinesLimit()),
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("startLine")},
                                   {{QStringLiteral("source"),
@@ -250,7 +257,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                    {QStringLiteral("startLine"),
                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
                                    {QStringLiteral("lineCount"),
-                                    integerField(AgentLogIndex::maxLinesLimit())}})));
+                                    integerField(AgentLogIndex::maxLinesLimit())},
+                                   {QStringLiteral("maxChars"), integerField(kLogRangeCharsDefault)}})));
     list.append(spec(QStringLiteral("crash.readFull"),
                      QCoreApplication::translate("AgentLauncherTools", "读崩溃报告全文"),
                      QStringLiteral("把整份崩溃报告脱敏后存成 artifact，只返回分段目录与摘要；"  // i18n-ignore
@@ -891,10 +899,12 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"));
     }
-    const int lineCount = call.arguments.value(QStringLiteral("lineCount")).toInt(200);
+    const int lineCount =
+        call.arguments.value(QStringLiteral("lineCount")).toInt(kLogRangeLinesDefault);
+    const int charBudget = qBound(1, call.arguments.value(QStringLiteral("maxChars"))
+                                         .toInt(kLogRangeCharsDefault), kLogRangeCharsDefault);
     AgentLogIndex::LineRange range;
-    if (!AgentLogIndex::readRange(source->path, startLine, lineCount,
-                                  AgentLogIndex::maxCharsLimit(), &range, &problem)) {
+    if (!AgentLogIndex::readRange(source->path, startLine, lineCount, charBudget, &range, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
     int redactionHits = 0;
@@ -914,12 +924,22 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                     .arg(range.lastLine)
                     .arg(range.totalLines),
                 contentDigest(preview));
+    // 续页起点由 readRange 决定：截断行要回到本行继续读，否则那一行的剩余部分
+    // 用任何页长都取不到。没有下一页时给 null。
+    const QJsonValue nextStartLine =
+        range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
+            ? QJsonValue(range.nextStartLine)
+            : QJsonValue(QJsonValue::Null);
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
+        {QStringLiteral("resolvedSource"), source->key},
         {QStringLiteral("firstLine"), range.firstLine},
         {QStringLiteral("lastLine"), range.lastLine},
+        {QStringLiteral("nextStartLine"), nextStartLine},
+        {QStringLiteral("indexComplete"), range.indexComplete},
         {QStringLiteral("totalLines"), range.totalLines},
         {QStringLiteral("truncated"), range.truncated},
+        {QStringLiteral("truncatedLine"), range.truncatedLine},
         {QStringLiteral("redactionHits"), redactionHits},
         {QStringLiteral("lines"), lines},
         {QStringLiteral("evidence"), evidenceJson(evidence)}};

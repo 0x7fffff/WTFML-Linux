@@ -158,6 +158,13 @@ void runAgentLogIndexTests() {
           "日志索引：起点越界不算读失败", problem);
     check(beyond.lines.isEmpty() && beyond.truncated, "日志索引：起点越界回空表并标截断");
 
+    const QString emptyPath = dir.filePath(QStringLiteral("empty.log"));
+    check(writeLines(emptyPath, {}), "日志索引：写出空日志");
+    check(AgentLogIndex::readRange(emptyPath, 1, 1, AgentLogIndex::maxCharsLimit(), &beyond,
+                                   &problem) &&
+              beyond.lines.isEmpty() && beyond.totalLines == 0,
+          "日志索引：空日志为零行", problem);
+
     check(!AgentLogIndex::readRange(path, 0, 10, AgentLogIndex::maxCharsLimit(), &beyond, &problem) &&
               !problem.isEmpty(),
           "日志索引：startLine=0 被拒");
@@ -170,9 +177,13 @@ void runAgentLogIndexTests() {
     AgentLogIndex::LineRange capped;
     check(AgentLogIndex::readRange(longPath, 1, 100, 1000, &capped, &problem),
           "日志索引：字符预算读取成功", problem);
-    check(capped.lines.size() < 100 && capped.truncated,
-          "日志索引：字符预算截断要标出来",
+    check(capped.lines.size() == 5 && capped.lastLine == 5 && capped.truncated,
+          "日志索引：字符预算只够前 5 行",
           QString::number(capped.lines.size()));
+    check(AgentLogIndex::readRange(longPath, capped.lastLine + 1, 1, 1000, &range, &problem) &&
+              range.lines.size() == 1 && range.lines.constFirst().number == 6 &&
+              range.lines.constFirst().text == wide.at(5),
+          "日志索引：下次从被预算挡下的行继续", problem);
 
     // CRLF 与没有结尾换行。
     const QString crlfPath = dir.filePath(QStringLiteral("crlf.log"));
@@ -183,8 +194,8 @@ void runAgentLogIndexTests() {
         file.close();
     }
     AgentLogIndex::LineRange crlf;
-    check(AgentLogIndex::readRange(crlfPath, 1, 3, AgentLogIndex::maxCharsLimit(), &crlf, &problem),
-          "日志索引：CRLF 日志读得动", problem);
+    check(AgentLogIndex::readRange(crlfPath, 1, 4, AgentLogIndex::maxCharsLimit(), &crlf, &problem),
+          "日志索引：CRLF 日志请求超过末行仍可读取", problem);
     check(crlf.totalLines == 3, "日志索引：CRLF 下总行数是 3",
           QString::number(crlf.totalLines));
     check(crlf.lines.size() == 3, "日志索引：没有结尾换行的最后一行也读得到",
@@ -237,6 +248,19 @@ void runAgentLogIndexTests() {
     check(hugeResult.matches.constFirst().text.size() <= 4000,
           "日志索引：单行文本有截断上限",
           QString::number(hugeResult.matches.constFirst().text.size()));
+
+    check(AgentLogIndex::readRange(hugePath, 1, 2, 1000, &range, &problem) &&
+              range.truncated && range.lines.size() == 1 && range.lastLine == 1 &&
+              range.lines.constFirst().text == QString(1000, QLatin1Char('x')),
+          "日志索引：首行超出字符预算时仍返回行号与前缀", problem);
+    check(AgentLogIndex::readRange(hugePath, range.lastLine + 1, 2, 1000, &range, &problem) &&
+              range.lines.size() == 1 && range.lastLine == range.totalLines &&
+              range.lines.constFirst().text == QStringLiteral("[a] after huge line"),
+          "日志索引：超长行后续读可到达末尾", problem);
+    check(AgentLogIndex::readRange(hugePath, 1, 2, 5000, &range, &problem) &&
+              range.lines.size() == 2 && range.lines.at(0).text.size() == 4000 &&
+              range.lines.at(1).text == QStringLiteral("[a] after huge line"),
+          "日志索引：预算够时同页读到超长行后的内容", problem);
 
     // ---------------------------------------------------------------- 大文件（只打印）
     const int scaleMb = qEnvironmentVariableIntValue("WTFML_AGENT_LOG_SCALE_MB");
