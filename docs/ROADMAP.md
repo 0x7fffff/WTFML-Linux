@@ -11,15 +11,13 @@
 
 ## 2. 进行中
 
-- [ ] **智能体 4.1 修正**（mydosu）：评审查出的问题见 [#221](https://github.com/wtfml/WTFML/issues/221)，四项阻断在下次发版前修完。R21 的「按方案执行」回归随修正交付；R20 并入 #209 按需安装；R22 移出，备忘见 [#217](https://github.com/wtfml/WTFML/issues/217)。
-- [ ] **智能体 4.2 缓存与 Token**（LoserKugua）：见 [#207](https://github.com/wtfml/WTFML/issues/207)。
-- [ ] **智能体 4.3 提示词与回归集**：见 [#208](https://github.com/wtfml/WTFML/issues/208)。
+- [ ] **智能体 4.3 提示词与回归集**：见 [#208](https://github.com/wtfml/WTFML/issues/208)；4.2 R16 的缓存命中率前后对照随评测一并测量。
 
 智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
 
 ## 3. 下一步
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；现可开工的是 A1 [#218](https://github.com/wtfml/WTFML/issues/218)、D1 [#219](https://github.com/wtfml/WTFML/issues/219)。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
+- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；现可开工的是 D1 [#219](https://github.com/wtfml/WTFML/issues/219)、A2 [#230](https://github.com/wtfml/WTFML/issues/230)、A3 [#229](https://github.com/wtfml/WTFML/issues/229)、A4 [#231](https://github.com/wtfml/WTFML/issues/231)。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
 - [ ] **英文版面巡检**：按 `surface-sweep` 中英各跑一遍，截断与挤压逐项修正。见 [I18N](dev/I18N.md)。
 
 ## 4. 暂缓
@@ -28,6 +26,7 @@
 | --- | --- | --- |
 | HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；备忘见 [#204](https://github.com/wtfml/WTFML/issues/204) | 用户确认开工 |
 | 服务端升级副本适配模组（含 Fabric API） | 模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/wtfml/WTFML/issues/179) | 用户确认开工 |
+| 智能体按证据提示「再采一次同类」（原 R22） | 提示词有说明，程序只在现场指纹未变时复用证据；备忘见 [#217](https://github.com/wtfml/WTFML/issues/217) | #208 回归集与评测运行器就绪后，按同类采集的重复次数评估 |
 | Minecraft 登录令牌迁移到 Windows 凭据管理器 | 现有 `TokenStore` 与 DPAPI 保持 | 单独立项，先定多账号迁移、回滚、旧值兼容与跨用户边界 |
 | 工具箱独立窗口、搜索、彩蛋 | 产品范围未定 | 用户选定范围 |
 

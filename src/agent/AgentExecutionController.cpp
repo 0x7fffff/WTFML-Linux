@@ -7,11 +7,12 @@
 
 #include "AgentToolError.hpp"
 
+#include <QDateTime>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <utility>
 
 namespace {
 
@@ -90,7 +91,14 @@ AgentExecutionController::AgentExecutionController() : m_limits(Limits::defaults
 void AgentExecutionController::setRepairState(const QString &sessionId,
                                             AgentRepairState::State state,
                                             std::function<QString()> fingerprint) {
-    Q_UNUSED(sessionId);
+    // 换会话 = 另一次处置（#221 第 4 项）：状态上记着它属于哪个会话，对不上就把证据与已完成
+    // 任务丢掉。调用方本该给 fresh()，这里再兜一层 —— 传进来一份旧状态也不会让本会话复用
+    // 上一个会话的证据。旧文件没有这个字段，按"归属不明"处理，不清。
+    if (!state.sessionId.isEmpty() && !sessionId.isEmpty() && state.sessionId != sessionId) {
+        state.evidence.clear();
+        state.completedTasks.clear();
+        state.sessionId = sessionId;
+    }
     m_repairState = state;
     m_fingerprint = std::move(fingerprint);
     if (m_repairState.requiredMilestone.isEmpty() && !m_repairState.diagnosis.isEmpty()) {
@@ -129,10 +137,10 @@ void AgentExecutionController::setRequiredMilestone(const QString &milestone) {
 
 bool AgentExecutionController::milestoneReached() const {
     if (m_repairState.requiredMilestone.isEmpty()) return false;
-    // 只有"达到或超过"才算：主菜单 < 世界 < 资源加载完成 < 持续运行。
-    static const QStringList order{QStringLiteral("main_menu"), QStringLiteral("render_ready"),
-                                   QStringLiteral("resources_loaded"),
-                                   QStringLiteral("world_loaded"), QStringLiteral("sustained_run")};
+    // 只有"达到或超过"才算：进程起来 < 主菜单 < 进入世界。`instance.testLaunch` 只认这三档；
+    // 资源加载完成 / 持续运行 / 渲染就绪没有观测手段，验证目标不会落在它们上面。
+    static const QStringList order{QStringLiteral("process_started"), QStringLiteral("main_menu"),
+                                   QStringLiteral("world_loaded")};
     const int required = order.indexOf(m_repairState.requiredMilestone);
     const int reached = order.indexOf(m_repairState.reachedMilestone);
     if (m_repairState.reachedMilestone.isEmpty()) return false;
@@ -158,6 +166,7 @@ void AgentExecutionController::recordEvidence(const Agent::ToolCall &call,
     evidence.fingerprint = m_fingerprint ? m_fingerprint() : QString();
     evidence.summary = result.summary.left(300);
     evidence.capturedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    evidence.data = result.data;  // 只在内存里：`$from` 引用复用的步骤时要用完整 data
     for (const QJsonValue &value : result.data.value(QStringLiteral("evidence")).toArray()) {
         const QString id = value.toObject().value(QStringLiteral("id")).toString();
         if (!id.isEmpty() && !evidence.evidenceIds.contains(id)) evidence.evidenceIds.append(id);
@@ -191,7 +200,8 @@ void AgentExecutionController::recordEvidence(const Agent::ToolCall &call,
 bool AgentExecutionController::reuseValidEvidence(const Agent::ToolCall &call,
                                                   const QString &internal,
                                                   const QString &signature,
-                                                  AgentToolResult *out) {
+                                                  AgentToolResult *out,
+                                                  QJsonObject *fullData) {
     Q_UNUSED(call);
     // 只对采集类成立，且必须"指纹算得出来 + 存过同签名的证据 + 指纹没变"。
     if (!AgentRepairState::isCollectTool(internal)) return false;
@@ -214,6 +224,7 @@ bool AgentExecutionController::reuseValidEvidence(const Agent::ToolCall &call,
                               {QStringLiteral("evidenceIds"),
                                QJsonArray::fromStringList(it->evidenceIds)}};
     *out = result;
+    if (fullData != nullptr) *fullData = it->data;
     return true;
 }
 
@@ -229,7 +240,9 @@ void AgentExecutionController::beginIncident() {
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
     m_stepResults.clear();
-    m_pendingCall = {};
+    m_approvalCalls.clear();
+    m_approvalPlanIndex.clear();
+    m_pendingPlanIndex.clear();
     m_lastStateChange.clear();
     // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
 }
@@ -354,13 +367,17 @@ QJsonObject AgentExecutionController::blockedSchema() {
          {QStringLiteral("detail"), stringField(500)}});
 }
 
-QJsonArray AgentExecutionController::schemas() const {
-    QJsonArray result = m_inner != nullptr ? m_inner->schemas() : QJsonArray{};
-    // 自己的两个工具：申请追加预算、上报阻塞。白名单照旧由技能决定（见 invoke）。
+QJsonArray AgentExecutionController::schemas() const { return collectSchemas(false); }
+
+QJsonArray AgentExecutionController::inventorySchemas() const { return collectSchemas(true); }
+
+QJsonArray AgentExecutionController::collectSchemas(bool fullInventory) const {
+    QJsonArray result;
+    if (m_inner != nullptr) result = fullInventory ? m_inner->inventorySchemas() : m_inner->schemas();
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    const auto append = [&result, &skill](const QString &name, const QString &description,
-                                          const QJsonObject &schema) {
-        if (!skill.allowedTools.isEmpty() && !skill.allows(name)) return;
+    const auto append = [&result, &skill, fullInventory](const QString &name, const QString &description,
+                                                         const QJsonObject &schema) {
+        if (!fullInventory && !skill.allowedTools.isEmpty() && !skill.allows(name)) return;
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;
@@ -617,14 +634,12 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 3b. 计划里带执行期引用（`$from`）：现在就把它们换成真值，换不出来就不派发。
     //     典型场景：`workspaceId` 由 `repair.begin` 生成，提交计划时它还不存在。
     Agent::ToolCall routed = call;
-    int planIndex = -1;
-    const auto steps = m_workflow != nullptr ? m_workflow->planSteps() : QList<AgentPlanStep>{};
-    const int nextStep = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
-    if (nextStep >= 0 && nextStep < steps.size() && m_workflow->planApproved() &&
-        steps.at(nextStep).tool == internal) {
-        planIndex = nextStep;
-        const AgentPlanStep &planned = steps.at(planIndex);
-        if (!planned.deferredArguments.isEmpty()) {
+    const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
+    if (m_workflow != nullptr && planIndex >= 0 &&
+        planIndex < m_workflow->planSteps().size()) {
+        const AgentPlanStep planned = m_workflow->planSteps().at(planIndex);
+        if (!planned.deferredArguments.isEmpty() &&
+            AgentToolRegistry::internalName(planned.tool) == internal) {
             const AgentPlanArguments::Resolved resolved = AgentPlanArguments::resolve(
                 planned.arguments, planned.deferredArguments, m_stepResults);
             if (!resolved.ok) {
@@ -654,7 +669,14 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     //     这一条跨回合、跨重启都成立（去重缓存只看进程内的 epoch），所以放在它前面判。
     if (AgentRepairState::isCollectTool(internal)) {
         AgentToolResult reusedEvidence;
-        if (reuseValidEvidence(call, internal, signature, &reusedEvidence)) {
+        QJsonObject reusedStepData;
+        if (reuseValidEvidence(call, internal, signature, &reusedEvidence, &reusedStepData)) {
+            // 给模型看的是短结果（不重塞整份旧数据）；`$from` 要的是那一步当时的完整 data，
+            // 所以按步号另外记一份，复用过的步骤照样能被后面的步骤引用。
+            recordStepResult(routed, reusedStepData, planIndex);
+            // 复用这一发没有派发到复合引擎，计划步数得在这里推进：否则计划卡在原地，
+            // 后面的步骤会被"须按顺序执行"挡住。
+            if (m_workflow != nullptr) m_workflow->recordResult(routed, reusedEvidence);
             recordOperation(routed, reusedEvidence, QStringLiteral("evidence-reused"));
             return reusedEvidence;
         }
@@ -674,9 +696,9 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         reused.data.insert(QStringLiteral("reusedRepeat"), true);
         recordOperation(routed, reused, QStringLiteral("reused"));
         // 复用的结果也是“这一步的结果”：后面的 `$from` 可能指向它。
-        if (planIndex >= 0) {
-            m_stepResults.append(AgentPlanArguments::StepResult{planIndex, reused.data});
-        }
+        recordStepResult(routed, reused.data, planIndex);
+        // 同证据复用：没有派发到复合引擎，计划步数在这里推进。
+        if (m_workflow != nullptr) m_workflow->recordResult(routed, reused);
         return reused;
     }
 
@@ -719,26 +741,85 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     // 8. 派发。内层（复合引擎）还会判白名单、只读、已批准计划与 Auto-safe。
-    const bool wasBlocked = m_phase == Phase::Blocked;
     AgentToolResult result = m_inner->invoke(routed);
     countUse(internal);
-    if (result.status == AgentToolResult::Status::Pending ||
-        result.status == AgentToolResult::Status::ApprovalRequired) {
-        m_pendingCall = {routed, planIndex,
-                         result.approval.value(QStringLiteral("approvalId")).toString()};
+    if (result.status == AgentToolResult::Status::Pending) {
+        // 异步工具：结果从 sink 回来时再记账；步号先记下，回来时才知道记到哪一步。
+        if (planIndex >= 0) m_pendingPlanIndex.insert(signature, planIndex);
         return result;
     }
-    if (result.status == AgentToolResult::Status::Ok) {
-        if (dedupeEligible) m_cache.insert(signature, result);
-        if (changesState(internal, spec.risk, result)) {
-            // 状态变了：旧证据与旧缓存不再可靠，按状态计的预算放回。
-            noteStateChange(internal);
+    if (result.status == AgentToolResult::Status::ApprovalRequired) {
+        // 审批卡出去之后这一发就挂起了：调用与步号挂在 approvalId 上，放行时才知道记到哪一步。
+        const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+        if (!approvalId.isEmpty()) {
+            m_approvalCalls.insert(approvalId, routed);
+            m_approvalPlanIndex.insert(approvalId, planIndex);
         }
-        recordSuccess(routed, result, planIndex);
     }
-    if (result.status != AgentToolResult::Status::Ok &&
-        result.status != AgentToolResult::Status::Pending &&
-        result.status != AgentToolResult::Status::ApprovalRequired) {
+    onResult(routed, result, planIndex);
+    return result;
+}
+
+void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
+                                               const QJsonObject &data, int planIndex) {
+    if (planIndex < 0 || m_workflow == nullptr) return;
+    const QList<AgentPlanStep> steps = m_workflow->planSteps();
+    if (planIndex >= steps.size()) return;
+    // 只记计划里这一格自己的工具：计划进行中顺手查的别的工具不能占这个步号，
+    // 否则后面的 `$from` 会取到不相干的数据。
+    if (AgentToolRegistry::internalName(steps.at(planIndex).tool) !=
+        AgentToolRegistry::internalName(call.name)) {
+        return;
+    }
+    m_stepResults.append(AgentPlanArguments::StepResult{planIndex, data});
+}
+
+void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolResult &result,
+                                        int planIndex) {
+    const QString internal = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    const bool wasBlocked = m_phase == Phase::Blocked;
+
+    if (result.status == AgentToolResult::Status::Ok) {
+        if (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) {
+            m_cache.insert(signatureOf(call), result);
+        }
+        // 只读结果（含审批放行的平台查询）不改现场：不清去重缓存，也不回按状态计的预算。
+        if (changesState(internal, spec.risk, result)) noteStateChange(internal);
+        // 计划步骤的结果按步号存一份：后面步骤的 `$from` 从这里取值。
+        recordStepResult(call, result.data, planIndex);
+        recordEvidence(call, result, internal);
+        if (internal == QStringLiteral("repair.begin")) {
+            noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
+                            result.data.value(QStringLiteral("workspaceId")).toString());
+        }
+        if (internal == QStringLiteral("repair.verify") ||
+            internal == QStringLiteral("instance.testLaunch")) {
+            const QString milestone = result.data.value(QStringLiteral("milestone")).toString();
+            if (!milestone.isEmpty() && m_repairState.reachedMilestone != milestone) {
+                m_repairState.reachedMilestone = milestone;
+                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+        }
+        if (internal == QStringLiteral("repair.finish")) {
+            // 事务收尾：不管提交还是回滚，先把 id 清掉——留着会把"还有活动事务"说成现状。
+            if (!m_repairState.transactionId.isEmpty() || !m_repairState.workspaceId.isEmpty()) {
+                m_repairState.transactionId.clear();
+                m_repairState.workspaceId.clear();
+                if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+        }
+        if (internal == QStringLiteral("workflow.finish") &&
+            !m_repairState.requiredMilestone.isEmpty()) {
+            // 报告结论要带验证结果：没打到原来那个失败上，结论只能是"已修复未验证"。
+            result.data.insert(QStringLiteral("verification"), verificationJson());
+            if (result.data.value(QStringLiteral("status")).toString() == QStringLiteral("fixed") &&
+                !milestoneReached()) {
+                result.data.insert(QStringLiteral("status"), QStringLiteral("fixed_unverified"));
+            }
+        }
+    } else if (result.status != AgentToolResult::Status::Pending &&
+               result.status != AgentToolResult::Status::ApprovalRequired) {
         // 统一分类（R11）：把"能不能重试/要不要补证据/是不是到此为止"挂到结果上，
         // 封口判据按码走，而不是按 ErrorKind 一个抽屉。
         AgentToolError::annotate(&result);
@@ -748,74 +829,61 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             ++m_planRejects;
         }
         if (AgentToolError::isTerminal(result) || !info.retryable) {
-            m_hardFailures.insert(signature);
+            m_hardFailures.insert(signatureOf(call));
         }
     }
     if (wasBlocked) m_phase = Phase::Blocked;
     else advancePhase(internal, result);
     // 阶段同步到跨重启的那一份：重启后"继续"要看到上次停在哪。
     setStage(phaseName());
-    recordOperation(routed, result);
-    return result;
-}
-
-void AgentExecutionController::recordSuccess(const Agent::ToolCall &call,
-                                             const AgentToolResult &result, int stepIndex) {
-    const QString internal = AgentToolRegistry::internalName(call.name);
-    if (stepIndex >= 0) m_stepResults.append({stepIndex, result.data});
-    recordEvidence(call, result, internal);
-    if (internal == QStringLiteral("repair.begin")) {
-        noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
-                        result.data.value(QStringLiteral("workspaceId")).toString());
-    } else if (internal == QStringLiteral("repair.verify") ||
-               internal == QStringLiteral("instance.testLaunch")) {
-        const QString milestone = result.data.value(QStringLiteral("milestone")).toString();
-        if (!milestone.isEmpty() && m_repairState.reachedMilestone != milestone) {
-            m_repairState.reachedMilestone = milestone;
-            if (onRepairStateChanged) onRepairStateChanged(m_repairState);
-        }
-    } else if (internal == QStringLiteral("repair.finish") &&
-               (!m_repairState.transactionId.isEmpty() || !m_repairState.workspaceId.isEmpty())) {
-        m_repairState.transactionId.clear();
-        m_repairState.workspaceId.clear();
-        if (onRepairStateChanged) onRepairStateChanged(m_repairState);
-    }
-}
-
-void AgentExecutionController::finishApproval(const QString &approvalId,
-                                              const AgentToolResult &result) {
-    if (result.status == AgentToolResult::Status::Ok) noteStateChange(QStringLiteral("approval"));
-    if (approvalId != m_pendingCall.approvalId || result.status == AgentToolResult::Status::Pending)
-        return;
-    const PendingCall pending = std::exchange(m_pendingCall, {});
-    const QString internal = AgentToolRegistry::internalName(pending.call.name);
-    if (result.status == AgentToolResult::Status::Ok) {
-        if (internal == QStringLiteral("workflow.submitPlan")) m_stepResults.clear();
-        recordSuccess(pending.call, result, pending.stepIndex);
-    }
-    if (m_phase != Phase::Blocked) advancePhase(internal, result);
-    setStage(phaseName());
-    recordOperation(pending.call, result);
+    // 流水在最后记：审批与异步两个出口也要留下这一条。
+    recordOperation(call, result);
 }
 
 AgentToolResult AgentExecutionController::resolveApproval(const QString &approvalId,
                                                           bool approved) {
     if (m_inner == nullptr) return {};
+    const Agent::ToolCall call = m_approvalCalls.take(approvalId);
+    const auto pending = m_approvalPlanIndex.constFind(approvalId);
+    const int planIndex = pending == m_approvalPlanIndex.cend() ? -1 : pending.value();
+    m_approvalPlanIndex.remove(approvalId);
     AgentToolResult result = m_inner->resolveApproval(approvalId, approved);
-    finishApproval(approvalId, result);
+    if (result.status == AgentToolResult::Status::Pending) {
+        // 放行之后又是一发异步：最终结果从 sink 回来，步号先记下。
+        if (planIndex >= 0 && !call.name.isEmpty()) {
+            m_pendingPlanIndex.insert(signatureOf(call), planIndex);
+        }
+        return result;
+    }
+    if (call.name.isEmpty()) return result;  // 不是这一层发起的审批（例如工作流计划卡）
+    // 审批放行 / 拒绝的结果照样走统一记账：证据、事务、里程碑、阶段都不断档。
+    onResult(call, result, planIndex);
     return result;
 }
 
 AgentToolResult AgentExecutionController::resolveSessionApproval(const QString &approvalId) {
     if (m_inner == nullptr) return {};
+    const Agent::ToolCall call = m_approvalCalls.take(approvalId);
+    const auto pending = m_approvalPlanIndex.constFind(approvalId);
+    const int planIndex = pending == m_approvalPlanIndex.cend() ? -1 : pending.value();
+    m_approvalPlanIndex.remove(approvalId);
     AgentToolResult result = m_inner->resolveSessionApproval(approvalId);
-    finishApproval(approvalId, result);
+    if (result.status == AgentToolResult::Status::Pending) {
+        if (planIndex >= 0 && !call.name.isEmpty()) {
+            m_pendingPlanIndex.insert(signatureOf(call), planIndex);
+        }
+        return result;
+    }
+    if (call.name.isEmpty()) return result;
+    onResult(call, result, planIndex);
     return result;
 }
 
 void AgentExecutionController::cancelPending() {
+    m_approvalCalls.clear();
+    m_approvalPlanIndex.clear();
+    m_pendingPlanIndex.clear();
     if (m_inner != nullptr) m_inner->cancelPending();
-    m_pendingCall = {};
 }
 
 bool AgentExecutionController::committing() const {
@@ -827,30 +895,24 @@ void AgentExecutionController::setCompletionSink(AgentToolSink sink) {
     m_inner->setCompletionSink([this, sink](const Agent::ToolCall &call,
                                             const AgentToolResult &result) {
         AgentToolResult copy = result;
-        const QString internal = AgentToolRegistry::internalName(call.name);
-        if (m_pendingCall.call.id == call.id &&
-            AgentToolRegistry::internalName(m_pendingCall.call.name) == internal) {
-            if (copy.status == AgentToolResult::Status::ApprovalRequired) {
-                m_pendingCall.approvalId =
-                    copy.approval.value(QStringLiteral("approvalId")).toString();
-                if (sink) sink(call, copy);
-                return;
+        const QString signature = signatureOf(call);
+        const auto pending = m_pendingPlanIndex.constFind(signature);
+        const int planIndex = pending == m_pendingPlanIndex.cend() ? -1 : pending.value();
+        if (copy.status == AgentToolResult::Status::ApprovalRequired) {
+            // 异步工具中途又要审批：这一发从"挂起"转到审批卡，步号跟着走。
+            const QString approvalId =
+                copy.approval.value(QStringLiteral("approvalId")).toString();
+            if (!approvalId.isEmpty()) {
+                m_approvalCalls.insert(approvalId, call);
+                m_approvalPlanIndex.insert(approvalId, planIndex);
             }
-            const PendingCall pending = std::exchange(m_pendingCall, {});
-            if (copy.status == AgentToolResult::Status::Ok)
-                recordSuccess(pending.call, copy, pending.stepIndex);
-            if (m_phase != Phase::Blocked)
-                advancePhase(internal, copy);
-            setStage(phaseName());
+            recordOperation(call, copy);
+        } else if (copy.status == AgentToolResult::Status::Pending) {
+            recordOperation(call, copy);
+        } else {
+            m_pendingPlanIndex.remove(signature);
+            onResult(call, copy, planIndex);
         }
-        if (copy.status == AgentToolResult::Status::Ok) {
-            m_cache.insert(signatureOf(call), copy);
-            const AgentToolSpec spec = AgentToolRegistry::find(call.name);
-            if (changesState(internal, spec.risk, copy)) {
-                noteStateChange(internal);
-            }
-        }
-        recordOperation(call, copy);
         if (sink) sink(call, copy);
     });
 }

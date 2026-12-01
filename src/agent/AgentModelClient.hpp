@@ -38,6 +38,11 @@ signals:
     void reasoningDelta(const QString &requestId, const QString &text);
     void finished(const QString &requestId, const Agent::ModelReply &reply);
     void failed(const QString &requestId, const Agent::Error &error);
+    /// 每次实际聊天 HTTP 请求结束时发出，含重试、失败和取消。
+    void requestUsageRecorded(const QString &sessionId, const Agent::RequestUsage &record);
+    /// 端点拒绝 `stream_options.include_usage`（去掉后重试成功）。上层据此写进配置，
+    /// 下次启动直接不发这个选项。
+    void streamUsageUnsupported(const QString &profileId);
     void connectionTested(const QString &requestId, bool ok, int httpStatus,
                           const QString &summary);
     /// 列模型的结果：`models` 里是服务端给的 id（原样，不去重排序之外不做加工）。

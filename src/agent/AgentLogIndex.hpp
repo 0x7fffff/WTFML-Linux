@@ -57,7 +57,13 @@ struct LineRange {
     int firstLine = 0;
     int lastLine = 0;
     int totalLines = 0;
+    bool indexComplete = true;
     bool truncated = false;   ///< 起点越界、行数或字符上限截断
+    /// 最后一行只返回了前缀（字符预算放不下整行）。续页从这一行重新开始，
+    /// 否则这一行的剩余部分用任何页长都读不到。
+    bool truncatedLine = false;
+    /// 续页起点：正常是 `lastLine + 1`；截断行时就是 `lastLine` 本身；0 = 没有下一页。
+    int nextStartLine = 0;
 };
 
 /// 从 1 开始的行号。`lineCount` 上限 500，`maxChars` 上限 256 KB（字符）。

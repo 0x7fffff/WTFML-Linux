@@ -89,6 +89,14 @@ public:
                                     const QString &gameVersion, const QString &loader,
                                     int limit, const QString &cursor, int *totalOut = nullptr);
 
+    /// 问题列表的稳定排序 + 去重（纯函数，给测试单独钉）。
+    ///
+    /// 先按严重度排（problem → warning → info，同档保持原顺序）；去重键是
+    /// (type, severity, modId, detail)。合并后保留第一条的字段，多于一个文件时追加
+    /// `fileNames`（去重，最多 5 个）与 `occurrences`（合并了多少条）；`evidenceBasis` 取并集、
+    /// 保持先后顺序 —— 合并不能丢证据。
+    static QJsonArray mergeIssues(const QList<AgentModCompat::Issue> &issues);
+
 private:
     enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph, ResolveProject, ResolveSet };
 
@@ -100,6 +108,8 @@ private:
         /// `mods.dependencyGraph` 的参数。
         QStringList graphRoots;
         int graphDepth = 2;
+        /// 顶层清单指纹，分析开始时算一次，`finishAnalyze` 存进 `m_issuesListing`。
+        QString listingHash;
         QStringList sha1s;
         bool platform = false;
         bool installDependencies = true;
@@ -163,6 +173,9 @@ private:
         bool platformComplete = false;
         QString platformProblem;
         int generation = 0;
+        /// `mods.resolveCompatibleSet` 收上来的候选。回调按值捕获 `Run` 时一并带走这个指针，
+        /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
+        std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
     };
 
     /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
@@ -171,9 +184,12 @@ private:
     AgentToolResult startResolveProject(const Pending &pending);
     /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
     AgentToolResult startResolveSet(const Pending &pending);
-    void querySetTargets(const Run &run, int index, QList<AgentModSolve::Candidate> *collected);
-    void finishSet(const Run &run, const QList<AgentModSolve::Candidate> &candidates,
-                   const QString &problem);
+    void querySetTargets(const Run &run, int index);
+    /// 候选收齐：把项目号换成 mod id，再交给纯函数求解。
+    void solveSet(const Run &run);
+    /// 候选收不齐：按错误码交付（平台没接入、查询没能开始都不是可重试的网络错）。
+    void finishSetProblem(const Run &run, const QString &problem, Agent::ErrorKind kind,
+                          const QString &errorCode, bool retryable);
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
@@ -210,6 +226,10 @@ private:
     void onDownloaded(Run run, const AgentModHost::DownloadOutcome &outcome);
     void copyStagedIntoWorkspace(Run run);
 
+    /// 顶层清单指纹（`mods/` 下一层文件：文件名 + 大小 + 启用状态，受 `kMaxModFiles` 限制）。
+    /// `mods.listIssues` 翻页前按同一口径现算一遍，用来发现"分析之后模组增删或启停变了"。
+    static QString listingFingerprint(const QList<AgentHostModEntry> &entries);
+
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
     void finishWithError(Run run, Agent::ErrorKind kind, const QString &message);
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
@@ -227,6 +247,17 @@ private:
     QElapsedTimer m_analysisClock;
     /// 最近一次 `mods.analyzeCompatibility` 算出的依赖图（按需给 `mods.dependencyGraph`）。
     AgentModGraph::Graph m_graph;
+    /// 同一分析按严重度排好、去重后的**完整**问题列表（`mods.analyzeCompatibility` 只交前 20 条，
+    /// 其余由 `mods.listIssues` 分页取）。`m_issuesRef` 为空 = 还没分析过；非空时恒等于
+    /// `AgentModGraph::refFor(m_graph.hash)`，`m_issues` / `m_issuesRef` / `m_issuesListing`
+    /// 三份一起写、一起作废。
+    QJsonArray m_issues;
+    QString m_issuesRef;
+    /// 分析开始时那份顶层清单的指纹（与 `m_issues` 一起写）。`mods.listIssues` 现算一遍比对：
+    /// 分析之后用户或智能体增删了模组，光靠 `m_issuesRef`（来自依赖图哈希）发现不了翻页请求。
+    QString m_issuesListing;
+    /// 分析时锁定的实例：实例不同，同一个 graphRef 也不作数。
+    QString m_issuesInstanceId;
     ContextProvider m_provider;
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;

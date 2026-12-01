@@ -481,6 +481,38 @@ void runAgentLauncherToolsTests() {
               "启动器工具：logs.readRange 回行号范围");
         check(result.data.value(QStringLiteral("totalLines")).toInt() == 4,
               "启动器工具：logs.readRange 回总行数");
+        check(result.data.value(QStringLiteral("nextStartLine")).toInt() == 4 &&
+                  result.data.value(QStringLiteral("resolvedSource")).toString() ==
+                      QStringLiteral("instance") &&
+                  result.data.value(QStringLiteral("source")).toString() ==
+                      QStringLiteral("versions/1.20.1-Fabric/logs/latest.log"),
+              "启动器工具：logs.readRange 返回续读行号、来源键与相对标签");
+        check(!result.data.value(QStringLiteral("evidence")).toArray().isEmpty() &&
+                  !QJsonDocument(result.data).toJson(QJsonDocument::Compact).contains("hunter2"),
+              "启动器工具：日志分页保留脱敏证据");
+
+        tools.setStrictEgress(true);
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 2},
+                                                  {QStringLiteral("lineCount"), 2}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired && result.data.isEmpty(),
+              "启动器工具：严格模式首读需确认");
+        const AgentToolResult approvedPage = tools.resolveApproval(approvalIdOf(result), true);
+        check(approvedPage.status == AgentToolResult::Status::Ok &&
+                  approvedPage.data.value(QStringLiteral("nextStartLine")).toInt() == 4,
+              "启动器工具：确认后收到日志续读行号");
+        const QJsonObject continuation{
+            {QStringLiteral("startLine"), approvedPage.data.value(QStringLiteral("nextStartLine"))},
+            {QStringLiteral("source"), approvedPage.data.value(QStringLiteral("resolvedSource"))}};
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"), continuation));
+        check(result.status == AgentToolResult::Status::ApprovalRequired && result.data.isEmpty(),
+              "启动器工具：严格模式续读仍需确认");
+        const AgentToolResult deniedPage = tools.resolveApproval(approvalIdOf(result), false);
+        check(deniedPage.error.kind == Agent::ErrorKind::ApprovalDenied &&
+                  deniedPage.data == QJsonObject{{QStringLiteral("denied"), true}},
+              "启动器工具：拒绝后只返回拒绝标记");
+        tools.setStrictEgress(false);
+
         result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
                                       QJsonObject{{QStringLiteral("startLine"), 0}}));
         check(result.status == AgentToolResult::Status::Error,
@@ -488,8 +520,131 @@ void runAgentLauncherToolsTests() {
         result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
                                       QJsonObject{{QStringLiteral("startLine"), 40}}));
         check(result.status == AgentToolResult::Status::Ok &&
-                  result.data.value(QStringLiteral("truncated")).toBool(),
-              "启动器工具：越界读取回空表并标截断");
+                  result.data.value(QStringLiteral("truncated")).toBool() &&
+                  result.data.value(QStringLiteral("nextStartLine")).isNull(),
+              "启动器工具：越界读取标截断与末尾");
+
+        const QString pagedLogPath = snapshotDir.filePath(QStringLiteral("paged.log"));
+        host.logPath = pagedLogPath;
+        {
+            QFile file(host.logPath);
+            check(file.open(QIODevice::WriteOnly), "启动器工具：写分页日志夹具");
+            file.write(QByteArrayLiteral("tick\n").repeated(501));
+            const QByteArray wideLine = QByteArray(4000, 'x') + '\n';
+            file.write(wideLine.repeated(66));
+        }
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 1}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("lines")).toArray().size() == 50 &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == 51,
+              "启动器工具：日志默认读 50 行");
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 1},
+                                                  {QStringLiteral("lineCount"), 500}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("lines")).toArray().size() == 500 &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == 501,
+              "启动器工具：日志可显式读 500 行");
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 1},
+                                                  {QStringLiteral("lineCount"), 501}}));
+        check(result.status == AgentToolResult::Status::Error,
+              "启动器工具：日志读取拒绝超过 500 行");
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 502},
+                                                  {QStringLiteral("lineCount"), 66}}));
+        const int nextLine = result.data.value(QStringLiteral("nextStartLine")).toInt();
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("truncated")).toBool() &&
+                  result.data.value(QStringLiteral("lastLine")).toInt() == 502 && nextLine == 503,
+              "启动器工具：字符预算截断后从实际末行的下一行继续");
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), nextLine},
+                                                  {QStringLiteral("maxChars"), 100}}));
+        // 首行超出 maxChars 时返回截断前缀、标 truncatedLine，且 nextStartLine 前进到下一行（不原地打转）。
+        const QString firstPrefix = result.data.value(QStringLiteral("lines"))
+                                        .toArray()
+                                        .first()
+                                        .toObject()
+                                        .value(QStringLiteral("text"))
+                                        .toString();
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("truncatedLine")).toBool() &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == nextLine + 1 &&
+                  firstPrefix.size() == 100,
+              "启动器工具：首行超 maxChars 时返回截断前缀、标 truncatedLine 且 nextStartLine 前进到下一行",
+              QStringLiteral("next=%1")
+                  .arg(result.data.value(QStringLiteral("nextStartLine")).toInt()));
+
+        // #213：首行 10000 字符（超过 maxChars 上限 4096）时，续读前进到第 2 行。
+        host.logPath = snapshotDir.filePath(QStringLiteral("ten-k-first.log"));
+        {
+            QFile file(host.logPath);
+            check(file.open(QIODevice::WriteOnly), "启动器工具：写首行 10000 字符日志夹具");
+            file.write(QByteArray(10000, 'a'));
+            file.write("\n");
+            file.write(QByteArray("[12:00:01] [main/INFO]: second line after 10000 chars ") +
+                       QByteArray(120, 'b') + "\n");
+        }
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 1}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("truncatedLine")).toBool() &&
+                  result.data.value(QStringLiteral("lines")).toArray().size() == 1 &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == 2,
+              "#213 启动器工具：首行 10000 字符被截断后标 truncatedLine 并给出 nextStartLine=2",
+              QStringLiteral("next=%1")
+                  .arg(result.data.value(QStringLiteral("nextStartLine")).toInt()));
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"),
+                                                   result.data.value(QStringLiteral("nextStartLine")).toInt()}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("firstLine")).toInt() == 2 &&
+                  result.data.value(QStringLiteral("lines"))
+                      .toArray()
+                      .first()
+                      .toObject()
+                      .value(QStringLiteral("text"))
+                      .toString()
+                      .startsWith(QStringLiteral("[12:00:01] [main/INFO]: second line after 10000 chars")) &&
+                  result.data.value(QStringLiteral("nextStartLine")).isNull(),
+              "#213 启动器工具：首行 10000 字符时续读能前进到第 2 行");
+
+        // maxChars=1 且首个字符是代理对：不能返回空行、也不能跳过这一行。
+        host.logPath = snapshotDir.filePath(QStringLiteral("surrogate.log"));
+        {
+            QFile file(host.logPath);
+            check(file.open(QIODevice::WriteOnly), "启动器工具：写代理对日志夹具");
+            // 首个字符是 4 字节 UTF-8（一个代理对），后面还有内容。
+            QByteArray bytes = QByteArray::fromHex("F09F9880");  // 一个 4 字节 UTF-8 字符
+            bytes += "tail\nsecond\n";
+            file.write(bytes);
+        }
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 1},
+                                                  {QStringLiteral("maxChars"), 1}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("truncatedLine")).toBool() &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == 1,
+              "启动器工具：maxChars=1 遇代理对时停在第 1 行等续页，不跳行",
+              QStringLiteral("next=%1 lines=%2")
+                  .arg(result.data.value(QStringLiteral("nextStartLine")).toInt())
+                  .arg(result.data.value(QStringLiteral("lines")).toArray().size()));
+        host.logPath = pagedLogPath;
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"), 567}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("lastLine")).toInt() == 567 &&
+                  result.data.value(QStringLiteral("indexComplete")).toBool() &&
+                  result.data.value(QStringLiteral("nextStartLine")).isNull(),
+              "启动器工具：读到末行后续读行号为空",
+              QStringLiteral("last=%1 complete=%2 next=%3 total=%4")
+                  .arg(result.data.value(QStringLiteral("lastLine")).toInt())
+                  .arg(result.data.value(QStringLiteral("indexComplete")).toBool())
+                  .arg(result.data.value(QStringLiteral("nextStartLine")).toInt(-1))
+                  .arg(result.data.value(QStringLiteral("totalLines")).toInt()));
+        host.logPath = logPath;
 
         // 崩溃快照：默认最新一份报告。
         result = tools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));

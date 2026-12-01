@@ -39,6 +39,7 @@ struct AgentSkill {
     bool requiresPlan = false;
     QString completionCriteria;
     int version = 1;
+    qsizetype commonPromptLength = 0;
 
     bool promptAvailable() const { return promptProblem.isEmpty() && !systemPrompt.isEmpty(); }
     bool restrictsTools() const { return !allowedTools.isEmpty(); }

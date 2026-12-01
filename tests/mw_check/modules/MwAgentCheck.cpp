@@ -18,6 +18,7 @@
 #include "agent/AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -65,6 +66,30 @@ public:
         lastRequest = request;
         const bool hold = holdNext;
         holdNext = false;
+        if (request.purpose == QStringLiteral("compaction")) {
+            QTimer::singleShot(0, this, [this, request] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = QStringLiteral("MW HAND-OFF SUMMARY");
+                reply.message.status = Agent::MessageStatus::Complete;
+                reply.usage = Agent::Usage{10, 4, false, 0, 10};
+                Agent::RequestUsage usage;
+                usage.requestId = request.requestId;
+                usage.model = request.model;
+                usage.purpose = request.purpose;
+                usage.usage = reply.usage;
+                emit requestUsageRecorded(request.sessionId, usage);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
+        if (!nextChatErrors.isEmpty()) {
+            const Agent::Error err = nextChatErrors.takeFirst();
+            QTimer::singleShot(0, this, [this, request, err] {
+                emit failed(request.requestId, err);
+            });
+            return;
+        }
         if (toolCallNext && toolRounds == 0) {
             ++toolRounds;
             QTimer::singleShot(0, this, [this, request] {
@@ -89,12 +114,24 @@ public:
             reply.message.role = Agent::Role::Assistant;
             reply.message.content = QStringLiteral("收到：启动日志结论");
             reply.message.status = Agent::MessageStatus::Complete;
-            reply.usage = Agent::Usage{12, 5, false};
+            reply.usage = Agent::Usage{12, 5, false, 3, 9};
+            Agent::RequestUsage usage;
+            usage.requestId = request.requestId;
+            usage.model = request.model;
+            usage.usage = reply.usage;
+            emit requestUsageRecorded(request.sessionId, usage);
             emit finished(request.requestId, reply);
         });
     }
     void cancel(const QString &requestId) override {
         cancelled.append(requestId);
+        Agent::RequestUsage usage;
+        usage.requestId = requestId;
+        usage.model = lastRequest.model;
+        emit requestUsageRecorded(lastRequest.sessionId, usage);
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::Cancelled;
+        emit failed(requestId, error);
     }
     void testConnection(const Agent::ModelRequest &request) override {
         emit connectionTested(request.requestId, true, 200, QStringLiteral("连接成功（假）。"));
@@ -106,6 +143,7 @@ public:
     int toolRounds = 0;
     bool holdNext = false;
     bool toolCallNext = false;
+    QList<Agent::Error> nextChatErrors;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
     QList<Agent::ModelRequest> listRequests;
@@ -232,6 +270,15 @@ int MwAgentChecks(QApplication &app) {
     check(loaded.meta.title.contains(QStringLiteral("启动就崩溃")),
           "真窗口：标题取自第一条用户消息", loaded.meta.title);
 
+    QFile requestLog(AgentSessionLog::pathFor(loaded.meta.id));
+    check(requestLog.open(QIODevice::ReadOnly) &&
+              requestLog.readAll().contains(" request-usage ") &&
+              fake.lastRequest.sessionId == loaded.meta.id && loaded.usageRequestCount == 1 &&
+              loaded.usage.promptTokens == 12 && loaded.usage.cachedPromptTokens == 3 &&
+              loaded.usage.cacheMissTokens == 9,
+          "真窗口：请求级用量与累计计数落入请求所属会话");
+    requestLog.close();
+
     // key 不得出现在会话目录/元数据/日志里。
     bool sawSecret = false;
     for (const QString &path : filesUnder(controller->sessionStore()->root())) {
@@ -261,6 +308,9 @@ int MwAgentChecks(QApplication &app) {
           "真窗口：停止后的会话仍可读回");
     check(loaded.messages.constLast().status == Agent::MessageStatus::Interrupted,
           "真窗口：停止后最后一条标为中断");
+    check(loaded.usageRequestCount == 2 && loaded.usage.promptTokens == 12 &&
+              loaded.usage.completionTokens == 5,
+          "真窗口：取消的请求单独计数且未知用量不冲销已知值");
 
     // Stage 1B：实例锁定 + 文件读审批 + 工具卡 + 活动会话删除。
     {
@@ -1337,6 +1387,45 @@ int MwAgentChecks(QApplication &app) {
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         QDir(root).removeRecursively();
+    }
+
+    // #211-1 控制器端到端：触发压缩（写入本地 System 说明）后本轮聊天失败，点重试能重新发出并完成。
+    {
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        controller->sendForTest(QStringLiteral("准备压缩前的第一轮"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#211 重试回归：先完成第一轮，供第二轮触发上下文超长压缩");
+        // 首发返回 ContextOverflow -> Loop 自动发 compaction（控制器插入本地 System 说明）->
+        // 压缩后的正式请求失败（不可自动重试的 400）-> 形成 [User, System, Assistant(Error)]。
+        fake.nextChatErrors = {
+            Agent::Error{Agent::ErrorKind::ContextOverflow,
+                         QStringLiteral("This model's maximum context length is 8192 tokens."),
+                         400, -1, false},
+            Agent::Error{Agent::ErrorKind::Protocol, QStringLiteral("临时协议失败"),
+                         400, -1, false},
+        };
+        controller->sendForTest(QStringLiteral("触发压缩后失败的一轮"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Failed; }),
+              "#211 重试回归：压缩后正式请求失败进入 Failed");
+        AgentSession failedSession;
+        QString loadProblem;
+        check(controller->sessionStore()->load(controller->currentSessionId(), &failedSession,
+                                               &loadProblem),
+              "#211 重试回归：加载失败后的会话", loadProblem);
+        const qsizetype count = failedSession.messages.size();
+        const QString failedId =
+            count > 0 ? failedSession.messages.constLast().id : QString();
+        check(count >= 3 && failedSession.messages.at(count - 2).role == Agent::Role::System &&
+                  failedSession.messages.at(count - 1).role == Agent::Role::Assistant &&
+                  failedSession.messages.at(count - 1).status == Agent::MessageStatus::Error,
+              "#211 重试回归：压缩说明（System）排在失败助手消息之前");
+        const int startsBeforeRetry = fake.starts;
+        emit page->retryRequested(failedId);
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == startsBeforeRetry + 1,
+              "#211 重试回归：压缩后本轮失败，点重试能重新发出并完成");
     }
 
     controller->shutdown();
