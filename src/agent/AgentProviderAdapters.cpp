@@ -99,7 +99,8 @@ QByteArray authHeaderName(const AgentProviderProfile &profile) {
 }
 
 QByteArray authHeaderValue(const AgentProviderProfile &profile, const QString &apiKey) {
-    if (profile.authMode == QLatin1String("none")) return {};
+    // 没有密钥就不带认证头：发一个空的「Bearer 」会被不少网关当成坏密钥直接回 401。
+    if (profile.authMode == QLatin1String("none") || apiKey.isEmpty()) return {};
     if (profile.authMode == QLatin1String("api-key-header")) return apiKey.toUtf8();
     return QByteArrayLiteral("Bearer ") + apiKey.toUtf8();
 }
