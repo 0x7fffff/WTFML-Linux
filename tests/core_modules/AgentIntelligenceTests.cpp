@@ -266,12 +266,16 @@ void runAgentIntelligenceTests() {
         check(AgentRepairState::milestoneForFault(QStringLiteral("world_crash"), QString()) ==
                   QStringLiteral("world_loaded"),
               "R12：世界崩溃要进世界");
+        // 观测不到的档位（资源加载完成 / 持续运行 / 渲染就绪）不拿来当目标，统一降到进入世界。
         check(AgentRepairState::milestoneForFault(QStringLiteral("resource_pack"), QString()) ==
-                  QStringLiteral("resources_loaded"),
-              "R12：资源包问题到资源加载完成");
+                  QStringLiteral("world_loaded"),
+              "R12：资源包问题降到进入世界");
         check(AgentRepairState::milestoneForFault(QStringLiteral("random_crash"), QString()) ==
-                  QStringLiteral("sustained_run"),
-              "R12：随机崩溃要求持续运行");
+                  QStringLiteral("world_loaded"),
+              "R12：随机崩溃降到进入世界");
+        check(AgentRepairState::milestoneForFault(QStringLiteral("graphics"), QString()) ==
+                  QStringLiteral("world_loaded"),
+              "R12：图形驱动问题降到进入世界");
 
         QJsonObject diagnosis;
         diagnosis.insert(QStringLiteral("matchedRules"),

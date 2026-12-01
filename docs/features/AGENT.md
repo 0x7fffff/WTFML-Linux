@@ -190,6 +190,8 @@ agent/
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
 | 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
 | 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId` |
+| 结果入账 | 同步返回、逐次审批放行、本会话放行、异步完成四个出口走同一处记账：计划步骤结果、证据、事务/工作区、里程碑、阶段与操作流水。审批或异步拿到的 `repair.begin` 结果同样入账，下一步的 `$from` 才取得到 `workspaceId`；复用证据的步骤也按步号记一份完整 `data` |
+| 审批与状态 | 放行后只有真的改了实例状态（写盘 / 启停 / 启动测试 / 事务）才让 `epoch` +1；只读平台查询放行后去重缓存与按状态计的预算都保留 |
 | 受阻终止 | `workflow.reportBlocked` 把工作流推到 `Blocked`，此后 `workflow.finish` 只要求 `report` / `unresolved` 非空，结论是 `needs_user`；不再要求已批准的计划、全执行、已验证 |
 | 失败收尾配对 | 这一轮已经发出去、还没拿到结果的 `tool_calls`，在失败/取消/超限收尾时逐条补一条 `status=error` 的 tool 消息。不补的话历史里会留下没有 response 的 `tool_call_id`，下一次请求被服务端整轮拒绝 |
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
@@ -348,7 +350,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 里程碑 | `process_started` / `main_menu` / `world_loaded`；标记在 `assets/agent/knowledge/launch_milestones.json`（读不到时判定一律 false，宁可超时）；另看进程退出码、新崩溃报告与 `hs_err_pid` |
 | 上限 | 超时 1–600 s，观察窗口 0–60 s，重复 1–3 次；每个启动器窗口一次只允许一个测试启动；进程树用 Job Object 清理 |
 | 结束与重试 | 每轮等游戏进程退出后再返回结果或开始下一轮。取消后可以立即发起新的测试，原任务的后台准备结果会被丢弃。 |
-| 验证目标 | 验证要打到**原来那个失败**上，不是"能进主菜单就算好"。目标按故障类型定（`AgentRepairState::milestoneForFault()`）：Fabric 依赖冲突 / 缺前置 / 加载器版本不足 / Mixin 初始化失败 / Java 版本 / 内存不足 → `main_menu`；世界崩溃 → `world_loaded`；资源包问题 → `resources_loaded`；随机崩溃 → `sustained_run`；图形驱动 → `render_ready`。达到目标才算"已修复并验证"，否则报告里只能是"已修复未验证" |
+| 验证目标 | 验证要打到**原来那个失败**上，不是"能进主菜单就算好"。目标按故障类型定（`AgentRepairState::milestoneForFault()`），只取测试启动能观测的两档：Fabric 依赖冲突 / 缺前置 / 加载器版本不足 / Mixin 初始化失败 / Java 版本 / 内存不足 → `main_menu`；世界崩溃、资源包问题、随机崩溃、图形驱动 → `world_loaded`（资源加载完成 / 持续运行 / 渲染就绪观测不到，不拿来当目标）。达到目标才算"已修复并验证"，否则报告里只能是"已修复未验证" |
+| 结论 | `workflow.finish` 的结果带 `verification`（`requiredMilestone` / `reachedMilestone` / `satisfied`）；验证目标没达到时结论写 `fixed_unverified`，不写成 `fixed` |
 | 只进副本世界 | `quickPlay.world` 只接受工作区 `saves/` 里已有的世界；源存档不参与启动 |
 | 拒绝 | 实例正在运行、缺 Java、`-javaagent`/`-agentlib`/`-Xbootclasspath` 等能加载本地代码的 JVM 参数、工作区路径不匹配 |
 | 结果 | `processStarted`、`exitCode`、`startupPhase`、`milestoneReached`、`crashed`、`timedOut`、`newCrashReport`、`durationMs`、日志引用与证据 id；工作区默认保留，日志留在本地；自动清理尚未实现 |

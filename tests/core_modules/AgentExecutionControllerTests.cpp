@@ -7,6 +7,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentTool.hpp"
@@ -42,6 +43,7 @@ public:
                       QStringLiteral("repair.finish"),
                       QStringLiteral("workflow.submitPlan"),
                       QStringLiteral("workflow.finish"),
+                      QStringLiteral("mods.listVersions"),
                       QStringLiteral("loader.inspect")};
 
     QJsonArray schemas() const override {
@@ -63,6 +65,16 @@ public:
     AgentToolResult invoke(const Agent::ToolCall &call) override {
         ++invokes;
         lastCall = call;
+        const QString internal = AgentToolRegistry::internalName(call.name);
+        // 需要审批的工具：先只回审批卡，等 resolveApproval 再给结果。
+        if (approvalTools.contains(internal)) {
+            AgentToolResult asked;
+            asked.status = AgentToolResult::Status::ApprovalRequired;
+            asked.summary = QStringLiteral("需要审批");
+            asked.approval = QJsonObject{{QStringLiteral("approvalId"),
+                                          QStringLiteral("approval-1")}};
+            return asked;
+        }
         if (hardFailure) {
             AgentToolResult failed;
             failed.status = AgentToolResult::Status::Error;
@@ -81,9 +93,15 @@ public:
                                     {QStringLiteral("kind"), QStringLiteral("tool")},
                                     {QStringLiteral("source"),
                                      AgentToolRegistry::internalName(call.name)}}}}};
+        for (auto it = extraData.begin(); it != extraData.end(); ++it) {
+            result.data.insert(it.key(), it.value());
+        }
+        if (!milestone.isEmpty()) result.data.insert(QStringLiteral("milestone"), milestone);
+        if (internal == QStringLiteral("workflow.finish")) {
+            result.data.insert(QStringLiteral("status"), QStringLiteral("fixed"));
+        }
         // 崩溃快照那一路还要带诊断字段：验证目标是从这里推出来的。
-        if (AgentToolRegistry::internalName(call.name) ==
-            QStringLiteral("diagnostics.crashSnapshot")) {
+        if (internal == QStringLiteral("diagnostics.crashSnapshot")) {
             result.data.insert(QStringLiteral("phase"), QStringLiteral("mod_initialization"));
             result.data.insert(QStringLiteral("matchedRules"),
                                QJsonArray{QStringLiteral("FABRIC_MOD_RESOLUTION")});
@@ -92,11 +110,38 @@ public:
         }
         return result;
     }
-    AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+    AgentToolResult resolveApproval(const QString &, bool approved) override {
+        ++resolves;
+        if (!approved) {
+            AgentToolResult denied;
+            denied.status = AgentToolResult::Status::Error;
+            denied.summary = QStringLiteral("用户拒绝");
+            denied.error.kind = Agent::ErrorKind::ApprovalDenied;
+            denied.error.message = denied.summary;
+            return denied;
+        }
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QStringLiteral("已批准并执行");
+        result.data = QJsonObject{
+            {QStringLiteral("transactionId"), QStringLiteral("tx-1")},
+            {QStringLiteral("workspaceId"), QStringLiteral("ws-1")},
+            {QStringLiteral("evidence"),
+             QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("E-approved")},
+                                    {QStringLiteral("kind"), QStringLiteral("tool")}}}}};
+        return result;
+    }
     void cancelPending() override {}
 
     int invokes = 0;
+    int resolves = 0;
     bool hardFailure = false;
+    /// 这些工具第一次调用只回审批卡。
+    QStringList approvalTools;
+    /// 每条 Ok 结果都带上的字段（用来准备 `$from` 能引用的数据）。
+    QJsonObject extraData;
+    /// 非空时结果带这个里程碑。
+    QString milestone;
     Agent::ToolCall lastCall;
 };
 
@@ -523,4 +568,207 @@ void runAgentExecutionControllerTests() {
                   false,
               "R12：验证状态如实报");
     }
+    // ---------------------------------------------------------------- R21：审批放行的结果也入账
+    {
+        FakeInnerEngine inner;
+        inner.approvalTools = {QStringLiteral("repair.begin")};
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        // 假模型摆一份计划：repair.begin 拿工作区 → 引用它写文件 → 验证。
+        QList<AgentPlanStep> steps;
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        steps.append(beginStep);
+        AgentPlanStep writeStep;
+        writeStep.tool = QStringLiteral("fs.write");
+        writeStep.arguments = QJsonObject{
+            {QStringLiteral("path"), QStringLiteral("config/a.toml")},
+            {QStringLiteral("content"), QStringLiteral("body")},
+            {QStringLiteral("workspaceId"),
+             QJsonObject{{QStringLiteral("$from"),
+                          QStringLiteral("step:0.result.data.workspaceId")}}}};
+        writeStep.reason = QStringLiteral("改配置");
+        steps.append(writeStep);
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        steps.append(verifyStep);
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("审批放行后继续"), steps, &planProblem),
+              "R21 夹具：计划可提交", planProblem);
+        workflow.approvePlan(true);
+
+        const AgentToolResult asked = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "R21：逐步确认时 repair.begin 先出审批卡", asked.summary);
+        const QString approvalId = asked.approval.value(QStringLiteral("approvalId")).toString();
+        check(!approvalId.isEmpty(), "R21：审批卡带 approvalId");
+        const AgentToolResult approved = controller.resolveApproval(approvalId, true);
+        check(approved.status == AgentToolResult::Status::Ok,
+              "R21：批准之后 repair.begin 执行成功", approved.summary);
+        check(controller.repairState().workspaceId == QStringLiteral("ws-1"),
+              "R21：审批放行的事务与工作区也记进了处置状态",
+              controller.repairState().workspaceId);
+
+        // 计划第 2 步引用第 1 步的 workspaceId：审批拿到的结果不入账，这里必然失败。
+        const AgentToolResult written = controller.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")}}));
+        check(written.status == AgentToolResult::Status::Ok,
+              "R21：审批放行的结果入账，下一步的 $from 解析成功", written.summary);
+        check(inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
+                  QStringLiteral("ws-1"),
+              "R21：下一步真的拿到了上一步的 workspaceId",
+              inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString());
+    }
+
+    // ---------------------------------------------------------------- 只读审批不放状态
+    {
+        FakeInnerEngine inner;
+        inner.approvalTools = {QStringLiteral("mods.listVersions")};
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        const Agent::ToolCall query =
+            callFor(QStringLiteral("mods.listVersions"),
+                    QJsonObject{{QStringLiteral("projectId"), QStringLiteral("P1")}});
+        const int epochBefore = controller.statusJson().value(QStringLiteral("epoch")).toInt();
+        const AgentToolResult asked = controller.invoke(query);
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "只读审批：平台查询先出审批卡", asked.summary);
+        const AgentToolResult approved = controller.resolveApproval(
+            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(approved.status == AgentToolResult::Status::Ok, "只读审批：批准后照常返回结果",
+              approved.summary);
+        check(controller.statusJson().value(QStringLiteral("epoch")).toInt() == epochBefore,
+              "只读审批：只读查询不动 epoch，去重缓存与预算保留");
+
+        // 改状态的那一发照旧让 epoch 前进。
+        inner.approvalTools = {QStringLiteral("repair.begin")};
+        const AgentToolResult beginCard = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+        controller.resolveApproval(
+            beginCard.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(controller.statusJson().value(QStringLiteral("epoch")).toInt() == epochBefore + 1,
+              "只读审批：写类操作放行后才推进 epoch");
+    }
+
+    // ---------------------------------------------------------------- 分层验证：结论跟着里程碑走
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        controller.setRequiredMilestone(QStringLiteral("main_menu"));
+
+        const AgentToolResult unverified = controller.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("改完了")}}));
+        check(unverified.status == AgentToolResult::Status::Ok,
+              "分层验证：报告本身提交成功", unverified.summary);
+        check(unverified.data.value(QStringLiteral("status")).toString() ==
+                  QStringLiteral("fixed_unverified"),
+              "分层验证：没打到验证目标，结论是 fixed_unverified",
+              unverified.data.value(QStringLiteral("status")).toString());
+        check(unverified.data.value(QStringLiteral("verification"))
+                      .toObject()
+                      .value(QStringLiteral("satisfied"))
+                      .toBool(true) == false,
+              "分层验证：报告带上验证状态");
+
+        // 验证步打到目标的里程碑之后，同样的报告结论是 fixed。
+        inner.milestone = QStringLiteral("main_menu");
+        controller.invoke(callFor(QStringLiteral("repair.verify"),
+                                  QJsonObject{{QStringLiteral("transactionId"),
+                                               QStringLiteral("tx-1")}}));
+        const AgentToolResult verified = controller.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("改完了")}}));
+        check(verified.data.value(QStringLiteral("status")).toString() == QStringLiteral("fixed"),
+              "分层验证：达到目标后结论是 fixed",
+              verified.data.value(QStringLiteral("status")).toString());
+    }
+
+    // ---------------------------------------------------------------- 证据复用也记步骤结果
+    {
+        FakeInnerEngine inner;
+        inner.extraData = QJsonObject{{QStringLiteral("workspaceId"), QStringLiteral("ws-9")}};
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("mods")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        QString fingerprint = QStringLiteral("fp-1");
+        AgentRepairState::State state;
+        state.incidentId = QStringLiteral("incident-reuse");
+        state.stage = QStringLiteral("collecting");
+        controller.setRepairState(QStringLiteral("session-reuse"), state,
+                                  [&fingerprint] { return fingerprint; });
+        controller.beginIncident();
+
+        // 先采一次，让证据落进处置状态。
+        const Agent::ToolCall collect = callFor(QStringLiteral("loader.inspect"));
+        check(controller.invoke(collect).status == AgentToolResult::Status::Ok,
+              "证据复用夹具：第一次采集成功");
+        controller.beginIncident();  // 新一轮：步骤结果清空，证据留着
+
+        QList<AgentPlanStep> steps;
+        AgentPlanStep inspectStep;
+        inspectStep.tool = QStringLiteral("loader.inspect");
+        inspectStep.reason = QStringLiteral("确认现场");
+        steps.append(inspectStep);
+        AgentPlanStep writeStep;
+        writeStep.tool = QStringLiteral("fs.write");
+        writeStep.arguments = QJsonObject{
+            {QStringLiteral("path"), QStringLiteral("config/a.toml")},
+            {QStringLiteral("content"), QStringLiteral("body")},
+            {QStringLiteral("workspaceId"),
+             QJsonObject{{QStringLiteral("$from"),
+                          QStringLiteral("step:0.result.data.workspaceId")}}}};
+        writeStep.reason = QStringLiteral("改配置");
+        steps.append(writeStep);
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        steps.append(verifyStep);
+        QString problem;
+        check(workflow.submitPlan(QStringLiteral("复用证据再写"), steps, &problem),
+              "证据复用夹具：计划可提交", problem);
+        workflow.approvePlan(true);
+
+        // 现场没变 → 回短结果；这一步的结果照样要进步骤结果，$from 才取得到 data。
+        const AgentToolResult reused = controller.invoke(collect);
+        check(reused.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "证据复用：第二次不重采", reused.summary);
+        const AgentToolResult written = controller.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")}}));
+        check(written.status == AgentToolResult::Status::Ok,
+              "证据复用：复用的步骤也记了完整 data，$from 取得到", written.summary);
+    }
+
 }

@@ -42,6 +42,9 @@ struct Evidence {
     QStringList evidenceIds;///< 那条结果里的证据 id
     QString summary;        ///< 一句话结论（不含原文）
     QString capturedAt;     ///< ISO-8601
+    /// 那一步的完整结果 `data`，**只活在内存里**：计划里的 `$from` 引用到复用的步骤时要用它。
+    /// 不落盘（`toJson()` 不写、`fromJson()` 读不到就是空），重启后按指纹决定要不要重采。
+    QJsonObject data;
 
     QJsonObject toJson() const;
     static Evidence fromJson(const QJsonObject &object);
@@ -99,7 +102,8 @@ QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath
 bool isCollectTool(const QString &internalName);
 
 /// 故障类型 → 要求的验证里程碑。类型认不出时给 `main_menu`（最低的那一档）。
-/// 取值：`main_menu` / `world_loaded` / `resources_loaded` / `sustained_run` / `render_ready`。
+/// 取值只有 `main_menu` / `world_loaded`：`instance.testLaunch` 能观测的里程碑只有
+/// `process_started` / `main_menu` / `world_loaded`，其余档位没有观测手段，不拿来当目标。
 QString milestoneForFault(const QString &faultType, const QString &stage);
 
 /// 从崩溃快照/诊断的类型字段判故障类别（纯字符串映射，不看原文）。

@@ -152,6 +152,12 @@ private:
 
     void recordOperation(const Agent::ToolCall &call, const AgentToolResult &result,
                          const QString &extra = QString());
+    /// 一条**最终**结果的统一记账：去重缓存、状态变化、计划步骤结果、证据、事务、里程碑、阶段与流水。
+    /// 同步返回、逐次审批放行、本会话放行、异步完成四个出口都走这里 —— 只在 `invoke()` 里记，
+    /// 审批或异步拿到的结果就入不了账，下一步的 `$from` 也就取不到 `workspaceId`。
+    void onResult(const Agent::ToolCall &call, AgentToolResult &result, int planIndex);
+    /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
+    void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
     void advancePhase(const QString &internal, const AgentToolResult &result);
     int budgetFor(const QString &internal) const;
     int usedFor(const QString &internal) const;
@@ -193,10 +199,16 @@ private:
     void recordEvidence(const Agent::ToolCall &call, const AgentToolResult &result,
                         const QString &internal);
     /// 已有有效证据时，直接回一条"仍有效"的短结果；没有就返回 false。
+    /// @p fullData 交回那一步当时的完整 `data`：`$from` 引用复用的步骤时要用它，短结果里没有。
     bool reuseValidEvidence(const Agent::ToolCall &call, const QString &internal,
-                            const QString &signature, AgentToolResult *out);
+                            const QString &signature, AgentToolResult *out,
+                            QJsonObject *fullData);
 
     /// 已执行完的计划步骤结果（从 0 起）。计划里的 `$from` 引用就靠它解析：
     /// `workspaceId` 这类值只有跑完前一步才有，不能要求模型在计划里填一个还没生成的值。
     QList<AgentPlanArguments::StepResult> m_stepResults;
+    /// 审批或异步挂起时记下这一发是哪个调用、计划第几步：结果从别的出口回来才知道记到哪。
+    QHash<QString, Agent::ToolCall> m_approvalCalls;  ///< 键 = approvalId
+    QHash<QString, int> m_approvalPlanIndex;          ///< 键 = approvalId
+    QHash<QString, int> m_pendingPlanIndex;           ///< 键 = 签名（异步挂起的那一发）
 };

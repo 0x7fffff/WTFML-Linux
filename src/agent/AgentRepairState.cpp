@@ -271,28 +271,19 @@ bool isCollectTool(const QString &internalName) {
 
 QString milestoneForFault(const QString &faultType, const QString &stage) {
     // 判据是"这次失败在哪个阶段显形"，不是模组叫什么名字。
-    if (faultType == QStringLiteral("fabric_mod_resolution") ||
-        faultType == QStringLiteral("missing_dependency") ||
-        faultType == QStringLiteral("loader_version") ||
-        stage == QStringLiteral("mod_initialization")) {
-        return QStringLiteral("main_menu");
+    // 目标只取 `instance.testLaunch` 能观测的档位：资源加载完成 / 持续运行 / 渲染就绪都观测不到，
+    // 这几类统一降到 `world_loaded` —— 宁可多跑一段进世界，也不拿一个永远达不到的目标卡住验证。
+    Q_UNUSED(stage);
+    if (faultType == QStringLiteral("world_crash") ||
+        faultType == QStringLiteral("resource_pack") ||
+        faultType == QStringLiteral("resource_load") ||
+        faultType == QStringLiteral("random_crash") ||
+        faultType == QStringLiteral("sustained") ||
+        faultType == QStringLiteral("graphics") ||
+        faultType == QStringLiteral("native_render")) {
+        return QStringLiteral("world_loaded");
     }
-    if (faultType == QStringLiteral("world_crash")) return QStringLiteral("world_loaded");
-    if (faultType == QStringLiteral("resource_pack") ||
-        faultType == QStringLiteral("resource_load")) {
-        return QStringLiteral("resources_loaded");
-    }
-    if (faultType == QStringLiteral("random_crash") ||
-        faultType == QStringLiteral("sustained")) {
-        return QStringLiteral("sustained_run");
-    }
-    if (faultType == QStringLiteral("graphics") || faultType == QStringLiteral("native_render")) {
-        return QStringLiteral("render_ready");
-    }
-    if (faultType == QStringLiteral("java_version") || faultType == QStringLiteral("memory") ||
-        faultType == QStringLiteral("startup") || stage == QStringLiteral("startup")) {
-        return QStringLiteral("main_menu");
-    }
+    // 依赖 / 加载器 / 初始化阶段 / Java / 内存 / 启动阶段的问题，到主菜单就能显形。
     return QStringLiteral("main_menu");
 }
 
