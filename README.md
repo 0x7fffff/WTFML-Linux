@@ -4,7 +4,7 @@
   <img src="assets/readme/hero.webp" alt="WTFML · Wonderful Tremendous Fantastic Minecraft Launcher" width="100%">
 </p>
 
-<p align="center">An elegant, beautiful, all-in-one, modern Minecraft launcher.</p>
+<p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
   <a href="https://github.com/wtfml/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
@@ -32,6 +32,7 @@
 - **Servers** — Console, `server.properties` editor, whitelist / ops / bans, backups.
 - **Toolbox** — Enchanting order, coordinates, beacons, brewing, banners, colored text, server ping and more.
 - **Agent** — Connect an OpenAI-compatible model to read logs and crash reports with you; nothing changes without your approval.
+- **HUD** — A compact window that is just an input bar: pick an instance, launch, or ask the agent.
 - **Looks** — Three scenic themes over frosted glass; your own background and accent color.
 
 <details>

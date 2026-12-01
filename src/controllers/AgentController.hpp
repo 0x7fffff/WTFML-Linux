@@ -13,6 +13,7 @@
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -37,6 +38,7 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QPair>
 #include <QPointer>
 #include <QString>
 
@@ -238,12 +240,21 @@ private:
     void applySkillToLoop();
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;
-    /// 切会话时读回上一次的处置状态。
+    /**
+     * 会话状态的重置入口：新建会话、切换会话、读回上一次的状态都走这里（#221 第 4 项）。
+     *
+     * 没有状态文件、读坏了、或者换过实例时用 `AgentRepairState::fresh()` 覆盖内存状态，
+     * 不沿用上一个会话的证据；恢复说明留在 `m_pendingResume` 里，发一次就清。
+     */
     void loadRepairState();
     /// 上一次处置还有进度（没收尾、并且已经采过证据）。
     bool resumeHasProgress() const;
-    /// 把那一次的进度压成一段"本机记录"，随用户消息带给模型。
+    /// 上一次处置的说明文字（固定英文）：`onSend` 里并进用户消息的 `modelContext`。
     QString resumeBriefing() const;
+    /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
+    QPair<QString, QString> liveTransaction() const;
+    /// 状态落盘：加密会话去掉证据摘要原文。
+    void saveRepairState(const AgentRepairState::State &state);
     void refreshSkillUi();
     /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
     void refreshExecutionUi();
@@ -274,6 +285,8 @@ private:
     AgentExecutionController *m_execution = nullptr;
     /// 本次处置的持久化状态（R7/R12）：跨回合、跨重启都活着。
     AgentRepairState::Store m_repairState;
+    /// 事务记录只读一份：恢复说明里的事务 id 从这里现查（#221 第 8 项）。
+    AgentRepairTransactionStore m_transactions;
     /// 启动时读到的上一次状态：`onSend` 里判断"这是继续还是新的一次处置"。
     AgentRepairState::State m_pendingResume;
     McpTrustStore m_mcpStore;

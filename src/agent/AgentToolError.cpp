@@ -29,6 +29,8 @@ constexpr Row kRows[] = {
     {AgentToolError::Code::MissingRequiredContext, "missing_required_context", false, 0, true, false, false},
     // 本模式/本工具不支持：换一条路，重试同一个没有意义。
     {AgentToolError::Code::UnsupportedOperation, "unsupported_operation", false, 0, false, false, true},
+    // 求解没算出方案：同一份候选重放没意义，换掉候选（或减少目标）可以再解。
+    {AgentToolError::Code::NoSolution, "no_solution", true, 1, false, false, false},
     {AgentToolError::Code::NetworkError, "network_error", true, 2, false, false, false},
     {AgentToolError::Code::NotFound, "not_found", false, 0, false, false, false},
     // 权限/授权：得用户点头或放开配置，重复调用不会自己好。

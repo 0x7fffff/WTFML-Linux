@@ -4,7 +4,7 @@
   <img src="assets/readme/hero.webp" alt="WTFML · Wonderful Tremendous Fantastic Minecraft Launcher" width="100%">
 </p>
 
-<p align="center">优雅、美观、一站式的现代 Minecraft 启动器。</p>
+<p align="center">优雅、易用、一站式的现代 Minecraft 启动器。</p>
 
 <p align="center">
   <a href="https://github.com/wtfml/WTFML/releases/latest"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
@@ -32,6 +32,7 @@
 - **服务端**：控制台、`server.properties` 编辑、白名单 / OP / 封禁、备份。
 - **工具箱**：附魔顺序、坐标换算、信标、酿造、旗帜、彩色文本、服务器延迟等。
 - **智能体**：接入兼容 OpenAI 接口的模型，陪你一起看日志和崩溃报告；不经你同意，什么都不改。
+- **HUD**：只有一条输入条的小窗，选实例、启动、与智能体对话都在这里完成。
 - **外观**：三套风景主题配磨砂玻璃，背景图和主题色都能换成自己的。
 
 <details>
