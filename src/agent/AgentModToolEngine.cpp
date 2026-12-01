@@ -118,6 +118,45 @@ QJsonObject countsJson(const AgentModCompat::Analysis &analysis) {
     return counts;
 }
 
+/// 候选声明的 `depends` / `breaks` 是 Modrinth **项目号**，已装模组按 mod id 与 `provides`
+/// 登记；两边混在同一个表里比，正常数据下永远查不到（依赖 Fabric API 的模组被判"缺前置"）。
+/// 求解前先把项目号换成 mod id：换得出来的按 mod id 判，换不出来的记 `unknown_mapping`，
+/// **不判缺前置**（把"不认识"说成"没装"会让模型去装一个已经装了的模组）。
+///
+/// 映射只有两个来源：调用方给的 `targets[{projectId, modId}]`（与 `mods.resolveProject`
+/// 的哈希认领同源）和候选版本自己的 `projectId` / `modId`。
+struct IdNormalization {
+    QHash<QString, QString> projectToModId;
+    QSet<QString> knownModIds;   ///< 已装模组的 mod id 与 `provides`、目标模组的 mod id
+    QSet<QString> seen;          ///< 去重键：同一个项目号被多个候选声明时只记一次
+    QList<QJsonObject> unknown;
+};
+
+QStringList normalizeIds(const QStringList &ids, const QString &kind, const QString &fromModId,
+                         IdNormalization *map) {
+    QStringList out;
+    for (const QString &id : ids) {
+        const QString mapped = map->projectToModId.value(id);
+        if (!mapped.isEmpty()) {
+            out.append(mapped);
+            continue;
+        }
+        if (map->knownModIds.contains(id)) {
+            out.append(id);
+            continue;
+        }
+        const QString key = kind + QLatin1Char('|') + fromModId + QLatin1Char('|') + id;
+        if (!map->seen.contains(key)) {
+            map->seen.insert(key);
+            map->unknown.append(QJsonObject{{QStringLiteral("kind"), kind},
+                                            {QStringLiteral("modId"), fromModId},
+                                            {QStringLiteral("projectId"), id}});
+        }
+    }
+    out.removeDuplicates();
+    return out;
+}
+
 }  // namespace
 
 QList<AgentToolSpec> AgentModToolEngine::specs() {
@@ -184,7 +223,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
         QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
         QStringLiteral("给定要装的模组（projectId + modId），拉每个项目的候选版本，再在本地"  // i18n-ignore
                        "做确定性的约束求解：depends / breaks / 嵌套 provides / 游戏版本 / 加载器。"  // i18n-ignore
-                       "目标是少禁用、少改动；无解时回具体没满足的约束，不猜版本号。"),  // i18n-ignore
+                       "目标是少禁用、少改动；无解时回具体没满足的约束（errorCode=no_solution），不猜版本号。"  // i18n-ignore
+                       "换不出 mod id 的项目号记进 unknownMapping，按不认识处理，不当缺前置。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         objectSchema({QStringLiteral("targets")},
                      {{QStringLiteral("targets"),
@@ -491,9 +531,13 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                                            "或平台记录拿到）。"));
         }
         if (m_modHost == nullptr) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentModToolEngine",
-                                                           "模组平台未接入。"));
+            // 平台没接上不是网络错：补上上下文（接进平台）才可能成功。
+            AgentToolResult notWired =
+                errorResult(Agent::ErrorKind::ToolError,
+                            QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
+            notWired.data.insert(QStringLiteral("errorCode"),
+                                 QStringLiteral("missing_required_context"));
+            return notWired;
         }
         const int limit = qBound(1, call.arguments.value(QStringLiteral("limit")).toInt(20), 100);
         const QJsonObject egress =
@@ -588,20 +632,24 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.resolvedSha1 = match->sha1.trimmed().toLower();
         if (m_modHost == nullptr) return startResolveProject(pending);
         const QString reason = QCoreApplication::translate(
-            "AgentModToolEngine", "把 1 个模组文件的 SHA-1 发给 Modrinth，换取项目号");
+            "AgentModToolEngine", "向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。");
         return approvalRequired(pending,
                                 QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
                                 QCoreApplication::translate("AgentModToolEngine",
-                                                            "按哈希认领项目号（%1）")
+                                                            "识别模组所属项目（%1）")
                                     .arg(wantFileName.isEmpty() ? wantModId : wantFileName),
                                 QString(), QString(), externalSendEgress(reason, 1));
     }
 
     if (internal == QStringLiteral("mods.resolveCompatibleSet")) {
         if (m_modHost == nullptr) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentModToolEngine",
-                                                           "模组平台未接入。"));
+            // 平台没接上不是网络错：补上上下文（接进平台）才可能成功。
+            AgentToolResult notWired =
+                errorResult(Agent::ErrorKind::ToolError,
+                            QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
+            notWired.data.insert(QStringLiteral("errorCode"),
+                                 QStringLiteral("missing_required_context"));
+            return notWired;
         }
         AgentDiagnosticProjection::InstanceFacts facts;
         if (!m_launcherHost->instanceFacts(context.instanceId, &facts, &problem)) {
@@ -636,7 +684,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         pending.allowDisable = call.arguments.value(QStringLiteral("allowDisable")).toBool(true);
         pending.job = Job::ResolveSet;
         const QString reason = QCoreApplication::translate(
-            "AgentModToolEngine", "向 Modrinth 查 %1 个项目的候选版本（不发文件名）")
+            "AgentModToolEngine", "向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。")
                                    .arg(pending.targets.size());
         return approvalRequired(
             pending, QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
@@ -644,8 +692,7 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                 .arg(pending.targets.size()),
             QCoreApplication::translate(
                 "AgentModToolEngine",
-                "求解是本地确定性的：只在候选版本里找满足 all 依赖与冲突的一组；"
-                "不会安装、不会改盘，装哪一版由你确认后再交 mods.installFix。"),
+                "仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。"),
             QString(), externalSendEgress(reason, 1));
     }
 
@@ -2154,9 +2201,10 @@ AgentToolResult AgentModToolEngine::startResolveSet(const Pending &pending) {
     Run run;
     run.pending = pending;
     run.generation = m_generation;
+    // 候选放进 run：回调按值捕获 run，列表的地址不再指向调用方的栈。
+    run.setCandidates = std::make_shared<QList<AgentModSolve::Candidate>>();
     m_run = run;
-    QList<AgentModSolve::Candidate> collected;
-    querySetTargets(run, 0, &collected);
+    querySetTargets(run, 0);
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
     result.summary = QCoreApplication::translate("AgentModToolEngine",
@@ -2165,29 +2213,28 @@ AgentToolResult AgentModToolEngine::startResolveSet(const Pending &pending) {
     return result;
 }
 
-void AgentModToolEngine::querySetTargets(const Run &run, int index,
-                                         QList<AgentModSolve::Candidate> *collected) {
-    if (!runAlive(run) || collected == nullptr) return;
+void AgentModToolEngine::querySetTargets(const Run &run, int index) {
+    if (!runAlive(run) || !run.setCandidates) return;
     if (m_modHost == nullptr) {
-        m_active = false;
-        finishSet(run, *collected,
-                  QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"));
+        finishSetProblem(run,
+                         QCoreApplication::translate("AgentModToolEngine", "模组平台未接入。"),
+                         Agent::ErrorKind::ToolError,
+                         QStringLiteral("missing_required_context"), false);
         return;
     }
     if (index >= run.pending.targets.size()) {
-        m_active = false;
-        finishSet(run, *collected, QString());
+        solveSet(run);
         return;
     }
     const QPair<QString, QString> target = run.pending.targets.at(index);
     const bool started = m_modHost->listModVersions(
         run.pending.context.instanceId, target.first, 100,
-        [this, run, index, collected, target](const QJsonArray &versions,
-                                              const QString &problem) {
-            if (!runAlive(run)) return;
+        [this, run, index, target](const QJsonArray &versions,
+                                   const QString &problem) {
+            if (!runAlive(run) || !run.setCandidates) return;
             if (!problem.isEmpty() && versions.isEmpty()) {
-                m_active = false;
-                finishSet(run, *collected, problem);
+                finishSetProblem(run, problem, Agent::ErrorKind::Network,
+                                 QStringLiteral("network_error"), true);
                 return;
             }
             for (const QJsonValue &value : versions) {
@@ -2216,41 +2263,83 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index,
                     if (type == QLatin1String("required")) candidate.depends.append(projectId);
                     else if (type == QLatin1String("incompatible")) candidate.breaks.append(projectId);
                 }
-                collected->append(candidate);
+                run.setCandidates->append(candidate);
             }
-            querySetTargets(run, index + 1, collected);
+            querySetTargets(run, index + 1);
         },
         nullptr);
     if (!started) {
-        m_active = false;
-        finishSet(run, *collected,
-                  QCoreApplication::translate("AgentModToolEngine",
-                                              "候选版本查询没能开始。"));
+        finishSetProblem(run,
+                         QCoreApplication::translate("AgentModToolEngine",
+                                                     "候选版本查询没能开始。"),
+                         Agent::ErrorKind::ToolError,
+                         QStringLiteral("missing_required_context"), false);
     }
 }
 
-void AgentModToolEngine::finishSet(const Run &run,
-                                   const QList<AgentModSolve::Candidate> &candidates,
-                                   const QString &problem) {
+void AgentModToolEngine::finishSetProblem(const Run &run, const QString &problem,
+                                          Agent::ErrorKind kind, const QString &errorCode,
+                                          bool retryable) {
+    m_active = false;
     AgentToolResult result;
-    if (!problem.isEmpty()) {
-        result.status = AgentToolResult::Status::Error;
-        result.summary = problem;
-        result.error.kind = Agent::ErrorKind::Network;
-        result.error.message = problem;
-        result.error.retryable = true;
-        result.data = QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("network_error")}};
-        if (m_sink) m_sink(run.pending.call, result);
-        return;
-    }
+    result.status = AgentToolResult::Status::Error;
+    result.summary = problem;
+    result.error.kind = kind;
+    result.error.message = problem;
+    result.error.retryable = retryable;
+    result.data = QJsonObject{{QStringLiteral("errorCode"), errorCode},
+                              {QStringLiteral("retryable"), retryable}};
+    if (m_sink) m_sink(run.pending.call, result);
+}
+
+void AgentModToolEngine::solveSet(const Run &run) {
+    m_active = false;
+    const QList<AgentModSolve::Candidate> candidates =
+        run.setCandidates ? *run.setCandidates : QList<AgentModSolve::Candidate>{};
     // 本地清单：从盘上读声明（不联网），再交给纯函数求解。
     const LocalScan scan = scanMods(run.pending.modsDir, run.pending.mods, run.pending.target,
-                                   15000, true);
+                                    15000, true);
+
+    // 项目号 → mod id 的映射表：先收 targets（模型经 `mods.resolveProject` 认领来的），
+    // 再收候选自己的 `projectId` / `modId`；已装模组的 mod id 与 provides 算已知。
+    IdNormalization ids;
+    for (const auto &target : run.pending.targets) {
+        if (target.second.isEmpty()) continue;
+        ids.projectToModId.insert(target.first, target.second);
+        ids.knownModIds.insert(target.second);
+    }
+    for (const AgentModSolve::Candidate &candidate : candidates) {
+        if (!candidate.projectId.isEmpty() && !candidate.modId.isEmpty()) {
+            ids.projectToModId.insert(candidate.projectId, candidate.modId);
+        }
+        if (!candidate.modId.isEmpty()) ids.knownModIds.insert(candidate.modId);
+        for (const QString &alias : candidate.provides) ids.knownModIds.insert(alias);
+    }
+    for (const AgentModCompat::InstalledFile &file : scan.files) {
+        if (file.declaration.modId.isEmpty()) continue;
+        ids.knownModIds.insert(file.declaration.modId);
+        for (const auto &declaration : file.declaration.declarations) {
+            for (const QString &id : declaration.providedIds) {
+                if (!id.isEmpty()) ids.knownModIds.insert(id);
+            }
+        }
+        for (const QString &id : file.declaration.embeddedIds) ids.knownModIds.insert(id);
+    }
+
     AgentModSolve::Request request;
     request.gameVersion = run.pending.target.gameVersion;
     request.loader = run.pending.target.loader;
     request.loaderVersion = run.pending.target.loaderVersion;
-    request.candidates = candidates;
+    for (const AgentModSolve::Candidate &candidate : candidates) {
+        // 项目号 → mod id：候选的 depends/breaks 是平台项目号，已装模组按 mod id 登记。
+        // 映射只从 targets（模型的哈希认领结果）与候选自身来；换不出的记 unknown_mapping。
+        AgentModSolve::Candidate normalized = candidate;
+        normalized.depends =
+            normalizeIds(candidate.depends, QStringLiteral("depends"), candidate.modId, &ids);
+        normalized.breaks =
+            normalizeIds(candidate.breaks, QStringLiteral("breaks"), candidate.modId, &ids);
+        request.candidates.append(normalized);
+    }
     for (const AgentModCompat::InstalledFile &file : scan.files) {
         if (file.declaration.modId.isEmpty()) continue;
         AgentModSolve::Installed installed;
@@ -2279,6 +2368,7 @@ void AgentModToolEngine::finishSet(const Run &run,
     request.mustEnable.removeDuplicates();
 
     const AgentModSolve::Solution solution = AgentModSolve::solve(request);
+    AgentToolResult result;
     result.status = solution.solved ? AgentToolResult::Status::Ok
                                     : AgentToolResult::Status::Error;
     result.summary = solution.solved
@@ -2291,6 +2381,9 @@ void AgentModToolEngine::finishSet(const Run &run,
                                                        "没有可行方案：%1")
                                .arg(solution.explanation);
     result.data = solution.toJson();
+    QJsonArray unknownMapping;
+    for (const QJsonObject &one : ids.unknown) unknownMapping.append(one);
+    result.data.insert(QStringLiteral("unknownMapping"), unknownMapping);
     result.data.insert(QStringLiteral("gameVersion"), request.gameVersion);
     result.data.insert(QStringLiteral("loader"), request.loader);
     result.data.insert(QStringLiteral("candidateCount"), candidates.size());
@@ -2300,7 +2393,7 @@ void AgentModToolEngine::finishSet(const Run &run,
         result.error.message = result.summary;
         result.data.insert(QStringLiteral("errorCode"),
                            solution.exhausted ? QStringLiteral("timeout")
-                                              : QStringLiteral("unsupported_operation"));
+                                              : QStringLiteral("no_solution"));
     }
     if (m_sink) m_sink(run.pending.call, result);
 }

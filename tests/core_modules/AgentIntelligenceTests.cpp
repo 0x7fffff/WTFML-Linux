@@ -106,6 +106,13 @@ void runAgentIntelligenceTests() {
               "R11：权限错要求授权");
         check(AgentToolError::infoFor(AgentToolError::Code::TransactionConflict).terminal,
               "R11：事务冲突终止（先收尾再谈）");
+        // #221：求解器没算出可行方案不是终结错 —— 换掉候选可以再解一次。
+        const AgentToolError::Code noSolutionCode =
+            AgentToolError::codeFromKey(QStringLiteral("no_solution"));
+        const AgentToolError::Info noSolutionInfo = AgentToolError::infoFor(noSolutionCode);
+        check(noSolutionCode != AgentToolError::Code::None && noSolutionInfo.retryable &&
+                  !noSolutionInfo.terminal,
+              "R11：no_solution 可重试且不终结", noSolutionInfo.key);
         // 每个码都有稳定 key 且可反查（落盘要靠它）。
         bool keysRoundTrip = true;
         for (const AgentToolError::Code code :
@@ -114,7 +121,8 @@ void runAgentIntelligenceTests() {
               AgentToolError::Code::UnsupportedOperation,
               AgentToolError::Code::NetworkError, AgentToolError::Code::NotFound,
               AgentToolError::Code::PermissionDenied, AgentToolError::Code::IntegrityFailure,
-              AgentToolError::Code::Timeout, AgentToolError::Code::TransactionConflict}) {
+              AgentToolError::Code::Timeout, AgentToolError::Code::TransactionConflict,
+              noSolutionCode}) {
             const AgentToolError::Info one = AgentToolError::infoFor(code);
             if (one.key.isEmpty() || AgentToolError::codeFromKey(one.key) != code) {
                 keysRoundTrip = false;
