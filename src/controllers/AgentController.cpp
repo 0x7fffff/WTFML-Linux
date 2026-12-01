@@ -11,6 +11,7 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentLaunchHost.hpp"
@@ -1084,8 +1085,9 @@ void AgentController::onSend(const QString &text) {
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    user.modelContext = AgentContextBuilder::runtimeContextLine();
     if (m_workflow.active()) {
-        user.modelContext = QStringLiteral("Workflow state at the start of this turn (launcher metadata): %1")
+        user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
                                 .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
                                                            .toJson(QJsonDocument::Compact)));
     }
@@ -1144,8 +1146,20 @@ bool AgentController::showHudSession() {
 void AgentController::onRetry(const QString &messageId) {
     if (m_loop->busy()) return;
     if (m_session.messages.isEmpty()) return;
-    const Agent::Message last = m_session.messages.constLast();
-    if (last.id != messageId || last.role != Agent::Role::Assistant) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0) {
+        const auto &message = m_session.messages.at(assistantIndex);
+        if (message.role != Agent::Role::Tool) break;
+        const auto result = QJsonDocument::fromJson(message.content.toUtf8()).object();
+        if (message.errorKind != Agent::ErrorKind::Cancelled ||
+            !result.value(QStringLiteral("data")).toObject().value(QStringLiteral("notExecuted")).toBool()) return;
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        (last.status != Agent::MessageStatus::Interrupted && last.status != Agent::MessageStatus::Error)) return;
+    m_session.messages.resize(assistantIndex + 1);
     removeTrailingFailedAssistant();
     flushSave(false);
     applySkillToLoop();
@@ -1818,6 +1832,7 @@ void AgentController::applySkillToLoop() {
     config.sessionId = m_session.meta.id;
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
+    config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
 }
 

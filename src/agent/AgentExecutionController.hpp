@@ -126,6 +126,7 @@ public:
 
     // ---------- AgentToolEngine ----------
     QJsonArray schemas() const override;
+    QJsonArray inventorySchemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     AgentToolResult resolveSessionApproval(const QString &approvalId) override;
@@ -142,6 +143,7 @@ public:
     static QJsonObject blockedSchema();
 
 private:
+    QJsonArray collectSchemas(bool fullInventory) const;
     /// 规范化签名：工具名 + 键排序后的参数。
     static QString signatureOf(const Agent::ToolCall &call);
     /// 这次调用会不会改变实例状态（成功了就要让 epoch 前进）。

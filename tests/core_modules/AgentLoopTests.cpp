@@ -102,11 +102,13 @@ public:
 class FakeToolEngine : public AgentToolEngine {
 public:
     QJsonArray schemas() const override {
+        ++schemaReads;
         return QJsonArray{QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
             {QStringLiteral("function"),
              QJsonObject{{QStringLiteral("name"), QStringLiteral("fs.list")}}}}};
     }
+    QJsonArray inventorySchemas() const override { return inventory; }
     AgentToolResult invoke(const Agent::ToolCall &) override {
         invokeCount += 1;
         AgentToolResult result;
@@ -137,6 +139,8 @@ public:
     }
     int invokeCount = 0;
     int resolvedCount = 0;
+    mutable int schemaReads = 0;
+    QJsonArray inventory;
     bool cancelled = false;
 };
 
@@ -235,6 +239,66 @@ void runAgentLoopTests() {
         config.profile.model = QStringLiteral("m");
         config.apiKey = QStringLiteral("k");
         loop.setConfig(config);
+        Agent::Message old;
+        old.role = Agent::Role::Assistant;
+        old.id = QStringLiteral("legacy-assistant");
+        old.toolCalls = {{QStringLiteral("legacy-call"), QStringLiteral("fs_list"), {}}};
+        loop.setHistory({user(QStringLiteral("before")), old, user(QStringLiteral("continue"))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.constLast().messages.size() == 4 &&
+                  client.requests.constLast().messages.at(2).role == Agent::Role::Tool &&
+                  client.requests.constLast().messages.at(2).toolCallId == QStringLiteral("legacy-call"),
+              "Loop：发送旧会话时补齐缺失的工具结果，不重执行工具");
+    }
+    {
+        FakeModelClient client;
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("inventory-session");
+        config.fullToolInventory = true;
+        const auto tool = [](const QString &name) {
+            return QJsonObject{{QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), name}}}};
+        };
+        const auto first = tool(QStringLiteral("a"));
+        const auto second = tool(QStringLiteral("z"));
+        const auto oldMcp = tool(QStringLiteral("mcp__z__old"));
+        const auto newMcp = tool(QStringLiteral("mcp__a__new"));
+        engine.inventory = QJsonArray{oldMcp, second, first};
+        const auto send = [&] {
+            loop.setConfig(config);
+            loop.setHistory({user(QStringLiteral("hi"))});
+            loop.start();
+            return waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        };
+        check(send() && client.requests.constLast().tools == QJsonArray{first, second, oldMcp},
+              "Loop：完整工具声明按内置、MCP 及名称排序");
+        engine.inventory = QJsonArray{newMcp, first, second, oldMcp};
+        check(send() && client.requests.constLast().tools == QJsonArray{first, second, oldMcp, newMcp},
+              "Loop：同会话新发现的 MCP 追加，现有声明保持位置");
+        config.profile.model = QStringLiteral("another");
+        check(send() && client.requests.constLast().tools == QJsonArray{first, second, newMcp, oldMcp},
+              "Loop：换模型时独立建立工具声明");
+        engine.inventory = QJsonArray{newMcp, first, second};
+        check(send() && client.requests.constLast().tools == QJsonArray{first, second, newMcp},
+              "Loop：移除 MCP 后不再发送其声明");
+        config.fullToolInventory = false;
+        check(send() && client.requests.constLast().tools == engine.schemas(),
+              "Loop：默认仅下发当前模式工具");
+    }
+    {
+        FakeModelClient client;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
         QObject::connect(&loop, &AgentLoop::stateChanged, &loop, [&](AgentLoop::State state) {
             if (state == AgentLoop::State::Requesting) loop.cancel();
         });
@@ -265,24 +329,24 @@ void runAgentLoopTests() {
         check(loop.history().size() == 2 && loop.history().constLast().role == Agent::Role::Assistant,
               "Loop：完成后历史追加 assistant");
         check(client.starts == 1, "Loop：只发一次请求");
-        check(client.requests.constFirst().systemPrompt ==
-                  QStringLiteral("system\n\nInterface language: Simplified Chinese"),
-              "Loop：系统提示动态注入当前界面语言", client.requests.constFirst().systemPrompt);
+        check(client.requests.constFirst().systemPrompt == config.systemPrompt,
+              "Loop：发出配置中的系统提示", client.requests.constFirst().systemPrompt);
 
-        // 切换界面翻译后，下一轮不改 config 也应即时带入新界面语言。
+        // 界面语言随新 user 的快照发出，切换翻译后系统提示仍能复用同一前缀。
         EnglishUiTranslator translator;
         QCoreApplication::installTranslator(&translator);
         QList<Agent::Message> secondHistory = loop.history();
-        secondHistory.append(user(QStringLiteral("hi again")));
+        Agent::Message next = user(QStringLiteral("hi again"));
+        next.modelContext = AgentContextBuilder::runtimeContextLine();
+        secondHistory.append(next);
         loop.setHistory(secondHistory);
         loop.start();
         check(waitFor([&] { return client.starts == 2 && loop.state() == AgentLoop::State::Completed; }),
               "Loop：切语言后第二轮完成");
-        check(client.starts == 2 &&
-                  client.requests.constLast().systemPrompt ==
-                      QStringLiteral("system\n\nInterface language: English"),
-              "Loop：切换语言后下一轮系统提示即时生效",
-              client.requests.constLast().systemPrompt);
+        check(client.starts == 2 && client.requests.constLast().systemPrompt == config.systemPrompt &&
+                  client.requests.constLast().messages.constLast().modelContext ==
+                      QStringLiteral("Interface language: English"),
+              "Loop：切换语言后沿用系统提示并保留新 user 的快照");
         QCoreApplication::removeTranslator(&translator);
     }
     {
@@ -372,6 +436,102 @@ void runAgentLoopTests() {
         check(client.requests.size() == 2 &&
                   client.requests.at(1).messages.constLast().role == Agent::Role::User,
               "Loop：重试请求仍以同一条 user 结尾（不重复追加）");
+    }
+    {
+        FakeModelClient client;
+        client.behaviours = {1, 0};
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 1712;
+        config.profile.maxOutput = 200;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("session-a");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QList<Agent::Message> history;
+        for (int i = 0; i < 5; ++i) {
+            Agent::Message message = user(QString(210, QChar(u'文')));
+            message.id = QStringLiteral("message-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            history.append(message);
+        }
+        loop.setHistory(history);
+        loop.start();
+        const auto completed = [&] { return loop.state() == AgentLoop::State::Completed; };
+        check(waitFor(completed) && client.requests.size() == 2,
+              "Loop：裁剪后首字节前失败，自动重试成功");
+        const auto cropped = client.requests.isEmpty() ? QList<Agent::Message>{} :
+                                                        client.requests.constFirst().messages;
+        check(client.requests.size() == 2 && !cropped.isEmpty() &&
+                  AgentContextBuilder::isOmissionMarker(cropped.constFirst()) &&
+                  !client.requests.constLast().messages.isEmpty() &&
+                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson() &&
+                  loop.history().size() == history.size() + 1,
+              "Loop：自动重试沿用省略标记，完整历史仍被保留");
+
+        // 大窗口能容纳完整历史。用相同历史验证边界按显式会话 id 隔离。
+        history = loop.history();
+        history.append(user(QStringLiteral("接着问")));
+        config.profile.contextWindow = 4096;
+        config.sessionId = QStringLiteral("session-b");
+        loop.setConfig(config);
+        loop.setHistory(history);
+        loop.start();
+        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
+                  client.requests.constLast().messages.size() == history.size(),
+              "Loop：另一会话使用独立边界，即使消息 id 相同");
+
+        config.sessionId = QStringLiteral("session-a");
+        loop.setConfig(config);
+        loop.setHistory(history);
+        loop.start();
+        check(waitFor(completed) && client.requests.constLast().sessionId == config.sessionId &&
+                  client.requests.constLast().messages.size() == cropped.size() + 2 &&
+                  !cropped.isEmpty() &&
+                  client.requests.constLast().messages.constFirst().toJson() == cropped.constFirst().toJson(),
+              "Loop：切回原会话并扩大窗口，仍从已保留的边界追加");
+    }
+    {
+        FakeModelClient client;
+        client.useTools = true;
+        FakeToolEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 1024;
+        config.profile.maxOutput = 64;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        Agent::Error failure;
+        int estimatedTokens = 0;
+        QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                         [&failure](const Agent::Error &error) { failure = error; });
+        QObject::connect(&loop, &AgentLoop::contextBudgetUpdated, &loop,
+                         [&estimatedTokens](int, int tokens) { estimatedTokens = tokens; });
+        const Agent::Message current = user(QString(416, QChar(u'文')));
+        loop.setHistory({current});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }) &&
+                  engine.schemaReads == 1 && engine.invokeCount == 1 && client.starts == 1,
+              "Loop：当前用户消息超过 80% 仍调用模型并照常等审批");
+        if (!client.requests.isEmpty()) {
+            const QByteArray tools = QJsonDocument(client.requests.constFirst().tools)
+                                         .toJson(QJsonDocument::Compact);
+            check(estimatedTokens == 420 + AgentContextBuilder::estimateTokens(QString::fromUtf8(tools)),
+                  "Loop：计入实际随请求发出的工具 schema");
+        }
+        loop.resolveApproval(true);
+        check(loop.state() == AgentLoop::State::Failed && failure.kind == Agent::ErrorKind::ContextOverflow &&
+                  client.starts == 1 && engine.resolvedCount == 1,
+              "Loop：保留工具结果后超过硬预算，在续发前报告 ContextOverflow");
+        const auto saved = loop.history();
+        check(saved.size() == 4 && saved.at(0).id == current.id && saved.at(1).toolCalls.size() == 1 &&
+                  saved.at(2).toolCallId == saved.at(1).toolCalls.constFirst().id,
+              "Loop：超限时历史仍包含当前用户消息与完整工具组");
     }
     {
         FakeModelClient client;

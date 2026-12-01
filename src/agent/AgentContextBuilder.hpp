@@ -1,9 +1,6 @@
 /**
  * @file AgentContextBuilder.hpp
- * @brief 上下文预算：保守估算 token、保留最近轮次、确定性裁剪 + “更早的 N 条已省略”。
- *
- * Stage 1A 不接文件/工具结果；只处理系统提示、消息、预算。永远保留最后一条 user 消息
- * 和最近一段 assistant/tool 配对（本阶段只有 user/assistant）。
+ * @brief 上下文预算、按回合裁剪历史和省略标记。
  */
 
 #pragma once
@@ -16,29 +13,40 @@
 struct AgentContextReport {
     int estimatedTokens = 0;
     int budgetTokens = 0;
-    int omittedMessages = 0;
+    qsizetype omittedMessages = 0;
     bool truncated = false;
-    int messageCount = 0;
-    /// 预算用掉了百分之几（0–100）。控制器按它决定"该另起一段对话了"。
+    qsizetype messageCount = 0;
     int usedPercent = 0;
+    bool overBudget = false;
+};
+
+struct AgentContextWindow {
+    qsizetype firstKept = 0;
+    QString firstKeptId;
 };
 
 class AgentContextBuilder {
 public:
     static int estimateTokens(const QString &text);
-    static QString omissionMarker(int omittedCount);
+    static QString omissionMarker(qsizetype omittedCount);
+    /// 供应商适配器用这个标记识别请求专用的 Role::System 消息。
+    static bool isOmissionMarker(const Agent::Message &message);
     static int reservedOutputTokens(int maxOutput);
-    /// 这个窗口下还剩多少给历史用（= 上下文 - 预留输出 - 512）。
+    /// 输入总预算（上下文窗口减去预留输出和 512 token 安全余量）。
     static int budgetFor(int contextWindow, int maxOutput);
-    /// 上面那个预算用掉 @p usedTokens 算是几分满（0–100，向上取整）。
+    /// 输入总预算的占用百分比（0–100，向上取整）。
     static int usedPercent(int usedTokens, int contextWindow, int maxOutput);
     /// 运行期读取当前实际加载的界面语言名（不缓存，切换后下一轮生效）。
     static QString interfaceLanguageName();
     static QString runtimeContextLine();
     static QString withRuntimeContext(const QString &systemPrompt);
 
-    /// @param history 完整历史；返回的是准备发给模型的那一份（不含系统提示）。
+    /// 从完整历史取出发送给模型的消息。超预算时返回必要消息，并置 overBudget。
+    /// @param tools 本次请求携带的工具 schema，用于计算剩余历史预算。
+    /// @param window 按会话保存的完整历史下标。成功构建后更新，空指针表示单次构建。
     static QList<Agent::Message> build(const QList<Agent::Message> &history,
                                        const QString &systemPrompt, int contextWindow,
-                                       int maxOutput, AgentContextReport *report = nullptr);
+                                       int maxOutput, AgentContextReport *report = nullptr,
+                                       const QJsonArray &tools = {}, bool echoReasoning = false,
+                                       AgentContextWindow *window = nullptr);
 };

@@ -63,6 +63,8 @@ class AgentToolEngine {
 public:
     virtual ~AgentToolEngine() = default;
     virtual QJsonArray schemas() const = 0;
+    /// 完整声明供评测使用，权限仍由 invoke() 判定。
+    virtual QJsonArray inventorySchemas() const { return schemas(); }
     virtual AgentToolResult invoke(const Agent::ToolCall &call) = 0;
     virtual AgentToolResult resolveApproval(const QString &approvalId, bool approved) = 0;
     /// 用户点“本会话允许”：这一次照常执行，同一个来源在本会话里不再逐次确认。

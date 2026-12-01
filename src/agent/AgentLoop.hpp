@@ -12,12 +12,15 @@
 
 #pragma once
 
+#include "AgentContextBuilder.hpp"
 #include "AgentModelClient.hpp"
 #include "AgentSettings.hpp"
 #include "AgentTool.hpp"
 #include "AgentTypes.hpp"
 
+#include <QHash>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QPair>
 #include <QString>
@@ -43,6 +46,7 @@ public:
         int maxSessionToolCalls = 0;
         QList<int> retryDelaysMs{1000, 4000};
         QString sessionId;
+        bool fullToolInventory = false;
     };
 
     explicit AgentLoop(AgentModelClient *client, QObject *parent = nullptr);
@@ -92,7 +96,7 @@ signals:
     void requestUsageRecorded(const QString &sessionId, const Agent::RequestUsage &record);
     /// 端点拒绝 `stream_options`（去掉后重试成功）：控制器据此写进配置。
     void streamUsageUnsupported(const QString &profileId);
-    /// 这一轮发出去的那份上下文用掉几分满（0–100）。控制器按 ≥90 另起一段对话。
+    /// 估算本次请求的输入预算占用，包括系统提示、工具 schema 和保留的历史。
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
     void messageAdded(const Agent::Message &message);
     void toolCallStarted(const Agent::ToolCall &call);
@@ -103,6 +107,7 @@ signals:
 private:
     void setState(State state);
     void beginRequest(bool isRetry);
+    QJsonArray requestTools();
     void handleFinished(const QString &requestId, const Agent::ModelReply &reply);
     void handleFailed(const QString &requestId, const Agent::Error &error);
     void deliverFailure(const Agent::Error &error);
@@ -131,6 +136,8 @@ private:
     AgentToolEngine *m_toolEngine = nullptr;
     Config m_config;
     QList<Agent::Message> m_history;
+    QHash<QString, AgentContextWindow> m_contextWindows;
+    QMap<QStringList, QStringList> m_toolInventories;
     Agent::Message m_assistant;
     Agent::Error m_lastError;
     QString m_requestId;

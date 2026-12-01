@@ -4,6 +4,7 @@
  */
 
 #include "AgentProviderAdapters.hpp"
+#include "AgentContextBuilder.hpp"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -115,7 +116,11 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
     for (const Agent::Message &message : messages) {
         switch (message.role) {
         case Agent::Role::System:
-            break;  // 系统提示由上面的 systemPrompt 统一给，避免重复。
+            if (AgentContextBuilder::isOmissionMarker(message)) {
+                result.append(QJsonObject{{QStringLiteral("role"), profile.systemRole},
+                                          {QStringLiteral("content"), message.content}});
+            }
+            break;
         case Agent::Role::User: {
             QString content = message.content;
             if (!message.modelContext.isEmpty()) {
