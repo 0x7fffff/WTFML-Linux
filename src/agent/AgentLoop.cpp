@@ -239,7 +239,8 @@ QJsonArray AgentLoop::requestTools() {
         tools.append(*available);
         live.erase(available);
     };
-    const bool reuseOrder = full && !m_config.sessionId.isEmpty();
+    // 会话内已有工具保持位置、新发现的追加；与是否下发全量无关。
+    const bool reuseOrder = !m_config.sessionId.isEmpty();
     if (reuseOrder) {
         for (const QString &name : m_toolInventories.value(key)) append(name);
     }
