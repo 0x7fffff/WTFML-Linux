@@ -152,6 +152,7 @@ struct FakeNetwork {
     QTcpServer server;
     /// 请求路径（去掉查询串）→ 次数。
     QHash<QString, int> hits;
+    QHash<QString, int> versionJavaMajors;
     QStringList paths;  ///< 每一发的路径（带查询串），排查用
     /// 没有路由、被 404 掉的请求数。夹具没演到的路由会落在这里 —— 它比"某条断言
     /// 意外地没红"更早说明这一跑其实没测到东西。
@@ -261,11 +262,15 @@ struct FakeNetwork {
                     ? QStringLiteral(R"("downloads":{"server":{"url":"%1/server/%2.jar","sha1":"0000","size":1024}},)")
                           .arg(base(), id)
                     : QStringLiteral(R"("downloads":{},)");
+            const int javaMajor = versionJavaMajors.value(id);
+            const QString javaVersion = javaMajor > 0
+                ? QStringLiteral(R"("javaVersion":{"majorVersion":%1},)").arg(javaMajor) : QString();
             send(200, QStringLiteral(R"({"id":"%1","type":"release",%2)"
+                                     R"(%3)"
                                      R"("mainClass":"net.minecraft.client.main.Main",)"
                                      R"("assets":"1.20","libraries":[],)"
                                      R"("arguments":{"game":[],"jvm":[]}})")
-                          .arg(id, downloads)
+                          .arg(id, downloads, javaVersion)
                           .toUtf8());
             return;
         }

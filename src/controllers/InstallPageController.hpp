@@ -152,8 +152,11 @@ public:
     /// Fabric / Quilt（以及一个加载器都没选）一个外部安装器都不起，直接回 true。
     bool resolveInstallerJava(const QString &gameVersion, int loaderIndex, QString *out,
                               QString *problem);
-    /// 弹窗版本：失败时照旧弹「Java 版本过低」，再回 false。
+    /// 弹窗版本：先走 `resolveInstallerJava()`，失败时提供下载 / 手选入口。
     bool pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
+
+    /// 安装页的交互补全：读取 Java 要求，允许下载或手动选择 java.exe。
+    bool promptInstallerJava(const QString &gameVersion, int loaderIndex, QString *out);
 
     /// 选中某一条加载器（传「不安装（纯原版）」那个下标 = 取消加载器）。
     /// 走这一句的是**点一条版本号**（选中它爹那条加载器）和**点「不安装」**那一条 ——
@@ -278,4 +281,6 @@ private:
     QString m_fabricApiPinned;
     /// 用户点了 ×。
     bool m_fabricApiDeclined = false;
+    /// Java 补全过程正在同步等待，避免重复弹框/重入。
+    bool m_preparingInstallerJava = false;
 };

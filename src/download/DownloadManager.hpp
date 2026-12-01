@@ -504,7 +504,9 @@ public:
     QList<MinecraftVersion> getAvailableVersions() const;
 
     // 版本 JSON 文件操作
-    void fetchVersionJson(const QString &versionId);
+    /// 带回调的请求只返回给请求方，供安装前读取元数据。
+    void fetchVersionJson(const QString &versionId,
+                          std::function<void(const QJsonObject &)> inspection = {});
     QJsonObject getVersionJson() const;
 
     // 下载操作
@@ -790,6 +792,7 @@ private:
         QString expectedId;
         /// 这一份该是什么字节（取自官方 URL 里的 sha1；镜像那条自拼的地址没有 → 空 = 不核）。
         QString expectedSha1;
+        std::function<void(const QJsonObject &)> inspection;
     };
     QMap<QNetworkReply *, MetadataJob> m_metadataReplies;
 

@@ -31,17 +31,25 @@
 #include "util/AppPaths.hpp"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
+#include <QFileDialog>
+#include <QFutureWatcher>
 #include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QLineEdit>
 #include <QMap>
 #include <QPointer>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <atomic>
 
 InstallPageController::InstallPageController(MainWindow *owner)
     : QObject(owner), m_owner(*owner), m_selectedLoader(MainWindowUI::modLoaderNoneIndex()) {}
@@ -1467,13 +1475,129 @@ void InstallPageController::startInstall(Tasks::TaskId task, const QString &name
 }
 
 bool InstallPageController::pickInstallerJava(const QString &gameVersion, int loaderIndex, QString *out) {
-    // 弹窗那一条只剩"弹一句"：判据全在 `resolveInstallerJava()` 里（HUD 那条无界面入口
-    // 走的是同一个函数、只是不弹）。**失败时照旧弹「Java 版本过低」**。
-    QString problem;
-    if (!resolveInstallerJava(gameVersion, loaderIndex, out, &problem)) {
-        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("Java 版本过低"), problem);
+    if (m_preparingInstallerJava) return false;
+    const QScopedValueRollback preparing(m_preparingInstallerJava, true);
+    // 交互入口自己负责“没有本地清单时先取远端要求”：不能先走 resolveInstallerJava，
+    // 那条路拿不到 gameJson 时会把 requiredMajor 当 0，随手复用系统里的旧 Java。
+    return promptInstallerJava(gameVersion, loaderIndex, out);
+}
+
+bool InstallPageController::promptInstallerJava(const QString &gameVersion, int loaderIndex,
+                                                QString *out) {
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    if (!VersionManager::loaderKindFromIndex(loaderIndex, &kind) ||
+        kind == VersionManager::LoaderKind::Fabric || kind == VersionManager::LoaderKind::Quilt) {
+        return true;
+    }
+    const QString gameRoot = AppPaths::minecraftDir();
+    const auto interrupted = [this, &gameRoot] {
+        return gameRoot != AppPaths::minecraftDir() ||
+               m_owner.m_closeFog != WindowMotion::CloseFog::Idle;
+    };
+    std::atomic_bool cancelJavaDownload = false;
+    const auto runJavaWork = [this, &interrupted, &cancelJavaDownload](
+                                 const QString &status, const std::function<bool()> &work) {
+        m_owner.enterSyncWait(status);
+        QEventLoop loop;
+        QTimer interruptionCheck;
+        connect(&interruptionCheck, &QTimer::timeout, &loop, [&] {
+            if (interrupted()) cancelJavaDownload.store(true);
+        });
+        interruptionCheck.start(150);
+        QFutureWatcher<bool> watcher;
+        connect(&watcher, &QFutureWatcher<bool>::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run(work));
+        loop.exec();
+        if (!watcher.isFinished()) cancelJavaDownload.store(true);
+        watcher.waitForFinished();
+        m_owner.leaveSyncWait();
+        return watcher.result();
+    };
+
+    QJsonObject gameJson = m_owner.m_versionManager->getVersionJson(gameVersion);
+    if (gameJson.isEmpty()) {
+        m_owner.enterSyncWait(QCoreApplication::translate("InstallPageController",
+            "正在读取 Minecraft %1 的 Java 要求…").arg(gameVersion));
+        QEventLoop loop;
+        QTimer::singleShot(70000, &loop, &QEventLoop::quit);
+        bool completed = false;
+        m_owner.m_versionManager->inspectVersionDetails(gameVersion, &loop, [&](const QJsonObject &json) {
+            gameJson = json;
+            completed = true;
+            loop.quit();
+        });
+        if (!completed) loop.exec();
+        m_owner.leaveSyncWait();
+    }
+    if (interrupted()) return false;
+    if (gameJson.isEmpty()) {
+        InlineMessage::warning(m_owner.m_ui->overlay(),
+            QCoreApplication::translate("InstallPageController", "无法读取 Java 要求"),
+            QCoreApplication::translate("InstallPageController",
+                "未能获取 Minecraft %1 的版本信息。请检查网络后重试。").arg(gameVersion));
         return false;
     }
+
+    const QJsonObject javaVersion = gameJson.value(QStringLiteral("javaVersion")).toObject();
+    // 旧版本清单没有 javaVersion 字段，客户端安装器使用 Java 8。
+    const int requiredJavaMajor = qMax(8, javaVersion.value(QStringLiteral("majorVersion")).toInt(8));
+    const QString component = javaVersion.value(QStringLiteral("component")).toString();
+    GlobalJavaSettings *javaSettings = m_owner.m_javaSettings;
+    const QString configuredJava = javaSettings->javaPath();
+    EffectiveJavaSettings java = javaSettings->effective();
+    QString javaReason;
+    const auto findJava = [&] {
+        return GlobalJavaSettings::installerJavaFor(requiredJavaMajor, configuredJava,
+                                                     &java.javaPath, &javaReason) ||
+               javaSettings->ensureJavaForVersion(
+                   java, requiredJavaMajor, component, true, nullptr, false, false);
+    };
+    const QString checking = QCoreApplication::translate("InstallPageController",
+        "正在检测 Java %1…").arg(requiredJavaMajor);
+    bool ready = runJavaWork(checking, findJava);
+    if (interrupted()) return false;
+    if (!ready) {
+        m_owner.appendLog(MainWindow::tr("无法获取此版本所需的 Java：%1").arg(javaReason));
+    }
+    while (!ready) {
+        const int choice = InlineMessage::ask(
+            m_owner.m_ui->overlay(), MessageKind::Question,
+            QCoreApplication::translate("InstallPageController", "安装需要 Java"),
+            QCoreApplication::translate("InstallPageController",
+                "%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。")
+                .arg(VersionManager::loaderDisplayName(kind)).arg(requiredJavaMajor) +
+                QStringLiteral("\n\n") + javaReason,
+            {QCoreApplication::translate("InstallPageController", "下载 Java 并继续"),
+             QCoreApplication::translate("InstallPageController", "选择 java.exe…"), MainWindow::tr("取消")}, 0);
+        if (interrupted()) return false;
+        if (choice == 0) {
+            ready = runJavaWork(QCoreApplication::translate("InstallPageController",
+                "正在下载 Java %1 运行时…").arg(requiredJavaMajor), [&] {
+                return javaSettings->ensureJavaForVersion(
+                    java, requiredJavaMajor, component, true, &javaReason, false, true, {},
+                    &cancelJavaDownload);
+            });
+        } else if (choice == 1) {
+            const QString picked = QFileDialog::getOpenFileName(
+                &m_owner, QCoreApplication::translate("InstallPageController", "选择 java.exe"), QString(),
+                QCoreApplication::translate("InstallPageController", "Java 可执行文件 (java.exe);;所有文件 (*)"));
+            if (picked.isEmpty()) continue;
+            ready = runJavaWork(checking, [&] {
+                return GlobalJavaSettings::probeJavaMajorVersion(picked) >= requiredJavaMajor;
+            });
+            if (ready) java.javaPath = picked;
+            else javaReason = QCoreApplication::translate("InstallPageController",
+                "所选文件无法用作 Java %1 安装环境。").arg(requiredJavaMajor);
+        } else {
+            return false;
+        }
+        if (interrupted()) return false;
+    }
+    if (java.javaPath != configuredJava) {
+        m_owner.appendLog(MainWindow::tr("此版本需要 Java %1，"
+                                         "安装时将改用 %2").arg(requiredJavaMajor).arg(java.javaPath));
+    }
+    if (out != nullptr) *out = java.javaPath;
     return true;
 }
 

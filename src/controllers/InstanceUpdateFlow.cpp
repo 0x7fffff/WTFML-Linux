@@ -1231,8 +1231,17 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 }
             }
             QString installerJava = owner->m_javaSettings->javaPath();
+            const QPointer<InstanceSettingsDialog> settingsGuard(dialog);
+            const QString targetGame = state->game;
+            const QString targetLoader = state->loader;
+            const QString targetLoaderVersion = state->loaderVersion;
+            const auto targetStillCurrent = [&] {
+                return settingsGuard && settingsGuard->isVisible() && state->game == targetGame &&
+                       state->loader == targetLoader && state->loaderVersion == targetLoaderVersion;
+            };
             if (!state->loader.isEmpty() && !owner->m_installPage->pickInstallerJava(state->game,
                 VersionManager::loaderIndexForKind(loaderKind(state->loader)), &installerJava)) return;
+            if (!targetStillCurrent()) return;
             if (!InlineMessage::question(owner->m_ui->overlay(), QObject::tr("确认实例更新"),
                     QObject::tr("更新到 Minecraft %1 / %2 %3。\n\n"
                                 "有目标发行版的模组可替换为适配版（缺的前置会自动补齐），"
@@ -1242,6 +1251,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                         .arg(state->game, state->loader.isEmpty() ? QObject::tr("纯原版") : state->loader, state->loaderVersion),
                     QObject::tr("准备并继续"), QObject::tr("取消"), false)) return;
             // Confirmation runs a nested event loop: recheck ownership before any write.
+            if (!targetStillCurrent()) return;
             if (notifyImportBlock()) return;
             if (owner->m_downloadQueue != nullptr) owner->m_downloadQueue->yieldPaused();
             if (AppPaths::minecraftDir() != state->root || owner->m_downloadInFlight || !owner->sharedDownloaderIdle()

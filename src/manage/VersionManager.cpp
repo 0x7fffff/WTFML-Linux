@@ -643,6 +643,23 @@ void VersionManager::fetchVersionDetails(const QString &versionId) {
     }
 }
 
+void VersionManager::inspectVersionDetails(const QString &versionId, QObject *context,
+                                           std::function<void(const QJsonObject &)> completed) {
+    const QPointer<QObject> guard(context);
+    const auto request = [this, versionId, guard, completed] {
+        downloadManager->fetchVersionJson(versionId, [guard, completed](const QJsonObject &json) {
+            if (guard) completed(json);
+        });
+    };
+    if (!downloadManager->getAvailableVersions().isEmpty()) {
+        request();
+        return;
+    }
+    connect(downloadManager, &DownloadManager::versionManifestFetched, context, request,
+            Qt::SingleShotConnection);
+    downloadManager->fetchVersionManifest();
+}
+
 bool VersionManager::isDownloading() const { return downloadManager->isBusy(); }
 
 QString VersionManager::busyVersionId() const {

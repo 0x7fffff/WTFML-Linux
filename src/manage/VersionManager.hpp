@@ -169,6 +169,9 @@ public:
     // Version fetching from Mojang API
     void fetchAvailableVersions();
     void fetchVersionDetails(const QString &versionId);
+    /// 仅供检查的版本详情，结果不进入安装状态机。
+    void inspectVersionDetails(const QString &versionId, QObject *context,
+                               std::function<void(const QJsonObject &)> completed);
 
     // Version downloading
     void downloadVersion(const QString &versionId, const QString &destinationPath);

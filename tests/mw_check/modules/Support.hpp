@@ -168,6 +168,7 @@ public:
         QString checkBoxText;
         bool hasCheckBox = false;
         QStringList buttons;
+        int defaultButton = -1;
     };
     QList<Answered> answered;
 
@@ -200,6 +201,7 @@ private:
                 break;
             }
             one.buttons.append(button->text());
+            if (button->isDefault()) one.defaultButton = i;
         }
         answered.append(one);
         const int nth = answered.size();  // 这是第几条（1 起）
@@ -1119,7 +1121,7 @@ int MwIntegrityActionsChecks(const QDir &root);
 int MwInstanceOverviewChecks(const QDir &root, const QDir &versionsDir);
 int MwOverridePersistenceChecks(const QDir &root, const QString &settingsDir, const QDir &versionsDir, QSpinBox * &maxSpin, MemorySlider * &maxSlider);
 int MwRunStateLifecycleChecks(const QDir &root, const QDir &versionsDir);
-int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava);
+int MwInstalledVersionsChecks(const QDir &versionsDir, MainWindow &window, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installNameError, QPushButton * &installBtn, QPushButton * &installBackBtn, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava, FakeNetwork &fakeNet);
 int MwDownloadNavigationChecks(MainWindow &window);
 int MwVersionActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);
 int MwRapidRowActivationChecks(MainWindow &window, QTreeWidget * &versionTree, QStackedWidget * &gameStack, QLineEdit * &installNameEdit, QLabel * &installTargetLabel, QPushButton * &installBackBtn);

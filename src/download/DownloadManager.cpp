@@ -639,7 +639,8 @@ void DownloadManager::fetchVersionManifest() {
 
 QList<MinecraftVersion> DownloadManager::getAvailableVersions() const { return availableVersions; }
 
-void DownloadManager::fetchVersionJson(const QString &versionId) {
+void DownloadManager::fetchVersionJson(const QString &versionId,
+                                       std::function<void(const QJsonObject &)> inspection) {
     for (const MinecraftVersion &version : availableVersions) {
         if (version.id == versionId) {
             // 镜像源下要拿版本号重拼（官方那条 URL 里的 sha1 镜像不认），所以这里
@@ -670,6 +671,7 @@ void DownloadManager::fetchVersionJson(const QString &versionId) {
             // = 不核 sha1，但 id 照样核。
             job.expectedId = versionId;
             job.expectedSha1 = sha1FromVersionUrl(version.url);
+            job.inspection = std::move(inspection);
             m_metadataReplies[reply] = job;
             // 和版本清单同理：镜像这条路由会 302 到一条只有几百字节每秒的链子上，
             // 没有备用地址的话它既不失败也不完成。
@@ -685,7 +687,8 @@ void DownloadManager::fetchVersionJson(const QString &versionId) {
             return;
         }
     }
-    emit versionJsonFetched(QJsonObject());
+    if (inspection) inspection(QJsonObject());
+    else emit versionJsonFetched(QJsonObject());
 }
 
 QJsonObject DownloadManager::getVersionJson() const { return currentVersionJson; }
@@ -2160,6 +2163,7 @@ void DownloadManager::onVersionJsonReplyFinished() {
     // （sha1 / JSON / id 对不上）和网络失败一样该退回官方源再试一次，而镜像源
     // "HTTP 200 + 内容不对"正是它的典型坏法。先摘掉的话那种失败直接成了硬失败
     // —— 而这条作业的姊妹路径（资源索引）一直是"success == false 就退"的口径。
+    QJsonObject result;
     if (reply->error() == QNetworkReply::NoError) {
         const QByteArray bytes = reply->readAll();
         // **下回来的东西要核**，不能只要 JSON 解得开就当成功。
@@ -2189,7 +2193,8 @@ void DownloadManager::onVersionJsonReplyFinished() {
             }
         }
         if (problem.isEmpty()) {
-            parseVersionJson(json);
+            result = json.object();
+            if (!job.inspection) parseVersionJson(json);
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(QStringLiteral("version-json parsed bytes=%1 id=%2 downloads=%3")
                                        .arg(bytes.size())
@@ -2200,7 +2205,6 @@ void DownloadManager::onVersionJsonReplyFinished() {
                                                 .keys()
                                                 .join(QLatin1Char(','))));
             }
-            emit versionJsonFetched(currentVersionJson);
         } else {
             // 内容不对 → 先按"换一条路再试"处理：有备用地址（= 这条走的是镜像）就重发一次，
             // 这次不算失败。重发出去那条带着**同一份** MetadataJob（该是哪个版本、该是什么
@@ -2219,14 +2223,14 @@ void DownloadManager::onVersionJsonReplyFinished() {
             if (DownloadDiag::enabled()) {
                 DownloadDiag::line(QStringLiteral("version-json rejected: %1").arg(problem));
             }
-            emit versionJsonFetched(QJsonObject());
         }
     } else {
         qDebug() << "Network error:" << reply->errorString();
-        emit versionJsonFetched(QJsonObject());
     }
     m_officialFallbacks.remove(reply);
     reply->deleteLater();
+    if (job.inspection) job.inspection(result);
+    else emit versionJsonFetched(result);
 }
 
 bool DownloadManager::requeueTransientFailure(QNetworkReply *reply, const QString &destinationPath) {
@@ -2694,6 +2698,7 @@ void DownloadManager::failWedgedDownload(QNetworkReply *reply, qint64 giveUpMs) 
         m_replyGenerations.remove(reply);
         m_stallMeters.remove(reply);
         m_officialFallbacks.remove(reply);
+        if (job.inspection) disconnect(reply, nullptr, this, nullptr);
         // 摘完表再 abort：abort 可能同步回调进 finished 处理函数，那两个槽开头就会把
         // "没登记的回复"忽略掉（元数据那两个槽靠 activeDownloads 认不出已经是自己的回复，
         // 但它们只发信号、不动计数，多发一次是安全的：发的是上一次成功的结果 / 空对象）。
@@ -2702,6 +2707,7 @@ void DownloadManager::failWedgedDownload(QNetworkReply *reply, qint64 giveUpMs) 
         // 腾出来的连接要还回去（pumpDownloadQueue 用 activeDownloads.size() 当连接预算），
         // 但不碰计数、也不报进度：这条本来就一个作业都不算。
         pumpDownloadQueue();
+        if (job.inspection) job.inspection(QJsonObject());
         return;
     }
 
