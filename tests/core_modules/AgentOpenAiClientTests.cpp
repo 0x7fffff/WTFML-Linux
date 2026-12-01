@@ -228,6 +228,28 @@ void runAgentOpenAiClientTests() {
           "#207 端点报上下文超长时归到 ContextOverflow，Loop 据此压缩重试",
           Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
 
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"The input token count exceeds the maximum number of tokens allowed."}})");
+    runChat(QStringLiteral("req-input-token-count-exceeds"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::ContextOverflow,
+          "#211 input token count exceeds 归到 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    // #211 收窄关键词反例：输出上限错误不得误判为 ContextOverflow。
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"max_tokens is too large: 65536 exceeds output limit."}})");
+    runChat(QStringLiteral("req-max-tokens-too-large"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::Protocol,
+          "#211 max_tokens is too large 不判为 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
+    prepareResponse("400 Bad Request", "application/json",
+        R"({"error":{"message":"Requested output exceeds completion token limit."}})");
+    runChat(QStringLiteral("req-completion-token-limit"));
+    check(failures == 1 && captured.kind == Agent::ErrorKind::Protocol,
+          "#211 completion token limit 不判为 ContextOverflow",
+          Agent::errorKey(captured.kind) + QStringLiteral(" / ") + captured.message);
+
     const QString streamOptions = QStringLiteral("stream_options");
     const QByteArray readySse =
         "data: {\"choices\":[{\"delta\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}]}\n\n"
@@ -647,6 +669,87 @@ void runAgentOpenAiClientTests() {
                   hashes.contains(QStringLiteral("tools")) &&
                   hashes.contains(QStringLiteral("history")),
               "#207 R16 prefix-diff 覆盖 system / tools / history 区块", hashes.keys().join(','));
+
+        // #212：purpose=compaction 的请求不参与前缀比较（不写 prefix-diff、不更新上一次基准），
+        // 压缩前后的两次正常请求比较应定位到 history[0]，system / tools 不变。
+        const QString compactDiagSession = QStringLiteral("session-prefix-compaction");
+        const QString compactLogPath = AgentSessionLog::pathFor(compactDiagSession);
+        QFile::remove(compactLogPath);
+
+        request.sessionId = compactDiagSession;
+        request.profileId = QStringLiteral("profile-prefix-compact");
+        request.systemPrompt = QStringLiteral("COMMON-PREFIX\nSKILL-SUFFIX");
+        request.commonPromptLength = 13;
+        request.tools = QJsonArray{
+            QJsonObject{{QStringLiteral("type"), QStringLiteral("function")},
+                        {QStringLiteral("function"),
+                         QJsonObject{{QStringLiteral("name"), QStringLiteral("fs_list")}}}}};
+        Agent::Message u0;
+        u0.id = QStringLiteral("u0");
+        u0.role = Agent::Role::User;
+        u0.content = QStringLiteral("first question");
+        Agent::Message a0;
+        a0.id = QStringLiteral("a0");
+        a0.role = Agent::Role::Assistant;
+        a0.content = QStringLiteral("first answer");
+        Agent::Message u1;
+        u1.id = QStringLiteral("u1");
+        u1.role = Agent::Role::User;
+        u1.content = QStringLiteral("follow-up");
+
+        qputenv("WTFML_AGENT_PREFIX_DIAGNOSTICS", "1");
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        request.purpose = QStringLiteral("chat");
+        request.messages = {u0, a0, u1};
+        runChat(QStringLiteral("req-diag-pre-compact"));
+
+        // 插入一次压缩请求：不同的系统提示、无工具；不应写 prefix-diff 也不应覆盖上一次快照。
+        const QString savedSystem = request.systemPrompt;
+        const QJsonArray savedTools = request.tools;
+        request.purpose = QStringLiteral("compaction");
+        request.systemPrompt = QStringLiteral("COMPACTION-ONLY-PROMPT");
+        request.tools = {};
+        request.messages = {u0};
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-compaction"));
+
+        // 压缩后的正常请求：恢复系统提示与工具，消息换为摘要 + u1。
+        request.purpose = QStringLiteral("chat");
+        request.systemPrompt = savedSystem;
+        request.tools = savedTools;
+        Agent::Message compactedUser = u1;
+        compactedUser.content =
+            QStringLiteral("Summary of the earlier conversation:\ncompact\n\nfollow-up");
+        request.messages = {compactedUser};
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-post-compact"));
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+
+        QList<QJsonObject> compactDiffs;
+        for (const QString &line : readLog(compactLogPath).split(QLatin1Char('\n'))) {
+            const qsizetype pos = line.indexOf(QStringLiteral("prefix-diff"));
+            if (pos < 0) continue;
+            compactDiffs.append(
+                QJsonDocument::fromJson(line.mid(pos + 11).trimmed().toUtf8()).object());
+        }
+        check(compactDiffs.size() == 2,
+              "#212 compaction 请求不写 prefix-diff，只记录压缩前后两次正常请求",
+              QString::number(compactDiffs.size()));
+        if (compactDiffs.size() == 2) {
+            const QJsonObject firstHashes = compactDiffs.at(0).value(QStringLiteral("hashes")).toObject();
+            const QJsonObject second = compactDiffs.at(1);
+            const QJsonObject secondHashes = second.value(QStringLiteral("hashes")).toObject();
+            check(second.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                      second.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0 &&
+                      firstHashes.value(QStringLiteral("system")) ==
+                          secondHashes.value(QStringLiteral("system")) &&
+                      firstHashes.value(QStringLiteral("skill")) ==
+                          secondHashes.value(QStringLiteral("skill")) &&
+                      firstHashes.value(QStringLiteral("tools")) ==
+                          secondHashes.value(QStringLiteral("tools")),
+                  "#212 跳过 compaction 后，压缩前后正常请求首变区块为 history[0] 且 system/tools 不变",
+                  QString::fromUtf8(QJsonDocument(second).toJson(QJsonDocument::Compact)));
+        }
 
         request.sessionId = QStringLiteral("session-a");
     }

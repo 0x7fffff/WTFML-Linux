@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 
 void runAgentProviderAdapterTests() {
@@ -112,6 +113,39 @@ void runAgentProviderAdapterTests() {
             AgentProviderAdapters::snapshotPrefix(skillOnly, 6, true));
         check(skillDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("skill"),
               "adapter：公共提示不变时先定位到模式提示");
+
+        // #212：压缩前后的两次正常请求，system / skill / tools 不变，首变区块为 history、索引为 0。
+        Agent::Message u0 = user;
+        u0.id = QStringLiteral("u0");
+        u0.content = QStringLiteral("first question");
+        Agent::Message a0 = assistant;
+        a0.id = QStringLiteral("a0");
+        a0.content = QStringLiteral("first answer");
+        Agent::Message u1 = user;
+        u1.id = QStringLiteral("u1");
+        u1.content = QStringLiteral("follow-up");
+        const QList<Agent::Message> beforeHistory{u0, a0, u1};
+        AgentContextCompactor::State compactedState;
+        compactedState.summary = QStringLiteral("compacted hand-off");
+        compactedState.coveredThroughId = QStringLiteral("a0");
+        const auto projected = AgentContextCompactor::project(beforeHistory, compactedState, 4000);
+        const auto preCompactReq = AgentProviderAdapters::buildRequest(
+            profile, beforeHistory, QStringLiteral("system prompt"), tools);
+        const auto postCompactReq = AgentProviderAdapters::buildRequest(
+            profile, projected.messages, QStringLiteral("system prompt"), tools);
+        const auto preSnap = AgentProviderAdapters::snapshotPrefix(preCompactReq, 6, true);
+        const auto postSnap = AgentProviderAdapters::snapshotPrefix(postCompactReq, 6, true);
+        const auto compactDiff = AgentProviderAdapters::comparePrefix(preSnap, postSnap);
+        check(projected.problem.isEmpty() &&
+                  compactDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  compactDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0 &&
+                  preSnap.hashes.value(QStringLiteral("system")) ==
+                      postSnap.hashes.value(QStringLiteral("system")) &&
+                  preSnap.hashes.value(QStringLiteral("skill")) ==
+                      postSnap.hashes.value(QStringLiteral("skill")) &&
+                  preSnap.hashes.value(QStringLiteral("tools")) ==
+                      postSnap.hashes.value(QStringLiteral("tools")),
+              "#212 adapter：压缩前后两次正常请求首变区块为 history[0]，system 与 tools 不变");
     }
     check(messages.size() == 3, "adapter：system + user + assistant", QString::number(messages.size()));
     check(messages.at(0).toObject().value(QStringLiteral("role")).toString() ==

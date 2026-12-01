@@ -330,6 +330,7 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         state->record = describePayload(state->payload, request.requestId, request.apiKey,
                                         request.purpose);
         if (!request.sessionId.isEmpty() &&
+            request.purpose != QLatin1String("compaction") &&
             qEnvironmentVariableIntValue("WTFML_AGENT_PREFIX_DIAGNOSTICS") == 1) {
             const QString authFingerprint = QString::fromLatin1(QCryptographicHash::hash(
                 request.apiKey.toUtf8(), QCryptographicHash::Sha256).toHex());
@@ -842,7 +843,8 @@ Agent::Error OpenAiCompatibleClient::classifyHttpStatus(int status, const QByteA
         error.message = tr("模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。").arg(status);
         return error;
     }
-    // 上下文超长：各家措辞不同，统一归到 ContextOverflow，Loop 据此压缩后重试一次。
+    // 上下文超长：只匹配明确指输入上下文的措辞，避免把 max_tokens / completion token limit
+    // 等输出上限错误误判为 ContextOverflow。
     const QString lower = summary.toLower();
     const bool overflow =
         lower.contains(QLatin1String("context length")) ||
@@ -852,12 +854,10 @@ Agent::Error OpenAiCompatibleClient::classifyHttpStatus(int status, const QByteA
         lower.contains(QLatin1String("maximum context")) ||
         lower.contains(QLatin1String("prompt is too long")) ||
         lower.contains(QLatin1String("input is too long")) ||
+        lower.contains(QLatin1String("input token count exceeds")) ||
         lower.contains(QLatin1String("exceeds the available context")) ||
         lower.contains(QLatin1String("reduce the length of the messages")) ||
         lower.contains(QLatin1String("reduce the length of the input")) ||
-        lower.contains(QLatin1String("too many tokens")) ||
-        lower.contains(QLatin1String("token limit")) ||
-        lower.contains(QLatin1String("maximum number of tokens")) ||
         (summary.contains(QStringLiteral("上下文")) &&  // i18n-ignore
          (summary.contains(QStringLiteral("超出")) ||  // i18n-ignore
           summary.contains(QStringLiteral("超长")) ||  // i18n-ignore
