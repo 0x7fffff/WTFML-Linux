@@ -15,7 +15,6 @@
 - [ ] **智能体 4.1 修正**（LoserKugua）：评审查出的问题见 [#221](https://github.com/wtfml/WTFML/issues/221)，四项阻断在下次发版前修完。R21 的「按方案执行」回归随修正交付；R20 并入 #209 按需安装；R22 移出，备忘见 [#217](https://github.com/wtfml/WTFML/issues/217)。
 - [ ] **智能体 4.2 缓存与 Token**（LoserKugua）：见 [#207](https://github.com/wtfml/WTFML/issues/207)。
 - [ ] **智能体 4.3 提示词与回归集**：见 [#208](https://github.com/wtfml/WTFML/issues/208)。
-- [ ] **整合包导入收尾校验失败**（资源索引，[#197](https://github.com/wtfml/WTFML/issues/197) 第 3 处）：已指派 0x7fffff，需报告人日志。
 
 智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
 
