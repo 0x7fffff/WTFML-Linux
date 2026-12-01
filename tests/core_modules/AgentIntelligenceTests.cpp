@@ -212,6 +212,78 @@ void runAgentIntelligenceTests() {
               "R7：非法会话 id 拒绝写盘");
     }
 
+    // ---------------------------------------------------------------- #221 第 4、8 项：会话之间不串状态
+    {
+        // 新建会话：盘上没有状态文件，入口必须给 fresh()，不是"空状态"。
+        const AgentRepairState::State newSession = AgentRepairState::stateForSession(
+            AgentRepairState::State{}, QStringLiteral("session-b"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"));
+        check(newSession.isValid() && newSession.sessionId == QStringLiteral("session-b") &&
+                  newSession.instanceId == QStringLiteral("inst-1") && newSession.evidence.isEmpty(),
+              "第 4 项：新会话没有状态文件时用 fresh() 覆盖内存状态", newSession.incidentId);
+
+        // 换过实例的旧状态也不沿用（那是另一次事故的账）。
+        AgentRepairState::State other = AgentRepairState::fresh(
+            QStringLiteral("session-c"), QStringLiteral("inst-A"), QStringLiteral("crash-rescue"));
+        AgentRepairState::Evidence evidence;
+        evidence.key = QStringLiteral("loader.inspect\n{}");
+        evidence.tool = QStringLiteral("loader.inspect");
+        evidence.summary = QStringLiteral("fabric 0.16.9");
+        other.evidence.insert(evidence.key, evidence);
+        other.transactionId = QStringLiteral("tx-stale");
+        other.workspaceId = QStringLiteral("ws-stale");
+        const AgentRepairState::State moved = AgentRepairState::stateForSession(
+            other, QStringLiteral("session-d"), QStringLiteral("inst-B"), QStringLiteral("crash-rescue"));
+        check(moved.evidence.isEmpty() && moved.instanceId == QStringLiteral("inst-B") &&
+                  moved.incidentId != other.incidentId,
+              "第 4 项：换了实例的旧状态按新的一次处置重来");
+
+        // 同一个会话、同一个实例：原样接着用。
+        check(AgentRepairState::stateForSession(other, QStringLiteral("session-c"),
+                                                QStringLiteral("inst-A"),
+                                                QStringLiteral("crash-rescue"))
+                      .incidentId == other.incidentId,
+              "第 4 项：同一会话同一实例的状态照用");
+
+        // 阶段只作说明文字：`completed` 也照样算"有进度"，没有证据才算没有。
+        AgentRepairState::State done = other;
+        done.stage = QStringLiteral("completed");
+        check(AgentRepairState::hasResumeProgress(done),
+              "第 8 项：阶段不参与判断（completed 也可能还没收尾）");
+        check(!AgentRepairState::hasResumeProgress(AgentRepairState::fresh(
+                  QStringLiteral("session-e"), QStringLiteral("inst-A"), QStringLiteral("crash-rescue"))),
+              "第 8 项：没有证据就没有恢复说明");
+
+        // 恢复说明：固定英文，只进 modelContext，事务 id 用现查的那一份。
+        Agent::Message message;
+        message.content = QStringLiteral("继续");
+        AgentRepairState::attachResumeNotice(&message, other, QStringLiteral("tx-live"),
+                                             QStringLiteral("ws-live"));
+        check(message.content == QStringLiteral("继续"),
+              "第 4 项：恢复说明不进 content（气泡里还是用户自己那句话）", message.content);
+        check(message.modelContext.contains(QStringLiteral("tx-live")) &&
+                  message.modelContext.contains(QStringLiteral("ws-live")) &&
+                  message.modelContext.contains(QStringLiteral("loader.inspect")),
+              "第 4 项：恢复说明带事务、工作区与已有证据", message.modelContext);
+        check(!message.modelContext.contains(QStringLiteral("tx-stale")) &&
+                  !message.modelContext.contains(QStringLiteral("ws-stale")),
+              "第 8 项：事务 id 用现查的，不用状态文件里的副本", message.modelContext);
+        bool hasChinese = false;
+        for (const QChar ch : message.modelContext) {
+            if (ch.unicode() >= 0x4E00 && ch.unicode() <= 0x9FFF) hasChinese = true;
+        }
+        check(!hasChinese, "第 4 项：恢复说明固定英文、不走翻译", message.modelContext);
+
+        // 加密会话落盘前把证据摘要去掉。
+        const AgentRepairState::State redacted = AgentRepairState::withoutEvidenceSummaries(other);
+        check(redacted.evidence.value(evidence.key).summary.isEmpty() &&
+                  !redacted.evidence.value(evidence.key).tool.isEmpty() &&
+                  redacted.evidence.value(evidence.key).fingerprint == evidence.fingerprint,
+              "第 9 项：加密会话不存证据摘要原文，指纹与工具名照旧");
+        check(!other.evidence.value(evidence.key).summary.isEmpty(),
+              "第 9 项：只在落盘那一份上去掉，内存里的不动");
+    }
+
     // ---------------------------------------------------------------- R7/R12 现场指纹
     {
         QTemporaryDir sandbox;
@@ -251,6 +323,48 @@ void runAgentIntelligenceTests() {
                   AgentRepairState::isCollectTool(QStringLiteral("mods.analyzeCompatibility")) &&
                   !AgentRepairState::isCollectTool(QStringLiteral("mods.setEnabled")),
               "R12：只有采集类工具能被\"证据仍有效\"复用");
+    }
+
+    // ---------------------------------------------------------------- #221 第 15 项：指纹按目录修改时间缓存
+    {
+        QTemporaryDir sandbox;
+        QDir root(sandbox.path());
+        const QString versionDir = root.filePath(QStringLiteral("version"));
+        const QString jsonPath = versionDir + QStringLiteral("/inst.json");
+        check(QDir().mkpath(versionDir + QStringLiteral("/mods")) &&
+                  QDir().mkpath(versionDir + QStringLiteral("/config")) &&
+                  writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\"}")) &&
+                  writeAll(versionDir + QStringLiteral("/mods/a.jar"), QByteArrayLiteral("aaa")),
+              "第 15 项夹具：造一个实例目录");
+        AgentRepairState::clearFingerprintCache();
+
+        const QString first = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(!first.isEmpty(), "第 15 项：算得出指纹", first.left(16));
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) == first,
+              "第 15 项：现场没动时复用缓存，结果一致");
+
+        // 往 mods/ 里加一个文件：目录修改时间变了，缓存必须失效，指纹要跟着变。
+        check(writeAll(versionDir + QStringLiteral("/mods/b.jar"), QByteArrayLiteral("bbb")),
+              "第 15 项夹具：加一个模组");
+        const QString afterAdd = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(afterAdd != first, "第 15 项：mods/ 增删改了，缓存失效、指纹跟着变");
+
+        // 改版本 json（大小也变）：这一项自己带大小与修改时间，不靠目录时间。
+        check(writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\",\"inheritsFrom\":\"fabric\"}")),
+              "第 15 项夹具：改版本 json");
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != afterAdd,
+              "第 15 项：版本 json 变了，缓存失效");
+
+        // 子目录里加文件：config/ 自己的修改时间变了，缓存要失效（父目录的时间不一定会动）。
+        const QString beforeConfig = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(writeAll(versionDir + QStringLiteral("/config/x.toml"), QByteArrayLiteral("a=1")),
+              "第 15 项夹具：往 config/ 里加文件");
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != beforeConfig,
+              "第 15 项：config/ 自己的修改时间也算进缓存键");
+
+        AgentRepairState::clearFingerprintCache();
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != first,
+              "第 15 项：清缓存后照旧算得出来");
     }
 
     // ---------------------------------------------------------------- R12 验证里程碑
@@ -312,12 +426,12 @@ void runAgentIntelligenceTests() {
                   AgentApprovalPolicy::Tier::SharedLibraryWrite,
               "R13：repairCore 是共享 libraries/ 写入档");
 
-        // 放行策略：前三档可以"本会话允许"，后两档一律不行。
-        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
-              "R13：平台查询可本会话放行");
-        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
-                                                         QStringLiteral("ws-1")),
-              "R13：工作区修改可本会话放行");
+        // 放行策略：只有联网那一档可以"本会话允许"（#221 第 5 项）。
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+              "第 5 项：平台查询不给本会话放行");
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
+                                                          QStringLiteral("ws-1")),
+              "第 5 项：工作区修改不给本会话放行");
         check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("loader.install")),
               "R13：真实 versions/ 写入不可批量放行");
         check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("loader.attach")),
@@ -348,8 +462,8 @@ void runAgentIntelligenceTests() {
             QJsonObject());
         check(readRequest.value(QStringLiteral("approvalTier")).toString() ==
                       QStringLiteral("platform_query") &&
-                  readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
-              "R13：平台查询那一档在卡上标着可本会话放行");
+                  !readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "第 5 项：平台查询那一档不给「本会话允许」（没有实现，点了也不生效）");
     }
 
     // ---------------------------------------------------------------- R9 版本区间

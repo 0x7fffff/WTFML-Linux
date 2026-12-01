@@ -6,6 +6,7 @@
 #include "AgentSessionStore.hpp"
 
 #include "AgentPaths.hpp"
+#include "AgentRepairState.hpp"
 #include "AgentSessionCrypto.hpp"
 
 #include <QCoreApplication>
@@ -405,6 +406,14 @@ bool AgentSessionStore::completeDeletion(const QString &sessionId, QString *prob
                                                     : QStringLiteral("snapshots");
             return false;
         }
+    }
+    // 处置状态（`sessions/<id>.state.json`）跟着会话一起删（#221 第 9 项）：
+    // 留着它就把这次会话的证据指纹与事务 id 留在了盘上。
+    const QString statePath = AgentRepairState::Store(m_root).pathFor(sessionId);
+    if (!statePath.isEmpty() && QFileInfo::exists(statePath) && !QFile::remove(statePath)) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "处置状态删除失败：%1").arg(statePath);
+        if (stageOut != nullptr) *stageOut = QStringLiteral("state");
+        return false;
     }
     if (QFileInfo::exists(metaPath(sessionId)) && !QFile::remove(metaPath(sessionId))) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "元数据删除失败：%1").arg(metaPath(sessionId));

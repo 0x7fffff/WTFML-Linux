@@ -111,6 +111,8 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 agent/
   sessions/<uuid>.json | .enc        正文（消息/summary/usage/pendingApproval）
   sessions/<uuid>.meta.json          标题/时间/固定/加密/skill/instanceLock/哈希/删除状态
+  sessions/<uuid>.state.json         这次处置的程序侧状态：incidentId、阶段、诊断摘要、证据指纹表、
+                                     事务/工作区 id、验证里程碑（删会话时一并删掉）
   sessions/.recovery/<uuid>/         稳定点快照（最多 3 份）
   artifacts/<uuid>/<id>.enc + .meta.json   模型可读 artifact（DPAPI，meta 只有大小/哈希）
   repair-cases/<uuid>.json            本地修复病例库（默认关闭，只存结构化字段）
@@ -137,7 +139,7 @@ agent/
 
 ### 6.6 导出、备份、删除
 
-删除会话删正文/快照/artifacts/元数据，不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
+删除会话删正文/快照/artifacts/元数据/处置状态，不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
 
 智能体备份（#129）写进当前游戏文件夹的 `cache/backups/files/<id>/`：`wtfml-backup.json`（`kind=files`，记来源实例、`trigger`、会话 id 与标题、逐文件大小与 sha1）+ `files/<相对路径>`，不加密，目录先写暂存再改名发布。
 
@@ -149,7 +151,7 @@ agent/
 
 ### 6.7 整会话加密
 
-可选 DPAPI 加密（`.enc`），标题与时间仍明文；加密失败保留明文并报错，解密失败不回退明文；加密只保护落盘，发送给模型的内容不变。
+可选 DPAPI 加密（`.enc`），标题与时间仍明文；加密失败保留明文并报错，解密失败不回退明文；加密只保护落盘，发送给模型的内容不变。`sessions/<id>.state.json` 在加密会话里不写证据摘要原文，只留指纹与 id 类字段。
 
 ## 7. 上下文管理
 
@@ -197,8 +199,8 @@ agent/
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
-| 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
-| 处置状态 | `sessions/<id>.state.json` 记 `incidentId`、阶段、诊断摘要、证据指纹表、事务/工作区 id、要求的验证里程碑与已达成的那个。重启或用户只说"继续"时先读它，把已知进度压成一段本机记录随消息带给模型；换模式/换会话时重来 |
+| 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。指纹按参与计算的目录修改时间缓存一层（`mods/`、`crash-reports/`、`config/` 与版本 json、`logs/latest.log` 逐项算进缓存键），现场没动就不扫第二遍。这一条跨回合、跨重启成立 |
+| 处置状态 | `sessions/<id>.state.json` 记 `incidentId`、阶段、诊断摘要、证据指纹表、事务/工作区 id、要求的验证里程碑与已达成的那个。新建会话与切换会话走同一个重置入口（`AgentController::loadRepairState()`）：没有状态文件、读坏了、或者换过实例都按 `fresh()` 重来，证据不跨会话沿用。重启或用户只说"继续"时读它，把已知进度压成一段固定英文的说明放进用户消息的 `modelContext`（不进 `content`、气泡里看不到），发一次就清；事务 id 从 `AgentRepairTransactionStore` 现查，阶段只作说明文字、不参与判断。加密会话落盘时不写证据摘要原文 |
 | 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
 
 限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。
@@ -257,19 +259,21 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 ### 9.2 风险与审批矩阵
 
-审批按**会动到哪一层盘**分五档，不是按风险等级一刀切（`AgentApprovalPolicy::tierOf()`）：
+审批按**会动到哪一层盘**分六档，不是按风险等级一刀切（`AgentApprovalPolicy::tierOf()`）：
 
 | 档 | 谁在这一档 | 默认 | 本会话放行 |
 | --- | --- | --- | --- |
 | `local_read` 本地只读诊断 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`command.diagnose` | 自动 | — |
-| `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet`、`web.*`、外部 MCP | 逐次 | 可以 |
-| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 可以 |
+| `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet` | 逐次 | 不可以 |
+| `web_source` 联网读 | `web.search` / `web.fetch` | 逐次 | 可以（按 host，见下） |
+| `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
+| `external_mcp` 外部 MCP | `mcp__<serverId>__<tool>` | 逐次 | **不可以**（永远逐次，不可批量） |
 | `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
 | `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
 
-后两档不可批量放行，也不受 Auto-safe 影响（D12 的硬禁止项另行列出）。完整实例清单、完整模组文件名、配置读取仍逐次确认。
+"本会话放行"只有联网那一档成立（`sessionAllowAvailable` 由档位决定，卡片据此显示或隐藏按钮）：唯一实现了它的是 `AgentWebTools`，别的档上给按钮点了也不生效。后三档另有 `batchForbidden`，不可批量放行，也不受 Auto-safe 影响（D12 的硬禁止项另行列出）。完整实例清单、完整模组文件名、配置读取仍逐次确认。
 
-联网工具（`web.search` / `web.fetch`）额外提供"本会话允许此来源"：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，写/启停/启动测试/提交一律自动执行（计划外也放行），硬禁止项照旧拒绝。
+联网工具（`web.search` / `web.fetch`）额外提供"本会话允许此来源"：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。严格外发模式（D11）打开时这颗按钮不出现，之前放行过的 host 也重新逐次确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，写/启停/启动测试/提交一律自动执行（计划外也放行），硬禁止项照旧拒绝。
 
 启动游戏模式另一条：`play.launch` 自动；`play.searchModpacks` / `play.modpackVersions` 是启动器自己的平台查询，自动；`play.install` 每次审批。
 

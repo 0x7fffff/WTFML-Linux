@@ -91,7 +91,14 @@ AgentExecutionController::AgentExecutionController() : m_limits(Limits::defaults
 void AgentExecutionController::setRepairState(const QString &sessionId,
                                             AgentRepairState::State state,
                                             std::function<QString()> fingerprint) {
-    Q_UNUSED(sessionId);
+    // 换会话 = 另一次处置（#221 第 4 项）：状态上记着它属于哪个会话，对不上就把证据与已完成
+    // 任务丢掉。调用方本该给 fresh()，这里再兜一层 —— 传进来一份旧状态也不会让本会话复用
+    // 上一个会话的证据。旧文件没有这个字段，按"归属不明"处理，不清。
+    if (!state.sessionId.isEmpty() && !sessionId.isEmpty() && state.sessionId != sessionId) {
+        state.evidence.clear();
+        state.completedTasks.clear();
+        state.sessionId = sessionId;
+    }
     m_repairState = state;
     m_fingerprint = std::move(fingerprint);
     if (m_repairState.requiredMilestone.isEmpty() && !m_repairState.diagnosis.isEmpty()) {

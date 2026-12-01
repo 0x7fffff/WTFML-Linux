@@ -515,6 +515,60 @@ void runAgentExecutionControllerTests() {
               QString::number(inner.invokes));
     }
 
+    // ---------------------------------------------------------------- #221 第 4 项：证据不跨会话
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        const Agent::ToolCall collect = callFor(QStringLiteral("loader.inspect"));
+        const auto fingerprint = [] { return QStringLiteral("fp-1"); };
+
+        // 会话 A：采到证据，同一会话里再问一次就走复用。
+        controller.setRepairState(
+            QStringLiteral("session-a"),
+            AgentRepairState::fresh(QStringLiteral("session-a"), QStringLiteral("inst-1"),
+                                    QStringLiteral("crash-rescue")),
+            fingerprint);
+        controller.invoke(collect);
+        check(inner.invokes == 1, "第 4 项：会话 A 的采集工具真的执行",
+              QString::number(inner.invokes));
+        controller.noteStateChange(QStringLiteral("same-session"));
+        check(controller.invoke(collect).data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "第 4 项：会话 A 内照旧复用证据");
+
+        // 新建会话 B：状态文件缺失 → 入口给 fresh()；就算调用方误把 A 的旧状态递进来，
+        // 状态上记着它属于 session-a，控制器也不能让 B 复用 A 的证据。
+        const AgentRepairState::State staleA = controller.repairState();
+        check(!staleA.evidence.isEmpty(), "第 4 项：A 的证据记在账上");
+        const AgentRepairState::State sessionB = AgentRepairState::stateForSession(
+            AgentRepairState::State{}, QStringLiteral("session-b"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"));
+        controller.beginIncident();
+        controller.setRepairState(QStringLiteral("session-b"), staleA, fingerprint);
+        const AgentToolResult rerun = controller.invoke(collect);
+        check(inner.invokes == 2 &&
+                  !rerun.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "第 4 项：换到会话 B 后采集工具必须真的重新执行（不认 A 的旧状态）",
+              QStringLiteral("invokes=%1").arg(inner.invokes));
+
+        // 走正常入口（fresh 状态）也一样：B 里第一次采集照常执行。
+        controller.beginIncident();
+        controller.setRepairState(QStringLiteral("session-b"), sessionB, fingerprint);
+        controller.invoke(collect);
+        check(inner.invokes == 3, "第 4 项：B 自己的第一次采集也照常执行",
+              QString::number(inner.invokes));
+
+        // 切回 A（同一条会话、同一份状态）时证据还在，能接着复用。
+        controller.beginIncident();
+        controller.setRepairState(QStringLiteral("session-a"), staleA, fingerprint);
+        controller.invoke(collect);
+        check(inner.invokes == 3 &&
+                  controller.repairState().evidence.size() == 1,
+              "第 4 项：切回原会话不丢它自己的证据",
+              QString::number(inner.invokes));
+    }
+
     // ---------------------------------------------------------------- R11：错误封口按码
     {
         FakeInnerEngine inner;

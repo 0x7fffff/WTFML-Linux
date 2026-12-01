@@ -41,4 +41,49 @@ void runAgentApprovalTests() {
           "审批：写操作的会话放行不可用");
     check(AgentApprovalPolicy::approvalRequestLooksPersisted(request),
           "审批：请求结构可持久化");
+
+    // #221 第 5 项：「本会话允许」只给 web.search / web.fetch。
+    const QJsonObject egress{{QStringLiteral("kind"), QStringLiteral("web")}};
+    const QJsonObject webRequest = AgentApprovalPolicy::request(
+        QStringLiteral("web.fetch"), QStringLiteral("抓取网页"), QStringLiteral("example.com"),
+        QStringLiteral("抓一次"), QStringLiteral("https://example.com"), QString(), QString(),
+        egress);
+    check(webRequest.value(QStringLiteral("approvalTier")).toString() ==
+                  QStringLiteral("web_source") &&
+              webRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+          "审批：联网那一档给「本会话允许此来源」");
+    const QJsonObject strictWeb = AgentApprovalPolicy::request(
+        QStringLiteral("web.fetch"), QStringLiteral("抓取网页"), QStringLiteral("example.com"),
+        QStringLiteral("抓一次"), QStringLiteral("https://example.com"), QString(), QString(),
+        egress, true);
+    check(!strictWeb.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+          "审批：严格外发模式下不给会话放行（D11）");
+    // 平台查询（mods.*）与外部 MCP 都不给：只有 AgentWebTools 实现了会话放行。
+    check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+          "审批：平台查询不给会话放行");
+    check(AgentApprovalPolicy::tierOf(QStringLiteral("mods.listVersions"),
+                                      AgentRisk::NetworkRead) ==
+              AgentApprovalPolicy::Tier::PlatformQuery,
+          "审批：mods.* 平台查询仍是 platform_query 档");
+    check(AgentApprovalPolicy::tierOf(QStringLiteral("mcp__demo__read"),
+                                      AgentRisk::ExternalMcp) ==
+              AgentApprovalPolicy::Tier::ExternalMcp,
+          "审批：外部 MCP 单独一档");
+    check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mcp__demo__read")),
+          "审批：外部 MCP 永远逐次");
+    const QJsonObject mcpRequest = AgentApprovalPolicy::requestForTool(
+        QStringLiteral("mcp__demo__read"), QString(), QStringLiteral("读文件"),
+        QStringLiteral("demo"), QStringLiteral("读一次"), QString(), QString(), QString(),
+        QJsonObject());
+    check(mcpRequest.value(QStringLiteral("approvalTier")).toString() ==
+                  QStringLiteral("external_mcp") &&
+              !mcpRequest.value(QStringLiteral("sessionAllowAvailable")).toBool() &&
+              mcpRequest.value(QStringLiteral("batchForbidden")).toBool(),
+          "审批：外部 MCP 的卡上没有「本会话允许」");
+    // 工作区写那一档也没有会话放行的实现，卡上不再出现按钮。
+    check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
+                                                      QStringLiteral("ws-1")),
+          "审批：工作区写不提供会话放行");
+    check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("loader.install")),
+          "审批：真实 versions/ 写入不提供会话放行");
 }
