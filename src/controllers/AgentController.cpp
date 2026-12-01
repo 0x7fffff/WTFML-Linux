@@ -312,9 +312,30 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             m_page->showNotice(error.message);
         }
     });
-    connect(m_loop, &AgentLoop::usageUpdated, this, [this](const Agent::Usage &usage) {
-        m_session.usage = usage;
+    connect(m_loop, &AgentLoop::streamUsageUnsupported, this, [this](const QString &profileId) {
+        // 端点不认 `stream_options`：写进配置，下次启动直接不发，不必先撞一次 400。
+        if (m_profile.id != profileId || m_profile.streamUsageUnsupported) return;
+        m_profile.streamUsageUnsupported = true;
+        AgentSettings::saveProfile(m_profile, nullptr);
     });
+    connect(m_loop, &AgentLoop::requestUsageRecorded, this,
+            [this](const QString &sessionId, const Agent::RequestUsage &record) {
+                if (sessionId.isEmpty()) return;
+                if (sessionId == m_session.meta.id) {
+                    AgentSessionLog::appendRequestUsage(sessionId, record);
+                    m_session.recordRequestUsage(record.usage);
+                    if (!m_shuttingDown) scheduleSave();
+                    return;
+                }
+                // 取消回调可能在切换会话后到达，仍归到发起请求时的会话。
+                AgentSession previous;
+                if (!m_store.load(sessionId, &previous) ||
+                    previous.meta.deletionState != QLatin1String("none")) return;
+                AgentSessionLog::appendRequestUsage(sessionId, record);
+                previous.recordRequestUsage(record.usage);
+                // 迟到的是旧会话的用量：保留它原来的 updatedAt，别把旧会话顶到列表最前。
+                m_store.save(previous, false, nullptr, /*keepUpdatedAt=*/true);
+            });
     connect(m_loop, &AgentLoop::messageAdded, this, [this](const Agent::Message &message) {
         if (message.role == Agent::Role::Tool) {
             m_session.messages.append(message);
@@ -1202,19 +1223,18 @@ void AgentController::onDelete(const QString &sessionId) {
 }
 
 void AgentController::onEncryptToggled(bool encrypted) {
-    if (m_session.meta.id.isEmpty()) return;
+    if (m_session.meta.id.isEmpty() || m_session.meta.encrypted == encrypted) return;
+    AgentSession updated = m_session;
+    updated.meta.encrypted = encrypted;
     QString problem;
-    if (!m_store.setEncrypted(m_session.meta.id, encrypted, &problem)) {
+    if (!m_store.save(updated, false, &problem)) {
         if (m_page != nullptr) {
             m_page->showNotice(problem);
             m_page->setEncryptionChecked(m_session.meta.encrypted);
         }
         return;
     }
-    AgentSession reloaded;
-    if (m_store.load(m_session.meta.id, &reloaded, &problem)) {
-        m_session = reloaded;
-    }
+    m_session.meta.encrypted = encrypted;
     if (m_page != nullptr) {
         m_page->setEncryptionChecked(encrypted);
         m_page->showNotice(encrypted ? QCoreApplication::translate("AgentController", "本会话已加密存储（绑定当前 Windows 用户）")
@@ -1795,6 +1815,7 @@ void AgentController::applySkillToLoop() {
     if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
     config.profile = m_profile;
+    config.sessionId = m_session.meta.id;
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     m_loop->setConfig(config);

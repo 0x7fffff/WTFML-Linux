@@ -76,8 +76,10 @@ struct AgentSession {
     QJsonObject summary;
     Agent::Usage usage;
     QJsonObject pendingApproval;
+    qint64 usageRequestCount = 0;
 
     QString title() const { return meta.title; }
+    void recordRequestUsage(const Agent::Usage &request);
 };
 
 namespace AgentSessionTitle {

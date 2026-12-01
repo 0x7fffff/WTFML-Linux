@@ -42,6 +42,7 @@ public:
         /// 控制器写入 —— 计数留着给审计和界面看，不再拦调用。
         int maxSessionToolCalls = 0;
         QList<int> retryDelaysMs{1000, 4000};
+        QString sessionId;
     };
 
     explicit AgentLoop(AgentModelClient *client, QObject *parent = nullptr);
@@ -88,7 +89,9 @@ signals:
     void assistantUpdated(const Agent::Message &message);
     void turnFinished(const Agent::Message &message);
     void turnFailed(const Agent::Error &error);
-    void usageUpdated(const Agent::Usage &usage);
+    void requestUsageRecorded(const QString &sessionId, const Agent::RequestUsage &record);
+    /// 端点拒绝 `stream_options`（去掉后重试成功）：控制器据此写进配置。
+    void streamUsageUnsupported(const QString &profileId);
     /// 这一轮发出去的那份上下文用掉几分满（0–100）。控制器按 ≥90 另起一段对话。
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
     void messageAdded(const Agent::Message &message);
@@ -129,7 +132,6 @@ private:
     Config m_config;
     QList<Agent::Message> m_history;
     Agent::Message m_assistant;
-    Agent::Usage m_usage;
     Agent::Error m_lastError;
     QString m_requestId;
     State m_state = State::Idle;

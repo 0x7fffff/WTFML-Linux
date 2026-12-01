@@ -9,31 +9,195 @@
 #include "AgentRedaction.hpp"
 #include "AgentSseParser.hpp"
 
-#include <QDateTime>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QTimer>
+#include <QPointer>
+#include <QRegularExpression>
 #include <QUuid>
 #include <QUrl>
 
 #include <algorithm>
+#include <limits>
+#include <memory>
+#include <utility>
 
 namespace {
 
 int clampTimeout(int seconds) { return qBound(5, seconds, 600); }
 
+qint64 tokenCount(const QJsonValue &value) { return qMax<qint64>(-1, value.toInteger(-1)); }
+
+qint64 addTokenCounts(qint64 left, qint64 right) {
+    if (left < 0 || right < 0 || left > std::numeric_limits<qint64>::max() - right) return -1;
+    return left + right;
+}
+
+void collectReportedUsage(QJsonObject &reported, const QJsonObject &response) {
+    const QJsonObject usage = response.value(QStringLiteral("usage")).toObject();
+    // 流式用量可能分几条发送，缺字段或 null 不覆盖已经收到的计数。
+    static const QStringList keys{
+        QStringLiteral("prompt_tokens"), QStringLiteral("completion_tokens"),
+        QStringLiteral("prompt_cache_hit_tokens"), QStringLiteral("prompt_cache_miss_tokens"),
+        QStringLiteral("input_tokens"), QStringLiteral("output_tokens"),
+        QStringLiteral("cache_read_input_tokens"), QStringLiteral("cache_creation_input_tokens"),
+    };
+    for (const QString &key : keys) {
+        const QJsonValue value = usage.value(key);
+        if (tokenCount(value) >= 0) reported.insert(key, value);
+    }
+    const QString cached = QStringLiteral("cached_tokens");
+    const QJsonValue gateway = usage.value(cached);
+    const QJsonValue topLevel = response.value(cached);
+    if (tokenCount(gateway) >= 0) reported.insert(cached, gateway);
+    else if (tokenCount(topLevel) >= 0) reported.insert(cached, topLevel);
+
+    const QString details = QStringLiteral("prompt_tokens_details");
+    const QJsonValue nested = usage.value(details).toObject().value(cached);
+    if (tokenCount(nested) >= 0) reported.insert(details, QJsonObject{{cached, nested}});
+}
+
 Agent::Usage usageFromResponse(const QJsonObject &object) {
+    const auto count = [&object](const QString &key) { return tokenCount(object.value(key)); };
     Agent::Usage usage;
-    usage.promptTokens = object.value(QStringLiteral("prompt_tokens")).toInt();
-    usage.completionTokens = object.value(QStringLiteral("completion_tokens")).toInt();
-    const QJsonObject details = object.value(QStringLiteral("prompt_tokens_details")).toObject();
-    usage.cachedPromptTokens = details.value(QStringLiteral("cached_tokens")).toInt(
-        object.value(QStringLiteral("prompt_cache_hit_tokens")).toInt(-1));
+    usage.promptTokens = count(QStringLiteral("prompt_tokens"));
+    usage.completionTokens = count(QStringLiteral("completion_tokens"));
+    if (usage.completionTokens < 0) usage.completionTokens = count(QStringLiteral("output_tokens"));
+    const qint64 cacheRead = count(QStringLiteral("cache_read_input_tokens"));
+    const qint64 cacheCreation = count(QStringLiteral("cache_creation_input_tokens"));
+    const qint64 deepSeekHit = count(QStringLiteral("prompt_cache_hit_tokens"));
+    const qint64 deepSeekMiss = count(QStringLiteral("prompt_cache_miss_tokens"));
+    usage.cachedPromptTokens = tokenCount(object.value(QStringLiteral("prompt_tokens_details"))
+                                              .toObject().value(QStringLiteral("cached_tokens")));
+    if (usage.cachedPromptTokens < 0) usage.cachedPromptTokens = deepSeekHit;
+    if (usage.cachedPromptTokens < 0) usage.cachedPromptTokens = count(QStringLiteral("cached_tokens"));
+    if (usage.cachedPromptTokens < 0) usage.cachedPromptTokens = cacheRead;
+    usage.cacheMissTokens = deepSeekMiss;
+
+    if (usage.promptTokens < 0) usage.promptTokens = addTokenCounts(deepSeekHit, deepSeekMiss);
+    if (usage.promptTokens < 0) {
+        // Anthropic 的 input_tokens 排除缓存读取和写入。写入和普通输入均未命中。
+        const qint64 input = count(QStringLiteral("input_tokens"));
+        if (cacheRead >= 0 || cacheCreation >= 0) {
+            const qint64 uncached = addTokenCounts(input, cacheCreation);
+            usage.promptTokens = addTokenCounts(uncached, cacheRead);
+            if (usage.cacheMissTokens < 0) usage.cacheMissTokens = uncached;
+        } else {
+            usage.promptTokens = input;
+        }
+    }
+    if (usage.cacheMissTokens < 0 && usage.cachedPromptTokens >= 0 &&
+        usage.promptTokens >= usage.cachedPromptTokens) {
+        usage.cacheMissTokens = usage.promptTokens - usage.cachedPromptTokens;
+    }
     return usage;
+}
+
+QString hashArray(const QJsonArray &values) {
+    const QByteArray json = QJsonDocument(values).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(json, QCryptographicHash::Sha256).toHex());
+}
+
+Agent::RequestUsage describePayload(const QJsonObject &payload, const QString &requestId,
+                                    const QString &apiKey) {
+    const QJsonArray messages = payload.value(QStringLiteral("messages")).toArray();
+    QJsonArray systemMessages;
+    for (const QJsonValue &value : messages) {
+        const QString role = value.toObject().value(QStringLiteral("role")).toString();
+        if (role == QLatin1String("system") || role == QLatin1String("developer")) {
+            systemMessages.append(value);
+        }
+    }
+
+    QJsonArray toolNames;
+    QList<QPair<QString, QJsonValue>> tools;
+    for (const QJsonValue &value : payload.value(QStringLiteral("tools")).toArray()) {
+        const QString name = value.toObject().value(QStringLiteral("function")).toObject()
+                                 .value(QStringLiteral("name")).toString();
+        toolNames.append(name);
+        tools.emplaceBack(name, value);
+    }
+    std::sort(tools.begin(), tools.end(), [](const auto &left, const auto &right) {
+        if (left.first != right.first) return left.first < right.first;
+        // 同名工具也要有稳定顺序。
+        return QJsonDocument(left.second.toObject()).toJson(QJsonDocument::Compact) <
+               QJsonDocument(right.second.toObject()).toJson(QJsonDocument::Compact);
+    });
+    QJsonArray schemas;
+    for (const auto &tool : tools) schemas.append(tool.second);
+
+    QString model = payload.value(QStringLiteral("model")).toString();
+    if (!apiKey.isEmpty() && model.contains(apiKey)) {
+        QString marker = AgentRedaction::replacement();
+        if (marker.contains(apiKey)) marker = QStringLiteral("***");
+        model.replace(apiKey, marker);
+        if (model.contains(apiKey)) model.clear();
+    }
+    return {requestId, model, hashArray(systemMessages), hashArray(schemas), hashArray(toolNames),
+            messages.size(), {}, -1};
+}
+
+enum class StreamUsageRejection { None, Endpoint, Model };
+
+StreamUsageRejection streamUsageRejection(const QByteArray &body) {
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    const QJsonObject root = document.object();
+    const QJsonValue errorValue = root.value(QStringLiteral("error"));
+    const QJsonObject error = errorValue.isObject() ? errorValue.toObject() : root;
+    QString message = error.value(QStringLiteral("message")).toString(errorValue.toString());
+    const QByteArray plain = document.isNull() && body.size() <= 8192 ? body.trimmed() : QByteArray();
+    if (!plain.isEmpty() && !plain.contains('\n') && !plain.startsWith("data:") &&
+        !plain.startsWith("event:") && !plain.startsWith(':') &&
+        !plain.startsWith('{') && !plain.startsWith('[')) {
+        message = QString::fromUtf8(plain);
+    }
+
+    static const QRegularExpression parameter(QStringLiteral(
+        R"(^\s*(?:stream_options(?:\.include_usage|\[['"]?include_usage['"]?\])?|include_usage)\s*$)"));
+    static const QRegularExpression unsupportedCode(QStringLiteral(
+        R"((?:^|_)(?:unsupported|unknown|unrecognized|unexpected|not_supported)(?:_|$)|^extra_forbidden$)"));
+    const QString param = error.value(QStringLiteral("param")).toString(
+        error.value(QStringLiteral("parameter")).toString());
+    const QString code = error.value(QStringLiteral("code")).toString();
+    const QString type = error.value(QStringLiteral("type")).toString();
+    bool rejected = parameter.match(param).hasMatch() &&
+                    (unsupportedCode.match(code).hasMatch() || unsupportedCode.match(type).hasMatch());
+
+    static const QString option = QStringLiteral(
+        R"((?:stream_options(?:\.include_usage|\[['"]?include_usage['"]?\])?|include_usage)(?![.\w\[]))");
+    static const QRegularExpression rejectionBeforeOption(
+        QStringLiteral(R"regex(\b(?:(?:unknown|unrecognized|unexpected|unsupported|invalid)\s+)regex"
+                       R"regex((?:(?:request\s+)?(?:argument|parameter|field|option|name)\s*(?:supplied)?\s*)?:?\s*|)regex"
+                       R"regex((?:does not support|do not support|doesn't support|cannot use)\s+(?:the\s+)?)[`'"]?)regex") + option,
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rejectionAfterOption(
+        QStringLiteral(R"(\b)") + option +
+            QStringLiteral(R"regex([`'"]?\s+(?:(?:is|are|was)\s+)?(?:unsupported|)regex"
+                           R"regex(not (?:supported|allowed|permitted|recognized|accepted)|unknown|unrecognized|unexpected)\b)regex"),
+        QRegularExpression::CaseInsensitiveOption);
+    rejected = rejected || ((param.isEmpty() || parameter.match(param).hasMatch()) &&
+                            (rejectionBeforeOption.match(message).hasMatch() ||
+                             rejectionAfterOption.match(message).hasMatch()));
+    const QJsonArray details = root.value(QStringLiteral("detail")).toArray();
+    if (!details.isEmpty()) {
+        rejected = std::all_of(details.begin(), details.end(), [&](const QJsonValue &value) {
+            const QJsonObject detail = value.toObject();
+            const QJsonArray location = detail.value(QStringLiteral("loc")).toArray();
+            return !location.isEmpty() && parameter.match(location.last().toString()).hasMatch() &&
+                   unsupportedCode.match(detail.value(QStringLiteral("type")).toString()).hasMatch();
+        });
+    }
+    if (!rejected) return StreamUsageRejection::None;
+
+    static const QRegularExpression model(QStringLiteral(R"(\bmodels?\b)"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    return model.match(message).hasMatch() || code == QLatin1String("unsupported_model")
+               ? StreamUsageRejection::Model
+               : StreamUsageRejection::Endpoint;
 }
 
 QString bodySummary(const QByteArray &body) {
@@ -60,18 +224,9 @@ OpenAiCompatibleClient::OpenAiCompatibleClient(QObject *parent)
     : AgentModelClient(parent), m_manager(new QNetworkAccessManager(this)), m_ownsManager(true) {}
 
 OpenAiCompatibleClient::~OpenAiCompatibleClient() {
+    m_shuttingDown = true;
     const auto keys = m_active.keys();
-    for (const QString &key : keys) {
-        ActiveRequest *request = m_active.take(key);
-        if (request != nullptr) {
-            if (request->reply != nullptr) {
-                request->reply->abort();
-                request->reply->deleteLater();
-            }
-            delete request->parser;
-            delete request;
-        }
-    }
+    for (const QString &key : keys) cleanup(key);
 }
 
 int OpenAiCompatibleClient::maxResponseBytes() { return 16 * 1024 * 1024; }
@@ -97,6 +252,8 @@ void OpenAiCompatibleClient::listModels(const Agent::ModelRequest &request) {
 }
 
 void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool connectionTest) {
+    if (m_shuttingDown || m_active.contains(request.requestId) ||
+        m_finishing.contains(request.requestId)) return;
     if (m_manager == nullptr) {
         m_manager = new QNetworkAccessManager(this);
         m_ownsManager = true;
@@ -115,6 +272,7 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         profile.reasoningEcho = request.reasoningEcho;
         profile.sendTemperature = request.sendTemperature;
         profile.sendToolChoice = request.sendToolChoice;
+        profile.streamUsageUnsupported = request.streamUsageUnsupported;
         return profile;
     }();
     QString problem;
@@ -152,36 +310,48 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         networkRequest.setRawHeader(authName, authValue);
     }
 
-    auto *active = new ActiveRequest;
-    active->request = request;
-    active->streaming = !connectionTest && request.stream;
-    active->isConnectionTest = connectionTest;
-    active->parser = active->streaming ? new AgentSseParser : nullptr;
-    active->startedAt = QDateTime::currentMSecsSinceEpoch();
-    m_active.insert(request.requestId, active);
-
-    QNetworkReply *reply = nullptr;
-    if (connectionTest) {
-        reply = m_manager->get(networkRequest);
-    } else {
+    const auto state = std::make_shared<ActiveRequest>();
+    state->isConnectionTest = connectionTest;
+    if (!connectionTest) {
+        state->sessionId = request.sessionId;
+        state->profileId = request.profileId;
+        if (request.stream) state->parser = std::make_unique<AgentSseParser>();
         networkRequest.setHeader(QNetworkRequest::ContentTypeHeader,
                                  QStringLiteral("application/json"));
-        const QJsonObject payload = AgentProviderAdapters::buildRequest(
+        state->payload = AgentProviderAdapters::buildRequest(
             wireProfile, request.messages, request.systemPrompt, request.tools);
-        reply = m_manager->post(networkRequest,
-                                QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        const auto rejections = m_streamUsageRejections.constFind({request.profileId,
+                                                                  networkRequest.url()});
+        if (rejections != m_streamUsageRejections.cend() &&
+            (rejections->contains(QString()) || rejections->contains(request.model))) {
+            state->payload.remove(QStringLiteral("stream_options"));
+        }
+        state->record = describePayload(state->payload, request.requestId, request.apiKey);
     }
-    active->reply = reply;
-    connect(reply, &QNetworkReply::readyRead, this,
-            [this, id = request.requestId, reply] { feedReply(id, reply); });
-    connect(reply, &QNetworkReply::finished, this, [this, id = request.requestId] {
-        ActiveRequest *requestState = this->active(id);
-        if (requestState == nullptr) return;
-        finishReply(id, requestState);
+    state->networkRequest = networkRequest;
+    m_active.insert(request.requestId, state);
+    sendAttempt(request.requestId, *state);
+}
+
+void OpenAiCompatibleClient::sendAttempt(const QString &requestId, ActiveRequest &request) {
+    const QByteArray body = request.isConnectionTest ? QByteArray()
+                           : QJsonDocument(request.payload).toJson(QJsonDocument::Compact);
+    request.timer.start();
+    QNetworkReply *reply = request.isConnectionTest ? m_manager->get(request.networkRequest)
+                                                   : m_manager->post(request.networkRequest, body);
+    request.reply = reply;
+    const QPointer<QNetworkReply> watchedReply(reply);
+    connect(reply, &QNetworkReply::readyRead, this, [this, requestId, watchedReply] {
+        if (watchedReply) feedReply(requestId, watchedReply);
     });
+    connect(reply, &QNetworkReply::finished, this, [this, requestId, watchedReply] {
+        if (watchedReply) finishReply(requestId, watchedReply);
+    });
+    if (reply->isFinished()) finishReply(requestId, reply);
 }
 
 void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) {
+    if (m_shuttingDown) return;
     if (m_manager == nullptr) {
         m_manager = new QNetworkAccessManager(this);
         m_ownsManager = true;
@@ -246,41 +416,43 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
 }
 
 void OpenAiCompatibleClient::feedReply(const QString &requestId, QNetworkReply *reply) {
-    ActiveRequest *request = active(requestId);
-    if (request == nullptr || request->reply != reply) return;
-    const QByteArray chunk = reply->readAll();
-    if (chunk.isEmpty()) return;
+    const auto request = m_active.value(requestId);
+    if (!request || request->reply != reply) return;
+    QByteArray chunk = reply->bytesAvailable() > 0 ? reply->readAll() : QByteArray();
     request->totalBytes += chunk.size();
     if (request->totalBytes > maxResponseBytes()) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
         error.message = tr("模型响应超过 16 MB 上限，已中止。");
-        reply->abort();
         failRequest(requestId, error);
         return;
     }
-    // 即使请求是流式，也保留原始字节：非 2xx 时供应商返回的是普通 JSON 错误体，
-    // SSE 解析器会把它当“没有 data:”丢掉，导致界面只剩“HTTP 400”而看不到原因。
-    request->buffer.append(chunk);
-    if (request->streaming) {
-        const QList<AgentSseParser::Event> events = request->parser->feed(chunk);
-        for (const AgentSseParser::Event &event : events) {
-            if (event.kind == AgentSseParser::Event::Kind::Data) {
-                processStreamJson(requestId, request, event.data);
-                if (active(requestId) == nullptr) return;
-            } else if (event.kind == AgentSseParser::Event::Kind::Done) {
-                request->finishedSeen = true;
-            } else if (event.kind == AgentSseParser::Event::Kind::Error) {
-                Agent::Error error;
-                error.kind = Agent::ErrorKind::Protocol;
-                error.message = event.error;
-                request->reply->abort();
-                failRequest(requestId, error);
-                return;
-            }
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (request->parser == nullptr || status < 200 || status >= 300) {
+        request->buffer.append(chunk);
+        return;
+    }
+    if (!request->buffer.isEmpty()) {
+        request->buffer.append(chunk);
+        chunk = std::exchange(request->buffer, {});
+    }
+    if (chunk.isEmpty()) return;
+    const QList<AgentSseParser::Event> events = request->parser->feed(chunk);
+    for (const AgentSseParser::Event &event : events) {
+        if (event.kind == AgentSseParser::Event::Kind::Data) {
+            processStreamJson(requestId, request.get(), event.data);
+            if (request->reply != reply) return;
+        } else if (event.kind == AgentSseParser::Event::Kind::Done) {
+            request->streamDone = true;
+            return;
+        } else if (event.kind == AgentSseParser::Event::Kind::Error) {
+            Agent::Error error;
+            error.kind = Agent::ErrorKind::Protocol;
+            error.message = event.error;
+            failRequest(requestId, error);
+            return;
         }
     }
-    if (request->totalBytes > 0) request->receivedAny = true;
 }
 
 void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveRequest *request,
@@ -292,42 +464,37 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
         error.message = tr("模型返回了无法解析的流式数据。");
-        request->reply->abort();
         failRequest(requestId, error);
         return;
     }
     const QJsonObject object = document.object();
+    collectReportedUsage(request->reportedUsage, object);
     if (object.contains(QStringLiteral("error"))) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
         error.message = bodySummary(data);
-        request->reply->abort();
         failRequest(requestId, error);
         return;
     }
-    const QJsonValue usage = object.value(QStringLiteral("usage"));
-    if (usage.isObject()) request->usage = usageFromResponse(usage.toObject());
     const QJsonArray choices = object.value(QStringLiteral("choices")).toArray();
     if (choices.isEmpty()) return;
     const QJsonObject choice = choices.at(0).toObject();
     const QString finish = choice.value(QStringLiteral("finish_reason")).toString();
-    if (!finish.isEmpty()) {
-        request->finishReason = finish;
-        request->finishedSeen = true;
-    }
+    if (!finish.isEmpty()) request->finishReason = finish;
     const QJsonObject delta = choice.value(QStringLiteral("delta")).toObject();
-    if (delta.contains(QStringLiteral("content"))) {
-        const QString text = delta.value(QStringLiteral("content")).toString();
-        if (!text.isEmpty()) {
-            request->text += text;
-            emit textDelta(requestId, text);
-        }
+    const QNetworkReply *reply = request->reply;
+    const QString text = delta.value(QStringLiteral("content")).toString();
+    if (!text.isEmpty()) {
+        request->text += text;
+        emit textDelta(requestId, text);
+        if (request->reply != reply) return;
     }
     QString reasoning = delta.value(QStringLiteral("reasoning_content")).toString();
     if (reasoning.isEmpty()) reasoning = delta.value(QStringLiteral("reasoning")).toString();
     if (!reasoning.isEmpty()) {
         request->reasoning += reasoning;
         emit reasoningDelta(requestId, reasoning);
+        if (request->reply != reply) return;
     }
     for (const QJsonValue &value : delta.value(QStringLiteral("tool_calls")).toArray()) {
         const QJsonObject call = value.toObject();
@@ -360,6 +527,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
         return;
     }
     const QJsonObject object = document.object();
+    collectReportedUsage(request->reportedUsage, object);
     if (object.contains(QStringLiteral("error"))) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
@@ -393,9 +561,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
                                   function.value(QStringLiteral("arguments")).toString());
         request->toolCalls.insert(index++, toolCall);
     }
-    request->usage = usageFromResponse(object.value(QStringLiteral("usage")).toObject());
     request->finishReason = choice.value(QStringLiteral("finish_reason")).toString();
-    request->finishedSeen = true;
 }
 
 Agent::ModelReply OpenAiCompatibleClient::replyFromActive(const ActiveRequest &request) const {
@@ -404,9 +570,10 @@ Agent::ModelReply OpenAiCompatibleClient::replyFromActive(const ActiveRequest &r
     reply.message.content = request.text;
     reply.message.reasoning = request.reasoning;
     reply.message.status = Agent::MessageStatus::Complete;
-    reply.usage = request.usage;
+    reply.usage = usageFromResponse(request.reportedUsage);
+    reply.usage.estimated = !reply.usage.isValid();
     reply.finishReason = request.finishReason;
-    reply.streamed = request.streaming;
+    reply.streamed = request.parser != nullptr;
     QList<int> indexes = request.toolCalls.keys();
     std::sort(indexes.begin(), indexes.end());
     for (const int index : indexes) {
@@ -422,23 +589,16 @@ Agent::ModelReply OpenAiCompatibleClient::replyFromActive(const ActiveRequest &r
     return reply;
 }
 
-void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest *request) {
-    QNetworkReply *reply = request->reply;
-    if (reply == nullptr) return;
+void OpenAiCompatibleClient::finishReply(const QString &requestId, QNetworkReply *reply) {
+    const auto request = m_active.value(requestId);
+    if (!request || request->reply != reply) return;
     feedReply(requestId, reply);
-    if (active(requestId) == nullptr) return;
+    if (request->reply != reply) return;
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray body = request->buffer;
 
-    if (request->aborted) {
-        Agent::Error error;
-        error.kind = Agent::ErrorKind::Cancelled;
-        error.message = tr("已停止生成。");
-        failRequest(requestId, error);
-        return;
-    }
     if (request->isConnectionTest) {
-        const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - request->startedAt;
+        const qint64 elapsed = request->timer.elapsed();
         const bool ok = status >= 200 && status < 300;
         QString summary;
         if (ok) {
@@ -452,43 +612,80 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
         } else {
             summary = tr("连接失败（HTTP %1）。").arg(status);
         }
-        emit connectionTested(requestId, ok, status, summary);
-        cleanup(request);
+        if (cleanup(requestId)) emit connectionTested(requestId, ok, status, summary);
         return;
     }
     if (status >= 300) {
+        collectReportedUsage(request->reportedUsage, QJsonDocument::fromJson(body).object());
+        // 端点拒了 `stream_options`：**不靠解析错误体**判断。兼容端点的拒绝方式五花八门
+        // （中文报错、只回一句 `Invalid request`、FastAPI 的 422），识别不到就等于
+        // 每条消息都失败。所以：只要请求带了该选项、又是 400/422，就去掉重试一次；
+        // 重试成功才把「不支持」记住，重试仍失败就报重试那次的错误，什么都不记。
+        const bool streamUsageCulprit = request->payload.contains(QStringLiteral("stream_options")) &&
+                                        !request->retriedWithoutStreamUsage &&
+                                        (status == 400 || status == 422);
+        if (streamUsageCulprit) {
+            // 能解析时按范围记（模型级 / 端点级）；解析不出按端点级处理。
+            const StreamUsageRejection parsed = streamUsageRejection(body);
+            request->pendingStreamUsageModel =
+                parsed == StreamUsageRejection::Model
+                    ? request->payload.value(QStringLiteral("model")).toString()
+                    : QString();
+            request->retriedWithoutStreamUsage = true;
+            const QPointer<OpenAiCompatibleClient> self(this);
+            retireAttempt(*request);
+            if (!self || m_active.value(requestId) != request) return;
+
+            // 只有 400/422 的错误体走到这里，SSE 解析器尚未收到流式数据。
+            request->payload.remove(QStringLiteral("stream_options"));
+            request->record.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            request->reportedUsage = {};
+            request->buffer.clear();
+            request->totalBytes = 0;
+            sendAttempt(requestId, *request);
+            return;
+        }
         failRequest(requestId, classifyHttpStatus(status, body));
         return;
     }
-    if (status == 0 && reply->error() != QNetworkReply::NoError) {
+    if (request->parser != nullptr && status >= 200 && status < 300 && !request->streamDone) {
+        const QList<AgentSseParser::Event> tail = request->parser->finish();
+        for (const AgentSseParser::Event &event : tail) {
+            if (event.kind == AgentSseParser::Event::Kind::Data) {
+                processStreamJson(requestId, request.get(), event.data);
+                if (request->reply != reply) return;
+            } else if (event.kind == AgentSseParser::Event::Kind::Done) {
+                request->streamDone = true;
+                break;
+            } else if (event.kind == AgentSseParser::Event::Kind::Error) {
+                Agent::Error error;
+                error.kind = Agent::ErrorKind::Protocol;
+                error.message = event.error;
+                failRequest(requestId, error);
+                return;
+            }
+        }
+    }
+    if (reply->error() != QNetworkReply::NoError && !request->streamDone) {
+        collectReportedUsage(request->reportedUsage, QJsonDocument::fromJson(body).object());
         Agent::Error error = classifyNetworkError(reply);
-        if (!request->text.isEmpty() || !request->toolCalls.isEmpty()) {
+        const Agent::Usage usage = usageFromResponse(request->reportedUsage);
+        const bool reportedPositiveUsage = usage.promptTokens > 0 || usage.completionTokens > 0 ||
+                                           usage.cachedPromptTokens > 0 || usage.cacheMissTokens > 0 ||
+            tokenCount(request->reportedUsage.value(QStringLiteral("input_tokens"))) > 0 ||
+            tokenCount(request->reportedUsage.value(QStringLiteral("cache_creation_input_tokens"))) > 0;
+        if (!request->text.isEmpty() || !request->reasoning.isEmpty() || !request->toolCalls.isEmpty()) {
             error.kind = Agent::ErrorKind::Network;
             error.message = tr("流已开始后中断，已保留收到的部分内容。");
             error.retryable = false;
         }
+        if (reportedPositiveUsage) error.retryable = false;
         failRequest(requestId, error);
         return;
     }
-    if (request->streaming) {
-        if (request->parser != nullptr) {
-            const QList<AgentSseParser::Event> tail = request->parser->finish();
-            for (const AgentSseParser::Event &event : tail) {
-                if (event.kind == AgentSseParser::Event::Kind::Data) {
-                    processStreamJson(requestId, request, event.data);
-                    if (active(requestId) == nullptr) return;
-                } else if (event.kind == AgentSseParser::Event::Kind::Error) {
-                    Agent::Error error;
-                    error.kind = Agent::ErrorKind::Protocol;
-                    error.message = event.error;
-                    failRequest(requestId, error);
-                    return;
-                }
-            }
-        }
-    } else {
-        processNonStreamBody(requestId, request, body);
-        if (active(requestId) == nullptr) return;
+    if (request->parser == nullptr) {
+        processNonStreamBody(requestId, request.get(), body);
+        if (request->reply != reply) return;
     }
     if (request->text.isEmpty() && request->toolCalls.isEmpty() &&
         request->finishReason.isEmpty()) {
@@ -498,36 +695,62 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, ActiveRequest
         failRequest(requestId, error);
         return;
     }
-    if (request->usage.promptTokens == 0 && request->usage.completionTokens == 0) {
-        request->usage.estimated = true;
+    // 去掉 `stream_options` 之后这次成功了：说明确实是端点不认这个选项。
+    // 记进内存表（本次运行不再撞），并通过信号让上层写进配置（重启后也不再撞）。
+    if (request->retriedWithoutStreamUsage && !request->pendingStreamUsageModelLocked) {
+        m_streamUsageRejections[{request->profileId, request->networkRequest.url()}].insert(
+            request->pendingStreamUsageModel);
+        request->pendingStreamUsageModelLocked = true;
+        const QString profileId = request->profileId;
+        // 先发信号再 cleanup：cleanup 之后 request 就没了。
+        const Agent::ModelReply result = replyFromActive(*request);
+        if (cleanup(requestId)) {
+            emit streamUsageUnsupported(profileId);
+            emit finished(requestId, result);
+        }
+        return;
     }
-    emit finished(requestId, replyFromActive(*request));
-    cleanup(request);
+    const Agent::ModelReply result = replyFromActive(*request);
+    if (cleanup(requestId)) emit finished(requestId, result);
 }
 
 void OpenAiCompatibleClient::cancel(const QString &requestId) {
-    ActiveRequest *request = active(requestId);
-    if (request == nullptr) return;
-    request->aborted = true;
-    if (request->reply != nullptr) request->reply->abort();
+    Agent::Error error;
+    error.kind = Agent::ErrorKind::Cancelled;
+    error.message = tr("已停止生成。");
+    failRequest(requestId, error);
 }
 
-void OpenAiCompatibleClient::failRequest(const QString &requestId, const Agent::Error &error) {
-    cleanup(active(requestId));
-    emit failed(requestId, error);
+void OpenAiCompatibleClient::failRequest(QString requestId, const Agent::Error &error) {
+    if (cleanup(requestId)) emit failed(requestId, error);
 }
 
-void OpenAiCompatibleClient::cleanup(ActiveRequest *request) {
-    if (request == nullptr) return;
-    for (auto it = m_active.begin(); it != m_active.end(); ++it) {
-        if (it.value() == request) {
-            m_active.erase(it);
-            break;
-        }
-    }
-    if (request->reply != nullptr) request->reply->deleteLater();
-    delete request->parser;
-    delete request;
+void OpenAiCompatibleClient::retireAttempt(ActiveRequest &request) {
+    QNetworkReply *reply = std::exchange(request.reply, nullptr);
+    if (reply == nullptr) return;
+    const QPointer<OpenAiCompatibleClient> self(this);
+    const bool connectionTest = request.isConnectionTest;
+    const QString sessionId = request.sessionId;
+    Agent::RequestUsage record = request.record;
+    record.durationMs = request.timer.elapsed();
+    record.usage = usageFromResponse(request.reportedUsage);
+    // abort() 可以同步发 finished，先断开此回复的回调。
+    disconnect(reply, nullptr, this, nullptr);
+    reply->deleteLater();
+    if (!reply->isFinished()) reply->abort();
+    if (self && !connectionTest) emit requestUsageRecorded(sessionId, record);
+}
+
+bool OpenAiCompatibleClient::cleanup(const QString &requestId) {
+    const auto request = m_active.take(requestId);
+    if (!request) return false;
+    // 用量回调结束前保留 ID，避免同名新请求先于旧请求的终止信号启动。
+    m_finishing.insert(requestId);
+    const QPointer<OpenAiCompatibleClient> self(this);
+    retireAttempt(*request);
+    if (!self) return false;
+    m_finishing.remove(requestId);
+    return true;
 }
 
 Agent::Error OpenAiCompatibleClient::classifyNetworkError(QNetworkReply *reply) const {
@@ -605,9 +828,4 @@ Agent::Error OpenAiCompatibleClient::classifyHttpStatus(int status, const QByteA
     error.kind = Agent::ErrorKind::Protocol;
     error.message = summary.isEmpty() ? tr("模型服务返回 HTTP %1。").arg(status) : summary;
     return error;
-}
-
-OpenAiCompatibleClient::ActiveRequest *OpenAiCompatibleClient::active(const QString &requestId) {
-    const auto it = m_active.constFind(requestId);
-    return it == m_active.constEnd() ? nullptr : it.value();
 }

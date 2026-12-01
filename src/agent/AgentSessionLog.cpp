@@ -7,13 +7,16 @@
 
 #include "AgentPaths.hpp"
 #include "AgentRedaction.hpp"
+#include "AgentTypes.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <mutex>
+#include <QJsonDocument>
 #include <QVersionNumber>
+
+#include <mutex>
 
 namespace {
 
@@ -42,23 +45,8 @@ std::mutex &lock() {
     return mutex;
 }
 
-}  // namespace
-
-namespace AgentSessionLog {
-
-qint64 rotateBytes() { return kRotateBytes; }
-
-QString pathFor(const QString &sessionId) {
-    if (!safeId(sessionId)) return {};
-    return AgentPaths::logsDir() + QLatin1Char('/') + sessionId + QStringLiteral(".log");
-}
-
-void append(const QString &sessionId, const QString &category, const QString &text) {
-    const QString path = pathFor(sessionId);
-    if (path.isEmpty()) return;
-    // 凭据绝不进日志（和会话正文同一套遮挡）。
-    const QString body = flatten(AgentRedaction::redact(text).text);
-    if (body.isEmpty()) return;
+void appendLine(const QString &path, const QString &category, const QString &body) {
+    if (path.isEmpty() || body.isEmpty()) return;
     const QString line = QStringLiteral("%1 %2 %3\n")
                              .arg(QDateTime::currentDateTime().toString(
                                       QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")),
@@ -77,6 +65,43 @@ void append(const QString &sessionId, const QString &category, const QString &te
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) return;
     file.write(line.toUtf8());
     file.close();
+}
+
+}  // namespace
+
+namespace AgentSessionLog {
+
+qint64 rotateBytes() { return kRotateBytes; }
+
+QString pathFor(const QString &sessionId) {
+    if (!safeId(sessionId)) return {};
+    return AgentPaths::logsDir() + QLatin1Char('/') + sessionId + QStringLiteral(".log");
+}
+
+void append(const QString &sessionId, const QString &category, const QString &text) {
+    appendLine(pathFor(sessionId), category, flatten(AgentRedaction::redact(text).text));
+}
+
+void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &record) {
+    // 模型 ID 可由用户手填。形似地址的值可能含有凭据，直接忽略。
+    const QString model = record.model.contains(QLatin1String("://"))
+                              ? QString() : AgentRedaction::redact(record.model).text.left(256);
+    const QJsonObject data{
+        {QStringLiteral("schema"), 1},
+        {QStringLiteral("requestId"), record.requestId},
+        {QStringLiteral("model"), model},
+        {QStringLiteral("systemPromptHash"), record.systemPromptHash},
+        {QStringLiteral("toolsSchemaHash"), record.toolsSchemaHash},
+        {QStringLiteral("toolsOrderHash"), record.toolsOrderHash},
+        {QStringLiteral("messageCount"), record.messageCount},
+        {QStringLiteral("promptTokens"), record.usage.promptTokens},
+        {QStringLiteral("cacheHitTokens"), record.usage.cachedPromptTokens},
+        {QStringLiteral("cacheMissTokens"), record.usage.cacheMissTokens},
+        {QStringLiteral("completionTokens"), record.usage.completionTokens},
+        {QStringLiteral("durationMs"), record.durationMs},
+    };
+    appendLine(pathFor(sessionId), QStringLiteral("request-usage"),
+               QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
 }
 
 void begin(const QString &sessionId, const QString &skillId, const QString &model) {

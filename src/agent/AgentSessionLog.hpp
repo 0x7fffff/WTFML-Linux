@@ -20,13 +20,15 @@
  *
  * 【上限】
  *
- * 单个会话日志超过 8 MB 就整体轮转成 `<sessionId>.1.log`（只留一份旧档，再超就覆盖）。
+ * 单个会话日志超过 8 MB 就整体轮转成 `<sessionId>.log.1`（只留一份旧档，再超就覆盖）。
  * 这样长会话也不会把盘写满。
  */
 
 #pragma once
 
 #include <QString>
+
+namespace Agent { struct RequestUsage; }
 
 namespace AgentSessionLog {
 
@@ -36,6 +38,9 @@ QString pathFor(const QString &sessionId);
 /// 追加一条。@p category 用固定几个词（session/send/tool/approval/autosafe/plan/
 /// transaction/api/error）；@p text 里的换行会被压成 ` ⏎ `，保证"一行一条"。
 void append(const QString &sessionId, const QString &category, const QString &text);
+
+/// 追加 `request-usage` 类别的一行 JSON。入盘字段仅含模型 ID、哈希、计数和耗时。
+void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &record);
 
 /// 会话第一次写日志时打一行头（id / 模式 / 模型 / 运行时版本）。重复调用无副作用
 /// （只在文件为空时写）。

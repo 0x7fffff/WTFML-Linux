@@ -17,6 +17,7 @@
 #include "agent/AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
 #include "agent/AgentSessionStore.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
@@ -88,12 +89,24 @@ public:
             reply.message.role = Agent::Role::Assistant;
             reply.message.content = QStringLiteral("收到：启动日志结论");
             reply.message.status = Agent::MessageStatus::Complete;
-            reply.usage = Agent::Usage{12, 5, false};
+            reply.usage = Agent::Usage{12, 5, false, 3, 9};
+            Agent::RequestUsage usage;
+            usage.requestId = request.requestId;
+            usage.model = request.model;
+            usage.usage = reply.usage;
+            emit requestUsageRecorded(request.sessionId, usage);
             emit finished(request.requestId, reply);
         });
     }
     void cancel(const QString &requestId) override {
         cancelled.append(requestId);
+        Agent::RequestUsage usage;
+        usage.requestId = requestId;
+        usage.model = lastRequest.model;
+        emit requestUsageRecorded(lastRequest.sessionId, usage);
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::Cancelled;
+        emit failed(requestId, error);
     }
     void testConnection(const Agent::ModelRequest &request) override {
         emit connectionTested(request.requestId, true, 200, QStringLiteral("连接成功（假）。"));
@@ -231,6 +244,15 @@ int MwAgentChecks(QApplication &app) {
     check(loaded.meta.title.contains(QStringLiteral("启动就崩溃")),
           "真窗口：标题取自第一条用户消息", loaded.meta.title);
 
+    QFile requestLog(AgentSessionLog::pathFor(loaded.meta.id));
+    check(requestLog.open(QIODevice::ReadOnly) &&
+              requestLog.readAll().contains(" request-usage ") &&
+              fake.lastRequest.sessionId == loaded.meta.id && loaded.usageRequestCount == 1 &&
+              loaded.usage.promptTokens == 12 && loaded.usage.cachedPromptTokens == 3 &&
+              loaded.usage.cacheMissTokens == 9,
+          "真窗口：请求级用量与累计计数落入请求所属会话");
+    requestLog.close();
+
     // key 不得出现在会话目录/元数据/日志里。
     bool sawSecret = false;
     for (const QString &path : filesUnder(controller->sessionStore()->root())) {
@@ -260,6 +282,9 @@ int MwAgentChecks(QApplication &app) {
           "真窗口：停止后的会话仍可读回");
     check(loaded.messages.constLast().status == Agent::MessageStatus::Interrupted,
           "真窗口：停止后最后一条标为中断");
+    check(loaded.usageRequestCount == 2 && loaded.usage.promptTokens == 12 &&
+              loaded.usage.completionTokens == 5,
+          "真窗口：取消的请求单独计数且未知用量不冲销已知值");
 
     // Stage 1B：实例锁定 + 文件读审批 + 工具卡 + 活动会话删除。
     {

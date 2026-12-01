@@ -234,6 +234,22 @@ void runAgentLoopTests() {
         config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
         config.profile.model = QStringLiteral("m");
         config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        QObject::connect(&loop, &AgentLoop::stateChanged, &loop, [&](AgentLoop::State state) {
+            if (state == AgentLoop::State::Requesting) loop.cancel();
+        });
+        loop.setHistory({user(QStringLiteral("hi"))});
+        loop.start();
+        check(loop.state() == AgentLoop::State::Cancelled && client.starts == 0,
+              "Loop：发出请求前同步停止不发送 HTTP 请求");
+    }
+    {
+        FakeModelClient client;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
         config.systemPrompt = QStringLiteral("system");
         loop.setConfig(config);
         Agent::Message finished;

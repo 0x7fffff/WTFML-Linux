@@ -7,10 +7,12 @@
 
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentTypes.hpp"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 
 namespace {
 
@@ -61,6 +63,37 @@ void runAgentSessionLogTests() {
     text = readAll(path);
     check(!text.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话日志：凭据被遮挡", text.right(160));
+
+    const Agent::RequestUsage request{QStringLiteral("r1"),
+        QStringLiteral("model\nAuthorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"),
+        QStringLiteral("system-hash"), QStringLiteral("schema-hash"), QStringLiteral("order-hash"),
+        3, Agent::Usage{-1, 0, false, 0, -1}, 20};
+    AgentSessionLog::appendRequestUsage(sessionId, request);
+    const auto records = readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    const QString usageLine = records.constLast();
+    const QString marker = QStringLiteral(" request-usage ");
+    const auto usage = QJsonDocument::fromJson(usageLine.section(marker, 1).toUtf8()).object();
+    check(usage.value(QStringLiteral("schema")).toInt() == 1 &&
+              usage.value(QStringLiteral("requestId")).toString() == request.requestId &&
+              usage.value(QStringLiteral("systemPromptHash")).toString() == request.systemPromptHash &&
+              usage.value(QStringLiteral("toolsSchemaHash")).toString() == request.toolsSchemaHash &&
+              usage.value(QStringLiteral("toolsOrderHash")).toString() == request.toolsOrderHash &&
+              usage.value(QStringLiteral("messageCount")).toInt() == 3 &&
+              usage.value(QStringLiteral("promptTokens")).toInt() == -1 &&
+              usage.value(QStringLiteral("completionTokens")).toInt(-1) == 0 &&
+              usage.value(QStringLiteral("cacheHitTokens")).toInt(-1) == 0 &&
+              usage.value(QStringLiteral("cacheMissTokens")).toInt() == -1 &&
+              usage.value(QStringLiteral("durationMs")).toInt() == 20 &&
+              !usageLine.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
+          "会话用量：一行 JSON 区分零值和未知，保留哈希并遮挡凭据");
+    auto withUrl = request;
+    withUrl.model = QStringLiteral("https://account:fixture-password@gateway.example/model");
+    AgentSessionLog::appendRequestUsage(sessionId, withUrl);
+    const QString urlLine = readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts).constLast();
+    const QJsonObject urlUsage = QJsonDocument::fromJson(urlLine.section(marker, 1).toUtf8()).object();
+    check(urlUsage.contains(QStringLiteral("model")) &&
+              urlUsage.value(QStringLiteral("model")).toString().isEmpty(),
+          "会话用量：误填为地址的模型 ID 不写入日志");
 
     // 超阈值轮转：造一个超过阈值的文件，再写一条。
     {

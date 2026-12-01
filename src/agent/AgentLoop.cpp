@@ -18,29 +18,8 @@
 #include <utility>
 
 AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
-    : QObject(parent), m_client(client) {
-    if (m_client != nullptr) {
-        connect(m_client, &AgentModelClient::textDelta, this,
-                [this](const QString &requestId, const QString &text) {
-                    if (requestId != m_requestId || m_state != State::Requesting) return;
-                    m_assistant.content += text;
-                    emit assistantUpdated(m_assistant);
-                });
-        connect(m_client, &AgentModelClient::reasoningDelta, this,
-                [this](const QString &requestId, const QString &text) {
-                    if (requestId != m_requestId || m_state != State::Requesting) return;
-                    m_assistant.reasoning += text;
-                    emit assistantUpdated(m_assistant);
-                });
-        connect(m_client, &AgentModelClient::finished, this,
-                [this](const QString &requestId, const Agent::ModelReply &reply) {
-                    handleFinished(requestId, reply);
-                });
-        connect(m_client, &AgentModelClient::failed, this,
-                [this](const QString &requestId, const Agent::Error &error) {
-                    handleFailed(requestId, error);
-                });
-    }
+    : QObject(parent) {
+    setClient(client);
 }
 
 void AgentLoop::setClient(AgentModelClient *client) {
@@ -68,6 +47,10 @@ void AgentLoop::setClient(AgentModelClient *client) {
                 [this](const QString &requestId, const Agent::Error &error) {
                     handleFailed(requestId, error);
                 });
+        connect(m_client, &AgentModelClient::requestUsageRecorded,
+                this, &AgentLoop::requestUsageRecorded);
+        connect(m_client, &AgentModelClient::streamUsageUnsupported,
+                this, &AgentLoop::streamUsageUnsupported);
     }
 }
 
@@ -153,7 +136,6 @@ void AgentLoop::start() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
-    m_usage = {};
     beginRequest(false);
 }
 
@@ -190,13 +172,16 @@ void AgentLoop::beginRequest(bool isRetry) {
         deliverFailure(configuration);
         return;
     }
+    const int generation = m_generation;
     setState(State::Preparing);
+    if (m_generation != generation || m_state != State::Preparing) return;
     const QString systemPrompt = AgentContextBuilder::withRuntimeContext(m_config.systemPrompt);
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
         m_history, systemPrompt, m_config.profile.contextWindow,
         m_config.profile.maxOutput, &report);
     emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
+    if (m_generation != generation || m_state != State::Preparing) return;
     if (context.isEmpty() && m_history.constLast().role == Agent::Role::User) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::ContextOverflow;
@@ -216,6 +201,9 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     request.baseUrl = m_config.profile.baseUrl;
     request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.sessionId = m_config.sessionId;
     request.apiKey = m_config.apiKey;
     request.messages = context;
     request.systemPrompt = systemPrompt;
@@ -233,8 +221,11 @@ void AgentLoop::beginRequest(bool isRetry) {
     if (m_toolEngine != nullptr) request.tools = m_toolEngine->schemas();
     m_requestId = request.requestId;
     setState(State::Requesting);
+    if (m_requestId != request.requestId || m_state != State::Requesting) return;
     emit assistantUpdated(m_assistant);
-    m_client->start(request);
+    if (m_requestId == request.requestId && m_state == State::Requesting && m_client != nullptr) {
+        m_client->start(request);
+    }
 }
 
 void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply &reply) {
@@ -246,8 +237,6 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     m_assistant.status = Agent::MessageStatus::Complete;
     m_assistant.errorText.clear();
     m_assistant.errorKind = Agent::ErrorKind::None;
-    m_usage = reply.usage;
-    emit usageUpdated(m_usage);
     appendAssistantToHistory();
     emit assistantUpdated(m_assistant);
     emit messageAdded(m_assistant);
@@ -546,10 +535,10 @@ void AgentLoop::resolveApproval(bool approved) {
 
 void AgentLoop::invalidateRequest() {
     m_generation += 1;
-    if (!m_requestId.isEmpty() && m_client != nullptr) {
-        m_client->cancel(m_requestId);
+    const QString requestId = std::exchange(m_requestId, {});
+    if (!requestId.isEmpty() && m_client != nullptr) {
+        m_client->cancel(requestId);
     }
-    m_requestId.clear();
 }
 
 void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result) {
