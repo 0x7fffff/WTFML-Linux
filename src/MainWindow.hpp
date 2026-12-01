@@ -1889,11 +1889,10 @@ private:
     /// @param io 进参是合成好的有效值，出参是定下来的内存。
     /// @param override 这个实例的覆盖（用来判断"自动这一档是谁要的"）。
     ///
-    /// NOTE: 数模组这件事**只有走到"这个实例自己要自动档"那一支才做**（全局那一支走
-    /// refreshSuggestedMemory()，那里没有实例可分）。数一次是读一个目录，但那两处
-    /// 调用都在启动/导出的同步路径上，能省则省。
-    void resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
-                                const JavaSettingsOverride &override);
+    /// @param availableMb 启动检查所用的可用内存快照；负数表示由此函数读取。
+    /// @return 整合包的推荐堆内存，0 表示沿用常规启动检查。
+    int resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
+                               const JavaSettingsOverride &override, qint64 availableMb = -1);
     /// 这个实例的 `mods/` 目录里有多少个模组（按 `*.jar` 数）。
     ///
     /// 只数 `*.jar`：禁用的模组在盘上是 `X.jar.disabled`（见 InstanceFilesPage 的

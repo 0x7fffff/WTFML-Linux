@@ -20,6 +20,42 @@ void runLaunchOptionsTests(const QString &sandbox) {
           "MB2 合计 24 GB、可用 64 GB 时不提醒");
     check(MemoryBudget::lowMemoryFor(4096, -100, 32768) == false,
           "MB2 已开合计为负时按 0 处理，不误报");
+    check(MemoryBudget::lowPackLaunchMb(8448, 0, 10752) == 8448,
+          "MB2 低内存选项采用当前自动堆预算");
+    check(MemoryBudget::lowPackLaunchMb(8448, 4096, 10752) == 4352,
+          "MB2 低内存选项给已启动实例留预算");
+    const int lowMb = MemoryBudget::lowPackLaunchMb(768, 0, 1536);
+    check(lowMb == 2048 && MemoryBudget::lowMemory(lowMb, 1536),
+          "MB2 低内存选项最低 2 GiB，内存不足时仍触发警告");
+    const QString pack = sandbox + QStringLiteral("/launch-memory-pack");
+    const QString config = pack + QStringLiteral("/config/memorysettings.json");
+    const QString mod = pack + QStringLiteral("/mods/memorysettings-1.21-6.0.jar");
+    const QByteArray memoryConfig = R"json({
+        // Cupboard 写出的客户端阈值
+        "minimumClient":{"minimumClient":6000}, /* 单位 MB */
+        "maximumClient":{"maximumClient":13000},
+        "recommendedMemory":{"memory values":["32000:12000","16000:8000","64000:16000","bad"]},
+        "howtolink":{"howtolink":"https://example.invalid/a//b"},
+        "disableWarnings":{"disableWarnings":false}
+    })json";
+    writeFileAt(config, memoryConfig);
+    writeFileAt(mod + QStringLiteral(".disabled"), "fixture");
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 模组已禁用时忽略遗留的内存配置");
+    writeFileAt(mod, "fixture");
+    check(MemoryBudget::modpackMinimumMb(pack) == 6000,
+          "MB3 读取 Cupboard 带注释配置中的客户端阈值");
+    check(MemoryBudget::modpackHints(pack, 8000).recommendedMb == 8000 &&
+              MemoryBudget::modpackHints(pack, 24000).recommendedMb == 10000 &&
+              MemoryBudget::modpackHints(pack, 32000).recommendedMb == 12000 &&
+              MemoryBudget::modpackHints(pack, 96000).recommendedMb == 13000,
+          "MB3 推荐堆按物理内存档插值，并遵守最高客户端堆");
+    writeFileAt(config, QByteArray(memoryConfig).replace("false", "true"));
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 关闭模组警告时也跳过启动前提醒");
+    writeFileAt(config, QByteArray(memoryConfig).replace("6000", "6000.5"));
+    check(MemoryBudget::modpackMinimumMb(pack) == 0,
+          "MB3 畸形阈值不触发启动前提醒");
     QDir(settingsDir).removeRecursively();
     QDir().mkpath(settingsDir);
 

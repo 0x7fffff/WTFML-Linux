@@ -57,6 +57,12 @@ void runEffectiveJavaSettingsTests(const QString &sandbox) {
         JavaSettingsOverride ov;
         ov.xmx = 8192;
         check(onlyChanged(ov, QStringLiteral("xmx")), "R2 只覆盖 Xmx（8192，在范围内）");
+        EffectiveJavaSettings automatic = global;
+        automatic.autoMemory = true;
+        const auto fixed = resolveJavaSettings(automatic, ov);
+        check(!fixed.autoMemory && fixed.xmx == 8192 &&
+                  resolveJavaSettings(automatic, {}).autoMemory,
+              "R2 自定义最大内存覆盖全局自动分配，恢复跟随全局后重新启用自动分配");
     }
     {
         JavaSettingsOverride ov;
