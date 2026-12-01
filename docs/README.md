@@ -19,7 +19,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [AGENT.md](features/AGENT.md) | 智能体（Agent）：模式、工具与上限、工作流、MCP、审批与外发、存储、提示词、测试与待人工验证 |
+| [AGENT.md](features/AGENT.md) | 智能体（Agent）现行规范：模式、工具与上限、工作流、MCP、审批与外发、存储、提示词、测试与待人工验证；日期流水与事故复盘的原文见 [AGENT_HISTORY](archive/AGENT_HISTORY.md) |
 | [DAILY_QUOTE.md](features/DAILY_QUOTE.md) | 主页「每日一言」：句子从哪三个站来、按日期定语种、限长与回退、字体选择、开关与隐私 |
 | [DIRECTORY_SESSION_LOCK.md](features/DIRECTORY_SESSION_LOCK.md) | 同一数据目录只允许一个窗口：锁的实现、目录/文件被占用、写入口审计、复制实例先暂存后发布、破坏性操作矩阵 |
 | [HIGH_SPEED_DOWNLOAD.md](features/HIGH_SPEED_DOWNLOAD.md) | 高速下载：暂停/显式继续/跨进程恢复、分段与限速、本机文件复用、速度与剩余时间 |
@@ -66,6 +66,7 @@
 | [ACCEPTANCE_LOG.md](archive/ACCEPTANCE_LOG.md) | 验收流水 2026-10-25 ～ 11-10：大实例/USB HDD/VHD 满盘/权限与事务、服务端与下载恢复、P1 收尾、11-09 真机（6508/6508、1 GiB 升级）、Agent G1A/G1B 与待复核的网络错误项 |
 | [TEST_RUN_HISTORY.md](archive/TEST_RUN_HISTORY.md) | 测试运行流水 10-24 ～ 11-10：日期｜套件｜结果｜备注，真机/实网验收表与保留的失败记录 |
 | [REVIEW_LOG.md](archive/REVIEW_LOG.md) | 审查与计划复核流水：补充设计稿校正、项目检查与 UI 统一、实例文案复核、11-05 复核（服务端默认值回归已修）、11-09 状态 |
+| [AGENT_HISTORY.md](archive/AGENT_HISTORY.md) | 智能体历史：Auto-safe 与启动游戏两次产品决定的日期与改动、r138 复盘、Stage 5 与修复病例库的交付时间；现行规范见 [AGENT](features/AGENT.md) |
 | [NAV_AND_META_AUDIT.md](archive/NAV_AND_META_AUDIT.md) | 导航与元数据收口：`execPage()` 迁到 `OverlayHost::showPage()`、后台同步等待盘点、`wtfml.meta` / `.wtfml-server` 读写者与判据 |
 | [ROADMAP_ARCHIVE_20261105.md](archive/ROADMAP_ARCHIVE_20261105.md) | 11-05 清理前主计划的压缩快照：保留旧编号、P2/P3 完成流水与实测数字 |
 | [ROADMAP_ARCHIVE_20261201.md](archive/ROADMAP_ARCHIVE_20261201.md) | 12-01 重写前的主计划全文：验收杂项、P2/P3 与智能体 R14–R22 原文 |
