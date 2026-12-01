@@ -283,6 +283,7 @@ private:
     AgentLoop *m_loop = nullptr;
     AgentTaskLedger *m_taskLedger = nullptr;
     QPointer<AgentSettingsPage> m_settingsPage;
+    QMetaObject::Connection m_modelsListConnection;  ///< 设置页列模型：只连最新一次请求
     QTimer *m_saveTimer = nullptr;
     bool m_configured = false;
     bool m_savePending = false;

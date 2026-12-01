@@ -17,6 +17,7 @@
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
 #include "SettingsPageParts.hpp"
+#include "Theme.hpp"
 #include "ToggleSwitch.hpp"
 
 #include <QCheckBox>
@@ -806,8 +807,9 @@ int UiAgentCheck() {
         auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
         auto *contextWindow =
             settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
-        check(provider != nullptr && modelCombo != nullptr && modelCombo->isEditable(),
-              "智能体 UI：有厂商下拉和可编辑的模型下拉");
+        auto *modelEdit = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentModelEdit"));
+        check(provider != nullptr && modelCombo != nullptr && !modelCombo->isEditable() && modelEdit != nullptr,
+              "智能体 UI：模型是不可编辑的下拉，手填另有输入框");
         const int deepseek = provider != nullptr ? provider->findData(QStringLiteral("deepseek")) : -1;
         check(deepseek >= 0 && baseUrl != nullptr, "智能体 UI：厂商下拉里有 DeepSeek");
         if (deepseek >= 0) {
@@ -818,7 +820,7 @@ int UiAgentCheck() {
             check(modelCombo != nullptr && modelCombo->count() >= 2,
                   "智能体 UI：模型下拉用内置清单兜底",
                   QString::number(modelCombo != nullptr ? modelCombo->count() : -1));
-            modelCombo->setCurrentText(QStringLiteral("deepseek-reasoner"));
+            modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("deepseek-reasoner")));
             QApplication::processEvents();
             check(contextWindow != nullptr && contextWindow->value() == 65536,
                   "智能体 UI：选模型按目录填上下文上限",
@@ -842,6 +844,117 @@ int UiAgentCheck() {
         check(tuningInsideAdvanced, "智能体 UI：上下文长度那颗框确实在「高级」里面");
         // 思考强度：目录里会推理的模型才有那三档。
         settingsPage.setAvailableModels({});
+        settingsPage.close();
+    }
+    // #456：删掉「连接」段，本机 / 云端按地址推断；地址与密钥齐了防抖后自动拉模型列表；
+    // 拉到的列表进下拉、失败按错误显示原因；手填是次要入口。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        check(settingsPage.findChild<QWidget *>(QStringLiteral("agentDeploymentCombo")) == nullptr &&
+                  settingsPage.findChild<QWidget *>(QStringLiteral("agentLocalHttpCheck")) == nullptr,
+              "#456 设置页不再有服务位置和允许本机 HTTP");
+        bool mentionsConnection = false;
+        for (QLabel *label : settingsPage.findChildren<QLabel *>()) {
+            mentionsConnection = mentionsConnection || label->text().contains(QStringLiteral("仅在本机处理")) ||
+                                 label->text() == QStringLiteral("连接");
+        }
+        check(!mentionsConnection, "#456 「连接」段与本机 / 云端说明都已删除");
+        check(AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://127.0.0.1:3425/v1")) &&
+                  AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://localhost:1234/v1")) &&
+                  AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://[::1]:8080/v1")) &&
+                  !AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("https://api.example.com/v1")) &&
+                  !AgentProviderCatalog::isLocalBaseUrl(QStringLiteral("http://192.168.1.5/v1")),
+              "#456 回环地址判为本机，其余判为云端");
+
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *baseUrl = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit"));
+        auto *keyEdit = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentApiKeyEdit"));
+        auto *modelCombo = settingsPage.findChild<QComboBox *>(QStringLiteral("agentModelCombo"));
+        auto *modelEdit = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentModelEdit"));
+        auto *manual = settingsPage.findChild<QPushButton *>(QStringLiteral("agentManualModelButton"));
+        auto *note = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelListNote"));
+        int requests = 0;
+        QObject::connect(&settingsPage, &AgentSettingsPage::modelsRequested, &settingsPage, [&requests] { ++requests; });
+        const auto settle = [] {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 900) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                QThread::msleep(10);
+            }
+        };
+        if (provider != nullptr) provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+        settle();
+        requests = 0;
+        if (baseUrl != nullptr && keyEdit != nullptr) {
+            // 本机地址：没有密钥也拉；连改几次只拉一次。
+            baseUrl->setText(QStringLiteral("http://127.0.0.1:3"));
+            baseUrl->setText(QStringLiteral("http://127.0.0.1:34"));
+            baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+            QApplication::processEvents();
+            check(requests == 0, "#456 改地址不立即拉取");
+            settle();
+            check(requests == 1, "#456 本机地址停手后只自动拉一次", QString::number(requests));
+            // 云端 https 地址：没密钥不拉，填了密钥再拉。
+            requests = 0;
+            baseUrl->setText(QStringLiteral("https://api.example.com/v1"));
+            settle();
+            check(requests == 0, "#456 云端地址没密钥不自动拉", QString::number(requests));
+            keyEdit->setText(QStringLiteral("sk-test"));
+            settle();
+            check(requests == 1, "#456 云端地址填了密钥后自动拉", QString::number(requests));
+            // 远程 http：地址不合法，不拉。
+            requests = 0;
+            baseUrl->setText(QStringLiteral("http://api.example.com/v1"));
+            settle();
+            check(requests == 0, "#456 远程 http 地址不自动拉", QString::number(requests));
+            keyEdit->clear();
+        }
+        const AgentView::ProviderDraft localDraft = [&] {
+            if (baseUrl != nullptr) baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+            return settingsPage.profile();
+        }();
+        check(localDraft.baseUrl == QStringLiteral("http://127.0.0.1:3425/v1"), "#456 草稿带回接口地址");
+
+        if (modelCombo != nullptr && modelEdit != nullptr && manual != nullptr && note != nullptr) {
+            settingsPage.setAvailableModels({QStringLiteral("group/ds"), QStringLiteral("gpt-test")});
+            check(modelCombo->count() == 2 && !modelCombo->isHidden() && modelEdit->isHidden(),
+                  "#456 拉到的模型填进下拉，下拉在前、输入框收起", QString::number(modelCombo->count()));
+            check(note->text() == QStringLiteral("已获取 2 个模型。") && !note->isHidden(), "#456 写明拉到几个",
+                  note->text());
+            modelCombo->setCurrentIndex(1);
+            check(settingsPage.profile().model == QStringLiteral("gpt-test"), "#456 选中项就是模型 id");
+            manual->click();
+            check(!modelEdit->isHidden() && modelCombo->isHidden() && modelEdit->text() == QStringLiteral("gpt-test"),
+                  "#456 「手动填写」换成输入框并带上当前 id");
+            modelEdit->setText(QStringLiteral("my-own-model"));
+            check(settingsPage.profile().model == QStringLiteral("my-own-model"), "#456 手填的 id 生效");
+            manual->click();
+            check(modelEdit->isHidden() && modelCombo->currentIndex() == -1 &&
+                      settingsPage.profile().model.isEmpty(),
+                  "#456 回到列表：手填的 id 不在列表里就是未选");
+            modelCombo->setCurrentIndex(0);
+            settingsPage.setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
+            check(note->text() == QStringLiteral("未能获取模型列表。接口返回 401：密钥无效或未填写。"),
+                  "#456 失败时按错误写明原因", note->text());
+            check(note->property(Theme::textRolePropertyName().toUtf8().constData()).isNull() &&
+                      note->palette().color(QPalette::WindowText) == Theme::dangerColor(settingsPage.palette()),
+                  "#456 失败说明用危险色，不是次级说明字");
+            check(!modelEdit->isHidden() && modelEdit->text() == QStringLiteral("group/ds") && manual->isHidden(),
+                  "#456 无内置清单时退到手填并保住已选 id，不给「从列表选择」");
+            settingsPage.setModelsNote(QStringLiteral("正在获取模型列表…"));
+            check(!note->property(Theme::textRolePropertyName().toUtf8().constData()).isNull(),
+                  "#456 普通状态恢复次级说明字");
+        }
+        // 有内置清单的厂商：失败后显示内置清单。
+        if (provider != nullptr && note != nullptr && modelCombo != nullptr) {
+            provider->setCurrentIndex(provider->findData(QStringLiteral("deepseek")));
+            settingsPage.setModelsError(QStringLiteral("接口返回 500。"));
+            check(modelCombo->count() >= 2 && note->text().endsWith(QStringLiteral("已显示内置清单。")),
+                  "#456 有内置清单的厂商失败后回落内置清单", note->text());
+        }
         settingsPage.close();
     }
     {
@@ -1082,10 +1195,10 @@ int UiAgentCheck() {
     check(settings.findChildren<QCheckBox *>().isEmpty() && settings.findChildren<QGroupBox *>().isEmpty(),
           "设置页：没有原生勾选框和带框分组");
     bool allSwitches = true;
-    for (const char *name : {"agentLocalHttpCheck", "agentEgressStrictCheck", "agentStreamCheck",
+    for (const char *name : {"agentEgressStrictCheck", "agentStreamCheck",
                              "agentSendTemperatureCheck", "agentSendToolChoiceCheck"})
         allSwitches = allSwitches && settings.findChild<ToggleSwitch *>(QString::fromLatin1(name)) != nullptr;
-    check(allSwitches, "设置页：五个开关都是 ToggleSwitch");
+    check(allSwitches, "设置页：四个开关都是 ToggleSwitch");
     check(reveal != nullptr && reveal->text().isEmpty() && !reveal->icon().isNull(),
           "设置页：眼睛按钮是画出来的图标，不靠可能缺字形的 emoji");
     auto *privacy = settings.findChild<QLabel *>(QStringLiteral("agentPrivacyText"));

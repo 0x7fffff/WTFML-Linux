@@ -15,10 +15,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+
+#include <tuple>
 
 void runAgentOpenAiClientTests() {
     QTcpServer server;
@@ -66,7 +69,6 @@ void runAgentOpenAiClientTests() {
     request.baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
     request.model = QStringLiteral("deepseek-flash");
     request.apiKey = QStringLiteral("test-key-123456");
-    request.localHttpAllowed = true;
     request.stream = true;
     request.tools = engine.schemas();
     request.systemPrompt = QStringLiteral("system");
@@ -165,4 +167,66 @@ void runAgentOpenAiClientTests() {
     check(grewByOne && sseMessages == jsonMessages &&
               sseRequest.value(QStringLiteral("tools")) == jsonRequest.value(QStringLiteral("tools")),
           "#163 实际 API 请求保留已有消息和工具定义");
+
+    // #456 列模型：没有密钥也发（不带认证头），回环地址不走进程级代理；失败按状态码写清原因。
+    const QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
+    QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1));
+    const auto listModels = [&](const QString &id, const QString &key) {
+        bool listedOk = false;
+        QStringList listed;
+        QString summary;
+        QMetaObject::Connection connection = QObject::connect(
+            &client, &AgentModelClient::modelsListed, &loop,
+            [&](const QString &replyId, bool ok, const QStringList &models, const QString &text) {
+                if (replyId != id) return;
+                listedOk = ok;
+                listed = models;
+                summary = text;
+                loop.quit();
+            });
+        Agent::ModelRequest list;
+        list.requestId = id;
+        list.baseUrl = request.baseUrl + QStringLiteral("/v1/");
+        list.apiKey = key;
+        list.authMode = QStringLiteral("bearer");
+        requestBody.clear();
+        deadline.start(4000);
+        client.listModels(list);
+        loop.exec();
+        QObject::disconnect(connection);
+        return std::make_tuple(listedOk, listed, summary);
+    };
+    prepareResponse("200 OK", "application/json",
+        R"({"object":"list","data":[{"id":"gpt-test","object":"model"},{"id":"group/ds","object":"model"},{"id":"gpt-test"}]})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-nokey"), QString());
+        check(ok && models == QStringList{QStringLiteral("gpt-test"), QStringLiteral("group/ds")},
+              "#456 列模型：没有密钥也发出请求并解析 data[].id（去重、排序）",
+              summary + QStringLiteral(" / ") + models.join(QLatin1Char(',')));
+        check(requestBody.startsWith("GET /v1/models HTTP/1.1"),
+              "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.left(40)));
+        check(!requestBody.toLower().contains("authorization:"), "#456 列模型：没有密钥时不带认证头");
+    }
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-key"), QStringLiteral("sk-test-123"));
+        check(ok && requestBody.contains("Authorization: Bearer sk-test-123"), "#456 列模型：有密钥时带 Bearer 头");
+    }
+    prepareResponse("401 Unauthorized", "application/json", R"({"error":{"message":"bad key"}})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-401"), QString());
+        check(!ok && summary == QStringLiteral("接口返回 401：密钥无效或未填写。"), "#456 列模型：401 写明密钥问题",
+              summary);
+    }
+    prepareResponse("404 Not Found", "text/plain", "nope");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-404"), QString());
+        check(!ok && summary == QStringLiteral("接口返回 404：该服务不提供模型列表。"),
+              "#456 列模型：404 写明不提供列表", summary);
+    }
+    prepareResponse("200 OK", "application/json", R"({"data":[]})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-empty"), QString());
+        check(!ok && summary == QStringLiteral("接口未返回任何模型。"), "#456 列模型：空列表按失败处理", summary);
+    }
+    QNetworkProxy::setApplicationProxy(previousProxy);
 }

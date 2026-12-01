@@ -21,6 +21,8 @@
 #include <QPushButton>
 #include <QToolButton>
 #include <QSpinBox>
+#include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using SettingsParts::ExpandSection;
@@ -114,10 +116,9 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     // ---------- 模型服务 ----------
     SettingsGroup *service = addGroup(QCoreApplication::translate("AgentSettingsPage", "模型服务"));
     // ---------- 模型服务：先选厂商，地址/模型/上限跟着填好 ----------
-    // 「服务类型」那一格原来只有一个「OpenAI 兼容接口」，等于让用户手抄 baseUrl 和模型 id。
-    // 现在这里是内置厂商目录（`AgentProviderCatalog`）：选一家就把地址填好，模型下拉从
-    // `GET /models` 拉，拉不到用表里的清单兜底；选哪个模型就照着目录填上下文上限。
-    // 手填地址/模型 id 仍然可以 —— 选「自定义（OpenAI 兼容）」就是那条路，字段也留在原处。
+    // 内置厂商目录（`AgentProviderCatalog`）：选一家就把地址填好；地址与密钥齐了自动
+    // `GET /models`，拉到的列表是选模型的主方式，拉不到用表里的清单兜底；手填模型 id 留给
+    // 不提供列表的服务。本机 / 云端按地址主机推断（控制器保存时写进配置），页面上不再单设。
     m_provider = new QComboBox(content);
     m_provider->setObjectName(QStringLiteral("agentProviderCombo"));
     for (const AgentCatalogProvider &provider : AgentProviderCatalog::providers()) {
@@ -125,8 +126,8 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     }
     row(service, QCoreApplication::translate("AgentSettingsPage", "厂商"), m_provider, Placement::Column, QString(),
         QCoreApplication::translate("AgentSettingsPage",
-                                    "选一家就把接口地址填好，模型可以下拉挑；"
-                                    "上面没有的服务选「自定义」，自己填地址与模型 id。"));
+                                    "选择厂商后自动填写接口地址。"
+                                    "未列出的服务请选择「自定义（OpenAI 兼容）」。"));
 
     m_name = new QLineEdit(content);
     m_name->setObjectName(QStringLiteral("agentProfileNameEdit"));
@@ -142,39 +143,59 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_urlPreview->setTextInteractionFlags(Qt::TextSelectableByMouse);
     row(service, QCoreApplication::translate("AgentSettingsPage", "接口地址"), fieldWithNote(content, m_baseUrl, m_urlPreview), Placement::Wide);
 
+    // 模型：拉到的列表是主选择（不可编辑的下拉，铺满整行）；「手动填写」换成输入框，
+    // 给不提供 /models 的服务用。两者占同一格，同一时刻只显示一个。
     m_modelCombo = new QComboBox(content);
     m_modelCombo->setObjectName(QStringLiteral("agentModelCombo"));
-    m_modelCombo->setEditable(true);  // 允许手填：自定义端点与清单里没有的新模型
-    m_modelCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_modelCombo->lineEdit()->setObjectName(QStringLiteral("agentModelEdit"));
-    m_modelCombo->lineEdit()->setPlaceholderText(
-        QCoreApplication::translate("AgentSettingsPage", "例如 deepseek-chat"));
-    InputSizing::shortValue(m_modelCombo, 40);
-    m_refreshModels = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "拉取模型列表"), content);
+    m_modelCombo->setPlaceholderText(QCoreApplication::translate("AgentSettingsPage", "请选择模型"));
+    m_modelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);  // 长 id 不撑宽整页
+    m_modelCombo->setMinimumContentsLength(16);
+    m_modelCombo->setMaxVisibleItems(16);
+    InputSizing::longValue(m_modelCombo, QStringLiteral("模型 ID：长度不定，拉到的列表可能很长"));  // i18n-ignore
+    m_modelEdit = new QLineEdit(content);
+    m_modelEdit->setObjectName(QStringLiteral("agentModelEdit"));
+    m_modelEdit->setPlaceholderText(QCoreApplication::translate("AgentSettingsPage", "输入模型 ID，区分大小写"));
+    InputSizing::longValue(m_modelEdit, QStringLiteral("模型 ID：长度不定"));  // i18n-ignore
+    m_modelEdit->hide();
+    m_refreshModels = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "重新获取"), content);
     m_refreshModels->setObjectName(QStringLiteral("agentRefreshModelsButton"));
     m_refreshModels->setCursor(Qt::PointingHandCursor);
     Theme::markButton(m_refreshModels, Theme::ButtonKind::Ghost);
+    m_manualToggle = new QPushButton(QCoreApplication::translate("AgentSettingsPage", "手动填写"), content);
+    m_manualToggle->setObjectName(QStringLiteral("agentManualModelButton"));
+    m_manualToggle->setCursor(Qt::PointingHandCursor);
+    Theme::markButton(m_manualToggle, Theme::ButtonKind::Ghost);
     m_modelNote = captionLabel(content, QStringLiteral("agentModelListNote"));
+    m_modelInfo = captionLabel(content, QStringLiteral("agentModelInfo"));
     m_catalogNote = captionLabel(content, QStringLiteral("agentCatalogNote"));
     {
         auto *modelRow = new QWidget(content);
         modelRow->setObjectName(QStringLiteral("agentModelRow"));
         auto *layout = new QVBoxLayout(modelRow);
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(4);
-        auto *comboLine = new QHBoxLayout;
-        comboLine->setContentsMargins(0, 0, 0, 0);
-        comboLine->setSpacing(8);
-        comboLine->addWidget(m_modelCombo, 1);
-        comboLine->addWidget(m_refreshModels, 0);
-        layout->addLayout(comboLine);
-        layout->addWidget(m_modelNote);
+        layout->setSpacing(6);
+        auto *pickLine = new QHBoxLayout;
+        pickLine->setContentsMargins(0, 0, 0, 0);
+        pickLine->setSpacing(8);
+        pickLine->addWidget(m_modelCombo, 1);
+        pickLine->addWidget(m_modelEdit, 1);
+        pickLine->addWidget(m_refreshModels, 0);
+        layout->addLayout(pickLine);
+        auto *noteLine = new QHBoxLayout;
+        noteLine->setContentsMargins(0, 0, 0, 0);
+        noteLine->setSpacing(8);
+        noteLine->addWidget(m_modelNote, 1);
+        noteLine->addWidget(m_manualToggle, 0, Qt::AlignVCenter);
+        layout->addLayout(noteLine);
+        layout->addWidget(m_modelInfo);
         layout->addWidget(m_catalogNote);
-        row(service, QCoreApplication::translate("AgentSettingsPage", "模型"), modelRow, Placement::Column, QString(),
+        row(service, QCoreApplication::translate("AgentSettingsPage", "模型"), modelRow, Placement::Wide, QString(),
             QCoreApplication::translate("AgentSettingsPage",
-                                        "下拉里是这个厂商的常见模型；也可以直接手填，区分大小写。"));
+                                        "列表通过接口地址的 /models 获取；"
+                                        "服务不提供列表时，可手动填写模型 ID。"));
     }
     m_modelNote->hide();
+    m_modelInfo->hide();
     m_catalogNote->hide();
 
     // API Key 和地址、模型同组：三样都是从服务商那里抄来的。
@@ -203,22 +224,8 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     row(generation, QCoreApplication::translate("AgentSettingsPage", "思考强度"), m_reasoningEffort,
         Placement::Column, QString(),
         QCoreApplication::translate("AgentSettingsPage",
-                                    "发给支持推理的模型（如 o3、o4-mini、deepseek-reasoner）；"
-                                    "别的模型选「不发送」。"));
-
-    // ---------- 连接 ----------
-    SettingsGroup *connection = addGroup(QCoreApplication::translate("AgentSettingsPage", "连接"));
-    m_deployment = new QComboBox(content);
-    m_deployment->setObjectName(QStringLiteral("agentDeploymentCombo"));
-    m_deployment->addItem(QCoreApplication::translate("AgentSettingsPage", "云端服务"), QStringLiteral("cloud"));
-    m_deployment->addItem(QCoreApplication::translate("AgentSettingsPage", "本机服务"), QStringLiteral("local"));
-    row(connection, QCoreApplication::translate("AgentSettingsPage", "服务位置"), m_deployment, Placement::Column,
-        QCoreApplication::translate("AgentSettingsPage", "云端：对话会发送给第三方服务商。本机：仅在本机处理。"));
-
-    m_localHttp = toggle("agentLocalHttpCheck", false);
-    row(connection, QCoreApplication::translate("AgentSettingsPage", "允许本机 HTTP"), m_localHttp, Placement::Natural,
-        QCoreApplication::translate("AgentSettingsPage", "仅对 127.0.0.1、localhost 生效；"
-                                                         "本机运行的模型服务常用。"));
+                                    "适用于支持推理的模型（如 o3、o4-mini、deepseek-reasoner），"
+                                    "其他模型请选择「不发送」。"));
 
     // ---------- 隐私 ----------
     SettingsGroup *privacy = addGroup(QCoreApplication::translate("AgentSettingsPage", "隐私"));
@@ -266,7 +273,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
         row(tuning, QCoreApplication::translate("AgentSettingsPage", "上下文长度"), m_contextWindow,
             Placement::Natural, QString(),
             QCoreApplication::translate("AgentSettingsPage",
-                                        "选完模型会按该模型的上限填好；手改会覆盖它。"));
+                                        "选择模型后按该模型的上限自动填写，可手动修改。"));
         m_maxOutput = new QSpinBox(content);
         InputSizing::shortValue(m_maxOutput, kGenerationDigits);
         m_maxOutput->setObjectName(QStringLiteral("agentMaxOutputSpin"));
@@ -300,7 +307,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "api-key 请求头"), QStringLiteral("api-key-header"));
     m_authMode->addItem(QCoreApplication::translate("AgentSettingsPage", "不认证（仅本机）"), QStringLiteral("none"));
     row(protocol, QCoreApplication::translate("AgentSettingsPage", "认证方式"), m_authMode, Placement::Column, QString(),
-        QCoreApplication::translate("AgentSettingsPage", "大多数服务用 Bearer；Azure 一类用 api-key 请求头。"));
+        QCoreApplication::translate("AgentSettingsPage", "多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。"));
     m_stream = toggle("agentStreamCheck", true);
     row(protocol, QCoreApplication::translate("AgentSettingsPage", "流式输出"), m_stream, Placement::Natural, QString(),
         QCoreApplication::translate("AgentSettingsPage", "服务不支持 SSE 时关闭。"));
@@ -384,11 +391,38 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     connect(m_provider, &QComboBox::currentIndexChanged, this, [this](int) {
         if (m_applyingCatalog) return;
         m_availableModels.clear();
+        // 上一家的模型 id 换到新厂商多半无效：清掉选择，等新列表回来再选。
+        m_manualModel = false;
+        m_modelCombo->setCurrentIndex(-1);
         applyProviderDefaults(m_provider->currentData().toString(), true);
     });
-    connect(m_modelCombo, &QComboBox::currentTextChanged, this,
-            [this](const QString &text) { applyModelDefaults(text); });
-    connect(m_refreshModels, &QPushButton::clicked, this, &AgentSettingsPage::modelsRequested);
+    connect(m_modelCombo, &QComboBox::currentIndexChanged, this,
+            [this](int) { applyModelDefaults(m_modelCombo->currentData().toString()); });
+    connect(m_modelEdit, &QLineEdit::textEdited, this, [this](const QString &text) { applyModelDefaults(text); });
+    connect(m_refreshModels, &QPushButton::clicked, this, [this] {
+        m_modelsDebounce->stop();
+        emit modelsRequested();
+    });
+    connect(m_manualToggle, &QPushButton::clicked, this, [this] {
+        if (m_manualModel) {
+            m_modelCombo->setCurrentIndex(m_modelCombo->findData(m_modelEdit->text().trimmed()));
+            setManualModel(false);
+        } else {
+            m_modelEdit->setText(m_modelCombo->currentData().toString());
+            setManualModel(true);
+            m_modelEdit->setFocus();
+        }
+    });
+    // 地址、密钥、认证方式一变就排一次自动拉取；停手 600ms 再发，免得每敲一个字发一次。
+    m_modelsDebounce = new QTimer(this);
+    m_modelsDebounce->setSingleShot(true);
+    m_modelsDebounce->setInterval(600);
+    connect(m_modelsDebounce, &QTimer::timeout, this, [this] {
+        if (autoFetchReady()) emit modelsRequested();
+    });
+    connect(m_baseUrl, &QLineEdit::textChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
+    connect(m_secret, &AgentSecretEdit::textChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
+    connect(m_authMode, &QComboBox::currentIndexChanged, m_modelsDebounce, qOverload<>(&QTimer::start));
     // 手改了地址：不再认这一家的清单，让用户自己拉或自己填。
     connect(m_baseUrl, &QLineEdit::editingFinished, this, [this] {
         const AgentCatalogProvider matched = AgentProviderCatalog::matchBaseUrl(m_baseUrl->text());
@@ -418,6 +452,7 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     m_clearKeyButton->hide();
     updateUrlPreview();
     updatePrivacyText();
+    refreshModelCombo();
 }
 
 void AgentSettingsPage::updateKeyNote() {
@@ -466,7 +501,9 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     m_profileId = profile.id;
     m_name->setText(profile.name);
     m_baseUrl->setText(profile.baseUrl);
-    m_modelCombo->setCurrentText(profile.model);
+    // 先把已存的模型 id 放进输入框，refreshModelCombo() 再决定是在列表里选中它还是留在手填。
+    m_modelEdit->setText(profile.model);
+    m_manualModel = true;
     m_contextWindow->setValue(profile.contextWindow);
     m_maxOutput->setValue(profile.maxOutput);
     m_temperature->setValue(profile.temperature);
@@ -481,8 +518,6 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
         refreshModelCombo();
     }
     m_reasoningEffort->setCurrentIndex(qMax(0, m_reasoningEffort->findData(profile.reasoningEffort)));
-    m_deployment->setCurrentIndex(qMax(0, m_deployment->findData(profile.deployment)));
-    m_localHttp->setChecked(profile.localHttpAllowed);
     m_authMode->setCurrentIndex(qMax(0, m_authMode->findData(profile.authMode)));
     m_stream->setChecked(profile.stream);
     m_maxTokensField->setCurrentIndex(qMax(0, m_maxTokensField->findData(profile.maxTokensField)));
@@ -507,6 +542,7 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     m_clearKeyButton->setVisible(hasStoredKey);
     updateKeyNote();
     updateUrlPreview();
+    m_modelsDebounce->start();  // 打开已配好的设置页也拉一次
 }
 
 AgentView::ProviderDraft AgentSettingsPage::profile() const {
@@ -515,15 +551,13 @@ AgentView::ProviderDraft AgentSettingsPage::profile() const {
     profile.name = m_name->text().trimmed().isEmpty() ? QCoreApplication::translate("AgentSettingsPage", "默认模型服务")
                                                       : m_name->text().trimmed();
     profile.baseUrl = m_baseUrl->text().trimmed();
-    profile.model = m_modelCombo->currentText().trimmed();
+    profile.model = currentModelId();
     profile.contextWindow = m_contextWindow->value();
     profile.maxOutput = m_maxOutput->value();
     profile.temperature = m_temperature->value();
     profile.timeoutSec = m_timeout->value();
     profile.providerId = m_provider->currentData().toString();
     profile.reasoningEffort = m_reasoningEffort->currentData().toString();
-    profile.deployment = m_deployment->currentData().toString();
-    profile.localHttpAllowed = m_localHttp->isChecked();
     profile.authMode = m_authMode->currentData().toString();
     profile.stream = m_stream->isChecked();
     profile.maxTokensField = m_maxTokensField->currentData().toString();
@@ -542,8 +576,6 @@ void AgentSettingsPage::applyProviderDefaults(const QString &providerId, bool fi
     m_applyingCatalog = true;
     if (fillUrl && !provider.baseUrl.isEmpty()) m_baseUrl->setText(provider.baseUrl);
     m_authMode->setCurrentIndex(qMax(0, m_authMode->findData(provider.authMode)));
-    m_deployment->setCurrentIndex(qMax(0, m_deployment->findData(provider.deployment)));
-    m_localHttp->setChecked(provider.localHttpAllowed);
     m_applyingCatalog = false;
     m_catalogNote->setText(provider.note);
     m_catalogNote->setVisible(!provider.note.isEmpty());
@@ -551,9 +583,36 @@ void AgentSettingsPage::applyProviderDefaults(const QString &providerId, bool fi
     updateUrlPreview();
 }
 
+QString AgentSettingsPage::currentModelId() const {
+    return m_manualModel ? m_modelEdit->text().trimmed() : m_modelCombo->currentData().toString();
+}
+
+void AgentSettingsPage::setManualModel(bool manual) {
+    m_manualModel = manual;
+    m_modelCombo->setVisible(!manual);
+    m_modelEdit->setVisible(manual);
+    m_manualToggle->setText(manual ? QCoreApplication::translate("AgentSettingsPage", "从列表选择")
+                                   : QCoreApplication::translate("AgentSettingsPage", "手动填写"));
+    // 列表是空的就没有「从列表选择」可回。
+    m_manualToggle->setVisible(!manual || m_modelCombo->count() > 0);
+}
+
+bool AgentSettingsPage::autoFetchReady() const {
+    const QString text = m_baseUrl->text().trimmed();
+    const QUrl url(text, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()) return false;
+    const bool local = AgentProviderCatalog::isLocalBaseUrl(text);
+    const bool schemeOk = url.scheme() == QLatin1String("https") ||
+                          (url.scheme() == QLatin1String("http") && local);
+    if (!schemeOk) return false;
+    // 本机服务多半不校验密钥，没密钥也拉；云端要有密钥（填了或存过）才拉，免得每次都是 401。
+    return local || m_authMode->currentData().toString() == QLatin1String("none") ||
+           !m_secret->text().trimmed().isEmpty() || (m_secret->hasStoredKey() && !m_clearKey);
+}
+
 void AgentSettingsPage::refreshModelCombo() {
     const QString providerId = m_provider->currentData().toString();
-    const QString previous = m_modelCombo->currentText();
+    const QString target = currentModelId();
     m_applyingCatalog = true;
     m_modelCombo->clear();
     QStringList ids;
@@ -574,8 +633,16 @@ void AgentSettingsPage::refreshModelCombo() {
                                   : QStringLiteral("%1 · %2").arg(entry.name, id);
         m_modelCombo->addItem(label, id);
     }
-    m_modelCombo->setCurrentText(previous);
+    const int index = target.isEmpty() ? -1 : m_modelCombo->findData(target);
+    m_modelCombo->setCurrentIndex(index);
     m_applyingCatalog = false;
+    // 列表里有当前模型（或还没选、列表非空）就用下拉；否则留在手填，保住已填的 id。
+    if (index >= 0 || (target.isEmpty() && m_modelCombo->count() > 0)) {
+        setManualModel(false);
+    } else {
+        m_modelEdit->setText(target);
+        setManualModel(true);
+    }
 }
 
 void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
@@ -583,7 +650,10 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
     const QString providerId = m_provider->currentData().toString();
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
-    if (entry.id.isEmpty()) return;
+    if (entry.id.isEmpty()) {
+        m_modelInfo->hide();
+        return;
+    }
     // 上下文与输出上限照目录填（这就是「顶满模型上限」那一条）；用户手改过的值不再被覆盖
     // 直到他换一个模型。
     if (entry.contextWindow > 0) m_contextWindow->setValue(entry.contextWindow);
@@ -592,35 +662,40 @@ void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
         // 换了不支持推理的模型：回到「不发送」，免得服务端拒请求。
         m_reasoningEffort->setCurrentIndex(0);
     }
-    m_modelNote->setText(
+    m_modelInfo->setText(
         entry.supportsReasoning
-            ? QCoreApplication::translate("AgentSettingsPage",
-                                          "上下文上限 %1 token；这个模型支持思考强度。")
+            ? QCoreApplication::translate("AgentSettingsPage", "上下文上限 %1 token，支持思考强度。")
                   .arg(entry.contextWindow)
             : QCoreApplication::translate("AgentSettingsPage", "上下文上限 %1 token。")
                   .arg(entry.contextWindow));
-    m_modelNote->setVisible(entry.contextWindow > 0);
+    m_modelInfo->setVisible(entry.contextWindow > 0);
 }
 
 void AgentSettingsPage::setAvailableModels(const QStringList &models) {
     m_availableModels = models;
     refreshModelCombo();
-    if (models.isEmpty()) {
-        setModelsNote(QCoreApplication::translate("AgentSettingsPage", "没有拉到模型列表，已用内置清单。"),
-                      false);
-    } else {
-        setModelsNote(QCoreApplication::translate("AgentSettingsPage", "已从服务端拉到 %1 个模型。")
-                          .arg(models.size()),
+    if (!models.isEmpty()) {
+        setModelsNote(QCoreApplication::translate("AgentSettingsPage", "已获取 %1 个模型。").arg(models.size()),
                       false);
     }
 }
 
+void AgentSettingsPage::setModelsError(const QString &reason) {
+    m_availableModels.clear();
+    refreshModelCombo();
+    QString text = QCoreApplication::translate("AgentSettingsPage", "未能获取模型列表。%1").arg(reason);
+    if (m_modelCombo->count() > 0) text += QCoreApplication::translate("AgentSettingsPage", "已显示内置清单。");
+    setModelsNote(text, true);
+}
+
 void AgentSettingsPage::setModelsNote(const QString &text, bool error) {
     m_modelNote->setText(text);
+    // 和 setStatus 一样：出错时去掉次级墨色角色，否则样式表盖过危险色，错误看着像普通说明。
     QPalette pal = palette();
-    pal.setColor(QPalette::WindowText,
-                 error ? Theme::dangerColor(palette()) : palette().color(QPalette::PlaceholderText));
+    if (error) pal.setColor(QPalette::WindowText, Theme::dangerColor(palette()));
     m_modelNote->setPalette(pal);
+    m_modelNote->setProperty(Theme::textRolePropertyName().toUtf8().constData(),
+                             error ? QVariant() : QVariant(Theme::secondaryTextRoleValue()));
     m_modelNote->setVisible(!text.isEmpty());
 }
 

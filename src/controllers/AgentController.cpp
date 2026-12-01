@@ -113,7 +113,6 @@ AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     draft.maxOutput = profile.maxOutput;
     draft.temperature = profile.temperature;
     draft.timeoutSec = profile.timeoutSec;
-    draft.deployment = profile.deployment;
     draft.providerId = profile.providerId;
     draft.reasoningEffort = profile.reasoningEffort;
     draft.authMode = profile.authMode;
@@ -123,7 +122,6 @@ AgentView::ProviderDraft viewProfile(const AgentProviderProfile &profile) {
     draft.reasoningEcho = profile.reasoningEcho;
     draft.sendTemperature = profile.sendTemperature;
     draft.sendToolChoice = profile.sendToolChoice;
-    draft.localHttpAllowed = profile.localHttpAllowed;
     return draft;
 }
 
@@ -137,7 +135,6 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.maxOutput = draft.maxOutput;
     profile.temperature = draft.temperature;
     profile.timeoutSec = draft.timeoutSec;
-    profile.deployment = draft.deployment;
     profile.providerId = draft.providerId;
     profile.reasoningEffort = draft.reasoningEffort;
     profile.authMode = draft.authMode;
@@ -147,7 +144,11 @@ AgentProviderProfile coreProfile(const AgentView::ProviderDraft &draft) {
     profile.reasoningEcho = draft.reasoningEcho;
     profile.sendTemperature = draft.sendTemperature;
     profile.sendToolChoice = draft.sendToolChoice;
-    profile.localHttpAllowed = draft.localHttpAllowed;
+    // 本机 / 云端不再由用户设：按接口地址的主机推断后写进配置，旧配置不用迁移。
+    bool loopback = false;
+    AgentProviderAdapters::validateBaseUrl(profile.baseUrl, &loopback);
+    profile.deployment = loopback ? QStringLiteral("local") : QStringLiteral("cloud");
+    profile.localHttpAllowed = loopback;
     return profile;
 }
 
@@ -2065,7 +2066,6 @@ void AgentController::onSettingsTest() {
     request.model = profile.model;
     request.apiKey = key;
     request.authMode = profile.authMode;
-    request.localHttpAllowed = profile.localHttpAllowed;
     request.timeoutSec = profile.timeoutSec;
     m_client->testConnection(request);
 }
@@ -2074,43 +2074,35 @@ void AgentController::onSettingsModelsRequested() {
     AgentSettingsPage *page = m_settingsPage;
     if (page == nullptr) return;
     const AgentView::ProviderDraft draft = page->profile();
-    QString key = page->apiKey();
-    if (key.isEmpty()) key = AgentSecretStore::read(m_profile.id).secret;
-    if (key.isEmpty() && draft.authMode != QLatin1String("none")) {
-        page->setModelsNote(QCoreApplication::translate(
-                                "AgentController", "先填 API Key（或保存过）才能拉模型列表。"),
-                            true);
+    if (draft.baseUrl.trimmed().isEmpty()) {
+        page->setModelsNote(QCoreApplication::translate("AgentController", "请先填写接口地址。"), true);
         return;
     }
-    if (draft.baseUrl.trimmed().isEmpty()) {
-        page->setModelsNote(QCoreApplication::translate("AgentController", "先填接口地址。"), true);
-        return;
+    // 没填也没存密钥时照样去拉（客户端不带认证头）：本机网关的 /models 多半不校验密钥，
+    // 需要密钥的服务会回 401，界面按错误写清。
+    QString key = page->apiKey();
+    if (key.isEmpty() && !page->clearKeyRequested()) {
+        key = AgentSecretStore::read(m_profile.id.isEmpty() ? QStringLiteral("default") : m_profile.id).secret;
     }
     const QString requestId = QStringLiteral("models-") +
                               QUuid::createUuid().toString(QUuid::WithoutBraces);
-    page->setModelsNote(QCoreApplication::translate("AgentController", "正在拉取模型列表…"), false);
-    connect(m_client, &AgentModelClient::modelsListed, page,
-            [page, requestId](const QString &id, bool ok, const QStringList &models,
-                              const QString &summary) {
-                if (id != requestId) return;
-                if (!ok) {
-                    // 拉不到不算错：回落到内置清单，界面写一句就够。
-                    page->setModelsNote(summary + QCoreApplication::translate(
-                                                      "AgentController", "（已用内置清单）"),
-                                        false);
-                    page->setAvailableModels({});
-                    return;
-                }
-                page->setAvailableModels(models);
-            },
-            Qt::SingleShotConnection);
+    page->setModelsNote(QCoreApplication::translate("AgentController", "正在获取模型列表…"), false);
+    // 自动拉取会连发：只认最新一次请求，旧请求的回包直接丢掉。
+    disconnect(m_modelsListConnection);
+    m_modelsListConnection = connect(
+        m_client, &AgentModelClient::modelsListed, page,
+        [this, page, requestId](const QString &id, bool ok, const QStringList &models, const QString &summary) {
+            if (id != requestId) return;
+            disconnect(m_modelsListConnection);
+            if (ok) page->setAvailableModels(models);
+            else page->setModelsError(summary);
+        });
     Agent::ModelRequest request;
     request.requestId = requestId;
     request.baseUrl = draft.baseUrl;
     request.apiKey = key;
     request.authMode = draft.authMode;
-    request.localHttpAllowed = draft.localHttpAllowed;
-    request.timeoutSec = draft.timeoutSec;
+    request.timeoutSec = qMin(draft.timeoutSec, 15);  // 列模型不用等满对话超时
     m_client->listModels(request);
 }
 

@@ -230,7 +230,6 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.reasoningEcho = m_config.profile.reasoningEcho;
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = m_config.profile.sendToolChoice;
-    request.localHttpAllowed = m_config.profile.localHttpAllowed;
     if (m_toolEngine != nullptr) request.tools = m_toolEngine->schemas();
     m_requestId = request.requestId;
     setState(State::Requesting);

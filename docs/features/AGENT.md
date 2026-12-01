@@ -52,7 +52,9 @@
 
 ### 5.1 Provider 与模型
 
-设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式；模型是一颗**可编辑下拉**，「拉取模型列表」走 `GET /models`（复用已有客户端，新增 `AgentModelClient::listModels()`），401/网络/该服务不支持时回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+
+本机 / 云端不由用户设置：主机是 127.0.0.1、localhost 或 ::1 即为本机服务，允许 http://；其他主机必须 https://（`AgentProviderAdapters::validateBaseUrl()`）。保存时控制器按地址推断写入配置的 `deployment` 与 `localHttpAllowed`，旧配置无需迁移。
 
 厂商目录只是界面侧的默认值，不参与策略判定：URL 仍过 `AgentProviderAdapters::validateBaseUrl()`，密钥仍只走 `AgentSecretStore`。订阅制/plan 类入口（OAuth）暂不支持。手调参数（上下文长度、单次最多输出、温度、等待超时、协议适配）收在设置页「高级」里，默认收起。
 

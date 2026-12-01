@@ -19,9 +19,9 @@
 
 namespace AgentProviderAdapters {
 
-/// https，或显式允许的 loopback http；拒绝 userinfo、片段、查询串。
-bool validateBaseUrl(const QString &baseUrl, bool localHttpAllowed, bool *isLoopback = nullptr,
-                     QString *problem = nullptr);
+/// https，或回环地址（127.0.0.1 / localhost / ::1）上的 http；拒绝 userinfo、片段、查询串。
+/// 本机 / 云端由主机名推断，不再由用户另设开关。
+bool validateBaseUrl(const QString &baseUrl, bool *isLoopback = nullptr, QString *problem = nullptr);
 bool validateProfile(const AgentProviderProfile &profile, QString *problem = nullptr);
 
 QString chatCompletionsUrl(const AgentProviderProfile &profile);

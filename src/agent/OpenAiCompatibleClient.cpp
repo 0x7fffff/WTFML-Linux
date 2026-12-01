@@ -105,7 +105,6 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
         AgentProviderProfile profile;
         profile.baseUrl = request.baseUrl;
         profile.model = request.model;
-        profile.localHttpAllowed = request.localHttpAllowed;
         profile.authMode = request.authMode;
         profile.stream = request.stream;
         profile.contextWindow = request.contextWindow;
@@ -120,8 +119,7 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
     }();
     QString problem;
     bool loopback = false;
-    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, request.localHttpAllowed,
-                                                &loopback, &problem) ||
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &loopback, &problem) ||
         (!connectionTest &&
          !AgentProviderAdapters::validateProfile(wireProfile, &problem))) {
         Agent::Error error;
@@ -192,21 +190,17 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
         AgentProviderProfile profile;
         profile.baseUrl = request.baseUrl;
         profile.model = request.model;
-        profile.localHttpAllowed = request.localHttpAllowed;
         profile.authMode = request.authMode;
         return profile;
     }();
     QString problem;
     bool loopback = false;
-    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, request.localHttpAllowed,
-                                               &loopback, &problem)) {
+    if (!AgentProviderAdapters::validateBaseUrl(request.baseUrl, &loopback, &problem)) {
         emit modelsListed(request.requestId, false, {}, problem);
         return;
     }
-    if (request.apiKey.isEmpty() && request.authMode != QLatin1String("none")) {
-        emit modelsListed(request.requestId, false, {}, tr("没有可用的 API Key，无法列出模型。"));
-        return;
-    }
+    // 没有密钥也照发（只是不带认证头）：不少本机网关的 /models 不校验密钥；
+    // 需要密钥的服务会回 401，下面按状态码写清原因。
     QNetworkRequest networkRequest{QUrl(AgentProviderAdapters::modelsUrl(validationProfile))};
     networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                                QNetworkRequest::ManualRedirectPolicy);
@@ -225,9 +219,14 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         reply->deleteLater();
         if (status < 200 || status >= 300) {
-            const QString summary = status == 0
-                                        ? classifyNetworkError(reply).message
-                                        : tr("列出模型失败（HTTP %1）。").arg(status);
+            QString summary;
+            if (status == 0) summary = classifyNetworkError(reply).message;
+            else if (status == 401) summary = tr("接口返回 401：密钥无效或未填写。");
+            else if (status == 403) summary = tr("接口返回 403：密钥无权访问。");
+            else if (status == 404) summary = tr("接口返回 404：该服务不提供模型列表。");
+            else if (status >= 300 && status < 400)
+                summary = tr("接口返回 %1：地址被重定向，请填写最终地址。").arg(status);
+            else summary = tr("接口返回 %1。").arg(status);
             emit modelsListed(id, false, {}, summary);
             return;
         }
@@ -239,10 +238,10 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
         }
         models.sort(Qt::CaseInsensitive);
         if (models.isEmpty()) {
-            emit modelsListed(id, false, {}, tr("服务端没有返回任何模型。"));
+            emit modelsListed(id, false, {}, tr("接口未返回任何模型。"));
             return;
         }
-        emit modelsListed(id, true, models, tr("已列出 %1 个模型。").arg(models.size()));
+        emit modelsListed(id, true, models, tr("已获取 %1 个模型。").arg(models.size()));
     });
 }
 

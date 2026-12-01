@@ -35,7 +35,9 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QDialog>
+#include <QComboBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QThread>
@@ -90,6 +92,8 @@ public:
     void testConnection(const Agent::ModelRequest &request) override {
         emit connectionTested(request.requestId, true, 200, QStringLiteral("连接成功（假）。"));
     }
+    // 列模型只记下请求，回包由用例手动发（好测「只认最新一次请求」）。
+    void listModels(const Agent::ModelRequest &request) override { listRequests.append(request); }
 
     int starts = 0;
     int toolRounds = 0;
@@ -97,6 +101,7 @@ public:
     bool toolCallNext = false;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
+    QList<Agent::ModelRequest> listRequests;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 3000) {
@@ -626,6 +631,62 @@ int MwAgentChecks(QApplication &app) {
             check(waitFor([&] { return window.findChild<AgentSettingsPage *>() != nullptr && overlay->pageOpen(); }),
                   "真窗口：覆盖层被别的页占着时点「API 设置」照样打开");
             check(otherGuard.isNull() || !otherGuard->isVisible(), "真窗口：占着的那页被静默收掉");
+
+            // #456 模型列表：本机地址没密钥也自动拉（防抖）；连发两次只认最新一次；失败按错误显示原因。
+            auto *settings = window.findChild<AgentSettingsPage *>();
+            auto *provider = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentProviderCombo")) : nullptr;
+            auto *baseUrl = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit")) : nullptr;
+            auto *modelCombo = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentModelCombo")) : nullptr;
+            auto *modelEdit = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentModelEdit")) : nullptr;
+            auto *note = settings != nullptr ? settings->findChild<QLabel *>(QStringLiteral("agentModelListNote")) : nullptr;
+            auto *refresh = settings != nullptr ? settings->findChild<QPushButton *>(QStringLiteral("agentRefreshModelsButton")) : nullptr;
+            check(provider != nullptr && baseUrl != nullptr && modelCombo != nullptr && modelEdit != nullptr &&
+                      note != nullptr && refresh != nullptr,
+                  "#456 设置页模型行控件齐全");
+            if (provider != nullptr && baseUrl != nullptr && modelCombo != nullptr && modelEdit != nullptr &&
+                note != nullptr && refresh != nullptr) {
+                provider->setCurrentIndex(provider->findData(QStringLiteral("custom")));
+                waitFor([] { return false; }, 800);  // 等掉换厂商排上的那次防抖
+                fake.listRequests.clear();
+                baseUrl->setText(QStringLiteral("http://127.0.0.1:3425/v1"));
+                check(fake.listRequests.isEmpty(), "#456 改地址后不立即发请求（防抖）");
+                check(waitFor([&] { return fake.listRequests.size() == 1; }, 2000) &&
+                          fake.listRequests.first().baseUrl == QStringLiteral("http://127.0.0.1:3425/v1"),
+                      "#456 本机地址停手后自动拉一次模型列表",
+                      QString::number(fake.listRequests.size()));
+                check(note->text().contains(QStringLiteral("正在获取")), "#456 拉取中有状态字", note->text());
+                refresh->click();
+                check(fake.listRequests.size() == 2, "#456 「重新获取」立即再拉一次");
+                if (fake.listRequests.size() == 2) {
+                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true, {QStringLiteral("stale-model")},
+                                           QString());
+                    QCoreApplication::processEvents();
+                    check(modelCombo->findData(QStringLiteral("stale-model")) < 0,
+                          "#456 旧请求的回包被丢掉");
+                    emit fake.modelsListed(fake.listRequests.at(1).requestId, true,
+                                           {QStringLiteral("group/ds"), QStringLiteral("gpt-test")}, QString());
+                    QCoreApplication::processEvents();
+                    check(modelCombo->count() == 2 && modelCombo->findData(QStringLiteral("group/ds")) >= 0 &&
+                              modelCombo->isVisibleTo(settings) && !modelEdit->isVisibleTo(settings),
+                          "#456 最新一次的列表填进下拉，下拉是主选择",
+                          QString::number(modelCombo->count()));
+                    check(note->text().contains(QStringLiteral("已获取 2 个模型")), "#456 写明拉到几个", note->text());
+                    modelCombo->setCurrentIndex(modelCombo->findData(QStringLiteral("group/ds")));
+                    check(settings->profile().model == QStringLiteral("group/ds"), "#456 选中项就是保存的模型 id");
+                }
+                refresh->click();
+                check(fake.listRequests.size() == 3, "#456 再拉一次");
+                if (fake.listRequests.size() == 3) {
+                    emit fake.modelsListed(fake.listRequests.at(2).requestId, false, {},
+                                           QStringLiteral("接口返回 401：密钥无效或未填写。"));
+                    QCoreApplication::processEvents();
+                    check(note->text().contains(QStringLiteral("未能获取模型列表")) &&
+                              note->text().contains(QStringLiteral("401")),
+                          "#456 失败时写明原因", note->text());
+                    check(modelEdit->isVisibleTo(settings) && modelEdit->text() == QStringLiteral("group/ds"),
+                          "#456 自定义厂商无内置清单：失败后退到手填，保住已选的 id", modelEdit->text());
+                }
+            }
             overlay->evict();
             QCoreApplication::processEvents();
         }
