@@ -38,17 +38,15 @@
 
 现行行为、工具上限与待人工验证清单见 [AGENT](features/AGENT.md)，安全边界见 [SECURITY_BOUNDARIES](features/SECURITY_BOUNDARIES.md)。Stage 5 已完成，交付与代码位置见 [AGENT_AUTONOMY](dev/AGENT_AUTONOMY.md)。
 
-改造按四批推进：可靠性 → 智能化 → 缓存与 Token → 提示词与回归集。可靠性那一批（版本来源与冲突、计划参数引用、受阻终止、工具结果配对、启停幂等、加载器安装记录）已完成，行为写在 [AGENT](features/AGENT.md) §9.4.1 / §9.4.8 / §8.0。剩下三批，每批测试全过再进下一批。
+改造按四批推进：可靠性 → 智能化 → 缓存与 Token → 提示词与回归集。可靠性那一批（版本来源与冲突、计划参数引用、受阻终止、工具结果配对、启停幂等、加载器安装记录）与智能化那一批的主体已完成，行为写在 [AGENT](features/AGENT.md) §8.0 / §9.2 / §9.4.1 / §9.4.2 / §9.4.8 与模组工具表。剩下缓存与 Token、提示词与回归集两批，每批测试全过再进下一批。
 
 ### 4.1 智能化
 
-- [ ] **R7 持久化的修复任务状态**。任务状态只活在会话正文与进程内存里，重启或说一句"继续"之后由模型的记忆决定下一步，于是反复跑 `crashSnapshot`、`instance.context`、`mods.analyzeCompatibility`。要做：`sessions/<id>.state.json` 存 `incidentId`、`stage`、`evidenceHash`、已完成/待办任务、`transactionId`、`workspaceId`；采集类工具的结果带内容指纹（日志大小＋修改时间、模组清单 sha1、实例配置 mtime），指纹没变就回"证据仍有效"的短结果。验收：同一任务连续多次"继续"不重复采集同一份证据。
-- [ ] **R8 项目 ID 规范化解析**。做 `mods.resolveProject`：先扫本地 jar 的 `fabric.mod.json` 拿 `modId`，再与 Modrinth 的 projectId / slug 对照；不按模组名字猜项目号，猜不出回 `not_found` 并给候选。验收：同名不同项目不误配。
-- [ ] **R9 兼容版本集求解**。现状停在 `AgentModGraph` 的"图＋三态判定"。要在图上做 CSP 回溯求解，输入 Minecraft 版本、加载器类型与版本、当前清单、目标模组、依赖/冲突/嵌套 `provides`、用户策略；目标函数按"少改 > 少禁用 > 不升游戏版本"排序；无解回结构化 `unsatisfiedConstraints`，LLM 不参与逐版本比较。验收：用真实的 `sodium` / `iris` / `betterblockentities` / `voxy` 冲突样本求解，每条约束都能复算。
-- [ ] **R10 版本查询的过滤、分页与排序**。`mods.listVersions` 缺 `versionType` 过滤、分页游标与候选排序，模型会用抬 `limit` 逼近"全部历史版本"。下载地址仍由 `installFix` 内部解析。
-- [ ] **R11 工具错误分类与自适应恢复**。统一错误码 `invalid_arguments`、`missing_required_context`、`unsupported_operation`、`network_error`、`not_found`、`permission_denied`、`integrity_failure`、`timeout`、`transaction_conflict`，每个码带 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`；硬错误封口与预算按码判。
-- [ ] **R12 诊断停止条件与分层验证**。"还能查什么"目前靠提示词自觉。要做：程序侧记录已采集的证据种类与指纹（与 R7 共用），对已有有效证据的采集类工具直接回"证据仍有效"；验证里程碑按故障类型给默认值（依赖冲突与 Mixin 到主菜单、世界崩溃进世界、资源包到资源加载完成、随机崩溃持续观察）。报告里区分"已修复并验证"与"已修复未验证"。
-- [ ] **R13 审批分档**。现在按风险等级一刀切。要按本地只读诊断、外部平台查询、工作区修改、真实 `versions/` 写入、共享 `libraries/` 写入五档分别定策略；`java.path`、`args.extraJvm`、`saves/`、`loader.*`、跨工作区写入不可批量放行。
+错误分类（R11）、处置状态与证据新鲜度（R7）、分层验证目标（R12）、审批分档（R13）、版本列表过滤分页（R10）、项目号解析（R8）、兼容版本集求解（R9）已完成，行为写在 [AGENT](features/AGENT.md) §8.0 / §9.2 / §9.4.2 / 模组工具表。
+
+- [ ] **R20 求解器的候选来源**。`mods.resolveCompatibleSet` 现在只吃"模型点名的目标 + 平台给的候选"，`depends` 里那些**没有装、也没被点名**的前置不会自动去查。下一步：求到缺前置时按 `modId → projectId`（走 `mods.resolveProject` 的哈希路子）自动补一轮候选，再重解；仍要受"最多 4 个项目 / 一次求解"的边界约束。
+- [ ] **R21 求解结果的落地**。方案现在是只读的：`changes[]` 里每一条要模型自己翻译成 `mods.installFix` / `mods.setEnabled` / `repair.begin` 的顺序动作。下一步是让计划能直接引用方案（`{"$from":"step:N.result.changes"}` 那类引用已支持按路径取值），并补一条"按方案执行"的回归用例。
+- [ ] **R22 诊断停止条件的证据侧**。现在能回答"这份证据还有效吗"，还做不到"这次工具调用会不会带来新信息"。下一步：按已经采到的证据种类与故障类型，对"再采一次同类"给出明确的信息增益提示（而不是只靠提示词里的人话）。
 
 ### 4.2 缓存与 Token
 

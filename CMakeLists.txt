@@ -228,6 +228,8 @@ set(HEADER_FILES
     src/agent/AgentLoaderTransaction.hpp
     src/agent/AgentPlanArguments.hpp
     src/agent/AgentModGraph.hpp
+    src/agent/AgentModSolve.hpp
+    src/agent/AgentRepairState.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
     src/agent/AgentInstanceLock.hpp
@@ -606,11 +608,15 @@ set(SOURCE_FILES
     src/agent/AgentLoaderTransaction.cpp
     src/agent/AgentPlanArguments.cpp
     src/agent/AgentModGraph.cpp
+    src/agent/AgentModSolve.cpp
+    src/agent/AgentRepairState.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
     src/agent/AgentToolRegistry.cpp
+    src/agent/AgentToolError.cpp
+    src/agent/AgentToolError.hpp
     src/agent/AgentApprovalPolicy.cpp
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
