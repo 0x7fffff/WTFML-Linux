@@ -1096,6 +1096,7 @@ void ConnectionsController::setup() {
         DownloadRate estimate;
         Tasks::TaskId task = Tasks::invalidTaskId();
         qint64 received = 0;
+        qint64 sampled = 0;
     };
     const auto rate = std::make_shared<LiveRate>();
     rate->clock.start();
@@ -1107,6 +1108,7 @@ void ConnectionsController::setup() {
         if (rate->task == id) return;
         rate->task = id;
         rate->received = 0;
+        rate->sampled = 0;
         rate->estimate.reset(rate->clock.elapsed());
     };
     connect(m_owner->m_versionManager->downloads(), &DownloadManager::transferBytes, this,
@@ -1119,13 +1121,16 @@ void ConnectionsController::setup() {
     connect(rateTimer, &QTimer::timeout, this, [this, rate, ownerTask, switchTask] {
         const auto id = ownerTask();
         switchTask(id);
-        if (!m_owner->m_versionManager->downloads()->isBusy()) {
+        const qint64 now = rate->clock.elapsed();
+        const qint64 delta = rate->received - rate->sampled;
+        rate->sampled = rate->received;
+        if (!m_owner->m_versionManager->downloads()->isBusy() || delta <= 0) {
+            // 没有实际传输时不要把上一次的估算继续挂在任务中心上。准备文件、
+            // 校验缓存、等待队列都会让 isBusy() 为真，但磁盘并没有在收字节。
             m_owner->m_activityCenter->setTransferSpeed(id, -1);
-            rate->received = 0;
-            rate->estimate.reset(rate->clock.elapsed());
+            rate->estimate.reset(now, rate->received);
             return;
         }
-        const qint64 now = rate->clock.elapsed();
         rate->estimate.sample(now, rate->received);
         m_owner->m_activityCenter->setTransferSpeed(id, rate->estimate.bytesPerSecond(now));
     });
