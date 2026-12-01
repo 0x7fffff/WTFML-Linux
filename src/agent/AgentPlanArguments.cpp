@@ -23,6 +23,24 @@ bool splitReference(const QString &reference, int *stepIndex, QString *path) {
     return true;
 }
 
+/// 拆出「第几步」与「结果里的字段路径」：`step:0.result.data.a.b` → {0, "a.b"}。
+/// 引用一律写成 `result.<data 里的路径>`，`data` 那一段可写可不写
+/// （`result.data.workspaceId` 与 `result.workspaceId` 等价）。
+/// 写法不对或没指到具体字段时返回 false。
+bool splitDataPath(const QString &reference, int *stepIndex, QString *fieldPath) {
+    int index = -1;
+    QString path;
+    if (!splitReference(reference, &index, &path)) return false;
+    if (!path.startsWith(QStringLiteral("result"))) return false;
+    path = path.mid(int(qstrlen("result")));
+    if (path.startsWith(QLatin1Char('.'))) path = path.mid(1);
+    if (path.startsWith(QStringLiteral("data."))) path = path.mid(int(qstrlen("data.")));
+    if (path == QStringLiteral("data") || path.isEmpty()) return false;
+    if (stepIndex != nullptr) *stepIndex = index;
+    if (fieldPath != nullptr) *fieldPath = path;
+    return true;
+}
+
 /// 把 `a.b[0].c` 这种路径按 `.` 与 `[]` 拆成一段段：`{"a"}、{"b","0"}、{"c"}`。
 QStringList tokensOf(const QString &path) {
     QStringList tokens;
@@ -60,15 +78,7 @@ int referencedStep(const QString &reference) {
 QJsonValue lookup(const QList<StepResult> &executed, const QString &reference) {
     int index = -1;
     QString path;
-    if (!splitReference(reference, &index, &path)) return QJsonValue(QJsonValue::Undefined);
-    // 引用一律写成 `result.<data 里的路径>`：`result` 之后就是那一步结果 data 里的字段。
-    // `data` 那一段可写可不写（`result.data.workspaceId` 与 `result.workspaceId` 等价）。
-    if (!path.startsWith(QStringLiteral("result"))) return QJsonValue(QJsonValue::Undefined);
-    path = path.mid(int(qstrlen("result")));
-    if (path.startsWith(QLatin1Char('.'))) path = path.mid(1);
-    if (path.startsWith(QStringLiteral("data."))) path = path.mid(int(qstrlen("data.")));
-    if (path == QStringLiteral("data")) return QJsonValue(QJsonValue::Undefined);
-    if (path.isEmpty()) return QJsonValue(QJsonValue::Undefined);
+    if (!splitDataPath(reference, &index, &path)) return QJsonValue(QJsonValue::Undefined);
 
     const StepResult *source = nullptr;
     for (const StepResult &result : executed) {
@@ -126,17 +136,20 @@ Resolved resolve(const QJsonObject &arguments, const QJsonObject &deferredArgume
             resolved.failedField = it.key();
             resolved.failedReference = reference;
             const int index = referencedStep(reference);
+            // 说的是被引用那一步结果里缺的字段，不是当前这一步的参数名。
+            QString field;
+            const bool pathOk = splitDataPath(reference, nullptr, &field);
             resolved.problem =
-                index < 0
+                !pathOk
                     ? QCoreApplication::translate("AgentPlanArguments",
-                                                  "参数 %1 的引用写法不对（%2），未执行这一步。")
+                                                  "参数 %1 的引用格式有误（%2），此步骤未执行。")
                           .arg(it.key(), reference)
                     : QCoreApplication::translate(
                           "AgentPlanArguments",
-                          "第 %1 步的结果里没有 %2（引用 %3），未执行这一步。"
-                          "请先确认那一步成功并带出了该字段，或改用已存在的值。")
+                          "第 %1 步的结果中缺少 %2（引用 %3），此步骤未执行。"
+                          "请确认该步骤已成功并返回此字段，或改用已有的值。")
                           .arg(index + 1)
-                          .arg(it.key(), reference);
+                          .arg(field, reference);
             return resolved;
         }
         resolved.arguments.insert(it.key(), value);
