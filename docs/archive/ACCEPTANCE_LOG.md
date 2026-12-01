@@ -403,3 +403,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-01｜任务中心不再在没有实际传输时显示下载速度｜静态产品构建通过；速度统计按每个采样间隔的接收字节判断，准备/校验/排队阶段隐藏速度｜之前的实现只看下载器 `isBusy()`，会把上一段估算继续挂着。
 
 2026-12-01｜加密会话的会话日志不再落用户消息、会话标题与工具参数原文（#215）｜`core-agent` 通过、`main-window-agent` 186/186 通过（新增 #215 端到端：加密会话发一条消息 + 一次工具调用后日志只有 `textHash`/`titleHash`/`argsHash`）、`window-chrome` 与 `network-diag` 通过；`main-window` 在本机超时，卡在 Java 99 安装前提示：本机扫 `Program Files` 的 Java 要 20.6 s，超过 `PromptAnswerer` 20 s 兜底，与本次改动无关｜审批行的 `reason` 仍是明文，它只由固定短语和代码侧常量拼成。
+2026-12-01｜修复 #216 主窗口测试在 Java 99 提示前停止应答｜`ci-integration -Modules window` 通过，`wtfml.main-window` 3605/3605，275.75 秒｜安装和整合包用例在操作返回前持续应答。服务端回退用例改用本地版本文件，消除镜像响应时序波动。
