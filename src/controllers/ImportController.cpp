@@ -391,7 +391,7 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
         QByteArray instanceCfg;
         if (!out->layout.instanceCfgEntry.isEmpty()) {
             QString cfgError;
-            // 读不到 instance.cfg **不算失败**：它只提供实例名，名字还有压缩包文件名兜底。
+            // 实例名和图标可选，缺少 instance.cfg 时仍可导入。
             ZipUtil::readEntry(out->sourceZip, out->layout.instanceCfgEntry, &instanceCfg,
                                &cfgError, tr("读取整合包的 instance.cfg"), 1024 * 1024);
         }
@@ -450,6 +450,8 @@ bool ImportController::prepareModpackPackage(const QString &zipPath, PreparedMod
                 mmcJson, instanceCfg, out->layout.gameDirPrefix,
                 QFileInfo(out->effectiveZip).completeBaseName());
         }
+        result.pack.instanceIconEntry =
+            ModpackImport::multiMCIconEntry(entries, out->layout.rootPrefix, instanceCfg);
     } else if (out->layout.format == ModpackImport::Format::GameFolder) {
         QByteArray versionJson;
         if (!out->layout.versionJsonEntry.isEmpty()) {

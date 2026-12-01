@@ -55,6 +55,17 @@ void runModpackImportTests(const QString &sandbox) {
                   standard.pack.loaderVersion == QStringLiteral("14.23.5.2860") &&
                   standard.pack.overridesDir == QStringLiteral("Pack/.minecraft"),
               "V0 普通 MultiMC Forge 包可以解析，组件顺序无关", standard.problem);
+        const QStringList prismLegacy{QStringLiteral("Pack/mmc-pack.json"),
+            QStringLiteral("Pack/instance.cfg"), QStringLiteral("Pack/Custom Icon.JPEG"),
+            QStringLiteral("Pack/minecraft/mods/example.jar")};
+        const auto prismLayout = detectArchiveLayout(prismLegacy);
+        check(prismLayout.format == Format::MultiMC && prismLayout.gameDirPrefix == "Pack/minecraft/" &&
+                  multiMCIconEntry(prismLegacy, prismLayout.rootPrefix, "iconKey=custom icon\n") ==
+                      QStringLiteral("Pack/Custom Icon.JPEG") &&
+                  multiMCIconEntry(prismLegacy, prismLayout.rootPrefix, "iconKey=Custom Icon.JPEG\n") ==
+                      QStringLiteral("Pack/Custom Icon.JPEG") &&
+                  multiMCIconEntry(prismLegacy, prismLayout.rootPrefix, "iconKey=../Custom Icon\n").isEmpty(),
+              "V0 Prism 旧版游戏目录和自定义图标可识别，路径形式的 iconKey 被忽略");
         for (const QByteArray &unsupported : {
                  QByteArray(R"({"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"me.eigenraven.lwjgl3ify.launchargs","cachedVersion":"2.1.16"}]})"),
                  QByteArray(R"({"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.minecraft","version":"1.21"}]})"),

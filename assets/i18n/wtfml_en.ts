@@ -10105,6 +10105,10 @@ Stop anyway?</translation>
     <context>
         <name>GlobalJavaSettings</name>
         <message>
+            <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
+            <translation>No usable Java runtime was found. Install Java or select the path to java.exe.</translation>
+        </message>
+        <message>
             <source>版本未知</source>
             <translation>unknown</translation>
         </message>
@@ -11226,6 +11230,54 @@ Instance folder: %1</translation>
     </context>
     <context>
         <name>InstallPageController</name>
+        <message>
+            <source>正在读取 Minecraft %1 的 Java 要求…</source>
+            <translation>Checking Java requirements for Minecraft %1…</translation>
+        </message>
+        <message>
+            <source>无法读取 Java 要求</source>
+            <translation>Could Not Check Java Requirements</translation>
+        </message>
+        <message>
+            <source>未能获取 Minecraft %1 的版本信息。请检查网络后重试。</source>
+            <translation>Could not get version details for Minecraft %1. Check your connection and try again.</translation>
+        </message>
+        <message>
+            <source>正在检测 Java %1…</source>
+            <translation>Looking for Java %1…</translation>
+        </message>
+        <message>
+            <source>安装需要 Java</source>
+            <translation>Java Required for Installation</translation>
+        </message>
+        <message>
+            <source>%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。</source>
+            <translation>The %1 installer requires Java %2. Download a runtime or select an existing one to continue.</translation>
+        </message>
+        <message>
+            <source>下载 Java 并继续</source>
+            <translation>Download Java and Continue</translation>
+        </message>
+        <message>
+            <source>选择 java.exe…</source>
+            <translation>Select java.exe…</translation>
+        </message>
+        <message>
+            <source>正在下载 Java %1 运行时…</source>
+            <translation>Downloading the Java %1 runtime…</translation>
+        </message>
+        <message>
+            <source>选择 java.exe</source>
+            <translation>Select java.exe</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
+            <translation>Java Executable (java.exe);;All Files (*)</translation>
+        </message>
+        <message>
+            <source>所选文件无法用作 Java %1 安装环境。</source>
+            <translation>The selected file could not be used as a Java %1 runtime.</translation>
+        </message>
         <message>
             <source>%1（%2）</source>
             <translation>%1 (%2)</translation>
@@ -15794,6 +15846,50 @@ Launch canceled to prevent credential mismatch. Launch the game again.</translat
 %3
 
 Set the path manually in Instance settings before launching.</translation>
+        </message>
+        <message>
+            <source>整合包内存分配偏低</source>
+            <translation>Low memory allocation for this modpack</translation>
+        </message>
+        <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。</source>
+            <translation>The modpack recommends a heap of %1 MiB. About %2 MiB of system memory is currently available.</translation>
+        </message>
+        <message>
+            <source>低内存启动</source>
+            <translation>Launch with Less Memory</translation>
+        </message>
+        <message>
+            <source>低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。</source>
+            <translation>The lower memory option allocates %1 MiB. The modpack may fail to load or run unstably.</translation>
+        </message>
+        <message>
+            <source>按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。</source>
+            <translation>Launching with the recommended allocation may leave the system short of memory. Close other apps to free memory.</translation>
+        </message>
+        <message>
+            <source>推荐内存启动</source>
+            <translation>Launch with Recommended Memory</translation>
+        </message>
+        <message>
+            <source>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</source>
+            <translation>This launch is set to use up to %1 MB of memory. The modpack recommends at least %2 MB.</translation>
+        </message>
+        <message>
+            <source>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</source>
+            <translation>You can use the recommended amount for this launch. For a lasting change, go to Instance Settings → Launch.</translation>
+        </message>
+        <message>
+            <source>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</source>
+            <translation>Close other programs to free memory, or adjust the allocation in Instance Settings → Launch.</translation>
+        </message>
+        <message>
+            <source>使用 %1 MB 启动</source>
+            <translation>Launch with %1 MB</translation>
+        </message>
+        <message>
+            <source>打开启动设置</source>
+            <translation>Open Launch Settings</translation>
         </message>
         <message>
             <source>本次启动最多分配 %1 MB 堆内存，系统当前可用约 %2 MB。</source>

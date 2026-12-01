@@ -9964,6 +9964,10 @@
     <context>
         <name>GlobalJavaSettings</name>
         <message>
+            <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
+            <translation>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</translation>
+        </message>
+        <message>
             <source>版本未知</source>
             <translation type="unfinished"></translation>
         </message>
@@ -11034,6 +11038,54 @@ Minecraft：%2%3
     </context>
     <context>
         <name>InstallPageController</name>
+        <message>
+            <source>正在读取 Minecraft %1 的 Java 要求…</source>
+            <translation>正在读取 Minecraft %1 的 Java 要求…</translation>
+        </message>
+        <message>
+            <source>无法读取 Java 要求</source>
+            <translation>无法读取 Java 要求</translation>
+        </message>
+        <message>
+            <source>未能获取 Minecraft %1 的版本信息。请检查网络后重试。</source>
+            <translation>未能获取 Minecraft %1 的版本信息。请检查网络后重试。</translation>
+        </message>
+        <message>
+            <source>正在检测 Java %1…</source>
+            <translation>正在检测 Java %1…</translation>
+        </message>
+        <message>
+            <source>安装需要 Java</source>
+            <translation>安装需要 Java</translation>
+        </message>
+        <message>
+            <source>%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。</source>
+            <translation>%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。</translation>
+        </message>
+        <message>
+            <source>下载 Java 并继续</source>
+            <translation>下载 Java 并继续</translation>
+        </message>
+        <message>
+            <source>选择 java.exe…</source>
+            <translation>选择 java.exe…</translation>
+        </message>
+        <message>
+            <source>正在下载 Java %1 运行时…</source>
+            <translation>正在下载 Java %1 运行时…</translation>
+        </message>
+        <message>
+            <source>选择 java.exe</source>
+            <translation>选择 java.exe</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
+            <translation>Java 可执行文件 (java.exe);;所有文件 (*)</translation>
+        </message>
+        <message>
+            <source>所选文件无法用作 Java %1 安装环境。</source>
+            <translation>所选文件无法用作 Java %1 安装环境。</translation>
+        </message>
         <message>
             <source>%1（%2）</source>
             <translation type="unfinished"></translation>
@@ -15474,6 +15526,50 @@ Minecraft %2 / %3 %4</source>
 
 请在「实例设置」中手动指定路径，再启动游戏。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包内存分配偏低</source>
+            <translation>整合包内存分配偏低</translation>
+        </message>
+        <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。</source>
+            <translation>整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。</translation>
+        </message>
+        <message>
+            <source>低内存启动</source>
+            <translation>低内存启动</translation>
+        </message>
+        <message>
+            <source>低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。</source>
+            <translation>低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。</translation>
+        </message>
+        <message>
+            <source>按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。</source>
+            <translation>按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。</translation>
+        </message>
+        <message>
+            <source>推荐内存启动</source>
+            <translation>推荐内存启动</translation>
+        </message>
+        <message>
+            <source>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</source>
+            <translation>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</translation>
+        </message>
+        <message>
+            <source>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</source>
+            <translation>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</translation>
+        </message>
+        <message>
+            <source>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</source>
+            <translation>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</translation>
+        </message>
+        <message>
+            <source>使用 %1 MB 启动</source>
+            <translation>使用 %1 MB 启动</translation>
+        </message>
+        <message>
+            <source>打开启动设置</source>
+            <translation>打开启动设置</translation>
         </message>
         <message>
             <source>本次启动最多分配 %1 MB 堆内存，系统当前可用约 %2 MB。</source>
