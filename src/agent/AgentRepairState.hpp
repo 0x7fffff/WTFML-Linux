@@ -17,7 +17,6 @@
  * 用**内容指纹**判：实例目录里模组清单（文件名 + 大小 + 修改时间）、版本 json、`logs/latest.log`
  * 的大小与修改时间、`crash-reports/` 里最近几份。指纹没变 = 磁盘上是同一份现场，旧证据仍然成立；
  * 变一次就只重采受影响的那几项（指纹是整实例的一份，宁可多采一次，不拿过期证据下结论）。
- * 指纹按参与计算的目录修改时间缓存一层（#221 第 15 项），见 `fingerprintOfInstance()`。
  *
  * 【不存什么】
  *
@@ -33,7 +32,6 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
-#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -131,11 +129,9 @@ State withoutEvidenceSummaries(const State &state);
 
 /// 实例现场的内容指纹。@p versionDir 是 `versions/<id>`，@p jsonPath 是那份版本 json。
 /// 读不动任何一项时返回空串（空 = 没有指纹，调用方按"不确定"处理，不当成"没变"）。
-/// 同一份现场重复调用时按参与计算的目录修改时间复用上一次的指纹，不再扫一遍 `mods/`、`config/`。
+/// 每次都现扫一遍 `mods/`、`config/`、`crash-reports/` 与两份文件，不缓存：实测中位数不到 10 ms，
+/// 不值得用一层会漏改动的缓存去换（#221 第 15 项）。
 QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath);
-
-/// 丢掉指纹缓存（测试用：同一个临时实例目录删了重建，路径不变但内容全换了）。
-void clearFingerprintCache();
 
 /// 哪些工具算"采集类"：已经有有效证据时，它们直接回"证据仍有效"而不是重跑。
 bool isCollectTool(const QString &internalName);

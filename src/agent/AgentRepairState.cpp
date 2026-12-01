@@ -271,67 +271,16 @@ State withoutEvidenceSummaries(const State &state) {
     return copy;
 }
 
-namespace {
-
-/// 参与指纹计算的那几处现场：文件取大小 + 修改时间，目录只取修改时间（增删改名都会动它）。
-QString stampOf(const QString &versionDir, const QString &jsonPath) {
-    const auto fileStamp = [](const QString &path) {
-        const QFileInfo info(path);
-        return info.exists() ? QStringLiteral("%1|%2").arg(info.size()).arg(
-                                   info.lastModified().toMSecsSinceEpoch())
-                             : QStringLiteral("missing");
-    };
-    const QDir dir(versionDir);
-    const auto dirStamp = [](const QString &path) {
-        const QFileInfo info(path);
-        return info.exists() ? QString::number(info.lastModified().toMSecsSinceEpoch())
-                             : QStringLiteral("missing");
-    };
-    return QStringLiteral("%1/%2/%3/%4/%5/%6")
-        .arg(fileStamp(jsonPath), fileStamp(dir.filePath(QStringLiteral("logs/latest.log"))),
-             dirStamp(versionDir), dirStamp(dir.filePath(QStringLiteral("mods"))),
-             dirStamp(dir.filePath(QStringLiteral("crash-reports"))),
-             dirStamp(dir.filePath(QStringLiteral("config"))));
-}
-
-/// `versions/<id>` → 上一次的（现场戳, 指纹）。只在 GUI 线程上调用（采集工具都是同步派发的）。
-QHash<QString, QPair<QString, QString>> &fingerprintCache() {
-    static QHash<QString, QPair<QString, QString>> cache;
-    return cache;
-}
-
-QString cachedFingerprint(const QString &versionDir, const QString &stamp) {
-    const auto it = fingerprintCache().constFind(versionDir);
-    if (it == fingerprintCache().constEnd()) return QString();
-    return it->first == stamp ? it->second : QString();
-}
-
-void rememberFingerprint(const QString &versionDir, const QString &stamp,
-                         const QString &fingerprint) {
-    if (fingerprint.isEmpty()) return;  // 算不出来不缓存：下一次照样重算
-    if (fingerprintCache().size() > 16) fingerprintCache().clear();  // 换过很多实例也别一直涨
-    fingerprintCache().insert(versionDir, {stamp, fingerprint});
-}
-
-}  // namespace
-
-void clearFingerprintCache() { fingerprintCache().clear(); }
-
 QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath) {
     if (versionDir.isEmpty()) return QString();
     QDir dir(versionDir);
     if (!dir.exists()) return QString();
 
-    // 场景指纹是老样子，但先看一眼现场戳：目录修改时间没变就直接用上次算出来的结果。
-    // 采集工具每轮都会问一次指纹，模组多了这一扫就是几百上千次 stat。
-    // 缓存键包含真正参与计算的那几级目录（`mods/`、`crash-reports/`、`config/`）与两份文件
-    // （版本 json、`logs/latest.log`）的大小与修改时间：子目录里文件的增删改名不一定会动父目录
-    // 的修改时间，所以这里逐级都算进来。限制：原地覆盖同名文件而不动目录、不动文件时间戳时
-    // 这一层看不出来（安装模组走的是新建/改名，不会落进这个口子）。
-    const QString stamp = stampOf(versionDir, jsonPath);
-    if (const QString cached = cachedFingerprint(versionDir, stamp); !cached.isEmpty()) {
-        return cached;
-    }
+    // 每次都现扫一遍：300 个模组 + 600 个配置文件的实例实测中位数 6–10 ms（2026-12-01，见
+    // docs/dev/PERFORMANCE.md「智能体现场指纹」）。之前按目录修改时间缓存过一层，两个缺陷都成立：
+    // Windows 时间戳按系统时钟刻度（约 15.6 ms）更新，同一刻度里写两个文件不改变目录时间，
+    // 缓存就漏掉了后写的那个；原地改写已有文件（记事本、VS Code 保存、模组 jar 覆盖）也不改
+    // 目录时间，漏得更彻底。用一层会漏改动的缓存换这几个毫秒，不值得。
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
 
@@ -385,9 +334,7 @@ QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath
         feed(&hash, QStringLiteral("%1|%2").arg(file.fileName()).arg(file.lastModified().toMSecsSinceEpoch()));
     }
 
-    const QString fingerprint = QString::fromLatin1(hash.result().toHex());
-    rememberFingerprint(versionDir, stamp, fingerprint);
-    return fingerprint;
+    return QString::fromLatin1(hash.result().toHex());
 }
 
 bool isCollectTool(const QString &internalName) {

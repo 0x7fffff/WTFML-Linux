@@ -325,7 +325,7 @@ void runAgentIntelligenceTests() {
               "R12：只有采集类工具能被\"证据仍有效\"复用");
     }
 
-    // ---------------------------------------------------------------- #221 第 15 项：指纹按目录修改时间缓存
+    // ---------------------------------------------------------------- #221 第 15 项：config/ 里的增删也要算进指纹
     {
         QTemporaryDir sandbox;
         QDir root(sandbox.path());
@@ -336,35 +336,48 @@ void runAgentIntelligenceTests() {
                   writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\"}")) &&
                   writeAll(versionDir + QStringLiteral("/mods/a.jar"), QByteArrayLiteral("aaa")),
               "第 15 项夹具：造一个实例目录");
-        AgentRepairState::clearFingerprintCache();
 
         const QString first = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
         check(!first.isEmpty(), "第 15 项：算得出指纹", first.left(16));
         check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) == first,
-              "第 15 项：现场没动时复用缓存，结果一致");
+              "第 15 项：现场没动时结果一致");
 
-        // 往 mods/ 里加一个文件：目录修改时间变了，缓存必须失效，指纹要跟着变。
-        check(writeAll(versionDir + QStringLiteral("/mods/b.jar"), QByteArrayLiteral("bbb")),
-              "第 15 项夹具：加一个模组");
-        const QString afterAdd = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
-        check(afterAdd != first, "第 15 项：mods/ 增删改了，缓存失效、指纹跟着变");
-
-        // 改版本 json（大小也变）：这一项自己带大小与修改时间，不靠目录时间。
-        check(writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\",\"inheritsFrom\":\"fabric\"}")),
-              "第 15 项夹具：改版本 json");
-        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != afterAdd,
-              "第 15 项：版本 json 变了，缓存失效");
-
-        // 子目录里加文件：config/ 自己的修改时间变了，缓存要失效（父目录的时间不一定会动）。
-        const QString beforeConfig = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        // 子目录里加文件：父目录的时间不一定会动，`config/` 自己那一级要算进来。
         check(writeAll(versionDir + QStringLiteral("/config/x.toml"), QByteArrayLiteral("a=1")),
               "第 15 项夹具：往 config/ 里加文件");
-        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != beforeConfig,
-              "第 15 项：config/ 自己的修改时间也算进缓存键");
-
-        AgentRepairState::clearFingerprintCache();
         check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != first,
-              "第 15 项：清缓存后照旧算得出来");
+              "第 15 项：config/ 里加了一个文件，指纹跟着变");
+    }
+
+    // ---------------------------------------------------------------- #221 第 15 项回归：原地改写配置
+    {
+        // 记事本、VS Code 保存已有文件都是原地写：目录里的条目没增没删，`config/` 的修改时间不变。
+        // 只拿目录时间当判据就会漏掉这种改动，用户改完配置再诊断，智能体仍拿旧证据。
+        QTemporaryDir sandbox;
+        QDir root(sandbox.path());
+        const QString versionDir = root.filePath(QStringLiteral("version"));
+        const QString jsonPath = versionDir + QStringLiteral("/inst.json");
+        const QString configPath = versionDir + QStringLiteral("/config/options.txt");
+        check(QDir().mkpath(versionDir + QStringLiteral("/config")) &&
+                  writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\"}")) &&
+                  writeAll(configPath, QByteArrayLiteral("fov:70\n")),
+              "第 15 项回归夹具：造一个带配置文件的实例");
+
+        const QString before = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(!before.isEmpty(), "第 15 项回归：先算出一份指纹", before.left(16));
+
+        // 同名覆盖写（不新建、不删除条目），再把修改时间改晚，模拟编辑器保存。
+        check(writeAll(configPath, QByteArrayLiteral("fov:110\n")),
+              "第 15 项回归夹具：原地改写已有配置文件");
+        QFile touched(configPath);
+        const QDateTime later = QDateTime::currentDateTime().addSecs(3);
+        check(touched.open(QIODevice::ReadWrite) &&
+                  touched.setFileTime(later, QFileDevice::FileModificationTime),
+              "第 15 项回归夹具：把配置文件的修改时间改晚");
+        touched.close();
+
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != before,
+              "第 15 项回归：原地改写 config/ 里已有文件、不增删条目，指纹也要变");
     }
 
     // ---------------------------------------------------------------- R12 验证里程碑
