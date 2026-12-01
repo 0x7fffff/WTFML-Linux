@@ -12,6 +12,7 @@
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
+#include "agent/AgentRepairState.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -233,6 +234,14 @@ private:
     void stopMcpServers();
     /// 把当前模式的系统提示与工具闸同步给 Loop（切模式、换会话、发消息前都走它）。
     void applySkillToLoop();
+    /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
+    QString instanceFingerprint() const;
+    /// 切会话时读回上一次的处置状态。
+    void loadRepairState();
+    /// 上一次处置还有进度（没收尾、并且已经采过证据）。
+    bool resumeHasProgress() const;
+    /// 把那一次的进度压成一段"本机记录"，随用户消息带给模型。
+    QString resumeBriefing() const;
     void refreshSkillUi();
     /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
     void refreshExecutionUi();
@@ -261,6 +270,10 @@ private:
     AgentCompositeToolEngine *m_compositeEngine = nullptr;
     /// 模型与工具之间那一层（状态机/校验/预算/去重/事务与证据）；Loop 直接接它。
     AgentExecutionController *m_execution = nullptr;
+    /// 本次处置的持久化状态（R7/R12）：跨回合、跨重启都活着。
+    AgentRepairState::Store m_repairState;
+    /// 启动时读到的上一次状态：`onSend` 里判断"这是继续还是新的一次处置"。
+    AgentRepairState::State m_pendingResume;
     McpTrustStore m_mcpStore;
     McpManager *m_mcpManager = nullptr;
     AgentMcpToolEngine *m_mcpTools = nullptr;

@@ -1,0 +1,518 @@
+/**
+ * @file AgentIntelligenceTests.cpp
+ * @brief 智能化一批：错误分类、处置状态落盘与证据新鲜度、验证里程碑、审批分档、
+ *        版本列表过滤分页、项目号解析的本地部分、兼容版本集求解。
+ *
+ * 断言看结果（返回值、落盘文件、约束是否真的满足），不看提示词。
+ */
+
+#include "Support.hpp"
+
+#include "agent/AgentApprovalPolicy.hpp"
+#include "agent/AgentModSolve.hpp"
+#include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentPaths.hpp"
+#include "agent/AgentRepairState.hpp"
+#include "agent/AgentSkill.hpp"
+#include "agent/AgentTool.hpp"
+#include "agent/AgentToolError.hpp"
+#include "agent/AgentWorkflow.hpp"
+#include "util/AppPaths.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStringList>
+#include <QTemporaryDir>
+
+namespace {
+
+AgentToolResult failedResult(Agent::ErrorKind kind, const QString &message,
+                            const QJsonObject &data = QJsonObject()) {
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Error;
+    result.summary = message;
+    result.error.kind = kind;
+    result.error.message = message;
+    result.data = data;
+    return result;
+}
+
+bool writeAll(const QString &path, const QByteArray &bytes) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    return file.write(bytes) == bytes.size();
+}
+
+AgentModSolve::Candidate candidate(const QString &modId, const QString &version,
+                                   const QString &gameVersion = QStringLiteral("26.2")) {
+    AgentModSolve::Candidate value;
+    value.projectId = QStringLiteral("proj-") + modId;
+    value.modId = modId;
+    value.versionId = modId + QLatin1Char('-') + version;
+    value.versionNumber = version;
+    value.gameVersions = {gameVersion};
+    value.loaders = {QStringLiteral("fabric")};
+    return value;
+}
+
+AgentModSolve::Installed installed(const QString &modId, const QString &version,
+                                   const QStringList &provides = QStringList()) {
+    AgentModSolve::Installed value;
+    value.modId = modId;
+    value.fileName = modId + QStringLiteral(".jar");
+    value.version = version;
+    value.enabled = true;
+    value.provides = provides;
+    return value;
+}
+
+}  // namespace
+
+void runAgentIntelligenceTests() {
+    // ---------------------------------------------------------------- R11 错误分类
+    {
+        // 参数错：改完能再来，但不是"到此为止"，也不是"可以原样重试"。
+        const AgentToolResult invalid = failedResult(
+            Agent::ErrorKind::ToolError, QStringLiteral("参数无效"),
+            QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("invalid_arguments")}});
+        const AgentToolError::Info info = AgentToolError::describe(invalid);
+        check(info.code == AgentToolError::Code::InvalidArguments && !info.retryable &&
+                  !info.terminal,
+              "R11：参数错 = 不可原样重试、但不终止", info.key);
+
+        // 不支持的：到此为止 —— 同一调用不再执行第二次。
+        const AgentToolResult unsupported = failedResult(
+            Agent::ErrorKind::ToolError, QStringLiteral("本模式不支持"),
+            QJsonObject{{QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}});
+        check(AgentToolError::isTerminal(unsupported),
+              "R11：unsupported_operation 是终止错误");
+        // 网络错：允许重试，且有次数上限。
+        const AgentToolResult network = failedResult(Agent::ErrorKind::Network,
+                                                     QStringLiteral("断网"));
+        const AgentToolError::Info networkInfo = AgentToolError::describe(network);
+        check(networkInfo.code == AgentToolError::Code::NetworkError && networkInfo.retryable &&
+                  networkInfo.maxRetries > 0 && !networkInfo.terminal,
+              "R11：网络错可重试且有上限", QString::number(networkInfo.maxRetries));
+
+        // 缺上下文要补证据；权限错要授权；事务冲突要收尾。
+        check(AgentToolError::infoFor(AgentToolError::Code::MissingRequiredContext).needsEvidence,
+              "R11：缺上下文要求先补证据");
+        check(AgentToolError::infoFor(AgentToolError::Code::PermissionDenied).needsApproval,
+              "R11：权限错要求授权");
+        check(AgentToolError::infoFor(AgentToolError::Code::TransactionConflict).terminal,
+              "R11：事务冲突终止（先收尾再谈）");
+        // 每个码都有稳定 key 且可反查（落盘要靠它）。
+        bool keysRoundTrip = true;
+        for (const AgentToolError::Code code :
+             {AgentToolError::Code::InvalidArguments,
+              AgentToolError::Code::MissingRequiredContext,
+              AgentToolError::Code::UnsupportedOperation,
+              AgentToolError::Code::NetworkError, AgentToolError::Code::NotFound,
+              AgentToolError::Code::PermissionDenied, AgentToolError::Code::IntegrityFailure,
+              AgentToolError::Code::Timeout, AgentToolError::Code::TransactionConflict}) {
+            const AgentToolError::Info one = AgentToolError::infoFor(code);
+            if (one.key.isEmpty() || AgentToolError::codeFromKey(one.key) != code) {
+                keysRoundTrip = false;
+            }
+        }
+        check(keysRoundTrip, "R11：错误码的 key 可往返");
+
+        // annotate 把分类挂到结果上，且幂等。
+        AgentToolResult annotated = failedResult(Agent::ErrorKind::Network, QStringLiteral("断网"));
+        AgentToolError::annotate(&annotated);
+        check(annotated.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("network_error") &&
+                  annotated.data.value(QStringLiteral("retryable")).toBool(),
+              "R11：annotate 把分类字段挂进结果");
+        AgentToolError::annotate(&annotated);
+        check(annotated.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("network_error"),
+              "R11：annotate 幂等");
+        // 成功的调用不该被加错误字段。
+        AgentToolResult okResult;
+        okResult.status = AgentToolResult::Status::Ok;
+        AgentToolError::annotate(&okResult);
+        check(!okResult.data.contains(QStringLiteral("errorCode")),
+              "R11：成功结果不加错误字段");
+    }
+
+    // ---------------------------------------------------------------- R7 状态落盘
+    {
+        QTemporaryDir sandbox;
+        check(sandbox.isValid(), "R7 夹具：临时目录");
+        AgentRepairState::Store store(sandbox.path());
+        const QString sessionId = QStringLiteral("session-1");
+
+        // 没有状态文件不是错误：第一次处置本来就没有。
+        AgentRepairState::State empty;
+        QString problem;
+        check(!store.load(sessionId, &empty, &problem) && !empty.isValid() && problem.isEmpty(),
+              "R7：没有状态文件时返回空状态，不算错误");
+
+        AgentRepairState::State state = AgentRepairState::fresh(sessionId,
+                                                               QStringLiteral("hyperlands"),
+                                                               QStringLiteral("crash-rescue"));
+        check(state.incidentId.startsWith(QStringLiteral("incident-")) &&
+                  state.stage == QStringLiteral("collecting"),
+              "R7：新处置有 incidentId 与初始阶段", state.incidentId);
+
+        AgentRepairState::Evidence evidence;
+        evidence.key = QStringLiteral("diagnostics.crashSnapshot\n{}");
+        evidence.tool = QStringLiteral("diagnostics.crashSnapshot");
+        evidence.fingerprint = QStringLiteral("fp-1");
+        evidence.summary = QStringLiteral("崩溃在 mod_initialization");
+        evidence.evidenceIds = {QStringLiteral("E1")};
+        state.evidence.insert(evidence.key, evidence);
+        state.stage = QStringLiteral("diagnosing");
+        state.transactionId = QStringLiteral("tx-1");
+        state.workspaceId = QStringLiteral("ws-1");
+        state.completedTasks = {QStringLiteral("采到崩溃快照")};
+        QJsonObject diagnosis;
+        diagnosis.insert(QStringLiteral("signature"), QStringLiteral("crash:x|phase:mod_initialization"));
+        state.diagnosis = diagnosis;
+
+        check(store.save(sessionId, state, &problem), "R7：状态能落盘", problem);
+        check(QFileInfo::exists(store.pathFor(sessionId)), "R7：落盘路径是 sessions/<id>.state.json");
+
+        AgentRepairState::State loaded;
+        check(store.load(sessionId, &loaded, &problem) && loaded.isValid(),
+              "R7：能读回来", problem);
+        check(loaded.stage == QStringLiteral("diagnosing") &&
+                  loaded.transactionId == QStringLiteral("tx-1") &&
+                  loaded.workspaceId == QStringLiteral("ws-1") &&
+                  loaded.evidence.contains(evidence.key),
+              "R7：阶段、事务、工作区、证据都保住了");
+        check(loaded.evidence.value(evidence.key).fingerprint == QStringLiteral("fp-1"),
+              "R7：证据带着采集时的指纹");
+
+        // 重置换新的一次处置，但保留实例归属。
+        AgentRepairState::State reset;
+        check(store.reset(sessionId, &reset, &problem) && reset.isValid() &&
+                  reset.incidentId != state.incidentId &&
+                  reset.instanceId == state.instanceId && reset.evidence.isEmpty(),
+              "R7：reset 换 incidentId、清证据、留实例归属");
+
+        // 非法会话 id 不写盘（它同时是文件名）。
+        check(store.pathFor(QStringLiteral("../escape")).isEmpty(),
+              "R7：非法会话 id 不给路径");
+        check(!store.save(QStringLiteral("../escape"), state, &problem),
+              "R7：非法会话 id 拒绝写盘");
+    }
+
+    // ---------------------------------------------------------------- R7/R12 现场指纹
+    {
+        QTemporaryDir sandbox;
+        QDir root(sandbox.path());
+        const QString versionDir = root.filePath(QStringLiteral("version"));
+        const QString jsonPath = versionDir + QStringLiteral("/inst.json");
+        check(QDir().mkpath(versionDir + QStringLiteral("/mods")) &&
+                  writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\"}")) &&
+                  writeAll(versionDir + QStringLiteral("/mods/a.jar"), QByteArrayLiteral("aaa")),
+              "R7 指纹夹具：造一个实例目录");
+
+        const QString first = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(!first.isEmpty(), "R7 指纹：算得出来", first.left(16));
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) == first,
+              "R7 指纹：什么都没改时一致（这就是\"证据仍有效\"的判据）");
+
+        // 加一个模组 = 现场变了。
+        check(writeAll(versionDir + QStringLiteral("/mods/b.jar"), QByteArrayLiteral("bbb")),
+              "R7 指纹夹具：再加一个模组");
+        const QString afterMod = AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+        check(afterMod != first && !afterMod.isEmpty(),
+              "R7 指纹：模组清单变了指纹就变");
+
+        // 改版本 json（换加载器）也算变了。
+        check(writeAll(jsonPath, QByteArrayLiteral("{\"id\":\"inst\",\"inheritsFrom\":\"fabric\"}")),
+              "R7 指纹夹具：改版本 json");
+        check(AgentRepairState::fingerprintOfInstance(versionDir, jsonPath) != afterMod,
+              "R7 指纹：版本 json 变了指纹就变");
+
+        // 目录不存在时返回空（空 = 不确定，不当成"没变"）。
+        check(AgentRepairState::fingerprintOfInstance(root.filePath(QStringLiteral("nope")),
+                                                      jsonPath)
+                      .isEmpty(),
+              "R7 指纹：目录不在时返回空，不冒充\"没变\"");
+
+        check(AgentRepairState::isCollectTool(QStringLiteral("diagnostics.crashSnapshot")) &&
+                  AgentRepairState::isCollectTool(QStringLiteral("mods.analyzeCompatibility")) &&
+                  !AgentRepairState::isCollectTool(QStringLiteral("mods.setEnabled")),
+              "R12：只有采集类工具能被\"证据仍有效\"复用");
+    }
+
+    // ---------------------------------------------------------------- R12 验证里程碑
+    {
+        // 判据是"在哪一阶段显形"，不是模组名。
+        check(AgentRepairState::milestoneForFault(
+                  QStringLiteral("fabric_mod_resolution"), QString()) ==
+                  QStringLiteral("main_menu"),
+              "R12：Fabric 依赖冲突到主菜单");
+        check(AgentRepairState::milestoneForFault(QString(), QStringLiteral("mod_initialization")) ==
+                  QStringLiteral("main_menu"),
+              "R12：mixin/初始化阶段的崩溃到主菜单");
+        check(AgentRepairState::milestoneForFault(QStringLiteral("world_crash"), QString()) ==
+                  QStringLiteral("world_loaded"),
+              "R12：世界崩溃要进世界");
+        check(AgentRepairState::milestoneForFault(QStringLiteral("resource_pack"), QString()) ==
+                  QStringLiteral("resources_loaded"),
+              "R12：资源包问题到资源加载完成");
+        check(AgentRepairState::milestoneForFault(QStringLiteral("random_crash"), QString()) ==
+                  QStringLiteral("sustained_run"),
+              "R12：随机崩溃要求持续运行");
+
+        QJsonObject diagnosis;
+        diagnosis.insert(QStringLiteral("matchedRules"),
+                         QJsonArray{QStringLiteral("FABRIC_MOD_RESOLUTION")});
+        check(AgentRepairState::faultTypeOf(diagnosis) == QStringLiteral("fabric_mod_resolution"),
+              "R12：从命中规则认出故障类型");
+        QJsonObject plainDiagnosis;
+        plainDiagnosis.insert(QStringLiteral("matchedRules"),
+                              QJsonArray{QStringLiteral("MEMORY_OOM")});
+        check(AgentRepairState::faultTypeOf(plainDiagnosis) == QStringLiteral("memory"),
+              "R12：OOM 归到内存那一类");
+    }
+
+    // ---------------------------------------------------------------- R13 审批分档
+    {
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("diagnostics.crashSnapshot"),
+                                          AgentRisk::ReadOnly) ==
+                  AgentApprovalPolicy::Tier::LocalRead,
+              "R13：只读诊断是本地只读档");
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("mods.listVersions"),
+                                          AgentRisk::NetworkRead) ==
+                  AgentApprovalPolicy::Tier::PlatformQuery,
+              "R13：版本查询是外部平台查询档");
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("fs.write"), AgentRisk::Write,
+                                          QStringLiteral("ws-1")) ==
+                  AgentApprovalPolicy::Tier::WorkspaceWrite,
+              "R13：带工作区的写是工作区修改档");
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("loader.install"),
+                                          AgentRisk::Destructive) ==
+                  AgentApprovalPolicy::Tier::RealVersionWrite,
+              "R13：loader.* 是真实 versions/ 写入档");
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("instance.repairCore"),
+                                          AgentRisk::Destructive) ==
+                  AgentApprovalPolicy::Tier::SharedLibraryWrite,
+              "R13：repairCore 是共享 libraries/ 写入档");
+
+        // 放行策略：前三档可以"本会话允许"，后两档一律不行。
+        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("mods.listVersions")),
+              "R13：平台查询可本会话放行");
+        check(AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write"),
+                                                         QStringLiteral("ws-1")),
+              "R13：工作区修改可本会话放行");
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("loader.install")),
+              "R13：真实 versions/ 写入不可批量放行");
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("loader.attach")),
+              "R13：切换加载器也不可批量放行");
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("instance.repairCore")),
+              "R13：共享 libraries/ 写入不可批量放行");
+        // 不带工作区的写直接落到真实实例上：比工作区那一档重，不能放行。
+        check(!AgentApprovalPolicy::allowsSessionApproval(QStringLiteral("fs.write")),
+              "R13：不带工作区的写按真实写入档处理，不可批量放行");
+        check(AgentApprovalPolicy::tierOf(QStringLiteral("fs.write"), AgentRisk::Write) ==
+                  AgentApprovalPolicy::Tier::RealVersionWrite,
+              "R13：不带 workspaceId 的 fs.write 不是工作区档");
+
+        // 审批卡上写明档位与"不可批量"。
+        QJsonObject request = AgentApprovalPolicy::requestForTool(
+            QStringLiteral("loader.attach"), QString(), QStringLiteral("切换加载器"),
+            QStringLiteral("实例"), QStringLiteral("切到 0.20.1"), QString(), QString(),
+            QString(), QJsonObject());
+        check(request.value(QStringLiteral("approvalTier")).toString() ==
+                      QStringLiteral("real_version_write") &&
+                  request.value(QStringLiteral("batchForbidden")).toBool() &&
+                  !request.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "R13：审批卡带档位与不可批量标记");
+
+        QJsonObject readRequest = AgentApprovalPolicy::requestForTool(
+            QStringLiteral("mods.listVersions"), QString(), QStringLiteral("查版本"),
+            QStringLiteral("proj"), QStringLiteral("列版本"), QString(), QString(), QString(),
+            QJsonObject());
+        check(readRequest.value(QStringLiteral("approvalTier")).toString() ==
+                      QStringLiteral("platform_query") &&
+                  readRequest.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "R13：平台查询那一档在卡上标着可本会话放行");
+    }
+
+    // ---------------------------------------------------------------- R9 版本区间
+    {
+        using AgentModSolve::rangeMatches;
+        check(rangeMatches(QStringLiteral("*"), QStringLiteral("1.2.3")) == QStringLiteral("yes"),
+              "R9 区间：* 恒成立");
+        check(rangeMatches(QStringLiteral("[0.9.4,0.9.4]"), QStringLiteral("0.9.4")) ==
+                  QStringLiteral("yes"),
+              "R9 区间：闭区间精确匹配");
+        // 预发布低于同数字段的正式版（semver）：所以 0.9.4-beta.1 不满足 >=0.9.4，
+        // 也不满足精确的 0.9.4。带尾巴的边界 `>=0.9.4-` 才把预发布算进来
+        // （Fabric 的声明里 `>=0.9.2-` 就是这个意思）。
+        check(rangeMatches(QStringLiteral(">=0.9.4"), QStringLiteral("0.9.4-beta.1")) ==
+                      QStringLiteral("no") &&
+                  rangeMatches(QStringLiteral("[0.9.4,0.9.4]"), QStringLiteral("0.9.4-beta.1")) ==
+                      QStringLiteral("no"),
+              "R9 区间：预发布低于同数字段的正式版");
+        check(rangeMatches(QStringLiteral(">=0.9.4-"), QStringLiteral("0.9.4-beta.1")) ==
+                  QStringLiteral("yes"),
+              "R9 区间：边界带 - 时把预发布算进来");
+        check(rangeMatches(QStringLiteral(">=0.20.1"), QStringLiteral("0.19.5")) ==
+                  QStringLiteral("no"),
+              "R9 区间：>= 低版本不满足");
+        check(rangeMatches(QStringLiteral(">=0.9.2- <=0.9.2"), QStringLiteral("0.9.4")) ==
+                  QStringLiteral("no"),
+              "R9 区间：双端约束把 0.9.4 挡掉");
+        check(rangeMatches(QStringLiteral("~26.2"), QStringLiteral("26.2.1")) ==
+                  QStringLiteral("yes"),
+              "R9 区间：~26.2 接受 26.2.x");
+        check(rangeMatches(QStringLiteral("^1.2"), QStringLiteral("2.0")) ==
+                  QStringLiteral("no"),
+              "R9 区间：^1.2 不接受 2.0");
+        check(rangeMatches(QStringLiteral("1.2"), QString()) == QStringLiteral("unknown"),
+              "R9 区间：版本不知道时返回 unknown，不冒充不满足");
+        check(rangeMatches(QStringLiteral("nonsense"), QStringLiteral("1.0")) ==
+                  QStringLiteral("unknown"),
+              "R9 区间：读不懂的区间返回 unknown");
+    }
+
+    // ---------------------------------------------------------------- R9 求解
+    {
+        // 现场：sodium 0.9.4 与 iris、bbe 冲突；voxy 要求 sodium 0.9.1/0.9.2。
+        AgentModSolve::Request request;
+        request.gameVersion = QStringLiteral("26.2");
+        request.loader = QStringLiteral("fabric");
+        request.loaderVersion = QStringLiteral("0.19.5");
+        request.installed = {installed(QStringLiteral("sodium"), QStringLiteral("0.9.4")),
+                             installed(QStringLiteral("iris"), QStringLiteral("1.11.4")),
+                             installed(QStringLiteral("betterblockentities"), QStringLiteral("1.3.9")),
+                             installed(QStringLiteral("voxy"), QStringLiteral("0.2.19"))};
+        request.mayDisable = {QStringLiteral("iris"), QStringLiteral("betterblockentities"),
+                             QStringLiteral("voxy"), QStringLiteral("sodium")};
+
+        AgentModSolve::Candidate sodium921;
+        sodium921 = candidate(QStringLiteral("sodium"), QStringLiteral("0.9.2"));
+        sodium921.breaks = {QStringLiteral("nothing-else")};
+        AgentModSolve::Candidate voxyWith922;
+        voxyWith922 = candidate(QStringLiteral("voxy"), QStringLiteral("0.2.20"));
+        AgentModSolve::Candidate iris112;
+        iris112 = candidate(QStringLiteral("iris"), QStringLiteral("1.12.0"));
+        AgentModSolve::Candidate bbe140;
+        bbe140 = candidate(QStringLiteral("betterblockentities"), QStringLiteral("1.4.0"));
+        // 0.9.4 明确 breaks iris<=1.11.4 与 bbe<=1.3.9（用区间表达）
+        AgentModSolve::Candidate sodium094 = candidate(QStringLiteral("sodium"), QStringLiteral("0.9.4"));
+        sodium094.breaks = {QStringLiteral("iris"), QStringLiteral("betterblockentities")};
+        request.candidates = {sodium094, sodium921, voxyWith922, iris112, bbe140};
+
+        const AgentModSolve::Solution solved = AgentModSolve::solve(request);
+        check(solved.solved, "R9 求解：能给出方案", solved.explanation);
+        // 方案里的每一条都要能复算：选 sodium 0.9.2 之后，没有任何已选候选与自己声明的 breaks 撞上。
+        bool breaksHold = true;
+        for (const AgentModSolve::Change &change : solved.changes) {
+            if (change.kind != AgentModSolve::ChangeKind::Install &&
+                change.kind != AgentModSolve::ChangeKind::Upgrade &&
+                change.kind != AgentModSolve::ChangeKind::Replace &&
+                change.kind != AgentModSolve::ChangeKind::Enable) {
+                continue;
+            }
+            for (const AgentModSolve::Candidate &one : request.candidates) {
+                if (one.versionId != change.versionId) continue;
+                for (const QString &target : one.breaks) {
+                    if (solved.selectedVersions.contains(target)) breaksHold = false;
+                }
+            }
+        }
+        check(breaksHold, "R9 求解：方案里没有把 breaks 的目标留在启用集合里");
+        check(solved.verificationRequired,
+              "R9 求解：有方案也要求验证（静态求解不等于游戏能起来）");
+
+        // 无解：目标模组要求的前置在候选里根本没有。
+        AgentModSolve::Request impossible;
+        impossible.gameVersion = QStringLiteral("26.2");
+        impossible.loader = QStringLiteral("fabric");
+        impossible.mustEnable = {QStringLiteral("ghost-mod")};
+        const AgentModSolve::Solution none = AgentModSolve::solve(impossible);
+        check(!none.solved && !none.unsatisfiedConstraints.isEmpty(),
+              "R9 求解：无解时回具体没满足的约束", none.explanation);
+        check(none.unsatisfiedConstraints.first().detail.contains(QStringLiteral("ghost-mod")),
+              "R9 求解：无解说明点名到那个模组");
+
+        // 目标模组有候选、但它的必需前置没有候选：无解且不崩。
+        AgentModSolve::Request missingDep;
+        missingDep.gameVersion = QStringLiteral("26.2");
+        missingDep.loader = QStringLiteral("fabric");
+        missingDep.mustEnable = {QStringLiteral("target")};
+        AgentModSolve::Candidate needsMissing = candidate(QStringLiteral("target"),
+                                                          QStringLiteral("1.0"));
+        needsMissing.depends = {QStringLiteral("absent-lib")};
+        missingDep.candidates = {needsMissing};
+        const AgentModSolve::Solution missingSolution = AgentModSolve::solve(missingDep);
+        check(!missingSolution.solved, "R9 求解：缺必需前置时不谎报有解");
+
+        // 候选不支持当前游戏版本时被筛掉。
+        check(!AgentModSolve::supportsGame(candidate(QStringLiteral("a"), QStringLiteral("1"),
+                                                     QStringLiteral("1.20.1")),
+                                           QStringLiteral("26.2")),
+              "R9：不支持目标游戏版本的候选被筛掉");
+        check(AgentModSolve::supportsGame(candidate(QStringLiteral("a"), QStringLiteral("1")),
+                                          QStringLiteral("26.2")),
+              "R9：声明为空时不当作不支持");
+    }
+
+    // ---------------------------------------------------------------- R10 版本列表分页
+    {
+        auto entry = [](const QString &version, const QString &type) {
+            QJsonObject object;
+            object.insert(QStringLiteral("versionId"), QStringLiteral("v-") + version);
+            object.insert(QStringLiteral("versionNumber"), version);
+            object.insert(QStringLiteral("versionType"), type);
+            object.insert(QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("26.2")});
+            object.insert(QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")});
+            return object;
+        };
+        const QJsonArray versions{entry(QStringLiteral("1.0.0"), QStringLiteral("release")),
+                                  entry(QStringLiteral("1.2.0"), QStringLiteral("release")),
+                                  entry(QStringLiteral("1.3.0-beta"), QStringLiteral("beta")),
+                                  entry(QStringLiteral("0.9.0"), QStringLiteral("release"))};
+
+        int total = 0;
+        const QJsonObject page = AgentModToolEngine::pageVersions(
+            versions, QString(), QStringLiteral("26.2"), QStringLiteral("fabric"), 2,
+            QString(), &total);
+        check(total == 4 && page.value(QStringLiteral("count")).toInt() == 2,
+              "R10：总数与首页条数对得上",
+              QStringLiteral("total=%1 count=%2")
+                  .arg(total)
+                  .arg(page.value(QStringLiteral("count")).toInt()));
+        const QJsonArray firstPage = page.value(QStringLiteral("versions")).toArray();
+        check(firstPage.at(0).toObject().value(QStringLiteral("versionNumber")).toString() ==
+                      QStringLiteral("1.2.0") &&
+                  firstPage.at(1).toObject().value(QStringLiteral("versionNumber")).toString() ==
+                      QStringLiteral("1.0.0"),
+              "R10：稳定版在前、同档版本号降序（beta 不排第一）");
+        check(page.contains(QStringLiteral("nextCursor")), "R10：还有下一页时给游标");
+
+        const QJsonObject second = AgentModToolEngine::pageVersions(
+            versions, QString(), QStringLiteral("26.2"), QStringLiteral("fabric"), 2,
+            page.value(QStringLiteral("nextCursor")).toString(), &total);
+        check(second.value(QStringLiteral("count")).toInt() == 2 &&
+                  !second.contains(QStringLiteral("nextCursor")),
+              "R10：第二页取完、不再给游标");
+
+        // 按发布状态过滤：只剩 release。
+        const QJsonObject releaseOnly = AgentModToolEngine::pageVersions(
+            versions, QStringLiteral("release"), QStringLiteral("26.2"), QStringLiteral("fabric"),
+            10, QString(), &total);
+        check(total == 3 && releaseOnly.value(QStringLiteral("filtered")).toInt() == 1,
+              "R10：versionType 过滤生效", QString::number(total));
+
+        // 游标越界当空页，不报错。
+        const QJsonObject beyond = AgentModToolEngine::pageVersions(
+            versions, QString(), QStringLiteral("26.2"), QStringLiteral("fabric"), 10,
+            QStringLiteral("99"), &total);
+        check(beyond.value(QStringLiteral("count")).toInt() == 0 && total == 4,
+              "R10：游标越界回空页");
+    }
+}

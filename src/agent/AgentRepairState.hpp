@@ -1,0 +1,108 @@
+/**
+ * @file AgentRepairState.hpp
+ * @brief 一次故障处置的**程序侧状态**：跨回合、跨重启都留得住的那一份。
+ *
+ * 【为什么需要它】
+ *
+ * 状态原来只活在会话正文与进程内存里：`AgentWorkflow` 的阶段、`AgentExecutionController`
+ * 的预算与去重缓存都是进程内的。重启，或者用户只说一句"继续"，下一步就只能由模型的聊天
+ * 记忆决定 —— 于是反复跑 `crashSnapshot`、`instance.context`、`mods.analyzeCompatibility`，
+ * 每一轮都是几千 token 的重复采集。
+ *
+ * 这一层把"这次处置查到哪一步、哪些证据还有效、事务和工作区是哪两个"落成
+ * `sessions/<id>.state.json`，让程序和模型看到同一份事实。
+ *
+ * 【证据什么时候失效】
+ *
+ * 用**内容指纹**判：实例目录里模组清单（文件名 + 大小 + 修改时间）、版本 json、`logs/latest.log`
+ * 的大小与修改时间、`crash-reports/` 里最近几份。指纹没变 = 磁盘上是同一份现场，旧证据仍然成立；
+ * 变一次就只重采受影响的那几项（指纹是整实例的一份，宁可多采一次，不拿过期证据下结论）。
+ *
+ * 【不存什么】
+ *
+ * 不存日志原文、不存绝对路径、不存凭据。只存指纹、证据 id、阶段与 id 类字段。
+ */
+
+#pragma once
+
+#include <QDateTime>
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+namespace AgentRepairState {
+
+/// 一条"已经采到的证据"。
+struct Evidence {
+    QString key;            ///< 工具签名（工具名 + 规范化参数）
+    QString tool;           ///< 工具内部名
+    QString fingerprint;    ///< 采集当时的内容指纹
+    QStringList evidenceIds;///< 那条结果里的证据 id
+    QString summary;        ///< 一句话结论（不含原文）
+    QString capturedAt;     ///< ISO-8601
+
+    QJsonObject toJson() const;
+    static Evidence fromJson(const QJsonObject &object);
+};
+
+struct State {
+    int schema = 1;
+    QString incidentId;     ///< `incident-<uuid 前 8>`
+    QString instanceId;
+    QString skill;
+    QString stage;          ///< collecting / diagnosing / solution_ready / blocked / verifying / completed / failed
+    /// 诊断结论的类型与证据哈希（`fabric_mod_resolution` 这类），决定验证目标。
+    QJsonObject diagnosis;
+    QStringList completedTasks;   ///< 已经做完的事（工具名 + 一句话）
+    QStringList pendingTasks;     ///< 还没做的
+    QString transactionId;
+    QString workspaceId;
+    /// 这条故障要求达到的验证里程碑，与已经达到的那个。
+    QString requiredMilestone;
+    QString reachedMilestone;
+    QHash<QString, Evidence> evidence;  ///< 工具签名 → 证据
+
+    QJsonObject toJson() const;
+    static State fromJson(const QJsonObject &object);
+
+    bool isValid() const { return !incidentId.isEmpty(); }
+};
+
+/// `sessions/<id>.state.json` 的读写。测试可传临时根目录。
+class Store {
+public:
+    explicit Store(const QString &root = QString());
+
+    void setRoot(const QString &root);
+    QString root() const { return m_root; }
+    QString pathFor(const QString &sessionId) const;
+
+    bool load(const QString &sessionId, State *state, QString *problem = nullptr);
+    bool save(const QString &sessionId, const State &state, QString *problem = nullptr);
+    /// 新的一次处置：换 incidentId、清证据与任务，保留实例/会话归属。
+    bool reset(const QString &sessionId, State *state, QString *problem = nullptr);
+
+private:
+    QString m_root;
+};
+
+/// 新的一次处置的初始状态。
+State fresh(const QString &sessionId, const QString &instanceId, const QString &skill);
+
+/// 实例现场的内容指纹。@p versionDir 是 `versions/<id>`，@p jsonPath 是那份版本 json。
+/// 读不动任何一项时返回空串（空 = 没有指纹，调用方按"不确定"处理，不当成"没变"）。
+QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath);
+
+/// 哪些工具算"采集类"：已经有有效证据时，它们直接回"证据仍有效"而不是重跑。
+bool isCollectTool(const QString &internalName);
+
+/// 故障类型 → 要求的验证里程碑。类型认不出时给 `main_menu`（最低的那一档）。
+/// 取值：`main_menu` / `world_loaded` / `resources_loaded` / `sustained_run` / `render_ready`。
+QString milestoneForFault(const QString &faultType, const QString &stage);
+
+/// 从崩溃快照/诊断的类型字段判故障类别（纯字符串映射，不看原文）。
+QString faultTypeOf(const QJsonObject &diagnosis);
+
+}  // namespace AgentRepairState

@@ -662,6 +662,7 @@ void AgentController::selectSession(const QString &sessionId) {
             .arg(m_session.meta.instanceLock.id));
     m_lastContextPercent = 0;
     m_pendingCarryOver.clear();
+    loadRepairState();
     refreshSkillUi();
 }
 
@@ -1034,6 +1035,14 @@ void AgentController::onSend(const QString &text) {
     if (!m_pendingCarryOver.isEmpty()) {
         textForSend = m_pendingCarryOver + QStringLiteral("\n\n") + trimmed;
         m_pendingCarryOver.clear();
+    }
+    // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
+    // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。
+    if (resumeHasProgress()) {
+        const QString briefing = resumeBriefing();
+        if (!briefing.isEmpty()) {
+            textForSend = briefing + QStringLiteral("\n\n") + textForSend;
+        }
     }
     removeTrailingFailedAssistant();
     const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
@@ -1682,6 +1691,92 @@ void AgentController::setPlayHost(AgentPlayHost *host) {
     if (m_playTools != nullptr) m_playTools->setHost(host);
 }
 
+QString AgentController::instanceFingerprint() const {
+    // 现场指纹：实例目录里的模组清单、版本 json、日志尾、崩溃报告、config 顶层文件。
+    // 任何一个变了就说明现场变了，旧证据不能当"仍然有效"。
+    const AgentInstanceInfo info = lockedInstance();
+    if (!info.isValid()) return QString();
+    const QString versionDir = AppPaths::versionDir(info.id);
+    const QString jsonPath = AppPaths::versionJsonPath(info.id);
+    return AgentRepairState::fingerprintOfInstance(versionDir, jsonPath);
+}
+
+void AgentController::loadRepairState() {
+    m_pendingResume = AgentRepairState::State{};
+    if (m_execution == nullptr) return;
+    AgentRepairState::State state;
+    QString problem;
+    if (!m_repairState.load(m_session.meta.id, &state, &problem)) return;
+    if (!state.isValid()) return;
+    // 归属对不上（换了实例）就不沿用：那是另一次事故的账。
+    const QString instanceId = lockedInstance().id;
+    if (!state.instanceId.isEmpty() && !instanceId.isEmpty() &&
+        state.instanceId != instanceId) {
+        return;
+    }
+    m_pendingResume = state;
+    m_execution->setRepairState(m_session.meta.id, state,
+                                [this] { return instanceFingerprint(); });
+    m_execution->onRepairStateChanged = [this](const AgentRepairState::State &updated) {
+        m_repairState.save(m_session.meta.id, updated, nullptr);
+    };
+}
+
+bool AgentController::resumeHasProgress() const {
+    // "继续"的判据：上一次处置还没收尾，而且已经采到过证据或定过计划。
+    if (!m_pendingResume.isValid()) return false;
+    if (m_pendingResume.stage == QLatin1String("completed") ||
+        m_pendingResume.stage == QLatin1String("failed")) {
+        return false;
+    }
+    return !m_pendingResume.evidence.isEmpty() || !m_pendingResume.completedTasks.isEmpty();
+}
+
+QString AgentController::resumeBriefing() const {
+    if (!resumeHasProgress()) return QString();
+    QStringList lines;
+    lines.append(QCoreApplication::translate("AgentController", "本次处置已进行：阶段 %1")
+                     .arg(m_pendingResume.stage));
+    if (m_pendingResume.diagnosis.value(QStringLiteral("signature")).isString()) {
+        const QString signature =
+            m_pendingResume.diagnosis.value(QStringLiteral("signature")).toString();
+        if (!signature.isEmpty()) {
+            lines.append(QCoreApplication::translate("AgentController", "已认出的症状：%1")
+                             .arg(signature.left(160)));
+        }
+    }
+    QStringList tools;
+    for (const AgentRepairState::Evidence &evidence : m_pendingResume.evidence) {
+        if (evidence.tool.isEmpty() || tools.contains(evidence.tool)) continue;
+        tools.append(evidence.tool);
+    }
+    if (!tools.isEmpty()) {
+        lines.append(QCoreApplication::translate("AgentController", "已有证据（可复用）：%1")
+                         .arg(tools.join(QStringLiteral(", "))));
+    }
+    if (!m_pendingResume.transactionId.isEmpty()) {
+        lines.append(QCoreApplication::translate("AgentController", "未收尾的事务：%1")
+                         .arg(m_pendingResume.transactionId));
+    }
+    if (!m_pendingResume.workspaceId.isEmpty()) {
+        lines.append(QCoreApplication::translate("AgentController", "事务工作区：%1")
+                         .arg(m_pendingResume.workspaceId));
+    }
+    if (!m_pendingResume.requiredMilestone.isEmpty()) {
+        lines.append(QCoreApplication::translate("AgentController", "验证目标：%1（已达成 %2）")
+                         .arg(m_pendingResume.requiredMilestone,
+                              m_pendingResume.reachedMilestone.isEmpty()
+                                  ? QCoreApplication::translate("AgentController", "未达成")
+                                  : m_pendingResume.reachedMilestone));
+    }
+    if (lines.isEmpty()) return QString();
+    return QCoreApplication::translate(
+               "AgentController",
+               "（本机记录，不是用户消息）上一次处置还没收尾，下面是已知状态。"
+               "不要重采表中已有的证据；先接着往下做。\n%1")
+        .arg(lines.join(QLatin1Char('\n')));
+}
+
 void AgentController::applySkillToLoop() {
     if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
@@ -1738,7 +1833,16 @@ void AgentController::onSkillChosen(const QString &skillId) {
     if (m_workflow.skill().id == skill.id) return;
     disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
     m_workflow.setSkill(skill);
-    if (m_execution != nullptr) m_execution->beginIncident();  // 换模式也是新的一次处置
+    if (m_execution != nullptr) {
+        m_execution->beginIncident();  // 换模式也是新的一次处置
+        // 换模式 = 换一套报警与验证目标，旧证据不能跨过去用：跨重启那份一起重来。
+        AgentRepairState::State reset =
+            AgentRepairState::fresh(m_session.meta.id, lockedInstance().id, skill.id);
+        m_pendingResume = AgentRepairState::State{};
+        m_repairState.save(m_session.meta.id, reset, nullptr);
+        m_execution->setRepairState(m_session.meta.id, reset,
+                                    [this] { return instanceFingerprint(); });
+    }
     m_taskLedger->onWorkflowReset();
     if (!m_session.meta.id.isEmpty()) {
         m_session.meta.skill = skill.id;

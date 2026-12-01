@@ -168,7 +168,9 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.cpp
     ${REPO_ROOT}/src/agent/AgentLoaderTransaction.hpp
     ${REPO_ROOT}/src/agent/AgentModGraph.cpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.cpp
     ${REPO_ROOT}/src/agent/AgentModGraph.hpp
+    ${REPO_ROOT}/src/agent/AgentModSolve.hpp
     ${REPO_ROOT}/src/agent/AgentPlanArguments.cpp
     ${REPO_ROOT}/src/agent/AgentPlanArguments.hpp
     ${REPO_ROOT}/src/agent/AgentArtifactStore.cpp
@@ -181,6 +183,10 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentFileTools.hpp
     ${REPO_ROOT}/src/agent/AgentTool.hpp
     ${REPO_ROOT}/src/agent/AgentToolRegistry.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.cpp
+    ${REPO_ROOT}/src/agent/AgentRepairState.hpp
+    ${REPO_ROOT}/src/agent/AgentToolError.cpp
+    ${REPO_ROOT}/src/agent/AgentToolError.hpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentApprovalPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentFileToolEngine.cpp

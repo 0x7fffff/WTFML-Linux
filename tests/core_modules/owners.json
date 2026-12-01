@@ -154,6 +154,7 @@
   "AgentSessionLogTests.cpp": "agent",
   "AgentPathLayoutTests.cpp": "agent",
   "AgentReliabilityTests.cpp": "agent",
+  "AgentIntelligenceTests.cpp": "agent",
   "DailyQuoteTests.cpp": "resources",
   "HomeGreetingTests.cpp": "resources"
 }

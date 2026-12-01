@@ -8,7 +8,9 @@
 #include "Support.hpp"
 
 #include "agent/AgentExecutionController.hpp"
+#include "agent/AgentRepairState.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflow.hpp"
 
 #include <QCoreApplication>
@@ -39,7 +41,8 @@ public:
                       QStringLiteral("repair.verify"),
                       QStringLiteral("repair.finish"),
                       QStringLiteral("workflow.submitPlan"),
-                      QStringLiteral("workflow.finish")};
+                      QStringLiteral("workflow.finish"),
+                      QStringLiteral("loader.inspect")};
 
     QJsonArray schemas() const override {
         QJsonArray result;
@@ -78,6 +81,15 @@ public:
                                     {QStringLiteral("kind"), QStringLiteral("tool")},
                                     {QStringLiteral("source"),
                                      AgentToolRegistry::internalName(call.name)}}}}};
+        // 崩溃快照那一路还要带诊断字段：验证目标是从这里推出来的。
+        if (AgentToolRegistry::internalName(call.name) ==
+            QStringLiteral("diagnostics.crashSnapshot")) {
+            result.data.insert(QStringLiteral("phase"), QStringLiteral("mod_initialization"));
+            result.data.insert(QStringLiteral("matchedRules"),
+                               QJsonArray{QStringLiteral("FABRIC_MOD_RESOLUTION")});
+            result.data.insert(QStringLiteral("signature"),
+                               QStringLiteral("crash:x|phase:mod_initialization"));
+        }
         return result;
     }
     AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
@@ -390,5 +402,125 @@ void runAgentExecutionControllerTests() {
         check(unknown.status == AgentToolResult::Status::Error &&
                   unknown.summary.contains(QStringLiteral("未知工具")),
               "执行控制器：未知工具给出明确答复", unknown.summary);
+    }
+
+    // ---------------------------------------------------------------- R7/R12：证据仍有效
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        QString fingerprint = QStringLiteral("fp-1");
+        AgentRepairState::State state;
+        state.incidentId = QStringLiteral("incident-test");
+        state.stage = QStringLiteral("collecting");
+        controller.setRepairState(QStringLiteral("session-test"), state,
+                                  [&fingerprint] { return fingerprint; });
+
+        // 先用崩溃快照定下诊断与验证目标（它有按故障事件的预算，只采一次）。
+        const AgentToolResult snapshot =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(snapshot.status == AgentToolResult::Status::Ok && inner.invokes == 1,
+              "R7：采集类工具第一次照常执行");
+        check(controller.repairState().evidence.size() == 1 &&
+                  controller.repairState().evidence.constBegin()->fingerprint ==
+                      QStringLiteral("fp-1"),
+              "R7：采到的证据带着现场指纹");
+        check(controller.repairState().requiredMilestone == QStringLiteral("main_menu"),
+              "R12：采到崩溃快照后按故障类型定下验证目标",
+              controller.repairState().requiredMilestone);
+
+        // 复用用没有按次预算的采集类工具验：loader.inspect。
+        const Agent::ToolCall collect = callFor(QStringLiteral("loader.inspect"));
+        controller.invoke(collect);
+        check(inner.invokes == 2, "R7：第二个采集类工具也照常执行",
+              QString::number(inner.invokes));
+
+        // 现场没变 + 换了一轮（epoch 变了、去重缓存清了）→ 仍然复用证据，不重跑。
+        controller.noteStateChange(QStringLiteral("after-write"));
+        const AgentToolResult reused = controller.invoke(collect);
+        check(inner.invokes == 2 && reused.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "R7：现场没变时「继续」不重采同一份证据",
+              QStringLiteral("invokes=%1").arg(inner.invokes));
+        check(reused.summary.contains(QStringLiteral("没有重新采集")),
+              "R7：复用写清没有重新采集", reused.summary);
+        check(!reused.data.contains(QStringLiteral("versions")),
+              "R7：复用走短结果，不把整份旧结果再塞一遍上下文");
+
+        // 现场变了 → 必须重采（宁可多采一次，不拿过期证据下结论）。
+        fingerprint = QStringLiteral("fp-2");
+        controller.noteStateChange(QStringLiteral("mods-changed"));
+        const AgentToolResult recollected = controller.invoke(collect);
+        check(inner.invokes == 3 &&
+                  !recollected.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "R7：现场变了就重采", QStringLiteral("invokes=%1").arg(inner.invokes));
+
+        // 指纹算不出来（空串）时按"不确定"处理，不当成没变。
+        fingerprint.clear();
+        controller.noteStateChange(QStringLiteral("fingerprint-unavailable"));
+        controller.invoke(collect);
+        check(inner.invokes == 4, "R7：指纹为空时不冒充「没变」",
+              QString::number(inner.invokes));
+
+        // 非采集类工具不受影响。
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("x")}}));
+        check(inner.invokes == 5, "R7：非采集类工具照常执行",
+              QString::number(inner.invokes));
+    }
+
+    // ---------------------------------------------------------------- R11：错误封口按码
+    {
+        FakeInnerEngine inner;
+        inner.hardFailure = true;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        const Agent::ToolCall call =
+            callFor(QStringLiteral("logs.search"),
+                    {{QStringLiteral("query"), QStringLiteral("ERROR")}});
+        const AgentToolResult first = controller.invoke(call);
+        check(AgentToolError::isTerminal(first),
+              "R11：无码的工具错按终止处理（不猜成可重试）",
+              first.data.value(QStringLiteral("errorCode")).toString());
+        controller.invoke(call);
+        check(inner.invokes == 1, "R11：终止错误不执行第二次",
+              QString::number(inner.invokes));
+    }
+
+    // ---------------------------------------------------------------- R7：事务与验证记录
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+        QList<AgentRepairState::State> saved;
+        controller.setRepairState(QStringLiteral("session-tx"), AgentRepairState::State{},
+                                  [] { return QString(); });
+        controller.onRepairStateChanged = [&saved](const AgentRepairState::State &state) {
+            saved.append(state);
+        };
+
+        controller.noteTransaction(QStringLiteral("tx-1"), QStringLiteral("ws-1"));
+        check(controller.repairState().transactionId == QStringLiteral("tx-1") &&
+                  controller.repairState().workspaceId == QStringLiteral("ws-1"),
+              "R7：事务与工作区 id 由程序记住，不靠模型记忆");
+        check(!saved.isEmpty(), "R7：状态变化会通知外层落盘");
+
+        // repair.finish 收尾之后不能再声称"还有活事务"。
+        controller.invoke(callFor(QStringLiteral("repair.finish"),
+                                  {{QStringLiteral("transactionId"), QStringLiteral("tx-1")}}));
+        check(controller.repairState().transactionId.isEmpty() &&
+                  controller.repairState().workspaceId.isEmpty(),
+              "R7：事务收尾后清掉那两个 id");
+
+        // 里程碑：要求的没达到时 satisfied=false。
+        controller.setRequiredMilestone(QStringLiteral("main_menu"));
+        check(!controller.milestoneReached(),
+              "R12：没达到验证目标时 satisfied=false");
+        check(controller.verificationJson().value(QStringLiteral("satisfied")).toBool(false) ==
+                  false,
+              "R12：验证状态如实报");
     }
 }
