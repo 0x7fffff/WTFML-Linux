@@ -2993,6 +2993,18 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组兼容性问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>兼容性问题：本页 %1 条，共 %2 条</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>查询模组版本</source>
             <translation type="unfinished"></translation>
         </message>
