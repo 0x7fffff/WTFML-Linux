@@ -13,7 +13,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [FEATURES.md](FEATURES.md) | “现在仍然成立”的行为、硬约束、数据约定、验证边界总账，按功能分节，不记流水 |
-| [ROADMAP.md](ROADMAP.md) | 主计划：只列未完成/部分完成的项（P0 回归、升级页 U1–U8、智能体 R14–R22、P2、P3、暂缓表、约束） |
+| [ROADMAP.md](ROADMAP.md) | 主计划：正式版前必须、进行中、下一步、暂缓与移出计划、约束 |
 
 ## features/ 功能约定与设计
 
@@ -68,4 +68,5 @@
 | [REVIEW_LOG.md](archive/REVIEW_LOG.md) | 审查与计划复核流水：补充设计稿校正、项目检查与 UI 统一、实例文案复核、11-05 复核（服务端默认值回归已修）、11-09 状态 |
 | [NAV_AND_META_AUDIT.md](archive/NAV_AND_META_AUDIT.md) | 导航与元数据收口：`execPage()` 迁到 `OverlayHost::showPage()`、后台同步等待盘点、`wtfml.meta` / `.wtfml-server` 读写者与判据 |
 | [ROADMAP_ARCHIVE_20261105.md](archive/ROADMAP_ARCHIVE_20261105.md) | 11-05 清理前主计划的压缩快照：保留旧编号、P2/P3 完成流水与实测数字 |
+| [ROADMAP_ARCHIVE_20261201.md](archive/ROADMAP_ARCHIVE_20261201.md) | 12-01 重写前的主计划全文：验收杂项、P2/P3 与智能体 R14–R22 原文 |
 | [PLAYER_SIMULATION_PLAN.md](archive/PLAYER_SIMULATION_PLAN.md) | 玩家路径模拟：隔离与预算、场景与覆盖、11-06 真实跑结果与未覆盖项 |
