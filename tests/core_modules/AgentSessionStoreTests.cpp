@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentRepairState.hpp"
 #include "agent/AgentSessionStore.hpp"
 
 #include <QDir>
@@ -142,9 +143,19 @@ void runAgentSessionStoreTests() {
         check(object.value(QStringLiteral("deletionState")).toString() == QStringLiteral("pending"),
               "会话存储：pending 落到元数据");
     }
+    // 处置状态文件（sessions/<id>.state.json）跟着会话一起删（#221 第 9 项）。
+    AgentRepairState::Store repairStateStore(fixture.path());
+    AgentRepairState::State repairState = AgentRepairState::fresh(
+        second.meta.id, QStringLiteral("inst-1"), QStringLiteral("crash-rescue"));
+    check(repairStateStore.save(second.meta.id, repairState, &problem) &&
+              QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id +
+                                ".state.json"),
+          "会话存储：会话有自己的处置状态文件", problem);
     check(store.completeDeletion(second.meta.id, &problem, nullptr), "会话存储：完成删除", problem);
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".meta.json"),
           "会话存储：删除后元数据消失");
+    check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".state.json"),
+          "会话存储：删除后处置状态也一并删掉");
 
     // 大小上限：2000 条消息之后停止追加。
     AgentSession big;

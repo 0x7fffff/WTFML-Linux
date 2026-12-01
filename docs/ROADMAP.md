@@ -5,26 +5,20 @@
 
 ## 1. 正式版前必须
 
-- [ ] **正版登录全链**：项目自有 Microsoft Entra 应用已默认编入，登录走设备代码流程；Mojang 审核通过前无法验收真实授权全链。
-- [ ] **正式更新通道**：登录全链验收完成后，再定发布与签名策略。
+- [ ] **正式更新通道**：定发布与签名策略。
 - [ ] **干净机器与低端 GPU 的发布验收**：本机软件渲染不等于完整驱动与部署覆盖，部署器提示缺可选 dxcompiler、dxil，不擅删依赖；真机 7-Zip（本机无 `7z.exe`）一并复跑。
 - [ ] **U8 实例升级真机验收**：升级涉及用户数据，按 [验收清单](features/UPGRADE_ACCEPTANCE.md) 以现行行为逐条走（九类独立与组合、切目标、取消、重入）。1 GiB＋6000 文件大实例矩阵已跑通。
 
 ## 2. 进行中
 
-- [ ] **智能体 4.1 智能化**（LoserKugua）：
-  - R20 求解缺前置时，自动按 `modId` 查项目号补候选并重解。
-  - R21 计划直接引用求解方案执行，并补回归用例。
-  - R22 按已有证据与故障类型提示「再采一次同类」是否有新信息。
-- [ ] **智能体 4.2 缓存与 Token**：见 [#207](https://github.com/wtfml/WTFML/issues/207)。
+- [ ] **智能体 4.2 缓存与 Token**（LoserKugua）：见 [#207](https://github.com/wtfml/WTFML/issues/207)。
 - [ ] **智能体 4.3 提示词与回归集**：见 [#208](https://github.com/wtfml/WTFML/issues/208)。
-- [ ] **整合包导入收尾校验失败**（资源索引，[#197](https://github.com/wtfml/WTFML/issues/197) 第 3 处）：已指派 0x7fffff，需报告人日志。
 
 智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
 
 ## 3. 下一步
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：等 4.1 交付、审查后定稿。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
+- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；现可开工的是 A1 [#218](https://github.com/wtfml/WTFML/issues/218)、D1 [#219](https://github.com/wtfml/WTFML/issues/219)。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
 - [ ] **英文版面巡检**：按 `surface-sweep` 中英各跑一遍，截断与挤压逐项修正。见 [I18N](dev/I18N.md)。
 
 ## 4. 暂缓
@@ -33,6 +27,7 @@
 | --- | --- | --- |
 | HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；备忘见 [#204](https://github.com/wtfml/WTFML/issues/204) | 用户确认开工 |
 | 服务端升级副本适配模组（含 Fabric API） | 模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/wtfml/WTFML/issues/179) | 用户确认开工 |
+| 智能体按证据提示「再采一次同类」（原 R22） | 提示词有说明，程序只在现场指纹未变时复用证据；备忘见 [#217](https://github.com/wtfml/WTFML/issues/217) | #208 回归集与评测运行器就绪后，按同类采集的重复次数评估 |
 | Minecraft 登录令牌迁移到 Windows 凭据管理器 | 现有 `TokenStore` 与 DPAPI 保持 | 单独立项，先定多账号迁移、回滚、旧值兼容与跨用户边界 |
 | 工具箱独立窗口、搜索、彩蛋 | 产品范围未定 | 用户选定范围 |
 

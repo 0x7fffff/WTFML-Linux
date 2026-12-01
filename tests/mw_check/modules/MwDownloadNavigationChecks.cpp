@@ -501,20 +501,32 @@ int MwDownloadNavigationChecks(MainWindow &window) {
                     QMetaObject::invokeMethod(&window, "openInstallPage", Qt::DirectConnection,
                                               Q_ARG(QString, QStringLiteral("1.2.4")));
                     QApplication::processEvents();
-                    answerNextPrompt(0);
+                    // 用版本文件声明无服务端。前面的 26.3 用例覆盖远端探测。
+                    const QString version = QStringLiteral("1.2.4");
+                    const QString versionDir = AppPaths::versionDir(version);
+                    const QString versionJson = AppPaths::versionJsonPath(version);
+                    const bool hadDirectory = QDir(versionDir).exists();
+                    const bool needsFixture = !QFile::exists(versionJson);
+                    if (needsFixture) {
+                        writeFileAt(versionJson, QByteArrayLiteral(R"({"id":"1.2.4","downloads":{}})"));
+                    }
+                    PromptAnswerer noServerPrompt({0});
+                    noServerPrompt.start();
                     chip1->click();
-                    const bool fellBackToList = pumpUntil(
-                        [&]() {
-                            return categoryList->currentRow() == MainWindowUI::downloadCategoryServerIndex() &&
-                                   serverStack->currentIndex() == MainWindowUI::downloadServerListIndex() &&
-                                   !g_modalText.isEmpty();
-                        },
-                        5000);
-                    check(fellBackToList &&
-                              g_modalText.contains(QStringLiteral("1.2.4")) &&
+                    const bool fellBackToList = pumpUntil([&] {
+                        return categoryList->currentRow() == MainWindowUI::downloadCategoryServerIndex() &&
+                               serverStack->currentIndex() == MainWindowUI::downloadServerListIndex() &&
+                               !noServerPrompt.answered.isEmpty();
+                    }, 5000);
+                    noServerPrompt.stop();
+                    const auto prompt = noServerPrompt.answered.value(0);
+                    check(fellBackToList && prompt.title == QStringLiteral("暂无对应服务端") &&
+                              prompt.text.contains(version) &&
                               visibleChipIndices().size() == keys.size(),
                           "★★ Y2e.3 无对应服务端的版本（1.2.4）点「服务端」退回服务端版本列表并给出提示",
-                          QStringLiteral("title=「%1」 text=「%2」").arg(g_modalTitle, g_modalText));
+                          QStringLiteral("title=「%1」 text=「%2」").arg(prompt.title, prompt.text));
+                    if (needsFixture) QFile::remove(versionJson);
+                    if (!hadDirectory) QDir().rmdir(versionDir);
 
                     // 还原状态供后续章节使用（等 1.2.4 的加载器拉取全部回落，避免后续 Y6 操控 loaderTree 时撞上晚到的异步重建）
                     if (auto *loaderTree =
