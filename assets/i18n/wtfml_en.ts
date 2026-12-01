@@ -2452,6 +2452,10 @@ Location: %4
             <translation>No usable user message to resend.</translation>
         </message>
         <message>
+            <source>上下文已超出模型上限，请新建会话。</source>
+            <translation>The context exceeds the model's limit. Start a new chat.</translation>
+        </message>
+        <message>
             <source>上下文预算不足以容纳当前消息。</source>
             <translation>Context budget isn't enough for the current message.</translation>
         </message>
@@ -3282,21 +3286,6 @@ Location: %4
         <message>
             <source>这次模组任务已取消。</source>
             <translation>Mod task canceled.</translation>
-        </message>
-    </context>
-    <context>
-        <name>AgentContextCompactor</name>
-        <message>
-            <source>以下为此前对话的摘要，早先的原始消息已压缩：
-%1</source>
-            <translation>Summary of the earlier conversation (the original messages were compacted):
-%1</translation>
-        </message>
-        <message>
-            <source>最近的原话（从新到旧）：
-%1</source>
-            <translation>Recent messages from the user (newest first):
-%1</translation>
         </message>
     </context>
     <context>
@@ -22996,6 +22985,10 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。</source>
             <translation>Model service returned a redirect (HTTP %1); redirects aren't followed.</translation>
+        </message>
+        <message>
+            <source>输入超出模型上下文上限。</source>
+            <translation>The input exceeds the model's context limit.</translation>
         </message>
         <message>
             <source>模型服务返回 HTTP %1。</source>

@@ -65,6 +65,30 @@ public:
         lastRequest = request;
         const bool hold = holdNext;
         holdNext = false;
+        if (request.purpose == QStringLiteral("compaction")) {
+            QTimer::singleShot(0, this, [this, request] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = QStringLiteral("MW HAND-OFF SUMMARY");
+                reply.message.status = Agent::MessageStatus::Complete;
+                reply.usage = Agent::Usage{10, 4, false, 0, 10};
+                Agent::RequestUsage usage;
+                usage.requestId = request.requestId;
+                usage.model = request.model;
+                usage.purpose = request.purpose;
+                usage.usage = reply.usage;
+                emit requestUsageRecorded(request.sessionId, usage);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
+        if (!nextChatErrors.isEmpty()) {
+            const Agent::Error err = nextChatErrors.takeFirst();
+            QTimer::singleShot(0, this, [this, request, err] {
+                emit failed(request.requestId, err);
+            });
+            return;
+        }
         if (toolCallNext && toolRounds == 0) {
             ++toolRounds;
             QTimer::singleShot(0, this, [this, request] {
@@ -118,6 +142,7 @@ public:
     int toolRounds = 0;
     bool holdNext = false;
     bool toolCallNext = false;
+    QList<Agent::Error> nextChatErrors;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
     QList<Agent::ModelRequest> listRequests;
@@ -1304,6 +1329,45 @@ int MwAgentChecks(QApplication &app) {
         fake.toolCallNext = false;
         fake.toolRounds = 0;
         QDir(root).removeRecursively();
+    }
+
+    // #211-1 控制器端到端：触发压缩（写入本地 System 说明）后本轮聊天失败，点重试能重新发出并完成。
+    {
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        controller->sendForTest(QStringLiteral("准备压缩前的第一轮"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#211 重试回归：先完成第一轮，供第二轮触发上下文超长压缩");
+        // 首发返回 ContextOverflow -> Loop 自动发 compaction（控制器插入本地 System 说明）->
+        // 压缩后的正式请求失败（不可自动重试的 400）-> 形成 [User, System, Assistant(Error)]。
+        fake.nextChatErrors = {
+            Agent::Error{Agent::ErrorKind::ContextOverflow,
+                         QStringLiteral("This model's maximum context length is 8192 tokens."),
+                         400, -1, false},
+            Agent::Error{Agent::ErrorKind::Protocol, QStringLiteral("临时协议失败"),
+                         400, -1, false},
+        };
+        controller->sendForTest(QStringLiteral("触发压缩后失败的一轮"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Failed; }),
+              "#211 重试回归：压缩后正式请求失败进入 Failed");
+        AgentSession failedSession;
+        QString loadProblem;
+        check(controller->sessionStore()->load(controller->currentSessionId(), &failedSession,
+                                               &loadProblem),
+              "#211 重试回归：加载失败后的会话", loadProblem);
+        const qsizetype count = failedSession.messages.size();
+        const QString failedId =
+            count > 0 ? failedSession.messages.constLast().id : QString();
+        check(count >= 3 && failedSession.messages.at(count - 2).role == Agent::Role::System &&
+                  failedSession.messages.at(count - 1).role == Agent::Role::Assistant &&
+                  failedSession.messages.at(count - 1).status == Agent::MessageStatus::Error,
+              "#211 重试回归：压缩说明（System）排在失败助手消息之前");
+        const int startsBeforeRetry = fake.starts;
+        emit page->retryRequested(failedId);
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
+                  fake.starts == startsBeforeRetry + 1,
+              "#211 重试回归：压缩后本轮失败，点重试能重新发出并完成");
     }
 
     controller->shutdown();

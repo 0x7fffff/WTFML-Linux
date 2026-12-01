@@ -8,11 +8,17 @@
 #include "agent/AgentContextBuilder.hpp"
 #include "agent/AgentLoop.hpp"
 #include "agent/AgentModelClient.hpp"
+#include "agent/AgentProviderAdapters.hpp"
+#include "agent/AgentRedaction.hpp"
 #include "agent/AgentTool.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <QSet>
 #include <QThread>
 #include <QTimer>
@@ -40,12 +46,31 @@ public:
     void start(const Agent::ModelRequest &request) override {
         starts += 1;
         requests.append(request);
-        // 压缩请求先回一段固定摘要，不占 behaviours 的档位。
+        // 压缩请求先回一段固定摘要，不占 behaviours 的档位；可用 compactBehaviours / holdCompaction 控行为。
         if (request.purpose == QStringLiteral("compaction")) {
-            QTimer::singleShot(0, this, [this, request] {
+            if (holdCompaction) {
+                heldCompactionId = request.requestId;
+                return;
+            }
+            const int compactMode = compactBehaviours.isEmpty() ? 0 : compactBehaviours.takeFirst();
+            QTimer::singleShot(0, this, [this, request, compactMode] {
+                if (compactMode == 503) {
+                    emit failed(request.requestId,
+                                Agent::Error{Agent::ErrorKind::Network,
+                                             QStringLiteral("模型服务暂时不可用（HTTP 503）。"),
+                                             503, -1, true});
+                    return;
+                }
+                if (compactMode == 400) {
+                    emit failed(request.requestId,
+                                Agent::Error{Agent::ErrorKind::ContextOverflow,
+                                             QStringLiteral("context_length_exceeded"),
+                                             400, -1, false});
+                    return;
+                }
                 Agent::ModelReply reply;
                 reply.message.role = Agent::Role::Assistant;
-                reply.message.content = QStringLiteral("HAND-OFF SUMMARY");
+                reply.message.content = compactionReplyText;
                 reply.message.status = Agent::MessageStatus::Complete;
                 emit finished(request.requestId, reply);
             });
@@ -104,6 +129,13 @@ public:
     }
     void cancel(const QString &requestId) override { cancelled.append(requestId); }
     void testConnection(const Agent::ModelRequest &) override {}
+    void deliverLateCompaction(const QString &requestId, const QString &summary) {
+        Agent::ModelReply reply;
+        reply.message.role = Agent::Role::Assistant;
+        reply.message.content = summary;
+        reply.message.status = Agent::MessageStatus::Complete;
+        emit finished(requestId, reply);
+    }
 
     int starts = 0;
     int toolRounds = 0;
@@ -111,8 +143,12 @@ public:
     int toolRoundLimit = 1;
     bool useTools = false;
     bool repeatArguments = false;
+    bool holdCompaction = false;
+    QString heldCompactionId;
+    QString compactionReplyText = QStringLiteral("HAND-OFF SUMMARY");
     QString toolName = QStringLiteral("fs.list");
     QList<int> behaviours;
+    QList<int> compactBehaviours;
     QList<Agent::ModelRequest> requests;
     QStringList cancelled;
 };
@@ -505,6 +541,256 @@ void runAgentLoopTests() {
               "Loop：摘要覆盖到当前轮之前，记录压缩次数");
         check(loop.history().size() == history.size() + 1,
               "Loop：压缩不改会话历史，只改发给模型的内容");
+
+        // #211-5a：会话 A 压缩后切到会话 B 再发送，B 的请求里不含 A 的摘要与覆盖点。
+        AgentLoop::Config configB = config;
+        configB.sessionId = QStringLiteral("session-b");
+        loop.setConfig(configB);
+        Agent::Message userB = user(QStringLiteral("新会话 B 的独立问题"));
+        userB.id = history.at(3).id;  // 故意复用与 A 覆盖点相同的 id，确保不串会话
+        loop.setHistory({userB});
+        const int beforeB = client.requests.size();
+        loop.start();
+        check(waitFor(completed) && client.requests.size() == beforeB + 1,
+              "#211 切到会话 B 后只发一次普通请求，不沿用 A 的压缩状态",
+              QString::number(client.requests.size() - beforeB));
+        const Agent::ModelRequest &reqB = client.requests.constLast();
+        check(reqB.purpose == QStringLiteral("chat") && reqB.messages.size() == 1 &&
+                  reqB.messages.constFirst().content == QStringLiteral("新会话 B 的独立问题") &&
+                  !reqB.messages.constFirst().content.contains(compactedSummary) &&
+                  !loop.compaction().valid(),
+              "#211 会话 B 的请求不含会话 A 的摘要与覆盖点");
+    }
+    {
+        // #211-1：压缩后本轮失败（压缩说明是一条本地 System 消息，排在失败的助手消息之前），
+        // 删掉失败助手消息后末尾是 System；点重试（start / retry）应跳过末尾 System 并重新发出。
+        FakeModelClient client;
+        client.behaviours = {1, 1, 1, 0};  // 压缩后的首次 chat 连续失败至终态，重试时成功
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 1712;
+        config.profile.maxOutput = 200;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("session-retry-after-compact");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QList<Agent::Message> history;
+        for (int i = 0; i < 5; ++i) {
+            Agent::Message message = user(QString(210, QChar(u'文')));
+            message.id = QStringLiteral("rc-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            history.append(message);
+        }
+        loop.setHistory(history);
+        QList<Agent::Message> sessionMessages = history;
+        QObject::connect(&loop, &AgentLoop::compacted, &loop,
+                         [&sessionMessages](const AgentContextCompactor::State &) {
+                             Agent::Message note;
+                             note.id = QStringLiteral("sys-compact-note");
+                             note.role = Agent::Role::System;
+                             note.status = Agent::MessageStatus::Complete;
+                             note.content = QStringLiteral("早先的对话已压缩为摘要。");
+                             sessionMessages.append(note);
+                         });
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Failed; }),
+              "#211 压缩后本轮聊天失败进入 Failed");
+        // 模拟 AgentController::onRetry 删掉末尾失败的助手消息，保留末尾本地 System 提示。
+        check(sessionMessages.constLast().role == Agent::Role::System,
+              "#211 删掉失败助手消息后末尾为本地 System 压缩提示");
+        loop.setHistory(sessionMessages);
+        const int beforeRetry = client.requests.size();
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == beforeRetry + 1,
+              "#211 压缩后本轮失败，跳过末尾 System 后 start 能重新发出并完成");
+
+        // 同时验证 AgentLoop::retry() 遇到 [User, System, Assistant(Error)] 时也能重新发出。
+        QList<Agent::Message> withFailedAssistant = sessionMessages;
+        Agent::Message failedAssistant;
+        failedAssistant.id = QStringLiteral("failed-a");
+        failedAssistant.role = Agent::Role::Assistant;
+        failedAssistant.status = Agent::MessageStatus::Error;
+        withFailedAssistant.append(failedAssistant);
+        loop.setHistory(withFailedAssistant);
+        const int beforeDirectRetry = client.requests.size();
+        loop.retry();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == beforeDirectRetry + 1,
+              "#211 AgentLoop::retry 删掉失败助手消息后跳过末尾 System 能重新发出");
+    }
+    {
+        // #211-4：压缩请求遇到 503 时按原分类报出（不误报「上下文已超出」），且可重试。
+        FakeModelClient client;
+        client.compactBehaviours = {503, 0};
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 1712;
+        config.profile.maxOutput = 200;
+        config.apiKey = QStringLiteral("k");
+        config.sessionId = QStringLiteral("session-compact-503");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        QList<Agent::Message> history;
+        for (int i = 0; i < 5; ++i) {
+            Agent::Message message = user(QString(210, QChar(u'文')));
+            message.id = QStringLiteral("c503-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            history.append(message);
+        }
+        loop.setHistory(history);
+        Agent::Error compactFailure;
+        QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                         [&compactFailure](const Agent::Error &error) { compactFailure = error; });
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Failed; }),
+              "#211 压缩请求返回 503 后进入 Failed");
+        check(compactFailure.kind == Agent::ErrorKind::Network && compactFailure.httpStatus == 503 &&
+                  compactFailure.retryable &&
+                  !compactFailure.message.contains(QStringLiteral("上下文已超出")),
+              "#211 压缩请求返回 503 时提示不是「上下文已超出」，保留 Network 分类与可重试标志",
+              compactFailure.message);
+        loop.retry();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  loop.compaction().valid(),
+              "#211 压缩请求 503 失败后点重试能重新压缩并完成本轮");
+    }
+    {
+        // #211-5b：压缩请求在途时取消，再在新会话发送，旧压缩响应迟到时被丢弃：不写进当前会话、不再起请求。
+        FakeModelClient client;
+        client.holdCompaction = true;
+        AgentLoop loop(&client);
+        AgentLoop::Config configA;
+        configA.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        configA.profile.model = QStringLiteral("m");
+        configA.profile.contextWindow = 1712;
+        configA.profile.maxOutput = 200;
+        configA.apiKey = QStringLiteral("k");
+        configA.sessionId = QStringLiteral("session-cancel-a");
+        loop.setConfig(configA);
+        QList<Agent::Message> historyA;
+        for (int i = 0; i < 5; ++i) {
+            Agent::Message message = user(QString(210, QChar(u'文')));
+            message.id = QStringLiteral("ca-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            historyA.append(message);
+        }
+        loop.setHistory(historyA);
+        int compactedEmitted = 0;
+        QObject::connect(&loop, &AgentLoop::compacted, &loop,
+                         [&compactedEmitted](const AgentContextCompactor::State &) {
+                             ++compactedEmitted;
+                         });
+        loop.start();
+        check(loop.state() == AgentLoop::State::Compacting && !client.heldCompactionId.isEmpty(),
+              "#211 压缩请求在途进入 Compacting 状态");
+        const QString staleCompactId = client.heldCompactionId;
+        loop.cancel();
+        check(loop.state() == AgentLoop::State::Cancelled &&
+                  client.cancelled.contains(staleCompactId),
+              "#211 取消在途压缩请求");
+
+        // 切到新会话并发送，再投递旧压缩请求的迟到响应。
+        client.holdCompaction = false;
+        AgentLoop::Config configB = configA;
+        configB.sessionId = QStringLiteral("session-cancel-b");
+        loop.setConfig(configB);
+        loop.setHistory({user(QStringLiteral("新会话消息"))});
+        const int beforeNewSession = client.requests.size();
+        loop.start();
+        client.deliverLateCompaction(staleCompactId, QStringLiteral("STALE SESSION A SUMMARY"));
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }),
+              "#211 新会话正常完成");
+        check(compactedEmitted == 0 && !loop.compaction().valid() &&
+                  client.requests.size() == beforeNewSession + 1,
+              "#211 旧压缩响应迟到时被丢弃：不写进当前会话、不再起额外请求",
+              QStringLiteral("compacted=%1 requests=%2")
+                  .arg(compactedEmitted)
+                  .arg(client.requests.size() - beforeNewSession));
+    }
+    if (const QString samplePath = qEnvironmentVariable("WTFML_DUMP_207_SAMPLES");
+        !samplePath.isEmpty()) {
+        FakeModelClient client;
+        client.compactionReplyText = QStringLiteral(
+            "User goal: troubleshoot 1.20.1 Fabric crash.\n"
+            "Instance: Fabric 1.20.1 (loader 0.16.14).\n"
+            "Confirmed findings: OutOfMemoryError in latest.log [E1].\n"
+            "Pending: increase memory or disable conflicting mod.");
+        FakeToolEngine sampleTools;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&sampleTools);
+        AgentLoop::Config config;
+        config.profile.id = QStringLiteral("sample-profile");
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("deepseek-chat");
+        config.profile.contextWindow = 2300;
+        config.profile.maxOutput = 200;
+        config.apiKey = QStringLiteral("sk-sample-secret-1234567890abcdef");
+        config.sessionId = QStringLiteral("sample-207");
+        config.systemPrompt = QStringLiteral("You are WTFML Agent (sample system prompt).");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        const QStringList turns{
+            QStringLiteral("My 1.20.1 Fabric instance crashes on startup with OutOfMemoryError; "
+                           "here is the launcher note (api_key=sk-sample-secret-1234567890abcdef)."),
+            QStringLiteral("Checked latest.log [E1]: heap exhausted during mod loading. ") +
+                QString(580, QChar(u'日')),
+            QStringLiteral("Can we keep Sodium enabled and check which mod uses most memory?"),
+            QStringLiteral("Reviewed mod list and memory allocation settings. ") +
+                QString(580, QChar(u'志')),
+            QStringLiteral("Please summarize next steps and check if 4 GB heap is enough "
+                           "(token=sk-sample-secret-1234567890abcdef). ") +
+                QString(220, QChar(u'问')),
+        };
+        QList<Agent::Message> history;
+        for (int i = 0; i < turns.size(); ++i) {
+            Agent::Message message = user(turns.at(i));
+            message.id = QStringLiteral("sample-%1").arg(i);
+            message.role = i % 2 == 0 ? Agent::Role::User : Agent::Role::Assistant;
+            history.append(message);
+        }
+        loop.setHistory(history);
+        loop.start();
+        waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        if (client.requests.size() >= 2) {
+            const auto redactField = [&](QString value) {
+                value.replace(config.apiKey, AgentRedaction::replacement());
+                return AgentRedaction::redact(value).text;
+            };
+            const auto formatRedacted = [&](const Agent::ModelRequest &req) {
+                AgentProviderProfile wire = config.profile;
+                wire.sendToolChoice = req.sendToolChoice;
+                QList<Agent::Message> safeMessages = req.messages;
+                for (Agent::Message &m : safeMessages) {
+                    m.content = redactField(m.content);
+                    m.modelContext = redactField(m.modelContext);
+                }
+                const QJsonObject payload = AgentProviderAdapters::buildRequest(
+                    wire, safeMessages, redactField(req.systemPrompt), req.tools);
+                QString text = QString::fromUtf8(
+                    QJsonDocument(payload).toJson(QJsonDocument::Indented));
+                text.replace(config.apiKey, AgentRedaction::replacement());
+                return text;
+            };
+            QDir().mkpath(QFileInfo(samplePath).absolutePath());
+            QFile outFile(samplePath);
+            if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                QString md;
+                md += QStringLiteral("# Issue #207 摘要压缩脱敏请求样张\n\n");
+                md += QStringLiteral("由 `AgentLoopTests` 测试夹具（假模型）采集，经 `AgentProviderAdapters::buildRequest` 序列化并由 `AgentRedaction::redact` 脱敏。\n\n");
+                md += QStringLiteral("## 1. 压缩请求（`purpose=compaction`）\n\n```json\n");
+                md += formatRedacted(client.requests.at(0));
+                md += QStringLiteral("```\n\n## 2. 压缩后首个正式请求（`purpose=chat`）\n\n```json\n");
+                md += formatRedacted(client.requests.at(1));
+                md += QStringLiteral("```\n");
+                outFile.write(md.toUtf8());
+                outFile.close();
+            }
+        }
     }
     {
         // 端点报上下文超长：先压缩一次再重试。

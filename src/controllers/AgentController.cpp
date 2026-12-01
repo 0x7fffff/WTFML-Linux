@@ -458,6 +458,20 @@ void AgentController::wirePage() {
     connect(m_loop, &AgentLoop::compacted, this,
             [this](const AgentContextCompactor::State &state) {
                 m_session.summary = state.toJson();
+                // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
+                // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
+                while (!m_session.messages.isEmpty()) {
+                    const Agent::Message &tail = m_session.messages.constLast();
+                    if (tail.role != Agent::Role::Assistant ||
+                        tail.status != Agent::MessageStatus::Streaming ||
+                        !tail.content.isEmpty() || !tail.reasoning.isEmpty() ||
+                        !tail.toolCalls.isEmpty()) {
+                        break;
+                    }
+                    const QString staleId = tail.id;
+                    m_session.messages.removeLast();
+                    if (m_page != nullptr) m_page->removeMessage(staleId);
+                }
                 Agent::Message note;
                 note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
                 note.role = Agent::Role::System;

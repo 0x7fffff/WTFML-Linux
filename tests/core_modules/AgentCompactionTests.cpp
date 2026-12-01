@@ -212,25 +212,43 @@ void runAgentCompactionTests() {
     }
 
     {
-        // 压缩后又聊了一轮：摘要只补一条用户消息，当前这轮的原话不重复，也不排到旧结果前。
+        // 压缩后又聊了一轮：中途压缩固定的覆盖点前用户消息不随后续轮次变，相邻两轮请求前两条消息逐字相同。
         AgentContextCompactor::State state;
         state.summary = QStringLiteral("交接摘要");
-        state.coveredThroughId = QStringLiteral("u1");
-        const QList<Agent::Message> history{
+        state.coveredThroughId = QStringLiteral("t1");
+        const QList<Agent::Message> midTurnBeforeNext{
+            msg(QStringLiteral("u0"), Agent::Role::User, QStringLiteral("最早的问题")),
+            msg(QStringLiteral("a0"), Agent::Role::Assistant, QStringLiteral("最早的回答")),
             msg(QStringLiteral("u1"), Agent::Role::User, QStringLiteral("第一问")),
             call(QStringLiteral("a1"), QStringLiteral("c1"), QStringLiteral("fs.list")),
             result(QStringLiteral("t1"), QStringLiteral("c1"), QStringLiteral("fs.list"),
                    QStringLiteral("第一组结果")),
-            msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("第二问")),
+            call(QStringLiteral("a2"), QStringLiteral("c2"), QStringLiteral("logs.tail")),
+            result(QStringLiteral("t2"), QStringLiteral("c2"), QStringLiteral("logs.tail"),
+                   QStringLiteral("第二组结果")),
         };
-        const auto projection = AgentContextCompactor::project(history, state, 4000);
-        check(projection.problem.isEmpty() && projection.messages.size() == 4,
-              "压缩：压缩后再聊一轮，窗口保留旧结果与新的用户消息", projection.problem);
-        const QList<Agent::Message> &messages = projection.messages;
-        check(messages.at(0).role == Agent::Role::User &&
-                  messages.at(0).content.contains(QStringLiteral("交接摘要")) &&
+        const auto firstProjection = AgentContextCompactor::project(midTurnBeforeNext, state, 4000);
+        QList<Agent::Message> afterNextTurn = midTurnBeforeNext;
+        afterNextTurn.append(msg(QStringLiteral("a3"), Agent::Role::Assistant, QStringLiteral("已完成排查")));
+        afterNextTurn.append(msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("第二问")));
+        const auto secondProjection = AgentContextCompactor::project(afterNextTurn, state, 4000);
+        check(firstProjection.problem.isEmpty() && secondProjection.problem.isEmpty() &&
+                  firstProjection.messages.size() == 3 && secondProjection.messages.size() == 5,
+              "压缩：中途压缩后再进行一轮，窗口保留旧工具组与新轮次消息",
+              secondProjection.problem);
+        check(firstProjection.messages.at(0).role == Agent::Role::User &&
+                  firstProjection.messages.at(0).content == secondProjection.messages.at(0).content &&
+                  firstProjection.messages.at(1).id == secondProjection.messages.at(1).id &&
+                  firstProjection.messages.at(1).content == secondProjection.messages.at(1).content &&
+                  firstProjection.messages.at(1).toolCalls.size() ==
+                      secondProjection.messages.at(1).toolCalls.size(),
+              "压缩：中途压缩后再进行一轮，两次请求的前两条消息逐字相同");
+        const QList<Agent::Message> &messages = secondProjection.messages;
+        check(messages.at(0).content.contains(QStringLiteral("交接摘要")) &&
+                  messages.at(0).content.contains(QStringLiteral("第一问")) &&
                   !messages.at(0).content.contains(QStringLiteral("第二问")),
-              "压缩：窗口里有用户消息时摘要只出现一次", messages.value(0).content.left(80));
+              "压缩：首条消息固定带覆盖点前最后一条用户原话，不混入后续轮次",
+              messages.value(0).content.left(120));
         int asked = 0;
         for (const Agent::Message &message : messages) {
             asked += message.content.count(QStringLiteral("第二问"));
@@ -264,13 +282,15 @@ void runAgentCompactionTests() {
     }
 
     {
-        // 10% 上限：摘要压到预算内，最近原话按从新到旧补。
+        // 10% 上限：摘要压到预算内，最近原话按从旧到新排列，且使用固定英文前缀。
         AgentContextCompactor::State state;
         state.summary = QString(40, QChar(u'文'));
         state.coveredThroughId = QStringLiteral("a2");
         const QList<Agent::Message> history{
-            msg(QStringLiteral("u0"), Agent::Role::User, QString(120, QChar(u'文'))),
-            msg(QStringLiteral("u1"), Agent::Role::User, QString(120, QChar(u'文'))),
+            msg(QStringLiteral("u0"), Agent::Role::User,
+                QStringLiteral("较早原话：") + QString(110, QChar(u'文'))),
+            msg(QStringLiteral("u1"), Agent::Role::User,
+                QStringLiteral("较新原话：") + QString(110, QChar(u'文'))),
             msg(QStringLiteral("a2"), Agent::Role::Assistant, QStringLiteral("答")),
             msg(QStringLiteral("u2"), Agent::Role::User, QStringLiteral("当前问题")),
         };
@@ -284,9 +304,14 @@ void runAgentCompactionTests() {
         const int prefixTokens = AgentContextBuilder::estimateTokens(headPrefix.trimmed());
         check(prefixTokens <= 400, "压缩：摘要加最近原话不超过输入预算的 10%",
               QString::number(prefixTokens));
+        const qsizetype olderPos = head.indexOf(QStringLiteral("较早原话："));
+        const qsizetype newerPos = head.indexOf(QStringLiteral("较新原话："));
         check(head.contains(QStringLiteral("当前问题")) &&
-                  head.contains(QStringLiteral("最近的原话")),
-              "压缩：10% 预算内仍带最近原话");
+                  head.contains(QStringLiteral(
+                      "Summary of the earlier conversation (original messages were compacted):")) &&
+                  head.contains(QStringLiteral("Recent user messages (oldest first):")) &&
+                  olderPos >= 0 && newerPos > olderPos,
+              "压缩：10% 预算内用固定英文前缀带最近原话，且按从旧到新排列");
 
         // 预算极小时摘要本身也要压住，不能把 10% 挤爆。
         AgentContextCompactor::State huge = state;

@@ -8,14 +8,12 @@
 #include "AgentContextBuilder.hpp"
 #include "AgentPromptLibrary.hpp"
 
-#include <QCoreApplication>
 #include <QDateTime>
 #include <QHash>
-
-#include <algorithm>
-#include <utility>
 #include <QJsonDocument>
 #include <QUuid>
+
+#include <utility>
 
 namespace {
 
@@ -108,8 +106,8 @@ qsizetype lastCompleteGroupStart(const QList<Agent::Message> &history, qsizetype
     return found;
 }
 
-qsizetype lastUserAt(const QList<Agent::Message> &history, qsizetype from) {
-    for (qsizetype i = history.size() - 1; i >= from; --i) {
+qsizetype lastUserBefore(const QList<Agent::Message> &history, qsizetype before) {
+    for (qsizetype i = qMin(before, history.size()) - 1; i >= 0; --i) {
         if (history.at(i).role == Agent::Role::User) return i;
     }
     return -1;
@@ -158,7 +156,7 @@ qsizetype retainedStart(const QList<Agent::Message> &history, const State &state
 }
 
 qsizetype compactionStart(const QList<Agent::Message> &history) {
-    const qsizetype userAt = lastUserAt(history, 0);
+    const qsizetype userAt = lastUserBefore(history, history.size());
     if (userAt < 0) return 0;
     const qsizetype group = lastCompleteGroupStart(history, userAt);
     if (group > userAt) return group;
@@ -238,23 +236,22 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
         return result;
     }
 
-    // 摘要与最近用户原话合计不超过输入预算的 10%；先保证摘要，再按从新到旧补原话。
+    // 摘要与最近用户原话合计不超过输入预算的 10%；先保证摘要，再尽量补入覆盖点前的用户原话
+    // （按从旧到新排列）。前缀发给模型、不显示给用户，固定用英文常量以保持跨语言缓存稳定。
     const int prefixBudget = qMax(1, budgetTokens * kRecentUserPercent / 100);
-    const QString summaryTemplate = QCoreApplication::translate(
-        "AgentContextCompactor", "以下为此前对话的摘要，早先的原始消息已压缩：\n%1");
+    const QString summaryTemplate = QStringLiteral(  // i18n-ignore
+        "Summary of the earlier conversation (original messages were compacted):\n%1");  // i18n-ignore
     // 标签和正文之间的空行也算前缀的 token，先扣掉再压摘要。
     const int labelTokens = AgentContextBuilder::estimateTokens(summaryTemplate.arg(QString()));
     QString prefixText = summaryTemplate.arg(
         clampToTokens(state.summary, qMax(1, prefixBudget - labelTokens - 2)));
     int used = AgentContextBuilder::estimateTokens(prefixText);
 
-    // 窗口从 assistant 开始时，摘要后要补一条用户消息，里面会带当前轮的用户原话；
-    // 这份原话不再重复进「最近的原话」。
-    const bool windowHasUser =
-        std::any_of(window.cbegin(), window.cend(), [](const Agent::Message &message) {
-            return message.role == Agent::Role::User;
-        });
-    const qsizetype currentUserAt = windowHasUser ? -1 : lastUserAt(history, 0);
+    // 窗口从 assistant 开始（一轮中途压缩）时，摘要后补一条用户消息，固定带覆盖点之前的最后一条
+    // 用户原话（压缩时定下、不随后续轮次新增用户消息而变），保证两次压缩之间请求开头一致；
+    // 这份原话不再重复进「Recent user messages」。
+    const qsizetype currentUserAt =
+        window.constFirst().role == Agent::Role::User ? -1 : lastUserBefore(history, start);
 
     QStringList recent;
     for (qsizetype i = start - 1; i >= 0; --i) {
@@ -269,8 +266,7 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
         used += cost;
     }
     if (!recent.isEmpty()) {
-        prefixText += QCoreApplication::translate("AgentContextCompactor",
-                                                  "\n\n最近的原话（从新到旧）：\n%1")
+        prefixText += QStringLiteral("\n\nRecent user messages (oldest first):\n%1")  // i18n-ignore
                           .arg(recent.join(QStringLiteral("\n---\n")));
     }
 
@@ -280,9 +276,8 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
         Agent::Message &head = kept.first();
         head.content = prefixText + QStringLiteral("\n\n") + head.content;
     } else {
-        // 压缩发生在两次工具调用之间：窗口从 assistant 开始，摘要前补一条用户消息。
-        // 窗口里已有用户消息（压缩后又聊了一轮）时只放摘要：同一句话不重复，新的请求
-        // 也不会排到旧工具结果前面。
+        // 压缩发生在两次工具调用之间：窗口从 assistant 开始，摘要前补一条用户消息，
+        // 固定附带覆盖点之前的最后一条用户原话，后续轮次不再改变这一条消息。
         Agent::Message head;
         head.id = QStringLiteral("agent-compaction-summary");
         head.role = Agent::Role::User;

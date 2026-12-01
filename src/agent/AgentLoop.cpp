@@ -17,6 +17,18 @@
 #include <algorithm>
 #include <utility>
 
+namespace {
+
+bool hasTrailingUserMessage(const QList<Agent::Message> &history) {
+    for (auto it = history.crbegin(); it != history.crend(); ++it) {
+        if (it->role == Agent::Role::System) continue;
+        return it->role == Agent::Role::User;
+    }
+    return false;
+}
+
+}  // namespace
+
 AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
     : QObject(parent) {
     setClient(client);
@@ -54,7 +66,13 @@ void AgentLoop::setClient(AgentModelClient *client) {
     }
 }
 
-void AgentLoop::setConfig(const Config &config) { m_config = config; }
+void AgentLoop::setConfig(const Config &config) {
+    if (!m_config.sessionId.isEmpty() && config.sessionId != m_config.sessionId) {
+        m_compaction = {};
+        m_compactionStart = 0;
+    }
+    m_config = config;
+}
 
 void AgentLoop::setToolEngine(AgentToolEngine *engine) {
     m_toolEngine = engine;
@@ -150,7 +168,7 @@ Agent::Error AgentLoop::configurationError() const {
 
 void AgentLoop::start() {
     if (busy()) return;
-    if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
+    if (!hasTrailingUserMessage(m_history)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用用户消息。");
@@ -180,7 +198,7 @@ void AgentLoop::retry() {
     if (!m_history.isEmpty() && m_history.constLast().role == Agent::Role::Assistant) {
         m_history.removeLast();
     }
-    if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
+    if (!hasTrailingUserMessage(m_history)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用重发用户消息。");
@@ -456,14 +474,19 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
 void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error) {
     if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
         m_compactRequestId.clear();
+        m_compactionStart = 0;
         if (m_state != State::Compacting) return;
         if (error.kind == Agent::ErrorKind::Cancelled) {
             setState(State::Cancelled);
             emit turnFinished(m_assistant);
             return;
         }
-        // 压缩请求失败：本轮停止，提示新建会话。
-        failContextSize();
+        if (error.kind == Agent::ErrorKind::ContextOverflow) {
+            failContextSize();
+            return;
+        }
+        // 429、5xx、超时等非上下文超长错误按原分类报出，保留重试入口。
+        deliverFailure(error);
         return;
     }
     if (requestId != m_requestId || m_state != State::Requesting) return;
@@ -764,6 +787,7 @@ void AgentLoop::resolveApproval(bool approved) {
 
 void AgentLoop::invalidateRequest() {
     m_generation += 1;
+    m_compactionStart = 0;
     const QString requestId = std::exchange(m_requestId, {});
     if (!requestId.isEmpty() && m_client != nullptr) {
         m_client->cancel(requestId);
