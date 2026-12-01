@@ -79,6 +79,7 @@ QJsonObject State::toJson() const {
     }
     return QJsonObject{
         {QStringLiteral("schema"), schema},
+        {QStringLiteral("sessionId"), sessionId},
         {QStringLiteral("incidentId"), incidentId},
         {QStringLiteral("instanceId"), instanceId},
         {QStringLiteral("skill"), skill},
@@ -96,6 +97,7 @@ QJsonObject State::toJson() const {
 State State::fromJson(const QJsonObject &object) {
     State state;
     state.schema = object.value(QStringLiteral("schema")).toInt(1);
+    state.sessionId = object.value(QStringLiteral("sessionId")).toString();
     state.incidentId = object.value(QStringLiteral("incidentId")).toString();
     state.instanceId = object.value(QStringLiteral("instanceId")).toString();
     state.skill = object.value(QStringLiteral("skill")).toString();
@@ -185,8 +187,8 @@ bool Store::reset(const QString &sessionId, State *state, QString *problem) {
 }
 
 State fresh(const QString &sessionId, const QString &instanceId, const QString &skill) {
-    Q_UNUSED(sessionId);
     State state;
+    state.sessionId = sessionId;
     state.incidentId = QStringLiteral("incident-") +
                        QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     state.instanceId = instanceId;
@@ -195,10 +197,91 @@ State fresh(const QString &sessionId, const QString &instanceId, const QString &
     return state;
 }
 
+State stateForSession(const State &loaded, const QString &sessionId, const QString &instanceId,
+                      const QString &skill) {
+    // 归属对不上（换了实例）就不沿用：那是另一次事故的账。
+    const bool sameIncident =
+        loaded.isValid() &&
+        (loaded.instanceId.isEmpty() || instanceId.isEmpty() || loaded.instanceId == instanceId);
+    if (sameIncident) return loaded;
+    // 没有状态文件、读坏了、或者换过实例：用 fresh() 覆盖内存状态，别把上个会话的证据带过来。
+    return fresh(sessionId, instanceId, skill);
+}
+
+bool hasResumeProgress(const State &state) {
+    // 只看"有没有采到东西"。阶段（`stage`）只用来写说明文字，不参与判断：写状态的是执行器，
+    // 阶段停在 `completed` 也可能是会话结束前最后一刻没落盘，用它当"已收尾"会漏掉真的要接着做的事。
+    return state.isValid() && (!state.evidence.isEmpty() || !state.completedTasks.isEmpty());
+}
+
+QString resumeBriefing(const State &state, const QString &transactionId,
+                       const QString &workspaceId) {
+    if (!hasResumeProgress(state)) return QString();
+    // 固定英文、不走翻译：这段只发给模型（`user.modelContext`），不进用户气泡。
+    QStringList lines;
+    lines.append(QStringLiteral("Launcher note, not a user message: the previous incident in this "
+                                "session is not closed yet. Known state:"));
+    if (!state.stage.isEmpty()) lines.append(QStringLiteral("- stage: %1").arg(state.stage));
+    const QString signature = state.diagnosis.value(QStringLiteral("signature")).toString();
+    if (!signature.isEmpty()) {
+        lines.append(QStringLiteral("- symptom: %1").arg(signature.left(160)));
+    }
+    QStringList tools;
+    for (const Evidence &evidence : state.evidence) {
+        if (evidence.tool.isEmpty() || tools.contains(evidence.tool)) continue;
+        tools.append(evidence.tool);
+    }
+    if (!tools.isEmpty()) {
+        lines.append(QStringLiteral("- evidence already collected (reuse it, do not collect it "
+                                    "again): %1")
+                         .arg(tools.join(QStringLiteral(", "))));
+    }
+    if (!transactionId.isEmpty()) {
+        lines.append(QStringLiteral("- open transaction: %1").arg(transactionId));
+    }
+    if (!workspaceId.isEmpty()) {
+        lines.append(QStringLiteral("- transaction workspace: %1").arg(workspaceId));
+    }
+    if (!state.requiredMilestone.isEmpty()) {
+        lines.append(QStringLiteral("- verification target: %1 (reached: %2)")
+                         .arg(state.requiredMilestone,
+                              state.reachedMilestone.isEmpty()
+                                  ? QStringLiteral("not yet")
+                                  : state.reachedMilestone));
+    }
+    lines.append(QStringLiteral("Continue from there."));
+    return lines.join(QLatin1Char('\n'));
+}
+
+void attachResumeNotice(Agent::Message *message, const State &state, const QString &transactionId,
+                        const QString &workspaceId) {
+    if (message == nullptr) return;
+    const QString briefing = resumeBriefing(state, transactionId, workspaceId);
+    if (briefing.isEmpty()) return;
+    message->modelContext = message->modelContext.isEmpty()
+                                ? briefing
+                                : message->modelContext + QStringLiteral("\n\n") + briefing;
+}
+
+State withoutEvidenceSummaries(const State &state) {
+    State copy = state;
+    for (auto it = copy.evidence.begin(); it != copy.evidence.end(); ++it) {
+        it->summary.clear();
+    }
+    return copy;
+}
+
 QString fingerprintOfInstance(const QString &versionDir, const QString &jsonPath) {
     if (versionDir.isEmpty()) return QString();
     QDir dir(versionDir);
     if (!dir.exists()) return QString();
+
+    // 每次都现扫一遍：300 个模组 + 600 个配置文件的实例实测中位数 6–10 ms（2026-12-01，见
+    // docs/dev/PERFORMANCE.md「智能体现场指纹」）。之前按目录修改时间缓存过一层，两个缺陷都成立：
+    // Windows 时间戳按系统时钟刻度（约 15.6 ms）更新，同一刻度里写两个文件不改变目录时间，
+    // 缓存就漏掉了后写的那个；原地改写已有文件（记事本、VS Code 保存、模组 jar 覆盖）也不改
+    // 目录时间，漏得更彻底。用一层会漏改动的缓存换这几个毫秒，不值得。
+
     QCryptographicHash hash(QCryptographicHash::Sha256);
 
     // 版本 json：内容一改（换加载器、改 java 参数）证据就可能失效。
@@ -271,28 +354,19 @@ bool isCollectTool(const QString &internalName) {
 
 QString milestoneForFault(const QString &faultType, const QString &stage) {
     // 判据是"这次失败在哪个阶段显形"，不是模组叫什么名字。
-    if (faultType == QStringLiteral("fabric_mod_resolution") ||
-        faultType == QStringLiteral("missing_dependency") ||
-        faultType == QStringLiteral("loader_version") ||
-        stage == QStringLiteral("mod_initialization")) {
-        return QStringLiteral("main_menu");
+    // 目标只取 `instance.testLaunch` 能观测的档位：资源加载完成 / 持续运行 / 渲染就绪都观测不到，
+    // 这几类统一降到 `world_loaded` —— 宁可多跑一段进世界，也不拿一个永远达不到的目标卡住验证。
+    Q_UNUSED(stage);
+    if (faultType == QStringLiteral("world_crash") ||
+        faultType == QStringLiteral("resource_pack") ||
+        faultType == QStringLiteral("resource_load") ||
+        faultType == QStringLiteral("random_crash") ||
+        faultType == QStringLiteral("sustained") ||
+        faultType == QStringLiteral("graphics") ||
+        faultType == QStringLiteral("native_render")) {
+        return QStringLiteral("world_loaded");
     }
-    if (faultType == QStringLiteral("world_crash")) return QStringLiteral("world_loaded");
-    if (faultType == QStringLiteral("resource_pack") ||
-        faultType == QStringLiteral("resource_load")) {
-        return QStringLiteral("resources_loaded");
-    }
-    if (faultType == QStringLiteral("random_crash") ||
-        faultType == QStringLiteral("sustained")) {
-        return QStringLiteral("sustained_run");
-    }
-    if (faultType == QStringLiteral("graphics") || faultType == QStringLiteral("native_render")) {
-        return QStringLiteral("render_ready");
-    }
-    if (faultType == QStringLiteral("java_version") || faultType == QStringLiteral("memory") ||
-        faultType == QStringLiteral("startup") || stage == QStringLiteral("startup")) {
-        return QStringLiteral("main_menu");
-    }
+    // 依赖 / 加载器 / 初始化阶段 / Java / 内存 / 启动阶段的问题，到主菜单就能显形。
     return QStringLiteral("main_menu");
 }
 

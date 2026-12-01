@@ -29,6 +29,8 @@ enum class Code {
     InvalidArguments,
     MissingRequiredContext,
     UnsupportedOperation,
+    /// 约束求解没算出可行方案：换掉候选（少几个目标、换个版本）可以再解一次。
+    NoSolution,
     NetworkError,
     NotFound,
     PermissionDenied,

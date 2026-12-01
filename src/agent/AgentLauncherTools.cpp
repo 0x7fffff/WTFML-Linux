@@ -1390,7 +1390,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
     if (data.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
-                                                       "实例不存在或读不出它的版本信息。"));
+                                                       "实例不存在，或无法读取其版本信息。"));
     }
     // 显式传版本时用它查；没传就用实例自己的（它能解析出来才有得查）。
     const QString explicitGame =
@@ -1853,9 +1853,9 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
         result.summary = enable
-                             ? QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经启用：%1")
+                             ? QCoreApplication::translate("AgentLauncherTools", "该模组已处于启用状态：%1")
                                    .arg(fileName)
-                             : QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经禁用：%1")
+                             : QCoreApplication::translate("AgentLauncherTools", "该模组已处于禁用状态：%1")
                                    .arg(fileName);
         result.data = QJsonObject{{QStringLiteral("fileName"), fileName},
                                   {QStringLiteral("enabled"), enable},
@@ -2105,8 +2105,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                 AgentToolResult result;
                 result.status = AgentToolResult::Status::Ok;
                 result.summary = pending.enable
-                                     ? QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经启用：%1").arg(pending.fileName)
-                                     : QCoreApplication::translate("AgentLauncherTools", "该模组本来就已经禁用：%1").arg(pending.fileName);
+                                     ? QCoreApplication::translate("AgentLauncherTools", "该模组已处于启用状态：%1").arg(pending.fileName)
+                                     : QCoreApplication::translate("AgentLauncherTools", "该模组已处于禁用状态：%1").arg(pending.fileName);
                 result.data = QJsonObject{{QStringLiteral("fileName"), pending.fileName},
                                           {QStringLiteral("enabled"), pending.enable},
                                           {QStringLiteral("previous"), pending.fileName},
@@ -2216,7 +2216,7 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             AgentLoaderInstall::setState(
                 record.id, QStringLiteral("failed"),
                 reason.isEmpty()
-                    ? QCoreApplication::translate("AgentLauncherTools", "加载器安装没能开始或中途失败。")
+                    ? QCoreApplication::translate("AgentLauncherTools", "加载器安装未能开始，或在安装过程中失败。")
                     : reason,
                 nullptr);
             return errorResult(Agent::ErrorKind::ToolError,
@@ -2237,7 +2237,7 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             return errorResult(Agent::ErrorKind::ToolError,
                                verifyProblem.isEmpty()
                                    ? QCoreApplication::translate("AgentLauncherTools",
-                                                                 "加载器安装完但核对未通过。")
+                                                                 "加载器已安装，但核对未通过。")
                                    : verifyProblem);
         }
         QJsonObject status;

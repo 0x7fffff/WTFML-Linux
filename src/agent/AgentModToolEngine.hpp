@@ -163,6 +163,9 @@ private:
         bool platformComplete = false;
         QString platformProblem;
         int generation = 0;
+        /// `mods.resolveCompatibleSet` 收上来的候选。回调按值捕获 `Run` 时一并带走这个指针，
+        /// 列表就不会随调用方的栈帧一起析构（`listModVersions` 是异步投递的）。
+        std::shared_ptr<QList<AgentModSolve::Candidate>> setCandidates;
     };
 
     /// 把实例的模组清单填进 `pending`（保留文件路径、跳过上限以外的）。
@@ -171,9 +174,12 @@ private:
     AgentToolResult startResolveProject(const Pending &pending);
     /// `mods.resolveCompatibleSet` 的执行：逐个项目拉候选，再交给 `AgentModSolve`。
     AgentToolResult startResolveSet(const Pending &pending);
-    void querySetTargets(const Run &run, int index, QList<AgentModSolve::Candidate> *collected);
-    void finishSet(const Run &run, const QList<AgentModSolve::Candidate> &candidates,
-                   const QString &problem);
+    void querySetTargets(const Run &run, int index);
+    /// 候选收齐：把项目号换成 mod id，再交给纯函数求解。
+    void solveSet(const Run &run);
+    /// 候选收不齐：按错误码交付（平台没接入、查询没能开始都不是可重试的网络错）。
+    void finishSetProblem(const Run &run, const QString &problem, Agent::ErrorKind kind,
+                          const QString &errorCode, bool retryable);
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,

@@ -191,6 +191,16 @@ void runAgentReliabilityTests() {
         check(!missing.ok && missing.failedField == QStringLiteral("workspaceId") &&
                   missing.problem.contains(QStringLiteral("第 4 步")),
               "R2 解析：取不到时指出是哪一步、哪个字段", missing.problem);
+
+        // %2 说的是被引用那一步缺的字段，不是当前这一步的参数名。
+        QJsonObject renamedDeferred;
+        renamedDeferred.insert(QStringLiteral("targetId"),
+                               deferredRef(QStringLiteral("step:3.result.data.workspaceId")));
+        const AgentPlanArguments::Resolved renamed =
+            AgentPlanArguments::resolve(QJsonObject(), renamedDeferred, executed);
+        check(!renamed.ok && renamed.failedField == QStringLiteral("targetId") &&
+                  renamed.problem.contains(QStringLiteral("缺少 workspaceId")),
+              "R2 解析：缺字段时说的是被引用那一步的字段，不是本步参数名", renamed.problem);
     }
 
     // ---------------------------------------------------------------- R2：提交期校验
@@ -205,8 +215,8 @@ void runAgentReliabilityTests() {
             stepFor(QStringLiteral("fs.write"), writeArgs(QStringLiteral("repair.begin")),
                     QStringLiteral("写"), true)};
         check(!workflow.submitPlan(QStringLiteral("事务修复"), badReference, &problem),
-              "R2 提交：引用写法不对时被拒", problem);
-        check(problem.contains(QStringLiteral("引用写法")), "R2 提交：说清是引用写法问题");
+              "R2 提交：引用格式有误时被拒", problem);
+        check(problem.contains(QStringLiteral("引用格式")), "R2 提交：说清是引用格式问题");
 
         // 引用指向后面的步骤：无解，拒。
         const QList<AgentPlanStep> forwardReference{

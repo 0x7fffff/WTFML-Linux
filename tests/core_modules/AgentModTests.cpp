@@ -12,6 +12,7 @@
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
+#include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "operations/ModDeclarations.hpp"
@@ -21,8 +22,10 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QHash>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -288,13 +291,32 @@ public:
     QStringList platformSha1s;
     int platformCalls = 0;
     QJsonArray versionList;
+    /// 按项目号分开的候选版本表；某个项目不在这里时退回 `versionList`。
+    QHash<QString, QJsonArray> versionListsByProject;
+    /// 平台结果延后几轮事件循环再回调：真宿主经 `QtConcurrent` + `invokeMethod` 是多跳投递的。
+    int versionListHops = 1;
+    /// 为假时模拟"这次查询没能开始"（平台没接入、参数不全）。
+    bool versionListStarts = true;
+    QString versionListProblem;
+    int versionListCalls = 0;
+    QStringList versionListProjects;
     bool listModVersions(const QString &instanceId, const QString &projectId, int limit,
                          const VersionListCompletion &done, QString *problem) override {
         Q_UNUSED(instanceId);
-        Q_UNUSED(projectId);
         Q_UNUSED(limit);
-        Q_UNUSED(problem);
-        queue([done, list = versionList] { done(list, QString()); });
+        ++versionListCalls;
+        versionListProjects.append(projectId);
+        if (!versionListStarts) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("缺少项目号。");
+            }
+            return false;
+        }
+        const QJsonArray list = versionListsByProject.contains(projectId)
+                                    ? versionListsByProject.value(projectId)
+                                    : versionList;
+        const QString failure = versionListProblem;
+        queueHops([done, list, failure] { done(list, failure); }, versionListHops);
         return true;
     }
     AgentHostModTarget resolvedTarget;
@@ -316,6 +338,15 @@ public:
             return;
         }
         QMetaObject::invokeMethod(context, work, Qt::QueuedConnection);
+    }
+
+    /// 延后 `hops` 轮事件循环再执行（每一轮都是独立投递）。
+    static void queueHops(const std::function<void()> &work, int hops) {
+        if (hops <= 1) {
+            queue(work);
+            return;
+        }
+        queue([work, hops] { queueHops(work, hops - 1); });
     }
 
     bool lookupModPlatform(const QString &instanceId, const QString &gameVersion,
@@ -460,6 +491,18 @@ bool waitFor(Collector &collector, int timeoutMs = 8000) {
         QThread::msleep(5);
     }
     return collector.done;
+}
+
+/// 只推进一轮**已经**投递的事件：这一轮里新投递的留到下一轮。
+void pumpOneTurn() { QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall); }
+
+/// 把刚失效的栈帧盖掉。修复前候选列表是 `startResolveSet` 栈上的局部变量，
+/// 回调回来时它已经析构；盖一遍栈，那块内存就不会"碰巧还是旧值"。
+int burnStack(int depth) {
+    volatile char pad[4096];
+    for (int i = 0; i < 4096; i += 64) pad[i] = static_cast<char>(0x5a);
+    if (depth > 0) return burnStack(depth - 1) + pad[0];
+    return pad[0];
 }
 
 QString approvalIdOf(const AgentToolResult &result) {
@@ -893,8 +936,8 @@ displayName="Forge Example"
               "模组工具：解析项目号前要确认（只发哈希）");
         check(result.approval.value(QStringLiteral("approvalTier")).toString() ==
                       QStringLiteral("platform_query") &&
-                  result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
-              "模组工具：解析项目号属于平台查询档，可本会话放行");
+                  !result.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "模组工具：解析项目号属于平台查询档，不给「本会话允许」");
         const int callsBeforeResolve = modHost.platformCalls;
         const AgentToolResult resolving = resolveEngine.resolveApproval(approvalIdOf(result), true);
         check(resolving.status == AgentToolResult::Status::Pending,
@@ -986,6 +1029,221 @@ displayName="Forge Example"
 
         // 实例版本认不出来时直接拒，不去拉候选。
         resolveEngine.cancelPending();
+    }
+
+    // #221 第 1 项：宿主把候选回调延后两次事件循环再送回来。
+    // 候选列表不能是调用方栈上的局部变量——回来时那一帧早就析构了。
+    {
+        modHost.versionListHops = 2;
+        modHost.versionList = QJsonArray{
+            QJsonObject{{QStringLiteral("versionId"), QStringLiteral("ver-hop-1")},
+                        {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                        {QStringLiteral("versionType"), QStringLiteral("release")},
+                        {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                        {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                        {QStringLiteral("dependencies"), QJsonArray{}}}};
+        modHost.versionListProjects.clear();
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}},
+                                    QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-modmenu")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("modmenu")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：两跳用例先要确认");
+        const AgentToolResult hopPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(hopPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（两跳）");
+        // 只放一轮事件，再把刚失效的栈帧盖掉：修复前候选列表正躺在那块内存里。
+        pumpOneTurn();
+        burnStack(16);
+        check(waitFor(resolveCollector), "模组工具：两跳回调的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok,
+              "模组工具：两跳回调后仍然求得方案", resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("candidateCount")).toInt() == 2,
+              "模组工具：两个目标各收进一个候选",
+              QString::number(
+                  resolveCollector.result.data.value(QStringLiteral("candidateCount")).toInt()));
+        check(modHost.versionListProjects.size() == 2,
+              "模组工具：两个项目都查了候选",
+              QString::number(modHost.versionListProjects.size()));
+        modHost.versionListHops = 1;
+        modHost.versionList = QJsonArray{};
+    }
+
+    // #221 第 2 项：候选的 depends / breaks 是 Modrinth 项目号（8 位 base62），
+    // 已装模组按 mod id 与 provides 登记，两边要在一个命名空间里比。
+    {
+        modHost.versionList = QJsonArray{};
+        modHost.versionListsByProject.clear();
+        const QString fabricApiId = QStringLiteral("P7dR8mSH");
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-xyzwidgets"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-widgets-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("2.0.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"),
+                 QJsonArray{QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                        {QStringLiteral("versionId"), QString()},
+                                        {QStringLiteral("dependencyType"),
+                                         QStringLiteral("required")}}}}}});
+        modHost.versionListsByProject.insert(
+            fabricApiId, QJsonArray{QJsonObject{
+                            {QStringLiteral("versionId"), QStringLiteral("ver-fapi-1")},
+                            {QStringLiteral("versionNumber"), QStringLiteral("0.92.2")},
+                            {QStringLiteral("versionType"), QStringLiteral("release")},
+                            {QStringLiteral("gameVersions"),
+                             QJsonArray{QStringLiteral("1.20.1")}},
+                            {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                            {QStringLiteral("dependencies"), QJsonArray{}}}});
+
+        // 2a：前置的项目号也在 targets 里 —— 换成 mod id 之后应当满足。
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-xyzwidgets")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("xyzwidgets")}},
+                                    QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("fabric-api")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：项目号映射用例先要确认");
+        const AgentToolResult mappedPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(mappedPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（项目号映射）");
+        check(waitFor(resolveCollector), "模组工具：项目号映射的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok &&
+                  resolveCollector.result.data.value(QStringLiteral("solved")).toBool(),
+              "模组工具：依赖项目号换成 mod id 后判为满足，不报缺前置",
+              resolveCollector.result.summary);
+        check(resolveCollector.result.data.value(QStringLiteral("selectedVersions"))
+                  .toObject()
+                  .value(QStringLiteral("fabric-api"))
+                  .toString() == QStringLiteral("0.92.2"),
+              "模组工具：方案里给出前置选定的版本");
+
+        // 2b：项目号换成 mod id 换不出来 —— 记 unknown_mapping，不判缺前置。
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-solo"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-solo-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("1.1.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.20.1")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"),
+                 QJsonArray{QJsonObject{{QStringLiteral("projectId"), fabricApiId},
+                                        {QStringLiteral("versionId"), QString()},
+                                        {QStringLiteral("dependencyType"),
+                                         QStringLiteral("required")}}}}}});
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-solo")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("solo-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：换不出项目号的用例先要确认");
+        const AgentToolResult unknownPending = resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(unknownPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（换不出项目号）");
+        check(waitFor(resolveCollector), "模组工具：换不出项目号的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Ok &&
+                  resolveCollector.result.data.value(QStringLiteral("solved")).toBool(),
+              "模组工具：换不出 mod id 的项目号不判缺前置",
+              resolveCollector.result.summary);
+        const QJsonArray unknownMapping =
+            resolveCollector.result.data.value(QStringLiteral("unknownMapping")).toArray();
+        bool sawUnknown = false;
+        for (const QJsonValue &value : unknownMapping) {
+            if (value.toObject().value(QStringLiteral("projectId")).toString() == fabricApiId) {
+                sawUnknown = true;
+            }
+        }
+        check(sawUnknown, "模组工具：换不出 mod id 的项目号记进 unknown_mapping",
+              QString::fromUtf8(QJsonDocument(unknownMapping).toJson(QJsonDocument::Compact)));
+        check(resolveCollector.result.data.value(QStringLiteral("unsatisfiedConstraints"))
+                  .toArray()
+                  .isEmpty(),
+              "模组工具：unknown_mapping 不写成未满足约束");
+
+        // 2c：目标模组在目标版本下没有可用候选 —— 照常判无解，错误码是 no_solution。
+        modHost.versionListsByProject.insert(
+            QStringLiteral("proj-alpha"),
+            QJsonArray{QJsonObject{
+                {QStringLiteral("versionId"), QStringLiteral("ver-alpha-1")},
+                {QStringLiteral("versionNumber"), QStringLiteral("1.0.0")},
+                {QStringLiteral("versionType"), QStringLiteral("release")},
+                {QStringLiteral("gameVersions"), QJsonArray{QStringLiteral("1.19.4")}},
+                {QStringLiteral("loaders"), QJsonArray{QStringLiteral("fabric")}},
+                {QStringLiteral("dependencies"), QJsonArray{}}}});
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-alpha")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("alpha-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：无解用例先要确认");
+        const AgentToolResult noSolutionPending =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(noSolutionPending.status == AgentToolResult::Status::Pending,
+              "模组工具：批准后进入异步求解（无解）");
+        check(waitFor(resolveCollector), "模组工具：无解的求解在时限内交付");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error,
+              "模组工具：没有可用候选时报无解", resolveCollector.result.summary);
+        const AgentToolError::Info noSolution =
+            AgentToolError::describe(resolveCollector.result);
+        check(noSolution.key == QStringLiteral("no_solution"),
+              "模组工具：无解回 no_solution（换候选可以重试），不用终止性的错误码",
+              noSolution.key);
+        check(noSolution.retryable && !noSolution.terminal,
+              "模组工具：no_solution 可重试且不是终结");
+        check(!resolveCollector.result.data.value(QStringLiteral("unsatisfiedConstraints"))
+                   .toArray()
+                   .isEmpty(),
+              "模组工具：无解时附上未满足的约束");
+
+        // 2d：候选查询没能开始 —— 不是可重试的网络错。
+        modHost.versionListStarts = false;
+        resolveCollector.done = false;
+        result = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-alpha")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("alpha-mod")}}}}}));
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：查询没能开始的用例先要确认");
+        const AgentToolResult notStartedPending =
+            resolveEngine.resolveApproval(approvalIdOf(result), true);
+        check(notStartedPending.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：查询没能开始时也有终态");
+        check(resolveCollector.result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("missing_required_context"),
+              "模组工具：候选查询没能开始回 missing_required_context",
+              resolveCollector.result.data.value(QStringLiteral("errorCode")).toString());
+        check(!AgentToolError::describe(resolveCollector.result).retryable,
+              "模组工具：missing_required_context 不当作可重试");
+        modHost.versionListStarts = true;
     }
 
     // 严格模式：每次都确认。
