@@ -675,7 +675,8 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
         // 否则 requiredJavaMajor 是 0，会把“随便哪份 Java”当成满足要求。
         m_owner->enterSyncWait(tr("正在读取 Minecraft %1 的 Java 要求…").arg(pack.gameVersion));
         QEventLoop loop;
-        QTimer::singleShot(70000, &loop, &QEventLoop::quit);
+        // 15 秒上限：拿不到版本信息就按现有信息提示，不能把安装/导入挂在嵌套事件循环里。
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
         bool completed = false;
         m_owner->m_versionManager->inspectVersionDetails(
             pack.gameVersion, &loop, [&](const QJsonObject &json) {
@@ -2004,5 +2005,6 @@ void ImportController::preservePackSource(const QString &instanceId, const QStri
     }
     m_owner->appendLog(tr("已将原包的启动补丁保存到实例目录（导出时可原样带回）。"));
 }
+
 
 
