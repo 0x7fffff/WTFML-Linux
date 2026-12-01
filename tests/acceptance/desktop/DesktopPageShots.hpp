@@ -4,6 +4,7 @@
 #include "ActivityPopover.hpp"
 #include "DesktopDesignShots.hpp"
 #include "AccountSkinDialog.hpp"
+#include "AgentSettingsPage.hpp"
 #include "GameLogWindow.hpp"
 #include "InlineMessage.hpp"
 #include "JavaMismatchDialog.hpp"
@@ -187,6 +188,34 @@ inline QWidget *task(MainWindow &window, const QString &key) {
     return &window;
 }
 
+/// #456 智能体「API 与模型设置」：0 本机 http 已拉到列表，1 云端 https 已拉到列表，2 拉取失败。
+/// 不接控制器、不发网络请求：列表与失败原因是演示数据，直接灌给页面。
+inline QWidget *agentApi(MainWindow &w, int kind) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    auto *page = new AgentSettingsPage;
+    page->setAttribute(Qt::WA_DeleteOnClose);
+    AgentView::ProviderDraft draft;
+    draft.id = QStringLiteral("default");
+    draft.name = QStringLiteral("默认模型服务");
+    draft.providerId = kind == 1 ? QStringLiteral("deepseek") : QStringLiteral("custom");
+    draft.baseUrl = kind == 0   ? QStringLiteral("http://127.0.0.1:3425/v1")
+                    : kind == 1 ? QStringLiteral("https://api.deepseek.com/v1")
+                                : QStringLiteral("https://api.example.com/v1");
+    draft.model = kind == 0 ? QStringLiteral("group/ds") : kind == 1 ? QStringLiteral("deepseek-chat") : QString();
+    page->setProfile(draft, kind != 0, QStringLiteral("credential-manager"));
+    if (kind == 0) {
+        page->setAvailableModels({QStringLiteral("group/claude"), QStringLiteral("group/ds"),
+                                  QStringLiteral("group/gemini"), QStringLiteral("gpt-4.1"),
+                                  QStringLiteral("qwen3-coder-plus")});
+    } else if (kind == 1) {
+        page->setAvailableModels({QStringLiteral("deepseek-chat"), QStringLiteral("deepseek-reasoner")});
+    } else {
+        page->setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
+    }
+    w.ui()->overlay()->showPage(page, QStringLiteral("API 与模型设置"), MainWindowUI::agentTabIndex());
+    return &w;
+}
+
 /// 提示是同步的（嵌一层事件循环），所以下一拍再开，开着的时候截、截完 evict 收掉。
 inline QWidget *prompt(MainWindow &window, std::function<void(OverlayHost *)> ask) {
     window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
@@ -273,7 +302,10 @@ inline QList<Shot> shots() {
             list.append({"world-confirm-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return worldPage(w, true, true); }});
         }
         list.append({"task-crash-" + theme + ".png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.crash); }});
+        list.append({"agent-api-local-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 0); }});
+        list.append({"agent-api-cloud-" + theme + ".png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 1); }});
         if (dark) {
+            list.append({"agent-api-error-dark.png", theme, [](MainWindow &w, const Fixture &) { return agentApi(w, 2); }});
             list.append({"settings-launch-dark.png", theme, [](MainWindow &w, const Fixture &) { return settings(w, 0); }});
             list.append({"task-running-dark.png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.running); }});
             list.append({"task-failed-dark.png", theme, [](MainWindow &w, const Fixture &f) { return task(w, f.failed); }});
