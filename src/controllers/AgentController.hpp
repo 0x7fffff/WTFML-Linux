@@ -129,6 +129,8 @@ public:
     void sendFromHud(const QString &text);
     /// HUD 的确认卡：批准/拒绝走同一个审批状态机（`onApproval()`）。
     void approveFromHud(bool approved) { onApproval(approved); }
+    /// HUD 的「本会话允许」：和主界面智能体页同一条路（`onSessionApproval()`）。
+    void approveSessionFromHud() { onSessionApproval(); }
     /// HUD 的「停止」：和智能体页的停止同一条路（`onStop()`）。
     void stopFromHud() { onStop(); }
     /// 展开到完整界面：有 HUD 会话就选中它（已经在眼前就不动），返回有没有。

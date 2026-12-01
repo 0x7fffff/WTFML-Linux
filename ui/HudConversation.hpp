@@ -56,8 +56,8 @@ public:
     void setInstallCancelled();
     /// 控制器给的一行提示（停止后「已停止生成，已保留收到的部分。」）：和「已取消安装。」同款淡字，不改状态。
     void showNotice(const QString &text);
-    /// 回答确认卡（卡上的按钮、Confirming 时的 Esc / 停止都走这里）。
-    void answerApproval(bool approved);
+    /// 回答确认卡（卡上的按钮、Confirming 时的 Esc / 停止都走这里）。@p session 为真时是「本会话允许」。
+    void answerApproval(bool approved, bool session = false);
     /// ▷ 位的「停止」被点了：模型这一轮停下后算 Cancelled。
     void markStopRequested();
 
@@ -73,6 +73,8 @@ public:
 
 signals:
     void approvalAnswered(bool approved);
+    /// 卡上点了「本会话允许」（联网工具才有这颗按钮）。
+    void approvalSessionAllowed();
     void stateChanged(HudAgentState state);
     /// 有新内容了（HUD 据此重摆浮层、收起过的再展开）。
     void contentChanged();

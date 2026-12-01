@@ -24,7 +24,8 @@
  * 超出就滚。智能体这一段在 Thinking / Confirming 时 ▷ 换成「停止」；输入框为空时 Esc 收起浮层
  * （不取消正在跑的请求，有新内容再展开），Confirming 时 Esc 等于「取消」。
  * 给 B7 直连的入口：`showAgentMessage` / `showToolStatus` / `showApproval` / `hideApproval` / `setAgentStreaming`
- * 对应 AgentController 的 hud* 信号；进度和启动结果另有 setter；出口是 `submitted` / `approvalAnswered` / `stopRequested`。
+ * 对应 AgentController 的 hud* 信号；进度和启动结果另有 setter；出口是 `submitted` / `approvalAnswered` /
+ * `approvalSessionAllowed` / `stopRequested`。
  */
 #pragma once
 
@@ -170,6 +171,8 @@ signals:
     void submitted(const QString &text);
     /// 确认卡的回答（卡上按钮；Confirming 时 Esc、「停止」都是 false）。
     void approvalAnswered(bool approved);
+    /// 确认卡上点了「本会话允许」（联网工具才有这颗按钮）。
+    void approvalSessionAllowed();
     /// Thinking 时点了 ▷ 位的「停止」。
     void stopRequested();
     /// 未配置时点输入框（鼠标、回车、空格）。

@@ -1956,6 +1956,10 @@ void AgentController::refreshExecutionUi() {
 
 void AgentController::onSessionApproval() {
     if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return;
+    const QString approvalId =
+        m_session.pendingApproval.value(QStringLiteral("approvalId")).toString();
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("approval"),
+                            QStringLiteral("decided approvalId=%1 approved=session").arg(approvalId));
     m_session.pendingApproval = {};
     flushSave(true);
     hidePageApproval();

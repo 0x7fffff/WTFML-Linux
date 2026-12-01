@@ -109,6 +109,7 @@ void MainWindow::setupHud() {
         m_agentController->sendFromHud(text);
     });
     connect(m_hud, &HudWindow::approvalAnswered, agent, &AgentController::approveFromHud);
+    connect(m_hud, &HudWindow::approvalSessionAllowed, agent, &AgentController::approveSessionFromHud);
     connect(m_hud, &HudWindow::stopRequested, agent, &AgentController::stopFromHud);
 
     // ---- 「确认一次」之后的安装与启动：进度、结果从 PlayAfterInstall 来（HUD 不轮询任务账本） ----

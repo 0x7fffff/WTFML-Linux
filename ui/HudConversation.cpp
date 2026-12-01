@@ -162,6 +162,7 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     m_card->hide();
     connect(m_card, &AgentApprovalCard::allowed, this, [this]() { answerApproval(true); });
     connect(m_card, &AgentApprovalCard::denied, this, [this]() { answerApproval(false); });
+    connect(m_card, &AgentApprovalCard::sessionAllowed, this, [this]() { answerApproval(true, true); });
     m_flowLayout->addWidget(m_card);
     auto *end = new EndRow(m_flow);
     end->setObjectName(QStringLiteral("hudEndRow"));
@@ -328,11 +329,15 @@ void HudConversation::hideApproval() {
     touched();
 }
 
-void HudConversation::answerApproval(bool approved) {
+void HudConversation::answerApproval(bool approved, bool session) {
     if (m_card->isHidden()) return;
     const bool play = m_card->isPlayMode();
     m_card->hide();
-    emit approvalAnswered(approved);
+    if (session) {
+        emit approvalSessionAllowed();
+    } else {
+        emit approvalAnswered(approved);
+    }
     if (approved && play) {
         // 批准即「安装 + 启动」：进度先摆「排队中」，真进度由 setInstallProgress 接着更新。
         setInstallProgress(m_progressName, QString(), 0, true);

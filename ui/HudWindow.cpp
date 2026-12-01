@@ -591,6 +591,7 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     });
     connect(m_conv, &HudConversation::stateChanged, this, [this]() { syncState(); });
     connect(m_conv, &HudConversation::approvalAnswered, this, &HudWindow::approvalAnswered);
+    connect(m_conv, &HudConversation::approvalSessionAllowed, this, &HudWindow::approvalSessionAllowed);
     connect(m_conv, &HudConversation::expandRequested, this, &HudWindow::expandRequested);
     panelLayout->addWidget(m_conv);
     m_failRow = new NoticeRow(m_panel);

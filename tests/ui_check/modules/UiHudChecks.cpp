@@ -587,8 +587,10 @@ int UiHudChecks(QApplication &app) {
         int stops = 0;
         int launches = 0;
         int expands = 0;
+        int sessionAnswers = 0;
         QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { sent.append(text); });
         QObject::connect(&hud, &HudWindow::approvalAnswered, [&](bool ok) { answers.append(ok); });
+        QObject::connect(&hud, &HudWindow::approvalSessionAllowed, [&]() { ++sessionAnswers; });
         QObject::connect(&hud, &HudWindow::stopRequested, [&]() { ++stops; });
         QObject::connect(&hud, &HudWindow::launchRequested, [&]() { ++launches; });
         QObject::connect(&hud, &HudWindow::expandRequested, [&]() { ++expands; });
@@ -739,6 +741,25 @@ int UiHudChecks(QApplication &app) {
         play->click();
         pump();
         check(answers == (QList<bool>{false, false}) && stops == 1, "Confirming 时「停止」= 取消，不发 stopRequested");
+        // 本会话允许：联网工具的审批请求带这颗按钮，点了发 approvalSessionAllowed、不发 approvalAnswered
+        {
+            const QJsonObject webRequest{{QStringLiteral("approvalId"), QStringLiteral("ap-session")},
+                                         {QStringLiteral("displayName"), QStringLiteral("联网搜索")},
+                                         {QStringLiteral("target"), QStringLiteral("modrinth.com")},
+                                         {QStringLiteral("summary"), QStringLiteral("把搜索词发到这个来源")},
+                                         {QStringLiteral("sessionAllowAvailable"), true}};
+            hud.showApproval(webRequest);
+            pump();
+            auto *sessionAllow = card->findChild<QPushButton *>(QStringLiteral("agentApprovalSessionAllow"));
+            check(hud.agentState() == State::Confirming && sessionAllow != nullptr && sessionAllow->isVisible(),
+                  "联网审批卡：露出「本会话允许」");
+            if (sessionAllow != nullptr) sessionAllow->click();
+            pump();
+            check(sessionAnswers == 1 && answers.size() == 2 && !card->isVisible() &&
+                      hud.agentState() == State::Thinking,
+                  "本会话允许：发 approvalSessionAllowed、不发 approvalAnswered，卡片收起、回 Thinking",
+                  QStringLiteral("session=%1 answers=%2").arg(sessionAnswers).arg(answers.size()));
+        }
         hud.showApproval(playRequest(QStringLiteral("ap3"), playInfo));
         pump();
         if (allow != nullptr) allow->click();
