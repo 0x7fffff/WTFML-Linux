@@ -14,9 +14,15 @@
 #include "AgentModelClient.hpp"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
+#include <QNetworkRequest>
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <QUrl>
+
+#include <memory>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -43,38 +49,49 @@ public:
 private:
     struct ActiveRequest {
         QNetworkReply *reply = nullptr;
-        Agent::ModelRequest request;
-        bool streaming = false;
-        bool receivedAny = false;
-        bool finishedSeen = false;
-        bool aborted = false;
+        QNetworkRequest networkRequest;
+        QString sessionId;
+        QString profileId;
+        QJsonObject payload;
+        Agent::RequestUsage record;
+        QJsonObject reportedUsage;
         QByteArray buffer;
         QString text;
         QString reasoning;
         QHash<int, Agent::ToolCall> toolCalls;
-        Agent::Usage usage;
         QString finishReason;
-        AgentSseParser *parser = nullptr;
+        std::unique_ptr<AgentSseParser> parser;
         bool isConnectionTest = false;
-        bool isModelList = false;
-        qint64 startedAt = 0;
+        bool streamDone = false;
+        /// 这次请求去掉 `stream_options` 重试过一次（重试成功才把「不支持」记住）。
+        bool retriedWithoutStreamUsage = false;
+        /// 重试时待确认的拒绝范围：空 = 端点级，非空 = 仅这个模型。
+        QString pendingStreamUsageModel;
+        /// 已经记过「不支持」，避免同一次请求重复发信号。
+        bool pendingStreamUsageModelLocked = false;
+        QElapsedTimer timer;
         qint64 totalBytes = 0;
     };
 
     void begin(const Agent::ModelRequest &request, bool connectionTest);
     void beginModelList(const Agent::ModelRequest &request);
+    void sendAttempt(const QString &requestId, ActiveRequest &request);
     void feedReply(const QString &requestId, QNetworkReply *reply);
     void processStreamJson(const QString &requestId, ActiveRequest *active, const QByteArray &data);
     void processNonStreamBody(const QString &requestId, ActiveRequest *active, const QByteArray &body);
-    void finishReply(const QString &requestId, ActiveRequest *active);
-    void failRequest(const QString &requestId, const Agent::Error &error);
+    void finishReply(const QString &requestId, QNetworkReply *reply);
+    void failRequest(QString requestId, const Agent::Error &error);
     Agent::Error classifyNetworkError(QNetworkReply *reply) const;
     Agent::Error classifyHttpStatus(int status, const QByteArray &body) const;
-    ActiveRequest *active(const QString &requestId);
-    void cleanup(ActiveRequest *active);
+    void retireAttempt(ActiveRequest &request);
+    bool cleanup(const QString &requestId);
     Agent::ModelReply replyFromActive(const ActiveRequest &active) const;
 
     QNetworkAccessManager *m_manager = nullptr;
     bool m_ownsManager = false;
-    QHash<QString, ActiveRequest *> m_active;
+    bool m_shuttingDown = false;
+    QHash<QString, std::shared_ptr<ActiveRequest>> m_active;
+    QSet<QString> m_finishing;
+    // 模型 ID 为空表示该配置的端点拒绝此选项。
+    QHash<QPair<QString, QUrl>, QSet<QString>> m_streamUsageRejections;
 };

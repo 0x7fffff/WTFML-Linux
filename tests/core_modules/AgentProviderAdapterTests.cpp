@@ -97,7 +97,21 @@ void runAgentProviderAdapterTests() {
               .value(QStringLiteral("include_usage")).toBool(),
           "#163 OpenAI 流式请求要求返回用量");
     profile.baseUrl = QStringLiteral("https://api.example.com/v1");
-    check(!AgentProviderAdapters::buildRequest(profile, {user}, {}, {})
-              .contains(QStringLiteral("stream_options")),
-          "#163 兼容端点保留原有流式请求选项");
+    check(AgentProviderAdapters::buildRequest(profile, {user}, {}, {})
+              .value(QStringLiteral("stream_options")).toObject()
+              .value(QStringLiteral("include_usage")).toBool() &&
+              !request.contains(QStringLiteral("stream_options")),
+          "#207 兼容端点默认请求流式用量，非流式不发送选项");
+
+    // 配置上记住过「端点不支持」：不再发这个选项（否则每次启动都要先撞一次 400）。
+    profile.streamUsageUnsupported = true;
+    profile.stream = true;
+    const QJsonObject remembered =
+        AgentProviderAdapters::buildRequest(profile, {user}, {}, {});
+    check(!remembered.contains(QStringLiteral("stream_options")),
+          "#207 配置记住「不支持流式用量」后不再发送该选项");
+    const AgentProviderProfile roundTrip =
+        AgentProviderProfile::fromJson(profile.toJson());
+    check(roundTrip.streamUsageUnsupported,
+          "#207 「不支持流式用量」随配置落盘并读回");
 }

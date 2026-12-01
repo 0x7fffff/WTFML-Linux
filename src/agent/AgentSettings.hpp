@@ -38,6 +38,9 @@ struct AgentProviderProfile {
     bool sendTemperature = true;
     bool sendToolChoice = true;
     bool localHttpAllowed = false;
+    /// 端点明确拒绝 `stream_options.include_usage`（曾 400/422 且去掉后重试成功）。
+    /// 落盘记住：以后不再发这个选项，不是每次启动都要先撞一次 400。
+    bool streamUsageUnsupported = false;
     /// 首次使用外发说明的确认记录（providerId + host + policyVersion）。
     bool egressAcknowledged = false;
     int egressPolicyVersion = 0;

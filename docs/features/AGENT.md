@@ -207,11 +207,26 @@ agent/
 
 ### 8.0.1 会话日志（诊断入口）
 
-`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别是 `session` / `send` / `tool` / `approval` / `autosafe` / `error`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.1.log`（只留一份旧档）。
+`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别包括 `session` / `send` / `tool` / `approval` / `autosafe` / `error` / `request-usage`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.log.1`（只留一份旧档）。
 
 加密会话的用户消息、会话标题（取自首条消息）、工具参数与结果摘要不落原文，只写 `sha256:<32 位十六进制>` 指纹，键名相应换成 `textHash` / `titleHash` / `argsHash` / `summaryHash`（#215）。类别、工具名、计数、审批 id、Auto-safe 开关与拒绝理由照旧是明文：它们来自代码常量，不是用户写的正文。
 
-限制：日志只在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。
+每次聊天 HTTP 请求结束后，写入一条 `request-usage` 记录。客户端在流式请求中要求返回用量。
+
+端点拒绝该选项时**不解析错误体判断**：只要请求带了 `stream_options`、又收到 400 或 422，就去掉该选项重试一次（中文报错、只回 `Invalid request`、FastAPI 的 422 都走这条路）。重试成功即认定该端点不支持，把结论写进配置（`AgentProviderProfile::streamUsageUnsupported`，落盘），以后不再发送；重试仍失败则报重试那次的错误，不记结论。
+
+评测读取 `时间 request-usage ` 之后的紧凑 JSON。记录 `schema` 为 `1`，其余字段如下。
+
+| 字段 | 含义 |
+| --- | --- |
+| `requestId`、`model` | HTTP 尝试的唯一 ID 与模型 ID。兼容重试使用独立 ID |
+| `systemPromptHash`、`toolsSchemaHash`、`toolsOrderHash` | 线上系统提示、按名称整理的工具定义、按下发顺序排列的工具名的 SHA-256 |
+| `messageCount`、`durationMs` | 实际发出的消息数与该 HTTP 尝试的耗时 |
+| `promptTokens`、`cacheHitTokens`、`cacheMissTokens`、`completionTokens` | 服务商用量。`-1` 表示未知，`0` 表示明确返回零值或由已知值算得零值 |
+
+失败、取消与兼容重试各记一条。会话正文的 `usage` 累加已知的 token 数，`usageRequestCount` 记录累计覆盖的请求数。旧会话保存的最后一笔快照在收到首条新记录后由新累计值替换。评测从 `<id>.log.1` 和 `<id>.log` 按先旧后新的顺序读取，汇总命中率时使用同时具备提示和命中 token 数的记录，并统计缺失用量的请求。
+
+限制：日志只保存在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。请求用量记录只含模型 ID、哈希和计数，提示词、工具原文、响应正文和密钥均不写入该类记录。
 
 ### 8.1 状态机
 

@@ -142,7 +142,8 @@ bool AgentSessionStore::create(AgentSession *session, QString *problem) {
     return true;
 }
 
-bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString *problem) {
+bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString *problem,
+                             bool keepUpdatedAt) {
     if (session.meta.id.isEmpty()) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话缺少 id。");
         return false;
@@ -163,6 +164,7 @@ bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString
                      {QStringLiteral("messages"), messages},
                      {QStringLiteral("summary"), session.summary},
                      {QStringLiteral("usage"), session.usage.toJson()},
+                     {QStringLiteral("usageRequestCount"), session.usageRequestCount},
                      {QStringLiteral("pendingApproval"), session.pendingApproval}};
     QByteArray plain = QJsonDocument(body).toJson(QJsonDocument::Indented);
     if (plain.size() > maxBodyBytes()) {
@@ -175,9 +177,11 @@ bool AgentSessionStore::save(const AgentSession &session, bool snapshot, QString
 
     AgentSessionMeta meta = session.meta;
     meta.messageCount = session.messages.size();
-    meta.updatedAt = QDateTime::currentDateTimeUtc();
-    if (!session.messages.isEmpty() && session.messages.constLast().createdAt.isValid()) {
-        meta.updatedAt = std::max(meta.updatedAt, session.messages.constLast().createdAt.toUTC());
+    if (!keepUpdatedAt) {
+        meta.updatedAt = QDateTime::currentDateTimeUtc();
+        if (!session.messages.isEmpty() && session.messages.constLast().createdAt.isValid()) {
+            meta.updatedAt = std::max(meta.updatedAt, session.messages.constLast().createdAt.toUTC());
+        }
     }
     if (!session.messages.isEmpty()) {
         const Agent::Message &last = session.messages.constLast();
@@ -279,6 +283,7 @@ bool AgentSessionStore::load(const QString &sessionId, AgentSession *session, QS
     }
     loaded.summary = root.value(QStringLiteral("summary")).toObject();
     loaded.usage = Agent::Usage::fromJson(root.value(QStringLiteral("usage")).toObject());
+    loaded.usageRequestCount = qMax(qint64{0}, root.value(QStringLiteral("usageRequestCount")).toInteger());
     loaded.pendingApproval = root.value(QStringLiteral("pendingApproval")).toObject();
 
     // 两次提交之间崩溃：正文是真相，元数据按正文重算（不删原文件）。
@@ -360,15 +365,6 @@ bool AgentSessionStore::setPinned(const QString &sessionId, bool pinned, QString
     meta.pinned = pinned;
     meta.updatedAt = QDateTime::currentDateTimeUtc();
     return writeMeta(meta, problem);
-}
-
-bool AgentSessionStore::setEncrypted(const QString &sessionId, bool encrypted, QString *problem) {
-    AgentSession session;
-    if (!load(sessionId, &session, problem)) return false;
-    if (session.meta.encrypted == encrypted) return true;
-    session.meta.encrypted = encrypted;
-    // save() 先写新格式，成功后才删旧格式；失败时旧明文/密文原样保留。
-    return save(session, false, problem);
 }
 
 bool AgentSessionStore::requestDeletion(const QString &sessionId, QString *problem) {

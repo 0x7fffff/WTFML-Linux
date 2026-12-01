@@ -68,7 +68,8 @@ void runAgentPerformanceTests() {
 
     // ---------- 加密会话往返 ----------
     timer.restart();
-    check(store.setEncrypted(session.meta.id, true, &problem), "性能：开启整会话加密", problem);
+    session.meta.encrypted = true;
+    check(store.save(session, false, &problem), "性能：开启整会话加密", problem);
     const qint64 encryptMs = timer.elapsed();
     report(QStringLiteral("session-encrypt-2000"), encryptMs);
     AgentSession encrypted;

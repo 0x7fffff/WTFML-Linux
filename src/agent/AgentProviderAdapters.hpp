@@ -34,7 +34,7 @@ QByteArray authHeaderValue(const AgentProviderProfile &profile, const QString &a
 QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent::Message> &messages,
                          const QString &systemPrompt);
 
-/// 完整的请求体（含 stream / max_tokens / temperature / tools / tool_choice）。
+/// 完整的请求体。流式请求默认通过 stream_options.include_usage 请求用量。
 QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent::Message> &messages,
                          const QString &systemPrompt, const QJsonArray &tools = {});
 

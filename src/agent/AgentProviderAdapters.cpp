@@ -169,9 +169,8 @@ QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent:
         {QStringLiteral("stream"), profile.stream},
         {profile.maxTokensField, profile.maxOutput},
     };
-    const QUrl endpoint(profile.baseUrl.trimmed());
-    if (profile.stream && endpoint.scheme() == QLatin1String("https") &&
-        endpoint.host() == QLatin1String("api.openai.com")) {
+    // 端点拒绝过这个选项就不再发：否则每次启动都要先撞一次 400 才能继续。
+    if (profile.stream && !profile.streamUsageUnsupported) {
         payload.insert(QStringLiteral("stream_options"),
                        QJsonObject{{QStringLiteral("include_usage"), true}});
     }

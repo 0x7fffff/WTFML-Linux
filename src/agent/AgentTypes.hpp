@@ -148,30 +148,45 @@ struct Message {
 };
 
 struct Usage {
-    int promptTokens = 0;
-    int completionTokens = 0;
+    qint64 promptTokens = -1;
+    qint64 completionTokens = -1;
     bool estimated = false;
-    int cachedPromptTokens = -1;  ///< -1 表示服务商未返回缓存统计。
+    qint64 cachedPromptTokens = -1;
+    qint64 cacheMissTokens = -1;
 
-    bool isValid() const { return promptTokens > 0 || completionTokens > 0; }
+    bool isValid() const {
+        return promptTokens >= 0 || completionTokens >= 0 ||
+               cachedPromptTokens >= 0 || cacheMissTokens >= 0;
+    }
 
     QJsonObject toJson() const {
-        QJsonObject object{{QStringLiteral("promptTokens"), promptTokens},
+        return QJsonObject{{QStringLiteral("promptTokens"), promptTokens},
                            {QStringLiteral("completionTokens"), completionTokens},
-                           {QStringLiteral("estimated"), estimated}};
-        if (cachedPromptTokens >= 0) {
-            object.insert(QStringLiteral("cachedPromptTokens"), cachedPromptTokens);
-        }
-        return object;
+                           {QStringLiteral("estimated"), estimated},
+                           {QStringLiteral("cachedPromptTokens"), cachedPromptTokens},
+                           {QStringLiteral("cacheMissTokens"), cacheMissTokens}};
     }
     static Usage fromJson(const QJsonObject &object) {
         Usage usage;
-        usage.promptTokens = object.value(QStringLiteral("promptTokens")).toInt();
-        usage.completionTokens = object.value(QStringLiteral("completionTokens")).toInt();
+        usage.promptTokens = object.value(QStringLiteral("promptTokens")).toInteger(-1);
+        usage.completionTokens = object.value(QStringLiteral("completionTokens")).toInteger(-1);
         usage.estimated = object.value(QStringLiteral("estimated")).toBool();
-        usage.cachedPromptTokens = object.value(QStringLiteral("cachedPromptTokens")).toInt(-1);
+        usage.cachedPromptTokens = object.value(QStringLiteral("cachedPromptTokens")).toInteger(-1);
+        usage.cacheMissTokens = object.value(QStringLiteral("cacheMissTokens")).toInteger(-1);
         return usage;
     }
+};
+
+/// 一次实际模型 HTTP 请求的用量与请求结构摘要。
+struct RequestUsage {
+    QString requestId;
+    QString model;
+    QString systemPromptHash;
+    QString toolsSchemaHash;
+    QString toolsOrderHash;
+    qint64 messageCount = -1;
+    Usage usage;
+    qint64 durationMs = -1;
 };
 
 struct Error {
@@ -212,6 +227,11 @@ struct ModelRequest {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
+    QString profileId;
+    QString sessionId;
+    /// 这个配置上的端点已知拒绝 `stream_options`（见 `AgentProviderProfile`）：
+    /// 有它就不再发这个选项，省掉每次启动撞一次 400。
+    bool streamUsageUnsupported = false;
 };
 
 struct ModelReply {
@@ -225,5 +245,6 @@ struct ModelReply {
 
 Q_DECLARE_METATYPE(Agent::Message)
 Q_DECLARE_METATYPE(Agent::Usage)
+Q_DECLARE_METATYPE(Agent::RequestUsage)
 Q_DECLARE_METATYPE(Agent::Error)
 Q_DECLARE_METATYPE(Agent::ModelReply)

@@ -30,13 +30,15 @@ public:
     bool create(AgentSession *session, QString *problem = nullptr);
     bool load(const QString &sessionId, AgentSession *session, QString *problem = nullptr);
     /// 写正文（先）与元数据（后）。@p snapshot 只在用户消息/完成/审批等稳定点传 true。
-    bool save(const AgentSession &session, bool snapshot, QString *problem = nullptr);
+    /// @p keepUpdatedAt 保留会话原来的 `updatedAt`：切会话之后才到的用量属于旧会话，
+    /// 它不该把那条会话的时间戳顶到现在、把已取消的旧会话挤到列表最前。
+    bool save(const AgentSession &session, bool snapshot, QString *problem = nullptr,
+              bool keepUpdatedAt = false);
 
     bool list(QList<AgentSessionMeta> *metas, QString *problem = nullptr);
 
     bool rename(const QString &sessionId, const QString &title, QString *problem = nullptr);
     bool setPinned(const QString &sessionId, bool pinned, QString *problem = nullptr);
-    bool setEncrypted(const QString &sessionId, bool encrypted, QString *problem = nullptr);
 
     /// 把 deletionState 置为 pending（真正删除前要先确认会话已安全终止）。
     bool requestDeletion(const QString &sessionId, QString *problem = nullptr);
