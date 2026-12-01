@@ -107,7 +107,7 @@ bool prepare(const QString &instanceId, const QString &loaderKind, const QString
     }
     if (!QDir().mkpath(recordDir(record.id))) {
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLoaderInstall", "建不了安装记录目录。");
+            *problem = QCoreApplication::translate("AgentLoaderInstall", "无法创建安装记录目录。");
         }
         return false;
     }
@@ -177,7 +177,7 @@ bool verifyInstalled(const Record &record, QString *problem) {
     const QString id = record.targetVersionId;
     if (id.isEmpty()) {
         return fail(QCoreApplication::translate("AgentLoaderInstall",
-                                                "不知道装出来的版本 id，无法核对。"));
+                                                "缺少已安装版本的 ID，无法核对。"));
     }
     const QString dir = AppPaths::versionDir(id);
     if (!QFileInfo(dir).isDir()) return fail(QCoreApplication::translate(
@@ -198,12 +198,12 @@ bool verifyInstalled(const Record &record, QString *problem) {
     const QString jsonId = object.value(QStringLiteral("id")).toString();
     if (!jsonId.isEmpty() && jsonId != id) {
         return fail(QCoreApplication::translate("AgentLoaderInstall",
-                                                "版本 json 里的 id（%1）与目录名（%2）不一致。")
+                                                "版本 JSON 中的 ID（%1）与目录名（%2）不一致。")
                         .arg(jsonId, id));
     }
     if (object.value(QStringLiteral("inheritsFrom")).toString().isEmpty()) {
         return fail(QCoreApplication::translate("AgentLoaderInstall",
-                                                "版本 json 没有 inheritsFrom，不算装好。"));
+                                                "版本 JSON 缺少 inheritsFrom，安装未完成。"));
     }
     // 库文件：json 里声明了 `path` 的，落地目录里必须有一份。缺哪个就点名，
     // 让下一次定向恢复知道该补什么。
@@ -220,7 +220,7 @@ bool verifyInstalled(const Record &record, QString *problem) {
     }
     if (!missing.isEmpty()) {
         return fail(QCoreApplication::translate("AgentLoaderInstall",
-                                                "还缺 %1 个库文件：%2")
+                                                "缺少 %1 个库文件：%2")
                         .arg(missing.size())
                         .arg(missing.join(QStringLiteral(", "))));
     }

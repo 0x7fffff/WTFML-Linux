@@ -629,8 +629,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                 return fail(resolved.problem,
                             QCoreApplication::translate(
                                 "AgentExecutionController",
-                                "第 %1 步的参数还没法填：%2。先确认被引用的那一步成功了，"
-                                "或把该字段改成具体值。")
+                                "无法填写第 %1 步的参数：%2。请确认被引用的步骤已成功，或将该字段"
+                                "改为具体值。")
                                 .arg(planIndex + 1)
                                 .arg(resolved.failedReference),
                             false);

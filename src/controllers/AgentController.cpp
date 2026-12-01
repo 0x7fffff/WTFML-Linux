@@ -661,13 +661,19 @@ void AgentController::selectSession(const QString &sessionId) {
     if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
     // 会话日志文件名 = 会话 id，和 sessions/<id>.json 一一对应。
     AgentSessionLog::begin(m_session.meta.id, m_workflow.skill().id, m_profile.model);
-    AgentSessionLog::append(
-        m_session.meta.id, QStringLiteral("session"),
-        QStringLiteral("open title=%1 messages=%2 toolCalls=%3 instance=%4")
-            .arg(m_session.meta.title.left(60))
-            .arg(m_session.messages.size())
-            .arg(m_session.meta.toolCalls)
-            .arg(m_session.meta.instanceLock.id));
+    // 标题取自第一条用户消息，加密会话里它同样是原文，只写指纹。
+    {
+        const bool encrypted = m_session.meta.encrypted;
+        AgentSessionLog::append(
+            m_session.meta.id, QStringLiteral("session"),
+            QStringLiteral("open %1=%2 messages=%3 toolCalls=%4 instance=%5")
+                .arg(encrypted ? QStringLiteral("titleHash") : QStringLiteral("title"),
+                     AgentSessionLog::protectSensitiveText(m_session.meta.title.left(60),
+                                                           encrypted))
+                .arg(m_session.messages.size())
+                .arg(m_session.meta.toolCalls)
+                .arg(m_session.meta.instanceLock.id));
+    }
     m_lastContextPercent = 0;
     m_pendingCarryOver.clear();
     loadRepairState();
@@ -1090,13 +1096,19 @@ void AgentController::onSend(const QString &text) {
         m_page->composer()->clear();
         m_page->showNotice(QString());
     }
-    AgentSessionLog::append(
-        m_session.meta.id, QStringLiteral("send"),
-        QStringLiteral("user chars=%1 skill=%2 autosafe=%3 text=%4")
-            .arg(content.size())
-            .arg(m_workflow.skill().id,
-                 m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"),
-                 content.simplified().left(120)));
+    // 加密会话的日志留不了原文：用户消息只写指纹（和工具参数同一个写法）。
+    {
+        const bool encrypted = m_session.meta.encrypted;
+        AgentSessionLog::append(
+            m_session.meta.id, QStringLiteral("send"),
+            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 %4=%5")
+                .arg(content.size())
+                .arg(m_workflow.skill().id,
+                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"),
+                     encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
+                     AgentSessionLog::protectSensitiveText(content.simplified().left(120),
+                                                           encrypted)));
+    }
     flushSave(true);
     refreshSessions();
 

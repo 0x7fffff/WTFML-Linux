@@ -1572,12 +1572,22 @@ bool InstallPageController::promptInstallerJava(const QString &gameVersion, int 
              QCoreApplication::translate("InstallPageController", "选择 java.exe…"), MainWindow::tr("取消")}, 0);
         if (interrupted()) return false;
         if (choice == 0) {
-            ready = runJavaWork(QCoreApplication::translate("InstallPageController",
-                "正在下载 Java %1 运行时…").arg(requiredJavaMajor), [&] {
-                return javaSettings->ensureJavaForVersion(
-                    java, requiredJavaMajor, component, true, &javaReason, false, true, {},
-                    &cancelJavaDownload);
-            });
+            // 弹窗期间用户可能已经在设置里补了 Java，或上一步下载刚落到 java/ 下；
+            // 先重扫一遍，避免明明已经有可用运行时还去下一个（Java 99 这类不存在
+            // 的版本更会一直等到超时）。
+            QString alreadyFound;
+            if (GlobalJavaSettings::installerJavaFor(requiredJavaMajor, javaSettings->javaPath(),
+                                                     &alreadyFound, &javaReason)) {
+                java.javaPath = alreadyFound;
+                ready = true;
+            } else {
+                ready = runJavaWork(QCoreApplication::translate("InstallPageController",
+                    "正在下载 Java %1 运行时…").arg(requiredJavaMajor), [&] {
+                    return javaSettings->ensureJavaForVersion(
+                        java, requiredJavaMajor, component, true, &javaReason, false, true, {},
+                        &cancelJavaDownload);
+                });
+            }
         } else if (choice == 1) {
             const QString picked = QFileDialog::getOpenFileName(
                 &m_owner, QCoreApplication::translate("InstallPageController", "选择 java.exe"), QString(),

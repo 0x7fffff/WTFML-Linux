@@ -738,6 +738,14 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
             buttons, 0, -1);
         if (!downloadText.isEmpty() && choice == 0) {
             GlobalJavaSettings *javaStore = m_owner->m_javaSettings;
+            QString alreadyFound;
+            if (javaStore->installerJavaFor(requiredJavaMajor, javaStore->javaPath(),
+                                            &alreadyFound, &javaReason)) {
+                if (installerJavaOut != nullptr) {
+                    *installerJavaOut = alreadyFound;
+                }
+                return true;
+            }
             EffectiveJavaSettings io = javaStore->effective();
             bool ready = false;
             QString downloadError;
