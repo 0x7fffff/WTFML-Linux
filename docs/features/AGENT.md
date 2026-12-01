@@ -205,6 +205,8 @@ agent/
 
 `agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别是 `session` / `send` / `tool` / `approval` / `autosafe` / `error`。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含 Auto-safe 为什么没自动放行）、Auto-safe 开/关、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.1.log`（只留一份旧档）。
 
+加密会话的用户消息、会话标题（取自首条消息）、工具参数与结果摘要不落原文，只写 `sha256:<32 位十六进制>` 指纹，键名相应换成 `textHash` / `titleHash` / `argsHash` / `summaryHash`（#215）。类别、工具名、计数、审批 id、Auto-safe 开关与拒绝理由照旧是明文：它们来自代码常量，不是用户写的正文。
+
 限制：日志只在本机，不随会话导出；`session=` 这类键会被脱敏器当成凭据遮掉，所以头部用 `id=`。
 
 ### 8.1 状态机

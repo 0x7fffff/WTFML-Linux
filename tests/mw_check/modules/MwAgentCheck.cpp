@@ -1214,6 +1214,73 @@ int MwAgentChecks(QApplication &app) {
         if (offline) AccountStore::remove(AccountStore::offlineUuidFor(offlineName));
     }
 
+    // #215：加密会话的会话日志里不留原文 —— 用户消息、标题（取自首条消息）、工具参数。
+    // 未加密会话保持原样（诊断要看原文），这一节只查加密这一侧。
+    {
+        const QString root = QDir::tempPath() + QStringLiteral("/wtfml-agent-mw-encrypted-") +
+                             QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QDir().mkpath(root + QStringLiteral("/config"));
+        QFile config(root + QStringLiteral("/config/a.toml"));
+        check(config.open(QIODevice::WriteOnly), "#215 加密会话：造一个实例配置文件", config.fileName());
+        config.write("maxMemory = 4096\n");
+        config.close();
+        AgentInstanceInfo info;
+        info.id = QStringLiteral("mw-encrypted-1");
+        info.name = QStringLiteral("加密会话实例");
+        info.gameRootId = AgentInstanceLocks::gameRootId(root);
+        controller->setInstanceContextForTest(root, info);
+
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString sessionId = controller->currentSessionId();
+        emit page->encryptToggled(true);  // 等价于界面上勾「本会话加密」
+        AgentSession encryptedSession;
+        QString encryptProblem;
+        check(!sessionId.isEmpty() &&
+                  controller->sessionStore()->load(sessionId, &encryptedSession, &encryptProblem) &&
+                  encryptedSession.meta.encrypted,
+              "#215 加密会话：会话已切到加密存储", encryptProblem);
+
+        const QString plain = QStringLiteral("加密会话里的这条原文不该进日志");
+        // 前面几节换过模式：换回来，免得 fs.read 卡在别的模式白名单外、根本不发审批。
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        fake.toolCallNext = true;
+        fake.toolRounds = 0;
+        controller->sendForTest(plain);
+        const bool paused =
+            waitFor([&] { return controller->loop()->state() == AgentLoop::State::AwaitingApproval; });
+        check(paused, "#215 加密会话：工具调用停下来等审批",
+              QString::number(static_cast<int>(controller->loop()->state())));
+        controller->approveToolForTest(true);
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#215 加密会话：审批之后这一轮跑完");
+
+        // 再切回这条会话：日志里 `session open … title=` 那一行这时才写。
+        emit page->sessionSelected(sessionId);
+        QCoreApplication::processEvents();
+
+        AgentSession settled;
+        controller->sessionStore()->load(sessionId, &settled, nullptr);
+        const QString logPath =
+            AgentPaths::logsDir() + QLatin1Char('/') + sessionId + QStringLiteral(".log");
+        QFile logFile(logPath);
+        check(logFile.open(QIODevice::ReadOnly), "#215 加密会话：会话日志文件在", logPath);
+        const QString log = QString::fromUtf8(logFile.readAll());
+        logFile.close();
+        check(log.contains(QStringLiteral("textHash=")), "#215 加密会话：用户消息只落指纹",
+              log.left(160));
+        check(!settled.meta.title.isEmpty() && log.contains(QStringLiteral("titleHash=")) &&
+                  !log.contains(settled.meta.title.left(6)),
+              "#215 加密会话：标题只落指纹", settled.meta.title);
+        check(log.contains(QStringLiteral("argsHash=")) && !log.contains(QStringLiteral("config/a.toml")),
+              "#215 加密会话：工具参数只落指纹", log.left(160));
+        check(!log.contains(plain), "#215 加密会话：日志里没有用户消息原文");
+
+        fake.toolCallNext = false;
+        fake.toolRounds = 0;
+        QDir(root).removeRecursively();
+    }
+
     controller->shutdown();
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
               !controller->loop()->busy(),
