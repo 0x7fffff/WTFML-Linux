@@ -518,10 +518,11 @@ bool ResourceInstallController::handleHeadlessDownloadFinished(const QString &la
         if (!info.exists() || !info.isFile()) continue;
         HeadlessInstalledFile row;
         row.path = path;
-        if (!hashInstalledFile(path, &row.size, &row.sha1)) continue;
+        row.size = info.size();
+        // 读不动就留着空 sha1：文件已经在了，撤销那一侧会保守跳过它。
+        hashInstalledFile(path, &row.size, &row.sha1);
         installed.append(row);
     }
-
     HeadlessInstallResult result;
     result.installId = installId;
     result.projectId = found->projectId;
@@ -558,7 +559,6 @@ bool ResourceInstallController::handleHeadlessDownloadFinished(const QString &la
     concludeHeadless(id, result);
     return true;
 }
-
 void ResourceInstallController::concludeHeadless(quint64 id, HeadlessInstallResult result) {
     const auto it = m_headlessJobs.find(id);
     if (it == m_headlessJobs.end()) return;
