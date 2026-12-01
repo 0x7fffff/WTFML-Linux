@@ -4,7 +4,7 @@
  * base64 → 保护」这一层。
  * @note 单独成文件、集中编解码的理由是处理多账号：盘上不止当前账号一份凭据，还有
  * `SavedAccounts` 里那些账号的副本，它们必须和活动槽是同一套字节格式 ——
- * 换账号只需这套字节迁移到别处，不用写两个格式
+ * 换账号只是把这套字节搬到别处，不必写两套编解码。
  *
  * 【盘上的键名】
  * - `MicrosoftTokenData` / `MinecraftTokenData`：**活动槽**，也就是这次启动会用的
@@ -18,7 +18,7 @@
  * 其它 → 旧的 XOR 混淆（下次写盘自动升级成新格式）
  *
  * NOTE: 这一层的单元测试在 mw_check 的 R / R2 节（R = 旧格式还读得出，R2 = 新格式
- * 往返，写盘之后盘上是 kTokenMagic 开头那串）。无需在别处再写一遍解码器去验证它
+ * 往返，写盘之后盘上是 kTokenMagic 开头那串）。无需在别处再写一遍解码器去验证它。
  */
 
 #pragma once
@@ -66,7 +66,7 @@ public:
      * @brief 把某个键从盘上删掉。
      * @return 确实删掉了才返回 true，拿不到目录锁 / 写盘失败都返回 false（R13）。
      * @param errorOut 失败的原因，默认为空。
-     * @note: 只有 AccountStore 删当前账号 / 登出时会用到 —— 退出登录必须
+     * @note 只有 AccountStore 删当前账号 / 登出时会用到 —— 退出登录必须
      * 真实把字节删掉，而不是写一个空值（留空值会多出一种状态）。
      */
     static bool clear(const QString &key, QString *errorOut = nullptr);

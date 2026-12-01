@@ -719,7 +719,7 @@ void OpenAiCompatibleClient::finishReply(const QString &requestId, QNetworkReply
             request->pendingStreamUsageModel);
         request->pendingStreamUsageModelLocked = true;
         const QString profileId = request->profileId;
-        // 先发信号再 cleanup：cleanup 之后 request 就没了。
+        // 先取出结果再 cleanup（cleanup 之后 request 就没了）；cleanup 返回 false 表示已被取消，不再发信号。
         const Agent::ModelReply result = replyFromActive(*request);
         if (cleanup(requestId)) {
             emit streamUsageUnsupported(profileId);
