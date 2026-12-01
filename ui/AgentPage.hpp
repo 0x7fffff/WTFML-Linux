@@ -125,7 +125,6 @@ signals:
     void settingsRequested();
     void retryRequested(const QString &messageId);
     void encryptToggled(bool encrypted);
-    void textChanged();
     /// 点了「实例」胶囊：控制器回一句 showInstanceMenu()。
     void instanceChipRequested();
     /// 在实例下拉里选了一项；空串 = 跟随主页。

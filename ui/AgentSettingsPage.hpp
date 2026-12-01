@@ -71,8 +71,6 @@ signals:
     void deleteProfileRequested();
     /// 拉模型列表：让控制器拿当前填的地址与 key 去 `GET /models`（防抖后自动触发，或点「重新获取」）。
     void modelsRequested();
-    /// 选了模型/厂商，设置页已经把上下文上限与输出上限照着目录改过了。
-    void modelSelected(const QString &modelId);
 
 private:
     void updateUrlPreview();

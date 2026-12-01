@@ -6,9 +6,11 @@
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
+#include "AgentMcpPage.hpp"
 #include "AgentPage.hpp"
 #include "AgentToolCard.hpp"
 #include "AgentSettingsPage.hpp"
+#include "HudWindow.hpp"
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
@@ -125,6 +127,38 @@ QStringList filesUnder(const QString &root) {
     return files;
 }
 
+// isSignalConnected 是 protected：经派生类的 using 取成员指针，不碰 Qt 私有头。
+struct SignalPeek : QObject {
+    using QObject::isSignalConnected;
+};
+
+// obj 本类（不含基类）声明的信号里，没有任何接收方的那些。
+QStringList unconnectedSignals(const QObject *obj) {
+    QStringList out;
+    const QMetaObject *mo = obj->metaObject();
+    bool (QObject::*connected)(const QMetaMethod &) const = &SignalPeek::isSignalConnected;
+    for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
+        const QMetaMethod m = mo->method(i);
+        if (m.methodType() != QMetaMethod::Signal || (m.attributes() & QMetaMethod::Cloned)) continue;
+        if (!(obj->*connected)(m))
+            out << QString::fromLatin1(mo->className()) + QStringLiteral("::") +
+                       QString::fromLatin1(m.methodSignature());
+    }
+    return out;
+}
+
+// root 本身，加上它名下类名以 Agent 或 Hud 开头的子对象（我们自己的控件），逐个查。
+QStringList unconnectedSignalsUnder(const QObject *root) {
+    QStringList out = unconnectedSignals(root);
+    for (const QObject *child : root->findChildren<QObject *>()) {
+        const QString cls = QString::fromLatin1(child->metaObject()->className());
+        if (cls.startsWith(QStringLiteral("Agent")) || cls.startsWith(QStringLiteral("Hud")))
+            out << unconnectedSignals(child);
+    }
+    out.removeDuplicates();
+    return out;
+}
+
 }  // namespace
 
 int MwAgentChecks(QApplication &app) {
@@ -140,6 +174,19 @@ int MwAgentChecks(QApplication &app) {
           "真窗口：智能体页由 MainWindowUI 持有");
     AgentController *controller = window.agentController();
     check(controller != nullptr, "真窗口：AgentController 已接线");
+
+    // 接线检查：界面按钮发了信号却没人接（#206 那类）。四处页面各自的信号都得有接收方。
+    {
+        const QStringList loose = page == nullptr ? QStringList{QStringLiteral("<智能体页没找到>")}
+                                                  : unconnectedSignalsUnder(page);
+        check(loose.isEmpty(), "接线：智能体页每个信号都有接收方", loose.join(QStringLiteral(", ")));
+    }
+    {
+        HudWindow *hud = window.hudWindow();
+        const QStringList loose =
+            hud == nullptr ? QStringList{QStringLiteral("<HUD 没建>")} : unconnectedSignalsUnder(hud);
+        check(loose.isEmpty(), "接线：HUD 每个信号都有接收方", loose.join(QStringLiteral(", ")));
+    }
 
     FakeAgentModelClient fake;
     controller->setModelClientForTest(&fake);
@@ -638,6 +685,13 @@ int MwAgentChecks(QApplication &app) {
 
             // #456 模型列表：本机地址没密钥也自动拉（防抖）；连发两次只认最新一次；失败按错误显示原因。
             auto *settings = window.findChild<AgentSettingsPage *>();
+            {
+                const QStringList loose =
+                    settings == nullptr ? QStringList{QStringLiteral("<设置页没打开>")}
+                                        : unconnectedSignalsUnder(settings);
+                check(loose.isEmpty(), "接线：智能体设置页每个信号都有接收方",
+                      loose.join(QStringLiteral(", ")));
+            }
             auto *provider = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentProviderCombo")) : nullptr;
             auto *baseUrl = settings != nullptr ? settings->findChild<QLineEdit *>(QStringLiteral("agentBaseUrlEdit")) : nullptr;
             auto *modelCombo = settings != nullptr ? settings->findChild<QComboBox *>(QStringLiteral("agentModelCombo")) : nullptr;
@@ -719,6 +773,21 @@ int MwAgentChecks(QApplication &app) {
                       QString::fromLatin1(received.left(60)) + QStringLiteral(" / ") + note->text());
                 waitFor([] { return false; }, 800);  // 等掉改地址排上的那次自动拉取
                 controller->setModelClientForTest(&fake);
+            }
+            // MCP 页：设置页还开着时点「MCP 服务器…」，等页开出来再查接线。
+            if (settings != nullptr) {
+                QPushButton *mcpButton =
+                    settings->findChild<QPushButton *>(QStringLiteral("agentSettingsMcpButton"));
+                check(mcpButton != nullptr, "接线：找得到设置页的「MCP 服务器…」钮");
+                if (mcpButton != nullptr) mcpButton->click();
+                check(waitFor([&] { return window.findChild<AgentMcpPage *>() != nullptr; }),
+                      "接线：点「MCP 服务器…」打得开 MCP 页");
+                auto *mcpPage = window.findChild<AgentMcpPage *>();
+                const QStringList loose =
+                    mcpPage == nullptr ? QStringList{QStringLiteral("<MCP 页没打开>")}
+                                       : unconnectedSignalsUnder(mcpPage);
+                check(loose.isEmpty(), "接线：MCP 页每个信号都有接收方",
+                      loose.join(QStringLiteral(", ")));
             }
             overlay->evict();
             QCoreApplication::processEvents();

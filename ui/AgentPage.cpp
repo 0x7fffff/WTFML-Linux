@@ -932,7 +932,6 @@ AgentPage::AgentPage(QWidget *parent)
     connect(m_composer, &QPlainTextEdit::textChanged, this, [this] {
         updateSendEnabled();
         updateComposerHint();
-        emit textChanged();
     });
     connect(m_sessionList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item != nullptr && !item->data(kGroupHeaderRole).toBool()) {

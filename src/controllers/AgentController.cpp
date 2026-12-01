@@ -1644,6 +1644,19 @@ void AgentController::onMcpRemove(const QString &serverId) {
 
 void AgentController::openMcpSettings() {
     if (m_overlay == nullptr || m_mcpManager == nullptr) return;
+    // 「MCP 服务器…」就在设置页里，点它的时候覆盖层正被设置页自己占着：直接 showPage()
+    // 返回 false，按钮就「点了没反应」。用户亲手点的入口按全窗规矩来（同 openSettings()）：
+    // 静默收掉占着的那一层，排到下一轮再开。
+    if (m_overlay->isOpen()) {
+        if (!m_mcpOpenQueued && m_overlay->evict()) {
+            m_mcpOpenQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                m_mcpOpenQueued = false;
+                openMcpSettings();
+            });
+        }
+        return;
+    }
     if (m_mcpPage == nullptr) {
         auto *page = new AgentMcpPage(nullptr);
         m_mcpPage = page;

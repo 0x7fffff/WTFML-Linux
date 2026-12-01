@@ -301,6 +301,7 @@ private:
     bool m_configured = false;
     bool m_savePending = false;
     bool m_settingsOpenQueued = false;  // 让位后排了下一轮重开 API 设置页
+    bool m_mcpOpenQueued = false;       // 同上，这一发是「MCP 服务器…」
     bool m_shuttingDown = false;
     QString m_autoNoticeShownFor;
     /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ `kAutoNewSessionPercent` 时下一次发送自动另起一段。
