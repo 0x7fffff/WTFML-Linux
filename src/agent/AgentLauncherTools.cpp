@@ -244,7 +244,7 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
                      QStringLiteral("从第 startLine 行开始读脱敏日志，默认 %1 行，最多 %2 行。"  // i18n-ignore
                                     "续读时将 nextStartLine 传给 startLine，将 resolvedSource 传给 source。"  // i18n-ignore
-                                    "默认最多返回 4096 字符，可用 maxChars 进一步缩小。"  // i18n-ignore
+                                    "默认最多返回 4096 字符，可用 maxChars 进一步缩小；超长行只返回前 maxChars 个字符并标 truncatedLine=true，续读前进到下一行。"  // i18n-ignore
                                     "nextStartLine 为 null 表示无下一页；indexComplete 为 false 表示达索引上限。")  // i18n-ignore
                          .arg(kLogRangeLinesDefault)
                          .arg(AgentLogIndex::maxLinesLimit()),
@@ -924,8 +924,8 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                     .arg(range.lastLine)
                     .arg(range.totalLines),
                 contentDigest(preview));
-    // 续页起点由 readRange 决定：截断行要回到本行继续读，否则那一行的剩余部分
-    // 用任何页长都取不到。没有下一页时给 null。
+    // 续页起点由 readRange 决定：已返回截断前缀时前进到下一行，避免超长行原地打转；
+    // 没有下一页时给 null。
     const QJsonValue nextStartLine =
         range.nextStartLine > 0 && range.nextStartLine <= range.totalLines
             ? QJsonValue(range.nextStartLine)

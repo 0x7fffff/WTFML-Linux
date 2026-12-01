@@ -351,8 +351,16 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
             range->truncated = true;
             break;
         }
-        if (raw.endsWith('\n')) raw.chop(1);
-        QString text = lineText(raw);
+        const bool hadNewline = raw.endsWith('\n');
+        if (hadNewline) raw.chop(1);
+        if (raw.endsWith('\r')) raw.chop(1);
+        const QString fullText = QString::fromUtf8(raw);
+        const bool exceededStored =
+            (!hadNewline && !file.atEnd()) || fullText.size() > kMaxStoredLineChars;
+        QString text = fullText.size() > kMaxStoredLineChars
+                           ? fullText.left(kMaxStoredLineChars)
+                           : fullText;
+        bool budgetTruncated = false;
         if (text.size() > remaining) {
             range->truncated = true;
             // 后续行留给下一页；当前这一行只返回预算内的前缀。
@@ -371,17 +379,20 @@ bool readRange(const QString &path, int startLine, int lineCount, int maxChars, 
             }
             text.truncate(length);
             range->truncatedLine = true;
+            budgetTruncated = true;
+        } else if (exceededStored) {
+            range->truncated = true;
+            range->truncatedLine = true;
         }
         chars += text.size();
         range->lines.append(Line{line, text});
-        if (range->truncatedLine) break;  // 这一行没读完，续页回到本行
+        if (budgetTruncated) break;
     }
     range->firstLine = startLine;
     range->lastLine = range->lines.isEmpty() ? startLine - 1 : range->lines.constLast().number;
-    // 续页起点：截断行回到本行（哪怕这一行一个字都没放进去），否则下一行。
-    const int resume = range->truncatedLine
-                           ? (range->lines.isEmpty() ? startLine : range->lastLine)
-                           : range->lastLine + 1;
+    // 续页起点：已返回至少一行（含首行被截断的情况）时前进到下一行，避免超长行原地打转；
+    // 仅当预算放不下任何字符（如 maxChars=1 遇代理对）时才停在本行。
+    const int resume = range->lines.isEmpty() ? startLine : range->lastLine + 1;
     range->nextStartLine = resume <= total ? resume : 0;
     return true;
 }

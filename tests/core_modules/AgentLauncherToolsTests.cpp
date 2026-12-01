@@ -806,8 +806,7 @@ void runAgentLauncherToolsTests() {
         result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
                                       QJsonObject{{QStringLiteral("startLine"), nextLine},
                                                   {QStringLiteral("maxChars"), 100}}));
-        // 预算放不下整行时，续页停在本行（`truncatedLine`），否则这一行的剩余部分
-        // 用任何页长都读不到 —— 评审第 1 条要求的行为。
+        // 首行超出 maxChars 时返回截断前缀、标 truncatedLine，且 nextStartLine 前进到下一行（不原地打转）。
         const QString firstPrefix = result.data.value(QStringLiteral("lines"))
                                         .toArray()
                                         .first()
@@ -816,27 +815,45 @@ void runAgentLauncherToolsTests() {
                                         .toString();
         check(result.status == AgentToolResult::Status::Ok &&
                   result.data.value(QStringLiteral("truncatedLine")).toBool() &&
-                  result.data.value(QStringLiteral("nextStartLine")).toInt() == nextLine &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == nextLine + 1 &&
                   firstPrefix.size() == 100,
-              "启动器工具：预算不足整行时续页停在本行并标 truncatedLine",
+              "启动器工具：首行超 maxChars 时返回截断前缀、标 truncatedLine 且 nextStartLine 前进到下一行",
               QStringLiteral("next=%1")
                   .arg(result.data.value(QStringLiteral("nextStartLine")).toInt()));
 
-        // 续页能把截断行的剩余部分读出来（前缀是整行的开头，且更长）。
+        // #213：首行 10000 字符（超过 maxChars 上限 4096）时，续读前进到第 2 行。
+        host.logPath = snapshotDir.filePath(QStringLiteral("ten-k-first.log"));
+        {
+            QFile file(host.logPath);
+            check(file.open(QIODevice::WriteOnly), "启动器工具：写首行 10000 字符日志夹具");
+            file.write(QByteArray(10000, 'a'));
+            file.write("\n");
+            file.write(QByteArray("[12:00:01] [main/INFO]: second line after 10000 chars ") +
+                       QByteArray(120, 'b') + "\n");
+        }
         result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
-                                      QJsonObject{{QStringLiteral("startLine"), nextLine},
-                                                  {QStringLiteral("lineCount"), 1},
-                                                  {QStringLiteral("maxChars"), 4096}}));
-        const QString wholeLine = result.data.value(QStringLiteral("lines"))
-                                      .toArray()
-                                      .first()
-                                      .toObject()
-                                      .value(QStringLiteral("text"))
-                                      .toString();
+                                      QJsonObject{{QStringLiteral("startLine"), 1}}));
         check(result.status == AgentToolResult::Status::Ok &&
-                  wholeLine.startsWith(firstPrefix) && wholeLine.size() > firstPrefix.size(),
-              "启动器工具：续页能读到截断行剩下的部分",
-              QStringLiteral("prefix=%1 whole=%2").arg(firstPrefix.size()).arg(wholeLine.size()));
+                  result.data.value(QStringLiteral("truncatedLine")).toBool() &&
+                  result.data.value(QStringLiteral("lines")).toArray().size() == 1 &&
+                  result.data.value(QStringLiteral("nextStartLine")).toInt() == 2,
+              "#213 启动器工具：首行 10000 字符被截断后标 truncatedLine 并给出 nextStartLine=2",
+              QStringLiteral("next=%1")
+                  .arg(result.data.value(QStringLiteral("nextStartLine")).toInt()));
+        result = tools.invoke(callFor(QStringLiteral("logs.readRange"),
+                                      QJsonObject{{QStringLiteral("startLine"),
+                                                   result.data.value(QStringLiteral("nextStartLine")).toInt()}}));
+        check(result.status == AgentToolResult::Status::Ok &&
+                  result.data.value(QStringLiteral("firstLine")).toInt() == 2 &&
+                  result.data.value(QStringLiteral("lines"))
+                      .toArray()
+                      .first()
+                      .toObject()
+                      .value(QStringLiteral("text"))
+                      .toString()
+                      .startsWith(QStringLiteral("[12:00:01] [main/INFO]: second line after 10000 chars")) &&
+                  result.data.value(QStringLiteral("nextStartLine")).isNull(),
+              "#213 启动器工具：首行 10000 字符时续读能前进到第 2 行");
 
         // maxChars=1 且首个字符是代理对：不能返回空行、也不能跳过这一行。
         host.logPath = snapshotDir.filePath(QStringLiteral("surrogate.log"));

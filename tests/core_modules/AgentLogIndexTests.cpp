@@ -250,17 +250,45 @@ void runAgentLogIndexTests() {
           QString::number(hugeResult.matches.constFirst().text.size()));
 
     check(AgentLogIndex::readRange(hugePath, 1, 2, 1000, &range, &problem) &&
-              range.truncated && range.lines.size() == 1 && range.lastLine == 1 &&
+              range.truncated && range.truncatedLine && range.lines.size() == 1 &&
+              range.lastLine == 1 && range.nextStartLine == 2 &&
               range.lines.constFirst().text == QString(1000, QLatin1Char('x')),
-          "日志索引：首行超出字符预算时仍返回行号与前缀", problem);
-    check(AgentLogIndex::readRange(hugePath, range.lastLine + 1, 2, 1000, &range, &problem) &&
+          "日志索引：首行超出字符预算时返回前缀、标 truncatedLine 且 nextStartLine 前进到第 2 行",
+          problem);
+    check(AgentLogIndex::readRange(hugePath, range.nextStartLine, 2, 1000, &range, &problem) &&
               range.lines.size() == 1 && range.lastLine == range.totalLines &&
               range.lines.constFirst().text == QStringLiteral("[a] after huge line"),
-          "日志索引：超长行后续读可到达末尾", problem);
+          "日志索引：超长行后续读按 nextStartLine 可到达第 2 行", problem);
     check(AgentLogIndex::readRange(hugePath, 1, 2, 5000, &range, &problem) &&
               range.lines.size() == 2 && range.lines.at(0).text.size() == 4000 &&
               range.lines.at(1).text == QStringLiteral("[a] after huge line"),
           "日志索引：预算够时同页读到超长行后的内容", problem);
+
+    // #213：首行 10000 字符（超过 maxChars 上限 4096），续读前进到第 2 行而非原地打转。
+    const QString tenKPath = dir.filePath(QStringLiteral("ten-k.log"));
+    {
+        QFile file(tenKPath);
+        check(file.open(QIODevice::WriteOnly), "日志索引：写首行 10000 字符夹具");
+        file.write(QByteArray(10000, 'z'));
+        file.write("\n");
+        file.write(QByteArray("[12:00:01] [main/ERROR]: line two after 10k ") +
+                   QByteArray(120, 'y') + "\n");
+        file.close();
+    }
+    AgentLogIndex::LineRange tenKFirst;
+    check(AgentLogIndex::readRange(tenKPath, 1, 50, 4096, &tenKFirst, &problem) &&
+              tenKFirst.truncatedLine && tenKFirst.lines.size() == 1 &&
+              tenKFirst.lastLine == 1 && tenKFirst.nextStartLine == 2,
+          "#213 日志索引：首行 10000 字符被截断时标 truncatedLine 且 nextStartLine 前进到第 2 行",
+          problem);
+    AgentLogIndex::LineRange tenKSecond;
+    check(AgentLogIndex::readRange(tenKPath, tenKFirst.nextStartLine, 50, 4096, &tenKSecond,
+                                   &problem) &&
+              tenKSecond.lines.size() == 1 && tenKSecond.firstLine == 2 &&
+              tenKSecond.lines.constFirst().text.startsWith(
+                  QStringLiteral("[12:00:01] [main/ERROR]: line two after 10k")) &&
+              tenKSecond.nextStartLine == 0,
+          "#213 日志索引：首行 10000 字符续读能前进到第 2 行并到达末尾", problem);
 
     // ---------------------------------------------------------------- 大文件（只打印）
     const int scaleMb = qEnvironmentVariableIntValue("WTFML_AGENT_LOG_SCALE_MB");
