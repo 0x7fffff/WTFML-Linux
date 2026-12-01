@@ -287,6 +287,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.apiKey = m_config.apiKey;
     request.messages = context;
     request.systemPrompt = systemPrompt;
+    request.commonPromptLength = m_config.commonPromptLength;
     request.contextWindow = m_config.profile.contextWindow;
     request.maxOutput = m_config.profile.maxOutput;
     request.temperature = m_config.profile.temperature;

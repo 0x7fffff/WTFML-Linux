@@ -47,6 +47,7 @@ public:
         QList<int> retryDelaysMs{1000, 4000};
         QString sessionId;
         bool fullToolInventory = false;
+        qsizetype commonPromptLength = 0;
     };
 
     explicit AgentLoop(AgentModelClient *client, QObject *parent = nullptr);

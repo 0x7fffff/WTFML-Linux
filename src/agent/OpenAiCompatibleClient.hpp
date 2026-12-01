@@ -12,6 +12,7 @@
 #pragma once
 
 #include "AgentModelClient.hpp"
+#include "AgentProviderAdapters.hpp"
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -94,4 +95,6 @@ private:
     QSet<QString> m_finishing;
     // 模型 ID 为空表示该配置的端点拒绝此选项。
     QHash<QPair<QString, QUrl>, QSet<QString>> m_streamUsageRejections;
+    QStringList m_prefixKey;
+    AgentProviderAdapters::PrefixSnapshot m_lastPrefix;
 };

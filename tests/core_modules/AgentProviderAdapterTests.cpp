@@ -83,6 +83,36 @@ void runAgentProviderAdapterTests() {
     check(!request.contains(QStringLiteral("tool_choice")),
           "adapter：tool_choice 可以省略");
     const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+    {
+        const auto original = AgentProviderAdapters::snapshotPrefix(request, 6, true);
+        auto appendedMessages = messages;
+        appendedMessages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                           {QStringLiteral("content"), QStringLiteral("next turn")}});
+        auto next = request;
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto expanded = AgentProviderAdapters::snapshotPrefix(next, 6, true);
+        const auto appendDiff = AgentProviderAdapters::comparePrefix(original, expanded);
+        check(appendDiff.value(QStringLiteral("firstChangedBlock")).toString().isEmpty() &&
+                  original.hashes.value(QStringLiteral("dynamic")) != expanded.hashes.value(QStringLiteral("dynamic")),
+              "adapter：用户动态消息转为历史时，纯追加不改变旧请求前缀");
+
+        QJsonObject changedUser = appendedMessages.at(1).toObject();
+        changedUser.insert(QStringLiteral("content"), QStringLiteral("edited"));
+        appendedMessages.replace(1, changedUser);
+        next.insert(QStringLiteral("messages"), appendedMessages);
+        const auto historyDiff = AgentProviderAdapters::comparePrefix(expanded,
+            AgentProviderAdapters::snapshotPrefix(next, 6, true));
+        check(historyDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("history") &&
+                  historyDiff.value(QStringLiteral("firstChangedIndex")).toInt(-1) == 0,
+              "adapter：定位首个改动历史消息，无原文输出");
+
+        const auto skillOnly = AgentProviderAdapters::buildRequest(
+            profile, {user, assistant}, QStringLiteral("system alternate"), tools);
+        const auto skillDiff = AgentProviderAdapters::comparePrefix(original,
+            AgentProviderAdapters::snapshotPrefix(skillOnly, 6, true));
+        check(skillDiff.value(QStringLiteral("firstChangedBlock")) == QLatin1String("skill"),
+              "adapter：公共提示不变时先定位到模式提示");
+    }
     check(messages.size() == 3, "adapter：system + user + assistant", QString::number(messages.size()));
     check(messages.at(0).toObject().value(QStringLiteral("role")).toString() ==
               QStringLiteral("developer"),

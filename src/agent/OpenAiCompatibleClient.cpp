@@ -7,6 +7,7 @@
 
 #include "AgentProviderAdapters.hpp"
 #include "AgentRedaction.hpp"
+#include "AgentSessionLog.hpp"
 #include "AgentSseParser.hpp"
 
 #include <QCryptographicHash>
@@ -327,6 +328,21 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
             state->payload.remove(QStringLiteral("stream_options"));
         }
         state->record = describePayload(state->payload, request.requestId, request.apiKey);
+        if (!request.sessionId.isEmpty() &&
+            qEnvironmentVariableIntValue("WTFML_AGENT_PREFIX_DIAGNOSTICS") == 1) {
+            const QString authFingerprint = QString::fromLatin1(QCryptographicHash::hash(
+                request.apiKey.toUtf8(), QCryptographicHash::Sha256).toHex());
+            const QStringList key{request.sessionId, request.profileId, request.baseUrl,
+                                  request.model, request.authMode, authFingerprint};
+            if (m_prefixKey != key) m_lastPrefix = {};
+            m_prefixKey = key;
+            auto snapshot = AgentProviderAdapters::snapshotPrefix(
+                state->payload, request.commonPromptLength, !request.systemPrompt.trimmed().isEmpty());
+            const auto diff = AgentProviderAdapters::comparePrefix(m_lastPrefix, snapshot);
+            m_lastPrefix = std::move(snapshot);
+            AgentSessionLog::append(request.sessionId, QStringLiteral("prefix-diff"),
+                QString::fromUtf8(QJsonDocument(diff).toJson(QJsonDocument::Compact)));
+        }
     }
     state->networkRequest = networkRequest;
     m_active.insert(request.requestId, state);

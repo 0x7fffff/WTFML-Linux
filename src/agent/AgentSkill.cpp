@@ -137,6 +137,7 @@ AgentSkill make(const QString &id, const QString &name, const QString &descripti
     const AgentPrompt prompt =
         AgentPromptLibrary::compose(promptId, includeRepairProtocol, &problem);
     skill.systemPrompt = prompt.text;
+    skill.commonPromptLength = prompt.commonLength;
     skill.promptHash = prompt.hash;
     skill.promptProblem = problem;
     skill.allowedTools = tools;

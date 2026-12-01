@@ -232,6 +232,8 @@ struct ModelRequest {
     /// 这个配置上的端点已知拒绝 `stream_options`（见 `AgentProviderProfile`）：
     /// 有它就不再发这个选项，省掉每次启动撞一次 400。
     bool streamUsageUnsupported = false;
+    /// 系统提示 + 技能提示在消息数组里的字符长度（前缀诊断按区块切分用）。
+    qsizetype commonPromptLength = 0;
 };
 
 struct ModelReply {

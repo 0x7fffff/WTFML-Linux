@@ -8,6 +8,7 @@
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentFileTools.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "agent/OpenAiCompatibleClient.hpp"
 
 #include <QCryptographicHash>
@@ -16,6 +17,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -572,4 +574,68 @@ void runAgentOpenAiClientTests() {
     }
     QNetworkProxy::setApplicationProxy(previousProxy);
     check(records.isEmpty(), "#207 列模型 GET 不产生聊天用量记录");
+
+    // ---------------------------------------------------------------- #207 R16 客户端路径
+    // 评审要求：纯函数之外还要覆盖客户端。开关关闭时日志里没有 prefix-diff；
+    // 开关打开时那条记录只含哈希与区块名，不含提示词原文。
+    {
+        const QString diagSession = QStringLiteral("session-prefix-diag");
+        const QString logPath = AgentSessionLog::pathFor(diagSession);
+        QFile::remove(logPath);
+
+        request.sessionId = diagSession;
+        request.profileId = QStringLiteral("profile-prefix");
+        request.systemPrompt = QStringLiteral("SYSTEM-PROMPT-SECRET-TEXT");
+        request.messages = {user};
+        user.content = QStringLiteral("hi");
+        request.messages = {user};
+
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+        runChat(QStringLiteral("req-diag-off"));
+        const auto readLog = [](const QString &path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString offText = readLog(logPath);
+        check(!offText.contains(QStringLiteral("prefix-diff")),
+              "#207 R16 诊断开关关闭时日志里没有 prefix-diff", offText.left(120));
+
+        qputenv("WTFML_AGENT_PREFIX_DIAGNOSTICS", "1");
+        prepareResponse("200 OK", "text/event-stream", readySse);
+        runChat(QStringLiteral("req-diag-on"));
+        qunsetenv("WTFML_AGENT_PREFIX_DIAGNOSTICS");
+        const QString onText = readLog(logPath);
+        check(onText.contains(QStringLiteral("prefix-diff")),
+              "#207 R16 开关打开时写入 prefix-diff 记录", onText.left(120));
+        // 记录体必须是「区块名 → 64 位十六进制哈希」，只带首处差异的位置信息。
+        QString diffLine;
+        for (const QString &line : onText.split(QLatin1Char('\n'))) {
+            if (line.contains(QStringLiteral("prefix-diff"))) diffLine = line;
+        }
+        check(!diffLine.isEmpty() &&
+                  !diffLine.contains(QStringLiteral("SYSTEM-PROMPT-SECRET-TEXT")) &&
+                  !diffLine.contains(QStringLiteral("\"hi\"")),
+              "#207 R16 prefix-diff 记录不含提示词与消息原文", diffLine.left(160));
+        const qsizetype marker = diffLine.indexOf(QStringLiteral("prefix-diff"));
+        const QString json = marker < 0 ? QString() : diffLine.mid(marker + 11).trimmed();
+        const QJsonObject diff = QJsonDocument::fromJson(json.toUtf8()).object();
+        const QJsonObject hashes = diff.value(QStringLiteral("hashes")).toObject();
+        bool allHashes64 = !hashes.isEmpty();
+        for (auto it = hashes.begin(); it != hashes.end(); ++it) {
+            const QString value = it.value().toString();
+            if (value.size() != 64 || value.contains(QRegularExpression(
+                                              QStringLiteral("[^0-9a-f]")))) {
+                allHashes64 = false;
+            }
+        }
+        check(allHashes64,
+              "#207 R16 prefix-diff 的区块值都是 64 位十六进制哈希", json.left(160));
+        check(hashes.contains(QStringLiteral("system")) &&
+                  hashes.contains(QStringLiteral("tools")) &&
+                  hashes.contains(QStringLiteral("history")),
+              "#207 R16 prefix-diff 覆盖 system / tools / history 区块", hashes.keys().join(','));
+
+        request.sessionId = QStringLiteral("session-a");
+    }
 }

@@ -1832,6 +1832,7 @@ void AgentController::applySkillToLoop() {
     config.sessionId = m_session.meta.id;
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
+    config.commonPromptLength = m_workflow.skill().commonPromptLength;
     config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
 }

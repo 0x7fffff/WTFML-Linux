@@ -224,6 +224,12 @@ agent/
 
 限制：日志只保存在本机。请求用量记录只含模型 ID、哈希和计数，提示词、工具原文、响应正文和密钥均不写入该类记录。
 
+### 8.0.2 请求前缀诊断
+
+以 `WTFML_AGENT_PREFIX_DIAGNOSTICS=1` 启动后，`prefix-diff` 行记录实际请求的 `system`、`skill`、`tools`、`history`、`dynamic` 五块 SHA-256，以及相邻请求首个改变的区块。消息索引从该区块的第 0 条开始。只增加尾部消息时，首变区块为空。重新切换会话、配置、端点或模型时开始新一组对照。诊断默认关闭。
+
+限制：区块哈希用于定位客户端请求变化。缓存命中率按服务商报告的请求级用量计算。
+
 ### 8.1 状态机
 
 `Idle → Preparing → Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
