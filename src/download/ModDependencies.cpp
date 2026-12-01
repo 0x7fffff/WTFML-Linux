@@ -339,10 +339,12 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
         lookup.dependency = dependency;
         // 地址和钥匙都走 ResourceCatalog 那两个唯一出处（两个来源的参数名不一样，
         // 而且 CurseForge 那边加载器要的是**数字**，见 versionsUrl 里那段）。
+        const QString consumer = target.requestConsumer.isEmpty()
+            ? dependencyConsumerName() : target.requestConsumer;
         lookup.url = ResourceCatalog::versionsUrl(dependency.projectId, target.gameVersion,
                                                  target.loader, target.source, target.apiBase);
-        lookup.requestKey = versionsKeyFor(dependencyConsumerName(), dependency.projectId,
-                                           target.gameVersion, target.loader, target.source);
+        lookup.requestKey = versionsKeyFor(consumer, dependency.projectId, target.gameVersion,
+                                           target.loader, target.source);
         out.append(lookup);
     }
     return out;
@@ -418,6 +420,75 @@ bool resolveDependency(const ResourceCatalog::Dependency &dependency,
         out->version = *picked;
         out->file = *file;
     }
+    return true;
+}
+
+QList<ResourceCatalog::VersionEntry> compatibleVersions(
+    const QList<ResourceCatalog::VersionEntry> &versions, const Target &target) {
+    const QString loader = ResourceCatalog::loaderRequestValue(target.loader, target.source);
+    QList<ResourceCatalog::VersionEntry> out = versions;
+    out.removeIf([&](const ResourceCatalog::VersionEntry &entry) {
+        if (!target.gameVersion.isEmpty() && !entry.gameVersions.isEmpty() &&
+            !entry.gameVersions.contains(target.gameVersion)) {
+            return true;
+        }
+        return !loader.isEmpty() && !entry.loaders.isEmpty() &&
+               std::none_of(entry.loaders.cbegin(), entry.loaders.cend(),
+                            [&](const QString &name) {
+                                return ResourceCatalog::loaderRequestValue(name, target.source) == loader;
+                            });
+    });
+    return out;
+}
+
+bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
+                 const QString &versionId, ResourceCatalog::VersionEntry *out, QString *why) {
+    const auto fail = [why](const QString &reason) {
+        if (why != nullptr) *why = reason;
+        return false;
+    };
+    if (versions.isEmpty()) {
+        return fail(QCoreApplication::translate(
+            "ModDependencies", "所选实例的游戏版本和加载器没有兼容的版本。"));
+    }
+
+    const ResourceCatalog::VersionEntry *picked = nullptr;
+    if (!versionId.isEmpty()) {
+        for (const ResourceCatalog::VersionEntry &version : versions) {
+            if (version.id == versionId) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) {
+            return fail(QCoreApplication::translate(
+                            "ModDependencies", "指定版本（%1）不在目标实例的兼容版本列表中。")
+                            .arg(versionId));
+        }
+    } else {
+        // 正式版优先；一条正式版都没有才退到列表第一条（接口顺序 = 新的在前）。
+        for (const ResourceCatalog::VersionEntry &version : versions) {
+            if (version.versionType == QStringLiteral("release")) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) picked = &versions.first();
+    }
+
+    const ResourceCatalog::FileEntry *file = picked->primaryFile();
+    if (file == nullptr) {
+        return fail(QCoreApplication::translate("ModDependencies", "所选版本（%1）未提供文件。")
+                        .arg(picked->versionNumber));
+    }
+    if (file->url.isEmpty()) {
+        return fail(file->unavailableNote.isEmpty()
+                        ? QCoreApplication::translate(
+                              "ModDependencies", "所选版本（%1）未提供可下载文件。")
+                              .arg(picked->versionNumber)
+                        : file->unavailableNote);
+    }
+    if (out != nullptr) *out = *picked;
     return true;
 }
 

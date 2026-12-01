@@ -48,6 +48,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <functional>
 #include <optional>
 
 #include "download/ModDependencies.hpp"
@@ -99,6 +100,65 @@ public:
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QList<ModDependencies::UpdatedVersionPair> pairs;
     };
+
+    // 无界面安装（#209 D1）：界面上走的是 `install()`（先问落点、前置、加载器），这里没有
+    // 一处询问，只装调用方点名的实例；失败只写原因，由调用方（智能体工具）决定怎么说。
+
+    /// @p projectId 与 @p query 至少填一个：填了 `projectId` 就直接问版本；只填 `query`
+    /// 就先搜一次，取第一条（搜索结果的顺序是平台给的）。
+    struct HeadlessInstallRequest {
+        QString instanceId;
+        ResourceCatalog::Kind kind = ResourceCatalog::Kind::Mod;
+        ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+        QString projectId;
+        QString query;
+        /// 空 = 按实例的游戏版本与加载器挑最新正式版（没有正式版才退到第一条）。
+        QString versionId;
+        /// 标签用的名字；空 = 搜索结果里的标题，再空就退成项目号。
+        QString title;
+        /// 是否解析并一起装必装前置（模组 / 光影）。资源包、数据包没有这一步。
+        bool installDependencies = true;
+    };
+
+    /// 本次安装新增的一个文件（落盘后重算的大小与 SHA-1）。
+    struct HeadlessInstalledFile {
+        QString path;
+        qint64 size = -1;
+        QString sha1;
+    };
+
+    /// 一次无界面安装的结果。
+    struct HeadlessInstallResult {
+        bool ok = false;
+        bool cancelled = false;
+        /// 安装记录 id（空 = 没写记录）。供 D2 撤销时按 id 读回文件清单。
+        QString installId;
+        QString projectId;
+        QString versionId;
+        QString versionNumber;
+        QString title;
+        /// 本次新增的文件（**不含**盘上本来就有的同名文件；那是覆盖，不是新增）。
+        QList<HeadlessInstalledFile> files;
+        QStringList unresolved;  ///< 解不开的必装前置，一条一句。
+        QString errorCode;       ///< 失败代码（成功时为空）。
+        QString error;           ///< 给调用方看的原因。
+        QString recordProblem;   ///< 记录没写成时的那一句（文件已经落盘）。
+    };
+
+    using HeadlessCompletion = std::function<void(const HeadlessInstallResult &)>;
+
+    /// 只装进 @p request.instanceId 这一个实例；不弹框、不选落点、不问前置。
+    /// 返回 true = 这一趟开起来了（结果走 @p done）；false = 连开都开不了，@p problem 写原因。
+    // 下载走共享下载器队列；排队中被取消会以 `cancelled = true` 回调。
+    bool installHeadless(HeadlessInstallRequest request, HeadlessCompletion done,
+                         QString *problem = nullptr);
+
+    /// 下载页那一条终态信号先到这里。返回 true = 这一发是无界面安装自己的，界面那边不许再
+    /// 收尾、不许弹「下载完成」。
+    bool handleHeadlessDownloadFinished(const QString &label, bool success, const QString &message);
+
+    /// 安装记录落在哪（`<数据目录>/cache/resource-install-records/<id>.json`）。
+    static QString installRecordPath(const QString &installId);
 
     /// 检查批量更新后的模组新增了哪些缺失的必装前置，缺的话复用既有前置查询与下载流程补装。
     void checkMissingDependenciesForUpdates(const QString &instanceId,
@@ -206,8 +266,55 @@ private:
         bool installedKnown = false;
     };
 
+    /// 一趟无界面安装（见 `installHeadless()`）。阶段顺序不能换：搜索（只在没给项目号时）
+    /// → 问主版本 → 问缺的前置 → 入队下载。每一阶段都按请求钥匙认回自己那一发，消费方名字
+    /// 各用各的（`ResourceStore` 同一把钥匙的第二发会掐掉第一发且不回调）。
+    struct HeadlessJob {
+        quint64 id = 0;
+        enum class Stage { Search, Versions, Dependencies, Downloading } stage = Stage::Search;
+        HeadlessInstallRequest request;
+        HeadlessCompletion done;
+        QString consumer;
+        QString searchKey;
+        QString mainKey;
+        QString projectId;
+        QString title;
+        QString gameVersion;
+        QString loader;
+        ModDependencies::Target dependencyTarget;
+        QList<ModDependencies::Lookup> missing;
+        QSet<QString> pendingDependencyKeys;
+        QHash<QString, QList<ResourceCatalog::VersionEntry>> answers;
+        ResourceCatalog::VersionEntry version;
+        QList<VersionManager::ResourceFile> files;
+        QString targetDir;
+        /// 下载前不存在、装完要记进清单的绝对路径（大小写折叠后）。
+        QSet<QString> newPaths;
+        QString installId;
+        QString label;
+        QString gameRoot;
+        Tasks::TaskId task = Tasks::invalidTaskId();
+    };
+
+    HeadlessJob *headlessJob(quint64 id);
+    void requestHeadlessVersions(quint64 id);
+    void startHeadlessDependencyCheck(quint64 id);
+    void startHeadlessDownload(quint64 id, const QList<ModDependencies::Resolved> &extras);
+    void startHeadlessQueuedDownload(quint64 id, Tasks::TaskId task);
+    void concludeHeadless(quint64 id, HeadlessInstallResult result);
+    bool writeHeadlessRecord(const HeadlessJob &job,
+                             const QList<HeadlessInstalledFile> &files, bool ok,
+                             const QString &error, QString *problem);
+    bool onHeadlessVersionsFinished(const QString &requestKey,
+                                    const QList<ResourceCatalog::VersionEntry> &versions,
+                                    const QString &problem);
+    void onHeadlessSearchFinished(const QString &requestKey,
+                                  const ResourceCatalog::SearchResult &result);
+
     MainWindow &m_owner;
     bool m_installing = false;
     DependencyCheck m_check;
     QList<PendingUpdateDepCheck> m_pendingUpdateChecks;
+    QHash<quint64, HeadlessJob> m_headlessJobs;
+    quint64 m_nextHeadlessId = 1;
 };

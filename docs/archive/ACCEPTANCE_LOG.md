@@ -401,3 +401,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-01｜加密会话的工具参数与结果摘要日志只留指纹｜`verify_agent` 2028/2028 通过；新增 `AgentSessionLogTests` 覆盖加密文本不出现路径/搜索词、未加密仍保留原文｜未加密会话的诊断信息不变。
 
 2026-12-01｜任务中心不再在没有实际传输时显示下载速度｜静态产品构建通过；速度统计按每个采样间隔的接收字节判断，准备/校验/排队阶段隐藏速度｜之前的实现只看下载器 `isBusy()`，会把上一段估算继续挂着。
+
+2026-12-01｜#209 D1：`ResourceInstallController` 加无界面安装入口（搜索 / 按实例挑版本 / 前置 / 下载 / 安装记录）｜`wtfml.core-resources`、`wtfml.core`、`wtfml.core-presets`、`wtfml.main-window`、`wtfml.non-interactive-install`（T47.12–T47.14：模组带前置、资源包、光影各一条，断言盘上文件与记录）、`wtfml.mod-action-panel`、`wtfml.instance-upgrade` 全部通过；`check-i18n` / `check-test-modules` / `check-doc-links` / `check-repo-layout` PASS｜界面安装路径只把前置版本过滤抽成 `ModDependencies::compatibleVersions()`，弹窗、落点与提示行为未改；无界面路径不弹框，下载完按盘上字节写 `<数据目录>/cache/resource-install-records/<id>.json`。

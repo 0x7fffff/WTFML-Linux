@@ -29,6 +29,7 @@
 #include "util/AppPaths.hpp"
 
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -130,6 +131,128 @@ ResourceCatalog::VersionEntry modpackVersion(const QString &id, const QString &f
     file.primary = true;
     version.files.append(file);
     return version;
+}
+
+QString headlessSha1(const QByteArray &bytes) {
+    return QString::fromLatin1(
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+}
+
+QByteArray readHeadlessFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// 无界面安装（#209 D1）的本机接口：搜索 / 版本列表 / 文件下载。
+///
+/// 这一节要的是「产品自己那条无界面路真的把文件装进了指定实例」——所以版本正文和文件字节
+/// 都得由夹具给，不能只断言"请求发出来了"。地址根由 `store->setModrinthApiBaseOverride()`
+/// 指到这一台。
+class HeadlessInstallApi {
+public:
+    bool start() {
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                    if (socket->property("answered").toBool()) return;
+                    const QByteArray input = socket->property("buffer").toByteArray() +
+                                             socket->readAll();
+                    const int headerEnd = input.indexOf("\r\n\r\n");
+                    if (headerEnd < 0) {
+                        socket->setProperty("buffer", input);
+                        return;
+                    }
+                    socket->setProperty("answered", true);
+                    const QString target = QString::fromLatin1(input.split(' ').value(1));
+                    const QString path = target.section(QLatin1Char('?'), 0, 0);
+                    requests.append(target);
+                    if (files.contains(path)) {
+                        send(socket, 200, files.value(path), QByteArrayLiteral("application/octet-stream"));
+                        return;
+                    }
+                    if (path == QStringLiteral("/search")) {
+                        send(socket, 200, searchBody);
+                        return;
+                    }
+                    if (path.startsWith(QStringLiteral("/project/")) &&
+                        path.endsWith(QStringLiteral("/version"))) {
+                        const QString projectId = path.mid(9, path.size() - 9 - 8);
+                        if (versions.contains(projectId)) {
+                            send(socket, 200, versions.value(projectId));
+                            return;
+                        }
+                    }
+                    send(socket, 404, QByteArrayLiteral("[]"));
+                });
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        return m_server.listen(QHostAddress::LocalHost, 0);
+    }
+    QString base() const {
+        return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
+    }
+    QString fileUrl(const QString &path) const { return base() + path; }
+
+    QByteArray searchBody;
+    QHash<QString, QByteArray> versions;  ///< 项目号 -> `/project/<id>/version` 的正文
+    QHash<QString, QByteArray> files;     ///< 路径 -> 文件字节
+    QStringList requests;
+
+private:
+    static void send(QTcpSocket *socket, int status, const QByteArray &body,
+                     const QByteArray &contentType = QByteArrayLiteral("application/json")) {
+        socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) +
+                      (status == 200 ? QByteArrayLiteral(" OK\r\n")
+                                     : QByteArrayLiteral(" Not Found\r\n")));
+        socket->write(QByteArrayLiteral("Content-Type: ") + contentType +
+                      QByteArrayLiteral("\r\nContent-Length: ") + QByteArray::number(body.size()) +
+                      QByteArrayLiteral("\r\nConnection: close\r\n\r\n"));
+        socket->write(body);
+        socket->flush();
+        socket->disconnectFromHost();
+    }
+
+    QTcpServer m_server;
+};
+
+QJsonObject headlessVersionJson(const QString &id, const QString &number, const QString &type,
+                                const QString &gameVersion, const QString &loader,
+                                const QString &url, const QString &filename,
+                                const QByteArray &body, const QJsonArray &dependencies = {}) {
+    return QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), number},
+        {QStringLiteral("version_number"), number},
+        {QStringLiteral("version_type"), type},
+        {QStringLiteral("game_versions"), QJsonArray{gameVersion}},
+        {QStringLiteral("loaders"), QJsonArray{loader}},
+        {QStringLiteral("date_published"), QStringLiteral("2025-01-01T00:00:00Z")},
+        {QStringLiteral("dependencies"), dependencies},
+        {QStringLiteral("files"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("url"), url},
+             {QStringLiteral("filename"), filename},
+             {QStringLiteral("primary"), true},
+             {QStringLiteral("size"), body.size()},
+             {QStringLiteral("hashes"),
+              QJsonObject{{QStringLiteral("sha1"), headlessSha1(body)}}}}}},
+    };
+}
+
+void seedHeadlessInstance(const QString &id, const QString &gameVersion,
+                          const QString &loaderName) {
+    const QString dir = AppPaths::versionDir(id);
+    QDir().mkpath(dir);
+    writeFileAt(dir + QLatin1Char('/') + id + QStringLiteral(".json"),
+                QByteArrayLiteral("{\"id\":\"") + id.toUtf8() +
+                    QByteArrayLiteral("\",\"type\":\"release\"}"));
+    writeFileAt(dir + QStringLiteral("/wtfml.meta"),
+                QJsonDocument(QJsonObject{{QStringLiteral("name"), id},
+                                          {QStringLiteral("instanceId"), id},
+                                          {QStringLiteral("realVersion"), gameVersion},
+                                          {QStringLiteral("loaderName"), loaderName}})
+                    .toJson(QJsonDocument::Compact));
 }
 
 }  // namespace
@@ -592,6 +715,244 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     if (retryTask != Tasks::invalidTaskId()) queue->cancelQueued(retryTask);
                     window.seedDownloadInFlightForTest(false);
                     QApplication::processEvents();
+                }
+            }
+
+            // ---- T47.12 无界面装模组：搜索 → 按实例挑版本 → 前置 → 下载 → 记录 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                check(store != nullptr, "T47.12 前提：资源仓库找得到");
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.12 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-mod"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray modBytes("headless-mod-bytes");
+                    const QByteArray depBytes("headless-dependency-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-mod.jar"), modBytes);
+                    api.files.insert(QStringLiteral("/files/headless-dep.jar"), depBytes);
+                    api.searchBody = QJsonDocument(QJsonObject{
+                        {QStringLiteral("hits"), QJsonArray{QJsonObject{
+                            {QStringLiteral("project_id"), QStringLiteral("head-mod")},
+                            {QStringLiteral("slug"), QStringLiteral("head-mod")},
+                            {QStringLiteral("title"), QStringLiteral("Headless Mod")},
+                            {QStringLiteral("description"), QStringLiteral("夹具")},
+                            {QStringLiteral("author"), QStringLiteral("fixture")},
+                            {QStringLiteral("downloads"), 1},
+                            {QStringLiteral("categories"), QJsonArray{QStringLiteral("fabric")}},
+                            {QStringLiteral("versions"), QJsonArray{QStringLiteral("1.20.1")}}}}},
+                        {QStringLiteral("offset"), 0},
+                        {QStringLiteral("limit"), 20},
+                        {QStringLiteral("total_hits"), 1}}).toJson(QJsonDocument::Compact);
+                    api.versions.insert(
+                        QStringLiteral("head-mod"),
+                        QJsonDocument(QJsonArray{
+                            // 新但不稳、只支持另一个游戏版本、不带前置的几条：都不该被挑中。
+                            headlessVersionJson(QStringLiteral("head-mod-beta"),
+                                                QStringLiteral("2.0-beta"), QStringLiteral("beta"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-mod.jar")),
+                                                QStringLiteral("headless-mod.jar"), modBytes),
+                            headlessVersionJson(QStringLiteral("head-mod-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-mod.jar")),
+                                                QStringLiteral("headless-mod.jar"), modBytes,
+                                                QJsonArray{QJsonObject{
+                                                    {QStringLiteral("project_id"),
+                                                     QStringLiteral("head-dep")},
+                                                    {QStringLiteral("version_id"), QString()},
+                                                    {QStringLiteral("dependency_type"),
+                                                     QStringLiteral("required")}}}),
+                            headlessVersionJson(QStringLiteral("head-mod-other"),
+                                                QStringLiteral("9.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.19.2"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-mod.jar")),
+                                                QStringLiteral("headless-mod.jar"), modBytes),
+                        }).toJson(QJsonDocument::Compact));
+                    api.versions.insert(
+                        QStringLiteral("head-dep"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-dep-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-dep.jar")),
+                                                QStringLiteral("headless-dep.jar"), depBytes),
+                        }).toJson(QJsonDocument::Compact));
+
+                    const int promptsBefore = promptsNow();
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-mod");
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.query = QStringLiteral("Headless Mod");
+                    request.title = QStringLiteral("Headless Mod");
+                    const bool started = installer->installHeadless(
+                        request,
+                        [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                            result = value;
+                            finished = true;
+                        },
+                        &problem);
+                    check(started, "T47.12 无界面装模组开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.12 无界面装模组的结果回来了");
+                    check(result.ok && result.error.isEmpty(), "★ T47.12 模组装成功",
+                          result.error + QLatin1Char(' ') + result.errorCode);
+                    check(result.versionId == QStringLiteral("head-mod-release"),
+                          "★ T47.12 按实例的游戏版本与加载器挑了正式版", result.versionId);
+                    const QString modsDir = QDir(AppPaths::versionDir(QStringLiteral("t47h-mod")))
+                                                .filePath(QStringLiteral("mods"));
+                    check(readHeadlessFile(QDir(modsDir).filePath(QStringLiteral("headless-mod.jar"))) ==
+                              modBytes &&
+                              readHeadlessFile(QDir(modsDir).filePath(QStringLiteral("headless-dep.jar"))) ==
+                                  depBytes,
+                          "★ T47.12 模组和它的必装前置都落在指定实例的 mods/ 里");
+                    check(result.files.size() == 2,
+                          "★ T47.12 返回本次新增的两个文件", QString::number(result.files.size()));
+                    const QString recordPath =
+                        ResourceInstallController::installRecordPath(result.installId);
+                    const QJsonObject record =
+                        QJsonDocument::fromJson(readHeadlessFile(recordPath)).object();
+                    check(!result.installId.isEmpty() && QFileInfo::exists(recordPath) &&
+                              record.value(QStringLiteral("instanceId")).toString() ==
+                                  QStringLiteral("t47h-mod") &&
+                              record.value(QStringLiteral("kind")).toString() ==
+                                  QStringLiteral("mod") &&
+                              record.value(QStringLiteral("files")).toArray().size() == 2,
+                          "★ T47.12 安装记录按 id 写进了盘上，含实例、类别与两个文件", recordPath);
+                    check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
+                          "★ T47.12 整条路一个框都没弹", g_modalTitle);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-mod"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.13 无界面装资源包：实例加载器不参与筛（那一版的 loaders 是 minecraft） ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.13 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-rp"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-resourcepack-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-rp.zip"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-rp"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-rp-other"),
+                                                QStringLiteral("9.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.19.2"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-rp.zip")),
+                                                QStringLiteral("headless-rp.zip"), body),
+                            headlessVersionJson(QStringLiteral("head-rp-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"),
+                                                QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-rp.zip")),
+                                                QStringLiteral("headless-rp.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    const int promptsBefore = promptsNow();
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-rp");
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-rp");
+                    request.title = QStringLiteral("Headless Pack");
+                    const bool started = installer->installHeadless(
+                        request,
+                        [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                            result = value;
+                            finished = true;
+                        },
+                        &problem);
+                    check(started, "T47.13 无界面装资源包开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.13 无界面装资源包的结果回来了");
+                    check(result.ok && result.versionId == QStringLiteral("head-rp-release"),
+                          "★ T47.13 资源包装成功，且没有被实例的 Fabric 加载器筛掉",
+                          result.error + QLatin1Char(' ') + result.versionId);
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-rp")))
+                                            .filePath(QStringLiteral("resourcepacks"));
+                    check(readHeadlessFile(QDir(dir).filePath(QStringLiteral("headless-rp.zip"))) == body,
+                          "★ T47.13 资源包落在指定实例的 resourcepacks/ 里");
+                    check(result.files.size() == 1 && result.files.first().size == body.size(),
+                          "★ T47.13 返回的文件带盘上的大小",
+                          QString::number(result.files.size()));
+                    check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
+                          "★ T47.13 整条路一个框都没弹", g_modalTitle);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-rp"))).removeRecursively();
+                }
+            }
+
+            // ---- T47.14 无界面装光影：同一台实例，落点换成 shaderpacks/ ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.14 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    seedHeadlessInstance(QStringLiteral("t47h-sh"), QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    const QByteArray body("headless-shader-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-shader.zip"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-sh"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-sh-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("iris"),
+                                                api.fileUrl(QStringLiteral("/files/headless-shader.zip")),
+                                                QStringLiteral("headless-shader.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    const int promptsBefore = promptsNow();
+                    bool finished = false;
+                    ResourceInstallController::HeadlessInstallResult result;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = QStringLiteral("t47h-sh");
+                    request.kind = ResourceCatalog::Kind::Shader;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-sh");
+                    request.title = QStringLiteral("Headless Shader");
+                    const bool started = installer->installHeadless(
+                        request,
+                        [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                            result = value;
+                            finished = true;
+                        },
+                        &problem);
+                    check(started, "T47.14 无界面装光影开得起来", problem);
+                    check(pumpUntil([&] { return finished; }, 20000),
+                          "T47.14 无界面装光影的结果回来了");
+                    check(result.ok, "★ T47.14 光影装成功",
+                          result.error + QLatin1Char(' ') + result.errorCode);
+                    const QString dir = QDir(AppPaths::versionDir(QStringLiteral("t47h-sh")))
+                                            .filePath(QStringLiteral("shaderpacks"));
+                    check(readHeadlessFile(QDir(dir).filePath(QStringLiteral("headless-shader.zip"))) ==
+                              body,
+                          "★ T47.14 光影落在指定实例的 shaderpacks/ 里");
+                    const QJsonObject record = QJsonDocument::fromJson(
+                        readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
+                                                  .object();
+                    check(record.value(QStringLiteral("kind")).toString() ==
+                                  QStringLiteral("shader") &&
+                              record.value(QStringLiteral("files")).toArray().size() == 1,
+                          "★ T47.14 光影的安装记录类别与文件数对得上");
+                    check(promptsNow() == promptsBefore && g_modalTitle.isEmpty(),
+                          "★ T47.14 整条路一个框都没弹", g_modalTitle);
+                    QDir(AppPaths::versionDir(QStringLiteral("t47h-sh"))).removeRecursively();
                 }
             }
 

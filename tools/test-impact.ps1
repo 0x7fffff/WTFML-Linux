@@ -109,7 +109,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         $selected = switch -Regex ($path) {
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
-            '^src/controllers/(ImportController|ResourceInstallController)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }
+            '^src/controllers/(ImportController|ResourceInstallController|ResourceInstallHeadless)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }
             # HUD 小窗实例列表的次序：纯头，只有 core-launch 那一节钉它。
             '^src/controllers/HudInstanceOrder\.hpp$' { @('core-launch'); break }
             # 安装页那层：安装被抽成「问话留在界面、入队抽成 enqueueInstall」，两边都要验到
