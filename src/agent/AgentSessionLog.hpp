@@ -41,6 +41,11 @@ void append(const QString &sessionId, const QString &category, const QString &te
 /// （只在文件为空时写）。
 void begin(const QString &sessionId, const QString &skillId, const QString &model);
 
+/// 加密会话的日志只留文本指纹，不落工具参数/结果原文。
+///
+/// 未加密会话原样返回（保持现有诊断信息）；加密会话返回 `sha256:<前 16 字节>`。
+QString protectSensitiveText(const QString &text, bool encrypted);
+
 /// 单个文件的轮转阈值（字节）。验证工程读它，别在测试里写死。
 qint64 rotateBytes();
 

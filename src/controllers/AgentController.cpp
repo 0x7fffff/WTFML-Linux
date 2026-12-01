@@ -425,28 +425,35 @@ void AgentController::wirePage() {
     // 每条工具结果都进这一行的会话日志：诊断"卡住/等很久/id 对不上"时先看这里。
     connect(m_loop, &AgentLoop::toolCallStarted, this,
             [this](const Agent::ToolCall &call) {
+                const QString arguments =
+                    QString::fromUtf8(QJsonDocument(call.arguments)
+                                          .toJson(QJsonDocument::Compact))
+                        .left(400);
+                const bool encrypted = m_session.meta.encrypted;
                 AgentSessionLog::append(
                     m_session.meta.id, QStringLiteral("tool"),
-                    QStringLiteral("start id=%1 name=%2 args=%3")
+                    QStringLiteral("start id=%1 name=%2 %3=%4")
                         .arg(call.id, AgentToolRegistry::internalName(call.name),
-                             QString::fromUtf8(QJsonDocument(call.arguments)
-                                                   .toJson(QJsonDocument::Compact))
-                                 .left(400)));
+                             encrypted ? QStringLiteral("argsHash") : QStringLiteral("args"),
+                             AgentSessionLog::protectSensitiveText(arguments, encrypted)));
             });
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
                 refreshExecutionUi();
                 const QString tool = AgentToolRegistry::internalName(call.name);
+                const bool encrypted = m_session.meta.encrypted;
                 AgentSessionLog::append(
                     m_session.meta.id, QStringLiteral("tool"),
-                    QStringLiteral("done id=%1 name=%2 status=%3 summary=%4")
+                    QStringLiteral("done id=%1 name=%2 status=%3 %4=%5")
                         .arg(call.id, tool,
                              result.status == AgentToolResult::Status::Ok
                                  ? QStringLiteral("ok")
                                  : AgentToolResult::Status::Pending == result.status
                                        ? QStringLiteral("pending")
                                        : QStringLiteral("error"),
-                             result.summary.left(300)));
+                             encrypted ? QStringLiteral("summaryHash") : QStringLiteral("summary"),
+                             AgentSessionLog::protectSensitiveText(
+                                 result.summary.left(300), encrypted)));
                 if (tool == QStringLiteral("repair.begin") &&
                     result.status == AgentToolResult::Status::Ok && m_autoSafeUserOn) {
                     if (m_page != nullptr) {

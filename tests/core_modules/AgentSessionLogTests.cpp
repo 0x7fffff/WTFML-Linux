@@ -62,6 +62,19 @@ void runAgentSessionLogTests() {
     check(!text.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话日志：凭据被遮挡", text.right(160));
 
+    // 加密会话：工具参数和结果摘要只留指纹，不写原文。
+    {
+        const QString secret = QStringLiteral(
+            R"({"path":"C:/Users/alice/秘密/存档.zip","query":"private search"})");
+        const QString masked = AgentSessionLog::protectSensitiveText(secret, true);
+        check(masked.startsWith(QStringLiteral("sha256:")) && !masked.contains(secret) &&
+                  !masked.contains(QStringLiteral("alice")) &&
+                  !masked.contains(QStringLiteral("秘密")),
+              "会话日志：加密会话的工具文本只落 sha256 指纹", masked);
+        check(AgentSessionLog::protectSensitiveText(secret, false) == secret,
+              "会话日志：未加密会话仍保留原文");
+    }
+
     // 超阈值轮转：造一个超过阈值的文件，再写一条。
     {
         QFile big(path);
