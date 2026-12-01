@@ -2054,7 +2054,7 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
         m_active = false;
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentModToolEngine",
-                                                       "版本列表没能开始查询。"));
+                                                       "无法开始查询版本列表。"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -2181,7 +2181,7 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
         m_active = false;
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentModToolEngine",
-                                                       "平台查询没能开始。"));
+                                                       "无法开始平台查询。"));
     }
     AgentToolResult pendingResult;
     pendingResult.status = AgentToolResult::Status::Pending;
@@ -2271,7 +2271,7 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index) {
     if (!started) {
         finishSetProblem(run,
                          QCoreApplication::translate("AgentModToolEngine",
-                                                     "候选版本查询没能开始。"),
+                                                     "无法开始查询可用版本。"),
                          Agent::ErrorKind::ToolError,
                          QStringLiteral("missing_required_context"), false);
     }
