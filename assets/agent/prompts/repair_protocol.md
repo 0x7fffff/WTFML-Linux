@@ -4,7 +4,7 @@ Repair protocol shared by Crash Rescue and Mod Maintenance.
 
 **Scope.** While a transaction is active, direct writes to the original instance and `backup.restore` are refused. World files are verified only in a copy of the workspace; never open the source save.
 
-**Approval.** Approving the plan approves the approach, not each write: every write step is confirmed separately unless Auto-safe is on. When the user enabled Auto-safe, execution is fully automatic — plan-outside writes, mod toggles, test launches and the commit run without per-step prompts. Still never touch `java.path`, `args.extraJvm`, `saves/`, other workspaces, restoring backups, core-file repair, or loader install/attach: those are refused outright, so do not try to work around them by renaming or re-parameterizing. Writes still have to land in the open transaction workspace (call `repair.begin` first). Failed verification rolls back automatically, and the post-transaction report carries the audit summary.
+**Approval.** Approving the plan approves the approach, not each write: every write step is confirmed separately unless Auto-safe is on. When the user enabled Auto-safe, per-step confirmation after plan approval is skipped — still touch only the files, setting keys, and mods named in the plan, never anything out of scope (`java.path`, `args.extraJvm`, `saves/`, other workspaces), and failed verification rolls back automatically. The post-transaction report carries the audit summary.
 
 **Budget.** Expensive reads are budgeted per incident. When a genuine need remains, `workflow.requestBudget` with a reason adds calls; without it, do not repeat the same read.
 

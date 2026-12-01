@@ -1,6 +1,6 @@
 /**
  * @file AgentSkill.hpp
- * @brief 内置技能（模式）注册表：自由对话 + Stage 2 的四条维护工作流 + 只由 HUD 发起的启动游戏。
+ * @brief 内置技能（模式）注册表：自由对话 + Stage 2 的四条维护工作流。
  *
  * 技能编译进程序、版本随程序走，不从远程下载。技能**只能缩小**工具集合，改不了审批策略
  * 和外发策略（docs/features/AGENT.md §11.1）。工作流状态机在 `AgentWorkflow`，这里只放
@@ -57,10 +57,10 @@ struct AgentSkill {
 
 class AgentSkillRegistry {
 public:
-    /// 编译进程序的技能：`general` + 体检 / 崩溃急救 / 版本升级 / 模组维护 + 启动游戏。
+    /// 编译进程序的技能：`general` + 体检 / 崩溃急救 / 版本升级 / 模组维护。
     static QList<AgentSkill> builtins();
     static bool contains(const QString &id);
     static AgentSkill find(const QString &id);
-    /// 界面上按这个顺序摆模式卡片（`general` 在最前）。`play` 不进这张表（方案 P4）。
+    /// 界面上按这个顺序摆模式卡片（`general` 在最前）。
     static QStringList orderedIds();
 };

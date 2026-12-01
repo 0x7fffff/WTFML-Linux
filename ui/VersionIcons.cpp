@@ -1034,8 +1034,6 @@ const QHash<QString, QString> &linePaths() {
         {QStringLiteral("fold"), QStringLiteral("M4 5h16v14H4zM9.5 5v14M15.5 10l-2 2 2 2")},
         {QStringLiteral("unfold"), QStringLiteral("M4 5h16v14H4zM9.5 5v14M13.5 10l2 2-2 2")},
         {QStringLiteral("min"), QStringLiteral("M6.5 12h11")},
-        // 「切换到 HUD」：一条胶囊。
-        {QStringLiteral("hud"), QStringLiteral("M7.5 9.5h9a2.5 2.5 0 0 1 0 5h-9a2.5 2.5 0 0 1 0-5z")},
         {QStringLiteral("max"), QStringLiteral("M7 7h10v10H7z")},
         {QStringLiteral("restore"), QStringLiteral("M7 9h8v8H7zM9 9V7h8v8h-2")},
         {QStringLiteral("close"), QStringLiteral("M7 7l10 10M17 7 7 17")},

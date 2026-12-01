@@ -199,7 +199,6 @@ set(HEADER_FILES
     src/agent/AgentRedaction.hpp
     src/agent/AgentSecretStore.hpp
     src/agent/AgentSessionCrypto.hpp
-    src/agent/AgentSessionLog.hpp
     src/agent/AgentSession.hpp
     src/agent/AgentSessionStore.hpp
     src/agent/AgentSseParser.hpp
@@ -212,8 +211,6 @@ set(HEADER_FILES
     src/agent/AgentPromptLibrary.hpp
     src/agent/AgentWorkspaceStore.hpp
     src/agent/AgentLaunchHost.hpp
-    src/agent/AgentPlayHost.hpp
-    src/agent/AgentPlayToolEngine.hpp
     src/agent/AgentTestLaunch.hpp
     src/agent/AgentTestLaunchToolEngine.hpp
     src/agent/AgentRepairHost.hpp
@@ -224,12 +221,8 @@ set(HEADER_FILES
     src/agent/AgentEgressPolicy.hpp
     src/agent/AgentExecutionController.hpp
     src/agent/AgentFabricResolution.hpp
-    src/agent/AgentLoaderInstall.hpp
     src/agent/AgentLoaderTransaction.hpp
-    src/agent/AgentPlanArguments.hpp
     src/agent/AgentModGraph.hpp
-    src/agent/AgentModSolve.hpp
-    src/agent/AgentRepairState.hpp
     src/agent/AgentArtifactStore.hpp
     src/agent/AgentBackupIndex.hpp
     src/agent/AgentInstanceLock.hpp
@@ -506,7 +499,6 @@ set(SOURCE_FILES
     src/MainWindowDropImport.cpp
     src/MainWindowUpdateCenter.cpp
     src/MainWindowBottomBar.cpp
-    src/MainWindowHud.cpp
     src/MainWindowEventFilter.cpp
     src/MainWindowLifecycle.cpp
     src/MainWindowResourceDependency.cpp
@@ -583,7 +575,6 @@ set(SOURCE_FILES
     src/agent/AgentRedaction.cpp
     src/agent/AgentSecretStore.cpp
     src/agent/AgentSessionCrypto.cpp
-    src/agent/AgentSessionLog.cpp
     src/agent/AgentSession.cpp
     src/agent/AgentSessionStore.cpp
     src/agent/AgentSseParser.cpp
@@ -596,7 +587,6 @@ set(SOURCE_FILES
     src/agent/AgentWorkspaceStore.cpp
     src/agent/AgentTestLaunch.cpp
     src/agent/AgentTestLaunchToolEngine.cpp
-    src/agent/AgentPlayToolEngine.cpp
     src/agent/AgentRepairTransaction.cpp
     src/agent/AgentRepairToolEngine.cpp
     src/agent/AgentRepairCases.cpp
@@ -604,19 +594,13 @@ set(SOURCE_FILES
     src/agent/AgentEgressPolicy.cpp
     src/agent/AgentExecutionController.cpp
     src/agent/AgentFabricResolution.cpp
-    src/agent/AgentLoaderInstall.cpp
     src/agent/AgentLoaderTransaction.cpp
-    src/agent/AgentPlanArguments.cpp
     src/agent/AgentModGraph.cpp
-    src/agent/AgentModSolve.cpp
-    src/agent/AgentRepairState.cpp
     src/agent/AgentArtifactStore.cpp
     src/agent/AgentBackupIndex.cpp
     src/agent/AgentInstanceLock.cpp
     src/agent/AgentFileTools.cpp
     src/agent/AgentToolRegistry.cpp
-    src/agent/AgentToolError.cpp
-    src/agent/AgentToolError.hpp
     src/agent/AgentApprovalPolicy.cpp
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
@@ -646,8 +630,6 @@ set(SOURCE_FILES
     src/controllers/AgentController.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
-    src/controllers/AgentPlayHostImpl.cpp
-    src/controllers/PlayAfterInstall.cpp
     src/controllers/AgentModPlatform.cpp
     src/controllers/AgentTestLaunchRunner.cpp
     src/controllers/AgentRepairRunner.cpp

@@ -72,9 +72,7 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                 {QStringLiteral("additionalProperties"), false}}}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
-        QStringLiteral("提交报告前本地核对：计划是否批准、有没有验证步、有没有证据。"
-                       "受阻（workflow.reportBlocked）之后只要求 report 与 unresolved 非空，"
-                       "结果为 needs_user。缺一项就拒绕。"),
+        QStringLiteral("提交报告前本地核对：计划是否批准、有没有验证步、有没有证据。缺一项就拒绝。"),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("report")},
                      {{QStringLiteral("report"),
@@ -196,20 +194,12 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     if (!m_workflow->canFinish(&problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
-    // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
-    // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。
-    const bool blocked = m_workflow->blocked();
     m_workflow->markFinished();
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
-    result.summary = blocked
-                         ? QCoreApplication::translate(
-                               "AgentWorkflowEngine", "已提交受阻报告（等待用户处理）。")
-                         : QCoreApplication::translate("AgentWorkflowEngine", "已提交完成报告。");
+    result.summary = QCoreApplication::translate("AgentWorkflowEngine", "已提交完成报告。");
     result.data = QJsonObject{{QStringLiteral("report"), report},
                               {QStringLiteral("unresolved"), unresolved},
-                              {QStringLiteral("status"),
-                               blocked ? QStringLiteral("needs_user") : QStringLiteral("fixed")},
                               {QStringLiteral("evidenceIds"),
                                QJsonArray::fromStringList(m_workflow->evidenceIds())},
                               {QStringLiteral("workflow"), m_workflow->statusJson()}};

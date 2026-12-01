@@ -62,8 +62,6 @@ public:
     static QString defaultBrandText();
 
     QAbstractButton *minimizeButton() const { return m_minimize; }
-    /// 「切换到 HUD」（最小化左边那颗，#432 A2）。
-    QAbstractButton *hudButton() const { return m_hud; }
     QAbstractButton *closeButton() const { return m_close; }
     /// 品牌标 W：点它（或 Tab 到它按回车 / 空格）收起 / 展开导航。
     QAbstractButton *logoButton() const { return m_logo; }
@@ -90,7 +88,6 @@ public:
 
 signals:
     void minimizeRequested();
-    void hudRequested();
     void closeRequested();
     void navRequested(int index);
     /// 根导航已经应用完成（从哪儿来 / 去哪儿 / 是否重点当前页）。
@@ -115,7 +112,6 @@ private:
     QWidget *m_footer = nullptr;
     QAbstractButton *m_minimize = nullptr;
     QAbstractButton *m_close = nullptr;
-    QAbstractButton *m_hud = nullptr;
     QAbstractButton *m_logo = nullptr;
     QList<QAbstractButton *> m_navButtons;
     int m_currentNav = -1;
@@ -135,7 +131,7 @@ class TitleBarButton : public QAbstractButton {
     Q_OBJECT
 
 public:
-    enum class Glyph { Minimize, Maximize, Close, Text, Logo, Hud };
+    enum class Glyph { Minimize, Maximize, Close, Text, Logo };
     enum class NavIcon { None, Home, Instances, Download, Settings, Agent, Toolbox };
 
     TitleBarButton(Glyph glyph, const QColor &hoverColor, const QColor &hoverInk, QWidget *parent = nullptr);

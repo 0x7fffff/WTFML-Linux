@@ -11,7 +11,6 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QRegularExpression>
 
 namespace {
 
@@ -23,58 +22,13 @@ bool isWriteRisk(AgentRisk risk) {
            risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
 }
 
-/// `{"$from":"step:N.result.data.workspaceId"}`：提交时只留路径，执行到这一步再解析。
-/// 为什么不在提交时就取值 —— `repair.begin` 跑完才有 `workspaceId`，提交时它根本不存在。
-bool isDeferredReference(const QJsonValue &value) {
-    if (!value.isObject()) return false;
-    const QJsonObject object = value.toObject();
-    return object.size() == 1 && object.value(QStringLiteral("$from")).isString() &&
-           !object.value(QStringLiteral("$from")).toString().trimmed().isEmpty();
-}
-
-/// 把一步的参数拆成两份：静态值（现在就能校验）与待解析引用（执行时才有值）。
-/// 引用路径的语法也在这里判：写错路径和一个根本填不出来的参数不应该拖到执行期才发现。
-bool splitDeferred(const QJsonObject &arguments, QJsonObject *staticOut,
-                   QJsonObject *deferredOut, QString *problem) {
-    QJsonObject staticArgs;
-    QJsonObject deferred;
-    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
-        if (!isDeferredReference(it.value())) {
-            staticArgs.insert(it.key(), it.value());
-            continue;
-        }
-        const QString path = it.value().toObject().value(QStringLiteral("$from")).toString().trimmed();
-        // 只接受 `step:<下标>.<路径>`：不开放上下文快照、环境变量这类入口。
-        static const QRegularExpression pattern(QStringLiteral("^step:(\\d{1,3})\\.([A-Za-z0-9_.\\[\\]]{1,120})$"));
-        const QRegularExpressionMatch match = pattern.match(path);
-        if (!match.hasMatch()) {
-            if (problem != nullptr) {
-                *problem = QCoreApplication::translate(
-                               "AgentWorkflow",
-                               "参数 %1 的引用写法不对（%2）；只支持 step:<步骤号>.result.data.<字段>。")
-                               .arg(it.key(), path);
-            }
-            return false;
-        }
-        deferred.insert(it.key(), QJsonObject{{QStringLiteral("$from"), path}});
-    }
-    if (staticOut != nullptr) *staticOut = staticArgs;
-    if (deferredOut != nullptr) *deferredOut = deferred;
-    return true;
-}
-
 }  // namespace
 
 QJsonObject AgentPlanStep::toJson() const {
-    QJsonObject object{{QStringLiteral("tool"), tool},
+    return QJsonObject{{QStringLiteral("tool"), tool},
                        {QStringLiteral("arguments"), arguments},
                        {QStringLiteral("reason"), reason},
                        {QStringLiteral("verify"), verify}};
-    // 计划卡上把待解析的引用标出来：人眼能看出“这一步的 workspaceId 取决于上一步”。
-    if (!deferredArguments.isEmpty()) {
-        object.insert(QStringLiteral("deferredArguments"), deferredArguments);
-    }
-    return object;
 }
 
 void AgentWorkflow::setSkill(const AgentSkill &skill) {
@@ -94,7 +48,6 @@ QString AgentWorkflow::stageName() const {
     case AgentWorkflowStage::Verify: return QStringLiteral("verify");
     case AgentWorkflowStage::Report: return QStringLiteral("report");
     case AgentWorkflowStage::Failed: return QStringLiteral("failed");
-    case AgentWorkflowStage::Blocked: return QStringLiteral("blocked");
     }
     return QStringLiteral("collect");
 }
@@ -107,7 +60,6 @@ QString AgentWorkflow::stageLabel() const {
     case AgentWorkflowStage::Verify: return QCoreApplication::translate("AgentWorkflow", "验证结果");
     case AgentWorkflowStage::Report: return QCoreApplication::translate("AgentWorkflow", "汇总报告");
     case AgentWorkflowStage::Failed: return QCoreApplication::translate("AgentWorkflow", "已失败");
-    case AgentWorkflowStage::Blocked: return QCoreApplication::translate("AgentWorkflow", "受阻");
     }
     return {};
 }
@@ -123,7 +75,6 @@ void AgentWorkflow::reset(const QString &reason) {
     m_failedSteps = 0;
     m_verified = false;
     m_failureReason = reason;
-    m_blockedReason.clear();
 }
 
 bool AgentWorkflow::isRepairStep(const AgentPlanStep &step) const {
@@ -159,8 +110,6 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
     }
     bool hasVerify = false;
     bool hasRepair = false;
-    QList<AgentPlanStep> normalized;
-    normalized.reserve(steps.size());
     for (int i = 0; i < steps.size(); ++i) {
         const AgentPlanStep &step = steps.at(i);
         const QString label = QCoreApplication::translate("AgentWorkflow", "第 %1 步").arg(i + 1);
@@ -175,49 +124,9 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
         if (m_skill.readOnly && isWriteRisk(toolSpec.risk)) {
             return fail(QCoreApplication::translate("AgentWorkflow", "%1 为写操作，当前模式仅限只读。").arg(label));
         }
-        // 引用与被引用都判：引用只能指前序步骤，往前指会让执行顺序无解。
-        QJsonObject staticArgs;
-        QJsonObject deferred;
-        QString referenceProblem;
-        if (!splitDeferred(step.arguments, &staticArgs, &deferred, &referenceProblem)) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "%1：%2").arg(label, referenceProblem));
-        }
-        for (auto it = deferred.begin(); it != deferred.end(); ++it) {
-            const QString path = it.value().toObject().value(QStringLiteral("$from")).toString();
-            const int source = path.mid(int(qstrlen("step:")),
-                                        path.indexOf(QLatin1Char('.')) - int(qstrlen("step:")))
-                                   .toInt();
-            if (source >= i) {
-                return fail(QCoreApplication::translate(
-                                "AgentWorkflow",
-                                "%1 的参数 %2 引用了第 %3 步（或更后），只能引用前序步骤。")
-                                .arg(label, it.key())
-                                .arg(source + 1));
-            }
-        }
         QString schemaProblem;
-        // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。
-        if (!staticArgs.isEmpty() &&
-            !AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
-            const bool onlyDeferredMissing =
-                schemaProblem.contains(QStringLiteral("is missing required field"));
-            if (!onlyDeferredMissing || deferred.isEmpty()) {
-                return fail(QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2").arg(label, schemaProblem));
-            }
-            // 缺的字段正好全在引用里：只校验引用覆盖了哪些必填字段，不再要求现在就给值。
-            const QJsonObject schema = toolSpec.schema;
-            const bool covered = [&] {
-                const QJsonArray required = schema.value(QStringLiteral("required")).toArray();
-                for (const QJsonValue &field : required) {
-                    const QString name = field.toString();
-                    if (staticArgs.contains(name)) continue;
-                    if (!deferred.contains(name)) return false;
-                }
-                return true;
-            }();
-            if (!covered) {
-                return fail(QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2").arg(label, schemaProblem));
-            }
+        if (!AgentToolRegistry::validateArguments(toolSpec.schema, step.arguments, &schemaProblem)) {
+            return fail(QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2").arg(label, schemaProblem));
         }
         if (step.reason.size() > kMaxReasonLength) {
             return fail(QCoreApplication::translate("AgentWorkflow", "%1 的说明过长。").arg(label));
@@ -232,18 +141,12 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
             }
             hasVerify = true;
         }
-        AgentPlanStep normalizedStep = step;
-        // `arguments` 只留静态部分：执行期再和 `deferredArguments` 合成。
-        // 这样计划卡上“这一步现在就知道什么”和“等上一步给出什么”不会混在一起。
-        normalizedStep.arguments = staticArgs;
-        normalizedStep.deferredArguments = deferred;
-        normalized.append(normalizedStep);
     }
     if (!hasRepair) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何修复步骤，不能仅包含只读步骤。"));
     if (!hasVerify) return fail(QCoreApplication::translate("AgentWorkflow", "计划须至少包含一个验证步（verify=true）。"));
 
     m_goal = goal.trimmed();
-    m_steps = normalized;
+    m_steps = steps;
     m_planApproved = false;
     m_executedSteps = 0;
     m_failedSteps = 0;
@@ -341,9 +244,6 @@ bool AgentWorkflow::canFinish(QString *problem) const {
     if (m_stage == AgentWorkflowStage::Failed) {
         return fail(m_failureReason.isEmpty() ? QCoreApplication::translate("AgentWorkflow", "工作流已失败。") : m_failureReason);
     }
-    // 受阻是一条独立的终止路：已经上报“缺能力/权限/信息”，完成闸就不该再要求
-    // 已批准的计划、全执行、已验证 —— 那些要求只会逼模型反复重提计划。
-    if (m_stage == AgentWorkflowStage::Blocked) return true;
     if (!active()) return true;  // 自由对话没有完成闸
     if (m_skill.requiresPlan) {
         if (!m_planApproved) return fail(QCoreApplication::translate("AgentWorkflow", "修复计划尚未通过审批。"));
@@ -378,14 +278,9 @@ void AgentWorkflow::markFailed(const QString &reason) {
     m_failureReason = reason;
 }
 
-void AgentWorkflow::markBlocked(const QString &reason) {
-    m_stage = AgentWorkflowStage::Blocked;
-    m_blockedReason = reason;
-}
-
 QJsonObject AgentWorkflow::statusJson() const {
     const bool needsPlan = m_skill.requiresPlan;
-    QJsonObject object{{QStringLiteral("skill"), m_skill.id},
+    return QJsonObject{{QStringLiteral("skill"), m_skill.id},
                        {QStringLiteral("skillName"), m_skill.name},
                        {QStringLiteral("stage"), stageName()},
                        {QStringLiteral("readOnly"), m_skill.readOnly},
@@ -394,8 +289,6 @@ QJsonObject AgentWorkflow::statusJson() const {
                        {QStringLiteral("steps"), m_steps.size()},
                        {QStringLiteral("executedSteps"), m_executedSteps},
                        {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(m_evidenceIds)}};
-    if (!m_blockedReason.isEmpty()) object.insert(QStringLiteral("blockedReason"), m_blockedReason);
-    return object;
 }
 
 QString AgentWorkflow::statusLine() const {

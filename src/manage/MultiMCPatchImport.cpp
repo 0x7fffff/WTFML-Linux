@@ -153,13 +153,8 @@ Result parsePatchedMultiMCInstance(const QByteArray &manifest, const QByteArray 
     QSet<int> compatibleJava;
     bool hasJavaDeclaration = false;
     QHash<QString, int> libraryKeys;
-    QString archiveRoot;
-    for (const QLatin1String gameDir : {QLatin1String(".minecraft/"), QLatin1String("minecraft/")}) {
-        if (gameDirPrefix == gameDir || gameDirPrefix.endsWith(QLatin1Char('/') + gameDir)) {
-            archiveRoot = gameDirPrefix.chopped(gameDir.size());
-            break;
-        }
-    }
+    const QString archiveRoot = gameDirPrefix.endsWith(QLatin1String(".minecraft/"))
+        ? gameDirPrefix.left(gameDirPrefix.size() - 11) : QString();
     qint64 bundledTotal = 0;
     for (const QJsonObject &patch : ordered) {
         for (const QString &field : {QStringLiteral("requires"), QStringLiteral("conflicts")}) {

@@ -259,7 +259,6 @@ struct ModrinthHit {
     /// 接口给的 `environment`。映射成清单里 `env` 那一对的规则见 .cpp：**只有在
     /// "只给客户端用"时才写那一段**，别的都不写（不写 = 两边都要，导入方不会少装）。
     QString environment;
-    QString versionId;
 };
 
 /**

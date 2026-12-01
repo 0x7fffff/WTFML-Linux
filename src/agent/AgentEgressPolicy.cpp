@@ -103,14 +103,6 @@ Result evaluate(const Request &request) {
         result.reason = QCoreApplication::translate("AgentEgressPolicy", "二进制文件仅提供元数据，不读取或发送内容。");
         return result;
     }
-    // 方案 P9：启动游戏模式只发 id、名称、游戏版本与加载器，仍自动；这一模式的前提是
-    // 「已有的直接启动」，逐次外发确认会打破它。
-    if (request.toolName == QLatin1String("play.instances")) {
-        result.decision = Decision::Auto;
-        result.needsNotice = true;
-        result.reason = QCoreApplication::translate("AgentEgressPolicy", "自动读取，可能发送至当前模型服务。");
-        return result;
-    }
     if (request.kind == Kind::DirectoryMetadata ||
         request.kind == Kind::InstanceMetadata ||
         request.kind == Kind::InstanceListSummary) {

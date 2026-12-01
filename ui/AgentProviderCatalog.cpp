@@ -12,7 +12,6 @@
 
 #include <QCoreApplication>
 #include <QSet>
-#include <QUrl>
 
 namespace {
 
@@ -102,7 +101,7 @@ QList<AgentCatalogProvider> providers() {
         p.baseUrl = QStringLiteral("https://openrouter.ai/api/v1");
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "OpenRouter 的模型 ID 带厂商前缀，例如 openai/gpt-4.1。");
+            "OpenRouter 的模型 id 带厂商前缀，例如 openai/gpt-4.1。");
         // 不写死具体模型：这家的清单变得快，靠 GET /models 拉。
         list.append(p);
     }
@@ -112,9 +111,11 @@ QList<AgentCatalogProvider> providers() {
         p.name = QCoreApplication::translate("AgentProviderCatalog", "Ollama（本机）");
         p.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
         p.authMode = QStringLiteral("none");
+        p.deployment = QStringLiteral("local");
+        p.localHttpAllowed = true;
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "本机 Ollama 默认不校验密钥，使用前请先运行 `ollama serve`。");
+            "本机 Ollama 默认不校验密钥；先 `ollama serve`，模型名用 `ollama list` 里的那个。");
         list.append(p);
     }
     {
@@ -123,8 +124,10 @@ QList<AgentCatalogProvider> providers() {
         p.name = QCoreApplication::translate("AgentProviderCatalog", "LM Studio（本机）");
         p.baseUrl = QStringLiteral("http://127.0.0.1:1234/v1");
         p.authMode = QStringLiteral("none");
+        p.deployment = QStringLiteral("local");
+        p.localHttpAllowed = true;
         p.note = QCoreApplication::translate(
-            "AgentProviderCatalog", "使用前请先在 LM Studio 中启动 Local Server。");
+            "AgentProviderCatalog", "在 LM Studio 里先开 Local Server。");
         list.append(p);
     }
     {
@@ -134,16 +137,10 @@ QList<AgentCatalogProvider> providers() {
         p.baseUrl = QString();
         p.note = QCoreApplication::translate(
             "AgentProviderCatalog",
-            "适用于自建端点及未列出的服务，请填写接口地址。");
+            "自建端点或上面没列的服务：自己填接口地址与模型 id。");
         list.append(p);
     }
     return list;
-}
-
-bool isLocalBaseUrl(const QString &baseUrl) {
-    const QString host = QUrl(baseUrl.trimmed()).host().toLower();
-    return host == QLatin1String("127.0.0.1") || host == QLatin1String("localhost") ||
-           host == QLatin1String("::1");
 }
 
 AgentCatalogProvider find(const QString &providerId) {
@@ -199,7 +196,9 @@ QStringList validate() {
             // `AgentProviderAdapters::validateBaseUrl()`，保存配置时照旧跑。
             const QString url = provider.baseUrl;
             const bool ok = url.startsWith(QLatin1String("https://")) ||
-                            (url.startsWith(QLatin1String("http://")) && isLocalBaseUrl(url));
+                            (provider.localHttpAllowed &&
+                             (url.startsWith(QLatin1String("http://127.0.0.1")) ||
+                              url.startsWith(QLatin1String("http://localhost"))));
             if (!ok) {
                 problems.append(QStringLiteral("%1 的 baseUrl 形状不对：%2")  // i18n-ignore
                                     .arg(provider.id, url));

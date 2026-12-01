@@ -188,18 +188,14 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
     const QString tool = AgentToolRegistry::internalName(call.name);
     const QString workspaceId = argumentText(call, "workspaceId");
 
-    // 【语义】开着 = **全自动**：写盘/启动/事务/备份都不再逐次确认，不再要求"这一步在
-    // 已批准的计划里"。计划审批本身仍然是入口（D12），计划外的动作也放行 —— 早先按
-    // `m_paths/m_keys/m_modFiles` 逐个比对，症状是"反复开关 Auto-safe 也没用，计划外的
-    // 操作照样弹审批"（r139 反馈）。
-    //
-    // 仍然**硬拒绝**的只有一件事：会改变"游戏用哪段代码"、会动世界/存档、会装回旧备份、
-    // 会动共享库与真实 versions/ 的动作。这些换参数也绕不过去。
-
+    // 硬禁止：能改变可执行代码来源、动世界、装回旧备份、改共享库。
     if (tool == QStringLiteral("settings.set")) {
         const QString key = argumentText(call, "key");
         if (key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm")) {
             return deny(tr("这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1").arg(key));
+        }
+        if (!m_keys.contains(key)) {
+            return require(tr("设置键 %1 不在已批准的计划里").arg(key));
         }
         return Decision::Allow;
     }
@@ -207,31 +203,43 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
         const QString path = argumentText(call, "path");
         if (isWorldPath(path)) return deny(tr("世界/存档不在事务授权范围"));
         if (path.contains(QStringLiteral(".."))) return deny(tr("路径里带 .. 不在授权范围"));
-        // 有活动事务时写入必须落在那个工作区里；没有事务时不允许直接改原实例
-        // （先 repair.begin，这是"改动一律在副本上做"那条的底线）。
-        if (m_workspaceId.isEmpty()) {
-            return deny(tr("Auto-safe 下的写入必须先 repair.begin 打开事务工作区"));
+        if (!m_paths.contains(path)) {
+            return require(tr("文件 %1 不在已批准的计划里").arg(path));
         }
-        if (workspaceId != m_workspaceId) {
+        if (m_workspaceId.isEmpty() || workspaceId != m_workspaceId) {
             return deny(tr("写入必须落在本事务的工作区里"));
         }
         return Decision::Allow;
     }
-    if (tool == QStringLiteral("mods.setEnabled") || tool == QStringLiteral("mods.installFix")) {
-        if (m_workspaceId.isEmpty()) {
-            return deny(tr("Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区"));
+    if (tool == QStringLiteral("mods.setEnabled")) {
+        const QString fileName = argumentText(call, "fileName");
+        if (!m_modFiles.contains(fileName)) {
+            return require(tr("模组 %1 不在已批准的计划里").arg(fileName));
         }
-        if (workspaceId != m_workspaceId) {
-            return deny(tr("模组改动必须落在本事务的工作区里"));
+        if (m_workspaceId.isEmpty() || workspaceId != m_workspaceId) {
+            return deny(tr("模组启停必须落在本事务的工作区里"));
         }
         return Decision::Allow;
     }
-    if (tool == QStringLiteral("backup.create")) return Decision::Allow;
+    if (tool == QStringLiteral("mods.installFix")) {
+        if (m_workspaceId.isEmpty() || workspaceId != m_workspaceId) {
+            return deny(tr("模组修复必须落在本事务的工作区里"));
+        }
+        const QString projectId = argumentText(call, "projectId");
+        if (!m_projectIds.contains(projectId)) {
+            return require(tr("项目 %1 不在已批准的计划里").arg(projectId));
+        }
+        return Decision::Allow;
+    }
+    if (tool == QStringLiteral("backup.create")) {
+        return m_tools.contains(tool) ? Decision::Allow
+                                      : require(tr("备份不在已批准的计划里"));
+    }
     if (tool == QStringLiteral("backup.restore") || tool == QStringLiteral("instance.repairCore") ||
         tool == QStringLiteral("loader.install") || tool == QStringLiteral("loader.attach") ||
         tool == QStringLiteral("loader.rollback")) {
-        // 恢复旧备份 / 重下核心文件 / 加载器三兄弟都会动真实 versions/ 与共享 libraries/，
-        // 撤不干净（别的实例可能已经引用），不属于"按计划重放差异"那一类事务。
+        // 加载器三兄弟直接改真实 versions/ 与共享 libraries/，不属于"按计划重放差异"那一类
+        // 事务，也撤不干净（别的实例可能已经引用）。Auto-safe 一律拒绝，模型换参数也没用。
         return deny(tr("这个操作不在 Auto-safe 范围（会动原实例或共享库）"));
     }
     if (tool == QStringLiteral("instance.testLaunch") || tool == QStringLiteral("repair.verify") ||
@@ -240,8 +248,10 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
         if (launchCount != nullptr) *launchCount = launchCountOf(call);
         return Decision::Allow;
     }
-    if (tool.startsWith(QStringLiteral("repair."))) return Decision::Allow;
-    // 其它写类工具（含 MCP）：Auto-safe 不替它们做担保 —— 它们的信任边界在自己的闸里。
+    if (tool == QStringLiteral("repair.begin") || tool == QStringLiteral("repair.finish") ||
+        tool == QStringLiteral("repair.diff") || tool == QStringLiteral("repair.status")) {
+        return Decision::Allow;
+    }
     return require(tr("工具 %1 不在 Auto-safe 的授权类型里").arg(tool));
 }
 

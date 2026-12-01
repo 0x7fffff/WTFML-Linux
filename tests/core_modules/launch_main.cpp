@@ -21,7 +21,6 @@ int main(int argc, char **argv) {
     runLaunchHistoryTests();
     runStartupDiagnosisTests();
     runStorageAvailabilityTests();
-    runHudInstanceOrderTests();
  out()<<"launch: "<<g_checks-g_failures<<"/"<<g_checks<<"\n"; return g_failures==0 && moduleStatus==0 ? 0 : 1;
 }
 

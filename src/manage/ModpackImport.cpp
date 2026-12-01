@@ -640,17 +640,10 @@ ArchiveLayout detectArchiveLayout(const QStringList &entries) {
     layout.mmcPackEntry = findRelativeEntry(entries, prefix, QStringLiteral("mmc-pack.json"));
     layout.instanceCfgEntry = findRelativeEntry(entries, prefix, QStringLiteral("instance.cfg"));
     const bool hasDotMinecraft = hasRelativeDir(entries, prefix, QStringLiteral(".minecraft"));
-    const bool hasLegacyMinecraft = !layout.mmcPackEntry.isEmpty() && !hasDotMinecraft
-        && hasRelativeDir(entries, prefix, QStringLiteral("minecraft"));
-    if (!layout.mmcPackEntry.isEmpty() &&
-        (!layout.instanceCfgEntry.isEmpty() || hasDotMinecraft || hasLegacyMinecraft)) {
+    if (!layout.mmcPackEntry.isEmpty() && (!layout.instanceCfgEntry.isEmpty() || hasDotMinecraft)) {
         layout.format = Format::MultiMC;
-        layout.gameDirPrefix = prefix;
-        if (hasDotMinecraft) {
-            layout.gameDirPrefix += QStringLiteral(".minecraft/");
-        } else if (hasLegacyMinecraft) {
-            layout.gameDirPrefix += QStringLiteral("minecraft/");
-        }
+        layout.gameDirPrefix =
+            hasDotMinecraft ? prefix + QStringLiteral(".minecraft/") : prefix;
         layout.detail = QObject::tr("此为 MultiMC / Prism 导出的实例");
         return layout;
     }
@@ -838,26 +831,6 @@ bool archiveHasEntryPrefix(const QStringList &entries, const QString &prefix) {
         }
     }
     return false;
-}
-
-QString multiMCIconEntry(const QStringList &entries, const QString &rootPrefix,
-                         const QByteArray &instanceCfg) {
-    const QString key = instanceCfgValue(instanceCfg, QStringLiteral("iconKey"));
-    if (key.isEmpty() || !InstanceFiles::validateFileName(key).isEmpty()) return {};
-
-    const QStringList extensions{QStringLiteral("png"), QStringLiteral("svg"),
-        QStringLiteral("ico"), QStringLiteral("gif"), QStringLiteral("jpg"),
-        QStringLiteral("jpeg"), QStringLiteral("webp")};
-    if (key.contains(QLatin1Char('.')) &&
-        extensions.contains(key.section(QLatin1Char('.'), -1).toLower())) {
-        const QString exact = findRelativeEntry(entries, rootPrefix, key);
-        if (!exact.isEmpty()) return exact;
-    }
-    for (const QString &ext : extensions) {
-        const QString entry = findRelativeEntry(entries, rootPrefix, key + QLatin1Char('.') + ext);
-        if (!entry.isEmpty()) return entry;
-    }
-    return {};
 }
 
 Result parseMultiMCInstance(const QByteArray &mmcPackJson, const QByteArray &instanceCfg,
@@ -1102,14 +1075,6 @@ Result parseGameFolderInstance(const QStringList &entries, const QByteArray &ver
     pack.clientOverridesDir.clear();
     pack.declaredFileCount = 0;
     pack.extractExcludes = gameFolderExtractExcludes();
-    if (pack.overridesDir.section(QLatin1Char('/'), -2, -2)
-            .compare(QLatin1String("versions"), Qt::CaseInsensitive) == 0) {
-        // 剥去「versions/<实例>/」后，随包的客户端和清单会直接落到目标目录。
-        // 同名导入会覆盖刚安装的核心文件，旧清单可能记录同一索引号的旧 SHA-1（#197）。
-        const QString sourceId = pack.overridesDir.section(QLatin1Char('/'), -1);
-        pack.extractExcludes.append(sourceId + QStringLiteral(".json"));
-        pack.extractExcludes.append(sourceId + QStringLiteral(".jar"));
-    }
 
     pack.name = fallbackName.trimmed();
     if (pack.name.isEmpty()) {

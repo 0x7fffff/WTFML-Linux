@@ -27,27 +27,28 @@ QString withoutTrailingSlash(QString url) {
 
 }  // namespace
 
-bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem) {
+bool validateBaseUrl(const QString &baseUrl, bool localHttpAllowed, bool *isLoopback,
+                     QString *problem) {
     if (isLoopback != nullptr) *isLoopback = false;
     const auto reject = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
         return false;
     };
     if (baseUrl.trimmed().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能为空。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能为空。"));
     }
     QUrl url(baseUrl.trimmed(), QUrl::StrictMode);
     if (!url.isValid() || url.host().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址格式无效。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 格式无效。"));
     }
     if (!url.userInfo().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含用户名或密码。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含用户名或密码。"));
     }
     if (url.hasFragment()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含 # 片段。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含 # 片段。"));
     }
     if (!url.query().isEmpty()) {
-        return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址不能包含查询参数。"));
+        return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 不能包含查询串。"));
     }
     const bool loopback = isLoopbackHost(url.host());
     if (isLoopback != nullptr) *isLoopback = loopback;
@@ -58,9 +59,12 @@ bool validateBaseUrl(const QString &baseUrl, bool *isLoopback, QString *problem)
         if (!loopback) {
             return reject(QCoreApplication::translate("AgentProviderAdapters", "远程服务必须使用 https://，http:// 仅允许本机回环地址。"));
         }
+        if (!localHttpAllowed) {
+            return reject(QCoreApplication::translate("AgentProviderAdapters", "本机 http:// 地址需先在「连接」中启用「允许本机 HTTP」。"));
+        }
         return true;
     }
-    return reject(QCoreApplication::translate("AgentProviderAdapters", "接口地址仅支持 https://；本机回环地址也可使用 http://。"));
+    return reject(QCoreApplication::translate("AgentProviderAdapters", "Base URL 仅支持 https://（本机回环地址可显式启用 http://）。"));
 }
 
 bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
@@ -68,7 +72,13 @@ bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
         return false;
     }
     bool loopback = false;
-    if (!validateBaseUrl(profile.baseUrl, &loopback, problem)) {
+    if (!validateBaseUrl(profile.baseUrl, profile.localHttpAllowed, &loopback, problem)) {
+        return false;
+    }
+    if (profile.deployment == QLatin1String("local") && !loopback) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentProviderAdapters", "部署类型为本地，但 Base URL 不是回环地址。");
+        }
         return false;
     }
     if (profile.authMode == QLatin1String("none") && !loopback) {
@@ -78,7 +88,7 @@ bool validateProfile(const AgentProviderProfile &profile, QString *problem) {
         return false;
     }
     if (profile.model.trimmed().isEmpty()) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentProviderAdapters", "请选择模型，或手动填写模型 ID。");
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentProviderAdapters", "模型 ID 不能为空。");
         return false;
     }
     return true;
@@ -99,8 +109,7 @@ QByteArray authHeaderName(const AgentProviderProfile &profile) {
 }
 
 QByteArray authHeaderValue(const AgentProviderProfile &profile, const QString &apiKey) {
-    // 没有密钥就不带认证头：发一个空的「Bearer 」会被不少网关当成坏密钥直接回 401。
-    if (profile.authMode == QLatin1String("none") || apiKey.isEmpty()) return {};
+    if (profile.authMode == QLatin1String("none")) return {};
     if (profile.authMode == QLatin1String("api-key-header")) return apiKey.toUtf8();
     return QByteArrayLiteral("Bearer ") + apiKey.toUtf8();
 }

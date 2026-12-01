@@ -268,64 +268,6 @@ int UiWindowPreferencesChecks(QTabWidget * &tabs) {
             }
         }
     }
-
-    // ---- (f) 启动时开哪个窗口：`Launcher/StartupView` 的默认值、往返、坏值回落 ----
-    //
-    // 这一项只有两档（完整界面 / HUD），界面那一侧由别人接；这里钉的是**存储**那一层：
-    // 盘上没有这一项时读出 `full`（谁都不动就还是原来的行为），写进去什么读回来还得是什么，
-    // 手改注册表写成别的串时退回 `full` 而不是猜一个「HUD」。
-    {
-        // 每条断言都从一个干净的键开始：这个键在整份 ini 里只有我们自己在动（沙盒是
-        // 这一趟新建的），但前面几节可能构造过 LauncherSettings、留下了别的项，这里只清
-        // 这一格，别的项不动。
-        {
-            QSettings probe;
-            probe.remove(QStringLiteral("Launcher/StartupView"));
-            probe.sync();
-        }
-        check(LauncherSettings().startupView() == StartupView::Full,
-              "★ Z2 没设过 Launcher/StartupView 时默认是完整界面",
-              QString::number(static_cast<int>(LauncherSettings().startupView())));
-        check(LauncherSettings::startupViewKey(StartupView::Full) == QStringLiteral("full") &&
-                  LauncherSettings::startupViewKey(StartupView::Hud) == QStringLiteral("hud"),
-              "Z2 两档存进盘里的记号就是 full / hud",
-              LauncherSettings::startupViewKey(StartupView::Full) + QStringLiteral("/") +
-                  LauncherSettings::startupViewKey(StartupView::Hud));
-
-        {
-            LauncherSettings settings;
-            settings.setStartupView(StartupView::Hud);
-        }
-        check(LauncherSettings().startupView() == StartupView::Hud,
-              "★ Z2 写成 HUD 之后新读一份还是 HUD（真的落了盘）");
-        {
-            LauncherSettings settings;
-            settings.setStartupView(StartupView::Full);
-        }
-        check(LauncherSettings().startupView() == StartupView::Full,
-              "★ Z2 写回完整界面之后新读一份也是完整界面（往返一致）");
-
-        // 手改注册表 / 别的名字写下的值：认不出来就退回完整界面，不猜 HUD。
-        {
-            QSettings probe;
-            probe.setValue(QStringLiteral("Launcher/StartupView"), QStringLiteral("纵排"));
-            probe.sync();
-        }
-        check(LauncherSettings().startupView() == StartupView::Full,
-              "★ Z2 盘上写着认不出来的值时回落到完整界面",
-              LauncherSettings::startupViewKey(LauncherSettings().startupView()));
-        check(LauncherSettings::startupViewFromKey(QStringLiteral("")) == StartupView::Full,
-              "Z2 空串也回落（手改注册表删掉值那一种）");
-        check(LauncherSettings::startupViewFromKey(QStringLiteral("HUD")) == StartupView::Full,
-              "Z2 大小写不对不算认得（记号是大小写敏感的）");
-
-        // 收尾：把这个键清掉，后面的节按"从没设过"读。
-        {
-            QSettings probe;
-            probe.remove(QStringLiteral("Launcher/StartupView"));
-            probe.sync();
-        }
-    }
     return 0;
 }
 

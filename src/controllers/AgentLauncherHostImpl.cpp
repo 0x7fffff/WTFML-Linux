@@ -39,7 +39,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonObject>
 #include <QSaveFile>
 #include <QEventLoop>
 #include <QTimer>
@@ -165,28 +164,12 @@ bool AgentLauncherHostImpl::resolveModTarget(const QString &instanceId, const QS
         return false;
     }
     m_modResolveBusy = true;
-    const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
-    // 版本认不出来或三个来源互相矛盾时，不带着推错的版本去问平台：那一步会给出
-    // 「这个版本没有可用版本」的假结论，模型接着就会去猜版本号。
-    if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
-        m_modResolveBusy = false;
-        if (problem != nullptr) {
-            *problem = facts.versionConflicted()
-                           ? QCoreApplication::translate(
-                                 "AgentLauncherHostImpl",
-                                 "实例的 Minecraft 版本来源互相矛盾，已停止解析下载地址。")
-                           : QCoreApplication::translate(
-                                 "AgentLauncherHostImpl",
-                                 "无法识别此实例的 Minecraft 版本，已停止解析下载地址。");
-        }
-        return false;
-    }
     AgentModPlatform::TargetQuery query;
     query.projectId = projectId;
     query.versionId = versionId;
     query.expectedSha1 = expectedSha1;
-    query.gameVersion = facts.minecraftVersion;
-    query.loader = facts.loaderName.toLower();
+    query.gameVersion = factsFor(instanceId).minecraftVersion;
+    query.loader = factsFor(instanceId).loaderName.toLower();
     query.apiBase = m_owner->m_settings->modrinthApiBaseOverride();
     QPointer<MainWindow> owner(m_owner);
     (void)QtConcurrent::run([this, owner, query, done]() {
@@ -220,18 +203,6 @@ bool AgentLauncherHostImpl::listModVersions(const QString &instanceId, const QSt
         return false;
     }
     const AgentDiagnosticProjection::InstanceFacts facts = factsFor(instanceId);
-    if (facts.minecraftVersion.isEmpty() || facts.versionConflicted()) {
-        if (problem != nullptr) {
-            *problem = facts.versionConflicted()
-                           ? QCoreApplication::translate(
-                                 "AgentLauncherHostImpl",
-                                 "实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。")
-                           : QCoreApplication::translate(
-                                 "AgentLauncherHostImpl",
-                                 "无法识别此实例的 Minecraft 版本，已停止查询版本列表。");
-        }
-        return false;
-    }
     AgentModPlatform::VersionQuery query;
     query.projectId = projectId;
     query.gameVersion = facts.minecraftVersion;
@@ -407,27 +378,6 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     // （r138：实例 `hyperlands` 的 id 被当成 Minecraft 版本，兼容性分析器报出成片的
     // 「声明不支持 Minecraft hyperlands」）。见 `VersionManager::instanceMinecraftVersion()`。
     facts.minecraftVersion = m_owner->m_versionManager->instanceMinecraftVersion(instanceId);
-    // 来源与冲突分开记：三个来源以前不一致时静默取前一档，模型只看到一个数字，
-    // 分不清是用户确认过的还是从目录名猜的。
-    const QString metaVersion = parts.realVersion.trimmed();
-    const QString chainVersion = InstanceFiles::minecraftVersionOf(instanceId);
-    if (!metaVersion.isEmpty()) {
-        facts.minecraftVersionSource = QStringLiteral("meta");
-    } else if (!chainVersion.isEmpty()) {
-        facts.minecraftVersionSource = QStringLiteral("inheritsfrom");
-    } else if (!facts.minecraftVersion.isEmpty()) {
-        // 走到这里说明前两档都没给值，只能是 `instanceMinecraftVersion()` 的最后一档
-        // （目录名像版本号且清单认账）。
-        facts.minecraftVersionSource = QStringLiteral("manifest");
-    } else {
-        facts.minecraftVersionSource = QStringLiteral("empty");
-    }
-    QJsonObject conflicts;
-    if (!metaVersion.isEmpty() && !chainVersion.isEmpty() && metaVersion != chainVersion) {
-        conflicts.insert(QStringLiteral("meta"), metaVersion);
-        conflicts.insert(QStringLiteral("inheritsfrom"), chainVersion);
-    }
-    if (!conflicts.isEmpty()) facts.versionConflicts = conflicts;
     QString loaderVersion;
     facts.loaderName = InstancePagesController::loaderName(parts, m_owner->m_versionManager,
                                                           &loaderVersion);
@@ -697,67 +647,37 @@ bool AgentLauncherHostImpl::mods(const QString &instanceId, QList<AgentHostModEn
 }
 
 bool AgentLauncherHostImpl::setModEnabled(const QString &instanceId, const QString &fileName,
-                                          bool enabled, QString *previous, QString *problem,
-                                          bool *noopOut) {
-    if (noopOut != nullptr) *noopOut = false;
+                                          bool enabled, QString *previous, QString *problem) {
     QDir dir(modsDir(instanceId));
     if (!dir.exists()) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该实例没有 mods 目录。");
         return false;
     }
-    // 统一按“启用形态”（`x.jar`）算：两种输入都先归一化，再决定要不要改。
-    // 以前分两条路判（`.jar.disabled` / `.jar`），目标名已存在时直接失败，也不说
-    // “本来就是我们要的状态”——重复启用于是变成一条看起来像故障的错误。
-    if (!fileName.endsWith(QStringLiteral(".jar")) &&
-        !fileName.endsWith(QStringLiteral(".jar.disabled"))) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl",
-                                                   "只能处理 .jar 和 .jar.disabled 文件。");
+    QString source = fileName;
+    QString target;
+    if (enabled) {
+        if (!source.endsWith(QStringLiteral(".jar.disabled"))) {
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该文件未被禁用。");
+            return false;
         }
+        target = source;
+        target.chop(int(qstrlen(".disabled")));
+    } else {
+        if (!source.endsWith(QStringLiteral(".jar"))) {
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "该文件未启用。");
+            return false;
+        }
+        target = source + QStringLiteral(".disabled");
+    }
+    if (QFileInfo::exists(dir.filePath(target))) {
+        if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "目标文件名已存在，未修改任何文件。");
         return false;
     }
-    const bool currentlyEnabled = fileName.endsWith(QStringLiteral(".jar"));
-    QString base = fileName;
-    if (!currentlyEnabled) base.chop(int(qstrlen(".disabled")));
-    // 最后一道闸：归一化之后必须还是个 `.jar`。
-    if (!base.endsWith(QStringLiteral(".jar"))) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate(
-                "AgentLauncherHostImpl", "模组文件名异常（%1），未修改任何文件。").arg(base);
-        }
-        return false;
-    }
-    const QString sourcePath = dir.filePath(fileName);
-    if (!QFileInfo(sourcePath).isFile()) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentLauncherHostImpl", "mods 目录中没有该文件。");
-        }
-        return false;
-    }
-    if (previous != nullptr) *previous = fileName;
-    if (currentlyEnabled == enabled) {
-        // 已经是目标状态：不算失败，也不算“改了一个文件”。
-        if (noopOut != nullptr) *noopOut = true;
-        return true;
-    }
-    const QString target = enabled ? base : base + QStringLiteral(".disabled");
-    const QString targetPath = dir.filePath(target);
-    if (QFileInfo::exists(targetPath)) {
-        // 两个形态同时存在：不覆盖、不删任何一份，把两条出路说清楚。
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate(
-                           "AgentLauncherHostImpl",
-                           "目标文件名已存在（%1），未修改任何文件。"
-                           "请先确认保留哪一份，再重试。")
-                           .arg(target);
-        }
-        return false;
-    }
-    if (!dir.rename(fileName, target)) {
-        // 改名失败时原文件还在原处：这里只报原因，不谎称改过。
+    if (!dir.rename(source, target)) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentLauncherHostImpl", "重命名失败，文件可能被占用。");
         return false;
     }
+    if (previous != nullptr) *previous = source;
     return true;
 }
 

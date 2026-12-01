@@ -669,15 +669,7 @@ void runMicrosoftLoginTests() {
             spinFor(200);
             check(mock.tokenHits > hitsBeforeRestart, "ZC10 新一轮在轮询",
                   QString::number(mock.tokenHits));
-            // 不从 hitsBeforeRestart 起算：旧一轮最后那发轮询可能已经发到线上，本机模拟服务端
-            // 要到申请新代码的同步等待里才把它记下来，于是它落在计数之后。改成从第一发
-            // dc-second 起算，只看换了轮之后新那组代码被怎么问。
-            const QStringList &codes = mock.tokenDeviceCodes;
-            const auto firstNew =
-                std::find(codes.cbegin(), codes.cend(), QStringLiteral("dc-second"));
-            const QStringList tail = firstNew == codes.cend()
-                                         ? QStringList()
-                                         : codes.mid(int(firstNew - codes.cbegin()));
+            const QList<QString> tail = mock.tokenDeviceCodes.mid(hitsBeforeRestart);
             check(!tail.isEmpty() &&
                       std::all_of(tail.cbegin(), tail.cend(), [](const QString &code) {
                           return code == QStringLiteral("dc-second");

@@ -33,8 +33,6 @@ enum class Decision { Auto, Confirm, Block };
 
 struct Request {
     Kind kind = Kind::OtherText;
-    /// 工具内部名（`play.instances` 这类）。只有按名字给例外时才填。
-    QString toolName;
     QString relativePath;
     QString content;
     bool strictMode = false;

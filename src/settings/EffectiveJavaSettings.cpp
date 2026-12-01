@@ -76,7 +76,6 @@ EffectiveJavaSettings resolveJavaSettings(const EffectiveJavaSettings &global,
     // 组合 —— 那个值为真时 JVM 起不来，而且报的是一句看不懂的初始化错误。
     result.xmx = qMax(kMinXmxMb, override.xmx.value_or(global.xmx));
     result.xms = qBound(kMinXmsMb, override.xms.value_or(global.xms), result.xmx);
-    result.autoMemory = global.autoMemory && !override.xmx.has_value();
 
     return result;
 }

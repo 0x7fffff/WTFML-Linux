@@ -10,25 +10,15 @@
 
 整合包安装自动使用包内封面，下载页已有项目封面时也可使用。没有可用封面时，列表按实例目录名分配彩色方块。「更改图标」可在安装后选原版物品或本地图片。恢复默认时会重新使用自动封面。
 
-MultiMC / Prism 包优先使用与 `instance.cfg` 同级的 `iconKey` 图标。键可以是图标名称或带扩展名的文件名。找不到或无法解码时，继续查找包内的通用封面。
-
 带加载器的整合包在 `cache/loader-work/<uuid>/` 隔离工作区中运行外部安装器（Forge / NeoForge），运行前按原版版本清单校验客户端 JAR 和所需文件，完成后将运行库同步回共享 `libraries/`、写出扁平版本 JSON 并清理隔离工作区。已有旧继承链实例继续按原样启动，不自动迁移。
-
-## 整合包内存
-
-开启自动分配时，启动器从启用了内存警告的 Memory Settings 模组配置 `config/memorysettings.json` 读取作者声明，按当前物理内存档计算推荐值，并考虑客户端最低内存。没有推荐值且已启用至少 128 个模组时，按模组数估算，样本和公式见[整合包推荐堆内存](../dev/PERFORMANCE.md#整合包推荐堆内存)。
-
-自动分配按当前可用内存为系统和其他运行中的实例留余量。推荐值超过启动预算时，可按低内存或推荐内存启动一次，也可以取消。低内存选项至少分配 2048 MiB。这个值也超出预算时，默认选择取消。两种分配值相同时提供一个启动按钮。
-
-手动分配低于作者声明的最低值时，仍可继续、取消，或按提示调整实例启动设置。自定义 JVM 堆参数优先于启动器的内存分配。
 
 ## 1. 支持范围
 
 - **Modrinth**：`modrinth.index.json`、下载文件和 `overrides` / `client-overrides`，客户端覆盖层后应用。
 - **CurseForge**：`manifest.json`、项目/文件 ID 解析与指定覆盖目录；平台明确不可用及未返回的文件单独说明。FTB 的 `manifest.json`（`manifestVersion` / `files[]` 的 projectID+fileID / `overrides` / `minecraft.modLoaders`）与 CurseForge 同一套骨架，走同一入口；Technic 等专用清单没有独立适配器。
-- **简单 MultiMC / Prism**：`mmc-pack.json`、`instance.cfg` 与游戏目录（优先 `.minecraft/`，也识别 `minecraft/`）。明确 Minecraft 和受支持加载器版本后重新安装核心。组件白名单为 `net.minecraft`、`org.lwjgl` 和 Forge/Fabric/NeoForge/Quilt（Quilt 自 2.1.4 起与 Fabric 同一条 profile + 库安装路径，可导入、可导出清单）。有完整本地声明式 patches 的包可转换额外组件（§2），缺补丁时不猜专用启动配置。
+- **简单 MultiMC / Prism**：`mmc-pack.json`、`instance.cfg` 与游戏目录；明确 Minecraft 和受支持加载器版本后重新安装核心。组件白名单为 `net.minecraft`、`org.lwjgl` 和 Forge/Fabric/NeoForge/Quilt（Quilt 自 2.1.4 起与 Fabric 同一条 profile + 库安装路径，可导入、可导出清单）。有完整本地声明式 patches 的包可转换额外组件（§2），缺补丁时不猜专用启动配置。
 - **PCL 等包装 ZIP**：内含一份 MRPACK 时解出后按同一流程导入，不运行随包附带的启动器或脚本。
-- **简单懒人包**：直接游戏目录、单层包装目录，或启动器旁的 `.minecraft`；必须有可确认的版本及加载器版本。游戏目录导入跳过 `versions/`、`libraries/`、`assets/`、日志及已知启动器账号文件。直接导入单个 `versions/<实例名>/` 子目录时，解压跳过包内同名版本 JSON 和客户端 JAR。核心及加载器由安装器重新生成和校验。
+- **简单懒人包**：直接游戏目录、单层包装目录，或启动器旁的 `.minecraft`；必须有可确认的版本及加载器版本。游戏目录导入跳过 versions、libraries、assets、日志及已知启动器账号文件；核心及加载器走现有安装器。
 
 **格式与范围限制**：单个模组、纯 JAR 模组合集、世界存档及服务端包不支持按整合包导入。多个候选实例需用户明确指定，缺失版本信息时拒绝安装。压缩包内含两个及以上各带 `.minecraft/` 的顶层目录时拒绝导入，需解压后分别导入。多实例、依赖自定义脚本或特殊隔离布局的非标准结构暂不自动转换。
 

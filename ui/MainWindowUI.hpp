@@ -3068,8 +3068,6 @@ public:
     static QString gameWindowHeightSpinName() { return QStringLiteral("gameWindowHeightSpin"); }
     /// 「语言」下拉框，设置值为 system、zh_CN 或 en。
     static QString languageComboName() { return QStringLiteral("languageCombo"); }
-    /// 设置·个性化·外观「启动时打开」（完整界面 / HUD，itemData = full / hud）。
-    static QString startupViewComboName() { return QStringLiteral("startupViewCombo"); }
     /// 「宽 × 高」中间那个乘号。它也要有名字：验证工程量这三格的几何时得能取到它。
     static QString gameWindowSizeTimesLabelName() { return QStringLiteral("gameWindowSizeTimes"); }
     /// 「启动选项」那一组里那几个勾选框/数字框的文案。
@@ -3777,7 +3775,6 @@ public:
     /// 被灰掉时置灰。改宽高、切窗口模式之后都要调一次（后一条在 MainWindow 那边）。
     void syncGameWindowSizeResetButton();
     QComboBox *getLanguageCombo() const { return languageCombo; }
-    QComboBox *getStartupViewCombo() const { return startupViewCombo; }
 
     /// 「背景图」那一节里，**一块底**对应的一组控件（今天只有页面背景这一组）。
     ///
@@ -4166,7 +4163,6 @@ private:
     QPushButton *gameWindowSizeResetButton = nullptr;
     QPushButton *windowSizeResetButton = nullptr;
     QComboBox *languageCombo = nullptr;
-    QComboBox *startupViewCombo = nullptr;
     QCheckBox *dailyQuoteCheck = nullptr;
     /// 「背景图」那一节的各行控件，按 `ThemeImageRow::partKey` 认（见这一节在头文件里那段）。
     QVector<ThemeImageRow> m_themeImageRows;

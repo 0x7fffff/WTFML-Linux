@@ -6,15 +6,13 @@
 #include "Support.hpp"
 
 #include "agent/AgentKnowledgeRules.hpp"
-#include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentPromptLibrary.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentTool.hpp"
 
 void runAgentSkillsTests() {
     const QList<AgentSkill> skills = AgentSkillRegistry::builtins();
-    // 五个维护模式 + 只由 HUD 发起的「启动游戏」（方案 P4：不进模式胶囊）。
-    check(skills.size() == 6, "技能：六个内置技能", QString::number(skills.size()));
+    check(skills.size() == 5, "技能：Stage 2 有五个内置技能", QString::number(skills.size()));
 
     const AgentSkill general = AgentSkillRegistry::find(QStringLiteral("general"));
     check(general.id == QStringLiteral("general"), "技能：general 可查");
@@ -245,67 +243,7 @@ void runAgentSkillsTests() {
     check(withProtocol.text.contains(QStringLiteral("workflow.submitPlan")),
           "提示词：带协议时包含计划工具");
 
-    // ------------------------------------------------------------ 启动游戏（B5）
-    {
-        const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
-        const QStringList expectedTools{
-            QStringLiteral("play.instances"),     QStringLiteral("play.launch"),
-            QStringLiteral("play.gameVersions"),  QStringLiteral("play.loaderVersions"),
-            QStringLiteral("play.searchModpacks"), QStringLiteral("play.modpackVersions"),
-            QStringLiteral("play.install")};
-        check(play.id == QStringLiteral("play"), "技能：启动游戏已注册");
-        check(play.name == QStringLiteral("启动游戏"), "技能：名字是启动游戏");
-        check(play.allowedTools.size() == 7 && play.allowedTools == expectedTools,
-              "技能：启动游戏白名单恰好是七个 play.* 工具", play.allowedTools.join(QLatin1Char(',')));
-        check(!play.requiresPlan && play.maxSteps == 0, "技能：启动游戏不要计划、不限步数");
-        check(!play.readOnly, "技能：启动游戏有写工具（安装、启动）");
-        check(play.requiredTools.isEmpty(), "技能：启动游戏没有必碰工具");
-        check(play.promptId == QStringLiteral("play"), "提示词：启动游戏的资源 id");
-        check(play.promptProblem.isEmpty(), "提示词：启动游戏资源可加载", play.promptProblem);
-        check(play.completionCriteria.contains(QStringLiteral("launch")),
-              "技能：启动游戏有完成判据");
-        check(play.systemPrompt.contains(QStringLiteral("play.instances")) &&
-                  play.systemPrompt.contains(QStringLiteral("play.install")),
-              "提示词：启动游戏写了工具顺序");
-        check(play.systemPrompt.contains(QStringLiteral("play.launch")),
-              "提示词：启动游戏要求直接启动已有实例");
-
-        QStringList outside;
-        for (const AgentToolSpec &spec : AgentPlayToolEngine::specs()) {
-            if (!play.systemPrompt.contains(spec.name)) continue;
-            if (!play.allows(spec.name)) outside.append(spec.name);
-        }
-        check(outside.isEmpty(), "提示词：启动游戏只引用白名单内的工具", outside.join(' '));
-
-        // 其它模式都不许看见 play.*；启动游戏也不带任何别的工具。
-        QStringList leaks;
-        for (const AgentSkill &skill : skills) {
-            if (skill.id == QStringLiteral("play")) continue;
-            for (const QString &tool : expectedTools) {
-                if (skill.allows(tool)) leaks.append(skill.id + QStringLiteral("→") + tool);
-            }
-        }
-        check(leaks.isEmpty(), "技能：其它模式白名单都不含 play.*", leaks.join(' '));
-        check(!play.allows(QStringLiteral("fs.read")) &&
-                  !play.allows(QStringLiteral("mcp__server__tool")) &&
-                  !play.allows(QStringLiteral("instance.launch")),
-              "技能：启动游戏不放行其它工具");
-
-        const AgentPrompt prompt = AgentPromptLibrary::load(QStringLiteral("play"));
-        check(prompt.ok() && prompt.text.toUtf8().size() <= AgentPromptLibrary::maxSkillPromptBytes(),
-              "提示词：play.md 在 8 KB 预算内");
-        check(play.systemPrompt.toUtf8().size() <= AgentPromptLibrary::maxComposedPromptBytes(),
-              "提示词：common + play 不超过 16 KB");
-
-        const AgentPrompt common = AgentPromptLibrary::load(QStringLiteral("common"));
-        check(common.text.contains(QStringLiteral("in play mode")) &&
-                  !common.text.contains(QStringLiteral("the locked instance of this session")),
-              "提示词：common 首句改成按模式区分（§7.1）");
-    }
-
     check(AgentSkillRegistry::orderedIds().size() == 5, "技能：界面顺序表有五项");
-    check(!AgentSkillRegistry::orderedIds().contains(QStringLiteral("play")),
-          "技能：启动游戏不进模式胶囊（P4）");
     check(AgentSkillRegistry::orderedIds().constFirst() == QStringLiteral("general"),
           "技能：自由对话排在最前");
     check(AgentSkillRegistry::contains(QStringLiteral("general")), "技能：注册表 contains");

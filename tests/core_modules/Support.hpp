@@ -2462,15 +2462,6 @@ void runReplayInfoTests();
 /// LF：日志文件（含 .log.gz）的读行、数行、末尾截取、gzip 头识别。
 void runLogFileReaderTests();
 
-// ---------------------------------------------------------------------------
-// HO 节：HUD 小窗实例列表的次序（纯函数，不 include ui/MainWindowUI.hpp）
-// ---------------------------------------------------------------------------
-//
-// 当前实例 → 收藏（按名称）→ 最近启动（按 recentRank 升序）→ 其余（按名称，数字感知）。
-// 行类型在这里是一个只带 `current` / `favorite` / `recentRank` / `title` 的本地小结构体，
-// 产品那份 `MainWindowUI::HomePickerInstance` 走的是同一个模板。
-void runHudInstanceOrderTests();
-
 void runStartupDiagnosisTests();
 
 // 「这块盘还在不在」那一句判据：正常卷不许误报，盘没了必须说得出话。

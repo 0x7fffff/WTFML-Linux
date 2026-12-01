@@ -82,6 +82,7 @@ struct ProviderDraft {
     int maxOutput = 4096;
     double temperature = 0.7;
     int timeoutSec = 120;
+    QString deployment = QStringLiteral("cloud");
     /// 内置厂商目录里的 id（空 = 自定义）。
     QString providerId;
     /// 思考强度：off / low / medium / high；空 = 不发。
@@ -93,6 +94,7 @@ struct ProviderDraft {
     QString reasoningEcho = QStringLiteral("display-only");
     bool sendTemperature = true;
     bool sendToolChoice = true;
+    bool localHttpAllowed = false;
 };
 
 enum class ToolCardStatus { Pending, Running, Done, Error };

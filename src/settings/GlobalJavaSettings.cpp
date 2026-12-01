@@ -30,7 +30,6 @@
 
 #include "../net/ControlGet.hpp"
 #include "../util/AppPaths.hpp"
-#include "../util/MemoryBudget.hpp"
 #include "../util/SettingsSyncRetry.hpp"
 #include "../util/WriteDirectoryGuard.hpp"
 
@@ -58,7 +57,7 @@ static constexpr int kBuiltinXmsMb = 1024;
 ///
 /// 步长和界面那两个数字框**是**一份：MainWindowUI::memoryStepMb() 也是 256（数字框里的值
 /// 必须是它的整数倍，否则用户会看到一个 3071）。
-/// NOTE: **上限不是**。自动档自己封在 12 GiB（那是个刻意的天花板：自动算出来的数不该比
+/// NOTE: **上限不是**。自动档自己封在 8 GB（那是个刻意的天花板：自动算出来的数不该比
 /// 用户手动能填的更激进），而界面手动档的上限是 MainWindowUI::memoryLimitMaxMb()
 /// = 65536。
 static constexpr int kAutoXmxMinMb = 1024;
@@ -67,11 +66,28 @@ static constexpr int kAutoXmsMinMb = 512;
 static constexpr int kAutoXmsMaxMb = 8192;
 static constexpr int kAutoStepMb = 256;
 
-// 大包的默认目标来自客户端整合包样本，拟合和取整过程见 docs/dev/PERFORMANCE.md。
-static constexpr int kLargePackModCount = 128;
-static constexpr int kPackFitInterceptMb = 3840;
-static constexpr int kPackFitMbPerMod = 10;
-static constexpr int kPackAvailableReserveMb = 2048;
+/// 「这个实例装了多少模组」那一档的加成（见 suggestXmxMb 的 modCount 参数）。
+///
+/// 为什么要它：光看机器内存算出来的值对原版够用，对两百个模组的整合包是不够的 ——
+/// 同一个数字在两台机器上服务的是**两件不同的事**。只按机器内存算的话，
+/// "原版和 200 模组拿到一样的建议值"。
+///
+/// 三个数都是**加在 total/4 那一步上的**，所以上面那两条机器侧的硬顶（available/2、
+/// total/2）和 [1024, 12288] 那个体面范围**照旧说了算** —— 加成只抬"目标值"，
+/// 抬不过这台机器的物理现实。这也是它不设成"直接返回一个定值"的理由。
+static constexpr int kAutoXmxModsPerStep = 64;   ///< 多少模组算一档
+static constexpr int kAutoXmxMbPerModStep = 512; ///< 每一档加多少 MB
+static constexpr int kAutoXmxModBonusMaxMb = 4096; ///< 加成封顶（够了：那是 512 个模组）
+
+/// 模组数量换算成 Xmx 的加成（MB）。纯函数，可单独钉。
+int modCountBonusMb(int modCount) {
+    if (modCount <= 0) {
+        // 负数和 0 都当"没有模组"。负数不是正常输入，但拿它去算减法是更坏的答案。
+        return 0;
+    }
+    const qint64 steps = modCount / kAutoXmxModsPerStep;
+    return static_cast<int>(qMin<qint64>(steps * kAutoXmxMbPerModStep, kAutoXmxModBonusMaxMb));
+}
 
 /// 向下取整到步长的整数倍。
 int roundDownToStep(qint64 valueMb) {
@@ -1078,45 +1094,27 @@ void GlobalJavaSettings::restoreManualMemory() {
     save();
 }
 
-int GlobalJavaSettings::recommendedPackXmxMb(qint64 totalMb, int modCount,
-                                             int packRecommendedMb, int packMinimumMb) {
-    const bool largePack = modCount >= kLargePackModCount;
-    if (totalMb <= 0 || (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0)) {
-        return 0;
-    }
-    qint64 budget = totalMb / 4 + (modCount >= 64 ? 512 : 0);
-    if (packRecommendedMb > 0) {
-        budget = packRecommendedMb;
-    } else if (largePack) {
-        budget = qMax(budget, kPackFitInterceptMb + qint64(kPackFitMbPerMod) * modCount);
-    }
-    budget = qBound(qint64(MemoryBudget::minimumPackLaunchMb), qMax(budget, qint64(packMinimumMb)),
-                    qint64(kAutoXmxMaxMb));
-    return roundDownToStep(budget + kAutoStepMb - 1);
-}
-
-int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount,
-                                      int packRecommendedMb, int packMinimumMb) {
+int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount) {
     if (totalMb <= 0) {
-        // 系统内存无法读取时使用内置默认值。
+        // 读不到系统内存（非 Windows 平台、或者系统调用失败）：退回内置默认值。
+        // 这里**不**拿 availableMb 硬凑 —— 连总量都不知道，任何推算都是编的。
+        // 加成也不加：不知道这台机器有多少内存，"给整合包多点"就没有可加的基数。
         return kBuiltinXmxMb;
     }
 
-    const int packTarget = recommendedPackXmxMb(totalMb, modCount, packRecommendedMb, packMinimumMb);
-    qint64 budget = packTarget > 0 ? packTarget : totalMb / 4 + (modCount >= 64 ? 512 : 0);
+    // 整合包规模那一档加在**基准**上（第 1 步），不是加在最后的结果上 —— 见上面
+    // kAutoXmxModsPerStep 那段：加成抬的是目标值，机器侧那两条硬顶照旧说了算。
+    qint64 budget = totalMb / 4 + modCountBonusMb(modCount);
+    // 先在"体面范围"里夹一次。三个参数都写成 qint64：常量是 int，混着传会让 qBound 的
+    // 重载解析变成二义的。
     budget = qBound(qint64(kAutoXmxMinMb), budget, qint64(kAutoXmxMaxMb));
     // 再套物理内存一半的硬顶。这一条**排在下限之后**是有意的：小机器上它会压过下限
     // （2 GB 的机器给 1024 已经是一半了，1 GB 的机器只该给 512）—— 在一条本来就紧张的
     // 机器上按"最少 1 GB"硬凑，只会让 JVM 连堆都开不起来，比给个小值更糟。
     budget = qMin(budget, totalMb / 2);
     if (availableMb > 0) {
-        const qint64 halfAvailable = availableMb / 2;
-        // 平时至少留 2 GiB。余量紧张时退回旧的半量限制。
-        const qint64 availableCap = packTarget > 0
-            ? qMin(MemoryBudget::heapLimitMb(availableMb),
-                   qMax(halfAvailable, availableMb - kPackAvailableReserveMb))
-            : halfAvailable;
-        budget = qMin(budget, availableCap);
+        // 低可用内存也可以压过常规下限；末尾仍保留 JVM 能接受的最小值。
+        budget = qMin(budget, availableMb / 2);
     }
     // 但绝不小于 JVM 侧的下限（setXmx 会钳到 256）：返回一个会被 setter 悄悄改掉的值，
     // 就是"界面显示的和实际用的不一致"。
@@ -1235,14 +1233,18 @@ QString GlobalJavaSettings::pickMinimalJavaAtLeast(int requiredMajor,
 
 bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &configuredPath,
                                           QString *javaPathOut, QString *reasonOut) {
-    const int minimumMajor = qMax(1, requiredMajor);
+    if (javaPathOut != nullptr) {
+        *javaPathOut = configuredPath;
+    }
     const int configuredMajor = probeJavaMajorVersion(configuredPath);
-    if (configuredMajor >= minimumMajor) {
-        if (javaPathOut != nullptr) *javaPathOut = configuredPath;
+    if (requiredMajor <= 0 || configuredPath.isEmpty() || configuredMajor >= requiredMajor) {
         return true;
     }
 
     QMap<int, QString> candidates = scanLocalJavaVersions();
+    // NOTE: 刻意**不**翻 Program Files（findJavaInCommonLocations()）：它是递归扫整棵树、
+    // 而且每个 java.exe 都要跑一次 java -version，几百毫秒起步。真装在 Program Files
+    // 里的 Java 一般也在 PATH 上，上面那条就够。
     const auto addCandidate = [&candidates](const QString &path) {
         const int major = probeJavaMajorVersion(path);
         if (major > 0 && !candidates.contains(major)) {
@@ -1257,7 +1259,7 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
         }
     }
 
-    const QString picked = pickMinimalJavaAtLeast(minimumMajor, candidates);
+    const QString picked = pickMinimalJavaAtLeast(requiredMajor, candidates);
     if (picked.isEmpty()) {
         int highest = 0;
         for (auto it = candidates.cbegin(); it != candidates.cend(); ++it) {
@@ -1272,14 +1274,12 @@ bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &conf
             const QString highestText = highest > 0
                 ? QStringLiteral("Java %1").arg(highest)
                 : QCoreApplication::translate("GlobalJavaSettings", "无");
-            *reasonOut = requiredMajor > 0
-                ? QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1；当前使用：%2；检测到的最高版本：%3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
+            *reasonOut =
+                QCoreApplication::translate("GlobalJavaSettings", "此版本需要 Java %1；当前使用：%2；检测到的最高版本：%3。\n\n请安装 Java %1，或在设置中指定 Java 路径。")
                     .arg(requiredMajor)
                     .arg(configured)
-                    .arg(highestText)
-                : QCoreApplication::translate("GlobalJavaSettings", "未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。");
+                    .arg(highestText);
         }
-        if (javaPathOut != nullptr) javaPathOut->clear();
         return false;
     }
     if (javaPathOut != nullptr) {

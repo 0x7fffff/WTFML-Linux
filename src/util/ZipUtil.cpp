@@ -961,7 +961,7 @@ bool ZipUtil::extractSubtrees(const QStringList &archives, const QString &target
                        "        if($excludes.Count -gt 0){\n"
                        "          $lowrel=$rel.ToLowerInvariant(); $skip=$false\n"
                        "          foreach($x in $excludes){\n"
-                       "            if($lowrel -eq $x -or ($x.EndsWith('/') -and $lowrel.StartsWith($x))){ $skip=$true; break }\n"
+                       "            if($lowrel -eq $x -or $lowrel.StartsWith($x)){ $skip=$true; break }\n"
                        "          }\n"
                        "          if($skip){continue}\n"
                        "        }\n"

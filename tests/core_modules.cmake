@@ -154,8 +154,6 @@ add_library(core_cases_launch OBJECT
  core_modules/LaunchHistoryTests.cpp
  core_modules/StartupDiagnosisTests.cpp
  core_modules/StorageAvailabilityTests.cpp
- # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
- core_modules/HudInstanceOrderTests.cpp
 )
 wtfml_core_compile(core_cases_launch)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_launch>)
@@ -247,7 +245,6 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentSkillsTests.cpp
  core_modules/AgentWorkspaceStoreTests.cpp
  core_modules/AgentTestLaunchTests.cpp
- core_modules/AgentPlayToolsTests.cpp
  core_modules/AgentRepairTests.cpp
  core_modules/AgentRepairCaseTests.cpp
  core_modules/AgentMarkdownTests.cpp
@@ -258,7 +255,6 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentInstanceLockTests.cpp
  core_modules/AgentBackupLifecycleTests.cpp
  core_modules/AgentTaskLedgerTests.cpp
- core_modules/PlayAfterInstallTests.cpp
  core_modules/AgentToolTests.cpp
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
@@ -279,10 +275,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentAutoSafeTests.cpp
  core_modules/AgentExecutionControllerTests.cpp
  core_modules/AgentLoaderTransactionTests.cpp
- core_modules/AgentSessionLogTests.cpp
  core_modules/AgentPathLayoutTests.cpp
- core_modules/AgentReliabilityTests.cpp
- core_modules/AgentIntelligenceTests.cpp
 )
 wtfml_core_compile(core_cases_agent)
 list(APPEND WTFML_CORE_CASE_OBJECTS $<TARGET_OBJECTS:core_cases_agent>)

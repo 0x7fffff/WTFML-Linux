@@ -1,7 +1,6 @@
 #include "LaunchController.hpp"
 #include <QCoreApplication>
 #include "InlineMessage.hpp"
-#include "InstanceSettingsDialog.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
 #include "auth/AccountStore.hpp"
@@ -32,9 +31,7 @@
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QThread>
-#include <QTimer>
 
-#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -792,6 +789,37 @@ void LaunchController::onStartButtonClicked() {
     if (answer == MainWindow::JavaMismatchAnswer::AbortLaunch) {
         return;
     }
+    // 低内存提醒：这次要的堆已经超过当前可用物理内存的 80% 时先问一句。
+    // 排在 Java 那一问之后、下载/启动之前：太早用户还没确定 Java，太晚就只剩卡死。
+    {
+        const qint64 availableMb = MemoryBudget::availablePhysicalMb();
+        int alreadyRunningMb = 0;
+        for (const LauncherManager::GameSession &session :
+             m_owner->m_launcherManager->runningGames()) {
+            alreadyRunningMb += qMax(0, session.xmxMb);
+        }
+        if (MemoryBudget::lowMemoryFor(javaSettings.xmx, alreadyRunningMb, availableMb)) {
+            QString memoryDetails = tr("本次启动最多分配 %1 MB 堆内存，系统当前可用约 %2 MB。")
+                                        .arg(javaSettings.xmx)
+                                        .arg(availableMb);
+            if (alreadyRunningMb > 0) {
+                memoryDetails += QLatin1Char('\n') +
+                    tr("其他运行中的实例最多分配 %1 MB 堆内存。").arg(alreadyRunningMb);
+            }
+            if (!InlineMessage::question(
+                    m_owner->m_ui->overlay(), tr("可用内存不足"),
+                    memoryDetails + QStringLiteral("\n\n") +
+                        tr("继续启动可能导致卡顿。可关闭其他程序或调低内存分配。确认启动？"),
+                    tr("仍要启动"), tr("取消"), false)) {
+                return;
+            }
+        }
+    }
+    // 那一问本身也是内嵌提示（`execPrompt` 转嵌套事件循环）。
+    if (shouldStop()) {
+        logCancelledStart();
+        return;
+    }
     // 「仍使用此 Java 启动」只有一个后果：把"允许不匹配"那个口子打开。判在
     // javaMatchesMajor() 之前（见 ensureJavaForVersion 的值版），所以哪怕那条路径
     // 根本起不来，用户也已经明说了"就用它"。
@@ -911,112 +939,7 @@ void LaunchController::onStartButtonClicked() {
     // 用的值"就不对了：实例覆盖了 2048 而设置页显示
     // 2048，用户会以为全局被改了。设置页显示的是**全局那一层**，它只由用户自己
     // 在设置页的改动（和切到设置页时的那次重算）决定。
-    const qint64 availableMb = MemoryBudget::availablePhysicalMb();
-    const int packRecommendedMb =
-        m_owner->resolveMemoryForLaunch(versionId, javaSettings, override, availableMb);
-
-    if (shouldStop()) {
-        logCancelledStart();
-        return;
-    }
-
-    int alreadyRunningMb = 0;
-    for (const LauncherManager::GameSession &session : m_owner->m_launcherManager->runningGames()) {
-        alreadyRunningMb += qMax(0, session.xmxMb);
-    }
-    const QStringList versionJvmArgs = m_owner->m_versionManager->versionJvmArgs(versionId);
-    const bool hasCustomHeap =
-        javaSettings.extraJvmArgs.contains(QLatin1String("-Xmx")) ||
-        std::any_of(versionJvmArgs.cbegin(), versionJvmArgs.cend(), [](const QString &arg) {
-            return arg.startsWith(QLatin1String("-Xmx"));
-        });
-    const bool needsPackChoice = !hasCustomHeap && packRecommendedMb > 0 && availableMb >= 0 &&
-        (packRecommendedMb > javaSettings.xmx || availableMb == 0 ||
-         MemoryBudget::lowMemoryFor(packRecommendedMb, alreadyRunningMb, availableMb));
-    if (needsPackChoice) {
-        const int lowMb = MemoryBudget::lowPackLaunchMb(javaSettings.xmx, alreadyRunningMb, availableMb);
-        const bool hasLowOption = lowMb < packRecommendedMb;
-        QString details = tr("整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。")
-                              .arg(packRecommendedMb).arg(availableMb);
-        if (alreadyRunningMb > 0) {
-            details += QLatin1Char('\n') +
-                tr("其他运行中的实例最多分配 %1 MB 堆内存。").arg(alreadyRunningMb);
-        }
-        QStringList buttons{tr("取消")};
-        if (hasLowOption) {
-            buttons.append(tr("低内存启动"));
-            details += QStringLiteral("\n\n") +
-                tr("低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。").arg(lowMb);
-        }
-        const bool lowFits = availableMb > 0 &&
-            !MemoryBudget::lowMemoryFor(lowMb, alreadyRunningMb, availableMb);
-        if (!lowFits || MemoryBudget::lowMemoryFor(packRecommendedMb, alreadyRunningMb, availableMb)) {
-            details += QStringLiteral("\n\n") +
-                tr("按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。");
-        }
-        buttons.append(tr("推荐内存启动"));
-        const int choice = InlineMessage::ask(
-            m_owner->m_ui->overlay(), MessageKind::Warning, tr("整合包内存分配偏低"), details,
-            buttons, hasLowOption && lowFits ? 1 : 0);
-        if (shouldStop()) {
-            logCancelledStart();
-            return;
-        }
-        if (choice <= 0) {
-            return;
-        }
-        javaSettings.xmx = hasLowOption && choice == 1 ? lowMb : packRecommendedMb;
-        javaSettings.xms = GlobalJavaSettings::suggestXmsMb(javaSettings.xmx);
-    }
-
-    const int packMinimumMb = hasCustomHeap || needsPackChoice
-        ? 0 : MemoryBudget::modpackMinimumMb(AppPaths::versionDir(versionId));
-    if (packMinimumMb > javaSettings.xmx) {
-        const bool canRaiseHeap = availableMb > 0 &&
-            !MemoryBudget::lowMemoryFor(packMinimumMb, alreadyRunningMb, availableMb);
-        QString details = tr("本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。")
-                              .arg(javaSettings.xmx).arg(packMinimumMb);
-        details += QStringLiteral("\n\n") + (canRaiseHeap
-            ? tr("可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。")
-            : tr("可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。"));
-        const int choice = InlineMessage::ask(
-            m_owner->m_ui->overlay(), MessageKind::Warning, tr("整合包内存分配偏低"), details,
-            {tr("取消"), tr("仍要启动"), canRaiseHeap
-                ? tr("使用 %1 MB 启动").arg(packMinimumMb) : tr("打开启动设置")},
-            canRaiseHeap ? 2 : 0);
-        if (shouldStop()) {
-            logCancelledStart();
-            return;
-        }
-        if (choice == 2 && !canRaiseHeap) {
-            QTimer::singleShot(0, m_owner, [owner = m_owner, versionId] {
-                owner->openInstanceSettings(versionId, InstanceSettingsDialog::launchCategoryKey());
-            });
-            return;
-        }
-        if (choice == 2) {
-            javaSettings.xmx = packMinimumMb;
-        } else if (choice != 1) {
-            return;
-        }
-    }
-
-    if (!needsPackChoice &&
-        MemoryBudget::lowMemoryFor(javaSettings.xmx, alreadyRunningMb, availableMb)) {
-        QString memoryDetails = tr("本次启动最多分配 %1 MB 堆内存，系统当前可用约 %2 MB。")
-                                    .arg(javaSettings.xmx).arg(availableMb);
-        if (alreadyRunningMb > 0) {
-            memoryDetails += QLatin1Char('\n') +
-                tr("其他运行中的实例最多分配 %1 MB 堆内存。").arg(alreadyRunningMb);
-        }
-        if (!InlineMessage::question(
-                m_owner->m_ui->overlay(), tr("可用内存不足"),
-                memoryDetails + QStringLiteral("\n\n") +
-                    tr("继续启动可能导致卡顿。可关闭其他程序或调低内存分配。确认启动？"),
-                tr("仍要启动"), tr("取消"), false)) {
-            return;
-        }
-    }
+    m_owner->resolveMemoryForLaunch(versionId, javaSettings, override);
 
     // 这一串就是"这一次启动到底执行什么"的参数那半边。它和「导出启动脚本」导出的那份
     // 是**同一个函数**给的（见 launchArguments 的说明）—— 那边还要程序名，程序名在这里

@@ -2063,6 +2063,7 @@ int runAgentPolish(QApplication &app, const ShotOptions &options) {
         draft.baseUrl = QStringLiteral("http://127.0.0.1:9/v1");
         draft.model = QStringLiteral("test-model");
         draft.authMode = QStringLiteral("none");
+        draft.deployment = QStringLiteral("local");
         settingsPage.setProfile(draft, false, QString());
         if (ui.overlay()->showPage(&settingsPage, QStringLiteral("API 与模型设置"), MainWindowUI::agentTabIndex())) {
             pump();

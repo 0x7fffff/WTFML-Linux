@@ -65,13 +65,6 @@ QJsonObject InstanceFacts::toJson() const {
                        {QStringLiteral("running"), running}};
     if (requiredJavaMajor > 0) object.insert(QStringLiteral("requiredJavaMajor"), requiredJavaMajor);
     if (usedJavaMajor > 0) object.insert(QStringLiteral("usedJavaMajor"), usedJavaMajor);
-    // 来源与冲突跟版本一起给：模型不必猜这个数字是用户确认过的还是从目录名推出来的。
-    object.insert(QStringLiteral("minecraftVersionSource"),
-                  minecraftVersionSource.isEmpty() ? QStringLiteral("empty")
-                                                   : minecraftVersionSource);
-    if (!versionConflicts.isEmpty()) {
-        object.insert(QStringLiteral("versionConflicts"), versionConflicts);
-    }
     return object;
 }
 

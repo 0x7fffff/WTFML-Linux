@@ -13,7 +13,6 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
-#include <QSet>
 #include <QThread>
 #include <QTimer>
 #include <QTranslator>
@@ -156,37 +155,12 @@ public:
         result.summary = QStringLiteral("等异步结果");
         return result;
     }
-    AgentToolResult resolveApproval(const QString &, bool approved) override {
-        ++resolvedCount;
-        AgentToolResult result;
-        if (approved) {
-            result.status = AgentToolResult::Status::Ok;
-            result.summary = QStringLiteral("异步批准");
-        } else {
-            result.status = AgentToolResult::Status::Error;
-            result.summary = QStringLiteral("用户拒绝");
-            result.error.kind = Agent::ErrorKind::ApprovalDenied;
-            result.error.message = result.summary;
-        }
-        return result;
-    }
+    AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
     void cancelPending() override { cancelled = true; }
     bool handles(const QString &internalName) const override {
         return internalName == QStringLiteral("fs.list");
     }
     void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
-    /// 异步回来的结果里要一次审批（`play.install` 先查在线列表再弹卡就是这个形状）。
-    void deliverApproval(const QString &toolName) {
-        Agent::ToolCall call;
-        call.id = QStringLiteral("call-1");
-        call.name = toolName;
-        AgentToolResult result;
-        result.status = AgentToolResult::Status::ApprovalRequired;
-        result.summary = QStringLiteral("需要审批");
-        result.approval = QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("a-async")},
-                                      {QStringLiteral("tool"), toolName}};
-        if (m_sink) m_sink(call, result);
-    }
     void deliver(const QString &toolName) {
         Agent::ToolCall call;
         call.id = QStringLiteral("call-1");
@@ -199,7 +173,6 @@ public:
     }
 
     int invokeCount = 0;
-    int resolvedCount = 0;
     bool cancelled = false;
     AgentToolSink m_sink;
 };
@@ -470,30 +443,6 @@ void runAgentLoopTests() {
             }
         }
         check(sawLimit, "Loop 会话上限：失败原因写清是会话上限");
-        // 超限时模型刚发来的那几条 tool_calls 必须逐条补上 tool 消息：
-        // 只清掉 assistant 的 toolCalls 会留下一串没有 response 的 id，
-        // 下一次发消息会被服务端整轮拒绕。
-        const auto pairedHistory = [](const QList<Agent::Message> &history) {
-            QSet<QString> answered;
-            for (const Agent::Message &message : history) {
-                if (message.role == Agent::Role::Tool) answered.insert(message.toolCallId);
-            }
-            for (const Agent::Message &message : history) {
-                if (message.role != Agent::Role::Assistant) continue;
-                for (const Agent::ToolCall &call : message.toolCalls) {
-                    if (answered.contains(call.id)) continue;
-                    // 失败收尾那条错误 assistant 自己不带工具时合法的；带了就必须配对。
-                    if (message.status == Agent::MessageStatus::Error &&
-                        message.content.isEmpty()) {
-                        continue;
-                    }
-                    return false;
-                }
-            }
-            return true;
-        };
-        check(pairedHistory(loop.history()),
-              "Loop 会话上限：超限收尾后历史里的 tool_calls 都有对应的 tool 消息");
 
         // 切会话时控制器写入已用次数：从 40 开始，第一条工具调用就挡住。
         FakeModelClient seeded;
@@ -639,36 +588,6 @@ void runAgentLoopTests() {
             }
         }
         check(sawToolMessage, "Loop 异步：异步工具结果进了历史");
-    }
-    {
-        // 异步结果里带 ApprovalRequired：进 AwaitingApproval，批准后这一轮收尾
-        // （`play.install` 装 Fabric 时要先查一次 Fabric API 的版本列表，再弹确认卡）。
-        FakeModelClient client;
-        client.useTools = true;
-        AsyncFakeEngine engine;
-        AgentLoop loop(&client);
-        loop.setToolEngine(&engine);
-        AgentLoop::Config config;
-        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
-        config.profile.model = QStringLiteral("m");
-        config.apiKey = QStringLiteral("k");
-        loop.setConfig(config);
-        loop.setHistory({user(QStringLiteral("异步工具要审批"))});
-        QString askedId;
-        QObject::connect(&loop, &AgentLoop::approvalRequested,
-                         [&askedId](const QString &approvalId, const Agent::ToolCall &,
-                                    const QJsonObject &) { askedId = approvalId; });
-        loop.start();
-        check(waitFor([&] { return loop.state() == AgentLoop::State::ExecutingTool; }),
-              "Loop 异步审批：先等异步结果");
-        engine.deliverApproval(QStringLiteral("fs.list"));
-        check(waitFor([&] { return loop.state() == AgentLoop::State::AwaitingApproval; }),
-              "★ Loop 异步审批：异步结果要审批时进入审批");
-        check(askedId == QStringLiteral("a-async"), "Loop 异步审批：审批号透传", askedId);
-        loop.resolveApproval(true);
-        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
-                  engine.resolvedCount == 1,
-              "Loop 异步审批：批准之后这一轮完成");
     }
     {
         FakeModelClient client;

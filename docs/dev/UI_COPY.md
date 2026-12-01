@@ -266,7 +266,6 @@
 | 审计（Auto-safe 写审计） | audit log | 如 `an audit log is written` |
 | 智能体备份 / 智能体写入前备份 / 智能体还原前备份 | Agent backup / Agent pre-write backup / Agent pre-restore backup | 备份选择列表项 |
 | 无 IPv6 网络 | No IPv6 network | 延迟测试状态 |
-| HUD / 完整界面 | HUD / Full window | 中英文都直接写 HUD；用在「启动时打开」「切换到 HUD」「打开完整界面」 |
 
 ### 英文写法
 

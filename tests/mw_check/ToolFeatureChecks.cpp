@@ -128,10 +128,6 @@ int runToolFeatureChecks() {
     const auto above = PopupPlacement::around(nearBottom, QSize(600, 250), screen);
     expect(screen.contains(above) && above.bottom() < nearBottom.top(), "quick popup prefers above when space permits");
     expect(screen.contains(PopupPlacement::around(nearBottom, QSize(4000, 4000), screen)), "oversized popup is bounded by available screen");
-    const auto hangBelow = PopupPlacement::around(QRect(-1900, 400, 100, 52), QSize(360, 250), screen, true);
-    expect(hangBelow.top() > 400 + 52 - 1, "preferBelow hangs the popup under the anchor when it fits");
-    const auto flipUp = PopupPlacement::around(nearBottom, QSize(360, 250), screen, true);
-    expect(screen.contains(flipUp) && flipUp.bottom() < nearBottom.top(), "preferBelow flips above when the screen bottom is too close");
     ActivityCenterController activity;
     activity.tasks()->setHistoryPath(root.filePath(QStringLiteral("history.json")));
     QObject owner;

@@ -104,13 +104,6 @@ private:
     void handleFailed(const QString &requestId, const Agent::Error &error);
     void deliverFailure(const Agent::Error &error);
     void appendAssistantToHistory();
-    /// 给这一条 assistant 里还没回结果的 `tool_calls` 逐条补一条 tool 消息。
-    ///
-    /// 为什么一定要补：OpenAI 兼容端点要求 `tool_calls` 的每个 id 都有对应的 tool 消息，
-    /// 否则**整轮请求**被拒（`The following tool_call_ids did not have response messages`）。
-    /// 失败收尾时如果只丢掉 `toolCalls`，历史里就留下一个“拿不到结果的调用”，
-    /// 下一次发消息直接撞到服务端的校验上。
-    void closePendingToolCalls(const QString &reason);
     void processToolCalls();
     void handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                            bool recordForReuse = true);

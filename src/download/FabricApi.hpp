@@ -29,9 +29,6 @@ QString requestKey(const QString &gameVersion);
 QString serverRequestKey(const QString &gameVersion);
 /// 实例升级「检查现有模组」那一行问版本列表那一发的钥匙（和上面两把互不顶掉）。
 QString upgradeRequestKey(const QString &gameVersion);
-/// HUD 的 `play.install` 问版本列表那一发的钥匙（和上面三把互不顶掉：同一把钥匙的第二发
-/// 会把第一发的回复顶掉，见 `ResourceStore::fetchVersions()` 开头那句 `delete`）。
-QString hudRequestKey(const QString &gameVersion);
 
 /// 默认选哪一条：**最新正式版**；一条正式版都没有时取最新一条；空表回 -1。
 /// @p versions 按接口给的顺序（新的在前，见 `ResourceCatalog::parseVersions()`）。

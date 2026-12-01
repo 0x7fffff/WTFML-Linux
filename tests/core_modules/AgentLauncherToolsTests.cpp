@@ -158,11 +158,10 @@ public:
         return true;
     }
     bool setModEnabled(const QString &instanceId, const QString &fileName, bool enabled,
-                       QString *previous, QString *problem, bool *noopOut = nullptr) override {
+                       QString *previous, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(enabled);
         Q_UNUSED(problem);
-        Q_UNUSED(noopOut);
         renamed = true;
         *previous = fileName;
         return true;
@@ -440,11 +439,8 @@ void runAgentLauncherToolsTests() {
     result = tools.invoke(callFor(QStringLiteral("mods.setEnabled"),
                                   QJsonObject{{QStringLiteral("fileName"), QStringLiteral("sodium.jar")},
                                               {QStringLiteral("enabled"), true}}));
-    // 已经是目标状态：回 Ok + noop，不再当错误。重复启停（计划里的重复步骤、
-    // 失败后重试）不应该让模型以为“没改成功”而去换写法重试。
-    check(result.status == AgentToolResult::Status::Ok &&
-              result.data.value(QStringLiteral("noop")).toBool(),
-          "启动器工具：状态没变时回 Ok + noop（已经是启用）", result.summary);
+    check(result.status == AgentToolResult::Status::Error,
+          "启动器工具：状态没变时拒绝（已经是启用）");
 
     // ---------- 回归：工作区里重新启用模组必须回到 `.jar`（r138 的 `.jar.dis` 事故） ----------
     {

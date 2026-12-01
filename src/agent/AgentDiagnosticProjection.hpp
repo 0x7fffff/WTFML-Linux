@@ -34,14 +34,6 @@ struct InstanceFacts {
     /// 取值只认这三处，按顺序：meta 的 `realVersion`、版本 json 的 `inheritsFrom` 链底、
     /// id 本身**当且仅当**它长得像版本号（以数字开头且带点）。
     QString minecraftVersion;
-    /// `minecraftVersion` 是从哪儿来的：`meta` / `inheritsfrom` / `manifest` / `empty`。
-    ///
-    /// 为什么单列一个字段：三个来源以前不一致时**静默取前一档**，模型只能看到一个数字，
-    /// 分不清「这是用户确认过的」还是「这是从目录名猜的」。现在来源跟版本一起给，冲突时
-    /// 由调用方决定报错还是跳过，不在投影层替人拍板。
-    QString minecraftVersionSource;
-    /// 各来源给出的不同版本号（`{"meta":"26.2","inheritsfrom":"26.1"}`）。空 = 无冲突。
-    QJsonObject versionConflicts;
     /// 加载器：类型（`fabric` / `forge` / `neoforge` / `quilt` / 空 = 原版或认不出）
     /// 与版本号分开存，不和 Minecraft 版本混在一个字段里。
     QString loaderName;
@@ -55,8 +47,6 @@ struct InstanceFacts {
     int disabledModCount = 0;
     bool running = false;
 
-    /// 三个来源是否互相矛盾（`versionConflicts` 非空）。
-    bool versionConflicted() const { return !versionConflicts.isEmpty(); }
     QJsonObject toJson() const;
 };
 

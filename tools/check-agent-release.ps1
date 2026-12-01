@@ -260,7 +260,6 @@ $gateChecks = @(
     @{ File = 'src/agent/AgentAutoSafe.cpp';            Pattern = 'args.extraJvm';                What = 'Auto-safe 硬禁止 args.extraJvm' },
     @{ File = 'src/agent/AgentCompositeToolEngine.cpp';  Pattern = 'applyAutoSafe';                What = 'Auto-safe 自动放行入口' },
     @{ File = 'src/agent/AgentWebTools.cpp';       Pattern = 'AgentApprovalPolicy::request'; What = '联网工具审批闸' },
-    @{ File = 'src/agent/AgentPlayToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::request'; What = '启动游戏安装审批闸（play.install 每次审批）' },
     @{ File = 'src/agent/AgentCommandTools.cpp';   Pattern = 'AgentApprovalPolicy::request'; What = '诊断命令审批闸' },
     @{ File = 'src/agent/AgentMcpToolEngine.cpp';  Pattern = 'AgentApprovalPolicy::request'; What = 'MCP 工具审批闸' },
     @{ File = 'src/agent/McpTrustStore.cpp';       Pattern = 'Gate::NeedsConfirmation';      What = 'MCP 首次启动/重连确认闸' },

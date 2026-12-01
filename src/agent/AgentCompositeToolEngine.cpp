@@ -32,27 +32,8 @@ AgentToolEngine *AgentCompositeToolEngine::findEngine(const QString &internalNam
 void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
     m_sink = std::move(sink);
     for (AgentToolEngine *engine : m_engines) {
-        engine->setCompletionSink([this, engine](const Agent::ToolCall &call,
-                                                 AgentToolResult result) {
-            // 异步工具也能在结果里要一次审批（`play.install` 先查在线列表再弹卡就是这一种）。
-            // 这一段与 `invoke()` 里那一趟同义：Auto-safe 授权内替用户点「允许」，范围外交回
-            // UI，并记住这一发是哪个引擎在处理。
-            if (result.status == AgentToolResult::Status::ApprovalRequired) {
-                result = applyAutoSafe(call, result, engine);
-                if (result.status == AgentToolResult::Status::ApprovalRequired) {
-                    const QString approvalId =
-                        result.approval.value(QStringLiteral("approvalId")).toString();
-                    if (!approvalId.isEmpty()) {
-                        m_approvalOwner.insert(approvalId, engine);
-                        m_approvalCalls.insert(approvalId, call);
-                    }
-                    if (m_sink) m_sink(call, result);
-                    return;
-                }
-                // 放行之后又是一发异步（`resolveApproval()` 回 Pending）：结果还会从 sink
-                // 回来，这一发不往 UI 交。
-                if (result.status == AgentToolResult::Status::Pending) return;
-            }
+        engine->setCompletionSink([this](const Agent::ToolCall &call,
+                                         AgentToolResult result) {
             observeResult(call, &result);
             if (m_workflow != nullptr) m_workflow->recordResult(call, result);
             if (m_sink) m_sink(call, result);
@@ -182,11 +163,6 @@ QString AgentCompositeToolEngine::gate(const QString &internalName) const {
         return QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。");
     }
     if (skill.requiresPlan && isWriteRisk(toolSpec.risk)) {
-        // Auto-safe 开着 = 全自动：计划审批与"按顺序执行"这两道闸**不再拦**。
-        // 这是 r139 反馈的根因 —— 早先这里先判顺序，Auto-safe 的放行根本轮不到执行，
-        // 用户看到的就是"开了 Auto-safe，计划外的操作还是要审批/被拒"。
-        const bool autoSafeLive = m_autoSafe != nullptr && m_autoSafe->enabled();
-        if (autoSafeLive) return QString();
         if (!m_workflow->planApproved()) {
             return QCoreApplication::translate("AgentCompositeToolEngine", "修复计划尚未批准。请先用 workflow.submitPlan 提交计划。");
         }

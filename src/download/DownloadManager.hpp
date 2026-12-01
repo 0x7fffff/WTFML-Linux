@@ -170,10 +170,6 @@ public:
     /// 见 mirrorDemotedFor() —— 降级是**按主机**记的，这一条问的就是镜像源那个主机。
     bool isMirrorDemoted() const;
 
-    /// 清掉镜像主机的“太慢”降级期。安装器预取前用：一次安装器 jar 的慢速探测
-    /// 不该让后面几十个库在 5 分钟内全部绕开镜像、去撞一个已知连不上的官方 maven。
-    void clearMirrorDemotion();
-
     /// **某一个主机**正不正在降级期里。
     ///
     /// 降级为什么必须按主机记：整合包里的"镜像"是**每条文件
@@ -504,9 +500,7 @@ public:
     QList<MinecraftVersion> getAvailableVersions() const;
 
     // 版本 JSON 文件操作
-    /// 带回调的请求只返回给请求方，供安装前读取元数据。
-    void fetchVersionJson(const QString &versionId,
-                          std::function<void(const QJsonObject &)> inspection = {});
+    void fetchVersionJson(const QString &versionId);
     QJsonObject getVersionJson() const;
 
     // 下载操作
@@ -792,7 +786,6 @@ private:
         QString expectedId;
         /// 这一份该是什么字节（取自官方 URL 里的 sha1；镜像那条自拼的地址没有 → 空 = 不核）。
         QString expectedSha1;
-        std::function<void(const QJsonObject &)> inspection;
     };
     QMap<QNetworkReply *, MetadataJob> m_metadataReplies;
 
