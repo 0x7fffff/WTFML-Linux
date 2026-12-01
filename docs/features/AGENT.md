@@ -246,6 +246,8 @@ agent/
 
 `Idle → Preparing →（需要压缩时 Compacting → Preparing）→ Requesting → AwaitingApproval / ExecutingTool → Completed / Failed / Cancelled`。同会话只运行一轮请求，工具串行。重复提交正在执行的相同计划时返回当前进度。
 
+取消时，这一轮已经发出去、还没拿到结果的工具调用逐条补成 `status=error`、`data.notExecuted=true` 的消息写进会话；这种情况下可以重试。旧会话里缺失结果的调用只在请求里补一条「不可用」，不重新执行工具。
+
 ### 8.2 一轮的步骤
 
 校验配置/密钥/实例 → 构建上下文 → 流式接收 → 合并文本/推理/工具调用 → 无工具则完成；有工具则校验名称/参数/风险 → 审批/执行 → 结果回灌继续。
