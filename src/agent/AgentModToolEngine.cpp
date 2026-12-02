@@ -48,6 +48,10 @@ QJsonObject enumField(const QStringList &values) {
                        {QStringLiteral("enum"), QJsonArray::fromStringList(values)}};
 }
 
+QString platformApprovalKey(const AgentToolContext &context) {
+    return context.sessionId + QLatin1Char('\n') + context.instanceId;
+}
+
 AgentToolSpec spec(const QString &name, const QString &displayName, const QString &description,
                    AgentRisk risk, const QJsonObject &schema) {
     return AgentToolSpec{name, displayName, description, risk, schema};
@@ -318,7 +322,7 @@ AgentToolResult AgentModToolEngine::approvalRequired(const Pending &pending,
 bool AgentModToolEngine::needsPlatformApproval(const Pending &pending) const {
     if (!pending.platform || m_modHost == nullptr) return false;
     if (pending.context.strictEgress) return true;
-    return !m_platformApproved.contains(pending.context.instanceId);
+    return !m_platformApproved.contains(platformApprovalKey(pending.context));
 }
 AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
@@ -739,7 +743,7 @@ AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, b
     }
     if (pending.job == Job::Analyze || pending.job == Job::Verify) {
         if (pending.platform && !pending.context.strictEgress) {
-            m_platformApproved.insert(pending.context.instanceId);
+            m_platformApproved.insert(platformApprovalKey(pending.context));
         }
         return startAnalyzeOrVerify(pending);
     }

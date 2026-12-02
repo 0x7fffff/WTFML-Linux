@@ -9,7 +9,7 @@
  * 分工：参数/审批/证据/异步交付在这一层；纯判断在 `AgentModCompat`，本地声明解析在
  * `ModDeclarations`；联网、下载、核心文件修复经 `AgentModHost`（controllers 层实现）。
  *
- * 平台查询（把 SHA-1 发给 Modrinth）**必须**先拿到确认：非严格模式下同一实例只确认一次，
+ * 平台查询（把 SHA-1 发给 Modrinth）**必须**先拿到确认：非严格模式下同一会话同一实例只确认一次，
  * 严格模式下每次；`offline=true` 完全不发。`mods.installFix` 只在活动事务的工作区里写文件，
  * 没有事务就拒绝，原实例一个字节不改。
  */
@@ -271,7 +271,7 @@ private:
     QPointer<QObject> m_dispatcher;
     AgentToolSink m_sink;
     QHash<QString, Pending> m_pending;
-    QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的实例
+    QSet<QString> m_platformApproved;  ///< 非严格模式：已经确认过"把哈希发给 Modrinth"的（会话 + 实例）键
     bool m_active = false;
     Run m_run;
     int m_generation = 0;

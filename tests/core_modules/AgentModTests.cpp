@@ -924,6 +924,42 @@ displayName="Forge Example"
     check(waitFor(collector), "模组工具：第二次平台查询在时限内交付");
     engine.cancelPending();
 
+    // 切换会话后不沿用上一会话的平台查询批准。
+    {
+        QString activeSession = QStringLiteral("session-a");
+        AgentModToolEngine sessionEngine(
+            &launcher, &modHost,
+            [&activeSession](QString *) {
+                AgentToolContext ctx = testContext(false);
+                ctx.sessionId = activeSession;
+                return ctx;
+            },
+            QCoreApplication::instance());
+        Collector sessionCollector;
+        sessionCollector.attach(&sessionEngine);
+        const AgentToolResult first =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(first.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：会话 A 首次平台查询要确认");
+        const AgentToolResult firstApproved =
+            sessionEngine.resolveApproval(approvalIdOf(first), true);
+        check(firstApproved.status == AgentToolResult::Status::Pending &&
+                  waitFor(sessionCollector),
+              "模组工具：会话 A 批准后完成平台查询");
+        sessionCollector.done = false;
+        const AgentToolResult sameSession =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(sameSession.status == AgentToolResult::Status::Pending &&
+                  waitFor(sessionCollector),
+              "模组工具：会话 A 同实例再次调用不再弹审批");
+        activeSession = QStringLiteral("session-b");
+        const AgentToolResult otherSession =
+            sessionEngine.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
+        check(otherSession.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：切换到会话 B 后同实例仍须重新确认");
+        sessionEngine.cancelPending();
+    }
+
     // R8：按哈希认领项目号 —— 本地先按 mod id 找到文件，再把 SHA-1 发给平台。
     // 这一段用独立的 collector：共用那个会被上一段还没送完的异步结果串到。
     {
