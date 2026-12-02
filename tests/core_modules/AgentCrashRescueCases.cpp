@@ -494,12 +494,13 @@ void replayCrashRepair(const QJsonObject &fixture) {
 void runAgentCrashRescueCasesTests() {
     const QDir dir(caseDir());
     const QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
-    check(files.size() >= 21, "崩溃用例库：至少 21 个脱敏现场", QString::number(files.size()));
+    check(files.size() >= 30, "崩溃用例库：至少 30 个脱敏现场", QString::number(files.size()));
 
     const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();
     check(rules.ok() && !rules.rules.isEmpty(), "崩溃用例库：规则集可加载", rules.resourceProblem);
 
     int checked = 0;
+    QStringList primaryRules;
     for (const QString &fileName : files) {
         const QJsonObject object =
             QJsonDocument::fromJson(readText(dir.filePath(fileName)).toUtf8()).object();
@@ -529,6 +530,9 @@ void runAgentCrashRescueCasesTests() {
         check(matchedRuleIds(snapshot.json).contains(expectedRule),
               QStringLiteral("崩溃用例 %1：命中根因 %2").arg(id, expectedRule),
               matchedRuleIds(snapshot.json).join(QStringLiteral(",")));
+        // 主命中＝优先级最高那条；每条规则至少要有 1 份用例主命中，否则规则永远测不到。
+        const QStringList hits = matchedRuleIds(snapshot.json);
+        if (!hits.isEmpty()) primaryRules.append(hits.constFirst());
 
         const QJsonObject crash = snapshot.json.value(QStringLiteral("crash")).toObject();
         check(crash.value(QStringLiteral("phase")).toString() ==
@@ -541,7 +545,14 @@ void runAgentCrashRescueCasesTests() {
               snapshot.json.value(QStringLiteral("suggestedAction")).toString());
         ++checked;
     }
-    check(checked >= 21, "崩溃用例库：全部现场完成回放", QString::number(checked));
+    check(checked >= 30, "崩溃用例库：全部现场完成回放", QString::number(checked));
+
+    QStringList uncovered;
+    for (const AgentKnowledge::CrashRule &rule : rules.rules) {
+        if (!primaryRules.contains(rule.id)) uncovered.append(rule.id);
+    }
+    check(uncovered.isEmpty(), "崩溃用例库：每条规则至少有一份用例主命中",
+          uncovered.join(QStringLiteral(",")));
 
     const QString replayFixture = dir.filePath(QStringLiteral("fabric-dependency-conflict.json"));
     replayCrashRepair(QJsonDocument::fromJson(readText(replayFixture).toUtf8()).object());

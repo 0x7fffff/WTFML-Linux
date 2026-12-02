@@ -1,0 +1,19 @@
+{
+  "id": "manual-debug-crash",
+  "title": "F3+C 手动触发的调试崩溃",
+  "rootCause": "MANUAL_DEBUG_CRASH",
+  "phase": "runtime",
+  "expectedAction": "no_action_needed",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "---- Minecraft Crash Report ----\n// Oh - I know what I did wrong!\n\nTime: 2026-01-01 12:00:00\nDescription: Manually triggered debug crash\n\njava.lang.Throwable: Manually triggered debug crash\n\tat net.minecraft.client.Minecraft.handleKeybinds(Minecraft.java:1051)\n\tat net.minecraft.client.Minecraft.tick(Minecraft.java:1935)",
+  "filesBefore": {},
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

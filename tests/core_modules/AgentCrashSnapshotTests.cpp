@@ -88,7 +88,7 @@ void runAgentCrashSnapshotTests() {
     check(rules.problems.isEmpty(), "崩溃规则：内置文件没有坏规则", rules.problems.join(QStringLiteral("; ")));
     check(!rules.version.isEmpty() && rules.version != QStringLiteral("unknown"),
           "崩溃规则：带版本号", rules.version);
-    check(rules.rules.size() >= 14, "崩溃规则：覆盖 14 类以上",
+    check(rules.rules.size() >= 29, "崩溃规则：覆盖 29 类以上",
           QString::number(rules.rules.size()));
     bool sorted = true;
     for (int i = 1; i < rules.rules.size(); ++i) {
@@ -147,7 +147,7 @@ void runAgentCrashSnapshotTests() {
         {"fabric-heap-oom.txt", "HEAP_OOM", "runtime", "raise_memory"},
         {"metaspace-oom.log.txt", "METASPACE_OOM", "runtime", "raise_memory"},
         {"direct-buffer-oom.log.txt", "DIRECT_BUFFER_OOM", "runtime", "check_graphics_settings"},
-        {"native-thread-oom.log.txt", "NATIVE_THREAD_OOM", "runtime", "raise_memory"},
+        {"native-thread-oom.log.txt", "NATIVE_THREAD_OOM", "runtime", "check_system_resources"},
         {"java-version-mismatch.log.txt", "JAVA_VERSION_MISMATCH", "startup", "set_java_runtime"},
         {"missing-dependency.log.txt", "MISSING_DEPENDENCY", "mod_initialization", "install_missing_dependency"},
         {"duplicate-mod.log.txt", "DUPLICATE_MOD", "mod_initialization", "disable_duplicate_mod"},
@@ -178,6 +178,66 @@ void runAgentCrashSnapshotTests() {
               QStringLiteral("崩溃夹具 %1 的建议动作是 %2").arg(QString::fromLatin1(item.file),
                                                             expectedAction),
               action);
+    }
+
+    // ------------------------------------------------- 规则变体与负样本（防误判）
+    // 每条新增/补强规则都要有正样本命中，也不能被相邻的普通日志文案误触发。
+    const struct RuleProbe {
+        const char *name;
+        const char *text;
+        const char *ruleId;   // 空表示这条文案不该命中任何规则
+    } probes[] = {
+        // 正样本：英文、TOML、NeoForge 变体
+        {"英文 Java 缺失", "[WTFML] Could not obtain the required Java runtime: version 17",
+         "JAVA_RUNTIME_MISSING"},
+        {"TOML 解析失败", "Caused by: nightconfig.core.io.ParsingException: Failed to parse "
+                          "example-common.toml", "CONFIG_PARSE_ERROR"},
+        {"截断的 JAR", "java.util.zip.ZipError: Unexpected end of ZLIB input stream",
+         "CORRUPT_MOD_FILE"},
+        {"NeoForge 模组加载失败",
+         "[main/ERROR] [ne.ne.fm.load.ModLoader/]: Mod loading failures have occurred, see log above",
+         "MOD_LOADING_FAILED"},
+        {"NeoForge 生命周期事件失败",
+         "[main/ERROR] [ne.ne.fm.load.ModLoadingException/]: Failed to complete lifecycle event LOAD_MODS",
+         "MOD_LOADING_FAILED"},
+        {"F3+C 手动崩溃", "Description: Manually triggered debug crash", "MANUAL_DEBUG_CRASH"},
+        {"JVM 非法参数", "Unrecognized VM option 'UseExampleGC'", "JVM_INVALID_ARGS"},
+        {"JVM 堆保留失败", "Error: Could not reserve enough space for 8589934592KB object heap",
+         "JVM_INVALID_ARGS"},
+        {"GLFW 建不出上下文", "GLFW error 65542: WGL: The driver does not appear to support OpenGL",
+         "OPENGL_CONTEXT_FAILED"},
+        {"模组二进制不兼容",
+         "java.lang.NoSuchMethodError: 'void examplelib.api.ExampleApi.register()' in exampleaddon",
+         "MOD_BINARY_INCOMPATIBLE"},
+        {"存档锁被占用", "SessionLockException: The directory is already locked "
+                         "(possibly by other Minecraft instance?)", "WORLD_LOCK_CONFLICT"},
+        {"数据包校验失败", "Failed to load datapacks, can't proceed with server load",
+         "DATAPACK_LOAD_FAILED"},
+        {"世界读取失败", "java.lang.RuntimeException: Exception loading world 'ExampleWorld'",
+         "WORLD_LOAD_FAILURE"},
+        // 负样本：字面相近但讲的不是这件事
+        {"普通地形加载不算手动崩溃", "Description: Loading terrain", ""},
+        {"内存参数不算 JVM 非法参数", "JVM Flags: 3 total; -Xmx4096M -Xms512M -XX:+UseG1GC", ""},
+        {"显卡信息不算 OpenGL 失败", "OpenGL vendor: Example GPU\nOpenGL version: 4.6 core", ""},
+        {"NoClassDefFoundError 不算二进制不兼容",
+         "java.lang.NoClassDefFoundError: examplelib/api/ExampleApi", ""},
+        {"存档格式不算锁冲突", "Level storage version: 0x04ABD - Anvil", ""},
+        {"已加载数据包不算校验失败", "Loaded 12 datapacks from the data folder", ""},
+        {"看着像崩溃报告的标题不算世界读取失败", "Description: Rendering overlay", ""},
+    };
+    for (const RuleProbe &probe : probes) {
+        const AgentCrashSnapshot::Snapshot snapshot = build(QString::fromUtf8(probe.text));
+        const QStringList hits = ruleIds(snapshot.json);
+        const QString want = QString::fromLatin1(probe.ruleId);
+        if (want.isEmpty()) {
+            check(hits.isEmpty(), QStringLiteral("崩溃规则负样本：%1 不命中规则")
+                                      .arg(QString::fromUtf8(probe.name)),
+                  hits.join(QStringLiteral(",")));
+        } else {
+            check(hits.contains(want), QStringLiteral("崩溃规则变体：%1 命中 %2")
+                                           .arg(QString::fromUtf8(probe.name), want),
+                  hits.join(QStringLiteral(",")));
+        }
     }
 
     // ---------------------------------------------------------------- Mixin 报告解析

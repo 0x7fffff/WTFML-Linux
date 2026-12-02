@@ -1,0 +1,19 @@
+{
+  "id": "world-lock-conflict",
+  "title": "存档被另一进程占用",
+  "rootCause": "WORLD_LOCK_CONFLICT",
+  "phase": "world_load",
+  "expectedAction": "close_other_instance",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [Server thread/WARN]: Failed to check session lock for world at ./saves/ExampleWorld, aborting\nnet.minecraft.world.level.storage.SessionLockException: The directory is already locked (possibly by other Minecraft instance?)\n\tat net.minecraft.world.level.storage.SessionLock.<init>(SessionLock.java:59)",
+  "filesBefore": {},
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

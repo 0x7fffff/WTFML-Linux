@@ -1,0 +1,19 @@
+{
+  "id": "datapack-load-failed",
+  "title": "数据包校验失败挡住进世界",
+  "rootCause": "DATAPACK_LOAD_FAILED",
+  "phase": "world_load",
+  "expectedAction": "check_datapacks",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [Server thread/ERROR]: Failed to load datapacks, can't proceed with server load\njava.lang.IllegalArgumentException: Errors in currently selected datapacks\n\tat net.minecraft.server.packs.resources.MultiPackResourceManager.<init>(MultiPackResourceManager.java:44)",
+  "filesBefore": {},
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}
