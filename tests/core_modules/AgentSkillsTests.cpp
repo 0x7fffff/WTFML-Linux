@@ -156,10 +156,20 @@ void runAgentSkillsTests() {
               "提示词 V2：需要用户时说清缺什么");
         check(crashV2.systemPrompt.contains(QStringLiteral("mods.bisect")),
               "提示词 V2：崩溃急救指向二分工具");
-        check(crashV2.promptVersion == 11 &&
+        check(crashV2.promptVersion == 12 &&
                   crashV2.systemPrompt.contains(QStringLiteral("rootCause")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("Do not output JSON")),
-              "提示词 V2：崩溃急救 v11 结构化字段走工具参数且用户回复不输出 JSON");
+              "提示词 V2：崩溃急救 v12 结构化字段走工具参数且用户回复不输出 JSON");
+        check(crashV2.systemPrompt.contains(QStringLiteral("$from")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("step:0.result.data.workspaceId")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("invalid_arguments")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("unsupported_operation")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("transaction_conflict")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("fs.list")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("active tool list")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("diagnostics.crash")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("diagnostics.crashSnapshot")),
+              "提示词 V2：崩溃急救 v12 包含 $from 引用、错误码、工具边界、禁盲扫 fs.list 与任一诊断门控");
 
         // 提示词里不许背崩溃类型表：知识库里的签名串一个都不能出现。
         const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();
