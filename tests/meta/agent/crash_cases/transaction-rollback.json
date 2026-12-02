@@ -11,6 +11,6 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[WTFML] repair transaction interrupted\n[WTFML] transaction rollback completed; transaction was rolled back"
+  "log": "[WTFML] 事务已回滚。"
 }
 

@@ -241,6 +241,7 @@ set(HEADER_FILES
     src/agent/AgentDiagnosticProjection.hpp
     src/agent/AgentLauncherHost.hpp
     src/agent/AgentLauncherTools.hpp
+    src/agent/AgentLauncherToolsInternals.hpp
     src/agent/AgentWorkflow.hpp
     src/agent/AgentWorkflowEngine.hpp
     src/agent/AgentCompositeToolEngine.hpp
@@ -626,6 +627,11 @@ set(SOURCE_FILES
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
+    # AgentLauncherTools 的五份实现：规格与审批、诊断与日志、只读查询、加载器、写工具。
+    src/agent/AgentLauncherToolsDiagnostics.cpp
+    src/agent/AgentLauncherToolsQueries.cpp
+    src/agent/AgentLauncherToolsLoader.cpp
+    src/agent/AgentLauncherToolsWrites.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
     src/agent/AgentCompositeToolEngine.cpp
