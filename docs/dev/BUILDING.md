@@ -69,7 +69,8 @@ bin（`D:/Qt/6.10.1/mingw_64/bin` 与 `D:/Qt/Qt/6.10.1/mingw_64/bin`）里找，
 Windows 系统 DLL。
 
 要拿去发布的那一份再走 `tools/prepare-release-copy.ps1 -BuildDir build/static-release`：
-只对**副本**去符号，原构建目录不动，调试信息单独留一份。
+只对**副本**去符号，调试信息单独留一份。脚本把 `assets/pinyin/LICENSE` 复制为
+`Unicode-Pinyin-LICENSE.txt`，发布时和可执行文件一起提供。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成
 `WTFML_VERSION` 宏交给界面显示。

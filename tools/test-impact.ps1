@@ -92,6 +92,10 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     foreach ($raw in $Paths) {
         $path = $raw.Replace('\', '/') -replace '^\./', ''
         if ($path -match '^(docs/|build/|.*\.md$|LICENSE$|\.gitignore$)') { continue }
+        if ($path -match '^src/manage/InstanceFilter\.hpp$|^src/util/SearchText(?:Data)?\.(cpp|hpp)$|^tools/gen-search-text-data\.py$|^assets/pinyin/') {
+            foreach ($module in @('core-instances','ui','window')) { $null = $modules.Add($module) }
+            continue
+        }
         if ($path -match '^(CMakeLists\.txt|CMakePresets\.json|\.github/|tests/.*/CMakeLists\.txt|tests/CMakeLists\.txt|src/MainWindow\.(cpp|hpp)|src/main\.cpp|ui/MainWindowUI\.(cpp|hpp))$' -or
             $path -match '^(\.github/|src/(auth|settings|net|launcher|tasks|util)/|tests/main\.cpp$|tests/mw_check/main\.cpp$|tests/ui_check/main\.cpp$)') {
             $all = $true; $reasons.Add("shared: $path"); continue

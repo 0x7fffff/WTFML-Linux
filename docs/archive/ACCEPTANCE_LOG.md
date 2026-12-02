@@ -384,3 +384,6 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#259 启动流程 24 处 `m_owner->tr()`：17 处改为所属类的静态 `tr()`，`InstanceEditorController` 的 7 处纯格式串去掉 `tr()`；`check-i18n` 增加指针形式 `tr()` 检查，补 17 条英文译文｜`check-i18n` 通过、静态产品构建通过｜启动与连接提示重新提取，英文界面不再显示中文。
 2026-12-02｜#251 版本升级页把来源实例已知加载器版本放进下拉，列表未到不再显示空白框；#242 预设应用按钮置灰时给出原因提示｜`ui_check` 通过、静态产品构建通过、`check-i18n` PASS｜加载器版本列表仍由升级流程后续补全。
 2026-12-02｜#261 B1 统一审批决策入口并接入 10 个子工具引擎，补充审批矩阵与 Auto-safe 拒绝后的待审批项清理｜`core-agent` 2693/2693、`main-window-agent` 196/196 通过，`check-agent-release`、`check-repo-layout`、`check-test-modules`、`check-i18n`、`check-doc-links` 全 PASS｜首轮矩阵发现 Auto-safe 缺工作区被工作区前置抢先，调整测试上下文后通过；审查中修正计划校验顺序与诊断命令直调兼容。
+2026-12-02｜#254 创作工具批量按钮按宽度换行｜`lifecycle` 与 PR #265 Windows CI 通过，合入后同 `upgrade-report` 一起复测 2/2｜原理图使用 16 px 滚动条留白，几何断言按其内容右缘核对。
+2026-12-02｜#253 兼容性报告组头即时展开与收起｜含 43 个正常项的 `upgrade-report` 连跑 20/20，`fold-motion` 与 PR #266 Windows CI 通过｜原始崩溃栈缺失，报告树已移除展开信号内再次切换节点的动画路径。
+2026-12-02｜#255 实例全拼和首字母搜索、模组及整合包简称｜`core-instances` 1915/1915、`core-resources` 1119/1119，官方源包通过 SHA-256 校验后重生成 44,348 条字音，发布脚本复制的许可与原文件一致｜边界用例按 Unihan 首读音修正测试数据，随后全部通过。

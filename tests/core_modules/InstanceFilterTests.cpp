@@ -163,5 +163,35 @@ void runInstanceFilterTests() {
         check(InstanceFilter::matches(empty, anything),
               "★★ ZS5 空条件对任何一条都回真（`isActive()` 为假时调用方照样只走 matches()）");
     }
+
+    // ---------- ZS6. 拼音兼容：打拼音 / 首字母也能搜到中文实例名 ----------
+    {
+        const VersionDisplayParts chinese =
+            makeParts(QStringLiteral("生活大冒险-1.20.1-Fabric"), QStringLiteral("生活大冒险"),
+                      QStringLiteral("1.20.1"), QStringLiteral("Fabric"), QStringLiteral("0.16.14"));
+        const QStringList chineseTexts =
+            InstanceFilter::textsFor(chinese, chinese.loaderName, chinese.loaderVersion);
+        InstanceFilter::Facts chineseFacts;
+        chineseFacts.texts = chineseTexts;
+        chineseFacts.hasLoader = true;
+        const auto hitZh = [&chineseFacts](const QString &text) {
+            InstanceFilter::Query query;
+            query.text = text;
+            return InstanceFilter::matches(query, chineseFacts);
+        };
+        check(hitZh(QStringLiteral("生活大冒险")) && hitZh(QStringLiteral("生活")),
+              "ZS6 原文子串照旧命中（拼音兼容没把原路弄坏）");
+        check(hitZh(QStringLiteral("shenghuodamaoxian")) && hitZh(QStringLiteral("shdmx")),
+              "ZS6 全拼与首字母命中中文实例名（#255）");
+        check(hitZh(QStringLiteral("shenghuo")) && hitZh(QStringLiteral("dmx")),
+              "ZS6 部分全拼 / 部分首字母也命中");
+        check(hitZh(QStringLiteral("shenghuodamaoxian fabric")) &&
+                  hitZh(QStringLiteral("shdmx 1.20.1")),
+              "ZS6 拼音词和普通词叠着用仍是「与」");
+        check(!hitZh(QStringLiteral("shdmx 整合包")),
+              "ZS6 有一个词命不中 ⇒ 整条不算（拼音没改「与」的语义）");
+        check(!hitZh(QStringLiteral("shanghai")), "ZS6 无关拼音不误命中");
+        check(hitZh(QStringLiteral("fabric")), "ZS6 加载器名照旧可搜（字段之间仍是「或」）");
+    }
 }
 

@@ -154,6 +154,76 @@ void runResourceCatalogTests() {
               .contains(QStringLiteral("offset=40")),
           "Z2 翻页的 offset 真的换了");
 
+    section("Z2'. 搜索词别名：模组 / 整合包常用缩写换平台英文查询词（#255）");
+
+    // 机械动力（Create）：中文名 + 全拼 + 首字母。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("create"),
+          "Z2' 模组「机械动力」→ create");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("jixiedongli")) ==
+              QStringLiteral("create"),
+          "Z2' 模组全拼「jixiedongli」→ create");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("jxdl")) ==
+              QStringLiteral("create"),
+          "Z2' 模组首字母「jxdl」→ create");
+    // 应用能源 2（Applied Energistics 2）：中文名 + 常见缩写。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("应用能源2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「应用能源2」→ applied energistics 2");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("AE2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「AE2」→ applied energistics 2");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("ae2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 缩写大小写不敏感（ae2 也算）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("yy2")) ==
+              QStringLiteral("applied energistics 2"),
+          "Z2' 模组「yy2」→ applied energistics 2");
+    // 普通英文查询词不被改写；别名只认整串。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("sodium")) ==
+              QStringLiteral("sodium"),
+          "Z2' 普通英文查询词原样返回");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("机械动力 1.20.1")) ==
+              QStringLiteral("机械动力 1.20.1"),
+          "Z2' 别名只认整串相等，带版本尾的不替换（版本前缀由调用方先拆）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod, QString()).isEmpty(),
+          "Z2' 空查询词原样返回");
+    // 按分类分表：模组别名绝不带到整合包，其它分类也不吃模组别名。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("机械动力"),
+          "Z2' 整合包不套用模组别名（按 kind 分表）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("AE2")) ==
+              QStringLiteral("AE2"),
+          "Z2' 整合包不套用模组缩写别名");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::DataPack,
+                                               QStringLiteral("机械动力")) ==
+              QStringLiteral("机械动力"),
+          "Z2' 数据包等其它分类不套用模组别名");
+    // 整合包自己的别名：BMC4 → better-mc-forge-bmc4（评审在两站实测的精确项目短名）。
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("BMC4")) ==
+              QStringLiteral("better-mc-forge-bmc4"),
+          "Z2' 整合包「BMC4」→ better-mc-forge-bmc4");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Modpack,
+                                               QStringLiteral("bmc4")) ==
+              QStringLiteral("better-mc-forge-bmc4"),
+          "Z2' 整合包缩写大小写不敏感（bmc4 也算）");
+    check(ResourceCatalog::canonicalSearchText(ResourceCatalog::Kind::Mod,
+                                               QStringLiteral("BMC4")) ==
+              QStringLiteral("BMC4"),
+          "Z2' 模组不套用整合包别名（反向也不漏）");
+
     section("Z3. 读真搜索响应（meta/modrinth-search-mod.json）");
 
     QByteArray searchJson;
