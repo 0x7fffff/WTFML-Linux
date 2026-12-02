@@ -137,12 +137,15 @@ bool AgentWorkflowEngine::handles(const QString &internalName) const {
 void AgentWorkflowEngine::cancelPending() { m_pending.clear(); }
 
 AgentToolResult AgentWorkflowEngine::errorResult(Agent::ErrorKind kind,
-                                                 const QString &message) const {
+                                                 const QString &message,
+                                                 const QString &errorCode) const {
     AgentToolResult result;
     result.status = AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
+    // 标准错误码：控制器按码判可重试/封口，报告里的失败分类才不是一律 unknown。
+    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
     return result;
 }
 
@@ -189,7 +192,8 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
     }
     QString problem;
     if (!m_workflow->submitPlan(goal, steps, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        // 计划被本地校验拒收属于参数问题：模型改完可以再交，不该按"到此为止"封口。
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
     }
     Pending pending;
     pending.goal = goal;
@@ -224,7 +228,9 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     }
     QString problem;
     if (!m_workflow->canFinish(&problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        // 完成闸没过：把还缺的东西说清楚，按参数/上下文问题回，别封成不可重试。
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
     // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。

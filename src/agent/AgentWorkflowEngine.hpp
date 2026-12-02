@@ -39,7 +39,8 @@ private:
 
     AgentToolResult handleSubmitPlan(const Agent::ToolCall &call);
     AgentToolResult handleFinish(const Agent::ToolCall &call);
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
 
     AgentWorkflow *m_workflow = nullptr;
     QHash<QString, Pending> m_pending;

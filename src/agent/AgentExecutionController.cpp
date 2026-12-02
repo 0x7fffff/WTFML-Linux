@@ -316,6 +316,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                                      "未知工具：%1。").arg(internal);
         unknown.error.kind = Agent::ErrorKind::ToolError;
         unknown.error.message = unknown.summary;
+        // 工具表里没有这个名字 = 能力不存在：换一条路，别重放同一个。
+        unknown.data = QJsonObject{
+            {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
+            {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}};
         recordOperation(call, unknown);
         return unknown;
     }
@@ -331,6 +335,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                  .arg(skill.name, internal);
             denied.error.kind = Agent::ErrorKind::ToolError;
             denied.error.message = denied.summary;
+            // 模式白名单拒绝：这次模式里走不通，重试同一个没有意义。
+            denied.data = QJsonObject{
+                {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
+                {QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
             recordOperation(call, denied);
             return denied;
         }
@@ -344,7 +352,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     }
 
     const auto fail = [&call, this](const QString &message, const QString &hint,
-                                    bool hard) {
+                                    bool hard, const QString &errorCode = QString()) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
         result.summary = message;
@@ -353,6 +361,15 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         result.data = QJsonObject{{QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
                                   {QStringLiteral("hint"), hint},
                                   {QStringLiteral("hardFailure"), hard}};
+        if (!errorCode.isEmpty()) {
+            result.data.insert(QStringLiteral("errorCode"), errorCode);
+            // 顺手把这张码的自带语义（可重试/要不要补证据）一起铺开：模型不用再猜。
+            const QJsonObject fields = AgentToolError::toJson(AgentToolError::infoFor(
+                AgentToolError::codeFromKey(errorCode)));
+            for (auto it = fields.begin(); it != fields.end(); ++it) {
+                result.data.insert(it.key(), it.value());
+            }
+        }
         if (hard) m_hardFailures.insert(signatureOf(call));
         recordOperation(call, result, hint);
         return result;
@@ -363,10 +380,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         m_planRejects > m_limits.planCorrections) {
         return fail(QCoreApplication::translate(
                         "AgentExecutionController",
-                        "计划已经连续 %1 次没通过本地校验，不再接受重新提交。"
-                        "请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。")
+                        "计划已连续 %1 次未通过本地校验，不再接受重新提交。"
+                        "请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。")
                         .arg(m_planRejects),
-                    QString(), true);
+                    QString(), true, QStringLiteral("invalid_arguments"));
     }
 
     // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
@@ -380,7 +397,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                         QCoreApplication::translate("AgentExecutionController",
                                                     "按这条错误改正参数后重新提交；"
                                                     "不要原样重试。"),
-                        false);
+                        false, QStringLiteral("invalid_arguments"));
         }
     }
 
@@ -403,7 +420,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                 "改为具体值。")
                                 .arg(planIndex + 1)
                                 .arg(resolved.failedReference),
-                            false);
+                            false, QStringLiteral("missing_required_context"));
             }
             routed.arguments = resolved.arguments;
         }
@@ -415,7 +432,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         return fail(QCoreApplication::translate(
                         "AgentExecutionController",
                         "这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。"),
-                    QString(), false);
+                    QString(), false, QStringLiteral("unsupported_operation"));
     }
 
     // 4b. 证据仍有效（R12）：采集类工具 + 现场指纹没变 → 回一条短结果，不重跑。
@@ -468,7 +485,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                                 "确实还需要再查，就用 %1 申请追加并写明理由；"
                                                 "否则请换一条诊断路径。")
                         .arg(budgetToolName()),
-                    false);
+                    false, QStringLiteral("permission_denied"));
     }
 
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
@@ -488,7 +505,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                             QCoreApplication::translate("AgentExecutionController",
                                                         "先 repair.begin 拿 workspaceId，"
                                                         "再把每一步都带上它。"),
-                            false);
+                            false, QStringLiteral("invalid_arguments"));
             }
         }
     }

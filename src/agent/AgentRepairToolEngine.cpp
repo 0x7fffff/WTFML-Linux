@@ -204,13 +204,16 @@ bool AgentRepairToolEngine::handles(const QString &internalName) const {
 }
 
 AgentToolResult AgentRepairToolEngine::errorResult(Agent::ErrorKind kind,
-                                                   const QString &message) const {
+                                                   const QString &message,
+                                                   const QString &errorCode) const {
     AgentToolResult result;
     result.status = kind == Agent::ErrorKind::EgressBlocked ? AgentToolResult::Status::Blocked
                                                             : AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
+    // 标准错误码：`AgentToolError` 按码判可重试与封口，报告里的失败分类才分得开。
+    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
     return result;
 }
 
@@ -272,16 +275,19 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
     }
     QString problem;
     QStringList scopes = parseScopes(call.arguments.value(QStringLiteral("scopes")), &problem);
-    if (scopes.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem);
+    if (scopes.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
     if (m_store.activeForInstance(context.instanceId, nullptr, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("这个实例已有活动事务。"));  // i18n-ignore
+        // 有活动事务就不能再开一个：先收尾当前那个（repair.finish），别硬顶。
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("这个实例已有活动事务。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
     }
     const QString symptomKey =
         call.arguments.value(QStringLiteral("symptomKey")).toString().trimmed();
     if (!symptomKey.isEmpty() && !AgentRepairCase::validSignature(symptomKey)) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QStringLiteral("symptomKey 只允许字母、数字和 _.:+|-，最多 %1 个字符。")  // i18n-ignore
-                               .arg(AgentRepairCase::maxSignatureChars()));
+                               .arg(AgentRepairCase::maxSignatureChars()),
+                           QStringLiteral("invalid_arguments"));
     }
     Pending pending;
     pending.kind = Pending::Kind::Begin;
@@ -426,14 +432,15 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     QString problem;
     if (!m_store.load(call.arguments.value(QStringLiteral("transactionId")).toString(), &record,
                       &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     if (!record.active()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务已经结束，不能重新验证。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务已经结束，不能重新验证。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
     }
     AgentTestLaunchOptions options;
     if (!AgentTestLaunchToolEngine::parseOptions(call.arguments, &options, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
     }
     m_store.updateState(record.id, QStringLiteral("verifying"), QString(), nullptr);
     m_active = true;
@@ -557,17 +564,20 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
     QString problem;
     if (!m_store.load(call.arguments.value(QStringLiteral("transactionId")).toString(), &record,
                       &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     if (!record.active()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务已经结束。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务已经结束。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
     }
     const QString action = call.arguments.value(QStringLiteral("action")).toString();
     if (action == QStringLiteral("commit")) {
         const bool verified = record.verification.value(QStringLiteral("ok")).toBool();
         if (!verified) {
+            // 没验证过的事务不能提交：先 repair.verify，别靠"应该没事"。
             return errorResult(Agent::ErrorKind::ToolError,
-                               QStringLiteral("事务还没有通过的验证；不能提交。"));  // i18n-ignore
+                               QStringLiteral("事务还没有通过的验证；不能提交。"),  // i18n-ignore
+                               QStringLiteral("transaction_conflict"));
         }
         Pending pending;
         pending.kind = Pending::Kind::FinishCommit;
@@ -581,7 +591,9 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
         return approvalRequired(pending);
     }
     if (action != QStringLiteral("rollback")) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("action 只支持 commit/rollback。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QStringLiteral("action 只支持 commit/rollback。"),  // i18n-ignore
+                           QStringLiteral("invalid_arguments"));
     }
 
     m_active = true;

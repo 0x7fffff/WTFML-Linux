@@ -443,6 +443,10 @@ void runAgentLauncherToolsTests() {
               result.summary);
         check(result.data.value(QStringLiteral("totalMatches")).toInt() == 1,
               "启动器工具：logs.search 命中 1 处");
+        check(result.data.value(QStringLiteral("resolvedSource")).toString() ==
+                  QStringLiteral("instance"),
+              "启动器工具：logs.search 返回 resolvedSource（续读要原样传回 source）",
+              result.data.value(QStringLiteral("resolvedSource")).toString());
         const QJsonArray searchMatches = result.data.value(QStringLiteral("matches")).toArray();
         check(searchMatches.size() == 1 &&
                   searchMatches.first().toObject().value(QStringLiteral("line")).toInt() == 4,
@@ -462,6 +466,18 @@ void runAgentLauncherToolsTests() {
                                                   {QStringLiteral("source"), QStringLiteral("nope")}}));
         check(result.status == AgentToolResult::Status::Error,
               "启动器工具：logs.search 的 source 只认枚举值");
+        check(result.summary.contains(QStringLiteral("auto")) &&
+                  result.summary.contains(QStringLiteral("launcher")),
+              "启动器工具：source 枚举报错列出可选键", result.summary);
+        // 别把日志来源标签当键传回来：硬造一个合法枚举但实例没有的来源，报错要说可用哪些键。
+        result = tools.invoke(callFor(QStringLiteral("logs.search"),
+                                      QJsonObject{{QStringLiteral("query"), QStringLiteral("x")},
+                                                  {QStringLiteral("source"), QStringLiteral("launcher")}}));
+        check(result.status == AgentToolResult::Status::Error &&
+                  result.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  result.summary.contains(QStringLiteral("instance")),
+              "启动器工具：没有的日志来源报 not_found 并列出可用键", result.summary);
 
         // 严格模式下日志读取要逐次确认，拒绝后不给内容。
         tools.setStrictEgress(true);

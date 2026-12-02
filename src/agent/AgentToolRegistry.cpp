@@ -54,6 +54,15 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (problem != nullptr) *problem = QStringLiteral("%1 exceeds maximum.").arg(path);
             return false;
         }
+        const bool hasMinimum = schema.contains(QStringLiteral("minimum"));
+        if (hasMinimum && value.toDouble() < schema.value(QStringLiteral("minimum")).toDouble()) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("%1 is below minimum %2.")
+                               .arg(path)
+                               .arg(schema.value(QStringLiteral("minimum")).toDouble(), 0, 'g', 12);
+            }
+            return false;
+        }
     } else if (type == QStringLiteral("array")) {
         if (!value.isArray()) {
             if (problem != nullptr) *problem = QStringLiteral("%1 must be an array.").arg(path);
@@ -110,8 +119,11 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
             if (!properties.contains(it.key())) {
                 if (!allowAdditional) {
                     if (problem != nullptr) {
-                        *problem = QStringLiteral("%1 contains unknown field %2 (this tool does not accept it).")
-                                       .arg(path, it.key());
+                        // 列出这个对象收哪些字段：只说"不认这个"模型只能猜，来回撞同一面墙。
+                        QStringList allowed = properties.keys();
+                        allowed.sort();
+                        *problem = QStringLiteral("%1 contains unknown field %2 (this tool does not accept it). Allowed fields: %3.")
+                                       .arg(path, it.key(), allowed.join(QStringLiteral(", ")));
                     }
                     return false;
                 }
@@ -159,20 +171,27 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
     QList<AgentToolSpec> list;
     list.append(AgentToolSpec{
         QStringLiteral("fs.list"), QCoreApplication::translate("AgentToolRegistry", "查看目录概况"),
-        QStringLiteral("只返回锁定实例内的目录元数据（数量/大小），不返回文件名。"),  // i18n-ignore
+        QStringLiteral("只返回锁定实例内的目录元数据（数量/大小），不返回文件名。"  // i18n-ignore
+                       "path 是实例内相对路径（斜杠分隔，不带盘符）：省略或 \".\" 表示实例根目录。"  // i18n-ignore
+                       "目录不存在会回 not_found。"),  // i18n-ignore
         AgentRisk::ReadOnly,
-        objectSchema({QStringLiteral("path")},
+        objectSchema({},
                      {{QStringLiteral("path"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 1024}}}})});
+                                   {QStringLiteral("maxLength"), 1024},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Relative path inside the instance; omit or \".\" for the instance root.")}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.listNames"), QCoreApplication::translate("AgentToolRegistry", "查看完整文件名"),
-        QStringLiteral("返回目录内完整文件名；每次都需要用户确认，截断到 2000 项。"),  // i18n-ignore
+        QStringLiteral("返回目录内完整文件名；每次都需要用户确认，截断到 2000 项。"  // i18n-ignore
+                       "path 省略或 \".\" 表示实例根目录。"),  // i18n-ignore
         AgentRisk::ReadOnly,
-        objectSchema({QStringLiteral("path")},
+        objectSchema({},
                      {{QStringLiteral("path"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 1024}}},
+                                   {QStringLiteral("maxLength"), 1024},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Relative path inside the instance; omit or \".\" for the instance root.")}}},
                       {QStringLiteral("limit"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                    {QStringLiteral("maximum"), 2000}}}})});
