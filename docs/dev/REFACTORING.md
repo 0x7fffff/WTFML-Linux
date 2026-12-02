@@ -63,6 +63,7 @@
 
 - `src/manage/VersionManager*`：核心 `VersionManager.cpp`（2360，版本清单 / 版本 json / 下载编排 / 批次收尾 / 实例元数据）、`…LoaderInstall.cpp`（2146）、`…Modpack.cpp`（758）、`…Export.cpp`（1051）、`…Internals.hpp`（311，原匿名命名空间里的助手）。类不动，批次收尾岔口 `onAllDownloadsFinished()` 留在核心。
 - `src/download/DownloadManager*`：`DownloadManager.cpp`（2680，一条回复怎么流动）、`…Mirror.cpp`（190，去哪个源）、`…Throttle.cpp`（191，限速）、`…Segmented.cpp`（210，分段作业）、`…Metadata.cpp`（218，清单 → 作业计划，不碰网络）、`…LocalReuse.cpp`（271，本地复用与预检队列）、`…Recovery.cpp`（115）。
+- `src/agent/AgentLauncherTools*`（2026-12-02）：主文件 `AgentLauncherTools.cpp`（466，规格 / 审批 / `invoke()` 分发 / 通用结果）、`…Diagnostics.cpp`（660，启动/崩溃诊断与日志）、`…Queries.cpp`（270，实例只读查询）、`…Loader.cpp`（421，加载器安装/切换/回滚）、`…Writes.cpp`（564，设置/模组/备份写与审批执行）、`…Internals.hpp`（73，原匿名命名空间里的常量、证据与 egress 辅助）。
 - `src/agent/AgentModToolEngine*`：主文件 `AgentModToolEngine.cpp`（792，工具规格 / `invoke()` 分发 / 审批 / 交付 / `cancelPending`）、`…Scan.cpp`（664，扫描、兼容分析、依赖图、问题分页）、`…Install.cpp`（305，下载校验与核心修复）、`…Bisect.cpp`（364，二分现场）、`…Version.cpp`（571，版本列表与兼容集求解）、`…Internals.hpp`（51，原匿名命名空间里的常量与 `sha1OfFile()`）。`invoke()` 里 `mods.dependencyGraph`、`mods.listIssues`、`instance.repairCore` 三段移成私有成员函数，逻辑原样。
 - `src/launcher/LaunchScriptExport.hpp`：导出 .bat 的引号规则与拼装（纯头文件，值进、文本出）。
 - 测试：`tests/mw_check/modules/Support.hpp` 按"状态归谁"拆成三层（`SupportCore.hpp`、`SupportFakes.hpp`、`Support.hpp`）；`UiContentPagesChecks.cpp` 的 18 段拆进各自模块，详见 [TESTING.md](TESTING.md)「夹具生命周期」。
@@ -184,6 +185,7 @@
 | 11-04 | 内存档位判据 | `GlobalJavaSettings::save()` | 见"约定与坑" |
 | 12-01 | 无界面资源安装（搜索 / 按实例挑版本 / 前置 / 下载 / 记录） | `controllers/ResourceInstallHeadless.cpp` | 界面那一趟要问落点、前置、加载器，D2 的 `resources.install` 没有人可问；判据仍借 `ModDependencies`，界面行为不变 |
 | 12-02 | `AgentModToolEngine.cpp` 2581 行 | 主文件 + `…Scan / …Install / …Bisect / …Version.cpp` + `…Internals.hpp` | 扫描缓存、安装流水线、二分现场、版本求解各一摊；`invoke()` 的三段内联分支移成私有成员函数，审批与交付留在主文件 |
+| 12-02 | `AgentLauncherTools.cpp` 2321 行 | 主文件 + `…Diagnostics / …Queries / …Loader / …Writes.cpp` + `…Internals.hpp` | 诊断读盘、实例只读查询、加载器、写工具各一摊；`invoke()` 只留分发 |
 
 ## 附录 B：同期顺带修的缺陷与小决策
 
