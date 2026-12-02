@@ -2425,6 +2425,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>工具调用已中断。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>本会话的工具调用已达上限（%1 次）。需要继续排查时开一个新会话。</source>
             <translation type="unfinished"></translation>
         </message>

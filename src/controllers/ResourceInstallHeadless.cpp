@@ -1,0 +1,764 @@
+/**
+ * @file ResourceInstallHeadless.cpp
+ * @brief `ResourceInstallController` 的无界面安装入口（#209 D1）。
+ *
+ * 界面那一趟要问落点、缺的前置要不要一起下、加载器对不上还装不装。这一条没有一处询问：
+ * 落点就是调用方点名的实例，前置一律按目标实例解析。顺序是搜索（只在没给项目号时）→
+ * 问主版本 → 按实例的游戏版本与加载器挑一版 → 问缺的必装前置 → 一起塞进共享下载器队列。
+ * 每一发都带自己的消费方名字：`ResourceStore` 按钥匙去重，和界面那一趟撞上会让先发的
+ * 那一发永远等不到回信。
+ *
+ * 下载清单在**真正轮到这一单开始下载时**才定稿：那时才把“盘上已经有的同名文件”剔出去，
+ * 也才记下“这一趟新增了哪些文件”。排队期间别人放进去的同名文件不算我们新增的，取消或失败时
+ * 也不会被删。下载完按盘上的实际字节重算大小和 SHA-1；失败或校验不过时删掉本次新增的文件，
+ * 不留部分安装。记录在 `<数据目录>/cache/resource-install-records/<id>.json`，id 跟着结果交回去。
+ *
+ * 限制：检查点续装能在重启后把这单下完，但内存里的任务已经不在，那些文件不会进记录，
+ * 因而不能用安装记录撤销。
+ */
+
+#include "controllers/ResourceInstallController.hpp"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QUuid>
+#include <algorithm>
+
+#include "MainWindow.hpp"
+#include "controllers/ActivityCenterController.hpp"
+#include "controllers/DownloadQueueController.hpp"
+#include "controllers/DownloadTaskLedgerController.hpp"
+#include "download/ResourceStore.hpp"
+#include "manage/InstanceFiles.hpp"
+#include "tasks/TaskManager.hpp"
+#include "util/AppPaths.hpp"
+
+namespace {
+
+QString foldedPath(const QString &path) {
+    return QDir::cleanPath(path).toCaseFolded();
+}
+
+bool pathOccupied(const QString &path) {
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink() || info.isJunction();
+}
+
+/// 落盘之后重算一遍：记录里的大小 / SHA-1 是**盘上这一份**的，不是接口报的那一串。
+/// 读失败、读到的字节数和文件大小不一致都算失败 —— 半个文件算出来的 SHA-1 不能进记录。
+bool hashInstalledFile(const QString &path, qint64 *size, QString *sha1) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const qint64 expectedSize = file.size();
+    if (expectedSize < 0) return false;
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    qint64 total = 0;
+    while (true) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty()) break;
+        hash.addData(chunk);
+        total += chunk.size();
+    }
+    if (file.error() != QFileDevice::NoError || total != expectedSize) return false;
+    if (size != nullptr) *size = total;
+    if (sha1 != nullptr) *sha1 = QString::fromLatin1(hash.result().toHex());
+    return true;
+}
+
+QString newInstallId() {
+    return QStringLiteral("install-") +
+           QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss")) +
+           QLatin1Char('-') + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+}
+
+/// `installRecordPath()` 只接 `newInstallId()` 生成的那一种格式；D2 撤销时 id 来自模型参数，
+/// 不能让 `../../x` 这种串拼进 cache 目录。
+bool isInstallId(const QString &installId) {
+    static const QRegularExpression pattern(
+        QStringLiteral("\\Ainstall-\\d{8}-\\d{6}-[0-9a-f]{8}\\z"));
+    return pattern.match(installId).hasMatch();
+}
+
+/// 盘上这个文件是不是这一版要下的那一份（续跑时用来判断哪些已经下完）。
+bool downloadedFileMatches(const QString &path, const VersionManager::ResourceFile &file) {
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isFile()) return false;
+    if (file.size > 0 && info.size() != file.size) return false;
+    if (file.sha1.isEmpty()) return true;
+    qint64 size = 0;
+    QString sha1;
+    if (!hashInstalledFile(path, &size, &sha1)) return false;
+    return size == info.size() && sha1.compare(file.sha1, Qt::CaseInsensitive) == 0;
+}
+
+ResourceInstallController::HeadlessInstallResult headlessFailure(
+    const QString &code, const QString &message, const QString &projectId = {},
+    const QString &title = {}) {
+    ResourceInstallController::HeadlessInstallResult result;
+    result.errorCode = code;
+    result.error = message;
+    result.projectId = projectId;
+    result.title = title;
+    return result;
+}
+
+}  // namespace
+
+bool ResourceInstallController::writeHeadlessRecord(
+    const HeadlessJob &job, const QList<HeadlessInstalledFile> &files, bool ok,
+    const QString &error, QString *problem) {
+    if (problem != nullptr) problem->clear();
+    QDir().mkpath(AppPaths::resourceInstallRecordsDir());
+    QJsonArray rows;
+    for (const auto &file : files) {
+        rows.append(QJsonObject{{QStringLiteral("path"), file.path},
+                                {QStringLiteral("size"), static_cast<double>(file.size)},
+                                {QStringLiteral("sha1"), file.sha1}});
+    }
+    QJsonObject record{
+        {QStringLiteral("schema"), 1},
+        {QStringLiteral("id"), job.installId},
+        {QStringLiteral("createdAt"),
+         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("instanceId"), job.request.instanceId},
+        {QStringLiteral("kind"), ResourceCatalog::kindKey(job.request.kind)},
+        {QStringLiteral("source"), ResourceCatalog::sourceKey(job.request.source)},
+        {QStringLiteral("projectId"), job.projectId},
+        {QStringLiteral("versionId"), job.version.id},
+        {QStringLiteral("versionNumber"), job.version.versionNumber},
+        {QStringLiteral("title"), job.title},
+        {QStringLiteral("ok"), ok},
+        {QStringLiteral("files"), rows},
+    };
+    if (!error.isEmpty()) record.insert(QStringLiteral("error"), error);
+
+    QSaveFile file(ResourceInstallController::installRecordPath(job.installId));
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (problem != nullptr) *problem = file.errorString();
+        return false;
+    }
+    file.write(QJsonDocument(record).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        if (problem != nullptr) *problem = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+ResourceInstallController::HeadlessJob *ResourceInstallController::headlessJob(quint64 id) {
+    const auto it = m_headlessJobs.find(id);
+    return it == m_headlessJobs.end() ? nullptr : &it.value();
+}
+
+QString ResourceInstallController::installRecordPath(const QString &installId) {
+    if (!isInstallId(installId)) return QString();
+    return QDir(AppPaths::resourceInstallRecordsDir())
+        .filePath(installId + QStringLiteral(".json"));
+}
+
+bool ResourceInstallController::installHeadless(HeadlessInstallRequest request,
+                                                HeadlessCompletion done, QString *problem) {
+    if (problem != nullptr) problem->clear();
+    const auto reject = [problem](const QString &why) {
+        if (problem != nullptr) *problem = why;
+        return false;
+    };
+    if (!done) {
+        return reject(MainWindow::tr("缺少安装结果回调。"));
+    }
+    request.instanceId = request.instanceId.trimmed();
+    request.projectId = request.projectId.trimmed();
+    request.query = request.query.trimmed();
+    request.versionId = request.versionId.trimmed();
+    request.title = request.title.trimmed();
+    if (request.instanceId.isEmpty()) {
+        return reject(MainWindow::tr("未指定目标实例。"));
+    }
+    if (request.kind == ResourceCatalog::Kind::Modpack ||
+        ResourceCatalog::folderForKind(request.kind).isEmpty()) {
+        return reject(MainWindow::tr("整合包请通过整合包安装。"));
+    }
+    if (request.projectId.isEmpty() && request.query.isEmpty()) {
+        return reject(MainWindow::tr("请提供项目号或搜索词。"));
+    }
+    // 调用方是智能体工具，实例 id 是**外部输入**：`AppPaths::versionDir()` 直接拼字符串，
+    // `..\..\某目录` 只要存在就能通过，文件会写到游戏目录外。先按路径段判据挡一道。
+    const QString instanceProblem = InstanceFiles::validatePathSegment(request.instanceId);
+    if (!instanceProblem.isEmpty() ||
+        !QDir(AppPaths::versionDir(request.instanceId)).exists()) {
+        return reject(MainWindow::tr("当前游戏目录中没有实例「%1」。").arg(request.instanceId));
+    }
+    if (m_owner.m_resourceStore == nullptr || m_owner.m_versionManager == nullptr ||
+        m_owner.m_downloadQueue == nullptr) {
+        return reject(MainWindow::tr("资源安装组件未就绪。"));
+    }
+    HeadlessJob job;
+    job.id = m_nextHeadlessId++;
+    job.request = request;
+    job.done = std::move(done);
+    job.consumer = QStringLiteral("headless-") + QString::number(job.id);
+    job.projectId = request.projectId;
+    job.title = request.title;
+    job.gameRoot = AppPaths::minecraftDir();
+    job.dependencyTarget = m_owner.dependencyTargetFor(request.instanceId, request.source);
+    job.dependencyTarget.requestConsumer = job.consumer;
+    job.gameVersion = job.dependencyTarget.gameVersion;
+    // 资源包 / 光影 / 数据包那一版的 `loaders` 写的是 `minecraft` / `iris` / `datapack`，
+    // 和实例的模组加载器不是一套；拿实例加载器去筛只会一条都不剩。
+    job.loader = ModDependencies::kindUsesLoader(request.kind) ? job.dependencyTarget.loader
+                                                               : QString();
+    const quint64 id = job.id;
+    if (job.projectId.isEmpty()) {
+        job.stage = HeadlessJob::Stage::Search;
+        job.searchKey = ResourceCatalog::searchRequestKey(request.kind, request.source) +
+                        QLatin1Char('|') + job.consumer;
+        const QString query = job.request.query;
+        const QString gameVersion = job.gameVersion;
+        const QString loader = job.loader;
+        const ResourceCatalog::Kind kind = job.request.kind;
+        const ResourceCatalog::Source source = job.request.source;
+        const QString searchKey = job.searchKey;
+        m_headlessJobs.insert(id, std::move(job));
+        m_owner.m_resourceStore->search(searchKey, kind, source, query, gameVersion, loader);
+        return true;
+    }
+    m_headlessJobs.insert(id, std::move(job));
+    requestHeadlessVersions(id);
+    return true;
+}
+
+void ResourceInstallController::onHeadlessSearchFinished(
+    const QString &requestKey, const ResourceCatalog::SearchResult &result) {
+    for (auto it = m_headlessJobs.begin(); it != m_headlessJobs.end(); ++it) {
+        if (it->stage != HeadlessJob::Stage::Search || it->searchKey != requestKey) continue;
+        const quint64 id = it->id;
+        if (!result.ok || !result.problem.isEmpty()) {
+            concludeHeadless(
+                id, headlessFailure(QStringLiteral("network_error"),
+                                    result.problem.isEmpty()
+                                        ? MainWindow::tr("资源搜索失败。")
+                                        : result.problem));
+            return;
+        }
+        if (result.hits.isEmpty()) {
+            concludeHeadless(id,
+                             headlessFailure(QStringLiteral("search_no_result"),
+                                             MainWindow::tr("未找到「%1」。")
+                                                 .arg(it->request.query)));
+            return;
+        }
+        const ResourceCatalog::Hit hit = result.hits.first();
+        if (it->title.isEmpty()) it->title = hit.title;
+        it->projectId = hit.projectId;
+        requestHeadlessVersions(id);
+        return;
+    }
+}
+
+void ResourceInstallController::requestHeadlessVersions(quint64 id) {
+    auto *job = headlessJob(id);
+    if (job == nullptr) return;
+    job->stage = HeadlessJob::Stage::Versions;
+    job->mainKey = ModDependencies::versionsKeyFor(
+        job->consumer, job->projectId, job->gameVersion, job->loader, job->request.source);
+    m_owner.m_resourceStore->fetchVersions(job->mainKey, job->projectId, job->request.source,
+                                           job->gameVersion, job->loader);
+}
+
+void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
+    auto *job = headlessJob(id);
+    if (job == nullptr) return;
+    const bool checksDependencies =
+        job->request.installDependencies &&
+        (job->request.kind == ResourceCatalog::Kind::Mod ||
+         job->request.kind == ResourceCatalog::Kind::Shader);
+    // 光影的豁免和界面那一趟同一条：OptiFine / 已经装了 iris 的实例再去装一份用不上的前置。
+    if (!checksDependencies ||
+        (job->request.kind == ResourceCatalog::Kind::Shader &&
+         m_owner.instanceShaderUsable(job->request.instanceId))) {
+        startHeadlessDownload(id, {});
+        return;
+    }
+    // 只有 version_id、没有 project_id 的必装前置：界面会列成「未能确认已安装版本，暂不下载」，
+    // 无界面不能静默绕过。整次失败，把这几条写进 unresolved。
+    QStringList unidentified;
+    QSet<QString> unidentifiedVersions;
+    for (const ResourceCatalog::Dependency &dependency : job->version.dependencies) {
+        if (!dependency.required() || !dependency.projectId.isEmpty()) continue;
+        if (unidentifiedVersions.contains(dependency.versionId)) continue;
+        unidentifiedVersions.insert(dependency.versionId);
+        unidentified.append(
+            MainWindow::tr("%1：未能确认已安装版本，暂不下载。")
+                .arg(dependency.versionId.isEmpty() ? MainWindow::tr("未提供项目号")
+                                                    : dependency.versionId));
+    }
+    if (!unidentified.isEmpty()) {
+        HeadlessInstallResult failure =
+            headlessFailure(QStringLiteral("dependency_unresolved"),
+                            unidentified.join(QLatin1Char('\n')));
+        failure.unresolved = unidentified;
+        concludeHeadless(id, failure);
+        return;
+    }
+    bool installedKnown = false;
+    const QSet<QString> installed =
+        m_owner.installedModKeys(job->request.instanceId, &installedKnown);
+    // 界面在认不全这个实例的 mods 时默认不下载（弹框里那句「尚未核对实例中已安装的依赖」）。
+    // 无界面没有第二个人能回答，只能如实失败，不能可能装出两份前置。
+    if (!installedKnown) {
+        concludeHeadless(id, headlessFailure(QStringLiteral("dependency_unverified"),
+                                             MainWindow::tr("无法确认实例中已安装的模组，未开始安装。")));
+        return;
+    }
+    job->missing =
+        ModDependencies::missingRequiredDependencies(job->version, installed, job->dependencyTarget);
+    if (job->missing.isEmpty()) {
+        startHeadlessDownload(id, {});
+        return;
+    }
+    job->stage = HeadlessJob::Stage::Dependencies;
+    job->answers.clear();
+    job->pendingDependencyKeys.clear();
+    QList<ModDependencies::Lookup> lookups;
+    for (const ModDependencies::Lookup &lookup : job->missing) {
+        if (job->pendingDependencyKeys.contains(lookup.requestKey)) continue;
+        job->pendingDependencyKeys.insert(lookup.requestKey);
+        lookups.append(lookup);
+    }
+    const auto source = job->request.source;
+    const auto gameVersion = job->dependencyTarget.gameVersion;
+    const auto loader = job->dependencyTarget.loader;
+    for (const ModDependencies::Lookup &lookup : lookups) {
+        m_owner.m_resourceStore->fetchVersions(lookup.requestKey, lookup.dependency.projectId, source,
+                                               gameVersion, loader);
+    }
+}
+
+bool ResourceInstallController::onHeadlessVersionsFinished(
+    const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions,
+    const QString &problem) {
+    for (auto it = m_headlessJobs.begin(); it != m_headlessJobs.end(); ++it) {
+        auto &job = it.value();
+        if (job.stage == HeadlessJob::Stage::Versions && job.mainKey == requestKey) {
+            const quint64 id = job.id;
+            if (!problem.isEmpty()) {
+                concludeHeadless(id, headlessFailure(QStringLiteral("network_error"), problem));
+                return true;
+            }
+            ModDependencies::Target mainTarget = job.dependencyTarget;
+            if (!ModDependencies::kindUsesLoader(job.request.kind)) mainTarget.loader.clear();
+            const auto compatible = ModDependencies::compatibleVersions(versions, mainTarget);
+            ResourceCatalog::VersionEntry picked;
+            QString why;
+            if (!ModDependencies::pickVersion(compatible, job.request.versionId, &picked, &why)) {
+                concludeHeadless(id, headlessFailure(QStringLiteral("no_compatible_version"), why));
+                return true;
+            }
+            job.version = picked;
+            if (job.title.isEmpty()) {
+                job.title = picked.name.isEmpty() ? job.projectId : picked.name;
+            }
+            startHeadlessDependencyCheck(id);
+            return true;
+        }
+        if (job.stage == HeadlessJob::Stage::Dependencies &&
+            job.pendingDependencyKeys.contains(requestKey)) {
+            const quint64 id = job.id;
+            job.pendingDependencyKeys.remove(requestKey);
+            // 失败时不往 answers 里放空表：`buildPlan` 把"没问到"和"它没有版本"分开说。
+            if (problem.isEmpty()) {
+                job.answers.insert(
+                    requestKey,
+                    ModDependencies::compatibleVersions(versions, job.dependencyTarget));
+            }
+            if (!job.pendingDependencyKeys.isEmpty()) return true;
+            const ModDependencies::Plan plan =
+                ModDependencies::buildPlan(job.missing, job.answers, {});
+            if (!plan.unresolved.isEmpty() || plan.downloads.size() != job.missing.size()) {
+                HeadlessInstallResult failure = headlessFailure(
+                    QStringLiteral("dependency_unresolved"), plan.unresolved.join(QLatin1Char('\n')));
+                failure.unresolved = plan.unresolved;
+                if (failure.error.isEmpty()) {
+                    failure.error = MainWindow::tr("有必装前置没能解析出可下载的版本。");
+                }
+                concludeHeadless(id, failure);
+                return true;
+            }
+            startHeadlessDownload(id, plan.downloads);
+            return true;
+        }
+    }
+    return false;
+}
+
+void ResourceInstallController::startHeadlessDownload(
+    quint64 id, const QList<ModDependencies::Resolved> &extras) {
+    auto *job = headlessJob(id);
+    if (job == nullptr) return;
+    const auto fail = [this, id](const QString &why) {
+        concludeHeadless(id, headlessFailure(QStringLiteral("invalid_file"), why));
+    };
+
+    const ResourceCatalog::FileEntry *mainFile = job->version.primaryFile();
+    if (mainFile == nullptr || mainFile->url.isEmpty()) {
+        const QString why = mainFile == nullptr
+                                ? MainWindow::tr("此版本无可下载的文件。")
+                                : (mainFile->unavailableNote.isEmpty()
+                                       ? MainWindow::tr("此版本无可下载的文件。")
+                                       : mainFile->unavailableNote);
+        fail(why);
+        return;
+    }
+    const QString instanceDir = AppPaths::versionDir(job->request.instanceId);
+    job->targetDir = QDir(instanceDir).filePath(ResourceCatalog::folderForKind(job->request.kind));
+    const QString dependencyDir =
+        extras.isEmpty() ? QString() : QDir(instanceDir).filePath(QStringLiteral("mods"));
+
+    QList<VersionManager::ResourceFile> files;
+    QSet<QString> seenPaths;
+    const auto append = [&](const QString &dir, const QString &url, const QString &filename,
+                            const QString &sha1, qint64 size) {
+        const QString fileNameProblem = InstanceFiles::validateFileName(filename);
+        if (!fileNameProblem.isEmpty()) {
+            fail(MainWindow::tr("版本文件名无效，已取消下载（%1）：%2").arg(filename, fileNameProblem));
+            return false;
+        }
+        const QString path = QDir(dir).filePath(filename);
+        const QString key = foldedPath(path);
+        if (seenPaths.contains(key)) return true;
+        seenPaths.insert(key);
+        VersionManager::ResourceFile file;
+        file.url = url;
+        file.filename = filename;
+        file.sha1 = sha1;
+        file.size = size;
+        if (!dir.isEmpty() && dir != job->targetDir) file.dir = dir;
+        files.append(file);
+        return true;
+    };
+
+    if (!append(job->targetDir, mainFile->url, mainFile->filename, mainFile->sha1,
+                mainFile->size)) {
+        return;
+    }
+    for (const ModDependencies::Resolved &extra : extras) {
+        if (extra.file.url.isEmpty() || extra.file.filename.isEmpty()) continue;
+        if (!append(dependencyDir.isEmpty() ? job->targetDir : dependencyDir, extra.file.url,
+                    extra.file.filename, extra.file.sha1, extra.file.size)) {
+            return;
+        }
+    }
+    if (files.isEmpty()) {
+        fail(MainWindow::tr("此版本无可下载的文件。"));
+        return;
+    }
+
+    QString label = QStringLiteral("%1 %2").arg(job->title.isEmpty() ? job->projectId : job->title,
+                                                job->version.versionNumber);
+    if (!extras.isEmpty()) {
+        label += MainWindow::tr("（含 %1 个前置）").arg(extras.size());
+    }
+    job->files = files;
+    job->label = label;
+    // 状态在 `startHeadlessQueuedDownload()` 真正轮到这一单时才切到 Downloading，
+    // 入队期间被同 label 的其它终态信号撞上时不能误认领。
+    job->stage = HeadlessJob::Stage::Queued;
+
+    DownloadQueueController::Job queued;
+    queued.kind = Tasks::TaskKind::Download;
+    queued.title = label;
+    queued.target = job->request.instanceId;
+    queued.reservedLabel = label;
+    const QPointer<ResourceInstallController> guard(this);
+    queued.start = [guard, id](Tasks::TaskId task) {
+        if (guard) guard->startHeadlessQueuedDownload(id, task);
+    };
+    queued.dropped = [guard, id] {
+        if (!guard) return;
+        auto *pending = guard->headlessJob(id);
+        if (pending == nullptr) return;
+        HeadlessInstallResult result;
+        result.cancelled = true;
+        result.errorCode = QStringLiteral("cancelled");
+        result.error = MainWindow::tr("安装已取消。");
+        guard->concludeHeadless(id, result);
+    };
+    QString queueProblem;
+    const Tasks::TaskId task =
+        m_owner.m_downloadQueue->enqueue(std::move(queued), &queueProblem, nullptr);
+    if (task == Tasks::invalidTaskId()) {
+        concludeHeadless(id, headlessFailure(
+                                QStringLiteral("queue_rejected"),
+                                queueProblem.isEmpty() ? MainWindow::tr("无法加入任务队列。")
+                                                       : queueProblem));
+        return;
+    }
+    auto *started = headlessJob(id);
+    if (started != nullptr) started->task = task;
+}
+
+void ResourceInstallController::startHeadlessQueuedDownload(quint64 id, Tasks::TaskId task) {
+    auto *job = headlessJob(id);
+    if (job == nullptr) {
+        m_owner.finishTask(task, false, MainWindow::tr("安装已取消。"));
+        return;
+    }
+    job->task = task;
+    QString problem;
+    if (!QDir(AppPaths::versionDir(job->request.instanceId)).exists()) {
+        problem = MainWindow::tr("目标实例已移除，未开始下载。");
+    } else if (QDir(AppPaths::minecraftDir()) != QDir(job->gameRoot)) {
+        problem = MainWindow::tr("游戏目录已切换，未开始下载。");
+    }
+    if (!problem.isEmpty()) {
+        m_owner.finishTask(task, false, problem);
+        concludeHeadless(id, headlessFailure(QStringLiteral("instance_unavailable"), problem));
+        return;
+    }
+    QDir().mkpath(job->targetDir);
+    if (!job->prepared) {
+        job->prepared = true;
+        job->installId = newInstallId();
+        job->newFilePaths.clear();
+        job->skippedFiles.clear();
+        job->occupiedAtYield.clear();
+        QList<VersionManager::ResourceFile> download;
+        for (const VersionManager::ResourceFile &file : job->files) {
+            const QString dir = file.dir.isEmpty() ? job->targetDir : file.dir;
+            const QString path = QDir(dir).filePath(file.filename);
+            if (pathOccupied(path)) {
+                job->skippedFiles.append(path);
+                continue;
+            }
+            job->newFilePaths.append(path);
+            download.append(file);
+        }
+        job->files = download;
+    } else {
+        // 续跑：按让位时记录的盘面快照 `occupiedAtYield` 区分归属。
+        // 让位时还不在、续跑时已被占用的路径，是让位期间别的单子装的或用户放进去的，
+        // 从 `newFilePaths` 移到 `skippedFiles`，不下、不删、不进本单记录；
+        // 让位时就已落盘的才算本单文件，校验通过就跳过，被改过或半截的删掉重下。
+        QList<VersionManager::ResourceFile> remaining;
+        for (const VersionManager::ResourceFile &file : job->files) {
+            const QString dir = file.dir.isEmpty() ? job->targetDir : file.dir;
+            const QString path = QDir(dir).filePath(file.filename);
+            if (!pathOccupied(path)) {
+                remaining.append(file);
+                continue;
+            }
+            const QString key = foldedPath(path);
+            if (!job->occupiedAtYield.contains(key)) {
+                job->newFilePaths.removeIf(
+                    [&key](const QString &candidate) { return foldedPath(candidate) == key; });
+                job->skippedFiles.append(path);
+                continue;
+            }
+            if (downloadedFileMatches(path, file)) continue;
+            QFile::remove(path);
+            remaining.append(file);
+        }
+        job->files = remaining;
+    }
+
+    const auto concludeNoDownload = [this, id] {
+        auto *pending = headlessJob(id);
+        if (pending == nullptr) return;
+        const Tasks::TaskId pendingTask = pending->task;
+        QList<HeadlessInstalledFile> installed;
+        bool hashProblem = false;
+        for (const QString &path : pending->newFilePaths) {
+            const QFileInfo info(path);
+            HeadlessInstalledFile row;
+            row.path = path;
+            if (!info.exists() || !info.isFile() ||
+                !hashInstalledFile(path, &row.size, &row.sha1)) {
+                hashProblem = true;
+                continue;
+            }
+            installed.append(row);
+        }
+        HeadlessInstallResult result;
+        result.projectId = pending->projectId;
+        result.versionId = pending->version.id;
+        result.versionNumber = pending->version.versionNumber;
+        result.title = pending->title;
+        result.skippedFiles = pending->skippedFiles;
+        if (hashProblem) {
+            for (const QString &path : pending->newFilePaths) {
+                if (pathOccupied(path)) QFile::remove(path);
+            }
+            result.errorCode = QStringLiteral("hash_failed");
+            result.error = MainWindow::tr("无法校验已下载的文件，已撤销本次安装。");
+            m_owner.finishTask(pendingTask, false, result.error);
+            concludeHeadless(id, result);
+            return;
+        }
+        result.ok = true;
+        result.files = installed;
+        QString recordProblem;
+        if (writeHeadlessRecord(*pending, installed, true, {}, &recordProblem)) {
+            result.installId = pending->installId;
+        } else {
+            result.recordProblem = recordProblem;
+        }
+        m_owner.finishTask(pendingTask, true, QString());
+        concludeHeadless(id, result);
+        onDependencyDownloadFinished();
+    };
+    if (job->files.isEmpty()) {
+        concludeNoDownload();
+        return;
+    }
+
+    job->stage = HeadlessJob::Stage::Downloading;
+    const QString label = job->label;
+    const QString instanceId = job->request.instanceId;
+    const QString targetDir = job->targetDir;
+    const QList<VersionManager::ResourceFile> files = job->files;
+    m_owner.m_downloadTaskLedger->setResourceLabel(label);
+    m_owner.m_downloadTaskLedger->setTask(task);
+    // B1：已有的同名文件已被剔出清单，所以这里只可能是新文件；`preserveExisting = true`
+    // 让 `VersionManager` 不覆盖盘上那份，续跑时也不会因为"文件又在了"而拒收。
+    const bool opened =
+        m_owner.m_versionManager->downloadResourceFiles(targetDir, instanceId, label, files, true);
+    if (opened) {
+        if (m_owner.m_downloadTaskLedger->task() == task) {
+            m_owner.m_downloadTaskLedger->setOwner(task);
+            m_owner.m_activityCenter->tasks()->setProgress(task, 0, 0);
+        }
+        return;
+    }
+    // 早退那几条路会**同步**发一次终态（`handleHeadlessDownloadFinished()` 已经收走这一单）。
+    if (headlessJob(id) == nullptr) return;
+    m_owner.m_downloadTaskLedger->clearTask();
+    m_owner.m_downloadTaskLedger->setResourceLabel(QString());
+    m_owner.finishTask(task, false, MainWindow::tr("无法开始下载。"));
+    concludeHeadless(id, headlessFailure(QStringLiteral("download_failed"),
+                                         MainWindow::tr("无法开始下载。")));
+}
+
+bool ResourceInstallController::handleHeadlessDownloadFinished(const QString &label, bool success,
+                                                               const QString &message) {
+    if (label.isEmpty()) return false;
+    // 暂停让位：`park()` 先清了账本、再发这一发 success=false。这一单要留在 Downloading，
+    // 等继续时 `startHeadlessQueuedDownload()` 接着跑，不能当成下载失败收尾。
+    const bool yielding = !success && m_owner.m_downloadTaskLedger->yieldInFlight();
+    HeadlessJob *found = nullptr;
+    for (auto it = m_headlessJobs.begin(); it != m_headlessJobs.end(); ++it) {
+        if (it->stage != HeadlessJob::Stage::Downloading || it->label != label) continue;
+        if (it->task == Tasks::invalidTaskId()) continue;
+        // 认领时核对任务号：同一个 label 被别的下载（界面那一趟）撞上时不能抢。
+        if (!yielding && m_owner.m_downloadTaskLedger->task() != it->task) continue;
+        found = &it.value();
+        break;
+    }
+    if (found == nullptr) return false;
+    if (yielding) {
+        found->occupiedAtYield.clear();
+        for (const QString &path : found->newFilePaths) {
+            if (pathOccupied(path)) found->occupiedAtYield.insert(foldedPath(path));
+        }
+        return true;
+    }
+
+    const quint64 id = found->id;
+    const Tasks::TaskId task = found->task;
+    const QString installId = found->installId;
+    const QStringList skippedFiles = found->skippedFiles;
+    const QStringList newFilePaths = found->newFilePaths;
+    // 取消和真失败走同一条终态信号；要在清账本之前读那一小段标志。
+    const bool userCancelled = !success && m_owner.m_downloadTaskLedger->userCancelInFlight();
+
+    if (m_owner.m_downloadTaskLedger->task() == task) {
+        m_owner.m_downloadTaskLedger->clearTask();
+        m_owner.m_downloadTaskLedger->setResourceLabel(QString());
+    }
+
+    // 失败（含用户取消）时把本次新建的文件删掉，不留部分安装。`newFilePaths` 里的路径
+    // 在第一次定稿时都还不存在，删它们不会碰到用户原有文件。
+    const auto removeNewFiles = [&newFilePaths] {
+        for (const QString &path : newFilePaths) {
+            if (pathOccupied(path)) QFile::remove(path);
+        }
+    };
+    const auto makeFailure = [&](const QString &code, const QString &why) {
+        HeadlessInstallResult result;
+        result.cancelled = userCancelled;
+        result.installId.clear();
+        result.skippedFiles = skippedFiles;
+        result.errorCode = code;
+        result.error = why;
+        if (userCancelled) {
+            m_owner.m_activityCenter->tasks()->cancel(task);
+            m_owner.m_downloadTaskLedger->clearOwnerIf(task);
+        } else {
+            m_owner.finishTask(task, false, why);
+        }
+        concludeHeadless(id, result);
+        return true;
+    };
+
+    if (!success) {
+        removeNewFiles();
+        return makeFailure(userCancelled ? QStringLiteral("cancelled")
+                                         : QStringLiteral("download_failed"),
+                           userCancelled
+                               ? MainWindow::tr("安装已取消。")
+                               : (message.isEmpty() ? MainWindow::tr("文件下载失败。") : message));
+    }
+
+    QList<HeadlessInstalledFile> installed;
+    bool hashProblem = false;
+    for (const QString &path : newFilePaths) {
+        const QFileInfo info(path);
+        HeadlessInstalledFile row;
+        row.path = path;
+        if (!info.exists() || !info.isFile() || !hashInstalledFile(path, &row.size, &row.sha1)) {
+            hashProblem = true;
+            continue;
+        }
+        installed.append(row);
+    }
+    if (hashProblem) {
+        removeNewFiles();
+        return makeFailure(QStringLiteral("hash_failed"),
+                           MainWindow::tr("无法校验已下载的文件，已撤销本次安装。"));
+    }
+
+    HeadlessInstallResult result;
+    result.ok = true;
+    result.projectId = found->projectId;
+    result.versionId = found->version.id;
+    result.versionNumber = found->version.versionNumber;
+    result.title = found->title;
+    result.files = installed;
+    result.skippedFiles = skippedFiles;
+    QString recordProblem;
+    if (writeHeadlessRecord(*found, installed, true, {}, &recordProblem)) {
+        result.installId = installId;
+    } else {
+        result.recordProblem = recordProblem;
+    }
+    m_owner.finishTask(task, true, QString());
+    concludeHeadless(id, result);
+    // 这一单可能是最后一个完成的下载：排着的「更新后补前置」检查要立刻续上。
+    onDependencyDownloadFinished();
+    return true;
+}
+void ResourceInstallController::concludeHeadless(quint64 id, HeadlessInstallResult result) {
+    const auto it = m_headlessJobs.find(id);
+    if (it == m_headlessJobs.end()) return;
+    HeadlessCompletion done = std::move(it->done);
+    m_headlessJobs.erase(it);
+    if (done) done(result);
+}

@@ -1,10 +1,10 @@
 /**
  * @file AgentLoop.hpp
- * @brief Stage 1A 的**无工具**对话循环：校验 → 构建上下文 → 流式请求 → 完成/失败/取消。
+ * @brief 对话循环：校验 → 构建上下文 → 流式请求 → 工具调用或回合结束。
  *
  * 状态机按 docs/features/AGENT.md §8.1 收紧到本阶段实际会走的那几档：
  *   Idle → Preparing → Requesting → Completed / Failed / Cancelled
- * 不执行任何工具；`m_history` 里只会出现 user / assistant。
+ * 工具经注入的引擎执行；`m_history` 保留对应的工具调用与结果。
  *
  * 重试只发生在**首字节前**（网络/429/5xx），最多两次；流已经开始后失败保留部分文本，
  * 不自动重发。取消后旧请求的回调一律按 requestId 丢弃。
@@ -140,7 +140,7 @@ private:
     /// 否则**整轮请求**被拒（`The following tool_call_ids did not have response messages`）。
     /// 失败收尾时如果只丢掉 `toolCalls`，历史里就留下一个“拿不到结果的调用”，
     /// 下一次发消息直接撞到服务端的校验上。
-    void closePendingToolCalls(const QString &reason);
+    void closePendingToolCalls(const QString &reason, const QString &interruptedId = {});
     void processToolCalls();
     void handleToolOutcome(const Agent::ToolCall &call, const AgentToolResult &result,
                            bool recordForReuse = true);

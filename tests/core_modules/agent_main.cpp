@@ -55,6 +55,7 @@ void runAgentCommandToolsTests();
 void runAgentPerformanceTests();
 void runAgentInstancePathTests();
 void runAgentCrashSnapshotTests();
+void runAgentCrashRescueCasesTests();
 void runAgentLogIndexTests();
 void runAgentModTests();
 void runAgentModBisectTests();
@@ -253,6 +254,7 @@ int main(int argc, char **argv) {
     runAgentPerformanceTests();
     runAgentInstancePathTests();
     runAgentCrashSnapshotTests();
+    runAgentCrashRescueCasesTests();
     runAgentLogIndexTests();
     runAgentModTests();
     runAgentModBisectTests();
@@ -267,3 +269,4 @@ int main(int argc, char **argv) {
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
     return g_failures == 0 ? 0 : 1;
 }
+
