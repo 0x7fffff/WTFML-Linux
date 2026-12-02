@@ -255,6 +255,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentPathPolicyTests.cpp
  core_modules/AgentEgressPolicyTests.cpp
  core_modules/AgentApprovalTests.cpp
+  core_modules/AgentApprovalMatrixTests.cpp
  core_modules/AgentArtifactTests.cpp
  core_modules/AgentInstanceLockTests.cpp
  core_modules/AgentBackupLifecycleTests.cpp

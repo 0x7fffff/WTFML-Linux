@@ -67,6 +67,8 @@ public:
     virtual QJsonArray inventorySchemas() const { return schemas(); }
     virtual AgentToolResult invoke(const Agent::ToolCall &call) = 0;
     virtual AgentToolResult resolveApproval(const QString &approvalId, bool approved) = 0;
+    /// Auto-safe 拒绝时清掉子引擎已建立的待审批项；默认按“拒绝本次”消费，保证 id 一次性。
+    virtual void discardApproval(const QString &approvalId) { resolveApproval(approvalId, false); }
     /// 用户点“本会话允许”：这一次照常执行，同一个来源在本会话里不再逐次确认。
     /// 只有 `AgentApprovalPolicy::allowsSessionApproval()` 的工具会让 UI 给出这个按钮；
     /// 默认实现等同于“允许本次”，不改变其它工具的行为。

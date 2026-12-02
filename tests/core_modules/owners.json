@@ -127,6 +127,7 @@
   "AgentPathPolicyTests.cpp": "agent",
   "AgentEgressPolicyTests.cpp": "agent",
   "AgentApprovalTests.cpp": "agent",
+  "AgentApprovalMatrixTests.cpp": "agent",
   "AgentArtifactTests.cpp": "agent",
   "AgentInstanceLockTests.cpp": "agent",
   "AgentBackupLifecycleTests.cpp": "agent",
