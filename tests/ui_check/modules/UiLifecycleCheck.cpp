@@ -514,6 +514,19 @@ int UiLifecycleCheck(QApplication &app) {
                            && !worldMove->isVisibleTo(&dialog) && worldCopy->isVisibleTo(&dialog)
                            && worldRemove->isVisibleTo(&dialog),
                        "saves page has batch copy and delete but no move");
+                // 没有「移动」时其余按钮自然排布：隐藏项被 FlowLayout 跳过，复制和删除挨着，
+                // 中间不留「移动」那格空位（旧的 3+3 网格靠把删除搬到移动那一列来补）。
+                if (worldCopy && worldRemove && worldCopy->isVisibleTo(&dialog)
+                    && worldRemove->isVisibleTo(&dialog)) {
+                    if (auto *worldBar = dialog.findChild<QWidget *>(
+                            QStringLiteral("instanceLifecycleBatch_save"))) {
+                        const QPoint copyPos = worldCopy->mapTo(worldBar, QPoint());
+                        const QPoint removePos = worldRemove->mapTo(worldBar, QPoint());
+                        const int gap = removePos.x() - (copyPos.x() + worldCopy->width());
+                        expect(copyPos.y() == removePos.y() && gap >= 0 && gap <= 16,
+                               "saves page flows delete right after copy with no move-sized gap");
+                    }
+                }
                 if (list && worldAll && worldCopy && worldRemove) {
                     expect(list->selectionMode() == QAbstractItemView::ExtendedSelection && !worldRemove->isEnabled(),
                            "saves page selects several worlds and cannot delete an empty selection");
@@ -597,6 +610,93 @@ int UiLifecycleCheck(QApplication &app) {
                     }
                 }
                 dialog.setFileDirs(dirs);
+                dialog.showPage(QStringLiteral("screenshots"));
+                app.processEvents();
+            }
+            // #254：批量工具条换成响应式排法（FlowLayout）后的几何回归。工具条这个容器要
+            // 把 heightForWidth 递给外层（滚动区按折行后的高度量整页高）；宽窗六颗一行、
+            // 窄窗自然折行且每一颗都在工具条宽度以内（不裁、不出横滑条）；已选数钉在右端。
+            // 英文只是字更宽、折得更早，排法同一套，不另起断言。
+            {
+                const auto batchButton = [&dialog](const QString &name, const QString &key) {
+                    return dialog.findChild<QPushButton *>(
+                        QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, key));
+                };
+                for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("schematic"),
+                                           QStringLiteral("replay"), QStringLiteral("structure"),
+                                           QStringLiteral("logs"), QStringLiteral("crash")}) {
+                    dialog.showPage(key);
+                    app.processEvents();
+                    auto *bar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
+                    expect(bar && bar->hasHeightForWidth(),
+                           "batch toolbar forwards heightForWidth so the page sizes to the wrapped rows");
+                    if (!bar) continue;
+                    const int wide = bar->heightForWidth(1600);
+                    const int narrow = bar->heightForWidth(200);
+                    expect(wide > 0 && narrow > wide, "batch toolbar wraps to more rows when narrow");
+                }
+                // 宽窗：六颗按钮一行、已选数在右端与按钮不重叠（旧 3+3 网格宽窗也钉成两行）。
+                dialog.resize(1100, 720);
+                dialog.showPage(QStringLiteral("screenshots"));
+                app.processEvents();
+                auto *wideBar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_screenshots"));
+                if (wideBar) {
+                    bool oneRow = true;
+                    int top = -1;
+                    int lastRight = 0;
+                    for (const QString &name : {QStringLiteral("All"), QStringLiteral("Invert"),
+                                                QStringLiteral("Clear"), QStringLiteral("Copy"),
+                                                QStringLiteral("Move"), QStringLiteral("Remove")}) {
+                        auto *button = batchButton(name, QStringLiteral("screenshots"));
+                        if (!button || !button->isVisibleTo(&dialog)) { oneRow = false; break; }
+                        const QPoint p = button->mapTo(wideBar, QPoint());
+                        if (top < 0) top = p.y();
+                        else if (p.y() != top) oneRow = false;
+                        lastRight = qMax(lastRight, p.x() + button->width());
+                    }
+                    expect(oneRow, "all six batch actions share one row on a wide window");
+                    auto *count = wideBar->findChild<QLabel *>(
+                        QStringLiteral("instanceLifecycleBatchCount_screenshots"));
+                    expect(count && count->isVisibleTo(&dialog)
+                               && count->mapTo(wideBar, QPoint()).x() >= lastRight
+                           && count->mapTo(wideBar, QPoint(count->width(), 0)).x() == wideBar->width(),
+                           "the selected count sits right of every button on a wide window");
+                }
+                dialog.resize(900, 590);
+                for (const QString &key : {QStringLiteral("screenshots"), QStringLiteral("schematic"),
+                                           QStringLiteral("replay"), QStringLiteral("structure"),
+                                           QStringLiteral("logs"), QStringLiteral("crash")}) {
+                    dialog.showPage(key);
+                    app.processEvents();
+                    auto *bar = dialog.findChild<QWidget *>(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
+                    if (!bar) continue;  // 上面的检查已报告工具条缺失
+                    const auto fits = [bar, &dialog](QWidget *widget) {
+                        if (!widget) return false;
+                        const QRect bounds(widget->mapTo(bar, QPoint()), widget->size());
+                        if (widget->isVisibleTo(&dialog) && bar->rect().contains(bounds)) return true;
+                        printf("%s: x=%d y=%d w=%d h=%d visible=%d in %dx%d\n",
+                               qPrintable(widget->objectName()), bounds.x(), bounds.y(),
+                               bounds.width(), bounds.height(), widget->isVisibleTo(&dialog),
+                               bar->width(), bar->height());
+                        return false;
+                    };
+                    bool within = true;
+                    for (const QString &name : {QStringLiteral("All"), QStringLiteral("Invert"),
+                                                QStringLiteral("Clear"), QStringLiteral("Copy"),
+                                                QStringLiteral("Move"), QStringLiteral("Remove")}) {
+                        within = fits(batchButton(name, key)) && within;
+                    }
+                    auto *count = bar->findChild<QLabel *>(QStringLiteral("instanceLifecycleBatchCount_%1").arg(key));
+                    const int countRight = count ? count->mapTo(bar, QPoint(count->width(), 0)).x() : -1;
+                    const int expectedRight = bar->width() - bar->layout()->contentsMargins().right();
+                    const bool layoutFits = within && fits(count) && countRight == expectedRight;
+                    if (!layoutFits) {
+                        printf("%s: count ends at %d of %d\n", qPrintable(key), countRight, bar->width());
+                    }
+                    expect(layoutFits,
+                           "batch toolbar fits every action and keeps the count on the right at minimum width");
+                }
+                dialog.resize(1100, 720);
                 dialog.showPage(QStringLiteral("screenshots"));
                 app.processEvents();
             }
