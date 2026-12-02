@@ -341,10 +341,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             denied.summary = verdict.reason;
             denied.error.kind = Agent::ErrorKind::ToolError;
             denied.error.message = denied.summary;
-            // 模式白名单拒绝：这次模式里走不通，重试同一个没有意义。
+            // 模式白名单拒绝：这个模式里根本不给这条能力，授权也解不开，只能换一条路。
             denied.data = QJsonObject{
                 {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
-                {QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
+                {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}};
             recordOperation(call, denied);
             return denied;
         }
@@ -389,7 +389,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                         "计划已连续 %1 次未通过本地校验，不再接受重新提交。"
                         "请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。")
                         .arg(m_planRejects),
-                    QString(), true, QStringLiteral("invalid_arguments"));
+                    QString(), true, QStringLiteral("unsupported_operation"));
     }
 
     // 2b. 参数校验：不合法直接回，不派发。错误里带具体字段，模型照着改一次就够了。
@@ -491,7 +491,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                                                 "确实还需要再查，就用 %1 申请追加并写明理由；"
                                                 "否则请换一条诊断路径。")
                         .arg(budgetToolName()),
-                    false, QStringLiteral("permission_denied"));
+                    false, QStringLiteral("unsupported_operation"));
     }
 
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。

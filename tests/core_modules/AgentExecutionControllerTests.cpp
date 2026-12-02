@@ -234,6 +234,11 @@ void runAgentExecutionControllerTests() {
         check(second.data.value(QStringLiteral("hint")).toString().contains(
                   QStringLiteral("workflow.requestBudget")),
               "执行控制器：拒绝时告诉模型怎么申请");
+        // 预算用完不是"要授权"，而是这条路在当前状态下走不通：按终止类归码。
+        check(second.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("unsupported_operation"),
+              "执行控制器：预算用完标 unsupported_operation",
+              second.data.value(QStringLiteral("errorCode")).toString());
 
         const AgentToolResult granted = controller.invoke(
             callFor(QStringLiteral("workflow.requestBudget"),
@@ -314,12 +319,12 @@ void runAgentExecutionControllerTests() {
                   !thirdTry.summary.contains(QStringLiteral("workflow.finish")),
               "执行控制器：纠错用完时提示改用 workflow.reportBlocked", thirdTry.summary);
         check(thirdTry.data.value(QStringLiteral("errorCode")).toString() ==
-                  QStringLiteral("invalid_arguments"),
-              "执行控制器：计划纠错用尽的码是 invalid_arguments",
+                  QStringLiteral("unsupported_operation"),
+              "执行控制器：计划纠错用尽的码是 unsupported_operation",
               thirdTry.data.value(QStringLiteral("errorCode")).toString());
         check(thirdTry.data.contains(QStringLiteral("retryable")) &&
                   thirdTry.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("invalid_arguments"),
+                      QStringLiteral("unsupported_operation"),
               "执行控制器：拦截结果自带错误码语义（retryable/terminal 一起给出）",
               QString::fromUtf8(QJsonDocument(thirdTry.data).toJson(QJsonDocument::Compact)));
     }
@@ -356,8 +361,8 @@ void runAgentExecutionControllerTests() {
              {QStringLiteral("enabled"), false}}));
         check(notAllowed.status == AgentToolResult::Status::Error &&
                   notAllowed.data.value(QStringLiteral("errorCode")).toString() ==
-                      QStringLiteral("permission_denied"),
-              "执行控制器：模式白名单拒绝标 permission_denied",
+                      QStringLiteral("unsupported_operation"),
+              "执行控制器：模式白名单拒绝标 unsupported_operation",
               notAllowed.data.value(QStringLiteral("errorCode")).toString());
     }
 
