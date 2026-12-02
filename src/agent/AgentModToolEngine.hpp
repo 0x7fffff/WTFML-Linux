@@ -3,6 +3,9 @@
  * @brief S5.4 的四个工具：`mods.analyzeCompatibility`、`mods.verifyFiles`、
  *        `mods.installFix`、`instance.repairCore`。
  *
+ * 实现按职责分在五个 .cpp（主文件、扫描与兼容分析、安装修复、二分、版本与求解），
+ * 共用的小工具在 `AgentModToolEngineInternals.hpp`。
+ *
  * 分工：参数/审批/证据/异步交付在这一层；纯判断在 `AgentModCompat`，本地声明解析在
  * `ModDeclarations`；联网、下载、核心文件修复经 `AgentModHost`（controllers 层实现）。
  *
@@ -199,10 +202,16 @@ private:
     bool needsPlatformApproval(const Pending &pending) const;
 
     AgentToolResult startAnalyzeOrVerify(const Pending &pending);
+    /// `invoke()` 里两段只读大分支（实现在 `AgentModToolEngineScan.cpp`）。
+    AgentToolResult handleDependencyGraph(const Agent::ToolCall &call,
+                                          const AgentToolContext &context);
+    AgentToolResult handleListIssues(const Agent::ToolCall &call, const AgentToolContext &context);
     void startInstall(const Pending &pending);
     /// `mods.listVersions`：异步拉平台版本列表（不含下载地址）。
     AgentToolResult startVersionList(const Pending &pending);
     void startRepairCore(const Pending &pending);
+    /// `instance.repairCore` 的审批请求（实现在 `AgentModToolEngineInstall.cpp`）。
+    AgentToolResult requestRepairCore(const Agent::ToolCall &call, const AgentToolContext &context);
     void startBisect(const Pending &pending);
     void bisectNext();
     void onBisectLaunchDone(const AgentTestLaunchSummary &summary, const QString &problem);
