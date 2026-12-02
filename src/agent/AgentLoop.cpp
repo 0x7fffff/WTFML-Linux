@@ -5,7 +5,6 @@
 
 #include "AgentLoop.hpp"
 
-#include "AgentContextBuilder.hpp"
 #include "AgentProviderAdapters.hpp"
 
 #include <QDateTime>
@@ -15,32 +14,24 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <utility>
 
-AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
-    : QObject(parent), m_client(client) {
-    if (m_client != nullptr) {
-        connect(m_client, &AgentModelClient::textDelta, this,
-                [this](const QString &requestId, const QString &text) {
-                    if (requestId != m_requestId || m_state != State::Requesting) return;
-                    m_assistant.content += text;
-                    emit assistantUpdated(m_assistant);
-                });
-        connect(m_client, &AgentModelClient::reasoningDelta, this,
-                [this](const QString &requestId, const QString &text) {
-                    if (requestId != m_requestId || m_state != State::Requesting) return;
-                    m_assistant.reasoning += text;
-                    emit assistantUpdated(m_assistant);
-                });
-        connect(m_client, &AgentModelClient::finished, this,
-                [this](const QString &requestId, const Agent::ModelReply &reply) {
-                    handleFinished(requestId, reply);
-                });
-        connect(m_client, &AgentModelClient::failed, this,
-                [this](const QString &requestId, const Agent::Error &error) {
-                    handleFailed(requestId, error);
-                });
+namespace {
+
+bool hasTrailingUserMessage(const QList<Agent::Message> &history) {
+    for (auto it = history.crbegin(); it != history.crend(); ++it) {
+        if (it->role == Agent::Role::System) continue;
+        return it->role == Agent::Role::User;
     }
+    return false;
+}
+
+}  // namespace
+
+AgentLoop::AgentLoop(AgentModelClient *client, QObject *parent)
+    : QObject(parent) {
+    setClient(client);
 }
 
 void AgentLoop::setClient(AgentModelClient *client) {
@@ -68,10 +59,20 @@ void AgentLoop::setClient(AgentModelClient *client) {
                 [this](const QString &requestId, const Agent::Error &error) {
                     handleFailed(requestId, error);
                 });
+        connect(m_client, &AgentModelClient::requestUsageRecorded,
+                this, &AgentLoop::requestUsageRecorded);
+        connect(m_client, &AgentModelClient::streamUsageUnsupported,
+                this, &AgentLoop::streamUsageUnsupported);
     }
 }
 
-void AgentLoop::setConfig(const Config &config) { m_config = config; }
+void AgentLoop::setConfig(const Config &config) {
+    if (!m_config.sessionId.isEmpty() && config.sessionId != m_config.sessionId) {
+        m_compaction = {};
+        m_compactionStart = 0;
+    }
+    m_config = config;
+}
 
 void AgentLoop::setToolEngine(AgentToolEngine *engine) {
     m_toolEngine = engine;
@@ -83,21 +84,53 @@ void AgentLoop::setToolEngine(AgentToolEngine *engine) {
     }
 }
 
-void AgentLoop::setHistory(const QList<Agent::Message> &history) { m_history = history; }
+void AgentLoop::setHistory(const QList<Agent::Message> &history) {
+    m_history.clear();
+    m_history.reserve(history.size());
+    QMap<QString, QString> pending;
+    const auto completeBatch = [&] {
+        // 旧会话可能缺少某次工具调用的回复。仅补请求投影，且不推断工具执行结果。
+        for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+            Agent::Message missing;
+            missing.id = QStringLiteral("missing-result:") + it.key();
+            missing.role = Agent::Role::Tool;
+            missing.status = Agent::MessageStatus::Error;
+            missing.toolCallId = it.key();
+            missing.toolName = it.value();
+            missing.content = QStringLiteral(R"({"ok":false,"summary":"Tool result unavailable in saved history."})");
+            m_history.append(missing);
+        }
+        pending.clear();
+    };
+    for (const Agent::Message &message : history) {
+        if (message.role == Agent::Role::Tool) {
+            if (pending.remove(message.toolCallId)) m_history.append(message);
+            continue;
+        }
+        if (message.role != Agent::Role::System) completeBatch();
+        m_history.append(message);
+        for (const Agent::ToolCall &call : message.toolCalls) {
+            if (!call.id.isEmpty() && message.role == Agent::Role::Assistant) pending.insert(call.id, call.name);
+        }
+    }
+    completeBatch();
+}
 
 void AgentLoop::setRetryDelaysForTest(const QList<int> &delays) {
     m_config.retryDelaysMs = delays;
 }
 
 bool AgentLoop::busy() const {
-    return m_state == State::Preparing || m_state == State::Requesting ||
-           m_state == State::AwaitingApproval || m_state == State::ExecutingTool;
+    return m_state == State::Preparing || m_state == State::Compacting ||
+           m_state == State::Requesting || m_state == State::AwaitingApproval ||
+           m_state == State::ExecutingTool;
 }
 
 QString AgentLoop::stateName(State state) {
     switch (state) {
     case State::Idle: return QStringLiteral("idle");
     case State::Preparing: return QStringLiteral("preparing");
+    case State::Compacting: return QStringLiteral("compacting");
     case State::Requesting: return QStringLiteral("requesting");
     case State::AwaitingApproval: return QStringLiteral("awaiting-approval");
     case State::ExecutingTool: return QStringLiteral("executing-tool");
@@ -135,7 +168,7 @@ Agent::Error AgentLoop::configurationError() const {
 
 void AgentLoop::start() {
     if (busy()) return;
-    if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
+    if (!hasTrailingUserMessage(m_history)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用用户消息。");
@@ -153,7 +186,10 @@ void AgentLoop::start() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
-    m_usage = {};
+    m_overflowCompactions = 0;
+    m_compactionStart = 0;
+    m_assistant = {};
+    m_assistantAppended = false;
     beginRequest(false);
 }
 
@@ -162,7 +198,7 @@ void AgentLoop::retry() {
     if (!m_history.isEmpty() && m_history.constLast().role == Agent::Role::Assistant) {
         m_history.removeLast();
     }
-    if (m_history.isEmpty() || m_history.constLast().role != Agent::Role::User) {
+    if (!hasTrailingUserMessage(m_history)) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::NoConfiguration;
         error.message = tr("无可用重发用户消息。");
@@ -180,7 +216,133 @@ void AgentLoop::retry() {
     m_approvalId.clear();
     m_cancelled = false;
     m_lastError = {};
+    m_overflowCompactions = 0;
+    m_compactionStart = 0;
+    m_assistant = {};
+    m_assistantAppended = false;
     beginRequest(false);
+}
+
+QJsonArray AgentLoop::requestTools() {
+    if (m_toolEngine == nullptr) return {};
+    const bool full = m_config.fullToolInventory;
+    const auto candidates = full ? m_toolEngine->inventorySchemas() : m_toolEngine->schemas();
+    const auto nameOf = [](const QJsonValue &tool) {
+        return tool.toObject().value(QStringLiteral("function")).toObject()
+                   .value(QStringLiteral("name")).toString();
+    };
+    QList<QPair<QString, QJsonValue>> ordered;
+    ordered.reserve(candidates.size());
+    for (const auto &tool : candidates) ordered.append({nameOf(tool), tool});
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto &left, const auto &right) {
+        constexpr auto mcp = QLatin1String("mcp__");
+        const bool leftMcp = left.first.startsWith(mcp);
+        const bool rightMcp = right.first.startsWith(mcp);
+        if (leftMcp != rightMcp) return !leftMcp;
+        return left.first < right.first;
+    });
+
+    const auto &profile = m_config.profile;
+    const QStringList key{m_config.sessionId, profile.id, profile.baseUrl, profile.model};
+    QHash<QString, QJsonValue> live;
+    for (const auto &[name, tool] : std::as_const(ordered)) {
+        if (!name.isEmpty() && !live.contains(name)) live.insert(name, tool);
+    }
+    QJsonArray tools;
+    QStringList order;
+    const auto append = [&](const QString &name) {
+        const auto available = live.constFind(name);
+        if (available == live.cend()) return;
+        order.append(name);
+        tools.append(*available);
+        live.erase(available);
+    };
+    // 会话内已有工具保持位置、新发现的追加；与是否下发全量无关。
+    const bool reuseOrder = !m_config.sessionId.isEmpty();
+    if (reuseOrder) {
+        for (const QString &name : m_toolInventories.value(key)) append(name);
+    }
+    for (const auto &entry : std::as_const(ordered)) append(entry.first);
+    if (reuseOrder) m_toolInventories.insert(key, order);
+    return tools;
+}
+
+void AgentLoop::startCompaction() {
+    QString problem;
+    const QString prompt = AgentContextCompactor::systemPrompt(&problem);
+    const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow,
+                                                      m_config.profile.maxOutput);
+    qsizetype start = 0;
+    QList<Agent::Message> ask;
+    if (problem.isEmpty()) {
+        start = AgentContextCompactor::compactionStart(m_history);
+        if (start > 0) {
+            ask = AgentContextCompactor::requestMessages(m_history, m_compaction, start, budget,
+                                                         &problem);
+        } else {
+            problem = QStringLiteral("没有可压缩的早期消息");  // i18n-ignore
+        }
+    }
+    if (!problem.isEmpty() || ask.isEmpty()) {
+        failContextSize();
+        return;
+    }
+
+    Agent::ModelRequest request;
+    request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.baseUrl = m_config.profile.baseUrl;
+    request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.sessionId = m_config.sessionId;
+    request.apiKey = m_config.apiKey;
+    request.messages = ask;
+    request.systemPrompt = prompt;
+    request.contextWindow = m_config.profile.contextWindow;
+    request.maxOutput = m_config.profile.maxOutput;
+    request.temperature = m_config.profile.temperature;
+    request.timeoutSec = m_config.profile.timeoutSec;
+    request.authMode = m_config.profile.authMode;
+    request.stream = m_config.profile.stream;
+    request.maxTokensField = m_config.profile.maxTokensField;
+    request.systemRole = m_config.profile.systemRole;
+    request.reasoningEcho = m_config.profile.reasoningEcho;
+    request.sendTemperature = m_config.profile.sendTemperature;
+    request.sendToolChoice = false;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.purpose = QStringLiteral("compaction");
+    m_compactionStart = start;
+    m_compactRequestId = request.requestId;
+    setState(State::Compacting);
+    if (m_client == nullptr) {
+        failContextSize();
+        return;
+    }
+    m_client->start(request);
+}
+
+void AgentLoop::finishCompaction(const QString &replyText) {
+    const QString text = AgentContextCompactor::summaryFromReply(replyText);
+    if (text.isEmpty()) {
+        failContextSize();
+        return;
+    }
+    m_compaction.summary = text;
+    m_compaction.coveredThroughId =
+        m_compactionStart > 0 ? m_history.at(m_compactionStart - 1).id : QString();
+    m_compaction.compactCount += 1;
+    m_compaction.summarizedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    m_compactionStart = 0;
+    emit compacted(m_compaction);
+    // 压缩完继续本轮：重新组请求，这次用摘要替换掉早先历史。
+    m_retryAttempt = 0;
+    beginRequest(false);
+}
+
+void AgentLoop::failContextSize() {
+    Agent::Error error;
+    error.kind = Agent::ErrorKind::ContextOverflow;
+    error.message = tr("上下文已超出模型上限，请新建会话。");
+    deliverFailure(error);
 }
 
 void AgentLoop::beginRequest(bool isRetry) {
@@ -190,20 +352,55 @@ void AgentLoop::beginRequest(bool isRetry) {
         deliverFailure(configuration);
         return;
     }
+    const int generation = m_generation;
     setState(State::Preparing);
-    const QString systemPrompt = AgentContextBuilder::withRuntimeContext(m_config.systemPrompt);
+    if (m_generation != generation || m_state != State::Preparing) return;
+    const QString systemPrompt = m_config.systemPrompt;
+    const QJsonArray tools = requestTools();
+    const QString sessionId = m_config.sessionId;
+    const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
+
+    // 摘要生效后，发给模型的是「摘要 + 覆盖点之后的原始消息」；覆盖点对不上就丢掉摘要。
+    QList<Agent::Message> outgoing = m_history;
+    if (m_compaction.valid()) {
+        if (!AgentContextCompactor::coverageFound(m_history, m_compaction)) {
+            m_compaction = {};
+        } else {
+            const int inputBudget = AgentContextBuilder::budgetFor(
+                m_config.profile.contextWindow, m_config.profile.maxOutput);
+            const auto projection =
+                AgentContextCompactor::project(m_history, m_compaction, inputBudget);
+            if (!projection.problem.isEmpty()) {
+                failContextSize();
+                return;
+            }
+            outgoing = projection.messages;
+        }
+    }
+
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
-        m_history, systemPrompt, m_config.profile.contextWindow,
-        m_config.profile.maxOutput, &report);
-    emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
-    if (context.isEmpty() && m_history.constLast().role == Agent::Role::User) {
-        Agent::Error error;
-        error.kind = Agent::ErrorKind::ContextOverflow;
-        error.message = tr("上下文预算不足以容纳当前消息。");
-        deliverFailure(error);
+        outgoing, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
+        &report, tools, echoReasoning);
+
+    // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
+    // 自己就放不下，交给下面的 overBudget 判断。
+    // 摘要覆盖点之后的消息不能压第二次：再压也只会得到同一段边界，直接按预算判断发不发。
+    const qsizetype retained =
+        AgentContextCompactor::retainedStart(m_history, m_compaction);
+    const qsizetype compactionStart = AgentContextCompactor::compactionStart(m_history);
+    if (compactionStart > retained && report.budgetTokens > 0 &&
+        report.estimatedTokens * 100 >=
+            report.budgetTokens * AgentContextCompactor::triggerPercent()) {
+        startCompaction();
         return;
     }
+    if (report.overBudget) {
+        failContextSize();
+        return;
+    }
+    emit contextBudgetUpdated(report.usedPercent, report.estimatedTokens);
+    if (m_generation != generation || m_state != State::Preparing) return;
     if (m_assistant.id.isEmpty() || m_assistant.status != Agent::MessageStatus::Streaming) {
         m_assistant = {};
         m_assistant.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -216,9 +413,13 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     request.baseUrl = m_config.profile.baseUrl;
     request.model = m_config.profile.model;
+    request.profileId = m_config.profile.id;
+    request.streamUsageUnsupported = m_config.profile.streamUsageUnsupported;
+    request.sessionId = sessionId;
     request.apiKey = m_config.apiKey;
     request.messages = context;
     request.systemPrompt = systemPrompt;
+    request.commonPromptLength = m_config.commonPromptLength;
     request.contextWindow = m_config.profile.contextWindow;
     request.maxOutput = m_config.profile.maxOutput;
     request.temperature = m_config.profile.temperature;
@@ -230,14 +431,25 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.reasoningEcho = m_config.profile.reasoningEcho;
     request.sendTemperature = m_config.profile.sendTemperature;
     request.sendToolChoice = m_config.profile.sendToolChoice;
-    if (m_toolEngine != nullptr) request.tools = m_toolEngine->schemas();
+    request.tools = tools;
+    request.purpose = QStringLiteral("chat");
     m_requestId = request.requestId;
     setState(State::Requesting);
+    if (m_requestId != request.requestId || m_state != State::Requesting) return;
     emit assistantUpdated(m_assistant);
-    m_client->start(request);
+    if (m_requestId == request.requestId && m_state == State::Requesting && m_client != nullptr) {
+        m_client->start(request);
+    }
 }
 
 void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply &reply) {
+    // 压缩请求有自己的 id：它不算一轮对话的回复，只用来取摘要。
+    if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
+        m_compactRequestId.clear();
+        if (m_state != State::Compacting) return;
+        finishCompaction(reply.message.content);
+        return;
+    }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
     if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
@@ -246,8 +458,6 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     m_assistant.status = Agent::MessageStatus::Complete;
     m_assistant.errorText.clear();
     m_assistant.errorKind = Agent::ErrorKind::None;
-    m_usage = reply.usage;
-    emit usageUpdated(m_usage);
     appendAssistantToHistory();
     emit assistantUpdated(m_assistant);
     emit messageAdded(m_assistant);
@@ -262,6 +472,23 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
 }
 
 void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error) {
+    if (!m_compactRequestId.isEmpty() && requestId == m_compactRequestId) {
+        m_compactRequestId.clear();
+        m_compactionStart = 0;
+        if (m_state != State::Compacting) return;
+        if (error.kind == Agent::ErrorKind::Cancelled) {
+            setState(State::Cancelled);
+            emit turnFinished(m_assistant);
+            return;
+        }
+        if (error.kind == Agent::ErrorKind::ContextOverflow) {
+            failContextSize();
+            return;
+        }
+        // 429、5xx、超时等非上下文超长错误按原分类报出，保留重试入口。
+        deliverFailure(error);
+        return;
+    }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
     m_lastError = error;
@@ -272,6 +499,16 @@ void AgentLoop::handleFailed(const QString &requestId, const Agent::Error &error
         setState(State::Cancelled);
         emit assistantUpdated(m_assistant);
         emit turnFinished(m_assistant);
+        return;
+    }
+    // 端点说上下文超长：还没压过就先压一次再重试（每次请求最多一次）。
+    if (error.kind == Agent::ErrorKind::ContextOverflow && m_overflowCompactions < 1) {
+        m_overflowCompactions += 1;
+        m_assistant.content.clear();
+        m_assistant.reasoning.clear();
+        m_assistant.toolCalls.clear();
+        emit assistantUpdated(m_assistant);
+        startCompaction();
         return;
     }
     // 首字节前可重试；已经有文本就不自动重发（避免重复计费/拼接错乱）。
@@ -329,18 +566,22 @@ void AgentLoop::deliverFailure(const Agent::Error &error) {
 }
 
 void AgentLoop::closePendingToolCalls(const QString &reason) {
-    if (m_assistant.toolCalls.isEmpty()) return;
-    const QSet<QString> answered = [this] {
-        QSet<QString> ids;
-        for (const Agent::Message &message : std::as_const(m_history)) {
-            if (message.role == Agent::Role::Tool && !message.toolCallId.isEmpty()) {
-                ids.insert(message.toolCallId);
-            }
+    if (m_assistant.toolCalls.isEmpty() || !m_assistantAppended) return;
+    QSet<QString> answered;
+    bool ownedBatch = false;
+    for (auto it = m_history.crbegin(); it != m_history.crend(); ++it) {
+        if (it->role == Agent::Role::System) continue;
+        if (it->role == Agent::Role::Tool) {
+            answered.insert(it->toolCallId);
+            continue;
         }
-        return ids;
-    }();
+        ownedBatch = it->role == Agent::Role::Assistant && it->id == m_assistant.id;
+        break;
+    }
+    if (!ownedBatch) return;
     for (const Agent::ToolCall &call : std::as_const(m_assistant.toolCalls)) {
         if (call.id.isEmpty() || answered.contains(call.id)) continue;
+        answered.insert(call.id);
         Agent::Message toolMessage;
         toolMessage.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         toolMessage.role = Agent::Role::Tool;
@@ -546,10 +787,15 @@ void AgentLoop::resolveApproval(bool approved) {
 
 void AgentLoop::invalidateRequest() {
     m_generation += 1;
-    if (!m_requestId.isEmpty() && m_client != nullptr) {
-        m_client->cancel(m_requestId);
+    m_compactionStart = 0;
+    const QString requestId = std::exchange(m_requestId, {});
+    if (!requestId.isEmpty() && m_client != nullptr) {
+        m_client->cancel(requestId);
     }
-    m_requestId.clear();
+    const QString compactId = std::exchange(m_compactRequestId, {});
+    if (!compactId.isEmpty() && m_client != nullptr) {
+        m_client->cancel(compactId);
+    }
 }
 
 void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result) {
@@ -583,6 +829,7 @@ void AgentLoop::cancel() {
     invalidateRequest();
     m_assistant.status = Agent::MessageStatus::Interrupted;
     appendAssistantToHistory();
+    closePendingToolCalls({});
     setState(State::Cancelled);
     emit assistantUpdated(m_assistant);
     emit turnFinished(m_assistant);

@@ -2413,6 +2413,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>上下文已超出模型上限，请新建会话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>上下文预算不足以容纳当前消息。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2990,6 +2994,18 @@
         </message>
         <message>
             <source>模组依赖图</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组兼容性问题</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>兼容性问题：本页 %1 条，共 %2 条</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>问题列表已过期或不存在，请重新运行 mods.analyzeCompatibility。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22443,6 +22459,10 @@ SHA-256：%2
         </message>
         <message>
             <source>模型服务返回了重定向（HTTP %1）；本客户端不跟随重定向。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入超出模型上下文上限。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

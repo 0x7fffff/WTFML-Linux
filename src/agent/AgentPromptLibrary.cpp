@@ -157,5 +157,5 @@ AgentPrompt AgentPromptLibrary::compose(const QString &skillId, bool includeRepa
         }
         return {};
     }
-    return AgentPrompt{text, hashOf(text)};
+    return AgentPrompt{text, hashOf(text), parts.constFirst().size()};
 }

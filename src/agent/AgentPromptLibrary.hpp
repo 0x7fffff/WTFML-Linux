@@ -15,6 +15,7 @@
 struct AgentPrompt {
     QString text;
     QString hash;
+    qsizetype commonLength = 0;
 
     bool ok() const { return !text.isEmpty() && !hash.isEmpty(); }
 };

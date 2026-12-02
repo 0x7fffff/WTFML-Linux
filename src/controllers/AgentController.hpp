@@ -13,6 +13,7 @@
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentExecutionController.hpp"
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -37,6 +38,7 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QPair>
 #include <QPointer>
 #include <QString>
 
@@ -192,9 +194,8 @@ private:
     void onNewSession();
     /// 切到一条没内容的会话（当前这条空着就继续用它）；在飞请求先停、内容保留。
     bool ensureBlankSession();
-    /// 上一段对话的一句话要点（标题 + 最后几条你说的话 + 用到的工具名去重）。
-    /// 不做模型压缩 —— 只把手上已有的结构化信息拼起来（§7.3 里明确先不做 LLM 摘要）。
-    QString carryOverSummary() const;
+    /// 输入框上方的「对话已较长」提示：本会话压缩过，或上一次请求达到预算的 70%。
+    void updateLongConversationHint();
     /// 这次崩的实例：锁成会话实例（不在当前游戏目录就不锁，留给首次实例工具调用）。
     void lockCrashInstance(const QString &instanceId);
     QString crashInstanceLabel(const QString &instanceId) const;
@@ -238,12 +239,21 @@ private:
     void applySkillToLoop();
     /// 实例现场的内容指纹（给证据新鲜度判据用）；空 = 不确定。
     QString instanceFingerprint() const;
-    /// 切会话时读回上一次的处置状态。
+    /**
+     * 会话状态的重置入口：新建会话、切换会话、读回上一次的状态都走这里（#221 第 4 项）。
+     *
+     * 没有状态文件、读坏了、或者换过实例时用 `AgentRepairState::fresh()` 覆盖内存状态，
+     * 不沿用上一个会话的证据；恢复说明留在 `m_pendingResume` 里，发一次就清。
+     */
     void loadRepairState();
     /// 上一次处置还有进度（没收尾、并且已经采过证据）。
     bool resumeHasProgress() const;
-    /// 把那一次的进度压成一段"本机记录"，随用户消息带给模型。
+    /// 上一次处置的说明文字（固定英文）：`onSend` 里并进用户消息的 `modelContext`。
     QString resumeBriefing() const;
+    /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
+    QPair<QString, QString> liveTransaction() const;
+    /// 状态落盘：加密会话去掉证据摘要原文。
+    void saveRepairState(const AgentRepairState::State &state);
     void refreshSkillUi();
     /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
     void refreshExecutionUi();
@@ -274,6 +284,8 @@ private:
     AgentExecutionController *m_execution = nullptr;
     /// 本次处置的持久化状态（R7/R12）：跨回合、跨重启都活着。
     AgentRepairState::Store m_repairState;
+    /// 事务记录只读一份：恢复说明里的事务 id 从这里现查（#221 第 8 项）。
+    AgentRepairTransactionStore m_transactions;
     /// 启动时读到的上一次状态：`onSend` 里判断"这是继续还是新的一次处置"。
     AgentRepairState::State m_pendingResume;
     McpTrustStore m_mcpStore;
@@ -306,13 +318,11 @@ private:
     bool m_mcpOpenQueued = false;       // 同上，这一发是「MCP 服务器…」
     bool m_shuttingDown = false;
     QString m_autoNoticeShownFor;
-    /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ `kAutoNewSessionPercent` 时下一次发送自动另起一段。
+    /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ 70% 时输入框上方提示新建会话。
     int m_lastContextPercent = 0;
     int m_lastContextTokens = 0;
-    /// 下一句要带上的上一段要点（自动另起的那一轮用一次就清）。
-    QString m_pendingCarryOver;
-    /// 顶到这里就另起一段：90% 是常见的"再聊一轮就溢出"的位置。
-    static constexpr int kAutoNewSessionPercent = 90;
+    /// 输入框上方「对话已较长」提示的阈值（§7.3）。
+    static constexpr int kLongConversationPercent = 70;
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
 };

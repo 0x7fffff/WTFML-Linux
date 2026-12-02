@@ -6,6 +6,7 @@
 #include "AgentProviderAdapters.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QUrl>
 
@@ -115,7 +116,7 @@ QJsonArray buildMessages(const AgentProviderProfile &profile, const QList<Agent:
     for (const Agent::Message &message : messages) {
         switch (message.role) {
         case Agent::Role::System:
-            break;  // 系统提示由上面的 systemPrompt 统一给，避免重复。
+            break;  // 本地 system 说明不发给模型
         case Agent::Role::User: {
             QString content = message.content;
             if (!message.modelContext.isEmpty()) {
@@ -169,9 +170,8 @@ QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent:
         {QStringLiteral("stream"), profile.stream},
         {profile.maxTokensField, profile.maxOutput},
     };
-    const QUrl endpoint(profile.baseUrl.trimmed());
-    if (profile.stream && endpoint.scheme() == QLatin1String("https") &&
-        endpoint.host() == QLatin1String("api.openai.com")) {
+    // 端点拒绝过这个选项就不再发：否则每次启动都要先撞一次 400 才能继续。
+    if (profile.stream && !profile.streamUsageUnsupported) {
         payload.insert(QStringLiteral("stream_options"),
                        QJsonObject{{QStringLiteral("include_usage"), true}});
     }
@@ -189,6 +189,77 @@ QJsonObject buildRequest(const AgentProviderProfile &profile, const QList<Agent:
         }
     }
     return payload;
+}
+
+PrefixSnapshot snapshotPrefix(const QJsonObject &payload, qsizetype commonPromptLength,
+                              bool hasSystemPrompt) {
+    const auto hash = [](const QJsonArray &array) {
+        return QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(array).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+    };
+    const QJsonArray messages = payload.value(QStringLiteral("messages")).toArray();
+    QJsonArray system;
+    QJsonArray skill;
+    qsizetype start = 0;
+    if (hasSystemPrompt && !messages.isEmpty()) {
+        QJsonObject first = messages.first().toObject();
+        const QString role = first.value(QStringLiteral("role")).toString();
+        if (role == QLatin1String("system") || role == QLatin1String("developer")) {
+            const QString content = first.value(QStringLiteral("content")).toString();
+            const qsizetype split = commonPromptLength > 0 ? qMin(commonPromptLength, content.size()) : content.size();
+            first.insert(QStringLiteral("content"), content.left(split));
+            system.append(first);
+            if (split < content.size()) skill.append(content.mid(split));
+            start = 1;
+        }
+    }
+    qsizetype dynamicStart = messages.size();
+    for (qsizetype i = start; i < messages.size(); ++i) {
+        if (messages.at(i).toObject().value(QStringLiteral("role")) == QLatin1String("user")) {
+            dynamicStart = i;
+        }
+    }
+    QJsonArray history;
+    QJsonArray dynamic;
+    PrefixSnapshot result;
+    result.historyCount = dynamicStart - start;
+    for (qsizetype i = start; i < messages.size(); ++i) {
+        const auto message = messages.at(i);
+        (i < dynamicStart ? history : dynamic).append(message);
+        result.messageHashes.append(hash(QJsonArray{message}));
+    }
+    result.hashes = {
+        {QStringLiteral("system"), hash(system)},
+        {QStringLiteral("skill"), hash(skill)},
+        {QStringLiteral("tools"), hash(payload.value(QStringLiteral("tools")).toArray())},
+        {QStringLiteral("history"), hash(history)},
+        {QStringLiteral("dynamic"), hash(dynamic)},
+    };
+    return result;
+}
+
+QJsonObject comparePrefix(const PrefixSnapshot &before, const PrefixSnapshot &after) {
+    QString block;
+    qsizetype index = -1;
+    if (!before.hashes.isEmpty()) {
+        for (const auto key : {QLatin1String("system"), QLatin1String("skill"), QLatin1String("tools")}) {
+            if (before.hashes.value(key) == after.hashes.value(key)) continue;
+            block = key;
+            break;
+        }
+        if (block.isEmpty()) {
+            for (qsizetype i = 0; i < before.messageHashes.size(); ++i) {
+                if (i < after.messageHashes.size() && before.messageHashes.at(i) == after.messageHashes.at(i)) continue;
+                const bool history = i < before.historyCount || i < after.historyCount;
+                block = history ? QStringLiteral("history") : QStringLiteral("dynamic");
+                index = history ? i : i - after.historyCount;
+                break;
+            }
+        }
+    }
+    return QJsonObject{{QStringLiteral("hashes"), after.hashes},
+                       {QStringLiteral("firstChangedBlock"), block},
+                       {QStringLiteral("firstChangedIndex"), qint64(index)}};
 }
 
 }  // namespace AgentProviderAdapters

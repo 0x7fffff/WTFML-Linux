@@ -11,6 +11,8 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSecretStore.hpp"
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentContextCompactor.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentLaunchHost.hpp"
@@ -68,6 +70,7 @@ AgentView::Message viewMessage(const Agent::Message &message) {
     AgentView::Message view;
     view.id = message.id;
     view.user = message.role == Agent::Role::User;
+    view.system = message.role == Agent::Role::System;
     view.content = message.content;
     view.reasoning = message.reasoning;
     view.status = viewStatus(message.status);
@@ -284,9 +287,13 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     wirePage();
     connect(m_loop, &AgentLoop::stateChanged, this, [this](AgentLoop::State state) {
         const bool busy = state == AgentLoop::State::Preparing ||
+                          state == AgentLoop::State::Compacting ||
                           state == AgentLoop::State::Requesting;
         setPageStreaming(busy);
         if (busy) refreshApiState();
+        if (state == AgentLoop::State::Compacting && m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "正在压缩上下文…"));
+        }
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
             [this](const Agent::Message &message) { upsertAssistant(message); });
@@ -309,12 +316,37 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (m_page != nullptr) {
             setPageStreaming(false);
             hidePageApproval();
-            m_page->showNotice(error.message);
+            m_page->showNotice(
+                error.message,
+                error.kind == Agent::ErrorKind::ContextOverflow
+                    ? QCoreApplication::translate("AgentController", "新建会话")
+                    : QString());
         }
     });
-    connect(m_loop, &AgentLoop::usageUpdated, this, [this](const Agent::Usage &usage) {
-        m_session.usage = usage;
+    connect(m_loop, &AgentLoop::streamUsageUnsupported, this, [this](const QString &profileId) {
+        // 端点不认 `stream_options`：写进配置，下次启动直接不发，不必先撞一次 400。
+        if (m_profile.id != profileId || m_profile.streamUsageUnsupported) return;
+        m_profile.streamUsageUnsupported = true;
+        AgentSettings::saveProfile(m_profile, nullptr);
     });
+    connect(m_loop, &AgentLoop::requestUsageRecorded, this,
+            [this](const QString &sessionId, const Agent::RequestUsage &record) {
+                if (sessionId.isEmpty()) return;
+                if (sessionId == m_session.meta.id) {
+                    AgentSessionLog::appendRequestUsage(sessionId, record);
+                    m_session.recordRequestUsage(record.usage);
+                    if (!m_shuttingDown) scheduleSave();
+                    return;
+                }
+                // 取消回调可能在切换会话后到达，仍归到发起请求时的会话。
+                AgentSession previous;
+                if (!m_store.load(sessionId, &previous) ||
+                    previous.meta.deletionState != QLatin1String("none")) return;
+                AgentSessionLog::appendRequestUsage(sessionId, record);
+                previous.recordRequestUsage(record.usage);
+                // 迟到的是旧会话的用量：保留它原来的 updatedAt，别把旧会话顶到列表最前。
+                m_store.save(previous, false, nullptr, /*keepUpdatedAt=*/true);
+            });
     connect(m_loop, &AgentLoop::messageAdded, this, [this](const Agent::Message &message) {
         if (message.role == Agent::Role::Tool) {
             m_session.messages.append(message);
@@ -421,6 +453,46 @@ void AgentController::wirePage() {
             [this](int usedPercent, int estimatedTokens) {
                 m_lastContextPercent = usedPercent;
                 m_lastContextTokens = estimatedTokens;
+                updateLongConversationHint();
+            });
+    connect(m_loop, &AgentLoop::compacted, this,
+            [this](const AgentContextCompactor::State &state) {
+                m_session.summary = state.toJson();
+                // 端点返回 ContextOverflow 后触发压缩时，末尾可能留着上一趟的空流式占位气泡；
+                // 先移掉它再插压缩说明，保证说明行排在本轮助手消息之前（与 85% 主动压缩一致）。
+                while (!m_session.messages.isEmpty()) {
+                    const Agent::Message &tail = m_session.messages.constLast();
+                    if (tail.role != Agent::Role::Assistant ||
+                        tail.status != Agent::MessageStatus::Streaming ||
+                        !tail.content.isEmpty() || !tail.reasoning.isEmpty() ||
+                        !tail.toolCalls.isEmpty()) {
+                        break;
+                    }
+                    const QString staleId = tail.id;
+                    m_session.messages.removeLast();
+                    if (m_page != nullptr) m_page->removeMessage(staleId);
+                }
+                Agent::Message note;
+                note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                note.role = Agent::Role::System;
+                note.status = Agent::MessageStatus::Complete;
+                note.createdAt = QDateTime::currentDateTimeUtc();
+                note.content = QCoreApplication::translate("AgentController",
+                                                           "早先的对话已压缩为摘要。");
+                m_session.messages.append(note);
+                if (m_page != nullptr) {
+                    upsertPageMessage(viewMessage(note));
+                    m_page->showNotice(QString());
+                }
+                AgentSessionLog::append(
+                    m_session.meta.id, QStringLiteral("compaction"),
+                    QStringLiteral("summary chars=%1 compactCount=%2 covered=%3")
+                        .arg(state.summary.size())
+                        .arg(state.compactCount)
+                        .arg(state.coveredThroughId));
+                updateLongConversationHint();
+                flushSave(true);
+                refreshSessions();
             });
     // 每条工具结果都进这一行的会话日志：诊断"卡住/等很久/id 对不上"时先看这里。
     connect(m_loop, &AgentLoop::toolCallStarted, this,
@@ -675,7 +747,7 @@ void AgentController::selectSession(const QString &sessionId) {
                 .arg(m_session.meta.instanceLock.id));
     }
     m_lastContextPercent = 0;
-    m_pendingCarryOver.clear();
+    updateLongConversationHint();
     loadRepairState();
     refreshSkillUi();
 }
@@ -809,12 +881,15 @@ bool AgentController::ensureBlankSession() {
         }
         m_session = created;
         m_taskLedger->onWorkflowReset();
+        loadRepairState();  // 新会话没有状态文件，内存里也必须是干净的（#221 第 4 项）
     }
     return true;
 }
 
 void AgentController::onNewSession() {
     if (!ensureBlankSession()) return;
+    m_lastContextPercent = 0;
+    updateLongConversationHint();
     refreshSessions();
     updateHeader();
     refreshApiState();
@@ -929,42 +1004,10 @@ void AgentController::offerAutoSafeForCrash() {
     }
 }
 
-QString AgentController::carryOverSummary() const {
-    if (m_session.messages.isEmpty()) return {};
-    QStringList parts;
-    const QString title = m_session.meta.title.trimmed();
-    if (!title.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "上一段对话：%1").arg(title));
-    }
-    // 最后三条你说的话（截短）：比整段历史短得多，又能说明当时在做什么。
-    QStringList userLines;
-    for (int i = m_session.messages.size() - 1; i >= 0 && userLines.size() < 3; --i) {
-        const Agent::Message &message = m_session.messages.at(i);
-        if (message.role != Agent::Role::User) continue;
-        const QString text = message.content.simplified();
-        if (text.isEmpty()) continue;
-        userLines.prepend(text.left(120));
-    }
-    if (!userLines.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "当时问过：")
-                     + userLines.join(QStringLiteral(" / ")));
-    }
-    // 用过的工具名去重：说明"已经查过什么"，新会话不用从头再来。
-    QStringList tools;
-    for (const Agent::Message &message : m_session.messages) {
-        if (message.role != Agent::Role::Tool || message.toolName.isEmpty()) continue;
-        const QString name = AgentToolRegistry::internalName(message.toolName);
-        if (!tools.contains(name)) tools.append(name);
-        if (tools.size() >= 12) break;
-    }
-    if (!tools.isEmpty()) {
-        parts.append(QCoreApplication::translate("AgentController", "已经用过：")
-                     + tools.join(QStringLiteral(", ")));
-    }
-    if (parts.isEmpty()) return {};
-    return QCoreApplication::translate("AgentController",
-                                       "下面接着这一段继续（上下文太长，已经另起一段对话）：\n%1")
-        .arg(parts.join(QLatin1Char('\n')));
+void AgentController::updateLongConversationHint() {
+    if (m_page == nullptr) return;
+    const bool compacted = AgentContextCompactor::State::fromJson(m_session.summary).valid();
+    m_page->setLongConversationHint(compacted || m_lastContextPercent >= kLongConversationPercent);
 }
 
 bool AgentController::startHudSession() {
@@ -1032,32 +1075,10 @@ void AgentController::onSend(const QString &text) {
             return;
         }
         m_session = created;
+        loadRepairState();  // 同上：新会话的状态从 fresh() 开始
     }
 
-    // 上一轮已经把上下文顶满了（≥ 90%）：另起一段对话，把上一段要点带成一句前缀。
-    // 这就是 ChatGPT 网页版那个手感 —— 话题太长就自然切开，不用人手动按「新对话」。
-    if (m_lastContextPercent >= kAutoNewSessionPercent && !m_session.messages.isEmpty()) {
-        const QString carry = carryOverSummary();
-        if (!ensureBlankSession()) return;
-        m_pendingCarryOver = carry;
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate(
-                "AgentController", "上一段对话已经接近模型上限，已另起一段。"));
-        }
-    }
     QString textForSend = trimmed;
-    if (!m_pendingCarryOver.isEmpty()) {
-        textForSend = m_pendingCarryOver + QStringLiteral("\n\n") + trimmed;
-        m_pendingCarryOver.clear();
-    }
-    // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
-    // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。
-    if (resumeHasProgress()) {
-        const QString briefing = resumeBriefing();
-        if (!briefing.isEmpty()) {
-            textForSend = briefing + QStringLiteral("\n\n") + textForSend;
-        }
-    }
     removeTrailingFailedAssistant();
     const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
     if (redacted.containsCredentials()) {
@@ -1076,10 +1097,20 @@ void AgentController::onSend(const QString &text) {
     user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     user.role = Agent::Role::User;
     user.content = content;
+    user.modelContext = AgentContextBuilder::runtimeContextLine();
     if (m_workflow.active()) {
-        user.modelContext = QStringLiteral("Workflow state at the start of this turn (launcher metadata): %1")
+        user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
                                 .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
                                                            .toJson(QJsonDocument::Compact)));
+    }
+    // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
+    // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。这段只进 `modelContext`，
+    // 用户气泡里看到的还是他自己写的那句话；发一次就清，之后的消息不再重复带（#221 第 4 项）。
+    if (resumeHasProgress()) {
+        const QPair<QString, QString> transaction = liveTransaction();
+        AgentRepairState::attachResumeNotice(&user, m_pendingResume, transaction.first,
+                                             transaction.second);
+        m_pendingResume = AgentRepairState::State{};
     }
     user.status = Agent::MessageStatus::Complete;
     user.createdAt = QDateTime::currentDateTimeUtc();
@@ -1142,8 +1173,20 @@ bool AgentController::showHudSession() {
 void AgentController::onRetry(const QString &messageId) {
     if (m_loop->busy()) return;
     if (m_session.messages.isEmpty()) return;
-    const Agent::Message last = m_session.messages.constLast();
-    if (last.id != messageId || last.role != Agent::Role::Assistant) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0) {
+        const auto &message = m_session.messages.at(assistantIndex);
+        if (message.role != Agent::Role::Tool) break;
+        const auto result = QJsonDocument::fromJson(message.content.toUtf8()).object();
+        if (message.errorKind != Agent::ErrorKind::Cancelled ||
+            !result.value(QStringLiteral("data")).toObject().value(QStringLiteral("notExecuted")).toBool()) return;
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        (last.status != Agent::MessageStatus::Interrupted && last.status != Agent::MessageStatus::Error)) return;
+    m_session.messages.resize(assistantIndex + 1);
     removeTrailingFailedAssistant();
     flushSave(false);
     applySkillToLoop();
@@ -1221,19 +1264,18 @@ void AgentController::onDelete(const QString &sessionId) {
 }
 
 void AgentController::onEncryptToggled(bool encrypted) {
-    if (m_session.meta.id.isEmpty()) return;
+    if (m_session.meta.id.isEmpty() || m_session.meta.encrypted == encrypted) return;
+    AgentSession updated = m_session;
+    updated.meta.encrypted = encrypted;
     QString problem;
-    if (!m_store.setEncrypted(m_session.meta.id, encrypted, &problem)) {
+    if (!m_store.save(updated, false, &problem)) {
         if (m_page != nullptr) {
             m_page->showNotice(problem);
             m_page->setEncryptionChecked(m_session.meta.encrypted);
         }
         return;
     }
-    AgentSession reloaded;
-    if (m_store.load(m_session.meta.id, &reloaded, &problem)) {
-        m_session = reloaded;
-    }
+    m_session.meta.encrypted = encrypted;
     if (m_page != nullptr) {
         m_page->setEncryptionChecked(encrypted);
         m_page->showNotice(encrypted ? QCoreApplication::translate("AgentController", "本会话已加密存储（绑定当前 Windows 用户）")
@@ -1427,6 +1469,7 @@ void AgentController::onInstanceChosen(const QString &instanceId) {
         m_session.meta.instanceLock = {};  // 跟随主页：下一次实例操作时再锁定主页当前实例
     }
     m_session.pendingApproval = {};
+    loadRepairState();  // 会话是新建的、或者换了实例：状态从 fresh() 重来（#221 第 4 项）
     flushSave(true);
     refreshSessions();
     updateHeader();
@@ -1735,88 +1778,64 @@ QString AgentController::instanceFingerprint() const {
 }
 
 void AgentController::loadRepairState() {
+    // 新建会话、切换会话、启动时读回状态都走这一个入口（#221 第 4 项）：上一次留下的证据
+    // 一律不跨会话沿用。三处新建会话（ensureBlankSession / onSend 补建 / 新建按钮）都要调它。
     m_pendingResume = AgentRepairState::State{};
     if (m_execution == nullptr) return;
-    AgentRepairState::State state;
+    AgentRepairState::State loaded;
     QString problem;
-    if (!m_repairState.load(m_session.meta.id, &state, &problem)) return;
-    if (!state.isValid()) return;
-    // 归属对不上（换了实例）就不沿用：那是另一次事故的账。
-    const QString instanceId = lockedInstance().id;
-    if (!state.instanceId.isEmpty() && !instanceId.isEmpty() &&
-        state.instanceId != instanceId) {
-        return;
-    }
+    m_repairState.load(m_session.meta.id, &loaded, &problem);
+    const AgentRepairState::State state = AgentRepairState::stateForSession(
+        loaded, m_session.meta.id, lockedInstance().id, m_workflow.skill().id);
     m_pendingResume = state;
     m_execution->setRepairState(m_session.meta.id, state,
                                 [this] { return instanceFingerprint(); });
     m_execution->onRepairStateChanged = [this](const AgentRepairState::State &updated) {
-        m_repairState.save(m_session.meta.id, updated, nullptr);
+        saveRepairState(updated);
     };
 }
 
+void AgentController::saveRepairState(const AgentRepairState::State &state) {
+    // 加密会话落盘时不写证据摘要原文：摘要里可能带着模组名与路径（#221 第 9 项）。
+    // 换成 DPAPI 要再引一套密钥流程，代价大，这里选择不存。
+    m_repairState.save(m_session.meta.id,
+                       m_session.meta.encrypted
+                           ? AgentRepairState::withoutEvidenceSummaries(state)
+                           : state,
+                       nullptr);
+}
+
 bool AgentController::resumeHasProgress() const {
-    // "继续"的判据：上一次处置还没收尾，而且已经采到过证据或定过计划。
-    if (!m_pendingResume.isValid()) return false;
-    if (m_pendingResume.stage == QLatin1String("completed") ||
-        m_pendingResume.stage == QLatin1String("failed")) {
-        return false;
-    }
-    return !m_pendingResume.evidence.isEmpty() || !m_pendingResume.completedTasks.isEmpty();
+    // "继续"的判据：这一次处置已经采到过证据或定过计划。阶段不看（#221 第 8 项）。
+    return AgentRepairState::hasResumeProgress(m_pendingResume);
+}
+
+QPair<QString, QString> AgentController::liveTransaction() const {
+    // 事务 id 从事务记录现查，不用状态文件里那份副本：那个副本可能停在已经提交/回滚的事务上。
+    const QString instanceId = lockedInstance().id;
+    if (instanceId.isEmpty()) return {};
+    AgentRepairTransactionRecord record;
+    if (!m_transactions.activeForInstance(instanceId, &record) || !record.active()) return {};
+    return {record.id, record.workspaceId};
 }
 
 QString AgentController::resumeBriefing() const {
-    if (!resumeHasProgress()) return QString();
-    QStringList lines;
-    lines.append(QCoreApplication::translate("AgentController", "本次处置已进行：阶段 %1")
-                     .arg(m_pendingResume.stage));
-    if (m_pendingResume.diagnosis.value(QStringLiteral("signature")).isString()) {
-        const QString signature =
-            m_pendingResume.diagnosis.value(QStringLiteral("signature")).toString();
-        if (!signature.isEmpty()) {
-            lines.append(QCoreApplication::translate("AgentController", "已认出的症状：%1")
-                             .arg(signature.left(160)));
-        }
-    }
-    QStringList tools;
-    for (const AgentRepairState::Evidence &evidence : m_pendingResume.evidence) {
-        if (evidence.tool.isEmpty() || tools.contains(evidence.tool)) continue;
-        tools.append(evidence.tool);
-    }
-    if (!tools.isEmpty()) {
-        lines.append(QCoreApplication::translate("AgentController", "已有证据（可复用）：%1")
-                         .arg(tools.join(QStringLiteral(", "))));
-    }
-    if (!m_pendingResume.transactionId.isEmpty()) {
-        lines.append(QCoreApplication::translate("AgentController", "未收尾的事务：%1")
-                         .arg(m_pendingResume.transactionId));
-    }
-    if (!m_pendingResume.workspaceId.isEmpty()) {
-        lines.append(QCoreApplication::translate("AgentController", "事务工作区：%1")
-                         .arg(m_pendingResume.workspaceId));
-    }
-    if (!m_pendingResume.requiredMilestone.isEmpty()) {
-        lines.append(QCoreApplication::translate("AgentController", "验证目标：%1（已达成 %2）")
-                         .arg(m_pendingResume.requiredMilestone,
-                              m_pendingResume.reachedMilestone.isEmpty()
-                                  ? QCoreApplication::translate("AgentController", "未达成")
-                                  : m_pendingResume.reachedMilestone));
-    }
-    if (lines.isEmpty()) return QString();
-    return QCoreApplication::translate(
-               "AgentController",
-               "（本机记录，不是用户消息）上一次处置还没收尾，下面是已知状态。"
-               "不要重采表中已有的证据；先接着往下做。\n%1")
-        .arg(lines.join(QLatin1Char('\n')));
+    const QPair<QString, QString> transaction = liveTransaction();
+    return AgentRepairState::resumeBriefing(m_pendingResume, transaction.first,
+                                            transaction.second);
 }
 
 void AgentController::applySkillToLoop() {
     if (m_execution != nullptr) m_execution->ensureIncident();
     AgentLoop::Config config = m_loop->config();
     config.profile = m_profile;
+    config.sessionId = m_session.meta.id;
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
+    config.commonPromptLength = m_workflow.skill().commonPromptLength;
+    config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
+    m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
 
 void AgentController::refreshSkillUi() {
@@ -1869,12 +1888,8 @@ void AgentController::onSkillChosen(const QString &skillId) {
     if (m_execution != nullptr) {
         m_execution->beginIncident();  // 换模式也是新的一次处置
         // 换模式 = 换一套报警与验证目标，旧证据不能跨过去用：跨重启那份一起重来。
-        AgentRepairState::State reset =
-            AgentRepairState::fresh(m_session.meta.id, lockedInstance().id, skill.id);
-        m_pendingResume = AgentRepairState::State{};
-        m_repairState.save(m_session.meta.id, reset, nullptr);
-        m_execution->setRepairState(m_session.meta.id, reset,
-                                    [this] { return instanceFingerprint(); });
+        saveRepairState(AgentRepairState::fresh(m_session.meta.id, lockedInstance().id, skill.id));
+        loadRepairState();
     }
     m_taskLedger->onWorkflowReset();
     if (!m_session.meta.id.isEmpty()) {

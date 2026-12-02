@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentRepairState.hpp"
 #include "agent/AgentSessionStore.hpp"
 
 #include <QDir>
@@ -65,6 +66,25 @@ void runAgentSessionStoreTests() {
               .size() == 1,
           "会话存储：稳定点生成恢复快照");
 
+    {
+        // 旧正文的 usage 是单笔快照，首笔新记录从已知计数开始累计。
+        loaded.usage = Agent::Usage{900, 50, false, 256, 644};
+        loaded.recordRequestUsage(Agent::Usage{100, 5, false, 0, 100});
+        loaded.recordRequestUsage(Agent::Usage{200, -1, false, -1, -1});
+        loaded.recordRequestUsage({});
+        check(store.save(loaded, false, &problem) && store.load(session.meta.id, &loaded, &problem),
+              "会话用量：累计数据可存取", problem);
+        check(loaded.usageRequestCount == 3 && loaded.usage.promptTokens == 300 &&
+                  loaded.usage.completionTokens == 5 && loaded.usage.cachedPromptTokens == 0 &&
+                  loaded.usage.cacheMissTokens == 100,
+              "会话用量：累计已知字段，保留真实零命中，旧快照不并入累计");
+        loaded.recordRequestUsage(Agent::Usage{400, 3, false, 350, 50});
+        check(loaded.usageRequestCount == 4 && loaded.usage.promptTokens == 700 &&
+                  loaded.usage.completionTokens == 8 && loaded.usage.cachedPromptTokens == 350 &&
+                  loaded.usage.cacheMissTokens == 150,
+              "会话用量：重载后继续累计");
+    }
+
     // bodySha 不一致时以正文为准重算元数据，不覆盖/删除正文。
     {
         QFile meta(fixture.path() + "/sessions/" + session.meta.id + ".meta.json");
@@ -123,9 +143,19 @@ void runAgentSessionStoreTests() {
         check(object.value(QStringLiteral("deletionState")).toString() == QStringLiteral("pending"),
               "会话存储：pending 落到元数据");
     }
+    // 处置状态文件（sessions/<id>.state.json）跟着会话一起删（#221 第 9 项）。
+    AgentRepairState::Store repairStateStore(fixture.path());
+    AgentRepairState::State repairState = AgentRepairState::fresh(
+        second.meta.id, QStringLiteral("inst-1"), QStringLiteral("crash-rescue"));
+    check(repairStateStore.save(second.meta.id, repairState, &problem) &&
+              QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id +
+                                ".state.json"),
+          "会话存储：会话有自己的处置状态文件", problem);
     check(store.completeDeletion(second.meta.id, &problem, nullptr), "会话存储：完成删除", problem);
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".meta.json"),
           "会话存储：删除后元数据消失");
+    check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".state.json"),
+          "会话存储：删除后处置状态也一并删掉");
 
     // 大小上限：2000 条消息之后停止追加。
     AgentSession big;

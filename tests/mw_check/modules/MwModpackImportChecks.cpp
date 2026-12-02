@@ -184,15 +184,20 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                   probe.javaPath());
             // 前提不成立就**不调** applyModpackImport：空路径那条路会原样往下走去联网。
             if (probe.javaPath() == kBogusJava && !probe.autoSelectJava()) {
-                dismissNextPrompt();
-                check(!tryImport(kNeoForgeJson, QStringLiteral("导入的新实例")),
+                PromptAnswerer javaPrompt({-1});
+                javaPrompt.start();
+                const bool started = tryImport(kNeoForgeJson, QStringLiteral("导入的新实例"));
+                javaPrompt.stop();
+                const auto prompt = javaPrompt.answered.value(0);
+                check(!started,
                       "AA7 要 Java 99 的 NeoForge 包 → 在开始之前就拒绝");
-                check(g_modalTitle == QStringLiteral("Java 版本过低") && g_modalWasWarning,
+                check(javaPrompt.answered.size() == 1 &&
+                          prompt.title == QStringLiteral("Java 版本过低") && g_modalWasWarning,
                       "AA7 弹的是「Java 版本不够」",
-                      g_modalTitle + QStringLiteral(" / ") + g_modalText);
-                check(g_modalText.contains(QStringLiteral("Java 99")) &&
-                          g_modalText.contains(QStringLiteral("设置")),
-                      "AA7 说清了要哪个 Java、以及该去哪儿指路径", g_modalText);
+                      prompt.title + QStringLiteral(" / ") + prompt.text);
+                check(prompt.text.contains(QStringLiteral("Java 99")) &&
+                          prompt.text.contains(QStringLiteral("设置")),
+                      "AA7 说清了要哪个 Java、以及该去哪儿指路径", prompt.text);
             }
             // 收拾：Java 翻回「自动」，假版本目录删掉（Y3 也是这么收的）。
             unpinGlobalJava();
@@ -305,12 +310,16 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                 GlobalJavaSettings probe;
                 if (probe.javaPath() == QStringLiteral("C:/没有这个目录/java.exe") &&
                     !probe.autoSelectJava()) {
-                    dismissNextPrompt();
-                    check(!tryImport(kNeoForgeJson, kHalf),
+                    PromptAnswerer javaPrompt({-1});
+                    javaPrompt.start();
+                    const bool started = tryImport(kNeoForgeJson, kHalf);
+                    javaPrompt.stop();
+                    const auto prompt = javaPrompt.answered.value(0);
+                    check(!started,
                           "AA8 半成品的名字 + 要 Java 99 的包 → 停在下一步（没开始导入）");
-                    check(g_modalTitle == QStringLiteral("Java 版本过低"),
+                    check(javaPrompt.answered.size() == 1 && prompt.title == QStringLiteral("Java 版本过低"),
                           "AA8 执行那一半认这条口子（拦下它的是**下一步**，不是名字）",
-                          g_modalTitle + QStringLiteral(" / ") + g_modalText);
+                          prompt.title + QStringLiteral(" / ") + prompt.text);
                     // 对照：同一个包撞上**别的**实例名（26.3 是个装好的实例）时，
                     // 名字这一关就该把它拦下来 —— 免得上面那条变成"随便什么都放行"。
                     dismissNextPrompt();
