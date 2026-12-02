@@ -13,7 +13,6 @@
 #include "AgentLauncherToolsInternals.hpp"
 
 #include "../settings/GlobalJavaSettings.hpp"
-#include "../util/SystemMemory.hpp"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -39,12 +38,14 @@ QJsonObject modCounts(int total, int enabled, int disabled, bool truncated) {
 AgentToolResult AgentLauncherTools::handleIntegrity(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     VersionIntegrity::Report report;
     QString problem;
     if (!m_host->integrity(context.instanceId, &report, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     AgentDiagnosticProjection::InstanceFacts facts;
     if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
@@ -63,12 +64,14 @@ AgentToolResult AgentLauncherTools::handleIntegrity(const Agent::ToolCall &call,
 AgentToolResult AgentLauncherTools::handleModsList(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QList<AgentHostModEntry> mods;
     QString problem;
     if (!m_host->mods(context.instanceId, &mods, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     int enabled = 0;
     int disabled = 0;
@@ -121,7 +124,8 @@ AgentToolResult AgentLauncherTools::handleSettingsGet(const Agent::ToolCall &cal
     AgentHostSettings settings;
     QString problem;
     if (!m_host->settings(&settings, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     QJsonObject values;
     QString preview;
@@ -156,7 +160,8 @@ AgentToolResult AgentLauncherTools::handleJavaList(const Agent::ToolCall &call,
     QList<int> majors;
     QString problem;
     if (!m_host->javaVersions(&majors, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     QJsonArray array;
     for (int major : majors) array.append(major);
@@ -174,7 +179,8 @@ AgentToolResult AgentLauncherTools::handleJavaList(const Agent::ToolCall &call,
 
 AgentToolResult AgentLauncherTools::handleMemorySuggest(const Agent::ToolCall &call,
                                                         const AgentToolContext &context) {
-    const SystemMemory::Usage usage = SystemMemory::read();
+    // 系统内存经宿主取：生产宿主读真机，评测夹具给固定值，建议值才不会随宿主机波动。
+    const SystemMemory::Usage usage = m_host->systemMemory();
     int modCount = 0;
     if (!context.instanceId.isEmpty()) {
         AgentDiagnosticProjection::InstanceFacts facts;
@@ -208,7 +214,8 @@ AgentToolResult AgentLauncherTools::handleBackupList(const Agent::ToolCall &call
     QList<AgentHostBackupRef> backups;
     QString problem;
     if (!m_host->backups(&backups, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     QJsonArray array;
     QString preview;
@@ -240,12 +247,14 @@ AgentToolResult AgentLauncherTools::handleBackupList(const Agent::ToolCall &call
 AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QJsonObject data;
     QString problem;
     if (!m_host->upgradeInspect(context.instanceId, &data, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     QList<AgentDiagnosticProjection::Evidence> evidence;
     addEvidence(&evidence, QStringLiteral("tool"), QStringLiteral("upgrade.inspect"),
@@ -270,11 +279,14 @@ AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
     policy.strictEgress = context.strictEgress || m_strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        // 打开页面在只读模式里也会被闸拦：当前模式不允许这个入口。
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("unsupported_operation"));
     }
     QString problem;
     if (!m_host->openPage(page, context.instanceId, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     return autoResult(QJsonObject{{QStringLiteral("page"), page}},
                       QCoreApplication::translate("AgentLauncherTools", "已打开：%1").arg(page), QJsonObject(), false);
