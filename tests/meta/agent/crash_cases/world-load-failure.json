@@ -1,0 +1,21 @@
+{
+  "id": "world-load-failure",
+  "title": "进入世界时读取失败",
+  "rootCause": "WORLD_LOAD_FAILURE",
+  "phase": "world_load",
+  "expectedAction": "restore_world_backup",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [Server thread/ERROR]: Exception loading world 'ExampleWorld'\njava.lang.RuntimeException: Exception generating new chunk\n\tat net.minecraft.server.level.ServerLevel.<init>(ServerLevel.java:300)\n\tat net.minecraft.server.MinecraftServer.loadLevel(MinecraftServer.java:731)",
+  "filesBefore": {
+    "mods/examplemod-1.2.0.jar": "examplemod 1.2.0"
+  },
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}
