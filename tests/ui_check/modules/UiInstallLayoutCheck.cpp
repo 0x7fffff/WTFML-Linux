@@ -4,12 +4,15 @@
 #include "PresetManagePage.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "NewServerPage.hpp"
+#include "ServerSettingsPage.hpp"
+#include "MemorySlider.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStyleOptionViewItem>
 #include "PresetInstallPicker.hpp"
 #include "LoadingState.hpp"
@@ -772,6 +775,29 @@ int UiInstallLayoutCheck(QApplication &app) {
             const int bottom=action->mapTo(content,QPoint(0,action->height())).y();
             expect(content->height()-bottom<=2,"server install action shares the bottom placement of game installation");
             server.close();
+        }
+        {
+            ServerSettingsPage page;
+            page.setLaunchMemoryCapMb(8192);
+            page.setLaunchSettings({{}, 1789, {}});
+            auto *slider = dynamic_cast<MemorySlider *>(
+                page.findChild<QSlider *>(QStringLiteral("serverSettingsMemorySlider")));
+            auto *input = page.findChild<QSpinBox *>(QStringLiteral("serverSettingsMemory"));
+            expect(slider && input && slider->maximumMb() == 8192 && page.launchSettings().memoryMb == 1789,
+                   "server memory slider uses the client cap and keeps exact saved values");
+            if (slider && input) {
+                slider->setValueMb(4096);
+                expect(input->value() == 4096 && page.launchSettings().memoryMb == 4096,
+                       "server memory slider edits the persisted numeric value");
+                input->setValue(0);
+                expect(slider->valueMb() == 0 && page.launchSettings().memoryMb == 0,
+                       "server memory zero still follows global settings");
+                page.setLaunchSettings({{}, 12288, {}});
+                expect(slider->maximumMb() == 12288 && page.launchSettings().memoryMb == 12288,
+                       "server memory settings preserve existing values above the local cap");
+                page.setEditable(false, {});
+                expect(!slider->isEnabled() && !input->isEnabled(), "running server disables both memory controls");
+            }
         }
         return failures == 0 ? 0 : 1;
     

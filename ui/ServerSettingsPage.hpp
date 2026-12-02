@@ -61,6 +61,7 @@ class QComboBox;
 class QLabel;
 class QPixmap;
 class QLineEdit;
+class MemorySlider;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
@@ -106,6 +107,7 @@ public:
     void setOverview(const QList<QPair<QString, QString>> &facts);
     void setRunButtons(bool running, bool stopping);
     void setLaunchSettings(const LaunchSettings &settings);
+    void setLaunchMemoryCapMb(int capMb);
     LaunchSettings launchSettings() const;
     bool launchSettingsChanged() const { return launchSettings() != m_savedLaunch; }
     void setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -384,6 +386,8 @@ private:
     QLineEdit *m_launchJava = nullptr;
     QPushButton *m_launchBrowse = nullptr;
     QSpinBox *m_launchMemory = nullptr;
+    MemorySlider *m_launchMemorySlider = nullptr;
+    int m_launchMemoryCapMb = 0;
     QLineEdit *m_launchJvm = nullptr;
     QPushButton *m_launchSave = nullptr;
     LaunchSettings m_savedLaunch;
