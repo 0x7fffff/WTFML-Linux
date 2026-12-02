@@ -53,6 +53,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 
 namespace {
 
@@ -521,6 +522,15 @@ QList<PresetManagePage::InstanceItem> PresetController::instanceItems() const {
         item.running = m_host.isRunning ? m_host.isRunning(id) : false;
         items.append(item);
     }
+    const auto priorities = m_host.pickerPriorities ? m_host.pickerPriorities()
+                                                   : QHash<QString, QPair<bool, int>>();
+    std::stable_sort(items.begin(), items.end(), [&priorities](const auto &a, const auto &b) {
+        const auto left = priorities.value(a.id, {false, -1});
+        const auto right = priorities.value(b.id, {false, -1});
+        if (left.first != right.first) return left.first;
+        if (left.second < 0) return false;
+        return right.second < 0 || left.second < right.second;
+    });
     return items;
 }
 

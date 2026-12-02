@@ -309,16 +309,7 @@ PresetInstancePicker::LoadResult loadPackChoices(const QString &root, const QStr
 }  // namespace
 
 QList<PresetInstancePicker::Instance> PresetController::editorPickerInstances(const QString &part) const {
-    auto instances = instanceItems();
-    const auto priorities = m_host.pickerPriorities ? m_host.pickerPriorities()
-                                                   : QHash<QString, QPair<bool, int>>();
-    std::stable_sort(instances.begin(), instances.end(), [&priorities](const auto &a, const auto &b) {
-        const auto left = priorities.value(a.id, {false, -1});
-        const auto right = priorities.value(b.id, {false, -1});
-        if (left.first != right.first) return left.first;
-        if (left.second < 0) return false;
-        return right.second < 0 || left.second < right.second;
-    });
+    const auto instances = instanceItems();
 
     QList<PresetInstancePicker::Instance> result;
     for (const auto &instance : instances) {
