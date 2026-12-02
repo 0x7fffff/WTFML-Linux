@@ -70,6 +70,12 @@ struct Target {
     ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
     /// CurseForge 的 base（那一家的接口地址是可配的，见 curseForgeApiRoot）。Modrinth 不用。
     QString apiBase;
+    /// 这一趟问版本列表的消费方名字（见 `versionsKeyFor()`）。空 = `dependency`（界面那一趟）。
+    ///
+    /// 无界面安装也走 `missingRequiredDependencies()`，而它和界面那一趟可能同时问同一个
+    /// 前置：`ResourceStore` 按钥匙去重，同一把钥匙的第二发会把第一发掐掉且不回调 ——
+    /// 所以无界面这一路必须带自己的名字。
+    QString requestConsumer;
 
     /**
      * @brief "这个项目号"在**已经装了什么**那张表里叫什么。
@@ -210,6 +216,19 @@ struct Resolved {
 bool resolveDependency(const ResourceCatalog::Dependency &dependency,
                        const QList<ResourceCatalog::VersionEntry> &versions, Resolved *out,
                        QString *why);
+
+/// 按目标实例的游戏版本与加载器筛一遍版本列表（界面那一趟和无界面安装共用）。
+/// 空着的格子不筛；列表里没写游戏版本 / 加载器的那条放行。
+QList<ResourceCatalog::VersionEntry> compatibleVersions(
+    const QList<ResourceCatalog::VersionEntry> &versions, const Target &target);
+
+/// 从**已经按目标实例筛过**的版本列表里挑一版（无界面安装用）。
+///
+/// 钉了 `versionId` 就只认那一条，找不到 = 失败（不退而求其次）；没钉就先按发布日期
+/// 降序稳定排序，再取日期最新的正式版，一条都没有才取日期最新的那条。挑出来的那一版
+/// 还得有主文件和下载地址。@p why 写失败原因。
+bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
+                 const QString &versionId, ResourceCatalog::VersionEntry *out, QString *why);
 
 /// 一批前置算下来的结果。
 struct Plan {

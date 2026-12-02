@@ -181,6 +181,7 @@
 | 11-03 | `mw_check` 夹具头 `Support.hpp` 2400 行 | 三层 `SupportCore / SupportFakes / Support` | 按"谁拥有那份状态"，顶层名字和包含方式不变 |
 | 11-04 | `InstanceSettingsDialog` 脏状态判据 | `ui/InstanceSettingsSignature` | 验证工程够不着对话框里的私有函数；挪成纯函数后 U9c 可测 |
 | 11-04 | 内存档位判据 | `GlobalJavaSettings::save()` | 见"约定与坑" |
+| 12-01 | 无界面资源安装（搜索 / 按实例挑版本 / 前置 / 下载 / 记录） | `controllers/ResourceInstallHeadless.cpp` | 界面那一趟要问落点、前置、加载器，D2 的 `resources.install` 没有人可问；判据仍借 `ModDependencies`，界面行为不变 |
 
 ## 附录 B：同期顺带修的缺陷与小决策
 
