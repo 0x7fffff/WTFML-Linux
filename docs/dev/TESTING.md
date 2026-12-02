@@ -281,6 +281,21 @@ CTest 名：`wtfml.core-agent`、`wtfml.ui-agent`、`wtfml.main-window-agent`（
 - junction 夹具建不出来时输出 `SKIP`，不计入通过。
 - 计数见 [TEST_RUN_HISTORY.md](../archive/TEST_RUN_HISTORY.md)；待人工验证清单见 [AGENT.md](../features/AGENT.md) §13.3 与 [ROADMAP](../ROADMAP.md)；记录写进 [ACCEPTANCE_LOG.md](../archive/ACCEPTANCE_LOG.md)。
 
+### 崩溃急救模型评测（#208 R19c）
+
+构建目录已完成 Qt 配置后，单独构建 `wtfml_agent_rescue_eval`。运行前在当前终端注入 `WTFML_EVAL_API_KEY`，用 `--base-url` 和 `--model` 选择兼容 Chat Completions 的端点与模型。
+
+```powershell
+cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
+./build/verification-mingw13/tests/wtfml_agent_rescue_eval.exe --base-url $env:WTFML_EVAL_BASE_URL --model $env:WTFML_EVAL_MODEL --case duplicate-mod.log
+```
+
+- 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns` 与 `--timeout`。
+- R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
+- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断按最后一个已完成回合的 JSON 根因标签计分，单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。只有声明 `filesAfter` 的用例核对提交后的文件哈希，其余修复分为空。
+- JSON 报告记录多余改动、各工具的调用和失败分类、逐请求用量、耗时及终止时的 HTTP 状态码。返回码 1 表示有用例未完成，2 表示配置或输入错误。真实模型测量见 [崩溃急救模型评测记录](perf-notes/AGENT_CRASH_RESCUE.md)。
+- 限制：用例在独立临时实例运行，测试启动由夹具校验磁盘状态。模型服务会收到脱敏日志和夹具内容。正式基线汇总写入 `docs/dev/perf-notes/`。
+
 ## network-diag 在本机怎么跑
 
 `WTFMLNetworkDiag` 是带窗口的诊断工具：不带参数运行会开窗等交互，看起来像停住。验证用 ctest 里同样的命令：

@@ -268,6 +268,7 @@ set(HEADER_FILES
     src/agent/AgentWebTools.hpp
     src/agent/AgentCommandTools.hpp
     src/controllers/AgentController.hpp
+    src/controllers/AgentControllerInternals.hpp
     src/controllers/AgentTaskLedger.hpp
     src/controllers/AgentLauncherHostImpl.hpp
     src/controllers/AgentModPlatform.hpp
@@ -661,6 +662,13 @@ set(SOURCE_FILES
     src/agent/AgentWebTools.cpp
     src/agent/AgentCommandTools.cpp
     src/controllers/AgentController.cpp
+    # AgentController 的七份实现：接线与审批、会话、实例与崩溃、发送、技能、MCP、模型设置。
+    src/controllers/AgentControllerSessions.cpp
+    src/controllers/AgentControllerInstances.cpp
+    src/controllers/AgentControllerSend.cpp
+    src/controllers/AgentControllerSkills.cpp
+    src/controllers/AgentControllerMcp.cpp
+    src/controllers/AgentControllerModel.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
     src/controllers/AgentPlayHostImpl.cpp
