@@ -11,6 +11,7 @@
 #include "PresetManagePage.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
+#include "GlassPopover.hpp"
 #include "ElidedLabel.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "LoadingState.hpp"
@@ -29,6 +30,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QIcon>
+#include <QKeyEvent>
+#include <QListView>
+#include <QSortFilterProxyModel>
 #include <QComboBox>
 #include <QFont>
 #include <QFrame>
@@ -66,6 +70,123 @@ constexpr int kSectionListHeight = 118;
 constexpr int kPlanListHeight = 132;
 constexpr int kDetailPageRole = Qt::UserRole;
 constexpr int kEditorSectionRole = Qt::UserRole + 1;
+
+// 搜索框留在活动窗口内，Windows 输入法可以把预编辑和候选提交交给它。
+class InstanceChoicePopover final : public GlassPopover {
+public:
+    explicit InstanceChoicePopover(QComboBox *combo)
+        : GlassPopover(combo), m_combo(combo), m_search(new QLineEdit(this)),
+          m_list(new QListView(this)), m_matches(new QSortFilterProxyModel(this)) {
+        setObjectName(QStringLiteral("presetInstanceChoicePopover"));
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 10, 10, 10);
+        layout->setSpacing(6);
+        m_search->setObjectName(QStringLiteral("presetInstanceChoiceSearch"));
+        const QString searchHint = QCoreApplication::translate("PresetManagePage", "搜索实例");
+        m_search->setAccessibleName(searchHint);
+        m_search->setPlaceholderText(searchHint);
+        m_search->setClearButtonEnabled(true);
+        layout->addWidget(m_search);
+
+        m_matches->setSourceModel(combo->model());
+        m_matches->setFilterCaseSensitivity(Qt::CaseInsensitive);
+        m_matches->setFilterKeyColumn(combo->modelColumn());
+        m_list->setObjectName(QStringLiteral("presetInstanceChoiceList"));
+        m_list->setModel(m_matches);
+        m_list->setModelColumn(combo->modelColumn());
+        m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        layout->addWidget(m_list, 1);
+        m_list->setCurrentIndex(m_matches->mapFromSource(
+            combo->model()->index(combo->currentIndex(), combo->modelColumn())));
+        setFocusProxy(m_search);
+
+        connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
+            m_matches->setFilterFixedString(text.trimmed());
+            m_list->setCurrentIndex(m_matches->index(0, m_list->modelColumn()));
+        });
+        connect(m_search, &QLineEdit::returnPressed, this, [this] { choose(m_list->currentIndex()); });
+        connect(m_list, &QListView::clicked, this, [this](const QModelIndex &index) { choose(index); });
+        connect(m_list, &QListView::activated, this, [this](const QModelIndex &index) { choose(index); });
+        connect(combo, &QObject::destroyed, this, &QWidget::close);
+    }
+
+protected:
+    void place() override {
+        if (!m_combo) return;
+        const QPoint start = m_combo->mapTo(window(), QPoint());
+        const int margin = 8;
+        const int width = qMin(qMax(280, m_combo->width()), qMax(1, window()->width() - 2 * margin));
+        const int below = window()->height() - start.y() - m_combo->height() - 2 * margin;
+        const int above = start.y() - 2 * margin;
+        const int ideal = m_search->sizeHint().height() + qMin(8, m_combo->count()) * 34 + 26;
+        const bool flip = below < ideal && above > below;
+        const int height = qMin(ideal, qMax(m_search->sizeHint().height() + 60, flip ? above : below));
+        const int top = flip ? start.y() - margin - height : start.y() + m_combo->height() + margin;
+        setGeometry(qBound(margin, start.x(), qMax(margin, window()->width() - width - margin)),
+                    qMax(margin, top), width, height);
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (isVisible() && watched == m_search && event->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(event)->key();
+            if (key == Qt::Key_Up || key == Qt::Key_Down) {
+                const int row = m_list->currentIndex().row();
+                const int next = row < 0 ? 0 : qBound(0, row + (key == Qt::Key_Up ? -1 : 1),
+                                                       qMax(0, m_matches->rowCount() - 1));
+                m_list->setCurrentIndex(m_matches->index(next, m_list->modelColumn()));
+                return true;
+            }
+        }
+        return GlassPopover::eventFilter(watched, event);
+    }
+
+private:
+    void choose(const QModelIndex &index) {
+        const QModelIndex source = m_matches->mapToSource(index);
+        if (!isVisible() || !m_combo || !source.isValid() || !source.flags().testFlag(Qt::ItemIsEnabled)) return;
+        const auto combo = m_combo;
+        const int row = source.row();
+        close();
+        combo->setFocus(Qt::PopupFocusReason);
+        combo->setCurrentIndex(row);
+        if (combo) emit combo->activated(row);
+    }
+
+    QPointer<QComboBox> m_combo;
+    QLineEdit *m_search;
+    QListView *m_list;
+    QSortFilterProxyModel *m_matches;
+};
+
+class InstanceChoiceCombo final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+    void showPopup() override {
+        if (m_popover && m_popover->isVisible()) {
+            hidePopup();
+            setFocus(Qt::PopupFocusReason);
+        } else if (count() > 0) {
+            m_popover = new InstanceChoicePopover(this);
+            m_popover->popUp();
+        }
+    }
+
+    void hidePopup() override {
+        if (m_popover) m_popover->close();
+        QComboBox::hidePopup();
+    }
+
+protected:
+    void hideEvent(QHideEvent *event) override {
+        hidePopup();
+        QComboBox::hideEvent(event);
+    }
+
+private:
+    QPointer<InstanceChoicePopover> m_popover;
+};
 
 int detailNavRowHeight(const QFont &font);
 
@@ -704,7 +825,7 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
     captureRow->setContentsMargins(0, 0, 0, 0);
     captureRow->setSpacing(8);
     captureRow->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "来源实例"), section));
-    m_captureInstanceCombo = new QComboBox(section);
+    m_captureInstanceCombo = new InstanceChoiceCombo(section);
     m_captureInstanceCombo->setObjectName(captureInstanceComboName());
     m_captureInstanceCombo->setMinimumWidth(220);
     captureRow->addWidget(m_captureInstanceCombo, 1);
@@ -761,7 +882,7 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     applyRow->setContentsMargins(0, 0, 0, 0);
     applyRow->setSpacing(8);
     applyRow->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "目标实例"), section));
-    m_applyInstanceCombo = new QComboBox(section);
+    m_applyInstanceCombo = new InstanceChoiceCombo(section);
     m_applyInstanceCombo->setObjectName(applyInstanceComboName());
     m_applyInstanceCombo->setMinimumWidth(220);
     applyRow->addWidget(m_applyInstanceCombo, 1);

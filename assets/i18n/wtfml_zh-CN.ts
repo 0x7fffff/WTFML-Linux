@@ -24166,6 +24166,10 @@ SHA-256：%2
     <context>
         <name>PresetManagePage</name>
         <message>
+            <source>搜索实例</source>
+            <translation>搜索实例</translation>
+        </message>
+        <message>
             <source>搜索名称或说明</source>
             <translation type="unfinished"></translation>
         </message>

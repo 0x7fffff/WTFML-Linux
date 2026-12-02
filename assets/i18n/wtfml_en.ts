@@ -24671,6 +24671,10 @@ Not captured: %1</translation>
     <context>
         <name>PresetManagePage</name>
         <message>
+            <source>搜索实例</source>
+            <translation>Search instances</translation>
+        </message>
+        <message>
             <source>搜索名称或说明</source>
             <translation>Search name or description…</translation>
         </message>
