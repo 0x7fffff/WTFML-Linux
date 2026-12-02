@@ -290,6 +290,9 @@ public:
     void simulateModpackImportFinishedForTest(const QString &versionId, const QString &message);
     /// **给验证工程用**：同步重扫已安装实例列表（清理临时测试实例后恢复现场）。
     void refreshInstalledVersionsForTest() { refreshInstalledVersions(); }
+    /// **给验证工程摆现场用**：把实例标成"已认过 mods/"，让无界面依赖检查走到正常路径。
+    /// NOTE: 产品代码里**不要**调它。
+    void markInstanceFilesKnownForTest(const QString &versionId);
 
     /**
      * @brief **给验证工程摆现场用**：把某一号会话的"启动事实"直接摆出来。
