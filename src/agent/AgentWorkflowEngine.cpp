@@ -244,6 +244,7 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     } else {
         status = QStringLiteral("fixed");
     }
+    // 无控制器路径用工作流证据兜底；经过 AgentExecutionController 时会用全量已知证据覆盖。
     const QStringList knownEvidence = m_workflow->evidenceIds();
     QStringList citedEvidence;
     QStringList unknownEvidence;

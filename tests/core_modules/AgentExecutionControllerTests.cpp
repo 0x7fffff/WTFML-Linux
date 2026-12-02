@@ -916,6 +916,61 @@ void runAgentExecutionControllerTests() {
               "执行控制器：打到里程碑后填 fixed_verified 结论为 fixed",
               verifiedClaim.data.value(QStringLiteral("status")).toString() +
                   QStringLiteral(" / ") + verifiedClaim.summary);
+
+        // 恢复自 m_repairState.evidence 的证据（m_workflow 里没有、也不依赖 requiredMilestone）：
+        // finish 引用它时进 citedEvidenceIds，瞎编的进 unknownEvidenceIds。
+        {
+            FakeInnerEngine inner;
+            inner.tools.removeAll(QStringLiteral("workflow.finish"));
+            inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
+            inner.tools.append(QStringLiteral("diagnostics.startup"));
+            AgentWorkflow workflow;
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+            AgentWorkflowEngine wfEngine(&workflow);
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&wfEngine);
+            composite.addEngine(&inner);
+            composite.setWorkflow(&workflow);
+
+            AgentExecutionController controller;
+            controller.setEngine(&composite);
+            controller.setWorkflow(&workflow);
+            AgentRepairState::State restored;
+            restored.sessionId = QStringLiteral("session-resume-finish");
+            restored.incidentId = QStringLiteral("incident-resume-finish");
+            AgentRepairState::Evidence prior;
+            prior.key = QStringLiteral("diagnostics.crashSnapshot\n{}");
+            prior.tool = QStringLiteral("diagnostics.crashSnapshot");
+            prior.evidenceIds = QStringList{QStringLiteral("E-RESUMED")};
+            restored.evidence.insert(prior.key, prior);
+            controller.setRepairState(restored.sessionId, restored,
+                                      [] { return QStringLiteral("fp-resume"); });
+            controller.beginIncident();
+
+            // 满足 inspection 必需工具（只给 workflow 写入 E1，不含 E-RESUMED）。
+            controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
+            check(!workflow.evidenceIds().contains(QStringLiteral("E-RESUMED")),
+                  "执行控制器：续跑夹具中 m_workflow 不含上一轮恢复的证据");
+
+            const AgentToolResult finished = controller.invoke(callFor(
+                QStringLiteral("workflow.finish"),
+                QJsonObject{{QStringLiteral("report"), QStringLiteral("结合上一轮证据给出结论")},
+                            {QStringLiteral("evidenceIds"),
+                             QJsonArray{QStringLiteral("E-RESUMED"), QStringLiteral("E-MADE-UP")}}}));
+            const QJsonArray allIds = finished.data.value(QStringLiteral("evidenceIds")).toArray();
+            const QJsonArray cited = finished.data.value(QStringLiteral("citedEvidenceIds")).toArray();
+            const QJsonArray unknown = finished.data.value(QStringLiteral("unknownEvidenceIds")).toArray();
+            check(finished.status == AgentToolResult::Status::Ok &&
+                      allIds.contains(QStringLiteral("E-RESUMED")) &&
+                      allIds.contains(QStringLiteral("E1")) &&
+                      !allIds.contains(QStringLiteral("E-MADE-UP")) &&
+                      cited.contains(QStringLiteral("E-RESUMED")) &&
+                      !cited.contains(QStringLiteral("E-MADE-UP")) &&
+                      unknown.contains(QStringLiteral("E-MADE-UP")) &&
+                      !unknown.contains(QStringLiteral("E-RESUMED")),
+                  "执行控制器：finish 对照全量已知证据（含 m_repairState）分流 cited 与 unknown",
+                  finished.summary);
+        }
     }
 
     // ---------------------------------------------------------------- workflow.reportBlocked 结构化参数与 wireName

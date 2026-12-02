@@ -58,6 +58,18 @@ bool isStateChangingTool(const QString &internal) {
            internal == QStringLiteral("backup.restore");
 }
 
+void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
+                        QStringList *cited, QStringList *unknown) {
+    for (const QJsonValue &item : requested) {
+        const QString id = item.toString();
+        if (known.contains(id)) {
+            if (!cited->contains(id)) cited->append(id);
+        } else {
+            if (!unknown->contains(id)) unknown->append(id);
+        }
+    }
+}
+
 }  // namespace
 
 AgentExecutionController::Limits AgentExecutionController::Limits::defaults() {
@@ -305,6 +317,21 @@ void AgentExecutionController::countUse(const QString &internal) {
         return;
     }
     m_used[internal] = m_used.value(internal, 0) + 1;
+}
+
+QStringList AgentExecutionController::knownEvidenceIds() const {
+    QStringList known = m_evidence;
+    if (m_workflow != nullptr) {
+        for (const QString &id : m_workflow->evidenceIds()) {
+            if (!known.contains(id)) known.append(id);
+        }
+    }
+    for (auto it = m_repairState.evidence.cbegin(); it != m_repairState.evidence.cend(); ++it) {
+        for (const QString &id : it.value().evidenceIds) {
+            if (!known.contains(id)) known.append(id);
+        }
+    }
+    return known;
 }
 
 QJsonObject AgentExecutionController::statusJson() const {
@@ -560,28 +587,12 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
     const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
     const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
-    QStringList knownEvidence = m_evidence;
-    if (m_workflow != nullptr) {
-        for (const QString &id : m_workflow->evidenceIds()) {
-            if (!knownEvidence.contains(id)) knownEvidence.append(id);
-        }
-    }
-    for (auto it = m_repairState.evidence.cbegin(); it != m_repairState.evidence.cend(); ++it) {
-        for (const QString &id : it.value().evidenceIds) {
-            if (!knownEvidence.contains(id)) knownEvidence.append(id);
-        }
-    }
+    const QStringList knownEvidence = knownEvidenceIds();
     QStringList citedEvidence;
     QStringList unknownEvidence;
     if (hasEvidenceIds) {
-        for (const QJsonValue &item : call.arguments.value(QStringLiteral("evidenceIds")).toArray()) {
-            const QString id = item.toString();
-            if (knownEvidence.contains(id)) {
-                if (!citedEvidence.contains(id)) citedEvidence.append(id);
-            } else {
-                if (!unknownEvidence.contains(id)) unknownEvidence.append(id);
-            }
-        }
+        splitCitedEvidence(call.arguments.value(QStringLiteral("evidenceIds")).toArray(),
+                           knownEvidence, &citedEvidence, &unknownEvidence);
     }
     if (hasRootCause) {
         m_blocked.insert(QStringLiteral("rootCause"),
@@ -876,13 +887,27 @@ void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolRe
                 if (onRepairStateChanged) onRepairStateChanged(m_repairState);
             }
         }
-        if (internal == QStringLiteral("workflow.finish") &&
-            !m_repairState.requiredMilestone.isEmpty()) {
-            // 报告结论要带验证结果：没打到原来那个失败上，结论只能是"已修复未验证"。
-            result.data.insert(QStringLiteral("verification"), verificationJson());
-            if (result.data.value(QStringLiteral("status")).toString() == QStringLiteral("fixed") &&
-                !milestoneReached()) {
-                result.data.insert(QStringLiteral("status"), QStringLiteral("fixed_unverified"));
+        if (internal == QStringLiteral("workflow.finish")) {
+            const QStringList known = knownEvidenceIds();
+            result.data.insert(QStringLiteral("evidenceIds"), QJsonArray::fromStringList(known));
+            if (call.arguments.contains(QStringLiteral("evidenceIds"))) {
+                QStringList cited;
+                QStringList unknown;
+                splitCitedEvidence(call.arguments.value(QStringLiteral("evidenceIds")).toArray(),
+                                   known, &cited, &unknown);
+                result.data.insert(QStringLiteral("citedEvidenceIds"),
+                                   QJsonArray::fromStringList(cited));
+                result.data.insert(QStringLiteral("unknownEvidenceIds"),
+                                   QJsonArray::fromStringList(unknown));
+            }
+            if (!m_repairState.requiredMilestone.isEmpty()) {
+                // 报告结论要带验证结果：没打到原来那个失败上，结论只能是"已修复未验证"。
+                result.data.insert(QStringLiteral("verification"), verificationJson());
+                if (result.data.value(QStringLiteral("status")).toString() ==
+                        QStringLiteral("fixed") &&
+                    !milestoneReached()) {
+                    result.data.insert(QStringLiteral("status"), QStringLiteral("fixed_unverified"));
+                }
             }
         }
     } else if (result.status != AgentToolResult::Status::Pending &&
