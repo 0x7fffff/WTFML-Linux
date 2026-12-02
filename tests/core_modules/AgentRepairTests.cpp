@@ -11,6 +11,7 @@
 #include "agent/AgentRepairHost.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentTestLaunch.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -382,5 +383,77 @@ void runAgentRepairTests() {
         check(autoResult.data.value(QStringLiteral("transactionState")).toString() ==
                   QStringLiteral("rolled_back"),
               "Auto-safe：结果里写事务已回滚");
+    }
+
+    // ---------- 工具：repair.diff 外发策略（非严格自动、严格确认） ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord ws;
+        ws.id = AgentWorkspaceStore::newId();
+        ws.sourceInstanceId = QStringLiteral("1.20.1-forge");
+        ws.versionId = AgentWorkspaceStore::newVersionId(ws.id);
+        ws.rootPath = workspaces.workspaceRoot(ws.id);
+        ws.status = QStringLiteral("ready");
+        check(workspaces.create(ws, &problem), "事务：diff 工作区夹具创建", problem);
+
+        const QString wsVersionDir = ws.rootPath + QStringLiteral("/versions/") + ws.versionId;
+        writeFile(wsVersionDir + QStringLiteral("/options.txt"),
+                  "password=secret123456\nrenderDistance:12\n");
+
+        AgentRepairTransactionRecord diffRecord;
+        diffRecord.id = AgentRepairTransactionStore::newId();
+        diffRecord.instanceId = ws.sourceInstanceId;
+        diffRecord.workspaceId = ws.id;
+        diffRecord.state = QStringLiteral("ready");
+        diffRecord.scopes = {QStringLiteral("options")};
+        diffRecord.baseline = QJsonObject{};
+        AgentRepairTransactionStore diffStore;
+        check(diffStore.create(diffRecord, &problem), "事务：diff 事务夹具创建", problem);
+
+        FakeRepairHost diffRepairHost;
+        FakeLaunchHost diffLaunchHost;
+        AgentRepairToolEngine normalEngine(&diffRepairHost, &diffLaunchHost,
+                                           [](QString *contextProblem) {
+                                               if (contextProblem != nullptr) contextProblem->clear();
+                                               return testContext();
+                                           });
+        const AgentToolResult normalDiff = normalEngine.invoke(callFor(
+            QStringLiteral("repair.diff"),
+            QJsonObject{{QStringLiteral("transactionId"), diffRecord.id}}));
+        check(normalDiff.status == AgentToolResult::Status::Ok,
+              "事务：非严格模式下 repair.diff 直接返回", normalDiff.summary);
+        const QJsonArray normalChanges = normalDiff.data.value(QStringLiteral("changes")).toArray();
+        check(normalChanges.size() == 1 &&
+                  normalChanges.at(0).toObject().value(QStringLiteral("afterPreview")).toString()
+                      .contains(QStringLiteral("renderDistance:12")) &&
+                  !normalChanges.at(0).toObject().value(QStringLiteral("afterPreview")).toString()
+                       .contains(QStringLiteral("secret123456")),
+              "事务：repair.diff 返回脱敏后的配置预览");
+
+        AgentRepairToolEngine strictEngine(&diffRepairHost, &diffLaunchHost,
+                                           [](QString *contextProblem) {
+                                               if (contextProblem != nullptr) contextProblem->clear();
+                                               AgentToolContext ctx = testContext();
+                                               ctx.strictEgress = true;
+                                               return ctx;
+                                           });
+        const AgentToolResult strictDiff = strictEngine.invoke(callFor(
+            QStringLiteral("repair.diff"),
+            QJsonObject{{QStringLiteral("transactionId"), diffRecord.id}}));
+        check(strictDiff.status == AgentToolResult::Status::ApprovalRequired,
+              "事务：严格外发模式下 repair.diff 需确认", strictDiff.summary);
+        const AgentToolResult strictApproved = strictEngine.resolveApproval(
+            strictDiff.approval.value(QStringLiteral("approvalId")).toString(), true);
+        const QJsonArray strictChanges =
+            strictApproved.data.value(QStringLiteral("changes")).toArray();
+        check(strictApproved.status == AgentToolResult::Status::Ok &&
+                  strictChanges.size() == 1 &&
+                  strictChanges.at(0).toObject().value(QStringLiteral("afterPreview")).toString()
+                      .contains(QStringLiteral("renderDistance:12")) &&
+                  !strictChanges.at(0).toObject().value(QStringLiteral("afterPreview")).toString()
+                       .contains(QStringLiteral("secret123456")),
+              "事务：严格外发模式下 repair.diff 批准后返回脱敏差异", strictApproved.summary);
+
+        workspaces.cleanup(ws.id, nullptr);
     }
 }

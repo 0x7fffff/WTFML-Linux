@@ -6,6 +6,8 @@
 #include "AgentRepairToolEngine.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentEgressPolicy.hpp"
+#include "AgentRedaction.hpp"
 #include "AgentRepairCases.hpp"
 #include "AgentTestLaunchToolEngine.hpp"
 #include "AgentWorkspaceStore.hpp"
@@ -204,7 +206,8 @@ bool AgentRepairToolEngine::handles(const QString &internalName) const {
 AgentToolResult AgentRepairToolEngine::errorResult(Agent::ErrorKind kind,
                                                    const QString &message) const {
     AgentToolResult result;
-    result.status = AgentToolResult::Status::Error;
+    result.status = kind == Agent::ErrorKind::EgressBlocked ? AgentToolResult::Status::Blocked
+                                                            : AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
@@ -220,10 +223,14 @@ void AgentRepairToolEngine::deliver(const Agent::ToolCall &call, const AgentTool
 AgentToolResult AgentRepairToolEngine::approvalRequired(const Pending &pending) {
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_pending.insert(approvalId, pending);
+    const QString backupHint =
+        pending.backupHint.isEmpty()
+            ? QStringLiteral("事务只写隔离工作区；提交前会再核对源文件哈希。")  // i18n-ignore
+            : pending.backupHint;
+    const QJsonObject egress = pending.egress.isEmpty() ? localEgress() : pending.egress;
     QJsonObject request = AgentApprovalPolicy::request(
         pending.call.name, pending.displayName, pending.context.instanceName, pending.summary,
-        pending.preview, QString(), QStringLiteral("事务只写隔离工作区；提交前会再核对源文件哈希。"),  // i18n-ignore
-        localEgress());
+        pending.preview, QString(), backupHint, egress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
@@ -292,7 +299,6 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
 
 AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
                                                   const AgentToolContext &context) {
-    Q_UNUSED(context);
     AgentRepairTransactionRecord record;
     QString problem;
     if (!m_store.load(call.arguments.value(QStringLiteral("transactionId")).toString(), &record,
@@ -317,10 +323,13 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     QJsonArray settings;
     const int limit = 200;
     int previewBudget = 16000;
+    int previewRedactionHits = 0;
+    QString previewText;
     for (int i = 0; i < changes.size() && i < limit; ++i) {
         const AgentRepairFileChange &change = changes.at(i);
         QJsonObject item = change.toJson();
-        if (previewBudget > 0 &&
+        previewText += change.relativePath + QLatin1Char('\n');
+        if (previewBudget > 0 && !AgentEgressPolicy::isCredentialFileName(change.relativePath) &&
             (change.relativePath.endsWith(QStringLiteral(".json")) ||
              change.relativePath.endsWith(QStringLiteral(".txt")) ||
              change.relativePath.endsWith(QStringLiteral(".toml")) ||
@@ -329,14 +338,18 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
                                            .absoluteFilePath(change.relativePath);
             const QString targetPath = QDir(workspaceRoot).absoluteFilePath(change.relativePath);
             if (QFileInfo(sourcePath).size() <= 8192 || !QFileInfo(sourcePath).exists()) {
-                const QString before = textPreview(sourcePath).left(2000);
-                item.insert(QStringLiteral("beforePreview"), before);
-                previewBudget -= before.size();
+                const AgentRedaction::Result before =
+                    AgentRedaction::redact(textPreview(sourcePath).left(2000));
+                previewRedactionHits += before.hits;
+                item.insert(QStringLiteral("beforePreview"), before.text);
+                previewBudget -= before.text.size();
             }
             if (previewBudget > 0) {
-                const QString after = textPreview(targetPath).left(2000);
-                item.insert(QStringLiteral("afterPreview"), after);
-                previewBudget -= after.size();
+                const AgentRedaction::Result after =
+                    AgentRedaction::redact(textPreview(targetPath).left(2000));
+                previewRedactionHits += after.hits;
+                item.insert(QStringLiteral("afterPreview"), after.text);
+                previewBudget -= after.text.size();
             }
         }
         changeArray.append(item);
@@ -345,13 +358,11 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
         settings.append(QJsonObject{{QStringLiteral("key"), it.key()},
                                     {QStringLiteral("entry"), it.value()}});
     }
-    AgentToolResult result;
-    result.status = AgentToolResult::Status::Ok;
-    result.summary = QStringLiteral("事务 %1：%2 个文件改动，%3 个设置改动。")  // i18n-ignore
-                         .arg(record.id)
-                         .arg(changes.size())
-                         .arg(record.settings.size());
-    result.data = QJsonObject{
+    const QString summary = QStringLiteral("事务 %1：%2 个文件改动，%3 个设置改动。")  // i18n-ignore
+                                .arg(record.id)
+                                .arg(changes.size())
+                                .arg(record.settings.size());
+    QJsonObject data{
         {QStringLiteral("transactionId"), record.id},
         {QStringLiteral("state"), record.state},
         {QStringLiteral("changes"), changeArray},
@@ -362,8 +373,45 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
          QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("E1")},
                                 {QStringLiteral("kind"), QStringLiteral("transaction-diff")},
                                 {QStringLiteral("source"), record.id},
-                                {QStringLiteral("excerpt"), result.summary}}}},
+                                {QStringLiteral("excerpt"), summary}}}},
     };
+
+    AgentEgressPolicy::Request egressRequest;
+    egressRequest.kind = AgentEgressPolicy::Kind::InstanceMetadata;
+    egressRequest.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+    egressRequest.strictMode = context.strictEgress;
+    const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
+    if (egress.decision == AgentEgressPolicy::Decision::Block) {
+        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    }
+    const QJsonObject egressObject{
+        {QStringLiteral("kind"), AgentEgressPolicy::kindKey(egressRequest.kind)},
+        {QStringLiteral("decision"), AgentEgressPolicy::decisionKey(egress.decision)},
+        {QStringLiteral("reason"), egress.reason},
+        {QStringLiteral("redactionHits"), qMax(egress.redactionHits, previewRedactionHits)}};
+    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+        Pending pending;
+        pending.kind = Pending::Kind::DiffRead;
+        pending.call = call;
+        pending.context = context;
+        pending.transactionId = record.id;
+        pending.displayName = QCoreApplication::translate("AgentRepairToolEngine", "查看事务差异");
+        pending.summary = summary;
+        pending.preview =
+            previewText.isEmpty() ? summary : AgentRedaction::preview(previewText, 4000);
+        pending.backupHint = QCoreApplication::translate(
+            "AgentRepairToolEngine", "不提供本会话放行，每次均需重新确认。");
+        pending.egress = egressObject;
+        pending.data = std::move(data);
+        return approvalRequired(pending);
+    }
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary = summary;
+    result.data = std::move(data);
+    result.data.insert(QStringLiteral("egress"), egressObject);
+    result.data.insert(QStringLiteral("autoReadNotice"),
+                       egress.decision == AgentEgressPolicy::Decision::Auto && egress.needsNotice);
     return result;
 }
 
@@ -616,6 +664,15 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
         AgentToolResult result = errorResult(Agent::ErrorKind::ApprovalDenied,
                                              QStringLiteral("用户拒绝了本次事务操作。"));  // i18n-ignore
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
+        return result;
+    }
+    if (pending.kind == Pending::Kind::DiffRead) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.summary;
+        result.data = pending.data;
+        result.data.insert(QStringLiteral("egress"), pending.egress);
+        result.data.insert(QStringLiteral("autoReadNotice"), false);
         return result;
     }
     if (pending.kind == Pending::Kind::Begin) {

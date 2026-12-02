@@ -39,7 +39,7 @@ public:
 
 private:
     struct Pending {
-        enum class Kind { Begin, FinishCommit };
+        enum class Kind { Begin, FinishCommit, DiffRead };
         Kind kind = Kind::Begin;
         Agent::ToolCall call;
         AgentToolContext context;
@@ -49,6 +49,9 @@ private:
         QString displayName;
         QString summary;
         QString preview;
+        QString backupHint;
+        QJsonObject egress;
+        QJsonObject data;
     };
 
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
