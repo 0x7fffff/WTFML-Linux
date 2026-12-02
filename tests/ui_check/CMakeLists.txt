@@ -233,6 +233,9 @@ target_link_libraries(wtfml_ui_fixture PUBLIC wtfml_ui_runtime)
 file(GLOB _cases CONFIGURE_DEPENDS modules/*.cpp)
 list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/Support.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/modules/ModuleMain.cpp")
 list(FILTER _cases EXCLUDE REGEX "/Ui[^/]*Check\\.cpp$")
+# UG7 也是专项（下面 ui_check_upgrade_report）：它由 add_ui_module 的 OBJECT 库编译并加进
+# ui_legacy_cases，别再被这里的 glob 再编一遍（同一符号在同一个静态库里出现两次）。
+list(REMOVE_ITEM _cases "${CMAKE_CURRENT_SOURCE_DIR}/modules/UiUpgradeReportChecks.cpp")
 add_library(ui_legacy_cases STATIC ${_cases})
 target_link_libraries(ui_legacy_cases PUBLIC wtfml_ui_fixture)
 add_executable(ui_check main.cpp)
@@ -276,6 +279,8 @@ endfunction()
 add_ui_module(ui_check_install_layout modules/UiInstallLayoutCheck.cpp UiInstallLayoutCheck)
 add_ui_module(ui_check_agent modules/UiAgentCheck.cpp UiAgentCheck)
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
+# 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
+add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)
 add_ui_module(ui_check_toolbox_polish modules/UiToolboxPolishCheck.cpp UiToolboxPolishCheck)
 add_ui_module(ui_check_toolbox_layout modules/UiToolboxLayoutCheck.cpp UiToolboxLayoutCheck)
 add_ui_module(ui_check_window_size modules/UiWindowSizeCheck.cpp UiWindowSizeCheck)
@@ -457,6 +462,13 @@ wtfml_add_test(NAME wtfml.fold-motion COMMAND ui_check_fold_motion)
 set_tests_properties(wtfml.fold-motion PROPERTIES
     LABELS "ui;settings"
     TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+)
+# 兼容性报告弹窗（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁的离线回归。
+wtfml_add_test(NAME wtfml.upgrade-report COMMAND ui_check_upgrade_report)
+set_tests_properties(wtfml.upgrade-report PROPERTIES
+    LABELS "ui;upgrade"
+    TIMEOUT 60
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 wtfml_add_test(NAME wtfml.loading-state COMMAND ui_check_loading_state)
