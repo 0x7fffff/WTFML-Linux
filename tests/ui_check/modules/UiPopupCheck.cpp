@@ -1034,6 +1034,10 @@ int UiPopupCheck(QApplication &app) {
         preset.id = QStringLiteral("ime-test");
         preset.name = QStringLiteral("IME test");
         presets.setPresets({preset}, {}, preset.id);
+        if (auto *catalog = presets.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+            catalog && catalog->currentItem()) {
+            catalog->itemClicked(catalog->currentItem(), 0);
+        }
         presets.showPreset(preset.id, preset.name, {}, {}, {});
         presets.setInstances({{QStringLiteral("a"), QStringLiteral("原版")},
                               {QStringLiteral("b"), QStringLiteral("海波篮子")},
@@ -1048,16 +1052,23 @@ int UiPopupCheck(QApplication &app) {
             const QStringList combos{PresetManagePage::captureInstanceComboName(), PresetManagePage::applyInstanceComboName()};
             for (int page = 0; page < combos.size(); ++page) {
                 nav->setCurrentItem(transfer->child(page));
-                app.processEvents();
                 auto *combo = presets.findChild<QComboBox *>(combos.at(page));
-                if (combo) combo->showPopup();
+                QElapsedTimer transition;
+                transition.start();
+                while (combo && !combo->isVisible() && transition.elapsed() < 1000) {
+                    app.processEvents();
+                    QThread::msleep(5);
+                }
+                if (combo && combo->isVisible()) combo->showPopup();
                 app.processEvents();
                 auto *search = presets.findChild<QLineEdit *>(QStringLiteral("presetInstanceChoiceSearch"));
                 auto *list = presets.findChild<QListView *>(QStringLiteral("presetInstanceChoiceList"));
                 expect(combo && search && list && search->window() == combo->window() && search->hasFocus()
                            && QGuiApplication::focusWindow() == search->window()->windowHandle()
                            && QGuiApplication::focusObject() == search,
-                       "Preset picker search owns input focus in the active window");
+                       "Preset picker search owns input focus in the active window",
+                       QStringLiteral("%1 visible=%2 search=%3")
+                           .arg(combos.at(page)).arg(combo && combo->isVisible()).arg(search != nullptr));
                 if (!combo || !search || !list) continue;
                 QInputMethodEvent composing(QStringLiteral("hai"), {});
                 QApplication::sendEvent(search, &composing);
@@ -1070,8 +1081,9 @@ int UiPopupCheck(QApplication &app) {
                        "Committed Chinese filters the instance list");
                 QKeyEvent choose(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
                 QApplication::sendEvent(search, &choose);
-                expect(combo->currentData().toString() == QStringLiteral("b") && !search->isVisible(),
-                       "Enter selects the matching instance and closes the search");
+                expect(combo->currentData().toString() == QStringLiteral("b") && !search->isVisible()
+                           && presets.isVisible(),
+                       "Enter selects the matching instance and closes only the search");
                 app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
             }
         }

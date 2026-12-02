@@ -30,6 +30,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QIcon>
+#include <QInputMethod>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QListView>
 #include <QSortFilterProxyModel>
@@ -105,7 +107,6 @@ public:
             m_matches->setFilterFixedString(text.trimmed());
             m_list->setCurrentIndex(m_matches->index(0, m_list->modelColumn()));
         });
-        connect(m_search, &QLineEdit::returnPressed, this, [this] { choose(m_list->currentIndex()); });
         connect(m_list, &QListView::clicked, this, [this](const QModelIndex &index) { choose(index); });
         connect(m_list, &QListView::activated, this, [this](const QModelIndex &index) { choose(index); });
         connect(combo, &QObject::destroyed, this, &QWidget::close);
@@ -128,9 +129,17 @@ protected:
     }
 
     bool eventFilter(QObject *watched, QEvent *event) override {
+        if (isVisible() && watched == m_search && event->type() == QEvent::InputMethod) {
+            m_composing = !static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty();
+        }
         if (isVisible() && watched == m_search && event->type() == QEvent::KeyPress) {
             const int key = static_cast<QKeyEvent *>(event)->key();
-            if (key == Qt::Key_Up || key == Qt::Key_Down) {
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                if (m_composing) QGuiApplication::inputMethod()->commit();
+                else choose(m_list->currentIndex());
+                return true;
+            }
+            if (!m_composing && (key == Qt::Key_Up || key == Qt::Key_Down)) {
                 const int row = m_list->currentIndex().row();
                 const int next = row < 0 ? 0 : qBound(0, row + (key == Qt::Key_Up ? -1 : 1),
                                                        qMax(0, m_matches->rowCount() - 1));
@@ -157,6 +166,7 @@ private:
     QLineEdit *m_search;
     QListView *m_list;
     QSortFilterProxyModel *m_matches;
+    bool m_composing = false;
 };
 
 class InstanceChoiceCombo final : public QComboBox {

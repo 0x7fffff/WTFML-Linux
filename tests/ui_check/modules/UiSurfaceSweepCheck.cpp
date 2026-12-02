@@ -812,12 +812,16 @@ int UiSurfaceSweepCheck(QApplication &app) {
         one.sectionCount = 3;
         one.isDefault = true;
         presets.append(one);
-        page.setPresets(presets, {}, {});
+        page.setPresets(presets, {}, one.id);
         overlayDialog(QStringLiteral("preset-manage"), QStringLiteral("预设管理"),
                       QStringLiteral("主窗口 → 实例管理 → 「预设管理」"),
                       QStringLiteral("ui/PresetManagePage.cpp"), QString(), &page, QStringLiteral("预设管理"),
                       [&] {
                           page.enableEditorTabs();
+                          if (auto *catalog = page.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+                              catalog && catalog->currentItem()) {
+                              catalog->itemClicked(catalog->currentItem(), 0);
+                          }
                           page.showPreset(one.id, one.name, one.description, one.categoryText, {});
                           page.setInstances({{QStringLiteral("main"), QStringLiteral("生存世界")},
                                              {QStringLiteral("test"), QStringLiteral("测试世界")}}, QStringLiteral("main"));
@@ -828,7 +832,10 @@ int UiSurfaceSweepCheck(QApplication &app) {
                           pump();
                           if (combo && combo->isVisible()) combo->showPopup();
                           pump();
-                          auto *popover = window.findChild<QWidget *>(QStringLiteral("presetInstanceChoicePopover"));
+                          auto *popover = page.window()->findChild<QWidget *>(QStringLiteral("presetInstanceChoicePopover"));
+                          check(popover && popover->isVisible(), "Preset instance choice is shown during surface sweep",
+                                QStringLiteral("selection=%1 field=%2").arg(page.currentPresetId())
+                                    .arg(combo && combo->isVisible()));
                           sweep.record(QStringLiteral("preset-instance-choice"), QStringLiteral("预设·实例选择浮层"),
                                        QStringLiteral("预设详情 → 应用到实例 → 目标实例"),
                                        QStringLiteral("ui/PresetManagePage.cpp"), QStringLiteral("popups"), popover, &window);
