@@ -419,7 +419,7 @@ void InstanceUpgradePage::setCategoryLinks(const QHash<QString, int> &links) {
 }
 
 void InstanceUpgradePage::setCategoryAmounts(
-    const QHash<QString, QPair<int, qint64>> &amounts) {
+    const QHash<QString, QPair<int, qint64>> &amounts, int worldCount) {
     m_categoryAmounts = amounts;
     for (const UpgradeSelection::Category &category : UpgradeSelection::categories()) {
         auto *note = findChild<QLabel *>(categoryNoteName(category.key));
@@ -431,6 +431,9 @@ void InstanceUpgradePage::setCategoryAmounts(
             const auto amount = amounts.value(category.key);
             if (amount.first <= 0) {
                 text += QCoreApplication::translate("InstanceUpgradePage", " · 无");
+            } else if (category.key == QStringLiteral("saves")) {
+                text += QCoreApplication::translate("InstanceUpgradePage", " · %n 个世界 · %1", nullptr, worldCount)
+                            .arg(humanBytes(amount.second));
             } else {
                 text += QCoreApplication::translate("InstanceUpgradePage", " · %1 个 · %2")
                             .arg(amount.first)

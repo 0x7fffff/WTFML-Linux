@@ -15234,6 +15234,12 @@ Minecraft %2 / %3 %4</source>
             <source> · %1 个 · %2</source>
             <translation type="unfinished"></translation>
         </message>
+        <message numerus="yes">
+            <source> · %n 个世界 · %1</source>
+            <translation>
+                <numerusform> · %n 个世界 · %1</numerusform>
+            </translation>
+        </message>
         <message>
             <source>已选 %1 类</source>
             <translation type="unfinished"></translation>

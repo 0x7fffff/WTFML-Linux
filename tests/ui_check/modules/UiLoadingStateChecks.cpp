@@ -515,11 +515,35 @@ void upgradeLoaderChecks() {
     state.target.loaderVersion.clear();
     page.setState(state);
     auto *row = loaderVersionBox->parentWidget();
+    page.show();
+    const auto text = MainWindowUI::loaderVersionFetchingText();
+    QFont font = row->font();
+    font.setPointSizeF(10.25);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    row->setFont(font);
     page.showLoaderVersionLoading();
     check(row->isVisibleTo(&page) && !loaderVersionBox->isEnabled() &&
               LoadingState::overlay(row) &&
               LoadingState::overlay(row)->property("state").toString() == QStringLiteral("loading"),
           "UG13 版本请求显示加载态，期间不能选择");
+    waitShown();
+    if (auto *loading = LoadingState::overlay(row); loading && loading->isVisible()) {
+        // 跳过三个动画点，使用相同的画布和字体绘制完整提示作为对照。
+        constexpr int textLeft = 40;
+        const QImage rendered = layerImage(loading);
+        QImage expected(rendered.size(), rendered.format());
+        expected.fill(Qt::transparent);
+        QPainter painter(&expected);
+        painter.setFont(loading->font());
+        painter.setPen(Theme::tokens().secondary);
+        const QRect textArea(textLeft, 0, expected.width() - textLeft, expected.height());
+        painter.drawText(textArea, Qt::AlignLeft | Qt::AlignVCenter, text);
+        painter.end();
+        check(rendered.copy(textArea) == expected.copy(textArea),
+              "UG13 宽版本框显示完整的加载提示");
+    } else {
+        check(false, "UG13 宽版本框能绘制加载提示");
+    }
     int retries = 0;
     page.showLoaderVersionError(QStringLiteral("network fixture"), [&] {
         ++retries;

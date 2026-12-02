@@ -393,6 +393,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         inputs.sourceLoaderVersion = sourceLoaderVersion;
         struct CategoryStats {
             bool ok = false;
+            int worldCount = 0;
             QHash<QString, QPair<int, qint64>> amounts;
             QHash<QString, int> links;
         };
@@ -402,7 +403,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                          [watcher, upgradePage] {
             const auto stats = watcher->result();
             if (stats.ok) {
-                upgradePage->setCategoryAmounts(stats.amounts);
+                upgradePage->setCategoryAmounts(stats.amounts, stats.worldCount);
                 upgradePage->setCategoryLinks(stats.links);
             }
             watcher->deleteLater();
@@ -412,6 +413,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             const auto scanned = TransferPlanner::plan(inputs);
             stats.ok = scanned.ok;
             if (!stats.ok) return stats;
+            for (const auto &item : scanned.items) stats.worldCount += item.worldCount;
             for (const auto &category : UpgradeSelection::categories()) {
                 const auto one = UpgradeSelection::amounts(scanned.items, {category.key});
                 stats.amounts.insert(category.key, {one.files, one.bytes});

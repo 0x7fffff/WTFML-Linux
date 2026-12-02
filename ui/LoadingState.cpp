@@ -24,6 +24,7 @@
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QtMath>
 
 #include <cmath>
 
@@ -289,7 +290,7 @@ private:
         Qt::Alignment align;
         const QRect area = inlineArea(&align);
         const QFont font = this->font();
-        const QFontMetrics metrics(font);
+        const QFontMetricsF metrics(font, painter->device());
         painter->setFont(font);
         const int cy = area.center().y();
         const auto startX = [&](int total) {
@@ -301,25 +302,27 @@ private:
             painter->setOpacity(m_opacity);
             constexpr int dot = 6, gap = 6, after = 10;
             const int dotsW = 3 * dot + 2 * gap + after;
-            const int textW = qMin(metrics.horizontalAdvance(m_text), qMax(0, area.width() - dotsW));
+            // 按可用宽度省略，再测绘制宽度，避免小数字宽取整后把本来放得下的字截掉。
+            const QString text = metrics.elidedText(m_text, Qt::ElideRight, qMax(0, area.width() - dotsW));
+            const int textW = qCeil(metrics.horizontalAdvance(text));
             const int left = startX(dotsW + textW);
             paintDots(painter, QPointF(left, cy + 0.5), dot, gap, clockMs());
             painter->setPen(t.secondary);
             painter->drawText(QRect(left + dotsW, area.top(), textW, area.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                              metrics.elidedText(m_text, Qt::ElideRight, textW));
+                              text);
             return;
         }
         constexpr int icon = 16, iconGap = 8, buttonPad = 8;
         const QString retryText = tr("重试");
-        const int buttonW = metrics.horizontalAdvance(retryText) + 2 * buttonPad;
-        const int reasonW =
-            qMax(0, qMin(metrics.horizontalAdvance(m_text), area.width() - icon - iconGap - 4 - buttonW));
+        const int buttonW = qCeil(metrics.horizontalAdvance(retryText)) + 2 * buttonPad;
+        const int available = qMax(0, area.width() - icon - iconGap - 4 - buttonW);
+        const QString reason = metrics.elidedText(m_text, Qt::ElideRight, available);
+        const int reasonW = qCeil(metrics.horizontalAdvance(reason));
         const int left = startX(icon + iconGap + reasonW + 4 + buttonW);
         paintCloudOff(painter, QRectF(left, cy - icon / 2.0, icon, icon), 1.6, t.disabled);
         const int x = left + icon + iconGap;
         painter->setPen(t.secondary);
-        painter->drawText(QRect(x, area.top(), reasonW, area.height()), Qt::AlignLeft | Qt::AlignVCenter,
-                          metrics.elidedText(m_text, Qt::ElideRight, reasonW));
+        painter->drawText(QRect(x, area.top(), reasonW, area.height()), Qt::AlignLeft | Qt::AlignVCenter, reason);
         m_inlineRetry = QRect(x + reasonW + 4, 0, buttonW, height());
         painter->setPen(Theme::textTone(t.accentInk, t.deep));
         painter->drawText(QRect(m_inlineRetry.left(), area.top(), buttonW, area.height()), Qt::AlignCenter, retryText);

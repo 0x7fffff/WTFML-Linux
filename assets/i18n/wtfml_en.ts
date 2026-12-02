@@ -15536,6 +15536,13 @@ File changes:
             <source> · %1 个 · %2</source>
             <translation> · %1 · %2</translation>
         </message>
+        <message numerus="yes">
+            <source> · %n 个世界 · %1</source>
+            <translation>
+                <numerusform> · %n world · %1</numerusform>
+                <numerusform> · %n worlds · %1</numerusform>
+            </translation>
+        </message>
         <message>
             <source>已选 %1 类</source>
             <translation>%1 categories selected</translation>

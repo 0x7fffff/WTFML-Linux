@@ -89,12 +89,12 @@ int UiUpgradePageChecks(QApplication &app) {
 
     // UG6：每一类的文件数/字节数、以及"没有"这一档。
     page.setCategoryAmounts({{QStringLiteral("saves"), {3, 2048}},
-                             {QStringLiteral("mods"), {0, 0}}});
+                             {QStringLiteral("mods"), {0, 0}}}, 1);
     auto *savesNote = page.findChild<QLabel *>(
         InstanceUpgradePage::categoryNoteName(QStringLiteral("saves")));
-    check(savesNote != nullptr && savesNote->text().contains(QStringLiteral("3 个"))
+    check(savesNote != nullptr && savesNote->text().contains(QStringLiteral("1 个世界"))
               && savesNote->text().contains(QStringLiteral("2.0 KB")),
-          "UG6 存档那一行显示「3 个 · 2.0 KB」", savesNote != nullptr ? savesNote->text() : QString());
+          "UG6 存档那一行显示「1 个世界 · 2.0 KB」", savesNote != nullptr ? savesNote->text() : QString());
     auto *modsNote = page.findChild<QLabel *>(
         InstanceUpgradePage::categoryNoteName(QStringLiteral("mods")));
     check(modsNote != nullptr && modsNote->text().contains(QStringLiteral("无")),

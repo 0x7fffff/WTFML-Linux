@@ -51,8 +51,8 @@ public:
     /// 底部摘要那一行用：合计文件数与字节数（扫描完才有）。
     void setAmounts(int files, qint64 bytes);
 
-    /// 每一类的文件数 / 字节数（只读计划扫出来之后才有；没给的类只显示说明文字）。
-    void setCategoryAmounts(const QHash<QString, QPair<int, qint64>> &amounts);
+    /// 各类的文件数和字节数用于合计；存档条目单独显示世界数。
+    void setCategoryAmounts(const QHash<QString, QPair<int, qint64>> &amounts, int worldCount);
 
     /// 每一类里有多少"链接"（升级复制不跟随链接；有就在那一行明说）。
     void setCategoryLinks(const QHash<QString, int> &links);
