@@ -5,6 +5,7 @@
 #include "controllers/ServerWorkspaceController.hpp"
 #include "WorldSettingsPage.hpp"
 #include "manage/WorldFiles.hpp"
+#include "manage/VersionManager.hpp"
 void runServerSettingsPageTests() {
     const QString originalDir = AppPaths::minecraftDir();
     QTemporaryDir root;
@@ -503,6 +504,32 @@ void runServerSettingsPageTests() {
                 check(worldSelector && worldSelector->isEnabled() && worldEditor->isEnabled() && !rawEdit->isReadOnly(),
                       "T42 服务端停止后恢复世界和配置编辑");
             }
+        }
+
+        auto *versions = w.findChild<VersionManager *>();
+        QFile manifest(QDir(serverDir).filePath(QStringLiteral("upgrade-test-manifest.json")));
+        const QByteArray manifestData = R"({"versions":[
+          {"id":"1.21.5-test","type":"release","url":"https://example.invalid/upgrade-new.json"},
+          {"id":"1.20.1","type":"release","url":"https://example.invalid/upgrade-current.json"}
+        ]})";
+        const bool manifestReady = manifest.open(QIODevice::WriteOnly)
+                                   && manifest.write(manifestData) == manifestData.size();
+        manifest.close();
+        check(versions && manifestReady, "Server upgrade catalog has a local version manifest");
+        if (versions && manifestReady) {
+            versions->setVersionManifestUrlOverride(QUrl::fromLocalFile(manifest.fileName()).toString());
+            versions->fetchAvailableVersions();
+            check(pumpUntil([versions] { return versions->availableVersions().contains(QStringLiteral("1.21.5-test")); }, 4000),
+                  "Server upgrade receives the local manifest through the version manager");
+            selectSection(Section::Upgrade);
+            auto *game = page->findChild<QComboBox *>(QStringLiteral("serverUpgradeGame"));
+            check(game && pumpUntil([game] { return game->findText(QStringLiteral("1.21.5-test")) >= 0; }, 4000)
+                       && page->upgradeVersion() == QStringLiteral("1.20.1") && !game->isEditable(),
+                  "Entering the server upgrade page populates a dropdown with the current version selected");
+            if (game) game->setCurrentIndex(game->findText(QStringLiteral("1.21.5-test")));
+            check(page->upgradeVersion() == QStringLiteral("1.21.5-test"),
+                  "Selecting the game version updates the actual upgrade target without typing");
+            versions->setVersionManifestUrlOverride({});
         }
 
         // ---------- ⑩ 收页 ----------

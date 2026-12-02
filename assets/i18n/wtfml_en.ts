@@ -32721,6 +32721,10 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Automatically select</translation>
         </message>
         <message>
+            <source>手动输入版本号</source>
+            <translation>Enter version numbers manually</translation>
+        </message>
+        <message>
             <source>刷新版本列表</source>
             <translation>Refresh version list</translation>
         </message>

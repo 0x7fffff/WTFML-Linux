@@ -6,6 +6,7 @@
 #include "ServerSettingsPage.hpp"
 
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFont>
@@ -811,7 +812,6 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             auto *combo = new QComboBox(row);
             combo->setObjectName(name);
             combo->setAccessibleName(title);
-            combo->setEditable(true);
             combo->setInsertPolicy(QComboBox::NoInsert);
             combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             rowLayout->addWidget(new QLabel(title));
@@ -823,6 +823,20 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
         m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
         m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
+        auto *manual = new QCheckBox(tr("手动输入版本号"));
+        manual->setObjectName(QStringLiteral("serverUpgradeManual"));
+        layout->addWidget(manual);
+        connect(manual, &QCheckBox::toggled, this, [this](bool enabled) {
+            for (auto *combo : {m_upgradeVersion, m_upgradeLoader, m_upgradeInstaller, m_upgradeBuild}) {
+                const QSignalBlocker blocked(combo);
+                const QString current = combo->currentText();
+                combo->setEditable(enabled);
+                if (enabled) combo->setEditText(current);
+                else combo->setCurrentIndex(combo->findText(current));
+            }
+            refreshSectionActions();
+            emit upgradeVersionEdited();
+        });
         auto *statusRow = new QHBoxLayout;
         m_upgradeChoiceStatus = makeNoteLabel(nullptr, QString());
         statusRow->addWidget(m_upgradeChoiceStatus, 1);
@@ -873,6 +887,9 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     refreshContentActions();
     refreshPlayerActions();
 
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
+        if (index == int(Section::Upgrade)) emit upgradeSectionOpened();
+    });
     connect(m_sectionList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_settingSection || item == nullptr) {
             return;
@@ -1051,12 +1068,16 @@ void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList
     combo->clear();
     if (automatic) combo->addItem(tr("自动选择"));
     combo->addItems(values);
-    if (!current.isEmpty()) {
-        combo->setCurrentIndex(combo->findText(current));
+    if (keepValue && !current.isEmpty() && !combo->isEditable() && combo->findText(current) < 0)
+        combo->addItem(current);
+    const int selected = current.isEmpty() ? -1 : combo->findText(current);
+    if (selected >= 0) {
+        combo->setCurrentIndex(selected);
+    } else if (combo->isEditable() && !current.isEmpty()) {
+        combo->setCurrentIndex(-1);
         combo->setEditText(current);
     } else if (!automatic && !selectFirst) {
         combo->setCurrentIndex(-1);
-        combo->clearEditText();
     }
     refreshSectionActions();
 }
@@ -1068,13 +1089,14 @@ void ServerSettingsPage::setUpgradeChoiceStatus(const QString &status) {
 void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
                                           const QString &installer, const QString &build, bool available) {
     const QSignalBlocker blocked(m_upgradeVersion);
-    for (auto *combo : {m_upgradeVersion, m_upgradeLoader, m_upgradeInstaller, m_upgradeBuild}) {
-        combo->clear();
+    setUpgradeChoices(UpgradeField::Game, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Loader, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Installer, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Build, {}, false, false, false);
+    for (const auto &[combo, value] : {std::pair{m_upgradeVersion, version}, std::pair{m_upgradeLoader, loader},
+                                      std::pair{m_upgradeInstaller, installer}, std::pair{m_upgradeBuild, build}}) {
+        if (!value.isEmpty()) combo->addItem(value);
     }
-    m_upgradeVersion->lineEdit()->setPlaceholderText(version);
-    m_upgradeLoader->setEditText(loader);
-    m_upgradeInstaller->setEditText(installer);
-    m_upgradeBuild->setEditText(build);
     m_upgradeAvailable = available;
     refreshSectionActions();
 }
