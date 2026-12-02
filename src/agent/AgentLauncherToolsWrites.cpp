@@ -9,6 +9,7 @@
 #include "AgentLauncherTools.hpp"
 
 #include "../manage/InstanceFiles.hpp"
+#include "AgentApprovalPolicy.hpp"
 #include "AgentLauncherToolsInternals.hpp"
 #include "AgentLoaderInstall.hpp"
 #include "AgentLoaderTransaction.hpp"
@@ -23,6 +24,19 @@
 #include <QStringList>
 
 using namespace AgentLauncherToolsInternals;
+
+namespace {
+
+AgentApprovalPolicy::Context policyContext(const AgentToolContext &context, bool strictEgress) {
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = strictEgress;
+    policy.checkPreconditions = false;
+    return policy;
+}
+
+}  // namespace
 
 AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &call,
                                                       const AgentToolContext &context) {
@@ -89,6 +103,11 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     pending.egress = writeEgress(QStringLiteral("instance-metadata"));
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "修改设置 %1：%2 → %3")
                                 .arg(key, oldValue.toVariant().toString(), raw);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "修改启动器设置"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "只修改白名单中的设置键；写入失败不会覆盖已保存的设置。"), pending.egress);
 }
@@ -176,6 +195,11 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     const QString summary = (enable ? QCoreApplication::translate("AgentLauncherTools", "启用模组：%1")
                                  : QCoreApplication::translate("AgentLauncherTools", "禁用模组：%1"))
                                 .arg(fileName);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "启停模组"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "只修改扩展名（.jar ↔ .jar.disabled），可随时改回。"),
                             pending.egress);
@@ -221,6 +245,11 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "创建备份：%1（%2 个文件）")
                                 .arg(plan.scope)
                                 .arg(plan.relativePaths.size());
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "创建维护备份"), summary, preview, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "备份保存在启动器备份目录，删除会话不影响备份。"),
                             pending.egress);
@@ -268,6 +297,11 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
     pending.backup = target;
     pending.egress = writeEgress(QStringLiteral("instance-metadata"));
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "恢复备份：%1（%2）").arg(target.label, target.backupId);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "恢复备份"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "恢复前会先创建快照；来源会话已删除时也能恢复。"),
                             pending.egress);

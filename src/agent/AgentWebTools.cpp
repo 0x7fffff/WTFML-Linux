@@ -149,10 +149,19 @@ AgentToolResult AgentWebTools::invoke(const Agent::ToolCall &call) {
     } else {
         return errorResult(Agent::ErrorKind::ToolError, tr("未知工具。"));
     }
+    const QString sessionHost = approval.url.host().toLower();
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.webHostSessionAllowed = sessionAllowed(context, sessionHost);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     // 本会话已经放行过同一个 host：不再弹审批，直接走同一段请求代码。
     // 严格外发模式下不放行：那里连元数据都要逐次确认（D11）。
-    const QString sessionHost = approval.url.host().toLower();
-    if (!context.strictEgress && !sessionHost.isEmpty() && sessionAllowed(context, sessionHost)) {
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
         return startApproved(approval);
     }
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);

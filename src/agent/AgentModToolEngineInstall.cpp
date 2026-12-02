@@ -8,6 +8,7 @@
 
 #include "AgentModToolEngine.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentModToolEngineInternals.hpp"
 #include "AgentPaths.hpp"
 #include "AgentRepairTransaction.hpp"
@@ -294,6 +295,16 @@ AgentToolResult AgentModToolEngine::requestRepairCore(const Agent::ToolCall &cal
     const QString summary = QCoreApplication::translate("AgentModToolEngine", "重下实例 %1 的客户端 jar、库和资源索引").arg(context.instanceName);
     const QString preview =
         QCoreApplication::translate("AgentModToolEngine", "按实例声明的官方大小与 SHA-1 校验并重下；会动全体版本共用的 libraries/ 与 assets/。");
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.checkPreconditions = false;
+    const AgentApprovalPolicy::Verdict verdict =
+        AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(pending,
                        QCoreApplication::translate("AgentModToolEngine", "修复游戏核心文件"),
                        summary, preview,

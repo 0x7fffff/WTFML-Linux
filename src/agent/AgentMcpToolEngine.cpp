@@ -114,6 +114,14 @@ AgentToolResult AgentMcpToolEngine::invoke(const Agent::ToolCall &call) {
         QString problem;
         context = m_provider(&problem);
     }
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     ApprovalPending pending;
     pending.tool = tool;

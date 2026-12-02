@@ -216,7 +216,6 @@ private:
                                 AgentEgressPolicy::Kind kind, const QString &displayName,
                                 const QString &summary, const QString &preview, QJsonObject data);
     QJsonObject externalSendEgress(const QString &reason, int fileCount) const;
-    bool needsPlatformApproval(const Pending &pending) const;
 
     AgentToolResult startAnalyzeOrVerify(const Pending &pending);
     /// `invoke()` 里两段只读大分支（实现在 `AgentModToolEngineScan.cpp`）。

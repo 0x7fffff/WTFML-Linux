@@ -222,6 +222,13 @@ AgentToolResult AgentPlayToolEngine::invoke(const Agent::ToolCall &call) {
     }
     Agent::ToolCall routed = call;
     routed.name = internal;
+    if (internal != QStringLiteral("play.instances") && internal != QStringLiteral("play.install")) {
+        const AgentApprovalPolicy::Context policyContext;
+        const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+    }
     if (internal == QStringLiteral("play.instances")) return handleInstances(routed);
     if (internal == QStringLiteral("play.launch")) return handleLaunch(routed);
     if (internal == QStringLiteral("play.gameVersions")) return handleGameVersions(routed);
@@ -261,8 +268,16 @@ AgentToolResult AgentPlayToolEngine::handleInstances(const Agent::ToolCall &call
     request.toolName = call.name;
     request.content = QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.hasEgressDecision = true;
+    policyContext.egressDecision = egress.decision;
+    policyContext.egressReason = egress.reason;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -539,6 +554,11 @@ AgentToolResult AgentPlayToolEngine::handleInstall(const Agent::ToolCall &call) 
 
 AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
                                                     const QJsonObject &rows) {
+    const AgentApprovalPolicy::Context policyContext;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     PendingInstall pending;
     pending.call = call;
     pending.arguments = call.arguments;
