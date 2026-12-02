@@ -25,8 +25,11 @@
 
 namespace {
 
-QJsonObject stringField(const QString &type, int maxLength) {
-    return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
+QJsonObject stringField(const QString &type, int maxLength,
+                        const QString &description = QString()) {
+    QJsonObject field{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
+    if (!description.isEmpty()) field.insert(QStringLiteral("description"), description);
+    return field;
 }
 
 QJsonObject integerField(int maximum) {
@@ -120,6 +123,26 @@ QString textPreview(const QString &path) {
     return QString::fromUtf8(bytes);
 }
 
+/// `symptomKey` 里的空白（空格、制表、换行）归一成一个 `_`：模型照着崩溃日志写成
+/// "java.lang.OutOfMemoryError: Java heap space" 时不该整条被拒。其余字符原样保留，
+/// 由 `AgentRepairCase::validSignature` 判。
+QString normalizedSymptomKey(const QString &raw) {
+    QString result;
+    bool pendingSeparator = false;
+    for (const QChar ch : raw.trimmed()) {
+        if (ch.isSpace()) {
+            pendingSeparator = !result.isEmpty();
+            continue;
+        }
+        if (pendingSeparator) {
+            result += QLatin1Char('_');
+            pendingSeparator = false;
+        }
+        result += ch;
+    }
+    return result;
+}
+
 }  // namespace
 
 AgentRepairToolEngine::AgentRepairToolEngine(AgentRepairHost *repairHost,
@@ -145,7 +168,10 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
                       {QStringLiteral("items"), stringField(QStringLiteral("string"), 128)}}},
          {QStringLiteral("diskBudgetMb"), integerField(32768)},
          {QStringLiteral("symptomKey"),
-          stringField(QStringLiteral("string"), AgentRepairCase::maxSignatureChars())}});
+          stringField(QStringLiteral("string"), AgentRepairCase::maxSignatureChars(),
+                      QStringLiteral("Crash signature copied from diagnostics.crashSnapshot.signature. "
+                                     "Only letters, digits and _ . : + | - are kept; whitespace is "
+                                     "replaced with _."))}});
     const QJsonObject txSchema = objectSchema(
         QStringLiteral("transactionId"),
         {{QStringLiteral("transactionId"), stringField(QStringLiteral("string"), 80)}});
@@ -155,8 +181,7 @@ QList<AgentToolSpec> AgentRepairToolEngine::specs() {
          {QStringLiteral("timeoutSeconds"), integerField(600)},
          {QStringLiteral("settleSeconds"), integerField(60)},
          {QStringLiteral("milestone"),
-          enumField({QStringLiteral("process_started"), QStringLiteral("main_menu"),
-                     QStringLiteral("world_loaded")})},
+          enumField({QStringLiteral("process_started"), QStringLiteral("main_menu")})},
          {QStringLiteral("repeat"), integerField(3)}});
     const QJsonObject finishSchema = objectSchema(
         QStringLiteral("transactionId"),
@@ -246,32 +271,42 @@ AgentToolResult AgentRepairToolEngine::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec toolSpec = AgentToolRegistry::find(internal);
     if (!handles(internal) || toolSpec.name.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("未知工具。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("未知工具。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
     }
     QString contextProblem;
     const AgentToolContext context =
         m_provider != nullptr ? m_provider(&contextProblem) : AgentToolContext{};
-    if (!contextProblem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, contextProblem);
+    if (!contextProblem.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError, contextProblem,
+                           QStringLiteral("missing_required_context"));
+    }
     if (internal == QStringLiteral("repair.begin")) return handleBegin(call, context);
     if (internal == QStringLiteral("repair.diff")) return handleDiff(call, context);
     if (internal == QStringLiteral("repair.verify")) return handleVerify(call, context);
     if (internal == QStringLiteral("repair.finish")) return handleFinish(call, context);
     if (internal == QStringLiteral("repair.status")) return handleStatus(call, context);
-    return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("工具未实现。"));  // i18n-ignore
+    return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("工具未实现。"),  // i18n-ignore
+                       QStringLiteral("unsupported_operation"));
 }
 
 AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
-    if (m_active) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"));  // i18n-ignore
+    if (m_active) {
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
+    }
     if (m_repairHost == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("修复事务宿主未接入。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("修复事务宿主未接入。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("会话还没有锁定实例。"),  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     QString problem;
     QStringList scopes = parseScopes(call.arguments.value(QStringLiteral("scopes")), &problem);
@@ -282,7 +317,7 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
                            QStringLiteral("transaction_conflict"));
     }
     const QString symptomKey =
-        call.arguments.value(QStringLiteral("symptomKey")).toString().trimmed();
+        normalizedSymptomKey(call.arguments.value(QStringLiteral("symptomKey")).toString());
     if (!symptomKey.isEmpty() && !AgentRepairCase::validSignature(symptomKey)) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QStringLiteral("symptomKey 只允许字母、数字和 _.:+|-，最多 %1 个字符。")  // i18n-ignore
@@ -295,7 +330,8 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
     policyContext.strictEgress = context.strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
 
     Pending pending;
@@ -318,21 +354,26 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     QString problem;
     if (!m_store.load(call.arguments.value(QStringLiteral("transactionId")).toString(), &record,
                       &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     if (record.state == QStringLiteral("preparing") || record.state == QStringLiteral("copying")) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务还在准备工作区。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("事务还在准备工作区。"),  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     AgentWorkspaceStore workspaceStore;
     AgentWorkspaceRecord workspace;
     if (!workspaceStore.load(record.workspaceId, &workspace, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     const QString workspaceRoot = workspace.rootPath + QStringLiteral("/versions/") +
                                   workspace.versionId;
     const QList<AgentRepairFileChange> changes =
         AgentRepairTransactionStore::diff(workspaceRoot, record.baseline, record.scopes, &problem);
-    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem);
+    if (!problem.isEmpty()) {
+        // 工作区里的文件读不动或哈希算不出：盘上那份不可信，先看现场再说话。
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("integrity_failure"));
+    }
 
     QJsonArray changeArray;
     QJsonArray settings;
@@ -408,7 +449,7 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
     const QJsonObject egressObject{
         {QStringLiteral("kind"), AgentEgressPolicy::kindKey(egressRequest.kind)},
@@ -443,9 +484,13 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
 
 AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
-    if (m_active) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"));  // i18n-ignore
+    if (m_active) {
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
+    }
     if (m_launchHost == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
     AgentRepairTransactionRecord record;
     QString problem;
@@ -467,7 +512,8 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     policyContext.strictEgress = context.strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     m_store.updateState(record.id, QStringLiteral("verifying"), QString(), nullptr);
     m_active = true;
@@ -520,6 +566,13 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
             if (!summary.ok) {
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;
+                // 验证没达标是正常业务结果：超时归 `timeout`，其余归 `verification_failed`，
+                // 不再落回 `unknown`（那会把失败统计和硬错误封口一起污染）。
+                const bool timedOut =
+                    !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
+                result.data.insert(QStringLiteral("errorCode"),
+                                   timedOut ? QStringLiteral("timeout")
+                                            : QStringLiteral("verification_failed"));
                 // Auto-safe（D12）：验证失败自动回滚，把回滚结果并进验证结果再交付。
                 if (m_autoSafe && m_repairHost != nullptr) {
                     m_active = false;
@@ -572,8 +625,10 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
         m_active = false;
         m_activeCall = {};
         m_store.updateState(transactionId, QStringLiteral("failed"), problem, nullptr);
+        // 测试启动没能开始（宿主忙、实例在跑、实例目录不在）：先把状态理顺再来。
         return errorResult(Agent::ErrorKind::ToolError,
-                           problem.isEmpty() ? QStringLiteral("测试启动没有开始。") : problem);  // i18n-ignore
+                           problem.isEmpty() ? QStringLiteral("测试启动没有开始。") : problem,  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -583,9 +638,13 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
 
 AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
-    if (m_active) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"));  // i18n-ignore
+    if (m_active) {
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
+    }
     if (m_repairHost == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("修复事务宿主未接入。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("修复事务宿主未接入。"),  // i18n-ignore
+                           QStringLiteral("unsupported_operation"));
     }
     AgentRepairTransactionRecord record;
     QString problem;
@@ -612,7 +671,8 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
         policyContext.strictEgress = context.strictEgress;
         const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
         if (verdict.action == AgentApprovalPolicy::Action::Block) {
-            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                               QStringLiteral("permission_denied"));
         }
         Pending pending;
         pending.kind = Pending::Kind::FinishCommit;
@@ -636,7 +696,8 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
     policyContext.strictEgress = context.strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
 
     m_active = true;
@@ -659,6 +720,9 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
             if (!finish.ok) {
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;
+                // 回滚没能把文件还原：现场不可信，先看事务状态再把文件修回来。
+                result.data.insert(QStringLiteral("errorCode"),
+                                   QStringLiteral("integrity_failure"));
             }
             recordCaseFor(transactionId, finish.ok, QStringLiteral("rolled_back"));
             deliver(activeCall, result);
@@ -668,7 +732,8 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
         m_active = false;
         m_activeCall = {};
         return errorResult(Agent::ErrorKind::ToolError,
-                           problem.isEmpty() ? QStringLiteral("事务回滚没有开始。") : problem);  // i18n-ignore
+                           problem.isEmpty() ? QStringLiteral("事务回滚没有开始。") : problem,  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -682,7 +747,7 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
     QList<AgentRepairTransactionRecord> records;
     QString problem;
     if (!m_store.list(&records, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     AgentApprovalPolicy::Context policyContext;
     policyContext.sessionId = context.sessionId;
@@ -690,7 +755,8 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
     policyContext.strictEgress = context.strictEgress;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     QJsonArray array;
     int active = 0;
@@ -719,13 +785,16 @@ AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
 
 AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId, bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("审批请求已失效。"));  // i18n-ignore
+        return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("审批请求已失效。"),  // i18n-ignore
+                           QStringLiteral("transaction_conflict"));
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
         AgentToolResult result = errorResult(Agent::ErrorKind::ApprovalDenied,
                                              QStringLiteral("用户拒绝了本次事务操作。"));  // i18n-ignore
-        result.data = QJsonObject{{QStringLiteral("denied"), true}};
+        result.data = QJsonObject{{QStringLiteral("denied"), true},
+                                  {QStringLiteral("errorCode"),
+                                   QStringLiteral("permission_denied")}};
         return result;
     }
     if (pending.kind == Pending::Kind::DiffRead) {
@@ -768,6 +837,10 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
                 if (!begin.ok) {
                     result.error.kind = Agent::ErrorKind::ToolError;
                     result.error.message = result.summary;
+                    // 工作区没复制成（磁盘空间、复制失败、基线读不动）：现场不可信，
+                    // 先看实例状态再重开一次。
+                    result.data.insert(QStringLiteral("errorCode"),
+                                       QStringLiteral("integrity_failure"));
                 }
                 deliver(activeCall, result);
             },
@@ -776,7 +849,8 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
             m_active = false;
             m_activeCall = {};
             return errorResult(Agent::ErrorKind::ToolError,
-                               problem.isEmpty() ? QStringLiteral("事务没有开始。") : problem);  // i18n-ignore
+                               problem.isEmpty() ? QStringLiteral("事务没有开始。") : problem,  // i18n-ignore
+                               QStringLiteral("missing_required_context"));
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Pending;
@@ -805,6 +879,9 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
             if (!finish.ok) {
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;
+                // 提交没成：差异没能完整落盘，现场不可信，先看事务状态与备份。
+                result.data.insert(QStringLiteral("errorCode"),
+                                   QStringLiteral("integrity_failure"));
             }
             recordCaseFor(transactionId, finish.ok && finish.committed,
                           finish.ok ? QStringLiteral("committed")
@@ -816,7 +893,8 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
         m_active = false;
         m_activeCall = {};
         return errorResult(Agent::ErrorKind::ToolError,
-                           problem.isEmpty() ? QStringLiteral("事务提交没有开始。") : problem);  // i18n-ignore
+                           problem.isEmpty() ? QStringLiteral("事务提交没有开始。") : problem,  // i18n-ignore
+                           QStringLiteral("missing_required_context"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;

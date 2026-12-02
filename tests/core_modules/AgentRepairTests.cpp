@@ -191,6 +191,42 @@ void runAgentRepairTests() {
               QStringLiteral("ws-test"),
           "事务：begin 返回工作区 id");
 
+    // ---------- 工具：symptomKey 的空白归一成 _ 再校验 ----------
+    {
+        // `repair.begin` 的参数先过 schema：带空格的症状键不该整条被拒。
+        AgentToolResult beginSpace = engine.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}},
+                        {QStringLiteral("symptomKey"),
+                         QStringLiteral("java.lang.OutOfMemoryError: Java heap space")}}));
+        check(beginSpace.status == AgentToolResult::Status::ApprovalRequired,
+              "事务：symptomKey 带空格不再被拒", beginSpace.summary);
+        const QString spaceApproval =
+            beginSpace.approval.value(QStringLiteral("approvalId")).toString();
+        // 事务登记要等 begin 放行之后才存在（已有活动事务会被 begin 闸拦掉）。
+        AgentRepairTransactionRecord spaceRecord;
+        spaceRecord.id = AgentRepairTransactionStore::newId();
+        spaceRecord.instanceId = QStringLiteral("1.20.1-forge");
+        spaceRecord.workspaceId = QStringLiteral("ws-space");
+        spaceRecord.state = QStringLiteral("preparing");
+        AgentRepairTransactionStore spaceStore;
+        check(spaceStore.create(spaceRecord, &problem), "事务：症状键夹具创建", problem);
+        beginSpace = engine.resolveApproval(spaceApproval, true);
+        AgentRepairBeginResult spaceBegin;
+        spaceBegin.ok = true;
+        spaceBegin.transactionId = spaceRecord.id;
+        spaceBegin.workspaceId = spaceRecord.workspaceId;
+        repairHost.beginDone(spaceBegin);
+        AgentRepairTransactionRecord storedSpace;
+        check(spaceStore.load(spaceRecord.id, &storedSpace, &problem) &&
+                  storedSpace.symptomKey ==
+                      QStringLiteral("java.lang.OutOfMemoryError:_Java_heap_space"),
+              "事务：symptomKey 的空白归一成 _ 再校验", storedSpace.symptomKey);
+        check(spaceStore.updateState(spaceRecord.id, QStringLiteral("rolled_back"), QString(),
+                                     &problem),
+              "事务：症状键夹具收尾", problem);
+    }
+
     // ---------- 工具：verify 记录到事务 ----------
     AgentRepairTransactionRecord verifyRecord = record;
     verifyRecord.id = AgentRepairTransactionStore::newId();
@@ -227,6 +263,69 @@ void runAgentRepairTests() {
     check(defaultStore.load(verifyRecord.id, &loaded, &problem) &&
               loaded.state == QStringLiteral("ready_to_commit"),
           "事务：验证通过后状态 ready_to_commit");
+
+    // ---------- 工具：verify 不接受 world_loaded（缺 quickPlay.world） ----------
+    {
+        const AgentToolResult worldLoaded = engine.invoke(callFor(
+            QStringLiteral("repair.verify"),
+            QJsonObject{{QStringLiteral("transactionId"), verifyRecord.id},
+                        {QStringLiteral("milestone"), QStringLiteral("world_loaded")}}));
+        check(worldLoaded.status == AgentToolResult::Status::Error &&
+                  worldLoaded.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  worldLoaded.summary.contains(QStringLiteral("milestone")),
+              "事务：repair.verify 的 milestone 拒绝 world_loaded", worldLoaded.summary);
+    }
+
+    // ---------- 工具：验证没达标时的错误码（超时 timeout，其余 verification_failed） ----------
+    for (const bool timedOut : {false, true}) {
+        AgentRepairTransactionRecord codeRecord = record;
+        codeRecord.id = AgentRepairTransactionStore::newId();
+        codeRecord.workspaceId = QStringLiteral("ws-code");
+        codeRecord.state = QStringLiteral("ready");
+        codeRecord.verification = {};
+        AgentRepairTransactionStore codeStore;
+        check(codeStore.create(codeRecord, &problem), "事务：验证码夹具创建", problem);
+
+        FakeRepairHost codeRepairHost;
+        FakeLaunchHost codeLaunchHost;
+        AgentRepairToolEngine codeEngine(&codeRepairHost, &codeLaunchHost,
+                                         [](QString *contextProblem) {
+                                             if (contextProblem != nullptr) contextProblem->clear();
+                                             return testContext();
+                                         });
+        bool codeDelivered = false;
+        AgentToolResult codeResult;
+        codeEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
+            codeDelivered = true;
+            codeResult = value;
+        });
+        const AgentToolResult start = codeEngine.invoke(
+            callFor(QStringLiteral("repair.verify"),
+                    QJsonObject{{QStringLiteral("transactionId"), codeRecord.id}}));
+        check(start.status == AgentToolResult::Status::Pending, "事务：验证码夹具进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.launchId = QStringLiteral("launch-code");
+        failed.workspaceId = QStringLiteral("ws-code");
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult failedRun;
+        failedRun.processStarted = true;
+        failedRun.timedOut = timedOut;
+        failedRun.startupPhase = timedOut ? QStringLiteral("timed_out")
+                                          : QStringLiteral("main_menu");
+        failed.runs.append(failedRun);
+        codeLaunchHost.launchDone(failed);
+        const QString expected = timedOut ? QStringLiteral("timeout")
+                                          : QStringLiteral("verification_failed");
+        check(codeDelivered && codeResult.status == AgentToolResult::Status::Error &&
+                  codeResult.data.value(QStringLiteral("errorCode")).toString() == expected,
+              QStringLiteral("事务：验证没达标时标 %1").arg(expected),
+              codeResult.data.value(QStringLiteral("errorCode")).toString());
+        check(codeStore.updateState(codeRecord.id, QStringLiteral("rolled_back"), QString(),
+                                    &problem),
+              "事务：验证码夹具收尾", problem);
+    }
 
     // ---------- 工具：finish commit 审批 ----------
     delivered = false;
