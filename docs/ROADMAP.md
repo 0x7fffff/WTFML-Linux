@@ -17,7 +17,7 @@
 
 ## 3. 下一步
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；现可开工的是 D1 [#219](https://github.com/wtfml/WTFML/issues/219)、A2 [#230](https://github.com/wtfml/WTFML/issues/230)、A3 [#229](https://github.com/wtfml/WTFML/issues/229)、A4 [#231](https://github.com/wtfml/WTFML/issues/231)。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
+- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；D1、A2、A3、A4 已完成；现可开工的是 B1 [#261](https://github.com/wtfml/WTFML/issues/261)。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
 - [ ] **英文版面巡检**：按 `surface-sweep` 中英各跑一遍，截断与挤压逐项修正。见 [I18N](dev/I18N.md)。
 
 ## 4. 暂缓
