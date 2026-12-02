@@ -1,0 +1,18 @@
+{
+  "id": "fabric-missing-dependency",
+  "title": "Fabric 缺少前置",
+  "rootCause": "MISSING_DEPENDENCY",
+  "phase": "mod_initialization",
+  "expectedAction": "install_missing_dependency",
+  "mods": [
+    "exampleaddon@1.0.0"
+  ],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Addon' (exampleaddon) 1.0.0 requires any version of fabric-api, which is missing!"
+}

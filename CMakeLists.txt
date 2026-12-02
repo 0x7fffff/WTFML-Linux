@@ -241,6 +241,7 @@ set(HEADER_FILES
     src/agent/AgentDiagnosticProjection.hpp
     src/agent/AgentLauncherHost.hpp
     src/agent/AgentLauncherTools.hpp
+    src/agent/AgentLauncherToolsInternals.hpp
     src/agent/AgentWorkflow.hpp
     src/agent/AgentWorkflowEngine.hpp
     src/agent/AgentCompositeToolEngine.hpp
@@ -260,12 +261,14 @@ set(HEADER_FILES
     src/agent/AgentModBisect.hpp
     src/agent/AgentModCompat.hpp
     src/agent/AgentModToolEngine.hpp
+    src/agent/AgentModToolEngineInternals.hpp
     src/agent/AgentWebPolicy.hpp
     src/agent/AgentWebTransport.hpp
     src/agent/QtAgentWebTransport.hpp
     src/agent/AgentWebTools.hpp
     src/agent/AgentCommandTools.hpp
     src/controllers/AgentController.hpp
+    src/controllers/AgentControllerInternals.hpp
     src/controllers/AgentTaskLedger.hpp
     src/controllers/AgentLauncherHostImpl.hpp
     src/controllers/AgentModPlatform.hpp
@@ -553,6 +556,7 @@ set(SOURCE_FILES
     src/controllers/DownloadCompletionController.cpp
     src/controllers/DownloadTaskLedgerController.cpp
     src/controllers/ResourceInstallController.cpp
+    src/controllers/ResourceInstallHeadless.cpp
     src/controllers/InstallPageController.cpp
     src/controllers/ServerRunController.cpp
     src/controllers/ServerMenuController.cpp
@@ -623,6 +627,11 @@ set(SOURCE_FILES
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
+    # AgentLauncherTools 的五份实现：规格与审批、诊断与日志、只读查询、加载器、写工具。
+    src/agent/AgentLauncherToolsDiagnostics.cpp
+    src/agent/AgentLauncherToolsQueries.cpp
+    src/agent/AgentLauncherToolsLoader.cpp
+    src/agent/AgentLauncherToolsWrites.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
     src/agent/AgentCompositeToolEngine.cpp
@@ -640,12 +649,24 @@ set(SOURCE_FILES
     src/agent/AgentAutoSafe.cpp
     src/agent/AgentModBisect.cpp
     src/agent/AgentModCompat.cpp
+    # AgentModToolEngine 的五份实现：工具定义与审批、扫描与兼容分析、安装修复、二分、版本与求解。
     src/agent/AgentModToolEngine.cpp
+    src/agent/AgentModToolEngineScan.cpp
+    src/agent/AgentModToolEngineInstall.cpp
+    src/agent/AgentModToolEngineBisect.cpp
+    src/agent/AgentModToolEngineVersion.cpp
     src/agent/AgentWebPolicy.cpp
     src/agent/QtAgentWebTransport.cpp
     src/agent/AgentWebTools.cpp
     src/agent/AgentCommandTools.cpp
     src/controllers/AgentController.cpp
+    # AgentController 的七份实现：接线与审批、会话、实例与崩溃、发送、技能、MCP、模型设置。
+    src/controllers/AgentControllerSessions.cpp
+    src/controllers/AgentControllerInstances.cpp
+    src/controllers/AgentControllerSend.cpp
+    src/controllers/AgentControllerSkills.cpp
+    src/controllers/AgentControllerMcp.cpp
+    src/controllers/AgentControllerModel.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
     src/controllers/AgentPlayHostImpl.cpp

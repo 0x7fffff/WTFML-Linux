@@ -797,6 +797,41 @@ void runResourceCatalogTests() {
               "Z6d 一条候选都没有 -> 解不开（空表不等于「已是最新」那种「没问题」）", why);
     }
 
+    // pickVersion：按发布日期挑最新的正式版，不靠接口给的顺序。
+    {
+        const auto makeVersion = [](const QString &id, const QString &type, const QString &date) {
+            ResourceCatalog::VersionEntry version;
+            version.id = id;
+            version.versionNumber = id;
+            version.versionType = type;
+            version.datePublished = date;
+            ResourceCatalog::FileEntry file;
+            file.url = QStringLiteral("https://example.invalid/") + id + QStringLiteral(".jar");
+            file.filename = id + QStringLiteral(".jar");
+            version.files = {file};
+            return version;
+        };
+        const auto releaseOld = makeVersion(QStringLiteral("release-old"), QStringLiteral("release"),
+                                            QStringLiteral("2024-12-01T00:00:00Z"));
+        const auto betaNew = makeVersion(QStringLiteral("beta-new"), QStringLiteral("beta"),
+                                         QStringLiteral("2025-03-01T00:00:00Z"));
+        const auto releaseNew = makeVersion(QStringLiteral("release-new"), QStringLiteral("release"),
+                                            QStringLiteral("2025-02-01T00:00:00Z"));
+        const QList<ResourceCatalog::VersionEntry> versions{releaseOld, betaNew, releaseNew};
+        ResourceCatalog::VersionEntry picked;
+        QString why;
+        check(ModDependencies::pickVersion(versions, {}, &picked, &why) &&
+                  picked.id == QStringLiteral("release-new"),
+              "★ pickVersion：先按发布日期降序，再取最新的正式版（不按接口顺序）",
+              picked.id + QLatin1Char(' ') + why);
+        check(ModDependencies::pickVersion(versions, QStringLiteral("beta-new"), &picked, &why) &&
+                  picked.id == QStringLiteral("beta-new"),
+              "★ pickVersion：钉了版本就只认那一条（beta 也照下）", picked.id);
+        check(ModDependencies::pickVersion({betaNew}, {}, &picked, &why) &&
+                  picked.id == QStringLiteral("beta-new"),
+              "★ pickVersion：一条正式版都没有时才退到发布日期最新的那条", picked.id);
+    }
+
     // buildPlan：一批答案 -> 要下的 + 解不开的（那几句是给用户看的，得带上是哪个前置）。
     {
         ModDependencies::Target target;
@@ -861,6 +896,28 @@ void runResourceCatalogTests() {
             const auto fixed = pinnedPlan.choices.value(pinned.dependency.projectId);
             check(fixed.size() == 1 && fixed.first().version.id == older.id,
                   "指定的依赖版本不能被候选列表覆盖");
+
+            // 前置也按“最新正式版”：测试版再新，也排到正式版后面。
+            auto beta = sodium;
+            beta.id = QStringLiteral("beta");
+            beta.versionType = QStringLiteral("beta");
+            beta.datePublished = QStringLiteral("2025-06-01T00:00:00Z");
+            beta.files.first().filename = QStringLiteral("sodium-beta.jar");
+            auto release = sodium;
+            release.id = QStringLiteral("release");
+            release.versionType = QStringLiteral("release");
+            release.datePublished = QStringLiteral("2025-05-01T00:00:00Z");
+            release.files.first().filename = QStringLiteral("sodium-release.jar");
+            const auto releaseFirst =
+                ModDependencies::buildPlan({loose}, {{key, {beta, release}}});
+            check(releaseFirst.downloads.size() == 1 &&
+                      releaseFirst.downloads.first().version.id == QStringLiteral("release") &&
+                      releaseFirst.choices.value(loose.dependency.projectId).first().version.id ==
+                          QStringLiteral("release"),
+                  "★ buildPlan：前置默认最新正式版，测试版再新也排在后面",
+                  releaseFirst.downloads.isEmpty()
+                      ? QString()
+                      : releaseFirst.downloads.first().version.id);
 
             const ModDependencies::Plan unnamed = ModDependencies::buildPlan(missing, {});
             check(unnamed.unresolved.size() == 1 &&

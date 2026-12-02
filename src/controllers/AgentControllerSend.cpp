@@ -1,0 +1,212 @@
+/**
+ * @file AgentControllerSend.cpp
+ * @brief `AgentController` 的发送、HUD 发送、停止与重试（见 .hpp）。
+ *
+ * 发送前先脱敏、补齐空会话与续接提示；发送后把用户消息、标题与工具调用记进会话与日志。
+ */
+
+#include "AgentController.hpp"
+
+#include "AgentPage.hpp"
+
+#include "AgentControllerInternals.hpp"
+
+#include "agent/AgentContextBuilder.hpp"
+#include "agent/AgentRedaction.hpp"
+#include "agent/AgentSessionLog.hpp"
+#include "agent/AgentSkill.hpp"
+
+#include "AgentComposer.hpp"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QTimer>
+#include <QUuid>
+
+using namespace AgentControllerInternals;
+
+bool AgentController::startHudSession() {
+    // 空会话复用与新建都走「新对话」那条路（`ensureBlankSession()`）；在飞的那一段先停。
+    if (!ensureBlankSession()) return false;
+    m_hudSessionId = m_session.meta.id;
+    updateHeader();
+    refreshSessions();
+    return true;
+}
+
+void AgentController::sendFromHud(const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty() || m_loop->busy()) return;
+    // 会话生命周期（§4.1）：HUD 这一段还活着就接着用，走到终态之后 B7 会 `endHudSession()`，
+    // 下一次提交因此另起一条。
+    if (!isHudSession() && !startHudSession()) return;
+    // HUD 的每一句话都走「启动游戏」：不进模式胶囊（P4），也不锁实例（§5.2）。
+    const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
+    if (play.id.isEmpty() || !play.promptAvailable()) {
+        logPromptProblem(play);
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。"));
+        }
+        return;
+    }
+    if (m_workflow.skill().id != play.id) {
+        disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
+        m_workflow.setSkill(play);
+        if (m_execution != nullptr) m_execution->beginIncident();
+        m_taskLedger->onWorkflowReset();
+    }
+    m_session.meta.skill = play.id;
+    applySkillToLoop();
+    refreshSkillUi();
+    onSend(trimmed);
+}
+
+void AgentController::onSend(const QString &text) {
+    if (m_loop->busy()) return;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return;
+
+    refreshApiState();
+    const QString problem = configurationProblem();
+    if (!problem.isEmpty()) {
+        if (m_page != nullptr) m_page->showNotice(problem);
+        openSettings();
+        return;
+    }
+    if (!m_workflow.skill().promptAvailable()) {
+        logPromptProblem(m_workflow.skill());
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate(
+                "AgentController", "当前模式的提示词不可用，请重启启动器后再试。"));
+        }
+        return;
+    }
+    if (m_session.meta.id.isEmpty()) {
+        AgentSession created;
+        QString createProblem;
+        if (!m_store.create(&created, &createProblem)) {
+            if (m_page != nullptr) m_page->showNotice(createProblem);
+            return;
+        }
+        m_session = created;
+        loadRepairState();  // 同上：新会话的状态从 fresh() 开始
+    }
+
+    QString textForSend = trimmed;
+    removeTrailingFailedAssistant();
+    const AgentRedaction::Result redacted = AgentRedaction::redact(textForSend);
+    if (redacted.containsCredentials()) {
+        if (m_page != nullptr) {
+            m_page->showNotice(QCoreApplication::translate("AgentController", "检测到疑似凭据（%1），已在本机遮挡后再发送。")
+                                   .arg(redacted.kinds.join(QCoreApplication::translate("AgentController", "、"))));
+        }
+    }
+    const QString content = redacted.text;
+    if (content.trimmed().isEmpty()) {
+        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "消息只包含凭据，已取消发送。"));
+        return;
+    }
+
+    Agent::Message user;
+    user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    user.role = Agent::Role::User;
+    user.content = content;
+    user.modelContext = AgentContextBuilder::runtimeContextLine();
+    if (m_workflow.active()) {
+        user.modelContext += QStringLiteral("\nWorkflow state at the start of this turn (launcher metadata): %1")
+                                .arg(QString::fromUtf8(QJsonDocument(m_workflow.statusJson())
+                                                           .toJson(QJsonDocument::Compact)));
+    }
+    // 上一次处置还没收尾（重启过、或者用户隔了一会儿又说"继续"）：把已知状态带给模型，
+    // 它就不必靠聊天记忆猜下一步，也不会把同一份证据重采一遍。这段只进 `modelContext`，
+    // 用户气泡里看到的还是他自己写的那句话；发一次就清，之后的消息不再重复带（#221 第 4 项）。
+    if (resumeHasProgress()) {
+        const QPair<QString, QString> transaction = liveTransaction();
+        AgentRepairState::attachResumeNotice(&user, m_pendingResume, transaction.first,
+                                             transaction.second);
+        m_pendingResume = AgentRepairState::State{};
+    }
+    user.status = Agent::MessageStatus::Complete;
+    user.createdAt = QDateTime::currentDateTimeUtc();
+    m_session.messages.append(user);
+    if (m_session.meta.title.isEmpty() || m_session.meta.title == QCoreApplication::translate("AgentController", "新对话")) {
+        m_session.meta.title = AgentSessionTitle::fromMessage(content);
+    }
+    m_session.meta.provider = QJsonObject{{QStringLiteral("profileId"), m_profile.id},
+                                          {QStringLiteral("model"), m_profile.model},
+                                          {QStringLiteral("deployment"), m_profile.deployment}};
+    if (m_page != nullptr) {
+        upsertPageMessage(viewMessage(user));
+        m_page->setTitle(m_session.meta.title);
+        m_page->composer()->clear();
+        m_page->showNotice(QString());
+    }
+    // 加密会话的日志留不了原文：用户消息只写指纹（和工具参数同一个写法）。
+    {
+        const bool encrypted = m_session.meta.encrypted;
+        AgentSessionLog::append(
+            m_session.meta.id, QStringLiteral("send"),
+            QStringLiteral("user chars=%1 skill=%2 autosafe=%3 %4=%5")
+                .arg(content.size())
+                .arg(m_workflow.skill().id,
+                     m_autoSafe.enabled() ? QStringLiteral("on") : QStringLiteral("off"),
+                     encrypted ? QStringLiteral("textHash") : QStringLiteral("text"),
+                     AgentSessionLog::protectSensitiveText(content.simplified().left(120),
+                                                           encrypted)));
+    }
+    flushSave(true);
+    refreshSessions();
+
+    applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
+    m_loop->setHistory(m_session.messages);
+    m_loop->start();
+}
+
+void AgentController::onStop() {
+    if (!m_loop->busy()) return;
+    m_loop->cancel();
+    m_saveTimer->stop();
+    flushSave(true);
+    setPageStreaming(false);
+    const QString notice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
+    if (m_page != nullptr) m_page->showNotice(notice);
+    if (isHudSession()) emit hudNotice(notice);
+    refreshSessions();
+}
+
+bool AgentController::showHudSession() {
+    if (m_hudSessionId.isEmpty()) return false;
+    if (m_session.meta.id != m_hudSessionId) {
+        selectSession(m_hudSessionId);
+        refreshSessions();
+    }
+    return true;
+}
+
+void AgentController::onRetry(const QString &messageId) {
+    if (m_loop->busy()) return;
+    if (m_session.messages.isEmpty()) return;
+    qsizetype assistantIndex = m_session.messages.size() - 1;
+    while (assistantIndex >= 0) {
+        const auto &message = m_session.messages.at(assistantIndex);
+        if (message.role != Agent::Role::Tool) break;
+        const auto result = QJsonDocument::fromJson(message.content.toUtf8()).object();
+        if (message.errorKind != Agent::ErrorKind::Cancelled ||
+            !result.value(QStringLiteral("data")).toObject().value(QStringLiteral("notExecuted")).toBool()) return;
+        --assistantIndex;
+    }
+    if (assistantIndex < 0) return;
+    const Agent::Message last = m_session.messages.at(assistantIndex);
+    if (last.id != messageId || last.role != Agent::Role::Assistant ||
+        (last.status != Agent::MessageStatus::Interrupted && last.status != Agent::MessageStatus::Error)) return;
+    m_session.messages.resize(assistantIndex + 1);
+    removeTrailingFailedAssistant();
+    flushSave(false);
+    applySkillToLoop();
+    m_loop->setSessionToolCalls(m_session.meta.toolCalls);
+    m_loop->setHistory(m_session.messages);
+    m_loop->start();
+}

@@ -141,7 +141,14 @@ struct ResourceInstallController::QueuedDownload {
     bool preserveExisting = false;
 };
 
-ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {}
+ResourceInstallController::ResourceInstallController(MainWindow *owner) : QObject(owner), m_owner(*owner) {
+    // 无界面安装只在自己搜的时候接这一发；界面上的搜索回复由 `ResourceSearchController`
+    // 按它自己的钥匙认（两边的钥匙都带自己的消费方名字，不会互相顶掉）。
+    if (m_owner.m_resourceStore != nullptr) {
+        connect(m_owner.m_resourceStore, &ResourceStore::searchFinished, this,
+                &ResourceInstallController::onHeadlessSearchFinished);
+    }
+}
 
 std::optional<ResourceInstallController::InstallTarget>
 ResourceInstallController::selectTarget(ResourceCatalog::Kind kind,
@@ -412,6 +419,10 @@ void ResourceInstallController::onProjectsFinished(const QString &requestKey,
 void ResourceInstallController::onVersionsFinished(
     const QString &requestKey, const QList<ResourceCatalog::VersionEntry> &versions,
     const QString &problem) {
+    // 无界面安装那一趟也接这个信号：它按自己的消费方名字认人，不走 m_check。
+    if (onHeadlessVersionsFinished(requestKey, versions, problem)) {
+        return;
+    }
     if (!m_check.active) {
         return;
     }
@@ -424,20 +435,8 @@ void ResourceInstallController::onVersionsFinished(
     // 失败时**不往 answers 里放空表**：`buildPlan` 那边"钥匙缺席"和"回来了但是空的"
     // 是两句不同的话（"没问到"和"它就是没有版本"）—— 放空表等于把前者说成后者。
     if (problem.isEmpty()) {
-        auto compatible = versions;
-        const auto &target = m_check.target;
-        const QString loader = ResourceCatalog::loaderRequestValue(target.loader, target.source);
-        compatible.removeIf([&](const ResourceCatalog::VersionEntry &entry) {
-            if (!target.gameVersion.isEmpty() && !entry.gameVersions.isEmpty() &&
-                !entry.gameVersions.contains(target.gameVersion)) {
-                return true;
-            }
-            return !loader.isEmpty() && !entry.loaders.isEmpty() &&
-                   std::none_of(entry.loaders.cbegin(), entry.loaders.cend(), [&](const QString &name) {
-                       return ResourceCatalog::loaderRequestValue(name, target.source) == loader;
-                   });
-        });
-        m_check.answers.insert(requestKey, std::move(compatible));
+        m_check.answers.insert(requestKey,
+                               ModDependencies::compatibleVersions(versions, m_check.target));
     } else {
         m_owner.appendLog(MainWindow::tr("未获取到前置版本列表：%1").arg(problem));
     }

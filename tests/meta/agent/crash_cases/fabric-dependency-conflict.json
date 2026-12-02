@@ -14,5 +14,5 @@
     "minecraft": "1.21.1"
   },
   "reportKind": "latest.log",
-  "log": "[main/ERROR] [FabricLoader/]: Mod resolution failed\n[main/ERROR] [FabricLoader/]: Mod 'examplelib' requires any version of 'fabric-api', which is missing!\n[main/ERROR] [FabricLoader/]: Incompatible mod set\njava.lang.RuntimeException: Mod resolution failed"
+  "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Addon' (exampleaddon) 1.0.0 is incompatible with any version of examplelib, but it is present: 1.2.0!"
 }
