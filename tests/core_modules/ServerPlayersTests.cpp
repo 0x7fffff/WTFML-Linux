@@ -3,6 +3,20 @@
 void runServerPlayersTests() {
     section("ZAE. 服务端那四份玩家名单：读写 / 认人 / 离线 UUID");
 
+    {
+        const QString name = QStringLiteral("Example_1");
+        QJsonObject profile{{QStringLiteral("name"), name},
+                            {QStringLiteral("id"), QStringLiteral("ece3ddf897c54119b0434dc14c14b9d3")}};
+        auto entry = ServerPlayers::onlineProfile(profile, name.toLower());
+        check(entry.name == name && entry.uuid == QStringLiteral("ece3ddf8-97c5-4119-b043-4dc14c14b9d3"),
+              "Official player profile keeps canonical name and dashed UUID");
+        check(!ServerPlayers::validProfileName(QStringLiteral("Alex/Steve"))
+                  && ServerPlayers::onlineProfile(profile, QStringLiteral("OtherPlayer")).uuid.isEmpty(),
+              "Online profile lookup rejects unsafe names and mismatched responses");
+        profile.insert(QStringLiteral("id"), QStringLiteral("00000000000000000000000000000000"));
+        check(ServerPlayers::onlineProfile(profile, name).uuid.isEmpty(), "Online profile rejects a null UUID");
+    }
+
     // ---------- ZAE0. 四份名单的身份 ----------
     {
         check(ServerPlayers::listCount() == 4, "ZAE0 四份名单（白名单 / 管理员 / 封禁的玩家 / 封禁的 IP）",
