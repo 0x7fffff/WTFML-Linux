@@ -46,8 +46,6 @@ public:
     void setCompletionSink(AgentToolSink sink) override;
 
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
-    static QString riskBlockedMessage(const QString &skillName, const QString &toolName);
-
 private:
     AgentToolEngine *findEngine(const QString &internalName) const;
     /// 技能白名单 + 只读 + 已批准计划三道闸；空串表示放行。

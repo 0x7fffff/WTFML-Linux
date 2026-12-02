@@ -36,6 +36,7 @@ void runAgentMarkdownTests();
 void runAgentPathPolicyTests();
 void runAgentEgressPolicyTests();
 void runAgentApprovalTests();
+void runAgentApprovalMatrixTests();
 void runAgentArtifactTests();
 void runAgentInstanceLockTests();
 void runAgentBackupLifecycleTests();
@@ -235,6 +236,7 @@ int main(int argc, char **argv) {
     runAgentPathPolicyTests();
     runAgentEgressPolicyTests();
     runAgentApprovalTests();
+    runAgentApprovalMatrixTests();
     runAgentArtifactTests();
     runAgentInstanceLockTests();
     runAgentBackupLifecycleTests();

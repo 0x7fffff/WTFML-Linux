@@ -258,7 +258,7 @@ $gateChecks = @(
     @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'AgentApprovalPolicy::request'; What = '模组工具审批闸' },
     @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'loadByWorkspace';              What = '模组修复只认事务工作区' },
     @{ File = 'src/agent/AgentModToolEngine.cpp';       Pattern = 'cancelTestLaunch';             What = '二分取消时停测试进程' },
-    @{ File = 'src/agent/AgentAutoSafe.cpp';            Pattern = 'args.extraJvm';                What = 'Auto-safe 硬禁止 args.extraJvm' },
+    @{ File = 'src/agent/AgentApprovalPolicy.cpp';      Pattern = 'args.extraJvm';                What = 'Auto-safe 硬禁止 args.extraJvm' },
     @{ File = 'src/agent/AgentCompositeToolEngine.cpp';  Pattern = 'applyAutoSafe';                What = 'Auto-safe 自动放行入口' },
     @{ File = 'src/agent/AgentWebTools.cpp';       Pattern = 'AgentApprovalPolicy::request'; What = '联网工具审批闸' },
     @{ File = 'src/agent/AgentPlayToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::request'; What = '启动游戏安装审批闸（play.install 每次审批）' },
