@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     守卫：src/ 与 ui/ 里含中文、却没包进 tr() / translate() / QT_TR_NOOP 之类里的字符串字面量，
@@ -377,5 +377,18 @@ if ($bad.Count -gt 0) {
     $bad | Sort-Object | ForEach-Object { Write-Host "  $_" }
     exit 1
 }
+
+# lupdate 不认 `someObject->tr("…")`：字符串既不会进 .ts，英文界面也不会翻。
+# 统一要求所属类的静态 `Class::tr(`。
+$pointerTr = Get-ChildItem -Path (Join-Path $RepoRoot 'src'), (Join-Path $RepoRoot 'ui') -Recurse -File |
+    Where-Object { $_.Extension -in '.cpp', '.hpp', '.h' } |
+    Select-String -Pattern '->tr\s*\(' -ErrorAction SilentlyContinue
+if ($pointerTr) {
+    Write-Host 'FAIL 发现指针形式 tr()：'
+    $pointerTr | ForEach-Object { Write-Host ("  {0}:{1}: {2}" -f $_.Path, $_.LineNumber, $_.Line.Trim()) }
+    exit 1
+}
+Write-Host 'PASS 没有指针形式的 tr() 调用'
 Write-Host 'PASS 没有新增未包中文'
 exit 0
+

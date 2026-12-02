@@ -1538,6 +1538,17 @@ void PresetManagePage::refreshActions() {
 
     m_previewButton->setEnabled(!draft && (m_planLoading || (editable && !comboInstanceId(m_applyInstanceCombo).isEmpty())));
     m_applyButton->setEnabled(!m_busy && m_detailsAvailable && m_planCanApply && valid);
+    if (!m_applyButton->isEnabled()) {
+        m_applyButton->setToolTip(
+            m_busy ? QCoreApplication::translate("PresetManagePage", "正在处理，暂时不能应用。")
+                   : !m_detailsAvailable
+                         ? QCoreApplication::translate("PresetManagePage", "请选择一个预设。")
+                         : !m_planCanApply
+                               ? QCoreApplication::translate("PresetManagePage", "请先预览计划，并确认没有阻塞项。")
+                               : QCoreApplication::translate("PresetManagePage", "当前预设不可应用。"));
+    } else {
+        m_applyButton->setToolTip(QString());
+    }
     if (!m_applyArmed) {
         m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
     }
