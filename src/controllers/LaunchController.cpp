@@ -384,8 +384,8 @@ void LaunchController::onStartButtonClicked() {
     // "取消来源"只有一个读者 —— 四处各拼一句的话，改一处就会漏三处。
     const auto logCancelledStart = [this] {
         m_owner->appendLog(m_cancelSource == StartCancelSource::LauncherClosing
-                               ? m_owner->tr("启动已取消：启动器正在关闭。")
-                               : m_owner->tr("启动已取消。"));
+                               ? LaunchController::tr("启动已取消：启动器正在关闭。")
+                               : LaunchController::tr("启动已取消。"));
     };
 
     // 「加入选中的世界 / 加入服务器」排上的那一发：**开头就取走并清掉**。
@@ -538,7 +538,7 @@ void LaunchController::onStartButtonClicked() {
                     }
                     offlineFallbackLaunch = true;
                     m_owner->appendLog(
-                        m_owner->tr("无法刷新登录凭据（%1），已选择以离线方式启动。").arg(reason));
+                        LaunchController::tr("无法刷新登录凭据（%1），已选择以离线方式启动。").arg(reason));
                     break;
                 }
                 // 「取消」（2）或 Esc / 关窗（-1）：按 #61 取消记法将任务记为「已取消」，不带失败原因。
@@ -596,7 +596,7 @@ void LaunchController::onStartButtonClicked() {
     // assetIndex = "29" 继续启动的话，26.1（需要 Java 25）会崩在
     // UnsupportedClassVersionError，且看不出原因。
     if (versionJson.isEmpty()) {
-        m_owner->appendLog(m_owner->tr("找不到版本 %1 的 version.json").arg(versionId));
+        m_owner->appendLog(LaunchController::tr("找不到版本 %1 的 version.json").arg(versionId));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("版本信息缺失"),
             tr("未找到版本 %1 的 version.json，无法确定所需的 Java 版本。\n请选中该版本后点击「下载」，"
                "重新获取版本信息。")
@@ -612,7 +612,7 @@ void LaunchController::onStartButtonClicked() {
     // 问题原样复现。
     const QString inheritanceProblem = m_owner->m_versionManager->inheritanceProblem(versionId);
     if (!inheritanceProblem.isEmpty()) {
-        m_owner->appendLog(m_owner->tr("版本继承链不完整：%1").arg(versionId));
+        m_owner->appendLog(LaunchController::tr("版本继承链不完整：%1").arg(versionId));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("版本不完整"), inheritanceProblem);
         failReason = tr("版本不完整");
         return;
@@ -672,7 +672,7 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (nativesDir.isEmpty() && !nativeErrors.isEmpty()) {
-        m_owner->appendLog(m_owner->tr("准备 natives 失败："));
+        m_owner->appendLog(LaunchController::tr("准备 natives 失败："));
         for (const QString &error : nativeErrors) {
             m_owner->appendLog(error);
         }
@@ -685,7 +685,7 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (!nativesDir.isEmpty()) {
-        m_owner->appendLog(m_owner->tr("natives 已就绪：%1").arg(nativesDir));
+        m_owner->appendLog(LaunchController::tr("natives 已就绪：%1").arg(nativesDir));
     }
 
     // Java 8 打不开任何带非 ASCII 字符的路径（真机上 `20w14∞` 和中文名的 1.8 整合包都起不来，
@@ -703,21 +703,21 @@ void LaunchController::onStartButtonClicked() {
             const AsciiPathAlias::Paths alias = AsciiPathAlias::pathsFor(versionId);
             const QString aliasProblem = AsciiPathAlias::ensure(alias, versionId, nativesDir);
             if (!aliasProblem.isEmpty()) {
-                m_owner->appendLog(m_owner->tr("准备 ASCII 别名失败：%1").arg(aliasProblem));
+                m_owner->appendLog(LaunchController::tr("准备 ASCII 别名失败：%1").arg(aliasProblem));
                 // 同上面那两条：拦下用户操作的话一律要弹窗（否则用户看到的只是"点了没反应"，
                 // 或者一句被 Java 8 说岔了的 `找不到主类`）。
                 InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法启动"), aliasProblem);
                 failReason = tr("准备路径别名失败");
                 return;
             }
-            m_owner->appendLog(m_owner->tr("这个实例的路径里有非 ASCII 字符（Java 8 打不开），已改用 ASCII 别名：%1")
+            m_owner->appendLog(LaunchController::tr("这个实例的路径里有非 ASCII 字符（Java 8 打不开），已改用 ASCII 别名：%1")
                           .arg(alias.root));
         }
     }
 
     QStringList errors;
     if (!m_owner->m_launcherManager->checkPreLaunch(versionId, &errors, versionJson)) {
-        m_owner->appendLog(m_owner->tr("启动前检查失败："));
+        m_owner->appendLog(LaunchController::tr("启动前检查失败："));
         for (const QString &error : errors) {
             m_owner->appendLog(error);
         }
@@ -754,7 +754,7 @@ void LaunchController::onStartButtonClicked() {
         const int fromMainClass = InstanceFiles::mainClassJavaMajor(
             versionId, versionJson.value(QStringLiteral("mainClass")).toString());
         if (fromMainClass > javaMajorVersion) {
-            m_owner->appendLog(m_owner->tr("这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。")
+            m_owner->appendLog(LaunchController::tr("这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。")
                           .arg(fromMainClass)
                           .arg(javaMajorVersion));
             javaMajorVersion = fromMainClass;
@@ -837,7 +837,7 @@ void LaunchController::onStartButtonClicked() {
         return;
     }
     if (!javaReady) {
-        m_owner->appendLog(m_owner->tr("无法获取所需的 Java 运行时环境：版本 %1").arg(javaMajorVersion));
+        m_owner->appendLog(LaunchController::tr("无法获取所需的 Java 运行时环境：版本 %1").arg(javaMajorVersion));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("Java 运行时缺失"),
             instanceOwnsJavaPath
                 ? tr("「%1」指定的 Java 无法使用（路径不存在，或主版本不是 %2）。\n可在「实例设置…」中修改此实例的 "
@@ -852,7 +852,7 @@ void LaunchController::onStartButtonClicked() {
     if (m_owner->offlineIdentity() != offlineMode
         || m_owner->m_authManager->playerName() != launchPlayerName
         || m_owner->m_authManager->playerUuid() != launchPlayerUuid) {
-        m_owner->appendLog(m_owner->tr("启动已取消：准备 Java 的途中账号被切换了（%1）。")
+        m_owner->appendLog(LaunchController::tr("启动已取消：准备 Java 的途中账号被切换了（%1）。")
                                .arg(launchPlayerName));
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("账号已切换"),
             tr("准备 Java 时，当前账号由「%1」切换为「%2」。\n为避免账号信息与凭据不匹配，已取消启动。请重新启动游戏。")
@@ -879,14 +879,14 @@ void LaunchController::onStartButtonClicked() {
         if (!m_owner->m_versionManager->updateVersionMeta(
                 versionId, {{javaPathMetaField(), QJsonValue(javaSettings.javaPath)}},
                 &writeError)) {
-            m_owner->appendLog(m_owner->tr("把匹配的 Java 写进实例设置失败：%1").arg(writeError));
+            m_owner->appendLog(LaunchController::tr("把匹配的 Java 写进实例设置失败：%1").arg(writeError));
             InlineMessage::warning(m_owner->m_ui->overlay(), tr("实例设置写入失败"),
                 tr("已找到兼容的 Java（%1），但无法保存在实例「%2」的设置中：\n%3\n\n请在「实例设置」中手动指定路径，再启动游戏。")
                     .arg(javaSettings.javaPath, m_owner->instanceDisplayName(versionId), writeError));
             failReason = tr("实例设置写入失败");
             return;
         }
-        m_owner->appendLog(m_owner->tr("已把「%1」指定的 Java 换成 %2")
+        m_owner->appendLog(LaunchController::tr("已把「%1」指定的 Java 换成 %2")
                       .arg(m_owner->instanceDisplayName(versionId), javaSettings.javaPath));
     }
 
@@ -1075,7 +1075,7 @@ void LaunchController::onStartButtonClicked() {
     }
     if (sessionId > 0) {
         m_owner->m_settings->setLastLaunchedVersion(versionId);
-        m_owner->appendLog(m_owner->tr("已开始启动游戏，正在执行 JVM 参数..."));
+        m_owner->appendLog(LaunchController::tr("已开始启动游戏，正在执行 JVM 参数..."));
         // 启动进度从这里开始走到"这一份自己吐出第一行输出"为止。startGame() 返回之前
         // 那段由任务中心的步骤和主页启动卡片报"在等什么"—— 这里能覆盖的是随后的
         // JVM/游戏初始化。
