@@ -17152,10 +17152,24 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>输入玩家名称。
-
-离线服务端根据名称计算 UUID。在线服务端请在控制台使用 whitelist add 或 op，以查询玩家的 Mojang UUID。</source>
-            <translation type="unfinished"></translation>
+            <source>输入玩家名称。在线服务端会查询官方玩家档案。</source>
+            <translation>输入玩家名称。在线服务端会查询官方玩家档案。</translation>
+        </message>
+        <message>
+            <source>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</source>
+            <translation>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</translation>
+        </message>
+        <message>
+            <source>未找到玩家「%1」的官方档案。</source>
+            <translation>未找到玩家「%1」的官方档案。</translation>
+        </message>
+        <message>
+            <source>无法查询玩家「%1」的官方档案，请稍后重试。</source>
+            <translation>无法查询玩家「%1」的官方档案，请稍后重试。</translation>
+        </message>
+        <message>
+            <source>服务端的在线模式已更改，请重新添加玩家。</source>
+            <translation>服务端的在线模式已更改，请重新添加玩家。</translation>
         </message>
         <message>
             <source>「%1」已在名单中。</source>

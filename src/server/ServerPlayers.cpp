@@ -14,6 +14,7 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QTimeZone>
+#include <QUuid>
 
 namespace ServerPlayers {
 
@@ -207,6 +208,28 @@ QString offlineUuid(const QString &name) {
     // 25 个字符的「UUID」——服务端按 36 个字符的规规矩矩去比对，一辈子也对不上。
     return QStringLiteral("%1-%2-%3-%4-%5")
         .arg(hex.mid(0, 8), hex.mid(8, 4), hex.mid(12, 4), hex.mid(16, 4), hex.mid(20));
+}
+
+bool validProfileName(const QString &name) {
+    static const QRegularExpression pattern(QStringLiteral("\\A[A-Za-z0-9_]{1,16}\\z"));
+    return pattern.match(name).hasMatch();
+}
+
+Entry onlineProfile(const QJsonObject &profile, const QString &requestedName) {
+    const QString name = profile.value(QStringLiteral("name")).toString();
+    if (!validProfileName(name) || name.compare(requestedName, Qt::CaseInsensitive) != 0) return {};
+    const QString id = profile.value(QStringLiteral("id")).toString();
+    static const QRegularExpression pattern(QStringLiteral(
+        "\\A(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\\z"));
+    if (!pattern.match(id).hasMatch()) return {};
+    QString hex = id;
+    hex.remove(QLatin1Char('-'));
+    const QUuid uuid = QUuid::fromRfc4122(QByteArray::fromHex(hex.toLatin1()));
+    if (uuid.isNull()) return {};
+    Entry entry;
+    entry.name = name;
+    entry.uuid = uuid.toString(QUuid::WithoutBraces);
+    return entry;
 }
 
 Entry makeEntry(List list, const QString &nameOrIp, const QString &source, const QDateTime &now) {
