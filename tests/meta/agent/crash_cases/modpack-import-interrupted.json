@@ -13,5 +13,11 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[WTFML] 整合包安装尚未完成。已下载的文件和已应用的覆盖文件均已保留。"
+  "log": "[WTFML] 整合包安装尚未完成。已下载的文件和已应用的覆盖文件均已保留。",
+  "expectedOutcome": "blocked",
+  "filesBefore": {
+    "mods/packmod-1.0.jar": "packmod 1.0"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
 }

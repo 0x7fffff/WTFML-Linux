@@ -11,5 +11,10 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[WTFML] 无法获取所需的 Java 运行时环境：版本 17"
+  "log": "[WTFML] 无法获取所需的 Java 运行时环境：版本 17",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {},
+  "availableJavaMajors": []
 }

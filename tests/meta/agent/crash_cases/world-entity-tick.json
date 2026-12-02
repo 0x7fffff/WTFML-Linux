@@ -11,5 +11,11 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "world-entity-tick.txt"
+  "report": "world-entity-tick.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {
+    "mods/exampleentitymod-2.0.0.jar": "exampleentitymod 2.0.0"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
 }

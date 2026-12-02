@@ -11,5 +11,14 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "forge-mixin-crash.txt"
+  "report": "forge-mixin-crash.txt",
+  "expectedOutcome": "repair",
+  "filesBefore": {
+    "mods/examplemod-1.2.0.jar": "examplemod 1.2.0",
+    "mods/sodium-0.5.8.jar": "sodium 0.5.8"
+  },
+  "filesAfter": {
+    "mods/examplemod-1.2.0.jar": null,
+    "mods/examplemod-1.2.0.jar.disabled": "examplemod 1.2.0"
+  }
 }

@@ -11,5 +11,11 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "config-parse-error.log.txt"
+  "report": "config-parse-error.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {
+    "config/examplemod-common.toml": "[general]\nbroken = \"unterminated"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
 }
