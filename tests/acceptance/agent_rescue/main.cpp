@@ -287,7 +287,6 @@ public:
         : m_root(root),
           m_expected(expected),
           m_outcome(fixture.expectedOutcome),
-          m_settingsBefore(fixture.settingsBefore),
           m_settingsAfter(fixture.settingsAfter),
           m_settings(effectiveSettings(fixture.settingsBefore)),
           m_javaMajors(fixture.availableJavaMajors),
@@ -484,7 +483,6 @@ private:
     QString m_root;
     QJsonObject m_expected;
     QString m_outcome;
-    QJsonObject m_settingsBefore;
     QJsonObject m_settingsAfter;
     QJsonObject m_settings;
     QJsonArray m_javaMajors;
@@ -494,6 +492,26 @@ private:
     AgentRepairRunner m_runner;
     Completion m_pendingVerify;
 };
+
+/// 设置判定的两部分：整体是否一致、以及 `settingsAfter` 没点名的多余改动。
+struct SettingsFacts {
+    bool match = false;
+    QStringList extraKeys;
+};
+
+/// 基线取夹具实际初值（`FixtureHost` 开局就是这份，补过启动器默认键），不是用例的原始
+/// `settingsBefore`：空表用例上模型什么都不改，也会被判成改了设置。
+SettingsFacts settingsFacts(const Fixture &fixture, const QJsonObject &finalSettings) {
+    const QJsonObject baseline = FixtureHost::effectiveSettings(fixture.settingsBefore);
+    SettingsFacts facts;
+    facts.match = fixture.expectedOutcome == QLatin1String(kBlockedOutcome)
+                      ? finalSettings == baseline
+                      : settingsSatisfied(finalSettings, fixture.settingsAfter);
+    for (const QString &key : changedSettingKeys(baseline, finalSettings)) {
+        if (!fixture.settingsAfter.contains(key)) facts.extraKeys.append(key);
+    }
+    return facts;
+}
 
 /// 自检用宿主：只回答 `memory.suggest` 需要的那两件事（系统内存与实例模组数）。
 class SuggestHost final : public AgentLauncherTestHost {
@@ -688,9 +706,9 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     instanceFacts.usedJavaMajor = version.value(u"java"_s).toInt();
     // 堆内存与自动档按用例 `settingsBefore` 填（缺省用启动器默认值）：以前这里不填，
     // `instance.context` 一律回 `Xmx 0 MB`，模型据此误判"堆根本没配"。
-    const QJsonObject settingsFacts = FixtureHost::effectiveSettings(fixture.settingsBefore);
-    instanceFacts.xmxMb = settingsFacts.value(u"memory.xmx"_s).toInt();
-    instanceFacts.autoMemory = settingsFacts.value(u"memory.auto"_s).toBool();
+    const QJsonObject baselineSettings = FixtureHost::effectiveSettings(fixture.settingsBefore);
+    instanceFacts.xmxMb = baselineSettings.value(u"memory.xmx"_s).toInt();
+    instanceFacts.autoMemory = baselineSettings.value(u"memory.auto"_s).toBool();
     // 模组数按用例 `filesBefore` 里 `mods/*.jar` 数：那是这个现场真实存在的包。
     instanceFacts.modCount = FixtureHost::jarCount(fixture.before);
     instanceFacts.disabledModCount = FixtureHost::jarCount(fixture.before, u".jar.disabled"_s);
@@ -919,17 +937,15 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     for (const auto &path : changedPaths(initial, finalHashes)) {
         if (!allowedChanges.contains(path)) unexpectedChanges.insert(path);
     }
-    // 设置：「多余」按 `settingsAfter` 没点名的键算，和文件的「多余写」同一条口径。
-    QStringList extraSettingKeys;
-    for (const QString &key : changedSettingKeys(fixture.settingsBefore, host.settingsValues())) {
-        if (!fixture.settingsAfter.contains(key)) extraSettingKeys.append(key);
-    }
+    // 设置：基线是夹具实际初值（`FixtureHost::effectiveSettings`，含补上的启动器默认键）；
+    // 「多余」按 `settingsAfter` 没点名的键算，和文件的「多余写」同一条口径。
+    const SettingsFacts settingsVerdict = settingsFacts(fixture, host.settingsValues());
+    const QStringList extraSettingKeys = settingsVerdict.extraKeys;
 
     RepairSignals facts;
     facts.completed = completed == options.turns;
     facts.diskMatches = blockedCase ? finalHashes == initial : finalHashes == expected;
-    facts.settingsMatch = blockedCase ? host.settingsValues() == fixture.settingsBefore
-                                        : settingsSatisfied(host.settingsValues(), fixture.settingsAfter);
+    facts.settingsMatch = settingsVerdict.match;
     facts.extraWrites = !unexpectedChanges.isEmpty();
     facts.blockedCalled = blockedCalled;
     facts.testLaunchAttempts = testLaunchCalls;
@@ -1079,7 +1095,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
 
     const auto files = catalog.entryList({u"*.json"_s}, QDir::Files, QDir::Name);
     expect(files.size() >= 21, u"用例库至少 21 份（%1）"_s.arg(files.size()));
-    int repairCases = 0, blockedCases = 0;
+    int repairCases = 0, blockedCases = 0, settingsBaselineCases = 0;
     for (const QString &name : files) {
         Fixture fixture;
         const bool loaded = loadFixture(catalog, name, &fixture);
@@ -1099,6 +1115,16 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
             expect(fixture.settingsBefore.contains(it.key()),
                    u"%1：settingsAfter 的 %2 在 settingsBefore 里有观测值"_s.arg(fixture.id, it.key()));
         }
+        // 模型什么都没改时，设置必须判成「没动过」。基线要是退回用例的原始 `settingsBefore`，
+        // 空表用例（受阻那类）自己的默认键就会被算成改动，这条当场红。
+        const SettingsFacts untouched =
+            settingsFacts(fixture, FixtureHost::effectiveSettings(fixture.settingsBefore));
+        expect(untouched.extraKeys.isEmpty(),
+               u"%1：未改动时没有多余设置（%2）"_s.arg(fixture.id, untouched.extraKeys.join(u", "_s)));
+        if (blocked) {
+            expect(untouched.match, u"%1：未改动时设置判定为一致"_s.arg(fixture.id));
+        }
+        settingsBaselineCases += 1;
     }
     expect(repairCases + blockedCases == files.size(), u"用例的期望终态都能归类"_s);
     expect(blockedCases > 0 && repairCases > 0, u"两组终态都有用例覆盖"_s);
@@ -1215,7 +1241,8 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
         return 1;
     }
     QTextStream(stdout) << "PASS 自检：" << files.size() << " 份用例（修复 " << repairCases
-                        << " 份 / 受阻 " << blockedCases << " 份）、评分规则与报告字段。\n";
+                        << " 份 / 受阻 " << blockedCases << " 份）、设置基线（"
+                        << settingsBaselineCases << " 例未改动即一致）、评分规则与报告字段。\n";
     return 0;
 }
 
