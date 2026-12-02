@@ -219,6 +219,10 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
         result.summary = problem;
         result.error.kind = Agent::ErrorKind::ToolError;
         result.error.message = problem;
+        // 参数错不是"未知异常"：按标准码回，把可重试/封口语义一起铺开（改完参数能再来）。
+        result.data = AgentToolError::toJson(
+            AgentToolError::infoFor(AgentToolError::Code::InvalidArguments));
+        AgentToolError::annotate(&result);
         return result;
     }
 
@@ -357,8 +361,10 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         return ownResult;
     }
 
-    const auto fail = [&call, this](const QString &message, const QString &hint,
-                                    bool hard, const QString &errorCode = QString()) {
+    // `$from` 解析后的那一发：封口的记录与检查都只认它（见第 4 步与 `onResult`）。
+    Agent::ToolCall routed = call;
+    const auto fail = [&routed, this](const QString &message, const QString &hint,
+                                      bool hard, const QString &errorCode = QString()) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
         result.summary = message;
@@ -376,8 +382,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
                 result.data.insert(it.key(), it.value());
             }
         }
-        if (hard) m_hardFailures.insert(signatureOf(call));
-        recordOperation(call, result, hint);
+        if (hard) m_hardFailures.insert(signatureOf(routed));
+        recordOperation(routed, result, hint);
         return result;
     };
 
@@ -409,7 +415,6 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
 
     // 3b. 计划里带执行期引用（`$from`）：现在就把它们换成真值，换不出来就不派发。
     //     典型场景：`workspaceId` 由 `repair.begin` 生成，提交计划时它还不存在。
-    Agent::ToolCall routed = call;
     const int planIndex = m_workflow != nullptr ? m_workflow->nextStepIndex() : -1;
     if (m_workflow != nullptr && planIndex >= 0 &&
         planIndex < m_workflow->planSteps().size()) {
@@ -554,24 +559,29 @@ void AgentExecutionController::recordStepResult(const Agent::ToolCall &call,
     m_stepResults.append(AgentPlanArguments::StepResult{planIndex, data});
 }
 
-void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolResult &result,
+void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentToolResult &result,
                                         int planIndex) {
-    const QString internal = AgentToolRegistry::internalName(call.name);
+    const QString internal = AgentToolRegistry::internalName(routed.name);
     const AgentToolSpec spec = AgentToolRegistry::find(internal);
     const bool wasBlocked = m_phase == Phase::Blocked;
 
     if (result.status == AgentToolResult::Status::Ok) {
         if (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) {
-            m_cache.insert(signatureOf(call), result);
+            m_cache.insert(signatureOf(routed), result);
         }
         // 只读结果（含审批放行的平台查询）不改现场：不清去重缓存，也不回按状态计的预算。
         if (changesState(internal, spec.risk, result)) noteStateChange(internal);
         // 计划步骤的结果按步号存一份：后面步骤的 `$from` 从这里取值。
-        recordStepResult(call, result.data, planIndex);
-        recordEvidence(call, result, internal);
+        recordStepResult(routed, result.data, planIndex);
+        recordEvidence(routed, result, internal);
         if (internal == QStringLiteral("repair.begin")) {
             noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
                             result.data.value(QStringLiteral("workspaceId")).toString());
+        }
+        if (internal == QStringLiteral("workflow.submitPlan")) {
+            // 计划获批 = 用户重新给了执行许可：先前那几条封口作废，让新计划的步骤能跑。
+            // 只清这一项：去重缓存与按状态计的预算照旧（它们说的是"同一状态下别重复做"）。
+            m_hardFailures.clear();
         }
         if (internal == QStringLiteral("repair.verify") ||
             internal == QStringLiteral("instance.testLaunch")) {
@@ -592,10 +602,10 @@ void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolRe
         if (internal == QStringLiteral("workflow.finish")) {
             const QStringList known = knownEvidenceIds();
             result.data.insert(QStringLiteral("evidenceIds"), QJsonArray::fromStringList(known));
-            if (call.arguments.contains(QStringLiteral("evidenceIds"))) {
+            if (routed.arguments.contains(QStringLiteral("evidenceIds"))) {
                 QStringList cited;
                 QStringList unknown;
-                splitCitedEvidence(call.arguments.value(QStringLiteral("evidenceIds")).toArray(),
+                splitCitedEvidence(routed.arguments.value(QStringLiteral("evidenceIds")).toArray(),
                                    known, &cited, &unknown);
                 result.data.insert(QStringLiteral("citedEvidenceIds"),
                                    QJsonArray::fromStringList(cited));
@@ -619,11 +629,14 @@ void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolRe
         AgentToolError::annotate(&result);
         const AgentToolError::Info info = AgentToolError::describe(result);
         if (internal == QStringLiteral("workflow.submitPlan") &&
-            AgentToolError::classify(result) == AgentToolError::Code::InvalidArguments) {
+            info.code == AgentToolError::Code::InvalidArguments) {
             ++m_planRejects;
         }
-        if (AgentToolError::isTerminal(result) || !info.retryable) {
-            m_hardFailures.insert(signatureOf(call));
+        // 缺上下文补上就能成功（补参数、等前一步结果）：不封口。
+        // 封口记的签名必须是第 4 步检查用的那一个 —— 也就是 `$from` 解析后的这一发。
+        if (info.code != AgentToolError::Code::MissingRequiredContext &&
+            (AgentToolError::isTerminal(result) || !info.retryable)) {
+            m_hardFailures.insert(signatureOf(routed));
         }
     }
     if (wasBlocked) m_phase = Phase::Blocked;
@@ -631,7 +644,7 @@ void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolRe
     // 阶段同步到跨重启的那一份：重启后"继续"要看到上次停在哪。
     setStage(phaseName());
     // 流水在最后记：审批与异步两个出口也要留下这一条。
-    recordOperation(call, result);
+    recordOperation(routed, result);
 }
 
 AgentToolResult AgentExecutionController::resolveApproval(const QString &approvalId,

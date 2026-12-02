@@ -73,6 +73,7 @@ core_modules/UpgradeOptionsTests.cpp
  core_modules/VersionIntegrityTests.cpp
  core_modules/BackupTests.cpp
  core_modules/InstanceFilterTests.cpp
+ core_modules/PinyinSearchTests.cpp
  core_modules/UpdatePolicyTests.cpp
  core_modules/UpdateRollbackTests.cpp
  core_modules/FolderRemovalTests.cpp

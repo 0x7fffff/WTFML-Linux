@@ -14,6 +14,7 @@
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -309,6 +310,29 @@ void runAgentLauncherToolsTests() {
                                   QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
                                               {QStringLiteral("value"), QStringLiteral("12")}}));
     check(result.status == AgentToolResult::Status::Error, "启动器工具：不合理的内存值被拒");
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("invalid_arguments"),
+          "启动器工具：settings.set 非法值的错误码是 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+    result = tools.invoke(callFor(QStringLiteral("settings.set"),
+                                  QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                                              {QStringLiteral("value"), QStringLiteral("not-a-number")}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("invalid_arguments"),
+          "启动器工具：settings.set 非数字同样是 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    // 找不到模组：盘上确实没有这个文件，换参数才可能成功，不是参数写错。
+    result = tools.invoke(callFor(QStringLiteral("mods.setEnabled"),
+                                  QJsonObject{{QStringLiteral("fileName"),
+                                               QStringLiteral("missing.jar")},
+                                              {QStringLiteral("enabled"), false}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("not_found"),
+          "启动器工具：mods.setEnabled 找不到模组的错误码是 not_found",
+          result.data.value(QStringLiteral("errorCode")).toString());
 
     // ---------- 备份 ----------
     result = tools.invoke(callFor(QStringLiteral("backup.list")));
@@ -354,6 +378,9 @@ void runAgentLauncherToolsTests() {
     result = tools.invoke(callFor(QStringLiteral("backup.restore"),
                                   QJsonObject{{QStringLiteral("backupId"), QStringLiteral("nope")}}));
     check(result.status == AgentToolResult::Status::Error, "启动器工具：未知备份 id 被拒");
+    check(result.data.value(QStringLiteral("errorCode")).toString() == QStringLiteral("not_found"),
+          "启动器工具：backup.restore 备份不存在的错误码是 not_found",
+          result.data.value(QStringLiteral("errorCode")).toString());
     host.restored = false;
     result = tools.invoke(callFor(QStringLiteral("backup.restore"),
                                   QJsonObject{{QStringLiteral("backupId"), QStringLiteral("backup-other")}}));
@@ -771,6 +798,50 @@ void runAgentLauncherToolsTests() {
         check(result.status == AgentToolResult::Status::Error,
               "启动器工具：crash.readFull 必须给 reportId");
         host.crashEntries.clear();
+    }
+
+    // ---------- memory.suggest：系统内存经宿主取，建议值按注入的内存量算 ----------
+    {
+        // 以前这里直接读真机内存，同一个用例换台机器就换一个建议值。改成经宿主取之后，
+        // 夹具注入什么就算什么；这个假宿主只覆盖 systemMemory()，其余照旧。
+        class MemoryHost final : public AgentLauncherTestHost {
+        public:
+            SystemMemory::Usage usage{16384, 12288};
+            SystemMemory::Usage systemMemory() const override { return usage; }
+        };
+        MemoryHost memoryHost;
+        AgentDiagnosticProjection::InstanceFacts memoryFacts;
+        memoryFacts.instanceId = contextFor().instanceId;
+        memoryFacts.modCount = 0;
+        memoryHost.instances.append(memoryFacts);
+        AgentLauncherTools memoryTools(&memoryHost, [](QString *) { return contextFor(); });
+
+        const AgentToolResult suggested =
+            memoryTools.invoke(callFor(QStringLiteral("memory.suggest")));
+        check(suggested.status == AgentToolResult::Status::Ok,
+              "启动器工具：memory.suggest 自动执行", suggested.summary);
+        check(suggested.data.value(QStringLiteral("totalMb")).toInteger() == 16384 &&
+                  suggested.data.value(QStringLiteral("availableMb")).toInteger() == 12288,
+              "启动器工具：memory.suggest 的内存读数来自宿主，不是真机",
+              QString::fromUtf8(QJsonDocument(suggested.data).toJson(QJsonDocument::Compact)));
+        const int expectedXmx = GlobalJavaSettings::suggestXmxMb(16384, 12288, 0);
+        check(suggested.data.value(QStringLiteral("suggestedXmxMb")).toInt() == expectedXmx,
+              "启动器工具：memory.suggest 按注入的内存算建议值",
+              QStringLiteral("got %1 want %2")
+                  .arg(suggested.data.value(QStringLiteral("suggestedXmxMb")).toInt())
+                  .arg(expectedXmx));
+
+        // 换一个注入值，建议值跟着变：证明这条路上没有偷偷读真机。
+        memoryHost.usage = SystemMemory::Usage{32768, 24576};
+        const AgentToolResult bigger =
+            memoryTools.invoke(callFor(QStringLiteral("memory.suggest")));
+        check(bigger.data.value(QStringLiteral("suggestedXmxMb")).toInt() ==
+                  GlobalJavaSettings::suggestXmxMb(32768, 24576, 0) &&
+                  bigger.data.value(QStringLiteral("suggestedXmxMb")).toInt() > expectedXmx,
+              "启动器工具：宿主内存变了建议值跟着变",
+              QStringLiteral("%1 -> %2")
+                  .arg(expectedXmx)
+                  .arg(bigger.data.value(QStringLiteral("suggestedXmxMb")).toInt()));
     }
 
     // ---------- schema / 未知参数 ----------

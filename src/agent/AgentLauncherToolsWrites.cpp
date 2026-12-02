@@ -43,12 +43,14 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     const QString key = call.arguments.value(QStringLiteral("key")).toString();
     const QString raw = call.arguments.value(QStringLiteral("value")).toString();
     if (!settingsKeys().contains(key)) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "该设置键不在白名单中。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "该设置键不在白名单中。"),
+                           QStringLiteral("invalid_arguments"));
     }
     AgentHostSettings settings;
     QString problem;
     if (!m_host->settings(&settings, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     const QJsonValue oldValue = settings.values.value(key);
     // 值统一按字符串传，类型按当前值（或已知键）决定：布尔/整数/枚举各一档。
@@ -60,7 +62,8 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         const QString lowered = raw.trimmed().toLower();
         if (lowered != QStringLiteral("true") && lowered != QStringLiteral("false")) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "该设置键只接受 true 或 false。"));
+                               QCoreApplication::translate("AgentLauncherTools", "该设置键只接受 true 或 false。"),
+                               QStringLiteral("invalid_arguments"));
         }
         parsed = lowered == QStringLiteral("true");
     } else if (key == QStringLiteral("memory.xmx") || key == QStringLiteral("memory.xms")) {
@@ -68,7 +71,8 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         const int number = raw.toInt(&ok);
         if (!ok || number < (key == QStringLiteral("memory.xmx") ? 512 : 256) || number > 65536) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "内存取值超出范围（Xmx 512–65536 MB，Xms 256–65536 MB）。"));
+                               QCoreApplication::translate("AgentLauncherTools", "内存取值超出范围（Xmx 512–65536 MB，Xms 256–65536 MB）。"),
+                               QStringLiteral("invalid_arguments"));
         }
         parsed = number;
     }
@@ -80,7 +84,8 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         if (!transactions.loadByWorkspace(workspaceId, &record, &problem) ||
             record.instanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "该工作区没有对应的修复事务。") : problem);
+                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "该工作区没有对应的修复事务。") : problem,
+                               QStringLiteral("not_found"));
         }
         transactionId = record.id;
     } else {
@@ -88,7 +93,8 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         AgentRepairTransactionRecord active;
         if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。"));
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。"),
+                               QStringLiteral("transaction_conflict"));
         }
     }
     Pending pending;
@@ -106,7 +112,9 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        // 写工具的审批闸拒绝只可能是策略性拒绝（Auto-safe 范围外、事务内直写原实例…）。
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "修改启动器设置"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "只修改白名单中的设置键；写入失败不会覆盖已保存的设置。"), pending.egress);
@@ -115,18 +123,21 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
 AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString fileName = call.arguments.value(QStringLiteral("fileName")).toString();
     const bool enable = call.arguments.value(QStringLiteral("enabled")).toBool();
     QString problem = InstanceFiles::validateFileName(fileName);
     if (!problem.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
     }
     if (!fileName.endsWith(QStringLiteral(".jar")) &&
         !fileName.endsWith(QStringLiteral(".jar.disabled"))) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "只能处理 .jar 和 .jar.disabled 文件。"));
+                           QCoreApplication::translate("AgentLauncherTools", "只能处理 .jar 和 .jar.disabled 文件。"),
+                           QStringLiteral("invalid_arguments"));
     }
     const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
     // 已经是目标状态：直接回成功 + noop。重复启用/禁用不是故障，不应该让模型
@@ -152,12 +163,14 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
         if (!workspaces.load(workspaceId, &workspace, &problem) ||
             workspace.sourceInstanceId != context.instanceId) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。") : problem);
+                               problem.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "工作区与当前实例不匹配。") : problem,
+                               QStringLiteral("not_found"));
         }
         const QString path = workspace.rootPath + QStringLiteral("/versions/") +
                              workspace.versionId + QStringLiteral("/mods/") + fileName;
         if (!QFileInfo(path).isFile()) {
-            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"));
+            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "工作区的 mods 目录中没有该文件。"),
+                               QStringLiteral("not_found"));
         }
         if (fileName.endsWith(QStringLiteral(".jar")) == enable) return alreadyDone();
     } else {
@@ -165,11 +178,13 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
         AgentRepairTransactionRecord active;
         if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"));
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"),
+                               QStringLiteral("transaction_conflict"));
         }
         QList<AgentHostModEntry> mods;
         if (!m_host->mods(context.instanceId, &mods, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         bool found = false;
         bool alreadyMatches = false;
@@ -180,7 +195,8 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
             }
         }
         if (!found) {
-            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "mods 目录中没有该文件。"));
+            return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "mods 目录中没有该文件。"),
+                               QStringLiteral("not_found"));
         }
         if (alreadyMatches) return alreadyDone();
     }
@@ -198,7 +214,8 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "启停模组"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "只修改扩展名（.jar ↔ .jar.disabled），可随时改回。"),
@@ -208,7 +225,8 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
 AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &call,
                                                        const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QStringList scopes;
     for (const QJsonValue &value : call.arguments.value(QStringLiteral("scopes")).toArray()) {
@@ -223,11 +241,13 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     AgentHostBackupPlan plan;
     QString problem;
     if (!m_host->planBackup(context.instanceId, scopes, &plan, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     if (plan.relativePaths.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "所选范围内没有可备份的文件。"));
+                           QCoreApplication::translate("AgentLauncherTools", "所选范围内没有可备份的文件。"),
+                           QStringLiteral("not_found"));
     }
     Pending pending;
     pending.kind = Pending::Kind::BackupCreate;
@@ -248,7 +268,8 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "创建维护备份"), summary, preview, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "备份保存在启动器备份目录，删除会话不影响备份。"),
@@ -263,14 +284,16 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
         QString problem;
         if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接恢复备份。请先提交或回滚事务。"));
+                               QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接恢复备份。请先提交或回滚事务。"),
+                               QStringLiteral("transaction_conflict"));
         }
     }
     const QString backupId = call.arguments.value(QStringLiteral("backupId")).toString();
     QList<AgentHostBackupRef> backups;
     QString problem;
     if (!m_host->backups(&backups, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     bool found = false;
     AgentHostBackupRef target;
@@ -280,15 +303,18 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
             target = backup;
         }
     }
-    if (!found) return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "找不到该备份。"));
+    if (!found) return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "找不到该备份。"),
+                                   QStringLiteral("not_found"));
     if (!target.restorable) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "该备份由启动器管理，请在实例设置「备份与操作」页的「从快照恢复…」中还原。"));
+                           QCoreApplication::translate("AgentLauncherTools", "该备份由启动器管理，请在实例设置「备份与操作」页的「从快照恢复…」中还原。"),
+                           QStringLiteral("unsupported_operation"));
     }
     // 只准写回会话锁定的实例（D8）：备份记的是别的实例就拒绝，不跟着元数据写过去。
     if (target.instanceId.isEmpty() || target.instanceId != context.instanceId) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "该备份不属于当前锁定的实例，已拒绝还原。"));
+                           QCoreApplication::translate("AgentLauncherTools", "该备份不属于当前锁定的实例，已拒绝还原。"),
+                           QStringLiteral("permission_denied"));
     }
     Pending pending;
     pending.kind = Pending::Kind::BackupRestore;
@@ -300,7 +326,8 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     return approvalRequired(pending, QCoreApplication::translate("AgentLauncherTools", "恢复备份"), summary, summary, QString(),
                             QCoreApplication::translate("AgentLauncherTools", "恢复前会先创建快照；来源会话已删除时也能恢复。"),
@@ -311,12 +338,15 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
 
 AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "审批请求已失效。"));
+        // 这张卡已经决定过或随取消一起作废：与当前待审批状态冲突。
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "审批请求已失效。"),
+                           QStringLiteral("transaction_conflict"));
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
         AgentToolResult result = errorResult(
-            Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentLauncherTools", "用户已拒绝本次操作，未修改任何内容。"));
+            Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentLauncherTools", "用户已拒绝本次操作，未修改任何内容。"),
+            QStringLiteral("permission_denied"));
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
         return result;
     }
@@ -330,11 +360,13 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             AgentRepairTransactionStore transactions;
             if (!transactions.recordSetting(pending.transactionId, pending.key, pending.oldValue,
                                             pending.value, &problem)) {
-                return errorResult(Agent::ErrorKind::ToolError, problem);
+                return errorResult(Agent::ErrorKind::ToolError, problem,
+                                   QStringLiteral("transaction_conflict"));
             }
             applied = QJsonObject{{QStringLiteral("transaction"), true}};
         } else if (!m_host->applySetting(pending.key, pending.value, &applied, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         QJsonObject data{{QStringLiteral("key"), pending.key},
                          {QStringLiteral("oldValue"), pending.oldValue},
@@ -359,7 +391,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             AgentWorkspaceStore workspaces;
             AgentWorkspaceRecord workspace;
             if (!workspaces.load(pending.workspaceId, &workspace, &problem)) {
-                return errorResult(Agent::ErrorKind::ToolError, problem);
+                return errorResult(Agent::ErrorKind::ToolError, problem,
+                                   QStringLiteral("not_found"));
             }
             const QString mods = workspace.rootPath + QStringLiteral("/versions/") +
                                  workspace.versionId + QStringLiteral("/mods");
@@ -383,19 +416,22 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                    QCoreApplication::translate(
                                        "AgentLauncherTools",
                                        "模组文件名异常（%1），未修改任何文件。")
-                                       .arg(toName));
+                                       .arg(toName),
+                                   QStringLiteral("invalid_arguments"));
             }
             const QString to = mods + QLatin1Char('/') + toName;
             if (QFileInfo::exists(to) || !QFile::rename(from, to)) {
                 return errorResult(Agent::ErrorKind::ToolError,
-                                   QCoreApplication::translate("AgentLauncherTools", "工作区中的模组重命名失败。"));
+                                   QCoreApplication::translate("AgentLauncherTools", "工作区中的模组重命名失败。"),
+                                   QStringLiteral("not_found"));
             }
             resultingName = toName;
         } else {
             bool noop = false;
             if (!m_host->setModEnabled(pending.context.instanceId, pending.fileName,
                                        pending.enable, &previous, &problem, &noop)) {
-                return errorResult(Agent::ErrorKind::ToolError, problem);
+                return errorResult(Agent::ErrorKind::ToolError, problem,
+                                   QStringLiteral("not_found"));
             }
             if (noop) {
                 // 宿主那边发现已经是目标状态（计划里的重复步骤、或失败重试）：回 Ok + noop，
@@ -438,7 +474,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         QString problem;
         if (!m_host->createBackup(pending.context.sessionId, pending.context.instanceId,
                                   pending.plan, &backupId, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
@@ -458,7 +495,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         QString problem;
         if (!m_host->restoreBackup(pending.context.sessionId, pending.backup.backupId, &snapshotId,
                                    &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
@@ -494,7 +532,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                          pending.loaderVersion, pending.minecraftVersion,
                                          expectedId, {}, &record, &problem)) {
             // 记录都没落下来就不开始下载：否则失败之后无处可查。
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("invalid_arguments"));
         }
         bool failed = false;
         QString failure;
@@ -521,7 +560,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                reason.isEmpty()
                                    ? QCoreApplication::translate("AgentLauncherTools",
                                                                  "加载器安装失败。")
-                                   : reason);
+                                   : reason,
+                               QStringLiteral("network_error"));
         }
         // 装完核对：目录在、json 可解析、声明的库都在。核对不过不谎报成功。
         record.targetVersionId = expectedId;
@@ -536,7 +576,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                verifyProblem.isEmpty()
                                    ? QCoreApplication::translate("AgentLauncherTools",
                                                                  "加载器已安装，但核对未通过。")
-                                   : verifyProblem);
+                                   : verifyProblem,
+                               QStringLiteral("integrity_failure"));
         }
         QJsonObject status;
         if (!m_host->loaderStatus(pending.context.instanceId, &status, nullptr)) status = {};
@@ -560,7 +601,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         AgentToolResult out;
         QString problem;
         if (!attachLoaderToInstance(pending, &out, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         return out;
     }
@@ -568,7 +610,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         bool already = false;
         QString problem;
         if (!AgentLoaderTransaction::restore(pending.recordId, &already, &problem)) {
-            return errorResult(Agent::ErrorKind::ToolError, problem);
+            return errorResult(Agent::ErrorKind::ToolError, problem,
+                               QStringLiteral("not_found"));
         }
         const AgentLoaderTransaction::Record record =
             AgentLoaderTransaction::load(pending.recordId);
@@ -595,5 +638,6 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         return out;
     }
     }
-    return errorResult(Agent::ErrorKind::Internal, QCoreApplication::translate("AgentLauncherTools", "未知审批类型。"));
+    return errorResult(Agent::ErrorKind::Internal, QCoreApplication::translate("AgentLauncherTools", "未知审批类型。"),
+                       QStringLiteral("unsupported_operation"));
 }

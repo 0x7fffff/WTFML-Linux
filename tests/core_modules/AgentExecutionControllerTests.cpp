@@ -85,6 +85,16 @@ public:
             failed.error.retryable = false;
             return failed;
         }
+        if (!failureCode.isEmpty()) {
+            // 带标准码的失败：用来钉封口判据（同一个码在控制器那一层怎么判）。
+            AgentToolResult failed;
+            failed.status = AgentToolResult::Status::Error;
+            failed.summary = QStringLiteral("模拟失败");
+            failed.error.kind = Agent::ErrorKind::ToolError;
+            failed.error.message = failed.summary;
+            failed.data = QJsonObject{{QStringLiteral("errorCode"), failureCode}};
+            return failed;
+        }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
         result.summary = QStringLiteral("ok");
@@ -137,6 +147,8 @@ public:
     int invokes = 0;
     int resolves = 0;
     bool hardFailure = false;
+    /// 非空时每次调用都回这个标准码的失败（钉封口判据）。
+    QString failureCode;
     /// 这些工具第一次调用只回审批卡。
     QStringList approvalTools;
     /// 每条 Ok 结果都带上的字段（用来准备 `$from` 能引用的数据）。
@@ -390,6 +402,139 @@ void runAgentExecutionControllerTests() {
         controller.invoke(call);
         check(inner.invokes == 2, "执行控制器：状态变化之后硬错误封口解除",
               QString::number(inner.invokes));
+    }
+
+    // ---------------------------------------------------------------- 缺上下文不封口
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        const Agent::ToolCall call =
+            callFor(QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("ERROR")}});
+        inner.failureCode = QStringLiteral("missing_required_context");
+        const AgentToolResult first = controller.invoke(call);
+        check(first.status == AgentToolResult::Status::Error && inner.invokes == 1,
+              "缺上下文：第一次照常派发", first.summary);
+        check(first.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("missing_required_context"),
+              "缺上下文：结果带 missing_required_context",
+              first.data.value(QStringLiteral("errorCode")).toString());
+
+        // 补齐上下文（这里是场景变了）之后同一份调用还能跑：不封口。
+        inner.failureCode.clear();
+        const AgentToolResult second = controller.invoke(call);
+        check(inner.invokes == 2 && second.status == AgentToolResult::Status::Ok,
+              "缺上下文：补齐之后同一调用真的执行了", second.summary);
+    }
+
+    // ---------------------------------------------------------------- 计划获批解除封口
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        const Agent::ToolCall begin = callFor(
+            QStringLiteral("repair.begin"),
+            {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}});
+        inner.failureCode = QStringLiteral("transaction_conflict");
+        controller.invoke(begin);
+        const AgentToolResult sealed = controller.invoke(begin);
+        check(inner.invokes == 1 && sealed.summary.contains(QStringLiteral("不再执行")),
+              "计划获批：先前那一发已经被封口", sealed.summary);
+
+        // 计划获批 = 用户重新给了执行许可：封口作废，同一份调用能再跑。
+        inner.failureCode.clear();
+        QJsonObject legalStep{
+            {QStringLiteral("tool"), QStringLiteral("logs.search")},
+            {QStringLiteral("arguments"),
+             QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}}},
+            {QStringLiteral("reason"), QStringLiteral("看一眼日志")}};
+        const AgentToolResult plan = controller.invoke(callFor(
+            QStringLiteral("workflow.submitPlan"),
+            {{QStringLiteral("goal"), QStringLiteral("修一下")},
+             {QStringLiteral("steps"), QJsonArray{legalStep}}}));
+        check(plan.status == AgentToolResult::Status::Ok,
+              "计划获批夹具：计划提交成功", plan.summary);
+        const int invokesBeforeRetry = inner.invokes;
+        const AgentToolResult afterPlan = controller.invoke(begin);
+        check(inner.invokes == invokesBeforeRetry + 1 &&
+                  afterPlan.status == AgentToolResult::Status::Ok,
+              "计划获批：先前被封口的调用能再执行", afterPlan.summary);
+    }
+
+    // ---------------------------------------------------------------- 封口签名用解析后的参数
+    {
+        FakeInnerEngine inner;
+        inner.approvalTools = {QStringLiteral("repair.begin")};
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        QList<AgentPlanStep> steps;
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        steps.append(beginStep);
+        AgentPlanStep writeStep;
+        writeStep.tool = QStringLiteral("fs.write");
+        writeStep.arguments = QJsonObject{
+            {QStringLiteral("path"), QStringLiteral("config/a.toml")},
+            {QStringLiteral("content"), QStringLiteral("body")},
+            {QStringLiteral("workspaceId"),
+             QJsonObject{{QStringLiteral("$from"),
+                          QStringLiteral("step:0.result.data.workspaceId")}}}};
+        writeStep.reason = QStringLiteral("改配置");
+        steps.append(writeStep);
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        steps.append(verifyStep);
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("封口签名"), steps, &planProblem),
+              "封口签名夹具：计划可提交", planProblem);
+        workflow.approvePlan(true);
+
+        const AgentToolResult asked = controller.invoke(callFor(
+            QStringLiteral("repair.begin"),
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "封口签名夹具：begin 先审批", asked.summary);
+        controller.resolveApproval(
+            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+
+        // 模型这一发不带 workspaceId：它来自计划里的 `$from`，解析后才有。
+        const Agent::ToolCall write = callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("body")}});
+        inner.failureCode = QStringLiteral("transaction_conflict");
+        const AgentToolResult failed = controller.invoke(write);
+        check(failed.status == AgentToolResult::Status::Error,
+              "封口签名：写回不可重试的错", failed.summary);
+        const int invokesAfterFailure = inner.invokes;
+
+        // 同一份模型调用再来一次：解析后的签名与封口时记的那个相同，所以直接拒，不再派发。
+        inner.failureCode.clear();
+        const AgentToolResult again = controller.invoke(write);
+        check(inner.invokes == invokesAfterFailure &&
+                  again.summary.contains(QStringLiteral("不再执行")),
+              "封口签名：封口记录与检查用的是解析后的同一个调用", again.summary);
     }
 
     // ---------------------------------------------------------------- 阻塞上报与状态机

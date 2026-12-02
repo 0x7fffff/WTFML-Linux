@@ -35,6 +35,8 @@ enum class Code {
     NotFound,
     PermissionDenied,
     IntegrityFailure,
+    /// 验证跑过了但没达到目标：改了东西再验可以，同一份现状重放没意义。
+    VerificationFailed,
     Timeout,
     TransactionConflict,
     /// 兜底：有错误但归不进上面任何一类（仍然按"不可重试"处理）。

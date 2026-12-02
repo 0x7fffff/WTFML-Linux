@@ -153,7 +153,10 @@ private:
     QJsonObject egressJson(const AgentEgressPolicy::Result &result,
                            const AgentEgressPolicy::Kind kind) const;
     bool autoNotice(const AgentEgressPolicy::Result &result) const;
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    /// 失败结果的统一出口。@p errorCode 填 `AgentToolError` 里的标准键（`not_found` 这类），
+    /// 空串表示这次失败归不进任何一类（分类器会按 `ErrorKind` 兜底）。
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
 
     AgentLauncherHost *m_host = nullptr;
     ContextProvider m_provider;

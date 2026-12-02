@@ -65,7 +65,14 @@ bool validateValue(const QJsonValue &schemaValue, const QJsonValue &value, const
         }
     } else if (type == QStringLiteral("array")) {
         if (!value.isArray()) {
-            if (problem != nullptr) *problem = QStringLiteral("%1 must be an array.").arg(path);
+            if (problem != nullptr) {
+                *problem = QStringLiteral("%1 must be an array.").arg(path);
+                // 模型常把计划/清单序列化成一个加引号的 JSON 字符串：这一句直接说清怎么改。
+                if (value.isString()) {
+                    *problem += QStringLiteral(
+                        " Pass a JSON array, not a JSON-encoded string.");
+                }
+            }
             return false;
         }
         const QJsonArray array = value.toArray();
@@ -197,7 +204,8 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maximum"), 2000}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.read"), QCoreApplication::translate("AgentToolRegistry", "读取文本文件"),
-        QStringLiteral("读取锁定实例内的文本；默认 256 KB，最大 1 MB；二进制拒绝。"),  // i18n-ignore
+        QStringLiteral("读取锁定实例内的文本；默认 256 KB，最大 1 MB；二进制拒绝。"  // i18n-ignore
+                       "带 workspaceId 时读修复事务工作区里的副本，返回的 fileIdentityToken 属于副本。"),  // i18n-ignore
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("path")},
                      {{QStringLiteral("path"),
@@ -205,7 +213,13 @@ QList<AgentToolSpec> AgentToolRegistry::fileBuiltins() {
                                    {QStringLiteral("maxLength"), 1024}}},
                       {QStringLiteral("maxBytes"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                                   {QStringLiteral("maximum"), 1048576}}}})});
+                                   {QStringLiteral("maximum"), 1048576}}},
+                      {QStringLiteral("workspaceId"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 80},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Repair transaction workspace to read from "
+                                                   "(the copy written by fs.write with the same workspaceId).")}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("fs.write"), QCoreApplication::translate("AgentToolRegistry", "写入文本配置"),
         QStringLiteral("只允许 config/**、defaultconfigs/**、options.txt；必须带旧内容哈希与身份 token；"  // i18n-ignore

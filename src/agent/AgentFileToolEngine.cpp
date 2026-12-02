@@ -48,6 +48,44 @@ AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
     policy.egressReason = egress.reason;
     return policy;
 }
+
+/// `workspaceId` 指到的那份实例目录（`<workspace>/versions/<versionId>`）：`fs.read` 与
+/// `fs.write` 带 `workspaceId` 时用同一套解析。失败时把带码的错误写进 @p error。
+bool resolveWorkspaceRoot(const AgentToolContext &context, const QString &workspaceId,
+                          bool requireActiveTransaction, QString *rootPath,
+                          AgentToolResult *error) {
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    QString problem;
+    if (!workspaces.load(workspaceId, &workspace, &problem)) {
+        *error = errorResult(Agent::ErrorKind::ToolError,
+                             problem.isEmpty()
+                                 ? QCoreApplication::translate("AgentFileToolEngine", "找不到这个工作区。")
+                                 : problem,
+                             QStringLiteral("not_found"));
+        return false;
+    }
+    if (workspace.sourceInstanceId != context.instanceId) {
+        *error = errorResult(Agent::ErrorKind::ToolError,
+                             QCoreApplication::translate("AgentFileToolEngine", "工作区与当前实例不匹配。"),
+                             QStringLiteral("transaction_conflict"));
+        return false;
+    }
+    if (requireActiveTransaction) {
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        if (!transactions.loadByWorkspace(workspaceId, &record, nullptr) || !record.active()) {
+            *error = errorResult(
+                Agent::ErrorKind::ToolError,
+                QCoreApplication::translate("AgentFileToolEngine",
+                                            "这个工作区不属于当前活动事务，不能读。"),
+                QStringLiteral("transaction_conflict"));
+            return false;
+        }
+    }
+    *rootPath = workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+    return true;
+}
 }  // namespace
 
 AgentFileToolEngine::AgentFileToolEngine(AgentFileTools *files, AgentArtifactStore *artifacts,
@@ -69,24 +107,32 @@ QJsonArray AgentFileToolEngine::schemas() const {
 AgentToolResult AgentFileToolEngine::invoke(const Agent::ToolCall &call) {
     const QString internalName = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec spec = AgentToolRegistry::find(internalName);
-    if (spec.name.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileToolEngine", "未知工具。"));
+    if (spec.name.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "未知工具。"),
+                           QStringLiteral("unsupported_operation"));
+    }
     QString problem;
     if (!AgentToolRegistry::validateArguments(spec.schema, call.arguments, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
     }
     Agent::ToolCall routed = call;
     routed.name = internalName;
     QString contextProblem;
     const AgentToolContext context = m_provider(&contextProblem);
     if (!contextProblem.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, contextProblem);
+        return errorResult(Agent::ErrorKind::ToolError, contextProblem,
+                           QStringLiteral("missing_required_context"));
     }
     if (internalName == QStringLiteral("fs.list")) return handleList(routed, context);
     if (internalName == QStringLiteral("fs.listNames")) return handleListNames(routed, context);
     if (internalName == QStringLiteral("fs.read")) return handleRead(routed, context);
     if (internalName == QStringLiteral("fs.write")) return handleWrite(routed, context);
     if (internalName == QStringLiteral("artifact.read")) return handleArtifactRead(routed, context);
-    return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileToolEngine", "工具未实现。"));
+    return errorResult(Agent::ErrorKind::ToolError,
+                       QCoreApplication::translate("AgentFileToolEngine", "工具未实现。"),
+                       QStringLiteral("unsupported_operation"));
 }
 
 QJsonObject AgentFileToolEngine::egressJson(const AgentEgressPolicy::Result &result,
@@ -121,7 +167,7 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
     Pending pending;
     pending.kind = Pending::Kind::DirectoryMetadata;
@@ -174,7 +220,7 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
 
     Pending pending;
@@ -199,10 +245,22 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
     const QString relative = call.arguments.value(QStringLiteral("path")).toString();
     const AgentEgressPolicy::Kind kind = AgentEgressPolicy::kindForPath(relative);
     if (kind == AgentEgressPolicy::Kind::CredentialFile) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, QCoreApplication::translate("AgentFileToolEngine", "禁止读取凭据文件。"));
+        return errorResult(Agent::ErrorKind::EgressBlocked,
+                           QCoreApplication::translate("AgentFileToolEngine", "禁止读取凭据文件。"),
+                           QStringLiteral("permission_denied"));
     }
     const int maxBytes = call.arguments.value(QStringLiteral("maxBytes")).toInt(0);
-    const AgentFileReadResult read = m_files->read(context.rootPath, relative, maxBytes);
+    // 带 `workspaceId` 时读事务工作区里的副本：它有自己的 NTFS FileId，
+    // `fs.write` 要的 `fileIdentityToken` 只能从这份副本上拿。
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    QString readRoot = context.rootPath;
+    if (!workspaceId.isEmpty()) {
+        AgentToolResult workspaceError;
+        if (!resolveWorkspaceRoot(context, workspaceId, true, &readRoot, &workspaceError)) {
+            return workspaceError;
+        }
+    }
+    const AgentFileReadResult read = m_files->read(readRoot, relative, maxBytes);
     if (!read.ok) return errorResult(read.error.kind, read.error.message, read.errorCode);
 
     AgentEgressPolicy::Request request;
@@ -217,7 +275,7 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
     Pending pending;
     pending.kind = Pending::Kind::Read;
@@ -230,6 +288,9 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                                       : QCoreApplication::translate("AgentFileToolEngine", "读取文本：%1（%2 字节）"))
                           .arg(relative)
                           .arg(read.size);
+    if (!workspaceId.isEmpty()) {
+        pending.summary += QCoreApplication::translate("AgentFileToolEngine", "（事务工作区副本）");
+    }
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, pending.summary,
                                 AgentRedaction::preview(egress.redactedContent, 4000), QString(),
@@ -259,6 +320,10 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                               {QStringLiteral("truncated"), read.truncated},
                               {QStringLiteral("egress"), pending.egress},
                               {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
+    // 读的是工作区副本时把 id 带回去：下一步 `fs.write` 要用同一个 `workspaceId`。
+    if (!workspaceId.isEmpty()) {
+        result.data.insert(QStringLiteral("workspaceId"), workspaceId);
+    }
     return result;
 }
 
@@ -272,28 +337,38 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
 
     AgentToolContext writeContext = context;
     if (!workspaceId.isEmpty()) {
-        AgentWorkspaceStore workspaces;
-        AgentWorkspaceRecord workspace;
-        QString problem;
-        if (!workspaces.load(workspaceId, &workspace, &problem) ||
-            workspace.sourceInstanceId != context.instanceId) {
-            return errorResult(Agent::ErrorKind::ToolError,
-                               problem.isEmpty() ? QCoreApplication::translate("AgentFileToolEngine", "工作区与当前实例不匹配。") : problem);
+        // 与 `fs.read` 共用同一套工作区解析：路径、实例归属、错误码都一致。
+        AgentToolResult workspaceError;
+        if (!resolveWorkspaceRoot(context, workspaceId, false, &writeContext.rootPath,
+                                  &workspaceError)) {
+            return workspaceError;
         }
-        writeContext.rootPath = workspace.rootPath + QStringLiteral("/versions/") +
-                                workspace.versionId;
     } else {
         AgentRepairTransactionStore transactions;
         AgentRepairTransactionRecord active;
         QString problem;
         if (transactions.activeForInstance(context.instanceId, &active, &problem)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentFileToolEngine", "修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。"));
+                               QCoreApplication::translate("AgentFileToolEngine", "修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。"),
+                               QStringLiteral("invalid_arguments"));
         }
     }
     const AgentWritePlan plan = m_files->prepareWrite(writeContext.rootPath, relative, content,
                                                       expected, token);
-    if (!plan.ok) return errorResult(plan.error.kind, plan.error.message, plan.errorCode);
+    if (!plan.ok) {
+        // 工作区副本有自己的 NTFS FileId：拿原实例的 token 来写必然对不上，直接说清怎么拿副本的 token。
+        if (!workspaceId.isEmpty() &&
+            plan.errorCode == QStringLiteral("integrity_failure")) {
+            return errorResult(
+                plan.error.kind,
+                plan.error.message +
+                    QCoreApplication::translate(
+                        "AgentFileToolEngine",
+                        "这是事务工作区里的副本：先用 fs.read 带上同一个 workspaceId 重读工作区里的这份文件，再用它返回的 fileIdentityToken 写入。"),
+                plan.errorCode);
+        }
+        return errorResult(plan.error.kind, plan.error.message, plan.errorCode);
+    }
     AgentEgressPolicy::Request request;
     request.kind = AgentEgressPolicy::Kind::ConfigFile;
     request.relativePath = relative;
@@ -307,7 +382,7 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
     Pending pending;
     pending.kind = Pending::Kind::Write;
@@ -360,7 +435,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason, QStringLiteral("permission_denied"));
     }
     Pending pending;
     pending.kind = Pending::Kind::ArtifactRead;
@@ -411,7 +486,9 @@ AgentToolResult AgentFileToolEngine::approvalRequired(const Pending &pending,
 
 AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileToolEngine", "审批请求已失效。"));
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "审批请求已失效。"),
+                           QStringLiteral("transaction_conflict"));
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
@@ -420,7 +497,8 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
         result.summary = QCoreApplication::translate("AgentFileToolEngine", "用户已拒绝本次操作，未写入任何内容。");
         result.error.kind = Agent::ErrorKind::ApprovalDenied;
         result.error.message = result.summary;
-        result.data = QJsonObject{{QStringLiteral("denied"), true}};
+        result.data = QJsonObject{{QStringLiteral("denied"), true},
+                                  {QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
         return result;
     }
     switch (pending.kind) {
@@ -467,6 +545,12 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
                                   {QStringLiteral("size"), pending.read.size},
                                   {QStringLiteral("truncated"), pending.read.truncated},
                                   {QStringLiteral("egress"), pending.egress}};
+        // 审批放行的读也要带 `workspaceId`：下一步 `fs.write` 靠它写回同一份副本。
+        const QString workspaceId =
+            pending.call.arguments.value(QStringLiteral("workspaceId")).toString();
+        if (!workspaceId.isEmpty()) {
+            result.data.insert(QStringLiteral("workspaceId"), workspaceId);
+        }
         return result;
     }
     case Pending::Kind::Write: {
@@ -515,7 +599,9 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
         return result;
     }
     }
-    return errorResult(Agent::ErrorKind::Internal, QCoreApplication::translate("AgentFileToolEngine", "未知审批类型。"));
+    return errorResult(Agent::ErrorKind::Internal,
+                       QCoreApplication::translate("AgentFileToolEngine", "未知审批类型。"),
+                       QStringLiteral("unsupported_operation"));
 }
 
 void AgentFileToolEngine::cancelPending() { m_pending.clear(); }

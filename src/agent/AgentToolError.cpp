@@ -37,6 +37,8 @@ constexpr Row kRows[] = {
     {AgentToolError::Code::PermissionDenied, "permission_denied", false, 0, false, true, false},
     // 完整性失败：盘上那份不可信，先修文件再说。
     {AgentToolError::Code::IntegrityFailure, "integrity_failure", false, 0, true, false, false},
+    // 验证没达标是正常业务结果：改了再验可以，同一份现状重放没意义，但不算到此为止。
+    {AgentToolError::Code::VerificationFailed, "verification_failed", false, 0, false, false, false},
     {AgentToolError::Code::Timeout, "timeout", true, 1, false, false, false},
     // 事务冲突：要先收尾当前事务，不能硬顶。
     {AgentToolError::Code::TransactionConflict, "transaction_conflict", false, 0, false, false, true},

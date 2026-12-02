@@ -387,9 +387,10 @@ void ResourceStore::search(const QString &requestKey, ResourceCatalog::Kind kind
         searchVersion = prefix.captured(1);
         searchText = prefix.captured(2);
     }
-    if (kind == ResourceCatalog::Kind::Mod && searchText == QStringLiteral("机械动力")) { // i18n-ignore
-        searchText = QStringLiteral("create");
-    }
+    // 常用缩写换平台英文查询词（机械动力 → create、应用能源2 / AE2 → applied energistics 2，
+    // 见 ResourceCatalog::canonicalSearchText）。版本前缀已在上面拆走，这里只对剩下的查询词
+    // 做整串别名替换；筛选参数和排序都照旧走下面的 searchUrl。
+    searchText = ResourceCatalog::canonicalSearchText(kind, searchText);
     const QString url = ResourceCatalog::searchUrl(
         kind, searchText, 0, kSearchPageSize, searchVersion, loader, source, category,
         isCurseForge ? curseForgeApiBase() : m_modrinthApiBaseOverride);

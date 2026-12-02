@@ -29,7 +29,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         runner = @('test-runner', 'test-modules', 'ci-partitions', 'surface-registry')
         ui = @('ui-refresh', 'install-layout', 'lifecycle', 'input-widths', 'window-size', 'files-rows',
                'ui-daily-quote', 'ui-long-instance-name', 'surface-sweep', 'fold-motion', 'loading-state',
-               'design-defaults', 'group-editor', 'window-motion', 'launch-card'); theme = @('theme')
+               'design-defaults', 'group-editor', 'window-motion', 'launch-card', 'upgrade-report'); theme = @('theme')
         popups = @('popups', 'popups-scale')
         'ui-history' = @('ui-bootstrap', 'ui-language')
         window = @('main-window', 'window-chrome'); workspace = @('workspace', 'activity-selection')
@@ -51,6 +51,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         'tests/mw_check/modules/MwAgentCheck.cpp' = 'agent-window'
         'tests/mw_check/modules/MwHudChecks.cpp' = 'hud-window'
         'tests/ui_check/modules/UiLifecycleCheck.cpp' = 'ui'
+        'tests/ui_check/modules/UiUpgradeReportChecks.cpp' = 'ui'
         'tests/ui_check/modules/UiWindowMotionCheck.cpp' = 'ui'
         'tests/ui_check/modules/UiLanguageChecks.cpp' = 'ui-history'
         'tests/ui_check/modules/UiInputWidthCheck.cpp' = 'ui'
@@ -91,6 +92,10 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
     foreach ($raw in $Paths) {
         $path = $raw.Replace('\', '/') -replace '^\./', ''
         if ($path -match '^(docs/|build/|.*\.md$|LICENSE$|\.gitignore$)') { continue }
+        if ($path -match '^src/manage/InstanceFilter\.hpp$|^src/util/SearchText(?:Data)?\.(cpp|hpp)$|^tools/gen-search-text-data\.py$|^assets/pinyin/') {
+            foreach ($module in @('core-instances','ui','window')) { $null = $modules.Add($module) }
+            continue
+        }
         if ($path -match '^(CMakeLists\.txt|CMakePresets\.json|\.github/|tests/.*/CMakeLists\.txt|tests/CMakeLists\.txt|src/MainWindow\.(cpp|hpp)|src/main\.cpp|ui/MainWindowUI\.(cpp|hpp))$' -or
             $path -match '^(\.github/|src/(auth|settings|net|launcher|tasks|util)/|tests/main\.cpp$|tests/mw_check/main\.cpp$|tests/ui_check/main\.cpp$)') {
             $all = $true; $reasons.Add("shared: $path"); continue

@@ -111,7 +111,8 @@ AgentToolResult AgentLauncherTools::handleInstanceList(const Agent::ToolCall &ca
     QList<AgentDiagnosticProjection::InstanceFacts> items;
     QString problem;
     if (!m_host->instanceList(&items, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     if (!wantsFull(call)) {
         QJsonObject data{{QStringLiteral("count"), int(items.size())}};
@@ -150,14 +151,16 @@ AgentToolResult AgentLauncherTools::handleInstanceContext(const Agent::ToolCall 
                                                           const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         AgentToolResult result =
-            errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+            errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                        QStringLiteral("missing_required_context"));
         result.data = QJsonObject{{QStringLiteral("needsInstanceLock"), true}};
         return result;
     }
     AgentDiagnosticProjection::InstanceFacts facts;
     QString problem;
     if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     facts.instanceId = context.instanceId;
     QList<AgentDiagnosticProjection::Evidence> evidence;
@@ -178,12 +181,14 @@ AgentToolResult AgentLauncherTools::handleInstanceContext(const Agent::ToolCall 
 AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall &call,
                                                            const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     StartupDiagnosis::Report report;
     QString problem;
     if (!m_host->startupDiagnosis(context.instanceId, &report, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     AgentDiagnosticProjection::InstanceFacts facts;
     if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
@@ -196,7 +201,8 @@ AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall
     if (!AgentDiagnosticProjection::hasContent(data) && evidence.isEmpty()) {
         // 空结果不许当成功（§9.4.1）：告诉模型“这次没拿到东西”。
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "诊断未得出可用结论，建议打开实例设置自行排查。"));
+                           QCoreApplication::translate("AgentLauncherTools", "诊断未得出可用结论，建议打开实例设置自行排查。"),
+                           QStringLiteral("not_found"));
     }
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "启动诊断：%1 个问题、%2 条提醒")
@@ -211,13 +217,15 @@ AgentToolResult AgentLauncherTools::handleStartupDiagnosis(const Agent::ToolCall
 AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &call,
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     GameExitDiagnosis::Facts facts;
     QStringList hints;
     QString problem;
     if (!m_host->crashFacts(context.instanceId, &facts, &hints, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     AgentDiagnosticProjection::InstanceFacts instance;
     if (!m_host->instanceFacts(context.instanceId, &instance, &problem)) {
@@ -228,7 +236,8 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
     QJsonObject data = AgentDiagnosticProjection::crash(facts, hints, instance, &evidence);
     if (!GameExitDiagnosis::isAbnormal(facts) && hints.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "最近一次启动正常退出，没有可诊断的异常。"));
+                           QCoreApplication::translate("AgentLauncherTools", "最近一次启动正常退出，没有可诊断的异常。"),
+                           QStringLiteral("not_found"));
     }
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = GameExitDiagnosis::summary(facts);
@@ -241,7 +250,8 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
 AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const int lines = call.arguments.value(QStringLiteral("lines")).toInt(kLogTailLinesDefault);
     const int bounded = qBound(1, lines, kLogTailLinesMax);
@@ -249,7 +259,8 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
     QString source;
     QString problem;
     if (!m_host->logTail(context.instanceId, bounded, &text, &source, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("missing_required_context"));
     }
     const AgentRedaction::Result redacted = AgentRedaction::redact(text);
     QList<AgentDiagnosticProjection::Evidence> evidence;
@@ -270,12 +281,14 @@ AgentToolResult AgentLauncherTools::handleLogsTail(const Agent::ToolCall &call,
 AgentToolResult AgentLauncherTools::handleCrashList(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QList<AgentHostCrashReport> reports;
     QString problem;
     if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     if (!wantsFull(call)) {
         QJsonObject newest;
@@ -321,12 +334,14 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
                                                      const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QList<AgentHostLogSource> sources;
     QString problem;
     if (!m_host->logSources(context.instanceId, &sources, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     const AgentHostLogSource *source =
         pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
@@ -341,8 +356,8 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
                                               "实例还没有可读的日志文件。")
                 : QCoreApplication::translate("AgentLauncherTools",
                                               "没有这份日志。source 只收日志来源键，可用的有：%1。")
-                      .arg(keys.join(QStringLiteral(", "))));
-        missing.data.insert(QStringLiteral("errorCode"), QStringLiteral("not_found"));
+                      .arg(keys.join(QStringLiteral(", "))),
+            QStringLiteral("not_found"));
         missing.data.insert(QStringLiteral("availableSources"), QJsonArray::fromStringList(keys));
         return missing;
     }
@@ -353,7 +368,8 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     options.maxMatches = call.arguments.value(QStringLiteral("maxMatches")).toInt(50);
     AgentLogIndex::SearchResult found;
     if (!AgentLogIndex::search(source->path, options, &found, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     int redactionHits = 0;
     QJsonArray matches;
@@ -401,12 +417,14 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                                                         const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QList<AgentHostLogSource> sources;
     QString problem;
     if (!m_host->logSources(context.instanceId, &sources, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     const AgentHostLogSource *source =
         pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
@@ -420,18 +438,16 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                                               "实例还没有可读的日志文件。")
                 : QCoreApplication::translate("AgentLauncherTools",
                                               "没有这份日志。source 只收日志来源键，可用的有：%1。")
-                      .arg(keys.join(QStringLiteral(", "))));
-        missing.data.insert(QStringLiteral("errorCode"), QStringLiteral("not_found"));
+                      .arg(keys.join(QStringLiteral(", "))),
+            QStringLiteral("not_found"));
         missing.data.insert(QStringLiteral("availableSources"), QJsonArray::fromStringList(keys));
         return missing;
     }
     const int startLine = call.arguments.value(QStringLiteral("startLine")).toInt();
     if (startLine < 1) {
-        AgentToolResult invalid = errorResult(
-            Agent::ErrorKind::ToolError,
-            QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"));
-        invalid.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
-        return invalid;
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"),
+                           QStringLiteral("invalid_arguments"));
     }
     const int lineCount =
         call.arguments.value(QStringLiteral("lineCount")).toInt(kLogRangeLinesDefault);
@@ -439,7 +455,8 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
                                          .toInt(kLogRangeCharsDefault), kLogRangeCharsDefault);
     AgentLogIndex::LineRange range;
     if (!AgentLogIndex::readRange(source->path, startLine, lineCount, charBudget, &range, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     int redactionHits = 0;
     QJsonArray lines;
@@ -490,7 +507,8 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                                                         const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QString problem;
     AgentDiagnosticProjection::InstanceFacts facts;
@@ -512,25 +530,29 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     if (pickCrashReport(reports, requestedId, &report)) {
         if (!readCapped(report.path, kSnapshotReadLimit, &text, &bytes, &truncated)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"));
+                               QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"),
+                               QStringLiteral("not_found"));
         }
         label = report.label;
         sourceKind = QStringLiteral("crash-report");
         reportId = report.fileName;
     } else if (!requestedId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"));
+                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"),
+                           QStringLiteral("not_found"));
     } else {
         // 没有崩溃报告也可能崩过（进程直接死掉）：退回日志尾，并标明来源是日志。
         QList<AgentHostLogSource> sources;
         if (!m_host->logSources(context.instanceId, &sources, &problem) || sources.isEmpty()) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "没有崩溃报告，也没有可读的游戏日志。"));
+                               QCoreApplication::translate("AgentLauncherTools", "没有崩溃报告，也没有可读的游戏日志。"),
+                               QStringLiteral("not_found"));
         }
         const AgentHostLogSource &source = sources.constFirst();
         if (!readTailCapped(source.path, kSnapshotLogTailBytes, &text, &bytes, &truncated)) {
             return errorResult(Agent::ErrorKind::ToolError,
-                               QCoreApplication::translate("AgentLauncherTools", "日志读不动。"));
+                               QCoreApplication::translate("AgentLauncherTools", "日志读不动。"),
+                               QStringLiteral("not_found"));
         }
         label = source.label;
         sourceKind = QStringLiteral("game-log");
@@ -596,25 +618,29 @@ AgentToolResult AgentLauncherTools::handleCrashReadFull(const Agent::ToolCall &c
                                                         const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话还没有锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString reportId = call.arguments.value(QStringLiteral("reportId")).toString();
     QList<AgentHostCrashReport> reports;
     QString problem;
     if (!m_host->crashReports(context.instanceId, &reports, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("not_found"));
     }
     AgentHostCrashReport report;
     if (reportId.isEmpty() || !pickCrashReport(reports, reportId, &report)) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"));
+                           QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"),
+                           QStringLiteral("not_found"));
     }
     QString raw;
     qint64 bytes = 0;
     bool truncated = false;
     if (!readCapped(report.path, kSnapshotReadLimit, &raw, &bytes, &truncated)) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"));
+                           QCoreApplication::translate("AgentLauncherTools", "崩溃报告读不动。"),
+                           QStringLiteral("not_found"));
     }
     // 本机路径、账户与硬件痕迹先换掉再进 artifact：artifact.read 只做凭据遮挡，不管这些。
     const QString text = AgentDiagnosticProjection::scrubLogText(raw);
@@ -622,7 +648,8 @@ AgentToolResult AgentLauncherTools::handleCrashReadFull(const Agent::ToolCall &c
     QString artifactId;
     QString artifactProblem;
     if (!artifacts.putModelReadable(context.sessionId, text, &artifactId, &artifactProblem)) {
-        return errorResult(Agent::ErrorKind::ToolError, artifactProblem);
+        return errorResult(Agent::ErrorKind::ToolError, artifactProblem,
+                           QStringLiteral("missing_required_context"));
     }
 
     const QStringList lines = text.split(QLatin1Char('\n'));

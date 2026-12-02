@@ -100,6 +100,13 @@ int UiUiRefreshCheck(QApplication &app) {
         instance.recentRank = 0;
         instance.current = true;
         instance.searchKeywords = QStringLiteral("1.21.1 0.16.9 我的整合包");
+        // #255：中文实例名要能用全拼和首字母缩写查到。夹具沿用同一个 homePickerSearch。
+        MainWindowUI::HomePickerInstance shenghuo;
+        shenghuo.id = QStringLiteral("shenghuofixture");
+        shenghuo.title = QStringLiteral("生活大冒险");
+        shenghuo.folderPath = QStringLiteral("D:/Games/ShengHuo");
+        shenghuo.loaderKey = QStringLiteral("forge");
+        shenghuo.searchKeywords = QStringLiteral("1.20.1");
         {
             // 弹层锚在启动区那块「名字 + 版本」上：先摆一张当前实例卡。
             MainWindowUI::HomeQuickItem current;
@@ -141,6 +148,60 @@ int UiUiRefreshCheck(QApplication &app) {
         }
         expect(!ui.homeInstancePickerOpen(), "escape closes home picker");
         ui.closeHomeInstancePicker();
+        {
+            // #255：中文实例名支持全拼与首字母缩写；拼音流按字段、按单个汉字切，
+            // 不许把未识别字符（数字）跳过后再拼接，也不许跨字段拼出假命中。
+            MainWindowUI::HomePickerInstance shenghuoDigit = shenghuo;
+            shenghuoDigit.id = QStringLiteral("shenghuofixture-digit");
+            shenghuoDigit.title = QStringLiteral("生活2大冒险");
+
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            ui.openHomeInstancePicker({}, {instance, shenghuo, shenghuoDigit}, {}, {});
+            app.processEvents();
+            auto *pinSearch = preview.findChild<QLineEdit *>(QStringLiteral("homePickerSearch"));
+            auto *pinList = preview.findChild<QListWidget *>(QStringLiteral("homePickerInstanceList"));
+            if (pinSearch == nullptr || pinList == nullptr) {
+                expect(false, "home picker search controls exist for the pinyin fixture");
+            } else {
+                // 命中的那一行必须是目标实例，不能只是行数对得上。
+                const auto matchedId = [pinSearch, pinList](const QString &query) {
+                    pinSearch->setText(query);
+                    return pinList->count() == 1 && pinList->item(0)->flags() != Qt::NoItemFlags
+                               ? pinList->item(0)->data(Qt::UserRole).toString()
+                               : QString();
+                };
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
+                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
+                       "the pinyin fixture starts from the existing 最近 / 全部 · N sections");
+                // 全拼与首字母都只该命中「生活大冒险」那一条：数字 2 不被跳过，
+                // 否则「生活2大冒险」会被拼成同一条全拼 / 缩写，这里就该出两条。
+                expect(matchedId(QStringLiteral("shenghuodamaoxian")) == shenghuo.id,
+                       "full pinyin finds the Chinese instance and does not skip the digit in the other name");
+                expect(matchedId(QStringLiteral("shdmx")) == shenghuo.id,
+                       "initials find the Chinese instance and do not skip the digit in the other name");
+                expect(matchedId(QStringLiteral("SHDMX")) == shenghuo.id,
+                       "initials match regardless of case");
+                expect(matchedId(QStringLiteral("shenghuodamaoxian 1.20.1")) == shenghuo.id,
+                       "separate pinyin and version terms still match across fields");
+                expect(matchedId(QStringLiteral("生活2大冒险")) == shenghuoDigit.id,
+                       "the literal Chinese name of the digit fixture still finds it");
+                // 字段之间不拼接：名字全拼的尾巴接不上后一个字段（id / 加载器）的开头。
+                pinSearch->setText(QStringLiteral("xianshenghuo"));
+                expect(pinList->count() == 0, "pinyin of the name does not run into the next field");
+                pinSearch->setText(QStringLiteral("xianforge"));
+                expect(pinList->count() == 0, "pinyin of the name does not run into the loader key");
+                pinSearch->setText(QStringLiteral("shdmx 1.21"));
+                expect(pinList->count() == 0, "a pinyin hit and another field's term still need every term");
+                pinSearch->setText(QString());
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近") &&
+                           pinList->item(2)->text() == QStringLiteral("全部 · 3"),
+                       "clearing the query restores the 最近 / 全部 · N sections");
+                pinSearch->setText(QStringLiteral("   "));
+                expect(pinList->count() == 6 && pinList->item(0)->text() == QStringLiteral("最近"),
+                       "a whitespace-only query restores the sections too");
+            }
+            ui.closeHomeInstancePicker();
+        }
         {
             // #194：弹层定宽，不随当前实例名变；长名那块收省略号、右边不从弹层下露出来；
             // 列表里名字被截断的行才出全名提示。

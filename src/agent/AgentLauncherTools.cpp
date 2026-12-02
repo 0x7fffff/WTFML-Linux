@@ -339,13 +339,15 @@ bool AgentLauncherTools::autoNotice(const AgentEgressPolicy::Result &result) con
 }
 
 AgentToolResult AgentLauncherTools::errorResult(Agent::ErrorKind kind,
-                                                const QString &message) const {
+                                                const QString &message,
+                                                const QString &errorCode) const {
     AgentToolResult result;
     result.status = kind == Agent::ErrorKind::EgressBlocked ? AgentToolResult::Status::Blocked
                                                             : AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
+    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
     return result;
 }
 
@@ -381,10 +383,14 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     policy.egressReason = egress.reason;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        // D11 的外发硬阻断与「当前模式不支持」分开报，其余一刀都不该在这里出现。
         return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
                                ? Agent::ErrorKind::EgressBlocked
                                : Agent::ErrorKind::ToolError,
-                           verdict.reason);
+                           verdict.reason,
+                           verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? QStringLiteral("permission_denied")
+                               : QStringLiteral("unsupported_operation"));
     }
     const QJsonObject egressObject = egressJson(egress, kind);
     if (verdict.action == AgentApprovalPolicy::Action::Allow) {
@@ -431,21 +437,26 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec toolSpec = AgentToolRegistry::find(internal);
     if (!isLauncherTool(internal)) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "未知工具。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "未知工具。"),
+                           QStringLiteral("unsupported_operation"));
     }
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem,
+                           QStringLiteral("invalid_arguments"));
     }
     if (m_host == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "启动器工具宿主未接入。"));
+                           QCoreApplication::translate("AgentLauncherTools", "启动器工具宿主未接入。"),
+                           QStringLiteral("unsupported_operation"));
     }
     QString contextProblem;
     const AgentToolContext context =
         m_provider != nullptr ? m_provider(&contextProblem) : AgentToolContext{};
     if (!contextProblem.isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, contextProblem);
+        // 工具上下文（会话/锁定实例/游戏目录）没准备好：先补上这一步，重试同一发才有意义。
+        return errorResult(Agent::ErrorKind::ToolError, contextProblem,
+                           QStringLiteral("missing_required_context"));
     }
     Agent::ToolCall routed = call;
     routed.name = internal;
@@ -485,5 +496,6 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     if (internal == QStringLiteral("upgrade.openWizard")) return handleOpenPage(routed, context);
     if (internal == QStringLiteral("launcher.openPage")) return handleOpenPage(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,
-                       QCoreApplication::translate("AgentLauncherTools", "工具未实现。"));
+                       QCoreApplication::translate("AgentLauncherTools", "工具未实现。"),
+                       QStringLiteral("unsupported_operation"));
 }

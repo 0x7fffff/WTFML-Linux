@@ -26,8 +26,10 @@
 #include "agent/OpenAiCompatibleClient.hpp"
 #include "controllers/AgentRepairRunner.hpp"
 #include "core_modules/AgentLauncherTestHost.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "support/SettingsIsolation.hpp"
 #include "util/AppPaths.hpp"
+#include "util/SystemMemory.hpp"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -76,6 +78,14 @@ QString fileHash(const QByteArray &data) {
 }
 
 QString textHash(const QString &text) { return fileHash(text.toUtf8()); }
+
+Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) {
+    Agent::ToolCall call;
+    call.id = QStringLiteral("self-check-call");
+    call.name = name;
+    call.arguments = arguments;
+    return call;
+}
 
 bool validFixturePath(const QString &path) {
     return !QDir::isAbsolutePath(path) && QDir::cleanPath(path) == path &&
@@ -279,7 +289,7 @@ public:
           m_outcome(fixture.expectedOutcome),
           m_settingsBefore(fixture.settingsBefore),
           m_settingsAfter(fixture.settingsAfter),
-          m_settings(fixture.settingsBefore),
+          m_settings(effectiveSettings(fixture.settingsBefore)),
           m_javaMajors(fixture.availableJavaMajors),
           m_instanceJava(fixture.environment.value(u"java"_s).toInt()),
           m_runner(nullptr,
@@ -287,6 +297,35 @@ public:
                        return storeSetting(key, value);
                    },
                    [this](const QString &key) { return m_settings.value(key); }) {}
+
+    /// 系统内存由夹具给死：真机可用内存随机器和时段变化，会把 `memory.suggest`
+    /// 的建议值压到用例下限以下，同一个用例换台机器就换一个结论。
+    SystemMemory::Usage systemMemory() const override { return m_systemMemory; }
+    SystemMemory::Usage m_systemMemory{16384, 12288};
+
+    /// 用例的 `settingsBefore` 直接当启动器设置的当前值读（没写的键补启动器默认值）。
+    /// 这样 `settings.get` / `instance.context` 看到的堆内存与用例声明一致，不再是 0。
+    static QJsonObject effectiveSettings(const QJsonObject &before) {
+        const QJsonValue xmx = before.value(u"memory.xmx"_s);
+        const QJsonValue autoMemory = before.value(u"memory.auto"_s);
+        return QJsonObject{
+            {u"memory.xmx"_s,
+             xmx.isDouble() ? QJsonValue(xmx.toInt())
+                            : QJsonValue(GlobalJavaSettings::defaultXmxMb())},
+            {u"memory.auto"_s,
+             autoMemory.isBool() ? autoMemory
+                                 : QJsonValue(GlobalJavaSettings::defaultAutoMemory())}};
+    }
+
+    /// 用例 `filesBefore` 里 `mods/` 下启用的 jar 数（不含 `.jar.disabled`），与生产宿主一致；
+    /// `memory.suggest` 按它算。
+    static int jarCount(const QJsonObject &files, const QString &suffix = u".jar"_s) {
+        int count = 0;
+        for (auto it = files.begin(); it != files.end(); ++it) {
+            if (it.key().startsWith(u"mods/"_s) && it.key().endsWith(suffix)) ++count;
+        }
+        return count;
+    }
 
     bool crashReports(const QString &, QList<AgentHostCrashReport> *items, QString *) override {
         items->clear();
@@ -454,6 +493,21 @@ private:
     AgentRepairTransactionStore m_transactions;
     AgentRepairRunner m_runner;
     Completion m_pendingVerify;
+};
+
+/// 自检用宿主：只回答 `memory.suggest` 需要的那两件事（系统内存与实例模组数）。
+class SuggestHost final : public AgentLauncherTestHost {
+public:
+    SuggestHost(SystemMemory::Usage usage, int modCount) : m_usage(usage) {
+        AgentDiagnosticProjection::InstanceFacts facts;
+        facts.instanceId = QStringLiteral("eval-instance");
+        facts.modCount = modCount;
+        instances.append(facts);
+    }
+    SystemMemory::Usage systemMemory() const override { return m_usage; }
+
+private:
+    SystemMemory::Usage m_usage;
 };
 
 struct UsageTotals {
@@ -632,7 +686,14 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     instanceFacts.loaderName = version.value(u"loader"_s).toString();
     instanceFacts.loaderVersion = version.value(u"loaderVersion"_s).toString();
     instanceFacts.usedJavaMajor = version.value(u"java"_s).toInt();
-    instanceFacts.modCount = int(QDir(host.modsPath).entryList({u"*.jar"_s}, QDir::Files).size());
+    // 堆内存与自动档按用例 `settingsBefore` 填（缺省用启动器默认值）：以前这里不填，
+    // `instance.context` 一律回 `Xmx 0 MB`，模型据此误判"堆根本没配"。
+    const QJsonObject settingsFacts = FixtureHost::effectiveSettings(fixture.settingsBefore);
+    instanceFacts.xmxMb = settingsFacts.value(u"memory.xmx"_s).toInt();
+    instanceFacts.autoMemory = settingsFacts.value(u"memory.auto"_s).toBool();
+    // 模组数按用例 `filesBefore` 里 `mods/*.jar` 数：那是这个现场真实存在的包。
+    instanceFacts.modCount = FixtureHost::jarCount(fixture.before);
+    instanceFacts.disabledModCount = FixtureHost::jarCount(fixture.before, u".jar.disabled"_s);
 
     AgentToolContext context;
     context.instanceId = id;
@@ -1041,6 +1102,37 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
     }
     expect(repairCases + blockedCases == files.size(), u"用例的期望终态都能归类"_s);
     expect(blockedCases > 0 && repairCases > 0, u"两组终态都有用例覆盖"_s);
+
+    // 夹具下的 memory.suggest 必须是确定值：真机可用内存随机器和时段变化，会把建议值
+    // 压到用例下限以下。这里跑两遍，结果要一样，而且要和「按注入的内存算」对得上。
+    {
+        Fixture fixture;
+        const bool loaded = loadFixture(catalog, u"fabric-heap-oom.json"_s, &fixture);
+        expect(loaded, u"memory.suggest：fabric-heap-oom 用例可加载"_s);
+        if (loaded) {
+            const int modCount = FixtureHost::jarCount(fixture.before);
+            SuggestHost host(SystemMemory::Usage{16384, 12288}, modCount);
+            AgentToolContext context;
+            context.sessionId = QStringLiteral("self-check");
+            context.instanceId = QStringLiteral("eval-instance");
+            AgentLauncherTools tools(&host, [context](QString *) { return context; });
+            const auto suggest = [&tools] {
+                return tools.invoke(callFor(u"memory.suggest"_s));
+            };
+            const AgentToolResult first = suggest();
+            const AgentToolResult second = suggest();
+            const int firstXmx = first.data.value(u"suggestedXmxMb"_s).toInt();
+            expect(first.status == AgentToolResult::Status::Ok &&
+                       firstXmx == second.data.value(u"suggestedXmxMb"_s).toInt(),
+                   u"memory.suggest：fabric-heap-oom 在夹具下两次结果一致（%1 MB）"_s
+                       .arg(firstXmx));
+            expect(firstXmx == GlobalJavaSettings::suggestXmxMb(16384, 12288, modCount),
+                   u"memory.suggest：建议值按夹具注入的内存算（%1 MB）"_s.arg(firstXmx));
+            expect(first.data.value(u"totalMb"_s).toInteger() == 16384 &&
+                       first.data.value(u"availableMb"_s).toInteger() == 12288,
+                   u"memory.suggest：读数来自宿主，不是真机"_s);
+        }
+    }
 
     const auto facts = [](bool completed, bool disk, bool settings, bool extraWrites,
                             bool blockedCalled, int launches) {

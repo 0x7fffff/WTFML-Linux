@@ -1,11 +1,11 @@
 #include "Support.hpp"
 
+#include "Animations.hpp"
 #include "UpgradeReportDialog.hpp"
 #include "operations/UpgradeReport.hpp"
 
 // UG7：兼容性报告弹窗 —— 分组、默认折叠、搜索、必要项计数（判断在 UpgradeReport）。
 int UiUpgradeReportChecks(QApplication &app) {
-    Q_UNUSED(app);
     using UpgradeReport::Bucket;
     using UpgradeReport::Row;
 
@@ -72,6 +72,115 @@ int UiUpgradeReportChecks(QApplication &app) {
         dialog.show();
         closeButton->click();
         check(!dialog.isVisible() && dialog.result() == QDialog::Rejected, "UG7b 点 × = reject()（和 Esc 一个意思）");
+    }
+
+    // ---- UG7c 展开/收起回归（#253）：组头整行单次翻转、快速点击每下都算 ----
+    // 夹具包含足够多的正常项，覆盖展开时列表出现滚动条的情形。
+    {
+        UpgradeReportDialog dlg;
+        QList<Row> expandedRows = rows;
+        for (int i = 1; i < 43; ++i) {
+            expandedRows.append({QStringLiteral("Compatible %1").arg(i), QString(),
+                                 Bucket::Compatible, false});
+        }
+        dlg.setRows(expandedRows);
+        auto *t = dlg.findChild<QTreeWidget *>(UpgradeReportDialog::treeName());
+        auto *showC = dlg.findChild<QCheckBox *>(UpgradeReportDialog::showCompatibleName());
+        check(t != nullptr && !t->isAnimated(),
+              "UG7c 报告列表关掉 Qt 原生展开动画（setAnimated(false)）");
+        check(t != nullptr && !Anim::hasExpansionAnimation(t),
+              "UG7c 报告列表不再挂自绘展开动效（不再在 expanded/collapsed 里重入 setExpanded）");
+        if (t == nullptr || showC == nullptr) {
+            return g_fail == 0 ? 0 : 1;
+        }
+        showC->setChecked(true);
+        QApplication::processEvents();
+
+        dlg.show();
+        QApplication::processEvents();
+
+        QTreeWidgetItem *compat = t->topLevelItem(0);
+        check(compat != nullptr && compat->childCount() == 43 && !compat->isExpanded(),
+              "UG7c 正常兼容组有 43 项且默认折叠");
+        if (compat == nullptr) return 1;
+
+        const auto sendMouse = [](QTreeWidget *tree, QEvent::Type type, const QPoint &pos,
+                                  Qt::MouseButtons buttons, Qt::MouseButton button = Qt::LeftButton) {
+            QMouseEvent event(type, QPointF(pos), QPointF(tree->viewport()->mapToGlobal(pos)),
+                              button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(tree->viewport(), &event);
+        };
+        const auto clickRow = [&](QTreeWidget *tree, QTreeWidgetItem *item) {
+            const QPoint pos = tree->visualItemRect(item).center();
+            sendMouse(tree, QEvent::MouseButtonPress, pos, Qt::LeftButton);
+            sendMouse(tree, QEvent::MouseButtonRelease, pos, Qt::NoButton);
+            QApplication::processEvents();
+        };
+        // 点得快的那一发：到的是 MouseButtonDblClick（和真机 Windows 一样，见 MwRapidRowActivationChecks）。
+        const auto fastClickRow = [&](QTreeWidget *tree, QTreeWidgetItem *item) {
+            const QPoint pos = tree->visualItemRect(item).center();
+            sendMouse(tree, QEvent::MouseButtonDblClick, pos, Qt::LeftButton);
+            sendMouse(tree, QEvent::MouseButtonRelease, pos, Qt::NoButton);
+            QApplication::processEvents();
+        };
+
+        clickRow(t, compat);
+        check(compat->isExpanded(), "UG7c 点一下组头整行：展开");
+        clickRow(t, compat);
+        check(!compat->isExpanded(), "UG7c 再点一下：收起");
+
+        bool alternates = true;
+        for (int i = 0; i < 30; ++i) {
+            fastClickRow(t, compat);
+            alternates = alternates && compat->isExpanded() == (i % 2 == 0);
+        }
+        check(alternates, "UG7c 快速点击 30 次，每次切换一次");
+
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(t, &enter);
+        check(dlg.isVisible() && compat->isExpanded(), "UG7c 回车展开选中的组头，弹窗保持打开");
+
+        const QPoint headerPos = t->visualItemRect(compat).center();
+        sendMouse(t, QEvent::MouseButtonPress, headerPos, Qt::RightButton, Qt::RightButton);
+        sendMouse(t, QEvent::MouseButtonRelease, headerPos, Qt::NoButton, Qt::RightButton);
+        fastClickRow(t, compat);
+        check(!compat->isExpanded(), "UG7c 右键之后的快速左键只切换一次");
+
+        // 点模组行时分组保持展开。
+        compat->setExpanded(true);
+        QApplication::processEvents();
+        if (QTreeWidgetItem *leaf = compat->child(0)) {
+            clickRow(t, leaf);
+            check(compat->isExpanded(), "UG7c 点模组那一行不翻转组头");
+        }
+    }
+
+    // ---- UG7d 过滤刷新与销毁回归（#253）----
+    // 在可见弹窗中刷新分组，核对筛选结果，再关闭并销毁弹窗。
+    {
+        UpgradeReportDialog dlg;
+        dlg.setRows(rows);
+        auto *t = dlg.findChild<QTreeWidget *>(UpgradeReportDialog::treeName());
+        auto *showC = dlg.findChild<QCheckBox *>(UpgradeReportDialog::showCompatibleName());
+        auto *searchE = dlg.findChild<QLineEdit *>(UpgradeReportDialog::searchName());
+        check(t && showC && searchE, "UG7d 报告含筛选控件和列表");
+        if (!t || !showC || !searchE) return 1;
+        dlg.show();
+        app.processEvents();
+        showC->setChecked(true);
+        if (!t->topLevelItem(0)) return 1;
+        t->topLevelItem(0)->setExpanded(true);
+        searchE->setText(QStringLiteral("sod"));
+        check(t->topLevelItem(0) && t->topLevelItem(0)->childCount() == 0,
+              "UG7d 搜索后正常兼容组清空");
+        searchE->clear();
+        showC->setChecked(false);
+        check(t->topLevelItemCount() == 4, "UG7d 取消勾选后隐藏正常兼容组");
+        showC->setChecked(true);
+        check(t->topLevelItem(0) && t->topLevelItem(0)->childCount() == 1 &&
+                  !t->topLevelItem(0)->isExpanded(),
+              "UG7d 恢复正常兼容项后重新折叠");
+        dlg.close();
     }
 
     return g_fail == 0 ? 0 : 1;

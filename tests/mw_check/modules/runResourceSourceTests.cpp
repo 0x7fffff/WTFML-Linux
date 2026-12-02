@@ -137,6 +137,30 @@ void runResourceSourceTests() {
         store.setCurseForgeApiKey(QString());
     }
 
+    // BMC4 的别名从正常请求入口进入筛选与排序。
+    {
+        using ResourceCatalog::Kind;
+        using ResourceCatalog::Source;
+        const QByteArray savedBody = api.searchBody;
+        api.searchBody = QByteArrayLiteral(R"({"data":[
+            {"id":201,"name":"Better MC Extra","slug":"better-mc-extra","downloadCount":500000},
+            {"id":202,"name":"Better MC [FORGE] - BMC4","slug":"better-mc-forge-bmc4","downloadCount":100}
+        ]})");
+        const QString key = ResourceCatalog::searchRequestKey(Kind::Modpack, Source::CurseForge);
+        store.search(key, Kind::Modpack, Source::CurseForge, QStringLiteral("1.20.1 BMC4"),
+                     QString(), QStringLiteral("1"), QString());
+        ResourceCatalog::SearchResult found;
+        check(waitForSearch(store, key, &found) &&
+                  api.lastRequest().contains(QStringLiteral("classId=4471")) &&
+                  api.lastRequest().contains(QStringLiteral("gameVersion=1.20.1")) &&
+                  api.lastRequest().contains(QStringLiteral("modLoaderType=1")) &&
+                  api.lastRequest().contains(QStringLiteral("searchFilter=better-mc-forge-bmc4")),
+              "ZH2 整合包简称进入真实请求，版本前缀和加载器筛选保留", api.lastRequest());
+        check(found.hits.size() == 2 && found.hits.first().projectId == QStringLiteral("202"),
+              "ZH2 BMC4 精确项目排在下载量更高的其它整合包前");
+        api.searchBody = savedBody;
+    }
+
     // ---- ZH3. 版本列表：CF 要 `{"data":[…]}`、Modrinth 要数组 -----------------
     {
         api.requests.clear();

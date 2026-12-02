@@ -118,7 +118,10 @@ AgentToolResult AgentCompositeToolEngine::applyAutoSafe(const Agent::ToolCall &c
                              .arg(verdict.reason);
         denied.error.kind = Agent::ErrorKind::ToolError;
         denied.error.message = denied.summary;
-        denied.data = QJsonObject{{QStringLiteral("autoSafeDenied"), true},
+        // Auto-safe 是用户授权的范围：越出了就是「用户/策略拒绝」，不是工具坏了。
+        denied.data = QJsonObject{{QStringLiteral("errorCode"),
+                                   QStringLiteral("permission_denied")},
+                                  {QStringLiteral("autoSafeDenied"), true},
                                   {QStringLiteral("autoSafeReason"), verdict.reason}};
         m_autoSafe->record(call, denied, 0, now);
         return denied;
@@ -158,8 +161,11 @@ QJsonArray AgentCompositeToolEngine::schemas() const {
     return result;
 }
 
-QString AgentCompositeToolEngine::gate(const QString &internalName) const {
-    // 白名单、只读模式、失败阶段与计划/步序闸都由统一入口判断；这里只保留结果映射。
+AgentCompositeToolEngine::GateDecision AgentCompositeToolEngine::gate(
+    const QString &internalName) const {
+    // 白名单、只读模式、失败阶段与计划/步序闸都由统一审批入口判断；这里只保留结果映射。
+    // 顺手把判闸用的 `context` 交回调用方，`invoke()` 按它定错误码，不再重判一遍。
+    GateDecision decision;
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
     Agent::ToolCall call;
     call.name = internalName;
@@ -182,12 +188,30 @@ QString AgentCompositeToolEngine::gate(const QString &internalName) const {
         }
     }
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
+    decision.context = context;
     if (verdict.action == AgentApprovalPolicy::Action::Block &&
         verdict.blockKind == AgentApprovalPolicy::BlockKind::WorkflowGate) {
-        return verdict.reason;
+        decision.reason = verdict.reason;
     }
-    return QString();
+    return decision;
 }
+
+namespace {
+
+/// gate() 拦截按原因分码。拦与不拦由 `AgentApprovalPolicy::decide()` 决定，这里只挑码：
+/// 当前模式根本不支持（技能白名单外、只读模式里的写）→ `unsupported_operation`；
+/// 计划未批 / 步序不符 / 工作流已失败 → `missing_required_context`（补上下一步就能接着调）。
+QString workflowGateErrorCode(const QString &internalName,
+                              const AgentApprovalPolicy::Context &context) {
+    const AgentRisk risk = AgentToolRegistry::find(internalName).risk;
+    const bool writeRisk = risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
+                           risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
+    if (!context.skill.allows(internalName)) return QStringLiteral("unsupported_operation");
+    if (context.skill.readOnly && writeRisk) return QStringLiteral("unsupported_operation");
+    return QStringLiteral("missing_required_context");
+}
+
+}  // namespace
 
 AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
     // Auto-safe 实时复核：每次工具调用前先确认这面授权还落在同一条会话、同一个实例上。
@@ -204,16 +228,22 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
         result.summary = QCoreApplication::translate("AgentCompositeToolEngine", "未知工具。");
         result.error.kind = Agent::ErrorKind::ToolError;
         result.error.message = result.summary;
+        result.data = QJsonObject{{QStringLiteral("errorCode"),
+                                   QStringLiteral("unsupported_operation")}};
         return result;
     }
-    const QString blocked = gate(routed.name);
-    if (!blocked.isEmpty()) {
+    const GateDecision gated = gate(routed.name);
+    if (!gated.reason.isEmpty()) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
-        result.summary = blocked;
+        result.summary = gated.reason;
         result.error.kind = Agent::ErrorKind::ToolError;
-        result.error.message = blocked;
+        result.error.message = gated.reason;
+        // 提示里写清下一步：未批就先提交计划等批准，已失败就重新提交计划；这个码不封口，
+        // 模型补上那一步之后同一个调用还能接着走。
         result.data = QJsonObject{{QStringLiteral("blockedByWorkflow"), true}};
+        result.data.insert(QStringLiteral("errorCode"),
+                           workflowGateErrorCode(routed.name, gated.context));
         if (m_workflow != nullptr) m_workflow->recordResult(routed, result);
         return result;
     }
@@ -262,6 +292,9 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
         result.summary = QCoreApplication::translate("AgentCompositeToolEngine", "审批请求已失效。");
         result.error.kind = Agent::ErrorKind::ToolError;
         result.error.message = result.summary;
+        // 这张卡要么已经决定过、要么随取消/换会话一起作废了：与活动事务冲突同一类，重放同一张卡没有意义。
+        result.data = QJsonObject{{QStringLiteral("errorCode"),
+                                   QStringLiteral("transaction_conflict")}};
         return result;
     }
     const Agent::ToolCall call = m_approvalCalls.take(approvalId);

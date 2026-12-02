@@ -44,7 +44,8 @@ private:
     };
 
     void startApproved(const Pending &pending);
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
 
     AgentLaunchHost *m_host = nullptr;
     ContextProvider m_provider;

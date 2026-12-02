@@ -286,6 +286,16 @@ QString searchUrl(Kind kind, const QString &query, int offset, int limit,
                   Source source = Source::Modrinth, const QString &category = QString(),
                   const QString &apiBase = QString());
 
+/// 把用户输入的查询词换成平台认得的英文查询词（模组 / 整合包的**常用缩写**，issue #255）。
+///
+/// 只做「整串查询词**等于**已确认别名」时的替换，不做通用翻译 / 拼音转换 —— 远端搜索
+/// 平台不认拼音，本地也拿不到平台没返回的项目，所以这一层只覆盖经过确认的少量名称。
+/// 版本前缀处理在**调用方**（ResourceStore::search 里先拆版本再调这里），别在这里重复拆。
+///
+/// 别名按 `kind` 分表：模组别名不会带到整合包，反之亦然。命不中别名时**原样返回**，
+/// 空串也原样返回。别名字面量是搜词不是界面文案，一律标 `// i18n-ignore`。
+QString canonicalSearchText(Kind kind, const QString &query);
+
 /// 解析 Modrinth 的搜索响应。**读不懂就如实报**（`problem` 里写清缺了什么），不半懂不懂地
 /// 返回空列表 —— 空列表在界面上就是"什么都没搜到"，那是另一句话。
 SearchResult parseSearch(const QByteArray &json);
