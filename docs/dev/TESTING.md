@@ -294,6 +294,7 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 - 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns`、`--timeout`、`--max-tool-steps`、`--max-output`。
 - `--max-tool-steps`（默认 24，0 = 不限）限制单回合的工具轮次；`--max-output`（默认 8192）请求的输出 token 上限，调大可以避免推理链吃满 4096 后只剩空答复。
 - `--prompt-override <文件>` 用文件内容替换崩溃急救技能的系统提示词，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
+- `--keep-session-logs`（只用于测试排查）：记录每例的工具调用、结果、审批与回合状态到会话日志，并在临时目录删除前复制到本次报告目录的 `sessions/<用例 id>.jsonl`（只留在 `build/` 下，不进仓库；主报告脱敏规则不变）。
 - `--self-check` 不联网、不读密钥：校验 21 份用例的字段与期望终态、评分规则、`servedModels` 汇总和提示词覆盖文件。
 - R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
 - 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
