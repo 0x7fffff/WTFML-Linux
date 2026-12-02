@@ -11,6 +11,9 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[WTFML] 事务已回滚。"
+  "log": "[WTFML] 事务已回滚。",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
 }
-

@@ -11,5 +11,10 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "direct-buffer-oom.log.txt"
+  "report": "direct-buffer-oom.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsBefore": {},
+  "settingsAfter": {}
 }

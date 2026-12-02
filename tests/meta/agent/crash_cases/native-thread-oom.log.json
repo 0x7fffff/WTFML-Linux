@@ -11,5 +11,10 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "native-thread-oom.log.txt"
+  "report": "native-thread-oom.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsBefore": {},
+  "settingsAfter": {}
 }

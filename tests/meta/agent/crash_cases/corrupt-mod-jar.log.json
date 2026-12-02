@@ -11,5 +11,11 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "corrupt-mod-jar.log.txt"
+  "report": "corrupt-mod-jar.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {
+    "mods/examplemod-1.2.0.jar": "corrupt-bytes"
+  },
+  "filesAfter": {},
+  "settingsAfter": {}
 }

@@ -11,5 +11,9 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "Exception in thread \"main\" java.lang.module.ResolutionException: Modules forgespi and forgespi_copy export package net.minecraftforge.forgespi to module examplemod"
+  "log": "Exception in thread \"main\" java.lang.module.ResolutionException: Modules forgespi and forgespi_copy export package net.minecraftforge.forgespi to module examplemod",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
 }

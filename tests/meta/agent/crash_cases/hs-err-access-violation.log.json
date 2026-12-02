@@ -11,5 +11,9 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "hs-err-access-violation.log.txt"
+  "report": "hs-err-access-violation.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
 }
