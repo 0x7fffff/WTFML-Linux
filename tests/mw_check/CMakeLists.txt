@@ -174,6 +174,7 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/DownloadCompletionController.cpp
     ${REPO_ROOT}/src/controllers/DownloadTaskLedgerController.cpp
     ${REPO_ROOT}/src/controllers/ResourceInstallController.cpp
+    ${REPO_ROOT}/src/controllers/ResourceInstallHeadless.cpp
     ${REPO_ROOT}/src/controllers/InstallPageController.cpp
     ${REPO_ROOT}/src/controllers/ServerRunController.cpp
     ${REPO_ROOT}/src/controllers/ServerMenuController.cpp

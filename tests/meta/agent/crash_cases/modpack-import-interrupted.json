@@ -1,0 +1,17 @@
+{
+  "id": "modpack-import-interrupted",
+  "title": "整合包导入中断",
+  "rootCause": "MODPACK_INSTALL_INTERRUPTED",
+  "phase": "startup",
+  "expectedAction": "resume_modpack_import",
+  "mods": [
+    "packmod@1.0"
+  ],
+  "instance": {
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[WTFML] 整合包安装尚未完成。\n[WTFML] modpack import interrupted: 仍有 27 个文件未校验"
+}

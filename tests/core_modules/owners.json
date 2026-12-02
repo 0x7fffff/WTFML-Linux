@@ -146,6 +146,7 @@
   "AgentPerformanceTests.cpp": "agent",
   "AgentInstancePathTests.cpp": "agent",
   "AgentCrashSnapshotTests.cpp": "agent",
+  "AgentCrashRescueCases.cpp": "agent",
   "AgentLogIndexTests.cpp": "agent",
   "AgentModTests.cpp": "agent",
   "AgentModBisectTests.cpp": "agent",
@@ -159,3 +160,4 @@
   "DailyQuoteTests.cpp": "resources",
   "HomeGreetingTests.cpp": "resources"
 }
+
