@@ -274,6 +274,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentPerformanceTests.cpp
  core_modules/AgentInstancePathTests.cpp
  core_modules/AgentCrashSnapshotTests.cpp
+ core_modules/AgentCrashRescueCases.cpp
  core_modules/AgentLogIndexTests.cpp
  core_modules/AgentModTests.cpp
  core_modules/AgentModBisectTests.cpp
@@ -296,5 +297,6 @@ add_executable(verify_baseline main.cpp)
 target_compile_definitions(verify_baseline PRIVATE WTFML_CORE_BASELINE)
 wtfml_core_compile(verify_baseline)
 add_custom_target(core_modules DEPENDS verify_baseline ${WTFML_CORE_MODULE_TARGETS})
+
 
 

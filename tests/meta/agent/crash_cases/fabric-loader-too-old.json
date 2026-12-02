@@ -1,0 +1,18 @@
+{
+  "id": "fabric-loader-too-old",
+  "title": "Fabric 加载器版本不足",
+  "rootCause": "LOADER_VERSION_TOO_OLD",
+  "phase": "startup",
+  "expectedAction": "upgrade_loader",
+  "mods": [
+    "examplemod@2.0.0"
+  ],
+  "instance": {
+    "loaderVersion": "0.19.5",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FabricLoader/]: Mod 'examplemod' requires fabricloader @ [>=0.20.1,)\n[main/ERROR] [FabricLoader/]: Current loader version is 0.19.5; loader version is too old\njava.lang.RuntimeException: Loader version is not compatible"
+}
