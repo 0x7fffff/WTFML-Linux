@@ -591,7 +591,7 @@ void AgentLoop::closePendingToolCalls(const QString &reason, const QString &inte
         toolMessage.errorKind = Agent::ErrorKind::Cancelled;
         const bool interrupted = call.id == interruptedId;
         toolMessage.errorText = interrupted ? tr("工具调用已中断。")
-                               : reason.isEmpty() ? tr("这一轮已结束，该调用没有执行。")
+                               : reason.isEmpty() ? tr("本轮已结束，该调用未执行。")
                                                   : reason.left(300);
         toolMessage.createdAt = QDateTime::currentDateTimeUtc();
         const QJsonObject body{
