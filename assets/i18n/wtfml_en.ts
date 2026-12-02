@@ -35285,6 +35285,10 @@ Back up the instance first. Continue anyway?</translation>
             <translation>Select target game version and loader.</translation>
         </message>
         <message>
+            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
+            <translation>Select the current game version or a newer one.</translation>
+        </message>
+        <message>
             <source>此实例正在运行或被其他操作占用，请等待其结束后再升级。</source>
             <translation>Instance is running or busy; wait for it to finish before upgrading.</translation>
         </message>

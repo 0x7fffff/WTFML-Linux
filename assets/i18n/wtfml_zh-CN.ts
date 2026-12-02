@@ -34649,6 +34649,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     <context>
         <name>UpgradePageState</name>
         <message>
+            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
+            <translation>目标游戏版本低于当前版本，请选择相同或更新的版本。</translation>
+        </message>
+        <message>
             <source>请选择目标游戏版本和加载器。</source>
             <translation type="unfinished"></translation>
         </message>
