@@ -384,3 +384,6 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#259 启动流程 24 处 `m_owner->tr()`：17 处改为所属类的静态 `tr()`，`InstanceEditorController` 的 7 处纯格式串去掉 `tr()`；`check-i18n` 增加指针形式 `tr()` 检查，补 17 条英文译文｜`check-i18n` 通过、静态产品构建通过｜启动与连接提示重新提取，英文界面不再显示中文。
 2026-12-02｜#251 版本升级页把来源实例已知加载器版本放进下拉，列表未到不再显示空白框；#242 预设应用按钮置灰时给出原因提示｜`ui_check` 通过、静态产品构建通过、`check-i18n` PASS｜加载器版本列表仍由升级流程后续补全。
 2026-12-02｜#261 B1 统一审批决策入口并接入 10 个子工具引擎，补充审批矩阵与 Auto-safe 拒绝后的待审批项清理｜`core-agent` 2693/2693、`main-window-agent` 196/196 通过，`check-agent-release`、`check-repo-layout`、`check-test-modules`、`check-i18n`、`check-doc-links` 全 PASS｜首轮矩阵发现 Auto-safe 缺工作区被工作区前置抢先，调整测试上下文后通过；审查中修正计划校验顺序与诊断命令直调兼容。
+
+2026-12-02｜#251 版本升级页加载器版本列表回填：`loaderVersionsFetched` 同时更新目标页下拉；切换加载器清掉旧版本；纯原版隐藏并禁用版本框；新增 UG13 回填/隐藏断言｜`ui_check` 通过、静态构建通过
+2026-12-02｜#242 预设「应用」按位置移到「应用到实例」行右侧，只在应用页显示；#237 去掉提取页的冗余展开按钮；#232 名称/内容校验失败时状态行高亮，名称错误聚焦名称框｜`wtfml.preset-install` 通过、`check-i18n` PASS、静态构建通过

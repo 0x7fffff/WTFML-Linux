@@ -1202,8 +1202,8 @@ int runPresetInstallChecks() {
         check(!manage.currentPresetId().isEmpty(), "clearing preset search restores selectable entries");
         auto *body = manage.findChild<QWidget *>(QStringLiteral("presetCaptureBody"));
         auto *toggle = manage.findChild<QPushButton *>(QStringLiteral("presetCaptureToggle"));
-        check(body && body->isHidden(), "advanced extraction starts collapsed");
-        toggle->click(); check(!body->isHidden(), "extraction remains accessible with one click");
+        check(body && !body->isHidden(), "extraction options are visible without a redundant toggle");
+        check(toggle == nullptr, "extraction has no meaningless expand button");
     }
     {
         PresetManagePage manage;

@@ -488,25 +488,9 @@
         </message>
     </context>
     <context>
-        <name>AgentAutoSafe::Authorizer</name>
-        <message>
-            <source>Auto-safe 没有开启</source>
-            <translation type="unfinished"></translation>
-        </message>
+        <name>AgentAutoSafe</name>
         <message>
             <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -518,11 +502,34 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>写入必须落在本事务的工作区里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAutoSafe::Authorizer</name>
+        <message>
+            <source>Auto-safe 没有开启</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1169,10 +1176,6 @@
         </message>
         <message>
             <source>未知工具：%1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3051,6 +3054,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3152,6 +3159,10 @@
         </message>
         <message>
             <source>只从官方源重下</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不提供本会话放行，每次均需重新确认。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4056,6 +4067,10 @@
         </message>
         <message>
             <source>创建修复事务</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不提供本会话放行，每次均需重新确认。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5276,6 +5291,10 @@
         </message>
         <message>
             <source>已失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前模式仅限只读，不能提交修复计划。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -24227,10 +24246,6 @@ SHA-256：%2
         </message>
         <message>
             <source>下移</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>选择要收集的项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

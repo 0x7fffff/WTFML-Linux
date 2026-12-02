@@ -183,6 +183,27 @@ int UiUpgradePageChecks(QApplication &app) {
         check(!api->isVisibleTo(&page), "UG12 目标不是 Fabric（或实例里已有）：收起来");
     }
 
+    // UG13（#251）：加载器版本列表回来时只更新目标版本框，并按当前加载器决定可不可见；
+    // 纯原版时不能留下一个可点的空框。
+    if (loaderVersionBox != nullptr) {
+        state.target.loaderKey = QStringLiteral("fabric");
+        state.target.loaderVersion = QStringLiteral("0.16.0");
+        page.setState(state);
+        page.setLoaderVersions({QStringLiteral("0.16.0"), QStringLiteral("0.17.0")},
+                               QStringLiteral("0.16.0"));
+        check(loaderVersionBox->count() == 2 &&
+                  loaderVersionBox->currentText() == QStringLiteral("0.16.0") &&
+                  loaderVersionBox->isVisibleTo(&page),
+              "UG13 加载器版本列表回填到目标框并保留选中项",
+              loaderVersionBox->currentText());
+        UpgradePageState::State vanilla = state;
+        vanilla.target.loaderKey.clear();
+        vanilla.target.loaderVersion.clear();
+        page.setState(vanilla);
+        check(!loaderVersionBox->isVisibleTo(&page) && !loaderVersionBox->isEnabled(),
+              "UG13 纯原版时加载器版本框收起且不可点");
+    }
+
     return g_fail == 0 ? 0 : 1;
 }
 

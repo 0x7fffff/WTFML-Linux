@@ -372,7 +372,7 @@ void PresetManagePage::buildDetailLayer() {
     m_applyButton->setAutoDefault(false);
     Theme::markButton(m_applyButton, Theme::ButtonKind::Primary);
     m_applyButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    identity.line->addWidget(m_applyButton);
+    m_applyButton->hide();
 
     // 右边：三页叠着一个栈（和实例设置页右栏那一个用法相同）。
     m_detailPages = new QStackedWidget(m_detailLayer);
@@ -419,6 +419,7 @@ void PresetManagePage::buildDetailLayer() {
             if (m_embeddedEditor) m_embeddedEditor->reject();
             if (!m_embeddedEditor) {
                 m_detailPages->setCurrentIndex(page.toInt());
+                m_applyButton->setVisible(page.toInt() == 2);
                 return;
             }
         }
@@ -500,7 +501,7 @@ void PresetManagePage::removeEmbeddedEditor() {
         active = m_detailNav->currentItem();
     }
     m_detailPages->setCurrentIndex(active->data(0, kDetailPageRole).toInt());
-    m_applyButton->show();
+    m_applyButton->setVisible(m_detailPages->currentIndex() == 2);
 }
 
 /// 顶上那块"图标 + 名字 + 说明 + 一行小字"，和实例设置页那一排同一个位置、同一个配方：
@@ -631,19 +632,11 @@ QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
     QVBoxLayout *card = nullptr;
     auto *section = makePageSection(tr("从实例提取"), parent, &card);
 
-    auto *captureToggle = new QPushButton(tr("选择要收集的项"), section);
-    captureToggle->setObjectName(QStringLiteral("presetCaptureToggle"));
-    captureToggle->setCheckable(true);
-    captureToggle->setAutoDefault(false);
-    Theme::markButton(captureToggle, Theme::ButtonKind::Neutral);
-    card->addWidget(captureToggle, 0, Qt::AlignLeft);
     auto *captureBody = new QWidget(section);
     captureBody->setObjectName(QStringLiteral("presetCaptureBody"));
     auto *captureLayout = new QVBoxLayout(captureBody);
     captureLayout->setContentsMargins(0, 0, 0, 0);
     card->addWidget(captureBody);
-    captureBody->hide();
-    connect(captureToggle, &QPushButton::toggled, captureBody, &QWidget::setVisible);
 
     auto *captureGrid = new QGridLayout;
     captureGrid->setObjectName(QStringLiteral("presetCaptureGrid"));
@@ -781,6 +774,7 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     Theme::markButton(resumeButton, Theme::ButtonKind::Neutral);
     applyRow->addWidget(resumeButton);
     applyRow->addStretch(1);
+    applyRow->addWidget(m_applyButton);
     card->addLayout(applyRow);
     connect(m_previewButton, &QPushButton::clicked, this, [this] {
         if (m_planLoading) {
@@ -1219,11 +1213,8 @@ void PresetManagePage::setCaptureAvailability(quint32 mask, const QString &note)
     setCaptureCheckEnabled(m_captureMalilib, CaptureMalilib, mask, note);
     setCaptureCheckEnabled(m_captureMalilibValues, CaptureMalilibValues, mask, note);
     setCaptureCheckEnabled(m_captureDataPacks, CaptureDataPacks, mask, note);
-    if (auto *toggle = findChild<QPushButton *>(QStringLiteral("presetCaptureToggle"))) {
-        toggle->setVisible(mask != 0);
-        if (auto *body = findChild<QWidget *>(QStringLiteral("presetCaptureBody")))
-            body->setVisible(mask != 0 && toggle->isChecked());
-    }
+    if (auto *body = findChild<QWidget *>(QStringLiteral("presetCaptureBody")))
+        body->setVisible(mask != 0);
     refreshCaptureEnabled();
 }
 
@@ -1416,6 +1407,25 @@ void PresetManagePage::showApplyResult(const ApplyView &result) {
 void PresetManagePage::showStatus(const QString &text) {
     m_statusLabel->setText(text);
     m_statusLabel->setVisible(!text.isEmpty());
+    const QString nameProblem =
+        QCoreApplication::translate("PresetWorkspace", "请填写预设名称。");
+    const QString contentProblem = QCoreApplication::translate(
+        "PresetWorkspace", "至少添加并启用一项内容后才能保存为预设。");
+    const bool problem = text == nameProblem || text == contentProblem ||
+                         text == QCoreApplication::translate("PresetController", "名称不能为空。");
+    m_statusLabel->setStyleSheet(
+        problem ? QStringLiteral("color: %1; font-weight: 600;")
+                      .arg(Theme::errorTextColor(palette()).name())
+                : QString());
+    // 名称校验失败时把焦点带回名称框，并在框上直接给出原因；只改底部状态行
+    // 容易被用户当成装饰文字（#232）。
+    if (m_nameEdit != nullptr && text.contains(QCoreApplication::translate(
+                                     "PresetManagePage", "预设名称"))) {
+        m_nameEdit->setFocus(Qt::OtherFocusReason);
+        m_nameEdit->setToolTip(text);
+    } else if (m_nameEdit != nullptr) {
+        m_nameEdit->setToolTip(QString());
+    }
 }
 
 void PresetManagePage::clearPlan() {
@@ -1703,3 +1713,6 @@ QString PresetManagePage::comboInstanceId(const QComboBox *combo) {
     }
     return combo->currentData().toString();
 }
+
+
+

@@ -36,6 +36,10 @@ public:
     void setLoaderOptions(const QList<QPair<QString, QString>> &loaders, // (key, 展示名)
                           const QStringList &loaderVersions);
 
+    /// 加载器版本列表取回来之后只更新目标加载器版本框；纯原版时隐藏。
+    /// 不发信号，选中项由调用方随后 `setState()` 同步。
+    void setLoaderVersions(const QStringList &versions, const QString &selected = {});
+
     /// 把状态画上去。不会发信号（避免"画状态"被当成用户动作）。
     void setState(const UpgradePageState::State &state);
     const UpgradePageState::State &state() const { return m_state; }

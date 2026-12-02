@@ -230,8 +230,15 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
     connect(m_targetVersion, &QComboBox::currentTextChanged, this,
             &InstanceUpgradePage::targetVersionChanged);
     connect(m_targetLoader, &QComboBox::currentIndexChanged, this, [this](int) {
-        emit targetLoaderChanged(m_targetLoader->currentData().toString(),
-                                 m_targetLoaderVersion->currentText());
+        // 换加载器时清掉上一类的版本号，避免 Fabric 的版本被当成 Forge 的目标。
+        {
+            const QSignalBlocker blocker(m_targetLoaderVersion);
+            m_targetLoaderVersion->clear();
+            const bool needsLoader = !m_targetLoader->currentData().toString().isEmpty();
+            m_targetLoaderVersion->setVisible(needsLoader);
+            m_targetLoaderVersion->setEnabled(needsLoader);
+        }
+        emit targetLoaderChanged(m_targetLoader->currentData().toString(), {});
     });
     connect(m_targetLoaderVersion, &QComboBox::currentTextChanged, this, [this](const QString &version) {
         emit targetLoaderChanged(m_targetLoader->currentData().toString(), version);
@@ -278,6 +285,18 @@ void InstanceUpgradePage::setLoaderOptions(const QList<QPair<QString, QString>> 
     }
 }
 
+void InstanceUpgradePage::setLoaderVersions(const QStringList &versions, const QString &selected) {
+    const QSignalBlocker blocker(m_targetLoaderVersion);
+    m_targetLoaderVersion->clear();
+    m_targetLoaderVersion->addItems(versions);
+    if (!selected.isEmpty()) {
+        const int index = m_targetLoaderVersion->findText(selected);
+        if (index >= 0) m_targetLoaderVersion->setCurrentIndex(index);
+    }
+    const bool needsLoader = !m_targetLoader->currentData().toString().isEmpty();
+    m_targetLoaderVersion->setVisible(needsLoader);
+    m_targetLoaderVersion->setEnabled(needsLoader);
+}
 void InstanceUpgradePage::setState(const UpgradePageState::State &state) {
     m_state = state;
     {
@@ -304,6 +323,9 @@ void InstanceUpgradePage::setState(const UpgradePageState::State &state) {
         }
         const int loaderIndex = m_targetLoader->findData(state.target.loaderKey);
         if (loaderIndex >= 0) m_targetLoader->setCurrentIndex(loaderIndex);
+        const bool needsLoader = !state.target.loaderKey.isEmpty();
+        m_targetLoaderVersion->setVisible(needsLoader);
+        m_targetLoaderVersion->setEnabled(needsLoader);
         if (!state.target.loaderVersion.isEmpty()) {
             const int versionIndex = m_targetLoaderVersion->findText(state.target.loaderVersion);
             if (versionIndex >= 0) m_targetLoaderVersion->setCurrentIndex(versionIndex);
@@ -453,6 +475,7 @@ void InstanceUpgradePage::rebuildSummary() {
                        : UpgradePageState::blockerText(blocker));
     m_preview->setEnabled(blocker == UpgradePageState::Blocker::None);
 }
+
 
 
 

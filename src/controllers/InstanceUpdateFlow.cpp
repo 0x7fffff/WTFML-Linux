@@ -691,9 +691,10 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         if (auto *old = dialog->findChild<QPushButton *>("instanceUpgradePrepareTarget")) old->hide();
         refreshEnabled();
     };
-    const auto requestLoaders = [owner, state, game, loader, loaderVersion, evaluate] {
+    const auto requestLoaders = [owner, state, game, loader, loaderVersion, evaluate, upgradePage] {
         if (state->preparing || state->executing) return;
         const QSignalBlocker block(loaderVersion); loaderVersion->clear();
+        upgradePage->setLoaderVersions({});
         // 下拉框里不再放一项「正在获取」：框空着，上面画一行加载态（LoadingState，矮宿主画成一行）。
         LoadingState::finish(loaderVersion);
         if (loader->currentData().toString().isEmpty()) loaderVersion->addItem(QObject::tr("无需加载器"), QString());
@@ -704,12 +705,13 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         evaluate();
     };
     QObject::connect(owner->m_versionManager, &VersionManager::loaderVersionsFetched, dialog,
-        [state, game, loader, loaderVersion, evaluate, requestLoaders](const QString &version, VersionManager::LoaderKind kind, bool ok,
+        [state, game, loader, loaderVersion, evaluate, requestLoaders, upgradePage](const QString &version, VersionManager::LoaderKind kind, bool ok,
             const LoaderMeta::LoaderVersionList &entries, const QString &problem) {
             if (state->preparing || state->executing) return;
             if (version != game->currentData().toString() || loader->currentData().toString().isEmpty()
                 || kind != loaderKind(loader->currentData().toString())) return;
             const QSignalBlocker block(loaderVersion); loaderVersion->clear();
+            upgradePage->setLoaderVersions({});
             loaderVersion->setToolTip(problem);
             if (!ok) {
                 // 没取到：框上一行「列表没取到 · 重试」，重试 = 按现在的游戏版本与加载器再问一次。
@@ -724,6 +726,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
                 loaderVersion->addItem(entry.version + (entry.stable ? QString() : QObject::tr("（测试版）")), entry.version);
                 if (recommended < 0 && entry.stable) recommended = loaderVersion->count() - 1;
             }
+            QStringList pageVersions;
+            for (const auto &entry : entries) pageVersions.append(entry.version);
+            upgradePage->setLoaderVersions(pageVersions, upgradePage->state().target.loaderVersion);
             if (recommended > 0) loaderVersion->setCurrentIndex(recommended);
             evaluate();
         });
@@ -1379,6 +1384,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     });
     populate();
 }
+
 
 
 

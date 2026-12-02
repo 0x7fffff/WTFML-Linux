@@ -287,10 +287,11 @@ int UiInstallLayoutCheck(QApplication &app) {
             auto *nav = details.findChild<QTreeWidget *>("presetDetailNav");
             auto *header = details.findChild<QWidget *>("presetDetailHeader");
             auto *action = details.findChild<QPushButton *>(PresetManagePage::applyButtonName());
+            auto *applyTarget = details.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
             auto *title = details.findChild<QLabel *>("presetDetailTitle");
             expect(catalogHeader && catalogHeader->isHidden() && catalogModes && catalogModes->isHidden(),
                    "preset details replace the catalog heading and mode switches");
-            expect(header && action && header->isAncestorOf(action) && title && title->text() == preset.name &&
+            expect(header && action && applyTarget && action->parentWidget() == applyTarget->parentWidget() && title && title->text() == preset.name &&
                        nav && nav->width() == InstanceSettingsDialog::fittedNavigationTreeWidth(nav),
                    "preset details put the preset name and apply action above an instance-width sidebar");
             auto *overviewTab = nav ? nav->topLevelItem(0) : nullptr;
@@ -777,4 +778,5 @@ int UiInstallLayoutCheck(QApplication &app) {
     
  return 0;
 }
+
 

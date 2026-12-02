@@ -500,42 +500,49 @@ Select "Sign out" to try again.</translation>
         </message>
     </context>
     <context>
+        <name>AgentAutoSafe</name>
+        <message>
+            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
+            <translation type="unfinished">Setting key can alter code execution; blocked by Auto-safe: %1</translation>
+        </message>
+        <message>
+            <source>世界/存档不在事务授权范围</source>
+            <translation type="unfinished">World/save paths aren't covered by transaction authorization</translation>
+        </message>
+        <message>
+            <source>路径里带 .. 不在授权范围</source>
+            <translation type="unfinished">Paths containing .. aren't covered by authorization</translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished">Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>写入必须落在本事务的工作区里</source>
+            <translation type="unfinished">Writes must stay within this transaction's workspace</translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished">Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
+            <translation type="unfinished">Mod changes must land in this transaction's workspace</translation>
+        </message>
+        <message>
+            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
+            <translation type="unfinished">Action isn't covered by Auto-safe (modifies original instance or shared libraries)</translation>
+        </message>
+        <message>
+            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
+            <translation type="unfinished">Tool %1 isn't authorized for Auto-safe</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentAutoSafe::Authorizer</name>
         <message>
             <source>Auto-safe 没有开启</source>
             <translation>Auto-safe isn't enabled</translation>
-        </message>
-        <message>
-            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation>Setting key can alter code execution; blocked by Auto-safe: %1</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation>Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation>Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
-            <translation>Mod changes must land in this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>世界/存档不在事务授权范围</source>
-            <translation>World/save paths aren't covered by transaction authorization</translation>
-        </message>
-        <message>
-            <source>路径里带 .. 不在授权范围</source>
-            <translation>Paths containing .. aren't covered by authorization</translation>
-        </message>
-        <message>
-            <source>写入必须落在本事务的工作区里</source>
-            <translation>Writes must stay within this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
-            <translation>Action isn't covered by Auto-safe (modifies original instance or shared libraries)</translation>
         </message>
         <message>
             <source>工具 %1 不在 Auto-safe 的授权类型里</source>
@@ -1195,10 +1202,6 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>未知工具：%1。</source>
             <translation>Unknown tool: %1.</translation>
-        </message>
-        <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
-            <translation>Current mode (%1) doesn't allow calling %2.</translation>
         </message>
         <message>
             <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
@@ -3081,6 +3084,10 @@ Location: %4
             <translation>Mod repair writes only to a transaction workspace: call repair.begin first, then pass workspaceId.</translation>
         </message>
         <message>
+            <source>模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
             <translation>Repair mod: %1%2 → transaction workspace %3</translation>
         </message>
@@ -3183,6 +3190,10 @@ Location: %4
         <message>
             <source>只从官方源重下</source>
             <translation>Downloads from official sources only</translation>
+        </message>
+        <message>
+            <source>不提供本会话放行，每次均需重新确认。</source>
+            <translation type="unfinished">Not remembered for this chat; confirmation required every time.</translation>
         </message>
         <message>
             <source>文件不存在或读不动</source>
@@ -4089,6 +4100,10 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>创建修复事务</source>
             <translation>Create repair transaction</translation>
+        </message>
+        <message>
+            <source>不提供本会话放行，每次均需重新确认。</source>
+            <translation type="unfinished">Not remembered for this chat; confirmation required every time.</translation>
         </message>
         <message>
             <source>自动回滚没有开始：%1</source>
@@ -5310,6 +5325,10 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>已失败</source>
             <translation>Failed</translation>
+        </message>
+        <message>
+            <source>当前模式仅限只读，不能提交修复计划。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -24733,10 +24752,6 @@ Not captured: %1</translation>
         <message>
             <source>下移</source>
             <translation>Move down</translation>
-        </message>
-        <message>
-            <source>选择要收集的项</source>
-            <translation>Select items to capture</translation>
         </message>
         <message>
             <source>游戏设置</source>
