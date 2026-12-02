@@ -6,6 +6,7 @@
 #include "NewServerPage.hpp"
 #include "ServerSettingsPage.hpp"
 #include "MemorySlider.hpp"
+#include "WorldSettingsPage.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -13,6 +14,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStyleOptionViewItem>
 #include "PresetInstallPicker.hpp"
 #include "LoadingState.hpp"
@@ -805,6 +807,25 @@ int UiInstallLayoutCheck(QApplication &app) {
                        "server memory settings preserve existing values above the local cap");
                 page.setEditable(false, {});
                 expect(!slider->isEnabled() && !input->isEnabled(), "running server disables both memory controls");
+            }
+        }
+        {
+            ServerSettingsPage page;
+            page.setSection(ServerSettingsPage::Section::Backups);
+            auto *stack = page.findChild<QStackedWidget *>(QStringLiteral("serverWorldPanels"));
+            auto *edit = page.findChild<QPushButton *>(QStringLiteral("serverWorldEditTab"));
+            auto *backup = page.findChild<QPushButton *>(QStringLiteral("serverWorldBackupTab"));
+            auto *world = page.findChild<WorldSettingsPage *>();
+            expect(stack && edit && backup && world && edit->isChecked() && stack->currentWidget() == world,
+                   "server world settings open on the themed edit segment");
+            if (stack && edit && backup && world) {
+                backup->click();
+                expect(backup->isChecked() && !edit->isChecked() && stack->currentIndex() == 1,
+                       "server world backup segment switches the panel and selection");
+                edit->click();
+                emit world->restoreBackupRequested();
+                expect(backup->isChecked() && stack->currentIndex() == 1,
+                       "restore opens the backup panel and updates the segment");
             }
         }
         return failures == 0 ? 0 : 1;

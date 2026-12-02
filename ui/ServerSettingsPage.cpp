@@ -24,7 +24,6 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextCursor>
-#include <QTabWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -437,16 +436,34 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         });
         connect(m_activateWorld, &QPushButton::clicked, this, &ServerSettingsPage::activateWorldRequested);
         Theme::addScrollGutterAligned(layout, tools);
-        auto *tabs = new QTabWidget;
+        auto *segments = new QWidget;
+        auto *segmentLayout = new QHBoxLayout(segments);
+        segmentLayout->setContentsMargins(3, 3, 3, 3);
+        segmentLayout->setSpacing(2);
+        auto *editTab = new QPushButton(tr("编辑存档"), segments);
+        auto *backupTab = new QPushButton(tr("备份"), segments);
+        editTab->setObjectName(QStringLiteral("serverWorldEditTab"));
+        backupTab->setObjectName(QStringLiteral("serverWorldBackupTab"));
+        segmentLayout->addWidget(editTab);
+        segmentLayout->addWidget(backupTab);
+        Theme::markSegmented(segments, {editTab, backupTab});
+        editTab->setChecked(true);
+        layout->addWidget(segments, 0, Qt::AlignLeft);
+        auto *tabs = new QStackedWidget;
+        tabs->setObjectName(QStringLiteral("serverWorldPanels"));
         m_worldEditor = new WorldSettingsPage;
         m_worldEditor->renameButton()->hide();
         m_worldEditor->deleteButton()->hide();
-        tabs->addTab(m_worldEditor, tr("编辑存档"));
+        tabs->addWidget(m_worldEditor);
         auto *backupPage = new QWidget;
         auto *backupLayout = new QVBoxLayout(backupPage);
         backupLayout->setContentsMargins(0, 8, 0, 0);
-        tabs->addTab(backupPage, tr("备份"));
-        tabs->setDocumentMode(true);
+        tabs->addWidget(backupPage);
+        connect(editTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(0); });
+        connect(backupTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(1); });
+        connect(tabs, &QStackedWidget::currentChanged, segments, [editTab, backupTab](int index) {
+            (index == 0 ? editTab : backupTab)->setChecked(true);
+        });
         layout->addWidget(tabs, 1);
         connect(m_worldEditor, &WorldSettingsPage::fullBackupRequested, this, &ServerSettingsPage::backupNowRequested);
         connect(m_worldEditor, &WorldSettingsPage::openBackupFolderRequested, this,
