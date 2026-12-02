@@ -293,7 +293,14 @@ int UiInstallLayoutCheck(QApplication &app) {
                    "preset details replace the catalog heading and mode switches");
             expect(header && action && applyTarget && action->parentWidget() == applyTarget->parentWidget() && title && title->text() == preset.name &&
                        nav && nav->width() == InstanceSettingsDialog::fittedNavigationTreeWidth(nav),
-                   "preset details put the preset name and apply action above an instance-width sidebar");
+                   "preset details show the preset identity and place Apply beside its target selector");
+            auto *status = details.findChild<QLabel *>(PresetManagePage::statusLabelName());
+            details.showError(QStringLiteral("The preset folder is not writable."));
+            expect(status && !status->isHidden() && status->styleSheet().contains(QStringLiteral("font-weight: 600")),
+                   "preset errors receive an emphasized status");
+            details.showStatus({});
+            expect(status && status->isHidden() && status->styleSheet().isEmpty(),
+                   "clearing preset status resets the error emphasis");
             auto *overviewTab = nav ? nav->topLevelItem(0) : nullptr;
             auto *gameGroup = nav ? nav->topLevelItem(1) : nullptr;
             auto *resourceGroup = nav ? nav->topLevelItem(2) : nullptr;

@@ -1417,10 +1417,14 @@ void PresetManagePage::showStatus(const QString &text) {
     m_statusLabel->setVisible(!text.isEmpty());
 }
 
-void PresetManagePage::showNameError(const QString &text) {
+void PresetManagePage::showError(const QString &text) {
     showStatus(text);
     m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
                                      .arg(Theme::errorTextColor(palette()).name()));
+}
+
+void PresetManagePage::showNameError(const QString &text) {
+    showError(text);
     m_nameEdit->setFocus(Qt::OtherFocusReason);
 }
 

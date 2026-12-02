@@ -135,10 +135,6 @@ int UiUpgradePageChecks(QApplication &app) {
     bool apiTag = false;
     for (QLabel *label : page.findChildren<QLabel *>())
         apiTag |= label->text() == QStringLiteral("Fabric API");
-    check(api != nullptr && loaderVersionBox != nullptr && api->parentWidget() == loaderVersionBox->parentWidget()
-              && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
-              && api->accessibleName() == QStringLiteral("Fabric API"),
-          "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
     if (api != nullptr) {
         int chosen = -2;
         int chosenCount = 0;
@@ -149,7 +145,21 @@ int UiUpgradePageChecks(QApplication &app) {
         const QStringList labels{
             QStringLiteral("0.120.0-beta.1 ") + MainWindowUI::loaderVersionBetaSubText(),
             QStringLiteral("0.119.4"), QStringLiteral("0.119.3")};
+        stale.target.loaderKey = QStringLiteral("fabric");
+        stale.target.loaderVersion = QStringLiteral("0.16.0");
+        page.setState(stale);
+        page.setLoaderVersions({{stale.target.loaderVersion, stale.target.loaderVersion}},
+                               stale.target.loaderVersion);
         page.setFabricApiChoices(true, labels, 1, QString());
+        page.resize(1024, 680);
+        page.show();
+        QApplication::processEvents();
+        // 加载状态用包装行承载。按实际左边缘检查布局。
+        check(loaderVersionBox != nullptr && loaderVersionBox->isVisibleTo(&page)
+                  && api->mapTo(&page, QPoint()).x() == loaderVersionBox->mapTo(&page, QPoint()).x()
+                  && !apiTag && api->toolTip() == QStringLiteral("Fabric API")
+                  && api->accessibleName() == QStringLiteral("Fabric API"),
+              "★ UG12 和上面几颗下拉同一列、不带标签，悬停 / 读屏说明这是 Fabric API");
         check(api->isVisibleTo(&page) && api->isEnabled() && api->count() == 4 && api->currentIndex() == 1
                   && api->itemText(0) == QStringLiteral("Fabric API 0.120.0-beta.1 ")
                                              + MainWindowUI::loaderVersionBetaSubText()

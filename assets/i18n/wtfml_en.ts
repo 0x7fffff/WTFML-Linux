@@ -3097,7 +3097,7 @@ Location: %4
         </message>
         <message>
             <source>模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
-            <translation type="unfinished"></translation>
+            <translation>Mod repair and bisection write to a transaction workspace. Call repair.begin first, then supply the workspaceId.</translation>
         </message>
         <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
@@ -5352,7 +5352,7 @@ Start a separate chat for each separate question.</translation>
         </message>
         <message>
             <source>当前模式仅限只读，不能提交修复计划。</source>
-            <translation type="unfinished"></translation>
+            <translation>This mode is read-only. Switch modes to submit a repair plan.</translation>
         </message>
     </context>
     <context>

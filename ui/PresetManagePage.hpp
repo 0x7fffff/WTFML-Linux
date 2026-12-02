@@ -200,6 +200,7 @@ public:
     void showApplyResult(const ApplyView &result);
     /// 底下那行状态（提取结果、保存成功之类）。
     void showStatus(const QString &text);
+    void showError(const QString &text);
     void showNameError(const QString &text);
     /// 清掉计划（换了预设 / 实例 / 段表之后调用）。
     void clearPlan();

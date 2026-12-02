@@ -745,7 +745,7 @@ void PresetController::createPreset(const QString &categoryKey) {
         Presets::create(presetsRoot(), newPresetName(), QString(), category);
     if (created.id.isEmpty()) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("预设目录不可写，无法创建预设。"));
+            m_page->showError(tr("预设目录不可写，无法创建预设。"));
         }
         return;
     }
@@ -800,7 +800,7 @@ void PresetController::saveDetails(const QString &id, const QString &name,
     manifest.updatedAt = QDateTime::currentDateTime();
     if (!Presets::saveManifest(root, manifest)) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("保存失败：无法写入预设文件。"));
+            m_page->showError(tr("保存失败：无法写入预设文件。"));
         }
         return;
     }
@@ -962,7 +962,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
                                        &unidentified);
         if (!problem.isEmpty()) {
             if (m_page != nullptr) {
-                m_page->showStatus(tr("提取失败：%1").arg(problem));
+                m_page->showError(tr("提取失败：%1").arg(problem));
             }
             return;
         }
@@ -977,7 +977,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
         manifest.updatedAt = QDateTime::currentDateTime();
         if (!Presets::saveManifest(root, manifest)) {
             if (m_page != nullptr) {
-                m_page->showStatus(tr("内容已提取，但无法保存预设。"));
+                m_page->showError(tr("内容已提取，但无法保存预设。"));
             }
             return;
         }
@@ -1016,7 +1016,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
     const Presets::CaptureReport report = Presets::captureFromInstance(request);
     if (!report.ok) {
         if (m_page != nullptr) {
-            m_page->showStatus(report.problem.isEmpty()
+            m_page->showError(report.problem.isEmpty()
                                    ? tr("未收到任何内容。")
                                    : tr("提取失败：%1").arg(report.problem));
         }
@@ -1028,7 +1028,7 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
     manifest.updatedAt = QDateTime::currentDateTime();
     if (!Presets::saveManifest(root, manifest)) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("内容已提取，但无法保存预设。"));
+            m_page->showError(tr("内容已提取，但无法保存预设。"));
         }
         return;
     }
@@ -1071,7 +1071,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
     Presets::PresetManifest created = Presets::create(root, wanted, QString(), category);
     if (created.id.isEmpty()) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("预设目录不可写，无法创建预设。"));
+            m_page->showError(tr("预设目录不可写，无法创建预设。"));
         }
         return;
     }
@@ -1091,7 +1091,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
         if (!problem.isEmpty()) {
             Presets::remove(root, created.id);
             if (m_page != nullptr) {
-                m_page->showStatus(tr("提取失败：%1").arg(problem));
+                m_page->showError(tr("提取失败：%1").arg(problem));
             }
             return;
         }
@@ -1109,7 +1109,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
         if (!Presets::saveManifest(root, created)) {
             Presets::remove(root, created.id);
             if (m_page != nullptr) {
-                m_page->showStatus(tr("预设目录不可写，未创建新预设。"));
+                m_page->showError(tr("预设目录不可写，未创建新预设。"));
             }
             return;
         }
@@ -1148,7 +1148,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
         // 什么都没收到 ⇒ 这一份空壳留着只会碍眼，撤掉（`create()` 那一步刚建的目录）。
         Presets::remove(root, created.id);
         if (m_page != nullptr) {
-            m_page->showStatus(report.problem.isEmpty()
+            m_page->showError(report.problem.isEmpty()
                                    ? tr("未收到任何内容，未创建新预设。")
                                    : tr("提取失败：%1").arg(report.problem));
         }
@@ -1161,7 +1161,7 @@ void PresetController::captureAsNew(const QString &instanceId, const QString &na
     if (!Presets::saveManifest(root, created)) {
         Presets::remove(root, created.id);
         if (m_page != nullptr) {
-            m_page->showStatus(tr("预设目录不可写，未创建新预设。"));
+            m_page->showError(tr("预设目录不可写，未创建新预设。"));
         }
         return;
     }
