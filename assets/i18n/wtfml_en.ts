@@ -25018,19 +25018,19 @@ Not captured: %1</translation>
         </message>
         <message>
             <source>正在处理，暂时不能应用。</source>
-                <translation>Working. You cannot apply yet.</translation>
+            <translation>Working. You cannot apply yet.</translation>
         </message>
         <message>
             <source>请选择一个预设。</source>
-                <translation>Select a preset.</translation>
+            <translation>Select a preset.</translation>
         </message>
         <message>
             <source>请先预览计划，并确认没有阻塞项。</source>
-                <translation>Preview the plan first and clear any blocking items.</translation>
+            <translation>Preview the plan first and clear any blocking items.</translation>
         </message>
         <message>
             <source>当前预设不可应用。</source>
-                <translation>This preset cannot be applied.</translation>
+            <translation>This preset cannot be applied.</translation>
         </message>
         <message>
             <source>再次选择以确认删除</source>

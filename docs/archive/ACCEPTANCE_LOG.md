@@ -382,5 +382,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#224/#226 审查修正：未执行调用的收尾提示恢复书面语；Fabric 依赖冲突规则只认冲突专属句（不再抢缺前置），加载器版本规则补 Fabric 0.15+ 文案；用例日志换成加载器、JVM 与启动器的真实文案，新增 Fabric 缺前置用例，共 21 份｜`core-agent` 2478/2478，`check-i18n`、`check-agent-release` 通过
 2026-12-02｜#208 R18 崩溃急救提示词 v11：结论字段（rootCause/status/evidenceIds）写进 `workflow.finish` / `workflow.reportBlocked` 参数，最终答复为自然语言总结；模型自报状态只采纳更保守的值，引用的证据编号按会话全部已知证据拆成认得 / 认不出两组，受阻时走 reportBlocked + needs_user｜`core-agent` 2496/2496、`check-agent-release`、`check-i18n` 通过｜真实模型基线尚未用 v11 复跑。
 2026-12-02｜#259 启动流程 24 处 `m_owner->tr()`：17 处改为所属类的静态 `tr()`，`InstanceEditorController` 的 7 处纯格式串去掉 `tr()`；`check-i18n` 增加指针形式 `tr()` 检查，补 17 条英文译文｜`check-i18n` 通过、静态产品构建通过｜启动与连接提示重新提取，英文界面不再显示中文。
-
 2026-12-02｜#251 版本升级页把来源实例已知加载器版本放进下拉，列表未到不再显示空白框；#242 预设应用按钮置灰时给出原因提示｜`ui_check` 通过、静态产品构建通过、`check-i18n` PASS｜加载器版本列表仍由升级流程后续补全。
