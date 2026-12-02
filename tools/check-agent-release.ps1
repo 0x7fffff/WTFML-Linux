@@ -280,6 +280,9 @@ $gateChecks = @(
     @{ File = 'src/agent/AgentWebTools.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '联网工具统一决策接入' },
     @{ File = 'src/agent/AgentPlayToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '启动游戏统一决策接入' },
     @{ File = 'src/agent/AgentWorkflowEngine.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '工作流工具统一决策接入' },
+    @{ File = 'src/agent/AgentCommandTools.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '诊断命令统一决策接入' },
+    @{ File = 'src/agent/AgentMcpToolEngine.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = 'MCP 工具统一决策接入' },
+    @{ File = 'src/agent/AgentLauncherToolsQueries.cpp'; Pattern = 'AgentApprovalPolicy::decide'; What = '启动器查询统一决策接入' },
     @{ File = 'src/agent/McpTrustStore.cpp';       Pattern = 'Gate::NeedsConfirmation';      What = 'MCP 首次启动/重连确认闸' },
     @{ File = 'src/agent/McpManager.cpp';          Pattern = 'checkStart';                   What = 'MCP 启动前复核确认' },
     @{ File = 'src/agent/AgentWebPolicy.cpp';      Pattern = 'allAddressesAllowed';          What = '联网全地址校验' }

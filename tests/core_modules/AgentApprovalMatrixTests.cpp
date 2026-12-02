@@ -5,10 +5,22 @@
 
 #include "Support.hpp"
 
-#include "agent/AgentApprovalPolicy.hpp"
-#include "agent/AgentSkill.hpp"
+#include "AgentLauncherTestHost.hpp"
 
+#include "agent/AgentApprovalPolicy.hpp"
+#include "agent/AgentAutoSafe.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentFileToolEngine.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentSkill.hpp"
+#include "agent/AgentWorkflow.hpp"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonObject>
 #include <QStringList>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -60,12 +72,12 @@ Context planContext(const QString &tool, bool approved = true, bool inStep = tru
     return context;
 }
 
-Context autoSafeContext() {
+Context autoSafeContext(bool checkPreconditions = false) {
     Context context = planContext(QString(), false, false);
     context.workflowActive = false;
     context.autoSafeEnabled = true;
     context.autoSafeWorkspaceId = QStringLiteral("ws-1");
-    context.checkPreconditions = false;
+    context.checkPreconditions = checkPreconditions;
     return context;
 }
 
@@ -99,7 +111,9 @@ void runAgentApprovalMatrixTests() {
     const QStringList localReads{
         QStringLiteral("fs.list"), QStringLiteral("fs.read"), QStringLiteral("artifact.read"),
         QStringLiteral("instance.list"), QStringLiteral("instance.context"),
-        QStringLiteral("diagnostics.startup"), QStringLiteral("logs.tail"),
+        QStringLiteral("diagnostics.startup"), QStringLiteral("diagnostics.crash"),
+        QStringLiteral("diagnostics.crashSnapshot"), QStringLiteral("logs.tail"),
+        QStringLiteral("logs.search"), QStringLiteral("logs.readRange"),
         QStringLiteral("crash.list"), QStringLiteral("crash.readFull"),
         QStringLiteral("instance.integrity"), QStringLiteral("mods.list"),
         QStringLiteral("mods.dependencyGraph"), QStringLiteral("mods.listIssues"),
@@ -459,5 +473,201 @@ void runAgentApprovalMatrixTests() {
                     failed);
         expectAllow("审批矩阵：失败后仍可提交报告", callFor(QStringLiteral("workflow.finish")),
                     failed);
+    }
+
+    // ---------------------------------------------------------------- 事务前置 × Auto-safe
+    {
+        Context context = autoSafeContext(true);
+        expectBlock("审批矩阵：Auto-safe 无事务拒绝模组二分",
+                    callFor(QStringLiteral("mods.bisect")), context, BlockKind::Precondition);
+        expectBlock("审批矩阵：Auto-safe 无事务拒绝模组修复",
+                    callFor(QStringLiteral("mods.installFix"), installFixArgs), context,
+                    BlockKind::Precondition);
+        expectAllow("审批矩阵：Auto-safe 普通设置写带前置也自动",
+                    callFor(QStringLiteral("settings.set"), settingsArgs), context);
+        context.hasActiveTransaction = true;
+        expectBlock("审批矩阵：Auto-safe 事务内直写设置拒绝",
+                    callFor(QStringLiteral("settings.set"), settingsArgs), context,
+                    BlockKind::Precondition);
+        expectAllow("审批矩阵：Auto-safe 事务内模组修复自动",
+                    callFor(QStringLiteral("mods.installFix"), installFixArgs), context);
+        expectBlock("审批矩阵：Auto-safe 异工作区模组修复拒绝",
+                    callFor(QStringLiteral("mods.installFix"),
+                            {{QStringLiteral("projectId"), QStringLiteral("proj-1")},
+                             {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}}),
+                    context, BlockKind::AutoSafeDeny);
+    }
+    {
+        Context context = autoSafeContext();
+        context.autoSafeWorkspaceId.clear();
+        expectBlock("审批矩阵：Auto-safe 缺事务工作区拒绝写",
+                    callFor(QStringLiteral("fs.write"), writeArgs), context,
+                    BlockKind::AutoSafeDeny);
+    }
+    expectBlock("审批矩阵：Auto-safe 拒绝写存档",
+                callFor(QStringLiteral("fs.write"),
+                        {{QStringLiteral("path"), QStringLiteral("saves/level.dat")},
+                         {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}),
+                autoSafeContext(), BlockKind::AutoSafeDeny);
+    expectBlock("审批矩阵：Auto-safe 拒绝带 .. 的写路径",
+                callFor(QStringLiteral("fs.write"),
+                        {{QStringLiteral("path"), QStringLiteral("config/../a.toml")},
+                         {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}),
+                autoSafeContext(), BlockKind::AutoSafeDeny);
+    expectBlock("审批矩阵：Auto-safe 拒绝加载器挂载",
+                callFor(QStringLiteral("loader.attach")), autoSafeContext(),
+                BlockKind::AutoSafeDeny);
+    expectBlock("审批矩阵：Auto-safe 拒绝加载器回滚",
+                callFor(QStringLiteral("loader.rollback")), autoSafeContext(),
+                BlockKind::AutoSafeDeny);
+
+    // 未注册工具先走白名单，白名单放行之后才按未知工具拒绝。
+    expectBlock("审批矩阵：未注册工具直调按未知拒绝", callFor(QStringLiteral("custom.tool")),
+                directContext(), BlockKind::Precondition);
+    expectBlock("审批矩阵：未注册工具被 general 白名单拒绝",
+                callFor(QStringLiteral("custom.tool")), generalContext(),
+                BlockKind::WorkflowGate);
+    expectBlock("审批矩阵：未注册工具被计划白名单拒绝",
+                callFor(QStringLiteral("custom.tool")),
+                planContext(QStringLiteral("settings.set")), BlockKind::WorkflowGate);
+    {
+        Context context = generalContext();
+        context.skill.allowedTools.append(QStringLiteral("custom.tool"));
+        expectBlock("审批矩阵：白名单里的未注册工具仍按未知拒绝",
+                    callFor(QStringLiteral("custom.tool")), context, BlockKind::Precondition);
+    }
+
+    // 已批准计划的步序与步数。
+    expectBlock("审批矩阵：已批准计划步序不符拒绝",
+                callFor(QStringLiteral("fs.write"), writeArgs),
+                planContext(QStringLiteral("fs.write"), true, false), BlockKind::WorkflowGate);
+    {
+        Context exhausted = planContext(QStringLiteral("fs.write"), true, false);
+        exhausted.planExhausted = true;
+        expectBlock("审批矩阵：已批准计划步数用尽拒绝",
+                    callFor(QStringLiteral("fs.write"), writeArgs), exhausted,
+                    BlockKind::WorkflowGate);
+        Context readOnly = planContext(QStringLiteral("fs.write"));
+        readOnly.skill = AgentSkillRegistry::find(QStringLiteral("inspection"));
+        expectBlock("审批矩阵：只读模式工作流拒绝写",
+                    callFor(QStringLiteral("fs.write"), writeArgs), readOnly,
+                    BlockKind::WorkflowGate);
+        Context failedStage = planContext(QStringLiteral("repair.finish"), true, false);
+        failedStage.workflowStage = AgentWorkflowStage::Failed;
+        expectAsk("审批矩阵：失败后提交事务仍逐次",
+                  callFor(QStringLiteral("repair.finish"),
+                          {{QStringLiteral("action"), QStringLiteral("commit")}}),
+                  failedStage);
+        expectAllow("审批矩阵：计划外回滚收尾豁免",
+                    callFor(QStringLiteral("repair.finish"),
+                            {{QStringLiteral("action"), QStringLiteral("rollback")}}),
+                    planContext(QStringLiteral("repair.finish"), false, false));
+    }
+
+    // 平台查询、联网、play 模式，以及 Auto-safe 覆盖不到的类型。
+    {
+        Context context = directContext();
+        context.modPlatformSessionApproved = true;
+        expectAllow("审批矩阵：平台模组校验消费平台批准",
+                    callFor(QStringLiteral("mods.verifyFiles"),
+                            {{QStringLiteral("platform"), true}}),
+                    context);
+    }
+    expectAsk("审批矩阵：resolveCompatibleSet 逐次",
+              callFor(QStringLiteral("mods.resolveCompatibleSet")), directContext());
+    expectBlock("审批矩阵：resolveCompatibleSet 不在任何模式白名单",
+                callFor(QStringLiteral("mods.resolveCompatibleSet")),
+                planContext(QStringLiteral("mods.resolveCompatibleSet")),
+                BlockKind::WorkflowGate);
+    expectAsk("审批矩阵：联网搜索逐次", callFor(QStringLiteral("web.search")),
+              directContext());
+    {
+        Context play = baseContext();
+        play.skill = AgentSkillRegistry::find(QStringLiteral("play"));
+        play.checkWorkflowGate = true;
+        expectBlock("审批矩阵：play 模式拒绝文件读取", callFor(QStringLiteral("fs.read")), play,
+                    BlockKind::WorkflowGate);
+        expectAllow("审批矩阵：play 模式启动已有实例自动",
+                    callFor(QStringLiteral("play.launch")), play);
+    }
+    {
+        // 这里只验 Auto-safe 不覆盖这两类，白名单闸不参与（否则先被技能闸拦）。
+        Context context = autoSafeContext();
+        context.checkWorkflowGate = false;
+        expectAsk("审批矩阵：Auto-safe 下诊断命令仍逐次",
+                  callFor(QStringLiteral("command.diagnose")), context);
+        expectAsk("审批矩阵：Auto-safe 下 MCP 仍逐次",
+                  callFor(QStringLiteral("mcp__demo__read")), context);
+    }
+
+    // ---------------------------------------------------------------- 真实子引擎冒烟
+    {
+        QTemporaryDir sandbox;
+        const QString root = sandbox.path() + QStringLiteral("/instance");
+        QDir().mkpath(root + QStringLiteral("/config"));
+        QFile configFile(root + QStringLiteral("/config/a.toml"));
+        check(configFile.open(QIODevice::WriteOnly), "审批矩阵：造一个配置文件");
+        configFile.write("maxMemory = 4096\n");
+        configFile.close();
+
+        AgentArtifactStore artifacts(sandbox.path() + QStringLiteral("/artifacts"));
+        AgentFileTools files(true);
+        AgentToolContext fileContext;
+        fileContext.sessionId = QStringLiteral("session-1");
+        fileContext.instanceId = QStringLiteral("inst-1");
+        fileContext.rootPath = root;
+        AgentFileToolEngine fileEngine(&files, &artifacts,
+                                       [fileContext](QString *) { return fileContext; });
+        fileEngine.setStrictEgress(true);
+        AgentCompositeToolEngine fileComposite;
+        fileComposite.addEngine(&fileEngine);
+
+        const AgentToolResult read = fileComposite.invoke(
+            callFor(QStringLiteral("fs.read"),
+                    {{QStringLiteral("path"), QStringLiteral("config/a.toml")}}));
+        check(read.status == AgentToolResult::Status::ApprovalRequired &&
+                  !read.approval.value(QStringLiteral("approvalId")).toString().isEmpty(),
+              "审批矩阵：严格外发下真实文件引擎读文件出确认卡", read.summary);
+        fileComposite.cancelPending();
+
+        // 计划外写：真实文件引擎在复合层的计划闸上就被拦，轮不到引擎自己。
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentCompositeToolEngine planComposite;
+        planComposite.addEngine(&fileEngine);
+        planComposite.setWorkflow(&workflow);
+        const AgentToolResult planOut = planComposite.invoke(
+            callFor(QStringLiteral("fs.write"),
+                    {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                     {QStringLiteral("content"), QStringLiteral("x")},
+                     {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        check(planOut.status == AgentToolResult::Status::Error &&
+                  planOut.data.value(QStringLiteral("blockedByWorkflow")).toBool(),
+              "审批矩阵：计划外写在真实文件引擎上被复合闸拦", planOut.summary);
+
+        // Auto-safe 开：真实启动器引擎对 java.path 硬拒绝，且没有真的改设置。
+        AgentLauncherTestHost host;
+        AgentToolContext launcherContext;
+        launcherContext.sessionId = QStringLiteral("session-1");
+        launcherContext.instanceId = QStringLiteral("inst-1");
+        AgentLauncherTools launcher(&host,
+                                    [launcherContext](QString *) { return launcherContext; });
+        AgentAutoSafe::Authorizer authorizer;
+        authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                          QDateTime::currentDateTimeUtc());
+        authorizer.bindTransaction(QStringLiteral("tx-1"), QStringLiteral("ws-1"));
+        AgentCompositeToolEngine autoSafeComposite;
+        autoSafeComposite.addEngine(&launcher);
+        autoSafeComposite.setAutoSafe(&authorizer);
+        autoSafeComposite.setAutoSafeContext(QStringLiteral("session-1"),
+                                             QStringLiteral("inst-1"));
+        const AgentToolResult denied = autoSafeComposite.invoke(
+            callFor(QStringLiteral("settings.set"),
+                    {{QStringLiteral("key"), QStringLiteral("java.path")},
+                     {QStringLiteral("value"), QStringLiteral("/opt/java/bin/java")}}));
+        check(denied.status == AgentToolResult::Status::Error &&
+                  denied.data.value(QStringLiteral("autoSafeDenied")).toBool() &&
+                  host.lastSettingKey.isEmpty(),
+              "审批矩阵：Auto-safe 下真实启动器引擎拒绝改 java.path", denied.summary);
     }
 }

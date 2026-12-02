@@ -48,16 +48,16 @@ int launchCountOf(const Agent::ToolCall &call) {
     return 0;
 }
 
-bool isWorkspaceBoundTool(const QString &name) {
-    return name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled") ||
-           name == QStringLiteral("mods.installFix");
-}
-
 QString translate(const char *text) {
     return QCoreApplication::translate("AgentApprovalPolicy", text);
 }
 
 }  // namespace
+
+bool isWorkspaceBoundTool(const QString &name) {
+    return name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled") ||
+           name == QStringLiteral("mods.installFix");
+}
 
 Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId) {
     // 六档按"它会动到哪一层盘"分，不是按风险等级分。风险等级只用来兜底。
@@ -152,6 +152,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     const QString name = AgentToolRegistry::internalName(call.name);
     const AgentToolSpec spec = AgentToolRegistry::find(name);
     AgentRisk risk = spec.risk;
+    // 不在注册表里的工具也要先走技能白名单：否则自定义工具会绕过计划/只读闸。
+    bool unregistered = false;
     if (spec.name.isEmpty()) {
         if (name.startsWith(QStringLiteral("mcp__"))) {
             risk = AgentRisk::ExternalMcp;
@@ -159,10 +161,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                    name == QStringLiteral("workflow.reportBlocked")) {
             risk = AgentRisk::ReadOnly;
         } else {
-            verdict.action = Action::Block;
-            verdict.blockKind = BlockKind::Precondition;
-            verdict.reason = translate("未知工具。");
-            return verdict;
+            unregistered = true;
         }
     }
 
@@ -232,6 +231,9 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         }
     }
 
+    // 1b. 不在注册表里的工具：白名单（上面那一关）放行之后才按未知工具拒绝。
+    if (unregistered) return block(BlockKind::Precondition, translate("未知工具。"));
+
     // 2. D11 的硬阻断由策略表达原因，检测仍留在文件/外发策略里。
     if (context.hasEgressDecision && context.egressDecision == AgentEgressPolicy::Decision::Block) {
         return block(BlockKind::Egress, context.egressReason);
@@ -269,6 +271,12 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                              QCoreApplication::translate("AgentModToolEngine", "事务活动期间不能改共享库/资源；先提交或回滚事务。"));
             }
         }
+        // 模组修复与二分只写事务工作区：没有活动事务时在这里拒绝，不能落到 Auto-safe。
+        if ((name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.bisect")) &&
+            !context.hasActiveTransaction) {
+            return block(BlockKind::Precondition,
+                         QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"));
+        }
     }
 
     // 4. 文件/状态已经是目标态：noop 不是一次写，不弹卡，也不受 Auto-safe 硬禁止影响。
@@ -288,7 +296,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             const QString key = argumentText(call, "key");
             if (key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm")) {
                 return block(BlockKind::AutoSafeDeny,
-                             QCoreApplication::translate("AgentAutoSafe", "这个设置键能改变游戏用哪段代码，Auto-safe 放行：%1").arg(key));
+                             QCoreApplication::translate("AgentAutoSafe", "这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1").arg(key));
             }
             verdict.autoSafeApplied = true;
             return allow();
@@ -345,12 +353,6 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     if (name == QStringLiteral("play.install")) return ask();
 
     // 7. 其余工具前置条件与现行特例。
-    if (context.checkPreconditions &&
-        (name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.bisect")) &&
-        !context.hasActiveTransaction) {
-        return block(BlockKind::Precondition,
-                     QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"));
-    }
     if (name == QStringLiteral("workflow.submitPlan") && !context.planSubmissionAllowed) {
         return block(BlockKind::Precondition, QCoreApplication::translate("AgentWorkflow", "当前模式仅限只读，不能提交修复计划。"));
     }

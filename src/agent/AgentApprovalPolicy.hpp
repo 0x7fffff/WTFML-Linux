@@ -50,6 +50,8 @@ struct TierInfo {
 
 /// 这个工具在这个调用上下文里属于哪一档。@p workspaceId 非空 = 落到事务工作区。
 Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId = QString());
+/// 写操作只能落在事务工作区里的工具（缺 workspaceId 要拒绝的那几个）。
+bool isWorkspaceBoundTool(const QString &toolName);
 /// @p strictEgress 打开时（D11 严格外发）会话放行一律不给。
 TierInfo infoFor(Tier tier, bool strictEgress = false);
 
@@ -90,7 +92,6 @@ struct Context {
 
     // 事务与 Auto-safe
     bool hasActiveTransaction = false;
-    QString activeTransactionWorkspaceId;
     bool autoSafeEnabled = false;
     QString autoSafeWorkspaceId;
 

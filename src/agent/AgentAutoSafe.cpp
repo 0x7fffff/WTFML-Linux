@@ -166,6 +166,8 @@ Decision Authorizer::authorize(const Agent::ToolCall &call, const QDateTime &now
     };
     if (!m_enabled) return require(tr("Auto-safe 没有开启"));
     const AgentToolSpec spec = AgentToolRegistry::find(call.name);
+    // 只读 repair.*（repair.diff / repair.status）不进 Auto-safe：与 applyAutoSafe()
+    // 只处理写/破坏/命令类工具一致。
     const bool eligible = spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
                           spec.risk == AgentRisk::Command;
     if (!eligible) {

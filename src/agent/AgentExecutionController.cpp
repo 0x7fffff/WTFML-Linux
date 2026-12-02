@@ -487,11 +487,14 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, context);
         if (verdict.action == AgentApprovalPolicy::Action::Block &&
             verdict.blockKind == AgentApprovalPolicy::BlockKind::Precondition) {
-            return fail(verdict.reason,
-                        QCoreApplication::translate("AgentExecutionController",
-                                                    "先 repair.begin 拿 workspaceId，"
-                                                    "再把每一步都带上它。"),
-                        false);
+            // 只有确实要落到事务工作区的写工具才提 workspaceId；其他前置阻断照原话回。
+            const QString hint =
+                AgentApprovalPolicy::isWorkspaceBoundTool(internal)
+                    ? QCoreApplication::translate("AgentExecutionController",
+                                                  "先 repair.begin 拿 workspaceId，"
+                                                  "再把每一步都带上它。")
+                    : QString();
+            return fail(verdict.reason, hint, false);
         }
     }
 
