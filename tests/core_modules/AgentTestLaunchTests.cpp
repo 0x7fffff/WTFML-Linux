@@ -171,6 +171,35 @@ void runAgentTestLaunchTests() {
     check(deliveredResult.data.value(QStringLiteral("evidence")).toArray().size() == 1,
           "测试启动：日志引用生成证据");
 
+    // 启动跑过但没达到目标：超时归 timeout，其余归 verification_failed。
+    for (const bool timedOut : {false, true}) {
+        result = engine.invoke(call);
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "测试启动：失败复测仍要审批");
+        result = engine.resolveApproval(
+            result.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(result.status == AgentToolResult::Status::Pending,
+              "测试启动：失败复测进入等待");
+        AgentTestLaunchSummary failed;
+        failed.ok = false;
+        failed.launchId = QStringLiteral("launch-failed");
+        failed.problem = QStringLiteral("没有达到里程碑");
+        AgentTestLaunchRunResult failedRun;
+        failedRun.processStarted = true;
+        failedRun.timedOut = timedOut;
+        failedRun.startupPhase =
+            timedOut ? QStringLiteral("timed_out") : QStringLiteral("main_menu");
+        failed.runs.append(failedRun);
+        deliveredResult = {};
+        host.completion(failed);
+        const QString expected = timedOut ? QStringLiteral("timeout")
+                                          : QStringLiteral("verification_failed");
+        check(deliveredResult.status == AgentToolResult::Status::Error &&
+                  deliveredResult.data.value(QStringLiteral("errorCode")).toString() == expected,
+              QStringLiteral("测试启动：没达到目标时标 %1").arg(expected),
+              deliveredResult.data.value(QStringLiteral("errorCode")).toString());
+    }
+
     result = engine.invoke(call);
     check(result.status == AgentToolResult::Status::ApprovalRequired,
           "测试启动：第二次仍要审批");

@@ -393,6 +393,13 @@ AgentToolResult AgentTestLaunchToolEngine::resolveApproval(const QString &approv
             if (!summary.ok) {
                 out.error.kind = Agent::ErrorKind::ToolError;
                 out.error.message = out.summary;
+                // 启动跑过但没达到目标：超时归 `timeout`，其余归 `verification_failed`，
+                // 不落回 `unknown`。
+                const bool timedOut =
+                    !summary.runs.isEmpty() && summary.runs.constLast().timedOut;
+                out.data.insert(QStringLiteral("errorCode"),
+                                timedOut ? QStringLiteral("timeout")
+                                         : QStringLiteral("verification_failed"));
             }
             if (m_sink) m_sink(activeCall, out);
         },
