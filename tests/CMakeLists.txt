@@ -197,7 +197,12 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentDiagnosticProjection.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherHost.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsDiagnostics.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsQueries.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsLoader.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsWrites.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWorkflow.cpp
     ${REPO_ROOT}/src/controllers/AgentTaskLedger.cpp
     # 「装完就启动」：core-agent 里那四格用它。宿主实现（AgentPlayHostImpl）不进来 ——
@@ -239,7 +244,12 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModCompat.hpp
     ${REPO_ROOT}/src/agent/AgentModHost.hpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineScan.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineBisect.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineVersion.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentWebTransport.hpp

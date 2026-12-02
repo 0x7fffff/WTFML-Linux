@@ -2421,7 +2421,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>这一轮已结束，该调用没有执行。</source>
+            <source>本轮已结束，该调用未执行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -233,13 +233,12 @@
     },
     {
       "id": "FABRIC_DEPENDENCY_CONFLICT",
-      "priority": 79,
+      "priority": 77,
       "phase": "mod_initialization",
       "match": [
-        "Mod resolution failed",
-        "incompatible mod set",
-        "depends on any version of",
-        "requires any version of"
+        "is incompatible with",
+        "conflicts with",
+        "but only the wrong version is present"
       ],
       "requires": [],
       "suspects": [],
@@ -250,13 +249,14 @@
     },
     {
       "id": "LOADER_VERSION_TOO_OLD",
-      "priority": 76,
+      "priority": 79,
       "phase": "startup",
       "match": [
         "requires fabricloader",
         "requires loader version",
         "loader version is too old",
-        "loader version is not compatible"
+        "loader version is not compatible",
+        "or later of fabricloader"
       ],
       "requires": [],
       "suspects": [],
@@ -271,9 +271,8 @@
       "phase": "startup",
       "match": [
         "There was an error during installation",
-        "Failed to install loader",
-        "installer exited with code",
-        "installer failed"
+        "安装器退出码为",
+        "installer failed (exit code"
       ],
       "requires": [],
       "suspects": [],
@@ -287,10 +286,8 @@
       "priority": 68,
       "phase": "startup",
       "match": [
-        "modpack import interrupted",
-        "modpack installation incomplete",
-        "导入已中断",
-        "整合包安装尚未完成"
+        "整合包安装尚未完成",
+        "Modpack install incomplete"
       ],
       "requires": [],
       "suspects": [],
@@ -306,8 +303,8 @@
       "match": [
         "SHA1 verification failed",
         "SHA-1 verification failed",
-        "checksum mismatch",
-        "CRC32 mismatch"
+        "SHA-1 校验失败",
+        "SHA-1 mismatch"
       ],
       "requires": [],
       "suspects": [],
@@ -321,10 +318,9 @@
       "priority": 66,
       "phase": "startup",
       "match": [
-        "Duplicate library",
-        "multiple versions of the same library",
-        "shared library conflict",
-        "library conflict"
+        "export package",
+        "reads more than one module named",
+        "Two versions of module"
       ],
       "requires": [],
       "suspects": [],
@@ -338,9 +334,6 @@
       "priority": 65,
       "phase": "startup",
       "match": [
-        "Java runtime not found",
-        "No Java runtime",
-        "java.exe not found",
         "无法获取所需的 Java 运行时"
       ],
       "requires": [],
@@ -355,9 +348,6 @@
       "priority": 63,
       "phase": "startup",
       "match": [
-        "transaction rollback",
-        "transaction was rolled back",
-        "transaction interrupted",
         "事务已回滚"
       ],
       "requires": [],

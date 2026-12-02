@@ -5,6 +5,7 @@
 
 #include "ModDependencies.hpp"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <algorithm>
 #include "DependencyInspection.hpp"
 #include "FabricApi.hpp"
@@ -12,6 +13,34 @@
 namespace ModDependencies {
 
 namespace {
+QDateTime publishedAt(const QString &text) {
+    if (text.isEmpty()) return {};
+    QDateTime parsed = QDateTime::fromString(text, Qt::ISODateWithMs);
+    if (!parsed.isValid()) parsed = QDateTime::fromString(text, Qt::ISODate);
+    return parsed;
+}
+
+/// 接口给的顺序不一定是发布日期，而"最新"是按发布日期说的。稳定的降序排序：
+/// 时间读不出来的条目排在能读出来的后面，彼此保持原序。
+QList<ResourceCatalog::VersionEntry> newestFirst(
+    const QList<ResourceCatalog::VersionEntry> &versions) {
+    QList<ResourceCatalog::VersionEntry> out = versions;
+    std::stable_sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
+        const QDateTime leftTime = publishedAt(left.datePublished);
+        const QDateTime rightTime = publishedAt(right.datePublished);
+        if (leftTime.isValid() != rightTime.isValid()) return leftTime.isValid();
+        if (leftTime.isValid() && rightTime.isValid() && leftTime != rightTime) {
+            return leftTime > rightTime;
+        }
+        return false;
+    });
+    return out;
+}
+
+bool isRelease(const ResourceCatalog::VersionEntry &version) {
+    return version.versionType == QStringLiteral("release");
+}
+
 bool knownDependencyType(const QString &type) {
     return type == QStringLiteral("required") || type == QStringLiteral("optional") ||
            type == QStringLiteral("incompatible") || type == QStringLiteral("embedded");
@@ -339,10 +368,12 @@ QList<Lookup> missingRequiredDependencies(const ResourceCatalog::VersionEntry &v
         lookup.dependency = dependency;
         // 地址和钥匙都走 ResourceCatalog 那两个唯一出处（两个来源的参数名不一样，
         // 而且 CurseForge 那边加载器要的是**数字**，见 versionsUrl 里那段）。
+        const QString consumer = target.requestConsumer.isEmpty()
+            ? dependencyConsumerName() : target.requestConsumer;
         lookup.url = ResourceCatalog::versionsUrl(dependency.projectId, target.gameVersion,
                                                  target.loader, target.source, target.apiBase);
-        lookup.requestKey = versionsKeyFor(dependencyConsumerName(), dependency.projectId,
-                                           target.gameVersion, target.loader, target.source);
+        lookup.requestKey = versionsKeyFor(consumer, dependency.projectId, target.gameVersion,
+                                           target.loader, target.source);
         out.append(lookup);
     }
     return out;
@@ -421,6 +452,76 @@ bool resolveDependency(const ResourceCatalog::Dependency &dependency,
     return true;
 }
 
+QList<ResourceCatalog::VersionEntry> compatibleVersions(
+    const QList<ResourceCatalog::VersionEntry> &versions, const Target &target) {
+    const QString loader = ResourceCatalog::loaderRequestValue(target.loader, target.source);
+    QList<ResourceCatalog::VersionEntry> out = versions;
+    out.removeIf([&](const ResourceCatalog::VersionEntry &entry) {
+        if (!target.gameVersion.isEmpty() && !entry.gameVersions.isEmpty() &&
+            !entry.gameVersions.contains(target.gameVersion)) {
+            return true;
+        }
+        return !loader.isEmpty() && !entry.loaders.isEmpty() &&
+               std::none_of(entry.loaders.cbegin(), entry.loaders.cend(),
+                            [&](const QString &name) {
+                                return ResourceCatalog::loaderRequestValue(name, target.source) == loader;
+                            });
+    });
+    return out;
+}
+
+bool pickVersion(const QList<ResourceCatalog::VersionEntry> &versions,
+                 const QString &versionId, ResourceCatalog::VersionEntry *out, QString *why) {
+    const auto fail = [why](const QString &reason) {
+        if (why != nullptr) *why = reason;
+        return false;
+    };
+    if (versions.isEmpty()) {
+        return fail(QCoreApplication::translate(
+            "ModDependencies", "所选实例的游戏版本和加载器没有兼容的版本。"));
+    }
+
+    const ResourceCatalog::VersionEntry *picked = nullptr;
+    const QList<ResourceCatalog::VersionEntry> ordered = newestFirst(versions);
+    if (!versionId.isEmpty()) {
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
+            if (version.id == versionId) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) {
+            return fail(QCoreApplication::translate(
+                            "ModDependencies", "指定版本（%1）不在目标实例的兼容版本列表中。")
+                            .arg(versionId));
+        }
+    } else {
+        // 先取日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+        for (const ResourceCatalog::VersionEntry &version : ordered) {
+            if (isRelease(version)) {
+                picked = &version;
+                break;
+            }
+        }
+        if (picked == nullptr) picked = &ordered.first();
+    }
+
+    const ResourceCatalog::FileEntry *file = picked->primaryFile();
+    if (file == nullptr) {
+        return fail(QCoreApplication::translate("ModDependencies", "所选版本（%1）未提供文件。")
+                        .arg(picked->versionNumber));
+    }
+    if (file->url.isEmpty()) {
+        return fail(file->unavailableNote.isEmpty()
+                        ? QCoreApplication::translate(
+                              "ModDependencies", "所选版本（%1）未提供可下载文件。")
+                              .arg(picked->versionNumber)
+                        : file->unavailableNote);
+    }
+    if (out != nullptr) *out = *picked;
+    return true;
+}
+
 Plan buildPlan(const QList<Lookup> &lookups,
                const QHash<QString, QList<ResourceCatalog::VersionEntry>> &answers,
                const QHash<QString, QString> &titlesByProjectId) {
@@ -445,9 +546,18 @@ Plan buildPlan(const QList<Lookup> &lookups,
         QString why;
         const auto &versions = answersIt.value();
         if (lookup.dependency.versionId.isEmpty()) {
-            for (const auto &version : versions) {
+            const QList<ResourceCatalog::VersionEntry> ordered = newestFirst(versions);
+            const auto appendChoice = [&](const ResourceCatalog::VersionEntry &version) {
                 const auto *file = version.primaryFile();
-                if (file && !file->url.isEmpty()) choices.append({lookup.dependency, version, *file, label});
+                if (file == nullptr || file->url.isEmpty()) return;
+                choices.append({lookup.dependency, version, *file, label});
+            };
+            // 默认那一版给日期最新的正式版；一条正式版都没有才退到日期最新的那条。
+            for (const auto &version : ordered) {
+                if (isRelease(version)) appendChoice(version);
+            }
+            for (const auto &version : ordered) {
+                if (!isRelease(version)) appendChoice(version);
             }
         }
         if (choices.isEmpty()) {

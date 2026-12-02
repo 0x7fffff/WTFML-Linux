@@ -14,5 +14,5 @@
     "minecraft": "1.21.1"
   },
   "reportKind": "latest.log",
-  "log": "[main/ERROR] [FabricLoader/]: Mod 'examplemod' requires fabricloader @ [>=0.20.1,)\n[main/ERROR] [FabricLoader/]: Current loader version is 0.19.5; loader version is too old\njava.lang.RuntimeException: Loader version is not compatible"
+  "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Mod' (examplemod) 2.0.0 requires version 0.20.1 or later of fabricloader, but only the wrong version is present: 0.19.5!"
 }
