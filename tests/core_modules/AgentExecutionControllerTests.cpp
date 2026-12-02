@@ -803,18 +803,22 @@ void runAgentExecutionControllerTests() {
             saved.append(state);
         };
 
-        controller.noteTransaction(QStringLiteral("tx-1"), QStringLiteral("ws-1"));
-        check(controller.repairState().transactionId == QStringLiteral("tx-1") &&
-                  controller.repairState().workspaceId == QStringLiteral("ws-1"),
-              "R7：事务与工作区 id 由程序记住，不靠模型记忆");
+        controller.noteTransaction(QStringLiteral("tx-1"));
+        check(controller.repairState().transactionId == QStringLiteral("tx-1"),
+              "R7：事务 id 由程序记住，不靠模型记忆");
         check(!saved.isEmpty(), "R7：状态变化会通知外层落盘");
+
+        // 不是 `tx-…` 的 id 不收：事务字段只引用 `AgentRepairTransaction`。
+        controller.noteTransaction(QStringLiteral("ws-1"));
+        check(controller.repairState().transactionId == QStringLiteral("tx-1"),
+              "R7：非 tx- 开头的 id 不进事务字段",
+              controller.repairState().transactionId);
 
         // repair.finish 收尾之后不能再声称"还有活事务"。
         controller.invoke(callFor(QStringLiteral("repair.finish"),
                                   {{QStringLiteral("transactionId"), QStringLiteral("tx-1")}}));
-        check(controller.repairState().transactionId.isEmpty() &&
-                  controller.repairState().workspaceId.isEmpty(),
-              "R7：事务收尾后清掉那两个 id");
+        check(controller.repairState().transactionId.isEmpty(),
+              "R7：事务收尾后清掉那个 id");
 
         // 里程碑：要求的没达到时 satisfied=false。
         controller.setRequiredMilestone(QStringLiteral("main_menu"));
@@ -877,9 +881,11 @@ void runAgentExecutionControllerTests() {
         const AgentToolResult approved = controller.resolveApproval(approvalId, true);
         check(approved.status == AgentToolResult::Status::Ok,
               "R21：批准之后 repair.begin 执行成功", approved.summary);
-        check(controller.repairState().workspaceId == QStringLiteral("ws-1"),
-              "R21：审批放行的事务与工作区也记进了处置状态",
-              controller.repairState().workspaceId);
+        // 状态里只记事务 id：工作区不存副本，要用时向事务记录现查
+        //（现查那一路由 AgentTaskStateTests 的 transactionWorkspace 用例钉住）。
+        check(controller.repairState().transactionId == QStringLiteral("tx-1"),
+              "R21：审批放行的事务也记进了处置状态",
+              controller.repairState().transactionId);
 
         // 计划第 2 步引用第 1 步的 workspaceId：审批拿到的结果不入账，这里必然失败。
         const AgentToolResult written = controller.invoke(callFor(

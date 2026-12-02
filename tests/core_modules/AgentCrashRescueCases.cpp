@@ -422,8 +422,11 @@ void replayCrashRepair(const QJsonObject &fixture) {
     AgentWorkspaceStore workspaces;
     AgentWorkspaceRecord workspace;
     const bool workspaceFound = workspaces.load(workspaceId, &workspace);
+    const AgentRepairState::State begunState = replay.execution.repairState();
     check(workspaceFound && !transactionId.isEmpty() &&
-              replay.execution.repairState().workspaceId == workspaceId,
+              begunState.transactionId == transactionId &&
+              AgentRepairState::transactionWorkspace(begunState, AgentRepairTransactionStore(),
+                                                     begunState.instanceId) == workspaceId,
           "崩溃剧本：事务返回真实工作区并绑定处置状态");
     if (!workspaceFound || transactionId.isEmpty()) return;
     const QString workspaceMod = QDir(workspaceVersionDir(workspace)).filePath(modPath);
@@ -482,7 +485,7 @@ void replayCrashRepair(const QJsonObject &fixture) {
               workspaces.load(workspaceId, &workspace) && workspace.status == QStringLiteral("rolled_back") &&
               readText(sourceMod).toUtf8() == modBytes &&
               !QFileInfo::exists(sourceMod + disabledSuffix) &&
-              replay.execution.repairState().workspaceId.isEmpty(),
+              replay.execution.repairState().transactionId.isEmpty(),
           "崩溃剧本：回滚后原实例未改，事务与工作区记录关闭");
     check(replay.pairedCalls(QStringList{invalidId, snapshotId} + repeatIds +
                             QStringList{planId, beginId, toggleId, verifyId, rollbackId, statusId}),
