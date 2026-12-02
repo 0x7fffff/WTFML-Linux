@@ -6,6 +6,7 @@
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHelpEvent>
+#include <QInputMethodEvent>
 #include <QPushButton>
 #include <QToolButton>
 #include <QTimer>
@@ -495,7 +496,11 @@ int UiPopupCheck(QApplication &app) {
                "长列表也只露 8 项（弹层高度压在 8 项 + 搜索框以内，不再整屏铺开）",
                QStringLiteral("弹层 %1 px（8 项配比 %2 px）").arg(longHeight).arg(designHeight));
         if (search != nullptr && longView != nullptr) {
-            search->setText(QStringLiteral("选项 4"));
+            expect(longPopup->focusWidget() == search, "打开带搜索框的下拉后，键盘焦点停在搜索框");
+            QInputMethodEvent chineseInput;
+            chineseInput.setCommitString(QStringLiteral("选项 4"));
+            if (auto *focused = longPopup->focusWidget()) QApplication::sendEvent(focused, &chineseInput);
+            expect(search->text() == QStringLiteral("选项 4"), "输入法提交的中文进入下拉搜索框");
             QApplication::processEvents();
             auto *longList = qobject_cast<QListView *>(longView);
             int visible = 0;

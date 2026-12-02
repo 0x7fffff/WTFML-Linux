@@ -4,6 +4,7 @@
 #include "PresetPreviewChecks.hpp"
 #include "Theme.hpp"
 #include <QJsonObject>
+#include <QKeyEvent>
 #include "presets/PresetModInstaller.hpp"
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -1007,6 +1008,16 @@ int runPresetInstallChecks() {
         controller.open();
         check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "preset catalog is ready for the metadata fixture");
+        for (const auto &comboName : {PresetManagePage::captureInstanceComboName(),
+                                      PresetManagePage::applyInstanceComboName()}) {
+            auto *combo = host.findChild<QComboBox *>(comboName);
+            check(combo && combo->count() >= 4 &&
+                      combo->itemData(0).toString() == QStringLiteral("c-favorite-fabric") &&
+                      combo->itemData(1).toString() == QStringLiteral("b-favorite-forge") &&
+                      combo->itemData(2).toString() == QStringLiteral("a-recent-fabric") &&
+                      combo->itemData(3).toString() == QStringLiteral("d-recent-vanilla"),
+                  "capture and apply pickers list favorites first and then most recently launched");
+        }
         auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
         const auto matches = list ? list->findItems(manifest.name, Qt::MatchExactly | Qt::MatchRecursive)
                                   : QList<QTreeWidgetItem *>();
@@ -1115,6 +1126,23 @@ int runPresetInstallChecks() {
         failPresetProjects = false;
     }
     PresetModEditor editor({{QStringLiteral("modrinth"), QStringLiteral("abc123"), QStringLiteral("Example"), {}, {}, false}});
+    {
+        QWidget parent;
+        PresetModEditor embedded({}, &parent);
+        embedded.setWindowFlags(Qt::Widget);
+        parent.show();
+        embedded.show();
+        auto *projectInput = embedded.findChild<QLineEdit *>(QStringLiteral("presetModQuickAdd"));
+        check(projectInput != nullptr, "embedded mod editor has a project input");
+        if (projectInput) {
+            projectInput->setText(QStringLiteral("unsaved-project"));
+            projectInput->setFocus();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(projectInput, &escape);
+            check(!embedded.isHidden() && projectInput->text() == QStringLiteral("unsaved-project"),
+                  "Escape in the embedded mod editor preserves the section and input");
+        }
+    }
     const auto values = editor.entries();
     check(values.size() == 1 && values[0].projectId == QStringLiteral("abc123") && !values[0].required,
           "mod preset editor round-trips stable identity and optional status");
