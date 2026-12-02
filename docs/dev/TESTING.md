@@ -292,7 +292,7 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 
 - 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns` 与 `--timeout`。
 - R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
-- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断按最后一个已完成回合的 JSON 根因标签计分，单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。只有声明 `filesAfter` 的用例核对提交后的文件哈希，其余修复分为空。
+- 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。只有声明 `filesAfter` 的用例核对提交后的文件哈希，其余修复分为空。
 - JSON 报告记录多余改动、各工具的调用和失败分类、逐请求用量、耗时及终止时的 HTTP 状态码。返回码 1 表示有用例未完成，2 表示配置或输入错误。真实模型测量见 [崩溃急救模型评测记录](perf-notes/AGENT_CRASH_RESCUE.md)。
 - 限制：用例在独立临时实例运行，测试启动由夹具校验磁盘状态。模型服务会收到脱敏日志和夹具内容。正式基线汇总写入 `docs/dev/perf-notes/`。
 

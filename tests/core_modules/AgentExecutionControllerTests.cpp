@@ -825,4 +825,64 @@ void runAgentExecutionControllerTests() {
               "证据复用：复用的步骤也记了完整 data，$from 取得到", written.summary);
     }
 
+    // ---------------------------------------------------------------- workflow.reportBlocked 结构化参数与 wireName
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+
+        const AgentToolResult badStatus = controller.invoke(callFor(
+            QStringLiteral("workflow_reportBlocked"),
+            {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
+             {QStringLiteral("reason"), QStringLiteral("missing_capability")},
+             {QStringLiteral("detail"), QStringLiteral("无法升级加载器")},
+             {QStringLiteral("status"), QStringLiteral("invalid_enum")}}));
+        check(badStatus.status == AgentToolResult::Status::Error &&
+                  controller.phase() != AgentExecutionController::Phase::Blocked,
+              "执行控制器：reportBlocked 非法 status 枚举被拒", badStatus.summary);
+
+        const AgentToolResult badEvidence = controller.invoke(callFor(
+            QStringLiteral("workflow_reportBlocked"),
+            {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
+             {QStringLiteral("reason"), QStringLiteral("missing_capability")},
+             {QStringLiteral("detail"), QStringLiteral("无法升级加载器")},
+             {QStringLiteral("evidenceIds"), QStringLiteral("E1")}}));
+        check(badEvidence.status == AgentToolResult::Status::Error,
+              "执行控制器：reportBlocked 非数组 evidenceIds 被拒", badEvidence.summary);
+
+        const AgentToolResult badRootCause = controller.invoke(callFor(
+            QStringLiteral("workflow_reportBlocked"),
+            {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
+             {QStringLiteral("reason"), QStringLiteral("missing_capability")},
+             {QStringLiteral("detail"), QStringLiteral("无法升级加载器")},
+             {QStringLiteral("rootCause"), 404}}));
+        check(badRootCause.status == AgentToolResult::Status::Error,
+              "执行控制器：reportBlocked 非字符串 rootCause 被拒", badRootCause.summary);
+
+        const QJsonArray ids{QStringLiteral("E1"), QStringLiteral("E3")};
+        const AgentToolResult ok = controller.invoke(callFor(
+            QStringLiteral("workflow_reportBlocked"),
+            {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
+             {QStringLiteral("reason"), QStringLiteral("missing_capability")},
+             {QStringLiteral("requiredCapability"), QStringLiteral("loader.install")},
+             {QStringLiteral("detail"), QStringLiteral("需要 Loader >= 0.20.1")},
+             {QStringLiteral("rootCause"), QStringLiteral("FABRIC_LOADER_TOO_OLD")},
+             {QStringLiteral("status"), QStringLiteral("needs_user")},
+             {QStringLiteral("evidenceIds"), ids}}));
+        check(ok.status == AgentToolResult::Status::Ok &&
+                  controller.phase() == AgentExecutionController::Phase::Blocked &&
+                  ok.data.value(QStringLiteral("rootCause")).toString() ==
+                      QStringLiteral("FABRIC_LOADER_TOO_OLD") &&
+                  ok.data.value(QStringLiteral("status")).toString() == QStringLiteral("needs_user") &&
+                  ok.data.value(QStringLiteral("evidenceIds")).toArray() == ids &&
+                  controller.blockedReport().value(QStringLiteral("rootCause")).toString() ==
+                      QStringLiteral("FABRIC_LOADER_TOO_OLD"),
+              "执行控制器：reportBlocked 支持 wireName 并校验带回 rootCause/status/evidenceIds",
+              ok.summary);
+    }
+
 }

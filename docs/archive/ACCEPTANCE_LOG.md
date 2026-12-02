@@ -380,3 +380,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#208 R19c 对 20 个用例跑双模型基线，完成 R16 十轮缓存对照｜40 份报告齐全，Flash 完成 14/20、根因标签正确 3/5、文件修复 1/1，V4 Pro 完成 5/20、无可评分根因标签、文件修复 0/1｜默认列表十轮缓存命中率 92.58%，完整列表首轮中断、复跑完成十轮为 93.30%。
 
 2026-12-02｜#208 R18 崩溃急救提示词 v11：最终答复固定 JSON 契约（rootCause/status/evidenceIds/changes/verification/rollback/unresolved），受阻时走 reportBlocked + needs_user｜`verify_agent` 2473/2473、`check-agent-release` PASS｜真实模型基线尚未用 v11 复跑。
+2026-12-02｜#256 崩溃急救结构化字段（rootCause/status/evidenceIds）改走 `workflow.finish` / `workflow.reportBlocked` 可选参数，最终答复改为自然语言不输出 JSON，评测器优先取工具参数并兼容 v10 文本 JSON｜`core-agent` 2489/2489、`wtfml_agent_rescue_eval` 构建及本机回环 3 条评分路径（`reportBlocked` / `finish` / v10 JSON 回退）通过、`check-agent-release` / `check-i18n` / `check-doc-links` / `check-repo-layout` PASS｜顺手修补 `AgentToolRegistry::internalName` 对 `workflow_reportBlocked` / `workflow_requestBudget` 线名的映射；v11 真实模型复跑待做。

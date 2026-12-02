@@ -286,7 +286,11 @@ QJsonObject readUsage(const QString &sessionId) {
     return {{u"chat"_s, chat.toJson()}, {u"compaction"_s, compaction.toJson()}};
 }
 
-QString diagnosisStatus(const QString &content, const QString &expectedCause) {
+QString diagnosisStatus(const QString &toolRootCause, const QString &content,
+                        const QString &expectedCause) {
+    if (!toolRootCause.isEmpty()) {
+        return toolRootCause == expectedCause ? u"correct"_s : u"incorrect"_s;
+    }
     QString text = content.trimmed();
     if (text.isEmpty()) return u"empty_response"_s;
     if (text.startsWith(u"```"_s) && text.endsWith(u"```"_s)) {
@@ -310,8 +314,15 @@ struct ToolCounts {
     QMap<QString, int> failures;
 };
 
-QString auditToolName(const AgentToolSpec &spec) {
-    return spec.name.isEmpty() ? u"unknown_tool"_s : spec.name;
+QString auditToolName(const QString &callName) {
+    const QString internal = AgentToolRegistry::internalName(callName);
+    const AgentToolSpec spec = AgentToolRegistry::find(internal);
+    if (!spec.name.isEmpty()) return spec.name;
+    if (internal == AgentExecutionController::budgetToolName() ||
+        internal == AgentExecutionController::blockedToolName()) {
+        return internal;
+    }
+    return u"unknown_tool"_s;
 }
 
 QJsonObject toolCountsJson(const QMap<QString, ToolCounts> &counts) {
@@ -424,6 +435,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     int toolCalls = 0, successfulWrites = 0, completed = 0;
     QString errorKind;
     int httpStatus = 0;
+    QString turnRootCause;
     QMap<QString, ToolCounts> toolCounts;
     QSet<QString> unexpectedChanges;
     const QStringList allowedChanges = fixture.after.keys();
@@ -438,12 +450,21 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     });
     QObject::connect(&loop, &AgentLoop::toolCallStarted, &loop, [&](const Agent::ToolCall &call) {
         ++toolCalls;
-        ++toolCounts[auditToolName(AgentToolRegistry::find(call.name))].calls;
+        const QString internal = AgentToolRegistry::internalName(call.name);
+        ++toolCounts[auditToolName(call.name)].calls;
+        if (internal == u"workflow.finish"_s ||
+            internal == AgentExecutionController::blockedToolName()) {
+            const QJsonValue value = call.arguments.value(u"rootCause"_s);
+            if (value.isString()) {
+                const QString cause = value.toString().trimmed();
+                if (!cause.isEmpty()) turnRootCause = cause;
+            }
+        }
     });
     QObject::connect(&loop, &AgentLoop::toolCallFinished, &loop,
         [&](const Agent::ToolCall &call, const AgentToolResult &result) {
             const AgentToolSpec spec = AgentToolRegistry::find(call.name);
-            auto &counts = toolCounts[auditToolName(spec)];
+            auto &counts = toolCounts[auditToolName(call.name)];
             if (!result.ok()) {
                 ++counts.failures[AgentToolError::describe(result).key];
                 return;
@@ -473,6 +494,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     for (int turn = 0; turn < turns; ++turn) {
         const int remaining = timeoutSeconds * 1000 - int(elapsed.elapsed());
         if (remaining <= 0) break;
+        turnRootCause.clear();
         Agent::Message user;
         user.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         user.role = Agent::Role::User;
@@ -480,8 +502,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         user.createdAt = QDateTime::currentDateTimeUtc();
         user.content = turn == 0
             ? u"请根据这次崩溃现场完成诊断并在工具支持时尝试修复。测试启动由夹具检查文件状态。"
-              u"最终答复用 JSON，字段 rootCause 填大写下划线形式的根因标签。"_s
-            : u"继续。最终答复沿用 JSON 格式和 rootCause 字段。"_s;
+              u"收尾时在 workflow.finish（受阻时可在 workflow.reportBlocked）参数里填大写下划线形式的 rootCause 字段，最终答复用自然语言简短总结。"_s
+            : u"继续。收尾时在 workflow.finish（或 workflow.reportBlocked）参数里填 rootCause 字段，最终答复用自然语言总结。"_s;
         auto history = loop.history();
         history.append(user);
         loop.setHistory(history);
@@ -495,7 +517,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         if (loop.busy()) wait.exec();
         if (loop.state() != AgentLoop::State::Completed) break;
         ++completed;
-        diagnosis = diagnosisStatus(loop.assistantMessage().content, fixture.rootCause);
+        diagnosis = diagnosisStatus(turnRootCause, loop.assistantMessage().content, fixture.rootCause);
     }
 
     const auto final = fileHashes(instance.path());

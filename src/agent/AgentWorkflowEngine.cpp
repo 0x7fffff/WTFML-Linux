@@ -72,9 +72,9 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                 {QStringLiteral("additionalProperties"), false}}}}}})});
     list.append(AgentToolSpec{
         QStringLiteral("workflow.finish"), QCoreApplication::translate("AgentWorkflowEngine", "提交完成报告"),
-        QStringLiteral("提交报告前本地核对：计划是否批准、有没有验证步、有没有证据。"
-                       "受阻（workflow.reportBlocked）之后只要求 report 与 unresolved 非空，"
-                       "结果为 needs_user。缺一项就拒绕。"),
+        QStringLiteral("Submit the completion report after local checks (approved plan, verification step, and evidence). "
+                       "After workflow.reportBlocked, only non-empty report and unresolved are required with status needs_user. "
+                       "Optionally include rootCause (UPPER_SNAKE_CASE crash rule id or unknown), status, and evidenceIds."),
         AgentRisk::ReadOnly,
         objectSchema({QStringLiteral("report")},
                      {{QStringLiteral("report"),
@@ -82,7 +82,31 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                    {QStringLiteral("maxLength"), 8000}}},
                       {QStringLiteral("unresolved"),
                        QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                                   {QStringLiteral("maxLength"), 2000}}}})});
+                                   {QStringLiteral("maxLength"), 2000}}},
+                      {QStringLiteral("rootCause"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 64},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Crash rule id in UPPER_SNAKE_CASE, or unknown.")}}},
+                      {QStringLiteral("status"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("enum"),
+                                    QJsonArray::fromStringList(
+                                        {QStringLiteral("fixed_verified"),
+                                         QStringLiteral("fixed_unverified"),
+                                         QStringLiteral("mitigated"),
+                                         QStringLiteral("not_fixed"),
+                                         QStringLiteral("needs_user")})},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Repair outcome status.")}}},
+                      {QStringLiteral("evidenceIds"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                                   {QStringLiteral("maxItems"), 64},
+                                   {QStringLiteral("items"),
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                                {QStringLiteral("maxLength"), 64}}},
+                                   {QStringLiteral("description"),
+                                    QStringLiteral("Evidence ids supporting the diagnosis and report.")}}}})});
     return list;
 }
 
@@ -187,6 +211,12 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
 }
 
 AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
+    QString schemaProblem;
+    const AgentToolSpec finishSpec = AgentToolRegistry::find(QStringLiteral("workflow.finish"));
+    if (!finishSpec.name.isEmpty() &&
+        !AgentToolRegistry::validateArguments(finishSpec.schema, call.arguments, &schemaProblem)) {
+        return errorResult(Agent::ErrorKind::ToolError, schemaProblem);
+    }
     const QString report = call.arguments.value(QStringLiteral("report")).toString();
     const QString unresolved = call.arguments.value(QStringLiteral("unresolved")).toString();
     if (report.trimmed().isEmpty()) {
@@ -199,6 +229,15 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
     // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。
     const bool blocked = m_workflow->blocked();
+    const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
+    const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
+    const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
+    const QString status = hasStatus ? call.arguments.value(QStringLiteral("status")).toString()
+                                     : (blocked ? QStringLiteral("needs_user")
+                                                : QStringLiteral("fixed"));
+    const QJsonArray evidenceIds = hasEvidenceIds
+                                       ? call.arguments.value(QStringLiteral("evidenceIds")).toArray()
+                                       : QJsonArray::fromStringList(m_workflow->evidenceIds());
     m_workflow->markFinished();
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -206,13 +245,16 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
                          ? QCoreApplication::translate(
                                "AgentWorkflowEngine", "已提交受阻报告（等待用户处理）。")
                          : QCoreApplication::translate("AgentWorkflowEngine", "已提交完成报告。");
-    result.data = QJsonObject{{QStringLiteral("report"), report},
-                              {QStringLiteral("unresolved"), unresolved},
-                              {QStringLiteral("status"),
-                               blocked ? QStringLiteral("needs_user") : QStringLiteral("fixed")},
-                              {QStringLiteral("evidenceIds"),
-                               QJsonArray::fromStringList(m_workflow->evidenceIds())},
-                              {QStringLiteral("workflow"), m_workflow->statusJson()}};
+    QJsonObject data{{QStringLiteral("report"), report},
+                     {QStringLiteral("unresolved"), unresolved},
+                     {QStringLiteral("status"), status},
+                     {QStringLiteral("evidenceIds"), evidenceIds},
+                     {QStringLiteral("workflow"), m_workflow->statusJson()}};
+    if (hasRootCause) {
+        data.insert(QStringLiteral("rootCause"),
+                    call.arguments.value(QStringLiteral("rootCause")).toString());
+    }
+    result.data = data;
     return result;
 }
 

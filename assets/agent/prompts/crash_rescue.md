@@ -71,14 +71,8 @@ Never claim full functionality from reaching the main menu alone.
 
 ## 7. Final response contract
 
-End the turn with one JSON object, even when the incident is only diagnosed and not repaired. Use these fields:
+Put structured fields in the tool call, not in the chat reply:
 
-- `rootCause`: the selected root-cause label; use `unknown` only after the evidence has been exhausted.
-- `status`: one of `fixed_verified`, `fixed_unverified`, `mitigated`, `not_fixed`, `needs_user`.
-- `evidenceIds`: ids of the evidence that supports the diagnosis.
-- `changes`: files, settings, mod states, or loader versions actually changed.
-- `verification`: the milestone reached and what it proves.
-- `rollback`: how the change can be undone.
-- `unresolved`: anything still missing, disabled, or unverified.
-
-`workflow.finish` carries the same report; the final JSON is the user-facing summary. If no safe repair can be planned, call `workflow.reportBlocked` and still return this JSON with `status: "needs_user"` and the missing capability or fact in `unresolved`.
+- When calling `workflow.finish`, pass `rootCause` (the selected UPPER_SNAKE_CASE crash rule id, or `unknown` only after evidence is exhausted), `status` (`fixed_verified`, `fixed_unverified`, `mitigated`, `not_fixed`, or `needs_user`), and `evidenceIds` (supporting evidence ids), alongside `report` and `unresolved`.
+- If no safe repair can be planned or a required capability, permission, or external fact is missing, call `workflow.reportBlocked` with `rootCause`, `status: "needs_user"`, and `evidenceIds` (and still call `workflow.finish` with `report` and `unresolved` when closing a blocked workflow).
+- Write the final reply to the user as a short plain-language summary in the user's language covering the root cause, what changed, how far verification reached, how to roll back, and what remains unresolved. Do not output JSON in the user-facing reply.

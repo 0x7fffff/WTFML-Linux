@@ -364,7 +364,31 @@ QJsonObject AgentExecutionController::blockedSchema() {
                             QStringLiteral("missing_information"),
                             QStringLiteral("not_retryable")})}}},
          {QStringLiteral("requiredCapability"), stringField(120)},
-         {QStringLiteral("detail"), stringField(500)}});
+         {QStringLiteral("detail"), stringField(500)},
+         {QStringLiteral("rootCause"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("maxLength"), 64},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Crash rule id in UPPER_SNAKE_CASE, or unknown.")}}},
+         {QStringLiteral("status"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("enum"),
+                       QJsonArray::fromStringList(
+                           {QStringLiteral("fixed_verified"),
+                            QStringLiteral("fixed_unverified"),
+                            QStringLiteral("mitigated"),
+                            QStringLiteral("not_fixed"),
+                            QStringLiteral("needs_user")})},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Repair outcome status (use needs_user when blocked).")}}},
+         {QStringLiteral("evidenceIds"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                      {QStringLiteral("maxItems"), 64},
+                      {QStringLiteral("items"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 64}}},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Evidence ids supporting the diagnosis.")}}}});
 }
 
 QJsonArray AgentExecutionController::schemas() const { return collectSchemas(false); }
@@ -538,6 +562,21 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
          call.arguments.value(QStringLiteral("requiredCapability")).toString().left(120)},
         {QStringLiteral("detail"),
          call.arguments.value(QStringLiteral("detail")).toString().left(500)}};
+    const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
+    const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
+    const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
+    if (hasRootCause) {
+        m_blocked.insert(QStringLiteral("rootCause"),
+                         call.arguments.value(QStringLiteral("rootCause")).toString());
+    }
+    if (hasStatus) {
+        m_blocked.insert(QStringLiteral("status"),
+                         call.arguments.value(QStringLiteral("status")).toString());
+    }
+    if (hasEvidenceIds) {
+        m_blocked.insert(QStringLiteral("evidenceIds"),
+                         call.arguments.value(QStringLiteral("evidenceIds")).toArray());
+    }
     m_phase = Phase::Blocked;
     if (m_workflow != nullptr) {
         m_workflow->markBlocked(call.arguments.value(QStringLiteral("task")).toString().left(200));
@@ -546,7 +585,11 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     result.summary = QCoreApplication::translate(
                          "AgentExecutionController", "已记为阻塞（%1）；不要再重复尝试同一条路。")
                          .arg(m_blocked.value(QStringLiteral("reason")).toString());
-    result.data = QJsonObject{{QStringLiteral("blocked"), m_blocked}};
+    QJsonObject data{{QStringLiteral("blocked"), m_blocked}};
+    if (hasRootCause) data.insert(QStringLiteral("rootCause"), m_blocked.value(QStringLiteral("rootCause")));
+    if (hasStatus) data.insert(QStringLiteral("status"), m_blocked.value(QStringLiteral("status")));
+    if (hasEvidenceIds) data.insert(QStringLiteral("evidenceIds"), m_blocked.value(QStringLiteral("evidenceIds")));
+    result.data = data;
     return result;
 }
 

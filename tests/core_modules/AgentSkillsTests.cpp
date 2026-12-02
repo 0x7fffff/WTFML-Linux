@@ -156,6 +156,10 @@ void runAgentSkillsTests() {
               "提示词 V2：需要用户时说清缺什么");
         check(crashV2.systemPrompt.contains(QStringLiteral("mods.bisect")),
               "提示词 V2：崩溃急救指向二分工具");
+        check(crashV2.promptVersion == 11 &&
+                  crashV2.systemPrompt.contains(QStringLiteral("rootCause")) &&
+                  crashV2.systemPrompt.contains(QStringLiteral("Do not output JSON")),
+              "提示词 V2：崩溃急救 v11 结构化字段走工具参数且用户回复不输出 JSON");
 
         // 提示词里不许背崩溃类型表：知识库里的签名串一个都不能出现。
         const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();

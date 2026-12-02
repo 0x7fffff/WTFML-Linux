@@ -252,6 +252,8 @@ QString AgentToolRegistry::internalName(const QString &wire) {
     for (const AgentToolSpec &spec : builtins()) {
         if (wireName(spec.name) == wire) return spec.name;
     }
+    if (wire == QStringLiteral("workflow_requestBudget")) return QStringLiteral("workflow.requestBudget");
+    if (wire == QStringLiteral("workflow_reportBlocked")) return QStringLiteral("workflow.reportBlocked");
     return wire;
 }
 
