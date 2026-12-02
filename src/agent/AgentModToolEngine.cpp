@@ -320,11 +320,6 @@ AgentToolResult AgentModToolEngine::approvalRequired(const Pending &pending,
     return result;
 }
 
-bool AgentModToolEngine::needsPlatformApproval(const Pending &pending) const {
-    if (!pending.platform || m_modHost == nullptr) return false;
-    if (pending.context.strictEgress) return true;
-    return !m_platformApproved.contains(platformApprovalKey(pending.context));
-}
 AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
     if (!handles(internal)) {
@@ -351,6 +346,10 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
     Pending pending;
     pending.call = call;
     pending.context = context;
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
 
     if (internal == QStringLiteral("mods.dependencyGraph")) {
         return handleDependencyGraph(call, context);
@@ -400,6 +399,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
             QCoreApplication::translate("AgentModToolEngine", "列出项目 %1 的可用版本（最多 %2 条）")
                 .arg(projectId)
                 .arg(limit);
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         return approvalRequired(pending, QCoreApplication::translate("AgentModToolEngine", "查询模组版本"),
                                 summary, summary, QString(), egress);
     }
@@ -474,6 +478,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         if (m_modHost == nullptr) return startResolveProject(pending);
         const QString reason = QCoreApplication::translate(
             "AgentModToolEngine", "向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。");
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         return approvalRequired(pending,
                                 QCoreApplication::translate("AgentModToolEngine", "解析模组项目号"),
                                 QCoreApplication::translate("AgentModToolEngine",
@@ -527,6 +536,11 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
         const QString reason = QCoreApplication::translate(
             "AgentModToolEngine", "向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。")
                                    .arg(pending.targets.size());
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         return approvalRequired(
             pending, QCoreApplication::translate("AgentModToolEngine", "求解兼容版本集"),
             QCoreApplication::translate("AgentModToolEngine", "拉取 %1 个项目的候选版本并在本地求解")
@@ -579,7 +593,15 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                        ? !call.arguments.value(QStringLiteral("offline")).toBool(false)
                                        : call.arguments.value(QStringLiteral("platform")).toBool(false);
         pending.platform = wantsPlatform && m_modHost != nullptr;
-        if (needsPlatformApproval(pending)) {
+        policyContext.modHostAvailable = m_modHost != nullptr;
+        policyContext.modPlatformSessionApproved =
+            m_platformApproved.contains(platformApprovalKey(context));
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
+        if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
             const QString reason =
                 QCoreApplication::translate("AgentModToolEngine", "把 %1 个模组文件的 SHA-1 发给 Modrinth，不发文件名").arg(pending.mods.size());
             const QString summary =
@@ -657,6 +679,12 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                                         "反复启用/停用工作区 mods/ 并启动游戏，每轮把 config/ 与 options.txt "  // i18n-ignore
                                         "重置到二分开始时的快照；不写原实例、不下载、不改世界。结束后把 "  // i18n-ignore
                                         "mods/、config/、options.txt 恢复成二分前的样子。");  // i18n-ignore
+        policyContext.checkPreconditions = false;
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         return approvalRequired(pending,
                                 QCoreApplication::translate("AgentModToolEngine", "依赖感知二分"),
                                 summary, preview,
@@ -716,6 +744,12 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                       "AgentModToolEngine",
                       "先把文件下载到暂存目录并校验大小与 SHA-1，全部通过后才复制进工作区 mods/。"
                       "任何一步失败都不改工作区，也不碰原实例。");
+        policyContext.checkPreconditions = false;
+        const AgentApprovalPolicy::Verdict verdict =
+            AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         return approvalRequired(pending,
                            QCoreApplication::translate("AgentModToolEngine", "修复模组文件"),
                            summary, preview,

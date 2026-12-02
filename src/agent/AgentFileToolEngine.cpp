@@ -27,6 +27,19 @@ AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) {
     result.error.message = message;
     return result;
 }
+
+AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
+                                           const AgentEgressPolicy::Result &egress,
+                                           bool strictEgress) {
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = strictEgress;
+    policy.hasEgressDecision = true;
+    policy.egressDecision = egress.decision;
+    policy.egressReason = egress.reason;
+    return policy;
+}
 }  // namespace
 
 AgentFileToolEngine::AgentFileToolEngine(AgentFileTools *files, AgentArtifactStore *artifacts,
@@ -91,8 +104,14 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
     egressRequest.relativePath = relative;
     egressRequest.strictMode = context.strictEgress || m_strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    const bool strictEgress = context.strictEgress || m_strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     Pending pending;
     pending.kind = Pending::Kind::DirectoryMetadata;
@@ -101,7 +120,7 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
     pending.egress = egressJson(egress, egressRequest.kind);
     pending.directory = metadata;
     pending.summary = metadata.summary;
-    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, metadata.summary, QString(), QString(),
                                 QCoreApplication::translate("AgentFileToolEngine", "只返回目录元数据，不含文件名。"), pending.egress);
     }
@@ -138,6 +157,14 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
     request.content = text;
     request.strictMode = context.strictEgress || m_strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
+    }
 
     Pending pending;
     pending.kind = Pending::Kind::FileNames;
@@ -173,8 +200,13 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
     request.content = read.redactedText;
     request.strictMode = context.strictEgress || m_strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     Pending pending;
     pending.kind = Pending::Kind::Read;
@@ -187,7 +219,7 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                                       : QCoreApplication::translate("AgentFileToolEngine", "读取文本：%1（%2 字节）"))
                           .arg(relative)
                           .arg(read.size);
-    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, pending.summary,
                                 AgentRedaction::preview(egress.redactedContent, 4000), QString(),
                                 QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
@@ -257,6 +289,15 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
     request.content = AgentRedaction::redact(plan.newContent).text;
     request.strictMode = true;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
+    AgentApprovalPolicy::Context policy = policyContext(context, egress, true);
+    policy.checkPreconditions = false;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
+    }
     Pending pending;
     pending.kind = Pending::Kind::Write;
     pending.call = call;
@@ -295,8 +336,13 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, egress, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     Pending pending;
     pending.kind = Pending::Kind::ArtifactRead;
@@ -307,7 +353,7 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     pending.summary = QCoreApplication::translate("AgentFileToolEngine", "读取 artifact（已重新脱敏）。");
     pending.artifactId = artifactId;
     pending.artifactOffset = offset;
-    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         return approvalRequired(pending, pending.summary,
                                 AgentRedaction::preview(egress.redactedContent, 4000), QString(),
                                 QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),

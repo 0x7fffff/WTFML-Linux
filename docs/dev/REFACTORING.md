@@ -190,6 +190,7 @@
 | 12-02 | `AgentLauncherTools.cpp` 2321 行 | 主文件 + `…Diagnostics / …Queries / …Loader / …Writes.cpp` + `…Internals.hpp` | 诊断读盘、实例只读查询、加载器、写工具各一摊；`invoke()` 只留分发 |
 | 12-02 | `AgentController.cpp` 2288 行 | 主文件 + `…Sessions / …Instances / …Send / …Skills / …Mcp / …Model.cpp` + `…Internals.hpp` | 会话、实例与崩溃、发送、技能、MCP、模型设置各一摊；构造与接线留在主文件 |
 | 12-02 | `AgentExecutionController.cpp` 918 行 | `…State.cpp` | 证据、阶段、预算与跨重启状态一组搬走；`invoke`、`onResult` 与审批留在原文件 |
+| 12-02 | 审批判定收拢（#261 B1） | `AgentApprovalPolicy::decide(call, context)` | 子工具引擎、复合层、执行控制器与 Auto-safe 共用同一入口；文件/noop/异步校验仍由引擎先做 |
 
 ## 附录 B：同期顺带修的缺陷与小决策
 

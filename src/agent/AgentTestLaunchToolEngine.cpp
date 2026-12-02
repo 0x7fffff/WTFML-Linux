@@ -306,6 +306,15 @@ AgentToolResult AgentTestLaunchToolEngine::invoke(const Agent::ToolCall &call) {
         return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("workspaceId 不合法。"));  // i18n-ignore
     }
 
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
+
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     Pending pending;
     pending.call = call;
@@ -313,6 +322,9 @@ AgentToolResult AgentTestLaunchToolEngine::invoke(const Agent::ToolCall &call) {
     pending.options = options;
     pending.workspaceId = workspaceId;
     m_pending.insert(approvalId, pending);
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+        return resolveApproval(approvalId, true);
+    }
 
     const QString summary =
         QStringLiteral("在隔离工作区启动「%1」：最多 %2 秒，里程碑 %3，重复 %4 次。")  // i18n-ignore

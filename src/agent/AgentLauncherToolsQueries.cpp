@@ -8,6 +8,7 @@
 
 #include "AgentLauncherTools.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentLauncherToolsInternals.hpp"
 
@@ -263,6 +264,14 @@ AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
     const QString page = call.name == QStringLiteral("upgrade.openWizard")
                              ? QStringLiteral("upgrade")
                              : call.arguments.value(QStringLiteral("page")).toString();
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = context.strictEgress || m_strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     QString problem;
     if (!m_host->openPage(page, context.instanceId, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
