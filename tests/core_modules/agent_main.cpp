@@ -66,6 +66,7 @@ void runAgentLoaderTransactionTests();
 void runAgentSessionLogTests();
 void runAgentPathLayoutTests();
 void runAgentReliabilityTests();
+void runAgentTaskStateTests();
 void runAgentIntelligenceTests();
 
 
@@ -266,6 +267,7 @@ int main(int argc, char **argv) {
     runAgentSessionLogTests();
     runAgentPathLayoutTests();
     runAgentReliabilityTests();
+    runAgentTaskStateTests();
     runAgentIntelligenceTests();
 
     out() << "agent: " << g_checks - g_failures << "/" << g_checks << "\n";
