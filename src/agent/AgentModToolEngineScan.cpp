@@ -273,7 +273,10 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
     const AgentApprovalPolicy::Verdict verdict =
         AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     const QJsonObject egressObject{
         {QStringLiteral("kind"), AgentEgressPolicy::kindKey(kind)},

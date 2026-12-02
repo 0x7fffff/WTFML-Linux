@@ -25,6 +25,8 @@ public:
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    /// Auto-safe 拒绝时只清掉这张待审批卡；**不**作废已批准的计划（resolveApproval(false) 会）。
+    void discardApproval(const QString &approvalId) override;
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
 

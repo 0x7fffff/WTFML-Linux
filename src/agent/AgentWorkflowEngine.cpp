@@ -134,6 +134,10 @@ bool AgentWorkflowEngine::handles(const QString &internalName) const {
     return isWorkflowTool(internalName);
 }
 
+void AgentWorkflowEngine::discardApproval(const QString &approvalId) {
+    m_pending.remove(approvalId);
+}
+
 void AgentWorkflowEngine::cancelPending() { m_pending.clear(); }
 
 AgentToolResult AgentWorkflowEngine::errorResult(Agent::ErrorKind kind,
@@ -196,15 +200,16 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
             }
         }
     }
-    QString problem;
-    if (!m_workflow->submitPlan(goal, steps, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
-    }
+    // 只读技能提交计划要先拒绝：不能让 submitPlan() 先把工作流状态改掉再报错。
     AgentApprovalPolicy::Context policyContext;
     policyContext.planSubmissionAllowed = !m_workflow->readOnly();
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
+    QString problem;
+    if (!m_workflow->submitPlan(goal, steps, &problem)) {
+        return errorResult(Agent::ErrorKind::ToolError, problem);
     }
     Pending pending;
     pending.goal = goal;
