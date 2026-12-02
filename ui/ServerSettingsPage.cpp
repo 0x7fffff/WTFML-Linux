@@ -30,6 +30,7 @@
 #include <QVBoxLayout>
 
 #include "MainWindowUI.hpp"
+#include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "RowActivation.hpp"
 // MOTD 那块预览：`§` 码那套解析在 `MotdText` 里（ui 层自己的东西，反过来 include src
@@ -717,14 +718,22 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         });
         layout->addLayout(java);
         auto *memory = new QHBoxLayout;
+        m_launchMemoryCapMb = MainWindowUI::memoryLimitMaxMb();
+        m_launchMemorySlider = new MemorySlider(this);
+        m_launchMemorySlider->setObjectName(QStringLiteral("serverSettingsMemorySlider"));
+        m_launchMemorySlider->setAccessibleName(tr("最大内存"));
+        m_launchMemorySlider->setRangeMb(0, m_launchMemoryCapMb);
+        WheelGuard::install(m_launchMemorySlider);
         m_launchMemory = new QSpinBox;
         m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
         m_launchMemory->setRange(0, 1048576);
         m_launchMemory->setSuffix(QStringLiteral(" MB"));
         m_launchMemory->setSpecialValueText(tr("跟随全局设置"));
+        m_launchMemory->setSingleStep(MainWindowUI::memoryStepMb());
+        WheelGuard::install(m_launchMemory);
         memory->addWidget(new QLabel(tr("最大内存")));
+        memory->addWidget(m_launchMemorySlider, 1);
         memory->addWidget(m_launchMemory);
-        memory->addStretch();
         layout->addLayout(memory);
         m_launchJvm = new QLineEdit;
         m_launchJvm->setObjectName(QStringLiteral("serverSettingsJvm"));
@@ -740,7 +749,15 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         for (auto *edit : {m_launchJava, m_launchJvm}) {
             connect(edit, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
         }
-        connect(m_launchMemory, &QSpinBox::valueChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_launchMemory, &QSpinBox::valueChanged, this, [this] {
+            setLaunchMemoryCapMb(m_launchMemoryCapMb);
+            refreshSectionActions();
+        });
+        connect(m_launchMemorySlider, &QSlider::valueChanged, this, [this] {
+            const QSignalBlocker block(m_launchMemory);
+            m_launchMemory->setValue(m_launchMemorySlider->valueMb());
+            refreshSectionActions();
+        });
     }
     {
         auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
@@ -900,6 +917,17 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchJvm->setText(settings.jvmArguments);
     m_launchJvm->setCursorPosition(0);
     refreshSectionActions();
+}
+
+void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
+    m_launchMemoryCapMb = capMb;
+    const int mb = m_launchMemory->value();
+    const int sliderMax = qMax(capMb, mb);
+    const QSignalBlocker block(m_launchMemorySlider);
+    if (m_launchMemorySlider->maximumMb() != sliderMax) {
+        m_launchMemorySlider->setRangeMb(0, sliderMax);
+    }
+    m_launchMemorySlider->setValueMb(mb);
 }
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
@@ -1717,6 +1745,7 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);
+    m_launchMemorySlider->setEnabled(m_editable);
     m_launchJvm->setReadOnly(!m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
