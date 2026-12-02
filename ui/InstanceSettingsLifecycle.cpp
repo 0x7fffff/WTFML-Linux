@@ -27,7 +27,6 @@
 #include <QFontMetrics>   // 左栏那一列的宽度（见 navListWidth()）
 #include <QGuiApplication>
 #include <QMimeData>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include "FlowLayout.hpp"
 #include <QHeaderView>
@@ -261,26 +260,32 @@ void InstanceSettingsDialog::addLifecycleBatchActions(const QString &key, QListW
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto *toolbar = new QWidget;
     toolbar->setObjectName(QStringLiteral("instanceLifecycleBatch_%1").arg(key));
-    auto *rows = new QGridLayout(toolbar);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setColumnStretch(4, 1);
-    const auto button = [toolbar, rows, &key](const QString &name, const QString &text, int row, int column) {
+    // 按钮按文字宽度排列。空间不足时换行，由外层布局按 heightForWidth 留出高度。
+    auto *layoutRow = new QHBoxLayout(toolbar);
+    layoutRow->setContentsMargins(0, 0, 0, 0);
+    layoutRow->setSpacing(8);
+    auto *row = new FlowLayout(8, 8);
+    layoutRow->addLayout(row, 1);
+    const auto button = [toolbar, row, &key](const QString &name, const QString &text) {
         auto *result = new QPushButton(text, toolbar);
         result->setObjectName(QStringLiteral("instanceLifecycleBatch%1_%2").arg(name, key));
         result->setAutoDefault(false);
         Theme::markButton(result, Theme::ButtonKind::Neutral);
-        rows->addWidget(result, row, column);
+        row->addWidget(result);
         return result;
     };
-    auto *all = button(QStringLiteral("All"), tr("全选"), 0, 0);
-    auto *invert = button(QStringLiteral("Invert"), tr("反选"), 0, 1);
-    auto *clear = button(QStringLiteral("Clear"), tr("清除选择"), 0, 2);
-    auto *copy = button(QStringLiteral("Copy"), tr("复制到…"), 1, 0);
-    auto *move = button(QStringLiteral("Move"), tr("移动到…"), 1, 1);
-    auto *remove = button(QStringLiteral("Remove"), tr("删除"), 1, 2);
+    auto *all = button(QStringLiteral("All"), tr("全选"));
+    auto *invert = button(QStringLiteral("Invert"), tr("反选"));
+    auto *clear = button(QStringLiteral("Clear"), tr("清除选择"));
+    auto *copy = button(QStringLiteral("Copy"), tr("复制到…"));
+    auto *move = button(QStringLiteral("Move"), tr("移动到…"));
+    auto *remove = button(QStringLiteral("Remove"), tr("删除"));
     Theme::markButton(remove, Theme::ButtonKind::Danger);
     auto *count = new QLabel(toolbar);
-    rows->addWidget(count, 0, 3);
+    count->setObjectName(QStringLiteral("instanceLifecycleBatchCount_%1").arg(key));
+    count->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    count->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    layoutRow->addWidget(count);
     if (qobject_cast<InstanceFilesPage *>(layout->parentWidget()) != nullptr) {
         layout->addWidget(toolbar);
     } else {
@@ -288,9 +293,7 @@ void InstanceSettingsDialog::addLifecycleBatchActions(const QString &key, QListW
     }
 
     if (lifecycleBatchWorlds(key)) {
-        move->hide();
-        rows->removeWidget(remove);
-        rows->addWidget(remove, 1, 1);  // 没有「移动」时「删除」补到它的位置
+        move->hide();  // 存档页没有「移动」：隐藏后 FlowLayout 自动跳过，其余按钮自然排布不留空位
     }
     const auto eligible = [key](const QListWidgetItem *item) {
         if (item->isHidden() || !item->flags().testFlag(Qt::ItemIsSelectable)) return false;
@@ -538,7 +541,7 @@ void InstanceSettingsDialog::buildLifecyclePage(const QString &key) {
             ItemViewContextMenu::install(list);  // 菜单键 / Shift+F10：弹在当前行
             const bool batch = lifecycleBatchEnabled(key);
             if (batch) addLifecycleBatchActions(key, list, layout, search);
-            // 日志页上面已有标签行、说明、搜索、计数、批量两行：900×590 下列表至少让出信息栏的位置，
+            // 900×590 下批量工具条可能换行，列表仍需给信息栏留出位置，
             // 不然点一行后信息栏被推到滚动区下面看不见。
             if (lifecycleBatchAnyFile(key)) {
                 list->setMinimumHeight(96);
