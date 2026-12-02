@@ -109,6 +109,7 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
     QString name = cleanDisplayName(state.value("name").toString());
     if (name.isEmpty()) {
         if (!draft) {
+            result.missingName = true;
             result.problem = QCoreApplication::translate("PresetWorkspace", "请填写预设名称。");
             return result;
         }

@@ -23,6 +23,7 @@
 #include "ServerSettingsPage.hpp"
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/ServerSettingsController.hpp"
+#include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/BackupController.hpp"
@@ -51,6 +52,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include "server/ServerWriteGuard.hpp"
 #include "util/AppPaths.hpp"
+#include "util/SystemMemory.hpp"
 
 #include <utility>
 #include <memory>
@@ -77,6 +79,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
         // 父对象是主窗口、不是这一层：这一页在覆盖层里的生命周期和别的那几页一样，
         // 归主窗口管（这一层只是拿着一个不拥有的指针）。
         m_page = new ServerSettingsPage(&m_owner);
+        m_page->setLaunchMemoryCapMb(MainWindowUI::memoryCapForTotalMb(SystemMemory::read().totalMb));
         // NOTE: 这一批只接一次（页面复用）。**认人认 `m_serverId`，不认"列表上现在
         // 选中谁"** —— 同控制台那一页那条理由。
         connect(m_page, &ServerSettingsPage::sectionChanged, this,
@@ -247,6 +250,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
         connect(overlay, &OverlayHost::pageClosed, this, [this](QWidget *page) {
             if (page == m_page) {
                 m_serverId.clear();
+                if (m_upgradePicker) m_upgradePicker->resetUpgrade({}, {});
             }
         });
     }
@@ -263,6 +267,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setPlayerList(0);
     m_owner.refreshServerPlayers();
     m_owner.refreshServerContent();
+    if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
+    m_upgradePicker->resetUpgrade(info.flavorKnown ? ServerInstall::flavorToken(info.flavor) : QString(), info.gameVersion);
     m_page->setUpgradeFields(info.gameVersion, info.loaderVersion, info.installerVersion, info.buildId,
                              info.flavorKnown && !info.gameVersion.isEmpty());
 

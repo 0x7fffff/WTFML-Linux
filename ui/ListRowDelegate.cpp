@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QStyleOptionButton>
 
 namespace {
 // 设计稿 tokens.css .row：左右内边距 12、间距 14、圆角 r-ctl(10)；快捷操作 sm 键 30 高、间距 4。
@@ -79,7 +80,20 @@ void ListRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     }
 
     // 封面：圆角淡底块（设计稿 .cover），里面居中摆图标（7/12 边长）
-    const QRect cover(r.left() + kPad, r.center().y() - coverSize() / 2 + 1, coverSize(), coverSize());
+    int coverLeft = r.left() + kPad;
+    if (option.widget && option.widget->property("wtfmlSelectionChecks").toBool()) {
+        if (index.flags().testFlag(Qt::ItemIsSelectable)) {
+            QStyleOptionButton check;
+            check.initFrom(option.widget);
+            check.state |= selected ? QStyle::State_On : QStyle::State_Off;
+            const int width = option.widget->style()->pixelMetric(QStyle::PM_IndicatorWidth, &check, option.widget);
+            const int height = option.widget->style()->pixelMetric(QStyle::PM_IndicatorHeight, &check, option.widget);
+            check.rect = QRect(coverLeft, r.center().y() - height / 2, width, height);
+            option.widget->style()->drawPrimitive(QStyle::PE_IndicatorCheckBox, &check, painter, option.widget);
+        }
+        coverLeft += kGap + option.widget->style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, option.widget);
+    }
+    const QRect cover(coverLeft, r.center().y() - coverSize() / 2 + 1, coverSize(), coverSize());
     painter->setPen(Qt::NoPen);  // 不描边：淡底块自己就是形状
     painter->setBrush(t.subtle);
     painter->drawRoundedRect(QRectF(cover).adjusted(0.5, 0.5, -0.5, -0.5), kRadius, kRadius);

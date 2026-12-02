@@ -566,6 +566,7 @@ public:
                 if (m_popup.isNull() || !m_popup->isVisible()) return;
                 hideScrollers();
                 fitPopup();
+                if (m_search && m_search->isVisible()) m_search->setFocus(Qt::PopupFocusReason);
                 // 从框下沿往下滑出来（翻到上方时从框上沿往上），同时淡入。
                 m_slide = fadeIn(m_popup.data(), kPopupFadeMs, m_above ? kPopupGap : -kPopupGap);
             });
@@ -615,7 +616,7 @@ private:
         }
         ensureSearch();
         layoutFades();
-        m_view->setFocus();
+        if (!m_search || m_search->isHidden()) m_view->setFocus(Qt::PopupFocusReason);
     }
 
     /// 右缘那条 3px 细条：常态透明，滚动时淡入、停 600ms 淡出（S2）。
@@ -803,6 +804,10 @@ private:
 
     void ensureSearch() {
         if (m_combo->count() <= kSearchAfterItems) {
+            if (m_search) {
+                m_search->clear();
+                m_search->hide();
+            }
             return;  // 短列表不要搜索框
         }
         if (m_search.isNull()) {
@@ -820,7 +825,7 @@ private:
                              [this](const QString &query) { applyFilter(query); });
         }
         m_search->show();
-        m_search->setFocus();
+        m_search->setFocus(Qt::PopupFocusReason);
         if (m_search->text().isEmpty()) {
             applyFilter(QString());
         } else {

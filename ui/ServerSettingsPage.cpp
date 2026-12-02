@@ -6,6 +6,7 @@
 #include "ServerSettingsPage.hpp"
 
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFont>
@@ -24,12 +25,12 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextCursor>
-#include <QTabWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 
 #include "MainWindowUI.hpp"
+#include "MemorySlider.hpp"
 #include "InstanceSettingsDialog.hpp"
 #include "RowActivation.hpp"
 // MOTD 那块预览：`§` 码那套解析在 `MotdText` 里（ui 层自己的东西，反过来 include src
@@ -436,16 +437,34 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         });
         connect(m_activateWorld, &QPushButton::clicked, this, &ServerSettingsPage::activateWorldRequested);
         Theme::addScrollGutterAligned(layout, tools);
-        auto *tabs = new QTabWidget;
+        auto *segments = new QWidget;
+        auto *segmentLayout = new QHBoxLayout(segments);
+        segmentLayout->setContentsMargins(3, 3, 3, 3);
+        segmentLayout->setSpacing(2);
+        auto *editTab = new QPushButton(tr("编辑存档"), segments);
+        auto *backupTab = new QPushButton(tr("备份"), segments);
+        editTab->setObjectName(QStringLiteral("serverWorldEditTab"));
+        backupTab->setObjectName(QStringLiteral("serverWorldBackupTab"));
+        segmentLayout->addWidget(editTab);
+        segmentLayout->addWidget(backupTab);
+        Theme::markSegmented(segments, {editTab, backupTab});
+        editTab->setChecked(true);
+        layout->addWidget(segments, 0, Qt::AlignLeft);
+        auto *tabs = new QStackedWidget;
+        tabs->setObjectName(QStringLiteral("serverWorldPanels"));
         m_worldEditor = new WorldSettingsPage;
         m_worldEditor->renameButton()->hide();
         m_worldEditor->deleteButton()->hide();
-        tabs->addTab(m_worldEditor, tr("编辑存档"));
+        tabs->addWidget(m_worldEditor);
         auto *backupPage = new QWidget;
         auto *backupLayout = new QVBoxLayout(backupPage);
         backupLayout->setContentsMargins(0, 8, 0, 0);
-        tabs->addTab(backupPage, tr("备份"));
-        tabs->setDocumentMode(true);
+        tabs->addWidget(backupPage);
+        connect(editTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(0); });
+        connect(backupTab, &QPushButton::clicked, tabs, [tabs] { tabs->setCurrentIndex(1); });
+        connect(tabs, &QStackedWidget::currentChanged, segments, [editTab, backupTab](int index) {
+            (index == 0 ? editTab : backupTab)->setChecked(true);
+        });
         layout->addWidget(tabs, 1);
         connect(m_worldEditor, &WorldSettingsPage::fullBackupRequested, this, &ServerSettingsPage::backupNowRequested);
         connect(m_worldEditor, &WorldSettingsPage::openBackupFolderRequested, this,
@@ -717,14 +736,22 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         });
         layout->addLayout(java);
         auto *memory = new QHBoxLayout;
+        m_launchMemoryCapMb = MainWindowUI::memoryLimitMaxMb();
+        m_launchMemorySlider = new MemorySlider(this);
+        m_launchMemorySlider->setObjectName(QStringLiteral("serverSettingsMemorySlider"));
+        m_launchMemorySlider->setAccessibleName(tr("最大内存"));
+        m_launchMemorySlider->setRangeMb(0, m_launchMemoryCapMb);
+        WheelGuard::install(m_launchMemorySlider);
         m_launchMemory = new QSpinBox;
         m_launchMemory->setObjectName(QStringLiteral("serverSettingsMemory"));
         m_launchMemory->setRange(0, 1048576);
         m_launchMemory->setSuffix(QStringLiteral(" MB"));
         m_launchMemory->setSpecialValueText(tr("跟随全局设置"));
+        m_launchMemory->setSingleStep(MainWindowUI::memoryStepMb());
+        WheelGuard::install(m_launchMemory);
         memory->addWidget(new QLabel(tr("最大内存")));
+        memory->addWidget(m_launchMemorySlider, 1);
         memory->addWidget(m_launchMemory);
-        memory->addStretch();
         layout->addLayout(memory);
         m_launchJvm = new QLineEdit;
         m_launchJvm->setObjectName(QStringLiteral("serverSettingsJvm"));
@@ -740,7 +767,15 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         for (auto *edit : {m_launchJava, m_launchJvm}) {
             connect(edit, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
         }
-        connect(m_launchMemory, &QSpinBox::valueChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_launchMemory, &QSpinBox::valueChanged, this, [this] {
+            setLaunchMemoryCapMb(m_launchMemoryCapMb);
+            refreshSectionActions();
+        });
+        connect(m_launchMemorySlider, &QSlider::valueChanged, this, [this] {
+            const QSignalBlocker block(m_launchMemory);
+            m_launchMemory->setValue(m_launchMemorySlider->valueMb());
+            refreshSectionActions();
+        });
     }
     {
         auto *layout = addViewportSectionPage(m_stack, QStringLiteral("serverSettingsLogs"));
@@ -770,21 +805,53 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
         layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
-        auto addInput = [&](const QString &title) {
-            auto *edit = new QLineEdit;
-            edit->setAccessibleName(title);
-            layout->addWidget(new QLabel(title));
-            layout->addWidget(edit);
-            return edit;
+        auto addInput = [&](const QString &title, const QString &name) {
+            auto *row = new QWidget;
+            auto *rowLayout = new QVBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            auto *combo = new QComboBox(row);
+            combo->setObjectName(name);
+            combo->setAccessibleName(title);
+            combo->setInsertPolicy(QComboBox::NoInsert);
+            combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            rowLayout->addWidget(new QLabel(title));
+            rowLayout->addWidget(combo);
+            layout->addWidget(row);
+            return combo;
         };
-        m_upgradeVersion = addInput(tr("目标游戏版本"));
-        m_upgradeLoader = addInput(tr("目标加载器版本"));
-        m_upgradeInstaller = addInput(tr("目标安装器版本"));
-        m_upgradeBuild = addInput(tr("目标构建号（可留空）"));
+        m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"));
+        m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
+        m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
+        m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
+        auto *manual = new QCheckBox(tr("手动输入版本号"));
+        manual->setObjectName(QStringLiteral("serverUpgradeManual"));
+        layout->addWidget(manual);
+        connect(manual, &QCheckBox::toggled, this, [this](bool enabled) {
+            for (auto *combo : {m_upgradeVersion, m_upgradeLoader, m_upgradeInstaller, m_upgradeBuild}) {
+                const QSignalBlocker blocked(combo);
+                const QString current = combo->currentText();
+                combo->setEditable(enabled);
+                if (enabled) combo->setEditText(current);
+                else combo->setCurrentIndex(combo->findText(current));
+            }
+            refreshSectionActions();
+            emit upgradeVersionEdited();
+        });
+        auto *statusRow = new QHBoxLayout;
+        m_upgradeChoiceStatus = makeNoteLabel(nullptr, QString());
+        statusRow->addWidget(m_upgradeChoiceStatus, 1);
+        auto *retry = new QPushButton(tr("刷新版本列表"));
+        retry->setAutoDefault(false);
+        statusRow->addWidget(retry);
+        layout->addLayout(statusRow);
+        connect(retry, &QPushButton::clicked, this, &ServerSettingsPage::upgradeChoicesRetryRequested);
         m_upgrade = new QPushButton(tr("创建升级副本"));
         layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
         connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
-        connect(m_upgradeVersion, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_upgradeVersion, &QComboBox::currentTextChanged, this, [this] {
+            refreshSectionActions();
+            emit upgradeVersionEdited();
+        });
         layout->addStretch();
     }
 
@@ -820,6 +887,9 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     refreshContentActions();
     refreshPlayerActions();
 
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
+        if (index == int(Section::Upgrade)) emit upgradeSectionOpened();
+    });
     connect(m_sectionList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (m_settingSection || item == nullptr) {
             return;
@@ -902,6 +972,17 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     refreshSectionActions();
 }
 
+void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
+    m_launchMemoryCapMb = capMb;
+    const int mb = m_launchMemory->value();
+    const int sliderMax = qMax(capMb, mb);
+    const QSignalBlocker block(m_launchMemorySlider);
+    if (m_launchMemorySlider->maximumMb() != sliderMax) {
+        m_launchMemorySlider->setRangeMb(0, sliderMax);
+    }
+    m_launchMemorySlider->setValueMb(mb);
+}
+
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
     return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed()};
 }
@@ -952,18 +1033,70 @@ void ServerSettingsPage::setLogText(const QString &text) {
     m_log->moveCursor(QTextCursor::End);
 }
 
-QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->text().trimmed(); }
-QString ServerSettingsPage::upgradeLoader() const { return m_upgradeLoader->text().trimmed(); }
-QString ServerSettingsPage::upgradeInstaller() const { return m_upgradeInstaller->text().trimmed(); }
-QString ServerSettingsPage::upgradeBuild() const { return m_upgradeBuild->text().trimmed(); }
+QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->currentText().trimmed(); }
+QString ServerSettingsPage::upgradeLoader() const {
+    if (m_upgradeLoader->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeLoader->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+QString ServerSettingsPage::upgradeInstaller() const {
+    return m_upgradeInstaller->parentWidget()->isHidden() ? QString() : m_upgradeInstaller->currentText().trimmed();
+}
+QString ServerSettingsPage::upgradeBuild() const {
+    if (m_upgradeBuild->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeBuild->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+
+void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bool build) {
+    m_upgradeLoader->parentWidget()->setVisible(loader);
+    m_upgradeInstaller->parentWidget()->setVisible(installer);
+    m_upgradeBuild->parentWidget()->setVisible(build);
+}
+
+void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
+                                            bool automatic, bool selectFirst, bool keepValue) {
+    QComboBox *combo = m_upgradeVersion;
+    switch (field) {
+    case UpgradeField::Game: break;
+    case UpgradeField::Loader: combo = m_upgradeLoader; break;
+    case UpgradeField::Installer: combo = m_upgradeInstaller; break;
+    case UpgradeField::Build: combo = m_upgradeBuild; break;
+    }
+    const QString current = keepValue ? combo->currentText() : QString();
+    const QSignalBlocker blocked(combo);
+    combo->clear();
+    if (automatic) combo->addItem(tr("自动选择"));
+    combo->addItems(values);
+    if (keepValue && !current.isEmpty() && !combo->isEditable() && combo->findText(current) < 0)
+        combo->addItem(current);
+    const int selected = current.isEmpty() ? -1 : combo->findText(current);
+    if (selected >= 0) {
+        combo->setCurrentIndex(selected);
+    } else if (combo->isEditable() && !current.isEmpty()) {
+        combo->setCurrentIndex(-1);
+        combo->setEditText(current);
+    } else if (!automatic && !selectFirst) {
+        combo->setCurrentIndex(-1);
+    }
+    refreshSectionActions();
+}
+
+void ServerSettingsPage::setUpgradeChoiceStatus(const QString &status) {
+    m_upgradeChoiceStatus->setText(status);
+}
 
 void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
-                                         const QString &installer, const QString &build, bool available) {
-    m_upgradeVersion->clear();
-    m_upgradeVersion->setPlaceholderText(version);
-    m_upgradeLoader->setText(loader);
-    m_upgradeInstaller->setText(installer);
-    m_upgradeBuild->setText(build);
+                                          const QString &installer, const QString &build, bool available) {
+    const QSignalBlocker blocked(m_upgradeVersion);
+    setUpgradeChoices(UpgradeField::Game, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Loader, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Installer, {}, false, false, false);
+    setUpgradeChoices(UpgradeField::Build, {}, false, false, false);
+    for (const auto &[combo, value] : {std::pair{m_upgradeVersion, version}, std::pair{m_upgradeLoader, loader},
+                                      std::pair{m_upgradeInstaller, installer}, std::pair{m_upgradeBuild, build}}) {
+        if (!value.isEmpty()) combo->addItem(value);
+    }
     m_upgradeAvailable = available;
     refreshSectionActions();
 }
@@ -1717,6 +1850,7 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchJava->setReadOnly(!m_editable);
     m_launchBrowse->setEnabled(m_editable);
     m_launchMemory->setEnabled(m_editable);
+    m_launchMemorySlider->setEnabled(m_editable);
     m_launchJvm->setReadOnly(!m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);

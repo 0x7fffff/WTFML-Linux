@@ -584,6 +584,18 @@ void PresetEditorPage::markSaved(const QJsonObject &document) {
     m_original = this->document();
 }
 void PresetEditorPage::showProblem(const QString &text) {
+    m_problem->setStyleSheet({});
     m_problem->setText(text);
     m_problem->setVisible(!text.isEmpty());
+}
+
+void PresetEditorPage::showSaveError(const QString &text, bool missingName) {
+    showProblem(text);
+    m_problem->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
+                                 .arg(Theme::errorTextColor(palette()).name()));
+    if (missingName) {
+        selectSection(0);
+        if (overviewRequested) overviewRequested();
+        m_name->setFocus(Qt::OtherFocusReason);
+    }
 }

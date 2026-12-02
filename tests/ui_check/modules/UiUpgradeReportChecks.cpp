@@ -3,6 +3,7 @@
 #include "Animations.hpp"
 #include "UpgradeReportDialog.hpp"
 #include "operations/UpgradeReport.hpp"
+#include <QScrollBar>
 
 // UG7：兼容性报告弹窗 —— 分组、默认折叠、搜索、必要项计数（判断在 UpgradeReport）。
 int UiUpgradeReportChecks(QApplication &app) {
@@ -181,6 +182,36 @@ int UiUpgradeReportChecks(QApplication &app) {
                   !t->topLevelItem(0)->isExpanded(),
               "UG7d 恢复正常兼容项后重新折叠");
         dlg.close();
+    }
+
+    {
+        UpgradeReportDialog dlg;
+        const QString name = QStringLiteral("example-long-mod-name-").repeated(4);
+        const QString reason = QStringLiteral("当前加载器和游戏版本没有匹配发行版，请检查模组依赖。 ").repeated(7);
+        dlg.setRows({{name, reason, Bucket::Incompatible, true}});
+        dlg.show();
+        app.processEvents();
+        auto *report = dlg.findChild<QTreeWidget *>(UpgradeReportDialog::treeName());
+        if (!report) return 1;
+        auto *group = report->topLevelItem(2);
+        if (!group || !group->child(0)) {
+            for (int i = 0; i < report->topLevelItemCount(); ++i) {
+                if (report->topLevelItem(i)->childCount()) group = report->topLevelItem(i);
+            }
+        }
+        if (!group || !group->child(0)) return 1;
+        auto *row = group->child(0);
+        const int initialHeight = report->visualItemRect(row).height();
+        check(report->horizontalScrollBar()->maximum() == 0 &&
+                  report->columnWidth(1) >= report->viewport()->width() / 3 &&
+                  initialHeight > 2 * report->fontMetrics().height() &&
+                  row->toolTip(1) == reason,
+              "UG7e 默认宽度容纳两列，长依据换行并可悬停阅读");
+        dlg.resize(1000, 520);
+        app.processEvents();
+        app.processEvents();
+        check(report->visualItemRect(row).height() < initialHeight,
+              "UG7e 窗口变宽后重新计算报告行高");
     }
 
     return g_fail == 0 ? 0 : 1;

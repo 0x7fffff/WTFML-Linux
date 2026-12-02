@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 
 #include <QCryptographicHash>
+#include <QVersionNumber>
 
 namespace UpgradePageState {
 namespace {
@@ -43,6 +44,21 @@ bool setTargetLoader(State &state, const QString &loaderKey, const QString &load
     return true;
 }
 
+bool isOlderVersion(const QString &sourceVersion, const QString &targetVersion,
+                    const QStringList &newestFirst) {
+    if (sourceVersion.isEmpty() || targetVersion.isEmpty() || sourceVersion == targetVersion) return false;
+    qsizetype sourceEnd = 0;
+    qsizetype targetEnd = 0;
+    const auto source = QVersionNumber::fromString(sourceVersion, &sourceEnd);
+    const auto target = QVersionNumber::fromString(targetVersion, &targetEnd);
+    if (sourceEnd == sourceVersion.size() && targetEnd == targetVersion.size()) {
+        return target.normalized() < source.normalized();
+    }
+    const qsizetype sourceIndex = newestFirst.indexOf(sourceVersion);
+    const qsizetype targetIndex = newestFirst.indexOf(targetVersion);
+    return sourceIndex >= 0 && targetIndex > sourceIndex;
+}
+
 bool setInstanceName(State &state, const QString &name, const QString &sourceId,
                      const QStringList &existingNames) {
     state.target.instanceName = name;
@@ -67,6 +83,7 @@ void markReportChecked(State &state) {
 }
 
 Blocker firstBlocker(const State &state) {
+    if (state.targetOlder) return Blocker::TargetOlder;
     const bool versionMissing = state.target.gameVersion.trimmed().isEmpty();
     const bool loaderVersionMissing = !state.target.loaderKey.isEmpty()
                                       && state.target.loaderVersion.trimmed().isEmpty();
@@ -101,6 +118,8 @@ QString blockerText(Blocker blocker) {
     switch (blocker) {
     case Blocker::TargetIncomplete:
         return QCoreApplication::translate("UpgradePageState", "请选择目标游戏版本和加载器。");
+    case Blocker::TargetOlder:
+        return QCoreApplication::translate("UpgradePageState", "目标游戏版本低于当前版本，请选择相同或更新的版本。");
     case Blocker::InstanceBusy:
         return QCoreApplication::translate("UpgradePageState", "此实例正在运行或被其他操作占用，请等待其结束后再升级。");
     case Blocker::NameEmpty:

@@ -4,7 +4,9 @@
  */
 
 #include "PresetController.hpp"
+#include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
+#include "Theme.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstancePicker.hpp"
 #include "download/DownloadCheckpoint.hpp"
@@ -23,6 +25,9 @@
 #include "util/ImageDecode.hpp"
 #include "util/ZipUtil.hpp"
 #include <QCryptographicHash>
+#include <QCache>
+#include <QDataStream>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -31,6 +36,7 @@
 #include <QPromise>
 #include <QJsonArray>
 #include <QLayout>
+#include <QMutex>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
@@ -152,6 +158,21 @@ void identifyModChoice(PresetInstancePicker::Item &item, const QString &platform
     item.data = QVariant::fromValue(PresetModEditor::Entry{platform, id, item.name, {}, {}, true});
 }
 
+struct CachedModChoices {
+    QList<PresetInstancePicker::Item> items;
+    QDeadlineTimer expiry{10 * 60 * 1000};
+};
+
+struct ModChoiceCache {
+    QMutex mutex;
+    QCache<QByteArray, CachedModChoices> entries{4096};
+};
+
+ModChoiceCache &modChoiceCache() {
+    static ModChoiceCache cache;
+    return cache;
+}
+
 void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
                     const QString &root, const QString &modrinthBase,
                     const VersionManager::CurseForgeResolveSettings &curseForge) {
@@ -160,6 +181,20 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
     if (!inventory.problem.isEmpty()) {
         promise.addResult(PresetInstancePicker::LoadResult{{}, inventory.problem});
         return;
+    }
+
+    QByteArray inputs;
+    QDataStream stream(&inputs, QIODevice::WriteOnly);
+    stream << root << modrinthBase << curseForge.apiBaseOverride << !curseForge.apiKey.isEmpty();
+    for (const auto &file : inventory.files) stream << file.path << file.sha1 << file.projectKey;
+    const auto cacheKey = QCryptographicHash::hash(inputs, QCryptographicHash::Sha256);
+    auto &cache = modChoiceCache();
+    {
+        const QMutexLocker lock(&cache.mutex);
+        if (const auto *cached = cache.entries.object(cacheKey); cached && !cached->expiry.hasExpired()) {
+            promise.addResult(PresetInstancePicker::LoadResult{cached->items, {}});
+            return;
+        }
     }
 
     QList<PresetInstancePicker::Item> items;
@@ -203,7 +238,16 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
         promise.addResult(PresetInstancePicker::LoadResult{items.mid(offset, batch.size()), {}, offset});
     }
 
-    if (unknownHashes.isEmpty() || promise.isCanceled()) return;
+    const auto cacheResult = [&] {
+        if (promise.isCanceled() || items.isEmpty()) return;
+        const QMutexLocker lock(&cache.mutex);
+        cache.entries.insert(cacheKey, new CachedModChoices{items}, items.size());
+    };
+    if (unknownHashes.isEmpty()) {
+        cacheResult();
+        return;
+    }
+    if (promise.isCanceled()) return;
     VersionManager worker;
     worker.setModrinthApiBaseOverride(modrinthBase);
     worker.setCurseForgeApiKey(curseForge.apiKey);
@@ -256,6 +300,7 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
             item.subtitle = QCoreApplication::translate("PresetController", "未识别来源");
         }
     }
+    if (modrinthProblem.isEmpty() && curseForgeProblem.isEmpty()) cacheResult();
     promise.addResult(PresetInstancePicker::LoadResult{std::move(items), {}, 0});
 }
 
@@ -309,16 +354,7 @@ PresetInstancePicker::LoadResult loadPackChoices(const QString &root, const QStr
 }  // namespace
 
 QList<PresetInstancePicker::Instance> PresetController::editorPickerInstances(const QString &part) const {
-    auto instances = instanceItems();
-    const auto priorities = m_host.pickerPriorities ? m_host.pickerPriorities()
-                                                   : QHash<QString, QPair<bool, int>>();
-    std::stable_sort(instances.begin(), instances.end(), [&priorities](const auto &a, const auto &b) {
-        const auto left = priorities.value(a.id, {false, -1});
-        const auto right = priorities.value(b.id, {false, -1});
-        if (left.first != right.first) return left.first;
-        if (left.second < 0) return false;
-        return right.second < 0 || left.second < right.second;
-    });
+    const auto instances = instanceItems();
 
     QList<PresetInstancePicker::Instance> result;
     for (const auto &instance : instances) {
@@ -417,6 +453,30 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return m_editorPrompt &&
                m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}, 0) == 0;
     };
+    if (id.isEmpty() && !embedded && m_versions) {
+        auto *capture = new QPushButton(tr("提取为新预设"), editor);
+        capture->setObjectName(QStringLiteral("presetEditorCaptureFromInstance"));
+        capture->setAutoDefault(false);
+        capture->setEnabled(!instanceItems().isEmpty());
+        capture->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        Theme::markButton(capture, Theme::ButtonKind::Neutral);
+        editor->setOverviewExtra(capture);
+        connect(capture, &QPushButton::clicked, this, [this, editor] {
+            const auto instances = editorPickerInstances({});
+            if (instances.isEmpty()) return;
+            QStringList names;
+            for (const auto &instance : instances) names.append(instance.name);
+            InlineMessageBox picker(MessageKind::Question, tr("提取为新预设"), {},
+                                    {tr("确认"), tr("取消")}, 0, -1, editor);
+            picker.setList(names, 0);
+            if (auto *overlay = OverlayHost::forWidget(editor)) overlay->execPrompt(&picker);
+            else picker.exec();
+            const int row = picker.listRow();
+            if (picker.clickedIndex() == 0 && row >= 0 && row < instances.size()) {
+                captureForEditor(instances.at(row).id);
+            }
+        });
+    }
     m_editor = editor;
     if (embedded) {
         editor->selectSection(section);
@@ -481,13 +541,17 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
                 if (editor) {
                     editor->setEnabled(true);
                     if (result.ok) {
+                        if (auto *capture = editor->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance"))) {
+                            editor->setOverviewExtra(nullptr);
+                            capture->deleteLater();
+                        }
                         editor->markSaved(result.document);
                         editor->showProblem(draft ? tr("草稿已保存") : tr("预设已保存"));
                         m_currentId = draft ? QStringLiteral("draft:")+result.manifest.id : result.manifest.id;
                         // 详情左栏正在编辑时，等离开再重读列表，保留当前标签和编辑文档。
                         if (!m_page || !m_page->hasEmbeddedEditor()) refreshList(m_currentId);
                     } else
-                        editor->showProblem(result.problem);
+                        editor->showSaveError(result.problem, result.missingName);
                 }
                 if (done)
                     done(result.ok);
@@ -547,14 +611,17 @@ struct EditorCapture {
 };
 } // namespace
 void PresetController::captureForEditor(const QString &instanceId) {
-    if (instanceId.isEmpty() || !leaveEditor())
+    if (instanceId.isEmpty())
         return;
     if ((m_host.isRunning && m_host.isRunning(instanceId)) ||
         (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId))) {
-        if (m_page)
+        if (m_editor)
+            m_editor->showProblem(tr("请先停止实例及其文件操作。"));
+        else if (m_page)
             m_page->showStatus(tr("请先停止实例及其文件操作。"));
         return;
     }
+    if (!leaveEditor()) return;
     const auto id = Presets::newPresetId();
     const auto root = presetsRoot() + "/drafts";
     Presets::CaptureRequest request;

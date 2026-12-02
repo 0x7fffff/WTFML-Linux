@@ -6,6 +6,7 @@
 #include "InstanceUpgradePage.hpp"
 #include <QCoreApplication>
 #include "InputSizing.hpp"
+#include "LoadingState.hpp"
 
 #include <QComboBox>
 #include <QFrame>
@@ -137,9 +138,13 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
         m_targetLoader = new QComboBox(target);
         m_targetLoader->setObjectName(targetLoaderName());
         layout->addWidget(m_targetLoader);
-        m_targetLoaderVersion = new QComboBox(target);
+        m_loaderVersionRow = new QWidget(target);
+        auto *loaderVersionLayout = new QHBoxLayout(m_loaderVersionRow);
+        loaderVersionLayout->setContentsMargins(0, 0, 0, 0);
+        m_targetLoaderVersion = new QComboBox(m_loaderVersionRow);
         m_targetLoaderVersion->setObjectName(targetLoaderVersionName());
-        layout->addWidget(m_targetLoaderVersion);
+        loaderVersionLayout->addWidget(m_targetLoaderVersion);
+        layout->addWidget(m_loaderVersionRow);
         // 「Fabric API」（#167）：形状照新建服务端页那一行 —— 默认最新正式版、beta 标「测试版」、
         // 末尾那一项「不安装」。只跟着 Fabric 露出，评估层摆上来（见 setFabricApiChoices()）。
         // 和上面三颗一样不带标签（左沿对齐），是什么由悬停提示和读屏名说明。
@@ -230,11 +235,12 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
     connect(m_targetVersion, &QComboBox::currentTextChanged, this,
             &InstanceUpgradePage::targetVersionChanged);
     connect(m_targetLoader, &QComboBox::currentIndexChanged, this, [this](int) {
-        emit targetLoaderChanged(m_targetLoader->currentData().toString(),
-                                 m_targetLoaderVersion->currentText());
+        setLoaderVersions({});
+        emit targetLoaderChanged(m_targetLoader->currentData().toString(), {});
     });
-    connect(m_targetLoaderVersion, &QComboBox::currentTextChanged, this, [this](const QString &version) {
-        emit targetLoaderChanged(m_targetLoader->currentData().toString(), version);
+    connect(m_targetLoaderVersion, &QComboBox::currentIndexChanged, this, [this](int) {
+        emit targetLoaderChanged(m_targetLoader->currentData().toString(),
+                                 m_targetLoaderVersion->currentData().toString());
     });
     connect(m_instanceName, &QLineEdit::textEdited, this, &InstanceUpgradePage::instanceNameEdited);
     connect(m_fabricApi, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -247,35 +253,55 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
     rebuildSummary();
 }
 
-void InstanceUpgradePage::setVersionOptions(const QStringList &gameVersions) {
+void InstanceUpgradePage::setVersionOptions(const QStringList &gameVersions, const QString &placeholder) {
     const QSignalBlocker blocker(m_targetVersion);
-    const QString current = m_targetVersion->currentText();
     m_targetVersion->clear();
+    m_targetVersion->setPlaceholderText(placeholder);
     m_targetVersion->addItems(gameVersions);
-    const int index = m_targetVersion->findText(current);
-    if (index >= 0) m_targetVersion->setCurrentIndex(index);
+    m_targetVersion->setCurrentIndex(m_targetVersion->findText(m_state.target.gameVersion));
 }
 
 void InstanceUpgradePage::setLoaderOptions(const QList<QPair<QString, QString>> &loaders,
                                            const QStringList &loaderVersions) {
-    {
-        const QSignalBlocker blocker(m_targetLoader);
-        const QString current = m_targetLoader->currentData().toString();
-        m_targetLoader->clear();
-        for (const auto &loader : loaders) {
-            m_targetLoader->addItem(loader.second, loader.first);
-        }
-        const int index = m_targetLoader->findData(current);
-        if (index >= 0) m_targetLoader->setCurrentIndex(index);
+    const QSignalBlocker blocker(m_targetLoader);
+    const QString current = m_targetLoader->currentData().toString();
+    m_targetLoader->clear();
+    for (const auto &loader : loaders) {
+        m_targetLoader->addItem(loader.second, loader.first);
     }
-    {
-        const QSignalBlocker blocker(m_targetLoaderVersion);
-        const QString current = m_targetLoaderVersion->currentText();
-        m_targetLoaderVersion->clear();
-        m_targetLoaderVersion->addItems(loaderVersions);
-        const int index = m_targetLoaderVersion->findText(current);
-        if (index >= 0) m_targetLoaderVersion->setCurrentIndex(index);
+    const int index = m_targetLoader->findData(current);
+    if (index >= 0) m_targetLoader->setCurrentIndex(index);
+
+    QList<QPair<QString, QString>> versions;
+    for (const auto &version : loaderVersions) versions.append({version, version});
+    setLoaderVersions(versions, m_state.target.loaderVersion);
+}
+
+void InstanceUpgradePage::setLoaderVersions(const QList<QPair<QString, QString>> &versions,
+                                            const QString &selected, const QString &placeholder) {
+    const QSignalBlocker blocker(m_targetLoaderVersion);
+    LoadingState::finish(m_loaderVersionRow);
+    m_targetLoaderVersion->clear();
+    m_targetLoaderVersion->setToolTip({});
+    m_loaderVersionRow->setToolTip({});
+    m_targetLoaderVersion->setPlaceholderText(placeholder);
+    for (const auto &version : versions) {
+        m_targetLoaderVersion->addItem(version.second, version.first);
     }
+    m_targetLoaderVersion->setCurrentIndex(m_targetLoaderVersion->findData(selected));
+    const bool needsLoader = !m_targetLoader->currentData().toString().isEmpty();
+    m_loaderVersionRow->setVisible(needsLoader);
+    m_targetLoaderVersion->setEnabled(needsLoader && !versions.isEmpty());
+}
+
+void InstanceUpgradePage::showLoaderVersionLoading() {
+    setLoaderVersions({});
+    LoadingState::begin(m_loaderVersionRow, MainWindowUI::loaderVersionFetchingText());
+}
+
+void InstanceUpgradePage::showLoaderVersionError(const QString &problem, std::function<void()> retry) {
+    m_loaderVersionRow->setToolTip(problem);
+    LoadingState::fail(m_loaderVersionRow, MainWindowUI::loaderVersionFailedText(), std::move(retry));
 }
 
 void InstanceUpgradePage::setState(const UpgradePageState::State &state) {
@@ -298,16 +324,13 @@ void InstanceUpgradePage::setState(const UpgradePageState::State &state) {
         const QSignalBlocker blockLoader(m_targetLoader);
         const QSignalBlocker blockLoaderVersion(m_targetLoaderVersion);
         const QSignalBlocker blockName(m_instanceName);
-        if (!state.target.gameVersion.isEmpty()) {
-            const int index = m_targetVersion->findText(state.target.gameVersion);
-            if (index >= 0) m_targetVersion->setCurrentIndex(index);
-        }
+        m_targetVersion->setCurrentIndex(m_targetVersion->findText(state.target.gameVersion));
         const int loaderIndex = m_targetLoader->findData(state.target.loaderKey);
         if (loaderIndex >= 0) m_targetLoader->setCurrentIndex(loaderIndex);
-        if (!state.target.loaderVersion.isEmpty()) {
-            const int versionIndex = m_targetLoaderVersion->findText(state.target.loaderVersion);
-            if (versionIndex >= 0) m_targetLoaderVersion->setCurrentIndex(versionIndex);
-        }
+        const bool needsLoader = !state.target.loaderKey.isEmpty();
+        m_loaderVersionRow->setVisible(needsLoader);
+        m_targetLoaderVersion->setEnabled(needsLoader && m_targetLoaderVersion->count() > 0);
+        m_targetLoaderVersion->setCurrentIndex(m_targetLoaderVersion->findData(state.target.loaderVersion));
         m_instanceName->setText(state.target.instanceName);
     }
     for (QPushButton *check : m_checks) {
@@ -396,7 +419,7 @@ void InstanceUpgradePage::setCategoryLinks(const QHash<QString, int> &links) {
 }
 
 void InstanceUpgradePage::setCategoryAmounts(
-    const QHash<QString, QPair<int, qint64>> &amounts) {
+    const QHash<QString, QPair<int, qint64>> &amounts, int worldCount) {
     m_categoryAmounts = amounts;
     for (const UpgradeSelection::Category &category : UpgradeSelection::categories()) {
         auto *note = findChild<QLabel *>(categoryNoteName(category.key));
@@ -408,6 +431,9 @@ void InstanceUpgradePage::setCategoryAmounts(
             const auto amount = amounts.value(category.key);
             if (amount.first <= 0) {
                 text += QCoreApplication::translate("InstanceUpgradePage", " · 无");
+            } else if (category.key == QStringLiteral("saves")) {
+                text += QCoreApplication::translate("InstanceUpgradePage", " · %n 个世界 · %1", nullptr, worldCount)
+                            .arg(humanBytes(amount.second));
             } else {
                 text += QCoreApplication::translate("InstanceUpgradePage", " · %1 个 · %2")
                             .arg(amount.first)
@@ -453,9 +479,3 @@ void InstanceUpgradePage::rebuildSummary() {
                        : UpgradePageState::blockerText(blocker));
     m_preview->setEnabled(blocker == UpgradePageState::Blocker::None);
 }
-
-
-
-
-
-

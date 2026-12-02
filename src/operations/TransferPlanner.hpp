@@ -60,6 +60,7 @@ struct Item {
     qint64 bytes = 0;     ///< 这块东西一共多少字节（只数，不读内容；目录不跟链接）
     int fileCount = 0;    ///< 这块东西一共有几个文件
     QString note;         ///< 为什么默认勾 / 不勾（一句话，空 = 不用解释）
+    int worldCount = 0;   ///< 存档项中含 level.dat 的直接子目录数
 };
 
 struct Inputs {

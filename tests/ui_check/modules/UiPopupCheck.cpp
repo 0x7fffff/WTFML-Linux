@@ -1,11 +1,15 @@
 #include "Support.hpp"
 #include "Popups.hpp"
+#include "PresetManagePage.hpp"
+#include <QKeyEvent>
+#include <QTreeWidget>
 
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHelpEvent>
+#include <QInputMethodEvent>
 #include <QPushButton>
 #include <QToolButton>
 #include <QTimer>
@@ -495,7 +499,11 @@ int UiPopupCheck(QApplication &app) {
                "长列表也只露 8 项（弹层高度压在 8 项 + 搜索框以内，不再整屏铺开）",
                QStringLiteral("弹层 %1 px（8 项配比 %2 px）").arg(longHeight).arg(designHeight));
         if (search != nullptr && longView != nullptr) {
-            search->setText(QStringLiteral("选项 4"));
+            expect(longPopup->focusWidget() == search, "打开带搜索框的下拉后，键盘焦点停在搜索框");
+            QInputMethodEvent chineseInput;
+            chineseInput.setCommitString(QStringLiteral("选项 4"));
+            if (auto *focused = longPopup->focusWidget()) QApplication::sendEvent(focused, &chineseInput);
+            expect(search->text() == QStringLiteral("选项 4"), "输入法提交的中文进入下拉搜索框");
             QApplication::processEvents();
             auto *longList = qobject_cast<QListView *>(longView);
             int visible = 0;
@@ -1016,6 +1024,69 @@ int UiPopupCheck(QApplication &app) {
         Popups::hideTooltip();
         host.hide();
         QApplication::processEvents();
+    }
+
+    {
+        PresetManagePage presets;
+        presets.resize(980, 640);
+        presets.enableEditorTabs();
+        PresetManagePage::PresetItem preset;
+        preset.id = QStringLiteral("ime-test");
+        preset.name = QStringLiteral("IME test");
+        presets.setPresets({preset}, {}, preset.id);
+        if (auto *catalog = presets.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+            catalog && catalog->currentItem()) {
+            catalog->itemClicked(catalog->currentItem(), 0);
+        }
+        presets.showPreset(preset.id, preset.name, {}, {}, {});
+        presets.setInstances({{QStringLiteral("a"), QStringLiteral("原版")},
+                              {QStringLiteral("b"), QStringLiteral("海波篮子")},
+                              {QStringLiteral("c"), QStringLiteral("测试世界")}}, QStringLiteral("a"));
+        presets.show();
+        presets.activateWindow();
+        app.processEvents();
+        auto *nav = presets.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+        auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+        expect(transfer && transfer->childCount() == 2, "Preset transfer pages exist for the IME checks");
+        if (transfer && transfer->childCount() == 2) {
+            const QStringList combos{PresetManagePage::captureInstanceComboName(), PresetManagePage::applyInstanceComboName()};
+            for (int page = 0; page < combos.size(); ++page) {
+                nav->setCurrentItem(transfer->child(page));
+                auto *combo = presets.findChild<QComboBox *>(combos.at(page));
+                QElapsedTimer transition;
+                transition.start();
+                while (combo && !combo->isVisible() && transition.elapsed() < 1000) {
+                    app.processEvents();
+                    QThread::msleep(5);
+                }
+                if (combo && combo->isVisible()) combo->showPopup();
+                app.processEvents();
+                auto *search = presets.findChild<QLineEdit *>(QStringLiteral("presetInstanceChoiceSearch"));
+                auto *list = presets.findChild<QListView *>(QStringLiteral("presetInstanceChoiceList"));
+                expect(combo && search && list && search->window() == combo->window() && search->hasFocus()
+                           && QGuiApplication::focusWindow() == search->window()->windowHandle()
+                           && QGuiApplication::focusObject() == search,
+                       "Preset picker search owns input focus in the active window",
+                       QStringLiteral("%1 visible=%2 search=%3")
+                           .arg(combos.at(page)).arg(combo && combo->isVisible()).arg(search != nullptr));
+                if (!combo || !search || !list) continue;
+                QInputMethodEvent composing(QStringLiteral("hai"), {});
+                QApplication::sendEvent(search, &composing);
+                expect(search->text().isEmpty() && list->model()->rowCount() == 3,
+                       "Uncommitted pinyin leaves the full instance list visible");
+                QInputMethodEvent input;
+                input.setCommitString(QStringLiteral("海波"));
+                QApplication::sendEvent(search, &input);
+                expect(search->text() == QStringLiteral("海波") && list->model()->rowCount() == 1,
+                       "Committed Chinese filters the instance list");
+                QKeyEvent choose(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(search, &choose);
+                expect(combo->currentData().toString() == QStringLiteral("b") && !search->isVisible()
+                           && presets.isVisible(),
+                       "Enter selects the matching instance and closes only the search");
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        }
     }
 
     printf("%s %d 项失败\n", failures == 0 ? "PASS" : "FAIL", failures);

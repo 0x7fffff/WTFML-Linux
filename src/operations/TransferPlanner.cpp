@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include "TextMarks.hpp"
+#include "manage/WorldFiles.hpp"
 #include "tools/FileHash.hpp"
 
 namespace TransferPlanner {
@@ -21,14 +22,16 @@ namespace {
 struct TreeSize {
     int files = 0;
     qint64 bytes = 0;
+    int worlds = 0;
 };
 
-TreeSize scanTree(const QString &root) {
+TreeSize scanTree(const QString &root, bool countWorlds) {
     TreeSize total;
     QStringList stack;
     stack.append(root);
     while (!stack.isEmpty()) {
         const QDir dir(stack.takeLast());
+        const bool savesRoot = countWorlds && dir.path() == root;
         const QFileInfoList files =
             dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden, QDir::NoSort);
         for (const QFileInfo &file : files) {
@@ -39,18 +42,18 @@ TreeSize scanTree(const QString &root) {
             dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::NoSort);
         for (const QFileInfo &sub : subs) {
             if (sub.isJunction() || sub.isSymLink()) continue;
+            if (savesRoot && QFileInfo(WorldFiles::levelDataPath(sub.absoluteFilePath())).isFile()) ++total.worlds;
             stack.append(sub.absoluteFilePath());
         }
     }
     return total;
 }
 
-TreeSize measure(const QString &absolutePath, bool isDirectory) {
+TreeSize measure(const QString &absolutePath, bool countWorlds) {
     const QFileInfo info(absolutePath);
     if (!info.exists()) return TreeSize();
-    if (isDirectory && info.isDir()) return scanTree(absolutePath);
-    // 不是目录的（`options.txt` / `servers.dat`）按单文件算；万一它真是个目录，也照样数。
-    if (info.isDir()) return scanTree(absolutePath);
+    // 即使本应是单文件的项目路径上是目录，也统计其中内容。
+    if (info.isDir()) return scanTree(info.absoluteFilePath(), countWorlds && !info.isJunction() && !info.isSymLink());
     TreeSize one;
     one.files = 1;
     one.bytes = info.size();
@@ -252,9 +255,10 @@ Plan plan(const Inputs &inputs) {
         const QString absolutePath = sourceDir + QLatin1Char('/') + item.relativePath;
         item.exists = QFileInfo::exists(absolutePath);
         if (item.exists) {
-            const TreeSize size = measure(absolutePath, item.isDirectory);
+            const TreeSize size = measure(absolutePath, item.key == QStringLiteral("saves"));
             item.fileCount = size.files;
             item.bytes = size.bytes;
+            item.worldCount = size.worlds;
         }
         // 默认勾选：记录类永不默认；模组只看兼容结论；其余有就勾。
         if (!item.exists || neverDefaultSelected(item.key)) {

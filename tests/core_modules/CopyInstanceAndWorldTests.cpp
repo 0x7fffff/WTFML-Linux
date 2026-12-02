@@ -1083,6 +1083,11 @@ void runCopyInstanceAndWorldTests() {
         noBuild.remove(QStringLiteral("build"));
         check(purpurBuildFromJson(noBuild).isEmpty(), "ZK5 没有 build 字段那条也读不出来");
         check(purpurBuildFromJson(QJsonObject()).isEmpty(), "ZK5 空对象也读不出来（不崩）");
+        const QJsonObject projectVersion{{QStringLiteral("builds"), QJsonObject{
+            {QStringLiteral("all"), QJsonArray{QStringLiteral("99"), 101, QStringLiteral("101"), QStringLiteral("bad")}}
+        }}};
+        check(purpurBuildChoices(projectVersion) == QStringList{QStringLiteral("101"), QStringLiteral("99")},
+              "Purpur build options are numeric, newest first, and deduplicated");
 
         const QJsonObject project{
             {QStringLiteral("project"), QStringLiteral("purpur")},

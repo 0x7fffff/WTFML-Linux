@@ -3,7 +3,10 @@
 #include "PresetManifestChecks.hpp"
 #include "PresetPreviewChecks.hpp"
 #include "Theme.hpp"
+#include "InlineMessage.hpp"
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include "presets/PresetModInstaller.hpp"
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -374,6 +377,64 @@ int runPresetInstallChecks() {
             qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
         }
     }
+    {
+        QTemporaryDir root;
+        check(root.isValid(), "preset validation fixture has an isolated root");
+        if (root.isValid()) {
+            const auto previousRoot = qApp->property("wtfml.testDefaultMinecraftDir");
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", root.path());
+            {
+                const auto manifest = Presets::create(PresetController::presetsRoot(), QStringLiteral("Validation fixture"), {},
+                                                      Presets::PresetCategory::GameSettings);
+                QWidget host;
+                host.resize(1000, 700);
+                host.show();
+                PresetController controller(nullptr, &host, PresetController::Host{});
+                controller.open();
+                check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+                      "preset validation fixture loads");
+                auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+                if (list && list->currentItem()) list->itemClicked(list->currentItem(), 0);
+                auto *nav = host.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+                auto *apply = host.findChild<QPushButton *>(PresetManagePage::applyButtonName());
+                auto *blocker = host.findChild<QLabel *>(QStringLiteral("presetApplyBlocker"));
+                auto *target = host.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
+                if (nav && nav->topLevelItemCount() > 1) {
+                    auto *transfer = nav->topLevelItem(nav->topLevelItemCount() - 1);
+                    nav->setCurrentItem(transfer->child(1));
+                    check(apply && target && apply->parentWidget() == target->parentWidget() &&
+                              apply->isVisibleTo(&host) && !apply->isEnabled() &&
+                              blocker && blocker->isVisibleTo(&host) && !blocker->text().isEmpty(),
+                          "preset apply row owns its button and shows why it is disabled");
+                    nav->setCurrentItem(transfer->child(0));
+                    check(apply && !apply->isVisibleTo(&host),
+                          "preset extraction does not show the apply button");
+                    nav->setCurrentItem(nav->topLevelItem(1)->child(0));
+                }
+                auto *editor = host.findChild<QDialog *>(QStringLiteral("presetEditorPage"));
+                auto *name = editor ? editor->findChild<QLineEdit *>(QStringLiteral("presetEditorName")) : nullptr;
+                auto *save = editor ? editor->findChild<QPushButton *>(QStringLiteral("presetEditorPublish")) : nullptr;
+                auto *error = editor ? editor->findChild<QLabel *>(QStringLiteral("presetEditorProblem")) : nullptr;
+                check(nav && name && save && error && !name->isVisibleTo(editor),
+                      "preset validation starts from a non-overview editor section");
+                if (nav && name && save && error) {
+                    name->clear();
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("请填写预设名称")); }) &&
+                              name->isVisibleTo(editor) && name->hasFocus() &&
+                              nav->currentItem() == nav->topLevelItem(0) &&
+                              error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "missing name highlights the editor error and focuses the overview name field");
+                    name->setText(manifest.name);
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("至少添加并启用一项")); }) &&
+                              !error->isHidden() && error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "publishing with no enabled content shows the error in the editor");
+                }
+            }
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
+        }
+    }
     QTemporaryDir scratch;
     QTcpServer server;
     check(scratch.isValid() && server.listen(QHostAddress::LocalHost, 0), "local preset fixture starts");
@@ -390,6 +451,7 @@ int runPresetInstallChecks() {
     bool holdPresetDownload = false;
     int presetFileRequests = 0;
     int presetProjectRequests = 0;
+    int pickerFingerprintRequests = 0;
     bool failPresetProjects = false;
     QPointer<QTcpSocket> deferredFingerprints;
     QJsonArray requestedFingerprints;
@@ -439,6 +501,7 @@ int runPresetInstallChecks() {
                 }
                 if (request.startsWith("POST /v1/fingerprints ")) {
                     requestedFingerprints = QJsonDocument::fromJson(request.mid(headerEnd)).object().value("fingerprints").toArray();
+                    ++pickerFingerprintRequests;
                     deferredFingerprints = socket;
                     return;
                 }
@@ -914,6 +977,53 @@ int runPresetInstallChecks() {
               addInstance("d-recent-vanilla", "1.20.1", {}) &&
               addInstance("e-optifine", "1.20.1", "OptiFine"),
               "preset instance picker fixtures are installed with isolated version metadata");
+        {
+            const auto vanilla = QStringLiteral("d-recent-vanilla");
+            check(write(AppPaths::versionDir(vanilla) + QStringLiteral("/options.txt"), "fov:0.5\n"),
+                  "new preset extraction fixture has a game setting");
+            QWidget captureSurface;
+            captureSurface.resize(760, 620);
+            captureSurface.show();
+            QPointer<QDialog> shown;
+            PresetController::Host captureHost;
+            captureHost.showPage = [&](QDialog *page, const QString &, int, std::function<void(int)> onClosed) {
+                page->setParent(&captureSurface, Qt::Widget);
+                shown = page;
+                QObject::connect(page, &QDialog::finished, &captureSurface, std::move(onClosed));
+                page->show();
+                return true;
+            };
+            PresetController captureController(&versions, &captureSurface, captureHost);
+            captureController.open();
+            auto *manage = captureSurface.findChild<PresetManagePage *>();
+            if (!manage) return 1;
+            check(pump([&] { return !captureController.catalogLoading(); }), "new preset catalog is ready");
+            auto *oldCapture = manage->findChild<QPushButton *>(PresetManagePage::captureAsNewButtonName());
+            check(oldCapture && oldCapture->isHidden(), "extract as new is moved out of preset details");
+            manage->findChild<QPushButton *>(PresetManagePage::newButtonName())->click();
+            auto *capture = shown ? shown->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance")) : nullptr;
+            check(capture && capture->isEnabled(), "blank new preset can extract before saving");
+            if (capture) {
+                QTimer::singleShot(0, &captureSurface, [&] {
+                    auto *prompt = qobject_cast<InlineMessageBox *>(QApplication::activeModalWidget());
+                    if (!prompt) return;
+                    auto *list = prompt->findChild<QListWidget *>(InlineMessageBox::listName());
+                    const auto matching = list ? list->findItems(vanilla, Qt::MatchExactly) : QList<QListWidgetItem *>{};
+                    if (matching.isEmpty()) { prompt->reject(); return; }
+                    list->setCurrentItem(matching.constFirst());
+                    if (auto *confirm = prompt->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) confirm->click();
+                    else prompt->reject();
+                });
+                capture->click();
+                check(pump([&] {
+                    if (!shown) return false;
+                    auto *name = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorName"));
+                    return name && name->text() == vanilla &&
+                        !shown->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance"));
+                }), "confirmed source opens its extracted draft without first saving the blank editor");
+            }
+            if (shown) shown->accept();
+        }
         const QDir sourceInstance(AppPaths::versionDir(QStringLiteral("c-favorite-fabric")));
         check(QDir().mkpath(sourceInstance.filePath("mods")), "picker fixture creates a mods directory");
         const QByteArray curseForgeJar("curseforge-only-fixture");
@@ -949,6 +1059,16 @@ int runPresetInstallChecks() {
         controller.open();
         check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
               "preset catalog is ready for the metadata fixture");
+        for (const auto &comboName : {PresetManagePage::captureInstanceComboName(),
+                                      PresetManagePage::applyInstanceComboName()}) {
+            auto *combo = host.findChild<QComboBox *>(comboName);
+            check(combo && combo->count() >= 4 &&
+                      combo->itemData(0).toString() == QStringLiteral("c-favorite-fabric") &&
+                      combo->itemData(1).toString() == QStringLiteral("b-favorite-forge") &&
+                      combo->itemData(2).toString() == QStringLiteral("a-recent-fabric") &&
+                      combo->itemData(3).toString() == QStringLiteral("d-recent-vanilla"),
+                  "capture and apply pickers list favorites first and then most recently launched");
+        }
         auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
         const auto matches = list ? list->findItems(manifest.name, Qt::MatchExactly | Qt::MatchRecursive)
                                   : QList<QTreeWidgetItem *>();
@@ -1018,6 +1138,35 @@ int runPresetInstallChecks() {
                 picker->reject();
             });
             fromInstance->click();
+            const int requestsBeforeReopen = pickerFingerprintRequests;
+            QTimer::singleShot(0, &host, [&] {
+                auto *picker = host.findChild<PresetInstancePicker *>();
+                if (!picker) return;
+                auto *choices = picker->findChild<QListWidget *>();
+                const bool restored = choices && pump([&] {
+                    if (choices->count() != 3) return false;
+                    const auto icon = choices->item(1)->icon().pixmap(16, 16).toImage();
+                    return choices->item(0)->toolTip().contains(QStringLiteral("CurseForge / 123")) &&
+                           !icon.isNull() && icon.pixelColor(8, 8) == Qt::red;
+                });
+                check(restored && pickerFingerprintRequests == requestsBeforeReopen,
+                      "reopened mod picker reuses resolved identities and embedded icons");
+                if (restored) {
+                    for (int index : {0, 1}) {
+                        const QPointF pos = choices->visualItemRect(choices->item(index)).center();
+                        QMouseEvent press(QEvent::MouseButtonPress, pos, choices->viewport()->mapToGlobal(pos),
+                                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                        QMouseEvent release(QEvent::MouseButtonRelease, pos, choices->viewport()->mapToGlobal(pos),
+                                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                        QApplication::sendEvent(choices->viewport(), &press);
+                        QApplication::sendEvent(choices->viewport(), &release);
+                    }
+                    check(choices->property("wtfmlSelectionChecks").toBool() && picker->selectedItems().size() == 2,
+                          "two ordinary clicks check two mods for batch addition");
+                }
+                picker->reject();
+            });
+            fromInstance->click();
         }
         auto *pageWidget = host.findChild<QWidget *>(QStringLiteral("presetEditorPage"));
         check(pageWidget != nullptr, "picker fixture is hosted in the preset editor");
@@ -1057,6 +1206,23 @@ int runPresetInstallChecks() {
         failPresetProjects = false;
     }
     PresetModEditor editor({{QStringLiteral("modrinth"), QStringLiteral("abc123"), QStringLiteral("Example"), {}, {}, false}});
+    {
+        QWidget parent;
+        PresetModEditor embedded({}, &parent);
+        embedded.setWindowFlags(Qt::Widget);
+        parent.show();
+        embedded.show();
+        auto *projectInput = embedded.findChild<QLineEdit *>(QStringLiteral("presetModQuickAdd"));
+        check(projectInput != nullptr, "embedded mod editor has a project input");
+        if (projectInput) {
+            projectInput->setText(QStringLiteral("unsaved-project"));
+            projectInput->setFocus();
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(projectInput, &escape);
+            check(!embedded.isHidden() && projectInput->text() == QStringLiteral("unsaved-project"),
+                  "Escape in the embedded mod editor preserves the section and input");
+        }
+    }
     const auto values = editor.entries();
     check(values.size() == 1 && values[0].projectId == QStringLiteral("abc123") && !values[0].required,
           "mod preset editor round-trips stable identity and optional status");
@@ -1202,8 +1368,8 @@ int runPresetInstallChecks() {
         check(!manage.currentPresetId().isEmpty(), "clearing preset search restores selectable entries");
         auto *body = manage.findChild<QWidget *>(QStringLiteral("presetCaptureBody"));
         auto *toggle = manage.findChild<QPushButton *>(QStringLiteral("presetCaptureToggle"));
-        check(body && body->isHidden(), "advanced extraction starts collapsed");
-        toggle->click(); check(!body->isHidden(), "extraction remains accessible with one click");
+        check(body && !body->isHidden(), "extraction options are visible without a redundant toggle");
+        check(toggle == nullptr, "extraction has no meaningless expand button");
     }
     {
         PresetManagePage manage;

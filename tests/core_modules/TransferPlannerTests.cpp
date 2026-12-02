@@ -74,6 +74,19 @@ void runTransferPlannerTests() {
         return nullptr;
     };
 
+    {
+        auto inputs = baseInputs();
+        inputs.sourceDir = root + QStringLiteral("/world-count");
+        writeFileAt(inputs.sourceDir + QStringLiteral("/saves/world/level.dat"), QByteArrayLiteral("world"));
+        writeFileAt(inputs.sourceDir + QStringLiteral("/saves/world/region/r.0.0.mca"), QByteArrayLiteral("chunk"));
+        writeFileAt(inputs.sourceDir + QStringLiteral("/saves/backup/nested/level.dat"), QByteArrayLiteral("backup"));
+        writeFileAt(inputs.sourceDir + QStringLiteral("/saves/empty/README"), QByteArrayLiteral("notes"));
+        const auto plan = TransferPlanner::plan(inputs);
+        const auto *saves = itemOf(plan, QStringLiteral("saves"));
+        check(plan.ok && saves && saves->worldCount == 1 && saves->fileCount == 4 && saves->bytes == 21,
+              "TR 存档只数直接子目录中的世界，文件数和容量仍统计整个存档目录");
+    }
+
     // ---------- TR1. 一致的这一档：默认勾什么 ----------
     {
         const TransferPlanner::Plan plan = TransferPlanner::plan(baseInputs());

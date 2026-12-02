@@ -488,25 +488,9 @@
         </message>
     </context>
     <context>
-        <name>AgentAutoSafe::Authorizer</name>
-        <message>
-            <source>Auto-safe 没有开启</source>
-            <translation type="unfinished"></translation>
-        </message>
+        <name>AgentAutoSafe</name>
         <message>
             <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -518,11 +502,34 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>写入必须落在本事务的工作区里</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentAutoSafe::Authorizer</name>
+        <message>
+            <source>Auto-safe 没有开启</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3059,6 +3066,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5304,6 +5315,10 @@
         </message>
         <message>
             <source>已失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前模式仅限只读，不能提交修复计划。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -15219,6 +15234,12 @@ Minecraft %2 / %3 %4</source>
             <source> · %1 个 · %2</source>
             <translation type="unfinished"></translation>
         </message>
+        <message numerus="yes">
+            <source> · %n 个世界 · %1</source>
+            <translation>
+                <numerusform> · %n 个世界 · %1</numerusform>
+            </translation>
+        </message>
         <message>
             <source>已选 %1 类</source>
             <translation type="unfinished"></translation>
@@ -17152,10 +17173,24 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>输入玩家名称。
-
-离线服务端根据名称计算 UUID。在线服务端请在控制台使用 whitelist add 或 op，以查询玩家的 Mojang UUID。</source>
-            <translation type="unfinished"></translation>
+            <source>输入玩家名称。在线服务端会查询官方玩家档案。</source>
+            <translation>输入玩家名称。在线服务端会查询官方玩家档案。</translation>
+        </message>
+        <message>
+            <source>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</source>
+            <translation>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</translation>
+        </message>
+        <message>
+            <source>未找到玩家「%1」的官方档案。</source>
+            <translation>未找到玩家「%1」的官方档案。</translation>
+        </message>
+        <message>
+            <source>无法查询玩家「%1」的官方档案，请稍后重试。</source>
+            <translation>无法查询玩家「%1」的官方档案，请稍后重试。</translation>
+        </message>
+        <message>
+            <source>服务端的在线模式已更改，请重新添加玩家。</source>
+            <translation>服务端的在线模式已更改，请重新添加玩家。</translation>
         </message>
         <message>
             <source>「%1」已在名单中。</source>
@@ -23185,6 +23220,10 @@ SHA-256：%2
     <context>
         <name>PresetController</name>
         <message>
+            <source>提取为新预设</source>
+            <translation>提取为新预设</translation>
+        </message>
+        <message>
             <source>正在识别来源…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -24166,6 +24205,10 @@ SHA-256：%2
     <context>
         <name>PresetManagePage</name>
         <message>
+            <source>搜索实例</source>
+            <translation>搜索实例</translation>
+        </message>
+        <message>
             <source>搜索名称或说明</source>
             <translation type="unfinished"></translation>
         </message>
@@ -24255,10 +24298,6 @@ SHA-256：%2
         </message>
         <message>
             <source>下移</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>选择要收集的项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32100,6 +32139,18 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>自动选择</source>
+            <translation>自动选择</translation>
+        </message>
+        <message>
+            <source>手动输入版本号</source>
+            <translation>手动输入版本号</translation>
+        </message>
+        <message>
+            <source>刷新版本列表</source>
+            <translation>刷新版本列表</translation>
+        </message>
+        <message>
             <source>目标构建号（可留空）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -34631,6 +34682,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>UpgradePageState</name>
+        <message>
+            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
+            <translation>目标游戏版本低于当前版本，请选择相同或更新的版本。</translation>
+        </message>
         <message>
             <source>请选择目标游戏版本和加载器。</source>
             <translation type="unfinished"></translation>

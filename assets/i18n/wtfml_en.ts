@@ -500,42 +500,49 @@ Select "Sign out" to try again.</translation>
         </message>
     </context>
     <context>
+        <name>AgentAutoSafe</name>
+        <message>
+            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
+            <translation type="unfinished">Setting key can alter code execution; blocked by Auto-safe: %1</translation>
+        </message>
+        <message>
+            <source>世界/存档不在事务授权范围</source>
+            <translation type="unfinished">World/save paths aren't covered by transaction authorization</translation>
+        </message>
+        <message>
+            <source>路径里带 .. 不在授权范围</source>
+            <translation type="unfinished">Paths containing .. aren't covered by authorization</translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished">Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>写入必须落在本事务的工作区里</source>
+            <translation type="unfinished">Writes must stay within this transaction's workspace</translation>
+        </message>
+        <message>
+            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
+            <translation type="unfinished">Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
+        </message>
+        <message>
+            <source>模组改动必须落在本事务的工作区里</source>
+            <translation type="unfinished">Mod changes must land in this transaction's workspace</translation>
+        </message>
+        <message>
+            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
+            <translation type="unfinished">Action isn't covered by Auto-safe (modifies original instance or shared libraries)</translation>
+        </message>
+        <message>
+            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
+            <translation type="unfinished">Tool %1 isn't authorized for Auto-safe</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentAutoSafe::Authorizer</name>
         <message>
             <source>Auto-safe 没有开启</source>
             <translation>Auto-safe isn't enabled</translation>
-        </message>
-        <message>
-            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation>Setting key can alter code execution; blocked by Auto-safe: %1</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation>Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation>Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
-            <translation>Mod changes must land in this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>世界/存档不在事务授权范围</source>
-            <translation>World/save paths aren't covered by transaction authorization</translation>
-        </message>
-        <message>
-            <source>路径里带 .. 不在授权范围</source>
-            <translation>Paths containing .. aren't covered by authorization</translation>
-        </message>
-        <message>
-            <source>写入必须落在本事务的工作区里</source>
-            <translation>Writes must stay within this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
-            <translation>Action isn't covered by Auto-safe (modifies original instance or shared libraries)</translation>
         </message>
         <message>
             <source>工具 %1 不在 Auto-safe 的授权类型里</source>
@@ -3089,6 +3096,10 @@ Location: %4
             <translation>Mod repair writes only to a transaction workspace: call repair.begin first, then pass workspaceId.</translation>
         </message>
         <message>
+            <source>模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
+            <translation>Mod repair and bisection write to a transaction workspace. Call repair.begin first, then supply the workspaceId.</translation>
+        </message>
+        <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
             <translation>Repair mod: %1%2 → transaction workspace %3</translation>
         </message>
@@ -5338,6 +5349,10 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>已失败</source>
             <translation>Failed</translation>
+        </message>
+        <message>
+            <source>当前模式仅限只读，不能提交修复计划。</source>
+            <translation>This mode is read-only. Switch modes to submit a repair plan.</translation>
         </message>
     </context>
     <context>
@@ -15521,6 +15536,13 @@ File changes:
             <source> · %1 个 · %2</source>
             <translation> · %1 · %2</translation>
         </message>
+        <message numerus="yes">
+            <source> · %n 个世界 · %1</source>
+            <translation>
+                <numerusform> · %n world · %1</numerusform>
+                <numerusform> · %n worlds · %1</numerusform>
+            </translation>
+        </message>
         <message>
             <source>已选 %1 类</source>
             <translation>%1 categories selected</translation>
@@ -17510,12 +17532,24 @@ No entries.</translation>
             <translation>Level %1</translation>
         </message>
         <message>
-            <source>输入玩家名称。
-
-离线服务端根据名称计算 UUID。在线服务端请在控制台使用 whitelist add 或 op，以查询玩家的 Mojang UUID。</source>
-            <translation>Enter a player name.
-
-Offline servers compute UUIDs from names. For online-mode servers, use whitelist add or op in the console to look up the player's Mojang UUID.</translation>
+            <source>输入玩家名称。在线服务端会查询官方玩家档案。</source>
+            <translation>Enter a player name. Online-mode servers look up the official player profile.</translation>
+        </message>
+        <message>
+            <source>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</source>
+            <translation>Player names must contain 1 to 16 letters, digits, or underscores.</translation>
+        </message>
+        <message>
+            <source>未找到玩家「%1」的官方档案。</source>
+            <translation>No official profile was found for “%1”.</translation>
+        </message>
+        <message>
+            <source>无法查询玩家「%1」的官方档案，请稍后重试。</source>
+            <translation>Could not look up the official profile for “%1”. Try again later.</translation>
+        </message>
+        <message>
+            <source>服务端的在线模式已更改，请重新添加玩家。</source>
+            <translation>The server’s online mode has changed. Add the player again.</translation>
         </message>
         <message>
             <source>「%1」已在名单中。</source>
@@ -23688,6 +23722,10 @@ How to complete: Open the project page above, find the file matching the game ve
     <context>
         <name>PresetController</name>
         <message>
+            <source>提取为新预设</source>
+            <translation>Extract as New Preset</translation>
+        </message>
+        <message>
             <source>正在识别来源…</source>
             <translation>Identifying source…</translation>
         </message>
@@ -24671,6 +24709,10 @@ Not captured: %1</translation>
     <context>
         <name>PresetManagePage</name>
         <message>
+            <source>搜索实例</source>
+            <translation>Search instances</translation>
+        </message>
+        <message>
             <source>搜索名称或说明</source>
             <translation>Search name or description…</translation>
         </message>
@@ -24761,10 +24803,6 @@ Not captured: %1</translation>
         <message>
             <source>下移</source>
             <translation>Move down</translation>
-        </message>
-        <message>
-            <source>选择要收集的项</source>
-            <translation>Select items to capture</translation>
         </message>
         <message>
             <source>游戏设置</source>
@@ -32683,6 +32721,18 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Target installer version</translation>
         </message>
         <message>
+            <source>自动选择</source>
+            <translation>Automatically select</translation>
+        </message>
+        <message>
+            <source>手动输入版本号</source>
+            <translation>Enter version numbers manually</translation>
+        </message>
+        <message>
+            <source>刷新版本列表</source>
+            <translation>Refresh version list</translation>
+        </message>
+        <message>
             <source>目标构建号（可留空）</source>
             <translation>Target build (optional)</translation>
         </message>
@@ -35265,6 +35315,10 @@ Back up the instance first. Continue anyway?</translation>
         <message>
             <source>请选择目标游戏版本和加载器。</source>
             <translation>Select target game version and loader.</translation>
+        </message>
+        <message>
+            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
+            <translation>Select the current game version or a newer one.</translation>
         </message>
         <message>
             <source>此实例正在运行或被其他操作占用，请等待其结束后再升级。</source>

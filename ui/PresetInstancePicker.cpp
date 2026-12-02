@@ -51,7 +51,8 @@ PresetInstancePicker::PresetInstancePicker(QList<Instance> instances, Loader loa
     m_list->setFrameShape(QFrame::NoFrame);
     m_list->viewport()->setAutoFillBackground(false);
     ListRowDelegate::install(m_list)->setInlineRowActions(false);
-    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_list->setSelectionMode(QAbstractItemView::MultiSelection);
+    m_list->setProperty("wtfmlSelectionChecks", true);
     m_list->setIconSize(QSize(32, 32));
     m_list->setUniformItemSizes(true);
     m_list->setMinimumHeight(230);
@@ -72,7 +73,7 @@ PresetInstancePicker::PresetInstancePicker(QList<Instance> instances, Loader loa
     connect(m_instances, &QComboBox::currentIndexChanged, this, [this] { reload(); });
     connect(m_search, &QLineEdit::textChanged, this, [this] { applyFilter(); });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-        if (item->flags().testFlag(Qt::ItemIsSelectable)) accept();
+        if (item->flags().testFlag(Qt::ItemIsSelectable) && !selectedItems().isEmpty()) accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_add, &QPushButton::clicked, this, &QDialog::accept);

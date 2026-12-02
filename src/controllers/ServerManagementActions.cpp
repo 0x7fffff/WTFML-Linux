@@ -24,6 +24,9 @@
 #include "server/ServerPropertiesForm.hpp"
 #include "util/AppPaths.hpp"
 #include "server/ServerWriteGuard.hpp"
+#include "net/HttpClient.hpp"
+#include <QNetworkAccessManager>
+#include <QPointer>
 #include <QDir>
 #include <QDesktopServices>
 #include <QUrl>
@@ -101,44 +104,96 @@ void ServerManagementActions::addServerPlayer(MainWindow *owner) {
     const auto list = static_cast<ServerPlayers::List>(index);
     const QString listTitle = MainWindowUI::serverSettingsPlayerListTitle(index);
     const bool ipList = list == ServerPlayers::List::BannedIps;
+    const QPointer<MainWindow> window(owner);
+    const QString propertiesPath = ServerRegistry::propertiesPath(serverId);
     bool ok = false;
     const QString typed =
         InlineMessage::getText(
             owner->m_ui->overlay(), MainWindow::tr("添加到%1").arg(listTitle),
             ipList ? MainWindow::tr("封禁地址\n\n仅填写一个 IPv4 / IPv6 地址（不含端口）。")
-                   : MainWindow::tr("输入玩家名称。\n\n离线服务端根据名称计算 UUID。在线服务端请在控制台使用 whitelist add 或 op，以查询玩家的 Mojang UUID。"),
+                   : MainWindow::tr("输入玩家名称。在线服务端会查询官方玩家档案。"),
             QString(), &ok)
             .trimmed();
-    if (!ok || typed.isEmpty()) {
+    if (!window || !ok || typed.isEmpty()) {
         return;
     }
-    // 大致的形状闸（真正的判据在服务端那边 —— 这一层只挡明显的手滑）。
+    const auto stillEditing = [&] {
+        return window && owner->m_serverSettings->isShowing(serverId)
+               && owner->m_serverSettings->editable()
+               && ServerRegistry::propertiesPath(serverId) == propertiesPath;
+    };
+    if (!stillEditing()) return;
     if (ipList && (typed.contains(QLatin1Char('/')) || typed.contains(QLatin1Char(' ')))) {
         InlineMessage::warning(owner->m_ui->overlay(), MainWindow::tr("添加到%1").arg(listTitle),
                                MainWindow::tr("地址不能包含空格或斜杠。"));
         return;
     }
-    const ServerPlayers::Content content =
-        owner->m_serverSettingsController->readPlayers(serverId, list);
-    if (!content.ok) {
-        InlineMessage::critical(owner->m_ui->overlay(), MainWindow::tr("无法添加到%1").arg(listTitle),
-                                content.problem);
+    const QString failureTitle = MainWindow::tr("无法添加到%1").arg(listTitle);
+    const auto onlineMode = [&](QString *problem) {
+        return ServerRegistry::readProperties(serverId, problem)
+                   .value(QStringLiteral("online-mode"), QStringLiteral("true"))
+                   .compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0;
+    };
+    QString problem;
+    const bool online = !ipList && onlineMode(&problem);
+    ServerPlayers::Entry profile;
+    if (online && problem.isEmpty()) {
+        if (!ServerPlayers::validProfileName(typed)) {
+            problem = MainWindow::tr("玩家名称须包含 1 至 16 个英文字母、数字或下划线。");
+        } else {
+            QNetworkAccessManager network;
+            const auto reply = HttpClient::send(
+                &network, QUrl(QStringLiteral("https://api.minecraftservices.com/minecraft/profile/lookup/name/") + typed),
+                HttpClient::Verb::Get);
+            if (!stillEditing()) return;
+            if (reply.ok()) profile = ServerPlayers::onlineProfile(reply.json, typed);
+            if (profile.uuid.isEmpty()) {
+                problem = reply.status == 404 || reply.status == 204
+                              ? MainWindow::tr("未找到玩家「%1」的官方档案。").arg(typed)
+                              : MainWindow::tr("无法查询玩家「%1」的官方档案，请稍后重试。").arg(typed);
+            } else if (!onlineMode(&problem) && problem.isEmpty()) {
+                problem = MainWindow::tr("服务端的在线模式已更改，请重新添加玩家。");
+            }
+        }
+    }
+    if (!problem.isEmpty()) {
+        InlineMessage::critical(owner->m_ui->overlay(), failureTitle, problem);
         return;
     }
+    const auto content = owner->m_serverSettingsController->readPlayers(serverId, list);
+    if (!content.ok) {
+        InlineMessage::critical(owner->m_ui->overlay(), failureTitle, content.problem);
+        return;
+    }
+
     QList<ServerPlayers::Entry> entries = content.entries;
-    for (const ServerPlayers::Entry &entry : entries) {
-        const bool same = ipList
-                              ? entry.ip.compare(typed, Qt::CaseInsensitive) == 0
-                              : entry.name.compare(typed, Qt::CaseInsensitive) == 0;
-        if (same) {
+    qsizetype oldOfflineEntry = -1;
+    for (qsizetype row = 0; row < entries.size(); ++row) {
+        const auto &entry = entries.at(row);
+        const bool sameName = entry.name.compare(typed, Qt::CaseInsensitive) == 0;
+        if (online && sameName && entry.uuid == ServerPlayers::offlineUuid(entry.name)
+            && entry.uuid != profile.uuid && oldOfflineEntry < 0) {
+            oldOfflineEntry = row;
+            continue;
+        }
+        const bool duplicate = ipList ? entry.ip.compare(typed, Qt::CaseInsensitive) == 0
+                             : sameName || (online && entry.uuid.compare(profile.uuid, Qt::CaseInsensitive) == 0);
+        if (duplicate) {
             InlineMessage::information(owner->m_ui->overlay(), MainWindow::tr("添加到%1").arg(listTitle),
                                        MainWindow::tr("「%1」已在名单中。").arg(typed));
             return;
         }
     }
-    entries.append(ServerPlayers::makeEntry(list, typed, QStringLiteral("WTFML"),
-                                            QDateTime::currentDateTime()));
-    QString problem;
+    if (oldOfflineEntry >= 0) {
+        auto &entry = entries[oldOfflineEntry];
+        entry.uuid = profile.uuid;
+        entry.name = profile.name;
+    } else {
+        auto entry = ServerPlayers::makeEntry(list, online ? profile.name : typed, QStringLiteral("WTFML"),
+                                              QDateTime::currentDateTime());
+        if (online) entry.uuid = profile.uuid;
+        entries.append(entry);
+    }
     if (!owner->m_serverSettingsController->writePlayers(serverId, list, entries, &problem)) {
         InlineMessage::critical(owner->m_ui->overlay(), MainWindow::tr("无法添加到%1").arg(listTitle),
                                 problem);
