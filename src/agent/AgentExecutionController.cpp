@@ -575,8 +575,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         recordStepResult(routed, result.data, planIndex);
         recordEvidence(routed, result, internal);
         if (internal == QStringLiteral("repair.begin")) {
-            noteTransaction(result.data.value(QStringLiteral("transactionId")).toString(),
-                            result.data.value(QStringLiteral("workspaceId")).toString());
+            // 只记事务 id：工作区不存副本，要它的时候向事务记录现查。
+            noteTransaction(result.data.value(QStringLiteral("transactionId")).toString());
         }
         if (internal == QStringLiteral("workflow.submitPlan")) {
             // 计划获批 = 用户重新给了执行许可：先前那几条封口作废，让新计划的步骤能跑。
@@ -593,9 +593,8 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
         }
         if (internal == QStringLiteral("repair.finish")) {
             // 事务收尾：不管提交还是回滚，先把 id 清掉——留着会把"还有活动事务"说成现状。
-            if (!m_repairState.transactionId.isEmpty() || !m_repairState.workspaceId.isEmpty()) {
+            if (!m_repairState.transactionId.isEmpty()) {
                 m_repairState.transactionId.clear();
-                m_repairState.workspaceId.clear();
                 if (onRepairStateChanged) onRepairStateChanged(m_repairState);
             }
         }

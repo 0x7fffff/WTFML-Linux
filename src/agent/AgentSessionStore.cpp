@@ -404,10 +404,11 @@ bool AgentSessionStore::completeDeletion(const QString &sessionId, QString *prob
         }
     }
     // 处置状态（`sessions/<id>.state.json`）跟着会话一起删（#221 第 9 项）：
-    // 留着它就把这次会话的证据指纹与事务 id 留在了盘上。
-    const QString statePath = AgentRepairState::Store(m_root).pathFor(sessionId);
-    if (!statePath.isEmpty() && QFileInfo::exists(statePath) && !QFile::remove(statePath)) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "处置状态删除失败：%1").arg(statePath);
+    // 留着它就把这次会话的证据指纹与事务 id 留在了盘上。读坏时隔离出来的
+    // `.state.json.corrupt` 一并删掉。
+    QString stateProblem;
+    if (!AgentRepairState::Store(m_root).remove(sessionId, &stateProblem)) {
+        if (problem != nullptr) *problem = stateProblem;
         if (stageOut != nullptr) *stageOut = QStringLiteral("state");
         return false;
     }

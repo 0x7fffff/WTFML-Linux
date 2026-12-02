@@ -70,6 +70,64 @@ Evidence Evidence::fromJson(const QJsonObject &object) {
     return evidence;
 }
 
+QJsonObject PlanStepRecord::toJson() const {
+    return QJsonObject{{QStringLiteral("tool"), tool},
+                       {QStringLiteral("verify"), verify},
+                       {QStringLiteral("argumentsSha256"), argumentsSha256}};
+}
+
+PlanStepRecord PlanStepRecord::fromJson(const QJsonObject &object) {
+    PlanStepRecord step;
+    step.tool = object.value(QStringLiteral("tool")).toString();
+    step.verify = object.value(QStringLiteral("verify")).toBool(false);
+    step.argumentsSha256 = object.value(QStringLiteral("argumentsSha256")).toString();
+    return step;
+}
+
+QJsonObject PlanRecord::toJson() const {
+    QJsonArray array;
+    for (const PlanStepRecord &step : steps) {
+        array.append(step.toJson());
+    }
+    return QJsonObject{{QStringLiteral("sha256"), sha256},
+                       {QStringLiteral("goal"), goal},
+                       {QStringLiteral("steps"), array},
+                       {QStringLiteral("approved"), approved},
+                       {QStringLiteral("approvedAt"), approvedAt},
+                       {QStringLiteral("executedSteps"), executedSteps},
+                       {QStringLiteral("failedSteps"), failedSteps},
+                       {QStringLiteral("workflowStage"), workflowStage}};
+}
+
+PlanRecord PlanRecord::fromJson(const QJsonObject &object) {
+    PlanRecord plan;
+    plan.sha256 = object.value(QStringLiteral("sha256")).toString();
+    plan.goal = object.value(QStringLiteral("goal")).toString();
+    for (const QJsonValue &value : object.value(QStringLiteral("steps")).toArray()) {
+        plan.steps.append(PlanStepRecord::fromJson(value.toObject()));
+    }
+    plan.approved = object.value(QStringLiteral("approved")).toBool(false);
+    plan.approvedAt = object.value(QStringLiteral("approvedAt")).toString();
+    plan.executedSteps = object.value(QStringLiteral("executedSteps")).toInt(0);
+    plan.failedSteps = object.value(QStringLiteral("failedSteps")).toInt(0);
+    plan.workflowStage = object.value(QStringLiteral("workflowStage")).toString();
+    return plan;
+}
+
+QJsonObject ChangeRecord::toJson() const {
+    return QJsonObject{{QStringLiteral("kind"), kind},
+                       {QStringLiteral("id"), id},
+                       {QStringLiteral("at"), at}};
+}
+
+ChangeRecord ChangeRecord::fromJson(const QJsonObject &object) {
+    ChangeRecord change;
+    change.kind = object.value(QStringLiteral("kind")).toString();
+    change.id = object.value(QStringLiteral("id")).toString();
+    change.at = object.value(QStringLiteral("at")).toString();
+    return change;
+}
+
 QJsonObject State::toJson() const {
     QJsonArray evidenceArray;
     QStringList keys = evidence.keys();
@@ -77,44 +135,87 @@ QJsonObject State::toJson() const {
     for (const QString &key : std::as_const(keys)) {
         evidenceArray.append(evidence.value(key).toJson());
     }
+    QJsonArray changeArray;
+    for (const ChangeRecord &change : changes) {
+        changeArray.append(change.toJson());
+    }
+    // 没有活动事务 / 没有计划时写 null，不写空对象：空对象读回来分不清"没有"和"有但为空"。
+    const QJsonValue transactionValue =
+        transactionId.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                : QJsonValue(QJsonObject{{QStringLiteral("id"), transactionId}});
+    const QJsonValue planValue =
+        plan.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(plan.toJson());
     return QJsonObject{
-        {QStringLiteral("schema"), schema},
+        {QStringLiteral("schema"), kSchema},
         {QStringLiteral("sessionId"), sessionId},
-        {QStringLiteral("incidentId"), incidentId},
         {QStringLiteral("instanceId"), instanceId},
-        {QStringLiteral("skill"), skill},
+        {QStringLiteral("incident"),
+         QJsonObject{{QStringLiteral("id"), incidentId},
+                     {QStringLiteral("reason"), incidentReason},
+                     {QStringLiteral("startedAt"), incidentStartedAt},
+                     {QStringLiteral("mode"), skill},
+                     {QStringLiteral("crashKey"), crashKey}}},
         {QStringLiteral("stage"), stage},
         {QStringLiteral("diagnosis"), diagnosis},
-        {QStringLiteral("completedTasks"), QJsonArray::fromStringList(completedTasks)},
-        {QStringLiteral("pendingTasks"), QJsonArray::fromStringList(pendingTasks)},
-        {QStringLiteral("transactionId"), transactionId},
-        {QStringLiteral("workspaceId"), workspaceId},
-        {QStringLiteral("requiredMilestone"), requiredMilestone},
-        {QStringLiteral("reachedMilestone"), reachedMilestone},
-        {QStringLiteral("evidence"), evidenceArray}};
+        {QStringLiteral("verification"),
+         QJsonObject{{QStringLiteral("required"), requiredMilestone},
+                     {QStringLiteral("reached"), reachedMilestone}}},
+        {QStringLiteral("evidence"), evidenceArray},
+        {QStringLiteral("transaction"), transactionValue},
+        {QStringLiteral("plan"), planValue},
+        {QStringLiteral("changes"), changeArray}};
 }
 
 State State::fromJson(const QJsonObject &object) {
+    // 同时认两种形状：schema 2 的嵌套形状，和 schema 1 的扁平形状（含旧版程序打开过 schema 2
+    // 文件后按旧形状写回的那种）。按内容判断，不只看 `schema` 字段。
     State state;
-    state.schema = object.value(QStringLiteral("schema")).toInt(1);
+    state.schema = kSchema;
     state.sessionId = object.value(QStringLiteral("sessionId")).toString();
-    state.incidentId = object.value(QStringLiteral("incidentId")).toString();
     state.instanceId = object.value(QStringLiteral("instanceId")).toString();
-    state.skill = object.value(QStringLiteral("skill")).toString();
     state.stage = object.value(QStringLiteral("stage")).toString();
     state.diagnosis = object.value(QStringLiteral("diagnosis")).toObject();
-    for (const QJsonValue &value : object.value(QStringLiteral("completedTasks")).toArray()) {
-        const QString text = value.toString();
-        if (!text.isEmpty()) state.completedTasks.append(text);
+
+    const QJsonValue incident = object.value(QStringLiteral("incident"));
+    if (incident.isObject()) {
+        const QJsonObject nested = incident.toObject();
+        state.incidentId = nested.value(QStringLiteral("id")).toString();
+        state.incidentReason = nested.value(QStringLiteral("reason")).toString();
+        state.incidentStartedAt = nested.value(QStringLiteral("startedAt")).toString();
+        state.skill = nested.value(QStringLiteral("mode")).toString();
+        state.crashKey = nested.value(QStringLiteral("crashKey")).toString();
+    } else {
+        // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），模式取 `skill`。
+        state.incidentId = object.value(QStringLiteral("incidentId")).toString();
+        state.incidentReason = QString::fromLatin1(Reason::kLegacy);
+        state.skill = object.value(QStringLiteral("skill")).toString();
     }
-    for (const QJsonValue &value : object.value(QStringLiteral("pendingTasks")).toArray()) {
-        const QString text = value.toString();
-        if (!text.isEmpty()) state.pendingTasks.append(text);
+
+    const QJsonValue verification = object.value(QStringLiteral("verification"));
+    if (verification.isObject()) {
+        state.requiredMilestone =
+            verification.toObject().value(QStringLiteral("required")).toString();
+        state.reachedMilestone =
+            verification.toObject().value(QStringLiteral("reached")).toString();
+    } else {
+        state.requiredMilestone = object.value(QStringLiteral("requiredMilestone")).toString();
+        state.reachedMilestone = object.value(QStringLiteral("reachedMilestone")).toString();
     }
-    state.transactionId = object.value(QStringLiteral("transactionId")).toString();
-    state.workspaceId = object.value(QStringLiteral("workspaceId")).toString();
-    state.requiredMilestone = object.value(QStringLiteral("requiredMilestone")).toString();
-    state.reachedMilestone = object.value(QStringLiteral("reachedMilestone")).toString();
+
+    // 事务 id 只引用 `AgentRepairTransaction`：过不了 `validId()` 的（`loader-…`、工作区 id）
+    // 一律丢弃，不当成事务。工作区 id 不在这一层存副本。
+    const QJsonValue transaction = object.value(QStringLiteral("transaction"));
+    const QString recordedId = transaction.isObject()
+                                   ? transaction.toObject().value(QStringLiteral("id")).toString()
+                                   : object.value(QStringLiteral("transactionId")).toString();
+    if (AgentRepairTransactionStore::validId(recordedId)) state.transactionId = recordedId;
+
+    const QJsonValue plan = object.value(QStringLiteral("plan"));
+    if (plan.isObject()) state.plan = PlanRecord::fromJson(plan.toObject());
+    for (const QJsonValue &value : object.value(QStringLiteral("changes")).toArray()) {
+        const ChangeRecord change = ChangeRecord::fromJson(value.toObject());
+        if (!change.kind.isEmpty() || !change.id.isEmpty()) state.changes.append(change);
+    }
     for (const QJsonValue &value : object.value(QStringLiteral("evidence")).toArray()) {
         const Evidence evidence = Evidence::fromJson(value.toObject());
         if (!evidence.key.isEmpty()) state.evidence.insert(evidence.key, evidence);
@@ -138,30 +239,65 @@ QString Store::pathFor(const QString &sessionId) const {
     return m_root + QStringLiteral("/sessions/") + sessionId + QStringLiteral(".state.json");
 }
 
-bool Store::load(const QString &sessionId, State *state, QString *problem) {
+QString Store::corruptPathFor(const QString &sessionId) const {
+    const QString path = pathFor(sessionId);
+    return path.isEmpty() ? QString() : path + QStringLiteral(".corrupt");
+}
+
+bool Store::load(const QString &sessionId, State *state, QString *problem, LoadResult *result) {
+    const auto report = [result](LoadResult value) {
+        if (result != nullptr) *result = value;
+    };
     const QString path = pathFor(sessionId);
     if (path.isEmpty()) {
         if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentRepairState", "会话 id 不合法。");
         }
+        report(LoadResult::BadId);
         return false;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         // 没有状态文件不是错误：第一次处置本来就没有。
         if (state != nullptr) *state = State{};
+        report(LoadResult::Missing);
         return false;
     }
+    const QByteArray bytes = file.readAll();
+    file.close();  // Windows 上先关掉才能改名
     QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        // 坏档隔离：改名留一份现场给排查，只留最近一份；下一次保存写的是新档案。
+        // 读的时候不回写，也不在这里补一份空档。
+        const QString corruptPath = corruptPathFor(sessionId);
+        QFile::remove(corruptPath);
+        QFile::rename(path, corruptPath);
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentRepairState", "状态文件损坏：%1").arg(path);
+            *problem = QCoreApplication::translate("AgentRepairState", "状态文件损坏，已隔离：%1")
+                           .arg(corruptPath);
         }
         if (state != nullptr) *state = State{};
+        report(LoadResult::Corrupt);
         return false;
     }
-    if (state != nullptr) *state = State::fromJson(document.object());
+    const QJsonObject object = document.object();
+    if (object.value(QStringLiteral("schema")).toInt(kSchema) > kSchema) {
+        // 更新的版本写的：内存里当作没有状态，这个会话本次运行内一律不覆盖该文件
+        //（做法同 `AgentSessionStore`「会话版本过新，不覆盖原文件」）。
+        m_readOnly.insert(sessionId);
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                           "AgentRepairState", "状态文件来自更新的版本，本次运行内不覆盖：%1")
+                           .arg(path);
+        }
+        if (state != nullptr) *state = State{};
+        report(LoadResult::TooNew);
+        return false;
+    }
+    if (state != nullptr) *state = State::fromJson(object);
+    report(object.value(QStringLiteral("incident")).isObject() ? LoadResult::Loaded
+                                                              : LoadResult::Migrated);
     return true;
 }
 
@@ -173,8 +309,33 @@ bool Store::save(const QString &sessionId, const State &state, QString *problem)
         }
         return false;
     }
+    if (m_readOnly.contains(sessionId)) {
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate(
+                           "AgentRepairState", "状态文件来自更新的版本，本次运行内不覆盖：%1")
+                           .arg(path);
+        }
+        return false;
+    }
     return writeAtomic(path,
                        QJsonDocument(state.toJson()).toJson(QJsonDocument::Indented), problem);
+}
+
+bool Store::remove(const QString &sessionId, QString *problem) {
+    m_readOnly.remove(sessionId);
+    const QString path = pathFor(sessionId);
+    // 路径拿不到 = 文件名不合法，本来就不可能有这个文件，按"没有可删的"处理。
+    if (path.isEmpty()) return true;
+    for (const QString &target : {path, corruptPathFor(sessionId)}) {
+        if (!QFileInfo::exists(target)) continue;
+        if (QFile::remove(target)) continue;
+        if (problem != nullptr) {
+            *problem = QCoreApplication::translate("AgentRepairState", "处置状态删除失败：%1")
+                           .arg(target);
+        }
+        return false;
+    }
+    return true;
 }
 
 bool Store::reset(const QString &sessionId, State *state, QString *problem) {
@@ -186,11 +347,14 @@ bool Store::reset(const QString &sessionId, State *state, QString *problem) {
     return save(sessionId, next, problem);
 }
 
-State fresh(const QString &sessionId, const QString &instanceId, const QString &skill) {
+State fresh(const QString &sessionId, const QString &instanceId, const QString &skill,
+            const QString &reason) {
     State state;
     state.sessionId = sessionId;
     state.incidentId = QStringLiteral("incident-") +
                        QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    state.incidentReason = reason;
+    state.incidentStartedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     state.instanceId = instanceId;
     state.skill = skill;
     state.stage = QStringLiteral("collecting");
@@ -211,7 +375,17 @@ State stateForSession(const State &loaded, const QString &sessionId, const QStri
 bool hasResumeProgress(const State &state) {
     // 只看"有没有采到东西"。阶段（`stage`）只用来写说明文字，不参与判断：写状态的是执行器，
     // 阶段停在 `completed` 也可能是会话结束前最后一刻没落盘，用它当"已收尾"会漏掉真的要接着做的事。
-    return state.isValid() && (!state.evidence.isEmpty() || !state.completedTasks.isEmpty());
+    return state.isValid() && !state.evidence.isEmpty();
+}
+
+QString transactionWorkspace(const State &state, const AgentRepairTransactionStore &store,
+                             const QString &instanceId) {
+    // 工作区 id 不在状态里存副本：事务被自动回滚、启动恢复或在别处结束时，副本会过期。
+    if (!AgentRepairTransactionStore::validId(state.transactionId)) return QString();
+    AgentRepairTransactionRecord record;
+    if (!store.load(state.transactionId, &record) || !record.active()) return QString();
+    if (record.instanceId != instanceId) return QString();
+    return record.workspaceId;
 }
 
 QString resumeBriefing(const State &state, const QString &transactionId,
@@ -268,6 +442,8 @@ State withoutEvidenceSummaries(const State &state) {
     for (auto it = copy.evidence.begin(); it != copy.evidence.end(); ++it) {
         it->summary.clear();
     }
+    // 计划的目标文字也可能带模组名与路径，一起清掉；参数本来就只存哈希，不受影响。
+    copy.plan.goal.clear();
     return copy;
 }
 

@@ -111,8 +111,10 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 agent/
   sessions/<uuid>.json | .enc        正文（消息/summary/usage/pendingApproval）
   sessions/<uuid>.meta.json          标题/时间/固定/加密/skill/instanceLock/哈希/删除状态
-  sessions/<uuid>.state.json         这次处置的程序侧状态：incidentId、阶段、诊断摘要、证据指纹表、
-                                     事务/工作区 id、验证里程碑（删会话时一并删掉）
+  sessions/<uuid>.state.json         统一任务状态（schema 2）：incident（id/起因/开始时间/模式）、阶段、
+                                     诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用
+                                     （旧档自动迁移；坏档隔离为 .state.json.corrupt；更新版本写的档不覆盖；
+                                     删会话时一并删掉）
   sessions/.recovery/<uuid>/         稳定点快照（最多 3 份）
   artifacts/<uuid>/<id>.enc + .meta.json   模型可读 artifact（DPAPI，meta 只有大小/哈希）
   repair-cases/<uuid>.json            本地修复病例库（默认关闭，只存结构化字段）
@@ -215,7 +217,7 @@ agent/
 | 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试 |
 | 硬错误封口 | 记录与检查用的是同一份签名 —— `$from` 解析之后的那一发，而不是模型原始参数。`missing_required_context` 不记封口（补上下文后同一调用还要能成功）；`workflow.submitPlan` 的计划获批时清空封口（只清这一项，去重缓存与预算不动） |
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
-| 处置状态 | `sessions/<id>.state.json` 记 `incidentId`、阶段、诊断摘要、证据指纹表、事务/工作区 id、要求的验证里程碑与已达成的那个。新建会话与切换会话走同一个重置入口（`AgentController::loadRepairState()`）：没有状态文件、读坏了、或者换过实例都按 `fresh()` 重来，证据不跨会话沿用。重启或用户只说"继续"时读它，把已知进度压成一段固定英文的说明放进用户消息的 `modelContext`（不进 `content`、气泡里看不到），发一次就清；事务 id 从 `AgentRepairTransactionStore` 现查，阶段只作说明文字、不参与判断。加密会话落盘时不写证据摘要原文 |
+| 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。新建会话与切换会话走同一个重置入口（`AgentController::loadRepairState()`）：没有状态文件、读坏了、或者换过实例都按 `fresh()` 重来，证据不跨会话沿用。重启或用户只说"继续"时读它，把已知进度压成一段固定英文的说明放进用户消息的 `modelContext`（不进 `content`、气泡里看不到），发一次就清；事务 id 从 `AgentRepairTransactionStore` 现查，阶段只作说明文字、不参与判断。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
 | 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
 
 限制：这一层不执行工具、不读盘；计划闸与 Auto-safe 仍在复合引擎里。

@@ -33,12 +33,11 @@ QJsonObject stringField(int maxLength) {
 void AgentExecutionController::setRepairState(const QString &sessionId,
                                             AgentRepairState::State state,
                                             std::function<QString()> fingerprint) {
-    // 换会话 = 另一次处置（#221 第 4 项）：状态上记着它属于哪个会话，对不上就把证据与已完成
-    // 任务丢掉。调用方本该给 fresh()，这里再兜一层 —— 传进来一份旧状态也不会让本会话复用
+    // 换会话 = 另一次处置（#221 第 4 项）：状态上记着它属于哪个会话，对不上就把证据丢掉。
+    // 调用方本该给 fresh()，这里再兜一层 —— 传进来一份旧状态也不会让本会话复用
     // 上一个会话的证据。旧文件没有这个字段，按"归属不明"处理，不清。
     if (!state.sessionId.isEmpty() && !sessionId.isEmpty() && state.sessionId != sessionId) {
         state.evidence.clear();
-        state.completedTasks.clear();
         state.sessionId = sessionId;
     }
     m_repairState = state;
@@ -57,18 +56,13 @@ void AgentExecutionController::setStage(const QString &stage) {
     if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
-void AgentExecutionController::noteTransaction(const QString &transactionId,
-                                              const QString &workspaceId) {
-    bool changed = false;
-    if (!transactionId.isEmpty() && m_repairState.transactionId != transactionId) {
-        m_repairState.transactionId = transactionId;
-        changed = true;
-    }
-    if (!workspaceId.isEmpty() && m_repairState.workspaceId != workspaceId) {
-        m_repairState.workspaceId = workspaceId;
-        changed = true;
-    }
-    if (changed && onRepairStateChanged) onRepairStateChanged(m_repairState);
+void AgentExecutionController::noteTransaction(const QString &transactionId) {
+    // 只引用 `AgentRepairTransaction`：过不了 `validId()` 的 id（工作区 id、loader 记录 id）
+    // 一律不收，免得别的 id 混进事务字段。
+    if (!AgentRepairTransactionStore::validId(transactionId)) return;
+    if (m_repairState.transactionId == transactionId) return;
+    m_repairState.transactionId = transactionId;
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
 void AgentExecutionController::setRequiredMilestone(const QString &milestone) {

@@ -1,6 +1,17 @@
 /**
  * @file AgentRepairState.hpp
- * @brief 一次故障处置的**程序侧状态**：跨回合、跨重启都留得住的那一份。
+ * @brief 一次处置的统一任务状态（#209 B2）：跨回合、跨重启都留得住的那一份。
+ *
+ * 名字还叫 `AgentRepairState`，但内容已经从"处置状态"扩成一次处置的全部程序侧任务状态：
+ * 处置身份与起因、执行阶段、诊断、证据、事务引用、计划快照（B2-2）与事务外真实写入的撤销引用（D2）。
+ *
+ * 【三条规则（#209 §2.3）】
+ *
+ * 1. 事务只有一个字段 `transactionId`，值必须能通过 `AgentRepairTransactionStore::validId()`
+ *    （`tx-` 开头）。`loader-…`、安装记录 id、工作区 id 都不许放进这个字段。
+ * 2. 工作区 id、事务是否还活着、事务属于哪个实例，一律由 `AgentRepairTransactionStore` 现查，
+ *    这里（以及 Auto-safe）不存可以独立变化的副本。
+ * 3. 别的组件要"本处置的事务"时，都从这个状态取 id 再现查：`transactionWorkspace()` 是那条现查的入口。
  *
  * 【为什么需要它】
  *
@@ -26,16 +37,31 @@
 
 #pragma once
 
+#include "AgentRepairTransaction.hpp"
 #include "AgentTypes.hpp"
 
 #include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
 namespace AgentRepairState {
+
+/// 落盘格式版本。读到更高版本的状态文件时不覆盖（见 `Store::LoadResult::TooNew`）。
+inline constexpr int kSchema = 2;
+
+/// 处置从哪里开始（`incident.reason`）。C1 会把取值收成 new_session / crash / user_new_problem。
+namespace Reason {
+inline constexpr char kLegacy[] = "legacy";  ///< 从 schema 1 迁移过来的旧档
+inline constexpr char kNewSession[] = "new_session";
+inline constexpr char kModeSwitch[] = "mode_switch";  ///< C1 删除模式后废弃
+inline constexpr char kInstanceSwitch[] = "instance_switch";
+inline constexpr char kCrash[] = "crash";  ///< 崩溃卡片转发
+inline constexpr char kPlay[] = "play";
+}  // namespace Reason
 
 /// 一条"已经采到的证据"。
 struct Evidence {
@@ -53,25 +79,61 @@ struct Evidence {
     static Evidence fromJson(const QJsonObject &object);
 };
 
+/// 计划的一步。只存参数哈希、不存原文：`fs.write` 的参数里有文件内容。
+struct PlanStepRecord {
+    QString tool;            ///< 内部名
+    bool verify = false;
+    QString argumentsSha256; ///< sha256(compact JSON {arguments, deferredArguments})
+    QJsonObject toJson() const;
+    static PlanStepRecord fromJson(const QJsonObject &object);
+};
+
+/// 计划快照。批准不跨重启：从盘上读回时 `approved` 一律改成 false、`workflowStage` 改成 "restored"。
+struct PlanRecord {
+    QString sha256;  ///< 整份计划规范化后的哈希；空 = 没有计划
+    QString goal;    ///< 加密会话落盘时清空
+    QList<PlanStepRecord> steps;
+    bool approved = false;
+    QString approvedAt;     ///< ISO-8601；`approved` 从 false 变 true 时记
+    int executedSteps = 0;
+    int failedSteps = 0;
+    QString workflowStage;  ///< `AgentWorkflow::stageName()`
+    bool isEmpty() const { return sha256.isEmpty(); }
+    QJsonObject toJson() const;
+    static PlanRecord fromJson(const QJsonObject &object);
+};
+
+/// 事务之外、自带撤销记录的真实写入（D2 用）。
+struct ChangeRecord {
+    QString kind;  ///< "resource_install"；以后可加 "loader"
+    QString id;    ///< 那份撤销记录自己的 id（installId / recordId）
+    QString at;
+    QJsonObject toJson() const;
+    static ChangeRecord fromJson(const QJsonObject &object);
+};
+
 struct State {
-    int schema = 1;
+    int schema = kSchema;
     QString sessionId;      ///< 这份状态属于哪个会话（`fresh()` 记上）；对不上就是别人的账
     QString incidentId;     ///< `incident-<uuid 前 8>`
+    QString incidentReason; ///< `Reason::*`：这次处置因什么开始
+    QString incidentStartedAt;  ///< ISO-8601
+    QString crashKey;       ///< 「新的崩溃」的判据。B2 只定义和读写，C1 决定怎么算、什么时候写
     QString instanceId;
-    QString skill;
+    QString skill;          ///< 内部模式（C1 之后只剩程序内部含义），落盘时叫 `incident.mode`
     QString stage;          ///< collecting / diagnosing / solution_ready / blocked / verifying / completed / failed
     /// 诊断结论的类型与证据哈希（`fabric_mod_resolution` 这类），决定验证目标。
     QJsonObject diagnosis;
-    QStringList completedTasks;   ///< 已经做完的事（工具名 + 一句话）
-    QStringList pendingTasks;     ///< 还没做的
-    QString transactionId;
-    QString workspaceId;
+    QString transactionId;  ///< 只放 `tx-…`，见文件头的三条规则
     /// 这条故障要求达到的验证里程碑，与已经达到的那个。
     QString requiredMilestone;
     QString reachedMilestone;
     QHash<QString, Evidence> evidence;  ///< 工具签名 → 证据
+    PlanRecord plan;                    ///< 计划快照（B2-2 写，B2-1 定义并落盘）
+    QList<ChangeRecord> changes;        ///< 事务外、自带撤销记录的真实写入（D2 用）
 
     QJsonObject toJson() const;
+    /// 同时认 schema 2 的嵌套形状与 schema 1 的扁平形状（含旧版程序按扁平形状写回的 schema 2 文件）。
     static State fromJson(const QJsonObject &object);
 
     bool isValid() const { return !incidentId.isEmpty(); }
@@ -80,23 +142,38 @@ struct State {
 /// `sessions/<id>.state.json` 的读写。测试可传临时根目录。
 class Store {
 public:
+    enum class LoadResult {
+        Missing,   ///< 没有这个文件（第一次处置本来就没有）
+        Loaded,    ///< 读到 schema 2 的嵌套形状
+        Migrated,  ///< 读到 schema 1 的扁平形状（或旧版程序按扁平形状写回的 schema 2）
+        Corrupt,   ///< 解析失败，已改名隔离为 `.state.json.corrupt`
+        TooNew,    ///< 更新的版本写的：本次运行内不覆盖它
+        BadId,     ///< 会话 id 不合法（它同时是文件名）
+    };
     explicit Store(const QString &root = QString());
 
     void setRoot(const QString &root);
     QString root() const { return m_root; }
     QString pathFor(const QString &sessionId) const;
+    /// `<id>.state.json.corrupt`：读坏的档隔离到这里，只留最近一份。
+    QString corruptPathFor(const QString &sessionId) const;
 
-    bool load(const QString &sessionId, State *state, QString *problem = nullptr);
+    bool load(const QString &sessionId, State *state, QString *problem = nullptr,
+              LoadResult *result = nullptr);
     bool save(const QString &sessionId, const State &state, QString *problem = nullptr);
+    /// 删 `.state.json` 与 `.state.json.corrupt`（会话删除时连隔离出来的坏档一起删）。
+    bool remove(const QString &sessionId, QString *problem = nullptr);
     /// 新的一次处置：换 incidentId、清证据与任务，保留实例/会话归属。
     bool reset(const QString &sessionId, State *state, QString *problem = nullptr);
 
 private:
     QString m_root;
+    QSet<QString> m_readOnly;  ///< 本次运行内读到 schema > kSchema 的会话：只读，不覆盖
 };
 
-/// 新的一次处置的初始状态。
-State fresh(const QString &sessionId, const QString &instanceId, const QString &skill);
+/// 新的一次处置的初始状态。@p reason 是 `Reason::*`。
+State fresh(const QString &sessionId, const QString &instanceId, const QString &skill,
+            const QString &reason = QString());
 
 /**
  * 会话新建/切回时要用的那一份状态（#221 第 4 项）：三处入口共用这一条判据。
@@ -107,8 +184,15 @@ State fresh(const QString &sessionId, const QString &instanceId, const QString &
 State stateForSession(const State &loaded, const QString &sessionId, const QString &instanceId,
                       const QString &skill);
 
-/// 上一次处置是否还有进度（#221 第 8 项）：只看证据与已完成任务。阶段只是说明文字，不参与判断。
+/// 上一次处置是否还有进度（#221 第 8 项）：只看证据。阶段只是说明文字，不参与判断。
 bool hasResumeProgress(const State &state);
+
+/**
+ * 本处置的活动事务落在哪个工作区（#209 §2.3 第 2 条）：id 无效、记录不在、已经不 active、
+ * 实例对不上，一律返回空串。工作区不存副本，每次现查。
+ */
+QString transactionWorkspace(const State &state, const AgentRepairTransactionStore &store,
+                             const QString &instanceId);
 
 /**
  * 「上一次处置还没收尾」的说明文字（#221 第 4、8 项）。
@@ -124,7 +208,7 @@ QString resumeBriefing(const State &state, const QString &transactionId,
 void attachResumeNotice(Agent::Message *message, const State &state, const QString &transactionId,
                         const QString &workspaceId);
 
-/// 加密会话落盘前用：去掉证据摘要原文（摘要可能带模组名、路径）。其余字段照旧。
+/// 加密会话落盘前用：去掉证据摘要原文与 `plan.goal`（摘要可能带模组名、路径）。其余字段照旧。
 State withoutEvidenceSummaries(const State &state);
 
 /// 实例现场的内容指纹。@p versionDir 是 `versions/<id>`，@p jsonPath 是那份版本 json。

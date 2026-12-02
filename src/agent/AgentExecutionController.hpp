@@ -117,8 +117,9 @@ public:
     std::function<void(const AgentRepairState::State &)> onRepairStateChanged;
     /// 记一次阶段（与 workflow 的阶段同步，但跨重启仍然在）。
     void setStage(const QString &stage);
-    /// 记下事务/工作区 id（由 `repair.begin` 的结果带出来）。
-    void noteTransaction(const QString &transactionId, const QString &workspaceId);
+    /// 记下事务 id（由 `repair.begin` 的结果带出来）。只收 `tx-…`：工作区不在这里存副本，
+    /// 需要时向 `AgentRepairTransactionStore` 现查（`AgentRepairState::transactionWorkspace()`）。
+    void noteTransaction(const QString &transactionId);
     /// 要求的验证里程碑与已经达到的那个。
     void setRequiredMilestone(const QString &milestone);
     bool milestoneReached() const;
