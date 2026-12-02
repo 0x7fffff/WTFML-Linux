@@ -162,6 +162,7 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.cpp
+    ${REPO_ROOT}/src/agent/AgentExecutionControllerState.cpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.hpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.cpp
     ${REPO_ROOT}/src/agent/AgentFabricResolution.hpp

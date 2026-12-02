@@ -1,0 +1,310 @@
+/**
+ * @file AgentExecutionControllerState.cpp
+ * @brief `AgentExecutionController` 的证据、阶段、预算与跨重启状态（见 .hpp）。
+ *
+ * 这一份只动账本：处置状态、证据复用、阶段名与状态行、按工具计的预算、两个内置工具
+ * 的 schema。工具调用本身在 `AgentExecutionController.cpp`。
+ */
+
+#include "AgentExecutionController.hpp"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QStringList>
+
+namespace {
+
+QJsonObject objectSchema(const QStringList &required, const QJsonObject &properties) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
+                       {QStringLiteral("required"), QJsonArray::fromStringList(required)},
+                       {QStringLiteral("properties"), properties},
+                       {QStringLiteral("additionalProperties"), false}};
+}
+
+QJsonObject stringField(int maxLength) {
+    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                       {QStringLiteral("maxLength"), maxLength}};
+}
+
+}  // namespace
+
+void AgentExecutionController::setRepairState(const QString &sessionId,
+                                            AgentRepairState::State state,
+                                            std::function<QString()> fingerprint) {
+    // 换会话 = 另一次处置（#221 第 4 项）：状态上记着它属于哪个会话，对不上就把证据与已完成
+    // 任务丢掉。调用方本该给 fresh()，这里再兜一层 —— 传进来一份旧状态也不会让本会话复用
+    // 上一个会话的证据。旧文件没有这个字段，按"归属不明"处理，不清。
+    if (!state.sessionId.isEmpty() && !sessionId.isEmpty() && state.sessionId != sessionId) {
+        state.evidence.clear();
+        state.completedTasks.clear();
+        state.sessionId = sessionId;
+    }
+    m_repairState = state;
+    m_fingerprint = std::move(fingerprint);
+    if (m_repairState.requiredMilestone.isEmpty() && !m_repairState.diagnosis.isEmpty()) {
+        // 有诊断结论但还没定验证目标：按故障类型补上（重启之后也能算回来）。
+        m_repairState.requiredMilestone = AgentRepairState::milestoneForFault(
+            AgentRepairState::faultTypeOf(m_repairState.diagnosis),
+            m_repairState.diagnosis.value(QStringLiteral("stage")).toString());
+    }
+}
+
+void AgentExecutionController::setStage(const QString &stage) {
+    if (m_repairState.stage == stage) return;
+    m_repairState.stage = stage;
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+void AgentExecutionController::noteTransaction(const QString &transactionId,
+                                              const QString &workspaceId) {
+    bool changed = false;
+    if (!transactionId.isEmpty() && m_repairState.transactionId != transactionId) {
+        m_repairState.transactionId = transactionId;
+        changed = true;
+    }
+    if (!workspaceId.isEmpty() && m_repairState.workspaceId != workspaceId) {
+        m_repairState.workspaceId = workspaceId;
+        changed = true;
+    }
+    if (changed && onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+void AgentExecutionController::setRequiredMilestone(const QString &milestone) {
+    if (m_repairState.requiredMilestone == milestone) return;
+    m_repairState.requiredMilestone = milestone;
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+bool AgentExecutionController::milestoneReached() const {
+    if (m_repairState.requiredMilestone.isEmpty()) return false;
+    // 只有"达到或超过"才算：进程起来 < 主菜单 < 进入世界。`instance.testLaunch` 只认这三档；
+    // 资源加载完成 / 持续运行 / 渲染就绪没有观测手段，验证目标不会落在它们上面。
+    static const QStringList order{QStringLiteral("process_started"), QStringLiteral("main_menu"),
+                                   QStringLiteral("world_loaded")};
+    const int required = order.indexOf(m_repairState.requiredMilestone);
+    const int reached = order.indexOf(m_repairState.reachedMilestone);
+    if (m_repairState.reachedMilestone.isEmpty()) return false;
+    if (required < 0 || reached < 0) return m_repairState.reachedMilestone == m_repairState.requiredMilestone;
+    return reached >= required;
+}
+
+QJsonObject AgentExecutionController::verificationJson() const {
+    return QJsonObject{{QStringLiteral("requiredMilestone"), m_repairState.requiredMilestone},
+                       {QStringLiteral("reachedMilestone"), m_repairState.reachedMilestone},
+                       {QStringLiteral("satisfied"), milestoneReached()},
+                       {QStringLiteral("incidentId"), m_repairState.incidentId}};
+}
+
+void AgentExecutionController::recordEvidence(const Agent::ToolCall &call,
+                                             const AgentToolResult &result,
+                                             const QString &internal) {
+    if (!AgentRepairState::isCollectTool(internal)) return;
+    if (result.status != AgentToolResult::Status::Ok) return;
+    AgentRepairState::Evidence evidence;
+    evidence.key = signatureOf(call);
+    evidence.tool = internal;
+    evidence.fingerprint = m_fingerprint ? m_fingerprint() : QString();
+    evidence.summary = result.summary.left(300);
+    evidence.capturedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    evidence.data = result.data;  // 只在内存里：`$from` 引用复用的步骤时要用完整 data
+    for (const QJsonValue &value : result.data.value(QStringLiteral("evidence")).toArray()) {
+        const QString id = value.toObject().value(QStringLiteral("id")).toString();
+        if (!id.isEmpty() && !evidence.evidenceIds.contains(id)) evidence.evidenceIds.append(id);
+    }
+    for (const QJsonValue &value : result.data.value(QStringLiteral("evidenceIds")).toArray()) {
+        const QString id = value.toString();
+        if (!id.isEmpty() && !evidence.evidenceIds.contains(id)) evidence.evidenceIds.append(id);
+    }
+    m_repairState.evidence.insert(evidence.key, evidence);
+
+    // 采集类工具顺手把阶段与诊断摘要记下来：这就是"继续"时先读的那一份。
+    if (internal == QStringLiteral("diagnostics.crashSnapshot") ||
+        internal == QStringLiteral("diagnostics.crash") ||
+        internal == QStringLiteral("diagnostics.startup")) {
+        QJsonObject diagnosis;
+        for (const QString &key : {QStringLiteral("phase"), QStringLiteral("stage"),
+                                   QStringLiteral("matchedRules"), QStringLiteral("signature")}) {
+            if (!result.data.contains(key)) continue;
+            diagnosis.insert(key, result.data.value(key));
+        }
+        if (!diagnosis.isEmpty()) {
+            m_repairState.diagnosis = diagnosis;
+            const QString faultType = AgentRepairState::faultTypeOf(diagnosis);
+            m_repairState.requiredMilestone = AgentRepairState::milestoneForFault(
+                faultType, diagnosis.value(QStringLiteral("stage")).toString());
+        }
+    }
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
+}
+
+bool AgentExecutionController::reuseValidEvidence(const Agent::ToolCall &call,
+                                                  const QString &internal,
+                                                  const QString &signature,
+                                                  AgentToolResult *out,
+                                                  QJsonObject *fullData) {
+    Q_UNUSED(call);
+    // 只对采集类成立，且必须"指纹算得出来 + 存过同签名的证据 + 指纹没变"。
+    if (!AgentRepairState::isCollectTool(internal)) return false;
+    if (out == nullptr || !m_fingerprint) return false;
+    const auto it = m_repairState.evidence.constFind(signature);
+    if (it == m_repairState.evidence.constEnd()) return false;
+    const QString current = m_fingerprint();
+    if (current.isEmpty() || it->fingerprint.isEmpty() || current != it->fingerprint) return false;
+
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary = QCoreApplication::translate(
+                         "AgentExecutionController",
+                         "现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。")
+                         .arg(internal);
+    result.data = QJsonObject{{QStringLiteral("reusedEvidence"), true},
+                              {QStringLiteral("tool"), internal},
+                              {QStringLiteral("capturedAt"), it->capturedAt},
+                              {QStringLiteral("previousSummary"), it->summary},
+                              {QStringLiteral("evidenceIds"),
+                               QJsonArray::fromStringList(it->evidenceIds)}};
+    *out = result;
+    if (fullData != nullptr) *fullData = it->data;
+    return true;
+}
+
+void AgentExecutionController::beginIncident() {
+    m_started = true;
+    ++m_epoch;
+    m_phase = Phase::Collecting;
+    m_used.clear();
+    m_usedIncident.clear();
+    m_cache.clear();
+    m_hardFailures.clear();
+    m_planRejects = 0;
+    m_operations = QJsonArray{};
+    m_blocked = QJsonObject{};
+    m_stepResults.clear();
+    m_approvalCalls.clear();
+    m_approvalPlanIndex.clear();
+    m_pendingPlanIndex.clear();
+    m_lastStateChange.clear();
+    // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
+}
+
+void AgentExecutionController::ensureIncident() {
+    if (!m_started) beginIncident();
+}
+
+QString AgentExecutionController::phaseName() const {
+    switch (m_phase) {
+    case Phase::Collecting: return QStringLiteral("collecting");
+    case Phase::Diagnosing: return QStringLiteral("diagnosing");
+    case Phase::SolutionReady: return QStringLiteral("solution_ready");
+    case Phase::Blocked: return QStringLiteral("blocked");
+    case Phase::Verifying: return QStringLiteral("verifying");
+    case Phase::Completed: return QStringLiteral("completed");
+    case Phase::Failed: return QStringLiteral("failed");
+    }
+    return QStringLiteral("collecting");
+}
+
+QString AgentExecutionController::phaseLabel() const {
+    switch (m_phase) {
+    case Phase::Collecting: return QCoreApplication::translate("AgentExecutionController", "收集信息");
+    case Phase::Diagnosing: return QCoreApplication::translate("AgentExecutionController", "诊断问题");
+    case Phase::SolutionReady: return QCoreApplication::translate("AgentExecutionController", "方案就绪");
+    case Phase::Blocked: return QCoreApplication::translate("AgentExecutionController", "受阻");
+    case Phase::Verifying: return QCoreApplication::translate("AgentExecutionController", "验证结果");
+    case Phase::Completed: return QCoreApplication::translate("AgentExecutionController", "已完成");
+    case Phase::Failed: return QCoreApplication::translate("AgentExecutionController", "已失败");
+    }
+    return {};
+}
+
+void AgentExecutionController::noteStateChange(const QString &reason) {
+    ++m_epoch;
+    m_used.clear();  // 按故障事件计的那一份留着（`m_usedIncident`）
+    m_cache.clear();
+    m_hardFailures.clear();
+    m_lastStateChange = reason;
+}
+
+QStringList AgentExecutionController::evidenceIds() const { return m_evidence; }
+
+int AgentExecutionController::budgetFor(const QString &internal) const {
+    const auto it = m_limits.perTool.constFind(internal);
+    const int base = it == m_limits.perTool.cend() ? 0 : it.value();
+    if (base <= 0) return 0;  // 0 = 不限
+    return base + m_bonus.value(internal, 0);
+}
+
+int AgentExecutionController::usedFor(const QString &internal) const {
+    return m_perIncident.contains(internal) ? m_usedIncident.value(internal, 0)
+                                            : m_used.value(internal, 0);
+}
+
+void AgentExecutionController::countUse(const QString &internal) {
+    if (m_perIncident.contains(internal)) {
+        m_usedIncident[internal] = m_usedIncident.value(internal, 0) + 1;
+        return;
+    }
+    m_used[internal] = m_used.value(internal, 0) + 1;
+}
+
+QJsonObject AgentExecutionController::statusJson() const {
+    QJsonObject budgets;
+    for (auto it = m_used.cbegin(); it != m_used.cend(); ++it) {
+        budgets.insert(it.key(), QJsonObject{{QStringLiteral("used"), it.value()},
+                                             {QStringLiteral("limit"), budgetFor(it.key())}});
+    }
+    return QJsonObject{
+        {QStringLiteral("phase"), phaseName()},
+        {QStringLiteral("epoch"), m_epoch},
+        {QStringLiteral("budgets"), budgets},
+        {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(m_evidence)},
+        {QStringLiteral("planRejects"), m_planRejects},
+        {QStringLiteral("blocked"), m_blocked},
+        {QStringLiteral("lastStateChange"), m_lastStateChange}};
+}
+
+QString AgentExecutionController::statusLine(const QString &workflowLine) const {
+    QString line = workflowLine;
+    if (line.isEmpty()) {
+        line = QCoreApplication::translate("AgentExecutionController", "阶段：%1").arg(phaseLabel());
+        if (!m_evidence.isEmpty()) {
+            line += QStringLiteral(" · ") + QCoreApplication::translate("AgentExecutionController",
+                                                                        "证据 %1 条")
+                                                .arg(m_evidence.size());
+        }
+    }
+    if (!m_blocked.isEmpty()) {
+        line += QStringLiteral(" · ") +
+                QCoreApplication::translate("AgentExecutionController", "缺少能力");
+    }
+    return line;
+}
+
+QJsonObject AgentExecutionController::budgetSchema() {
+    return objectSchema(
+        {QStringLiteral("tool"), QStringLiteral("reason")},
+        {{QStringLiteral("tool"), stringField(64)},
+         {QStringLiteral("reason"), stringField(300)},
+         {QStringLiteral("extraCalls"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                      {QStringLiteral("minimum"), 1},
+                      {QStringLiteral("maximum"), 20}}}});
+}
+
+QJsonObject AgentExecutionController::blockedSchema() {
+    return objectSchema(
+        {QStringLiteral("task"), QStringLiteral("reason"), QStringLiteral("detail")},
+        {{QStringLiteral("task"), stringField(200)},
+         {QStringLiteral("reason"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("enum"),
+                       QJsonArray::fromStringList(
+                           {QStringLiteral("missing_capability"),
+                            QStringLiteral("missing_permission"),
+                            QStringLiteral("missing_information"),
+                            QStringLiteral("not_retryable")})}}},
+         {QStringLiteral("requiredCapability"), stringField(120)},
+         {QStringLiteral("detail"), stringField(500)}});
+}
