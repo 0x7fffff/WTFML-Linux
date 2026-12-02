@@ -12,6 +12,8 @@
 
 <p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
 
+<p align="center"><a href="https://wtfml.github.io">Website</a> · <a href="https://www.youtube.com/@WTFML-mc">YouTube</a> · <a href="https://x.com/WTFML_mc">X</a> · <a href="https://discord.gg/zJHEuYbEp">Discord</a></p>
+
 <br>
 
 ## <img src="assets/readme/h-home-en.svg" alt="Home" height="40">

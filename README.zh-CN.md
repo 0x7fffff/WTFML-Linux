@@ -12,6 +12,8 @@
 
 <p align="center"><sub>单文件 exe，下载即用，不用安装。支持 Windows x64。</sub></p>
 
+<p align="center"><a href="https://wtfml.github.io">官网</a> · <a href="https://www.youtube.com/@WTFML-mc">YouTube</a> · <a href="https://x.com/WTFML_mc">X</a> · <a href="https://discord.gg/zJHEuYbEp">Discord</a></p>
+
 <br>
 
 ## <img src="assets/readme/h-home.svg" alt="主页" height="40">
