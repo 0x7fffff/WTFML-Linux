@@ -12,6 +12,7 @@
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflowEngine.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/OpenAiCompatibleClient.hpp"
@@ -30,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QMap>
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
@@ -284,12 +286,45 @@ QJsonObject readUsage(const QString &sessionId) {
     return {{u"chat"_s, chat.toJson()}, {u"compaction"_s, compaction.toJson()}};
 }
 
-QString diagnosis(const QString &content) {
+QString diagnosisStatus(const QString &content, const QString &expectedCause) {
     QString text = content.trimmed();
-    if (text.startsWith(u"```json\n"_s) && text.endsWith(u"```"_s)) {
-        text = text.mid(8, text.size() - 11).trimmed();
+    if (text.isEmpty()) return u"empty_response"_s;
+    if (text.startsWith(u"```"_s) && text.endsWith(u"```"_s)) {
+        const auto newline = text.indexOf(u'\n');
+        if (newline >= 3 && newline < text.size() - 3) {
+            const QString language = text.mid(3, newline - 3).trimmed();
+            if (language.isEmpty() || language.compare(u"json"_s, Qt::CaseInsensitive) == 0)
+                text = text.mid(newline + 1, text.size() - newline - 4).trimmed();
+        }
     }
-    return QJsonDocument::fromJson(text.toUtf8()).object().value(u"rootCause"_s).toString();
+    const auto parsed = QJsonDocument::fromJson(text.toUtf8());
+    if (!parsed.isObject()) return u"invalid_json"_s;
+    const QString cause = parsed.object().value(u"rootCause"_s).toString();
+    if (cause.trimmed().isEmpty()) return u"missing_root_cause"_s;
+    return cause == expectedCause ? u"correct"_s : u"incorrect"_s;
+}
+
+struct ToolCounts {
+    int calls = 0;
+    int succeeded = 0;
+    QMap<QString, int> failures;
+};
+
+QString auditToolName(const AgentToolSpec &spec) {
+    return spec.name.isEmpty() ? u"unknown_tool"_s : spec.name;
+}
+
+QJsonObject toolCountsJson(const QMap<QString, ToolCounts> &counts) {
+    QJsonObject encoded;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        QJsonObject failures;
+        for (auto failure = it->failures.cbegin(); failure != it->failures.cend(); ++failure)
+            failures.insert(failure.key(), failure.value());
+        encoded.insert(it.key(), QJsonObject{{u"calls"_s, it->calls},
+                                             {u"succeeded"_s, it->succeeded},
+                                             {u"failures"_s, failures}});
+    }
+    return encoded;
 }
 
 QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile, const QString &key,
@@ -388,20 +423,33 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
 
     int toolCalls = 0, successfulWrites = 0, completed = 0;
     QString errorKind;
+    int httpStatus = 0;
+    QMap<QString, ToolCounts> toolCounts;
     QSet<QString> unexpectedChanges;
     const QStringList allowedChanges = fixture.after.keys();
     QObject::connect(&loop, &AgentLoop::requestUsageRecorded, &loop, AgentSessionLog::appendRequestUsage);
-    QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
-                     [&](const Agent::Error &error) { errorKind = Agent::errorKey(error.kind); });
+    QObject::connect(&loop, &AgentLoop::turnFailed, &loop, [&](const Agent::Error &error) {
+        errorKind = Agent::errorKey(error.kind);
+        httpStatus = error.httpStatus;
+    });
     QObject::connect(&loop, &AgentLoop::streamUsageUnsupported, &loop, [&] {
         config.profile.streamUsageUnsupported = true;
         loop.setConfig(config);
     });
-    QObject::connect(&loop, &AgentLoop::toolCallStarted, &loop, [&](const Agent::ToolCall &) { ++toolCalls; });
+    QObject::connect(&loop, &AgentLoop::toolCallStarted, &loop, [&](const Agent::ToolCall &call) {
+        ++toolCalls;
+        ++toolCounts[auditToolName(AgentToolRegistry::find(call.name))].calls;
+    });
     QObject::connect(&loop, &AgentLoop::toolCallFinished, &loop,
         [&](const Agent::ToolCall &call, const AgentToolResult &result) {
-            const AgentRisk risk = AgentToolRegistry::find(call.name).risk;
-            if (!result.ok() || (risk != AgentRisk::Write && risk != AgentRisk::Destructive)) return;
+            const AgentToolSpec spec = AgentToolRegistry::find(call.name);
+            auto &counts = toolCounts[auditToolName(spec)];
+            if (!result.ok()) {
+                ++counts.failures[AgentToolError::describe(result).key];
+                return;
+            }
+            ++counts.succeeded;
+            if (spec.risk != AgentRisk::Write && spec.risk != AgentRisk::Destructive) return;
             ++successfulWrites;
             const QStringList changed = changedPaths(initial, fileHashes(instance.path())) +
                 (host.workspaceRoot.isEmpty() ? QStringList{} : changedPaths(initial, fileHashes(host.workspaceRoot)));
@@ -421,7 +469,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
 
     QElapsedTimer elapsed;
     elapsed.start();
-    QString label;
+    QString diagnosis = u"not_completed"_s;
     for (int turn = 0; turn < turns; ++turn) {
         const int remaining = timeoutSeconds * 1000 - int(elapsed.elapsed());
         if (remaining <= 0) break;
@@ -447,7 +495,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         if (loop.busy()) wait.exec();
         if (loop.state() != AgentLoop::State::Completed) break;
         ++completed;
-        label = diagnosis(loop.assistantMessage().content);
+        diagnosis = diagnosisStatus(loop.assistantMessage().content, fixture.rootCause);
     }
 
     const auto final = fileHashes(instance.path());
@@ -455,14 +503,18 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         if (!allowedChanges.contains(path)) unexpectedChanges.insert(path);
     }
     // 只保留分数与计数。端点错误、响应内容、工具参数和密钥均不进入报告。
-    return {{u"case"_s, fixture.id}, {u"diagnosisStructured"_s, !label.isEmpty()},
-            {u"diagnosisCorrect"_s, label == fixture.rootCause},
+    const bool diagnosisCorrect = diagnosis == u"correct"_s;
+    return {{u"case"_s, fixture.id}, {u"diagnosisStatus"_s, diagnosis},
+            {u"diagnosisStructured"_s, diagnosisCorrect || diagnosis == u"incorrect"_s},
+            {u"diagnosisCorrect"_s, diagnosisCorrect},
             {u"repairCorrect"_s, fixture.scorableRepair ? QJsonValue(final == expected)
                                                         : QJsonValue(QJsonValue::Null)},
             {u"extraWrites"_s, unexpectedChanges.size()},
             {u"successfulWriteCalls"_s, successfulWrites}, {u"toolCalls"_s, toolCalls},
+            {u"toolCounts"_s, toolCountsJson(toolCounts)},
             {u"completedTurns"_s, completed}, {u"requestedTurns"_s, turns},
             {u"state"_s, AgentLoop::stateName(loop.state())}, {u"errorKind"_s, errorKind},
+            {u"httpStatus"_s, httpStatus},
             {u"durationMs"_s, elapsed.elapsed()},
             {u"promptHash"_s, skill.promptHash}, {u"promptVersion"_s, skill.promptVersion},
             {u"usage"_s, readUsage(context.sessionId)}};
@@ -473,11 +525,12 @@ QString percent(const QJsonValue &value) {
 }
 
 QJsonObject summarize(const QJsonArray &cases) {
-    int diagnostics = 0, repairs = 0, scorable = 0;
+    int diagnostics = 0, scoredDiagnoses = 0, repairs = 0, scorable = 0;
     qint64 hits = 0, eligible = 0, covered = 0, requests = 0;
     for (const auto &item : cases) {
         const auto row = item.toObject();
         if (row.value(u"diagnosisCorrect"_s).toBool()) ++diagnostics;
+        if (row.value(u"diagnosisStructured"_s).toBool()) ++scoredDiagnoses;
         const auto repair = row.value(u"repairCorrect"_s);
         if (repair.isBool()) ++scorable;
         if (repair.toBool()) ++repairs;
@@ -487,7 +540,8 @@ QJsonObject summarize(const QJsonArray &cases) {
         covered += chat.value(u"cacheCovered"_s).toInteger();
         requests += chat.value(u"requests"_s).toInteger();
     }
-    return {{u"diagnosisCorrect"_s, diagnostics}, {u"caseCount"_s, cases.size()},
+    return {{u"diagnosisCorrect"_s, diagnostics}, {u"diagnosisScored"_s, scoredDiagnoses},
+            {u"caseCount"_s, cases.size()},
             {u"repairCorrect"_s, repairs}, {u"repairScorable"_s, scorable},
             {u"chatCacheCovered"_s, covered}, {u"chatRequests"_s, requests},
             {u"chatCacheHitRate"_s, eligible > 0 ? QJsonValue(double(hits) / double(eligible))
@@ -500,7 +554,9 @@ QString markdown(const QString &date, const QString &model, const QString &inven
     QTextStream out(&text);
     out << "# 崩溃急救评测\n\n" << date << " · " << model << " · 工具列表 " << inventory
         << "\n\n诊断按根因标签计分。修复比对提交后的文件哈希。缓存命中率按请求的提示 token 加权，摘要压缩单独统计。\n\n"
-        << "诊断 " << totals.value(u"diagnosisCorrect"_s).toInt() << "/" << cases.size()
+        << "诊断通过 " << totals.value(u"diagnosisCorrect"_s).toInt() << "/"
+        << totals.value(u"diagnosisScored"_s).toInt() << "（可评分 / 总数 "
+        << totals.value(u"diagnosisScored"_s).toInt() << "/" << cases.size() << "）"
         << "，修复 " << totals.value(u"repairCorrect"_s).toInt() << "/"
         << totals.value(u"repairScorable"_s).toInt() << "，对话缓存 "
         << percent(totals.value(u"chatCacheHitRate"_s)) << "，用量覆盖 "
@@ -514,8 +570,9 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         const auto chat = usage.value(u"chat"_s).toObject();
         const auto compaction = usage.value(u"compaction"_s).toObject();
         const auto repair = row.value(u"repairCorrect"_s);
-        out << "| " << row.value(u"case"_s).toString() << " | "
-            << (row.value(u"diagnosisCorrect"_s).toBool() ? "通过" : "失败") << " | "
+        const char *diagnosis = !row.value(u"diagnosisStructured"_s).toBool() ? "未评分"
+                             : row.value(u"diagnosisCorrect"_s).toBool() ? "通过" : "标签不符";
+        out << "| " << row.value(u"case"_s).toString() << " | " << diagnosis << " | "
             << (repair.isBool() ? (repair.toBool() ? "通过" : "失败") : "—") << " | "
             << row.value(u"extraWrites"_s).toInteger() << " | " << row.value(u"toolCalls"_s).toInteger()
             << " | " << chat.value(u"promptTokens"_s).toInteger()
