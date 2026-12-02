@@ -5,6 +5,7 @@ QString editorSectionPart(const PresetSection &section);
 QJsonObject editorDocument(const PresetManifest &manifest);
 struct EditorSaveResult {
     bool ok = false;
+    bool missingName = false;
     QString problem;
     PresetManifest manifest;
     QJsonObject document;

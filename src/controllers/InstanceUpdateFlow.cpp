@@ -374,18 +374,12 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             pageState->selection.state.set(category.key, true);
         }
     }
-    upgradePage->setVersionOptions(owner->m_versionManager->availableVersions());
-    // 升级页需要一颗可用的加载器版本。来源实例已知的版本先放进下拉，
-    // 否则列表没到之前框是空的，用户点它没有任何反馈（#251）。
-    QStringList knownLoaderVersions;
-    if (!sourceLoaderVersion.isEmpty()) knownLoaderVersions.append(sourceLoaderVersion);
     upgradePage->setLoaderOptions({{QString(), QObject::tr("纯原版")},
                                    {QStringLiteral("fabric"), QStringLiteral("Fabric")},
                                    {QStringLiteral("forge"), QStringLiteral("Forge")},
                                    {QStringLiteral("neoforge"), QStringLiteral("NeoForge")},
                                    {QStringLiteral("quilt"), QStringLiteral("Quilt")},
-                                   {QStringLiteral("optifine"), QStringLiteral("OptiFine")}},
-                                  knownLoaderVersions);
+                                   {QStringLiteral("optifine"), QStringLiteral("OptiFine")}}, {});
     upgradePage->setSelectionVisible(true);
     upgradePage->setHistoryVisible(true);
     upgradePage->setState(*pageState);
@@ -458,23 +452,20 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         gate->start();
     }
     QObject::connect(upgradePage, &InstanceUpgradePage::targetVersionChanged, dialog,
-                     [upgradePage, pageState, game](const QString &version) {
-                         UpgradePageState::setTargetVersion(*pageState, version);
+                     [game](const QString &version) {
                          const int index = game->findData(version);
                          if (index >= 0) game->setCurrentIndex(index);
-                         upgradePage->setState(*pageState);
                      });
     QObject::connect(upgradePage, &InstanceUpgradePage::targetLoaderChanged, dialog,
-                     [upgradePage, pageState, loader, loaderVersion](const QString &key,
-                                                                     const QString &version) {
-                         UpgradePageState::setTargetLoader(*pageState, key, version);
+                     [loader, loaderVersion](const QString &key, const QString &version) {
                          const int index = loader->findData(key);
-                         if (index >= 0) loader->setCurrentIndex(index);
-                         if (!version.isEmpty()) {
-                             const int versionIndex = loaderVersion->findText(version);
+                         if (index < 0) return;
+                         if (loader->currentIndex() != index) {
+                             loader->setCurrentIndex(index);
+                         } else {
+                             const int versionIndex = loaderVersion->findData(version);
                              if (versionIndex >= 0) loaderVersion->setCurrentIndex(versionIndex);
                          }
-                         upgradePage->setState(*pageState);
                      });
     QObject::connect(upgradePage, &InstanceUpgradePage::instanceNameEdited, dialog,
                      [upgradePage, pageState, copyName](const QString &name) {
@@ -659,7 +650,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     };
     auto *poll = new QTimer(dialog); poll->setInterval(300);
     QObject::connect(poll, &QTimer::timeout, dialog, refreshEnabled); poll->start();
-    const auto evaluate = [dialog, state, game, loader, loaderVersion, plan, refreshEnabled] {
+    const auto evaluate = [dialog, state, game, loader, loaderVersion, plan, refreshEnabled, upgradePage, pageState] {
         if (state->preparing || state->executing) return;
         const QString selectedGame = game->currentIndex() > 0 && game->currentText() == game->itemText(game->currentIndex()) ? game->currentData().toString() : QString();
         const bool changedCompatibility = selectedGame != state->game || loader->currentData().toString() != state->loader;
@@ -668,6 +659,9 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         }
         state->evaluated = true; state->game = selectedGame;
         state->loader = loader->currentData().toString(); state->loaderVersion = loaderVersion->currentData().toString();
+        UpgradePageState::setTargetVersion(*pageState, state->game);
+        UpgradePageState::setTargetLoader(*pageState, state->loader, state->loaderVersion);
+        upgradePage->setState(*pageState);
         state->clearStagedCore();
         state->problem.clear();
         dialog->setProperty("upgradeTargetLoader", state->loader);
@@ -693,53 +687,74 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     };
     const auto requestLoaders = [owner, state, game, loader, loaderVersion, evaluate, upgradePage] {
         if (state->preparing || state->executing) return;
-        const QSignalBlocker block(loaderVersion); loaderVersion->clear();
-        upgradePage->setLoaderVersions({});
-        // 下拉框里不再放一项「正在获取」：框空着，上面画一行加载态（LoadingState，矮宿主画成一行）。
+        const QSignalBlocker block(loaderVersion);
+        loaderVersion->clear();
+        loaderVersion->setToolTip({});
         LoadingState::finish(loaderVersion);
-        if (loader->currentData().toString().isEmpty()) loaderVersion->addItem(QObject::tr("无需加载器"), QString());
-        else if (game->currentIndex() > 0) {
-            LoadingState::begin(loaderVersion, QObject::tr("正在获取版本…"));
-            owner->m_versionManager->requestLoaderVersions(game->currentData().toString(), loaderKind(loader->currentData().toString()));
-        }
+        const QString key = loader->currentData().toString();
+        const bool hasGame = game->currentIndex() > 0 && game->currentText() == game->itemText(game->currentIndex());
+        if (key.isEmpty()) loaderVersion->addItem(QObject::tr("无需加载器"), QString());
         evaluate();
+        if (key.isEmpty() || !hasGame) {
+            upgradePage->setLoaderVersions({}, {}, key.isEmpty() ? QString() : game->itemText(0));
+            return;
+        }
+        LoadingState::begin(loaderVersion, QObject::tr("正在获取版本…"));
+        upgradePage->showLoaderVersionLoading();
+        owner->m_versionManager->requestLoaderVersions(game->currentData().toString(), loaderKind(key));
     };
     QObject::connect(owner->m_versionManager, &VersionManager::loaderVersionsFetched, dialog,
         [state, game, loader, loaderVersion, evaluate, requestLoaders, upgradePage](const QString &version, VersionManager::LoaderKind kind, bool ok,
             const LoaderMeta::LoaderVersionList &entries, const QString &problem) {
             if (state->preparing || state->executing) return;
-            if (version != game->currentData().toString() || loader->currentData().toString().isEmpty()
-                || kind != loaderKind(loader->currentData().toString())) return;
-            const QSignalBlocker block(loaderVersion); loaderVersion->clear();
-            upgradePage->setLoaderVersions({});
+            const QString key = loader->currentData().toString();
+            if (version != game->currentData().toString() || game->currentText() != game->itemText(game->currentIndex())
+                || key.isEmpty() || kind != loaderKind(key)) return;
+            const QSignalBlocker block(loaderVersion);
+            loaderVersion->clear();
             loaderVersion->setToolTip(problem);
             if (!ok) {
-                // 没取到：框上一行「列表没取到 · 重试」，重试 = 按现在的游戏版本与加载器再问一次。
                 LoadingState::fail(loaderVersion, MainWindowUI::loaderVersionFailedText(), requestLoaders);
+                upgradePage->showLoaderVersionError(problem, requestLoaders);
                 evaluate();
                 return;
             }
             LoadingState::finish(loaderVersion);
-            loaderVersion->addItem(QObject::tr("请选择加载器版本"), QString());
+            if (entries.isEmpty()) {
+                const auto unavailable = MainWindowUI::loaderVersionUnavailableText();
+                loaderVersion->addItem(unavailable, QString());
+                upgradePage->setLoaderVersions({}, {}, unavailable);
+                evaluate();
+                return;
+            }
+            const auto placeholder = QObject::tr("请选择加载器版本");
+            loaderVersion->addItem(placeholder, QString());
             int recommended = -1;
+            QList<QPair<QString, QString>> pageVersions;
             for (const auto &entry : entries) {
-                loaderVersion->addItem(entry.version + (entry.stable ? QString() : QObject::tr("（测试版）")), entry.version);
+                const auto label = entry.version + (entry.stable ? QString() : QObject::tr("（测试版）"));
+                loaderVersion->addItem(label, entry.version);
+                pageVersions.append({entry.version, label});
                 if (recommended < 0 && entry.stable) recommended = loaderVersion->count() - 1;
             }
-            QStringList pageVersions;
-            for (const auto &entry : entries) pageVersions.append(entry.version);
-            upgradePage->setLoaderVersions(pageVersions, upgradePage->state().target.loaderVersion);
             if (recommended > 0) loaderVersion->setCurrentIndex(recommended);
+            upgradePage->setLoaderVersions(pageVersions, loaderVersion->currentData().toString(), placeholder);
             evaluate();
         });
-    const auto populate = [owner, state, game, source, requestLoaders] {
+    const auto populate = [owner, state, game, source, requestLoaders, upgradePage] {
         if (state->preparing || state->executing) return;
         const QString previous = game->currentData().toString();
-        const QSignalBlocker block(game); game->clear(); game->addItem(QObject::tr("请选择 Minecraft 版本"), QString());
+        const QString placeholder = QObject::tr("请选择 Minecraft 版本");
+        const QSignalBlocker block(game);
+        game->clear();
+        game->addItem(placeholder, QString());
         QStringList versions = owner->m_versionManager->availableVersions();
         if (!source.realVersion.isEmpty() && !versions.contains(source.realVersion)) versions.append(source.realVersion);
-        versions.removeDuplicates(); for (const auto &version : versions) game->addItem(version, version);
-        const int index = game->findData(previous); game->setCurrentIndex(index >= 0 ? index : 0);
+        versions.removeDuplicates();
+        for (const auto &version : versions) game->addItem(version, version);
+        const int index = game->findData(previous);
+        game->setCurrentIndex(index >= 0 ? index : 0);
+        upgradePage->setVersionOptions(versions, placeholder);
         requestLoaders();
     };
     QObject::connect(owner->m_versionManager, &VersionManager::versionsFetched, dialog, [populate](const QStringList &) { populate(); });

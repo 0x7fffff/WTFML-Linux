@@ -17,6 +17,7 @@
 #include <QList>
 #include <QStringList>
 #include <QWidget>
+#include <functional>
 
 #include "operations/UpgradePageState.hpp"
 
@@ -32,13 +33,16 @@ public:
     explicit InstanceUpgradePage(QWidget *parent = nullptr);
 
     /// 选项来源由调用方给（页面不自己去查版本列表）。只填下拉框，不改状态。
-    void setVersionOptions(const QStringList &gameVersions);
+    void setVersionOptions(const QStringList &gameVersions, const QString &placeholder = {});
     void setLoaderOptions(const QList<QPair<QString, QString>> &loaders, // (key, 展示名)
                           const QStringList &loaderVersions);
 
     /// 加载器版本列表取回来之后只更新目标加载器版本框；纯原版时隐藏。
     /// 不发信号，选中项由调用方随后 `setState()` 同步。
-    void setLoaderVersions(const QStringList &versions, const QString &selected = {});
+    void setLoaderVersions(const QList<QPair<QString, QString>> &versions,
+                           const QString &selected = {}, const QString &placeholder = {});
+    void showLoaderVersionLoading();
+    void showLoaderVersionError(const QString &problem, std::function<void()> retry);
 
     /// 把状态画上去。不会发信号（避免"画状态"被当成用户动作）。
     void setState(const UpgradePageState::State &state);
@@ -108,6 +112,7 @@ private:
     QLabel *m_sourceFacts = nullptr;
     QComboBox *m_targetVersion = nullptr;
     QComboBox *m_targetLoader = nullptr;
+    QWidget *m_loaderVersionRow = nullptr;
     QComboBox *m_targetLoaderVersion = nullptr;
     QComboBox *m_fabricApi = nullptr;
     QStringList m_fabricApiLabels;  // 上一次摆的那一份：同一份就不重摆（重摆会收起展开着的列表）

@@ -374,6 +374,64 @@ int runPresetInstallChecks() {
             qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
         }
     }
+    {
+        QTemporaryDir root;
+        check(root.isValid(), "preset validation fixture has an isolated root");
+        if (root.isValid()) {
+            const auto previousRoot = qApp->property("wtfml.testDefaultMinecraftDir");
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", root.path());
+            {
+                const auto manifest = Presets::create(PresetController::presetsRoot(), QStringLiteral("Validation fixture"), {},
+                                                      Presets::PresetCategory::GameSettings);
+                QWidget host;
+                host.resize(1000, 700);
+                host.show();
+                PresetController controller(nullptr, &host, PresetController::Host{});
+                controller.open();
+                check(pump([&] { return !controller.catalogLoading() && !controller.detailsLoading(); }),
+                      "preset validation fixture loads");
+                auto *list = host.findChild<QTreeWidget *>(PresetManagePage::presetListName());
+                if (list && list->currentItem()) list->itemClicked(list->currentItem(), 0);
+                auto *nav = host.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+                auto *apply = host.findChild<QPushButton *>(PresetManagePage::applyButtonName());
+                auto *blocker = host.findChild<QLabel *>(QStringLiteral("presetApplyBlocker"));
+                auto *target = host.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
+                if (nav && nav->topLevelItemCount() > 1) {
+                    auto *transfer = nav->topLevelItem(nav->topLevelItemCount() - 1);
+                    nav->setCurrentItem(transfer->child(1));
+                    check(apply && target && apply->parentWidget() == target->parentWidget() &&
+                              apply->isVisibleTo(&host) && !apply->isEnabled() &&
+                              blocker && blocker->isVisibleTo(&host) && !blocker->text().isEmpty(),
+                          "preset apply row owns its button and shows why it is disabled");
+                    nav->setCurrentItem(transfer->child(0));
+                    check(apply && !apply->isVisibleTo(&host),
+                          "preset extraction does not show the apply button");
+                    nav->setCurrentItem(nav->topLevelItem(1)->child(0));
+                }
+                auto *editor = host.findChild<QDialog *>(QStringLiteral("presetEditorPage"));
+                auto *name = editor ? editor->findChild<QLineEdit *>(QStringLiteral("presetEditorName")) : nullptr;
+                auto *save = editor ? editor->findChild<QPushButton *>(QStringLiteral("presetEditorPublish")) : nullptr;
+                auto *error = editor ? editor->findChild<QLabel *>(QStringLiteral("presetEditorProblem")) : nullptr;
+                check(nav && name && save && error && !name->isVisibleTo(editor),
+                      "preset validation starts from a non-overview editor section");
+                if (nav && name && save && error) {
+                    name->clear();
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("请填写预设名称")); }) &&
+                              name->isVisibleTo(editor) && name->hasFocus() &&
+                              nav->currentItem() == nav->topLevelItem(0) &&
+                              error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "missing name highlights the editor error and focuses the overview name field");
+                    name->setText(manifest.name);
+                    save->click();
+                    check(pump([&] { return editor->isEnabled() && error->text().contains(QStringLiteral("至少添加并启用一项")); }) &&
+                              !error->isHidden() && error->styleSheet().contains(Theme::errorTextColor(editor->palette()).name()),
+                          "publishing with no enabled content shows the error in the editor");
+                }
+            }
+            qApp->setProperty("wtfml.testDefaultMinecraftDir", previousRoot);
+        }
+    }
     QTemporaryDir scratch;
     QTcpServer server;
     check(scratch.isValid() && server.listen(QHostAddress::LocalHost, 0), "local preset fixture starts");

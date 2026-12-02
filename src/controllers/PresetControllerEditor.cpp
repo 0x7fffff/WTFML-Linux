@@ -487,7 +487,7 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
                         // 详情左栏正在编辑时，等离开再重读列表，保留当前标签和编辑文档。
                         if (!m_page || !m_page->hasEmbeddedEditor()) refreshList(m_currentId);
                     } else
-                        editor->showProblem(result.problem);
+                        editor->showSaveError(result.problem, result.missingName);
                 }
                 if (done)
                     done(result.ok);

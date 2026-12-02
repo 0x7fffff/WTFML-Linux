@@ -33,6 +33,8 @@ class PresetEditorPage final : public QDialog {
     bool isDirty() const;
     void markSaved(const QJsonObject &document);
     void showProblem(const QString &text);
+    void showSaveError(const QString &text, bool missingName);
+
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
     /// 「从实例选择」模组时的候选项提供者。
@@ -46,6 +48,7 @@ class PresetEditorPage final : public QDialog {
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
+    std::function<void()> overviewRequested;
 
   private:
     void rebuildPages(const QJsonObject &document);

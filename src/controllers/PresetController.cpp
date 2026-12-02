@@ -784,7 +784,7 @@ void PresetController::saveDetails(const QString &id, const QString &name,
     const QString cleaned = Presets::cleanDisplayName(name);
     if (cleaned.isEmpty()) {
         if (m_page != nullptr) {
-            m_page->showStatus(tr("名称不能为空。"));
+            m_page->showNameError(tr("名称不能为空。"));
         }
         return;
     }

@@ -367,13 +367,6 @@ void PresetManagePage::buildDetailLayer() {
     m_detailNav->setCurrentItem(overview);
     m_detailNav->setFixedWidth(InstanceSettingsDialog::fittedNavigationTreeWidth(m_detailNav));
     columns->addWidget(m_detailNav);
-    m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), identity.widget);
-    m_applyButton->setObjectName(applyButtonName());
-    m_applyButton->setAutoDefault(false);
-    Theme::markButton(m_applyButton, Theme::ButtonKind::Primary);
-    m_applyButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_applyButton->hide();
-
     // 右边：三页叠着一个栈（和实例设置页右栏那一个用法相同）。
     m_detailPages = new QStackedWidget(m_detailLayer);
     m_detailPages->setObjectName(QStringLiteral("presetDetailPages"));
@@ -480,11 +473,15 @@ void PresetManagePage::embedEditor(PresetEditorPage *editor) {
     m_detailPages->addWidget(editor);
     m_detailPages->setCurrentWidget(editor);
     m_applyButton->hide();
+    editor->overviewRequested = [this] {
+        m_detailNav->setCurrentItem(m_detailNav->topLevelItem(0));
+    };
 }
 
 void PresetManagePage::removeEmbeddedEditor() {
     auto *editor = m_embeddedEditor;
     m_embeddedEditor = nullptr;
+    if (editor) editor->overviewRequested = {};
     if (m_presetContentSection != nullptr && editor != nullptr &&
         editor->isAncestorOf(m_presetContentSection)) {
         m_presetContentSection->setParent(m_detailPages->widget(0));
@@ -774,8 +771,18 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     Theme::markButton(resumeButton, Theme::ButtonKind::Neutral);
     applyRow->addWidget(resumeButton);
     applyRow->addStretch(1);
+    m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), section);
+    m_applyButton->setObjectName(applyButtonName());
+    m_applyButton->setAutoDefault(false);
+    Theme::markButton(m_applyButton, Theme::ButtonKind::Primary);
+    m_applyButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_applyButton->hide();
     applyRow->addWidget(m_applyButton);
     card->addLayout(applyRow);
+    m_applyBlocker = new QLabel(section);
+    m_applyBlocker->setObjectName(QStringLiteral("presetApplyBlocker"));
+    applyHintStyle(m_applyBlocker);
+    card->addWidget(m_applyBlocker);
     connect(m_previewButton, &QPushButton::clicked, this, [this] {
         if (m_planLoading) {
             emit previewCancelRequested();
@@ -1405,27 +1412,16 @@ void PresetManagePage::showApplyResult(const ApplyView &result) {
 }
 
 void PresetManagePage::showStatus(const QString &text) {
+    m_statusLabel->setStyleSheet({});
     m_statusLabel->setText(text);
     m_statusLabel->setVisible(!text.isEmpty());
-    const QString nameProblem =
-        QCoreApplication::translate("PresetWorkspace", "请填写预设名称。");
-    const QString contentProblem = QCoreApplication::translate(
-        "PresetWorkspace", "至少添加并启用一项内容后才能保存为预设。");
-    const bool problem = text == nameProblem || text == contentProblem ||
-                         text == QCoreApplication::translate("PresetController", "名称不能为空。");
-    m_statusLabel->setStyleSheet(
-        problem ? QStringLiteral("color: %1; font-weight: 600;")
-                      .arg(Theme::errorTextColor(palette()).name())
-                : QString());
-    // 名称校验失败时把焦点带回名称框，并在框上直接给出原因；只改底部状态行
-    // 容易被用户当成装饰文字（#232）。
-    if (m_nameEdit != nullptr && text.contains(QCoreApplication::translate(
-                                     "PresetManagePage", "预设名称"))) {
-        m_nameEdit->setFocus(Qt::OtherFocusReason);
-        m_nameEdit->setToolTip(text);
-    } else if (m_nameEdit != nullptr) {
-        m_nameEdit->setToolTip(QString());
-    }
+}
+
+void PresetManagePage::showNameError(const QString &text) {
+    showStatus(text);
+    m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
+                                     .arg(Theme::errorTextColor(palette()).name()));
+    m_nameEdit->setFocus(Qt::OtherFocusReason);
 }
 
 void PresetManagePage::clearPlan() {
@@ -1548,17 +1544,16 @@ void PresetManagePage::refreshActions() {
 
     m_previewButton->setEnabled(!draft && (m_planLoading || (editable && !comboInstanceId(m_applyInstanceCombo).isEmpty())));
     m_applyButton->setEnabled(!m_busy && m_detailsAvailable && m_planCanApply && valid);
+    QString blocker;
     if (!m_applyButton->isEnabled()) {
-        m_applyButton->setToolTip(
-            m_busy ? QCoreApplication::translate("PresetManagePage", "正在处理，暂时不能应用。")
-                   : !m_detailsAvailable
-                         ? QCoreApplication::translate("PresetManagePage", "请选择一个预设。")
-                         : !m_planCanApply
-                               ? QCoreApplication::translate("PresetManagePage", "请先预览计划，并确认没有阻塞项。")
-                               : QCoreApplication::translate("PresetManagePage", "当前预设不可应用。"));
-    } else {
-        m_applyButton->setToolTip(QString());
+        blocker = m_busy ? tr("正在处理，暂时不能应用。")
+                 : !m_detailsAvailable ? tr("请选择一个预设。")
+                 : !m_planCanApply ? tr("请先预览计划，并确认没有阻塞项。")
+                 : tr("当前预设不可应用。");
     }
+    m_applyButton->setToolTip(blocker);
+    m_applyBlocker->setText(blocker);
+    m_applyBlocker->setVisible(!blocker.isEmpty());
     if (!m_applyArmed) {
         m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
     }

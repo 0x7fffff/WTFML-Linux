@@ -5,6 +5,7 @@
 // 步骤 136 的行尾加载态（列表一行行尾那句状态在等：预设弹框的兼容检查）。
 #include "Support.hpp"
 #include "InstanceFilesPage.hpp"
+#include "InstanceUpgradePage.hpp"
 #include "LoadingState.hpp"
 #include "MainWindowUI.hpp"
 #include "NewServerPage.hpp"
@@ -500,6 +501,83 @@ void rowStatusChecks() {
           "★ RS4 finish 后角色清掉、登记表下一拍丢掉它");
 }
 
+void upgradeLoaderChecks() {
+    InstanceUpgradePage page;
+    page.resize(720, 540);
+    page.setLoaderOptions({{QString(), QStringLiteral("Vanilla")},
+                           {QStringLiteral("fabric"), QStringLiteral("Fabric")}}, {});
+    auto *loaderVersionBox = page.findChild<QComboBox *>(InstanceUpgradePage::targetLoaderVersionName());
+    check(loaderVersionBox != nullptr, "UG13 找得到升级目标版本框");
+    if (!loaderVersionBox) return;
+
+    UpgradePageState::State state;
+    state.target.loaderKey = QStringLiteral("fabric");
+    state.target.loaderVersion.clear();
+    page.setState(state);
+    auto *row = loaderVersionBox->parentWidget();
+    page.showLoaderVersionLoading();
+    check(row->isVisibleTo(&page) && !loaderVersionBox->isEnabled() &&
+              LoadingState::overlay(row) &&
+              LoadingState::overlay(row)->property("state").toString() == QStringLiteral("loading"),
+          "UG13 版本请求显示加载态，期间不能选择");
+    int retries = 0;
+    page.showLoaderVersionError(QStringLiteral("network fixture"), [&] {
+        ++retries;
+        page.showLoaderVersionLoading();
+    });
+    auto *failure = LoadingState::overlay(row);
+    check(failure && failure->isEnabled() &&
+              failure->property("state").toString() == QStringLiteral("error"),
+          "UG13 版本失败时重试层可操作");
+    if (failure) {
+        page.show();
+        QApplication::processEvents();
+        layerImage(failure);
+        const QRect retry = LoadingState::inlineRetryRect(row);
+        if (!retry.isEmpty()) {
+            const QPointF pos = retry.center();
+            QMouseEvent click(QEvent::MouseButtonRelease, pos, failure->mapToGlobal(pos),
+                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(failure, &click);
+        } else if (auto *button = failure->findChild<QPushButton *>(LoadingState::retryButtonName())) {
+            button->click();
+        }
+    }
+    check(retries == 1 && LoadingState::overlay(row) &&
+              LoadingState::overlay(row)->property("state").toString() == QStringLiteral("loading"),
+          "UG13 点击重试重新进入加载态");
+    page.setLoaderVersions({}, {}, MainWindowUI::loaderVersionUnavailableText());
+    check(!loaderVersionBox->isEnabled() && !LoadingState::overlay(row) &&
+              loaderVersionBox->placeholderText() == MainWindowUI::loaderVersionUnavailableText(),
+          "UG13 成功返回空列表时显示无可用版本");
+    const QList<QPair<QString, QString>> versions{
+        {QStringLiteral("0.17.0-beta"), QStringLiteral("0.17.0-beta（测试版）")},
+        {QStringLiteral("0.16.0"), QStringLiteral("0.16.0")}};
+    state.target.loaderVersion = QStringLiteral("0.16.0");
+    page.setLoaderVersions(versions, state.target.loaderVersion);
+    page.setState(state);
+    check(loaderVersionBox->count() == 2 &&
+              loaderVersionBox->currentData().toString() == state.target.loaderVersion &&
+              loaderVersionBox->isEnabled(),
+          "UG13 可见框选择控制器指定的正式版");
+    QString selected;
+    const auto versionChanged = QObject::connect(
+        &page, &InstanceUpgradePage::targetLoaderChanged, &page,
+        [&selected](const QString &, const QString &version) { selected = version; });
+    loaderVersionBox->setCurrentIndex(0);
+    check(selected == QStringLiteral("0.17.0-beta"), "UG13 测试版提交原始版本号");
+    QObject::disconnect(versionChanged);
+    state.target.loaderVersion.clear();
+    page.setLoaderVersions({versions.constFirst()}, {}, QStringLiteral("请选择加载器版本"));
+    page.setState(state);
+    check(loaderVersionBox->isEnabled() && loaderVersionBox->currentIndex() == -1,
+          "UG13 只有测试版时等待用户选择");
+    state.target.loaderKey.clear();
+    page.setState(state);
+    check(!loaderVersionBox->isVisibleTo(&page) && !loaderVersionBox->isEnabled(),
+          "UG13 纯原版时加载器版本框收起且不可点");
+}
+
 }  // namespace
 
 int UiLoadingStateChecks(QApplication &) {
@@ -508,6 +586,7 @@ int UiLoadingStateChecks(QApplication &) {
     inlineChecks();
     compactChecks();
     pageChecks();
+    upgradeLoaderChecks();
     rowStatusChecks();
     Anim::setEnabled(false);
     return 0;
