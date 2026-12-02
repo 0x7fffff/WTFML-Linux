@@ -378,6 +378,15 @@ public:
     static int suggestXmsMb(int xmxMb);
 
     /**
+     * @brief 出厂默认值：没配过内存的实例按这一份读。
+     *
+     * `xmx()` 的初值与自动档算不出结果时的兜底值都是它，这里给出**纯值**、不读盘。
+     * 读的是「没写过这个键时启动器会填什么」，不是用户当前配置。
+     */
+    static constexpr int defaultXmxMb() { return 4096; }
+    static constexpr bool defaultAutoMemory() { return false; }
+
+    /**
      * @brief Returns extra JVM arguments configured by the user.
      *
      * 这就是 PCL「自定义 Java 启动参数」的**全局**入口（持久化键 Java/ExtraArgs，
