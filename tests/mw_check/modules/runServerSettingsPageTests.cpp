@@ -49,6 +49,7 @@ void runServerSettingsPageTests() {
     const QString originalProps = QStringLiteral("#Minecraft server properties\n"
                                                 "motd=欢迎来到我的服务端\n"
                                                 "server-port=25565\n"
+                                                "online-mode=false\n"
                                                 "level-name=world\n"
                                                 "accepts-transfers=false\n"
                                                 "view-distance=10\n");
