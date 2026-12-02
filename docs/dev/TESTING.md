@@ -290,6 +290,7 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 ./build/verification-mingw13/tests/wtfml_agent_rescue_eval.exe --base-url $env:WTFML_EVAL_BASE_URL --model $env:WTFML_EVAL_MODEL --case duplicate-mod.log
 ```
 
+- 直接运行评测程序前，把构建时用的那套 Qt 的 `bin` 目录放到 `PATH` 最前（ctest 会自动处理，单独运行不会）。找到的是另一套 Qt 时，程序会以 `0xC0000139`（入口点未找到）直接退出，不输出任何内容。
 - 默认按用例 ID 逐个评测。重复传 `--case` 可选多个用例。对比两个模型时，在同一提交使用相同用例、`--turns`、`--timeout`、`--max-tool-steps`、`--max-output`。
 - `--max-tool-steps`（默认 24，0 = 不限）限制单回合的工具轮次；`--max-output`（默认 8192）请求的输出 token 上限，调大可以避免推理链吃满 4096 后只剩空答复。
 - `--prompt-override <文件>` 用文件内容替换崩溃急救技能的系统提示词，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
