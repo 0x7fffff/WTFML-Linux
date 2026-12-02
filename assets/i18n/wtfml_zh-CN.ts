@@ -23185,6 +23185,10 @@ SHA-256：%2
     <context>
         <name>PresetController</name>
         <message>
+            <source>提取为新预设</source>
+            <translation>提取为新预设</translation>
+        </message>
+        <message>
             <source>正在识别来源…</source>
             <translation type="unfinished"></translation>
         </message>

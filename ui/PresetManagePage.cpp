@@ -448,6 +448,8 @@ void PresetManagePage::buildDetailLayer() {
 
 void PresetManagePage::enableEditorTabs() {
     m_saveDetailsButton->hide();
+    m_newPresetNameEdit->hide();
+    m_captureAsNewButton->hide();
     m_nameEdit->hide();
     m_nameEdit->parentWidget()->hide();
     const auto titles = PresetEditorPage::sectionTitles();
