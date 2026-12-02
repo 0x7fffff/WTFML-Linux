@@ -393,6 +393,11 @@ bool InstanceIconController::recognizedInstanceIs(const QString &instanceId) con
     return m_instanceIcons.dirsSignature == fileDirsSignature(m_host.fileDirs(instanceId));
 }
 
+void InstanceIconController::markInstanceRecognizedForTest(const QString &instanceId) {
+    m_instanceIcons.versionId = instanceId;
+    m_instanceIcons.dirsSignature = fileDirsSignature(m_host.fileDirs(instanceId));
+}
+
 bool InstanceIconController::fileResourceIconKey(const QString &path, QString *iconKey) const {
     const auto identity = m_fileResources.constFind(instanceIconCacheKey(path));
     if (identity == m_fileResources.constEnd()) {

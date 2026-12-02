@@ -553,6 +553,7 @@ set(SOURCE_FILES
     src/controllers/DownloadCompletionController.cpp
     src/controllers/DownloadTaskLedgerController.cpp
     src/controllers/ResourceInstallController.cpp
+    src/controllers/ResourceInstallHeadless.cpp
     src/controllers/InstallPageController.cpp
     src/controllers/ServerRunController.cpp
     src/controllers/ServerMenuController.cpp

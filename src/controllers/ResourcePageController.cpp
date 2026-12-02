@@ -490,6 +490,12 @@ void ResourcePageController::downloadVersion(const QString &versionId) {
 
 void ResourcePageController::onDownloadFinished(const QString &label, bool success,
                                             const QString &errorMessage) {
+    // 无界面安装（#209 D1）的收尾归 `ResourceInstallController`：它要按盘上的实际字节写
+    // 安装记录，而且这条路**不许弹「下载完成」**（调用方是智能体工具，没有人在看）。
+    if (m_owner.m_resourceInstall != nullptr &&
+        m_owner.m_resourceInstall->handleHeadlessDownloadFinished(label, success, errorMessage)) {
+        return;
+    }
     // 这一批是不是「更新中心」那一批？是的话收尾归那一边 —— 那边
     // 要说的是"**每个资源**的结果"（任务账本里那几步 + 一行一条的日志），而不是一句
     // "下好了 / 没下下来"。所以这里**整个交出去**（不弹那个通用框：那边失败时会弹一份
