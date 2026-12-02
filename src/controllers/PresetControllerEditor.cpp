@@ -25,6 +25,9 @@
 #include "util/ImageDecode.hpp"
 #include "util/ZipUtil.hpp"
 #include <QCryptographicHash>
+#include <QCache>
+#include <QDataStream>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -33,6 +36,7 @@
 #include <QPromise>
 #include <QJsonArray>
 #include <QLayout>
+#include <QMutex>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
@@ -154,6 +158,21 @@ void identifyModChoice(PresetInstancePicker::Item &item, const QString &platform
     item.data = QVariant::fromValue(PresetModEditor::Entry{platform, id, item.name, {}, {}, true});
 }
 
+struct CachedModChoices {
+    QList<PresetInstancePicker::Item> items;
+    QDeadlineTimer expiry{10 * 60 * 1000};
+};
+
+struct ModChoiceCache {
+    QMutex mutex;
+    QCache<QByteArray, CachedModChoices> entries{4096};
+};
+
+ModChoiceCache &modChoiceCache() {
+    static ModChoiceCache cache;
+    return cache;
+}
+
 void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
                     const QString &root, const QString &modrinthBase,
                     const VersionManager::CurseForgeResolveSettings &curseForge) {
@@ -162,6 +181,20 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
     if (!inventory.problem.isEmpty()) {
         promise.addResult(PresetInstancePicker::LoadResult{{}, inventory.problem});
         return;
+    }
+
+    QByteArray inputs;
+    QDataStream stream(&inputs, QIODevice::WriteOnly);
+    stream << root << modrinthBase << curseForge.apiBaseOverride << !curseForge.apiKey.isEmpty();
+    for (const auto &file : inventory.files) stream << file.path << file.sha1 << file.projectKey;
+    const auto cacheKey = QCryptographicHash::hash(inputs, QCryptographicHash::Sha256);
+    auto &cache = modChoiceCache();
+    {
+        const QMutexLocker lock(&cache.mutex);
+        if (const auto *cached = cache.entries.object(cacheKey); cached && !cached->expiry.hasExpired()) {
+            promise.addResult(PresetInstancePicker::LoadResult{cached->items, {}});
+            return;
+        }
     }
 
     QList<PresetInstancePicker::Item> items;
@@ -205,7 +238,16 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
         promise.addResult(PresetInstancePicker::LoadResult{items.mid(offset, batch.size()), {}, offset});
     }
 
-    if (unknownHashes.isEmpty() || promise.isCanceled()) return;
+    const auto cacheResult = [&] {
+        if (promise.isCanceled() || items.isEmpty()) return;
+        const QMutexLocker lock(&cache.mutex);
+        cache.entries.insert(cacheKey, new CachedModChoices{items}, items.size());
+    };
+    if (unknownHashes.isEmpty()) {
+        cacheResult();
+        return;
+    }
+    if (promise.isCanceled()) return;
     VersionManager worker;
     worker.setModrinthApiBaseOverride(modrinthBase);
     worker.setCurseForgeApiKey(curseForge.apiKey);
@@ -258,6 +300,7 @@ void loadModChoices(QPromise<PresetInstancePicker::LoadResult> &promise,
             item.subtitle = QCoreApplication::translate("PresetController", "未识别来源");
         }
     }
+    if (modrinthProblem.isEmpty() && curseForgeProblem.isEmpty()) cacheResult();
     promise.addResult(PresetInstancePicker::LoadResult{std::move(items), {}, 0});
 }
 

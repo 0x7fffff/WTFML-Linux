@@ -6,6 +6,7 @@
 #include "InlineMessage.hpp"
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include "presets/PresetModInstaller.hpp"
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -450,6 +451,7 @@ int runPresetInstallChecks() {
     bool holdPresetDownload = false;
     int presetFileRequests = 0;
     int presetProjectRequests = 0;
+    int pickerFingerprintRequests = 0;
     bool failPresetProjects = false;
     QPointer<QTcpSocket> deferredFingerprints;
     QJsonArray requestedFingerprints;
@@ -499,6 +501,7 @@ int runPresetInstallChecks() {
                 }
                 if (request.startsWith("POST /v1/fingerprints ")) {
                     requestedFingerprints = QJsonDocument::fromJson(request.mid(headerEnd)).object().value("fingerprints").toArray();
+                    ++pickerFingerprintRequests;
                     deferredFingerprints = socket;
                     return;
                 }
@@ -1131,6 +1134,35 @@ int runPresetInstallChecks() {
                               choices->item(0)->flags().testFlag(Qt::ItemIsSelectable) &&
                               choices->item(2)->toolTip().endsWith(QStringLiteral("未识别来源")),
                           "CurseForge exact matches become selectable and a completed miss gets the concise label");
+                }
+                picker->reject();
+            });
+            fromInstance->click();
+            const int requestsBeforeReopen = pickerFingerprintRequests;
+            QTimer::singleShot(0, &host, [&] {
+                auto *picker = host.findChild<PresetInstancePicker *>();
+                if (!picker) return;
+                auto *choices = picker->findChild<QListWidget *>();
+                const bool restored = choices && pump([&] {
+                    if (choices->count() != 3) return false;
+                    const auto icon = choices->item(1)->icon().pixmap(16, 16).toImage();
+                    return choices->item(0)->toolTip().contains(QStringLiteral("CurseForge / 123")) &&
+                           !icon.isNull() && icon.pixelColor(8, 8) == Qt::red;
+                });
+                check(restored && pickerFingerprintRequests == requestsBeforeReopen,
+                      "reopened mod picker reuses resolved identities and embedded icons");
+                if (restored) {
+                    for (int index : {0, 1}) {
+                        const QPointF pos = choices->visualItemRect(choices->item(index)).center();
+                        QMouseEvent press(QEvent::MouseButtonPress, pos, choices->viewport()->mapToGlobal(pos),
+                                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                        QMouseEvent release(QEvent::MouseButtonRelease, pos, choices->viewport()->mapToGlobal(pos),
+                                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                        QApplication::sendEvent(choices->viewport(), &press);
+                        QApplication::sendEvent(choices->viewport(), &release);
+                    }
+                    check(choices->property("wtfmlSelectionChecks").toBool() && picker->selectedItems().size() == 2,
+                          "two ordinary clicks check two mods for batch addition");
                 }
                 picker->reject();
             });
