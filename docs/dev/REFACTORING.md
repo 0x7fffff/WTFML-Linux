@@ -63,6 +63,7 @@
 
 - `src/manage/VersionManager*`：核心 `VersionManager.cpp`（2360，版本清单 / 版本 json / 下载编排 / 批次收尾 / 实例元数据）、`…LoaderInstall.cpp`（2146）、`…Modpack.cpp`（758）、`…Export.cpp`（1051）、`…Internals.hpp`（311，原匿名命名空间里的助手）。类不动，批次收尾岔口 `onAllDownloadsFinished()` 留在核心。
 - `src/download/DownloadManager*`：`DownloadManager.cpp`（2680，一条回复怎么流动）、`…Mirror.cpp`（190，去哪个源）、`…Throttle.cpp`（191，限速）、`…Segmented.cpp`（210，分段作业）、`…Metadata.cpp`（218，清单 → 作业计划，不碰网络）、`…LocalReuse.cpp`（271，本地复用与预检队列）、`…Recovery.cpp`（115）。
+- `src/controllers/AgentController*`（2026-12-02）：主文件 `AgentController.cpp`（562，构造 / `wirePage` / `shutdown` / 测试入口 / 审批 / 任务 / 页面显隐）、`…Sessions.cpp`（459，会话载入、切换、保存与导出）、`…Instances.cpp`（391，实例锁定、崩溃入口与修复状态）、`…Send.cpp`（212，发送 / HUD / 停止 / 重试）、`…Skills.cpp`（195，技能与 Auto-safe）、`…Mcp.cpp`（271，MCP 页与确认闸）、`…Model.cpp`（342，模型配置与设置页）、`…Internals.hpp`（81，视图转换与提示词兜底）。
 - `src/launcher/LaunchScriptExport.hpp`：导出 .bat 的引号规则与拼装（纯头文件，值进、文本出）。
 - 测试：`tests/mw_check/modules/Support.hpp` 按"状态归谁"拆成三层（`SupportCore.hpp`、`SupportFakes.hpp`、`Support.hpp`）；`UiContentPagesChecks.cpp` 的 18 段拆进各自模块，详见 [TESTING.md](TESTING.md)「夹具生命周期」。
 
@@ -181,6 +182,7 @@
 | 11-03 | `mw_check` 夹具头 `Support.hpp` 2400 行 | 三层 `SupportCore / SupportFakes / Support` | 按"谁拥有那份状态"，顶层名字和包含方式不变 |
 | 11-04 | `InstanceSettingsDialog` 脏状态判据 | `ui/InstanceSettingsSignature` | 验证工程够不着对话框里的私有函数；挪成纯函数后 U9c 可测 |
 | 11-04 | 内存档位判据 | `GlobalJavaSettings::save()` | 见"约定与坑" |
+| 12-02 | `AgentController.cpp` 2288 行 | 主文件 + `…Sessions / …Instances / …Send / …Skills / …Mcp / …Model.cpp` + `…Internals.hpp` | 会话、实例与崩溃、发送、技能、MCP、模型设置各一摊；构造与接线留在主文件 |
 
 ## 附录 B：同期顺带修的缺陷与小决策
 
