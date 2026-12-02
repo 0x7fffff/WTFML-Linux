@@ -233,13 +233,12 @@
     },
     {
       "id": "FABRIC_DEPENDENCY_CONFLICT",
-      "priority": 79,
+      "priority": 77,
       "phase": "mod_initialization",
       "match": [
-        "Mod resolution failed",
-        "incompatible mod set",
-        "depends on any version of",
-        "requires any version of"
+        "is incompatible with",
+        "conflicts with",
+        "but only the wrong version is present"
       ],
       "requires": [],
       "suspects": [],
@@ -250,13 +249,14 @@
     },
     {
       "id": "LOADER_VERSION_TOO_OLD",
-      "priority": 76,
+      "priority": 79,
       "phase": "startup",
       "match": [
         "requires fabricloader",
         "requires loader version",
         "loader version is too old",
-        "loader version is not compatible"
+        "loader version is not compatible",
+        "or later of fabricloader"
       ],
       "requires": [],
       "suspects": [],
