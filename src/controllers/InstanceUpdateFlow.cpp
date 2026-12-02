@@ -375,13 +375,17 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         }
     }
     upgradePage->setVersionOptions(owner->m_versionManager->availableVersions());
+    // 升级页需要一颗可用的加载器版本。来源实例已知的版本先放进下拉，
+    // 否则列表没到之前框是空的，用户点它没有任何反馈（#251）。
+    QStringList knownLoaderVersions;
+    if (!sourceLoaderVersion.isEmpty()) knownLoaderVersions.append(sourceLoaderVersion);
     upgradePage->setLoaderOptions({{QString(), QObject::tr("纯原版")},
                                    {QStringLiteral("fabric"), QStringLiteral("Fabric")},
                                    {QStringLiteral("forge"), QStringLiteral("Forge")},
                                    {QStringLiteral("neoforge"), QStringLiteral("NeoForge")},
                                    {QStringLiteral("quilt"), QStringLiteral("Quilt")},
                                    {QStringLiteral("optifine"), QStringLiteral("OptiFine")}},
-                                  {});
+                                  knownLoaderVersions);
     upgradePage->setSelectionVisible(true);
     upgradePage->setHistoryVisible(true);
     upgradePage->setState(*pageState);

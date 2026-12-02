@@ -8076,7 +8076,7 @@ Pre-restore snapshot saved at:
         </message>
         <message>
             <source>无法安装这个服务端</source>
-                <translation>Could not install this server</translation>
+            <translation>Could not install this server</translation>
         </message>
     </context>
     <context>
@@ -15903,11 +15903,11 @@ Opening the same world simultaneously will let later saves overwrite earlier cha
         </message>
         <message>
             <source>启动已取消：启动器正在关闭。</source>
-                <translation>Launch canceled: the launcher is shutting down.</translation>
+            <translation>Launch canceled: the launcher is shutting down.</translation>
         </message>
         <message>
             <source>启动已取消。</source>
-                <translation>Launch canceled.</translation>
+            <translation>Launch canceled.</translation>
         </message>
         <message>
             <source>未选择版本</source>
@@ -15963,7 +15963,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>无法刷新登录凭据（%1），已选择以离线方式启动。</source>
-                <translation>Could not refresh the sign-in token (%1); starting offline instead.</translation>
+            <translation>Could not refresh the sign-in token (%1); starting offline instead.</translation>
         </message>
         <message>
             <source>登录缺失</source>
@@ -16011,7 +16011,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>找不到版本 %1 的 version.json</source>
-                <translation>Could not find version.json for version %1</translation>
+            <translation>Could not find version.json for version %1</translation>
         </message>
         <message>
             <source>版本信息缺失</source>
@@ -16019,7 +16019,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>版本继承链不完整：%1</source>
-                <translation>Incomplete version inheritance chain: %1</translation>
+            <translation>Incomplete version inheritance chain: %1</translation>
         </message>
         <message>
             <source>版本不完整</source>
@@ -16031,7 +16031,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>准备 natives 失败：</source>
-                <translation>Could not prepare natives: </translation>
+            <translation>Could not prepare natives: </translation>
         </message>
         <message>
             <source>准备 natives 失败</source>
@@ -16039,11 +16039,11 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>natives 已就绪：%1</source>
-                <translation>Natives ready: %1</translation>
+            <translation>Natives ready: %1</translation>
         </message>
         <message>
             <source>准备 ASCII 别名失败：%1</source>
-                <translation>Could not prepare the ASCII alias: %1</translation>
+            <translation>Could not prepare the ASCII alias: %1</translation>
         </message>
         <message>
             <source>准备路径别名失败</source>
@@ -16051,11 +16051,11 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>这个实例的路径里有非 ASCII 字符（Java 8 打不开），已改用 ASCII 别名：%1</source>
-                <translation>The instance path contains non-ASCII characters that Java 8 cannot open; using an ASCII alias instead: %1</translation>
+            <translation>The instance path contains non-ASCII characters that Java 8 cannot open; using an ASCII alias instead: %1</translation>
         </message>
         <message>
             <source>启动前检查失败：</source>
-                <translation>Pre-launch check failed: </translation>
+            <translation>Pre-launch check failed: </translation>
         </message>
         <message>
             <source>启动前检查未通过：%1</source>
@@ -16063,23 +16063,23 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。</source>
-                <translation>This instance's main class requires Java %1 (version.json says %2); using the main class version.</translation>
+            <translation>This instance's main class requires Java %1 (version.json says %2); using the main class version.</translation>
         </message>
         <message>
             <source>无法获取所需的 Java 运行时环境：版本 %1</source>
-                <translation>Could not obtain the required Java runtime: version %1</translation>
+            <translation>Could not obtain the required Java runtime: version %1</translation>
         </message>
         <message>
             <source>启动已取消：准备 Java 的途中账号被切换了（%1）。</source>
-                <translation>Launch canceled: the account was switched while preparing Java (%1).</translation>
+            <translation>Launch canceled: the account was switched while preparing Java (%1).</translation>
         </message>
         <message>
             <source>把匹配的 Java 写进实例设置失败：%1</source>
-                <translation>Could not write the matching Java into the instance settings: %1</translation>
+            <translation>Could not write the matching Java into the instance settings: %1</translation>
         </message>
         <message>
             <source>已把「%1」指定的 Java 换成 %2</source>
-                <translation>Changed the Java for "%1" to %2</translation>
+            <translation>Changed the Java for "%1" to %2</translation>
         </message>
         <message>
             <source>可用内存不足</source>
@@ -16087,7 +16087,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>已开始启动游戏，正在执行 JVM 参数...</source>
-                <translation>Started launching the game; applying JVM arguments…</translation>
+            <translation>Started launching the game; applying JVM arguments…</translation>
         </message>
         <message>
             <source>Java 运行时缺失</source>
@@ -25015,6 +25015,22 @@ Not captured: %1</translation>
         <message>
             <source>取消默认</source>
             <translation>Unset default</translation>
+        </message>
+        <message>
+            <source>正在处理，暂时不能应用。</source>
+                <translation>Working. You cannot apply yet.</translation>
+        </message>
+        <message>
+            <source>请选择一个预设。</source>
+                <translation>Select a preset.</translation>
+        </message>
+        <message>
+            <source>请先预览计划，并确认没有阻塞项。</source>
+                <translation>Preview the plan first and clear any blocking items.</translation>
+        </message>
+        <message>
+            <source>当前预设不可应用。</source>
+                <translation>This preset cannot be applied.</translation>
         </message>
         <message>
             <source>再次选择以确认删除</source>
@@ -37394,5 +37410,3 @@ This world can only be viewed and backed up because its save data couldn't be re
         </message>
     </context>
     </TS>
-
-

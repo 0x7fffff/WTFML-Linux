@@ -24511,6 +24511,22 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在处理，暂时不能应用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请选择一个预设。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请先预览计划，并确认没有阻塞项。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前预设不可应用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>再次选择以确认删除</source>
             <translation type="unfinished"></translation>
         </message>
