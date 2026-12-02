@@ -92,6 +92,7 @@ Windows 系统 DLL。
 | 日志 | `<数据目录>/logs/wtfml.log`，**每次启动截断重写** |
 | 启动器状态、账户表 | `HKCU\Software\WTFML`（令牌是 DPAPI 加密后落盘的） |
 | 图标 / 主题图 / 备份等缓存 | `<数据目录>/cache/` |
+| 无界面资源安装记录（供撤销） | `<数据目录>/cache/resource-install-records/<安装 id>.json` |
 | 智能体会话（全局，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\agent\sessions`；API Key 在 Windows 凭据管理器/DPAPI |
 | 智能体其它数据（artifacts / 备份 / MCP 配置） | `%LOCALAPPDATA%\WTFML\agent\{artifacts,backups,mcp}` |
 | 断点续传缓存（启动器级，不跟游戏文件夹） | `%LOCALAPPDATA%\WTFML\cache\range-downloads` |
