@@ -375,6 +375,12 @@ void runAgentLauncherToolsTests() {
                                   QJsonObject{{QStringLiteral("page"), QStringLiteral("settings")}}));
     check(result.status == AgentToolResult::Status::Error,
           "启动器工具：未知页面被 schema 拒绝");
+    result = tools.invoke(callFor(QStringLiteral("upgrade.openWizard")));
+    check(result.status == AgentToolResult::Status::Ok &&
+              result.data.value(QStringLiteral("page")).toString() == QStringLiteral("upgrade"),
+          "启动器工具：upgrade.openWizard 打开升级向导", result.summary);
+    check(host.lastPage == QStringLiteral("upgrade"),
+          "启动器工具：upgrade.openWizard 传给宿主 upgrade");
 
     // ---------- S5.3: 崩溃快照 / 日志检索 ----------
     QTemporaryDir snapshotDir;

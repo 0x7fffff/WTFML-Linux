@@ -260,7 +260,9 @@ AgentToolResult AgentLauncherTools::handleUpgradeInspect(const Agent::ToolCall &
 
 AgentToolResult AgentLauncherTools::handleOpenPage(const Agent::ToolCall &call,
                                                    const AgentToolContext &context) {
-    const QString page = call.arguments.value(QStringLiteral("page")).toString();
+    const QString page = call.name == QStringLiteral("upgrade.openWizard")
+                             ? QStringLiteral("upgrade")
+                             : call.arguments.value(QStringLiteral("page")).toString();
     QString problem;
     if (!m_host->openPage(page, context.instanceId, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);

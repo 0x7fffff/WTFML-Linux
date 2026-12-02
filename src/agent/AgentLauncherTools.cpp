@@ -460,6 +460,7 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     if (internal == QStringLiteral("loader.verify")) return handleLoaderVerify(routed, context);
     if (internal == QStringLiteral("loader.rollback")) return handleLoaderRollback(routed, context);
     if (internal == QStringLiteral("upgrade.inspect")) return handleUpgradeInspect(routed, context);
+    if (internal == QStringLiteral("upgrade.openWizard")) return handleOpenPage(routed, context);
     if (internal == QStringLiteral("launcher.openPage")) return handleOpenPage(routed, context);
     return errorResult(Agent::ErrorKind::ToolError,
                        QCoreApplication::translate("AgentLauncherTools", "工具未实现。"));
