@@ -511,6 +511,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 失效 | 换模式、换会话、关窗、事务结束（commit/rollback）；`AgentCompositeToolEngine` 在**每次**工具调用前调 `Authorizer::revalidate()` 复核会话与实例，对不上就当场关掉；关窗时停测试进程 |
 | 审计 | 事务结束写 `agent/transactions/<id>/audit.json`：范围、限制、实际操作、启动次数、验证、最终状态、回滚结果；同时挂进 `repair.finish` 的结果数据 |
 
+事务与工作区取自本处置的任务状态（`AgentRepairState` 里的 `transactionId`），每次工具调用前向事务记录现查刷新：先 `repair.begin` 后开 Auto-safe 同样生效。
+
 限制：Auto-safe 只跳过"写操作逐次确认"，不跳过外发确认（D11）与审批矩阵里的其它类别；`mods.bisect` 的一次授权按它的启动上限占预算，不做更细的逐轮记账。
 
 #### 9.4.8 加载器

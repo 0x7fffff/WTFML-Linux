@@ -16,7 +16,10 @@
 
 #include <QHash>
 #include <QList>
+#include <QPair>
 #include <QString>
+
+#include <functional>
 
 class AgentCompositeToolEngine : public AgentToolEngine {
 public:
@@ -32,6 +35,12 @@ public:
     void setAutoSafeContext(const QString &sessionId, const QString &instanceId) {
         m_autoSafeSessionId = sessionId;
         m_autoSafeInstanceId = instanceId;
+    }
+    /// 本处置的活动事务 {transactionId, workspaceId}；没有就回 {}。由控制器从任务状态现查
+    /// （#209 B2-3）：Auto-safe 不再自己留一份会和任务状态分叉的事务副本。
+    using TransactionSource = std::function<QPair<QString, QString>()>;
+    void setTransactionSource(TransactionSource source) {
+        m_transactionSource = std::move(source);
     }
 
     QJsonArray schemas() const override;
@@ -72,6 +81,7 @@ private:
     AgentAutoSafe::Authorizer *m_autoSafe = nullptr;
     QString m_autoSafeSessionId;
     QString m_autoSafeInstanceId;
+    TransactionSource m_transactionSource;
     QHash<QString, AgentToolEngine *> m_approvalOwner;
     QHash<QString, Agent::ToolCall> m_approvalCalls;
     AgentToolSink m_sink;

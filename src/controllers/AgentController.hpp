@@ -252,6 +252,8 @@ private:
     QString resumeBriefing() const;
     /// 已经在办的事务 id 与它登记的工作区，从 `AgentRepairTransactionStore` 现查（不用状态副本）。
     QPair<QString, QString> liveTransaction() const;
+    /// 本处置的事务 {transactionId, workspaceId}：任务状态里那个 id，active 且实例对得上才回值。
+    QPair<QString, QString> incidentTransaction() const;
     /// 状态落盘：加密会话去掉证据摘要原文。
     void saveRepairState(const AgentRepairState::State &state);
     void refreshSkillUi();

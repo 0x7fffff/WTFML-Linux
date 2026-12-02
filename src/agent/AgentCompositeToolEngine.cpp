@@ -219,6 +219,12 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
     if (m_autoSafe != nullptr && m_autoSafe->enabled()) {
         m_autoSafe->revalidate(m_autoSafeSessionId, m_autoSafeInstanceId);
     }
+    // 事务与工作区取自本处置的任务状态：每次调用前现查一次刷新，先 repair.begin 再开
+    // Auto-safe 也拿得到工作区；事务收尾后来源回空，绑定跟着清掉，下一次写就重新拒。
+    if (m_autoSafe != nullptr && m_autoSafe->enabled() && m_transactionSource) {
+        const QPair<QString, QString> transaction = m_transactionSource();
+        m_autoSafe->bindTransaction(transaction.first, transaction.second);
+    }
     Agent::ToolCall routed = call;
     routed.name = AgentToolRegistry::internalName(call.name);
     AgentToolEngine *engine = findEngine(routed.name);

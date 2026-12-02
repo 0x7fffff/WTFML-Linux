@@ -101,6 +101,42 @@ QDateTime baseTime() {
     return QDateTime(QDate(2026, 11, 24), QTime(12, 0, 0), QTimeZone::UTC);
 }
 
+/// 往某个工作区写一个配置文件的调用（Auto-safe 的事务来源用例共用）。
+Agent::ToolCall workspaceWriteCall(const QString &workspaceId) {
+    return callFor(QStringLiteral("fs.write"),
+                   {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                    {QStringLiteral("content"), QStringLiteral("{}")},
+                    {QStringLiteral("expectedSha256"), QString(64, QLatin1Char('a'))},
+                    {QStringLiteral("fileIdentityToken"), QStringLiteral("token")},
+                    {QStringLiteral("workspaceId"), workspaceId}});
+}
+
+/// 事务来源用例的夹具：崩溃急救模式下开着 Auto-safe，事务与工作区由外部来源提供
+/// （#209 B2-3：不再由 `bindTransaction` 自己绑一份副本）。
+struct TransactionSourceRig {
+    explicit TransactionSourceRig(bool withSource) {
+        authorizer.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                          QDateTime::currentDateTimeUtc());
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        composite.addEngine(&engine);
+        composite.setWorkflow(&workflow);
+        composite.setAutoSafe(&authorizer);
+        composite.setAutoSafeContext(QStringLiteral("session-1"), QStringLiteral("inst-1"));
+        if (withSource) {
+            composite.setTransactionSource([this] {
+                return QPair<QString, QString>{transactionId, workspaceId};
+            });
+        }
+    }
+
+    AgentAutoSafe::Authorizer authorizer;
+    AgentWorkflow workflow;
+    FakeWriteEngine engine;
+    AgentCompositeToolEngine composite;
+    QString transactionId;
+    QString workspaceId;
+};
+
 }  // namespace
 
 void runAgentAutoSafeTests() {
@@ -539,5 +575,69 @@ void runAgentAutoSafeTests() {
         check(!authorizer.enabled(), "Auto-safe 复核：对不上就当场关掉");
         check(engine.resolveCalls == 0, "Auto-safe 复核：一次都没有自动批准");
         composite.cancelPending();
+    }
+
+    // ---------------------------------------------------------------- 事务来源取自任务状态
+    // #209 B2-3：Auto-safe 的事务与工作区每次调用前从本处置的任务状态现查，不再靠自己的一份副本。
+    {
+        // 先开事务后开开关：开着 Auto-safe 时来源现给事务，第一发写就落在它的工作区里。
+        TransactionSourceRig rig(true);
+        check(rig.authorizer.transactionId().isEmpty(),
+              "Auto-safe 事务来源：启用时不带事务");
+        rig.transactionId = QStringLiteral("tx-1");
+        rig.workspaceId = QStringLiteral("ws-1");
+        const AgentToolResult allowed = rig.composite.invoke(workspaceWriteCall(QStringLiteral("ws-1")));
+        check(allowed.status == AgentToolResult::Status::Ok &&
+                  !allowed.data.value(QStringLiteral("autoSafeDenied")).toBool() &&
+                  rig.authorizer.transactionId() == QStringLiteral("tx-1") &&
+                  rig.authorizer.workspaceId() == QStringLiteral("ws-1"),
+              "Auto-safe 事务来源：先开事务后开开关，写入自动放行", allowed.summary);
+        rig.composite.cancelPending();
+    }
+
+    {
+        // 没有来源：与现状一致，写操作仍以「必须先 repair.begin」拒绝。
+        TransactionSourceRig rig(false);
+        const AgentToolResult denied = rig.composite.invoke(workspaceWriteCall(QStringLiteral("ws-1")));
+        check(denied.status == AgentToolResult::Status::Error &&
+                  denied.data.value(QStringLiteral("autoSafeDenied")).toBool() &&
+                  denied.data.value(QStringLiteral("autoSafeReason"))
+                      .toString()
+                      .contains(QStringLiteral("repair.begin")),
+              "Auto-safe 事务来源：没有来源时写操作仍被拒", denied.summary);
+        rig.composite.cancelPending();
+    }
+
+    {
+        // 事务已经结束：来源回空，绑定跟着清掉，下一次写重新拒。
+        TransactionSourceRig rig(true);
+        rig.transactionId = QStringLiteral("tx-1");
+        rig.workspaceId = QStringLiteral("ws-1");
+        const AgentToolResult before = rig.composite.invoke(workspaceWriteCall(QStringLiteral("ws-1")));
+        check(before.status == AgentToolResult::Status::Ok,
+              "Auto-safe 事务来源：事务结束时那一发照旧放行", before.summary);
+        rig.transactionId.clear();
+        rig.workspaceId.clear();
+        const AgentToolResult after = rig.composite.invoke(workspaceWriteCall(QStringLiteral("ws-1")));
+        check(after.status == AgentToolResult::Status::Error &&
+                  after.data.value(QStringLiteral("autoSafeDenied")).toBool() &&
+                  rig.authorizer.transactionId().isEmpty(),
+              "Auto-safe 事务来源：事务结束后下一次写入被拒", after.summary);
+        rig.composite.cancelPending();
+    }
+
+    {
+        // 跨工作区：来源只给 ws-1，写 ws-2 不给放行。
+        TransactionSourceRig rig(true);
+        rig.transactionId = QStringLiteral("tx-1");
+        rig.workspaceId = QStringLiteral("ws-1");
+        const AgentToolResult denied = rig.composite.invoke(workspaceWriteCall(QStringLiteral("ws-2")));
+        check(denied.status == AgentToolResult::Status::Error &&
+                  denied.data.value(QStringLiteral("autoSafeDenied")).toBool() &&
+                  denied.data.value(QStringLiteral("autoSafeReason"))
+                      .toString()
+                      .contains(QStringLiteral("本事务的工作区")),
+              "Auto-safe 事务来源：写到别的工作区被拒", denied.summary);
+        rig.composite.cancelPending();
     }
 }
