@@ -1,6 +1,6 @@
 /**
  * @file AgentApprovalPolicy.hpp
- * @brief 审批闸：只读自动；写/删/升级/命令/外部 MCP 逐次确认。
+ * @brief 审批闸：统一决定工具调用是直接执行、逐次确认还是硬阻断。
  *
  * 会话级放行只给联网工具（`web.search` / `web.fetch` 的"本会话允许此来源"）。审批状态只存
  * "请求"，不存"已批准"布尔；重启后必须重新确认。
@@ -8,7 +8,10 @@
 
 #pragma once
 
+#include "AgentEgressPolicy.hpp"
+#include "AgentSkill.hpp"
 #include "AgentTool.hpp"
+#include "AgentWorkflow.hpp"
 
 #include <QJsonObject>
 #include <QString>
@@ -47,6 +50,8 @@ struct TierInfo {
 
 /// 这个工具在这个调用上下文里属于哪一档。@p workspaceId 非空 = 落到事务工作区。
 Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId = QString());
+/// 写操作只能落在事务工作区里的工具（缺 workspaceId 要拒绝的那几个）。
+bool isWorkspaceBoundTool(const QString &toolName);
 /// @p strictEgress 打开时（D11 严格外发）会话放行一律不给。
 TierInfo infoFor(Tier tier, bool strictEgress = false);
 
@@ -55,6 +60,70 @@ bool allowsSessionApproval(const QString &toolName, const QString &workspaceId);
 bool allowsSessionApproval(const QString &toolName);
 
 Decision decide(const QString &toolName, AgentRisk risk, bool egressNeedsConfirmation);
+
+/// 统一决策的结果：所有引擎只解释这个结果，不再各自拼审批规则。
+enum class Action { Allow, AskUser, Block };
+
+/// 保持现行错误码与结果字段（Status::Blocked / blockedByWorkflow / autoSafeDenied）不变。
+enum class BlockKind {
+    None,
+    Egress,        ///< D11 凭据 / 二进制 / 写路径白名单
+    WorkflowGate,  ///< 技能白名单 / 只读模式 / 工作流失败 / 计划未批或步序不符
+    AutoSafeDeny,  ///< Auto-safe 硬禁止或越出工作区
+    Precondition,  ///< 诊断命令总开关关闭 / 活动事务期直写原实例等
+};
+
+struct Context {
+    // 会话与实例
+    QString sessionId;
+    QString instanceId;
+    bool strictEgress = false;
+
+    // 技能与工作流/计划（复合层传入；直调子引擎时 checkWorkflowGate = false）
+    AgentSkill skill;
+    bool checkWorkflowGate = false;
+    bool workflowActive = false;
+    AgentWorkflowStage workflowStage = AgentWorkflowStage::Collect;
+    bool planApproved = false;
+    bool inPlanStep = false;
+    bool planExhausted = false;
+    QString expectedPlanTool;
+    int nextStepIndex = 0;
+
+    // 事务与 Auto-safe
+    bool hasActiveTransaction = false;
+    bool autoSafeEnabled = false;
+    QString autoSafeWorkspaceId;
+
+    // 已放行缓存与外部条件
+    bool webHostSessionAllowed = false;
+    bool modPlatformSessionApproved = false;
+    bool modHostAvailable = false;
+    bool diagnoseCommandsEnabled = false;
+    bool hasEgressDecision = false;
+    AgentEgressPolicy::Decision egressDecision = AgentEgressPolicy::Decision::Auto;
+    QString egressReason;
+
+    // 子引擎完成前置校验后提供的事实
+    bool checkPreconditions = true;
+    bool operationNoop = false;
+    bool planReused = false;
+    bool planSubmissionAllowed = true;
+};
+
+struct Verdict {
+    Action action = Action::AskUser;
+    BlockKind blockKind = BlockKind::None;
+    Tier tier = Tier::LocalRead;
+    bool sessionAllowAvailable = false;
+    bool batchForbidden = false;
+    bool autoSafeApplied = false;
+    int autoSafeLaunches = 0;
+    QString reason;
+};
+
+/// 唯一审批入口：技能/计划闸、Auto-safe、D11 外发、会话放行与工具特例都在这里判。
+Verdict decide(const Agent::ToolCall &call, const Context &context);
 
 /// 组装持久化/展示用的审批请求（不含“已批准”字段）。
 QJsonObject request(const QString &toolName, const QString &displayName, const QString &target,

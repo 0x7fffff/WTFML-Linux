@@ -650,4 +650,78 @@ void runAgentWorkflowTests() {
     check(readOnlyBlocked.status == AgentToolResult::Status::Error,
           "工作流：只读模式拒绝写工具");
     check(writeStub.calls == 0, "工作流：只读模式下写工具没执行");
+
+    // ---------- 只读技能提交计划：先拒绝，不污染工作流状态 ----------
+    {
+        AgentWorkflow readOnlyWorkflow;
+        AgentSkill readOnlySkill = AgentSkillRegistry::find(QStringLiteral("inspection"));
+        readOnlySkill.requiresPlan = true;  // 内置技能没有这个组合，这里自己造一份
+        readOnlyWorkflow.setSkill(readOnlySkill);
+        AgentWorkflowEngine readOnlyEngine(&readOnlyWorkflow);
+        const AgentToolResult denied = readOnlyEngine.invoke(
+            callFor(QStringLiteral("workflow.submitPlan"),
+                    QJsonObject{
+                        {QStringLiteral("goal"), QStringLiteral("列一下诊断")},
+                        {QStringLiteral("steps"),
+                         QJsonArray{QJsonObject{
+                             {QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                             {QStringLiteral("reason"), QStringLiteral("看看")},
+                             {QStringLiteral("verify"), true}}}}}));
+        check(denied.status == AgentToolResult::Status::Error &&
+                  denied.summary.contains(QStringLiteral("只读")),
+              "工作流：只读技能提交计划被拒", denied.summary);
+        check(readOnlyWorkflow.stage() == AgentWorkflowStage::Collect &&
+                  readOnlyWorkflow.planSteps().isEmpty(),
+              "工作流：被拒的计划没有污染工作流状态");
+    }
+
+    // ---------- Auto-safe 丢弃审批：只清待审批项，不作废计划 ----------
+    {
+        QJsonObject planArguments{
+            {QStringLiteral("goal"), QStringLiteral("关掉冲突模组")},
+            {QStringLiteral("steps"),
+             QJsonArray{QJsonObject{
+                            {QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+                            {QStringLiteral("arguments"),
+                             QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                         {QStringLiteral("enabled"), false}}},
+                            {QStringLiteral("reason"), QStringLiteral("先停掉它")}},
+                        QJsonObject{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                    {QStringLiteral("reason"), QStringLiteral("看诊断")},
+                                    {QStringLiteral("verify"), true}}}}};
+        AgentWorkflow discardWorkflow;
+        discardWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentWorkflowEngine discardEngine(&discardWorkflow);
+        const AgentToolResult firstPlan = discardEngine.invoke(
+            callFor(QStringLiteral("workflow.submitPlan"), planArguments));
+        const QString firstId = firstPlan.approval.value(QStringLiteral("approvalId")).toString();
+        check(firstPlan.status == AgentToolResult::Status::ApprovalRequired && !firstId.isEmpty(),
+              "工作流：待审批计划卡带 id");
+        check(discardEngine.resolveApproval(firstId, true).status ==
+                  AgentToolResult::Status::Ok && discardWorkflow.planApproved(),
+              "工作流：夹具计划已批准");
+
+        QJsonObject otherPlan = planArguments;
+        QJsonArray otherSteps = otherPlan.value(QStringLiteral("steps")).toArray();
+        QJsonObject otherStep = otherSteps.at(0).toObject();
+        otherStep.insert(QStringLiteral("arguments"),
+                         QJsonObject{{QStringLiteral("fileName"), QStringLiteral("b.jar")},
+                                     {QStringLiteral("enabled"), false}});
+        otherSteps.replace(0, otherStep);
+        otherPlan.insert(QStringLiteral("steps"), otherSteps);
+        const AgentToolResult secondPlan = discardEngine.invoke(
+            callFor(QStringLiteral("workflow.submitPlan"), otherPlan));
+        const QString secondId = secondPlan.approval.value(QStringLiteral("approvalId")).toString();
+        check(secondPlan.status == AgentToolResult::Status::ApprovalRequired &&
+                  !secondId.isEmpty(),
+              "工作流：第二份计划卡带 id", secondPlan.summary);
+
+        discardEngine.discardApproval(secondId);
+        check(discardWorkflow.stage() == AgentWorkflowStage::AwaitPlanApproval &&
+                  discardWorkflow.planSteps().size() == 2,
+              "工作流：丢弃审批只清卡片，不作废计划");
+        check(discardEngine.resolveApproval(secondId, true).status ==
+                  AgentToolResult::Status::Error,
+              "工作流：丢弃后的审批 id 失效");
+    }
 }

@@ -8,6 +8,7 @@
 
 #include "AgentExecutionController.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -326,13 +327,18 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
 
     // 0b. 白名单对**所有**调用生效，包括这一层自己的两个工具。
     if (m_workflow != nullptr) {
-        const AgentSkill skill = m_workflow->skill();
-        if (!skill.allowedTools.isEmpty() && !skill.allows(internal)) {
+        Agent::ToolCall policyCall = call;
+        policyCall.name = internal;
+        AgentApprovalPolicy::Context context;
+        context.skill = m_workflow->skill();
+        context.checkWorkflowGate = true;
+        context.checkPreconditions = false;
+        const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(policyCall, context);
+        if (verdict.action == AgentApprovalPolicy::Action::Block &&
+            verdict.blockKind == AgentApprovalPolicy::BlockKind::WorkflowGate) {
             AgentToolResult denied;
             denied.status = AgentToolResult::Status::Error;
-            denied.summary = QCoreApplication::translate(
-                                 "AgentExecutionController", "当前模式（%1）不允许调用 %2。")
-                                 .arg(skill.name, internal);
+            denied.summary = verdict.reason;
             denied.error.kind = Agent::ErrorKind::ToolError;
             denied.error.message = denied.summary;
             // 模式白名单拒绝：这次模式里走不通，重试同一个没有意义。
@@ -491,22 +497,26 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     // 7. 写操作必须落到一个明确的工作区（事务开着的时候尤其如此）。
     //    这里看的是**解析后**的参数：`workspaceId` 可能来自上一步的 `$from` 引用。
     if (isWriteRisk(spec.risk) && m_workflow != nullptr && m_workflow->active()) {
-        const QString workspaceId = routed.arguments.value(QStringLiteral("workspaceId")).toString();
-        // 加载器三兄弟是**受控的真实写入**（有自己的快照与回滚），不属于工作区那一类，
-        // 所以不要求 workspaceId；它们的审批与 Auto-safe 拒绝在别处（见 AgentAutoSafe）。
-        const bool workspaceBound = internal == QStringLiteral("fs.write") ||
-                                    internal == QStringLiteral("mods.setEnabled") ||
-                                    internal == QStringLiteral("mods.installFix");
-        if (workspaceBound) {
-            if (workspaceId.trimmed().isEmpty()) {
-                return fail(QCoreApplication::translate(
-                                "AgentExecutionController",
-                                "%1 必须带 workspaceId（写操作只能落到事务工作区）。").arg(internal),
-                            QCoreApplication::translate("AgentExecutionController",
-                                                        "先 repair.begin 拿 workspaceId，"
-                                                        "再把每一步都带上它。"),
-                            false, QStringLiteral("invalid_arguments"));
-            }
+        // 加载器三兄弟是受控的真实写入，不属于工作区那一类；统一入口只对绑定工作区的工具判。
+        AgentApprovalPolicy::Context context;
+        context.workflowActive = true;
+        context.checkPreconditions = false;
+        const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, context);
+        if (verdict.action == AgentApprovalPolicy::Action::Block &&
+            verdict.blockKind == AgentApprovalPolicy::BlockKind::Precondition) {
+            // 只有确实要落到事务工作区的写工具才提 workspaceId；其他前置阻断照原话回。
+            const bool workspaceBound = AgentApprovalPolicy::isWorkspaceBoundTool(internal);
+            const QString hint =
+                workspaceBound
+                    ? QCoreApplication::translate("AgentExecutionController",
+                                                  "先 repair.begin 拿 workspaceId，"
+                                                  "再把每一步都带上它。")
+                    : QString();
+            // 缺 workspaceId 补上参数就能重来（invalid_arguments）；这里只剩"工具名不在注册表里"
+            // 另一种前置阻断 —— 那条路不存在，只能换一条。
+            const QString errorCode = workspaceBound ? QStringLiteral("invalid_arguments")
+                                                     : QStringLiteral("unsupported_operation");
+            return fail(verdict.reason, hint, false, errorCode);
         }
     }
 

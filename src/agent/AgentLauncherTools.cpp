@@ -372,11 +372,22 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     request.content = content;
     request.strictMode = context.strictEgress || m_strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = context.strictEgress || m_strictEgress;
+    policy.hasEgressDecision = true;
+    policy.egressDecision = egress.decision;
+    policy.egressReason = egress.reason;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     const QJsonObject egressObject = egressJson(egress, kind);
-    if (egress.decision != AgentEgressPolicy::Decision::Confirm) {
+    if (verdict.action == AgentApprovalPolicy::Action::Allow) {
         return autoResult(data, summary, egressObject, autoNotice(egress));
     }
     Pending pending;

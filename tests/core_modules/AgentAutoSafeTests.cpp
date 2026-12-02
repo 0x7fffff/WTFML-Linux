@@ -86,6 +86,7 @@ public:
         result.data = QJsonObject{{QStringLiteral("executed"), approved}};
         return result;
     }
+    void discardApproval(const QString &approvalId) override { m_pending.remove(approvalId); }
     void cancelPending() override { m_pending.clear(); }
     void setCompletionSink(AgentToolSink sink) override { completion = std::move(sink); }
 
@@ -142,6 +143,9 @@ void runAgentAutoSafeTests() {
             return authorizer.authorize(call, now, &reason, &launches);
         };
 
+        check(decide(callFor(QStringLiteral("fs.list"))) ==
+                   AgentAutoSafe::Decision::RequireApproval,
+               "Auto-safe：只读工具仍不走自动授权");
         check(decide(callFor(QStringLiteral("mods.setEnabled"),
                              {{QStringLiteral("fileName"), QStringLiteral("x.jar")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
@@ -401,6 +405,7 @@ void runAgentAutoSafeTests() {
                   result.data.value(QStringLiteral("autoSafeDenied")).toBool(),
               "Auto-safe：args.extraJvm 被直接拒绝", result.summary);
         check(engine.resolveCalls == 0, "Auto-safe：被拒的调用没有触发批准");
+        check(engine.m_pending.isEmpty(), "Auto-safe：被拒的调用清理子引擎待审批项");
         check(workflow.nextStepIndex() == 0, "Auto-safe：被拒的调用不消耗计划步骤");
 
         // 计划内的设置键：替用户点"允许"。

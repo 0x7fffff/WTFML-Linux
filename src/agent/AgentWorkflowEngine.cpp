@@ -134,6 +134,10 @@ bool AgentWorkflowEngine::handles(const QString &internalName) const {
     return isWorkflowTool(internalName);
 }
 
+void AgentWorkflowEngine::discardApproval(const QString &approvalId) {
+    m_pending.remove(approvalId);
+}
+
 void AgentWorkflowEngine::cancelPending() { m_pending.clear(); }
 
 AgentToolResult AgentWorkflowEngine::errorResult(Agent::ErrorKind kind,
@@ -181,14 +185,30 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
                 return left.tool == right.tool && left.arguments == right.arguments && left.verify == right.verify;
             });
         if (sameSteps) {
-            AgentToolResult result;
-            result.status = AgentToolResult::Status::Ok;
-            result.summary = m_workflow->statusLine();
-            result.data = QJsonObject{{QStringLiteral("plan"), m_workflow->planJson()},
-                                      {QStringLiteral("workflow"), m_workflow->statusJson()},
-                                      {QStringLiteral("reusedRepeat"), true}};
-            return result;
+            AgentApprovalPolicy::Context policyContext;
+            policyContext.planReused = true;
+            policyContext.planSubmissionAllowed = !m_workflow->readOnly();
+            const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+            if (verdict.action == AgentApprovalPolicy::Action::Block) {
+                return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+            }
+            if (verdict.action == AgentApprovalPolicy::Action::Allow) {
+                AgentToolResult result;
+                result.status = AgentToolResult::Status::Ok;
+                result.summary = m_workflow->statusLine();
+                result.data = QJsonObject{{QStringLiteral("plan"), m_workflow->planJson()},
+                                          {QStringLiteral("workflow"), m_workflow->statusJson()},
+                                          {QStringLiteral("reusedRepeat"), true}};
+                return result;
+            }
         }
+    }
+    // 只读技能提交计划要先拒绝：不能让 submitPlan() 先把工作流状态改掉再报错。
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.planSubmissionAllowed = !m_workflow->readOnly();
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     QString problem;
     if (!m_workflow->submitPlan(goal, steps, &problem)) {
@@ -231,6 +251,11 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
         // 完成闸没过：把还缺的东西说清楚，按参数/上下文问题回，别封成不可重试。
         return errorResult(Agent::ErrorKind::ToolError, problem,
                            QStringLiteral("missing_required_context"));
+    }
+    const AgentApprovalPolicy::Context policyContext;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action != AgentApprovalPolicy::Action::Allow) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
     // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。

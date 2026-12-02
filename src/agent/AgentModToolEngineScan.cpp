@@ -9,6 +9,7 @@
 
 #include "AgentModToolEngine.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentModGraph.hpp"
 #include "AgentModToolEngineInternals.hpp"
@@ -262,35 +263,47 @@ AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
     request.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     request.strictMode = context.strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.hasEgressDecision = true;
+    policyContext.egressDecision = egress.decision;
+    policyContext.egressReason = egress.reason;
+    const AgentApprovalPolicy::Verdict verdict =
+        AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     const QJsonObject egressObject{
         {QStringLiteral("kind"), AgentEgressPolicy::kindKey(kind)},
         {QStringLiteral("decision"), AgentEgressPolicy::decisionKey(egress.decision)},
         {QStringLiteral("reason"), egress.reason},
         {QStringLiteral("redactionHits"), egress.redactionHits}};
-    if (egress.decision != AgentEgressPolicy::Decision::Confirm) {
-        AgentToolResult out;
-        out.status = AgentToolResult::Status::Ok;
-        out.summary = summary;
-        out.data = std::move(data);
-        out.data.insert(QStringLiteral("egress"), egressObject);
-        out.data.insert(QStringLiteral("autoReadNotice"),
-                        egress.decision == AgentEgressPolicy::Decision::Auto && egress.needsNotice);
-        return out;
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
+        Pending pending;
+        pending.job = Job::ReadDeliver;
+        pending.call = call;
+        pending.context = context;
+        pending.egress = egressObject;
+        pending.readData = std::move(data);
+        pending.readSummary = summary;
+        return approvalRequired(
+            pending, displayName, summary, preview,
+            QCoreApplication::translate("AgentModToolEngine", "不提供本会话放行，每次均需重新确认。"),
+            egressObject);
     }
-    Pending pending;
-    pending.job = Job::ReadDeliver;
-    pending.call = call;
-    pending.context = context;
-    pending.egress = egressObject;
-    pending.readData = std::move(data);
-    pending.readSummary = summary;
-    return approvalRequired(
-        pending, displayName, summary, preview,
-        QCoreApplication::translate("AgentModToolEngine", "不提供本会话放行，每次均需重新确认。"),
-        egressObject);
+    AgentToolResult out;
+    out.status = AgentToolResult::Status::Ok;
+    out.summary = summary;
+    out.data = std::move(data);
+    out.data.insert(QStringLiteral("egress"), egressObject);
+    out.data.insert(QStringLiteral("autoReadNotice"),
+                    egress.decision == AgentEgressPolicy::Decision::Auto && egress.needsNotice);
+    return out;
 }
 
 AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call,

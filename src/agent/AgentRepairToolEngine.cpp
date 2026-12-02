@@ -289,6 +289,15 @@ AgentToolResult AgentRepairToolEngine::handleBegin(const Agent::ToolCall &call,
                                .arg(AgentRepairCase::maxSignatureChars()),
                            QStringLiteral("invalid_arguments"));
     }
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
+
     Pending pending;
     pending.kind = Pending::Kind::Begin;
     pending.call = call;
@@ -387,15 +396,26 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
     egressRequest.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
     egressRequest.strictMode = context.strictEgress;
     const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(egressRequest);
-    if (egress.decision == AgentEgressPolicy::Decision::Block) {
-        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    policyContext.hasEgressDecision = true;
+    policyContext.egressDecision = egress.decision;
+    policyContext.egressReason = egress.reason;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(verdict.blockKind == AgentApprovalPolicy::BlockKind::Egress
+                               ? Agent::ErrorKind::EgressBlocked
+                               : Agent::ErrorKind::ToolError,
+                           verdict.reason);
     }
     const QJsonObject egressObject{
         {QStringLiteral("kind"), AgentEgressPolicy::kindKey(egressRequest.kind)},
         {QStringLiteral("decision"), AgentEgressPolicy::decisionKey(egress.decision)},
         {QStringLiteral("reason"), egress.reason},
         {QStringLiteral("redactionHits"), qMax(egress.redactionHits, previewRedactionHits)}};
-    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         Pending pending;
         pending.kind = Pending::Kind::DiffRead;
         pending.call = call;
@@ -423,7 +443,6 @@ AgentToolResult AgentRepairToolEngine::handleDiff(const Agent::ToolCall &call,
 
 AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
-    Q_UNUSED(context);
     if (m_active) return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("已有事务操作在运行。"));  // i18n-ignore
     if (m_launchHost == nullptr) {
         return errorResult(Agent::ErrorKind::ToolError, QStringLiteral("测试启动宿主未接入。"));  // i18n-ignore
@@ -441,6 +460,14 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
     AgentTestLaunchOptions options;
     if (!AgentTestLaunchToolEngine::parseOptions(call.arguments, &options, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("invalid_arguments"));
+    }
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action != AgentApprovalPolicy::Action::Allow) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     m_store.updateState(record.id, QStringLiteral("verifying"), QString(), nullptr);
     m_active = true;
@@ -579,6 +606,14 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
                                QStringLiteral("事务还没有通过的验证；不能提交。"),  // i18n-ignore
                                QStringLiteral("transaction_conflict"));
         }
+        AgentApprovalPolicy::Context policyContext;
+        policyContext.sessionId = context.sessionId;
+        policyContext.instanceId = context.instanceId;
+        policyContext.strictEgress = context.strictEgress;
+        const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+        if (verdict.action == AgentApprovalPolicy::Action::Block) {
+            return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        }
         Pending pending;
         pending.kind = Pending::Kind::FinishCommit;
         pending.call = call;
@@ -594,6 +629,14 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
         return errorResult(Agent::ErrorKind::ToolError,
                            QStringLiteral("action 只支持 commit/rollback。"),  // i18n-ignore
                            QStringLiteral("invalid_arguments"));
+    }
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action != AgentApprovalPolicy::Action::Allow) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
 
     m_active = true;
@@ -636,11 +679,18 @@ AgentToolResult AgentRepairToolEngine::handleFinish(const Agent::ToolCall &call,
 AgentToolResult AgentRepairToolEngine::handleStatus(const Agent::ToolCall &call,
                                                     const AgentToolContext &context) {
     Q_UNUSED(call);
-    Q_UNUSED(context);
     QList<AgentRepairTransactionRecord> records;
     QString problem;
     if (!m_store.list(&records, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
+    }
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.sessionId = context.sessionId;
+    policyContext.instanceId = context.instanceId;
+    policyContext.strictEgress = context.strictEgress;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    if (verdict.action != AgentApprovalPolicy::Action::Allow) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     QJsonArray array;
     int active = 0;

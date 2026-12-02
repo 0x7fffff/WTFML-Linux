@@ -5,18 +5,10 @@
 
 #include "AgentCompositeToolEngine.hpp"
 
+#include "AgentApprovalPolicy.hpp"
+
 #include <QCoreApplication>
 #include <QDateTime>
-
-
-namespace {
-
-bool isWriteRisk(AgentRisk risk) {
-    return risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
-           risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
-}
-
-}  // namespace
 
 void AgentCompositeToolEngine::addEngine(AgentToolEngine *engine) {
     if (engine != nullptr && !m_engines.contains(engine)) m_engines.append(engine);
@@ -103,31 +95,37 @@ AgentToolResult AgentCompositeToolEngine::applyAutoSafe(const Agent::ToolCall &c
     const bool approvable = spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
                             spec.risk == AgentRisk::Command;
     if (!approvable) return result;  // 外发确认（NetworkRead）不归 Auto-safe 管
+    AgentApprovalPolicy::Context context;
+    context.sessionId = m_autoSafeSessionId;
+    context.instanceId = m_autoSafeInstanceId;
+    context.autoSafeEnabled = true;
+    context.autoSafeWorkspaceId = m_autoSafe->workspaceId();
+    context.checkPreconditions = false;
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    QString reason;
-    int launches = 0;
-    const AgentAutoSafe::Decision decision = m_autoSafe->authorize(call, now, &reason, &launches);
-    if (decision == AgentAutoSafe::Decision::RequireApproval) {
+    if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         AgentToolResult pending = result;
-        pending.approval.insert(QStringLiteral("autoSafeReason"), reason);
+        pending.approval.insert(QStringLiteral("autoSafeReason"), verdict.reason);
         return pending;
     }
-    if (decision == AgentAutoSafe::Decision::Deny) {
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
+        if (!approvalId.isEmpty()) engine->discardApproval(approvalId);
         AgentToolResult denied;
         denied.status = AgentToolResult::Status::Error;
         denied.summary = QCoreApplication::translate("AgentCompositeToolEngine",
                                                      "Auto-safe 拒绝：%1")  // i18n-ignore
-                             .arg(reason);
+                             .arg(verdict.reason);
         denied.error.kind = Agent::ErrorKind::ToolError;
         denied.error.message = denied.summary;
         denied.data = QJsonObject{{QStringLiteral("autoSafeDenied"), true},
-                                  {QStringLiteral("autoSafeReason"), reason}};
+                                  {QStringLiteral("autoSafeReason"), verdict.reason}};
         m_autoSafe->record(call, denied, 0, now);
         return denied;
     }
     const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
     AgentToolResult resolved = engine->resolveApproval(approvalId, true);
-    m_autoSafe->record(call, resolved, launches, now);
+    m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, now);
     observeResult(call, &resolved);
     return resolved;
 }
@@ -160,47 +158,33 @@ QJsonArray AgentCompositeToolEngine::schemas() const {
     return result;
 }
 
-QString AgentCompositeToolEngine::riskBlockedMessage(const QString &skillName,
-                                                     const QString &toolName) {
-    return QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）不允许调用 %2。").arg(skillName, toolName);
-}
-
 QString AgentCompositeToolEngine::gate(const QString &internalName) const {
-    // 白名单在每个模式都生效（自由对话也有一份显式清单）；计划/步进闸只对有工作流的模式。
+    // 白名单、只读模式、失败阶段与计划/步序闸都由统一入口判断；这里只保留结果映射。
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    if (!skill.allows(internalName)) {
-        return riskBlockedMessage(skill.name, internalName);
-    }
-    if (m_workflow == nullptr || !m_workflow->active()) return QString();
-    const AgentToolSpec toolSpec = AgentToolRegistry::find(internalName);
-    if (skill.readOnly && isWriteRisk(toolSpec.risk)) {
-        return QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）为只读，不能执行写操作。").arg(skill.name);
-    }
-    // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
-    if (internalName == QStringLiteral("repair.finish")) return QString();
-    if (m_workflow->stage() == AgentWorkflowStage::Failed &&
-        internalName != QStringLiteral("workflow.finish") && isWriteRisk(toolSpec.risk)) {
-        return QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。");
-    }
-    if (skill.requiresPlan && isWriteRisk(toolSpec.risk)) {
-        // Auto-safe 开着 = 全自动：计划审批与"按顺序执行"这两道闸**不再拦**。
-        // 这是 r139 反馈的根因 —— 早先这里先判顺序，Auto-safe 的放行根本轮不到执行，
-        // 用户看到的就是"开了 Auto-safe，计划外的操作还是要审批/被拒"。
-        const bool autoSafeLive = m_autoSafe != nullptr && m_autoSafe->enabled();
-        if (autoSafeLive) return QString();
-        if (!m_workflow->planApproved()) {
-            return QCoreApplication::translate("AgentCompositeToolEngine", "修复计划尚未批准。请先用 workflow.submitPlan 提交计划。");
+    Agent::ToolCall call;
+    call.name = internalName;
+    AgentApprovalPolicy::Context context;
+    context.skill = skill;
+    context.checkWorkflowGate = true;
+    context.workflowActive = m_workflow != nullptr && m_workflow->active();
+    context.workflowStage = m_workflow != nullptr ? m_workflow->stage() : AgentWorkflowStage::Collect;
+    context.planApproved = m_workflow != nullptr && m_workflow->planApproved();
+    context.inPlanStep = m_workflow != nullptr && m_workflow->stepAllows(internalName);
+    context.autoSafeEnabled = m_autoSafe != nullptr && m_autoSafe->enabled();
+    context.checkPreconditions = false;
+    if (m_workflow != nullptr) {
+        const QList<AgentPlanStep> steps = m_workflow->planSteps();
+        const int index = m_workflow->nextStepIndex();
+        context.nextStepIndex = index;
+        context.planExhausted = index >= steps.size();
+        if (index >= 0 && index < steps.size()) {
+            context.expectedPlanTool = AgentToolRegistry::internalName(steps.at(index).tool);
         }
-        if (!m_workflow->stepAllows(internalName)) {
-            const QList<AgentPlanStep> steps = m_workflow->planSteps();
-            const int index = m_workflow->nextStepIndex();
-            if (index >= steps.size()) {
-                return QCoreApplication::translate("AgentCompositeToolEngine", "计划中的步骤已全部执行，不能继续写入。请先验证并提交报告。");
-            }
-            return QCoreApplication::translate("AgentCompositeToolEngine", "计划须按顺序执行：当前第 %1 步为 %2，不是 %3。")
-                .arg(index + 1)
-                .arg(steps.at(index).tool, internalName);
-        }
+    }
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
+    if (verdict.action == AgentApprovalPolicy::Action::Block &&
+        verdict.blockKind == AgentApprovalPolicy::BlockKind::WorkflowGate) {
+        return verdict.reason;
     }
     return QString();
 }

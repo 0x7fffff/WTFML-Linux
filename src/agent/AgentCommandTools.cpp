@@ -146,9 +146,13 @@ AgentToolResult AgentCommandTools::invoke(const Agent::ToolCall &call) {
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem);
     }
-    if (!AgentSettings::diagnoseCommandsEnabled()) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentCommandTools", "诊断命令默认关闭，需先在智能体设置中开启「允许诊断命令」。"));
+    Agent::ToolCall policyCall = call;
+    policyCall.name = QStringLiteral("command.diagnose");
+    AgentApprovalPolicy::Context policyContext;
+    policyContext.diagnoseCommandsEnabled = AgentSettings::diagnoseCommandsEnabled();
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(policyCall, policyContext);
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
     }
     const QString commandId = call.arguments.value(QStringLiteral("command")).toString();
     const AgentCommandSpec spec = AgentCommandSpecs::find(commandId);

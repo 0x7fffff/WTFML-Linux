@@ -8,6 +8,7 @@
 
 #include "AgentLauncherTools.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentDiagnosticProjection.hpp"
 #include "AgentLauncherToolsInternals.hpp"
 #include "AgentLoaderInstall.hpp"
@@ -26,6 +27,19 @@
 #include <QStringList>
 
 using namespace AgentLauncherToolsInternals;
+
+namespace {
+
+AgentApprovalPolicy::Context policyContext(const AgentToolContext &context, bool strictEgress) {
+    AgentApprovalPolicy::Context policy;
+    policy.sessionId = context.sessionId;
+    policy.instanceId = context.instanceId;
+    policy.strictEgress = strictEgress;
+    policy.checkPreconditions = false;
+    return policy;
+}
+
+}  // namespace
 
 AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCall &call,
                                                                const AgentToolContext &context) {
@@ -201,6 +215,11 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
                                 "AgentLauncherTools",
                                 "安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例")
                                 .arg(loaderKind, version, minecraftVersion);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "安装加载器"), summary,
         QCoreApplication::translate("AgentLauncherTools",
@@ -256,6 +275,11 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
             .arg(loaderId,
                  current.isEmpty() ? QCoreApplication::translate("AgentLauncherTools", "原版")
                                    : current);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"), summary,
         QCoreApplication::translate("AgentLauncherTools",
@@ -337,6 +361,11 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
                  record.oldLoaderId.isEmpty()
                      ? QCoreApplication::translate("AgentLauncherTools", "原版")
                      : record.oldLoaderId);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
+        call, policyContext(context, context.strictEgress || m_strictEgress));
+    if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+    }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "回滚加载器"), summary,
         QCoreApplication::translate("AgentLauncherTools",
