@@ -1204,8 +1204,12 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Unknown tool: %1.</translation>
         </message>
         <message>
-            <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
-            <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Use workflow.finish to state what's missing, or gather more information with read-only tools first.</translation>
+            <source>当前模式（%1）不允许调用 %2。</source>
+            <translation>Current mode (%1) doesn't allow calling %2.</translation>
+        </message>
+        <message>
+            <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
+            <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Gather more information with read-only tools first; when you can't continue, call workflow.reportBlocked to state what's missing.</translation>
         </message>
         <message>
             <source>参数无效：%1</source>
@@ -1337,6 +1341,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>写入修复工作区，不另行备份。</source>
             <translation>Writes to the repair workspace without an extra backup.</translation>
+        </message>
+        <message>
+            <source>artifact 读取范围无效。</source>
+            <translation>Artifact read range is invalid.</translation>
         </message>
         <message>
             <source>artifact 不存在或不可读。</source>
@@ -1701,8 +1709,12 @@ This server runs with your Windows user privileges and can access local files an
             <translation>No instance locked for this chat.</translation>
         </message>
         <message>
-            <source>没有这份日志，或实例还没有日志文件。</source>
-            <translation>Log not found, or instance has no log file.</translation>
+            <source>实例还没有可读的日志文件。</source>
+            <translation>The instance has no readable log file yet.</translation>
+        </message>
+        <message>
+            <source>没有这份日志。source 只收日志来源键，可用的有：%1。</source>
+            <translation>That log isn't available. source takes a log source key; available keys: %1.</translation>
         </message>
         <message>
             <source>日志搜索：命中 %1 处（返回 %2 处）</source>
@@ -3193,7 +3205,7 @@ Location: %4
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
-            <translation type="unfinished">Not remembered for this chat; confirmation required every time.</translation>
+            <translation>Not remembered for this chat; confirmation required every time.</translation>
         </message>
         <message>
             <source>文件不存在或读不动</source>
@@ -4103,7 +4115,7 @@ Start a separate chat for each separate question.</translation>
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
-            <translation type="unfinished">Not remembered for this chat; confirmation required every time.</translation>
+            <translation>Not remembered for this chat; confirmation required every time.</translation>
         </message>
         <message>
             <source>自动回滚没有开始：%1</source>
@@ -5106,8 +5118,8 @@ Start a separate chat for each separate question.</translation>
             <translation>Can't read final path.</translation>
         </message>
         <message>
-            <source>最终路径与预期不一致，可能经 junction 或符号链接指向别处：%1</source>
-            <translation>Final path doesn't match target and may redirect via junction or symlink: %1</translation>
+            <source>最终路径与预期不一致，可能经 junction 或符号链接指向别处。</source>
+            <translation>Final path doesn't match target and may redirect via junction or symlink.</translation>
         </message>
         <message>
             <source>无法读取文件 ID。</source>
@@ -5122,8 +5134,20 @@ Start a separate chat for each separate question.</translation>
             <translation>Can't read file size.</translation>
         </message>
         <message>
-            <source>无法打开路径（错误码 %1）：%2</source>
-            <translation>Can't open path (error %1): %2</translation>
+            <source>路径不存在：实例目录里没有这个文件。</source>
+            <translation>Path doesn't exist: the instance folder has no such file.</translation>
+        </message>
+        <message>
+            <source>路径不存在：上级目录也不存在。</source>
+            <translation>Path doesn't exist: the parent folder is missing too.</translation>
+        </message>
+        <message>
+            <source>没有权限打开这个路径，或它正被其他程序占用。</source>
+            <translation>No permission to open this path, or another program holds it.</translation>
+        </message>
+        <message>
+            <source>无法打开路径（系统错误码 %1）。</source>
+            <translation>Can't open path (system error %1).</translation>
         </message>
         <message>
             <source>相对路径为空。</source>
@@ -5267,16 +5291,16 @@ Start a separate chat for each separate question.</translation>
             <translation>Workflow failed.</translation>
         </message>
         <message>
-            <source>修复计划尚未通过审批。</source>
-            <translation>Repair plan isn't approved.</translation>
+            <source>修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
+            <translation>Repair plan isn't approved. When you can't continue, call workflow.reportBlocked first and state why.</translation>
         </message>
         <message>
-            <source>计划仍有 %1 步未执行。</source>
-            <translation>%1 plan steps haven't run.</translation>
+            <source>计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
+            <translation>%1 plan steps haven't run. When you can't continue, call workflow.reportBlocked first and state why.</translation>
         </message>
         <message>
-            <source>未执行验证步，不能标记完成。</source>
-            <translation>Verification step hasn't run; can't mark completed.</translation>
+            <source>未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
+            <translation>Verification step hasn't run; can't mark completed. When you can't continue, call workflow.reportBlocked first and state why.</translation>
         </message>
         <message>
             <source>缺少必需的工具调用：%1。</source>

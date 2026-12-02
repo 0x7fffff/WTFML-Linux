@@ -11,5 +11,12 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "metaspace-oom.log.txt"
+  "report": "metaspace-oom.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsBefore": {
+    "memory.xmx": 4096
+  },
+  "settingsAfter": {}
 }

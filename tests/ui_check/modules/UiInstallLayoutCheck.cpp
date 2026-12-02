@@ -778,5 +778,3 @@ int UiInstallLayoutCheck(QApplication &app) {
     
  return 0;
 }
-
-

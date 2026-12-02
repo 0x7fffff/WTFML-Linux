@@ -89,6 +89,10 @@ void runAgentToolTests() {
                           {QStringLiteral("unknown"), 1}},
               &problem),
           "工具：schema 拒绝未知字段");
+    check(problem.contains(QStringLiteral("Allowed fields")) &&
+              problem.contains(QStringLiteral("content")) &&
+              problem.contains(QStringLiteral("workspaceId")),
+          "工具：未知字段报错列出这个工具收哪些字段", problem);
     check(!AgentToolRegistry::validateArguments(
               writeSpec.schema,
               QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")}},
@@ -174,10 +178,65 @@ void runAgentToolTests() {
     check(readCredential.status == AgentToolResult::Status::Blocked,
           "工具：凭据文件硬阻断");
 
+    // fs.list / fs.listNames 的 path 可省略；`.`、`./`、`./config` 都按同一路径处理。
+    // 早先只认 "" 和 "."，模型传 `./mods` 就会撞「路径不能包含 . 或 .. 段」。
+    {
+        const QJsonObject variants[] = {QJsonObject{},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral("./")}},
+                                        QJsonObject{{QStringLiteral("path"), QStringLiteral("./config")}}};
+        bool allOk = true;
+        QStringList seen;
+        for (const QJsonObject &arguments : variants) {
+            const AgentToolResult result =
+                engine.invoke(callFor(QStringLiteral("fs.list"), arguments));
+            allOk = allOk && result.ok();
+            seen.append(result.summary);
+        }
+        check(allOk, "工具：fs.list 省略 path、`.`、`./`、`./config` 都成功",
+              seen.join(QStringLiteral(" | ")));
+    }
+    {
+        const AgentToolResult missing = engine.invoke(callFor(
+            QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("mods")}}));
+        const QJsonObject missingData = missing.data;
+        const QString missingText =
+            QString::fromUtf8(QJsonDocument(missingData).toJson(QJsonDocument::Compact));
+        check(!missing.ok() && missing.error.kind == Agent::ErrorKind::ToolError &&
+                  missingData.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  missing.summary.contains(QStringLiteral("不存在")),
+              "工具：目录不存在时报 not_found", missing.summary);
+        // 报错里不许出现盘符和主机绝对路径：路径泄露等于把本机目录写进模型上下文。
+        check(!missingText.contains(QStringLiteral(":/")) && !missingText.contains(root) &&
+                  !missing.summary.contains(root),
+              "工具：目录不存在的报错不含盘符或主机绝对路径", missingText);
+    }
+    {
+        const AgentToolResult missingRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("nope.txt")}}));
+        check(!missingRead.ok() &&
+                  missingRead.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("not_found") &&
+                  !missingRead.summary.contains(root),
+              "工具：文件不存在时报 not_found 且不含绝对路径", missingRead.summary);
+    }
+    {
+        const AgentToolResult dotted = engine.invoke(callFor(
+            QStringLiteral("fs.read"), QJsonObject{{QStringLiteral("path"), QStringLiteral("./config/a.toml")}}));
+        check(dotted.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：fs.read 接受前导 ./ 的相对路径", dotted.summary);
+        engine.cancelPending();
+    }
+
     const AgentToolResult traversal = engine.invoke(callFor(
         QStringLiteral("fs.list"), QJsonObject{{QStringLiteral("path"), QStringLiteral("../")}}));
     check(!traversal.ok() && traversal.error.kind == Agent::ErrorKind::ToolError,
           "工具：路径穿越被拒绝");
+    check(traversal.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("invalid_arguments"),
+          "工具：路径写法的错按 invalid_arguments 回，不按不可重试封口",
+          traversal.data.value(QStringLiteral("errorCode")).toString());
 
     // 写：先读拿到 token/hash，再请求审批；拒绝时一个字节不变。
     const AgentFileReadResult before = files.read(root, QStringLiteral("config/a.toml"), 4096);

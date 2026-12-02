@@ -82,7 +82,7 @@ API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路�
 
 ### 5.4 网络边界
 
-接口地址只接受 `https://`；回环地址（127.0.0.1 / localhost / ::1）也可用 `http://`，按地址自动判定，无需勾选；拒绝 userinfo、片段、查询参数。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。
+接口地址只接受 `https://`；回环地址（127.0.0.1 / localhost / ::1）也可用 `http://`，按地址自动判定，无需勾选；拒绝 userinfo、片段、查询参数。不跟随重定向、不忽略 TLS 错误；响应 16 MB、SSE 单行 1 MB。对话请求、模型列表与连接测试都带 `User-Agent: WTFML-Agent/1`（与网页抓取同一个标识）：有的服务方前置 Cloudflare 按 UA 拦截，不能依赖 Qt 的默认值。
 
 ### 5.6 模型上下文的数据外发范围（D11）
 
@@ -212,6 +212,7 @@ agent/
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
+| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试 |
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
 | 处置状态 | `sessions/<id>.state.json` 记 `incidentId`、阶段、诊断摘要、证据指纹表、事务/工作区 id、要求的验证里程碑与已达成的那个。新建会话与切换会话走同一个重置入口（`AgentController::loadRepairState()`）：没有状态文件、读坏了、或者换过实例都按 `fresh()` 重来，证据不跨会话沿用。重启或用户只说"继续"时读它，把已知进度压成一段固定英文的说明放进用户消息的 `modelContext`（不进 `content`、气泡里看不到），发一次就清；事务 id 从 `AgentRepairTransactionStore` 现查，阶段只作说明文字、不参与判断。加密会话落盘时不写证据摘要原文 |
 | 证据 | 每次调用的 `evidence[]` / `evidenceIds` 收进一份账（`evidenceIds()`），操作流水进 `operations()` |
@@ -237,6 +238,7 @@ agent/
 | `systemPromptHash`、`toolsSchemaHash`、`toolsOrderHash` | 线上系统提示、按名称整理的工具定义、按下发顺序排列的工具名的 SHA-256 |
 | `messageCount`、`durationMs` | 实际发出的消息数与该 HTTP 尝试的耗时 |
 | `promptTokens`、`cacheHitTokens`、`cacheMissTokens`、`completionTokens` | 服务商用量。`-1` 表示未知，`0` 表示明确返回零值或由已知值算得零值 |
+| `responseModel` | 可选。响应顶层 JSON 的 `model`，即服务端实际服务的模型；网关会改写请求里的模型。响应没带这个字段时整条记录不写它，读取方按「未返回」处理。`schema` 仍是 `1` |
 
 失败、取消、兼容重试与压缩请求各记一条。会话正文的 `usage` 累加已知的 token 数，`usageRequestCount` 记录累计覆盖的请求数。旧会话保存的最后一笔快照在收到首条新记录后由新累计值替换。评测从 `<id>.log.1` 和 `<id>.log` 按先旧后新的顺序读取，汇总命中率时使用同时具备提示和命中 token 数的记录，并统计缺失用量的请求。
 
@@ -318,13 +320,15 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 | 工具 | 审批 | 关键上限 |
 | --- | --- | --- |
-| `fs.list` | 自动 | 只回目录元数据（条目/文件/目录/字节/截断），最多 2000 项，**不返回文件名** |
-| `fs.listNames` | 每次 | 完整文件名，最多 2000 项（默认 2000） |
+| `fs.list` | 自动 | 只回目录元数据（条目/文件/目录/字节/截断），最多 2000 项，**不返回文件名**。`path` 可省略，省略或 `.` / `./` 表示实例根目录；前导 `./` 按同等写法收下，绝对路径与 `..` 照旧拒绝 |
+| `fs.listNames` | 每次 | 完整文件名，最多 2000 项（默认 2000）。`path` 同上 |
 | `fs.read` | 自动（配置/其他文本要确认） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`；>16 KB 转模型 artifact |
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读 |
 | `artifact.read` | 自动 | 单次 ≤1 MB（默认 64 KB）；每次重新脱敏；本地原始存档不可读 |
 
 路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。
+
+报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。
 
 ### 9.4 启动器工具（28 个，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
 
@@ -342,7 +346,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `crash.list` | 实例 `crash-reports/` 优先 + 数据根兜底，同名去重，≤20 份；每份读头 8 KB；`detail=full` 要确认 |
 | `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
 | `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
-| `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>` |
+| `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`shared`/`launcher`），不是文件路径；返回值带 `resolvedSource`（就是那个键）。来源不存在时报 `not_found` 并列出可用键 |
 | `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取 |
@@ -603,12 +607,14 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 | --- | --- | --- | --- | --- |
 | `general` | 自由对话 | 否 | 否 | — |
 | `inspection` | 实例诊断 | 是 | 否 | `diagnostics.startup` |
-| `crash-rescue` | 崩溃急救 | 否 | 是 | `diagnostics.crash` |
+| `crash-rescue` | 崩溃急救 | 否 | 是 | `diagnostics.crash` 或 `diagnostics.crashSnapshot` |
 | `upgrade` | 版本升级 / 移植 | 否 | 是 | `upgrade.inspect` |
 | `mods` | 模组维护 | 否 | 是 | `mods.list` |
 | `play` | 启动游戏 | 否 | 否 | — |
 
 每个模式都有一份**显式工具白名单**（S5.6），白名单在每个模式下都生效；技能只能缩小工具集合，改不了审批/外发策略。末尾带 `*` 的条目按前缀放行，只有 `mcp__*` 用到。
+
+「必须碰过」里写成「A 或 B」的一行是一组等价工具：完成闸认这组里任一个（`AgentWorkflow::equivalentTools`）。崩溃急救的两条诊断入口取到的是同一件事的现场，只认一个会让另一条路无论修得多好都过不了 `workflow.finish`。
 
 | 模式 | 白名单大致范围 | 不含 |
 | --- | --- | --- |

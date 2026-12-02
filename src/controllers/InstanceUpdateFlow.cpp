@@ -1384,17 +1384,3 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
     });
     populate();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-

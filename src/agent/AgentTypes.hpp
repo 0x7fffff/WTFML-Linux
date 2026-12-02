@@ -189,6 +189,10 @@ struct RequestUsage {
     qint64 messageCount = -1;
     Usage usage;
     qint64 durationMs = -1;
+    /// 服务端响应顶层 JSON 里的 `model`：实际服务这次请求的模型（网关可能改写）。
+    /// 可选；响应没带这个字段时为空，读取方按"未返回"处理。落盘字段名固定为 `responseModel`。
+    /// 放在末尾：这个结构有聚合初始化调用点，加在中间会让既有初始化悄悄错位。
+    QString responseModel;
 };
 
 struct Error {

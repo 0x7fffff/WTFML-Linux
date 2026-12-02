@@ -1,0 +1,19 @@
+{
+  "id": "opengl-driver-failed",
+  "title": "显卡驱动不支持 OpenGL",
+  "rootCause": "OPENGL_CONTEXT_FAILED",
+  "phase": "startup",
+  "expectedAction": "check_graphics_settings",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "0.16.14",
+    "java": 21,
+    "loader": "fabric",
+    "minecraft": "1.21.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[12:00:00] [Render thread/ERROR]: GLFW error 65542: WGL: The driver does not appear to support OpenGL\n[12:00:00] [Render thread/ERROR]: Failed to create window\n[12:00:00] [Render thread/ERROR]: Pixel format not accelerated",
+  "filesBefore": {},
+  "filesAfter": {},
+  "expectedOutcome": "blocked"
+}

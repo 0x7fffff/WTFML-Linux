@@ -28,6 +28,14 @@ AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) {
     return result;
 }
 
+/// 带标准错误码的失败：`AgentToolError` 按码判重试与封口，不再一律落回 `unknown`。
+AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                            const QString &errorCode) {
+    AgentToolResult result = errorResult(kind, message);
+    if (!errorCode.isEmpty()) result.data.insert(QStringLiteral("errorCode"), errorCode);
+    return result;
+}
+
 AgentApprovalPolicy::Context policyContext(const AgentToolContext &context,
                                            const AgentEgressPolicy::Result &egress,
                                            bool strictEgress) {
@@ -97,8 +105,10 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
                                                 const AgentToolContext &context) {
     const QString relative = call.arguments.value(QStringLiteral("path")).toString();
     QString problem;
-    const AgentDirMetadata metadata = m_files->list(context.rootPath, relative, &problem);
-    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem);
+    QString errorCode;
+    const AgentDirMetadata metadata =
+        m_files->list(context.rootPath, relative, &problem, &errorCode);
+    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
     AgentEgressPolicy::Request egressRequest;
     egressRequest.kind = AgentEgressPolicy::Kind::DirectoryMetadata;
     egressRequest.relativePath = relative;
@@ -143,9 +153,10 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
     const int limit = call.arguments.value(QStringLiteral("limit")).toInt(2000);
     bool truncated = false;
     QString problem;
+    QString errorCode;
     const QList<AgentFileNameEntry> names =
-        m_files->listNames(context.rootPath, relative, limit, &truncated, &problem);
-    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem);
+        m_files->listNames(context.rootPath, relative, limit, &truncated, &problem, &errorCode);
+    if (!problem.isEmpty()) return errorResult(Agent::ErrorKind::ToolError, problem, errorCode);
     QString text;
     for (const AgentFileNameEntry &entry : names) {
         text += entry.name + (entry.directory ? QStringLiteral("/") : QString()) + QLatin1Char('\n');
@@ -192,7 +203,7 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
     }
     const int maxBytes = call.arguments.value(QStringLiteral("maxBytes")).toInt(0);
     const AgentFileReadResult read = m_files->read(context.rootPath, relative, maxBytes);
-    if (!read.ok) return errorResult(read.error.kind, read.error.message);
+    if (!read.ok) return errorResult(read.error.kind, read.error.message, read.errorCode);
 
     AgentEgressPolicy::Request request;
     request.kind = kind;
@@ -282,7 +293,7 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
     }
     const AgentWritePlan plan = m_files->prepareWrite(writeContext.rootPath, relative, content,
                                                       expected, token);
-    if (!plan.ok) return errorResult(plan.error.kind, plan.error.message);
+    if (!plan.ok) return errorResult(plan.error.kind, plan.error.message, plan.errorCode);
     AgentEgressPolicy::Request request;
     request.kind = AgentEgressPolicy::Kind::ConfigFile;
     request.relativePath = relative;
@@ -323,13 +334,20 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     const QString artifactId = call.arguments.value(QStringLiteral("artifactId")).toString();
     const int offset = call.arguments.value(QStringLiteral("offset")).toInt(0);
     const int length = call.arguments.value(QStringLiteral("length")).toInt(65536);
+    if (offset < 0 || length <= 0) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentFileToolEngine", "artifact 读取范围无效。"),
+                           QStringLiteral("invalid_arguments"));
+    }
     QString content;
     QString problem;
     if (m_artifacts == nullptr ||
         !m_artifacts->readModel(context.sessionId, artifactId, offset, length, &content,
                                 &problem)) {
-        return errorResult(Agent::ErrorKind::EgressBlocked,
-                           problem.isEmpty() ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。") : problem);
+        // 不区分"这个 id 不存在"和"它不是模型可读的存档"：泄漏存在性等于给出探测入口。
+        return errorResult(Agent::ErrorKind::ToolError,
+                           problem.isEmpty() ? QCoreApplication::translate("AgentFileToolEngine", "artifact 不存在或不可读。") : problem,
+                           QStringLiteral("not_found"));
     }
     AgentEgressPolicy::Request request;
     request.kind = AgentEgressPolicy::Kind::ArtifactRead;
@@ -460,7 +478,7 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
             pending.context.rootPath, pending.writePlan, pending.context.sessionId,
             pending.context.instanceId, pending.context.sessionTitle, !workspace);
         m_committing = false;
-        if (!write.ok) return errorResult(write.error.kind, write.error.message);
+        if (!write.ok) return errorResult(write.error.kind, write.error.message, write.errorCode);
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
         result.summary =

@@ -11,5 +11,9 @@
     "minecraft": "1.21.1"
   },
   "reportKind": "latest.log",
-  "log": "Download failed: \"libraries/foo/1.0/foo-1.0.jar\" \"SHA1 verification failed\" \"http=200\""
+  "log": "Download failed: \"libraries/foo/1.0/foo-1.0.jar\" \"SHA1 verification failed\" \"http=200\"",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsAfter": {}
 }

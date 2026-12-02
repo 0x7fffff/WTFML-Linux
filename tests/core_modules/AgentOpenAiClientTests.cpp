@@ -131,6 +131,10 @@ void runAgentOpenAiClientTests() {
               !payload(wireRequests.value(1)).contains(QStringLiteral("stream_options")),
           "#207 无关 HTTP 400 也去掉用量选项重试一次，缺失用量为未知",
           QStringLiteral("posts=%1 records=%2").arg(wireRequests.size()).arg(records.size()));
+    // 自带 User-Agent：有的服务方前置 Cloudflare 按 UA 拦空值或 Qt 默认值。
+    check(wireRequests.value(0).toLower().contains("user-agent: wtfml-agent/1"),
+          "客户端：对话请求带 User-Agent: WTFML-Agent/1",
+          QString::fromLatin1(wireRequests.value(0).left(400)));
 
     const QJsonArray tools = payload(requestBody).value(QStringLiteral("tools")).toArray();
     bool allWireNamesSafe = !tools.isEmpty();
@@ -379,6 +383,30 @@ void runAgentOpenAiClientTests() {
               usage.cacheMissTokens == 200 && usage.completionTokens == -1,
           "#207 兼容层 prompt_tokens 已含读取和写入，写入量不等于总未命中量");
 
+    // 服务端回报的 model：顶层 JSON 里的那个值记进用量记录（网关可能改写请求的模型）。
+    request.stream = false;
+    prepareResponse("200 OK", "application/json",
+        R"({"model":"served-model-json","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1}})");
+    runChat(QStringLiteral("req-response-model-json"));
+    check(records.value(0).second.responseModel == QStringLiteral("served-model-json"),
+          "客户端：非流式响应的顶层 model 记进 responseModel",
+          records.value(0).second.responseModel);
+    request.stream = true;
+    prepareResponse("200 OK", "text/event-stream",
+        "data: {\"model\":\"served-model-sse\",\"choices\":[{\"delta\":{\"content\":\"ok\"},"
+        "\"finish_reason\":\"stop\"}]}\n\n"
+        "data: [DONE]\n\n");
+    runChat(QStringLiteral("req-response-model-sse"));
+    check(records.value(0).second.responseModel == QStringLiteral("served-model-sse"),
+          "客户端：流式响应的顶层 model 记进 responseModel",
+          records.value(0).second.responseModel);
+    prepareResponse("200 OK", "application/json",
+        R"({"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]})");
+    runChat(QStringLiteral("req-response-model-absent"));
+    check(records.value(0).second.responseModel.isEmpty(),
+          "客户端：响应没带 model 时 responseModel 为空（不猜）",
+          records.value(0).second.responseModel);
+
     request.stream = true;
     prepareResponse("400 Bad Request", "text/event-stream", readySse);
     int deltas = 0;
@@ -545,6 +573,9 @@ void runAgentOpenAiClientTests() {
     check(connectionTested && wireRequests.size() == 1 && requestBody.startsWith("GET /models HTTP/1.1") &&
               requestBody.endsWith("\r\n\r\n") && records.isEmpty(),
           "#207 测试连接 GET 没有请求体和聊天用量记录");
+    check(requestBody.toLower().contains("user-agent: wtfml-agent/1"),
+          "客户端：连接测试请求带 User-Agent: WTFML-Agent/1",
+          QString::fromLatin1(requestBody.left(400)));
 
     // #456 列模型：没有密钥也发（不带认证头），回环地址不走进程级代理；失败按状态码写清原因。
     const QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
@@ -584,6 +615,9 @@ void runAgentOpenAiClientTests() {
         check(requestBody.startsWith("GET /v1/models HTTP/1.1"),
               "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.left(40)));
         check(!requestBody.toLower().contains("authorization:"), "#456 列模型：没有密钥时不带认证头");
+        check(requestBody.toLower().contains("user-agent: wtfml-agent/1"),
+              "#456 列模型：请求带 User-Agent: WTFML-Agent/1",
+              QString::fromLatin1(requestBody.left(400)));
     }
     {
         [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-key"), QStringLiteral("sk-test-123"));

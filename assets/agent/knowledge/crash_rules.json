@@ -1,7 +1,19 @@
 {
   "schema": 1,
-  "version": "2026-11-24.1",
+  "version": "2026-12-02.1",
   "rules": [
+    {
+      "id": "MANUAL_DEBUG_CRASH",
+      "priority": 95,
+      "phase": "runtime",
+      "match": ["Manually triggered debug crash"],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.9,
+      "confidenceBasis": "Java stack trace says the crash was triggered manually (F3+C)",
+      "recommendedTests": ["inspect_crash_trigger"],
+      "suggestedActions": ["no_action_needed"]
+    },
     {
       "id": "MIXIN_APPLY_FAILED",
       "priority": 90,
@@ -52,6 +64,23 @@
       "confidenceBasis": "UnsupportedClassVersionError",
       "recommendedTests": ["check_java_version"],
       "suggestedActions": ["set_java_runtime"]
+    },
+    {
+      "id": "JVM_INVALID_ARGS",
+      "priority": 82,
+      "phase": "startup",
+      "match": [
+        "Unrecognized VM option",
+        "Could not create the Java Virtual Machine",
+        "Invalid maximum heap size",
+        "Could not reserve enough space for"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.78,
+      "confidenceBasis": "JVM rejected its command line options at startup",
+      "recommendedTests": ["inspect_jvm_args"],
+      "suggestedActions": ["check_jvm_args"]
     },
     {
       "id": "HEAP_OOM",
@@ -106,7 +135,7 @@
       "confidence": 0.68,
       "confidenceBasis": "unable to create native thread",
       "recommendedTests": ["reduce_mod_count_and_retest"],
-      "suggestedActions": ["raise_memory"]
+      "suggestedActions": ["check_system_resources"]
     },
     {
       "id": "MISSING_DEPENDENCY",
@@ -137,13 +166,32 @@
       "suggestedActions": ["disable_duplicate_mod"]
     },
     {
+      "id": "OPENGL_CONTEXT_FAILED",
+      "priority": 75,
+      "phase": "startup",
+      "match": [
+        "GLFW error 65542",
+        "GLFW error 65543",
+        "WGL: The driver does not appear to support OpenGL",
+        "Pixel format not accelerated"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.72,
+      "confidenceBasis": "GLFW/WGL could not create an OpenGL context",
+      "recommendedTests": ["inspect_graphics_driver"],
+      "suggestedActions": ["check_graphics_settings"]
+    },
+    {
       "id": "CORRUPT_MOD_FILE",
       "priority": 74,
       "phase": "mod_initialization",
       "match": [
         "java.util.zip.ZipException",
         "invalid LOC header",
-        "invalid CEN header"
+        "invalid CEN header",
+        "Unexpected end of ZLIB input stream",
+        "java.util.zip.ZipError"
       ],
       "requires": [],
       "suspects": [],
@@ -160,7 +208,8 @@
         "com.google.gson.JsonSyntaxException",
         "JsonParseException",
         "Failed to parse config",
-        "Could not parse config"
+        "Could not parse config",
+        "nightconfig.core.io.ParsingException"
       ],
       "requires": [],
       "suspects": [],
@@ -186,6 +235,39 @@
       "suggestedActions": ["check_graphics_settings"]
     },
     {
+      "id": "MOD_BINARY_INCOMPATIBLE",
+      "priority": 68,
+      "phase": "mod_initialization",
+      "match": [
+        "java.lang.NoSuchMethodError",
+        "java.lang.NoSuchFieldError",
+        "java.lang.IncompatibleClassChangeError",
+        "java.lang.AbstractMethodError"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.64,
+      "confidenceBasis": "Compiled mod code does not match the runtime API it links against",
+      "recommendedTests": ["inspect_mod_declarations", "bisect_mod_pair"],
+      "suggestedActions": ["check_mod_compatibility"]
+    },
+    {
+      "id": "WORLD_LOCK_CONFLICT",
+      "priority": 67,
+      "phase": "world_load",
+      "match": [
+        "SessionLockException",
+        "already locked (possibly by other Minecraft instance?)",
+        "Failed to check session lock"
+      ],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.66,
+      "confidenceBasis": "The save session.lock is held by another process",
+      "recommendedTests": ["inspect_world_lock"],
+      "suggestedActions": ["close_other_instance"]
+    },
+    {
       "id": "WORLD_LOAD_FAILURE",
       "priority": 66,
       "phase": "world_load",
@@ -201,6 +283,18 @@
       "confidenceBasis": "World load exception",
       "recommendedTests": ["verify_world_copy"],
       "suggestedActions": ["restore_world_backup"]
+    },
+    {
+      "id": "DATAPACK_LOAD_FAILED",
+      "priority": 65,
+      "phase": "world_load",
+      "match": ["Errors in currently selected datapacks", "Failed to load datapacks"],
+      "requires": [],
+      "suspects": [],
+      "confidence": 0.62,
+      "confidenceBasis": "Datapack validation stopped the world from loading",
+      "recommendedTests": ["inspect_datapacks"],
+      "suggestedActions": ["check_datapacks"]
     },
     {
       "id": "ENTITY_TICK_CRASH",
@@ -223,7 +317,14 @@
       "id": "MOD_LOADING_FAILED",
       "priority": 50,
       "phase": "mod_initialization",
-      "match": ["Mod loading has failed", "Loading errors encountered", "Failed to create mod"],
+      "match": [
+        "Mod loading error has occurred",
+        "Mod loading failures have occurred",
+        "Failed to complete lifecycle event",
+        "Mod loading has failed",
+        "Loading errors encountered",
+        "Failed to create mod"
+      ],
       "requires": [],
       "suspects": [],
       "confidence": 0.4,
@@ -334,7 +435,8 @@
       "priority": 65,
       "phase": "startup",
       "match": [
-        "无法获取所需的 Java 运行时"
+        "无法获取所需的 Java 运行时",
+        "Could not obtain the required Java runtime"
       ],
       "requires": [],
       "suspects": [],

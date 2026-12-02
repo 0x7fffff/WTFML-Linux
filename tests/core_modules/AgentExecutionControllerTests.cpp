@@ -234,6 +234,11 @@ void runAgentExecutionControllerTests() {
         check(second.data.value(QStringLiteral("hint")).toString().contains(
                   QStringLiteral("workflow.requestBudget")),
               "执行控制器：拒绝时告诉模型怎么申请");
+        // 预算用完不是"要授权"，而是这条路在当前状态下走不通：按终止类归码。
+        check(second.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("unsupported_operation"),
+              "执行控制器：预算用完标 unsupported_operation",
+              second.data.value(QStringLiteral("errorCode")).toString());
 
         const AgentToolResult granted = controller.invoke(
             callFor(QStringLiteral("workflow.requestBudget"),
@@ -308,6 +313,57 @@ void runAgentExecutionControllerTests() {
         check(thirdTry.status == AgentToolResult::Status::Error &&
                   thirdTry.summary.contains(QStringLiteral("不再接受")),
               "执行控制器：自动纠错用完就拒绝继续提交", thirdTry.summary);
+        // 文案要指向真正能走通的那条路：这时计划未批准、阶段也不是 Blocked，
+        // 直接叫模型去 workflow.finish 只会再撞一次完成闸。
+        check(thirdTry.summary.contains(QStringLiteral("workflow.reportBlocked")) &&
+                  !thirdTry.summary.contains(QStringLiteral("workflow.finish")),
+              "执行控制器：纠错用完时提示改用 workflow.reportBlocked", thirdTry.summary);
+        check(thirdTry.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("unsupported_operation"),
+              "执行控制器：计划纠错用尽的码是 unsupported_operation",
+              thirdTry.data.value(QStringLiteral("errorCode")).toString());
+        check(thirdTry.data.contains(QStringLiteral("retryable")) &&
+                  thirdTry.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "执行控制器：拦截结果自带错误码语义（retryable/terminal 一起给出）",
+              QString::fromUtf8(QJsonDocument(thirdTry.data).toJson(QJsonDocument::Compact)));
+    }
+
+    // ---------------------------------------------------------------- 拦截点的标准 errorCode
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.beginIncident();
+
+        const AgentToolResult unknownTool =
+            controller.invoke(callFor(QStringLiteral("no.such.tool"), {}));
+        check(unknownTool.status == AgentToolResult::Status::Error &&
+                  unknownTool.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "执行控制器：未知工具标 unsupported_operation",
+              unknownTool.data.value(QStringLiteral("errorCode")).toString());
+
+        const AgentToolResult badArgs = controller.invoke(callFor(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), 42}}));
+        check(badArgs.status == AgentToolResult::Status::Error &&
+                  badArgs.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments"),
+              "执行控制器：参数校验失败标 invalid_arguments",
+              badArgs.data.value(QStringLiteral("errorCode")).toString());
+
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+        controller.setWorkflow(&workflow);
+        const AgentToolResult notAllowed = controller.invoke(callFor(
+            QStringLiteral("mods.setEnabled"),
+            {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+             {QStringLiteral("enabled"), false}}));
+        check(notAllowed.status == AgentToolResult::Status::Error &&
+                  notAllowed.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("unsupported_operation"),
+              "执行控制器：模式白名单拒绝标 unsupported_operation",
+              notAllowed.data.value(QStringLiteral("errorCode")).toString());
     }
 
     // ---------------------------------------------------------------- 硬错误封口

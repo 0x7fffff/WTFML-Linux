@@ -1713,6 +1713,3 @@ QString PresetManagePage::comboInstanceId(const QComboBox *combo) {
     }
     return combo->currentData().toString();
 }
-
-
-

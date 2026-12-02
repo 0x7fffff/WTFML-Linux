@@ -54,7 +54,8 @@ private:
         QJsonObject data;
     };
 
-    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message) const;
+    AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
+                                const QString &errorCode = QString()) const;
     AgentToolResult handleBegin(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleDiff(const Agent::ToolCall &call, const AgentToolContext &context);
     AgentToolResult handleVerify(const Agent::ToolCall &call, const AgentToolContext &context);

@@ -78,6 +78,8 @@ private:
     void beginModelList(const Agent::ModelRequest &request);
     void sendAttempt(const QString &requestId, ActiveRequest &request);
     void feedReply(const QString &requestId, QNetworkReply *reply);
+    /// 记下响应顶层 JSON 的 `model`：网关可能把请求的模型改写成实际服务的那个。
+    void collectResponseModel(ActiveRequest *active, const QJsonObject &response) const;
     void processStreamJson(const QString &requestId, ActiveRequest *active, const QByteArray &data);
     void processNonStreamBody(const QString &requestId, ActiveRequest *active, const QByteArray &body);
     void finishReply(const QString &requestId, QNetworkReply *reply);

@@ -45,6 +45,8 @@ struct AgentFileReadResult {
     QString identityToken;
     qint64 size = 0;
     Agent::Error error;
+    /// 标准错误码（`AgentToolError` 的键）：失败分类用，避免一律落回 `unknown`。
+    QString errorCode;
 };
 
 struct AgentWritePlan {
@@ -59,6 +61,8 @@ struct AgentWritePlan {
     qint64 oldSize = 0;
     bool creatingNew = false;
     Agent::Error error;
+    /// 标准错误码（`AgentToolError` 的键）。
+    QString errorCode;
 };
 
 struct AgentWriteResult {
@@ -71,6 +75,8 @@ struct AgentWriteResult {
     qint64 bytesBefore = 0;
     qint64 bytesAfter = 0;
     Agent::Error error;
+    /// 标准错误码（`AgentToolError` 的键）。
+    QString errorCode;
 };
 
 class AgentFileTools {
@@ -79,10 +85,11 @@ public:
     explicit AgentFileTools(bool backupBeforeWrite = false) : m_backupBeforeWrite(backupBeforeWrite) {}
 
     AgentDirMetadata list(const QString &root, const QString &relativePath,
-                          QString *problem = nullptr) const;
+                          QString *problem = nullptr, QString *errorCode = nullptr) const;
     QList<AgentFileNameEntry> listNames(const QString &root, const QString &relativePath,
                                         int limit, bool *truncated,
-                                        QString *problem = nullptr) const;
+                                        QString *problem = nullptr,
+                                        QString *errorCode = nullptr) const;
 
     AgentFileReadResult read(const QString &root, const QString &relativePath, int maxBytes) const;
 

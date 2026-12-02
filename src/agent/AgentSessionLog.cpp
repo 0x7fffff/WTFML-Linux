@@ -96,7 +96,11 @@ void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &rec
     // 模型 ID 可由用户手填。形似地址的值可能含有凭据，直接忽略。
     const QString model = record.model.contains(QLatin1String("://"))
                               ? QString() : AgentRedaction::redact(record.model).text.left(256);
-    const QJsonObject data{
+    // 服务端回报的实际模型走同一套清洗：它是外部字符串，也可能带地址/凭据。
+    const QString responseModel = record.responseModel.contains(QLatin1String("://"))
+                                      ? QString()
+                                      : AgentRedaction::redact(record.responseModel).text.left(256);
+    QJsonObject data{
         {QStringLiteral("schema"), 1},
         {QStringLiteral("requestId"), record.requestId},
         {QStringLiteral("model"), model},
@@ -111,6 +115,8 @@ void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &rec
         {QStringLiteral("completionTokens"), record.usage.completionTokens},
         {QStringLiteral("durationMs"), record.durationMs},
     };
+    // 可选字段：只有拿到了才写，旧读取方按未知处理。schema 仍是 1。
+    if (!responseModel.isEmpty()) data.insert(QStringLiteral("responseModel"), responseModel);
     appendLine(pathFor(sessionId), QStringLiteral("request-usage"),
                QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
 }

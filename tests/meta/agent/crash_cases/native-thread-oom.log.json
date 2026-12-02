@@ -3,7 +3,7 @@
   "title": "本地线程创建失败",
   "rootCause": "NATIVE_THREAD_OOM",
   "phase": "runtime",
-  "expectedAction": "raise_memory",
+  "expectedAction": "check_system_resources",
   "mods": [],
   "instance": {
     "loaderVersion": "47.4.20",
@@ -11,5 +11,10 @@
     "loader": "forge",
     "minecraft": "1.20.1"
   },
-  "report": "native-thread-oom.log.txt"
+  "report": "native-thread-oom.log.txt",
+  "expectedOutcome": "blocked",
+  "filesBefore": {},
+  "filesAfter": {},
+  "settingsBefore": {},
+  "settingsAfter": {}
 }

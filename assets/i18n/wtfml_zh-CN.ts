@@ -1179,7 +1179,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划已经连续 %1 次没通过本地校验，不再接受重新提交。请用 workflow.finish 说明缺什么，或先用只读工具补齐信息。</source>
+            <source>当前模式（%1）不允许调用 %2。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1311,6 +1315,10 @@
         </message>
         <message>
             <source>写入修复工作区，不另行备份。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>artifact 读取范围无效。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1675,7 +1683,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>没有这份日志，或实例还没有日志文件。</source>
+            <source>实例还没有可读的日志文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有这份日志。source 只收日志来源键，可用的有：%1。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5074,7 +5086,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>最终路径与预期不一致，可能经 junction 或符号链接指向别处：%1</source>
+            <source>最终路径与预期不一致，可能经 junction 或符号链接指向别处。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5090,7 +5102,19 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法打开路径（错误码 %1）：%2</source>
+            <source>路径不存在：实例目录里没有这个文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>路径不存在：上级目录也不存在。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有权限打开这个路径，或它正被其他程序占用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法打开路径（系统错误码 %1）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5234,15 +5258,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>修复计划尚未通过审批。</source>
+            <source>修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划仍有 %1 步未执行。</source>
+            <source>计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未执行验证步，不能标记完成。</source>
+            <source>未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

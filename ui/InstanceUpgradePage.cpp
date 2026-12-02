@@ -475,10 +475,3 @@ void InstanceUpgradePage::rebuildSummary() {
                        : UpgradePageState::blockerText(blocker));
     m_preview->setEnabled(blocker == UpgradePageState::Blocker::None);
 }
-
-
-
-
-
-
-

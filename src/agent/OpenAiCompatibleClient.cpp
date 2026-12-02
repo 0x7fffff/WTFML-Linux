@@ -138,8 +138,16 @@ Agent::RequestUsage describePayload(const QJsonObject &payload, const QString &r
         model.replace(apiKey, marker);
         if (model.contains(apiKey)) model.clear();
     }
-    return {requestId, model, purpose, hashArray(systemMessages), hashArray(schemas),
-            hashArray(toolNames), messages.size(), {}, -1};
+    Agent::RequestUsage record;
+    record.requestId = requestId;
+    record.model = model;
+    record.purpose = purpose;
+    record.systemPromptHash = hashArray(systemMessages);
+    record.toolsSchemaHash = hashArray(schemas);
+    record.toolsOrderHash = hashArray(toolNames);
+    record.messageCount = messages.size();
+    record.durationMs = -1;
+    return record;
 }
 
 enum class StreamUsageRejection { None, Endpoint, Model };
@@ -310,6 +318,9 @@ void OpenAiCompatibleClient::begin(const Agent::ModelRequest &request, bool conn
     if (!authName.isEmpty() && !authValue.isEmpty()) {
         networkRequest.setRawHeader(authName, authValue);
     }
+    // 自带 User-Agent：有的服务方前置 Cloudflare 按 UA 拦空值/Qt 默认值，不能指望默认行为。
+    // 与 `QtAgentWebTransport` 的网页抓取用同一个标识。
+    networkRequest.setRawHeader("User-Agent", "WTFML-Agent/1");
 
     const auto state = std::make_shared<ActiveRequest>();
     state->isConnectionTest = connectionTest;
@@ -394,6 +405,8 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
                                QNetworkRequest::ManualRedirectPolicy);
     networkRequest.setTransferTimeout(clampTimeout(request.timeoutSec) * 1000);
     networkRequest.setRawHeader("Accept", "application/json");
+    // 拉模型列表/连接测试同样带 UA：这两条也常被 Cloudflare 按 UA 拦掉。
+    networkRequest.setRawHeader("User-Agent", "WTFML-Agent/1");
     const QByteArray authName = AgentProviderAdapters::authHeaderName(validationProfile);
     const QByteArray authValue =
         AgentProviderAdapters::authHeaderValue(validationProfile, request.apiKey);
@@ -473,6 +486,15 @@ void OpenAiCompatibleClient::feedReply(const QString &requestId, QNetworkReply *
     }
 }
 
+void OpenAiCompatibleClient::collectResponseModel(ActiveRequest *active,
+                                                  const QJsonObject &response) const {
+    if (active == nullptr) return;
+    const QString model = response.value(QStringLiteral("model")).toString().trimmed();
+    // 只在有值且没变过时写：流式响应会在每条 data 里重复同一个 model，
+    // 不同厂商偶尔在末尾的用量块里省略它，空值不能把已经拿到的那个抹掉。
+    if (!model.isEmpty()) active->record.responseModel = model.left(256);
+}
+
 void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveRequest *request,
                                                const QByteArray &data) {
     if (data.trimmed().isEmpty()) return;
@@ -487,6 +509,7 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
     }
     const QJsonObject object = document.object();
     collectReportedUsage(request->reportedUsage, object);
+    collectResponseModel(request, object);
     if (object.contains(QStringLiteral("error"))) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
@@ -546,6 +569,7 @@ void OpenAiCompatibleClient::processNonStreamBody(const QString &requestId, Acti
     }
     const QJsonObject object = document.object();
     collectReportedUsage(request->reportedUsage, object);
+    collectResponseModel(request, object);
     if (object.contains(QStringLiteral("error"))) {
         Agent::Error error;
         error.kind = Agent::ErrorKind::Protocol;
