@@ -46,6 +46,7 @@
 
 class MainWindow;
 class ServerSettingsPage;
+class ServerVersionPicker;
 namespace ServerModel { struct Properties; }
 
 class ServerSettingsPageController final : public QObject {
@@ -119,6 +120,7 @@ private:
     MainWindow &m_owner;
     /// 这一页（懒建一次、之后复用，和控制台那一页同一路数）。
     ServerSettingsPage *m_page = nullptr;
+    ServerVersionPicker *m_upgradePicker = nullptr;
     /// 这一页**现在说的是哪一个**服务端（见文件头：认它，不问列表选中谁）。
     QString m_serverId;
     QString m_worldEditorDir;

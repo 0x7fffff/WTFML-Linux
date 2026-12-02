@@ -770,21 +770,40 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
         layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
-        auto addInput = [&](const QString &title) {
-            auto *edit = new QLineEdit;
-            edit->setAccessibleName(title);
-            layout->addWidget(new QLabel(title));
-            layout->addWidget(edit);
-            return edit;
+        auto addInput = [&](const QString &title, const QString &name) {
+            auto *row = new QWidget;
+            auto *rowLayout = new QVBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            auto *combo = new QComboBox(row);
+            combo->setObjectName(name);
+            combo->setAccessibleName(title);
+            combo->setEditable(true);
+            combo->setInsertPolicy(QComboBox::NoInsert);
+            combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            rowLayout->addWidget(new QLabel(title));
+            rowLayout->addWidget(combo);
+            layout->addWidget(row);
+            return combo;
         };
-        m_upgradeVersion = addInput(tr("目标游戏版本"));
-        m_upgradeLoader = addInput(tr("目标加载器版本"));
-        m_upgradeInstaller = addInput(tr("目标安装器版本"));
-        m_upgradeBuild = addInput(tr("目标构建号（可留空）"));
+        m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"));
+        m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
+        m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
+        m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
+        auto *statusRow = new QHBoxLayout;
+        m_upgradeChoiceStatus = makeNoteLabel(nullptr, QString());
+        statusRow->addWidget(m_upgradeChoiceStatus, 1);
+        auto *retry = new QPushButton(tr("刷新版本列表"));
+        retry->setAutoDefault(false);
+        statusRow->addWidget(retry);
+        layout->addLayout(statusRow);
+        connect(retry, &QPushButton::clicked, this, &ServerSettingsPage::upgradeChoicesRetryRequested);
         m_upgrade = new QPushButton(tr("创建升级副本"));
         layout->addWidget(m_upgrade, 0, Qt::AlignLeft);
         connect(m_upgrade, &QPushButton::clicked, this, &ServerSettingsPage::upgradeRequested);
-        connect(m_upgradeVersion, &QLineEdit::textChanged, this, &ServerSettingsPage::refreshSectionActions);
+        connect(m_upgradeVersion, &QComboBox::currentTextChanged, this, [this] {
+            refreshSectionActions();
+            emit upgradeVersionEdited();
+        });
         layout->addStretch();
     }
 
@@ -952,18 +971,65 @@ void ServerSettingsPage::setLogText(const QString &text) {
     m_log->moveCursor(QTextCursor::End);
 }
 
-QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->text().trimmed(); }
-QString ServerSettingsPage::upgradeLoader() const { return m_upgradeLoader->text().trimmed(); }
-QString ServerSettingsPage::upgradeInstaller() const { return m_upgradeInstaller->text().trimmed(); }
-QString ServerSettingsPage::upgradeBuild() const { return m_upgradeBuild->text().trimmed(); }
+QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->currentText().trimmed(); }
+QString ServerSettingsPage::upgradeLoader() const {
+    if (m_upgradeLoader->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeLoader->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+QString ServerSettingsPage::upgradeInstaller() const {
+    return m_upgradeInstaller->parentWidget()->isHidden() ? QString() : m_upgradeInstaller->currentText().trimmed();
+}
+QString ServerSettingsPage::upgradeBuild() const {
+    if (m_upgradeBuild->parentWidget()->isHidden()) return {};
+    const QString value = m_upgradeBuild->currentText().trimmed();
+    return value == tr("自动选择") ? QString() : value;
+}
+
+void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bool build) {
+    m_upgradeLoader->parentWidget()->setVisible(loader);
+    m_upgradeInstaller->parentWidget()->setVisible(installer);
+    m_upgradeBuild->parentWidget()->setVisible(build);
+}
+
+void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
+                                            bool automatic, bool selectFirst, bool keepValue) {
+    QComboBox *combo = m_upgradeVersion;
+    switch (field) {
+    case UpgradeField::Game: break;
+    case UpgradeField::Loader: combo = m_upgradeLoader; break;
+    case UpgradeField::Installer: combo = m_upgradeInstaller; break;
+    case UpgradeField::Build: combo = m_upgradeBuild; break;
+    }
+    const QString current = keepValue ? combo->currentText() : QString();
+    const QSignalBlocker blocked(combo);
+    combo->clear();
+    if (automatic) combo->addItem(tr("自动选择"));
+    combo->addItems(values);
+    if (!current.isEmpty()) {
+        combo->setCurrentIndex(combo->findText(current));
+        combo->setEditText(current);
+    } else if (!automatic && !selectFirst) {
+        combo->setCurrentIndex(-1);
+        combo->clearEditText();
+    }
+    refreshSectionActions();
+}
+
+void ServerSettingsPage::setUpgradeChoiceStatus(const QString &status) {
+    m_upgradeChoiceStatus->setText(status);
+}
 
 void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
-                                         const QString &installer, const QString &build, bool available) {
-    m_upgradeVersion->clear();
-    m_upgradeVersion->setPlaceholderText(version);
-    m_upgradeLoader->setText(loader);
-    m_upgradeInstaller->setText(installer);
-    m_upgradeBuild->setText(build);
+                                          const QString &installer, const QString &build, bool available) {
+    const QSignalBlocker blocked(m_upgradeVersion);
+    for (auto *combo : {m_upgradeVersion, m_upgradeLoader, m_upgradeInstaller, m_upgradeBuild}) {
+        combo->clear();
+    }
+    m_upgradeVersion->lineEdit()->setPlaceholderText(version);
+    m_upgradeLoader->setEditText(loader);
+    m_upgradeInstaller->setEditText(installer);
+    m_upgradeBuild->setEditText(build);
     m_upgradeAvailable = available;
     refreshSectionActions();
 }

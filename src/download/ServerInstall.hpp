@@ -315,6 +315,11 @@ inline QString purpurVersionsUrl() {
     return QStringLiteral("https://api.purpurmc.org/v2/purpur");
 }
 
+/// Purpur 某个游戏版本的全部构建号。
+inline QString purpurBuildsUrl(const QString &gameVersion) {
+    return purpurVersionsUrl() + QLatin1Char('/') + gameVersion;
+}
+
 /// Purpur 某个版本的**最新一条**构建。
 inline QString purpurLatestUrl(const QString &gameVersion) {
     return QStringLiteral("https://api.purpurmc.org/v2/purpur/%1/latest").arg(gameVersion);
@@ -497,6 +502,21 @@ inline QStringList purpurVersionsFromJson(const QJsonObject &project) {
     }
     sortLoaderVersionsNewestFirst(entries);
     return loaderVersionStrings(entries);
+}
+
+/// Purpur 的版本详情列出该版本的构建号，按数字从新到旧显示。
+inline QStringList purpurBuildChoices(const QJsonObject &version) {
+    QList<int> builds;
+    const auto values = version.value(QStringLiteral("builds")).toObject().value(QStringLiteral("all")).toArray();
+    for (const auto &value : values) {
+        const int build = value.isString() ? value.toString().toInt() : value.toInt();
+        if (build > 0) builds.append(build);
+    }
+    std::sort(builds.begin(), builds.end(), std::greater<int>());
+    builds.erase(std::unique(builds.begin(), builds.end()), builds.end());
+    QStringList choices;
+    for (const int build : builds) choices.append(QString::number(build));
+    return choices;
 }
 
 /// Purpur 的 `/<版本>/latest` 回复 -> 构建号；**空 = 这条构建是坏的、不能下**。

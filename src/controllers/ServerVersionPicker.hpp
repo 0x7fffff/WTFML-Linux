@@ -1,6 +1,8 @@
 #pragma once
 // 服务端表单的异步版本选择接线；页面只接收列表，不负责联网。
 #include "NewServerPage.hpp"
+#include "ServerSettingsPage.hpp"
+#include <QRegularExpression>
 #include "net/ControlGet.hpp"
 #include "manage/VersionManager.hpp"
 #include "download/ServerInstall.hpp"
@@ -12,6 +14,8 @@
 #include <QNetworkRequest>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QMap>
+#include <utility>
 #include <QPointer>
 #include <QTimer>
 
@@ -39,15 +43,53 @@ public:
                 pushFabricApi();
             });
         }
-        connect(versions, &VersionManager::loaderVersionsFetched, this,
-                [this](const QString &game, VersionManager::LoaderKind kind, bool ok,
-                       const LoaderMeta::LoaderVersionList &list, const QString &) {
-            if (game != m_page->gameVersion() || kind != loaderKind(m_page->flavorToken()) ||
-                !needsLoader(m_page->flavorToken())) return;
-            m_page->setVersionChoices(false, ok ? ordered(list) : QStringList(),
-                                     ok ? tr("暂无可用版本") : tr("获取失败，请刷新重试"));
-        });
+        connectLoaderVersions();
         schedule();
+    }
+
+    ServerVersionPicker(ServerSettingsPage *page, VersionManager *versions)
+        : QObject(page), m_upgradePage(page), m_versions(versions),
+          m_network(new QNetworkAccessManager(this)) {
+        m_editDebounce.setSingleShot(true);
+        m_editDebounce.setInterval(250);
+        connect(&m_editDebounce, &QTimer::timeout, this, [this] { refresh(); });
+        connect(page, &ServerSettingsPage::upgradeVersionEdited, this, [this] {
+            const QString version = game();
+            if (version != m_previousGame) {
+                m_upgradePage->setUpgradeChoices(Field::Loader, {}, m_upgradeFlavor == "quilt", false, false);
+                m_upgradePage->setUpgradeChoices(Field::Build, {}, true, false, false);
+                m_previousGame = version;
+            }
+            m_editDebounce.start();
+        });
+        connect(page, &ServerSettingsPage::sectionChanged, this, [this](int section) {
+            if (section == int(ServerSettingsPage::Section::Upgrade)) schedule();
+        });
+        connect(page, &ServerSettingsPage::upgradeChoicesRetryRequested, this, [this] {
+            m_cache.remove(m_upgradeFlavor);
+            m_key.clear();
+            m_gameCatalogRequested = false;
+            delete m_gameRequest.data();
+            schedule();
+        });
+        connect(versions, &VersionManager::versionsFetched, this, [this](const QStringList &) {
+            if (!m_upgradeFlavor.isEmpty() && !hasBuilds()) pushGameChoices(m_versions->availableVersions());
+        });
+        connectLoaderVersions();
+    }
+
+    void resetUpgrade(const QString &token, const QString &sourceGame) {
+        m_editDebounce.stop();
+        m_upgradeFlavor = token;
+        m_previousGame = sourceGame;
+        m_key.clear();
+        m_gameCatalogRequested = false;
+        delete m_request.data();
+        delete m_gameRequest.data();
+        delete m_buildRequest.data();
+        m_status.clear();
+        m_upgradePage->setUpgradeChoiceStatus({});
+        m_upgradePage->setUpgradeFieldsVisible(needsLoader(token), needsInstaller(token), hasBuilds());
     }
 
     FabricApiState fabricApiState() const { return m_apiState; }
@@ -70,6 +112,119 @@ public:
         pushFabricApi();
     }
 private:
+    using Field = ServerSettingsPage::UpgradeField;
+
+    QString flavor() const { return m_page ? m_page->flavorToken() : m_upgradeFlavor; }
+    QString game() const { return m_page ? m_page->gameVersion() : m_upgradePage->upgradeVersion(); }
+
+    void connectLoaderVersions() {
+        connect(m_versions, &VersionManager::loaderVersionsFetched, this,
+                [this](const QString &version, VersionManager::LoaderKind kind, bool ok,
+                       const LoaderMeta::LoaderVersionList &list, const QString &) {
+            const QString token = flavor();
+            if (version != game() || kind != loaderKind(token) || !needsLoader(token)) return;
+            setChoices(false, ok ? ordered(list) : QStringList(),
+                       ok ? tr("暂无可用版本") : tr("获取失败，请刷新重试"));
+        });
+    }
+
+    void setStatus(Field field, const QString &text) {
+        m_status.insert(field, text);
+        QStringList messages;
+        for (const auto &value : std::as_const(m_status)) {
+            if (!value.isEmpty() && !messages.contains(value)) messages.append(value);
+        }
+        m_upgradePage->setUpgradeChoiceStatus(messages.join(QLatin1String(" · ")));
+    }
+
+    void setChoices(bool installer, const QStringList &list, const QString &status = {}) {
+        if (m_page) {
+            m_page->setVersionChoices(installer, list, status);
+            return;
+        }
+        const auto field = installer ? Field::Installer : Field::Loader;
+        const bool automatic = !installer && m_upgradeFlavor == QLatin1String("quilt");
+        m_upgradePage->setUpgradeChoices(field, list, automatic, !automatic);
+        setStatus(field, list.isEmpty() ? status : QString());
+    }
+
+    void setLoading(bool installer) {
+        if (m_page) {
+            m_page->setVersionsLoading(installer);
+        } else {
+            setStatus(installer ? Field::Installer : Field::Loader, MainWindowUI::loaderVersionFetchingText());
+        }
+    }
+
+    bool hasBuilds() const { return m_upgradeFlavor == "paper" || m_upgradeFlavor == "purpur"; }
+    void pushGameChoices(const QStringList &list) {
+        m_upgradePage->setUpgradeChoices(Field::Game, list);
+        setStatus(Field::Game, list.isEmpty() ? MainWindowUI::loaderVersionUnavailableText() : QString());
+    }
+
+    using MetadataReady = std::function<void(const QByteArray &)>;
+    RequestBudget::ControlGet *requestMetadata(const QString &url, MetadataReady ready) {
+        QNetworkRequest request{QUrl(url)};
+        request.setTransferTimeout(15000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("WTFML (https://github.com/wtfml/WTFML)"));
+        return RequestBudget::ControlGet::start(this, m_network, request, 15000,
+            [ready = std::move(ready)](QNetworkReply *reply, const QString &) {
+                const QByteArray body = reply && reply->error() == QNetworkReply::NoError && reply->isOpen()
+                                            ? reply->readAll() : QByteArray();
+                if (reply) reply->deleteLater();
+                ready(body);
+            });
+    }
+
+    void requestGameChoices() {
+        if (m_gameCatalogRequested) return;
+        m_gameCatalogRequested = true;
+        if (!hasBuilds()) {
+            const auto versions = m_versions->availableVersions();
+            if (!versions.isEmpty()) {
+                pushGameChoices(versions);
+            } else {
+                setStatus(Field::Game, MainWindowUI::loaderVersionFetchingText());
+                m_versions->fetchAvailableVersions();
+            }
+            return;
+        }
+        setStatus(Field::Game, MainWindowUI::loaderVersionFetchingText());
+        const QString token = m_upgradeFlavor;
+        m_gameRequest = requestMetadata(token == "paper" ? ServerInstall::paperProjectUrl() : ServerInstall::purpurVersionsUrl(),
+            [this, token](const QByteArray &body) {
+                m_gameRequest = nullptr;
+                const auto project = QJsonDocument::fromJson(body).object();
+                const QStringList choices = token == "paper" ? ServerInstall::paperVersionsFromJson(project)
+                                                             : ServerInstall::purpurVersionsFromJson(project);
+                pushGameChoices(choices);
+                if (choices.isEmpty()) setStatus(Field::Game, MainWindowUI::loaderVersionFailedText());
+            });
+    }
+
+    void requestBuildChoices(const QString &version) {
+        const QString token = m_upgradeFlavor;
+        setStatus(Field::Build, MainWindowUI::loaderVersionFetchingText());
+        m_buildRequest = requestMetadata(token == "paper" ? ServerInstall::paperBuildsUrl(version)
+                                                            : ServerInstall::purpurBuildsUrl(version),
+            [this, token, version](const QByteArray &body) {
+                m_buildRequest = nullptr;
+                if (game() != version) return;
+                const QJsonDocument doc = QJsonDocument::fromJson(body);
+                QStringList builds;
+                if (token == "paper") {
+                    for (const auto &build : ServerInstall::paperBuildsFromJson(doc.array())) {
+                        if (build.number > 0) builds.append(QString::number(build.number));
+                    }
+                } else {
+                    builds = ServerInstall::purpurBuildChoices(doc.object());
+                }
+                m_upgradePage->setUpgradeChoices(Field::Build, builds, true);
+                setStatus(Field::Build, builds.isEmpty() ? MainWindowUI::loaderVersionUnavailableText() : QString());
+            });
+    }
+
     void pushFabricApi() {
         QStringList labels;
         for (const ResourceCatalog::VersionEntry &entry : m_apiVersions) {
@@ -102,9 +257,13 @@ private:
     static VersionManager::LoaderKind loaderKind(const QString &token) {
         if (token == "forge") return VersionManager::LoaderKind::Forge;
         if (token == "neoforge") return VersionManager::LoaderKind::NeoForge;
+        if (token == "quilt") return VersionManager::LoaderKind::Quilt;
         return VersionManager::LoaderKind::Fabric;
     }
-    static bool needsLoader(const QString &token) { return token == "fabric" || token == "forge" || token == "neoforge"; }
+    static bool needsLoader(const QString &token) {
+        return token == "fabric" || token == "forge" || token == "neoforge" || token == "quilt";
+    }
+    static bool needsInstaller(const QString &token) { return token == "fabric" || token == "quilt"; }
     static QStringList ordered(const LoaderMeta::LoaderVersionList &list) {
         QStringList result;
         for (bool stable : {true, false}) for (const auto &item : list)
@@ -117,43 +276,54 @@ private:
         QTimer::singleShot(0, this, [this] { m_scheduled = false; refresh(); });
     }
     void refresh() {
-        const QString token = m_page->flavorToken(), game = m_page->gameVersion();
-        const QString key = token + "/" + game;
+        const QString token = flavor(), version = game();
+        if (m_upgradePage) {
+            if (token.isEmpty() || m_upgradePage->section() != ServerSettingsPage::Section::Upgrade) return;
+            requestGameChoices();
+        }
+        const QString key = token + "/" + version;
         if (key == m_key) return;
         m_key = key;
         delete m_request.data();
-        m_request = nullptr;
-        if (token == "fabric") requestFabricApi(game);
-        if (needsLoader(token)) {
-            m_page->setVersionsLoading(false);
-            m_versions->requestLoaderVersions(game, loaderKind(token));
+        delete m_buildRequest.data();
+
+        static const QRegularExpression safeVersion(QStringLiteral("\\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\\z"));
+        const bool lookupGame = !m_upgradePage || safeVersion.match(version).hasMatch();
+        if (m_upgradePage) {
+            setStatus(Field::Loader, {});
+            setStatus(Field::Build, {});
+            if (hasBuilds() && lookupGame) requestBuildChoices(version);
         }
-        if (token != "fabric" && token != "quilt") return;
-        if (m_cache.contains(token)) { m_page->setVersionChoices(true, m_cache.value(token)); return; }
-        m_page->setVersionsLoading(true);
-        QNetworkRequest request(QUrl(token == "fabric" ? ServerInstall::fabricInstallerListUrl()
-                                                        : ServerInstall::quiltInstallerMetadataUrl()));
-        request.setTransferTimeout(15000);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-        m_request = RequestBudget::ControlGet::start(this, m_network, request, 15000,
-            [this, token, key](QNetworkReply *reply, const QString &queueError) {
-            if (key != m_key) return;
-            m_request = nullptr;
-            if (!reply) { m_page->setVersionChoices(true, {}, queueError); return; }
-            const QByteArray body = reply->isOpen() ? reply->readAll() : QByteArray();
-            const bool ok = reply->error() == QNetworkReply::NoError && body.size() <= 2*1024*1024;
-            reply->deleteLater();
-            if (key != m_key) return;
-            const QStringList list = !ok ? QStringList() : ordered(token == "fabric"
-                ? ServerInstall::listFabricInstallerVersions(QJsonDocument::fromJson(body).array())
-                : ServerInstall::listQuiltInstallerVersions(body));
-            if (!list.isEmpty()) m_cache.insert(token, list);
-            m_page->setVersionChoices(true, list, list.isEmpty() ? tr("获取失败或无可用版本，请刷新重试") : QString());
-        });
+        if (m_page && token == "fabric") requestFabricApi(version);
+        if (needsLoader(token) && lookupGame && (m_upgradePage || token != "quilt")) {
+            setLoading(false);
+            m_versions->requestLoaderVersions(version, loaderKind(token));
+        }
+        if (!needsInstaller(token)) return;
+        if (m_cache.contains(token)) { setChoices(true, m_cache.value(token)); return; }
+        setLoading(true);
+        m_request = requestMetadata(token == "fabric" ? ServerInstall::fabricInstallerListUrl()
+                                                        : ServerInstall::quiltInstallerMetadataUrl(),
+            [this, token](const QByteArray &body) {
+                m_request = nullptr;
+                const QStringList list = ordered(token == "fabric"
+                    ? ServerInstall::listFabricInstallerVersions(QJsonDocument::fromJson(body).array())
+                    : ServerInstall::listQuiltInstallerVersions(body));
+                if (!list.isEmpty()) m_cache.insert(token, list);
+                setChoices(true, list, tr("获取失败或无可用版本，请刷新重试"));
+            });
     }
-    NewServerPage *m_page;
+    NewServerPage *m_page = nullptr;
+    ServerSettingsPage *m_upgradePage = nullptr;
     VersionManager *m_versions;
-    ResourceStore *m_store;
+    ResourceStore *m_store = nullptr;
+    QString m_upgradeFlavor;
+    QString m_previousGame;
+    QPointer<RequestBudget::ControlGet> m_gameRequest;
+    QPointer<RequestBudget::ControlGet> m_buildRequest;
+    QMap<Field, QString> m_status;
+    QTimer m_editDebounce;
+    bool m_gameCatalogRequested = false;
     FabricApiState m_apiState = FabricApiState::Empty;
     QList<ResourceCatalog::VersionEntry> m_apiVersions;
     /// 那一行现在这份列表是哪个游戏版本的（空 = 还没问过）。
