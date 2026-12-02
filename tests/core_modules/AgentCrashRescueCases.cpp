@@ -494,7 +494,7 @@ void replayCrashRepair(const QJsonObject &fixture) {
 void runAgentCrashRescueCasesTests() {
     const QDir dir(caseDir());
     const QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
-    check(files.size() >= 20, "崩溃用例库：至少 20 个脱敏现场", QString::number(files.size()));
+    check(files.size() >= 21, "崩溃用例库：至少 21 个脱敏现场", QString::number(files.size()));
 
     const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();
     check(rules.ok() && !rules.rules.isEmpty(), "崩溃用例库：规则集可加载", rules.resourceProblem);
@@ -537,7 +537,7 @@ void runAgentCrashRescueCasesTests() {
               snapshot.json.value(QStringLiteral("suggestedAction")).toString());
         ++checked;
     }
-    check(checked >= 20, "崩溃用例库：全部现场完成回放", QString::number(checked));
+    check(checked >= 21, "崩溃用例库：全部现场完成回放", QString::number(checked));
 
     const QString replayFixture = dir.filePath(QStringLiteral("fabric-dependency-conflict.json"));
     replayCrashRepair(QJsonDocument::fromJson(readText(replayFixture).toUtf8()).object());

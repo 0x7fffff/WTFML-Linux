@@ -11,5 +11,5 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[main/ERROR] [FML/]: Duplicate library net.minecraftforge:forgespi on the classpath\n[main/ERROR] [FML/]: multiple versions of the same library: 7.0.1 and 8.0.0"
+  "log": "Exception in thread \"main\" java.lang.module.ResolutionException: Modules forgespi and forgespi_copy export package net.minecraftforge.forgespi to module examplemod"
 }
