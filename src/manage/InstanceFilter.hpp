@@ -27,6 +27,7 @@
 #include <QStringList>
 
 #include "VersionDisplay.hpp"
+#include "util/SearchText.hpp"
 
 namespace InstanceFilter {
 
@@ -107,22 +108,7 @@ inline bool matches(const Query &query, const Facts &facts) {
     if (query.recentOnly && !facts.recent) {
         return false;
     }
-    // 每一个关键词都得**在某一处**命中（词与词之间是与，词与串之间是或）。
-    // 空表（没输入）时这一步什么都不拦。
-    const QStringList tokens = searchTokens(query.text);
-    for (const QString &token : tokens) {
-        bool hit = false;
-        for (const QString &text : facts.texts) {
-            if (text.contains(token, Qt::CaseInsensitive)) {
-                hit = true;
-                break;
-            }
-        }
-        if (!hit) {
-            return false;
-        }
-    }
-    return true;
+    return SearchText::matchesAll(facts.texts, searchTokens(query.text));
 }
 
 /**

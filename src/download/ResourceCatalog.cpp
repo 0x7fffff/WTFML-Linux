@@ -673,6 +673,35 @@ QString Hit::iconCacheId() const {
     return sourceKey(source) + QLatin1Char('-') + projectId;
 }
 
+QString canonicalSearchText(Kind kind, const QString &query) {
+    // 只替换「整串相等」的已确认别名（issue #255），其余原样返回。中文名是搜词、
+    // 不是界面文案，行尾标 i18n-ignore。
+    if (kind == Kind::Mod) {
+        // 机械动力（Create）：中文名 + 全拼 + 首字母。
+        if (query == QStringLiteral("机械动力")      // i18n-ignore
+            || query.compare(QStringLiteral("jixiedongli"), Qt::CaseInsensitive) == 0
+            || query.compare(QStringLiteral("jxdl"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("create");
+        }
+        // 应用能源 2（Applied Energistics 2）：中文名 + 常见缩写。
+        if (query == QStringLiteral("应用能源2")      // i18n-ignore
+            || query.compare(QStringLiteral("AE2"), Qt::CaseInsensitive) == 0
+            || query.compare(QStringLiteral("yy2"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("applied energistics 2");
+        }
+    } else if (kind == Kind::Modpack) {
+        // 整合包：BMC4（Better MC [FORGE] - BMC4 的社区缩写）→ 精确项目短名
+        // better-mc-forge-bmc4。评审在两站实测过：这个短名在 Modrinth 和 CurseForge
+        // 都能精确命中 Better MC [FORGE] - BMC4，比裸「BMC4」更稳（后者在 CurseForge
+        // 会带进噪声）。
+        if (query.compare(QStringLiteral("BMC4"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("better-mc-forge-bmc4");
+        }
+    }
+    // 其余分类没有别名；按 kind 分表，模组/整合包别名绝不互相漏。
+    return query;
+}
+
 QString searchUrl(Kind kind, const QString &query, int offset, int limit,
                   const QString &gameVersion, const QString &loader, Source source,
                   const QString &category, const QString &apiBase) {

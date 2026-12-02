@@ -561,6 +561,7 @@ int main(int argc, char **argv) {
     runVersionIntegrityTests();
     runBackupTests();
     runInstanceFilterTests();
+    runPinyinSearchTests();
     runUpdatePolicyTests();
     runUpdateRollbackTests();
     runFolderRemovalTests();

@@ -438,6 +438,8 @@ set(HEADER_FILES
     src/util/DownloadDiagnostics.hpp
     # 几个完整句子接成一段：中文直接相接，英文那一个空格在译文里。
     src/util/SentenceJoin.hpp
+    # 本地搜索的拼音兼容：汉字 → 全拼 / 首字母（issue #255），见该文件头。
+    src/util/SearchText.hpp
     # 工具箱那五件：纯逻辑层，各自的"照什么规矩、不做什么"
     # 都写在头文件开头那一段里。
     src/tools/TextFormat.hpp
@@ -818,6 +820,10 @@ set(SOURCE_FILES
     src/util/ServerPing.cpp
     src/util/ErrorReport.cpp
     src/util/DownloadDiagnostics.cpp
+    # 本地搜索的拼音兼容：见 src/util/SearchText.hpp。SearchTextData.cpp 是生成文件
+    # （数据源 Unicode Unihan kMandarin，Unicode License V3），别手改。
+    src/util/SearchText.cpp
+    src/util/SearchTextData.cpp
     src/tools/TextFormat.cpp
     src/tools/CoordConvert.cpp
     src/tools/FileHash.cpp

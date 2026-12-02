@@ -15,6 +15,7 @@
 #include "Popups.hpp"
 #include "Theme.hpp"
 #include "VersionIcons.hpp"
+#include "util/SearchText.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -336,8 +337,7 @@ private:
         else haystack += QStringLiteral(" 模组 modded");  // i18n-ignore
         if (instance.favorite) haystack += QStringLiteral(" 收藏 置顶 favorite starred");  // i18n-ignore
         if (instance.recent) haystack += QStringLiteral(" 最近 上次游玩 recent played");  // i18n-ignore
-        return std::all_of(terms.cbegin(), terms.cend(),
-                           [&haystack](const QString &term) { return haystack.contains(term, Qt::CaseInsensitive); });
+        return SearchText::matchesAll({haystack}, terms);
     }
     void addHead(const QString &text) {
         auto *item = new QListWidgetItem(text, m_list);

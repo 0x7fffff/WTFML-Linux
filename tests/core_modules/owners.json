@@ -36,6 +36,7 @@
   "VersionIntegrityTests.cpp": "instances",
   "BackupTests.cpp": "instances",
   "InstanceFilterTests.cpp": "instances",
+  "PinyinSearchTests.cpp": "instances",
   "UpdatePolicyTests.cpp": "instances",
   "UpdateRollbackTests.cpp": "instances",
   "FolderRemovalTests.cpp": "instances",

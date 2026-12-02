@@ -647,6 +647,15 @@ if(EXISTS ${REPO_ROOT}/src/util/ImageDecode.cpp)
                                 ${REPO_ROOT}/src/util/ImageDecode.hpp)
 endif()
 
+# SearchText 是「本地搜索的拼音兼容」那次改动引入的（实例搜索打拼音/首字母也能命中）。
+# SearchTextData.cpp 是生成文件（数据源 Unicode Unihan kMandarin，Unicode License V3）。
+# 理由同上：别的分支上没有它，存在才加。
+if(EXISTS ${REPO_ROOT}/src/util/SearchText.cpp)
+    list(APPEND PROJECT_SOURCES ${REPO_ROOT}/src/util/SearchText.cpp
+                                ${REPO_ROOT}/src/util/SearchText.hpp
+                                ${REPO_ROOT}/src/util/SearchTextData.cpp)
+endif()
+
 # 任务账本那一套。它**一个 QWidget 都不碰、一个网络都
 # 不开**，所以 verify 这一节能直接 new 一个、喂几条假任务进去，把那几条纯规则钉死：
 # 「终态只落一次」「号从盘上续」「没跑完的读回来算已中断」。
