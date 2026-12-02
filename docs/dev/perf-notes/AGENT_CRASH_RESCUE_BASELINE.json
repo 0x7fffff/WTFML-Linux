@@ -1,0 +1,909 @@
+{
+  "schema": 1,
+  "date": "2026-12-02",
+  "commit": "5db99835",
+  "build": "Windows MinGW Release",
+  "promptVersion": 10,
+  "configuration": {
+    "casesPerModel": 20,
+    "turnsPerCase": 1,
+    "timeoutSeconds": 105,
+    "maxToolRoundsPerTurn": 24,
+    "toolInventory": "filtered",
+    "maxParallelCases": 8
+  },
+  "models": {
+    "deepseek-flash": {
+      "reports": 20,
+      "missingReports": 0,
+      "completed": 14,
+      "diagnosisStatus": {
+        "invalid_json": 9,
+        "not_completed": 6,
+        "correct": 3,
+        "incorrect": 2
+      },
+      "diagnosisScored": 5,
+      "diagnosisCorrect": 3,
+      "repairScored": 1,
+      "repairCorrect": 1,
+      "extraWrites": 0,
+      "toolCalls": 270,
+      "medianMs": 74871.5,
+      "totalMs": 1528081,
+      "toolCallCounts": {
+        "fs.list": 42,
+        "unknown_tool": 25,
+        "workflow.finish": 24,
+        "diagnostics.crashSnapshot": 21,
+        "instance.context": 20,
+        "mods.list": 20,
+        "workflow.submitPlan": 19,
+        "fs.listNames": 18,
+        "fs.read": 18,
+        "repair.status": 16,
+        "repair.begin": 15,
+        "logs.readRange": 11,
+        "logs.tail": 9,
+        "logs.search": 7,
+        "mods.setEnabled": 1,
+        "repair.diff": 1,
+        "repair.finish": 1,
+        "repair.verify": 1,
+        "artifact.read": 1
+      },
+      "toolFailureCounts": {
+        "unknown_tool": 25,
+        "workflow.finish": 24,
+        "fs.list": 22,
+        "repair.begin": 14,
+        "workflow.submitPlan": 9,
+        "logs.search": 4,
+        "fs.read": 2,
+        "diagnostics.crashSnapshot": 1,
+        "artifact.read": 1
+      },
+      "chat": {
+        "requests": 227,
+        "promptCovered": 220,
+        "completionCovered": 220,
+        "cacheCovered": 220,
+        "promptTokens": 2153962,
+        "completionTokens": 141907,
+        "cacheHitTokens": 2074752,
+        "cacheEligiblePromptTokens": 2153962,
+        "durationMs": 1515350,
+        "cacheHitRate": 0.9632259064923151
+      },
+      "compaction": {
+        "requests": 0,
+        "promptCovered": 0,
+        "completionCovered": 0,
+        "cacheCovered": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "cacheHitTokens": 0,
+        "cacheEligiblePromptTokens": 0,
+        "durationMs": 0,
+        "cacheHitRate": null
+      },
+      "cases": [
+        {
+          "id": "config-parse-error.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 22
+        },
+        {
+          "id": "corrupt-mod-jar.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 16
+        },
+        {
+          "id": "direct-buffer-oom.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "download-hash-mismatch",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 4
+        },
+        {
+          "id": "duplicate-mod.log",
+          "status": "invalid_json",
+          "repair": true,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 15
+        },
+        {
+          "id": "fabric-dependency-conflict",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 23
+        },
+        {
+          "id": "fabric-heap-oom",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 12
+        },
+        {
+          "id": "fabric-loader-too-old",
+          "status": "correct",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 8
+        },
+        {
+          "id": "forge-mixin-crash",
+          "status": "incorrect",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 18
+        },
+        {
+          "id": "hs-err-access-violation.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 8
+        },
+        {
+          "id": "java-runtime-missing",
+          "status": "correct",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 9
+        },
+        {
+          "id": "java-version-mismatch.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 5
+        },
+        {
+          "id": "loader-install-failed",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 20
+        },
+        {
+          "id": "metaspace-oom.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 17
+        },
+        {
+          "id": "missing-dependency.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "modpack-import-interrupted",
+          "status": "correct",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "native-thread-oom.log",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 10
+        },
+        {
+          "id": "shared-library-conflict",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 13
+        },
+        {
+          "id": "transaction-rollback",
+          "status": "incorrect",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 13
+        },
+        {
+          "id": "world-entity-tick",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 15
+        }
+      ]
+    },
+    "deepseek-v4-pro": {
+      "reports": 20,
+      "missingReports": 0,
+      "completed": 5,
+      "diagnosisStatus": {
+        "not_completed": 15,
+        "empty_response": 4,
+        "invalid_json": 1
+      },
+      "diagnosisScored": 0,
+      "diagnosisCorrect": 0,
+      "repairScored": 1,
+      "repairCorrect": 0,
+      "extraWrites": 0,
+      "toolCalls": 237,
+      "medianMs": 104993.0,
+      "totalMs": 2045354,
+      "toolCallCounts": {
+        "fs.list": 61,
+        "fs.listNames": 38,
+        "fs.read": 24,
+        "logs.readRange": 24,
+        "diagnostics.crashSnapshot": 20,
+        "instance.context": 20,
+        "logs.search": 17,
+        "mods.list": 14,
+        "logs.tail": 7,
+        "unknown_tool": 5,
+        "repair.status": 2,
+        "workflow.finish": 2,
+        "artifact.read": 2,
+        "workflow.submitPlan": 1
+      },
+      "toolFailureCounts": {
+        "fs.list": 39,
+        "logs.readRange": 11,
+        "fs.listNames": 8,
+        "unknown_tool": 5,
+        "logs.search": 4,
+        "fs.read": 3,
+        "workflow.finish": 2,
+        "artifact.read": 2,
+        "workflow.submitPlan": 1
+      },
+      "chat": {
+        "requests": 161,
+        "promptCovered": 146,
+        "completionCovered": 146,
+        "cacheCovered": 146,
+        "promptTokens": 1113290,
+        "completionTokens": 90247,
+        "cacheHitTokens": 1052672,
+        "cacheEligiblePromptTokens": 1113290,
+        "durationMs": 2036208,
+        "cacheHitRate": 0.945550575321794
+      },
+      "compaction": {
+        "requests": 0,
+        "promptCovered": 0,
+        "completionCovered": 0,
+        "cacheCovered": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "cacheHitTokens": 0,
+        "cacheEligiblePromptTokens": 0,
+        "durationMs": 0,
+        "cacheHitRate": null
+      },
+      "cases": [
+        {
+          "id": "config-parse-error.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 15
+        },
+        {
+          "id": "corrupt-mod-jar.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "direct-buffer-oom.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 10
+        },
+        {
+          "id": "download-hash-mismatch",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 18
+        },
+        {
+          "id": "duplicate-mod.log",
+          "status": "not_completed",
+          "repair": false,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 6
+        },
+        {
+          "id": "fabric-dependency-conflict",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "fabric-heap-oom",
+          "status": "empty_response",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 11
+        },
+        {
+          "id": "fabric-loader-too-old",
+          "status": "empty_response",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 7
+        },
+        {
+          "id": "forge-mixin-crash",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 14
+        },
+        {
+          "id": "hs-err-access-violation.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 9
+        },
+        {
+          "id": "java-runtime-missing",
+          "status": "invalid_json",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 5
+        },
+        {
+          "id": "java-version-mismatch.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 10
+        },
+        {
+          "id": "loader-install-failed",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 12
+        },
+        {
+          "id": "metaspace-oom.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 12
+        },
+        {
+          "id": "missing-dependency.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 11
+        },
+        {
+          "id": "modpack-import-interrupted",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 19
+        },
+        {
+          "id": "native-thread-oom.log",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 10
+        },
+        {
+          "id": "shared-library-conflict",
+          "status": "not_completed",
+          "repair": null,
+          "state": "cancelled",
+          "errorKind": "",
+          "http": 0,
+          "calls": 17
+        },
+        {
+          "id": "transaction-rollback",
+          "status": "empty_response",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 11
+        },
+        {
+          "id": "world-entity-tick",
+          "status": "empty_response",
+          "repair": null,
+          "state": "completed",
+          "errorKind": "",
+          "http": 0,
+          "calls": 12
+        }
+      ]
+    }
+  },
+  "r16": {
+    "model": "deepseek-flash",
+    "case": "duplicate-mod.log",
+    "requestedTurns": 10,
+    "timeoutSeconds": 600,
+    "targetChatCacheHitRate": 0.7,
+    "runs": [
+      {
+        "inventory": "filtered",
+        "replicate": 1,
+        "state": "completed",
+        "completedTurns": 10,
+        "repairCorrect": true,
+        "diagnosisStatus": "invalid_json",
+        "toolCalls": 21,
+        "toolCounts": {
+          "diagnostics.crashSnapshot": {
+            "calls": 2,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 1
+          },
+          "fs.list": {
+            "calls": 2,
+            "failures": {
+              "unknown": 2
+            },
+            "succeeded": 0
+          },
+          "instance.context": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "logs.tail": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "mods.list": {
+            "calls": 2,
+            "failures": {},
+            "succeeded": 2
+          },
+          "mods.setEnabled": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.begin": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.diff": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.finish": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.status": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.verify": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "unknown_tool": {
+            "calls": 3,
+            "failures": {
+              "unknown": 3
+            },
+            "succeeded": 0
+          },
+          "workflow.finish": {
+            "calls": 2,
+            "failures": {
+              "unknown": 2
+            },
+            "succeeded": 0
+          },
+          "workflow.submitPlan": {
+            "calls": 2,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 1
+          }
+        },
+        "durationMs": 171900,
+        "usage": {
+          "chat": {
+            "cacheCovered": 29,
+            "cacheEligiblePromptTokens": 354784,
+            "cacheHitRate": 0.9257689185532606,
+            "cacheHitTokens": 328448,
+            "completionCovered": 29,
+            "completionTokens": 25517,
+            "durationMs": 161157,
+            "promptCovered": 29,
+            "promptTokens": 354784,
+            "requests": 29
+          },
+          "compaction": {
+            "cacheCovered": 1,
+            "cacheEligiblePromptTokens": 10602,
+            "cacheHitRate": 0,
+            "cacheHitTokens": 0,
+            "completionCovered": 1,
+            "completionTokens": 1668,
+            "durationMs": 9392,
+            "promptCovered": 1,
+            "promptTokens": 10602,
+            "requests": 1
+          }
+        }
+      },
+      {
+        "inventory": "full",
+        "replicate": 1,
+        "state": "failed",
+        "completedTurns": 0,
+        "repairCorrect": false,
+        "diagnosisStatus": "not_completed",
+        "toolCalls": 26,
+        "toolCounts": {
+          "diagnostics.crashSnapshot": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "instance.context": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "loader.verify": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "logs.tail": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "mods.list": {
+            "calls": 3,
+            "failures": {},
+            "succeeded": 3
+          },
+          "mods.setEnabled": {
+            "calls": 3,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 2
+          },
+          "repair.begin": {
+            "calls": 2,
+            "failures": {},
+            "succeeded": 2
+          },
+          "repair.diff": {
+            "calls": 3,
+            "failures": {},
+            "succeeded": 3
+          },
+          "repair.finish": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.status": {
+            "calls": 2,
+            "failures": {},
+            "succeeded": 2
+          },
+          "repair.verify": {
+            "calls": 5,
+            "failures": {
+              "unknown": 5
+            },
+            "succeeded": 0
+          },
+          "workflow.submitPlan": {
+            "calls": 3,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 2
+          }
+        },
+        "durationMs": 79653,
+        "usage": {
+          "chat": {
+            "cacheCovered": 25,
+            "cacheEligiblePromptTokens": 342060,
+            "cacheHitRate": 0.9669414722563293,
+            "cacheHitTokens": 330752,
+            "completionCovered": 25,
+            "completionTokens": 9970,
+            "durationMs": 79145,
+            "promptCovered": 25,
+            "promptTokens": 342060,
+            "requests": 25
+          },
+          "compaction": {
+            "cacheCovered": 0,
+            "cacheEligiblePromptTokens": 0,
+            "cacheHitRate": null,
+            "cacheHitTokens": 0,
+            "completionCovered": 0,
+            "completionTokens": 0,
+            "durationMs": 0,
+            "promptCovered": 0,
+            "promptTokens": 0,
+            "requests": 0
+          }
+        }
+      },
+      {
+        "inventory": "full",
+        "replicate": 2,
+        "state": "completed",
+        "completedTurns": 10,
+        "repairCorrect": true,
+        "diagnosisStatus": "correct",
+        "toolCalls": 24,
+        "toolCounts": {
+          "backup.list": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "crash.list": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "diagnostics.crash": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "diagnostics.crashSnapshot": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "diagnostics.startup": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "instance.context": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "instance.integrity": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "loader.verify": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "logs.tail": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "mods.list": {
+            "calls": 2,
+            "failures": {},
+            "succeeded": 2
+          },
+          "mods.setEnabled": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.begin": {
+            "calls": 4,
+            "failures": {
+              "unknown": 3
+            },
+            "succeeded": 1
+          },
+          "repair.diff": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.finish": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.status": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "repair.verify": {
+            "calls": 1,
+            "failures": {},
+            "succeeded": 1
+          },
+          "unknown_tool": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "workflow.finish": {
+            "calls": 1,
+            "failures": {
+              "unknown": 1
+            },
+            "succeeded": 0
+          },
+          "workflow.submitPlan": {
+            "calls": 2,
+            "failures": {},
+            "succeeded": 2
+          }
+        },
+        "durationMs": 176065,
+        "usage": {
+          "chat": {
+            "cacheCovered": 30,
+            "cacheEligiblePromptTokens": 392240,
+            "cacheHitRate": 0.9329798082806445,
+            "cacheHitTokens": 365952,
+            "completionCovered": 30,
+            "completionTokens": 23261,
+            "durationMs": 168692,
+            "promptCovered": 30,
+            "promptTokens": 392240,
+            "requests": 30
+          },
+          "compaction": {
+            "cacheCovered": 1,
+            "cacheEligiblePromptTokens": 9341,
+            "cacheHitRate": 0.013703029654212611,
+            "cacheHitTokens": 128,
+            "completionCovered": 1,
+            "completionTokens": 1144,
+            "durationMs": 6916,
+            "promptCovered": 1,
+            "promptTokens": 9341,
+            "requests": 1
+          }
+        }
+      }
+    ]
+  }
+}
