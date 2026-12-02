@@ -46,6 +46,18 @@ bool isStateChangingTool(const QString &internal) {
            internal == QStringLiteral("backup.restore");
 }
 
+void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
+                        QStringList *cited, QStringList *unknown) {
+    for (const QJsonValue &item : requested) {
+        const QString id = item.toString();
+        if (known.contains(id)) {
+            if (!cited->contains(id)) cited->append(id);
+        } else {
+            if (!unknown->contains(id)) unknown->append(id);
+        }
+    }
+}
+
 }  // namespace
 
 AgentExecutionController::Limits AgentExecutionController::Limits::defaults() {
@@ -247,6 +259,30 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
          call.arguments.value(QStringLiteral("requiredCapability")).toString().left(120)},
         {QStringLiteral("detail"),
          call.arguments.value(QStringLiteral("detail")).toString().left(500)}};
+    const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
+    const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
+    const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
+    const QStringList knownEvidence = knownEvidenceIds();
+    QStringList citedEvidence;
+    QStringList unknownEvidence;
+    if (hasEvidenceIds) {
+        splitCitedEvidence(call.arguments.value(QStringLiteral("evidenceIds")).toArray(),
+                           knownEvidence, &citedEvidence, &unknownEvidence);
+    }
+    if (hasRootCause) {
+        m_blocked.insert(QStringLiteral("rootCause"),
+                         call.arguments.value(QStringLiteral("rootCause")).toString());
+    }
+    if (hasStatus) {
+        m_blocked.insert(QStringLiteral("status"),
+                         call.arguments.value(QStringLiteral("status")).toString());
+    }
+    if (hasEvidenceIds) {
+        m_blocked.insert(QStringLiteral("citedEvidenceIds"),
+                         QJsonArray::fromStringList(citedEvidence));
+        m_blocked.insert(QStringLiteral("unknownEvidenceIds"),
+                         QJsonArray::fromStringList(unknownEvidence));
+    }
     m_phase = Phase::Blocked;
     if (m_workflow != nullptr) {
         m_workflow->markBlocked(call.arguments.value(QStringLiteral("task")).toString().left(200));
@@ -255,7 +291,15 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     result.summary = QCoreApplication::translate(
                          "AgentExecutionController", "已记为阻塞（%1）；不要再重复尝试同一条路。")
                          .arg(m_blocked.value(QStringLiteral("reason")).toString());
-    result.data = QJsonObject{{QStringLiteral("blocked"), m_blocked}};
+    QJsonObject data{{QStringLiteral("blocked"), m_blocked},
+                     {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(knownEvidence)}};
+    if (hasRootCause) data.insert(QStringLiteral("rootCause"), m_blocked.value(QStringLiteral("rootCause")));
+    if (hasStatus) data.insert(QStringLiteral("status"), m_blocked.value(QStringLiteral("status")));
+    if (hasEvidenceIds) {
+        data.insert(QStringLiteral("citedEvidenceIds"), QJsonArray::fromStringList(citedEvidence));
+        data.insert(QStringLiteral("unknownEvidenceIds"), QJsonArray::fromStringList(unknownEvidence));
+    }
+    result.data = data;
     return result;
 }
 
@@ -518,13 +562,27 @@ void AgentExecutionController::onResult(const Agent::ToolCall &call, AgentToolRe
                 if (onRepairStateChanged) onRepairStateChanged(m_repairState);
             }
         }
-        if (internal == QStringLiteral("workflow.finish") &&
-            !m_repairState.requiredMilestone.isEmpty()) {
-            // 报告结论要带验证结果：没打到原来那个失败上，结论只能是"已修复未验证"。
-            result.data.insert(QStringLiteral("verification"), verificationJson());
-            if (result.data.value(QStringLiteral("status")).toString() == QStringLiteral("fixed") &&
-                !milestoneReached()) {
-                result.data.insert(QStringLiteral("status"), QStringLiteral("fixed_unverified"));
+        if (internal == QStringLiteral("workflow.finish")) {
+            const QStringList known = knownEvidenceIds();
+            result.data.insert(QStringLiteral("evidenceIds"), QJsonArray::fromStringList(known));
+            if (call.arguments.contains(QStringLiteral("evidenceIds"))) {
+                QStringList cited;
+                QStringList unknown;
+                splitCitedEvidence(call.arguments.value(QStringLiteral("evidenceIds")).toArray(),
+                                   known, &cited, &unknown);
+                result.data.insert(QStringLiteral("citedEvidenceIds"),
+                                   QJsonArray::fromStringList(cited));
+                result.data.insert(QStringLiteral("unknownEvidenceIds"),
+                                   QJsonArray::fromStringList(unknown));
+            }
+            if (!m_repairState.requiredMilestone.isEmpty()) {
+                // 报告结论要带验证结果：没打到原来那个失败上，结论只能是"已修复未验证"。
+                result.data.insert(QStringLiteral("verification"), verificationJson());
+                if (result.data.value(QStringLiteral("status")).toString() ==
+                        QStringLiteral("fixed") &&
+                    !milestoneReached()) {
+                    result.data.insert(QStringLiteral("status"), QStringLiteral("fixed_unverified"));
+                }
             }
         }
     } else if (result.status != AgentToolResult::Status::Pending &&

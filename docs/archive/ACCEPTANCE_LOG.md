@@ -380,3 +380,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#208 记录双模型单用例试跑，补根因标签评分状态和工具失败统计｜评测器构建通过，9 个回环评分用例及两轮事务回放通过｜Flash 达到工具回合上限，V4 Pro 文件修复通过但根因标签无法评分，完整基线待测。
 2026-12-02｜#208 R19c 对 20 个用例跑双模型基线，完成 R16 十轮缓存对照｜40 份报告齐全，Flash 完成 14/20、根因标签正确 3/5、文件修复 1/1，V4 Pro 完成 5/20、无可评分根因标签、文件修复 0/1｜默认列表十轮缓存命中率 92.58%，完整列表首轮中断、复跑完成十轮为 93.30%。
 2026-12-02｜#224/#226 审查修正：未执行调用的收尾提示恢复书面语；Fabric 依赖冲突规则只认冲突专属句（不再抢缺前置），加载器版本规则补 Fabric 0.15+ 文案；用例日志换成加载器、JVM 与启动器的真实文案，新增 Fabric 缺前置用例，共 21 份｜`core-agent` 2478/2478，`check-i18n`、`check-agent-release` 通过
+2026-12-02｜#208 R18 崩溃急救提示词 v11：结论字段（rootCause/status/evidenceIds）写进 `workflow.finish` / `workflow.reportBlocked` 参数，最终答复为自然语言总结；模型自报状态只采纳更保守的值，引用的证据编号按会话全部已知证据拆成认得 / 认不出两组，受阻时走 reportBlocked + needs_user｜`core-agent` 2496/2496、`check-agent-release`、`check-i18n` 通过｜真实模型基线尚未用 v11 复跑。

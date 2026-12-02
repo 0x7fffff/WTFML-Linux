@@ -14,6 +14,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <memory>
+
 namespace {
 
 Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) {
@@ -324,7 +326,131 @@ void runAgentWorkflowTests() {
     finishResult = secondEngine.invoke(finish);
     check(finishResult.status == AgentToolResult::Status::Ok,
           "工作流：有证据且跑过诊断后可以报完成", finishResult.summary);
+    check(finishResult.data.value(QStringLiteral("status")).toString() == QStringLiteral("fixed") &&
+              !finishResult.data.contains(QStringLiteral("rootCause")) &&
+              finishResult.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                  QJsonArray{QStringLiteral("E1")},
+          "工作流：workflow.finish 不填可选字段时沿用默认 status 与工作流证据");
     check(second.stage() == AgentWorkflowStage::Report, "工作流：完成后阶段是 report");
+
+    // ---------- workflow.finish 结构化可选参数（rootCause / status / evidenceIds）----------
+    const auto makeReadyInspection = []() {
+        auto wf = std::make_unique<AgentWorkflow>();
+        wf->setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+        wf->recordResult(callFor(QStringLiteral("diagnostics.startup")),
+                         okResultWithEvidence(QStringLiteral("E1")));
+        return wf;
+    };
+
+    const QStringList allowedStatuses{QStringLiteral("fixed_verified"),
+                                      QStringLiteral("fixed_unverified"),
+                                      QStringLiteral("mitigated"),
+                                      QStringLiteral("not_fixed"),
+                                      QStringLiteral("needs_user")};
+    for (int i = 0; i < allowedStatuses.size(); ++i) {
+        auto wf = makeReadyInspection();
+        AgentWorkflowEngine wfEngine(wf.get());
+        const QString cause = i == 0 ? QStringLiteral("DUPLICATE_MOD") : QStringLiteral("unknown");
+        const QString claimed = allowedStatuses.at(i);
+        const QString expectedStatus =
+            claimed == QStringLiteral("fixed_verified") ? QStringLiteral("fixed") : claimed;
+        const QJsonArray passedIds{QStringLiteral("E1"), QStringLiteral("E999")};
+        const AgentToolResult ok = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("unresolved"), QStringLiteral("无")},
+                        {QStringLiteral("rootCause"), cause},
+                        {QStringLiteral("status"), claimed},
+                        {QStringLiteral("evidenceIds"), passedIds}}));
+        check(ok.status == AgentToolResult::Status::Ok &&
+                  ok.data.value(QStringLiteral("rootCause")).toString() == cause &&
+                  ok.data.value(QStringLiteral("status")).toString() == expectedStatus &&
+                  ok.data.value(QStringLiteral("claimedStatus")).toString() == claimed &&
+                  ok.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E999")},
+              "工作流：workflow.finish 状态按引擎保守收口、原值记 claimedStatus、证据分流 cited/unknown",
+              claimed + QStringLiteral(" -> ") + ok.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + ok.summary);
+    }
+
+    // 受阻后即使模型自报 fixed_verified，最终 status 仍一律为 needs_user，原值记 claimedStatus。
+    {
+        AgentWorkflow blockedWf;
+        blockedWf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        blockedWf.recordResult(callFor(QStringLiteral("diagnostics.crashSnapshot")),
+                               okResultWithEvidence(QStringLiteral("E1")));
+        blockedWf.markBlocked(QStringLiteral("缺少 loader.install 能力"));
+        AgentWorkflowEngine blockedEngine(&blockedWf);
+        const AgentToolResult res = blockedEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("需要手动升级加载器")},
+                        {QStringLiteral("unresolved"), QStringLiteral("加载器版本过低")},
+                        {QStringLiteral("rootCause"), QStringLiteral("LOADER_VERSION_TOO_OLD")},
+                        {QStringLiteral("status"), QStringLiteral("fixed_verified")},
+                        {QStringLiteral("evidenceIds"),
+                         QJsonArray{QStringLiteral("E1"), QStringLiteral("E_FAKE")}}}));
+        check(res.status == AgentToolResult::Status::Ok &&
+                  res.data.value(QStringLiteral("status")).toString() == QStringLiteral("needs_user") &&
+                  res.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("fixed_verified") &&
+                  res.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  res.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  res.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E_FAKE")},
+              "工作流：受阻后填 fixed_verified 仍收口为 needs_user，未知证据进 unknownEvidenceIds",
+              res.summary);
+    }
+
+    {
+        auto wf = makeReadyInspection();
+        AgentWorkflowEngine wfEngine(wf.get());
+        const AgentToolResult badEnum = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("status"), QStringLiteral("partially_fixed")}}));
+        check(badEnum.status == AgentToolResult::Status::Error &&
+                  badEnum.error.kind == Agent::ErrorKind::ToolError &&
+                  wf->stage() != AgentWorkflowStage::Report,
+              "工作流：workflow.finish 非法 status 枚举被拒且不推进阶段", badEnum.summary);
+
+        const AgentToolResult badRootType = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("rootCause"), 123}}));
+        check(badRootType.status == AgentToolResult::Status::Error &&
+                  badRootType.error.kind == Agent::ErrorKind::ToolError,
+              "工作流：workflow.finish rootCause 非字符串被拒", badRootType.summary);
+
+        const AgentToolResult badStatusType = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("status"), true}}));
+        check(badStatusType.status == AgentToolResult::Status::Error &&
+                  badStatusType.error.kind == Agent::ErrorKind::ToolError,
+              "工作流：workflow.finish status 非字符串被拒", badStatusType.summary);
+
+        const AgentToolResult badEvidenceType = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("evidenceIds"), QStringLiteral("E1")}}));
+        check(badEvidenceType.status == AgentToolResult::Status::Error &&
+                  badEvidenceType.error.kind == Agent::ErrorKind::ToolError,
+              "工作流：workflow.finish evidenceIds 非数组被拒", badEvidenceType.summary);
+
+        const AgentToolResult badEvidenceItem = wfEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
+                        {QStringLiteral("evidenceIds"), QJsonArray{QStringLiteral("E1"), 42}}}));
+        check(badEvidenceItem.status == AgentToolResult::Status::Error &&
+                  badEvidenceItem.error.kind == Agent::ErrorKind::ToolError,
+              "工作流：workflow.finish evidenceIds 元素非字符串被拒", badEvidenceItem.summary);
+    }
 
     // ---------- 只读模式禁止写 ----------
     AgentWorkflow third;

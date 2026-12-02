@@ -249,6 +249,21 @@ void AgentExecutionController::countUse(const QString &internal) {
     m_used[internal] = m_used.value(internal, 0) + 1;
 }
 
+QStringList AgentExecutionController::knownEvidenceIds() const {
+    QStringList known = m_evidence;
+    if (m_workflow != nullptr) {
+        for (const QString &id : m_workflow->evidenceIds()) {
+            if (!known.contains(id)) known.append(id);
+        }
+    }
+    for (auto it = m_repairState.evidence.cbegin(); it != m_repairState.evidence.cend(); ++it) {
+        for (const QString &id : it.value().evidenceIds) {
+            if (!known.contains(id)) known.append(id);
+        }
+    }
+    return known;
+}
+
 QJsonObject AgentExecutionController::statusJson() const {
     QJsonObject budgets;
     for (auto it = m_used.cbegin(); it != m_used.cend(); ++it) {
@@ -306,5 +321,24 @@ QJsonObject AgentExecutionController::blockedSchema() {
                             QStringLiteral("missing_information"),
                             QStringLiteral("not_retryable")})}}},
          {QStringLiteral("requiredCapability"), stringField(120)},
-         {QStringLiteral("detail"), stringField(500)}});
+         {QStringLiteral("detail"), stringField(500)},
+         {QStringLiteral("rootCause"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("maxLength"), 64},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Crash rule id in UPPER_SNAKE_CASE, or unknown.")}}},
+         {QStringLiteral("status"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                      {QStringLiteral("enum"),
+                       QJsonArray::fromStringList({QStringLiteral("needs_user")})},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Repair outcome status (only needs_user is allowed when blocked).")}}},
+         {QStringLiteral("evidenceIds"),
+          QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                      {QStringLiteral("maxItems"), 64},
+                      {QStringLiteral("items"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 64}}},
+                      {QStringLiteral("description"),
+                       QStringLiteral("Evidence ids supporting the diagnosis.")}}}});
 }

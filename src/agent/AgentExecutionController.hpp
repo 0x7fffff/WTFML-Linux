@@ -165,6 +165,8 @@ private:
     int usedFor(const QString &internal) const;
     /// 记一次用量（按工具落在"按状态"或"按故障事件"那一份上）。
     void countUse(const QString &internal);
+    /// 本会话认得的全部证据 id（控制器账本 ∪ 工作流 ∪ 持久化处置状态，去重保序）。
+    QStringList knownEvidenceIds() const;
 
     AgentToolEngine *m_inner = nullptr;
     AgentWorkflow *m_workflow = nullptr;
