@@ -5,6 +5,9 @@
 
 #include "UpgradeReportDialog.hpp"
 
+#include "RowActivation.hpp"
+#include "Theme.hpp"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFont>
@@ -12,6 +15,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -19,8 +23,20 @@
 
 #include <utility>
 
-#include "Animations.hpp"
-#include "Theme.hpp"
+namespace {
+
+class ReportTree final : public QTreeWidget {
+public:
+    using QTreeWidget::QTreeWidget;
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        // 只让左键手势进入列表的点击处理。
+        if (event->button() == Qt::LeftButton) QTreeWidget::mousePressEvent(event);
+    }
+};
+
+}  // namespace
 
 QString UpgradeReportDialog::searchName() { return QStringLiteral("upgradeReportSearch"); }
 QString UpgradeReportDialog::bucketFilterName() { return QStringLiteral("upgradeReportBucket"); }
@@ -57,14 +73,24 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     tools->addWidget(m_showCompatible);
     root->addLayout(tools);
 
-    m_tree = new QTreeWidget(this);
+    m_tree = new ReportTree(this);
     m_tree->setObjectName(treeName());
     m_tree->setHeaderLabels({tr("项目"), tr("依据")});
     m_tree->setRootIsDecorated(true);
     m_tree->setFrameShape(QFrame::NoFrame);  // 不描框：列表那块淡底自己就是边界
     m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_tree->header()->setStretchLastSection(true);
-    Anim::animateExpansion(m_tree);
+    // 报告组头即时展开，避开自绘动画在展开信号中再次切换节点的路径（#253）。
+    m_tree->setAnimated(false);
+    const auto isGroup = [](QTreeWidgetItem *item) {
+        return item != nullptr && item->parent() == nullptr && item->childCount() > 0;
+    };
+    connectRowActivation(m_tree, [this, isGroup](QTreeWidgetItem *item) {
+        if (isGroup(item)) {
+            m_tree->setCurrentItem(item);
+            item->setExpanded(!item->isExpanded());
+        }
+    }, isGroup);
     root->addWidget(m_tree, 1);
 
     m_summary = new QLabel(this);
@@ -73,6 +99,7 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     root->addWidget(m_summary);
 
     auto *close = new QPushButton(tr("关闭"), this);
+    close->setAutoDefault(false);
     Theme::markButton(close, Theme::ButtonKind::Neutral);
     root->addWidget(close, 0, Qt::AlignRight);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
