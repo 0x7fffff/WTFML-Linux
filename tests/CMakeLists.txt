@@ -239,7 +239,12 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModCompat.hpp
     ${REPO_ROOT}/src/agent/AgentModHost.hpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineScan.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInstall.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineBisect.cpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineVersion.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
+    ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp
     ${REPO_ROOT}/src/agent/AgentWebTransport.hpp
