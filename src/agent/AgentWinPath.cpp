@@ -77,46 +77,46 @@ struct HandleCloser {
     }
 };
 
-bool fillInfo(HANDLE handle, const QString &expectedPath, Info *info, QString *problem) {
+bool fillInfo(HANDLE handle, const QString &expectedPath, Info *info, QString *problem,
+              QString *errorCode) {
+    const auto fail = [problem, errorCode](const QString &text, const char *code) {
+        if (problem != nullptr) *problem = text;
+        if (errorCode != nullptr) *errorCode = QString::fromLatin1(code);
+        return false;
+    };
     FILE_ATTRIBUTE_TAG_INFO tag{};
     if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag, sizeof(tag))) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "无法读取文件属性。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "无法读取文件属性。"), "unknown");
     }
     if ((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "路径包含重解析点（junction 或符号链接），已拒绝。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "路径包含重解析点（junction 或符号链接），已拒绝。"),
+                    "permission_denied");
     }
     wchar_t finalBuffer[32768] = {};
     const DWORD length = GetFinalPathNameByHandleW(handle, finalBuffer, 32767, FILE_NAME_NORMALIZED);
     if (length == 0 || length >= 32767) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "无法读取最终路径。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "无法读取最终路径。"), "unknown");
     }
     const QString finalPath = stripWinPrefix(QString::fromWCharArray(finalBuffer, int(length)));
     const QString expected = canonicalTextPath(expectedPath);
     if (QString::compare(finalPath, expected, Qt::CaseInsensitive) != 0) {
-        if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentWinPath", "最终路径与预期不一致，可能经 junction 或符号链接指向别处：%1")
-                           .arg(finalPath);
-        }
-        return false;
+        // 报错只说结论：把盘符或本机绝对路径回给模型，等于把主机路径写进上下文。
+        return fail(QCoreApplication::translate(
+                        "AgentWinPath", "最终路径与预期不一致，可能经 junction 或符号链接指向别处。"),
+                    "permission_denied");
     }
 
     FILE_ID_INFO fileId{};
     if (!GetFileInformationByHandleEx(handle, FileIdInfo, &fileId, sizeof(fileId))) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "无法读取文件 ID。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "无法读取文件 ID。"), "unknown");
     }
     FILE_BASIC_INFO basic{};
     if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic))) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "无法读取文件时间。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "无法读取文件时间。"), "unknown");
     }
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(handle, &size)) {
-        if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "无法读取文件大小。");
-        return false;
+        return fail(QCoreApplication::translate("AgentWinPath", "无法读取文件大小。"), "unknown");
     }
     info->finalPath = finalPath;
     info->exists = true;
@@ -130,7 +130,8 @@ bool fillInfo(HANDLE handle, const QString &expectedPath, Info *info, QString *p
     return true;
 }
 
-bool openAndValidate(const QString &path, bool directory, Info *info, QString *problem) {
+bool openAndValidate(const QString &path, bool directory, Info *info, QString *problem,
+                     QString *errorCode) {
     const QString native = QDir::toNativeSeparators(path);
     DWORD flags = FILE_READ_ATTRIBUTES | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0) |
                   FILE_FLAG_OPEN_REPARSE_POINT;
@@ -138,26 +139,66 @@ bool openAndValidate(const QString &path, bool directory, Info *info, QString *p
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                 OPEN_EXISTING, flags, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
+        const DWORD last = GetLastError();
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentWinPath", "无法打开路径（错误码 %1）：%2").arg(int(GetLastError())).arg(path);
+            // 不回显主机路径：模型只需要知道"不存在"还是"没权限"，盘符与绝对路径不进上下文。
+            switch (last) {
+            case ERROR_FILE_NOT_FOUND:
+                *problem = QCoreApplication::translate("AgentWinPath", "路径不存在：实例目录里没有这个文件。");
+                break;
+            case ERROR_PATH_NOT_FOUND:
+                *problem = QCoreApplication::translate("AgentWinPath", "路径不存在：上级目录也不存在。");
+                break;
+            case ERROR_ACCESS_DENIED:
+            case ERROR_SHARING_VIOLATION:
+                *problem = QCoreApplication::translate("AgentWinPath", "没有权限打开这个路径，或它正被其他程序占用。");
+                break;
+            default:
+                *problem = QCoreApplication::translate("AgentWinPath", "无法打开路径（系统错误码 %1）。")
+                               .arg(int(last));
+                break;
+            }
+        }
+        if (errorCode != nullptr) {
+            switch (last) {
+            case ERROR_FILE_NOT_FOUND:
+            case ERROR_PATH_NOT_FOUND:
+                *errorCode = QStringLiteral("not_found");
+                break;
+            case ERROR_ACCESS_DENIED:
+            case ERROR_SHARING_VIOLATION:
+                *errorCode = QStringLiteral("permission_denied");
+                break;
+            default:
+                *errorCode = QStringLiteral("unknown");
+                break;
+            }
         }
         return false;
     }
     HandleCloser closer{handle};
-    return fillInfo(handle, path, info, problem);
+    return fillInfo(handle, path, info, problem, errorCode);
 }
 #endif
 
 }  // namespace
 
-bool normalizeRelative(const QString &relative, QString *normalized, QString *problem) {
-    const auto reject = [problem](const QString &text) {
+bool normalizeRelative(const QString &relative, QString *normalized, QString *problem,
+                       QString *errorCode) {
+    // 写法本身的错都是"改参数再试"，不是"到此为止"：按参数错归类，别落回 unknown。
+    const auto reject = [problem, errorCode](const QString &text) {
         if (problem != nullptr) *problem = text;
+        if (errorCode != nullptr) *errorCode = QStringLiteral("invalid_arguments");
         return false;
     };
     if (relative.isEmpty()) return reject(QCoreApplication::translate("AgentWinPath", "相对路径为空。"));
     if (relative.size() > 1024) return reject(QCoreApplication::translate("AgentWinPath", "相对路径过长。"));
     QString value = QDir::fromNativeSeparators(relative);
+    // 前导 `./` 是"就在这里"的写法，不是路径段：剥掉再看，免得模型传 `./mods` 就被拒。
+    while (value.startsWith(QStringLiteral("./"))) value.remove(0, 2);
+    if (value.isEmpty() || value == QStringLiteral(".")) {
+        return reject(QCoreApplication::translate("AgentWinPath", "相对路径为空。"));
+    }
     if (value.startsWith(kSlash) || value.startsWith(kBackslash) || QDir::isAbsolutePath(value) ||
         QRegularExpression(QStringLiteral("^[A-Za-z]:")).match(value).hasMatch() ||
         (value.size() >= 2 && value.at(0) == kBackslash && value.at(1) == kBackslash)) {
@@ -189,25 +230,27 @@ bool normalizeRelative(const QString &relative, QString *normalized, QString *pr
     return true;
 }
 
-bool resolveRoot(const QString &root, Info *info, QString *problem) {
+bool resolveRoot(const QString &root, Info *info, QString *problem, QString *errorCode) {
 #if defined(Q_OS_WIN)
-    return openAndValidate(root, true, info, problem);
+    return openAndValidate(root, true, info, problem, errorCode);
 #else
     Q_UNUSED(info);
     if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "非 Windows 系统尚不支持句柄级路径校验。");
+    if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
     return false;
 #endif
 }
 
 bool resolveExisting(const QString &root, const QString &relative, bool expectDirectory,
-                     Info *info, QString *problem) {
+                     Info *info, QString *problem, QString *errorCode) {
     QString normalized;
-    if (!normalizeRelative(relative, &normalized, problem)) return false;
+    if (!normalizeRelative(relative, &normalized, problem, errorCode)) return false;
     const QString path = QDir::cleanPath(root + kSlash + normalized);
 #if defined(Q_OS_WIN)
-    if (!openAndValidate(path, expectDirectory, info, problem)) return false;
+    if (!openAndValidate(path, expectDirectory, info, problem, errorCode)) return false;
     if (expectDirectory && !info->isDirectory) {
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "目标不是目录。");
+        if (errorCode != nullptr) *errorCode = QStringLiteral("not_found");
         return false;
     }
     return true;
@@ -215,25 +258,28 @@ bool resolveExisting(const QString &root, const QString &relative, bool expectDi
     Q_UNUSED(expectDirectory);
     Q_UNUSED(info);
     if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "非 Windows 系统尚不支持句柄级路径校验。");
+    if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
     return false;
 #endif
 }
 
-bool resolveParent(const QString &root, const QString &relative, Info *info, QString *problem) {
+bool resolveParent(const QString &root, const QString &relative, Info *info, QString *problem,
+                   QString *errorCode) {
     QString normalized;
-    if (!normalizeRelative(relative, &normalized, problem)) return false;
+    if (!normalizeRelative(relative, &normalized, problem, errorCode)) return false;
     QStringList parts = normalized.split(kSlash);
     parts.removeLast();
     const QString parentRelative = parts.join(kSlash);
     if (parentRelative.isEmpty()) {
 #if defined(Q_OS_WIN)
-        return openAndValidate(root, true, info, problem);
+        return openAndValidate(root, true, info, problem, errorCode);
 #else
         if (problem != nullptr) *problem = QCoreApplication::translate("AgentWinPath", "非 Windows 系统尚不支持句柄级路径校验。");
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
 #endif
     }
-    return resolveExisting(root, parentRelative, true, info, problem);
+    return resolveExisting(root, parentRelative, true, info, problem, errorCode);
 }
 
 QString identityToken(const Info &info) {

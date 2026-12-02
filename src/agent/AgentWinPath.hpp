@@ -31,16 +31,23 @@ struct Info {
 
 /// 只接受相对路径。拒绝绝对路径、盘符、UNC、`..`、ADS `:`、保留设备名、尾点/空格、
 /// 控制字符和过长路径。成功时 @p normalized 是 `/` 分隔、无空段的形式。
-bool normalizeRelative(const QString &relative, QString *normalized, QString *problem);
+///
+/// @p errorCode（可选）拿标准错误码键：路径写法不合法给 `invalid_arguments`，
+/// 目标不存在给 `not_found`，权限不够给 `permission_denied`。调用方把它塞进
+/// `AgentToolResult::data.errorCode`，失败分类才不会落回 `unknown`。
+bool normalizeRelative(const QString &relative, QString *normalized, QString *problem,
+                       QString *errorCode = nullptr);
 
 /// 打开已存在路径并做句柄级校验。@p expectDirectory 只用于提前说明期望类型。
-bool resolveRoot(const QString &root, Info *info, QString *problem);
+bool resolveRoot(const QString &root, Info *info, QString *problem,
+                 QString *errorCode = nullptr);
 
 bool resolveExisting(const QString &root, const QString &relative, bool expectDirectory,
-                     Info *info, QString *problem);
+                     Info *info, QString *problem, QString *errorCode = nullptr);
 
 /// 校验目标文件的父目录（父目录必须已存在、非 reparse、最终路径与预期一致）。
-bool resolveParent(const QString &root, const QString &relative, Info *info, QString *problem);
+bool resolveParent(const QString &root, const QString &relative, Info *info, QString *problem,
+                   QString *errorCode = nullptr);
 
 /// `v1:<volume>:<fileId>:<size>:<mtime>`；sha256 单独作为 `expectedSha256`。
 QString identityToken(const Info &info);

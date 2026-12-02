@@ -18,6 +18,20 @@ namespace {
 constexpr int kMaxGoalLength = 500;
 constexpr int kMaxReasonLength = 300;
 
+/// 必调工具的等价组：组里任一个碰过就算满足。
+///
+/// 为什么要有组：`crash-rescue` 的必调工具原本硬绑 `diagnostics.crash`，可提示词让模型用
+/// `diagnostics.crashSnapshot` 开局，评测夹具也只开放后者 —— 那条路无论修得多好，
+/// `workflow.finish` 都会以「缺少必需的工具调用」失败。两个都是真工具（一个读最近一次
+/// 异常退出事实，一个解析崩溃报告），任一个都足以支撑结论。
+QStringList equivalentTools(const QString &tool) {
+    if (tool == QStringLiteral("diagnostics.crash") ||
+        tool == QStringLiteral("diagnostics.crashSnapshot")) {
+        return {QStringLiteral("diagnostics.crash"), QStringLiteral("diagnostics.crashSnapshot")};
+    }
+    return {tool};
+}
+
 bool isWriteRisk(AgentRisk risk) {
     return risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
            risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
@@ -223,16 +237,19 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
             return fail(QCoreApplication::translate("AgentWorkflow", "%1 的说明过长。").arg(label));
         }
         if (isRepairStep(step)) hasRepair = true;
-        if (step.verify) {
+        AgentPlanStep normalizedStep = step;
+        // 验证步可以由工具本身认出来：`repair.verify` / `instance.testLaunch` 就是验证动作，
+        // 模型漏写 `"verify": true` 不该让整份计划被拒。
+        const bool executionVerify = step.tool == QStringLiteral("instance.testLaunch") ||
+                                     step.tool == QStringLiteral("repair.verify");
+        if (executionVerify) normalizedStep.verify = true;
+        if (normalizedStep.verify) {
             // 测试启动会起进程（risk=Command），但不写原实例；它是 S5.1 的验证步。
-            const bool executionVerify = step.tool == QStringLiteral("instance.testLaunch") ||
-                                         step.tool == QStringLiteral("repair.verify");
             if (isWriteRisk(toolSpec.risk) && !executionVerify) {
                 return fail(QCoreApplication::translate("AgentWorkflow", "%1 被标记为验证步，但其为写操作。").arg(label));
             }
             hasVerify = true;
         }
-        AgentPlanStep normalizedStep = step;
         // `arguments` 只留静态部分：执行期再和 `deferredArguments` 合成。
         // 这样计划卡上“这一步现在就知道什么”和“等上一步给出什么”不会混在一起。
         normalizedStep.arguments = staticArgs;
@@ -346,14 +363,33 @@ bool AgentWorkflow::canFinish(QString *problem) const {
     if (m_stage == AgentWorkflowStage::Blocked) return true;
     if (!active()) return true;  // 自由对话没有完成闸
     if (m_skill.requiresPlan) {
-        if (!m_planApproved) return fail(QCoreApplication::translate("AgentWorkflow", "修复计划尚未通过审批。"));
-        if (m_executedSteps < m_steps.size()) {
-            return fail(QCoreApplication::translate("AgentWorkflow", "计划仍有 %1 步未执行。").arg(m_steps.size() - m_executedSteps));
+        if (!m_planApproved) {
+            return fail(QCoreApplication::translate(
+                "AgentWorkflow",
+                "修复计划尚未通过审批。无法继续时，请先调用 workflow.reportBlocked 说明原因。"));
         }
-        if (!m_verified) return fail(QCoreApplication::translate("AgentWorkflow", "未执行验证步，不能标记完成。"));
+        if (m_executedSteps < m_steps.size()) {
+            return fail(QCoreApplication::translate(
+                            "AgentWorkflow",
+                            "计划仍有 %1 步未执行。无法继续时，请先调用 workflow.reportBlocked 说明原因。")
+                            .arg(m_steps.size() - m_executedSteps));
+        }
+        if (!m_verified) {
+            return fail(QCoreApplication::translate(
+                "AgentWorkflow",
+                "未执行验证步，不能标记完成。无法继续时，请先调用 workflow.reportBlocked 说明原因。"));
+        }
     }
     for (const QString &tool : m_skill.requiredTools) {
-        if (!m_touchedTools.contains(tool)) {
+        // 等价工具组里碰过任一个就够：两条路都能拿到支撑结论的现场。
+        bool touched = false;
+        for (const QString &equivalent : equivalentTools(tool)) {
+            if (m_touchedTools.contains(equivalent)) {
+                touched = true;
+                break;
+            }
+        }
+        if (!touched) {
             return fail(QCoreApplication::translate("AgentWorkflow", "缺少必需的工具调用：%1。").arg(tool));
         }
     }

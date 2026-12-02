@@ -331,8 +331,20 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
     const AgentHostLogSource *source =
         pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
     if (source == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "没有这份日志，或实例还没有日志文件。"));
+        // 说清能用哪些键：只回"没有这份日志"时模型只能继续猜，或者把路径标签当键再试一次。
+        QStringList keys;
+        for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
+        AgentToolResult missing = errorResult(
+            Agent::ErrorKind::ToolError,
+            keys.isEmpty()
+                ? QCoreApplication::translate("AgentLauncherTools",
+                                              "实例还没有可读的日志文件。")
+                : QCoreApplication::translate("AgentLauncherTools",
+                                              "没有这份日志。source 只收日志来源键，可用的有：%1。")
+                      .arg(keys.join(QStringLiteral(", "))));
+        missing.data.insert(QStringLiteral("errorCode"), QStringLiteral("not_found"));
+        missing.data.insert(QStringLiteral("availableSources"), QJsonArray::fromStringList(keys));
+        return missing;
     }
     AgentLogIndex::SearchOptions options;
     options.query = call.arguments.value(QStringLiteral("query")).toString();
@@ -365,6 +377,7 @@ AgentToolResult AgentLauncherTools::handleLogsSearch(const Agent::ToolCall &call
                 contentDigest(preview));
     const QJsonObject data{
         {QStringLiteral("source"), source->label},
+        {QStringLiteral("resolvedSource"), source->key},
         {QStringLiteral("query"), options.query},
         {QStringLiteral("totalMatches"), found.totalMatches},
         {QStringLiteral("returned"), int(found.matches.size())},
@@ -398,13 +411,27 @@ AgentToolResult AgentLauncherTools::handleLogsReadRange(const Agent::ToolCall &c
     const AgentHostLogSource *source =
         pickLogSource(sources, call.arguments.value(QStringLiteral("source")).toString());
     if (source == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "没有这份日志，或实例还没有日志文件。"));
+        QStringList keys;
+        for (const AgentHostLogSource &candidate : sources) keys.append(candidate.key);
+        AgentToolResult missing = errorResult(
+            Agent::ErrorKind::ToolError,
+            keys.isEmpty()
+                ? QCoreApplication::translate("AgentLauncherTools",
+                                              "实例还没有可读的日志文件。")
+                : QCoreApplication::translate("AgentLauncherTools",
+                                              "没有这份日志。source 只收日志来源键，可用的有：%1。")
+                      .arg(keys.join(QStringLiteral(", "))));
+        missing.data.insert(QStringLiteral("errorCode"), QStringLiteral("not_found"));
+        missing.data.insert(QStringLiteral("availableSources"), QJsonArray::fromStringList(keys));
+        return missing;
     }
     const int startLine = call.arguments.value(QStringLiteral("startLine")).toInt();
     if (startLine < 1) {
-        return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"));
+        AgentToolResult invalid = errorResult(
+            Agent::ErrorKind::ToolError,
+            QCoreApplication::translate("AgentLauncherTools", "startLine 从 1 开始。"));
+        invalid.data.insert(QStringLiteral("errorCode"), QStringLiteral("invalid_arguments"));
+        return invalid;
     }
     const int lineCount =
         call.arguments.value(QStringLiteral("lineCount")).toInt(kLogRangeLinesDefault);

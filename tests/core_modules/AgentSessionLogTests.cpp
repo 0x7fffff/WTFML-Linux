@@ -64,11 +64,12 @@ void runAgentSessionLogTests() {
     check(!text.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话日志：凭据被遮挡", text.right(160));
 
+    // 末尾留空：`responseModel` 是可选的最后一个字段。
     const Agent::RequestUsage request{QStringLiteral("r1"),
         QStringLiteral("model\nAuthorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345"),
         QStringLiteral("compaction"),
         QStringLiteral("system-hash"), QStringLiteral("schema-hash"), QStringLiteral("order-hash"),
-        3, Agent::Usage{-1, 0, false, 0, -1}, 20};
+        3, Agent::Usage{-1, 0, false, 0, -1}, 20, {}};
     AgentSessionLog::appendRequestUsage(sessionId, request);
     const auto records = readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     const QString usageLine = records.constLast();
@@ -88,6 +89,35 @@ void runAgentSessionLogTests() {
               usage.value(QStringLiteral("purpose")).toString() == QStringLiteral("compaction") &&
               !usageLine.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话用量：一行 JSON 区分零值和未知，保留哈希并遮挡凭据");
+    // 服务端回报的实际模型：可选字段，拿到了就写 responseModel，schema 仍是 1。
+    {
+        auto withServed = request;
+        withServed.responseModel = QStringLiteral("deepseek-v4.1-flash");
+        AgentSessionLog::appendRequestUsage(sessionId, withServed);
+        const QString servedLine =
+            readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts).constLast();
+        const QJsonObject served =
+            QJsonDocument::fromJson(servedLine.section(marker, 1).toUtf8()).object();
+        check(served.value(QStringLiteral("schema")).toInt() == 1 &&
+                  served.value(QStringLiteral("responseModel")).toString() ==
+                      QStringLiteral("deepseek-v4.1-flash") &&
+                  served.value(QStringLiteral("model")).toString().startsWith(
+                      QStringLiteral("model")) &&
+                  !served.value(QStringLiteral("model")).toString().contains(
+                      QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
+              "会话用量：responseModel 记服务端实际模型，schema 不变",
+              servedLine);
+
+        auto urlServed = request;
+        urlServed.responseModel = QStringLiteral("https://user:fixture-password@gw.example/m");
+        AgentSessionLog::appendRequestUsage(sessionId, urlServed);
+        const QString urlServedLine =
+            readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts).constLast();
+        check(!urlServedLine.contains(QStringLiteral("responseModel")) &&
+                  !urlServedLine.contains(QStringLiteral("gw.example")),
+              "会话用量：形似地址的 responseModel 不写入日志", urlServedLine);
+    }
+
     auto withUrl = request;
     withUrl.model = QStringLiteral("https://account:fixture-password@gateway.example/model");
     AgentSessionLog::appendRequestUsage(sessionId, withUrl);

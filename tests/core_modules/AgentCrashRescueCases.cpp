@@ -516,9 +516,13 @@ void runAgentCrashRescueCasesTests() {
         input.rules = rules;
         input.sourceKind = input.parsed.kind;
         input.sourceLabel = QStringLiteral("tests/meta/agent/crash_cases/") + fileName;
-        const QJsonObject mods = object.value(QStringLiteral("mods")).toObject();
-        for (auto it = mods.begin(); it != mods.end(); ++it) {
-            input.modVersions.insert(it.key().toLower(), it.value().toString());
+        // `mods` 是 JSON Array（形如 `"examplelib@1.2.0"`），不是对象：按 `@` 拆出 id 与版本。
+        for (const QJsonValue &value : object.value(QStringLiteral("mods")).toArray()) {
+            const QString entry = value.toString().trimmed();
+            if (entry.isEmpty()) continue;
+            const QString id = entry.section(QLatin1Char('@'), 0, 0).trimmed();
+            const QString version = entry.section(QLatin1Char('@'), 1, 1).trimmed();
+            if (!id.isEmpty()) input.modVersions.insert(id.toLower(), version);
         }
         const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
         const QString expectedRule = object.value(QStringLiteral("rootCause")).toString();

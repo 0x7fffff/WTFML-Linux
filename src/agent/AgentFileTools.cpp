@@ -27,6 +27,13 @@ Agent::Error makeError(Agent::ErrorKind kind, const QString &message) {
     return error;
 }
 
+/// 根目录的几种写法：省略、`.`、`./`、`/`。都指实例根，不是路径段。
+bool isRootPath(const QString &relativePath) {
+    QString value = relativePath.trimmed();
+    while (value.endsWith(QLatin1Char('/')) || value.endsWith(QLatin1Char('\\'))) value.chop(1);
+    return value.isEmpty() || value == QStringLiteral(".");
+}
+
 QString lineDiff(const QString &oldText, const QString &newText) {
     if (oldText == newText) return {};
     QString diff = QStringLiteral("--- %1\n+++ %2\n")
@@ -53,12 +60,13 @@ bool AgentFileTools::isConfigWhitelist(const QString &relativePath) {
 }
 
 AgentDirMetadata AgentFileTools::list(const QString &root, const QString &relativePath,
-                                      QString *problem) const {
+                                      QString *problem, QString *errorCode) const {
     AgentDirMetadata result;
     AgentWinPath::Info info;
-    const bool isRoot = relativePath.trimmed().isEmpty() || relativePath == QStringLiteral(".");
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem)
-               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem)) {
+    const bool isRoot = isRootPath(relativePath);
+    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
+               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem,
+                                                errorCode)) {
         return result;
     }
     result.exists = true;
@@ -90,13 +98,15 @@ AgentDirMetadata AgentFileTools::list(const QString &root, const QString &relati
 
 QList<AgentFileNameEntry> AgentFileTools::listNames(const QString &root,
                                                     const QString &relativePath, int limit,
-                                                    bool *truncated, QString *problem) const {
+                                                    bool *truncated, QString *problem,
+                                                    QString *errorCode) const {
     QList<AgentFileNameEntry> result;
     if (truncated != nullptr) *truncated = false;
     AgentWinPath::Info info;
-    const bool isRoot = relativePath.trimmed().isEmpty() || relativePath == QStringLiteral(".");
-    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem)
-               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem)) {
+    const bool isRoot = isRootPath(relativePath);
+    if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
+               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem,
+                                                errorCode)) {
         return result;
     }
     const int cap = qBound(1, limit, maxListEntries());
@@ -121,17 +131,21 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
     AgentFileReadResult result;
     AgentWinPath::Info info;
     QString problem;
-    if (!AgentWinPath::resolveExisting(root, relativePath, false, &info, &problem)) {
+    QString errorCode;
+    if (!AgentWinPath::resolveExisting(root, relativePath, false, &info, &problem, &errorCode)) {
+        result.errorCode = errorCode;
         result.error = makeError(Agent::ErrorKind::ToolError, problem);
         return result;
     }
     if (info.isDirectory) {
+        result.errorCode = QStringLiteral("invalid_arguments");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "目标是目录，不能按文件读取。"));
         return result;
     }
     QFile file(info.finalPath);
     if (!file.open(QIODevice::ReadOnly)) {
+        result.errorCode = QStringLiteral("permission_denied");
         result.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "无法读取文件。"));
         return result;
     }
@@ -143,6 +157,7 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
     result.identityToken = AgentWinPath::identityToken(info);
     if (AgentWinPath::looksBinary(result.raw)) {
         result.binary = true;
+        result.errorCode = QStringLiteral("unsupported_operation");
         result.error = makeError(Agent::ErrorKind::EgressBlocked,
                                  QCoreApplication::translate("AgentFileTools", "检测到二进制内容，只能读取文件名、哈希等元数据。"));
         return result;
@@ -161,33 +176,38 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
     plan.relativePath = relativePath;
     plan.newContent = content;
     if (!isConfigWhitelist(relativePath)) {
+        plan.errorCode = QStringLiteral("permission_denied");
         plan.error = makeError(Agent::ErrorKind::EgressBlocked,
                                QCoreApplication::translate("AgentFileTools", "只允许写入 config/**、defaultconfigs/** 和 options.txt。"));
         return plan;
     }
     if (content.toUtf8().size() > 1024 * 1024) {
+        plan.errorCode = QStringLiteral("invalid_arguments");
         plan.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "写入内容超过 1 MB。"));
         return plan;
     }
     QString normalized;
     QString problem;
-    if (!AgentWinPath::normalizeRelative(relativePath, &normalized, &problem)) {
+    if (!AgentWinPath::normalizeRelative(relativePath, &normalized, &problem, &plan.errorCode)) {
         plan.error = makeError(Agent::ErrorKind::ToolError, problem);
         return plan;
     }
     AgentWinPath::Info parent;
-    if (!AgentWinPath::resolveParent(root, normalized, &parent, &problem)) {
+    if (!AgentWinPath::resolveParent(root, normalized, &parent, &problem, &plan.errorCode)) {
         plan.error = makeError(Agent::ErrorKind::ToolError, problem);
         return plan;
     }
     plan.parentIdentityToken = AgentWinPath::identityToken(parent);
     AgentWinPath::Info current;
-    if (!AgentWinPath::resolveExisting(root, normalized, false, &current, &problem)) {
+    if (!AgentWinPath::resolveExisting(root, normalized, false, &current, &problem,
+                                       &plan.errorCode)) {
         if (!expectedSha256.isEmpty() || !identityToken.isEmpty()) {
+            plan.errorCode = QStringLiteral("not_found");
             plan.error = makeError(Agent::ErrorKind::ToolError,
                                    QCoreApplication::translate("AgentFileTools", "目标不存在，但调用提供了 expectedSha256 或 fileIdentityToken。"));
             return plan;
         }
+        plan.errorCode.clear();
         plan.creatingNew = true;
         plan.oldSize = 0;
         plan.diff = lineDiff(QString(), content);
@@ -195,26 +215,31 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
         return plan;
     }
     if (current.isDirectory) {
+        plan.errorCode = QStringLiteral("invalid_arguments");
         plan.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "目标是目录，不能写入。"));
         return plan;
     }
     if (expectedSha256.isEmpty() || identityToken.isEmpty()) {
+        plan.errorCode = QStringLiteral("invalid_arguments");
         plan.error = makeError(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentFileTools", "覆盖已有文件必须提供 expectedSha256 和 fileIdentityToken。"));
         return plan;
     }
     if (identityToken != AgentWinPath::identityToken(current)) {
+        plan.errorCode = QStringLiteral("integrity_failure");
         plan.error = makeError(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentFileTools", "文件身份已变化，请重新读取后再试。"));
         return plan;
     }
     QFile file(current.finalPath);
     if (!file.open(QIODevice::ReadOnly)) {
+        plan.errorCode = QStringLiteral("permission_denied");
         plan.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "无法读取原文件。"));
         return plan;
     }
     const QByteArray oldBytes = file.readAll();
     if (sha256(oldBytes) != expectedSha256) {
+        plan.errorCode = QStringLiteral("integrity_failure");
         plan.error = makeError(Agent::ErrorKind::ToolError,
                                QCoreApplication::translate("AgentFileTools", "文件内容已变化，请重新读取后再试。"));
         return plan;
@@ -235,17 +260,20 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     AgentWriteResult result;
     if (!plan.ok) {
         result.error = plan.error;
+        result.errorCode = plan.errorCode;
         return result;
     }
     QString normalized;
     QString problem;
-    if (!AgentWinPath::normalizeRelative(plan.relativePath, &normalized, &problem)) {
+    if (!AgentWinPath::normalizeRelative(plan.relativePath, &normalized, &problem,
+                                         &result.errorCode)) {
         result.error = makeError(Agent::ErrorKind::ToolError, problem);
         return result;
     }
     AgentWinPath::Info parent;
     if (!AgentWinPath::resolveParent(root, normalized, &parent, &problem) ||
         AgentWinPath::identityToken(parent) != plan.parentIdentityToken) {
+        result.errorCode = QStringLiteral("integrity_failure");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "父目录身份已变化，已拒绝提交。"));
         return result;
@@ -254,28 +282,33 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     const bool exists = AgentWinPath::resolveExisting(root, normalized, false, &current, &problem);
     if (plan.creatingNew) {
         if (exists) {
+            result.errorCode = QStringLiteral("integrity_failure");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "待新建的文件在提交前已存在，已拒绝覆盖。"));
             return result;
         }
     } else {
         if (!exists || current.isDirectory) {
+            result.errorCode = QStringLiteral("not_found");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "目标在提交前消失或被替换。"));
             return result;
         }
         if (AgentWinPath::identityToken(current) != plan.identityToken) {
+            result.errorCode = QStringLiteral("integrity_failure");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "目标在提交前被替换或修改，已拒绝写入。"));
             return result;
         }
         QFile oldFile(current.finalPath);
         if (!oldFile.open(QIODevice::ReadOnly)) {
+            result.errorCode = QStringLiteral("permission_denied");
             result.error = makeError(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentFileTools", "无法读取目标。"));
             return result;
         }
         const QByteArray oldBytes = oldFile.readAll();
         if (sha256(oldBytes) != plan.expectedSha256) {
+            result.errorCode = QStringLiteral("integrity_failure");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "目标内容在提交前已变化，已拒绝写入。"));
             return result;
@@ -287,6 +320,7 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
                                      sourceSessionId, sessionTitle, QString(),
                                      {{normalized, oldBytes}}, &result.backupId,
                                      &result.backupDir, &backupProblem)) {
+                result.errorCode = QStringLiteral("unknown");
                 result.error = makeError(Agent::ErrorKind::ToolError,
                                          QCoreApplication::translate("AgentFileTools", "写入前备份失败：%1").arg(backupProblem));
                 return result;
@@ -298,17 +332,20 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     QSaveFile file(finalPath);
     const QByteArray bytes = plan.newContent.toUtf8();
     if (!file.open(QIODevice::WriteOnly)) {
+        result.errorCode = QStringLiteral("permission_denied");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "无法创建临时文件：%1").arg(file.errorString()));
         return result;
     }
     if (file.write(bytes) != bytes.size()) {
+        result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "写入临时文件失败：%1").arg(file.errorString()));
         file.cancelWriting();
         return result;
     }
     if (!file.commit()) {
+        result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "无法提交写入：%1。原文件和备份均已保留。")
                                      .arg(file.errorString()));
@@ -317,12 +354,14 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     AgentWinPath::Info after;
     QString verifyProblem;
     if (!AgentWinPath::resolveExisting(root, normalized, false, &after, &verifyProblem)) {
+        result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "写入后无法回读：%1").arg(verifyProblem));
         return result;
     }
     QFile verify(finalPath);
     if (!verify.open(QIODevice::ReadOnly) || verify.readAll() != bytes) {
+        result.errorCode = QStringLiteral("integrity_failure");
         result.error = makeError(Agent::ErrorKind::ToolError,
                                  QCoreApplication::translate("AgentFileTools", "写入后内容校验失败，备份已保留。"));
         return result;

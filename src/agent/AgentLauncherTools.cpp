@@ -28,6 +28,19 @@ QJsonObject integerField(int maximum) {
                        {QStringLiteral("maximum"), maximum}};
 }
 
+/// 日志来源键：`source` 收的是键，不是文件路径 —— 返回值里的路径标签不能原样传回来。
+QJsonObject logSourceField() {
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("enum"), QJsonArray::fromStringList({QStringLiteral("auto"),
+                                                             QStringLiteral("instance"),
+                                                             QStringLiteral("shared"),
+                                                             QStringLiteral("launcher")})},
+        {QStringLiteral("description"),
+         QStringLiteral("Log source key (auto / instance / shared / launcher), not a file path. "
+                        "Pass back the resolvedSource value from a previous logs.* result.")}};
+}
+
 QJsonObject stringField(const QString &type, int maxLength) {
     return QJsonObject{{QStringLiteral("type"), type}, {QStringLiteral("maxLength"), maxLength}};
 }
@@ -97,14 +110,13 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("logs.search"),
                      QCoreApplication::translate("AgentLauncherTools", "搜索日志"),
                      QStringLiteral("按字面量（大小写不敏感）搜日志，带行号与上下文；"  // i18n-ignore
-                                    "最多 200 条，路径已脱敏。"),  // i18n-ignore
+                                    "最多 200 条，路径已脱敏。source 只收日志来源键"  // i18n-ignore
+                                    "（auto/instance/shared/launcher），不是文件路径；"  // i18n-ignore
+                                    "返回值里的 resolvedSource 就是这个键。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("query")},
                                   {{QStringLiteral("query"), stringField(QStringLiteral("string"), 400)},
-                                   {QStringLiteral("source"),
-                                    enumField({QStringLiteral("auto"), QStringLiteral("instance"),
-                                               QStringLiteral("shared"),
-                                               QStringLiteral("launcher")})},
+                                   {QStringLiteral("source"), logSourceField()},
                                    {QStringLiteral("before"), integerField(10)},
                                    {QStringLiteral("after"), integerField(10)},
                                    {QStringLiteral("maxMatches"),
@@ -113,18 +125,17 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      QCoreApplication::translate("AgentLauncherTools", "按行读日志"),
                      QStringLiteral("从第 startLine 行开始读脱敏日志，默认 %1 行，最多 %2 行。"  // i18n-ignore
                                     "续读时将 nextStartLine 传给 startLine，将 resolvedSource 传给 source。"  // i18n-ignore
+                                    "只按 startLine + lineCount 取，没有 endLine 字段，startLine 从 1 开始。"  // i18n-ignore
                                     "默认最多返回 4096 字符，可用 maxChars 进一步缩小；超长行只返回前 maxChars 个字符并标 truncatedLine=true，续读前进到下一行。"  // i18n-ignore
                                     "nextStartLine 为 null 表示无下一页；indexComplete 为 false 表示达索引上限。")  // i18n-ignore
                          .arg(kLogRangeLinesDefault)
                          .arg(AgentLogIndex::maxLinesLimit()),
                      AgentRisk::ReadOnly,
                      objectSchema({QStringLiteral("startLine")},
-                                  {{QStringLiteral("source"),
-                                    enumField({QStringLiteral("auto"), QStringLiteral("instance"),
-                                               QStringLiteral("shared"),
-                                               QStringLiteral("launcher")})},
+                                  {{QStringLiteral("source"), logSourceField()},
                                    {QStringLiteral("startLine"),
-                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+                                    QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                                {QStringLiteral("minimum"), 1}}},
                                    {QStringLiteral("lineCount"),
                                     integerField(AgentLogIndex::maxLinesLimit())},
                                    {QStringLiteral("maxChars"), integerField(kLogRangeCharsDefault)}})));
