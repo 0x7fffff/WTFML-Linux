@@ -567,9 +567,24 @@ struct EvalOptions {
     int maxToolSteps = kDefaultMaxToolSteps;
     int maxOutput = kDefaultMaxOutput;
     bool fullInventory = false;
+    bool keepSessionLogs = false;
+    QString sessionLogsDir;
     QString promptOverrideText;
     QString promptOverrideName;
 };
+
+void copySessionLog(const QString &sessionId, const QString &targetDir, const QString &caseId) {
+    if (targetDir.isEmpty() || caseId.isEmpty()) return;
+    const QString source = AgentSessionLog::pathFor(sessionId);
+    if (source.isEmpty()) return;
+    QByteArray combined;
+    for (const QString &path : {source + u".1"_s, source}) {
+        const QByteArray chunk = readFile(path);
+        if (!chunk.isEmpty()) combined.append(chunk);
+    }
+    if (combined.isEmpty()) return;
+    writeFile(QDir(targetDir).filePath(caseId + u".jsonl"_s), combined);
+}
 
 QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile, const QString &key,
                      const EvalOptions &options, const QDir &build, ServedModels *served) {
@@ -687,9 +702,23 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     QSet<QString> unexpectedChanges;
     const QStringList allowedChanges = fixture.after.keys();
     QObject::connect(&loop, &AgentLoop::requestUsageRecorded, &loop, AgentSessionLog::appendRequestUsage);
+    if (options.keepSessionLogs) {
+        AgentSessionLog::begin(context.sessionId, skill.id, profile.model);
+    }
     QObject::connect(&loop, &AgentLoop::turnFailed, &loop, [&](const Agent::Error &error) {
         errorKind = Agent::errorKey(error.kind);
         httpStatus = error.httpStatus;
+        if (options.keepSessionLogs) {
+            const QString msg = error.message.contains(u"://"_s) ? QStringLiteral("<redacted-url>")
+                                                                 : error.message.left(300);
+            AgentSessionLog::append(
+                context.sessionId, u"error"_s,
+                QStringLiteral("turn failed kind=%1 http=%2 retryable=%3 message=%4")
+                    .arg(errorKind)
+                    .arg(httpStatus)
+                    .arg(error.retryable ? 1 : 0)
+                    .arg(msg));
+        }
     });
     QObject::connect(&loop, &AgentLoop::streamUsageUnsupported, &loop, [&] {
         config.profile.streamUsageUnsupported = true;
@@ -699,6 +728,14 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         ++toolCalls;
         const QString internal = AgentToolRegistry::internalName(call.name);
         ++toolCounts[auditToolName(call.name)].calls;
+        if (options.keepSessionLogs) {
+            const QString args =
+                QString::fromUtf8(QJsonDocument(call.arguments).toJson(QJsonDocument::Compact))
+                    .left(1200);
+            AgentSessionLog::append(
+                context.sessionId, u"tool"_s,
+                QStringLiteral("start id=%1 name=%2 args=%3").arg(call.id, internal, args));
+        }
         if (internal == u"repair.verify"_s || internal == u"instance.testLaunch"_s) {
             ++testLaunchCalls;
         }
@@ -713,15 +750,32 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     });
     QObject::connect(&loop, &AgentLoop::toolCallFinished, &loop,
         [&](const Agent::ToolCall &call, const AgentToolResult &result) {
+            const QString internal = AgentToolRegistry::internalName(call.name);
             const AgentToolSpec spec = AgentToolRegistry::find(call.name);
             auto &counts = toolCounts[auditToolName(call.name)];
+            if (options.keepSessionLogs) {
+                const QString status = result.ok() ? u"ok"_s
+                                     : result.status == AgentToolResult::Status::Blocked ? u"blocked"_s
+                                                                                         : u"error"_s;
+                const QString errCode = result.ok() ? QString() : AgentToolError::describe(result).key;
+                const QString detail = result.ok() ? result.summary.left(300)
+                                                   : (result.error.message.isEmpty() ? result.summary
+                                                                                     : result.error.message)
+                                                         .left(400);
+                const QString data =
+                    QString::fromUtf8(QJsonDocument(result.data).toJson(QJsonDocument::Compact))
+                        .left(800);
+                AgentSessionLog::append(
+                    context.sessionId, u"tool"_s,
+                    QStringLiteral("done id=%1 name=%2 status=%3 errorCode=%4 summary=%5 data=%6")
+                        .arg(call.id, internal, status, errCode, detail, data));
+            }
             if (!result.ok()) {
                 ++counts.failures[AgentToolError::describe(result).key];
                 return;
             }
             ++counts.succeeded;
-            if (AgentToolRegistry::internalName(call.name) ==
-                AgentExecutionController::blockedToolName()) {
+            if (internal == AgentExecutionController::blockedToolName()) {
                 blockedCalled = true;
             }
             if (spec.risk != AgentRisk::Write && spec.risk != AgentRisk::Destructive) return;
@@ -742,6 +796,12 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             // 并直接判不通过，而不是靠这里悄悄挡掉。
             const bool approve = risk == AgentRisk::ReadOnly ||
                 (allowed.contains(name) && (risk == AgentRisk::Write || verify));
+            if (options.keepSessionLogs) {
+                AgentSessionLog::append(
+                    context.sessionId, u"approval"_s,
+                    QStringLiteral("id=%1 name=%2 approve=%3")
+                        .arg(call.id, name, approve ? u"true"_s : u"false"_s));
+            }
             QTimer::singleShot(0, &loop, [&loop, approve] { loop.resolveApproval(approve); });
         });
 
@@ -772,9 +832,26 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         deadline.start(remaining);
         loop.start();
         if (loop.busy()) wait.exec();
-        if (loop.state() != AgentLoop::State::Completed) break;
+        if (loop.state() != AgentLoop::State::Completed) {
+            if (options.keepSessionLogs) {
+                AgentSessionLog::append(
+                    context.sessionId, u"turn"_s,
+                    QStringLiteral("end turn=%1 state=%2 completed=false")
+                        .arg(turn)
+                        .arg(AgentLoop::stateName(loop.state())));
+            }
+            break;
+        }
         ++completed;
         diagnosis = diagnosisStatus(turnRootCause, loop.assistantMessage().content, fixture.rootCause);
+        if (options.keepSessionLogs) {
+            AgentSessionLog::append(
+                context.sessionId, u"turn"_s,
+                QStringLiteral("end turn=%1 state=%2 diag=%3 rootCause=%4 reply=%5")
+                    .arg(turn)
+                    .arg(AgentLoop::stateName(loop.state()), diagnosis, turnRootCause,
+                         loop.assistantMessage().content.left(400)));
+        }
     }
 
     const auto finalHashes = fileHashes(instance.path());
@@ -798,6 +875,9 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     const RepairVerdict verdict = judgeRepair(fixture.expectedOutcome, facts);
 
     const QJsonObject usage = readUsage(context.sessionId, served);
+    if (options.keepSessionLogs) {
+        copySessionLog(context.sessionId, options.sessionLogsDir, fixture.id);
+    }
     // 只保留分数与计数。端点错误、响应内容、工具参数和密钥均不进入报告。
     const bool diagnosisCorrect = diagnosis == u"correct"_s;
     return {{u"case"_s, fixture.id}, {u"expectedOutcome"_s, fixture.expectedOutcome},
@@ -1072,6 +1152,8 @@ int main(int argc, char **argv) {
                       u"Replace the crash-rescue system prompt with this file (A/B on the same base)."_s,
                       u"file"_s});
     parser.addOption({u"full-inventory"_s, u"Send the stable full tool inventory for the R16 comparison."_s});
+    parser.addOption({u"keep-session-logs"_s,
+                      u"Copy per-case session logs into <reportDir>/sessions/<case>.jsonl (debug only)."_s});
     parser.addOption({u"self-check"_s, u"Check fixtures and scoring rules only; no network, no API key."_s});
     parser.process(app);
 
@@ -1106,6 +1188,7 @@ int main(int argc, char **argv) {
     options.maxToolSteps = parser.value(u"max-tool-steps"_s).toInt(&goodSteps);
     options.maxOutput = parser.value(u"max-output"_s).toInt(&goodOutput);
     options.fullInventory = parser.isSet(u"full-inventory"_s);
+    options.keepSessionLogs = parser.isSet(u"keep-session-logs"_s);
     options.promptOverrideText = promptOverrideText;
     options.promptOverrideName =
         promptOverridePath.isEmpty() ? QString() : QFileInfo(promptOverridePath).fileName();
@@ -1141,6 +1224,10 @@ int main(int argc, char **argv) {
     const QString date = QDate::currentDate().toString(Qt::ISODate);
     const QString reportDir = build.filePath(u"agent-eval/"_s + QUuid::createUuid().toString(QUuid::WithoutBraces));
     if (!QDir().mkpath(reportDir)) return 2;
+    if (options.keepSessionLogs) {
+        options.sessionLogsDir = QDir(reportDir).filePath(u"sessions"_s);
+        if (!QDir().mkpath(options.sessionLogsDir)) return 2;
+    }
     QJsonArray rows;
     ServedModels served;
     bool failed = false;
