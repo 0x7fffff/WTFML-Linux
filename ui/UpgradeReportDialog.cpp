@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -27,13 +28,38 @@ namespace {
 
 class ReportTree final : public QTreeWidget {
 public:
-    using QTreeWidget::QTreeWidget;
+    explicit ReportTree(QWidget *parent) : QTreeWidget(parent) {
+        connect(header(), &QHeaderView::sectionResized, this, [this] { scheduleDelayedItemsLayout(); });
+    }
 
 protected:
     void mousePressEvent(QMouseEvent *event) override {
         // 只让左键手势进入列表的点击处理。
         if (event->button() == Qt::LeftButton) QTreeWidget::mousePressEvent(event);
     }
+};
+
+class ReportRowDelegate final : public QStyledItemDelegate {
+public:
+    explicit ReportRowDelegate(QTreeWidget *tree) : QStyledItemDelegate(tree), m_tree(tree) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        if (!index.parent().isValid()) return size;
+
+        QStyleOptionViewItem cell(option);
+        initStyleOption(&cell, index);
+        const int margin = m_tree->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, &cell, m_tree) + 1;
+        const int indentation = index.column() == 0 ? 2 * m_tree->indentation() : 0;
+        const int width = qMax(1, m_tree->columnWidth(index.column()) - indentation - 2 * margin);
+        const int height = cell.fontMetrics.boundingRect(0, 0, width, 0,
+            Qt::TextWordWrap | Qt::TextWrapAnywhere, cell.text).height();
+        size.setHeight(qMax(size.height(), height + 2 * margin));
+        return size;
+    }
+
+private:
+    QTreeWidget *m_tree;
 };
 
 }  // namespace
@@ -78,8 +104,10 @@ UpgradeReportDialog::UpgradeReportDialog(QWidget *parent) : ChromeDialog(parent,
     m_tree->setHeaderLabels({tr("项目"), tr("依据")});
     m_tree->setRootIsDecorated(true);
     m_tree->setFrameShape(QFrame::NoFrame);  // 不描框：列表那块淡底自己就是边界
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_tree->header()->setStretchLastSection(true);
+    m_tree->header()->setSectionResizeMode(QHeaderView::Stretch);
+    m_tree->setWordWrap(true);
+    m_tree->setTextElideMode(Qt::ElideNone);
+    m_tree->setItemDelegate(new ReportRowDelegate(m_tree));
     // 报告组头即时展开，避开自绘动画在展开信号中再次切换节点的路径（#253）。
     m_tree->setAnimated(false);
     const auto isGroup = [](QTreeWidgetItem *item) {
@@ -151,6 +179,8 @@ void UpgradeReportDialog::refresh() {
             auto *item = new QTreeWidgetItem(header);
             item->setText(0, row.name);
             item->setText(1, row.detail);
+            item->setToolTip(0, row.name.toHtmlEscaped());
+            item->setToolTip(1, row.detail.toHtmlEscaped());
         }
     }
 

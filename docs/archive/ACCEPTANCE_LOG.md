@@ -387,3 +387,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#254 创作工具批量按钮按宽度换行｜`lifecycle` 与 PR #265 Windows CI 通过，合入后同 `upgrade-report` 一起复测 2/2｜原理图使用 16 px 滚动条留白，几何断言按其内容右缘核对。
 2026-12-02｜#253 兼容性报告组头即时展开与收起｜含 43 个正常项的 `upgrade-report` 连跑 20/20，`fold-motion` 与 PR #266 Windows CI 通过｜原始崩溃栈缺失，报告树已移除展开信号内再次切换节点的动画路径。
 2026-12-02｜#255 实例全拼和首字母搜索、模组及整合包简称｜`core-instances` 1915/1915、`core-resources` 1119/1119，官方源包通过 SHA-256 校验后重生成 44,348 条字音，发布脚本复制的许可与原文件一致｜边界用例按 Unihan 首读音修正测试数据，随后全部通过。
+2026-12-02｜#249 兼容性报告两列随窗调整，长项目名和依据自动换行｜upgrade-report 通过，含默认宽度、宽窗重排与快速展开回归｜依据可悬停查看全文。
