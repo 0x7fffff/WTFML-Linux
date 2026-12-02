@@ -351,20 +351,60 @@ void runAgentWorkflowTests() {
         auto wf = makeReadyInspection();
         AgentWorkflowEngine wfEngine(wf.get());
         const QString cause = i == 0 ? QStringLiteral("DUPLICATE_MOD") : QStringLiteral("unknown");
-        const QJsonArray ids{QStringLiteral("E1"), QStringLiteral("E2")};
+        const QString claimed = allowedStatuses.at(i);
+        const QString expectedStatus =
+            claimed == QStringLiteral("fixed_verified") ? QStringLiteral("fixed") : claimed;
+        const QJsonArray passedIds{QStringLiteral("E1"), QStringLiteral("E999")};
         const AgentToolResult ok = wfEngine.invoke(callFor(
             QStringLiteral("workflow.finish"),
             QJsonObject{{QStringLiteral("report"), QStringLiteral("完成总结")},
                         {QStringLiteral("unresolved"), QStringLiteral("无")},
                         {QStringLiteral("rootCause"), cause},
-                        {QStringLiteral("status"), allowedStatuses.at(i)},
-                        {QStringLiteral("evidenceIds"), ids}}));
+                        {QStringLiteral("status"), claimed},
+                        {QStringLiteral("evidenceIds"), passedIds}}));
         check(ok.status == AgentToolResult::Status::Ok &&
                   ok.data.value(QStringLiteral("rootCause")).toString() == cause &&
-                  ok.data.value(QStringLiteral("status")).toString() == allowedStatuses.at(i) &&
-                  ok.data.value(QStringLiteral("evidenceIds")).toArray() == ids,
-              "工作流：workflow.finish 合法可选参数通过并带回结果",
-              allowedStatuses.at(i) + QStringLiteral(" / ") + ok.summary);
+                  ok.data.value(QStringLiteral("status")).toString() == expectedStatus &&
+                  ok.data.value(QStringLiteral("claimedStatus")).toString() == claimed &&
+                  ok.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E999")},
+              "工作流：workflow.finish 状态按引擎保守收口、原值记 claimedStatus、证据分流 cited/unknown",
+              claimed + QStringLiteral(" -> ") + ok.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + ok.summary);
+    }
+
+    // 受阻后即使模型自报 fixed_verified，最终 status 仍一律为 needs_user，原值记 claimedStatus。
+    {
+        AgentWorkflow blockedWf;
+        blockedWf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        blockedWf.recordResult(callFor(QStringLiteral("diagnostics.crashSnapshot")),
+                               okResultWithEvidence(QStringLiteral("E1")));
+        blockedWf.markBlocked(QStringLiteral("缺少 loader.install 能力"));
+        AgentWorkflowEngine blockedEngine(&blockedWf);
+        const AgentToolResult res = blockedEngine.invoke(callFor(
+            QStringLiteral("workflow.finish"),
+            QJsonObject{{QStringLiteral("report"), QStringLiteral("需要手动升级加载器")},
+                        {QStringLiteral("unresolved"), QStringLiteral("加载器版本过低")},
+                        {QStringLiteral("rootCause"), QStringLiteral("LOADER_VERSION_TOO_OLD")},
+                        {QStringLiteral("status"), QStringLiteral("fixed_verified")},
+                        {QStringLiteral("evidenceIds"),
+                         QJsonArray{QStringLiteral("E1"), QStringLiteral("E_FAKE")}}}));
+        check(res.status == AgentToolResult::Status::Ok &&
+                  res.data.value(QStringLiteral("status")).toString() == QStringLiteral("needs_user") &&
+                  res.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("fixed_verified") &&
+                  res.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  res.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  res.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E_FAKE")},
+              "工作流：受阻后填 fixed_verified 仍收口为 needs_user，未知证据进 unknownEvidenceIds",
+              res.summary);
     }
 
     {

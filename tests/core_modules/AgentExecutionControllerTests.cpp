@@ -13,6 +13,7 @@
 #include "agent/AgentTool.hpp"
 #include "agent/AgentToolError.hpp"
 #include "agent/AgentWorkflow.hpp"
+#include "agent/AgentWorkflowEngine.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -825,6 +826,98 @@ void runAgentExecutionControllerTests() {
               "证据复用：复用的步骤也记了完整 data，$from 取得到", written.summary);
     }
 
+    // ---------------------------------------------------------------- workflow.finish 里程碑保险与保守状态收口
+    {
+        auto runFinishCase = [](const QString &claimedStatus, bool reachMilestone,
+                                bool blocked) -> AgentToolResult {
+            FakeInnerEngine inner;
+            inner.tools.removeAll(QStringLiteral("workflow.finish"));
+            inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
+            inner.tools.append(QStringLiteral("diagnostics.startup"));
+            AgentWorkflow workflow;
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+            AgentWorkflowEngine wfEngine(&workflow);
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&wfEngine);
+            composite.addEngine(&inner);
+            composite.setWorkflow(&workflow);
+
+            AgentExecutionController controller;
+            controller.setEngine(&composite);
+            controller.setWorkflow(&workflow);
+            controller.beginIncident();
+            controller.setRequiredMilestone(QStringLiteral("main_menu"));
+
+            // 先跑一条只读诊断工具，拿到真实证据 E1 并满足 inspection 必需工具。
+            controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
+            if (blocked) {
+                workflow.markBlocked(QStringLiteral("缺少能力"));
+            }
+            if (reachMilestone) {
+                inner.milestone = QStringLiteral("main_menu");
+                composite.setWorkflow(nullptr);
+                controller.setWorkflow(nullptr);
+                controller.invoke(callFor(QStringLiteral("repair.verify"),
+                                          QJsonObject{{QStringLiteral("transactionId"),
+                                                       QStringLiteral("tx-1")}}));
+                composite.setWorkflow(&workflow);
+                controller.setWorkflow(&workflow);
+            }
+            return controller.invoke(callFor(
+                QStringLiteral("workflow.finish"),
+                QJsonObject{{QStringLiteral("report"), QStringLiteral("修复总结")},
+                            {QStringLiteral("unresolved"), QStringLiteral("无")},
+                            {QStringLiteral("rootCause"), QStringLiteral("DUPLICATE_MOD")},
+                            {QStringLiteral("status"), claimedStatus},
+                            {QStringLiteral("evidenceIds"),
+                             QJsonArray{QStringLiteral("E1"), QStringLiteral("E-GHOST")}}}));
+        };
+
+        const AgentToolResult unverifiedClaim = runFinishCase(QStringLiteral("fixed_verified"), false, false);
+        check(unverifiedClaim.status == AgentToolResult::Status::Ok &&
+                  unverifiedClaim.data.value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("fixed_unverified") &&
+                  unverifiedClaim.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("fixed_verified") &&
+                  unverifiedClaim.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  unverifiedClaim.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E-GHOST")},
+              "执行控制器：未打到里程碑时填 fixed_verified 被保险降为 fixed_unverified",
+              unverifiedClaim.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + unverifiedClaim.summary);
+
+        const AgentToolResult mitigatedClaim = runFinishCase(QStringLiteral("mitigated"), false, false);
+        check(mitigatedClaim.status == AgentToolResult::Status::Ok &&
+                  mitigatedClaim.data.value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("mitigated") &&
+                  mitigatedClaim.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("mitigated"),
+              "执行控制器：填 mitigated 保留保守结论",
+              mitigatedClaim.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + mitigatedClaim.summary);
+
+        const AgentToolResult blockedClaim = runFinishCase(QStringLiteral("fixed_verified"), false, true);
+        check(blockedClaim.status == AgentToolResult::Status::Ok &&
+                  blockedClaim.data.value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("needs_user") &&
+                  blockedClaim.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("fixed_verified"),
+              "执行控制器：受阻后填 fixed_verified 仍为 needs_user",
+              blockedClaim.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + blockedClaim.summary);
+
+        const AgentToolResult verifiedClaim = runFinishCase(QStringLiteral("fixed_verified"), true, false);
+        check(verifiedClaim.status == AgentToolResult::Status::Ok &&
+                  verifiedClaim.data.value(QStringLiteral("status")).toString() ==
+                      QStringLiteral("fixed") &&
+                  verifiedClaim.data.value(QStringLiteral("claimedStatus")).toString() ==
+                      QStringLiteral("fixed_verified"),
+              "执行控制器：打到里程碑后填 fixed_verified 结论为 fixed",
+              verifiedClaim.data.value(QStringLiteral("status")).toString() +
+                  QStringLiteral(" / ") + verifiedClaim.summary);
+    }
+
     // ---------------------------------------------------------------- workflow.reportBlocked 结构化参数与 wireName
     {
         FakeInnerEngine inner;
@@ -835,15 +928,19 @@ void runAgentExecutionControllerTests() {
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
-        const AgentToolResult badStatus = controller.invoke(callFor(
+        // 先收集一条真实证据 E1，供后续核对 cited/unknown。
+        controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+
+        const AgentToolResult nonNeedsUser = controller.invoke(callFor(
             QStringLiteral("workflow_reportBlocked"),
             {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
              {QStringLiteral("reason"), QStringLiteral("missing_capability")},
              {QStringLiteral("detail"), QStringLiteral("无法升级加载器")},
-             {QStringLiteral("status"), QStringLiteral("invalid_enum")}}));
-        check(badStatus.status == AgentToolResult::Status::Error &&
+             {QStringLiteral("status"), QStringLiteral("fixed_verified")}}));
+        check(nonNeedsUser.status == AgentToolResult::Status::Error &&
                   controller.phase() != AgentExecutionController::Phase::Blocked,
-              "执行控制器：reportBlocked 非法 status 枚举被拒", badStatus.summary);
+              "执行控制器：reportBlocked status 只允许 needs_user，fixed_verified 被拒",
+              nonNeedsUser.summary);
 
         const AgentToolResult badEvidence = controller.invoke(callFor(
             QStringLiteral("workflow_reportBlocked"),
@@ -863,25 +960,34 @@ void runAgentExecutionControllerTests() {
         check(badRootCause.status == AgentToolResult::Status::Error,
               "执行控制器：reportBlocked 非字符串 rootCause 被拒", badRootCause.summary);
 
-        const QJsonArray ids{QStringLiteral("E1"), QStringLiteral("E3")};
+        const QJsonArray passedIds{QStringLiteral("E1"), QStringLiteral("E-UNKNOWN")};
         const AgentToolResult ok = controller.invoke(callFor(
             QStringLiteral("workflow_reportBlocked"),
             {{QStringLiteral("task"), QStringLiteral("upgrade_loader")},
              {QStringLiteral("reason"), QStringLiteral("missing_capability")},
              {QStringLiteral("requiredCapability"), QStringLiteral("loader.install")},
              {QStringLiteral("detail"), QStringLiteral("需要 Loader >= 0.20.1")},
-             {QStringLiteral("rootCause"), QStringLiteral("FABRIC_LOADER_TOO_OLD")},
+             {QStringLiteral("rootCause"), QStringLiteral("LOADER_VERSION_TOO_OLD")},
              {QStringLiteral("status"), QStringLiteral("needs_user")},
-             {QStringLiteral("evidenceIds"), ids}}));
+             {QStringLiteral("evidenceIds"), passedIds}}));
         check(ok.status == AgentToolResult::Status::Ok &&
                   controller.phase() == AgentExecutionController::Phase::Blocked &&
                   ok.data.value(QStringLiteral("rootCause")).toString() ==
-                      QStringLiteral("FABRIC_LOADER_TOO_OLD") &&
+                      QStringLiteral("LOADER_VERSION_TOO_OLD") &&
                   ok.data.value(QStringLiteral("status")).toString() == QStringLiteral("needs_user") &&
-                  ok.data.value(QStringLiteral("evidenceIds")).toArray() == ids &&
+                  ok.data.value(QStringLiteral("evidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("citedEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E1")} &&
+                  ok.data.value(QStringLiteral("unknownEvidenceIds")).toArray() ==
+                      QJsonArray{QStringLiteral("E-UNKNOWN")} &&
+                  !controller.statusJson()
+                       .value(QStringLiteral("evidenceIds"))
+                       .toArray()
+                       .contains(QStringLiteral("E-UNKNOWN")) &&
                   controller.blockedReport().value(QStringLiteral("rootCause")).toString() ==
-                      QStringLiteral("FABRIC_LOADER_TOO_OLD"),
-              "执行控制器：reportBlocked 支持 wireName 并校验带回 rootCause/status/evidenceIds",
+                      QStringLiteral("LOADER_VERSION_TOO_OLD"),
+              "执行控制器：reportBlocked 支持 wireName 并核对证据分流 cited/unknown",
               ok.summary);
     }
 

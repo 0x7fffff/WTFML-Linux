@@ -228,16 +228,35 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     }
     // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
     // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。
+    // 模型自报的 status 只能往保守方向收：受阻一律 needs_user；未受阻时填 fixed_verified 或不填都
+    // 仍给 "fixed"，交由 AgentExecutionController 的里程碑保险决定最终是 fixed 还是 fixed_unverified。
     const bool blocked = m_workflow->blocked();
     const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
     const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
     const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
-    const QString status = hasStatus ? call.arguments.value(QStringLiteral("status")).toString()
-                                     : (blocked ? QStringLiteral("needs_user")
-                                                : QStringLiteral("fixed"));
-    const QJsonArray evidenceIds = hasEvidenceIds
-                                       ? call.arguments.value(QStringLiteral("evidenceIds")).toArray()
-                                       : QJsonArray::fromStringList(m_workflow->evidenceIds());
+    const QString claimedStatus =
+        hasStatus ? call.arguments.value(QStringLiteral("status")).toString() : QString();
+    QString status;
+    if (blocked) {
+        status = QStringLiteral("needs_user");
+    } else if (hasStatus && claimedStatus != QStringLiteral("fixed_verified")) {
+        status = claimedStatus;
+    } else {
+        status = QStringLiteral("fixed");
+    }
+    const QStringList knownEvidence = m_workflow->evidenceIds();
+    QStringList citedEvidence;
+    QStringList unknownEvidence;
+    if (hasEvidenceIds) {
+        for (const QJsonValue &item : call.arguments.value(QStringLiteral("evidenceIds")).toArray()) {
+            const QString id = item.toString();
+            if (knownEvidence.contains(id)) {
+                if (!citedEvidence.contains(id)) citedEvidence.append(id);
+            } else {
+                if (!unknownEvidence.contains(id)) unknownEvidence.append(id);
+            }
+        }
+    }
     m_workflow->markFinished();
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
@@ -248,11 +267,18 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     QJsonObject data{{QStringLiteral("report"), report},
                      {QStringLiteral("unresolved"), unresolved},
                      {QStringLiteral("status"), status},
-                     {QStringLiteral("evidenceIds"), evidenceIds},
+                     {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(knownEvidence)},
                      {QStringLiteral("workflow"), m_workflow->statusJson()}};
     if (hasRootCause) {
         data.insert(QStringLiteral("rootCause"),
                     call.arguments.value(QStringLiteral("rootCause")).toString());
+    }
+    if (hasStatus) {
+        data.insert(QStringLiteral("claimedStatus"), claimedStatus);
+    }
+    if (hasEvidenceIds) {
+        data.insert(QStringLiteral("citedEvidenceIds"), QJsonArray::fromStringList(citedEvidence));
+        data.insert(QStringLiteral("unknownEvidenceIds"), QJsonArray::fromStringList(unknownEvidence));
     }
     result.data = data;
     return result;

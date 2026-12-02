@@ -373,14 +373,9 @@ QJsonObject AgentExecutionController::blockedSchema() {
          {QStringLiteral("status"),
           QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                       {QStringLiteral("enum"),
-                       QJsonArray::fromStringList(
-                           {QStringLiteral("fixed_verified"),
-                            QStringLiteral("fixed_unverified"),
-                            QStringLiteral("mitigated"),
-                            QStringLiteral("not_fixed"),
-                            QStringLiteral("needs_user")})},
+                       QJsonArray::fromStringList({QStringLiteral("needs_user")})},
                       {QStringLiteral("description"),
-                       QStringLiteral("Repair outcome status (use needs_user when blocked).")}}},
+                       QStringLiteral("Repair outcome status (only needs_user is allowed when blocked).")}}},
          {QStringLiteral("evidenceIds"),
           QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
                       {QStringLiteral("maxItems"), 64},
@@ -565,6 +560,29 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     const bool hasRootCause = call.arguments.contains(QStringLiteral("rootCause"));
     const bool hasStatus = call.arguments.contains(QStringLiteral("status"));
     const bool hasEvidenceIds = call.arguments.contains(QStringLiteral("evidenceIds"));
+    QStringList knownEvidence = m_evidence;
+    if (m_workflow != nullptr) {
+        for (const QString &id : m_workflow->evidenceIds()) {
+            if (!knownEvidence.contains(id)) knownEvidence.append(id);
+        }
+    }
+    for (auto it = m_repairState.evidence.cbegin(); it != m_repairState.evidence.cend(); ++it) {
+        for (const QString &id : it.value().evidenceIds) {
+            if (!knownEvidence.contains(id)) knownEvidence.append(id);
+        }
+    }
+    QStringList citedEvidence;
+    QStringList unknownEvidence;
+    if (hasEvidenceIds) {
+        for (const QJsonValue &item : call.arguments.value(QStringLiteral("evidenceIds")).toArray()) {
+            const QString id = item.toString();
+            if (knownEvidence.contains(id)) {
+                if (!citedEvidence.contains(id)) citedEvidence.append(id);
+            } else {
+                if (!unknownEvidence.contains(id)) unknownEvidence.append(id);
+            }
+        }
+    }
     if (hasRootCause) {
         m_blocked.insert(QStringLiteral("rootCause"),
                          call.arguments.value(QStringLiteral("rootCause")).toString());
@@ -574,8 +592,10 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
                          call.arguments.value(QStringLiteral("status")).toString());
     }
     if (hasEvidenceIds) {
-        m_blocked.insert(QStringLiteral("evidenceIds"),
-                         call.arguments.value(QStringLiteral("evidenceIds")).toArray());
+        m_blocked.insert(QStringLiteral("citedEvidenceIds"),
+                         QJsonArray::fromStringList(citedEvidence));
+        m_blocked.insert(QStringLiteral("unknownEvidenceIds"),
+                         QJsonArray::fromStringList(unknownEvidence));
     }
     m_phase = Phase::Blocked;
     if (m_workflow != nullptr) {
@@ -585,10 +605,14 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
     result.summary = QCoreApplication::translate(
                          "AgentExecutionController", "已记为阻塞（%1）；不要再重复尝试同一条路。")
                          .arg(m_blocked.value(QStringLiteral("reason")).toString());
-    QJsonObject data{{QStringLiteral("blocked"), m_blocked}};
+    QJsonObject data{{QStringLiteral("blocked"), m_blocked},
+                     {QStringLiteral("evidenceIds"), QJsonArray::fromStringList(knownEvidence)}};
     if (hasRootCause) data.insert(QStringLiteral("rootCause"), m_blocked.value(QStringLiteral("rootCause")));
     if (hasStatus) data.insert(QStringLiteral("status"), m_blocked.value(QStringLiteral("status")));
-    if (hasEvidenceIds) data.insert(QStringLiteral("evidenceIds"), m_blocked.value(QStringLiteral("evidenceIds")));
+    if (hasEvidenceIds) {
+        data.insert(QStringLiteral("citedEvidenceIds"), QJsonArray::fromStringList(citedEvidence));
+        data.insert(QStringLiteral("unknownEvidenceIds"), QJsonArray::fromStringList(unknownEvidence));
+    }
     result.data = data;
     return result;
 }
