@@ -310,6 +310,22 @@ void runAgentToolTests() {
               !modelRead.data.value(QStringLiteral("content")).toString().contains(
                   QStringLiteral("abc123456")),
           "工具：artifact.read 每次重新脱敏");
+    engine.setStrictEgress(true);
+    const AgentToolResult strictArtifact = engine.invoke(callFor(
+        QStringLiteral("artifact.read"), QJsonObject{{QStringLiteral("artifactId"), modelId}}));
+    check(strictArtifact.status == AgentToolResult::Status::ApprovalRequired &&
+              strictArtifact.approval.value(QStringLiteral("target")).toString() == modelId,
+          "工具：严格外发模式下 artifact.read 需确认");
+    const AgentToolResult strictArtifactApproved = engine.resolveApproval(
+        strictArtifact.approval.value(QStringLiteral("approvalId")).toString(), true);
+    check(strictArtifactApproved.ok() &&
+              strictArtifactApproved.data.value(QStringLiteral("artifactId")).toString() == modelId &&
+              strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
+                  QStringLiteral("ok")) &&
+              !strictArtifactApproved.data.value(QStringLiteral("content")).toString().contains(
+                  QStringLiteral("abc123456")),
+          "工具：严格外发模式下 artifact.read 批准后返回脱敏内容");
+    engine.setStrictEgress(false);
 
     // ---------- 语言策略：工具显示名跟着界面语言，面向模型的说明不翻 ----------
     {

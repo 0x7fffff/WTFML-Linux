@@ -298,13 +298,28 @@ AgentToolResult AgentFileToolEngine::handleArtifactRead(const Agent::ToolCall &c
     if (egress.decision == AgentEgressPolicy::Decision::Block) {
         return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
     }
+    Pending pending;
+    pending.kind = Pending::Kind::ArtifactRead;
+    pending.call = call;
+    pending.context = context;
+    pending.egress = egressJson(egress, request.kind);
+    pending.content = egress.redactedContent;
+    pending.summary = QCoreApplication::translate("AgentFileToolEngine", "读取 artifact（已重新脱敏）。");
+    pending.artifactId = artifactId;
+    pending.artifactOffset = offset;
+    if (egress.decision == AgentEgressPolicy::Decision::Confirm) {
+        return approvalRequired(pending, pending.summary,
+                                AgentRedaction::preview(egress.redactedContent, 4000), QString(),
+                                QCoreApplication::translate("AgentFileToolEngine", "确认后只发送脱敏片段，不提供本会话的目录放行。"),
+                                pending.egress);
+    }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
-    result.summary = QCoreApplication::translate("AgentFileToolEngine", "读取 artifact（已重新脱敏）。");
+    result.summary = pending.summary;
     result.data = QJsonObject{{QStringLiteral("artifactId"), artifactId},
                               {QStringLiteral("content"), egress.redactedContent},
                               {QStringLiteral("offset"), offset},
-                              {QStringLiteral("egress"), egressJson(egress, request.kind)},
+                              {QStringLiteral("egress"), pending.egress},
                               {QStringLiteral("autoReadNotice"), autoNotice(egress)}};
     return result;
 }
@@ -317,10 +332,10 @@ AgentToolResult AgentFileToolEngine::approvalRequired(const Pending &pending,
                                                       const QJsonObject &egress) {
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const AgentToolSpec spec = AgentToolRegistry::find(pending.call.name);
+    const QString path = pending.call.arguments.value(QStringLiteral("path")).toString();
+    const QString target = path.isEmpty() ? pending.artifactId : path;
     QJsonObject request = AgentApprovalPolicy::request(
-        pending.call.name, spec.displayName,
-        pending.call.arguments.value(QStringLiteral("path")).toString(), summary, preview, diff,
-        backupHint, egress);
+        pending.call.name, spec.displayName, target, summary, preview, diff, backupHint, egress);
     request.insert(QStringLiteral("approvalId"), approvalId);
     m_pending.insert(approvalId, pending);
     AgentToolResult result;
@@ -422,6 +437,16 @@ AgentToolResult AgentFileToolEngine::resolveApproval(const QString &approvalId, 
                                   {QStringLiteral("bytesAfter"), write.bytesAfter},
                                   {QStringLiteral("backupId"), write.backupId},
                                   {QStringLiteral("backupDir"), write.backupDir},
+                                  {QStringLiteral("egress"), pending.egress}};
+        return result;
+    }
+    case Pending::Kind::ArtifactRead: {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.summary;
+        result.data = QJsonObject{{QStringLiteral("artifactId"), pending.artifactId},
+                                  {QStringLiteral("content"), pending.content},
+                                  {QStringLiteral("offset"), pending.artifactOffset},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }
