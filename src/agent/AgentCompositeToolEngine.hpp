@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentAutoSafe.hpp"
 #include "AgentTool.hpp"
 #include "AgentWorkflow.hpp"
@@ -48,8 +49,15 @@ public:
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:
     AgentToolEngine *findEngine(const QString &internalName) const;
-    /// 技能白名单 + 只读 + 已批准计划三道闸；空串表示放行。
-    QString gate(const QString &internalName) const;
+    /// 技能白名单 + 只读 + 已批准计划三道闸。`reason` 为空表示放行。
+    ///
+    /// 顺手带回判闸用的 `context`：`invoke()` 只按它挑错误码，不重判一遍闸 ——
+    /// 判两次迟早判出两套结论。
+    struct GateDecision {
+        QString reason;
+        AgentApprovalPolicy::Context context;
+    };
+    GateDecision gate(const QString &internalName) const;
 
     /// ApprovalRequired 时按 Auto-safe 判定：放行就替用户点"允许"，否则原样交回 UI。
     AgentToolResult applyAutoSafe(const Agent::ToolCall &call, const AgentToolResult &result,

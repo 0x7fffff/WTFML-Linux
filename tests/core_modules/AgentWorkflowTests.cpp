@@ -285,6 +285,10 @@ void runAgentWorkflowTests() {
           "工作流：不是当前这一步的写工具被拒（不能跳步）");
     check(gated.summary.contains(QStringLiteral("diagnostics.startup")),
           "工作流：拒绝时点名当前该做哪一步");
+    check(gated.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("missing_required_context"),
+          "工作流：步序不符的错误码是 missing_required_context（补上那一步就能继续），而不是笼统的 unknown",
+          gated.data.value(QStringLiteral("errorCode")).toString());
 
     // ---------- 失败即停 ----------
     readEngine.last = failedResult();
@@ -299,6 +303,14 @@ void runAgentWorkflowTests() {
                                                  {QStringLiteral("value"),
                                                   QStringLiteral("4096")}}));
     check(gated.status == AgentToolResult::Status::Error, "工作流：失败后写工具继续被拒");
+    // 已失败不是「参数错」也不是「看不懂」：缺的是重开一条路这一步。码要能封住重放同一发，
+    // 又不能让模型以为这个工具坏了 —— 提示里已经写了「重新提交计划」。
+    check(gated.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("missing_required_context"),
+          "工作流：已失败后写工具的错误码是 missing_required_context",
+          gated.data.value(QStringLiteral("errorCode")).toString());
+    check(gated.summary.contains(QStringLiteral("重新提交计划")),
+          "工作流：已失败的提示写明下一步（重新提交计划）", gated.summary);
 
     // ---------- 完成闸：证据 + 计划 + 验证 ----------
     AgentWorkflow second;
@@ -723,5 +735,140 @@ void runAgentWorkflowTests() {
         check(discardEngine.resolveApproval(secondId, true).status ==
                   AgentToolResult::Status::Error,
               "工作流：丢弃后的审批 id 失效");
+    }
+
+    // ---------- 复合闸的错误码：拦下来的原因决定码 ----------
+    //
+    // 同一个 `gate()` 拦下有三类原因，给模型的下一步完全不同：模式不支持要换路，
+    // 计划没批 / 工作流已失败要先去补那一步。全落回 `unknown` 时模型只能盲猜。
+    {
+        const auto codeOf = [](const AgentToolResult &result) {
+            return result.data.value(QStringLiteral("errorCode")).toString();
+        };
+
+        // ① 技能白名单外：当前模式根本没有这条路。
+        {
+            AgentWorkflow wf;
+            wf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+            StubEngine listNames;
+            listNames.name = QStringLiteral("fs.listNames");
+            listNames.last = okResultWithEvidence(QStringLiteral("E1"));
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&listNames);
+            composite.setWorkflow(&wf);
+            const AgentToolResult out =
+                composite.invoke(callFor(QStringLiteral("fs.listNames"),
+                                         QJsonObject{{QStringLiteral("path"),
+                                                      QStringLiteral("mods")}}));
+            check(out.status == AgentToolResult::Status::Error && listNames.calls == 0,
+                  "闸错误码：白名单外的工具被拒且没有执行", out.summary);
+            check(codeOf(out) == QStringLiteral("unsupported_operation"),
+                  "闸错误码：技能白名单外 → unsupported_operation（换一条路，不是补参数）",
+                  codeOf(out));
+        }
+
+        // ② 计划未批：缺的是「先提交计划等批准」这一步。
+        {
+            AgentWorkflow wf;
+            wf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+            StubEngine mods;
+            mods.name = QStringLiteral("mods.setEnabled");
+            mods.last = okResultWithEvidence(QStringLiteral("E1"));
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&mods);
+            composite.setWorkflow(&wf);
+            const AgentToolResult out =
+                composite.invoke(callFor(QStringLiteral("mods.setEnabled"),
+                                         QJsonObject{{QStringLiteral("fileName"),
+                                                      QStringLiteral("a.jar")},
+                                                     {QStringLiteral("enabled"), false}}));
+            check(out.status == AgentToolResult::Status::Error && mods.calls == 0,
+                  "闸错误码：计划没批时写工具被拒且没有执行", out.summary);
+            check(codeOf(out) == QStringLiteral("missing_required_context"),
+                  "闸错误码：计划未批 → missing_required_context（不封口，补上计划能接着调）",
+                  codeOf(out));
+            check(out.summary.contains(QStringLiteral("workflow.submitPlan")),
+                  "闸错误码：计划未批的提示点名先提交计划", out.summary);
+        }
+
+        // ③ 只读模式里的写：模式不支持，不是缺上下文。
+        {
+            AgentWorkflow wf;
+            wf.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+            StubEngine settings;
+            settings.name = QStringLiteral("settings.set");
+            settings.last = okResultWithEvidence(QStringLiteral("E1"));
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&settings);
+            composite.setWorkflow(&wf);
+            const AgentToolResult out =
+                composite.invoke(callFor(QStringLiteral("settings.set"),
+                                         QJsonObject{{QStringLiteral("key"),
+                                                      QStringLiteral("memory.xmx")},
+                                                     {QStringLiteral("value"),
+                                                      QStringLiteral("4096")}}));
+            check(out.status == AgentToolResult::Status::Error && settings.calls == 0,
+                  "闸错误码：只读模式的写工具被拒且没有执行", out.summary);
+            check(codeOf(out) == QStringLiteral("unsupported_operation"),
+                  "闸错误码：只读模式的写 → unsupported_operation",
+                  codeOf(out));
+        }
+
+        // ④ 复合层找不到引擎：这个工具名本会话没有实现。
+        {
+            AgentCompositeToolEngine composite;
+            const AgentToolResult out = composite.invoke(callFor(QStringLiteral("no.such.tool")));
+            check(out.status == AgentToolResult::Status::Error &&
+                      codeOf(out) == QStringLiteral("unsupported_operation"),
+                  "闸错误码：找不到引擎 → unsupported_operation", codeOf(out));
+        }
+
+        // ⑤ 审批卡已失效：再交同一张卡是状态冲突。
+        {
+            AgentCompositeToolEngine composite;
+            const AgentToolResult out =
+                composite.resolveApproval(QStringLiteral("expired-approval"), true);
+            check(out.status == AgentToolResult::Status::Error &&
+                      codeOf(out) == QStringLiteral("transaction_conflict"),
+                  "闸错误码：审批已失效 → transaction_conflict", codeOf(out));
+        }
+
+        // ⑥ 工作流引擎自己的失败：参数问题一律 invalid_arguments，失效的计划卡是状态冲突。
+        {
+            AgentWorkflow wf;
+            wf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+            AgentWorkflowEngine engine(&wf);
+            const AgentToolResult noGoal = engine.invoke(callFor(
+                QStringLiteral("workflow.submitPlan"),
+                QJsonObject{{QStringLiteral("goal"), QString()},
+                            {QStringLiteral("steps"),
+                             QJsonArray{QJsonObject{
+                                 {QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                 {QStringLiteral("reason"), QStringLiteral("看看")},
+                                 {QStringLiteral("verify"), true}}}}}));
+            check(noGoal.status == AgentToolResult::Status::Error &&
+                      codeOf(noGoal) == QStringLiteral("invalid_arguments"),
+                  "工作流错误码：缺少目标的计划 → invalid_arguments", codeOf(noGoal));
+
+            const AgentToolResult emptyReport = engine.invoke(callFor(
+                QStringLiteral("workflow.finish"),
+                QJsonObject{{QStringLiteral("report"), QStringLiteral("   ")}}));
+            check(emptyReport.status == AgentToolResult::Status::Error &&
+                      codeOf(emptyReport) == QStringLiteral("invalid_arguments"),
+                  "工作流错误码：空报告 → invalid_arguments", codeOf(emptyReport));
+
+            const AgentToolResult expired =
+                engine.resolveApproval(QStringLiteral("expired-plan"), true);
+            check(expired.status == AgentToolResult::Status::Error &&
+                      codeOf(expired) == QStringLiteral("transaction_conflict"),
+                  "工作流错误码：失效的计划卡 → transaction_conflict", codeOf(expired));
+
+            AgentWorkflowEngine unattached(nullptr);
+            const AgentToolResult noWorkflow =
+                unattached.invoke(callFor(QStringLiteral("workflow.finish")));
+            check(noWorkflow.status == AgentToolResult::Status::Error &&
+                      codeOf(noWorkflow) == QStringLiteral("unsupported_operation"),
+                  "工作流错误码：引擎没接工作流 → unsupported_operation", codeOf(noWorkflow));
+        }
     }
 }

@@ -156,11 +156,14 @@ AgentToolResult AgentWorkflowEngine::errorResult(Agent::ErrorKind kind,
 AgentToolResult AgentWorkflowEngine::invoke(const Agent::ToolCall &call) {
     const QString internal = AgentToolRegistry::internalName(call.name);
     if (m_workflow == nullptr) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "工作流未接入。"));
+        // 引擎没接上工作流：这个入口本会话根本不可用，换参数重试也没用。
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "工作流未接入。"),
+                           QStringLiteral("unsupported_operation"));
     }
     if (internal == QStringLiteral("workflow.submitPlan")) return handleSubmitPlan(call);
     if (internal == QStringLiteral("workflow.finish")) return handleFinish(call);
-    return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "未知工具。"));
+    return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "未知工具。"),
+                       QStringLiteral("unsupported_operation"));
 }
 
 AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &call) {
@@ -190,7 +193,9 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
             policyContext.planSubmissionAllowed = !m_workflow->readOnly();
             const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
             if (verdict.action == AgentApprovalPolicy::Action::Block) {
-                return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+                // 复用已批准计划被拒 = 当前模式不支持提交计划，不是参数写错。
+                return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                                   QStringLiteral("unsupported_operation"));
             }
             if (verdict.action == AgentApprovalPolicy::Action::Allow) {
                 AgentToolResult result;
@@ -208,7 +213,9 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
     policyContext.planSubmissionAllowed = !m_workflow->readOnly();
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        // 只读模式提交不了计划：这个模式里没有这条路。
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("unsupported_operation"));
     }
     QString problem;
     if (!m_workflow->submitPlan(goal, steps, &problem)) {
@@ -239,12 +246,14 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     const AgentToolSpec finishSpec = AgentToolRegistry::find(QStringLiteral("workflow.finish"));
     if (!finishSpec.name.isEmpty() &&
         !AgentToolRegistry::validateArguments(finishSpec.schema, call.arguments, &schemaProblem)) {
-        return errorResult(Agent::ErrorKind::ToolError, schemaProblem);
+        return errorResult(Agent::ErrorKind::ToolError, schemaProblem,
+                           QStringLiteral("invalid_arguments"));
     }
     const QString report = call.arguments.value(QStringLiteral("report")).toString();
     const QString unresolved = call.arguments.value(QStringLiteral("unresolved")).toString();
     if (report.trimmed().isEmpty()) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "报告不能为空。"));
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "报告不能为空。"),
+                           QStringLiteral("invalid_arguments"));
     }
     QString problem;
     if (!m_workflow->canFinish(&problem)) {
@@ -255,7 +264,9 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
     const AgentApprovalPolicy::Context policyContext;
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
     if (verdict.action != AgentApprovalPolicy::Action::Allow) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        // 走到这里只有「要用户点头」或「策略拒绝」两种：都归授权。
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
     }
     // 受阻之后提交的报告不是“修好了”，是“这条路缺东西”。状态分开报，别把两者混成一个。
     // 必须在 markFinished() 之前取：那一步会把阶段推到 Report。
@@ -318,13 +329,16 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
 
 AgentToolResult AgentWorkflowEngine::resolveApproval(const QString &approvalId, bool approved) {
     if (!m_pending.contains(approvalId)) {
-        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "审批请求已失效。"));
+        // 这张计划卡已经决定过或已作废：与当前审批状态冲突，重放同一张卡没有意义。
+        return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "审批请求已失效。"),
+                           QStringLiteral("transaction_conflict"));
     }
     m_pending.remove(approvalId);
     m_workflow->approvePlan(approved);
     if (!approved) {
         return errorResult(Agent::ErrorKind::ApprovalDenied,
-                           QCoreApplication::translate("AgentWorkflowEngine", "用户拒绝了修复计划；计划已作废，停止执行写操作。"));
+                           QCoreApplication::translate("AgentWorkflowEngine", "用户拒绝了修复计划；计划已作废，停止执行写操作。"),
+                           QStringLiteral("permission_denied"));
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Ok;
