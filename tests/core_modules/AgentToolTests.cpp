@@ -10,6 +10,7 @@
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentTool.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
@@ -385,6 +386,98 @@ void runAgentToolTests() {
                   QStringLiteral("abc123456")),
           "工具：严格外发模式下 artifact.read 批准后返回脱敏内容");
     engine.setStrictEgress(false);
+
+    // ---------- 事务工作区里改已有文件：fs.read 带 workspaceId 拿副本的 token ----------
+    {
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = context.instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        const QString copyRoot =
+            workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+        QDir().mkpath(copyRoot + QStringLiteral("/config"));
+        QFile copy(copyRoot + QStringLiteral("/config/a.toml"));
+        check(copy.open(QIODevice::WriteOnly), "工具：造事务工作区里的配置", copy.fileName());
+        copy.write("maxMemory = 4096\n");
+        copy.close();
+        QString workspaceProblem;
+        check(workspaces.create(workspace, &workspaceProblem), "工具：建事务工作区",
+              workspaceProblem);
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = context.instanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("ready");
+        record.scopes = {QStringLiteral("config")};
+        check(transactions.create(record, &workspaceProblem), "工具：建事务登记",
+              workspaceProblem);
+
+        const AgentToolResult askCopyRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(askCopyRead.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：读工作区副本的配置仍需确认", askCopyRead.summary);
+        const AgentToolResult copyRead = engine.resolveApproval(
+            askCopyRead.approval.value(QStringLiteral("approvalId")).toString(), true);
+        const AgentFileReadResult instanceFile =
+            files.read(root, QStringLiteral("config/a.toml"), 4096);
+        check(copyRead.ok() &&
+                  copyRead.data.value(QStringLiteral("workspaceId")).toString() == workspace.id &&
+                  copyRead.data.value(QStringLiteral("fileIdentityToken")).toString() !=
+                      instanceFile.identityToken,
+              "工具：fs.read 带 workspaceId 读工作区副本，token 属于副本",
+              copyRead.data.value(QStringLiteral("fileIdentityToken")).toString());
+
+        // 用副本自己的 token 写工作区：成功。
+        const AgentToolResult askCopyWrite = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("maxMemory = 6144\n")},
+                        {QStringLiteral("expectedSha256"),
+                         copyRead.data.value(QStringLiteral("sha256")).toString()},
+                        {QStringLiteral("fileIdentityToken"),
+                         copyRead.data.value(QStringLiteral("fileIdentityToken")).toString()},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        const AgentToolResult copyWritten = engine.resolveApproval(
+            askCopyWrite.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(copyWritten.ok(), "工具：用副本 token 写工作区成功", copyWritten.summary);
+
+        // 拿原实例的 token 写工作区：仍是 integrity_failure，并提示带 workspaceId 重读。
+        const AgentFileReadResult otherInstance =
+            files.read(root, QStringLiteral("config/a.toml"), 4096);
+        const AgentToolResult staleWrite = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), QStringLiteral("maxMemory = 2048\n")},
+                        {QStringLiteral("expectedSha256"), otherInstance.sha256},
+                        {QStringLiteral("fileIdentityToken"), otherInstance.identityToken},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(staleWrite.status == AgentToolResult::Status::Error &&
+                  staleWrite.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("integrity_failure") &&
+                  staleWrite.summary.contains(QStringLiteral("workspaceId")),
+              "工具：原实例的 token 写工作区仍是 integrity_failure，提示带 workspaceId 重读",
+              staleWrite.summary);
+
+        // 事务收尾之后那份工作区不再可读。
+        check(transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(),
+                                       &workspaceProblem),
+              "工具：事务收尾夹具", workspaceProblem);
+        const AgentToolResult endedRead = engine.invoke(callFor(
+            QStringLiteral("fs.read"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("workspaceId"), workspace.id}}));
+        check(endedRead.status == AgentToolResult::Status::Error &&
+                  endedRead.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("transaction_conflict"),
+              "工具：不是活动事务的工作区读不到", endedRead.summary);
+        QDir(workspace.rootPath).removeRecursively();
+    }
 
     // ---------- 语言策略：工具显示名跟着界面语言，面向模型的说明不翻 ----------
     {
