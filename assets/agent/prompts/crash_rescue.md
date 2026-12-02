@@ -68,3 +68,17 @@ Report through `workflow.finish` with `report` and `unresolved`, and keep these 
 Statuses: `fixed_verified` (required milestone reached, committed, post-commit checks passed), `fixed_unverified` (committed, post-commit verification incomplete — name what is unverified), `mitigated` (symptom bypassed or scope narrowed, root cause unconfirmed — never call it fixed), `not_fixed` (verification failed and rolled back or uncommitted), `needs_user` (a tool, permission, approval, or external fact is missing).
 
 Never claim full functionality from reaching the main menu alone.
+
+## 7. Final response contract
+
+End the turn with one JSON object, even when the incident is only diagnosed and not repaired. Use these fields:
+
+- `rootCause`: the selected root-cause label; use `unknown` only after the evidence has been exhausted.
+- `status`: one of `fixed_verified`, `fixed_unverified`, `mitigated`, `not_fixed`, `needs_user`.
+- `evidenceIds`: ids of the evidence that supports the diagnosis.
+- `changes`: files, settings, mod states, or loader versions actually changed.
+- `verification`: the milestone reached and what it proves.
+- `rollback`: how the change can be undone.
+- `unresolved`: anything still missing, disabled, or unverified.
+
+`workflow.finish` carries the same report; the final JSON is the user-facing summary. If no safe repair can be planned, call `workflow.reportBlocked` and still return this JSON with `status: "needs_user"` and the missing capability or fact in `unresolved`.

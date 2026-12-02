@@ -378,3 +378,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#208 接入逐请求用量记录并增加 R19c 手动评测运行器｜同步后 `core-agent` 2473/2473、`main-window-agent` 通过，运行器单独构建通过；本机回环端点走通 2 轮和 10 轮，均完成重复模组的诊断、文件校验与事务提交｜用量统计排除缺失缓存计数的请求，报告未写入测试密钥；真实模型基线待凭据。
 2026-12-02｜#208 记录双模型单用例试跑，补根因标签评分状态和工具失败统计｜评测器构建通过，9 个回环评分用例及两轮事务回放通过｜Flash 达到工具回合上限，V4 Pro 文件修复通过但根因标签无法评分，完整基线待测。
 2026-12-02｜#208 R19c 对 20 个用例跑双模型基线，完成 R16 十轮缓存对照｜40 份报告齐全，Flash 完成 14/20、根因标签正确 3/5、文件修复 1/1，V4 Pro 完成 5/20、无可评分根因标签、文件修复 0/1｜默认列表十轮缓存命中率 92.58%，完整列表首轮中断、复跑完成十轮为 93.30%。
+
+2026-12-02｜#208 R18 崩溃急救提示词 v11：最终答复固定 JSON 契约（rootCause/status/evidenceIds/changes/verification/rollback/unresolved），受阻时走 reportBlocked + needs_user｜`verify_agent` 2473/2473、`check-agent-release` PASS｜真实模型基线尚未用 v11 复跑。
