@@ -15,6 +15,8 @@
 #include "AgentBackupIndex.hpp"
 #include "AgentDiagnosticProjection.hpp"
 
+#include "../util/SystemMemory.hpp"
+
 #include <QDateTime>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -119,6 +121,9 @@ public:
     virtual bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                               QString *problem) = 0;
     virtual bool javaVersions(QList<int> *majors, QString *problem) = 0;
+    /// 本机系统内存（`memory.suggest` 用）。默认实现就是 `SystemMemory::read()`；评测夹具覆盖它
+    /// 给固定值，否则同一份用例换一台机器就换一个建议值。读到 0 也算读到了，按真实值回。
+    virtual SystemMemory::Usage systemMemory() const { return SystemMemory::read(); }
 
     // ---------- 备份 ----------
     virtual bool backups(QList<AgentHostBackupRef> *items, QString *problem) = 0;

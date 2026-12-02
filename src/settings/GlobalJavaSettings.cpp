@@ -51,7 +51,9 @@ static constexpr const char kWarnVersionMismatch[] = "Java/WarnVersionMismatch";
 
 /// 内置默认内存（构造函数里的初值）。自动档算不出结果时的兜底值也是它，
 /// load() 判断"用户自己调过没有"时还是拿它当基准 —— 一共就这一处定义。
-static constexpr int kBuiltinXmxMb = 4096;
+/// NOTE: 值本身放在 `GlobalJavaSettings::defaultXmxMb()` 里，夹具与“缺省值是多少”
+/// 的问答共用那一份，别再写第二个 4096。
+static constexpr int kBuiltinXmxMb = GlobalJavaSettings::defaultXmxMb();
 static constexpr int kBuiltinXmsMb = 1024;
 
 /// 自动档的取值范围与步长。
@@ -891,7 +893,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
 
 GlobalJavaSettings::GlobalJavaSettings(QObject *parent)
     : QObject(parent),
-      m_xmx(kBuiltinXmxMb)  // 4GB
+      m_xmx(defaultXmxMb())  // 4GB
       ,
       m_xms(kBuiltinXmsMb)  // 1GB
       ,

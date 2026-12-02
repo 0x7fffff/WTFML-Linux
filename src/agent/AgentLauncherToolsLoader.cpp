@@ -45,7 +45,8 @@ AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCa
                                                                const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString loader = call.arguments.value(QStringLiteral("loader")).toString();
     const QString minecraftVersion =
@@ -55,7 +56,7 @@ AgentToolResult AgentLauncherTools::handleLoaderListVersions(const Agent::ToolCa
     QString problem;
     if (!m_host->loaderVersions(context.instanceId, loader, minecraftVersion, &versions, &stable,
                                 &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     QJsonArray array;
     for (int i = 0; i < versions.size(); ++i) {
@@ -84,7 +85,8 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
                                                         const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     // 实例那一栏先摆出来：模型问"这个实例到底是什么版本、什么加载器"时，一个接口答完，
     // 不必再去拼 instance.context 与别的工具。版本来源与冲突一起给，缺的时候不静默。
@@ -92,13 +94,14 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
     AgentDiagnosticProjection::InstanceFacts facts;
     QString problem;
     if (!m_host->instanceFacts(context.instanceId, &facts, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     data = facts.toJson();
     if (data.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
-                                                       "实例不存在，或无法读取其版本信息。"));
+                                                       "实例不存在，或无法读取其版本信息。"),
+                           QStringLiteral("not_found"));
     }
     // 显式传版本时用它查；没传就用实例自己的（它能解析出来才有得查）。
     const QString explicitGame =
@@ -131,7 +134,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInspect(const Agent::ToolCall &c
     QList<bool> stable;
     if (!m_host->loaderVersions(context.instanceId, QString(), explicitGame, &versions, &stable,
                                 &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     const QString wanted = call.arguments.value(QStringLiteral("targetVersion")).toString().trimmed();
     const QString target = wanted.isEmpty() ? (versions.isEmpty() ? QString() : versions.constFirst())
@@ -166,20 +169,22 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString version =
         call.arguments.value(QStringLiteral("loaderVersion")).toString().trimmed();
     if (version.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
-                                                       "要装哪个加载器版本？先用 loader.listVersions 查。"));
+                                                       "要装哪个加载器版本？先用 loader.listVersions 查。"),
+                           QStringLiteral("invalid_arguments"));
     }
     QString loaderKind = call.arguments.value(QStringLiteral("loader")).toString().trimmed();
     QJsonObject status;
     QString problem;
     if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     if (loaderKind.isEmpty()) loaderKind = status.value(QStringLiteral("loaderType")).toString();
     const QString minecraftVersion = status.value(QStringLiteral("minecraftVersion")).toString();
@@ -187,20 +192,22 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate(
                                "AgentLauncherTools",
-                               "无法识别此实例的 Minecraft 版本，不能安装加载器。"));
+                               "无法识别此实例的 Minecraft 版本，不能安装加载器。"),
+                           QStringLiteral("missing_required_context"));
     }
     // 先确认这个版本真的在可用列表里：装一个不存在的版本只会得到一句安装器报错。
     QStringList versions;
     QList<bool> stable;
     if (!m_host->loaderVersions(context.instanceId, loaderKind, minecraftVersion, &versions,
                                 &stable, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     if (!versions.contains(version)) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
                                                        "%1 不在 %2（Minecraft %3）的可用版本列表中。")
-                               .arg(version, loaderKind, minecraftVersion));
+                               .arg(version, loaderKind, minecraftVersion),
+                           QStringLiteral("invalid_arguments"));
     }
 
     Pending pending;
@@ -218,7 +225,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason, QStringLiteral("unsupported_operation"));
     }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "安装加载器"), summary,
@@ -234,12 +241,14 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
                                                        const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString loaderId = call.arguments.value(QStringLiteral("loaderId")).toString().trimmed();
     if (loaderId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "缺少 loaderId。"));
+                           QCoreApplication::translate("AgentLauncherTools", "缺少 loaderId。"),
+                           QStringLiteral("invalid_arguments"));
     }
     // 目标目录必须在：没有那份 json 的 id 切过去就是"实例点不动"。
     if (!QFileInfo::exists(AppPaths::versionJsonPath(loaderId))) {
@@ -247,12 +256,13 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
                            QCoreApplication::translate("AgentLauncherTools",
                                                        "加载器目录 %1 里没有版本 json，"
                                                        "先用 loader.install 装好。")
-                               .arg(loaderId));
+                               .arg(loaderId),
+                           QStringLiteral("not_found"));
     }
     QJsonObject status;
     QString problem;
     if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     const QString current = status.value(QStringLiteral("loaderId")).toString();
     if (current == loaderId) {
@@ -278,7 +288,7 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason, QStringLiteral("unsupported_operation"));
     }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "切换实例加载器"), summary,
@@ -294,12 +304,13 @@ AgentToolResult AgentLauncherTools::handleLoaderVerify(const Agent::ToolCall &ca
                                                        const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     QJsonObject status;
     QString problem;
     if (!m_host->loaderStatus(context.instanceId, &status, &problem)) {
-        return errorResult(Agent::ErrorKind::ToolError, problem);
+        return errorResult(Agent::ErrorKind::ToolError, problem, QStringLiteral("not_found"));
     }
     const QString expect =
         call.arguments.value(QStringLiteral("expectLoaderVersion")).toString().trimmed();
@@ -337,7 +348,8 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
                                                          const AgentToolContext &context) {
     if (context.instanceId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"));
+                           QCoreApplication::translate("AgentLauncherTools", "会话尚未锁定实例。"),
+                           QStringLiteral("missing_required_context"));
     }
     const QString wanted = call.arguments.value(QStringLiteral("recordId")).toString().trimmed();
     const AgentLoaderTransaction::Record record =
@@ -346,7 +358,8 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
     if (record.id.isEmpty() || record.instanceId != context.instanceId) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools",
-                                                       "这个实例没有可回滚的加载器改动。"));
+                                                       "这个实例没有可回滚的加载器改动。"),
+                           QStringLiteral("not_found"));
     }
     Pending pending;
     pending.kind = Pending::Kind::LoaderRollback;
@@ -364,7 +377,7 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        return errorResult(Agent::ErrorKind::ToolError, verdict.reason);
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason, QStringLiteral("unsupported_operation"));
     }
     return approvalRequired(
         pending, QCoreApplication::translate("AgentLauncherTools", "回滚加载器"), summary,
