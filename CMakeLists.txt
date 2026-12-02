@@ -609,6 +609,8 @@ set(SOURCE_FILES
     src/agent/AgentWinPath.cpp
     src/agent/AgentEgressPolicy.cpp
     src/agent/AgentExecutionController.cpp
+    # 证据、阶段、预算与跨重启状态另成一份，见 AgentExecutionControllerState.cpp 的文件头。
+    src/agent/AgentExecutionControllerState.cpp
     src/agent/AgentFabricResolution.cpp
     src/agent/AgentLoaderInstall.cpp
     src/agent/AgentLoaderTransaction.cpp
