@@ -269,7 +269,7 @@ void InstanceEditorController::openConfigFile(InstanceSettingsDialog *dialog, co
         // 会挡住用户要做的事 ⇒ 必须弹出来（见 .hpp 那条硬约束）。多半是文件在那一下被
         // 别的东西独占着（游戏正开着、杀毒在扫），或者是权限。
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法打开文件"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(path),
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path),
                                                   file.errorString()));
         return;
     }
@@ -279,7 +279,7 @@ void InstanceEditorController::openConfigFile(InstanceSettingsDialog *dialog, co
     file.close();
     if (readFailed) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法完整读取此文件"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(path), readError));
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), readError));
         return;
     }
     ConfigFileText::Stamp stamp;
@@ -446,7 +446,7 @@ void InstanceEditorController::saveConfigFile(InstanceSettingsDialog *dialog, co
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("保存失败"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(path),
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path),
                                                   file.errorString()));
         return;
     }
@@ -454,12 +454,12 @@ void InstanceEditorController::saveConfigFile(InstanceSettingsDialog *dialog, co
         const QString reason = file.errorString();
         file.cancelWriting();
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("保存失败"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(path), reason));
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), reason));
         return;
     }
     if (!file.commit()) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("保存失败"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(path),
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path),
                                                   file.errorString()));
         return;
     }
@@ -569,7 +569,7 @@ void InstanceEditorController::loadConfigBackup(InstanceSettingsDialog *dialog, 
     QFile file(latest);
     if (!file.open(QIODevice::ReadOnly)) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("无法打开备份文件"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(latest),
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(latest),
                                                   file.errorString()));
         return;
     }
@@ -585,7 +585,7 @@ void InstanceEditorController::loadConfigBackup(InstanceSettingsDialog *dialog, 
     file.close();
     if (readFailed) {
         InlineMessage::warning(m_owner->m_ui->overlay(), tr("备份文件读取不完整"),
-                               m_owner->tr("%1\n\n%2").arg(QDir::toNativeSeparators(latest), readError));
+                               QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(latest), readError));
         return;
     }
     const ConfigFileText::Loaded loaded = ConfigFileText::decode(raw);

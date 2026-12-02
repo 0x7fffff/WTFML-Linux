@@ -697,6 +697,14 @@
     <context>
         <name>AgentController</name>
         <message>
+            <source>正在压缩上下文…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>早先的对话已压缩为摘要。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>默认模型服务</source>
             <translation type="unfinished"></translation>
         </message>
@@ -851,32 +859,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上一段对话：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当时问过：</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已经用过：</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>下面接着这一段继续（上下文太长，已经另起一段对话）：
-%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「启动游戏」模式的提示词不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>上一段对话已经接近模型上限，已另起一段。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1201,7 +1188,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>第 %1 步的参数还没法填：%2。先确认被引用的那一步成功了，或把该字段改成具体值。</source>
+            <source>无法填写第 %1 步的参数：%2。请确认被引用的步骤已成功，或将该字段改为具体值。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1226,6 +1213,10 @@
         </message>
         <message>
             <source>先 repair.begin 拿 workspaceId，再把每一步都带上它。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1977,10 +1968,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>实例不存在或读不出它的版本信息。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>加载器升级检查</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1993,11 +1980,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>加载器安装没能开始或中途失败。</source>
+            <source>共 %1 个可用加载器版本，最新为 %2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>共 %1 个可用加载器版本，最新为 %2</source>
+            <source>实例不存在，或无法读取其版本信息。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2141,11 +2128,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>该模组本来就已经启用：%1</source>
+            <source>该模组已处于启用状态：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>该模组本来就已经禁用：%1</source>
+            <source>该模组已处于禁用状态：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2261,11 +2248,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>加载器安装未能开始，或在安装过程中失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>加载器安装失败。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>加载器安装完但核对未通过。</source>
+            <source>加载器已安装，但核对未通过。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2296,10 +2287,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>建不了安装记录目录。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>安装记录回读失败，已中止（未开始下载）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2308,7 +2295,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>不知道装出来的版本 id，无法核对。</source>
+            <source>无法创建安装记录目录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少已安装版本的 ID，无法核对。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2324,15 +2315,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>版本 json 里的 id（%1）与目录名（%2）不一致。</source>
+            <source>版本 JSON 中的 ID（%1）与目录名（%2）不一致。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>版本 json 没有 inheritsFrom，不算装好。</source>
+            <source>版本 JSON 缺少 inheritsFrom，安装未完成。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还缺 %1 个库文件：%2</source>
+            <source>缺少 %1 个库文件：%2</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -2414,10 +2405,6 @@
         </message>
         <message>
             <source>上下文已超出模型上限，请新建会话。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>上下文预算不足以容纳当前消息。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2650,6 +2637,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>说明</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>你</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2859,6 +2850,65 @@
         </message>
     </context>
     <context>
+        <name>AgentModSolve</name>
+        <message>
+            <source>缺少 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 %2 不满足 %3</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与 %1 冲突</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与 %1 %2 冲突（%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与其余已选版本存在无法同时满足的依赖或冲突</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新启用并选定版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前版本已满足全部约束</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>为满足依赖/冲突约束而换版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少这个模组，需要安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>方案：%1 项变更、%2 个模组被禁用；静态约束全部满足，仍需启动验证。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>要求的模组 %1 在候选里没有可用版本（%2 / %3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可用方案：要求的模组本身在当前 Minecraft 版本与加载器下没有候选版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索在 %1 个节点处被截断，没有算完；请减小范围（少指定几个目标）后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在当前候选集合里找不到同时满足全部依赖与冲突的版本组合。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentModToolEngine</name>
         <message>
             <source>依赖感知二分</source>
@@ -2898,6 +2948,58 @@
         </message>
         <message>
             <source>模组兼容性分析</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>解析模组项目号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>求解兼容版本集</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>给 modId 或 fileName 之一。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>mods/ 里找不到%1；先用 mods.list 拿到真实文件名，再按文件名解析。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>该 mod id 对应的文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>算不出这个文件的 SHA-1，无法按哈希认领项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>识别模组所属项目（%1）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>targets 里至少要有一个 projectId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>拉取 %1 个项目的候选版本并在本地求解</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3237,15 +3339,55 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可用版本 %1 个；挑一个 versionId 交给 mods.installFix。</source>
+            <source>可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>版本列表没能开始查询。</source>
+            <source>无法开始查询版本列表。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在查询版本列表…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个文件没有算出来的 SHA-1，无法按哈希认领项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>平台未接入或已有任务在跑，稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Modrinth 没认出这个文件（%1）；不按名字猜项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按哈希认领：%1 → 项目 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法开始平台查询。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在按哈希认领项目号…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在拉取 %1 个项目的候选版本…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法开始查询可用版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>求得方案：%1 项变更、%2 个模组被禁用；仍需启动验证。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有可行方案：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3255,6 +3397,19 @@
     </context>
     <context>
         <name>AgentPage</name>
+        <message>
+            <source>新建会话</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可查看关联实例的文件；写入文件前会先征得确认。
+不同的问题请分别新建会话。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>显示更早的 %1 条消息</source>
             <translation type="unfinished"></translation>
@@ -3420,10 +3575,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可查看关联实例的文件；写入文件前会先征得确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>填写服务地址和密钥后即可开始对话。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3462,11 +3613,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>参数 %1 的引用写法不对（%2），未执行这一步。</source>
+            <source>参数 %1 的引用格式有误（%2），此步骤未执行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>第 %1 步的结果里没有 %2（引用 %3），未执行这一步。请先确认那一步成功并带出了该字段，或改用已存在的值。</source>
+            <source>第 %1 步的结果中缺少 %2（引用 %3），此步骤未执行。请确认该步骤已成功并返回此字段，或改用已有的值。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -3867,6 +4018,21 @@
         </message>
     </context>
     <context>
+        <name>AgentRepairState</name>
+        <message>
+            <source>写入失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话 id 不合法。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>状态文件损坏：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentRepairToolEngine</name>
         <message>
             <source>开始修复事务</source>
@@ -4086,6 +4252,10 @@
         </message>
         <message>
             <source>会话附属文件删除失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>处置状态删除失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4948,6 +5118,10 @@
     <context>
         <name>AgentWorkflow</name>
         <message>
+            <source>参数 %1 的引用格式有误（%2）；仅支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>受阻</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5082,10 +5256,6 @@
         </message>
         <message>
             <source>收集信息</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>参数 %1 的引用写法不对（%2）；只支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -7815,6 +7985,10 @@
             <source>目录正在使用</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法安装这个服务端</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>CoordConvert</name>
@@ -9985,7 +10159,7 @@
         <name>GlobalJavaSettings</name>
         <message>
             <source>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</source>
-            <translation>未找到可用的 Java。请安装 Java 或指定 java.exe 的路径。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>版本未知</source>
@@ -10927,6 +11101,10 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在读取 Minecraft %1 的 Java 要求…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>已有未完成的安装</source>
             <translation type="unfinished"></translation>
         </message>
@@ -10936,6 +11114,10 @@ Minecraft：%2%3
         </message>
         <message>
             <source>未完成安装的提示已取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法准备安装此整合包所需的 Java：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -11060,51 +11242,51 @@ Minecraft：%2%3
         <name>InstallPageController</name>
         <message>
             <source>正在读取 Minecraft %1 的 Java 要求…</source>
-            <translation>正在读取 Minecraft %1 的 Java 要求…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法读取 Java 要求</source>
-            <translation>无法读取 Java 要求</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未能获取 Minecraft %1 的版本信息。请检查网络后重试。</source>
-            <translation>未能获取 Minecraft %1 的版本信息。请检查网络后重试。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在检测 Java %1…</source>
-            <translation>正在检测 Java %1…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>安装需要 Java</source>
-            <translation>安装需要 Java</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。</source>
-            <translation>%1 安装器需要 Java %2。下载运行时或选择已有的 Java 后，将继续安装。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>下载 Java 并继续</source>
-            <translation>下载 Java 并继续</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>选择 java.exe…</source>
-            <translation>选择 java.exe…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在下载 Java %1 运行时…</source>
-            <translation>正在下载 Java %1 运行时…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>选择 java.exe</source>
-            <translation>选择 java.exe</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>Java 可执行文件 (java.exe);;所有文件 (*)</source>
-            <translation>Java 可执行文件 (java.exe);;所有文件 (*)</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>所选文件无法用作 Java %1 安装环境。</source>
-            <translation>所选文件无法用作 Java %1 安装环境。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>%1（%2）</source>
@@ -15406,6 +15588,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>启动已取消：启动器正在关闭。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>未选择版本</source>
             <translation type="unfinished"></translation>
         </message>
@@ -15456,6 +15646,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法刷新登录凭据（%1），已选择以离线方式启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>登录缺失</source>
             <translation type="unfinished"></translation>
         </message>
@@ -15500,7 +15694,15 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>找不到版本 %1 的 version.json</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>版本信息缺失</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本继承链不完整：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15512,7 +15714,19 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>准备 natives 失败：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>准备 natives 失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>natives 已就绪：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>准备 ASCII 别名失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15520,11 +15734,43 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>这个实例的路径里有非 ASCII 字符（Java 8 打不开），已改用 ASCII 别名：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动前检查失败：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>启动前检查未通过：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>这个实例的主类要 Java %1（version.json 里写的是 %2），按主类算。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法获取所需的 Java 运行时环境：版本 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>启动已取消：准备 Java 的途中账号被切换了（%1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>把匹配的 Java 写进实例设置失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已把「%1」指定的 Java 换成 %2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>可用内存不足</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始启动游戏，正在执行 JVM 参数...</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15549,47 +15795,47 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>整合包内存分配偏低</source>
-            <translation>整合包内存分配偏低</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。</source>
-            <translation>整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>低内存启动</source>
-            <translation>低内存启动</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。</source>
-            <translation>低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。</source>
-            <translation>按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>推荐内存启动</source>
-            <translation>推荐内存启动</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</source>
-            <translation>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</source>
-            <translation>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</source>
-            <translation>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>使用 %1 MB 启动</source>
-            <translation>使用 %1 MB 启动</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>打开启动设置</source>
-            <translation>打开启动设置</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>本次启动最多分配 %1 MB 堆内存，系统当前可用约 %2 MB。</source>
@@ -18872,6 +19118,74 @@ Minecraft %2 / %3 %4</source>
             <source>退出</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>缺少安装结果回调。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未指定目标实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包请通过整合包安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>请提供项目号或搜索词。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前游戏目录中没有实例「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源安装组件未就绪。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未找到「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：未能确认已安装版本，暂不下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未提供项目号</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法确认实例中已安装的模组，未开始安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>有必装前置没能解析出可下载的版本。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法加入任务队列。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例已移除，未开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法校验已下载的文件，已撤销本次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件下载失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -21227,6 +21541,10 @@ SHA-256：%2
         </message>
         <message>
             <source>所选版本（%1）未提供可下载文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>所选实例的游戏版本和加载器没有兼容的版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -26988,6 +27306,13 @@ SHA-256：%2
             <source>
 %1 有 %2 个字符，超过 Windows 启动进程时 260 字符的路径上限。
 请将 Java 或实例移到层级较浅的目录（例如 D:/MC）后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>QCoreApplication::QCoreApplication::MainWindow</name>
+        <message>
+            <source>取消</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

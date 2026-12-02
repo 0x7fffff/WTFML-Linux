@@ -381,3 +381,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-02｜#208 R19c 对 20 个用例跑双模型基线，完成 R16 十轮缓存对照｜40 份报告齐全，Flash 完成 14/20、根因标签正确 3/5、文件修复 1/1，V4 Pro 完成 5/20、无可评分根因标签、文件修复 0/1｜默认列表十轮缓存命中率 92.58%，完整列表首轮中断、复跑完成十轮为 93.30%。
 2026-12-02｜#224/#226 审查修正：未执行调用的收尾提示恢复书面语；Fabric 依赖冲突规则只认冲突专属句（不再抢缺前置），加载器版本规则补 Fabric 0.15+ 文案；用例日志换成加载器、JVM 与启动器的真实文案，新增 Fabric 缺前置用例，共 21 份｜`core-agent` 2478/2478，`check-i18n`、`check-agent-release` 通过
 2026-12-02｜#208 R18 崩溃急救提示词 v11：结论字段（rootCause/status/evidenceIds）写进 `workflow.finish` / `workflow.reportBlocked` 参数，最终答复为自然语言总结；模型自报状态只采纳更保守的值，引用的证据编号按会话全部已知证据拆成认得 / 认不出两组，受阻时走 reportBlocked + needs_user｜`core-agent` 2496/2496、`check-agent-release`、`check-i18n` 通过｜真实模型基线尚未用 v11 复跑。
+
+2026-12-02｜启动流程 24 处 m_owner->tr() 改为所属类静态 	r()；InstanceEditor 的纯格式串去掉 tr；check-i18n 增加指针 tr 检查并补 17 条英文译文｜check-i18n PASS、静态产品构建通过｜launch/connection 上下文重新提取，英文界面不再显示中文。
