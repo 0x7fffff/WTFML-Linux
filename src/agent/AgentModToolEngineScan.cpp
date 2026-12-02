@@ -238,19 +238,59 @@ AgentToolResult AgentModToolEngine::handleDependencyGraph(const Agent::ToolCall 
              .arg(graph.edges.size())}});
     data.insert(QStringLiteral("evidence"), evidence);
     data.insert(QStringLiteral("truncated"), scan.truncated);
-    AgentToolResult out;
-    out.status = AgentToolResult::Status::Ok;
-    out.summary = QCoreApplication::translate(
-                      "AgentModToolEngine", "依赖图：%1 个模组、%2 条边%3")
-                      .arg(graph.nodes.size())
-                      .arg(graph.edges.size())
-                      .arg(roots.isEmpty()
-                               ? QString()
-                               : QCoreApplication::translate("AgentModToolEngine",
-                                                             "（子图：%1）")
-                                     .arg(roots.join(QStringLiteral(", "))));
-    out.data = data;
-    return out;
+    const QString summary = QCoreApplication::translate(
+                                "AgentModToolEngine", "依赖图：%1 个模组、%2 条边%3")
+                                .arg(graph.nodes.size())
+                                .arg(graph.edges.size())
+                                .arg(roots.isEmpty()
+                                         ? QString()
+                                         : QCoreApplication::translate("AgentModToolEngine",
+                                                                       "（子图：%1）")
+                                               .arg(roots.join(QStringLiteral(", "))));
+    return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata,
+                       QCoreApplication::translate("AgentModToolEngine", "模组依赖图"), summary,
+                       summary, std::move(data));
+}
+
+AgentToolResult AgentModToolEngine::deliverRead(const AgentToolContext &context,
+                                                const Agent::ToolCall &call,
+                                                AgentEgressPolicy::Kind kind,
+                                                const QString &displayName, const QString &summary,
+                                                const QString &preview, QJsonObject data) {
+    AgentEgressPolicy::Request request;
+    request.kind = kind;
+    request.content = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+    request.strictMode = context.strictEgress;
+    const AgentEgressPolicy::Result egress = AgentEgressPolicy::evaluate(request);
+    if (egress.decision == AgentEgressPolicy::Decision::Block) {
+        return errorResult(Agent::ErrorKind::EgressBlocked, egress.reason);
+    }
+    const QJsonObject egressObject{
+        {QStringLiteral("kind"), AgentEgressPolicy::kindKey(kind)},
+        {QStringLiteral("decision"), AgentEgressPolicy::decisionKey(egress.decision)},
+        {QStringLiteral("reason"), egress.reason},
+        {QStringLiteral("redactionHits"), egress.redactionHits}};
+    if (egress.decision != AgentEgressPolicy::Decision::Confirm) {
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.summary = summary;
+        out.data = std::move(data);
+        out.data.insert(QStringLiteral("egress"), egressObject);
+        out.data.insert(QStringLiteral("autoReadNotice"),
+                        egress.decision == AgentEgressPolicy::Decision::Auto && egress.needsNotice);
+        return out;
+    }
+    Pending pending;
+    pending.job = Job::ReadDeliver;
+    pending.call = call;
+    pending.context = context;
+    pending.egress = egressObject;
+    pending.readData = std::move(data);
+    pending.readSummary = summary;
+    return approvalRequired(
+        pending, displayName, summary, preview,
+        QCoreApplication::translate("AgentModToolEngine", "不提供本会话放行，每次均需重新确认。"),
+        egressObject);
 }
 
 AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call,
@@ -288,19 +328,19 @@ AgentToolResult AgentModToolEngine::handleListIssues(const Agent::ToolCall &call
         page.append(m_issues.at(index));
     }
     const int nextOffset = offset + page.size();
-    AgentToolResult out;
-    out.status = AgentToolResult::Status::Ok;
-    out.summary =
+    const QString summary =
         QCoreApplication::translate("AgentModToolEngine", "兼容性问题：本页 %1 条，共 %2 条")
             .arg(page.size())
             .arg(m_issues.size());
-    out.data = QJsonObject{{QStringLiteral("issues"), page},
-                           {QStringLiteral("issueTotal"), m_issues.size()},
-                           {QStringLiteral("nextOffset"),
-                            nextOffset < m_issues.size() ? QJsonValue(nextOffset)
-                                                         : QJsonValue(QJsonValue::Null)},
-                           {QStringLiteral("graphRef"), m_issuesRef}};
-    return out;
+    QJsonObject data{{QStringLiteral("issues"), page},
+                     {QStringLiteral("issueTotal"), m_issues.size()},
+                     {QStringLiteral("nextOffset"),
+                      nextOffset < m_issues.size() ? QJsonValue(nextOffset)
+                                                   : QJsonValue(QJsonValue::Null)},
+                     {QStringLiteral("graphRef"), m_issuesRef}};
+    return deliverRead(context, call, AgentEgressPolicy::Kind::InstanceMetadata,
+                       QCoreApplication::translate("AgentModToolEngine", "模组兼容性问题"), summary,
+                       summary, std::move(data));
 }
 
 /// 只在"真有依赖解不开"时解嵌套 JAR，并按外层 SHA-1 缓存。声明里没有 `jars` 的模组

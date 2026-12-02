@@ -240,7 +240,8 @@ int AgentModToolEngine::platformHashLimit() { return kMaxPlatformHashes; }
 AgentToolResult AgentModToolEngine::errorResult(Agent::ErrorKind kind,
                                                 const QString &message) const {
     AgentToolResult result;
-    result.status = AgentToolResult::Status::Error;
+    result.status = kind == Agent::ErrorKind::EgressBlocked ? AgentToolResult::Status::Blocked
+                                                            : AgentToolResult::Status::Error;
     result.summary = message;
     result.error.kind = kind;
     result.error.message = message;
@@ -739,6 +740,15 @@ AgentToolResult AgentModToolEngine::resolveApproval(const QString &approvalId, b
             Agent::ErrorKind::ApprovalDenied,
             QCoreApplication::translate("AgentModToolEngine", "用户拒绝了这次操作；没有发平台请求，也没有读写任何文件。"));
         result.data = QJsonObject{{QStringLiteral("denied"), true}};
+        return result;
+    }
+    if (pending.job == Job::ReadDeliver) {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = pending.readSummary;
+        result.data = pending.readData;
+        result.data.insert(QStringLiteral("egress"), pending.egress);
+        result.data.insert(QStringLiteral("autoReadNotice"), false);
         return result;
     }
     if (pending.job == Job::Analyze || pending.job == Job::Verify) {

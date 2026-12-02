@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "AgentEgressPolicy.hpp"
 #include "AgentLaunchHost.hpp"
 #include "AgentLauncherHost.hpp"
 #include "AgentModBisect.hpp"
@@ -101,7 +102,18 @@ public:
     static QJsonArray mergeIssues(const QList<AgentModCompat::Issue> &issues);
 
 private:
-    enum class Job { Analyze, Verify, Install, RepairCore, Bisect, VersionList, Graph, ResolveProject, ResolveSet };
+    enum class Job {
+        Analyze,
+        Verify,
+        Install,
+        RepairCore,
+        Bisect,
+        VersionList,
+        Graph,
+        ResolveProject,
+        ResolveSet,
+        ReadDeliver
+    };
 
     struct Pending {
         Job job = Job::Analyze;
@@ -126,6 +138,8 @@ private:
         QString projectId;
         int limit = 20;
         QJsonObject egress;
+        QJsonObject readData;
+        QString readSummary;
         QString versionId;
         QString expectedSha1;
         QStringList flaggedPaths;
@@ -198,6 +212,9 @@ private:
     AgentToolResult approvalRequired(const Pending &pending, const QString &displayName,
                                      const QString &summary, const QString &preview,
                                      const QString &backupHint, const QJsonObject &egress);
+    AgentToolResult deliverRead(const AgentToolContext &context, const Agent::ToolCall &call,
+                                AgentEgressPolicy::Kind kind, const QString &displayName,
+                                const QString &summary, const QString &preview, QJsonObject data);
     QJsonObject externalSendEgress(const QString &reason, int fileCount) const;
     bool needsPlatformApproval(const Pending &pending) const;
 

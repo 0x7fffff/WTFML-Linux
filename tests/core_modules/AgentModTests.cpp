@@ -1362,6 +1362,26 @@ displayName="Forge Example"
         check(stale.status == AgentToolResult::Status::Error &&
                   stale.summary.contains(QStringLiteral("过期")),
               "模组工具：旧 graphRef 被拒", stale.summary);
+
+        // 严格外发模式：mods.dependencyGraph 须先确认，批准后返回图数据。
+        AgentModToolEngine strictGraphEngine(&launcher, &modHost,
+                                             [](QString *) { return testContext(true); },
+                                             QCoreApplication::instance());
+        const AgentToolResult strictGraph = strictGraphEngine.invoke(
+            callFor(QStringLiteral("mods.dependencyGraph"),
+                    QJsonObject{{QStringLiteral("modIds"),
+                                 QJsonArray{QStringLiteral("examplemod")}},
+                                {QStringLiteral("depth"), 2}}));
+        check(strictGraph.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：严格外发模式下 mods.dependencyGraph 需确认", strictGraph.summary);
+        const AgentToolResult strictGraphApproved =
+            strictGraphEngine.resolveApproval(approvalIdOf(strictGraph), true);
+        check(strictGraphApproved.status == AgentToolResult::Status::Ok &&
+                  strictGraphApproved.data.value(QStringLiteral("graphRef")).toString().startsWith(
+                      QStringLiteral("graph-")) &&
+                  strictGraphApproved.data.value(QStringLiteral("nodeCount")).toInt() >= 1,
+              "模组工具：严格外发模式下 mods.dependencyGraph 批准后返回依赖图",
+              strictGraphApproved.summary);
     }
 
     // ---------------------------------------------------------------- 问题列表：排序去重 + 分页
@@ -1687,6 +1707,35 @@ displayName="Forge Example"
             QJsonObject{{QStringLiteral("graphRef"), graphRef}}));
         check(sameInstanceIssues.status == AgentToolResult::Status::Ok,
               "问题分页：回到原实例仍能翻页", sameInstanceIssues.summary);
+
+        // 严格外发模式：mods.listIssues 须先确认，批准后返回分页问题。
+        AgentModToolEngine strictIssuesEngine(&manyLauncher, &manyModHost,
+                                              [](QString *) { return testContext(true); },
+                                              QCoreApplication::instance());
+        Collector strictIssuesCollector;
+        strictIssuesCollector.attach(&strictIssuesEngine);
+        const AgentToolResult strictAnalyzed = strictIssuesEngine.invoke(
+            callFor(QStringLiteral("mods.analyzeCompatibility"),
+                    QJsonObject{{QStringLiteral("offline"), true}}));
+        check(strictAnalyzed.status == AgentToolResult::Status::Pending &&
+                  waitFor(strictIssuesCollector) &&
+                  strictIssuesCollector.result.status == AgentToolResult::Status::Ok,
+              "问题分页：严格外发下离线分析生成缓存");
+        const QString strictGraphRef =
+            strictIssuesCollector.result.data.value(QStringLiteral("graphRef")).toString();
+        const AgentToolResult strictPage = strictIssuesEngine.invoke(callFor(
+            QStringLiteral("mods.listIssues"),
+            QJsonObject{{QStringLiteral("graphRef"), strictGraphRef},
+                        {QStringLiteral("offset"), 20}}));
+        check(strictPage.status == AgentToolResult::Status::ApprovalRequired,
+              "问题分页：严格外发模式下 mods.listIssues 需确认", strictPage.summary);
+        const AgentToolResult strictPageApproved =
+            strictIssuesEngine.resolveApproval(approvalIdOf(strictPage), true);
+        check(strictPageApproved.status == AgentToolResult::Status::Ok &&
+                  strictPageApproved.data.value(QStringLiteral("issues")).toArray().size() == 5 &&
+                  strictPageApproved.data.value(QStringLiteral("issueTotal")).toInt() == 25,
+              "问题分页：严格外发模式下 mods.listIssues 批准后返回剩余条目",
+              strictPageApproved.summary);
     }
 
     // ---------------------------------------------------------------- 版本列表（不含下载地址）
