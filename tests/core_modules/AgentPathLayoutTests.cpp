@@ -31,18 +31,6 @@ QString readFile(const QString &path) {
     return QString::fromUtf8(file.readAll());
 }
 
-int countOccurrences(const QString &text, const QString &needle) {
-    int count = 0;
-    int from = 0;
-    while (true) {
-        const int index = text.indexOf(needle, from, Qt::CaseSensitive);
-        if (index < 0) break;
-        ++count;
-        from = index + needle.size();
-    }
-    return count;
-}
-
 }  // namespace
 
 void runAgentPathLayoutTests() {
@@ -59,13 +47,9 @@ void runAgentPathLayoutTests() {
     const QString localRoot = AppPaths::localDataRoot();
     check(localRoot == QDir::cleanPath(root), "路径布局：本地数据根就是 <localappdata>/WTFML",
           localRoot);
-    // 只数路径段（`/WTFML`），不数临时目录名里可能出现的 "wtfml-tests" 之类。
-    check(localRoot.endsWith(QStringLiteral("/WTFML")), "路径布局：数据根以 /WTFML 结尾",
-          localRoot);
-    check(countOccurrences(localRoot, QStringLiteral("/WTFML")) == 1,
-          "路径布局：数据根里只有一个 WTFML 段", localRoot);
-    check(!localRoot.contains(QStringLiteral("/WTFML/WTFML")),
-          "路径布局：没有连续两层 WTFML", localRoot);
+    // 临时目录可能本来就在 WTFML 仓库下，因此只检查夹具内的相对路径。
+    check(QDir(fixture.path()).relativeFilePath(localRoot) == QStringLiteral("WTFML"),
+          "路径布局：夹具内的数据根只有一层 WTFML", localRoot);
     check(AppPaths::localCacheRoot() == localRoot + QStringLiteral("/cache"),
           "路径布局：缓存根是 <root>/cache", AppPaths::localCacheRoot());
     check(AgentPaths::dataDir() == localRoot + QStringLiteral("/agent"),

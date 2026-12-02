@@ -565,7 +565,7 @@ void AgentLoop::deliverFailure(const Agent::Error &error) {
     emit turnFailed(error);
 }
 
-void AgentLoop::closePendingToolCalls(const QString &reason) {
+void AgentLoop::closePendingToolCalls(const QString &reason, const QString &interruptedId) {
     if (m_assistant.toolCalls.isEmpty() || !m_assistantAppended) return;
     QSet<QString> answered;
     bool ownedBatch = false;
@@ -589,14 +589,17 @@ void AgentLoop::closePendingToolCalls(const QString &reason) {
         toolMessage.toolName = call.name;
         toolMessage.status = Agent::MessageStatus::Error;
         toolMessage.errorKind = Agent::ErrorKind::Cancelled;
-        toolMessage.errorText = reason.isEmpty()
-                                    ? tr("本轮已结束，该调用未执行。")
-                                    : reason.left(300);
+        const bool interrupted = call.id == interruptedId;
+        toolMessage.errorText = interrupted ? tr("工具调用已中断。")
+                               : reason.isEmpty() ? tr("这一轮已结束，该调用没有执行。")
+                                                  : reason.left(300);
         toolMessage.createdAt = QDateTime::currentDateTimeUtc();
         const QJsonObject body{
             {QStringLiteral("ok"), false},
             {QStringLiteral("summary"), toolMessage.errorText},
-            {QStringLiteral("data"), QJsonObject{{QStringLiteral("notExecuted"), true}}}};
+            {QStringLiteral("data"),
+             QJsonObject{{interrupted ? QStringLiteral("interrupted")
+                                      : QStringLiteral("notExecuted"), true}}}};
         toolMessage.content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
         m_history.append(toolMessage);
         emit messageAdded(toolMessage);
@@ -801,18 +804,20 @@ void AgentLoop::invalidateRequest() {
 void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result) {
     if (!m_asyncPending) return;
     if (m_generation != m_asyncGeneration) return;  // 换会话/取消后的旧回调
-    if (m_state != State::ExecutingTool) return;
+    if (m_state != State::ExecutingTool || m_nextToolCall >= m_toolQueue.size()) return;
+    const Agent::ToolCall original = m_toolQueue.at(m_nextToolCall);
+    if (call.id != original.id) return;
     m_asyncPending = false;
     if (result.status == AgentToolResult::Status::ApprovalRequired) {
         // 异步工具也能在结果里要一次审批：先查一次在线列表、查回来再弹确认卡那一类
         // （`play.install` 装 Fabric 时要先查 Fabric API 的默认版）。与同步那一趟同样处理。
-        m_pendingCall = call;
+        m_pendingCall = original;
         m_approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
         setState(State::AwaitingApproval);
-        emit approvalRequested(m_approvalId, call, result.approval);
+        emit approvalRequested(m_approvalId, original, result.approval);
         return;
     }
-    handleToolOutcome(call, result);
+    handleToolOutcome(original, result);
     ++m_nextToolCall;
     processToolCalls();
 }
@@ -820,6 +825,9 @@ void AgentLoop::onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResu
 void AgentLoop::cancel() {
     if (!busy() || m_cancelled) return;
     m_cancelled = true;
+    const QString interruptedId = m_asyncPending && m_nextToolCall < m_toolQueue.size()
+                                      ? m_toolQueue.at(m_nextToolCall).id
+                                      : QString();
     m_asyncPending = false;
     if (m_toolEngine != nullptr) m_toolEngine->cancelPending();
     m_approvalId.clear();
@@ -829,7 +837,7 @@ void AgentLoop::cancel() {
     invalidateRequest();
     m_assistant.status = Agent::MessageStatus::Interrupted;
     appendAssistantToHistory();
-    closePendingToolCalls({});
+    closePendingToolCalls({}, interruptedId);
     setState(State::Cancelled);
     emit assistantUpdated(m_assistant);
     emit turnFinished(m_assistant);

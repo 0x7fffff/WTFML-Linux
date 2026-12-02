@@ -260,7 +260,7 @@ agent/
 
 ### 8.3 重试与取消
 
-首字节前网络/429/5xx 最多 2 次；流开始后失败不自动重发。取消要 abort、清定时器、丢弃半截 tool_calls、停止工具、持久化部分消息、恢复可发送状态。
+首字节前网络/429/5xx 最多 2 次；流开始后失败不自动重发。取消时终止请求、清定时器、停止工具并保存部分消息。已经收到的完整工具调用逐条补齐结果，区分中断中的调用与尚未执行的调用，下一轮可沿用这段历史。
 
 ### 8.4 持久化时机
 
@@ -359,7 +359,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536 |
-| `mods.setEnabled` | 只改扩展名 `.jar` ↔ `.jar.disabled`；剥掉的是整个 `.disabled`（9 字符），改完还有一道“必须仍是 `.jar`”的尾校验。已经是目标状态时回 `Ok` + `noop=true`，不当错误；目标名已存在时回 `transaction_conflict` 并说明两条出路，默认不覆盖，原文件不动 |
+| `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
 | `backup.create` | 范围 config/mods/options/servers；单文件 ≤8 MB、总量 ≤32 MB、≤400 文件；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙时拒绝；恢复前先做备份，失败回滚；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
