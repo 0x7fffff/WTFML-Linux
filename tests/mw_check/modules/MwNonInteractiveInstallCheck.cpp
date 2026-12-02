@@ -1528,6 +1528,199 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                 }
             }
 
+            // ---- T47.24 让位期间被另一单装走同一前置：续跑失败不能删掉别人的前置 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                auto *ledger = childOf<DownloadTaskLedgerController>(window);
+                auto *batches = childOf<DownloadBatchController>(window);
+                if (store != nullptr && ledger != nullptr && batches != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.24 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    api.m_fileDelayMs = 3000;
+                    const QString instanceId = QStringLiteral("t47h-yield-dep");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, instanceId);
+
+                    const QByteArray aMainBytes("headless-yield-a-main-bytes");
+                    const QByteArray bMainBytes("headless-yield-b-main-bytes");
+                    const QByteArray depBytes("headless-yield-shared-dep-bytes");
+                    const QString aMainPath = QStringLiteral("/files/headless-yield-a.jar");
+                    const QString bMainPath = QStringLiteral("/files/headless-yield-b.jar");
+                    const QString depPath = QStringLiteral("/files/headless-yield-dep.jar");
+                    api.files.insert(aMainPath, aMainBytes);
+                    api.files.insert(bMainPath, bMainBytes);
+                    api.files.insert(depPath, depBytes);
+
+                    const QJsonArray sharedDep{QJsonObject{
+                        {QStringLiteral("project_id"), QStringLiteral("head-yield-dep")},
+                        {QStringLiteral("version_id"), QString()},
+                        {QStringLiteral("dependency_type"), QStringLiteral("required")}}};
+                    api.versions.insert(
+                        QStringLiteral("head-yield-a"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-yield-a-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(aMainPath),
+                                                QStringLiteral("headless-yield-a.jar"), aMainBytes,
+                                                sharedDep),
+                        }).toJson(QJsonDocument::Compact));
+                    api.versions.insert(
+                        QStringLiteral("head-yield-b"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-yield-b-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(bMainPath),
+                                                QStringLiteral("headless-yield-b.jar"), bMainBytes,
+                                                sharedDep),
+                        }).toJson(QJsonDocument::Compact));
+                    api.versions.insert(
+                        QStringLiteral("head-yield-dep"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-yield-dep-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(depPath),
+                                                QStringLiteral("headless-yield-dep.jar"), depBytes),
+                        }).toJson(QJsonDocument::Compact));
+
+                    const QString modsDir =
+                        QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
+                    const QString aMainDisk =
+                        QDir(modsDir).filePath(QStringLiteral("headless-yield-a.jar"));
+                    const QString bMainDisk =
+                        QDir(modsDir).filePath(QStringLiteral("headless-yield-b.jar"));
+                    const QString depDisk =
+                        QDir(modsDir).filePath(QStringLiteral("headless-yield-dep.jar"));
+
+                    bool aFinished = false;
+                    ResourceInstallController::HeadlessInstallResult aResult;
+                    QString aProblem;
+                    ResourceInstallController::HeadlessInstallRequest reqA;
+                    reqA.instanceId = instanceId;
+                    reqA.kind = ResourceCatalog::Kind::Mod;
+                    reqA.source = ResourceCatalog::Source::Modrinth;
+                    reqA.projectId = QStringLiteral("head-yield-a");
+                    reqA.title = QStringLiteral("Yield Mod A");
+                    check(installer->installHeadless(
+                              reqA,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  aResult = value;
+                                  aFinished = true;
+                              },
+                              &aProblem),
+                          "T47.24 A 单开得起来", aProblem);
+                    check(pumpUntil(
+                              [&] {
+                                  return api.requests.contains(aMainPath) ||
+                                         api.requests.contains(depPath);
+                              },
+                              5000),
+                          "T47.24 A 单文件下载开始了");
+                    const Tasks::TaskId taskA = ledger->task();
+                    check(taskA != Tasks::invalidTaskId(), "T47.24 A 单任务号在账本上");
+                    bool paused = false;
+                    pumpUntil(
+                        [&] {
+                            if (batches->pause(taskA)) paused = true;
+                            return paused;
+                        },
+                        5000);
+                    check(paused, "T47.24 A 单暂停得住");
+                    check(queue->yieldPaused(), "T47.24 A 单让出了下载队列");
+                    check(pumpUntil([&] { return queue->isParked(taskA); }, 3000),
+                          "T47.24 A 单进入让位状态");
+                    QApplication::processEvents();
+                    check(!aFinished && !QFileInfo::exists(depDisk) &&
+                              !QFileInfo::exists(aMainDisk),
+                          "T47.24 A 单在前置落盘前让位、未收尾");
+
+                    // 同一实例的 B 单装走同一前置并完成。
+                    api.m_fileDelayMs = 0;
+                    bool bFinished = false;
+                    ResourceInstallController::HeadlessInstallResult bResult;
+                    QString bProblem;
+                    ResourceInstallController::HeadlessInstallRequest reqB;
+                    reqB.instanceId = instanceId;
+                    reqB.kind = ResourceCatalog::Kind::Mod;
+                    reqB.source = ResourceCatalog::Source::Modrinth;
+                    reqB.projectId = QStringLiteral("head-yield-b");
+                    reqB.title = QStringLiteral("Yield Mod B");
+                    check(installer->installHeadless(
+                              reqB,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  bResult = value;
+                                  bFinished = true;
+                              },
+                              &bProblem),
+                          "T47.24 B 单开得起来", bProblem);
+                    check(pumpUntil([&] { return bFinished; }, 20000),
+                          "T47.24 B 单结果回来了");
+                    check(bResult.ok && !bResult.installId.isEmpty() &&
+                              readHeadlessFile(depDisk) == depBytes &&
+                              readHeadlessFile(bMainDisk) == bMainBytes,
+                          "T47.24 B 单装完主文件与共享前置",
+                          bResult.error + QLatin1Char(' ') + bResult.errorCode);
+
+                    // 让 A 单的主文件 404，再让 A 续跑。
+                    api.files.remove(aMainPath);
+                    check(queue->resumeParked(taskA), "T47.24 能继续 A 单");
+                    check(pumpUntil([&] { return aFinished; }, 30000),
+                          "T47.24 A 单续跑后结果回来了");
+                    pumpUntil([&] { return !QFileInfo::exists(aMainDisk); }, 3000);
+                    QApplication::processEvents();
+
+                    bool depInASkipped = false;
+                    for (const QString &skipped : aResult.skippedFiles) {
+                        if (QFileInfo(skipped).fileName() ==
+                            QStringLiteral("headless-yield-dep.jar")) {
+                            depInASkipped = true;
+                            break;
+                        }
+                    }
+                    check(!aResult.ok && aResult.errorCode == QStringLiteral("download_failed") &&
+                              aResult.installId.isEmpty() && depInASkipped,
+                          "★ T47.24 A 单续跑下载失败，且让位期间出现的前置归入 skippedFiles",
+                          QStringLiteral("ok=%1 code=%2 skipped=[%3]")
+                              .arg(aResult.ok ? QStringLiteral("true") : QStringLiteral("false"),
+                                   aResult.errorCode,
+                                   aResult.skippedFiles.join(QLatin1Char(','))));
+                    const QByteArray depOnDisk = readHeadlessFile(depDisk);
+                    check(QFileInfo::exists(depDisk) && depOnDisk == depBytes &&
+                              readHeadlessFile(bMainDisk) == bMainBytes &&
+                              !QFileInfo::exists(aMainDisk),
+                          "★ T47.24 A 单失败后未删除 B 单装好的前置与主文件");
+
+                    const QString bRecordPath =
+                        ResourceInstallController::installRecordPath(bResult.installId);
+                    const QJsonObject bRecord =
+                        QJsonDocument::fromJson(readHeadlessFile(bRecordPath)).object();
+                    const QJsonObject bRecordDep =
+                        headlessRecordFileNamed(bRecord, QStringLiteral("headless-yield-dep.jar"));
+                    const QJsonObject bRecordMain =
+                        headlessRecordFileNamed(bRecord, QStringLiteral("headless-yield-b.jar"));
+                    check(bRecord.value(QStringLiteral("ok")).toBool() &&
+                              bRecord.value(QStringLiteral("files")).toArray().size() == 2 &&
+                              bRecordDep.value(QStringLiteral("size")).toDouble() ==
+                                  depOnDisk.size() &&
+                              bRecordDep.value(QStringLiteral("sha1"))
+                                      .toString()
+                                      .compare(headlessSha1(depOnDisk), Qt::CaseInsensitive) == 0 &&
+                              bRecordMain.value(QStringLiteral("size")).toDouble() ==
+                                  bMainBytes.size() &&
+                              bRecordMain.value(QStringLiteral("sha1"))
+                                      .toString()
+                                      .compare(headlessSha1(bMainBytes), Qt::CaseInsensitive) == 0,
+                          "★ T47.24 B 单的安装记录完整，前置的 size / sha1 与盘上一致",
+                          bRecordPath);
+
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
             pumpUntil([] { return currentPrompt() == nullptr; }, 2000);
             if (window.ui()->overlay()->isOpen()) window.ui()->overlay()->closeOverlay();
             QApplication::processEvents();

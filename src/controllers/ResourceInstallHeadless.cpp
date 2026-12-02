@@ -530,6 +530,7 @@ void ResourceInstallController::startHeadlessQueuedDownload(quint64 id, Tasks::T
         job->installId = newInstallId();
         job->newFilePaths.clear();
         job->skippedFiles.clear();
+        job->occupiedAtYield.clear();
         QList<VersionManager::ResourceFile> download;
         for (const VersionManager::ResourceFile &file : job->files) {
             const QString dir = file.dir.isEmpty() ? job->targetDir : file.dir;
@@ -543,14 +544,23 @@ void ResourceInstallController::startHeadlessQueuedDownload(quint64 id, Tasks::T
         }
         job->files = download;
     } else {
-        // 续跑：已经下完的跳过，文件被改过或半截的删掉重下。弄掉的都是本次新增的文件，
-        // 用户原有的同名文件在第一次定稿时就被剔出去了，不在这张表里。
+        // 续跑：按让位时记录的盘面快照 `occupiedAtYield` 区分归属。
+        // 让位时还不在、续跑时已被占用的路径，是让位期间别的单子装的或用户放进去的，
+        // 从 `newFilePaths` 移到 `skippedFiles`，不下、不删、不进本单记录；
+        // 让位时就已落盘的才算本单文件，校验通过就跳过，被改过或半截的删掉重下。
         QList<VersionManager::ResourceFile> remaining;
         for (const VersionManager::ResourceFile &file : job->files) {
             const QString dir = file.dir.isEmpty() ? job->targetDir : file.dir;
             const QString path = QDir(dir).filePath(file.filename);
             if (!pathOccupied(path)) {
                 remaining.append(file);
+                continue;
+            }
+            const QString key = foldedPath(path);
+            if (!job->occupiedAtYield.contains(key)) {
+                job->newFilePaths.removeIf(
+                    [&key](const QString &candidate) { return foldedPath(candidate) == key; });
+                job->skippedFiles.append(path);
                 continue;
             }
             if (downloadedFileMatches(path, file)) continue;
@@ -653,7 +663,13 @@ bool ResourceInstallController::handleHeadlessDownloadFinished(const QString &la
         break;
     }
     if (found == nullptr) return false;
-    if (yielding) return true;
+    if (yielding) {
+        found->occupiedAtYield.clear();
+        for (const QString &path : found->newFilePaths) {
+            if (pathOccupied(path)) found->occupiedAtYield.insert(foldedPath(path));
+        }
+        return true;
+    }
 
     const quint64 id = found->id;
     const Tasks::TaskId task = found->task;

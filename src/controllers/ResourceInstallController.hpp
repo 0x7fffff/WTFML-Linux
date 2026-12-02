@@ -294,10 +294,14 @@ private:
         QList<VersionManager::ResourceFile> files;
         QString targetDir;
         /// 第一次真正开始下载时才算：下载前不存在的文件（绝对路径）。
-        /// 续跑（暂停让位后重跑）时不重算，避免把已经下好的文件当成用户原有的文件。
+        /// 续跑（暂停让位后重跑）时不重算，避免把已经下好的文件当成用户原有的文件；
+        /// 让位之后才出现在盘上的路径在续跑时移到 `skippedFiles`。
         QStringList newFilePaths;
-        /// 开始下载前就存在的同名文件；不下载、不写进记录。
+        /// 开始下载前就存在的同名文件，以及让位期间被别人写进盘里的同名文件；不下载、不删除、不写进记录。
         QStringList skippedFiles;
+        /// 最近一次让位时 `newFilePaths` 中已经落盘的路径（折过大小写的规范路径），
+        /// 续跑时用来区分自己让位前下出来的和让位之后别人装进去的文件。
+        QSet<QString> occupiedAtYield;
         bool prepared = false;
         QString installId;
         QString label;
