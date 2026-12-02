@@ -4,12 +4,15 @@
 #include "PresetManagePage.hpp"
 #include "PresetOptionsEditor.hpp"
 #include "NewServerPage.hpp"
+#include "ServerSettingsPage.hpp"
+#include "WorldSettingsPage.hpp"
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStackedWidget>
 #include <QStyleOptionViewItem>
 #include "PresetInstallPicker.hpp"
 #include "LoadingState.hpp"
@@ -772,6 +775,25 @@ int UiInstallLayoutCheck(QApplication &app) {
             const int bottom=action->mapTo(content,QPoint(0,action->height())).y();
             expect(content->height()-bottom<=2,"server install action shares the bottom placement of game installation");
             server.close();
+        }
+        {
+            ServerSettingsPage page;
+            page.setSection(ServerSettingsPage::Section::Backups);
+            auto *stack = page.findChild<QStackedWidget *>(QStringLiteral("serverWorldPanels"));
+            auto *edit = page.findChild<QPushButton *>(QStringLiteral("serverWorldEditTab"));
+            auto *backup = page.findChild<QPushButton *>(QStringLiteral("serverWorldBackupTab"));
+            auto *world = page.findChild<WorldSettingsPage *>();
+            expect(stack && edit && backup && world && edit->isChecked() && stack->currentWidget() == world,
+                   "server world settings open on the themed edit segment");
+            if (stack && edit && backup && world) {
+                backup->click();
+                expect(backup->isChecked() && !edit->isChecked() && stack->currentIndex() == 1,
+                       "server world backup segment switches the panel and selection");
+                edit->click();
+                emit world->restoreBackupRequested();
+                expect(backup->isChecked() && stack->currentIndex() == 1,
+                       "restore opens the backup panel and updates the segment");
+            }
         }
         return failures == 0 ? 0 : 1;
     
