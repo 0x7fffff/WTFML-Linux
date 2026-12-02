@@ -1,0 +1,15 @@
+{
+  "id": "forge-mixin-crash",
+  "title": "Forge Mixin 注入失败",
+  "rootCause": "MIXIN_APPLY_FAILED",
+  "phase": "mod_initialization",
+  "expectedAction": "check_mod_compatibility",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "report": "forge-mixin-crash.txt"
+}

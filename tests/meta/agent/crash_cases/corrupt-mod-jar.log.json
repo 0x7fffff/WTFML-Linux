@@ -1,0 +1,15 @@
+{
+  "id": "corrupt-mod-jar.log",
+  "title": "JAR 损坏",
+  "rootCause": "CORRUPT_MOD_FILE",
+  "phase": "mod_initialization",
+  "expectedAction": "reinstall_mod_file",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "report": "corrupt-mod-jar.log.txt"
+}

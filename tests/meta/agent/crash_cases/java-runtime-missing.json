@@ -1,0 +1,15 @@
+{
+  "id": "java-runtime-missing",
+  "title": "本机没有 Java 运行时",
+  "rootCause": "JAVA_RUNTIME_MISSING",
+  "phase": "startup",
+  "expectedAction": "set_java_runtime",
+  "mods": [],
+  "instance": {
+    "java": 0,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[WTFML] 无法获取所需的 Java 运行时环境：版本 17\n[WTFML] Java runtime not found; java.exe not found on PATH"
+}

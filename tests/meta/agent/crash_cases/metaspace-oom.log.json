@@ -1,0 +1,15 @@
+{
+  "id": "metaspace-oom.log",
+  "title": "Metaspace 不足",
+  "rootCause": "METASPACE_OOM",
+  "phase": "runtime",
+  "expectedAction": "raise_memory",
+  "mods": [],
+  "instance": {
+    "loaderVersion": "47.4.20",
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "report": "metaspace-oom.log.txt"
+}

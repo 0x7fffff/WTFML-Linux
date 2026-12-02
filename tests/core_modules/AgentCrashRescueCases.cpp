@@ -1,0 +1,545 @@
+/**
+ * @file AgentCrashRescueCases.cpp
+ * @brief R19 崩溃急救用例库与假模型执行链回放。
+ *
+ * 用例数据在 `tests/meta/agent/crash_cases/`；每个文件是一份脱敏现场，包含
+ * `report`（引用已有夹具）或 `log`（内嵌日志）、模组清单、实例配置和期望结果。
+ * 剧本走真实工具引擎，启动器宿主将事务限制在测试目录。
+ */
+
+#include "Support.hpp"
+
+#include "AgentLauncherTestHost.hpp"
+
+#include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentCrashSnapshot.hpp"
+#include "agent/AgentExecutionController.hpp"
+#include "agent/AgentKnowledgeRules.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentLoop.hpp"
+#include "agent/AgentModelClient.hpp"
+#include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentTestLaunchToolEngine.hpp"
+#include "agent/AgentWorkflowEngine.hpp"
+#include "agent/AgentWorkspaceStore.hpp"
+
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTimer>
+#include <utility>
+
+namespace {
+
+QString caseDir() {
+    return QStringLiteral(REPO_ROOT_PATH) + QStringLiteral("/tests/meta/agent/crash_cases");
+}
+
+QString readText(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+QString readCaseLog(const QJsonObject &object) {
+    const QString inlineLog = object.value(QStringLiteral("log")).toString();
+    if (!inlineLog.isEmpty()) return inlineLog;
+    const QString source = object.value(QStringLiteral("report")).toString();
+    if (source.isEmpty()) return {};
+    return readText(QStringLiteral(REPO_ROOT_PATH) + QStringLiteral("/tests/meta/agent/") + source);
+}
+
+QStringList matchedRuleIds(const QJsonObject &snapshot) {
+    QStringList ids;
+    for (const QJsonValue &value : snapshot.value(QStringLiteral("matchedRules")).toArray()) {
+        ids.append(value.toString());
+    }
+    return ids;
+}
+
+QString workspaceVersionDir(const AgentWorkspaceRecord &workspace) {
+    return workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+}
+
+class ReplayLauncherHost final : public AgentLauncherTestHost {
+public:
+    explicit ReplayLauncherHost(const QString &log) { logPath = log; }
+
+    bool crashReports(const QString &, QList<AgentHostCrashReport> *items, QString *) override {
+        items->clear();
+        return true;
+    }
+
+    bool logSources(const QString &id, QList<AgentHostLogSource> *items,
+                    QString *problem) override {
+        ++sourceLookups;
+        return AgentLauncherTestHost::logSources(id, items, problem);
+    }
+
+    int sourceLookups = 0;
+};
+
+class ReplayRepairHost final : public QObject, public AgentRepairHost, public AgentLaunchHost {
+public:
+    ReplayRepairHost(QString sourceDir, QString modPath)
+        : m_sourceDir(std::move(sourceDir)), m_modPath(std::move(modPath)) {}
+
+    bool beginTransaction(const QString &instanceId, const QStringList &scopes,
+                          const BeginCompletion &done, QString *problem) override {
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = instanceId;
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = m_workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+
+        AgentRepairTransactionRecord transaction;
+        transaction.id = AgentRepairTransactionStore::newId();
+        transaction.instanceId = instanceId;
+        transaction.workspaceId = workspace.id;
+        transaction.state = QStringLiteral("ready");
+        transaction.scopes = scopes;
+        transaction.baseline = AgentRepairTransactionStore::captureBaseline(m_sourceDir, scopes,
+                                                                           problem);
+        const QString source = QDir(m_sourceDir).filePath(m_modPath);
+        const QString copy = QDir(workspaceVersionDir(workspace)).filePath(m_modPath);
+        if (!transaction.baseline.contains(m_modPath) ||
+            !QDir().mkpath(QFileInfo(copy).absolutePath()) || !QFile::copy(source, copy) ||
+            !m_workspaces.create(workspace, problem) ||
+            !m_transactions.create(transaction, problem)) {
+            return false;
+        }
+        const AgentRepairBeginResult result{true, transaction.id, workspace.id,
+                                            QFileInfo(source).size(), {}};
+        QTimer::singleShot(0, this, [done, result] { done(result); });
+        return true;
+    }
+
+    bool finishTransaction(const QString &id, bool commit, const FinishCompletion &done,
+                           QString *problem) override {
+        // 此夹具只回滚尚未写回的事务。保留工作区供检查，与启动器常规回滚一致。
+        AgentRepairTransactionRecord transaction;
+        if (commit || !m_transactions.load(id, &transaction, problem) || !transaction.active() ||
+            !m_workspaces.updateStatus(transaction.workspaceId, QStringLiteral("rolled_back"), problem) ||
+            !m_transactions.updateState(id, QStringLiteral("rolled_back"), {}, problem)) {
+            return false;
+        }
+        const AgentRepairFinishResult result{true, false, id, {}, {}, {}};
+        QTimer::singleShot(0, this, [done, result] { done(result); });
+        return true;
+    }
+
+    bool startTestLaunch(const QString &, const QString &workspaceId,
+                         const AgentTestLaunchOptions &, const Completion &done,
+                         QString *) override {
+        launchWorkspaceId = workspaceId;
+        launchCompletion = done;
+        return true;
+    }
+
+    void cancelTestLaunch() override { launchCompletion = {}; }
+
+    QString launchWorkspaceId;
+    Completion launchCompletion;
+
+private:
+    QString m_sourceDir;
+    QString m_modPath;
+    AgentWorkspaceStore m_workspaces;
+    AgentRepairTransactionStore m_transactions;
+};
+
+class ScriptedCrashModel final : public AgentModelClient {
+public:
+    void start(const Agent::ModelRequest &request) override {
+        if (replies.isEmpty()) {
+            QTimer::singleShot(0, this, [this, id = request.requestId] {
+                emit failed(id, Agent::Error{Agent::ErrorKind::ToolError});
+            });
+            return;
+        }
+        Agent::ModelReply reply;
+        reply.message.role = Agent::Role::Assistant;
+        reply.message.status = Agent::MessageStatus::Complete;
+        reply.message.toolCalls = replies.takeFirst();
+        if (reply.message.toolCalls.isEmpty()) reply.message.content = QStringLiteral("Done.");
+        QTimer::singleShot(0, this, [this, id = request.requestId, reply] {
+            emit finished(id, reply);
+        });
+    }
+    void cancel(const QString &) override {}
+    void testConnection(const Agent::ModelRequest &) override {}
+
+    QList<QList<Agent::ToolCall>> replies;
+};
+
+Agent::ToolCall toolCall(const QString &id, const QString &name, const QJsonObject &args = {}) {
+    Agent::ToolCall call;
+    call.id = id;
+    call.name = AgentToolRegistry::wireName(name);
+    call.arguments = args;
+    return call;
+}
+
+QJsonObject planStep(const QString &tool, const QJsonObject &args, bool verify = false) {
+    return QJsonObject{{QStringLiteral("tool"), tool},
+                       {QStringLiteral("arguments"), args},
+                       {QStringLiteral("reason"), QStringLiteral("Crash regression fixture")},
+                       {QStringLiteral("verify"), verify}};
+}
+
+class CrashReplay {
+public:
+    CrashReplay(AgentLauncherHost *launcherHost, ReplayRepairHost *repairHost,
+                const AgentToolContext &context, const QString &logPath)
+        : launcher(launcherHost, [context](QString *) { return context; }),
+          launch(repairHost, [context](QString *) { return context; }),
+          repair(repairHost, repairHost, [context](QString *) { return context; }),
+          workflowTools(&workflow), loop(&model) {
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        workflow.setInstanceId(context.instanceId);
+        composite.addEngine(&launcher);
+        composite.addEngine(&launch);
+        composite.addEngine(&repair);
+        composite.addEngine(&workflowTools);
+        composite.setWorkflow(&workflow);
+        execution.setEngine(&composite);
+        execution.setWorkflow(&workflow);
+        execution.beginIncident();
+        AgentRepairState::State incident;
+        incident.incidentId = QStringLiteral("incident-r19b");
+        incident.instanceId = context.instanceId;
+        execution.setRepairState(context.sessionId, incident, [logPath] {
+            const QFileInfo log(logPath);
+            if (!log.isFile()) return QString();
+            return QStringLiteral("%1:%2").arg(log.size()).arg(log.lastModified().toMSecsSinceEpoch());
+        });
+
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("scripted-crash-replay");
+        config.apiKey = QStringLiteral("test");
+        config.systemPrompt = QStringLiteral("Crash rescue regression fixture.");
+        loop.setConfig(config);
+        loop.setToolEngine(&execution);
+        QObject::connect(&loop, &AgentLoop::approvalRequested, &loop,
+                         [this](const QString &, const Agent::ToolCall &call, const QJsonObject &) {
+            approvals.append(call.id);
+            QTimer::singleShot(0, &loop, [this, id = call.id] {
+                loop.resolveApproval(allowedApprovals.contains(id));
+            });
+        });
+    }
+
+    bool turn(const QString &text, QList<QList<Agent::ToolCall>> replies,
+              AgentLoop::State expected = AgentLoop::State::Completed) {
+        model.replies = std::move(replies);
+        auto history = loop.history();
+        Agent::Message user;
+        user.id = QStringLiteral("user-%1").arg(history.size());
+        user.role = Agent::Role::User;
+        user.status = Agent::MessageStatus::Complete;
+        user.content = text;
+        user.createdAt = QDateTime::currentDateTimeUtc();
+        history.append(user);
+        loop.setHistory(history);
+        execution.ensureIncident();
+
+        QEventLoop wait;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        QObject::connect(&deadline, &QTimer::timeout, &wait, &QEventLoop::quit);
+        QObject::connect(&loop, &AgentLoop::stateChanged, &wait, [&](AgentLoop::State state) {
+            if (state == expected || state == AgentLoop::State::Failed ||
+                state == AgentLoop::State::Cancelled || state == AgentLoop::State::Completed) {
+                wait.quit();
+            }
+        });
+        loop.start();
+        if (loop.busy() && loop.state() != expected) {
+            deadline.start(5000);
+            wait.exec();
+        }
+        // ExecutingTool 先于真正的引擎派发；退出事件循环后宿主已收到调用。
+        const bool ok = loop.state() == expected && model.replies.isEmpty();
+        check(ok, QStringLiteral("崩溃剧本：回合达到预期状态"),
+              AgentLoop::stateName(loop.state()));
+        return ok;
+    }
+
+    Agent::Message toolMessage(const QString &id) const {
+        for (const auto &message : loop.history()) {
+            if (message.role == Agent::Role::Tool && message.toolCallId == id) return message;
+        }
+        return {};
+    }
+
+    QJsonObject result(const QString &id) const {
+        return QJsonDocument::fromJson(toolMessage(id).content.toUtf8()).object();
+    }
+
+    QJsonObject data(const QString &id) const {
+        return result(id).value(QStringLiteral("data")).toObject();
+    }
+
+    bool pairedCalls(const QStringList &expectedIds) const {
+        QHash<QString, QString> pendingCalls;
+        QSet<QString> completedIds;
+        for (const auto &message : loop.history()) {
+            if (message.role == Agent::Role::Assistant) {
+                for (const auto &call : message.toolCalls) {
+                    if (call.id.isEmpty() || pendingCalls.contains(call.id) ||
+                        completedIds.contains(call.id)) return false;
+                    pendingCalls.insert(call.id, call.name);
+                }
+            } else if (message.role == Agent::Role::Tool) {
+                const QString name = pendingCalls.take(message.toolCallId);
+                if (name.isEmpty() || name != message.toolName) return false;
+                completedIds.insert(message.toolCallId);
+            }
+        }
+        return pendingCalls.isEmpty() &&
+               completedIds == QSet<QString>(expectedIds.cbegin(), expectedIds.cend());
+    }
+
+    AgentWorkflow workflow;
+    AgentExecutionController execution;
+    AgentLauncherTools launcher;
+    AgentTestLaunchToolEngine launch;
+    AgentRepairToolEngine repair;
+    AgentWorkflowEngine workflowTools;
+    AgentCompositeToolEngine composite;
+    ScriptedCrashModel model;
+    AgentLoop loop;
+    QSet<QString> allowedApprovals;
+    QStringList approvals;
+};
+
+void replayCrashRepair(const QJsonObject &fixture) {
+    const QString instanceId = QStringLiteral("r19b-") + fixture.value(QStringLiteral("id")).toString();
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    const QString logPath = QDir(instanceDir).filePath(QStringLiteral("logs/latest.log"));
+    const QString log = readCaseLog(fixture);
+    const QString mod = fixture.value(QStringLiteral("mods")).toArray().at(0).toString();
+    const QString fileName = mod.section(QLatin1Char('@'), 0, 0) + QStringLiteral(".jar");
+    const QString modPath = QStringLiteral("mods/") + fileName;
+    const QString sourceMod = QDir(instanceDir).filePath(modPath);
+    const QByteArray modBytes = mod.toUtf8();
+    const QString disabledSuffix = QStringLiteral(".disabled");
+    check(!log.isEmpty() && !mod.isEmpty(), "崩溃剧本：现场含日志和模组清单");
+    if (log.isEmpty() || mod.isEmpty()) return;
+    writeFileAt(logPath, log.toUtf8());
+    writeFileAt(sourceMod, modBytes);
+
+    AgentToolContext context;
+    context.sessionId = QStringLiteral("session-r19b");
+    context.instanceId = instanceId;
+    context.instanceName = fixture.value(QStringLiteral("title")).toString();
+    context.rootPath = instanceDir;
+    ReplayLauncherHost launcherHost(logPath);
+    auto &facts = launcherHost.instances.emplaceBack();
+    const QJsonObject instance = fixture.value(QStringLiteral("instance")).toObject();
+    facts.instanceId = instanceId;
+    facts.instanceName = context.instanceName;
+    facts.minecraftVersion = instance.value(QStringLiteral("minecraft")).toString();
+    facts.loaderName = instance.value(QStringLiteral("loader")).toString();
+    facts.loaderVersion = instance.value(QStringLiteral("loaderVersion")).toString();
+    facts.usedJavaMajor = instance.value(QStringLiteral("java")).toInt();
+    ReplayRepairHost repairHost(instanceDir, modPath);
+    CrashReplay replay(&launcherHost, &repairHost, context, logPath);
+
+    const QString snapshot = QStringLiteral("diagnostics.crashSnapshot");
+    const QString invalidId = QStringLiteral("bad-schema");
+    const QString snapshotId = QStringLiteral("snapshot");
+    if (!replay.turn(QStringLiteral("诊断实例崩溃"),
+                     {{toolCall(invalidId, snapshot, {{QStringLiteral("reportId"), 42}})},
+                      {toolCall(snapshotId, snapshot)}, {}})) return;
+    const QJsonObject invalid = replay.result(invalidId);
+    check(invalid.value(QStringLiteral("ok")) == QJsonValue(false) &&
+              invalid.value(QStringLiteral("data")).toObject().value(QStringLiteral("rejectedBy")) ==
+                  QJsonValue(QStringLiteral("executionController")) &&
+              replay.toolMessage(invalidId).errorKind == Agent::ErrorKind::ToolError &&
+              launcherHost.sourceLookups == 1,
+          "崩溃剧本：schema 错误被拦截，纠正后读取一次日志");
+    const QJsonObject diagnosis = replay.data(snapshotId);
+    check(replay.result(snapshotId).value(QStringLiteral("ok")).toBool() &&
+              matchedRuleIds(diagnosis).contains(fixture.value(QStringLiteral("rootCause")).toString()) &&
+              diagnosis.value(QStringLiteral("suggestedAction")) == fixture.value(QStringLiteral("expectedAction")),
+          "崩溃剧本：真实快照匹配现场根因与建议动作");
+
+    const QString incidentId = replay.execution.repairState().incidentId;
+    const QStringList repeatIds{QStringLiteral("repeat-1"), QStringLiteral("repeat-2")};
+    for (const QString &id : repeatIds) {
+        if (!replay.turn(QStringLiteral("继续"), {{toolCall(id, snapshot)}, {}})) return;
+        const QJsonObject reused = replay.data(id);
+        check(replay.result(id).value(QStringLiteral("ok")).toBool() &&
+                  reused.value(QStringLiteral("reusedEvidence")).toBool() &&
+                  !reused.value(QStringLiteral("evidenceIds")).toArray().isEmpty() &&
+                  launcherHost.sourceLookups == 1 && !incidentId.isEmpty() &&
+                  replay.execution.repairState().incidentId == incidentId,
+              "崩溃剧本：继续同一事件并复用证据，诊断源没有重读",
+              QString::fromUtf8(QJsonDocument(replay.result(id)).toJson(QJsonDocument::Compact)));
+    }
+
+    const QString planId = QStringLiteral("plan");
+    const QString beginId = QStringLiteral("begin");
+    const QString toggleId = QStringLiteral("toggle");
+    const QString verifyId = QStringLiteral("verify");
+    const QString rollbackId = QStringLiteral("rollback");
+    const QString statusId = QStringLiteral("status");
+    const QJsonObject scopes{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+    const QJsonObject toggle{{QStringLiteral("fileName"), fileName},
+                             {QStringLiteral("enabled"), false}};
+    QJsonObject plannedToggle = toggle;
+    plannedToggle.insert(QStringLiteral("workspaceId"),
+                         QJsonObject{{QStringLiteral("$from"),
+                                      QStringLiteral("step:0.result.data.workspaceId")}});
+    const QJsonArray steps{
+        planStep(QStringLiteral("repair.begin"), scopes),
+        planStep(QStringLiteral("mods.setEnabled"), plannedToggle),
+        planStep(QStringLiteral("repair.verify"),
+                 {{QStringLiteral("transactionId"),
+                   QJsonObject{{QStringLiteral("$from"),
+                                QStringLiteral("step:0.result.data.transactionId")}}}}, true),
+    };
+    replay.allowedApprovals = {planId, beginId, toggleId};
+    if (!replay.turn(QStringLiteral("继续"),
+                     {{toolCall(planId, QStringLiteral("workflow.submitPlan"),
+                                {{QStringLiteral("goal"), QStringLiteral("Test isolated repair")},
+                                 {QStringLiteral("steps"), steps}})},
+                      {toolCall(beginId, QStringLiteral("repair.begin"), scopes)},
+                      {toolCall(toggleId, QStringLiteral("mods.setEnabled"), toggle)}, {}})) return;
+    check(replay.approvals == QStringList{planId, beginId, toggleId} &&
+              replay.workflow.planApproved() && replay.workflow.nextStepIndex() == 2,
+          "崩溃剧本：批准计划与写入后按顺序完成前两步",
+          replay.approvals.join(QLatin1Char(',')));
+    const QJsonObject begun = replay.data(beginId);
+    const QString transactionId = begun.value(QStringLiteral("transactionId")).toString();
+    const QString workspaceId = begun.value(QStringLiteral("workspaceId")).toString();
+    AgentWorkspaceStore workspaces;
+    AgentWorkspaceRecord workspace;
+    const bool workspaceFound = workspaces.load(workspaceId, &workspace);
+    check(workspaceFound && !transactionId.isEmpty() &&
+              replay.execution.repairState().workspaceId == workspaceId,
+          "崩溃剧本：事务返回真实工作区并绑定处置状态");
+    if (!workspaceFound || transactionId.isEmpty()) return;
+    const QString workspaceMod = QDir(workspaceVersionDir(workspace)).filePath(modPath);
+    check(replay.result(toggleId).value(QStringLiteral("ok")).toBool() &&
+              replay.data(toggleId).value(QStringLiteral("fileName")) ==
+                  QJsonValue(fileName + disabledSuffix) &&
+              !QFileInfo::exists(workspaceMod) &&
+              readText(workspaceMod + disabledSuffix).toUtf8() == modBytes &&
+              readText(sourceMod).toUtf8() == modBytes &&
+              !QFileInfo::exists(sourceMod + disabledSuffix) && !launcherHost.renamed,
+          "崩溃剧本：工作区引用取自上一步，只停用工作区里的模组",
+          QString::fromUtf8(QJsonDocument(replay.result(toggleId)).toJson(QJsonDocument::Compact)));
+
+    const QJsonObject tx{{QStringLiteral("transactionId"), transactionId}};
+    if (!replay.turn(QStringLiteral("继续"),
+                     {{toolCall(verifyId, QStringLiteral("repair.verify"), tx)}},
+                     AgentLoop::State::ExecutingTool)) return;
+    check(repairHost.launchWorkspaceId == workspaceId && bool(repairHost.launchCompletion),
+          "崩溃剧本：验证在同一工作区启动并等待异步结果");
+    const auto lateCompletion = repairHost.launchCompletion;
+    replay.loop.cancel();
+    AgentRepairTransactionRecord record;
+    AgentRepairTransactionStore transactions;
+    check(replay.loop.state() == AgentLoop::State::Cancelled &&
+              replay.toolMessage(verifyId).errorKind == Agent::ErrorKind::Cancelled &&
+              replay.data(verifyId).value(QStringLiteral("interrupted")).toBool() &&
+              !repairHost.launchCompletion &&
+              transactions.load(transactionId, &record) && record.active() &&
+              record.state == QStringLiteral("verifying") && record.verification.isEmpty(),
+          "崩溃剧本：验证中断后保留待回滚事务");
+    if (lateCompletion) {
+        AgentTestLaunchSummary late;
+        late.ok = true;
+        lateCompletion(late);
+    }
+
+    QJsonObject rollback = tx;
+    rollback.insert(QStringLiteral("action"), QStringLiteral("rollback"));
+    if (!replay.turn(QStringLiteral("继续"),
+                     {{toolCall(rollbackId, QStringLiteral("repair.finish"), rollback)},
+                      {toolCall(statusId, QStringLiteral("repair.status"))}, {}})) return;
+    const auto reported = replay.data(statusId).value(QStringLiteral("transactions")).toArray();
+    bool reportedRollback = false;
+    for (const auto &item : reported) {
+        const auto entry = item.toObject();
+        if (entry.value(QStringLiteral("transactionId")).toString() == transactionId) {
+            reportedRollback = entry.value(QStringLiteral("state")).toString() ==
+                               QStringLiteral("rolled_back");
+            break;
+        }
+    }
+    check(replay.result(rollbackId).value(QStringLiteral("ok")).toBool() &&
+              replay.data(rollbackId).value(QStringLiteral("committed")) == QJsonValue(false) &&
+              reportedRollback && transactions.load(transactionId, &record) &&
+              !record.active() && record.verification.isEmpty() &&
+              workspaces.load(workspaceId, &workspace) && workspace.status == QStringLiteral("rolled_back") &&
+              readText(sourceMod).toUtf8() == modBytes &&
+              !QFileInfo::exists(sourceMod + disabledSuffix) &&
+              replay.execution.repairState().workspaceId.isEmpty(),
+          "崩溃剧本：回滚后原实例未改，事务与工作区记录关闭");
+    check(replay.pairedCalls(QStringList{invalidId, snapshotId} + repeatIds +
+                            QStringList{planId, beginId, toggleId, verifyId, rollbackId, statusId}),
+          "崩溃剧本：每个工具调用在历史中恰好配对一条结果");
+}
+
+}  // namespace
+
+void runAgentCrashRescueCasesTests() {
+    const QDir dir(caseDir());
+    const QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    check(files.size() >= 20, "崩溃用例库：至少 20 个脱敏现场", QString::number(files.size()));
+
+    const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();
+    check(rules.ok() && !rules.rules.isEmpty(), "崩溃用例库：规则集可加载", rules.resourceProblem);
+
+    int checked = 0;
+    for (const QString &fileName : files) {
+        const QJsonObject object =
+            QJsonDocument::fromJson(readText(dir.filePath(fileName)).toUtf8()).object();
+        const QString id = object.value(QStringLiteral("id")).toString();
+        check(!id.isEmpty(), QStringLiteral("崩溃用例 %1：有 id").arg(fileName));
+        if (id.isEmpty()) continue;
+
+        const QString log = readCaseLog(object);
+        check(!log.isEmpty(), QStringLiteral("崩溃用例 %1：有脱敏日志").arg(id));
+        if (log.isEmpty()) continue;
+
+        AgentCrashSnapshot::SnapshotInput input;
+        input.parsed = AgentCrashSnapshot::parse(log);
+        input.rules = rules;
+        input.sourceKind = input.parsed.kind;
+        input.sourceLabel = QStringLiteral("tests/meta/agent/crash_cases/") + fileName;
+        const QJsonObject mods = object.value(QStringLiteral("mods")).toObject();
+        for (auto it = mods.begin(); it != mods.end(); ++it) {
+            input.modVersions.insert(it.key().toLower(), it.value().toString());
+        }
+        const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
+        const QString expectedRule = object.value(QStringLiteral("rootCause")).toString();
+        check(matchedRuleIds(snapshot.json).contains(expectedRule),
+              QStringLiteral("崩溃用例 %1：命中根因 %2").arg(id, expectedRule),
+              matchedRuleIds(snapshot.json).join(QStringLiteral(",")));
+
+        const QJsonObject crash = snapshot.json.value(QStringLiteral("crash")).toObject();
+        check(crash.value(QStringLiteral("phase")).toString() ==
+                  object.value(QStringLiteral("phase")).toString(),
+              QStringLiteral("崩溃用例 %1：阶段一致").arg(id),
+              crash.value(QStringLiteral("phase")).toString());
+        check(snapshot.json.value(QStringLiteral("suggestedAction")).toString() ==
+                  object.value(QStringLiteral("expectedAction")).toString(),
+              QStringLiteral("崩溃用例 %1：建议动作一致").arg(id),
+              snapshot.json.value(QStringLiteral("suggestedAction")).toString());
+        ++checked;
+    }
+    check(checked >= 20, "崩溃用例库：全部现场完成回放", QString::number(checked));
+
+    const QString replayFixture = dir.filePath(QStringLiteral("fabric-dependency-conflict.json"));
+    replayCrashRepair(QJsonDocument::fromJson(readText(replayFixture).toUtf8()).object());
+}
+

@@ -109,7 +109,10 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
         $selected = switch -Regex ($path) {
             '(?i)VersionDeclaration' { @('core','upgrade'); break }
             '(?i)(ResourceSearchController|InstanceUpdateCheckController)' { @('window','mods','resources'); break }
-            '^src/controllers/(ImportController|ResourceInstallController)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }
+            '^src/controllers/(ImportController|ResourceInstallController|ResourceInstallHeadless)\.(cpp|hpp)$' { @('core-resources','window','resources','network','install'); break }
+            # 前置的"最新 / 正式版"判据在 ModDependencies 里：只改 pickVersion 或
+            # compatibleVersions 也要跑到 T47.12–T47.14，不能漏掉 install。
+            '^src/download/ModDependencies\.(cpp|hpp)$' { @('core','network','presets','install'); break }
             # HUD 小窗实例列表的次序：纯头，只有 core-launch 那一节钉它。
             '^src/controllers/HudInstanceOrder\.hpp$' { @('core-launch'); break }
             # 安装页那层：安装被抽成「问话留在界面、入队抽成 enqueueInstall」，两边都要验到
@@ -128,7 +131,7 @@ function Get-TestImpact([string[]]$Paths, [bool]$ForceFull = $false) {
             '^assets/assetdirector/|^tools/assetdirector-knownset\.py$' { @('core-resources'); break }
             '^assets/agent/' { @('core-agent'); break }
             # 崩溃/日志夹具（tests/meta/agent/）：只有 core-agent 读它们。
-            '^tests/meta/agent/' { @('core-agent'); break }
+            '^tests/meta/agent/|^tests/core_modules/AgentLauncherTestHost\.hpp$' { @('core-agent'); break }
             '^assets/i18n/' { @('ui-history'); break }
             '^(src/download/|tools/network_diag/)|(?i:Download|RangeChecks|SegmentInstall)' { @('core','network','presets'); break }
             '^(tools/.*\.ps1|tests/test_runner/)' { @('runner'); break }

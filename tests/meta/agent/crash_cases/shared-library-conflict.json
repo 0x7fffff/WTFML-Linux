@@ -1,0 +1,15 @@
+{
+  "id": "shared-library-conflict",
+  "title": "共享库冲突",
+  "rootCause": "SHARED_LIBRARY_CONFLICT",
+  "phase": "startup",
+  "expectedAction": "remove_duplicate_library",
+  "mods": [],
+  "instance": {
+    "java": 17,
+    "loader": "forge",
+    "minecraft": "1.20.1"
+  },
+  "reportKind": "latest.log",
+  "log": "[main/ERROR] [FML/]: Duplicate library net.minecraftforge:forgespi on the classpath\n[main/ERROR] [FML/]: multiple versions of the same library: 7.0.1 and 8.0.0"
+}
