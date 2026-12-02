@@ -4,7 +4,9 @@
  */
 
 #include "PresetController.hpp"
+#include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
+#include "Theme.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstancePicker.hpp"
 #include "download/DownloadCheckpoint.hpp"
@@ -408,6 +410,30 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return m_editorPrompt &&
                m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}, 0) == 0;
     };
+    if (id.isEmpty() && !embedded && m_versions) {
+        auto *capture = new QPushButton(tr("提取为新预设"), editor);
+        capture->setObjectName(QStringLiteral("presetEditorCaptureFromInstance"));
+        capture->setAutoDefault(false);
+        capture->setEnabled(!instanceItems().isEmpty());
+        capture->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        Theme::markButton(capture, Theme::ButtonKind::Neutral);
+        editor->setOverviewExtra(capture);
+        connect(capture, &QPushButton::clicked, this, [this, editor] {
+            const auto instances = editorPickerInstances({});
+            if (instances.isEmpty()) return;
+            QStringList names;
+            for (const auto &instance : instances) names.append(instance.name);
+            InlineMessageBox picker(MessageKind::Question, tr("提取为新预设"), {},
+                                    {tr("确认"), tr("取消")}, 0, -1, editor);
+            picker.setList(names, 0);
+            if (auto *overlay = OverlayHost::forWidget(editor)) overlay->execPrompt(&picker);
+            else picker.exec();
+            const int row = picker.listRow();
+            if (picker.clickedIndex() == 0 && row >= 0 && row < instances.size()) {
+                captureForEditor(instances.at(row).id);
+            }
+        });
+    }
     m_editor = editor;
     if (embedded) {
         editor->selectSection(section);
@@ -472,6 +498,10 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
                 if (editor) {
                     editor->setEnabled(true);
                     if (result.ok) {
+                        if (auto *capture = editor->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance"))) {
+                            editor->setOverviewExtra(nullptr);
+                            capture->deleteLater();
+                        }
                         editor->markSaved(result.document);
                         editor->showProblem(draft ? tr("草稿已保存") : tr("预设已保存"));
                         m_currentId = draft ? QStringLiteral("draft:")+result.manifest.id : result.manifest.id;
@@ -538,14 +568,17 @@ struct EditorCapture {
 };
 } // namespace
 void PresetController::captureForEditor(const QString &instanceId) {
-    if (instanceId.isEmpty() || !leaveEditor())
+    if (instanceId.isEmpty())
         return;
     if ((m_host.isRunning && m_host.isRunning(instanceId)) ||
         (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId))) {
-        if (m_page)
+        if (m_editor)
+            m_editor->showProblem(tr("请先停止实例及其文件操作。"));
+        else if (m_page)
             m_page->showStatus(tr("请先停止实例及其文件操作。"));
         return;
     }
+    if (!leaveEditor()) return;
     const auto id = Presets::newPresetId();
     const auto root = presetsRoot() + "/drafts";
     Presets::CaptureRequest request;

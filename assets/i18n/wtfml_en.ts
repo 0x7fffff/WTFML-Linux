@@ -23710,6 +23710,10 @@ How to complete: Open the project page above, find the file matching the game ve
     <context>
         <name>PresetController</name>
         <message>
+            <source>提取为新预设</source>
+            <translation>Extract as New Preset</translation>
+        </message>
+        <message>
             <source>正在识别来源…</source>
             <translation>Identifying source…</translation>
         </message>

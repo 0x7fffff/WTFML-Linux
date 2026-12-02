@@ -3,6 +3,7 @@
 #include "PresetManifestChecks.hpp"
 #include "PresetPreviewChecks.hpp"
 #include "Theme.hpp"
+#include "InlineMessage.hpp"
 #include <QJsonObject>
 #include <QKeyEvent>
 #include "presets/PresetModInstaller.hpp"
@@ -973,6 +974,53 @@ int runPresetInstallChecks() {
               addInstance("d-recent-vanilla", "1.20.1", {}) &&
               addInstance("e-optifine", "1.20.1", "OptiFine"),
               "preset instance picker fixtures are installed with isolated version metadata");
+        {
+            const auto vanilla = QStringLiteral("d-recent-vanilla");
+            check(write(AppPaths::versionDir(vanilla) + QStringLiteral("/options.txt"), "fov:0.5\n"),
+                  "new preset extraction fixture has a game setting");
+            QWidget captureSurface;
+            captureSurface.resize(760, 620);
+            captureSurface.show();
+            QPointer<QDialog> shown;
+            PresetController::Host captureHost;
+            captureHost.showPage = [&](QDialog *page, const QString &, int, std::function<void(int)> onClosed) {
+                page->setParent(&captureSurface, Qt::Widget);
+                shown = page;
+                QObject::connect(page, &QDialog::finished, &captureSurface, std::move(onClosed));
+                page->show();
+                return true;
+            };
+            PresetController captureController(&versions, &captureSurface, captureHost);
+            captureController.open();
+            auto *manage = captureSurface.findChild<PresetManagePage *>();
+            if (!manage) return 1;
+            check(pump([&] { return !captureController.catalogLoading(); }), "new preset catalog is ready");
+            auto *oldCapture = manage->findChild<QPushButton *>(PresetManagePage::captureAsNewButtonName());
+            check(oldCapture && oldCapture->isHidden(), "extract as new is moved out of preset details");
+            manage->findChild<QPushButton *>(PresetManagePage::newButtonName())->click();
+            auto *capture = shown ? shown->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance")) : nullptr;
+            check(capture && capture->isEnabled(), "blank new preset can extract before saving");
+            if (capture) {
+                QTimer::singleShot(0, &captureSurface, [&] {
+                    auto *prompt = qobject_cast<InlineMessageBox *>(QApplication::activeModalWidget());
+                    if (!prompt) return;
+                    auto *list = prompt->findChild<QListWidget *>(InlineMessageBox::listName());
+                    const auto matching = list ? list->findItems(vanilla, Qt::MatchExactly) : QList<QListWidgetItem *>{};
+                    if (matching.isEmpty()) { prompt->reject(); return; }
+                    list->setCurrentItem(matching.constFirst());
+                    if (auto *confirm = prompt->findChild<QPushButton *>(InlineMessageBox::buttonName(0))) confirm->click();
+                    else prompt->reject();
+                });
+                capture->click();
+                check(pump([&] {
+                    if (!shown) return false;
+                    auto *name = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorName"));
+                    return name && name->text() == vanilla &&
+                        !shown->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance"));
+                }), "confirmed source opens its extracted draft without first saving the blank editor");
+            }
+            if (shown) shown->accept();
+        }
         const QDir sourceInstance(AppPaths::versionDir(QStringLiteral("c-favorite-fabric")));
         check(QDir().mkpath(sourceInstance.filePath("mods")), "picker fixture creates a mods directory");
         const QByteArray curseForgeJar("curseforge-only-fixture");
