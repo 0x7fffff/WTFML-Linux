@@ -13,5 +13,5 @@
     "minecraft": "1.20.1"
   },
   "reportKind": "latest.log",
-  "log": "[WTFML] 整合包安装尚未完成。\n[WTFML] modpack import interrupted: 仍有 27 个文件未校验"
+  "log": "[WTFML] 整合包安装尚未完成。已下载的文件和已应用的覆盖文件均已保留。"
 }

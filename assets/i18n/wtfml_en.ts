@@ -2460,7 +2460,7 @@ Location: %4
             <translation>Context budget isn't enough for the current message.</translation>
         </message>
         <message>
-            <source>这一轮已结束，该调用没有执行。</source>
+            <source>本轮已结束，该调用未执行。</source>
             <translation>This turn has ended; the call wasn't executed.</translation>
         </message>
         <message>
