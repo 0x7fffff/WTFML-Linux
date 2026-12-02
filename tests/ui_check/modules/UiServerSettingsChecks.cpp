@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include <QCheckBox>
 int UiServerSettingsChecks() {
     // ---------- U37 「服务端设置」那一整页（M4-4）----------
     //
@@ -28,8 +29,9 @@ int UiServerSettingsChecks() {
         auto *loader = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeLoader"));
         auto *installer = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeInstaller"));
         auto *build = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeBuild"));
-        check(game && loader && installer && build && game->count() == 2 && page.upgradeVersion().isEmpty(),
-              "Server upgrade fields offer dropdowns and leave the target game unselected");
+        check(game && loader && installer && build && game->count() == 2 && !game->isEditable()
+                  && page.upgradeVersion() == QStringLiteral("1.21.4"),
+              "Server upgrade fields offer clickable dropdowns and seed the current version");
         if (game && loader && installer && build) {
             game->setCurrentIndex(0);
             page.setUpgradeChoices(UpgradeField::Loader, {QStringLiteral("0.17.0")}, false, true, false);
@@ -40,6 +42,13 @@ int UiServerSettingsChecks() {
                   "Typed or selected upgrade choices retain actual versions and an automatic build option");
             build->setCurrentIndex(1);
             check(page.upgradeBuild() == QStringLiteral("232"), "Selecting a server build retains its number");
+            int opened = 0;
+            QObject::connect(&page, &ServerSettingsPage::upgradeSectionOpened, &page, [&opened] { ++opened; });
+            page.setSection(ServerSettingsPage::Section::Upgrade);
+            check(opened == 1, "Programmatic navigation opens the upgrade catalog");
+            auto *manual = page.findChild<QCheckBox *>(QStringLiteral("serverUpgradeManual"));
+            check(manual != nullptr, "Server upgrade offers an explicit manual entry switch");
+            if (manual) manual->setChecked(true);
             game->setEditText(QStringLiteral("1.21.6"));
             page.setUpgradeChoices(UpgradeField::Game, {QStringLiteral("1.21.5")});
             check(page.upgradeVersion() == QStringLiteral("1.21.6"), "Refreshed catalog preserves a manual target");

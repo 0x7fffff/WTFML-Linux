@@ -32104,6 +32104,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation>自动选择</translation>
         </message>
         <message>
+            <source>手动输入版本号</source>
+            <translation>手动输入版本号</translation>
+        </message>
+        <message>
             <source>刷新版本列表</source>
             <translation>刷新版本列表</translation>
         </message>

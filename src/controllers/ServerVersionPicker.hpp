@@ -62,9 +62,7 @@ public:
             }
             m_editDebounce.start();
         });
-        connect(page, &ServerSettingsPage::sectionChanged, this, [this](int section) {
-            if (section == int(ServerSettingsPage::Section::Upgrade)) schedule();
-        });
+        connect(page, &ServerSettingsPage::upgradeSectionOpened, this, [this] { schedule(); });
         connect(page, &ServerSettingsPage::upgradeChoicesRetryRequested, this, [this] {
             m_cache.remove(m_upgradeFlavor);
             m_key.clear();

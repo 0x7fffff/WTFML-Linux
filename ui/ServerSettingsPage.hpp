@@ -298,6 +298,7 @@ public:
 signals:
     /// 用户点了左栏另一页（**切页之前**发；`MainWindow` 要借这一下把两边的编辑合起来）。
     void sectionChanged(int section);
+    void upgradeSectionOpened();
     void upgradeVersionEdited();
     void upgradeChoicesRetryRequested();
     /**
