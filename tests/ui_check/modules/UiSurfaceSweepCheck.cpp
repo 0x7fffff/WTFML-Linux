@@ -815,7 +815,26 @@ int UiSurfaceSweepCheck(QApplication &app) {
         page.setPresets(presets, {}, {});
         overlayDialog(QStringLiteral("preset-manage"), QStringLiteral("预设管理"),
                       QStringLiteral("主窗口 → 实例管理 → 「预设管理」"),
-                      QStringLiteral("ui/PresetManagePage.cpp"), QString(), &page, QStringLiteral("预设管理"));
+                      QStringLiteral("ui/PresetManagePage.cpp"), QString(), &page, QStringLiteral("预设管理"),
+                      [&] {
+                          page.enableEditorTabs();
+                          page.showPreset(one.id, one.name, one.description, one.categoryText, {});
+                          page.setInstances({{QStringLiteral("main"), QStringLiteral("生存世界")},
+                                             {QStringLiteral("test"), QStringLiteral("测试世界")}}, QStringLiteral("main"));
+                          auto *nav = page.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
+                          auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
+                          if (transfer) nav->setCurrentItem(transfer->child(1));
+                          auto *combo = page.findChild<QComboBox *>(PresetManagePage::applyInstanceComboName());
+                          pump();
+                          if (combo && combo->isVisible()) combo->showPopup();
+                          pump();
+                          auto *popover = window.findChild<QWidget *>(QStringLiteral("presetInstanceChoicePopover"));
+                          sweep.record(QStringLiteral("preset-instance-choice"), QStringLiteral("预设·实例选择浮层"),
+                                       QStringLiteral("预设详情 → 应用到实例 → 目标实例"),
+                                       QStringLiteral("ui/PresetManagePage.cpp"), QStringLiteral("popups"), popover, &window);
+                          if (combo) combo->hidePopup();
+                          if (nav) nav->setCurrentItem(nav->topLevelItem(0));
+                      });
     }
     {
         TaskDetailPage page;
