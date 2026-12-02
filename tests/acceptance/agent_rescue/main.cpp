@@ -298,7 +298,7 @@ public:
                    },
                    [this](const QString &key) { return m_settings.value(key); }) {}
 
-    /// 系统内存由夹具给死：真机可用内存在 5120–5376 MB 之间摆，会把 `memory.suggest`
+    /// 系统内存由夹具给死：真机可用内存随机器和时段变化，会把 `memory.suggest`
     /// 的建议值压到用例下限以下，同一个用例换台机器就换一个结论。
     SystemMemory::Usage systemMemory() const override { return m_systemMemory; }
     SystemMemory::Usage m_systemMemory{16384, 12288};
@@ -317,11 +317,12 @@ public:
                                  : QJsonValue(GlobalJavaSettings::defaultAutoMemory())}};
     }
 
-    /// 用例 `filesBefore` 里 `mods/` 下放了几个 jar（含已禁用的），`memory.suggest` 按它算。
-    static int jarCount(const QJsonObject &files) {
+    /// 用例 `filesBefore` 里 `mods/` 下启用的 jar 数（不含 `.jar.disabled`），与生产宿主一致；
+    /// `memory.suggest` 按它算。
+    static int jarCount(const QJsonObject &files, const QString &suffix = u".jar"_s) {
         int count = 0;
         for (auto it = files.begin(); it != files.end(); ++it) {
-            if (it.key().startsWith(u"mods/"_s) && it.key().endsWith(u".jar"_s)) ++count;
+            if (it.key().startsWith(u"mods/"_s) && it.key().endsWith(suffix)) ++count;
         }
         return count;
     }
@@ -692,6 +693,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     instanceFacts.autoMemory = settingsFacts.value(u"memory.auto"_s).toBool();
     // 模组数按用例 `filesBefore` 里 `mods/*.jar` 数：那是这个现场真实存在的包。
     instanceFacts.modCount = FixtureHost::jarCount(fixture.before);
+    instanceFacts.disabledModCount = FixtureHost::jarCount(fixture.before, u".jar.disabled"_s);
 
     AgentToolContext context;
     context.instanceId = id;
@@ -1101,7 +1103,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
     expect(repairCases + blockedCases == files.size(), u"用例的期望终态都能归类"_s);
     expect(blockedCases > 0 && repairCases > 0, u"两组终态都有用例覆盖"_s);
 
-    // 夹具下的 memory.suggest 必须是确定值：真机可用内存在 5120–5376 MB 之间摆，会把建议值
+    // 夹具下的 memory.suggest 必须是确定值：真机可用内存随机器和时段变化，会把建议值
     // 压到用例下限以下。这里跑两遍，结果要一样，而且要和「按注入的内存算」对得上。
     {
         Fixture fixture;
