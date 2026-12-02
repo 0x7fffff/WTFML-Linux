@@ -44,7 +44,7 @@ React to `errorCode`: `invalid_arguments` fix field and retry once; `missing_req
 
 ## 5. Verification
 
-Target the original failure (`main_menu` for startup crashes; stronger milestone for world/gameplay crashes). For `repair.verify`, use `milestone: "main_menu"` or `"process_started"` - never `"world_loaded"` (`repair.verify` has no `quickPlay.world`). Reaching `main_menu` alone does not prove stability or full functionality.
+Target the original failure with `repair.verify` `milestone: "main_menu"` (or `"process_started"`); these are the only milestones. World/gameplay crashes cannot be reproduced here, so report them `fixed_unverified` at best. Reaching `main_menu` alone does not prove stability or full functionality.
 
 ## 6. Reporting
 

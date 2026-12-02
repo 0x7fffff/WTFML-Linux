@@ -207,5 +207,91 @@ void runAgentTestLaunchTests() {
     result = engine.resolveApproval(secondId, false);
     check(result.error.kind == Agent::ErrorKind::ApprovalDenied,
           "测试启动：拒绝不启动进程");
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("permission_denied"),
+          "测试启动：用户拒绝标 permission_denied");
     check(!host.cancelled, "测试启动：拒绝不调用取消");
+
+    // ---------------------------------------------------------------- 失败返回带错误码
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("unknownField"), 1}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("invalid_arguments"),
+          "测试启动：schema 拒收标 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("timeoutSeconds"), 0}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("invalid_arguments"),
+          "测试启动：参数越界标 invalid_arguments",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.resolveApproval(QStringLiteral("expired-approval"), true);
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("transaction_conflict"),
+          "测试启动：审批失效标 transaction_conflict",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    result = engine.invoke(callFor(QJsonObject{{QStringLiteral("workspaceId"),
+                                                QStringLiteral("../ws")}}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("invalid_arguments"),
+          "测试启动：工作区 id 不合法标 invalid_arguments");
+
+    AgentTestLaunchToolEngine unknownTool(&host, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        AgentToolContext context;
+        context.instanceId = QStringLiteral("1.20.1-forge");
+        context.sessionId = QStringLiteral("session-1");
+        return context;
+    });
+    result = unknownTool.invoke(Agent::ToolCall{QStringLiteral("call-other"),
+                                                QStringLiteral("instance.other"), QJsonObject()});
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("unsupported_operation"),
+          "测试启动：未知工具标 unsupported_operation");
+
+    AgentTestLaunchToolEngine noHost(nullptr, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        AgentToolContext context;
+        context.instanceId = QStringLiteral("1.20.1-forge");
+        context.sessionId = QStringLiteral("session-1");
+        return context;
+    });
+    result = noHost.invoke(callFor({}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("unsupported_operation"),
+          "测试启动：宿主未接入标 unsupported_operation");
+
+    AgentTestLaunchToolEngine noInstance(&host, [](QString *problem) {
+        if (problem != nullptr) problem->clear();
+        return AgentToolContext{};
+    });
+    result = noInstance.invoke(callFor({}));
+    check(result.data.value(QStringLiteral("errorCode")).toString() ==
+              QStringLiteral("missing_required_context"),
+          "测试启动：未锁定实例标 missing_required_context");
+
+    // 已在运行是可恢复状态：等它结束再交同一个调用。
+    result = engine.invoke(call);
+    check(result.status == AgentToolResult::Status::ApprovalRequired,
+          "测试启动：补码用例仍要审批");
+    result = engine.resolveApproval(
+        result.approval.value(QStringLiteral("approvalId")).toString(), true);
+    check(result.status == AgentToolResult::Status::Pending,
+          "测试启动：补码用例进入等待");
+    result = engine.invoke(call);
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("missing_required_context"),
+          "测试启动：已在运行标 missing_required_context",
+          result.data.value(QStringLiteral("errorCode")).toString());
+
+    deliveredResult = {};
+    engine.cancelPending();
+    check(host.cancelled && deliveredResult.error.kind == Agent::ErrorKind::Cancelled &&
+              !deliveredResult.data.contains(QStringLiteral("errorCode")),
+          "测试启动：已取消不带错误码");
 }

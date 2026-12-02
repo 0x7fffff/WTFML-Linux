@@ -171,8 +171,10 @@ void runAgentSkillsTests() {
                   crashV2.systemPrompt.contains(QStringLiteral("diagnostics.crashSnapshot")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("java.autoSelect")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("no_action_needed")) &&
-                  crashV2.systemPrompt.contains(QStringLiteral("quickPlay.world")),
+                  crashV2.systemPrompt.contains(QStringLiteral("these are the only milestones")),
               "提示词 V2：崩溃急救 v13 包含 $from、错误码、工具边界、设置/阻塞分界与验证里程碑约束");
+        check(!crashV2.systemPrompt.contains(QStringLiteral("world_loaded")),
+              "提示词 V2：崩溃急救不再提示 world_loaded");
 
         // 提示词里不许背崩溃类型表：知识库里的签名串一个都不能出现。
         const AgentKnowledge::CrashRuleSet rules = AgentKnowledge::loadCrashRules();

@@ -397,7 +397,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 里程碑 | `process_started` / `main_menu` / `world_loaded`；标记在 `assets/agent/knowledge/launch_milestones.json`（读不到时判定一律 false，宁可超时）；另看进程退出码、新崩溃报告与 `hs_err_pid` |
 | 上限 | 超时 1–600 s，观察窗口 0–60 s，重复 1–3 次；每个启动器窗口一次只允许一个测试启动；进程树用 Job Object 清理 |
 | 结束与重试 | 每轮等游戏进程退出后再返回结果或开始下一轮。取消后可以立即发起新的测试，原任务的后台准备结果会被丢弃。 |
-| 验证目标 | 验证要打到**原来那个失败**上，不是"能进主菜单就算好"。目标按故障类型定（`AgentRepairState::milestoneForFault()`），只取测试启动能观测的两档：Fabric 依赖冲突 / 缺前置 / 加载器版本不足 / Mixin 初始化失败 / Java 版本 / 内存不足 → `main_menu`；世界崩溃、资源包问题、随机崩溃、图形驱动 → `world_loaded`（资源加载完成 / 持续运行 / 渲染就绪观测不到，不拿来当目标）。达到目标才算"已修复并验证"，否则报告里只能是"已修复未验证" |
+| 验证目标 | 验证要打到**原来那个失败**上，不是"能进主菜单就算好"。目标按故障类型定（`AgentRepairState::milestoneForFault()`），只取测试启动能观测的两档：Fabric 依赖冲突 / 缺前置 / 加载器版本不足 / Mixin 初始化失败 / Java 版本 / 内存不足 → `main_menu`；世界崩溃、资源包问题、随机崩溃、图形驱动 → `world_loaded`（资源加载完成 / 持续运行 / 渲染就绪观测不到，不拿来当目标）。`repair.verify` 只接受 `process_started` / `main_menu`，世界类故障在修复流程里因此最高只能报"已修复未验证"。达到目标才算"已修复并验证"，否则报告里只能是"已修复未验证" |
 | 结论 | `workflow.finish` 的结果带 `verification`（`requiredMilestone` / `reachedMilestone` / `satisfied`）；验证目标没达到时结论写 `fixed_unverified`，不写成 `fixed` |
 | 只进副本世界 | `quickPlay.world` 只接受工作区 `saves/` 里已有的世界；源存档不参与启动 |
 | 拒绝 | 实例正在运行、缺 Java、`-javaagent`/`-agentlib`/`-Xbootclasspath` 等能加载本地代码的 JVM 参数、工作区路径不匹配 |
