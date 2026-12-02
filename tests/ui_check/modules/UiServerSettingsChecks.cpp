@@ -20,6 +20,31 @@ int UiServerSettingsChecks() {
         page.show();
         QApplication::processEvents();
 
+        using UpgradeField = ServerSettingsPage::UpgradeField;
+        page.setUpgradeFields(QStringLiteral("1.21.4"), QStringLiteral("0.16.9"), {}, {}, true);
+        page.setUpgradeFieldsVisible(true, true, true);
+        page.setUpgradeChoices(UpgradeField::Game, {QStringLiteral("1.21.5"), QStringLiteral("1.21.4")});
+        auto *game = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeGame"));
+        auto *loader = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeLoader"));
+        auto *installer = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeInstaller"));
+        auto *build = page.findChild<QComboBox *>(QStringLiteral("serverUpgradeBuild"));
+        check(game && loader && installer && build && game->count() == 2 && page.upgradeVersion().isEmpty(),
+              "Server upgrade fields offer dropdowns and leave the target game unselected");
+        if (game && loader && installer && build) {
+            game->setCurrentIndex(0);
+            page.setUpgradeChoices(UpgradeField::Loader, {QStringLiteral("0.17.0")}, false, true, false);
+            page.setUpgradeChoices(UpgradeField::Installer, {QStringLiteral("1.0.3")}, false, true);
+            page.setUpgradeChoices(UpgradeField::Build, {QStringLiteral("232")}, true);
+            check(page.upgradeVersion() == QStringLiteral("1.21.5") && page.upgradeLoader() == QStringLiteral("0.17.0")
+                      && page.upgradeInstaller() == QStringLiteral("1.0.3") && page.upgradeBuild().isEmpty(),
+                  "Typed or selected upgrade choices retain actual versions and an automatic build option");
+            build->setCurrentIndex(1);
+            check(page.upgradeBuild() == QStringLiteral("232"), "Selecting a server build retains its number");
+            game->setEditText(QStringLiteral("1.21.6"));
+            page.setUpgradeChoices(UpgradeField::Game, {QStringLiteral("1.21.5")});
+            check(page.upgradeVersion() == QStringLiteral("1.21.6"), "Refreshed catalog preserves a manual target");
+        }
+
         auto *title = page.findChild<QLabel *>(MainWindowUI::serverSettingsTitleName());
         auto *status = page.findChild<QLabel *>(MainWindowUI::serverSettingsStatusName());
         auto *sections = page.findChild<QTreeWidget *>(MainWindowUI::serverSettingsSectionListName());

@@ -32135,6 +32135,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>自动选择</source>
+            <translation>自动选择</translation>
+        </message>
+        <message>
+            <source>刷新版本列表</source>
+            <translation>刷新版本列表</translation>
+        </message>
+        <message>
             <source>目标构建号（可留空）</source>
             <translation type="unfinished"></translation>
         </message>

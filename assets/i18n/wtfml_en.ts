@@ -32717,6 +32717,14 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Target installer version</translation>
         </message>
         <message>
+            <source>自动选择</source>
+            <translation>Automatically select</translation>
+        </message>
+        <message>
+            <source>刷新版本列表</source>
+            <translation>Refresh version list</translation>
+        </message>
+        <message>
             <source>目标构建号（可留空）</source>
             <translation>Target build (optional)</translation>
         </message>

@@ -23,6 +23,7 @@
 #include "ServerSettingsPage.hpp"
 #include "controllers/InstanceEditorController.hpp"
 #include "controllers/ServerSettingsController.hpp"
+#include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/BackupController.hpp"
@@ -249,6 +250,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
         connect(overlay, &OverlayHost::pageClosed, this, [this](QWidget *page) {
             if (page == m_page) {
                 m_serverId.clear();
+                if (m_upgradePicker) m_upgradePicker->resetUpgrade({}, {});
             }
         });
     }
@@ -265,6 +267,8 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setPlayerList(0);
     m_owner.refreshServerPlayers();
     m_owner.refreshServerContent();
+    if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
+    m_upgradePicker->resetUpgrade(info.flavorKnown ? ServerInstall::flavorToken(info.flavor) : QString(), info.gameVersion);
     m_page->setUpgradeFields(info.gameVersion, info.loaderVersion, info.installerVersion, info.buildId,
                              info.flavorKnown && !info.gameVersion.isEmpty());
 

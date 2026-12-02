@@ -117,12 +117,17 @@ public:
     WorldSettingsPage *worldEditor() const { return m_worldEditor; }
     void setContentCapabilities(bool mods, bool plugins);
     void setLogText(const QString &text);
+    enum class UpgradeField { Game, Loader, Installer, Build };
     QString upgradeVersion() const;
     QString upgradeLoader() const;
     QString upgradeInstaller() const;
     QString upgradeBuild() const;
     void setUpgradeFields(const QString &version, const QString &loader, const QString &installer,
                           const QString &build, bool available);
+    void setUpgradeFieldsVisible(bool loader, bool installer, bool build);
+    void setUpgradeChoices(UpgradeField field, const QStringList &values,
+                           bool automatic = false, bool selectFirst = false, bool keepValue = true);
+    void setUpgradeChoiceStatus(const QString &status);
 
     /// 一格表单摆成什么控件（和 `ServerPropertiesForm::Kind` 一一对应；**翻译在
     /// `MainWindow` 那一段**，这一层只认自己的这个枚举）。
@@ -295,6 +300,8 @@ public:
 signals:
     /// 用户点了左栏另一页（**切页之前**发；`MainWindow` 要借这一下把两边的编辑合起来）。
     void sectionChanged(int section);
+    void upgradeVersionEdited();
+    void upgradeChoicesRetryRequested();
     /**
      * @brief 用户在**表单**或者**原始文本**里动了东西（每一下都发）。
      *
@@ -400,10 +407,11 @@ private:
     QPlainTextEdit *m_log = nullptr;
     QPushButton *m_migration = nullptr;
     QPushButton *m_migrationImport = nullptr;
-    QLineEdit *m_upgradeVersion = nullptr;
-    QLineEdit *m_upgradeLoader = nullptr;
-    QLineEdit *m_upgradeInstaller = nullptr;
-    QLineEdit *m_upgradeBuild = nullptr;
+    QComboBox *m_upgradeVersion = nullptr;
+    QComboBox *m_upgradeLoader = nullptr;
+    QComboBox *m_upgradeInstaller = nullptr;
+    QComboBox *m_upgradeBuild = nullptr;
+    QLabel *m_upgradeChoiceStatus = nullptr;
     QPushButton *m_upgrade = nullptr;
     bool m_upgradeAvailable = false;
     bool m_running = false;
