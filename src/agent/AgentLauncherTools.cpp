@@ -19,6 +19,8 @@
 #include <QJsonObject>
 #include <QUuid>
 
+#include <utility>
+
 using namespace AgentLauncherToolsInternals;
 
 namespace {
@@ -283,6 +285,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                                                QStringLiteral("logs"),
                                                QStringLiteral("backups"),
                                                QStringLiteral("integrity")})}})));
+    const QList<AgentToolSpec> resourceTools = resourceSpecs();
+    for (const AgentToolSpec &item : resourceTools) list.append(item);
     return list;
 }
 
@@ -324,7 +328,40 @@ bool AgentLauncherTools::handles(const QString &internalName) const {
     return isLauncherTool(internalName);
 }
 
-void AgentLauncherTools::cancelPending() { m_pending.clear(); }
+void AgentLauncherTools::cancelPending() {
+    // 卡片作废：宿主里那几份 plan 一并丢掉（含下载地址，不留到下一次新预览）。
+    for (const Pending &pending : std::as_const(m_pending)) {
+        if (pending.kind == Pending::Kind::ResourceInstall &&
+            m_host != nullptr && !pending.resourceToken.isEmpty()) {
+            m_host->discardResourcePreview(pending.resourceToken);
+        }
+    }
+    m_pending.clear();
+    const QList<Agent::ToolCall> calls = m_async.values();
+    m_async.clear();
+    if (m_sink == nullptr) return;
+    for (const Agent::ToolCall &call : calls) {
+        m_sink(call, errorResult(Agent::ErrorKind::Cancelled,
+                                 QCoreApplication::translate("AgentLauncherTools",
+                                                             "本次资源操作已取消。")));
+    }
+}
+
+void AgentLauncherTools::deliver(const Agent::ToolCall &call, const AgentToolResult &result) {
+    m_async.remove(call.id);
+    if (m_sink != nullptr) m_sink(call, result);
+}
+
+AgentToolResult AgentLauncherTools::resolveSessionApproval(const QString &approvalId) {
+    const auto it = m_pending.constFind(approvalId);
+    if (it != m_pending.constEnd() &&
+        AgentToolRegistry::internalName(it->call.name) == QStringLiteral("resources.search") &&
+        !(it->context.strictEgress || m_strictEgress)) {
+        m_platformApproved.insert(it->context.sessionId + QLatin1Char('\n') +
+                                  it->context.instanceId);
+    }
+    return resolveApproval(approvalId, true);
+}
 
 QJsonObject AgentLauncherTools::egressJson(const AgentEgressPolicy::Result &result,
                                            const AgentEgressPolicy::Kind kind) const {
@@ -381,6 +418,8 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     policy.hasEgressDecision = true;
     policy.egressDecision = egress.decision;
     policy.egressReason = egress.reason;
+    policy.modPlatformSessionApproved =
+        m_platformApproved.contains(context.sessionId + QLatin1Char('\n') + context.instanceId);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policy);
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
         // D11 的外发硬阻断与「当前模式不支持」分开报，其余一刀都不该在这里出现。
@@ -405,8 +444,18 @@ AgentToolResult AgentLauncherTools::deliverRead(const AgentToolContext &context,
     pending.displayName = displayName;
     pending.summary = summary;
     pending.preview = preview;
-    return approvalRequired(pending, displayName, summary, preview, QString(),
-                            QCoreApplication::translate("AgentLauncherTools", "不提供本会话放行，每次均需重新确认。"), egressObject);
+    AgentToolResult result = approvalRequired(
+        pending, displayName, summary, preview, QString(),
+        verdict.sessionAllowAvailable
+            ? QCoreApplication::translate("AgentLauncherTools", "本会话内不再询问。")
+            : QCoreApplication::translate("AgentLauncherTools",
+                                          "不提供本会话放行，每次均需重新确认。"),
+        egressObject);
+    // 平台查询里只有 `resources.search` 做了会话级放行（`decide()` 已在 verdict 上标了）。
+    if (verdict.sessionAllowAvailable) {
+        result.approval.insert(QStringLiteral("sessionAllowAvailable"), true);
+    }
+    return result;
 }
 
 AgentToolResult AgentLauncherTools::approvalRequired(const Pending &pending,
@@ -425,6 +474,11 @@ AgentToolResult AgentLauncherTools::approvalRequired(const Pending &pending,
             : pending.call.arguments.value(QStringLiteral("path")).toString(),
         summary, preview, diff, backupHint, egress);
     request.insert(QStringLiteral("approvalId"), approvalId);
+    if (!pending.rows.isEmpty()) request.insert(QStringLiteral("rows"), pending.rows);
+    if (!pending.approveText.isEmpty()) {
+        request.insert(QStringLiteral("approveText"), pending.approveText);
+    }
+    if (!pending.denyText.isEmpty()) request.insert(QStringLiteral("denyText"), pending.denyText);
     m_pending.insert(approvalId, pending);
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
@@ -440,6 +494,9 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
         return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentLauncherTools", "未知工具。"),
                            QStringLiteral("unsupported_operation"));
     }
+    // `resources.*` 不收实例 id：没锁定实例由宿主按会话锁回答（`no_instance`），
+    // 所以上下文里实例为空不算「上下文没准备好」。
+    const bool resourceTool = internal.startsWith(QStringLiteral("resources."));
     QString problem;
     if (!AgentToolRegistry::validateArguments(toolSpec.schema, call.arguments, &problem)) {
         return errorResult(Agent::ErrorKind::ToolError, problem,
@@ -453,13 +510,20 @@ AgentToolResult AgentLauncherTools::invoke(const Agent::ToolCall &call) {
     QString contextProblem;
     const AgentToolContext context =
         m_provider != nullptr ? m_provider(&contextProblem) : AgentToolContext{};
-    if (!contextProblem.isEmpty()) {
+    if (!contextProblem.isEmpty() &&
+        !(resourceTool && !context.sessionId.isEmpty())) {
         // 工具上下文（会话/锁定实例/游戏目录）没准备好：先补上这一步，重试同一发才有意义。
         return errorResult(Agent::ErrorKind::ToolError, contextProblem,
                            QStringLiteral("missing_required_context"));
     }
     Agent::ToolCall routed = call;
     routed.name = internal;
+    if (resourceTool && internal == QStringLiteral("resources.search")) {
+        return handleResourcesSearch(routed, context);
+    }
+    if (resourceTool && internal == QStringLiteral("resources.install")) {
+        return handleResourcesInstall(routed, context);
+    }
     if (internal == QStringLiteral("instance.list")) return handleInstanceList(routed, context);
     if (internal == QStringLiteral("instance.context")) return handleInstanceContext(routed, context);
     if (internal == QStringLiteral("diagnostics.startup")) {

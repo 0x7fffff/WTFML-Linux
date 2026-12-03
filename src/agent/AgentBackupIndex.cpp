@@ -399,8 +399,16 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
     return true;
 }
 
-QString restoreManifestSettings(const QJsonArray &settings,
-                                const std::function<QJsonValue(const QString &)> &read,
+bool writeResourceInstall(const QString &instanceId, const QString &sessionId,
+                          const QString &sessionTitle, const QString &title,
+                          const QStringList &added,
+                          const QHash<QString, QString> &addedHashes, QString *backupId,
+                          QString *problem) {
+    return write(QString(kTriggerResourceInstall), instanceId, sessionId, sessionTitle, {}, {},
+                 backupId, nullptr, problem, added, {}, {}, addedHashes, title);
+}
+
+QString restoreManifestSettings(const QJsonArray &settings,                                const std::function<QJsonValue(const QString &)> &read,
                                 const std::function<bool(const QString &, const QJsonValue &,
                                                          QString *)> &apply,
                                 QStringList *skipped) {

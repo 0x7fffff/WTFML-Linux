@@ -201,6 +201,7 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentLauncherToolsDiagnostics.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsQueries.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsLoader.cpp
+    ${REPO_ROOT}/src/agent/AgentLauncherToolsResources.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsWrites.cpp
     ${REPO_ROOT}/src/agent/AgentLauncherTools.hpp
     ${REPO_ROOT}/src/agent/AgentLauncherToolsInternals.hpp

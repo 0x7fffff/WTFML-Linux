@@ -18,7 +18,7 @@
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；技能编译进程序，不从远程下载 |
 | D4 | 内部模式只有三个：主入口 `general`、检测到崩溃时自动进入的 `crash-rescue`（工具与 general 完全相同，只换提示词）、只由 HUD 发起的 `play`。界面上不再有模式胶囊 |
-| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。已批准计划里的当前这一步由计划批准覆盖（工具名与整份参数都对得上才算），计划外照旧逐次确认；`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、外部 MCP、平台查询、`command.diagnose`、`play.install` 计划内也逐次确认。例外两条：D12（修复事务）与 D13（启动游戏） |
+| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。已批准计划里的当前这一步由计划批准覆盖（工具名与整份参数都对得上才算），计划外照旧逐次确认；`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、`resources.install`、外部 MCP、平台查询、`command.diagnose`、`play.install` 计划内也逐次确认。例外两条：D12（修复事务）与 D13（启动游戏） |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
 | D8 | 首次实例工具调用锁定实例；之后不跟主页切换；工具不接受模型传的实例 id（实例维护类模式；启动游戏模式见 D13） |
@@ -306,14 +306,15 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | 档 | 谁在这一档 | 默认 | 本会话放行 |
 | --- | --- | --- | --- |
 | `local_read` 本地只读诊断 | `diagnostics.*`、`logs.*`、`instance.context`、`java.list`、`command.diagnose` | 自动 | — |
-| `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet` | 逐次 | 不可以 |
+| `platform_query` 外部平台查询 | `mods.analyzeCompatibility` / `verifyFiles` / `listVersions` / `resolveProject` / `resolveCompatibleSet`、`resources.search` | 逐次 | 只有 `resources.search` 可以（同会话同实例） |
 | `web_source` 联网读 | `web.search` / `web.fetch` | 逐次 | 可以（按 host，见下） |
 | `workspace_write` 工作区修改 | 带 `workspaceId` 的 `fs.write` / `mods.setEnabled` / `mods.installFix` / `settings.set` | 逐次 | 不可以 |
 | `external_mcp` 外部 MCP | `mcp__<serverId>__<tool>` | 逐次 | **不可以**（永远逐次，不可批量） |
 | `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
 | `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
+| `resource_install` 资源安装 | `resources.install` | 逐次 | **不可以**（每次一张卡，不可批量） |
 
-"本会话放行"只有联网那一档成立（`sessionAllowAvailable` 由档位决定，卡片据此显示或隐藏按钮）：唯一实现了它的是 `AgentWebTools`，别的档上给按钮点了也不生效。后三档另有 `batchForbidden`，不可批量放行；逐次清单里的操作（`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写）连计划批准与 Auto-safe 都不覆盖，永远逐次确认。完整实例清单、完整模组文件名、配置读取仍逐次确认。
+"本会话放行"只有联网那一档与 `resources.search` 成立（`sessionAllowAvailable` 由档位决定，卡片据此显示或隐藏按钮）：`AgentWebTools` 按 host 放行，`AgentLauncherTools` 按会话 + 实例放行 `resources.search`；别的档上给按钮点了也不生效。后几档另有 `batchForbidden`，不可批量放行；逐次清单里的操作（`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、`resources.install`）连计划批准与 Auto-safe 都不覆盖，永远逐次确认。完整实例清单、完整模组文件名、配置读取仍逐次确认。
 
 联网工具（`web.search` / `web.fetch`）额外提供"本会话允许此来源"：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。严格外发模式（D11）打开时这颗按钮不出现，之前放行过的 host 也重新逐次确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，同一事务工作区里的写与启停、工作区内的测试启动、开事务与建备份都不再逐步确认；提交在没有计划覆盖时仍确认一次，逐次清单照旧逐条确认。
 
@@ -333,7 +334,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。
 
-### 9.4 启动器工具（28 个，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
+### 9.4 启动器工具（30 个，均经 `AgentLauncherHost` / `AgentModHost` / `AgentLaunchHost`）
 
 分两部分：基础表（下面两张表）+ Stage 5 的六个专节——§9.4.2 测试启动、§9.4.3 修复事务、§9.4.4 崩溃快照与日志检索、§9.4.5 模组兼容与文件修复、§9.4.6 依赖感知二分、§9.4.7 Auto-safe 事务授权。另外 §9.4.8 是加载器、§9.4.9 是启动游戏模式的 7 个 `play.*`（经 `AgentPlayHost`）。
 
@@ -377,6 +378,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `mods.dependencyGraph` | 自动（本地声明） | 按需取依赖图：节点 = 文件提供的 id（自己的 + `provides` + 嵌套 JAR），边带语义（`depends` / `breaks` / `provides` / `nested`）、声明原文的版本区间与本地判定（`yes`/`no`/`unknown`）；可传 `modIds` + `depth` 取子图。`graphRef` 绑清单指纹（文件名 + 大小 + 启用状态），清单变了旧图作废并被拒。`mods.analyzeCompatibility` 只回 `graphRef` / `graphHash` / 节点边数 |
 | `mods.listIssues` | 自动（缓存 + 现算清单指纹，不解析 jar、不联网） | 按 `graphRef` 分页取 `mods.analyzeCompatibility` 的问题列表：`offset` 传上一页的 `nextOffset`（默认 0），`limit` 1–50（默认 20）；回 `issues` 那一页、`issueTotal`、`nextOffset`（没有下一页为 `null`）与 `graphRef`。`graphRef` 与当前缓存不符、还没分析过，或模组清单（文件名 + 大小 + 启停状态）与分析时不同时拒绝，要求重新运行 `mods.analyzeCompatibility`。顺序与去重规则见 §9.4.5 |
 | `mods.bisect` | 在事务工作区里反复启停模组并启动游戏，做依赖感知 delta debugging；默认 8 次启动（最多 20）、45 分钟；结束后恢复 mods/config/options 基线 |
+| `resources.search` | 每次（平台查询，可本会话放行） | 按锁定实例的游戏版本与加载器搜模组/资源包/光影（`kind` 只收 `mod` / `resourcepack` / `shader`，`limit` 1–10 默认 5）；每条只回 `{source, projectId, title, summary, downloads, installed}`，`installed` 只对模组给；**不返回下载地址** |
+| `resources.install` | 写，**每次一张卡**（计划内、会话允许、Auto-safe 都不覆盖） | 只装进会话锁定实例；参数 `{kind, projectId, source?, versionId?, installDependencies?}`，不收 `query` 与实例 id。先解析出卡（类型/版本/前置/下载大小/来源/已存在），批准后按同一份 plan 下载，不再重新挑版本；必需前置一并安装。结果带 `backupId`、`files`、`dependencies`、`skippedFiles`，可用 `backup.restore` 撤销。游戏运行中允许安装，结果提示重新启动 |
 
 只开页面：`upgrade.openWizard`、`launcher.openPage`（实例设置 / 日志 / 备份 / 完整性）。
 

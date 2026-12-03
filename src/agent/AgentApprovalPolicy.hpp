@@ -22,7 +22,7 @@ namespace AgentApprovalPolicy {
 enum class Decision { Auto, PerAction, Blocked };
 
 /**
- * 审批档：按"会动到哪一层盘"分六档，而不是按风险等级一刀切。
+ * 审批档：按"会动到哪一层盘"分档，而不是按风险等级一刀切。
  *
  * 分档的理由：本地只读诊断失败一次没什么代价；外部平台查询只是发 hash 出去；工作区修改
  * 改的是副本；而真实 `versions/` 与共享 `libraries/` 的写入会改变下一个实例的启动条件。
@@ -37,13 +37,14 @@ enum class Tier {
     ExternalMcp,        ///< 外部 MCP 工具：只存请求、永远逐次
     RealVersionWrite,   ///< 真实 `versions/` 写入（`loader.*`）
     SharedLibraryWrite, ///< 共享 `libraries/` 写入（`instance.repairCore`）
+    ResourceInstall,    ///< 往锁定实例里装资源（`resources.install`）：每次一张卡，不可批量
 };
 
 struct TierInfo {
     Tier tier = Tier::LocalRead;
     QString key;             ///< `local_read` / `platform_query` / `web_source` /
                              ///< `workspace_write` / `external_mcp` / `real_version_write` /
-                             ///< `shared_library_write`
+                             ///< `shared_library_write` / `resource_install`
     bool autoApprove = false;///< 不需要审批卡
     bool sessionScoped = false; ///< 可以“本会话允许”（会话内不再逐次确认）
     bool batchForbidden = false;///< 不可批量放行：每次都是独立一张卡
