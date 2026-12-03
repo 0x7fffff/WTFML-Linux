@@ -605,6 +605,18 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
     QJsonObject data = snapshot.json;
     data.insert(QStringLiteral("instanceId"), context.instanceId);
+    if (sourceKind == QStringLiteral("game-log") &&
+        input.parsed.kind == QStringLiteral("game-log")) {
+        // 来源为普通游戏日志时，须上一次启动确实异常退出（与 diagnostics.crash 同判据）才算崩溃。
+        GameExitDiagnosis::Facts exitFacts;
+        QStringList exitHints;
+        QString exitProblem;
+        const bool abnormalExit =
+            m_host->crashFacts(context.instanceId, &exitFacts, &exitHints, &exitProblem) &&
+            GameExitDiagnosis::isAbnormal(exitFacts);
+        data.insert(QStringLiteral("crashDetected"),
+                    data.value(QStringLiteral("crashDetected")).toBool() && abnormalExit);
+    }
     const QJsonObject crash = data.value(QStringLiteral("crash")).toObject();
     const QString exception = crash.value(QStringLiteral("exception")).toString();
     const QString phase = crash.value(QStringLiteral("phase")).toString();

@@ -90,9 +90,7 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
     if (!isCrashDiag && internal != QStringLiteral("diagnostics.crashSnapshot")) return;
     // 事务工作区里的测试启动/验证崩溃不写 crashKey、不算新的崩溃。
     if (!routed.arguments.value(QStringLiteral("workspaceId")).toString().trimmed().isEmpty() ||
-        !result.data.value(QStringLiteral("workspaceId")).toString().trimmed().isEmpty()) {
-        return;
-    }
+        !result.data.value(QStringLiteral("workspaceId")).toString().trimmed().isEmpty()) return;
     const QJsonObject source = result.data.value(QStringLiteral("source")).toObject();
     const bool crashDetected =
         result.data.contains(QStringLiteral("crashDetected"))
@@ -109,13 +107,11 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
     if (!crashDetected) return;
 
     QString instanceId = result.data.value(QStringLiteral("instanceId")).toString().trimmed();
-    if (instanceId.isEmpty()) {
+    if (instanceId.isEmpty())
         instanceId = result.data.value(QStringLiteral("instance")).toObject()
                          .value(QStringLiteral("instanceId")).toString().trimmed();
-    }
     if (instanceId.isEmpty()) instanceId = m_repairState.instanceId;
-    if (instanceId.isEmpty()) return;
-    if (!m_repairState.instanceId.isEmpty() && instanceId != m_repairState.instanceId) return;
+    if (instanceId.isEmpty() || (!m_repairState.instanceId.isEmpty() && instanceId != m_repairState.instanceId)) return;
 
     QString reportId = source.value(QStringLiteral("reportId")).toString().trimmed();
     if (reportId.isEmpty()) reportId = result.data.value(QStringLiteral("reportId")).toString().trimmed();
@@ -124,10 +120,7 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
                                source.value(QStringLiteral("modifiedAt")).toString(),
                                result.data.value(QStringLiteral("exitedAt")).toString()}) {
         const QDateTime parsed = raw.isEmpty() ? QDateTime() : QDateTime::fromString(raw, Qt::ISODate);
-        if (parsed.isValid()) {
-            crashTime = parsed.toUTC();
-            break;
-        }
+        if (parsed.isValid()) { crashTime = parsed.toUTC(); break; }
     }
     const QString key = AgentCrashSnapshot::crashKey(
         instanceId, reportId, crashTime.isValid() ? crashTime : QDateTime::currentDateTimeUtc());
@@ -136,6 +129,7 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
     if (m_repairState.crashKey.isEmpty()) {
         // 会话内首次发现崩溃：并入当前处置、保留计划与证据，内部模式切进 crash-rescue。
         m_repairState.crashKey = key;
+        if (crashTime.isValid()) m_repairState.crashAt = crashTime.toString(Qt::ISODate);
         m_repairState.skill = QStringLiteral("crash-rescue");
         if (m_workflow != nullptr && m_workflow->skill().id != QStringLiteral("crash-rescue")) {
             const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
@@ -147,22 +141,25 @@ void AgentExecutionController::observeCrashDetection(const QString &internal,
     }
     if (m_repairState.crashKey == key) return;
 
-    const QDateTime incidentStart =
-        QDateTime::fromString(m_repairState.incidentStartedAt, Qt::ISODate).toUTC();
-    if (crashTime.isValid() && incidentStart.isValid() && crashTime > incidentStart) {
-        // 不同且更晚的崩溃：本回合不重置，只标 newCrash=true，由外层在回合结束时处理。
+    const QDateTime incidentStart = QDateTime::fromString(m_repairState.incidentStartedAt, Qt::ISODate).toUTC();
+    const QDateTime currentCrashAt = QDateTime::fromString(m_repairState.crashAt, Qt::ISODate).toUTC();
+    // 更晚的新崩溃须同时晚于 incidentStartedAt 与当前崩溃时间（未记 crashAt 时退回只比前者）。
+    const bool afterIncident = crashTime.isValid() && incidentStart.isValid() && crashTime > incidentStart;
+    const bool afterCurrent = !currentCrashAt.isValid() || (crashTime.isValid() && crashTime > currentCrashAt);
+    if (afterIncident && afterCurrent) {
         result.data.insert(QStringLiteral("newCrash"), true);
         if (onCrashDetected) onCrashDetected(key, true);
         return;
     }
-    // 卡片路径拿不到报告时用 `exit@` 建的会话，会话内检测拿到报告文件名后补写，判重以补写后为准。
     if (AgentCrashSnapshot::isExitFallbackKey(m_repairState.crashKey) &&
         !AgentCrashSnapshot::isExitFallbackKey(key)) {
         m_repairState.crashKey = key;
+        if (crashTime.isValid()) m_repairState.crashAt = crashTime.toString(Qt::ISODate);
         if (onRepairStateChanged) onRepairStateChanged(m_repairState);
     }
 }
 
+// 仅在没有 AgentController 的场合（核心测试、评测程序）起作用；主程序由 AgentController::applyNewIncidentFromTool() 先重置并清掉 m_pendingNewIncident。
 void AgentExecutionController::applyPendingNewIncident() {
     m_pendingNewIncident = false;
     if (m_workflow != nullptr) {
@@ -175,12 +172,10 @@ void AgentExecutionController::applyPendingNewIncident() {
     }
     const QString sessionId = m_repairState.sessionId;
     const QString instanceId = m_repairState.instanceId;
-    const QString skillId =
-        m_workflow != nullptr ? m_workflow->skill().id : m_repairState.skill;
+    const QString skillId = m_workflow != nullptr ? m_workflow->skill().id : m_repairState.skill;
     beginIncident();
     m_repairState = AgentRepairState::fresh(
-        sessionId, instanceId, skillId,
-        QString::fromLatin1(AgentRepairState::Reason::kUserNewProblem));
+        sessionId, instanceId, skillId, QString::fromLatin1(AgentRepairState::Reason::kUserNewProblem));
     if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 

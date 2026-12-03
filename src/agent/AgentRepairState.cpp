@@ -145,16 +145,17 @@ QJsonObject State::toJson() const {
                                 : QJsonValue(QJsonObject{{QStringLiteral("id"), transactionId}});
     const QJsonValue planValue =
         plan.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(plan.toJson());
+    QJsonObject incidentObject{{QStringLiteral("id"), incidentId},
+                               {QStringLiteral("reason"), incidentReason},
+                               {QStringLiteral("startedAt"), incidentStartedAt},
+                               {QStringLiteral("mode"), skill},
+                               {QStringLiteral("crashKey"), crashKey}};
+    if (!crashAt.isEmpty()) incidentObject.insert(QStringLiteral("crashAt"), crashAt);
     return QJsonObject{
         {QStringLiteral("schema"), kSchema},
         {QStringLiteral("sessionId"), sessionId},
         {QStringLiteral("instanceId"), instanceId},
-        {QStringLiteral("incident"),
-         QJsonObject{{QStringLiteral("id"), incidentId},
-                     {QStringLiteral("reason"), incidentReason},
-                     {QStringLiteral("startedAt"), incidentStartedAt},
-                     {QStringLiteral("mode"), skill},
-                     {QStringLiteral("crashKey"), crashKey}}},
+        {QStringLiteral("incident"), incidentObject},
         {QStringLiteral("stage"), stage},
         {QStringLiteral("diagnosis"), diagnosis},
         {QStringLiteral("verification"),
@@ -184,6 +185,7 @@ State State::fromJson(const QJsonObject &object) {
         state.incidentStartedAt = nested.value(QStringLiteral("startedAt")).toString();
         state.skill = nested.value(QStringLiteral("mode")).toString();
         state.crashKey = nested.value(QStringLiteral("crashKey")).toString();
+        state.crashAt = nested.value(QStringLiteral("crashAt")).toString();
     } else {
         // schema 1 迁移：起因记 "legacy"，开始时间留空（旧档没记），模式取 `skill`。
         state.incidentId = object.value(QStringLiteral("incidentId")).toString();

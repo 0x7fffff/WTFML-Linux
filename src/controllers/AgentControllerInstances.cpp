@@ -54,25 +54,17 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
         const auto matchesKey = [&](const QString &sessionId) {
             if (sessionId.isEmpty()) return false;
             if (sessionId == m_session.meta.id && m_execution != nullptr &&
-                m_execution->repairState().crashKey == crashKey) {
-                return true;
-            }
+                m_execution->repairState().crashKey == crashKey) return true;
             AgentRepairState::State state;
             return m_repairState.load(sessionId, &state, nullptr) && state.crashKey == crashKey;
         };
         if (!m_session.meta.id.isEmpty() && m_session.meta.instanceLock.id == instanceId &&
-            matchesKey(m_session.meta.id)) {
-            updateHeader();
-            return true;
-        }
+            matchesKey(m_session.meta.id)) { updateHeader(); return true; }
         QList<AgentSessionMeta> metas;
         m_store.list(&metas, nullptr);
         for (const AgentSessionMeta &meta : metas) {
-            if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none")) {
-                continue;
-            }
-            if (meta.instanceLock.id != instanceId) continue;
-            if (!matchesKey(meta.id)) continue;
+            if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none") ||
+                meta.instanceLock.id != instanceId || !matchesKey(meta.id)) continue;
             selectSession(meta.id);
             refreshSessions();
             return true;

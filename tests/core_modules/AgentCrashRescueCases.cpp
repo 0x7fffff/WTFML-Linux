@@ -66,7 +66,10 @@ QString workspaceVersionDir(const AgentWorkspaceRecord &workspace) {
 
 class ReplayLauncherHost final : public AgentLauncherTestHost {
 public:
-    explicit ReplayLauncherHost(const QString &log) { logPath = log; }
+    explicit ReplayLauncherHost(const QString &log) {
+        logPath = log;
+        exitFacts.crashed = true;
+    }
 
     bool crashReports(const QString &, QList<AgentHostCrashReport> *items, QString *) override {
         items->clear();

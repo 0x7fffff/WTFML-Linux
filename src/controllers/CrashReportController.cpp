@@ -256,17 +256,12 @@ CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QS
                           .arg(where, GameExitDiagnosis::exitDescription(record.facts.exitCode));
     handoff.context += hints.isEmpty() ? tr("日志中未识别出明确原因。") : hints.join(QLatin1Char('\n'));
     if (handoff.context.size() > 6000) handoff.context = handoff.context.left(6000) + tr("\n…（已截断）");
-    QString reportId;
-    if (!record.facts.instanceId.isEmpty() && record.startedAt.isValid()) {
-        const qint64 startedAtMs = record.startedAt.toMSecsSinceEpoch();
-        for (const AgentInstancePaths::CrashReportFile &file :
-             AgentInstancePaths::collectCrashReports(record.facts.instanceId, 10)) {
-            if (file.modifiedAt.isValid() && file.modifiedAt.toMSecsSinceEpoch() >= startedAtMs) {
-                reportId = file.fileName;
-                break;
-            }
-        }
-    }
+    const QString reportId =
+        record.facts.instanceId.isEmpty()
+            ? QString()
+            : AgentInstancePaths::pickCrashReportForRun(
+                  AgentInstancePaths::collectCrashReports(record.facts.instanceId, 10),
+                  record.startedAt, record.exitedAt);
     handoff.crashKey =
         AgentCrashSnapshot::crashKey(record.facts.instanceId, reportId, record.exitedAt);
     return handoff;

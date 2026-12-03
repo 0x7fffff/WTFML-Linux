@@ -116,7 +116,8 @@ struct State {
     QString incidentId;     ///< `incident-<uuid 前 8>`
     QString incidentReason; ///< `Reason::*`：这次处置因什么开始
     QString incidentStartedAt;  ///< ISO-8601
-    QString crashKey;       ///< 「新的崩溃」的判据。B2 只定义和读写，C1 决定怎么算、什么时候写
+    QString crashKey;       ///< 「新的崩溃」的判据（`AgentCrashSnapshot::crashKey()`）
+    QString crashAt;        ///< 当前崩溃时间（ISO-8601 UTC，可选；schema 不升）
     QString instanceId;
     QString skill;          ///< 内部模式（C1 之后只剩程序内部含义），落盘时叫 `incident.mode`
     QString stage;          ///< collecting / diagnosing / solution_ready / blocked / verifying / completed / failed
