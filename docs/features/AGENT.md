@@ -367,8 +367,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
 | `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
-| `backup.create` | 范围 config/mods/options/servers；单文件 ≤8 MB、总量 ≤32 MB、≤400 文件；写进 `cache/backups/files` |
-| `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙时拒绝；恢复前先做备份，失败回滚；路径越界/绝对路径/链接拒绝 |
+| `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
+| `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
 | `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
@@ -418,7 +418,12 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 - 范围：`mods`、`config`、`defaultconfigs`、`options`、`settings`；不提交世界/存档。
 - 事务内写工具（`fs.write`、`mods.setEnabled`、`settings.set`）带 `workspaceId` 只改工作区；不带 `workspaceId` 的直接写和 `backup.restore` 在事务活动期间拒绝。
 - `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致、记录缺 `old` 或 `new`、写入失败都拒绝提交，并把这次已经应用的设置写回旧值。
-- 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。提交失败按已应用文件备份回滚，回滚失败保留现场。
+- 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。
+- 提交先把「会被覆盖或删除的原文件」写成一份启动器 Files 备份（`cache/backups/files/<id>`，`trigger=repair.commit`），这次新增的文件和改过的启动设置一起记进清单；备份发布成功之前不碰原实例。没有文件差异也没有设置改动的提交按成功的空操作处理，不写备份，`backupIds` 为空。要备份的原文件超过 512 MB、或备份卷空间不够时整次不提交，原实例一个字节不动。
+- 这份备份在实例设置「备份与操作」页的「从快照恢复…」里每次修复一行（「智能体修复前备份：…」）。还原会放回原文件、删掉修复新增的文件、把设置改回旧值（修复后被玩家改过的那几项列进跳过），还原前先给当前文件做安全备份。`repair.finish` 结果里的 `backupIds` 就是这份备份的 id，`backup.restore` 直接可用。
+- 重放中途失败用这份备份回滚：回滚成功就删掉它；回滚失败保留，错误里给出 `backupId` 和还原位置。
+- 实例有活动修复事务时，备份页和 `backup.restore` 都拒绝还原（「智能体正在修复此实例，请等修复结束后再还原。」）。
+- 启动器启动时后台清掉 30 天前已结束事务的 `transactions/<id>/backups/`；事务记录和 `audit.json` 保留。
 - `workflow.finish` 检测到未收尾事务时拒绝报完成；`repair.verify` 可作为计划的验证步，`repair.finish` 可在失败后回滚。
 - 病例库（默认关闭，设置页「记住修复病例」）：`repair.verify` 把「症状键、范围/设置/改动类别标签、验证结果」写进 `agent/repair-cases/`，`repair.finish` 只把结果改成 `committed` / `rolled_back`。同签名同动作合并成一条（尝试 +1、成功 +1 看验证），本地按拉普拉斯平滑成功率 + 最近使用排序；相对路径明细只存本地，发给模型的 `priorCases` 只有动作类别与结果。
 
@@ -702,7 +707,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 模组修复 / 核心修复 | 单文件 100 MB、单事务 500 MB、≤10 个文件；核心修复 10 min |
 | 依赖感知二分 | 默认 8 次、最多 20 次启动；默认 45 min；每次启动 10–600 s；连续 3 次启动失败就停 |
 | Auto-safe | 不设时效与启动次数；一次只有一个授权；不随会话记忆；事务结束不关 |
-| 修复事务 | 范围 5 类；基线文件 ≤20000 个、总大小 ≤512 MB；单实例同时 1 个活动事务；提交备份在 `agent/transactions/<id>/backups/` |
+| 修复事务 | 范围 5 类；基线文件 ≤20000 个、总大小 ≤512 MB；单实例同时 1 个活动事务；提交备份在 `cache/backups/files/<id>`（`trigger=repair.commit`） |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
 | 修复病例库 | ≤200 条、每条 ≤12 个动作标签与 ≤12 条路径明细；症状键 ≤160 字符；默认关闭 |

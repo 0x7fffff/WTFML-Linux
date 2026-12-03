@@ -61,9 +61,11 @@ public:
     bool planBackup(const QString &instanceId, const QStringList &scopes,
                     AgentHostBackupPlan *plan, QString *problem) override;
     bool createBackup(const QString &sessionId, const QString &instanceId,
-                      const AgentHostBackupPlan &plan, QString *backupId, QString *problem) override;
+                      const AgentHostBackupPlan &plan, QString *backupId, QString *problem,
+                      QStringList *skipped = nullptr) override;
     bool restoreBackup(const QString &sessionId, const QString &backupId,
-                       QString *preRestoreBackupId, QString *problem) override;
+                       QString *preRestoreBackupId, QString *problem,
+                       QStringList *skippedSettings = nullptr) override;
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,

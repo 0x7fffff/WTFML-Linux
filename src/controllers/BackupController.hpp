@@ -3,6 +3,8 @@
 #include "tasks/TaskId.hpp"
 
 #include <QAtomicInt>
+#include <QJsonArray>
+#include <QJsonValue>
 #include <QObject>
 #include <QPointer>
 
@@ -47,6 +49,10 @@ public:
         /// 和上面那一格分开：上面那一位落进的是 `installingVersionIds()`（实例的世界），
         /// 服务端不是实例 —— 拿实例 id 去记的话，那一份服务端根本没人认。
         std::function<void(const QString &, bool)> setServerFileOperationBusy;
+        /// 还原修复备份后把启动设置改回旧值：读当前值 + 写回，两处（备份页、`backup.restore`）
+        /// 共用同一套设置入口。没有接线时设置那一步跳过。
+        std::function<QJsonValue(const QString &)> readSetting;
+        std::function<bool(const QString &, const QJsonValue &, QString *)> applySetting;
     };
 
     BackupController(VersionManager *versions, ActivityCenterController *activity,
@@ -96,9 +102,12 @@ private:
                  std::function<void(QString)> selected,
                  const QString &agentInstanceId = QString(),
                  std::function<void(QList<AgentBackups::Item>, QString)> agentSelected = {});
-    /// 还原一组智能体备份：每个文件取组里最早那一份，只覆盖这些文件。
+    /// 还原一组智能体备份：每个文件取组里最早那一份，只覆盖这些文件；
+    /// @p removePaths 是修复/写入新增的文件（还原时删掉，备份里没有它们的内容）。
     Tasks::TaskId startFilesRestore(const QString &instanceId,
-                                    const QList<AgentBackups::Item> &group, const QString &title);
+                                    const QList<AgentBackups::Item> &group,
+                                    const QStringList &removePaths, const QJsonArray &settings,
+                                    const QString &title);
     /// 在后台线程跑一趟还原（@p job 拿停止条件），收尾走 restoreFinished()。
     void runRestoreJob(std::function<BackupFiles::RestoreResult(const std::function<bool()> &)> job,
                        const QString &successTitle, const QString &failureTitle);
@@ -140,4 +149,6 @@ private:
     /// 只有**实例**还原会设：那一页在还原之后全是旧值，收尾时直接收掉。世界还原不设
     /// （页面留着，只重列存档行）。
     QPointer<InstanceSettingsDialog> m_restoreDialog;
+    /// 这一趟还原之后要写回的启动设置（修复备份的 `settings`）；收尾时用一次就清。
+    QJsonArray m_restoreSettings;
 };

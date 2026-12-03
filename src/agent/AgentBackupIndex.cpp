@@ -316,6 +316,9 @@ QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy) {
         item.trigger = manifest.trigger.isEmpty() ? QString(kTriggerCreate) : manifest.trigger;
         item.scope = manifest.scope.join(QLatin1Char('+'));
         for (const BackupFiles::FileRecord &record : manifest.files) item.paths.append(record.path);
+        item.added = manifest.added;
+        item.settings = manifest.settings;
+        item.transactionId = manifest.transactionId;
         item.bytes = manifest.totalBytes;
         item.createdAt = manifest.createdAt;
         item.path = backup.path;
@@ -361,7 +364,8 @@ bool readFiles(const Item &item, AgentBackupIndex *legacy,
 bool write(const QString &trigger, const QString &instanceId, const QString &sessionId,
            const QString &sessionTitle, const QString &scope,
            const QList<BackupFiles::FilePayload> &files, QString *backupId, QString *backupDir,
-           QString *problem) {
+           QString *problem, const QStringList &added, const QJsonArray &settings,
+           const QString &transactionId) {
     BackupFiles::Manifest manifest;
     manifest.kind = BackupFiles::Kind::Files;
     manifest.root = QStringLiteral("files");
@@ -371,6 +375,9 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
     manifest.trigger = trigger;
     manifest.sessionId = sessionId;
     manifest.sessionTitle = sessionTitle;
+    manifest.transactionId = transactionId;
+    manifest.added = added;
+    manifest.settings = settings;
     if (!scope.isEmpty()) manifest.scope = QStringList{scope};
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString root = BackupFiles::backupDir(BackupFiles::Kind::Files);
@@ -387,12 +394,41 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
     return true;
 }
 
+QString restoreManifestSettings(const QJsonArray &settings,
+                                const std::function<QJsonValue(const QString &)> &read,
+                                const std::function<bool(const QString &, const QJsonValue &,
+                                                         QString *)> &apply,
+                                QStringList *skipped) {
+    for (const QJsonValue &value : settings) {
+        const QJsonObject entry = value.toObject();
+        const QString key = entry.value(QStringLiteral("key")).toString();
+        const bool complete = !key.isEmpty() && entry.contains(QStringLiteral("old")) &&
+                              entry.contains(QStringLiteral("new"));
+        // 记录不完整、或者现值已经被玩家改过：都不动，列进「未还原」。
+        if (!complete || !read || read(key) != entry.value(QStringLiteral("new"))) {
+            if (skipped != nullptr) skipped->append(key);
+            continue;
+        }
+        QString problem;
+        if (!apply || !apply(key, entry.value(QStringLiteral("old")), &problem)) {
+            return problem.isEmpty()
+                       ? QCoreApplication::translate("AgentBackupIndex", "设置 %1 未能写回。").arg(key)
+                       : problem;
+        }
+    }
+    return QString();
+}
+
 QString label(const Item &item) {
     if (item.trigger == kTriggerWrite) {
         return QCoreApplication::translate("AgentFileTools", "写入文件前的备份");
     }
     if (item.trigger == kTriggerBeforeRestore) {
         return QCoreApplication::translate("AgentLauncherHostImpl", "恢复备份前的快照");
+    }
+    if (item.trigger == kTriggerRepair) {
+        return QCoreApplication::translate("AgentLauncherHostImpl", "智能体修复前备份：%1")
+            .arg(item.paths.isEmpty() ? item.added.value(0) : item.paths.constFirst());
     }
     return QCoreApplication::translate("AgentLauncherHostImpl", "智能体备份：%1").arg(item.scope);
 }
