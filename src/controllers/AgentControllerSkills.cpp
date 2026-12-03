@@ -2,7 +2,7 @@
  * @file AgentControllerSkills.cpp
  * @brief `AgentController` 的技能切换、Auto-safe 与执行状态投影（见 .hpp）。
  *
- * 技能决定系统提示与工具白名单；Auto-safe 只在崩溃急救与模组维护里可用，开启后
+ * 技能决定系统提示与工具白名单；Auto-safe 在除启动游戏以外的模式里可用，开启后
  * 计划内的写盘与测试启动不再逐步确认，事务结束即关闭。
  */
 
@@ -39,7 +39,6 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
-    config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
     m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
@@ -47,9 +46,10 @@ void AgentController::applySkillToLoop() {
 void AgentController::refreshSkillUi() {
     if (m_page == nullptr) return;
     QList<AgentView::SkillOption> options;
-    for (const QString &id : AgentSkillRegistry::orderedIds()) {
-        const AgentSkill skill = AgentSkillRegistry::find(id);
-        if (skill.id.isEmpty() || !skill.promptAvailable()) continue;
+    // 内部模式只剩 general / crash-rescue / play；胶囊行由 C1-2 删掉，这里先把除 play 之外的
+    // 技能照旧列出去，界面行为不变。
+    for (const AgentSkill &skill : AgentSkillRegistry::builtins()) {
+        if (skill.id == QStringLiteral("play") || !skill.promptAvailable()) continue;
         options.append(AgentView::SkillOption{skill.id, skill.name, skill.description});
     }
     m_page->setSkills(options, m_workflow.skill().id);
@@ -118,10 +118,11 @@ void AgentController::onAutoSafeToggled(bool enabled) {
 bool AgentController::enableAutoSafeForCurrentSession() {
     if (m_page == nullptr) return false;
     const QString skill = m_workflow.skill().id;
-    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) {
+    // 可用条件归 C2-2，最终是「技能不是 play」；这一单先按同一口径临时改过来（§3.1）。
+    if (skill == QStringLiteral("play")) {
         m_page->setAutoSafeEnabled(false);
         m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "Auto-safe 只在崩溃急救与模组维护里可用。"));  // i18n-ignore
+            "AgentController", "Auto-safe 在启动游戏模式里不可用。"));  // i18n-ignore
         return false;
     }
     // 用会话已锁定的实例。**锁不到也允许开**：崩溃转发里那个实例可能已经不在当前游戏
@@ -202,8 +203,8 @@ void AgentController::resumeIncident() {
 void AgentController::refreshAutoSafeUi() {
     if (m_page == nullptr) return;
     const QString skill = m_workflow.skill().id;
-    const bool available = skill == QStringLiteral("crash-rescue") ||
-                           skill == QStringLiteral("mods");
+    // 同 `enableAutoSafeForCurrentSession()`：条件归 C2-2，这里先按「不是 play」。
+    const bool available = skill != QStringLiteral("play");
     m_page->setAutoSafeVisible(available);
     if (!available) {
         disableAutoSafe(QStringLiteral("当前模式不支持"));  // i18n-ignore

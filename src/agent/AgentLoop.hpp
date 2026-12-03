@@ -57,7 +57,6 @@ public:
         int maxSessionToolCalls = 0;
         QList<int> retryDelaysMs{1000, 4000};
         QString sessionId;
-        bool fullToolInventory = false;
         qsizetype commonPromptLength = 0;
     };
 

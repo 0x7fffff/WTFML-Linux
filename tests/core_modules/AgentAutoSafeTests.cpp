@@ -384,7 +384,7 @@ void runAgentAutoSafeTests() {
                            QDateTime::currentDateTimeUtc());
             outside.bindTransaction(QStringLiteral("tx-outside"), QStringLiteral("ws-1"));
             AgentWorkflow outsideWorkflow;
-            outsideWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("mods")));
+            outsideWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
             QString outsideProblem;
             AgentPlanStep verifyStep = stepFor(QStringLiteral("logs.search"),
                                                {{QStringLiteral("query"), QStringLiteral("ERROR")}});
@@ -543,7 +543,7 @@ void runAgentAutoSafeTests() {
         authorizer.bindTransaction(QStringLiteral("tx-live"), QStringLiteral("ws-1"));
 
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("mods")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         QString planProblem;
         // 计划必须有至少一个修复步 + 一个只读验证步（本地校验，见 AgentWorkflow）。
         AgentPlanStep verifyStep = stepFor(QStringLiteral("logs.tail"), {});

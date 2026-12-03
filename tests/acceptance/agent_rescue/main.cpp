@@ -636,6 +636,8 @@ struct EvalOptions {
     int timeoutSeconds = 180;
     int maxToolSteps = kDefaultMaxToolSteps;
     int maxOutput = kDefaultMaxOutput;
+    /// `--full-inventory` 已经不起作用：主入口下发的本来就是除 `play.*` 外的全量工具（#209）。
+    /// 参数留着是为了 `.tongxi/208/run-eval.ps1` 还能照原样传。
     bool fullInventory = false;
     bool keepSessionLogs = false;
     QString sessionLogsDir;
@@ -764,7 +766,6 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     config.apiKey = key;
     config.systemPrompt = skill.systemPrompt;
     config.commonPromptLength = skill.commonPromptLength;
-    config.fullToolInventory = options.fullInventory;
     config.sessionId = context.sessionId;
     config.maxToolSteps = options.maxToolSteps;
     loop.setConfig(config);
@@ -1269,7 +1270,8 @@ int main(int argc, char **argv) {
     parser.addOption({u"prompt-override"_s,
                       u"Replace the crash-rescue system prompt with this file (A/B on the same base)."_s,
                       u"file"_s});
-    parser.addOption({u"full-inventory"_s, u"Send the stable full tool inventory for the R16 comparison."_s});
+    parser.addOption({u"full-inventory"_s,
+                      u"No-op, kept for older scripts: the main entry now always sends the full built-in tool set."_s});
     parser.addOption({u"keep-session-logs"_s,
                       u"Copy per-case session logs into <reportDir>/sessions/<case>.jsonl (debug only)."_s});
     parser.addOption({u"self-check"_s, u"Check fixtures and scoring rules only; no network, no API key."_s});
@@ -1358,7 +1360,7 @@ int main(int argc, char **argv) {
         rows.append(row);
     }
     const auto totals = summarize(rows);
-    const QString inventory = options.fullInventory ? u"full"_s : u"filtered"_s;
+    const QString inventory = u"full"_s;  // 全量下发已是默认；`--full-inventory` 保留但不起作用
     const QJsonObject report{{u"schema"_s, 2}, {u"date"_s, date}, {u"model"_s, profile.model},
                              {u"toolInventory"_s, inventory},
                              {u"turns"_s, options.turns},

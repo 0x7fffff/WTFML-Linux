@@ -17,7 +17,7 @@
 | D1 | 导航顺序 主页/管理/下载/设置/智能体，启动默认主页 |
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；技能编译进程序，不从远程下载 |
-| D4 | 用户看到的是"模式"（技能），Stage 1 只有自由对话；`play`（启动游戏）只由 HUD 发起，不进模式胶囊 |
+| D4 | 内部模式只有三个：主入口 `general`、检测到崩溃时自动进入的 `crash-rescue`（工具与 general 完全相同，只换提示词）、只由 HUD 发起的 `play`。界面上不再有模式胶囊 |
 | D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。已批准计划里的当前这一步由计划批准覆盖（工具名与整份参数都对得上才算），计划外照旧逐次确认；`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、外部 MCP、平台查询、`command.diagnose`、`play.install` 计划内也逐次确认。例外两条：D12（修复事务）与 D13（启动游戏） |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
@@ -188,7 +188,7 @@ agent/
 
 压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
 
-工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加，与是否下发全量无关；工具移除或定义变更时，按当前注册表更新。默认只下发当前模式的工具；评测设置 `WTFML_AGENT_FULL_TOOL_INVENTORY=1` 后下发完整工具定义，工具实际权限继续由当前模式和执行闸判定，完整列表的启用范围由 #208 的评测确定。
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。主入口下发的就是除 `play.*` 外的全部内置工具加 MCP 工具，没有单独的全量下发开关。
 
 ## 8. 运行时
 
@@ -608,14 +608,11 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 ### 11.1 技能（编译进程序）
 
-| 技能 | 模式 | 只读 | 要求计划 | 必须碰过 |
+| 技能 | 什么时候进入 | 只读 | 要求计划 | 必须碰过 |
 | --- | --- | --- | --- | --- |
-| `general` | 自由对话 | 否 | 否 | — |
-| `inspection` | 实例诊断 | 是 | 否 | `diagnostics.startup` |
-| `crash-rescue` | 崩溃急救 | 否 | 是 | `diagnostics.crash` 或 `diagnostics.crashSnapshot` |
-| `upgrade` | 版本升级 / 移植 | 否 | 是 | `upgrade.inspect` |
-| `mods` | 模组维护 | 否 | 是 | `mods.list` |
-| `play` | 启动游戏 | 否 | 否 | — |
+| `general` | 默认（主入口） | 否 | 否 | — |
+| `crash-rescue` | 检测到崩溃时自动进入 | 否 | 否 | `diagnostics.crash` 或 `diagnostics.crashSnapshot` |
+| `play` | 只由 HUD 发起 | 否 | 否 | — |
 
 每个模式都有一份**显式工具白名单**（S5.6），白名单在每个模式下都生效；技能只能缩小工具集合，改不了审批/外发策略。末尾带 `*` 的条目按前缀放行，只有 `mcp__*` 用到。
 
@@ -623,27 +620,25 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 | 模式 | 白名单大致范围 | 不含 |
 | --- | --- | --- |
-| 自由对话 | 文件工具、只读诊断、设置/模组启停/备份、联网与诊断命令、`mcp__*` | 事务（`repair.*`）、`instance.testLaunch`、`mods.installFix`、`mods.bisect`、`instance.repairCore`、`workflow.*` |
-| 实例诊断 | 只读诊断 + 分析/校验 | 一切写工具、启动测试、事务 |
-| 崩溃急救 / 模组维护 | 只读诊断 + 分析与校验 + 写工具 + 事务/启动测试/修复/二分 + `workflow.*` | — |
-| 版本升级 / 移植 | 只读诊断 + `backup.create` + 升级入口 | 设置写、事务、启动测试 |
-| 启动游戏 | `play.*`（7 个） | 其它一切 |
+| 主入口（`general`） | `AgentToolRegistry` 里登记的全部内置工具 + `mcp__*` | `play.*` |
+| 崩溃急救（`crash-rescue`） | 与主入口完全相同 | `play.*` |
+| 启动游戏（`play`） | `play.*`（7 个） | 其它一切 |
 
-模式记在会话 `skill` 字段；换模式作废旧计划、证据保留。联网与诊断命令只在自由对话可用；修复工具只在崩溃急救/模组维护里放行。Auto-safe（D12）是修复类模式里的一个开关，不是第六个模式；换模式/换会话即关。`play` 只由 HUD 发起，不进模式胶囊，也不锁定实例（§9.4.9）。
+主入口的工具清单从注册表现取，不手写：新登记一个内置工具就自动进白名单，漏登记不会发生。
+
+模式记在会话 `skill` 字段；旧会话里存的 `inspection`、`upgrade`、`mods` 读回时落到 `general`（`usableSkill()`）。计划是可选的：任何不是 `play` 的模式都能 `workflow.submitPlan`，批准一次覆盖计划内的步骤（含最后的 `repair.finish commit`）；提交计划后完成闸按计划验收。Auto-safe（D12）是修复过程里的一个开关，换会话或换实例即关。`play` 只由 HUD 发起，也不锁定实例（§9.4.9）。
 
 ### 11.2 工作流
 
-- **实例诊断**：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项；不写盘。
+- **主入口（`general`）**：体检、升级评估、模组维护都在这里做，不再需要先切模式。体检：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项。升级评估：`upgrade.inspect` 只读检查 + 解释风险，执行一律打开现有升级向导。模组维护：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚；核心文件损坏走 `instance.repairCore`，说不清是哪几个模组时用 `mods.bisect` 在工作区二分。
 - **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、计划内的步骤一次批准覆盖、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。开了 Auto-safe 时计划批准后的写步骤不再逐个确认，验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
 - **崩溃卡片转发**：游戏异常退出那张卡片上的「使用智能体询问」另起一条会话、切到崩溃急救、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定），发出去的第一句要求先取证据再修、做完再汇报；发完弹一次问话要不要打开 Auto-safe，默认落在「逐步确认」。任务中心里那一项详情页底条的「询问智能体」是同一个入口的第二个落点（`CrashReportController::agentHandoff()` 供同一份摘要与实例 id），点了先收页再排到下一轮转发。
-- **版本升级 / 移植**：`upgrade.inspect` 只读检查 + 解释风险；执行一律打开现有升级向导。
-- **模组维护**：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚。核心文件损坏走 `instance.repairCore`；说不清是哪几个模组时用 `mods.bisect` 在工作区二分（嫌疑来自 `diagnostics.crashSnapshot`）。
 
 ### 11.2.1 修复协议（模型侧契约，写在 `repair_protocol.md`）
 
 字段名与顺序是契约，不靠模型猜：`workflow.submitPlan({goal≤500, steps[{tool, arguments, reason, verify?, rollback?}]})`；`arguments` 不叫 `args`；`tool` 用点号规范名；写类计划里 `repair.begin` 必须是第一步执行步；至少一个修复步 + 一个只读验证步（或 `verify: true`）；步数不限。
 
-校验失败只给一次自动纠错；再失败就要求改走 `workflow.finish`。事务规则（唯一活动事务、`workspaceId`、提交前核对哈希、失败回滚）、Auto-safe 越界禁止、追加预算、阻塞上报、续跑与硬错误封口都写在同一份文件里，`mods` 模式复用。
+校验失败只给一次自动纠错；再失败就要求改走 `workflow.finish`。事务规则（唯一活动事务、`workspaceId`、提交前核对哈希、失败回滚）、Auto-safe 越界禁止、追加预算、阻塞上报、续跑与硬错误封口都写在同一份文件里，`general` 与 `crash-rescue` 都拼这一段。
 
 报告维度分开写：根因、实际改动、验证里程碑、仍然禁用/未升级/未恢复的部分、回退方式、未验证场景。
 
@@ -662,7 +657,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 
 提示词分三层（S5.6 Prompt V2）：技能提示词（角色、阶段、工具使用顺序、审批/验证/回滚要求）在 `assets/agent/prompts/`；诊断知识（崩溃签名、规则 id、置信度、建议验证）在 `assets/agent/knowledge/*.json`；工具在 `src/agent/`。提示词不背崩溃类型表，只引用当期白名单里存在的工具。
 
-`AgentPromptLibrary` 从 Qt 资源 `:/agent/prompts/` 加载；`AgentSkill.cpp` 只留技能 id、显示名、工具白名单、只读/计划标记和提示词 id。组合顺序为 `common.md` + 技能文件 +（崩溃急救/模组维护）`repair_protocol.md`，用空行连接。每个技能带 `promptId`、`promptHash`、`promptVersion`；资源缺失、为空、不是 UTF-8 或超过预算时技能不可用，发送前报错，不回退成空提示。这些校验发生在编译进程序的资源上，只有开发和测试会看到，所以 `AgentKnowledgeRules`、`AgentPromptLibrary` 的报错原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给一句兜底文案（「当前模式的提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
+`AgentPromptLibrary` 从 Qt 资源 `:/agent/prompts/` 加载；`AgentSkill.cpp` 只留技能 id、显示名、工具白名单、只读/计划标记和提示词 id。组合顺序为 `common.md` + 技能文件 +（`general` / `crash-rescue`）`repair_protocol.md`，用空行连接。每个技能带 `promptId`、`promptHash`、`promptVersion`；资源缺失、为空、不是 UTF-8 或超过预算时技能不可用，发送前报错，不回退成空提示。这些校验发生在编译进程序的资源上，只有开发和测试会看到，所以 `AgentKnowledgeRules`、`AgentPromptLibrary` 的报错原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给一句兜底文案（「当前模式的提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
 
 | 预算 | 上限 |
 | --- | --- |

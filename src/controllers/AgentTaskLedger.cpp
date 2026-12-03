@@ -39,7 +39,8 @@ AgentTaskLedger::Policy AgentTaskLedger::policyFor(const QString &name) {
 }
 
 bool AgentTaskLedger::isPlanStep(const QString &name) const {
-    return m_workflow != nullptr && m_workflow->requiresPlan() && m_workflow->planApproved() &&
+    // 计划不再是写操作的前提，所以只看「计划已批准、正在执行/验证、而且是当前这一步」。
+    return m_workflow != nullptr && m_workflow->planApproved() &&
            (m_workflow->stage() == AgentWorkflowStage::Execute ||
             m_workflow->stage() == AgentWorkflowStage::Verify) &&
            m_workflow->stepAllows(name);

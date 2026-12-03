@@ -489,27 +489,29 @@ int MwAgentChecks(QApplication &app) {
         controller->sendForTest(QStringLiteral("Stage 2 模式测试"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "真窗口：Stage 2 用例先建立一个会话");
-        controller->chooseSkillForTest(QStringLiteral("inspection"));
-        check(controller->workflow()->skill().id == QStringLiteral("inspection"),
-              "真窗口：切到实例诊断模式");
-        check(page->findChild<QPushButton *>(QStringLiteral("agentSkill_inspection")) != nullptr,
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        check(controller->workflow()->skill().id == QStringLiteral("crash-rescue"),
+              "真窗口：切到崩溃急救模式");
+        check(page->findChild<QPushButton *>(QStringLiteral("agentSkill_crash-rescue")) != nullptr,
               "真窗口：模式卡片跟着换");
         AgentSession skillSession;
         controller->sessionStore()->load(controller->currentSessionId(), &skillSession, nullptr);
-        check(skillSession.meta.skill == QStringLiteral("inspection"),
+        check(skillSession.meta.skill == QStringLiteral("crash-rescue"),
               "真窗口：会话记住当前模式");
 
-        // 只读模式：写工具在复合层就被拦下，不会走到工具执行。
+        // 主入口拿到全部内置工具：写操作不再被白名单拦，交给审批规则逐次确认。
         Agent::ToolCall write;
         write.id = QStringLiteral("mw-stage2-write");
         write.name = QStringLiteral("mods.setEnabled");
         write.arguments = QJsonObject{{QStringLiteral("fileName"), QStringLiteral("example.jar")},
                                       {QStringLiteral("enabled"), false}};
-        const AgentToolResult blocked = controller->compositeEngine()->invoke(write);
-        check(blocked.status == AgentToolResult::Status::Error,
-              "真窗口：只读模式拒绝写工具");
+        const AgentToolResult writeGated = controller->compositeEngine()->invoke(write);
+        check(writeGated.status == AgentToolResult::Status::ApprovalRequired &&
+                  !writeGated.summary.contains(QStringLiteral("不允许")),
+              "真窗口：主入口放行 mods.setEnabled，按逐次确认弹卡", writeGated.summary);
         check(QFile::exists(root + QStringLiteral("/mods/example.jar")),
-              "真窗口：被拒的写工具没有动盘");
+              "真窗口：还没确认时没有动盘");
+        controller->compositeEngine()->cancelPending();
 
         // 启动器工具走真宿主：模组概况只给数量，不给文件名。
         Agent::ToolCall modsList;
@@ -627,65 +629,33 @@ int MwAgentChecks(QApplication &app) {
         check(rangeResult.data.value(QStringLiteral("totalLines")).toInt() == 1,
               "真窗口：logs.readRange 回总行数");
 
-        // Stage 5.4/5.5/5.6：自由对话的显式白名单里没有修复工具，切到修复模式才放行。
+        // #209 决定 1：主入口拿到除 play.* 外的全部内置工具，修复类工具不再被白名单拦；
+        // 缺的是事务工作区与逐次确认。
         Agent::ToolCall installCall;
         installCall.id = QStringLiteral("mw-mod-1");
         installCall.name = QStringLiteral("mods.installFix");
         installCall.arguments = QJsonObject{
             {QStringLiteral("projectId"), QStringLiteral("proj-x")},
             {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}};
-        const AgentToolResult installBlocked =
+        const AgentToolResult installInMode =
             controller->compositeEngine()->invoke(installCall);
-        check(installBlocked.status == AgentToolResult::Status::Error,
-              "真窗口：自由对话不放行 mods.installFix", installBlocked.summary);
-        check(installBlocked.summary.contains(QStringLiteral("不允许")),
-              "真窗口：被拒原因写的是模式白名单", installBlocked.summary);
+        check(installInMode.status == AgentToolResult::Status::Error &&
+                  !installInMode.summary.contains(QStringLiteral("不允许")),
+              "真窗口：主入口放行 mods.installFix（此时缺的是事务工作区）",
+              installInMode.summary);
 
         Agent::ToolCall bisectCall;
         bisectCall.id = QStringLiteral("mw-mod-2");
         bisectCall.name = QStringLiteral("mods.bisect");
         bisectCall.arguments = QJsonObject{
             {QStringLiteral("workspaceId"), QStringLiteral("ws-unknown")}};
-        const AgentToolResult bisectBlocked =
-            controller->compositeEngine()->invoke(bisectCall);
-        check(bisectBlocked.status == AgentToolResult::Status::Error,
-              "真窗口：自由对话不放行 mods.bisect", bisectBlocked.summary);
-
-        Agent::ToolCall repairBlockedCall;
-        repairBlockedCall.id = QStringLiteral("mw-core-0");
-        repairBlockedCall.name = QStringLiteral("instance.repairCore");
-        const AgentToolResult repairBlocked =
-            controller->compositeEngine()->invoke(repairBlockedCall);
-        check(repairBlocked.status == AgentToolResult::Status::Error,
-              "真窗口：自由对话不放行 instance.repairCore", repairBlocked.summary);
-
-        // Auto-safe（S5.7）：只在修复模式可开；换模式即关。
-        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
-        auto *autoSafeButton =
-            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
-              "真窗口：崩溃急救模式下 Auto-safe 可见");
-        if (autoSafeButton != nullptr) autoSafeButton->click();
-        check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
-        controller->chooseSkillForTest(QStringLiteral("general"));
-        check(autoSafeButton != nullptr && autoSafeButton->isHidden() &&
-                  !page->autoSafeEnabled(),
-              "真窗口：回到自由对话后 Auto-safe 收起并关闭");
-
-        // 切到模组维护：修复工具才进白名单；仍要求事务工作区/审批。
-        controller->chooseSkillForTest(QStringLiteral("mods"));
-        const AgentToolResult installInMode =
-            controller->compositeEngine()->invoke(installCall);
-        check(installInMode.status == AgentToolResult::Status::Error &&
-                  !installInMode.summary.contains(QStringLiteral("不允许")),
-              "真窗口：模组维护模式放行 mods.installFix（此时缺的是已批准计划）",
-              installInMode.summary);
         const AgentToolResult bisectInMode =
             controller->compositeEngine()->invoke(bisectCall);
         check(bisectInMode.status == AgentToolResult::Status::Error &&
                   !bisectInMode.summary.contains(QStringLiteral("不允许")),
-              "真窗口：模组维护模式放行 mods.bisect（此时缺的是已批准计划）",
+              "真窗口：主入口放行 mods.bisect（此时缺的是事务工作区）",
               bisectInMode.summary);
+
         Agent::ToolCall repairCall;
         repairCall.id = QStringLiteral("mw-core-1");
         repairCall.name = QStringLiteral("instance.repairCore");
@@ -693,9 +663,22 @@ int MwAgentChecks(QApplication &app) {
             controller->compositeEngine()->invoke(repairCall);
         // 决定 2：核心文件修复在逐次清单里 —— 计划批准也覆盖不了，每次都要确认。
         check(repairResult.status == AgentToolResult::Status::ApprovalRequired,
-              "真窗口：修复模式里 instance.repairCore 每次都要确认",
+              "真窗口：主入口里 instance.repairCore 每次都要确认",
               repairResult.summary);
         controller->compositeEngine()->cancelPending();
+
+        // Auto-safe（S5.7 + #209）：除启动游戏外的模式都能开；换模式/换会话照旧关掉。
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "真窗口：主入口里 Auto-safe 可见");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "真窗口：切到崩溃急救后 Auto-safe 仍在");
+        check(!page->autoSafeEnabled(), "真窗口：换模式关掉 Auto-safe（换的是新的一次处置）");
         controller->chooseSkillForTest(QStringLiteral("general"));
 
         Agent::ToolCall fullCall;
@@ -980,6 +963,38 @@ int MwAgentChecks(QApplication &app) {
             QCoreApplication::processEvents();
             check(controller->currentSessionId() == extra.meta.id,
                   "空会话：「+」复用盘上现成的空会话", controller->currentSessionId());
+
+            // ⑦ #209 决定 1：旧会话里记着已删除的模式（mods）时读回 general，Auto-safe 照样能开。
+            plus->click();
+            QCoreApplication::processEvents();
+            const QString legacyId = controller->currentSessionId();
+            check(!legacyId.isEmpty() && hasRow(legacyId), "旧会话：新会话进了列表", legacyId);
+            QMetaObject::invokeMethod(page, "sessionRenameRequested", Qt::DirectConnection,
+                                      Q_ARG(QString, legacyId),
+                                      Q_ARG(QString, QStringLiteral("旧模式会话")));
+            QCoreApplication::processEvents();
+            check(clickSession(withMessages), "旧会话：先切走，旧会话留在盘上");
+            {
+                AgentSession legacy;
+                QString legacyProblem;
+                check(store->load(legacyId, &legacy, &legacyProblem), "旧会话：读得到盘上那条",
+                      legacyProblem);
+                legacy.meta.skill = QStringLiteral("mods");  // 已经删掉的技能 id
+                check(store->save(legacy, false, &legacyProblem), "旧会话：写回已删除的模式 id",
+                      legacyProblem);
+            }
+            check(clickSession(legacyId), "旧会话：点回旧会话");
+            check(controller->currentSessionId() == legacyId, "旧会话：切到了旧会话");
+            check(controller->workflow()->skill().id == QStringLiteral("general"),
+                  "旧会话：meta.skill=mods 读回成 general",
+                  controller->workflow()->skill().id);
+            auto *legacyAutoSafe =
+                page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+            check(legacyAutoSafe != nullptr && !legacyAutoSafe->isHidden(),
+                  "旧会话：general 里 Auto-safe 可见");
+            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();
+            check(page->autoSafeEnabled(), "旧会话：general 里 Auto-safe 能开");
+            if (legacyAutoSafe != nullptr) legacyAutoSafe->click();  // 还原，别影响后面的用例
         }
     }
 
