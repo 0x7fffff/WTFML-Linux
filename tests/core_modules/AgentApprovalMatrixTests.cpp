@@ -461,8 +461,9 @@ void runAgentApprovalMatrixTests() {
         expectAsk("审批矩阵：严格外发不消费会话放行", callFor(QStringLiteral("web.fetch")),
                   allowed);
     }
-    expectBlock("审批矩阵：plan 模式联网被白名单拒绝", callFor(QStringLiteral("web.fetch")),
-                planContext(), BlockKind::WorkflowGate);
+    // 崩溃急救的工具集与主入口相同：联网、诊断命令、MCP 在主入口里怎么确认，急救里也一样。
+    expectAsk("审批矩阵：崩溃急救里联网照样逐次", callFor(QStringLiteral("web.fetch")),
+              planContext());
     {
         Context context = generalContext();
         context.diagnoseCommandsEnabled = false;
@@ -472,13 +473,11 @@ void runAgentApprovalMatrixTests() {
         expectAsk("审批矩阵：诊断命令开启后逐次", callFor(QStringLiteral("command.diagnose")),
                   context);
     }
-    expectBlock("审批矩阵：plan 模式诊断命令被白名单拒绝",
-                callFor(QStringLiteral("command.diagnose")),
-                planContext(), BlockKind::WorkflowGate);
+    expectAsk("审批矩阵：崩溃急救里诊断命令照样逐次",
+              callFor(QStringLiteral("command.diagnose")), planContext());
     expectAsk("审批矩阵：MCP 工具逐次", callFor(QStringLiteral("mcp__demo__read")), directContext());
-    expectBlock("审批矩阵：plan 模式 MCP 被白名单拒绝",
-                callFor(QStringLiteral("mcp__demo__read")),
-                planContext(), BlockKind::WorkflowGate);
+    expectAsk("审批矩阵：崩溃急救里 MCP 也逐次",
+              callFor(QStringLiteral("mcp__demo__read")), planContext());
     {
         const Verdict verdict = AgentApprovalPolicy::decide(callFor(QStringLiteral("mcp__demo__read")),
                                                             directContext());
@@ -514,22 +513,15 @@ void runAgentApprovalMatrixTests() {
                     callFor(QStringLiteral("play.instances")), context);
     }
 
-    // 计划工具与工作流失败收尾。
-    expectBlock("审批矩阵：general 模式提交计划被白名单拒绝",
-                callFor(QStringLiteral("workflow.submitPlan")), generalContext(),
-                BlockKind::WorkflowGate);
+    // 计划工具与工作流失败收尾。计划不再是写操作的前提，主入口里提交计划按逐次确认走。
+    expectAsk("审批矩阵：主入口提交计划逐次确认",
+              callFor(QStringLiteral("workflow.submitPlan")), generalContext());
     expectAsk("审批矩阵：新计划逐次", callFor(QStringLiteral("workflow.submitPlan")), directContext());
     {
         Context reused = directContext();
         reused.planReused = true;
         expectAllow("审批矩阵：重复已批准计划复用", callFor(QStringLiteral("workflow.submitPlan")),
                     reused);
-        Context inspection = generalContext();
-        inspection.skill = AgentSkillRegistry::find(QStringLiteral("inspection"));
-        inspection.planSubmissionAllowed = false;
-        expectBlock("审批矩阵：只读模式不能提交计划",
-                    callFor(QStringLiteral("workflow.submitPlan")), inspection,
-                    BlockKind::Precondition);
         Context failed = planOutsideContext();
         failed.workflowStage = AgentWorkflowStage::Failed;
         expectAllow("审批矩阵：失败后仍可回滚事务",
@@ -604,8 +596,10 @@ void runAgentApprovalMatrixTests() {
     {
         expectAsk("审批矩阵：计划执行完之后再写逐次",
                   callFor(QStringLiteral("fs.write"), writeArgs), planOutsideContext());
+        // 生产里已经没有只读技能；直接构造一个只读技能，钉住策略里那条只读拦写分支。
         Context readOnly = planContext();
-        readOnly.skill = AgentSkillRegistry::find(QStringLiteral("inspection"));
+        readOnly.skill = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
+        readOnly.skill.readOnly = true;
         expectBlock("审批矩阵：只读模式工作流拒绝写",
                     callFor(QStringLiteral("fs.write"), writeArgs), readOnly,
                     BlockKind::WorkflowGate);
@@ -632,10 +626,8 @@ void runAgentApprovalMatrixTests() {
     }
     expectAsk("审批矩阵：resolveCompatibleSet 逐次",
               callFor(QStringLiteral("mods.resolveCompatibleSet")), directContext());
-    expectBlock("审批矩阵：resolveCompatibleSet 不在任何模式白名单",
-                callFor(QStringLiteral("mods.resolveCompatibleSet")),
-                planContext(),
-                BlockKind::WorkflowGate);
+    expectAsk("审批矩阵：崩溃急救里 resolveCompatibleSet 也逐次",
+              callFor(QStringLiteral("mods.resolveCompatibleSet")), planContext());
     expectAsk("审批矩阵：联网搜索逐次", callFor(QStringLiteral("web.search")),
               directContext());
     {

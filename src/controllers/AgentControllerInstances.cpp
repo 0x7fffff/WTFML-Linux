@@ -128,7 +128,8 @@ void AgentController::offerAutoSafeForCrash() {
         return;
     }
     const QString skill = m_workflow.skill().id;
-    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) return;
+    // 只有崩溃转发这条入口会问；那时技能一定是 crash-rescue（模组维护模式已随 #209 删除）。
+    if (skill != QStringLiteral("crash-rescue")) return;
     if (m_autoSafe.enabled()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question,

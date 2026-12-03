@@ -366,7 +366,10 @@ void runAgentExecutionControllerTests() {
               badArgs.data.value(QStringLiteral("errorCode")).toString());
 
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+        // 生产里没有只读模式了；把白名单收窄成一条，钉住「白名单拒掉的没派发」这条分支。
+        AgentSkill restricted = AgentSkillRegistry::find(QStringLiteral("general"));
+        restricted.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
+        workflow.setSkill(restricted);
         controller.setWorkflow(&workflow);
         const AgentToolResult notAllowed = controller.invoke(callFor(
             QStringLiteral("mods.setEnabled"),
@@ -632,7 +635,10 @@ void runAgentExecutionControllerTests() {
         AgentExecutionController controller;
         controller.setEngine(&inner);
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+        // 生产里每个模式的白名单都不含这条以外的工具；把白名单收窄成一条，钉住控制器这层的拦截。
+        AgentSkill narrow = AgentSkillRegistry::find(QStringLiteral("general"));
+        narrow.allowedTools = QStringList{QStringLiteral("diagnostics.startup")};
+        workflow.setSkill(narrow);
         controller.setWorkflow(&workflow);
         controller.beginIncident();
 
@@ -643,7 +649,7 @@ void runAgentExecutionControllerTests() {
                      {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
         check(write.status == AgentToolResult::Status::Error &&
                   write.summary.contains(QStringLiteral("不允许")),
-              "执行控制器：只读模式的写调用在控制器这层就拒", write.summary);
+              "执行控制器：白名单外的写在控制器这层就拒", write.summary);
         check(inner.invokes == 0, "执行控制器：白名单拒掉的没派发");
 
         const AgentToolResult unknown = controller.invoke(callFor(QStringLiteral("command.run")));
@@ -971,7 +977,7 @@ void runAgentExecutionControllerTests() {
         FakeInnerEngine inner;
         inner.extraData = QJsonObject{{QStringLiteral("workspaceId"), QStringLiteral("ws-9")}};
         AgentWorkflow workflow;
-        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("mods")));
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
         AgentCompositeToolEngine composite;
         composite.addEngine(&inner);
         composite.setWorkflow(&workflow);
@@ -1039,7 +1045,7 @@ void runAgentExecutionControllerTests() {
             inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
             inner.tools.append(QStringLiteral("diagnostics.startup"));
             AgentWorkflow workflow;
-            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
             AgentWorkflowEngine wfEngine(&workflow);
             AgentCompositeToolEngine composite;
             composite.addEngine(&wfEngine);
@@ -1052,7 +1058,7 @@ void runAgentExecutionControllerTests() {
             controller.beginIncident();
             controller.setRequiredMilestone(QStringLiteral("main_menu"));
 
-            // 先跑一条只读诊断工具，拿到真实证据 E1 并满足 inspection 必需工具。
+            // 先跑一条只读诊断工具，留下真实证据 E1（general 不强制必碰工具）。
             controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
             if (blocked) {
                 workflow.markBlocked(QStringLiteral("缺少能力"));
@@ -1129,7 +1135,7 @@ void runAgentExecutionControllerTests() {
             inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
             inner.tools.append(QStringLiteral("diagnostics.startup"));
             AgentWorkflow workflow;
-            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("inspection")));
+            workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
             AgentWorkflowEngine wfEngine(&workflow);
             AgentCompositeToolEngine composite;
             composite.addEngine(&wfEngine);
@@ -1151,7 +1157,7 @@ void runAgentExecutionControllerTests() {
                                       [] { return QStringLiteral("fp-resume"); });
             controller.beginIncident();
 
-            // 满足 inspection 必需工具（只给 workflow 写入 E1，不含 E-RESUMED）。
+            // 留下一条真实证据 E1（只给 workflow 写入 E1，不含 E-RESUMED）。
             controller.invoke(callFor(QStringLiteral("diagnostics.startup")));
             check(!workflow.evidenceIds().contains(QStringLiteral("E-RESUMED")),
                   "执行控制器：续跑夹具中 m_workflow 不含上一轮恢复的证据");

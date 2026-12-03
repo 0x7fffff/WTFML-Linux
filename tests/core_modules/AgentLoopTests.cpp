@@ -157,12 +157,12 @@ class FakeToolEngine : public AgentToolEngine {
 public:
     QJsonArray schemas() const override {
         ++schemaReads;
+        if (!inventory.isEmpty()) return inventory;
         return QJsonArray{QJsonObject{
             {QStringLiteral("type"), QStringLiteral("function")},
             {QStringLiteral("function"),
              QJsonObject{{QStringLiteral("name"), QStringLiteral("fs.list")}}}}};
     }
-    QJsonArray inventorySchemas() const override { return inventory; }
     AgentToolResult invoke(const Agent::ToolCall &) override {
         invokeCount += 1;
         AgentToolResult result;
@@ -315,7 +315,6 @@ void runAgentLoopTests() {
         config.profile.model = QStringLiteral("m");
         config.apiKey = QStringLiteral("k");
         config.sessionId = QStringLiteral("inventory-session");
-        config.fullToolInventory = true;
         const auto tool = [](const QString &name) {
             return QJsonObject{{QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), name}}}};
         };
@@ -331,7 +330,7 @@ void runAgentLoopTests() {
             return waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
         };
         check(send() && client.requests.constLast().tools == QJsonArray{first, second, oldMcp},
-              "Loop：完整工具声明按内置、MCP 及名称排序");
+              "Loop：工具声明按内置、MCP 及名称排序");
         engine.inventory = QJsonArray{newMcp, first, second, oldMcp};
         check(send() && client.requests.constLast().tools == QJsonArray{first, second, oldMcp, newMcp},
               "Loop：同会话新发现的 MCP 追加，现有声明保持位置");
@@ -341,9 +340,6 @@ void runAgentLoopTests() {
         engine.inventory = QJsonArray{newMcp, first, second};
         check(send() && client.requests.constLast().tools == QJsonArray{first, second, newMcp},
               "Loop：移除 MCP 后不再发送其声明");
-        config.fullToolInventory = false;
-        check(send() && client.requests.constLast().tools == engine.schemas(),
-              "Loop：默认仅下发当前模式工具");
     }
     {
         FakeModelClient client;

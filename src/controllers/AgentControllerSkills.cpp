@@ -40,7 +40,6 @@ void AgentController::applySkillToLoop() {
     config.apiKey = currentApiKey();
     config.systemPrompt = m_workflow.skill().systemPrompt;
     config.commonPromptLength = m_workflow.skill().commonPromptLength;
-    config.fullToolInventory = qEnvironmentVariableIntValue("WTFML_AGENT_FULL_TOOL_INVENTORY") == 1;
     m_loop->setConfig(config);
     m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
@@ -48,9 +47,10 @@ void AgentController::applySkillToLoop() {
 void AgentController::refreshSkillUi() {
     if (m_page == nullptr) return;
     QList<AgentView::SkillOption> options;
-    for (const QString &id : AgentSkillRegistry::orderedIds()) {
-        const AgentSkill skill = AgentSkillRegistry::find(id);
-        if (skill.id.isEmpty() || !skill.promptAvailable()) continue;
+    // 内部模式只剩 general / crash-rescue / play；胶囊行由 C1-2 删掉，这里先把除 play 之外的
+    // 技能照旧列出去，界面行为不变。
+    for (const AgentSkill &skill : AgentSkillRegistry::builtins()) {
+        if (skill.id == QStringLiteral("play") || !skill.promptAvailable()) continue;
         options.append(AgentView::SkillOption{skill.id, skill.name, skill.description});
     }
     m_page->setSkills(options, m_workflow.skill().id);
@@ -122,7 +122,7 @@ bool AgentController::enableAutoSafeForCurrentSession() {
     if (m_workflow.skill().id == QStringLiteral("play")) {
         m_page->setAutoSafeEnabled(false);
         m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "启动游戏模式不用 Auto-safe。"));  // i18n-ignore
+            "AgentController", "Auto-safe 在启动游戏模式里不可用。"));  // i18n-ignore
         return false;
     }
     // 用会话已锁定的实例。**锁不到也允许开**：崩溃转发里那个实例可能已经不在当前游戏
