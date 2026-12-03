@@ -11,11 +11,12 @@
 
 ## 2. 进行中
 
+- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2；D1、A2、A3、A4、B1、B2 已完成，C2 新审批规则（[#279](https://github.com/wtfml/WTFML/issues/279)）与 C1 去掉模式胶囊（[#280](https://github.com/wtfml/WTFML/issues/280)）进行中，D2 在 C2 第一单合入后开工。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
+
 智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
 
 ## 3. 下一步
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2，按前置条件依次开 issue；D1、A2、A3、A4、B1 已完成；下一步可开 B2「统一任务状态」。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
 - [ ] **英文版面巡检**：按 `surface-sweep` 中英各跑一遍，截断与挤压逐项修正。见 [I18N](dev/I18N.md)。
 
 ## 4. 暂缓
