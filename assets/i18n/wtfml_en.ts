@@ -2202,7 +2202,7 @@ Location: %4
         <message>
             <source>…… 等 %1 个文件
 </source>
-            <translation>… and %1 more files
+            <translation>… and %1 more
 </translation>
         </message>
         <message>
@@ -2362,7 +2362,7 @@ Location: %4
         </message>
         <message>
             <source>缺少 %1 个库文件：%2</source>
-            <translation>%1 library files are missing: %2</translation>
+            <translation>Missing library files (%1): %2</translation>
         </message>
     </context>
     <context>
@@ -2927,7 +2927,7 @@ Location: %4
         </message>
         <message>
             <source>方案：%1 项变更、%2 个模组被禁用；静态约束全部满足，仍需启动验证。</source>
-            <translation>Plan: %1 changes, %2 mods disabled. All static constraints are satisfied; a launch test is still needed.</translation>
+            <translation>Plan found. Changes: %1; mods disabled: %2. All static constraints are satisfied; a launch test is still needed.</translation>
         </message>
         <message>
             <source>要求的模组 %1 在候选里没有可用版本（%2 / %3）</source>
@@ -2939,7 +2939,7 @@ Location: %4
         </message>
         <message>
             <source>搜索在 %1 个节点处被截断，没有算完；请减小范围（少指定几个目标）后重试。</source>
-            <translation>The search was cut off at %1 nodes before finishing. Narrow the scope (specify fewer targets) and try again.</translation>
+            <translation>The search stopped at the node limit (%1) before finishing. Narrow the scope (specify fewer targets) and try again.</translation>
         </message>
         <message>
             <source>在当前候选集合里找不到同时满足全部依赖与冲突的版本组合。</source>
@@ -3026,11 +3026,11 @@ Location: %4
         </message>
         <message>
             <source>向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。</source>
-            <translation>Asks Modrinth for the available versions of %1 projects. No file names are sent.</translation>
+            <translation>Asks Modrinth for the available versions of these projects (%1). No file names are sent.</translation>
         </message>
         <message>
             <source>拉取 %1 个项目的候选版本并在本地求解</source>
-            <translation>Fetch candidate versions for %1 projects and solve locally</translation>
+            <translation>Fetch candidate versions for the projects (%1) and solve locally</translation>
         </message>
         <message>
             <source>仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。</source>
@@ -3386,7 +3386,7 @@ Location: %4
         </message>
         <message>
             <source>可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。</source>
-            <translation>%1 available versions (%2 on this page). Pick a versionId and pass it to mods.installFix.</translation>
+            <translation>Available versions: %1 (%2 on this page). Pick a versionId and pass it to mods.installFix.</translation>
         </message>
         <message>
             <source>无法开始查询版本列表。</source>
@@ -3422,7 +3422,7 @@ Location: %4
         </message>
         <message>
             <source>正在拉取 %1 个项目的候选版本…</source>
-            <translation>Fetching candidate versions for %1 projects…</translation>
+            <translation>Fetching candidate versions for projects: %1…</translation>
         </message>
         <message>
             <source>无法开始查询可用版本。</source>
@@ -3430,7 +3430,7 @@ Location: %4
         </message>
         <message>
             <source>求得方案：%1 项变更、%2 个模组被禁用；仍需启动验证。</source>
-            <translation>Found a plan: %1 changes, %2 mods disabled. A launch test is still needed.</translation>
+            <translation>Found a plan. Changes: %1; mods disabled: %2. A launch test is still needed.</translation>
         </message>
         <message>
             <source>没有可行方案：%1</source>
@@ -6617,19 +6617,19 @@ Log: %1</translation>
         </message>
         <message>
             <source>放回 %1 个修复前的文件</source>
-            <translation>Put back %1 files from before the repair</translation>
+            <translation>files put back: %1</translation>
         </message>
         <message>
             <source>删除 %1 个修复新增的文件</source>
-            <translation>Delete %1 files added by the repair</translation>
+            <translation>files deleted: %1</translation>
         </message>
         <message>
             <source>恢复 %1 项启动设置</source>
-            <translation>Restore %1 launch settings</translation>
+            <translation>launch settings restored: %1</translation>
         </message>
         <message>
             <source>将撤销这次智能体修复对「%1」的改动：</source>
-            <translation>This will undo the agent's repair changes to "%1":</translation>
+            <translation>This will undo the agent's repair changes to "%1" (</translation>
         </message>
         <message>
             <source>，</source>
@@ -6637,7 +6637,7 @@ Log: %1</translation>
         </message>
         <message>
             <source>。还原前会先备份这些文件的当前内容。</source>
-            <translation>. The current contents of these files are backed up before restoring.</translation>
+            <translation>). The current contents of these files are backed up before restoring.</translation>
         </message>
         <message>
             <source>待还原备份：</source>
@@ -6645,15 +6645,15 @@ Log: %1</translation>
         </message>
         <message>
             <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。</source>
-            <translation>This will undo this chat's changes to %2 files in "%1" and restore them to their contents before the chat first wrote to them. Other files are unchanged. The current contents of these files are backed up before restoring.</translation>
+            <translation>This will undo this chat's changes to files in "%1" (files changed: %2) and restore them to their contents before the chat first wrote to them. Other files are unchanged. The current contents of these files are backed up before restoring.</translation>
         </message>
         <message>
             <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容，并删除该会话新建的 %3 个文件。还原前会先备份这些文件的当前内容。</source>
-            <translation>This will undo this chat's changes to %2 files in "%1", restoring them to their contents before the chat first wrote to them, and delete the %3 files the chat created. The current contents of these files are backed up before restoring.</translation>
+            <translation>This will undo this chat's changes to files in "%1" (files changed: %2), restoring them to their contents before the chat first wrote to them, and delete the files the chat created (%3). The current contents of these files are backed up before restoring.</translation>
         </message>
         <message>
             <source>将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。</source>
-            <translation>This will overwrite %2 files in "%1" with the backup. Other files are unchanged, and files added after the backup are kept. The current contents of these files are backed up before restoring.</translation>
+            <translation>This will overwrite files in "%1" with the backup (files: %2). Other files are unchanged, and files added after the backup are kept. The current contents of these files are backed up before restoring.</translation>
         </message>
         <message>
             <source>此实例</source>

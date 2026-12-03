@@ -300,6 +300,8 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     m_workflowStatus->setObjectName(QStringLiteral("agentWorkflowStatus"));
     m_workflowStatus->setFont(pxFont(m_workflowStatus->font(), 12));
     m_workflowStatus->setForegroundRole(QPalette::PlaceholderText);
+    m_workflowStatus->setAlignment(Qt::AlignHCenter);
+    m_workflowStatus->setMaximumWidth(kColumnMax);
     m_workflowStatus->hide();
     // Auto-safe：隔离副本里的改动自动走，提交前仍确认一次（S5.7）。除启动游戏外都出现。
     m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_chipBar);
@@ -339,11 +341,11 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
         auto *skillColumn = new QVBoxLayout;
         skillColumn->setContentsMargins(0, 0, 0, 0);
         skillColumn->setSpacing(2);
+        // 胶囊行和对话列同宽（最宽 kColumnMax、居中），行内右对齐。
+        m_chipBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         skillColumn->addWidget(m_chipBar);
         skillColumn->addWidget(m_workflowStatus);
-        skillLine->addWidget(new QWidget(chat), 1);
         skillLine->addLayout(skillColumn);
-        skillLine->addWidget(new QWidget(chat), 1);
         chatLayout->addLayout(skillLine);
     }
 }

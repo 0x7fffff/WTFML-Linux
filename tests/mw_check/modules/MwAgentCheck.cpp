@@ -1609,6 +1609,10 @@ int MwAgentChecks(QApplication &app) {
         check(bound.first == began.transactionId && !bound.second.isEmpty(),
               "审查第 5 条：先 repair.begin 再开 Auto-safe，授权器当场绑上那个事务",
               bound.first + QLatin1Char('/') + bound.second);
+        auto *railStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
+        check(railStatus != nullptr && railStatus->text().startsWith(QStringLiteral("崩溃急救 · Auto-safe")),
+              "C1-2：开着 Auto-safe 时状态行仍带「崩溃急救 · 」前缀",
+              railStatus != nullptr ? railStatus->text() : QString());
 
         // C2-2 回归钉住：会话内换实例照旧关掉 Auto-safe（开关只活在打开时那台实例上）。
         answerNextPrompt(1);  // 「在本会话切换」

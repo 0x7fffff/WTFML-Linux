@@ -182,11 +182,16 @@ void AgentController::refreshAutoSafeUi() {
     }
     m_page->setAutoSafeEnabled(true);
     const QString tx = m_autoSafe.transactionId();
-    m_page->setWorkflowStatus(
+    QString line =
         QCoreApplication::translate("AgentController", "Auto-safe：%1，已启动 %2 次")  // i18n-ignore
             .arg(tx.isEmpty() ? QCoreApplication::translate("AgentController", "等待事务")
                               : tx,
-                 QString::number(m_autoSafe.launchesUsed())));
+                 QString::number(m_autoSafe.launchesUsed()));
+    // 开着 Auto-safe 时这一行盖住了工作流状态行，急救前缀要跟着带上。
+    if (m_workflow.skill().id == QStringLiteral("crash-rescue")) {
+        line = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(line);
+    }
+    m_page->setWorkflowStatus(line);
 }
 
 void AgentController::refreshExecutionUi() {
