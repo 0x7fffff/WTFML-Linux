@@ -405,3 +405,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-03｜#247 服务端升级默认点选版本并保留手动输入开关｜服务端设置 102/102，合并预览的主窗口、预设和弹层专项 5/5｜主题隐藏箭头时普通下拉仍能点击，主窗口用本地版本清单验证选择实际目标。
 2026-12-03｜汇总实例升级、预设和服务端修复，补登记预设搜索浮层并修正回车关闭范围｜核心、升级及界面回归首跑 19/20，修正巡检入口后界面刷新、巡检及两档弹层复测 4/4，Windows 平台弹层通过｜在可见的提取与应用页验证回车仅关闭浮层。
 2026-12-02｜#209 B2-4 统一「新的一次处置」入口：startIncident(reason) 与 resumeIncident 收掉 7 个调用点，修 P1/P2/P3/P5；会话还没建出来时先开的 Auto-safe 由 keepAutoSafe 保留；Auto-safe 的事务来源换成 AgentRepairState::transactionWorkspace()｜core-agent 2978/2978、main-window-agent 221/221，模块、发布、译文检查 PASS｜计划提交要求显式 verify=true（diagnostics.* 不会被自动认成验证步），夹具要写明。
+2026-12-03｜#208 R23 崩溃急救验收：30 例 v13 对 v10 真实模型对比，诊断 30/30 对 19/30、修复 28/30 对 13/30；9 个新例换回 R23 前的 23 条规则重跑，诊断 2/9｜v13 过验收线，加规则后诊断正确率上升、修复结果与误判不增加｜mixin-injection-failed 在受阻现场仍改文件并试启动，属模型行为；java-version-mismatch 的旧失败是评测夹具设置基线缺陷，已随 94564979 修掉并复跑 3/3。

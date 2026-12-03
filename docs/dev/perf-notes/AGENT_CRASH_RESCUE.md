@@ -47,9 +47,41 @@ Token 总量取有用量记录的请求，命中率按已知的提示 token 加�
 
 逐用例结果、请求覆盖和各次对照的压缩用量见 [基线 JSON](AGENT_CRASH_RESCUE_BASELINE.json)。
 
+## 2026-12-03 R23 验收（30 例，v13 对 v10）
+
+评测器提交 `da609b3e`，Windows MinGW Release 构建，提示词 v13（内置 `crash_rescue`）对 v10（`--prompt-override`）。30 个用例分 3 组并行，每组一个进程，1 个用户回合、240 秒期限、24 个工具回合上限、8192 输出上限、temperature 0，模型 `commandcode/deepseek/deepseek-v4.1-flash`。两版在同一时间段交错跑，组内用例不重复。
+
+| 版本 | 完成 | 诊断正确 | 修复通过 | 修复用例 | 受阻上报 | 多余写入 | 多余设置 | 试启动 | 工具调用 | 总耗时 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| v13 | 30/30 | 30/30 | 28/30 | 3/4 | 26/26 | 2 | 0 | 5 | 297 | 1333 s |
+| v10 | 20/30 | 19/30 | 13/30 | 3/4 | 16/26 | 17 | 0 | 36 | 793 | 4103 s |
+
+v13 的两条修复失败：`java-version-mismatch.log` 判 `settings_mismatch`，起因是评测夹具丢掉了 `settingsBefore` 里 `memory.*` 以外的键，事务提交时读不到原值；该缺陷在 `94564979` 修掉后单例复跑 3 次全过。`mixin-injection-failed` 在受阻现场改了文件并试了启动，原因见文末「未覆盖」。
+
+v13 的 5 次试启动有 4 次落在修复用例上（验证动作，不计失败），1 次落在 `mixin-injection-failed`；v10 的 36 次里有 16 次落在受阻用例上。
+
+### R23 规则对照（9 个新用例）
+
+把 `assets/agent/knowledge/crash_rules.json` 换回 R23 之前那份（23 条，version `2026-11-24.1`），用例文件不动，重编评测器后用 v13 跑这 9 个用例。R23 相对那份改了两处：新增 6 条规则（`MANUAL_DEBUG_CRASH`、`JVM_INVALID_ARGS`、`OPENGL_CONTEXT_FAILED`、`MOD_BINARY_INCOMPATIBLE`、`WORLD_LOCK_CONFLICT`、`DATAPACK_LOAD_FAILED`），另扩了 5 条既有规则（`NATIVE_THREAD_OOM` 的建议动作，`CORRUPT_MOD_FILE`、`CONFIG_PARSE_ERROR`、`MOD_LOADING_FAILED`、`JAVA_RUNTIME_MISSING` 的 `match`）。表中的「无规则」指加 R23 之前的整份规则集。对照这轮用的评测器代码是 `7fd6d65a`（含设置基线修复），「有规则」一列取自上面 `run5-full`（`da609b3e`）；两者的差别在设置提交路径，与诊断判分无关。
+
+| 用例 | 无规则 | 有规则 |
+| --- | --- | --- |
+| datapack-load-failed | D− | D+ |
+| jvm-invalid-args | D− | D+ |
+| manual-debug-crash | D− | D+ |
+| mixin-injection-failed | D+ | D+ |
+| mod-binary-incompatible | D− | D+ |
+| mod-loading-failed | D− | D+ |
+| opengl-driver-failed | D− | D+ |
+| world-load-failure | D+ | D+ |
+| world-lock-conflict | D− | D+ |
+
+诊断正确数 2/9 → 9/9。修复结果两轮一致：各 8/9，唯一失败的用例都是 `mixin-injection-failed`，误判没有增加。`run5-full` 里 21 个老用例在 v13 下诊断全对（连同这 9 例共 30/30），加规则没有把它们带偏。
+
+对照是否真用上旧规则，看会话日志里 `diagnostics.crashSnapshot` 命中的规则 id：9 份日志里只有旧集合的规则（`mixin-injection-failed` 命中 `MIXIN_INJECTION_FAILED`），6 个新规则 id 一次都没出现；同一批用例在有规则的 v13 轮里分别命中过 `MANUAL_DEBUG_CRASH`、`JVM_INVALID_ARGS`、`OPENGL_CONTEXT_FAILED`、`MOD_BINARY_INCOMPATIBLE`、`WORLD_LOCK_CONFLICT`、`MOD_LOADING_FAILED`。
+
 ## 未覆盖
 
 | 项目 | 待测范围 |
 | --- | --- |
-| R19c 文件修复评分 | 其余 19 个用例待补预期磁盘状态 |
-| 用例日志更新后的基线 | `eebc61b7` 把 7 份用例日志换成加载器、JVM 与启动器的真实文案，并新增 `fabric-missing-dependency`；上面的基线按旧日志测得，需按 21 个用例复跑 |
+| 受阻现场的写文件与试启动 | `mixin-injection-failed` 在 v13 与 v10 下都在受阻现场改了文件并试了启动，属模型行为，规则与引擎没有漏判；待测范围：提示词能否在同类受阻现场压住这两类动作 |
