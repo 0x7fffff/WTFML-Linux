@@ -311,12 +311,6 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
     AgentToolResult result = sessionScope ? engine->resolveSessionApproval(approvalId)
                                           : engine->resolveApproval(approvalId, approved);
     if (result.status == AgentToolResult::Status::Pending) return result;
-    // 计划批准 = Auto-safe 的授权范围（写哪些文件/键/模组）。
-    if (m_autoSafe != nullptr && m_autoSafe->enabled() && m_workflow != nullptr &&
-        AgentToolRegistry::internalName(call.name) == QStringLiteral("workflow.submitPlan") &&
-        result.status == AgentToolResult::Status::Ok) {
-        m_autoSafe->bindPlan(m_workflow->planSteps());
-    }
     observeResult(call, &result);
     // 审批通过后的只读结果也带证据：照样记账，否则完成闸会漏掉这一条。
     if (m_workflow != nullptr && !call.name.isEmpty() && !call.name.startsWith(QStringLiteral("workflow."))) {

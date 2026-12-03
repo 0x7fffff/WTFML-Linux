@@ -136,9 +136,9 @@ void AgentController::offerAutoSafeForCrash() {
         QCoreApplication::translate("AgentController", "要不要打开 Auto-safe"),
         QCoreApplication::translate(
             "AgentController",
-            "打开后，计划一旦批准就按计划执行到事务结束：计划内的写盘和测试启动不再逐步弹审批。\n\n"
-            "开着就一直有效；验证失败自动回滚；事务结束写审计。"
-            "java.path、args.extraJvm、saves/ 和跨工作区写入无论如何都会被拒绝。\n\n"
+            "打开后，隔离副本内的修改与测试启动不再逐步确认，本次对话内一直有效；"
+            "验证失败自动回滚，改动落到原实例之前仍会确认一次提交。\n\n"
+            "Java、JVM 参数、恢复备份与存档写入无论如何都逐次确认。\n\n"
             "不打开也可以修，只是每一步写盘都要你点一次「允许」。"),
         QStringList{QCoreApplication::translate("AgentController", "打开 Auto-safe"),
                     QCoreApplication::translate("AgentController", "逐步确认")},

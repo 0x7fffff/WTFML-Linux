@@ -301,15 +301,15 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     m_workflowStatus->setFont(pxFont(m_workflowStatus->font(), 12));
     m_workflowStatus->setForegroundRole(QPalette::PlaceholderText);
     m_workflowStatus->hide();
-    // Auto-safe：一次批准有范围、有时效的事务（S5.7）。只在修复类模式里出现。
+    // Auto-safe：隔离副本里的改动自动走，提交前仍确认一次（S5.7）。除启动游戏外都出现。
     m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_skillBar);
     m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
     m_autoSafeButton->setCheckable(true);
     m_autoSafeButton->setCursor(Qt::PointingHandCursor);
-    m_autoSafeButton->setToolTip(
-        QCoreApplication::translate("AgentPage",
-                                    "开着就一直有效：写入、启停、测试启动与提交都不再逐步确认"  // i18n-ignore
-                                    "（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。"));  // i18n-ignore
+    m_autoSafeButton->setToolTip(QCoreApplication::translate(
+        "AgentPage",
+        "开启后，隔离副本内的修改与测试启动不再逐步确认；Java、JVM 参数与恢复备份等仍逐次确认，"
+        "修复应用前会自动备份原文件。"));
     m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
     Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
     connect(m_autoSafeButton, &QPushButton::toggled, this,

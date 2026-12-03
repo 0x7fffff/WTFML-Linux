@@ -61,12 +61,6 @@ void Authorizer::enable(const QString &instanceId, const QString &sessionId,
     m_sessionId = sessionId;
     m_transactionId.clear();
     m_workspaceId.clear();
-    m_tools.clear();
-    m_paths.clear();
-    m_keys.clear();
-    m_modFiles.clear();
-    m_projectIds.clear();
-    m_scopes.clear();
     m_launches = 0;
     m_operations = QJsonArray{};
     m_verification = QJsonObject{};
@@ -76,6 +70,14 @@ void Authorizer::enable(const QString &instanceId, const QString &sessionId,
     m_limits.maxLaunches = qMax(0, limits.maxLaunches);
     m_startedAt = now;
     m_expiresAt = QDateTime();  // 不再有时效
+}
+
+bool Authorizer::adoptSession(const QString &sessionId) {
+    // 只认领一次：没有会话时先打开的开关，第一条消息补建出会话之后绑到它上面。
+    // 已经有会话的授权不换绑 —— 那属于「换会话」，由 `revalidate()` 当场作废。
+    if (!m_enabled || !m_sessionId.isEmpty() || sessionId.isEmpty()) return false;
+    m_sessionId = sessionId;
+    return true;
 }
 
 void Authorizer::disable(const QDateTime &now, const QString &reason) {
@@ -92,7 +94,9 @@ bool Authorizer::expired(const QDateTime &now) const {
 
 bool Authorizer::revalidate(const QString &sessionId, const QString &instanceId) {
     if (!m_enabled) return false;
-    if (!m_sessionId.isEmpty() && m_sessionId != sessionId) {
+    // 会话必须字面相等：没有会话时开的那份授权（sessionId 为空）在第一次带会话的调用上就
+    // 失效，要延续它只能先在 `onSend` 里 `adoptSession()`。
+    if (m_sessionId != sessionId) {
         disable(QDateTime::currentDateTimeUtc(), QStringLiteral("session-changed"));  // i18n-ignore
         return false;
     }
@@ -112,40 +116,17 @@ void Authorizer::note(const QString &text) {
     m_notes.append(text);
 }
 
-void Authorizer::bindPlan(const QList<AgentPlanStep> &steps) {
-    m_tools.clear();
-    m_paths.clear();
-    m_keys.clear();
-    m_modFiles.clear();
-    m_projectIds.clear();
-    for (const AgentPlanStep &step : steps) {
-        const QString tool = AgentToolRegistry::internalName(step.tool);
-        if (!m_tools.contains(tool)) m_tools.append(tool);
-        const QJsonObject args = step.arguments;
-        const auto add = [](QStringList *list, const QString &value) {
-            const QString trimmed = value.trimmed();
-            if (!trimmed.isEmpty() && !list->contains(trimmed)) list->append(trimmed);
-        };
-        if (tool == QStringLiteral("fs.write")) add(&m_paths, args.value(QStringLiteral("path")).toString());
-        if (tool == QStringLiteral("settings.set")) {
-            add(&m_keys, args.value(QStringLiteral("key")).toString());
-        }
-        if (tool == QStringLiteral("mods.setEnabled")) {
-            add(&m_modFiles, args.value(QStringLiteral("fileName")).toString());
-        }
-        if (tool == QStringLiteral("mods.installFix")) {
-            add(&m_projectIds, args.value(QStringLiteral("projectId")).toString());
-        }
-    }
-}
-
 void Authorizer::bindTransaction(const QString &transactionId, const QString &workspaceId) {
-    m_transactionId = transactionId;
+    if (m_transactionId != transactionId) {
+        // 换绑另一笔事务（含收尾之后回空）：上一笔的审计已经写完，记帐从新的一笔重来。
+        m_operations = QJsonArray{};
+        m_verification = QJsonObject{};
+        m_notes.clear();
+        m_finishedAudit = QJsonObject{};
+        m_launches = 0;
+        m_transactionId = transactionId;
+    }
     m_workspaceId = workspaceId;
-}
-
-void Authorizer::setRepairScopes(const QStringList &scopes) {
-    m_scopes = scopes;
 }
 
 void Authorizer::noteVerification(const QJsonObject &verification) {
@@ -211,12 +192,6 @@ QJsonObject Authorizer::scopeJson() const {
         {QStringLiteral("instanceId"), m_instanceId},
         {QStringLiteral("transactionId"), m_transactionId},
         {QStringLiteral("workspaceId"), m_workspaceId},
-        {QStringLiteral("tools"), QJsonArray::fromStringList(m_tools)},
-        {QStringLiteral("paths"), QJsonArray::fromStringList(m_paths)},
-        {QStringLiteral("settingsKeys"), QJsonArray::fromStringList(m_keys)},
-        {QStringLiteral("modFiles"), QJsonArray::fromStringList(m_modFiles)},
-        {QStringLiteral("projectIds"), QJsonArray::fromStringList(m_projectIds)},
-        {QStringLiteral("repairScopes"), QJsonArray::fromStringList(m_scopes)},
         {QStringLiteral("maxMinutes"), m_limits.maxMinutes},
         {QStringLiteral("maxLaunches"), m_limits.maxLaunches},
         {QStringLiteral("startedAt"), m_startedAt.toString(Qt::ISODate)}};
@@ -259,7 +234,6 @@ QJsonObject Authorizer::finish(const QString &finalState, const QString &rollbac
         }
     }
     m_finishedAudit = audit;
-    m_enabled = false;
     return audit;
 }
 
