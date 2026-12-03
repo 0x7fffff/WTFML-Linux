@@ -178,8 +178,6 @@ void runAgentIntelligenceTests() {
         state.evidence.insert(evidence.key, evidence);
         state.stage = QStringLiteral("diagnosing");
         state.transactionId = QStringLiteral("tx-1");
-        state.workspaceId = QStringLiteral("ws-1");
-        state.completedTasks = {QStringLiteral("采到崩溃快照")};
         QJsonObject diagnosis;
         diagnosis.insert(QStringLiteral("signature"), QStringLiteral("crash:x|phase:mod_initialization"));
         state.diagnosis = diagnosis;
@@ -192,9 +190,8 @@ void runAgentIntelligenceTests() {
               "R7：能读回来", problem);
         check(loaded.stage == QStringLiteral("diagnosing") &&
                   loaded.transactionId == QStringLiteral("tx-1") &&
-                  loaded.workspaceId == QStringLiteral("ws-1") &&
                   loaded.evidence.contains(evidence.key),
-              "R7：阶段、事务、工作区、证据都保住了");
+              "R7：阶段、事务、证据都保住了");
         check(loaded.evidence.value(evidence.key).fingerprint == QStringLiteral("fp-1"),
               "R7：证据带着采集时的指纹");
 
@@ -231,7 +228,6 @@ void runAgentIntelligenceTests() {
         evidence.summary = QStringLiteral("fabric 0.16.9");
         other.evidence.insert(evidence.key, evidence);
         other.transactionId = QStringLiteral("tx-stale");
-        other.workspaceId = QStringLiteral("ws-stale");
         const AgentRepairState::State moved = AgentRepairState::stateForSession(
             other, QStringLiteral("session-d"), QStringLiteral("inst-B"), QStringLiteral("crash-rescue"));
         check(moved.evidence.isEmpty() && moved.instanceId == QStringLiteral("inst-B") &&
@@ -265,8 +261,7 @@ void runAgentIntelligenceTests() {
                   message.modelContext.contains(QStringLiteral("ws-live")) &&
                   message.modelContext.contains(QStringLiteral("loader.inspect")),
               "第 4 项：恢复说明带事务、工作区与已有证据", message.modelContext);
-        check(!message.modelContext.contains(QStringLiteral("tx-stale")) &&
-                  !message.modelContext.contains(QStringLiteral("ws-stale")),
+        check(!message.modelContext.contains(QStringLiteral("tx-stale")),
               "第 8 项：事务 id 用现查的，不用状态文件里的副本", message.modelContext);
         bool hasChinese = false;
         for (const QChar ch : message.modelContext) {
