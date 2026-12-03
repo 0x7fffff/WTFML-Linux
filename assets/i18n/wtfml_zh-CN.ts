@@ -5262,7 +5262,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>模式：%1 · 阶段：%2</source>
+            <source>阶段：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

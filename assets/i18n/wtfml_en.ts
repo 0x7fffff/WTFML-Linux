@@ -5296,8 +5296,8 @@ Start a new chat for each separate problem.</translation>
             <translation>Open repair transaction (%1) remains; commit or roll back via repair.finish first.</translation>
         </message>
         <message>
-            <source>模式：%1 · 阶段：%2</source>
-            <translation>Mode: %1 · Phase: %2</translation>
+            <source>阶段：%1</source>
+            <translation>Phase: %1</translation>
         </message>
         <message>
             <source> · 计划 %1/%2 步</source>

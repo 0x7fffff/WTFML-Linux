@@ -224,7 +224,8 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
     pending.steps = steps;
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonObject request = AgentApprovalPolicy::request(
-        call.name, QCoreApplication::translate("AgentWorkflowEngine", "修复计划"), m_workflow->skill().name, goal,
+        call.name, QCoreApplication::translate("AgentWorkflowEngine", "修复计划"),
+        m_instanceName ? m_instanceName() : QString(), goal,
         m_workflow->planPreview(), QString(),
         QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。"),
         planEgress());

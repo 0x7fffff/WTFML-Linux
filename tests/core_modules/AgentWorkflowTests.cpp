@@ -261,6 +261,18 @@ void runAgentWorkflowTests() {
             listedEngine.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitListed));
         const QJsonArray confirmEach =
             card.approval.value(QStringLiteral("confirmEachTime")).toArray();
+        check(card.approval.value(QStringLiteral("target")).toString().isEmpty(),
+              "计划卡：没设实例名时 target 为空，不露内部模式名",
+              card.approval.value(QStringLiteral("target")).toString());
+        AgentWorkflow namedFlow;
+        namedFlow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentWorkflowEngine namedEngine(&namedFlow);
+        namedEngine.setInstanceNameProvider([] { return QStringLiteral("机械动力 Create"); });
+        const AgentToolResult named =
+            namedEngine.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitListed));
+        check(named.approval.value(QStringLiteral("target")).toString() == QStringLiteral("机械动力 Create"),
+              "计划卡：target 是锁定实例的显示名",
+              named.approval.value(QStringLiteral("target")).toString());
         check(card.status == AgentToolResult::Status::ApprovalRequired && confirmEach.size() == 3,
               "计划卡：每一步都带 confirmEachTime，与 plan.steps 同序同长",
               QString::fromUtf8(QJsonDocument(confirmEach).toJson(QJsonDocument::Compact)));

@@ -136,7 +136,7 @@ inline QWidget *planCard(MainWindow &w) {
     page->showApproval(QJsonObject{
         {QStringLiteral("approvalId"), QStringLiteral("plan-demo")},
         {QStringLiteral("displayName"), QCoreApplication::translate("AgentWorkflowEngine", "修复计划")},
-        {QStringLiteral("target"), QCoreApplication::translate("AgentSkill", "崩溃急救")},
+        {QStringLiteral("target"), QStringLiteral("机械动力 Create")},
         {QStringLiteral("summary"), goal},
         {QStringLiteral("preview"), preview.trimmed()},
         {QStringLiteral("backupHint"),

@@ -194,8 +194,9 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     }
     m_title->setText(tr("需要确认：%1")
                          .arg(request.value(QStringLiteral("displayName")).toString()));
-    m_target->setText(tr("目标：%1").arg(
-        request.value(QStringLiteral("target")).toString()));
+    const QString target = request.value(QStringLiteral("target")).toString();
+    m_target->setText(tr("目标：%1").arg(target));
+    m_target->setVisible(!target.isEmpty());
     m_summary->setText(request.value(QStringLiteral("summary")).toString());
     const QString diff = request.value(QStringLiteral("diff")).toString();
     const QString preview = request.value(QStringLiteral("preview")).toString();
