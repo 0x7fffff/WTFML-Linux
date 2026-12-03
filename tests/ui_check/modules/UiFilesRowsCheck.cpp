@@ -200,7 +200,7 @@ int UiFilesRowsCheck(QApplication &app) {
             }
             return false;
         };
-        // 扫行尾：开关、删除等按钮没有条目级提示，只能走代理的 helpEvent（名字区的提示由全局驱动接管，不经它）。
+        // 扫行尾：开关、删除等按钮由代理的 helpEvent 出提示。
         bool anyPopup = false;
         bool anySystem = false;
         for (int x = firstRow.right() - 200; x < firstRow.right(); x += 4) {
@@ -208,7 +208,8 @@ int UiFilesRowsCheck(QApplication &app) {
             QToolTip::hideText();
             const QPoint pos(x, firstRow.center().y());
             QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
-            QApplication::sendEvent(viewport, &help);
+            // 直接叫代理：全局驱动见到条目有提示会先接走事件，不会走到这里。
+            list->itemDelegate()->helpEvent(&help, list, QStyleOptionViewItem(), list->indexFromItem(list->item(0)));
             anyPopup |= Popups::tooltipVisible();
             anySystem |= systemTipShown();
         }
