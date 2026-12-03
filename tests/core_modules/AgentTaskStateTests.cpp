@@ -288,6 +288,80 @@ void runAgentTaskStateTests() {
               "坏档：会话删除时连隔离档一起删", removeProblem);
     }
 
+    // ---------------------------------------------------------------- 坏档隔离不成功时不覆盖
+    {
+        QTemporaryDir sandbox;
+        AgentRepairState::Store store(sandbox.path());
+        const QString sessionId = QStringLiteral("session-corrupt-blocked");
+        const QByteArray original = QByteArrayLiteral("{bad-no-isolation");
+        writeBytes(store.pathFor(sessionId), original);
+        // 隔离位置故意做成一个非空目录：改名必然失败，原档只能留在原地。
+        const QString corruptPath = store.corruptPathFor(sessionId);
+        QDir().mkpath(corruptPath + QStringLiteral("/keep"));
+        writeBytes(corruptPath + QStringLiteral("/keep/hold.txt"), QByteArrayLiteral("x"));
+
+        AgentRepairState::State state;
+        QString problem;
+        AgentRepairState::Store::LoadResult result = AgentRepairState::Store::LoadResult::Missing;
+        check(!store.load(sessionId, &state, &problem, &result) &&
+                  result == AgentRepairState::Store::LoadResult::Corrupt,
+              "坏档无法隔离：照样读成 Corrupt", problem);
+        check(problem.contains(QStringLiteral("无法隔离")),
+              "坏档无法隔离：说明写清没有隔离成功", problem);
+        check(fileBytes(store.pathFor(sessionId)) == original,
+              "坏档无法隔离：原坏档一个字节都没动");
+        check(fileBytes(corruptPath + QStringLiteral("/keep/hold.txt")) == QByteArrayLiteral("x"),
+              "坏档无法隔离：隔离位置那份没被动过");
+        check(!store.save(sessionId, sampleV2(sessionId), &problem),
+              "坏档无法隔离：本次运行内不覆盖它", problem);
+        check(fileBytes(store.pathFor(sessionId)) == original,
+              "坏档无法隔离：保存被拒之后原档仍是原来的字节");
+    }
+
+    // ---------------------------------------------------------------- 没读过就写：也不覆盖新版本档
+    {
+        QTemporaryDir sandbox;
+        const QString sessionId = QStringLiteral("session-save-only");
+        AgentRepairState::Store probe(sandbox.path());
+        const QByteArray original =
+            QJsonDocument(QJsonObject{{QStringLiteral("schema"), 3},
+                                      {QStringLiteral("sessionId"), sessionId},
+                                      {QStringLiteral("incident"),
+                                       QJsonObject{{QStringLiteral("id"),
+                                                    QStringLiteral("incident-new")}}},
+                                      {QStringLiteral("futureField"), true}})
+                .toJson();
+        writeBytes(probe.pathFor(sessionId), original);
+
+        // 新 Store，一次 load 都没做过：直接写不下去。
+        AgentRepairState::Store store(sandbox.path());
+        QString problem;
+        check(!store.save(sessionId, sampleV2(sessionId), &problem),
+              "没读过就写：盘上是更新版本的档，拒写", problem);
+        check(fileBytes(store.pathFor(sessionId)) == original, "没读过就写：盘上字节没变");
+    }
+
+    // ---------------------------------------------------------------- 非法会话 id
+    {
+        QTemporaryDir sandbox;
+        AgentRepairState::Store store(sandbox.path());
+        AgentRepairState::State state;
+        QString problem;
+        AgentRepairState::Store::LoadResult result = AgentRepairState::Store::LoadResult::Missing;
+        check(!store.load(QStringLiteral("../x"), &state, &problem, &result) &&
+                  result == AgentRepairState::Store::LoadResult::BadId,
+              "非法会话 id：读回 BadId", problem);
+        check(!store.save(QStringLiteral("../x"), sampleV2(QStringLiteral("../x")), &problem),
+              "非法会话 id：保存返回 false", problem);
+        const QDir root(sandbox.path());
+        const QString outside = root.absoluteFilePath(QStringLiteral("../x.state.json"));
+        const QString outsideSessions =
+            root.absoluteFilePath(QStringLiteral("../sessions/x.state.json"));
+        check(!QFileInfo::exists(outside) && !QFileInfo::exists(outsideSessions) &&
+                  !QFileInfo::exists(root.absoluteFilePath(QStringLiteral("x.state.json"))),
+              "非法会话 id：临时目录外没有生成文件", outside);
+    }
+
     // ---------------------------------------------------------------- 加密会话剥离
     {
         const AgentRepairState::State state = sampleV2(QStringLiteral("session-enc"));

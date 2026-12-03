@@ -168,6 +168,8 @@ private:
     void countUse(const QString &internal);
     /// 本会话认得的全部证据 id（控制器账本 ∪ 工作流 ∪ 持久化处置状态，去重保序）。
     QStringList knownEvidenceIds() const;
+    /// 把 `m_workflow` 的计划同步进 `m_repairState.plan`；有变化才回调落盘（#209 B2-2）。
+    void syncPlanRecord();
 
     AgentToolEngine *m_inner = nullptr;
     AgentWorkflow *m_workflow = nullptr;
@@ -199,6 +201,8 @@ private:
     QString m_lastStateChange;
     /// 持久化的处置状态（跨回合、跨重启）。
     AgentRepairState::State m_repairState;
+    /// 本进程里写过工作流的计划：工作流计划清空时才跟着清，从盘上读回的记录不动。
+    bool m_planSynced = false;
     std::function<QString()> m_fingerprint;
     /// 记一次证据（同签名覆盖：最新那次才算数）。
     void recordEvidence(const Agent::ToolCall &call, const AgentToolResult &result,

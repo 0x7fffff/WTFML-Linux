@@ -48,6 +48,13 @@ void AgentExecutionController::setRepairState(const QString &sessionId,
             AgentRepairState::faultTypeOf(m_repairState.diagnosis),
             m_repairState.diagnosis.value(QStringLiteral("stage")).toString());
     }
+    // 计划批准不跨重启：盘上那一份只作记录，读回来既不算已批准，也不算工作流当前阶段。
+    if (!m_repairState.plan.isEmpty()) {
+        m_repairState.plan.approved = false;
+        m_repairState.plan.workflowStage = QStringLiteral("restored");
+    }
+    // 工作流里没有这份计划，`syncPlanRecord()` 不能把它清掉。
+    m_planSynced = false;
 }
 
 void AgentExecutionController::setStage(const QString &stage) {
@@ -173,6 +180,7 @@ void AgentExecutionController::beginIncident() {
     m_cache.clear();
     m_hardFailures.clear();
     m_planRejects = 0;
+    m_planSynced = false;
     m_operations = QJsonArray{};
     m_blocked = QJsonObject{};
     m_stepResults.clear();
