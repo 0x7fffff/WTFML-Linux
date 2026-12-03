@@ -245,7 +245,7 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
         m_noticeText->setFont(pxFont(m_noticeText->font(), 12.5));
         m_noticeText->setForegroundRole(QPalette::PlaceholderText);
         m_noticeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_noticeText->setMaximumWidth(kColumnMax - 2 * 132);
+        m_noticeText->setMaximumWidth(kColumnMax - 2 * 72);
         h->addWidget(m_noticeText);
         m_noticeAction = new QPushButton(m_notice);
         m_noticeAction->setObjectName(QStringLiteral("agentNoticeAction"));

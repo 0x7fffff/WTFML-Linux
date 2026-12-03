@@ -192,6 +192,7 @@ int UiFilesRowsCheck(QApplication &app) {
     {
         const QRect firstRow = list->visualItemRect(list->item(0));
         const auto systemTipShown = [] {
+            if (QToolTip::isVisible()) return true;
             for (QWidget *top : QApplication::topLevelWidgets()) {
                 if (top->isVisible() && QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel")) {
                     return true;
