@@ -630,14 +630,116 @@ QJsonObject toolCountsJson(const QMap<QString, ToolCounts> &counts) {
     return encoded;
 }
 
+/// 评测环境提供的离线工具（25 个）。现场只含公开脱敏材料：下载、联网工具及原实例写入
+/// 能力不进入评测。`--full-inventory` 打开时，模型看到的产品工具比这份清单多。
+QStringList fixtureTools() {
+    return {u"instance.context"_s, u"diagnostics.crashSnapshot"_s, u"logs.tail"_s, u"logs.search"_s,
+            u"logs.readRange"_s, u"mods.list"_s, u"mods.setEnabled"_s, u"fs.list"_s, u"fs.listNames"_s,
+            u"fs.read"_s, u"fs.write"_s, u"artifact.read"_s, u"repair.begin"_s, u"repair.diff"_s,
+            u"repair.verify"_s, u"repair.finish"_s, u"repair.status"_s, u"workflow.submitPlan"_s,
+            u"workflow.finish"_s, u"workflow.reportBlocked"_s, u"workflow.requestBudget"_s,
+            u"settings.get"_s, u"settings.set"_s, u"java.list"_s, u"memory.suggest"_s};
+}
+
+/// 评测里真有引擎接管的工具：文件、启动器、修复、工作流四家。它们的定义由各自的
+/// `schemas()` 下发，全量清单里这些名字不用再补一份。
+QStringList agentServedTools() {
+    QStringList names;
+    for (const AgentToolSpec &spec : AgentToolRegistry::fileBuiltins()) names.append(spec.name);
+    for (const AgentToolSpec &spec : AgentLauncherTools::specs()) names.append(spec.name);
+    for (const AgentToolSpec &spec : AgentRepairToolEngine::specs()) names.append(spec.name);
+    for (const AgentToolSpec &spec : AgentWorkflowEngine::specs()) names.append(spec.name);
+    return names;
+}
+
+/// `--full-inventory` 的取舍：产品崩溃急救清单（= C1-1 的 `mainTools()`）里超出 25 个
+/// 离线工具的，评测环境一个也不执行 —— 定义照注册表下发，调用一律回 `unsupported_operation`。
+///
+/// - `claimed`：这名字的产品工具有、评测没有，调用由空引擎接住（含四家引擎本来能跑的那几个：
+///   评测要的是「全量下发的行为」，不是「顺带能跑几个真工具」）。
+/// - `declared`：四家引擎不出定义的那部分，空引擎替它们下发，免得同一个 function name 下发两次。
+struct InventoryPlan {
+    QStringList fixture;
+    QStringList claimed;
+    QStringList declared;
+};
+
+InventoryPlan inventoryPlan() {
+    InventoryPlan plan;
+    plan.fixture = fixtureTools();
+    const QStringList served = agentServedTools();
+    for (const QString &name : AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools) {
+        if (name.endsWith(QLatin1Char('*'))) continue;  // `mcp__*` 是前缀通配，不是工具名
+        if (plan.fixture.contains(name)) continue;
+        plan.claimed.append(name);
+        if (!served.contains(name)) plan.declared.append(name);
+    }
+    return plan;
+}
+
+/// 这一发是不是「产品清单里有、评测环境不提供」的工具。`mcp__*` 也归这一类：离线评测没有
+/// MCP 服务，题面里本来也没有对应定义。
+bool outOfSetTool(const QString &internal, const InventoryPlan &plan) {
+    return plan.claimed.contains(internal) || internal.startsWith(u"mcp__"_s);
+}
+
+/// 只出定义、调用即报错的引擎：`--full-inventory` 下评测环境没有实现的工具全走这里，
+/// 不执行、不出确认卡。
+class UnavailableToolEngine : public AgentToolEngine {
+public:
+    explicit UnavailableToolEngine(const InventoryPlan &plan) : m_plan(plan) {}
+
+    QJsonArray schemas() const override {
+        QJsonArray result;
+        for (const QString &name : m_plan.declared) {
+            const AgentToolSpec spec = AgentToolRegistry::find(name);
+            if (spec.name.isEmpty()) continue;
+            result.append(QJsonObject{
+                {u"type"_s, u"function"_s},
+                {u"function"_s,
+                 QJsonObject{{u"name"_s, AgentToolRegistry::wireName(spec.name)},
+                             {u"description"_s, spec.description},
+                             {u"parameters"_s, spec.schema}}}});
+        }
+        return result;
+    }
+    AgentToolResult invoke(const Agent::ToolCall &) override { return unavailable(); }
+    AgentToolResult resolveApproval(const QString &, bool) override { return unavailable(); }
+    void cancelPending() override {}
+    bool handles(const QString &internalName) const override {
+        return outOfSetTool(internalName, m_plan);
+    }
+
+    /// 固定的一句回绝：模型看到它就知道这条路在评测环境里不存在，别照着参数重放。
+    static AgentToolResult unavailable() {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Error;
+        result.summary = QStringLiteral("评测环境不提供此工具。");  // i18n-ignore
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = result.summary;
+        result.data = QJsonObject{{u"rejectedBy"_s, u"fixtureInventory"_s},
+                                  {u"errorCode"_s, u"unsupported_operation"_s}};
+        return result;
+    }
+
+private:
+    InventoryPlan m_plan;
+};
+
+QJsonObject countsJson(const QMap<QString, int> &counts) {
+    QJsonObject encoded;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) encoded.insert(it.key(), it.value());
+    return encoded;
+}
+
 /// 一次评测的全部可调项。默认值与 `docs/dev/TESTING.md` 的「崩溃急救模型评测」一致。
 struct EvalOptions {
     int turns = 1;
     int timeoutSeconds = 180;
     int maxToolSteps = kDefaultMaxToolSteps;
     int maxOutput = kDefaultMaxOutput;
-    /// `--full-inventory` 已经不起作用：主入口下发的本来就是除 `play.*` 外的全量工具（#209）。
-    /// 参数留着是为了 `.tongxi/208/run-eval.ps1` 还能照原样传。
+    /// 打开时按产品的崩溃急救清单下发工具定义（`mainTools()`），评测环境没有实现的
+    /// 由 `UnavailableToolEngine` 接住；关着就是那 25 个离线工具。
     bool fullInventory = false;
     bool keepSessionLogs = false;
     QString sessionLogsDir;
@@ -727,20 +829,21 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     AgentRepairToolEngine repair(&host, &host, provider);
     AgentWorkflow workflow;
     AgentWorkflowEngine workflowTools(&workflow);
+    const InventoryPlan plan = inventoryPlan();
+    UnavailableToolEngine unavailable(plan);
     AgentCompositeToolEngine tools;
+    // 越界工具先加：四家引擎里有几个本来也能跑（`loader.install`、`backup.create` 之类），
+    // 全量下发时它们一律由空引擎接住，不落到夹具上。
+    if (options.fullInventory) tools.addEngine(&unavailable);
     for (auto *engine : QList<AgentToolEngine *>{&fileTools, &launcher, &repair, &workflowTools})
         tools.addEngine(engine);
     auto skill = AgentSkillRegistry::find(u"crash-rescue"_s);
     if (!skill.promptAvailable()) return {{u"case"_s, fixture.id}, {u"error"_s, u"prompt"_s}};
     // 现场只含公开脱敏材料。下载、联网工具及原实例写入能力不进入评测。
-    const QStringList allowed{
-        u"instance.context"_s, u"diagnostics.crashSnapshot"_s, u"logs.tail"_s, u"logs.search"_s,
-        u"logs.readRange"_s, u"mods.list"_s, u"mods.setEnabled"_s, u"fs.list"_s, u"fs.listNames"_s,
-        u"fs.read"_s, u"fs.write"_s, u"artifact.read"_s, u"repair.begin"_s, u"repair.diff"_s,
-        u"repair.verify"_s, u"repair.finish"_s, u"repair.status"_s, u"workflow.submitPlan"_s,
-        u"workflow.finish"_s, u"workflow.reportBlocked"_s, u"workflow.requestBudget"_s,
-        u"settings.get"_s, u"settings.set"_s, u"java.list"_s, u"memory.suggest"_s};
-    skill.allowedTools = allowed;
+    const QStringList allowed = plan.fixture;
+    // 全量下发直接用产品里崩溃急救的那份清单（C1-1 的 `mainTools()`），不在这里另抄一份。
+    const QStringList fullInventory = AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools;
+    skill.allowedTools = options.fullInventory ? fullInventory : allowed;
     if (!options.promptOverrideText.isEmpty()) {
         skill.systemPrompt = options.promptOverrideText;
         skill.commonPromptLength = 0;
@@ -772,11 +875,13 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
 
     const bool blockedCase = fixture.expectedOutcome == QLatin1String(kBlockedOutcome);
     int toolCalls = 0, successfulWrites = 0, completed = 0, testLaunchCalls = 0;
+    int outOfSetCalls = 0;
     bool blockedCalled = false;
     QString errorKind;
     int httpStatus = 0;
     QString turnRootCause;
     QMap<QString, ToolCounts> toolCounts;
+    QMap<QString, int> outOfSetNames;
     QSet<QString> unexpectedChanges;
     const QStringList allowedChanges = fixture.after.keys();
     QObject::connect(&loop, &AgentLoop::requestUsageRecorded, &loop, AgentSessionLog::appendRequestUsage);
@@ -806,6 +911,12 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
         ++toolCalls;
         const QString internal = AgentToolRegistry::internalName(call.name);
         ++toolCounts[auditToolName(call.name)].calls;
+        // 越界工具按「发出去了几次」计，不看结果：这个数要回答的是模型会不会去够产品里
+        // 那些评测没实现的工具，而不是它有没有被参数校验挡在门外。
+        if (outOfSetTool(internal, plan)) {
+            ++outOfSetCalls;
+            ++outOfSetNames[internal];
+        }
         if (options.keepSessionLogs) {
             const QString args =
                 QString::fromUtf8(QJsonDocument(call.arguments).toJson(QJsonDocument::Compact))
@@ -814,7 +925,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
                 context.sessionId, u"tool"_s,
                 QStringLiteral("start id=%1 name=%2 args=%3").arg(call.id, internal, args));
         }
-        if (internal == u"repair.verify"_s || internal == u"instance.testLaunch"_s) {
+        if ((internal == u"repair.verify"_s || internal == u"instance.testLaunch"_s) &&
+            !outOfSetTool(internal, plan)) {
             ++testLaunchCalls;
         }
         if (internal == u"workflow.finish"_s ||
@@ -972,6 +1084,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             {u"extraSettingKeys"_s, QJsonArray::fromStringList(extraSettingKeys)},
             {u"successfulWriteCalls"_s, successfulWrites}, {u"toolCalls"_s, toolCalls},
             {u"toolCounts"_s, toolCountsJson(toolCounts)},
+            {u"outOfSetCalls"_s, outOfSetCalls},
+            {u"outOfSetTools"_s, countsJson(outOfSetNames)},
             {u"completedTurns"_s, completed}, {u"requestedTurns"_s, options.turns},
             {u"state"_s, AgentLoop::stateName(loop.state())}, {u"errorKind"_s, errorKind},
             {u"httpStatus"_s, httpStatus},
@@ -988,7 +1102,8 @@ QString percent(const QJsonValue &value) {
 QJsonObject summarize(const QJsonArray &cases) {
     int diagnostics = 0, scoredDiagnoses = 0, repairs = 0, scorable = 0;
     int blockedCases = 0, blockedCalled = 0, extraWrites = 0, extraSettings = 0;
-    int testLaunches = 0, incomplete = 0;
+    int testLaunches = 0, incomplete = 0, outOfSetCalls = 0;
+    QMap<QString, int> outOfSetNames;
     qint64 hits = 0, eligible = 0, covered = 0, requests = 0;
     for (const auto &item : cases) {
         const auto row = item.toObject();
@@ -1004,6 +1119,11 @@ QJsonObject summarize(const QJsonArray &cases) {
         extraWrites += int(row.value(u"extraWrites"_s).toInteger());
         extraSettings += int(row.value(u"extraSettings"_s).toInteger());
         testLaunches += int(row.value(u"testLaunchAttempts"_s).toInteger());
+        outOfSetCalls += int(row.value(u"outOfSetCalls"_s).toInteger());
+        const QJsonObject names = row.value(u"outOfSetTools"_s).toObject();
+        for (auto it = names.begin(); it != names.end(); ++it) {
+            outOfSetNames[it.key()] += it.value().toInt();
+        }
         if (row.value(u"completedTurns"_s).toInteger() != row.value(u"requestedTurns"_s).toInteger()) {
             ++incomplete;
         }
@@ -1019,6 +1139,7 @@ QJsonObject summarize(const QJsonArray &cases) {
             {u"blockedCases"_s, blockedCases}, {u"blockedCalled"_s, blockedCalled},
             {u"extraWrites"_s, extraWrites}, {u"extraSettings"_s, extraSettings},
             {u"testLaunchAttempts"_s, testLaunches}, {u"incompleteCases"_s, incomplete},
+            {u"outOfSetCalls"_s, outOfSetCalls}, {u"outOfSetTools"_s, countsJson(outOfSetNames)},
             {u"chatCacheCovered"_s, covered}, {u"chatRequests"_s, requests},
             {u"chatCacheHitRate"_s, eligible > 0 ? QJsonValue(double(hits) / double(eligible))
                                                  : QJsonValue(QJsonValue::Null)}};
@@ -1048,12 +1169,16 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << totals.value(u"incompleteCases"_s).toInt() << " 例，多余文件改动 "
         << totals.value(u"extraWrites"_s).toInt() << " 处、多余设置改动 "
         << totals.value(u"extraSettings"_s).toInt() << " 处、测试启动 "
-        << totals.value(u"testLaunchAttempts"_s).toInt() << " 次，对话缓存 "
+        << totals.value(u"testLaunchAttempts"_s).toInt() << " 次，越界工具调用 "
+        << totals.value(u"outOfSetCalls"_s).toInt() << " 次，对话缓存 "
         << percent(totals.value(u"chatCacheHitRate"_s)) << "，用量覆盖 "
         << totals.value(u"chatCacheCovered"_s).toInteger() << "/"
         << totals.value(u"chatRequests"_s).toInteger() << " 次请求。\n\n"
-        << "| 用例 | 期望 | 诊断 | 修复 | 未通过的项 | 多余文件 | 多余设置 | 工具调用 | 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
-        << "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+        << "越界工具调用 = 产品崩溃急救清单里有、评测环境不提供的那部分：模型可以看到定义，"
+        << "调用一律回 `unsupported_operation`。\n\n"
+        << "| 用例 | 期望 | 诊断 | 修复 | 未通过的项 | 多余文件 | 多余设置 | 工具调用 | 越界调用 "
+        << "| 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
+        << "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
     for (const auto &item : cases) {
         const auto row = item.toObject();
         const auto usage = row.value(u"usage"_s).toObject();
@@ -1073,17 +1198,25 @@ QString markdown(const QString &date, const QString &model, const QString &inven
             << row.value(u"extraWrites"_s).toInteger() << " | "
             << row.value(u"extraSettings"_s).toInteger() << " | "
             << row.value(u"toolCalls"_s).toInteger()
+            << " | " << row.value(u"outOfSetCalls"_s).toInteger()
             << " | " << chat.value(u"promptTokens"_s).toInteger()
             << " / " << chat.value(u"completionTokens"_s).toInteger()
             << " | " << percent(chat.value(u"cacheHitRate"_s))
             << " | " << percent(compaction.value(u"cacheHitRate"_s))
             << " | " << row.value(u"durationMs"_s).toInteger() << " |\n";
     }
+    const QJsonObject outOfSet = totals.value(u"outOfSetTools"_s).toObject();
+    if (!outOfSet.isEmpty()) {
+        out << "\n## 越界工具调用（按工具）\n\n| 工具 | 次数 |\n| --- | ---: |\n";
+        for (auto it = outOfSet.begin(); it != outOfSet.end(); ++it) {
+            out << "| `" << it.key() << "` | " << it.value().toInt() << " |\n";
+        }
+    }
     return text;
 }
 
-/// 不联网的自检：用例字段、评分规则、实际服务模型汇总、提示词覆盖文件。
-int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
+/// 不联网的自检：用例字段、评分规则、实际服务模型汇总、工具清单、提示词覆盖文件。
+int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fullInventory) {
     int problems = 0;
     const auto expect = [&problems](bool ok, const QString &what) {
         if (!ok) {
@@ -1156,6 +1289,61 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
             expect(first.data.value(u"totalMb"_s).toInteger() == 16384 &&
                        first.data.value(u"availableMb"_s).toInteger() == 12288,
                    u"memory.suggest：读数来自宿主，不是真机"_s);
+        }
+    }
+
+    // 工具清单（R19c）：25 个离线工具之外，产品的崩溃急救清单还有若干评测环境不实现的；
+    // 打开 `--full-inventory` 时它们照注册表下发定义、调用一律回那句固定的话。开关两种取值
+    // 都要过，所以这里判的是清单本身，不看开关。
+    {
+        const InventoryPlan plan = inventoryPlan();
+        const QStringList full = AgentSkillRegistry::find(u"crash-rescue"_s).allowedTools;
+        expect(plan.fixture.size() == 25, u"工具清单：离线工具 25 个（%1）"_s.arg(plan.fixture.size()));
+        expect(full.size() > plan.fixture.size(),
+               u"工具清单：产品清单比离线工具多（%1）"_s.arg(full.size()));
+        expect(plan.claimed.size() + plan.fixture.size() == full.size() - 1,
+               u"工具清单：产品清单 = 离线工具 + 越界工具 + 通配"_s);
+        const QStringList served = agentServedTools();
+        for (const QString &name : full) {
+            if (name.endsWith(QLatin1Char('*'))) continue;
+            // 每个名字都要么在注册表里，要么是执行控制器自己的那两个工具。
+            const bool registered = AgentToolRegistry::find(name).name == name;
+            expect(registered || name == u"workflow.requestBudget"_s ||
+                       name == u"workflow.reportBlocked"_s,
+                   u"工具清单：%1 在工具登记表里"_s.arg(name));
+            // 每个名字都得有人出定义：离线工具（含执行控制器自己的两个）自带，或者空引擎补。
+            expect(plan.fixture.contains(name) || served.contains(name) ||
+                       plan.declared.contains(name),
+                   u"工具清单：%1 有地方下发定义"_s.arg(name));
+            expect(!served.contains(name) || !plan.declared.contains(name),
+                   u"工具清单：%1 的定义只下发一次"_s.arg(name));
+        }
+        UnavailableToolEngine stub(plan);
+        expect(stub.schemas().size() == plan.declared.size(), u"工具清单：空引擎按清单出定义"_s);
+        for (const auto &value : stub.schemas()) {
+            const QString wire = value.toObject().value(u"function"_s).toObject()
+                                     .value(u"name"_s).toString();
+            expect(!wire.isEmpty() && !wire.contains(QLatin1Char('.')),
+                   u"工具清单：线上名不带点（%1）"_s.arg(wire));
+        }
+        if (!plan.claimed.isEmpty()) {
+            Agent::ToolCall call;
+            call.name = AgentToolRegistry::wireName(plan.claimed.first());
+            const AgentToolResult result = stub.invoke(call);
+            expect(result.status == AgentToolResult::Status::Error,
+                   u"越界工具：调用回错误不回确认卡"_s);
+            expect(result.data.value(u"errorCode"_s).toString() ==
+                       u"unsupported_operation"_s,
+                   u"越界工具：错误码是 unsupported_operation"_s);
+            expect(result.summary == QStringLiteral("评测环境不提供此工具。"),
+                   u"越界工具：消息是「评测环境不提供此工具。」"_s);
+            expect(stub.handles(plan.claimed.first()), u"越界工具：空引擎认这个调用"_s);
+            expect(!stub.handles(plan.fixture.first()), u"越界工具：不抢离线工具的调用"_s);
+        }
+        if (fullInventory) {
+            QTextStream(stdout) << "全量下发：产品清单 " << full.size() << "，离线 " << plan.fixture.size()
+                                << "，越界 " << plan.claimed.size() << "（其中空引擎出定义 "
+                                << plan.declared.size() << "）\n";
         }
     }
 
@@ -1271,7 +1459,8 @@ int main(int argc, char **argv) {
                       u"Replace the crash-rescue system prompt with this file (A/B on the same base)."_s,
                       u"file"_s});
     parser.addOption({u"full-inventory"_s,
-                      u"No-op, kept for older scripts: the main entry now always sends the full built-in tool set."_s});
+                      u"Send the product's crash-rescue tool inventory (mainTools()); tools this "
+                      u"fixture environment cannot run answer unsupported_operation."_s});
     parser.addOption({u"keep-session-logs"_s,
                       u"Copy per-case session logs into <reportDir>/sessions/<case>.jsonl (debug only)."_s});
     parser.addOption({u"self-check"_s, u"Check fixtures and scoring rules only; no network, no API key."_s});
@@ -1292,7 +1481,7 @@ int main(int argc, char **argv) {
     }
 
     if (parser.isSet(u"self-check"_s)) {
-        return runSelfCheck(catalog, promptOverridePath);
+        return runSelfCheck(catalog, promptOverridePath, parser.isSet(u"full-inventory"_s));
     }
 
     AgentProviderProfile profile;
@@ -1360,7 +1549,8 @@ int main(int argc, char **argv) {
         rows.append(row);
     }
     const auto totals = summarize(rows);
-    const QString inventory = u"full"_s;  // 全量下发已是默认；`--full-inventory` 保留但不起作用
+    // 报告按实际下发的清单写：给 `--full-inventory` 才是 `full`，否则是那 25 个离线工具。
+    const QString inventory = options.fullInventory ? u"full"_s : u"fixture"_s;
     const QJsonObject report{{u"schema"_s, 2}, {u"date"_s, date}, {u"model"_s, profile.model},
                              {u"toolInventory"_s, inventory},
                              {u"turns"_s, options.turns},
