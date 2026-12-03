@@ -79,7 +79,8 @@ public:
     void showApproval(const QJsonObject &request);
     void hideApproval();
 
-    void setStreaming(bool streaming);    /// @param statusText 未配置时进警示胶囊的悬停提示，已配置时进 ⚙ 的悬停提示。
+    void setStreaming(bool streaming);
+    /// @param statusText 未配置时进警示胶囊的悬停提示，已配置时进 ⚙ 的悬停提示。
     void setConfigured(bool configured, const QString &statusText = QString());
     /// 当前模型（「配置名 · 模型 ID」），写进 ⚙ 的悬停提示。
     void setModelLabel(const QString &label);
