@@ -75,6 +75,11 @@ public:
         return last;
     }
     AgentToolResult resolveApproval(const QString &, bool approved) override {
+        // 批准后的结果就用 `last`：这样"计划覆盖这一步之后真的执行了"能被结果内容验出来。
+        if (approved && last.status == AgentToolResult::Status::Ok) {
+            ++resolved;
+            return last;
+        }
         AgentToolResult result;
         result.status = approved ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
         result.error.kind = approved ? Agent::ErrorKind::Internal : Agent::ErrorKind::ApprovalDenied;
@@ -82,6 +87,7 @@ public:
         return result;
     }
     void cancelPending() override {}
+    int resolved = 0;
 };
 
 AgentToolResult okResultWithEvidence(const QString &evidenceId) {
@@ -230,16 +236,49 @@ void runAgentWorkflowTests() {
     check(workflow.planApproved(), "工作流：批准后 planApproved");
     check(workflow.stage() == AgentWorkflowStage::Execute, "工作流：批准后进入执行阶段");
 
-    // ---------- 复合闸：写步骤必须在计划里 ----------
+    // ---------- 计划卡：逐次清单那几步在批准前就标出来 ----------
+    {
+        AgentWorkflow listed;
+        listed.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentWorkflowEngine listedEngine(&listed);
+        const QJsonObject javaStep{{QStringLiteral("tool"), QStringLiteral("settings.set")},
+                                   {QStringLiteral("arguments"),
+                                    QJsonObject{{QStringLiteral("key"), QStringLiteral("java.path")},
+                                                {QStringLiteral("value"), QStringLiteral("java.exe")}}},
+                                   {QStringLiteral("reason"), QStringLiteral("换 Java")}};
+        const QJsonObject backupStep{{QStringLiteral("tool"), QStringLiteral("backup.restore")},
+                                     {QStringLiteral("reason"), QStringLiteral("恢复备份")}};
+        const QJsonObject verifyStep{{QStringLiteral("tool"), QStringLiteral("diagnostics.startup")},
+                                     {QStringLiteral("reason"), QStringLiteral("验证")},
+                                     {QStringLiteral("verify"), true}};
+        const QJsonObject submitListed{
+            {QStringLiteral("goal"), QStringLiteral("换 Java 再恢复备份")},
+            {QStringLiteral("steps"), QJsonArray{javaStep, backupStep, verifyStep}}};
+        const AgentToolResult card =
+            listedEngine.invoke(callFor(QStringLiteral("workflow.submitPlan"), submitListed));
+        const QJsonArray confirmEach =
+            card.approval.value(QStringLiteral("confirmEachTime")).toArray();
+        check(card.status == AgentToolResult::Status::ApprovalRequired && confirmEach.size() == 3,
+              "计划卡：每一步都带 confirmEachTime，与 plan.steps 同序同长",
+              QString::fromUtf8(QJsonDocument(confirmEach).toJson(QJsonDocument::Compact)));
+        check(confirmEach.at(0).toBool() && confirmEach.at(1).toBool() &&
+                  !confirmEach.at(2).toBool(),
+              "计划卡：逐次清单里的步骤标 confirmEachTime，其余不标",
+              QString::fromUtf8(QJsonDocument(confirmEach).toJson(QJsonDocument::Compact)));
+    }
+
+    // ---------- 复合闸：计划内的步骤一次批准覆盖，计划外照旧逐次确认 ----------
     StubEngine fileEngine;
     fileEngine.name = QStringLiteral("mods.setEnabled");
     fileEngine.last = okResultWithEvidence(QStringLiteral("E9"));
+    fileEngine.approval = true;  // 引擎自己也要一次审批，由复合层按计划覆盖
     StubEngine readEngine;
     readEngine.name = QStringLiteral("diagnostics.startup");
     readEngine.last = okResultWithEvidence(QStringLiteral("E1"));
     StubEngine settingsEngine;
     settingsEngine.name = QStringLiteral("settings.set");
     settingsEngine.last = okResultWithEvidence(QStringLiteral("E2"));
+    settingsEngine.approval = true;
 
     AgentCompositeToolEngine composite;
     composite.addEngine(&fileEngine);
@@ -253,18 +292,17 @@ void runAgentWorkflowTests() {
                                                                   QStringLiteral("memory.xmx")},
                                                                  {QStringLiteral("value"),
                                                                   QStringLiteral("3072")}}));
-    check(gated.status == AgentToolResult::Status::Error,
-          "工作流：计划外的写工具被复合层拒绝");
-    check(gated.data.value(QStringLiteral("blockedByWorkflow")).toBool(),
-          "工作流：拒绝时带 blockedByWorkflow 标记");
-    check(settingsEngine.calls == 0, "工作流：被拒的写工具没有真的执行");
+    // 计划第一步是 mods.setEnabled：这一发是计划外，照旧逐次确认。
+    check(gated.status == AgentToolResult::Status::ApprovalRequired,
+          "工作流：计划外的写工具逐次确认");
+    check(settingsEngine.resolved == 0, "工作流：计划外的写工具没有被自动批准");
 
     gated = composite.invoke(callFor(QStringLiteral("mods.setEnabled"),
                                      QJsonObject{{QStringLiteral("fileName"),
                                                   QStringLiteral("a.jar")},
                                                  {QStringLiteral("enabled"), false}}));
-    // 计划里那一步的工具参数与这次不完全一样，但闸只看工具名 —— 与文档一致。
-    check(fileEngine.calls == 1, "工作流：计划内的写工具放行");
+    check(fileEngine.calls == 1 && fileEngine.resolved == 1,
+          "工作流：计划内的写工具由计划批准覆盖，不再弹卡");
     check(workflow.evidenceIds().contains(QStringLiteral("E9")), "工作流：执行结果进证据账");
     check(workflow.statusJson().value(QStringLiteral("executedSteps")).toInt() == 1,
           "工作流：执行步数推进");
@@ -276,19 +314,17 @@ void runAgentWorkflowTests() {
               workflow.planApproved() && workflow.nextStepIndex() == 1 && fileEngine.calls == 1,
           "#163 重复提交同一计划时保留已批准的进度");
 
-    // ---------- 顺序闸：不能跳步 ----------
+    // ---------- 跳过验证步再写：不算这一步，也不推进步号 ----------
     gated = composite.invoke(callFor(QStringLiteral("mods.setEnabled"),
                                      QJsonObject{{QStringLiteral("fileName"),
                                                   QStringLiteral("b.jar")},
                                                  {QStringLiteral("enabled"), false}}));
-    check(gated.status == AgentToolResult::Status::Error,
-          "工作流：不是当前这一步的写工具被拒（不能跳步）");
-    check(gated.summary.contains(QStringLiteral("diagnostics.startup")),
-          "工作流：拒绝时点名当前该做哪一步");
-    check(gated.data.value(QStringLiteral("errorCode")).toString() ==
-              QStringLiteral("missing_required_context"),
-          "工作流：步序不符的错误码是 missing_required_context（补上那一步就能继续），而不是笼统的 unknown",
-          gated.data.value(QStringLiteral("errorCode")).toString());
+    check(gated.status == AgentToolResult::Status::ApprovalRequired,
+          "工作流：不是当前这一步的写工具按计划外逐次确认（不能跳步）");
+    check(workflow.nextStepIndex() == 1, "工作流：计划外的写不推进步号",
+          QString::number(workflow.nextStepIndex()));
+    check(fileEngine.resolved == 1, "工作流：跳步的写没有被自动批准");
+    composite.cancelPending();
 
     // ---------- 失败即停 ----------
     readEngine.last = failedResult();
@@ -484,10 +520,14 @@ void runAgentWorkflowTests() {
             wf->approvePlan(true);
             wf->recordResult(callFor(diagnosticTool), okResultWithEvidence(QStringLiteral("E1")));
             // 计划两步按顺序记账，完成闸看的是「计划批准 + 步数 + 验证 + 证据 + 必调工具」。
-            wf->recordResult(callFor(QStringLiteral("mods.setEnabled")),
-                            okResultWithEvidence(QStringLiteral("E2")));
+            // 记账要带**计划那一步的参数**：同名不同参不算这一步（决定 2）。
+            wf->recordResult(callFor(QStringLiteral("mods.setEnabled"),
+                                     QJsonObject{{QStringLiteral("fileName"),
+                                                  QStringLiteral("a.jar")},
+                                                 {QStringLiteral("enabled"), false}}),
+                             okResultWithEvidence(QStringLiteral("E2")));
             wf->recordResult(callFor(QStringLiteral("diagnostics.startup")),
-                            okResultWithEvidence(QStringLiteral("E3")));
+                             okResultWithEvidence(QStringLiteral("E3")));
             QString gateProblem;
             const bool canFinish = wf->canFinish(&gateProblem);
             return std::make_pair(ok && canFinish, gateProblem);
@@ -506,7 +546,9 @@ void runAgentWorkflowTests() {
         QString problem;
         wf->submitPlan(QStringLiteral("关掉冲突模组"), validPlanSteps(), &problem);
         wf->approvePlan(true);
-        wf->recordResult(callFor(QStringLiteral("mods.setEnabled")),
+        wf->recordResult(callFor(QStringLiteral("mods.setEnabled"),
+                                 QJsonObject{{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                             {QStringLiteral("enabled"), false}}),
                          okResultWithEvidence(QStringLiteral("E2")));
         wf->recordResult(callFor(QStringLiteral("diagnostics.startup")),
                          okResultWithEvidence(QStringLiteral("E3")));
@@ -539,7 +581,10 @@ void runAgentWorkflowTests() {
         notVerified.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
         notVerified.submitPlan(QStringLiteral("关掉冲突模组"), validPlanSteps(), &problem);
         notVerified.approvePlan(true);
-        notVerified.recordResult(callFor(QStringLiteral("mods.setEnabled")),
+        notVerified.recordResult(callFor(QStringLiteral("mods.setEnabled"),
+                                        QJsonObject{{QStringLiteral("fileName"),
+                                                     QStringLiteral("a.jar")},
+                                                    {QStringLiteral("enabled"), false}}),
                                  okResultWithEvidence(QStringLiteral("E1")));
         check(!notVerified.canFinish(&problem) && reportBlockedMentioned(problem) &&
                   problem.contains(QStringLiteral("未执行")),
@@ -767,13 +812,15 @@ void runAgentWorkflowTests() {
                   codeOf(out));
         }
 
-        // ② 计划未批：缺的是「先提交计划等批准」这一步。
+        // ② 计划外的写：缺的是「先提交计划等批准」这一步 —— 现在按逐次确认交出审批卡，
+        //    不再在闸上拒绝（决定 2）。
         {
             AgentWorkflow wf;
             wf.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
             StubEngine mods;
             mods.name = QStringLiteral("mods.setEnabled");
             mods.last = okResultWithEvidence(QStringLiteral("E1"));
+            mods.approval = true;
             AgentCompositeToolEngine composite;
             composite.addEngine(&mods);
             composite.setWorkflow(&wf);
@@ -782,13 +829,9 @@ void runAgentWorkflowTests() {
                                          QJsonObject{{QStringLiteral("fileName"),
                                                       QStringLiteral("a.jar")},
                                                      {QStringLiteral("enabled"), false}}));
-            check(out.status == AgentToolResult::Status::Error && mods.calls == 0,
-                  "闸错误码：计划没批时写工具被拒且没有执行", out.summary);
-            check(codeOf(out) == QStringLiteral("missing_required_context"),
-                  "闸错误码：计划未批 → missing_required_context（不封口，补上计划能接着调）",
-                  codeOf(out));
-            check(out.summary.contains(QStringLiteral("workflow.submitPlan")),
-                  "闸错误码：计划未批的提示点名先提交计划", out.summary);
+            check(out.status == AgentToolResult::Status::ApprovalRequired && mods.resolved == 0,
+                  "闸错误码：计划没批时写工具逐次确认、没有被自动批准", out.summary);
+            composite.cancelPending();
         }
 
         // ③ 只读模式里的写：模式不支持，不是缺上下文。

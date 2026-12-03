@@ -640,6 +640,7 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
 QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int column, bool included) {
     using namespace PresetOptionCatalog;
     auto *key = new QTableWidgetItem(entry.key);
+    if (!included) key->setData(Qt::UserRole, entry.value);
     const bool chooseIndividually = m_mode == Mode::All;
     key->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     if (chooseIndividually) {
@@ -721,12 +722,14 @@ QWidget *PresetOptionsEditor::createValueEditor(QTableWidgetItem *value, QWidget
     else if (auto *line = qobject_cast<QLineEdit *>(editor)) connect(line,&QLineEdit::textChanged,this,commit);
     return editor;
 }
-QList<PresetOptionsEditor::Entry> PresetOptionsEditor::entries() const {
+QList<PresetOptionsEditor::Entry> PresetOptionsEditor::entries(bool includeUntouchedDefaults) const {
     QList<Entry> result;
     for (const auto *item : m_options) {
-        if (m_mode != Mode::All || item->checkState() == Qt::Checked) {
-            result.append({item->text().trimmed(), m_table->item(item->row(), item->column() + 1)->text()});
-        }
+        if (m_mode == Mode::All && item->checkState() != Qt::Checked) continue;
+        const auto value = m_table->item(item->row(), item->column() + 1)->text();
+        const auto fallback = item->data(Qt::UserRole);
+        if (!includeUntouchedDefaults && fallback.isValid() && value == fallback.toString()) continue;
+        result.append({item->text().trimmed(), value});
     }
     return result;
 }

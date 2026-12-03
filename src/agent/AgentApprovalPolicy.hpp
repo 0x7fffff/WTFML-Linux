@@ -2,8 +2,9 @@
  * @file AgentApprovalPolicy.hpp
  * @brief 审批闸：统一决定工具调用是直接执行、逐次确认还是硬阻断。
  *
- * 会话级放行只给联网工具（`web.search` / `web.fetch` 的"本会话允许此来源"）。审批状态只存
- * "请求"，不存"已批准"布尔；重启后必须重新确认。
+ * 放行只有三种来源：本地只读、已批准计划里的当前这一步（工具名与整份参数都对得上）、以及
+ * Auto-safe 授权范围内的事务工作区写入。会话级放行只给联网工具（`web.search` / `web.fetch`
+ * 的"本会话允许此来源"）。审批状态只存"请求"，不存"已批准"布尔；重启后必须重新确认。
  */
 
 #pragma once
@@ -61,6 +62,18 @@ bool allowsSessionApproval(const QString &toolName);
 
 Decision decide(const QString &toolName, AgentRisk risk, bool egressNeedsConfirmation);
 
+/// 决定 2：**计划内也逐次确认**的清单。计划批准覆盖不了这些，Auto-safe 也覆盖不了。
+///
+/// 清单：`settings.set` 的 `java.path` / `args.extraJvm`、落在 `saves/` 的 `fs.write`、
+/// `backup.restore`、`instance.repairCore`、`loader.install/attach/rollback`；外加外部 MCP、
+/// `command.diagnose`（D9）与 `play.install`（D13）。
+///
+/// 平台查询、敏感读（D11）、联网与提交不走这张表：它们各自有专门的规则（平台查询与联网按
+/// 会话放行、敏感读看外发决策），而计划覆盖只作用于写类工具，所以照样逐次确认。
+///
+/// D2 的资源安装与撤销工具登记在这张表里（单列一档、每次一张卡）。
+bool alwaysConfirm(const Agent::ToolCall &call);
+
 /// 统一决策的结果：所有引擎只解释这个结果，不再各自拼审批规则。
 enum class Action { Allow, AskUser, Block };
 
@@ -68,8 +81,8 @@ enum class Action { Allow, AskUser, Block };
 enum class BlockKind {
     None,
     Egress,        ///< D11 凭据 / 二进制 / 写路径白名单
-    WorkflowGate,  ///< 技能白名单 / 只读模式 / 工作流失败 / 计划未批或步序不符
-    AutoSafeDeny,  ///< Auto-safe 硬禁止或越出工作区
+    WorkflowGate,  ///< 技能白名单 / 只读模式 / 工作流失败
+    AutoSafeDeny,  ///< Auto-safe 硬禁止（写路径带 `..`，越出工作区）
     Precondition,  ///< 诊断命令总开关关闭 / 活动事务期直写原实例等
 };
 
@@ -84,11 +97,9 @@ struct Context {
     bool checkWorkflowGate = false;
     bool workflowActive = false;
     AgentWorkflowStage workflowStage = AgentWorkflowStage::Collect;
-    bool planApproved = false;
-    bool inPlanStep = false;
-    bool planExhausted = false;
-    QString expectedPlanTool;
-    int nextStepIndex = 0;
+    /// 计划已批准，而且这次调用就是计划里的当前这一步（工具名与整份参数都对得上）。
+    /// 由复合层用 `AgentWorkflow::planCovers()` 填。
+    bool planCovers = false;
 
     // 事务与 Auto-safe
     bool hasActiveTransaction = false;
@@ -118,6 +129,8 @@ struct Verdict {
     bool sessionAllowAvailable = false;
     bool batchForbidden = false;
     bool autoSafeApplied = false;
+    /// 这一发放行是因为它在已批准的计划里（计划批准覆盖了这一步）。
+    bool planApplied = false;
     int autoSafeLaunches = 0;
     QString reason;
 };

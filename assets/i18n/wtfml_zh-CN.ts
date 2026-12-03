@@ -23593,6 +23593,14 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在提取实例内容…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>没有未完成的预设操作。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在提取实例内容并识别模组来源…</source>
             <translation type="unfinished"></translation>
         </message>

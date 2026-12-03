@@ -2091,14 +2091,12 @@ QWidget *MainWindowUI::setupInstancePage() {
 
         // ---------- 顶部模式切换 + 服务端那一页 ----------
         //
-        // 这一排是这一页**最上面**那一行：两颗按钮（「客户端实例」/「服务端」），下面那个
-        // `QStackedWidget` 按它换页。摆进正文面里（不是页头右上角那排页面级操作）—— 它
-        // 切的是"下面这一页说的是什么"，和「分组设置…」不是一类东西。
+        // 左侧切换正文模式，右侧显示当前模式的新建入口。
         {
             auto *modeRow = new QWidget(instance.right.surface);
             modeRow->setObjectName(instanceModeRowName());
             auto *modeLayout = new QHBoxLayout(modeRow);
-            modeLayout->setContentsMargins(0, 0, 0, 0);
+            modeLayout->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
             modeLayout->setSpacing(kFilterRowSpacing);
             for (int i = 0; i < 3; ++i) {
                 const auto mode = static_cast<InstanceMode>(i);
@@ -2119,8 +2117,17 @@ QWidget *MainWindowUI::setupInstancePage() {
             for (QPushButton *button : std::as_const(instanceModeButtons)) segmentLayout->addWidget(button);
             Theme::markSegmented(segment, instanceModeButtons);
             modeLayout->insertWidget(0, segment);
-            // 两颗靠左，剩下的空当由弹簧吃掉。
             modeLayout->addStretch(1);
+            newClientButton = new QPushButton(QCoreApplication::translate("MainWindowUI", "新建实例"), modeRow);
+            newClientButton->setObjectName(newClientButtonName());
+            newServerButton = new QPushButton(newServerText(), modeRow);
+            newServerButton->setObjectName(newServerButtonName());
+            newPresetButton = new QPushButton(modeRow);
+            Theme::markButton(newClientButton, Theme::ButtonKind::Accent);
+            Theme::markButton(newServerButton, Theme::ButtonKind::Accent);
+            modeLayout->addWidget(newClientButton);
+            modeLayout->addWidget(newServerButton);
+            modeLayout->addWidget(newPresetButton);
             instance.right.layout->addWidget(modeRow);
         }
         // 焦点链：左栏底下那两颗按钮 → 这一排模式 → 搜索框。
@@ -2205,11 +2212,6 @@ QWidget *MainWindowUI::setupInstancePage() {
         serverList->setMouseTracking(true);
         serverLayout->addWidget(serverList, 1);
 
-        newServerButton = new QPushButton(newServerText(), serverPage);
-        newServerButton->setObjectName(newServerButtonName());
-        // 造一个新东西出来 = 这一页的主操作，走主题色那一档（和左栏「添加文件夹…」同一档）。
-        Theme::markButton(newServerButton, Theme::ButtonKind::Accent);
-        Theme::addScrollGutterAligned(serverLayout, newServerButton);
         reserveTreeScrollGap(serverList);
 
         instanceModeStack->addWidget(serverPage);  // 第 1 页 = 服务端
@@ -2326,6 +2328,9 @@ void MainWindowUI::setInstanceMode(InstanceMode mode) {
     if (groupInstanceButton) groupInstanceButton->setVisible(mode != InstanceMode::Preset);
     // 导入整合包只在客户端 / 服务端标签露面，预设标签收起。
     if (importModpackButton) importModpackButton->setVisible(mode != InstanceMode::Preset);
+    newClientButton->setVisible(mode == InstanceMode::Client);
+    newServerButton->setVisible(mode == InstanceMode::Server);
+    newPresetButton->setVisible(mode == InstanceMode::Preset);
     instanceMode = mode;
     setPresetDetailVisible(presetDetailVisible);
     // 页头路径行三个标签都有：换档只是换一份底稿。

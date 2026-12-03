@@ -514,7 +514,8 @@ MainWindow::MainWindow(QWidget *parent)
                 for (const auto &row : currentFolderInstancePickerRows({}))
                     priorities.insert(row.id, qMakePair(row.favorite, row.recentRank));
                 return priorities;
-            }},
+            },
+            m_ui->getNewPresetButton()},
         this);
     m_presetController->setEditorPrompt([this](const QString &title, const QString &text,
                                                 const QStringList &buttons, int destructiveIndex) {

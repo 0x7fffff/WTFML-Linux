@@ -3,8 +3,9 @@
  * @brief 把文件工具、启动器工具、工作流工具（以及后续 MCP）合成一个给 `AgentLoop` 用的引擎。
  *
  * 分派按内部工具名走 `handles()`，不试错调用；审批请求记住是哪个子引擎发出来的，决定时
- * 只交回给那一个。技能白名单与“写步骤必须在已批准计划里”这两道闸也在这里——子引擎不知道
- * 当前是哪个模式，也不该知道。
+ * 只交回给那一个。技能白名单、只读与失败阶段这三道闸也在这里——子引擎不知道当前是哪个模式，
+ * 也不该知道。计划批准覆盖哪一步（`AgentWorkflow::planCovers()`）在这里判，判完把结论填进
+ * 统一审批入口的 `Context`；子引擎只按 `Verdict` 执行。
  */
 
 #pragma once
@@ -58,7 +59,7 @@ public:
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:
     AgentToolEngine *findEngine(const QString &internalName) const;
-    /// 技能白名单 + 只读 + 已批准计划三道闸。`reason` 为空表示放行。
+    /// 技能白名单 + 只读 + 失败阶段三道闸。`reason` 为空表示放行。
     ///
     /// 顺手带回判闸用的 `context`：`invoke()` 只按它挑错误码，不重判一遍闸 ——
     /// 判两次迟早判出两套结论。
@@ -66,11 +67,15 @@ private:
         QString reason;
         AgentApprovalPolicy::Context context;
     };
-    GateDecision gate(const QString &internalName) const;
+    GateDecision gate(const Agent::ToolCall &call) const;
+    /// 判闸（或替用户点"允许"）用的上下文：技能、阶段、计划覆盖与 Auto-safe 的事实一次填好。
+    AgentApprovalPolicy::Context policyContext(const Agent::ToolCall &call,
+                                              bool workflowGate) const;
 
-    /// ApprovalRequired 时按 Auto-safe 判定：放行就替用户点"允许"，否则原样交回 UI。
-    AgentToolResult applyAutoSafe(const Agent::ToolCall &call, const AgentToolResult &result,
-                                  AgentToolEngine *engine);
+    /// ApprovalRequired 时再问一次统一审批入口：计划覆盖或 Auto-safe 授权内就替用户点"允许"，
+    /// 否则原样交回 UI。
+    AgentToolResult applyAllowance(const Agent::ToolCall &call, const AgentToolResult &result,
+                                   AgentToolEngine *engine);
     AgentToolResult resolveApprovalInternal(const QString &approvalId, bool approved,
                                             bool sessionScope);
     /// 记审计需要的节点：repair.begin 绑事务、repair.verify 记验证、repair.finish 收尾写审计。

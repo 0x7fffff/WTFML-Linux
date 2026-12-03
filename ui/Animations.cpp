@@ -1493,6 +1493,10 @@ void pageAppear(QWidget *widget) {
     if (lift == nullptr) {
         lift = widget;
     }
+    // 页面快照会定住子控件。滚动条随整页淡入，避免快照收起时突然露出真实滚动条。
+    for (auto *bar : lift->findChildren<QScrollBar *>()) {
+        if (bar->isVisible()) dropEffect(bar);
+    }
     // 外层那层幕布先收掉：换页这一层是**嵌套**的，进整页时外层那一发定住的是"换页之前
     // 那一张"。里面这一发一开，外层那张就已经过时了 —— 不收掉的话，外面那一发的剩余时长里
     // 屏幕上一直是上一页的残影（用户报过：首次进设置切标签，先闪一下旧页才进去）。

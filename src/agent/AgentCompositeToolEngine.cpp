@@ -27,10 +27,10 @@ void AgentCompositeToolEngine::setCompletionSink(AgentToolSink sink) {
         engine->setCompletionSink([this, engine](const Agent::ToolCall &call,
                                                  AgentToolResult result) {
             // 异步工具也能在结果里要一次审批（`play.install` 先查在线列表再弹卡就是这一种）。
-            // 这一段与 `invoke()` 里那一趟同义：Auto-safe 授权内替用户点「允许」，范围外交回
-            // UI，并记住这一发是哪个引擎在处理。
+            // 这一段与 `invoke()` 里那一趟同义：计划覆盖或 Auto-safe 授权内替用户点「允许」，
+            // 其余交回 UI，并记住这一发是哪个引擎在处理。
             if (result.status == AgentToolResult::Status::ApprovalRequired) {
-                result = applyAutoSafe(call, result, engine);
+                result = applyAllowance(call, result, engine);
                 if (result.status == AgentToolResult::Status::ApprovalRequired) {
                     const QString approvalId =
                         result.approval.value(QStringLiteral("approvalId")).toString();
@@ -87,28 +87,28 @@ void AgentCompositeToolEngine::observeResult(const Agent::ToolCall &call,
     }
 }
 
-AgentToolResult AgentCompositeToolEngine::applyAutoSafe(const Agent::ToolCall &call,
-                                                        const AgentToolResult &result,
-                                                        AgentToolEngine *engine) {
-    if (m_autoSafe == nullptr || engine == nullptr || !m_autoSafe->enabled()) return result;
+AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &call,
+                                                         const AgentToolResult &result,
+                                                         AgentToolEngine *engine) {
+    if (engine == nullptr) return result;
     const AgentToolSpec spec = AgentToolRegistry::find(call.name);
     const bool approvable = spec.risk == AgentRisk::Write || spec.risk == AgentRisk::Destructive ||
                             spec.risk == AgentRisk::Command;
-    if (!approvable) return result;  // 外发确认（NetworkRead）不归 Auto-safe 管
-    AgentApprovalPolicy::Context context;
-    context.sessionId = m_autoSafeSessionId;
-    context.instanceId = m_autoSafeInstanceId;
-    context.autoSafeEnabled = true;
-    context.autoSafeWorkspaceId = m_autoSafe->workspaceId();
-    context.checkPreconditions = false;
+    // 只读、外发读与外部 MCP 不归计划/Auto-safe 管：它们各自要自己的确认。
+    if (!approvable) return result;
+    const AgentApprovalPolicy::Context context = policyContext(call, false);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
-    const QDateTime now = QDateTime::currentDateTimeUtc();
     if (verdict.action == AgentApprovalPolicy::Action::AskUser) {
         AgentToolResult pending = result;
-        pending.approval.insert(QStringLiteral("autoSafeReason"), verdict.reason);
+        // Auto-safe 的拒绝理由是卡上那句话；计划外逐次确认沿用工具自己的摘要。
+        if (!verdict.reason.isEmpty() && context.autoSafeEnabled) {
+            pending.approval.insert(QStringLiteral("autoSafeReason"), verdict.reason);
+        }
         return pending;
     }
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
+        // Auto-safe 是用户授权的范围：越出了就是「用户/策略拒绝」。计划覆盖与只读各自在那一边判。
+        if (!context.autoSafeEnabled) return result;
         const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
         if (!approvalId.isEmpty()) engine->discardApproval(approvalId);
         AgentToolResult denied;
@@ -118,17 +118,18 @@ AgentToolResult AgentCompositeToolEngine::applyAutoSafe(const Agent::ToolCall &c
                              .arg(verdict.reason);
         denied.error.kind = Agent::ErrorKind::ToolError;
         denied.error.message = denied.summary;
-        // Auto-safe 是用户授权的范围：越出了就是「用户/策略拒绝」，不是工具坏了。
         denied.data = QJsonObject{{QStringLiteral("errorCode"),
                                    QStringLiteral("permission_denied")},
                                   {QStringLiteral("autoSafeDenied"), true},
                                   {QStringLiteral("autoSafeReason"), verdict.reason}};
-        m_autoSafe->record(call, denied, 0, now);
+        m_autoSafe->record(call, denied, 0, QDateTime::currentDateTimeUtc());
         return denied;
     }
     const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
     AgentToolResult resolved = engine->resolveApproval(approvalId, true);
-    m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, now);
+    if (m_autoSafe != nullptr && verdict.autoSafeApplied) {
+        m_autoSafe->record(call, resolved, verdict.autoSafeLaunches, QDateTime::currentDateTimeUtc());
+    }
     observeResult(call, &resolved);
     return resolved;
 }
@@ -161,33 +162,36 @@ QJsonArray AgentCompositeToolEngine::schemas() const {
     return result;
 }
 
+AgentApprovalPolicy::Context AgentCompositeToolEngine::policyContext(const Agent::ToolCall &call,
+                                                                     bool workflowGate) const {
+    AgentApprovalPolicy::Context context;
+    context.sessionId = m_autoSafeSessionId;
+    context.instanceId = m_autoSafeInstanceId;
+    context.skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
+    context.checkWorkflowGate = workflowGate;
+    context.workflowActive = workflowGate && m_workflow != nullptr && m_workflow->active();
+    context.workflowStage =
+        m_workflow != nullptr ? m_workflow->stage() : AgentWorkflowStage::Collect;
+    context.autoSafeEnabled = m_autoSafe != nullptr && m_autoSafe->enabled();
+    context.autoSafeWorkspaceId = context.autoSafeEnabled ? m_autoSafe->workspaceId() : QString();
+    context.checkPreconditions = false;
+    // 计划内：计划已批准，而且这次调用的工具名与**整份参数**就是当前这一步（`$from` 字段已经
+    // 由执行控制器换成真值 —— 换不出来时它不会派发到这里）。
+    context.planCovers =
+        m_workflow != nullptr &&
+        m_workflow->planCovers(AgentToolRegistry::internalName(call.name), call.arguments);
+    return context;
+}
+
 AgentCompositeToolEngine::GateDecision AgentCompositeToolEngine::gate(
-    const QString &internalName) const {
-    // 白名单、只读模式、失败阶段与计划/步序闸都由统一审批入口判断；这里只保留结果映射。
+    const Agent::ToolCall &call) const {
+    // 白名单、只读模式与失败阶段由统一审批入口判断；这里只保留结果映射。
     // 顺手把判闸用的 `context` 交回调用方，`invoke()` 按它定错误码，不再重判一遍。
     GateDecision decision;
-    const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    Agent::ToolCall call;
-    call.name = internalName;
-    AgentApprovalPolicy::Context context;
-    context.skill = skill;
-    context.checkWorkflowGate = true;
-    context.workflowActive = m_workflow != nullptr && m_workflow->active();
-    context.workflowStage = m_workflow != nullptr ? m_workflow->stage() : AgentWorkflowStage::Collect;
-    context.planApproved = m_workflow != nullptr && m_workflow->planApproved();
-    context.inPlanStep = m_workflow != nullptr && m_workflow->stepAllows(internalName);
-    context.autoSafeEnabled = m_autoSafe != nullptr && m_autoSafe->enabled();
-    context.checkPreconditions = false;
-    if (m_workflow != nullptr) {
-        const QList<AgentPlanStep> steps = m_workflow->planSteps();
-        const int index = m_workflow->nextStepIndex();
-        context.nextStepIndex = index;
-        context.planExhausted = index >= steps.size();
-        if (index >= 0 && index < steps.size()) {
-            context.expectedPlanTool = AgentToolRegistry::internalName(steps.at(index).tool);
-        }
-    }
-    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
+    Agent::ToolCall routed = call;
+    routed.name = AgentToolRegistry::internalName(call.name);
+    const AgentApprovalPolicy::Context context = policyContext(routed, true);
+    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(routed, context);
     decision.context = context;
     if (verdict.action == AgentApprovalPolicy::Action::Block &&
         verdict.blockKind == AgentApprovalPolicy::BlockKind::WorkflowGate) {
@@ -238,7 +242,7 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
                                    QStringLiteral("unsupported_operation")}};
         return result;
     }
-    const GateDecision gated = gate(routed.name);
+    const GateDecision gated = gate(routed);
     if (!gated.reason.isEmpty()) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;
@@ -257,7 +261,7 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
     if (raw.status == AgentToolResult::Status::Pending) return raw;  // 结果从 sink 回来
     if (raw.status == AgentToolResult::Status::ApprovalRequired) {
         // Auto-safe 授权的写/启动工具在这里替用户点"允许"；范围外的仍旧交给 UI。
-        const AgentToolResult result = applyAutoSafe(routed, raw, engine);
+        const AgentToolResult result = applyAllowance(routed, raw, engine);
         if (result.status == AgentToolResult::Status::ApprovalRequired) {
             const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
             if (!approvalId.isEmpty()) {
@@ -307,12 +311,6 @@ AgentToolResult AgentCompositeToolEngine::resolveApprovalInternal(const QString 
     AgentToolResult result = sessionScope ? engine->resolveSessionApproval(approvalId)
                                           : engine->resolveApproval(approvalId, approved);
     if (result.status == AgentToolResult::Status::Pending) return result;
-    // 计划批准 = Auto-safe 的授权范围（写哪些文件/键/模组）。
-    if (m_autoSafe != nullptr && m_autoSafe->enabled() && m_workflow != nullptr &&
-        AgentToolRegistry::internalName(call.name) == QStringLiteral("workflow.submitPlan") &&
-        result.status == AgentToolResult::Status::Ok) {
-        m_autoSafe->bindPlan(m_workflow->planSteps());
-    }
     observeResult(call, &result);
     // 审批通过后的只读结果也带证据：照样记账，否则完成闸会漏掉这一条。
     if (m_workflow != nullptr && !call.name.isEmpty() && !call.name.startsWith(QStringLiteral("workflow."))) {

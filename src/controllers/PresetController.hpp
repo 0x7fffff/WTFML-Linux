@@ -114,6 +114,7 @@ public:
         std::function<void(bool)> presetDetailVisible = {};
         /// 实例 ID → 收藏状态与最近启动名次，未启动时名次为 -1。
         std::function<QHash<QString, QPair<bool, int>>()> pickerPriorities = {};
+        QPointer<QPushButton> createButton = {};
         /// Optional thread-safe reader for isolated tests; production reads PresetStore.
         std::function<Presets::CatalogSnapshot(const QString &)> readCatalog = {};
         std::function<Presets::ManifestSnapshot(const QString &, const QString &)> readManifest = {};
@@ -161,9 +162,6 @@ public:
 
     void captureInto(const QString &presetId, const QString &instanceId,
                      const PresetManagePage::CaptureChoice &choice);
-    void captureAsNew(const QString &instanceId, const QString &name,
-                      const QString &categoryKey,
-                      const PresetManagePage::CaptureChoice &choice);
 
     void previewPlan(const QString &presetId, const QString &instanceId);
     void applyPlan(const QString &presetId, const QString &instanceId, bool replaceConfirmed);
@@ -342,6 +340,8 @@ private:
     void buildPage();
     void pushCategories();
     void pushInstances();
+    void captureForEditor(const QString &instanceId, PresetEditorPage *creationEditor,
+                          Presets::CaptureSelection selection, bool captureMods);
     void pushPresetToPage(const QString &id);
     void updatePageBusy();
     void invalidatePreview();
@@ -350,8 +350,11 @@ private:
     void pushCatalog(const Presets::CatalogSnapshot &snapshot, const QString &selectId);
     /// 这一类的预设允许收哪几样（`PresetManagePage::CaptureBit` 那九位）。
     static quint32 captureMaskFor(Presets::PresetCategory category);
-    /// 掩码对应的"为什么这一类不收那几样"（挂到界面上被禁掉那几格的工具提示里）。
-    static QString captureNoteFor(Presets::PresetCategory category);
+    static constexpr quint32 kSupportedEditorCapture =
+        PresetManagePage::CaptureVanillaOptions | PresetManagePage::CaptureVanillaKeys |
+        PresetManagePage::CaptureServers | PresetManagePage::CaptureResourcePacks |
+        PresetManagePage::CaptureShaderPacks | PresetManagePage::CaptureDataPacks;
+    static Presets::CaptureSelection toSelection(const PresetManagePage::CaptureChoice &choice);
     /// 把页面勾的那几样按类别闸一遍；被闸掉的样名收进 @p skipped（可为空）。
     static Presets::CaptureSelection filterCapture(Presets::PresetCategory category,
                                                    const Presets::CaptureSelection &selection,
@@ -375,6 +378,7 @@ private:
     QPointer<PresetManagePage> m_page;
     QPointer<PresetEditorPage> m_editor;
     bool m_editorSaving = false;
+    bool m_captureRunning = false;
     bool m_editorPrompting = false;
     std::function<int(const QString &, const QString &, const QStringList &, int)> m_editorPrompt;
     void saveEditor(bool draft, const std::function<void(bool)> &done = {});

@@ -279,6 +279,7 @@ set(HEADER_FILES
     ui/AgentMessageView.hpp
     ui/AgentComposer.hpp
     ui/AgentPage.hpp
+    ui/AgentPageParts.hpp
     ui/AgentSecretEdit.hpp
     ui/InputSizing.hpp
     ui/AgentSettingsPage.hpp
@@ -841,7 +842,12 @@ set(SOURCE_FILES
     ui/AgentMarkdown.cpp
     ui/AgentMessageView.cpp
     ui/AgentComposer.cpp
+    # 智能体页按职责拆成五个文件：页头 / 对话流 / 会话抽屉 / 构造分段 / 内部小部件。
     ui/AgentPage.cpp
+    ui/AgentPageParts.cpp
+    ui/AgentPageSessions.cpp
+    ui/AgentPageStream.cpp
+    ui/AgentPageBuild.cpp
     ui/AgentSecretEdit.cpp
     ui/AgentSettingsPage.cpp
     ui/AgentProviderCatalog.cpp

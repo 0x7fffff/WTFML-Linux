@@ -4,9 +4,7 @@
  */
 
 #include "PresetController.hpp"
-#include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
-#include "Theme.hpp"
 #include "PresetEditorPage.hpp"
 #include "PresetInstancePicker.hpp"
 #include "download/DownloadCheckpoint.hpp"
@@ -24,6 +22,7 @@
 #include "util/AppPaths.hpp"
 #include "util/ImageDecode.hpp"
 #include "util/ZipUtil.hpp"
+#include "util/WriteDirectoryGuard.hpp"
 #include <QCryptographicHash>
 #include <QCache>
 #include <QDataStream>
@@ -37,7 +36,6 @@
 #include <QJsonArray>
 #include <QLayout>
 #include <QMutex>
-#include <QPushButton>
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -453,29 +451,15 @@ void PresetController::openEditor(const QString &id, bool draft, int section) {
         return m_editorPrompt &&
                m_editorPrompt(tr("放弃修改"), text, {tr("确认"), tr("取消")}, 0) == 0;
     };
-    if (id.isEmpty() && !embedded && m_versions) {
-        auto *capture = new QPushButton(tr("提取为新预设"), editor);
-        capture->setObjectName(QStringLiteral("presetEditorCaptureFromInstance"));
-        capture->setAutoDefault(false);
-        capture->setEnabled(!instanceItems().isEmpty());
-        capture->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        Theme::markButton(capture, Theme::ButtonKind::Neutral);
-        editor->setOverviewExtra(capture);
-        connect(capture, &QPushButton::clicked, this, [this, editor] {
-            const auto instances = editorPickerInstances({});
-            if (instances.isEmpty()) return;
-            QStringList names;
-            for (const auto &instance : instances) names.append(instance.name);
-            InlineMessageBox picker(MessageKind::Question, tr("提取为新预设"), {},
-                                    {tr("确认"), tr("取消")}, 0, -1, editor);
-            picker.setList(names, 0);
-            if (auto *overlay = OverlayHost::forWidget(editor)) overlay->execPrompt(&picker);
-            else picker.exec();
-            const int row = picker.listRow();
-            if (picker.clickedIndex() == 0 && row >= 0 && row < instances.size()) {
-                captureForEditor(instances.at(row).id);
-            }
-        });
+    if (id.isEmpty() && !embedded) {
+        auto *panel = new PresetCapturePanel(true, editor);
+        panel->setAvailability(kSupportedEditorCapture | PresetManagePage::CaptureMods);
+        panel->setInstances(instanceItems());
+        editor->addCapturePage(panel);
+        connect(panel, &PresetCapturePanel::captureRequested, this,
+                [this, editor](const QString &instanceId, const PresetManagePage::CaptureChoice &choice) {
+                    captureForEditor(instanceId, editor, toSelection(choice), choice.mods);
+                });
     }
     m_editor = editor;
     if (embedded) {
@@ -521,7 +505,7 @@ void PresetController::closeEditor() {
     editor->accept();
 }
 void PresetController::saveEditor(bool draft, const std::function<void(bool)> &done) {
-    if (!m_editor || m_editorSaving) {
+    if (!m_editor || m_editorSaving || m_captureRunning) {
         if (done)
             done(false);
         return;
@@ -541,10 +525,7 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
                 if (editor) {
                     editor->setEnabled(true);
                     if (result.ok) {
-                        if (auto *capture = editor->findChild<QPushButton *>(QStringLiteral("presetEditorCaptureFromInstance"))) {
-                            editor->setOverviewExtra(nullptr);
-                            capture->deleteLater();
-                        }
+                        if (!draft) editor->removeCapturePage();
                         editor->markSaved(result.document);
                         editor->showProblem(draft ? tr("草稿已保存") : tr("预设已保存"));
                         m_currentId = draft ? QStringLiteral("draft:")+result.manifest.id : result.manifest.id;
@@ -562,7 +543,7 @@ void PresetController::saveEditor(bool draft, const std::function<void(bool)> &d
 bool PresetController::leaveEditor() {
     if (!m_editor)
         return true;
-    if (m_editorSaving || m_editorPrompting)
+    if (m_editorSaving || m_editorPrompting || m_captureRunning)
         return false;
     if (!m_editor->isDirty()) {
         closeEditor();
@@ -608,10 +589,25 @@ struct EditorCapture {
     QList<CapturedMod> mods;
     /// 来源问询自己出的问题（没连上、接口回的东西读不懂）。只作提示，不影响"认出来几个"。
     QStringList lookupProblems;
+    Presets::EditorSaveResult saved;
+    int unresolved = 0;
 };
 } // namespace
 void PresetController::captureForEditor(const QString &instanceId) {
-    if (instanceId.isEmpty())
+    Presets::CaptureSelection selection;
+    selection.config = false;
+    selection.defaultConfigs = false;
+    selection.malilib = false;
+    selection.resourcePacks = true;
+    selection.shaderPacks = true;
+    selection.dataPacks = true;
+    captureForEditor(instanceId, nullptr, selection, true);
+}
+
+void PresetController::captureForEditor(const QString &instanceId, PresetEditorPage *creationEditor,
+                                        Presets::CaptureSelection selection, bool captureMods) {
+    if (instanceId.isEmpty() || m_captureRunning || m_editorSaving ||
+        (creationEditor && m_editor != creationEditor))
         return;
     if ((m_host.isRunning && m_host.isRunning(instanceId)) ||
         (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId))) {
@@ -621,19 +617,16 @@ void PresetController::captureForEditor(const QString &instanceId) {
             m_page->showStatus(tr("请先停止实例及其文件操作。"));
         return;
     }
-    if (!leaveEditor()) return;
-    const auto id = Presets::newPresetId();
-    const auto root = presetsRoot() + "/drafts";
+    if (!creationEditor && !leaveEditor()) return;
+    const QPointer<PresetEditorPage> editor(creationEditor);
+    const auto previous = editor ? editor->document(false) : QJsonObject{};
+    const auto id = editor ? previous.value("id").toString() : Presets::newPresetId();
+    const auto root = presetsRoot();
     Presets::CaptureRequest request;
     request.instanceId = instanceId;
     request.instanceRoot = instanceRoot(instanceId);
-    request.presetFilesRoot = Presets::filesDir(root, id);
-    request.selection.config = false;
-    request.selection.defaultConfigs = false;
-    request.selection.malilib = false;
-    request.selection.resourcePacks = true;
-    request.selection.shaderPacks = true;
-    request.selection.dataPacks = true;
+    request.presetFilesRoot = Presets::filesDir(root + QStringLiteral("/drafts"), id);
+    request.selection = selection;
     // 两个来源的设置在这儿就抄成值：工人里现建一台 `VersionManager`，不去碰控制器、
     // 页面和它们手上那些对象（和导出那条路同一个理由，见 ModpackExportController）。
     // NOTE: 两句"问询失败"的话也在主线程翻好带进去 —— 工人里调不到页面的 `tr()`
@@ -645,64 +638,52 @@ void PresetController::captureForEditor(const QString &instanceId) {
     const QString modrinthFailedText = tr("查询 Modrinth 失败：%1");
     const QString curseForgeFailedText = tr("查询 CurseForge 失败：%1");
     auto *watcher = new QFutureWatcher<EditorCapture>(this);
+    m_captureRunning = true;
+    updatePageBusy();
+    const auto status = captureMods ? tr("正在提取实例内容并识别模组来源…") : tr("正在提取实例内容…");
+    if (editor) {
+        editor->setEnabled(false);
+        editor->showProblem(status);
+    }
     if (m_page) {
-        m_page->setBusy(true);
-        m_page->showStatus(tr("正在提取实例内容并识别模组来源…"));
+        m_page->showStatus(status);
     }
     connect(
         watcher, &QFutureWatcher<EditorCapture>::finished, this,
-        [this, watcher, id, root, instanceId] {
+        [this, watcher, editor, inCreation = creationEditor != nullptr, id, root] {
             auto capture = watcher->result();
             watcher->deleteLater();
-            if (m_page)
-                m_page->setBusy(false);
-            if (!capture.report.ok && capture.mods.isEmpty()) {
-                if (m_page)
-                    m_page->showStatus(capture.report.problems.join('\n'));
+            m_captureRunning = false;
+            updatePageBusy();
+            if (editor) editor->setEnabled(true);
+            if (root != presetsRoot() || (inCreation && (!editor || m_editor != editor))) return;
+            if (!capture.saved.ok) {
+                if (editor) editor->showSaveError(capture.saved.problem, false);
+                else if (m_page) m_page->showError(capture.saved.problem);
                 return;
             }
-            Presets::PresetManifest draft;
-            draft.id = id;
-            draft.name = displayName(instanceId);
-            draft.sections = capture.report.sections;
-            draft.sourceInstanceId = instanceId;
-            draft.createdAt = QDateTime::currentDateTime();
-            draft.updatedAt = draft.createdAt;
-            auto document = Presets::editorDocument(draft);
-            QJsonArray refs;
-            int unresolved = 0;
-            for (const CapturedMod &mod : capture.mods) {
-                if (mod.projectId.isEmpty())
-                    ++unresolved;
-                refs.append(QJsonObject{
-                    {"platform", mod.platform},
-                    {"projectId", mod.projectId},
-                    {"name", mod.name},
-                    {"required", true}});
+            if (m_page) m_page->showStatus({});
+            if (editor) {
+                editor->markSaved(capture.saved.document);
+                m_currentId = QStringLiteral("draft:") + id;
+            } else {
+                openEditor(id, true);
             }
-            document["modReferences"] = refs;
-            draft.editorState = document;
-            if (!Presets::saveManifest(root, draft)) {
-                if (m_page)
-                    m_page->showStatus(tr("无法保存提取的草稿。"));
-                return;
-            }
-            openEditor(id, true);
             if (m_editor) {
                 QStringList notes = capture.report.problems;
-                if (unresolved)
+                if (capture.unresolved)
                     notes.prepend(
                         tr("Modrinth 和 CurseForge 均未识别 %1 个模组。可在模组页筛选来源未知的项目，补充或移除这些项目，也可在概览中停用模组部分。")
-                            .arg(unresolved));
+                            .arg(capture.unresolved));
                 notes.append(capture.lookupProblems);
-                m_editor->showProblem(notes.join('\n'));
+                m_editor->showProblem(notes.isEmpty() ? tr("草稿已保存") : notes.join('\n'));
             }
         });
-    watcher->setFuture(QtConcurrent::run(
-        [request, modrinthBase, curseForgeKey, curseForgeBase, modrinthFailedText,
-         curseForgeFailedText] {
+    const auto readInstance = [captureMods, modrinthBase, curseForgeKey, curseForgeBase, modrinthFailedText,
+         curseForgeFailedText](const Presets::CaptureRequest &request) {
             EditorCapture result;
             result.report = Presets::captureFromInstance(request);
+            if (!captureMods) return result;
 
             // ---- 一个 jar 一条：sha1 和 CurseForge 指纹（`hashFile` 两趟读一次算齐） ----
             //
@@ -784,5 +765,91 @@ void PresetController::captureForEditor(const QString &instanceId) {
                 result.mods.append({resolved.at(i).platform, resolved.at(i).projectId,
                                     mods.at(i).name});
             return result;
-        }));
+        };
+    watcher->setFuture(QtConcurrent::run([readInstance, previous, root, id, request,
+                                        instanceName = displayName(instanceId)] {
+        EditorCapture result;
+        const auto draftRoot = root + QStringLiteral("/drafts");
+        if (!DownloadCheckpoint::safePath(draftRoot) ||
+            !WriteDirectoryGuard::acquire(root, &result.saved.problem) ||
+            !QDir().mkpath(draftRoot)) {
+            if (result.saved.problem.isEmpty()) result.saved.problem = tr("无法保存提取的草稿。");
+            return result;
+        }
+        QTemporaryDir staging(QDir(draftRoot).filePath(QStringLiteral(".WTFML-preset-capture-XXXXXX")));
+        if (!staging.isValid()) {
+            result.saved.problem = tr("提取失败：%1").arg(staging.errorString());
+            return result;
+        }
+        auto stagedRequest = request;
+        stagedRequest.presetFilesRoot = staging.path();
+        result = readInstance(stagedRequest);
+        if (result.report.sections.isEmpty() && result.mods.isEmpty()) {
+            result.saved.problem = result.report.problem.isEmpty()
+                ? tr("未收到任何内容。") : result.report.problem;
+            return result;
+        }
+
+        auto document = previous;
+        document["id"] = id;
+        // 提取的草稿以勾选内容为准，编辑器显示的默认值仍可手动修改。
+        document["includeGameSettingDefaults"] = false;
+        if (Presets::cleanDisplayName(document.value("name").toString()).isEmpty())
+            document["name"] = instanceName;
+        if (document.value("_filesRoot").toString().isEmpty())
+            document["_filesRoot"] = request.presetFilesRoot;
+        QList<Presets::PresetSection> sections;
+        const auto priorSections = document.value("sections").toArray();
+        for (const auto &section : priorSections) sections.append(Presets::sectionFromJson(section.toObject()));
+        const auto hasGameSettings = [](const Presets::PresetSection &section) {
+            return Presets::editorSectionPart(section) == QLatin1String("gameSettings");
+        };
+        if (std::none_of(sections.cbegin(), sections.cend(), hasGameSettings) &&
+            std::any_of(result.report.sections.cbegin(), result.report.sections.cend(), hasGameSettings)) {
+            auto enabled = document.value("enabledParts").toObject();
+            enabled["gameSettings"] = true;
+            document["enabledParts"] = enabled;
+        }
+        for (auto &section : result.report.sections) {
+            QJsonArray items;
+            for (const auto &value : section.items) {
+                auto item = value.toObject();
+                const auto path = item.value("path").toString();
+                if (!path.isEmpty()) item["_source"] = staging.filePath(path);
+                items.append(item);
+            }
+            section.items = items;
+        }
+        QJsonArray updatedSections;
+        for (const auto &section : Presets::mergeCapturedSections(sections, result.report.sections))
+            updatedSections.append(Presets::sectionToJson(section));
+        document["sections"] = updatedSections;
+
+        auto refs = document.value("modReferences").toArray();
+        QSet<QString> existing;
+        QSet<QString> unknown;
+        for (const auto &ref : std::as_const(refs)) {
+            const auto mod = Presets::modReferenceFromJson(ref.toObject());
+            const auto key = mod.key();
+            if (key.isEmpty()) unknown.insert(mod.name);
+            else existing.insert(key);
+        }
+        for (const auto &mod : result.mods) {
+            if (mod.projectId.isEmpty()) {
+                if (unknown.contains(mod.name)) continue;
+                unknown.insert(mod.name);
+                ++result.unresolved;
+            } else {
+                const auto key = mod.platform + QLatin1Char(':') + mod.projectId;
+                if (existing.contains(key)) continue;
+                existing.insert(key);
+            }
+            refs.append(QJsonObject{
+                {"platform", mod.platform}, {"projectId", mod.projectId},
+                {"name", mod.name}, {"required", true}});
+        }
+        document["modReferences"] = refs;
+        result.saved = Presets::saveEditorDocument(root, document, true, request.instanceId);
+        return result;
+    }));
 }

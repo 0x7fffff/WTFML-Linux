@@ -167,6 +167,14 @@ private:
     void beginTitleRename();
     void beginListRename(QListWidgetItem *item);
     void placeSessionDrawer();
+    // 构造分段（AgentPageBuild.cpp）：构造函数只按顺序调用这六个，其余文件按职责分到
+    // AgentPageParts.cpp（内部小部件）、AgentPageStream.cpp、AgentPageSessions.cpp。
+    void buildHeader(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildStream(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildChipBar(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildComposer(QWidget *chat, QVBoxLayout *chatLayout);
+    void buildDrawer();
+    void wire();
 
     QWidget *m_sidebar = nullptr;
     QWidget *m_header = nullptr;

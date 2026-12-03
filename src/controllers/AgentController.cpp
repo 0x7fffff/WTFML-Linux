@@ -133,6 +133,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->setWorkflow(&m_workflow);
     // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
+    // 事务工具读同一份授权：开关状态只有一个来源，验证失败自动回滚也看它。
+    m_repairTools->setAutoSafe(&m_autoSafe);
     // #209 B2-3：Auto-safe 的事务与工作区不再自己留副本，每次工具调用前从本处置的任务状态现查。
     m_compositeEngine->setTransactionSource([this]() { return incidentTransaction(); });
     syncAutoSafeContext();
@@ -410,32 +412,30 @@ void AgentController::wirePage() {
                              AgentSessionLog::protectSensitiveText(
                                  result.summary.left(300), encrypted)));
                 if (tool == QStringLiteral("repair.begin") &&
-                    result.status == AgentToolResult::Status::Ok && m_autoSafeUserOn) {
+                    result.status == AgentToolResult::Status::Ok && m_autoSafe.enabled()) {
                     if (m_page != nullptr) {
                         m_page->showNotice(
-                            QCoreApplication::translate("AgentController",
-                                                        "Auto-safe 已绑定事务 %1：写入与启动都不再逐步确认。")  // i18n-ignore
+                            QCoreApplication::translate(
+                                "AgentController",
+                                "Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。")
                                 .arg(result.data.value(QStringLiteral("transactionId")).toString()));
                     }
                     refreshAutoSafeUi();
                 }
                 if (tool == QStringLiteral("repair.finish")) {
+                    // 事务收尾不关 Auto-safe（开关是「这次对话」的）：只把事务绑定清掉，
+                    // 等下一个 `repair.begin` 再绑。审计在复合层按这笔事务写好并挂在结果上。
                     const QJsonObject audit =
                         result.data.value(QStringLiteral("autoSafeAudit")).toObject();
-                    if (m_autoSafeUserOn || !audit.isEmpty()) {
-                        m_autoSafeUserOn = false;
-                        m_repairTools->setAutoSafe(false);
-                        if (m_page != nullptr) {
-                            m_page->setAutoSafeEnabled(false);
+                    if (m_autoSafe.enabled() || !audit.isEmpty()) {
+                        m_autoSafe.bindTransaction(QString(), QString());
+                        if (m_page != nullptr && audit.contains(QStringLiteral("path"))) {
                             m_page->showNotice(
-                                audit.contains(QStringLiteral("path"))
-                                    ? QCoreApplication::translate(
-                                          "AgentController",
-                                          "事务结束：Auto-safe 审计已写入 %1（%2 次启动）。")  // i18n-ignore
-                                          .arg(audit.value(QStringLiteral("path")).toString())
-                                          .arg(audit.value(QStringLiteral("launches")).toInt())
-                                    : QCoreApplication::translate(
-                                          "AgentController", "事务已结束，Auto-safe 关闭。"));  // i18n-ignore
+                                QCoreApplication::translate(
+                                    "AgentController",
+                                    "事务结束，Auto-safe 仍然开着：审计已写入 %1（%2 次启动）。")
+                                    .arg(audit.value(QStringLiteral("path")).toString())
+                                    .arg(audit.value(QStringLiteral("launches")).toInt()));
                         }
                         refreshAutoSafeUi();
                     }

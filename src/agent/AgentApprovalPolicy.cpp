@@ -18,11 +18,6 @@ bool isWriteRisk(AgentRisk risk) {
            risk == AgentRisk::Command || risk == AgentRisk::ExternalMcp;
 }
 
-bool isAutoSafeRisk(AgentRisk risk) {
-    return risk == AgentRisk::Write || risk == AgentRisk::Destructive ||
-           risk == AgentRisk::Command;
-}
-
 QString argumentText(const Agent::ToolCall &call, const char *key) {
     return call.arguments.value(QLatin1String(key)).toString().trimmed();
 }
@@ -147,6 +142,33 @@ bool allowsSessionApproval(const QString &toolName) {
     return allowsSessionApproval(toolName, QString());
 }
 
+bool alwaysConfirm(const Agent::ToolCall &call) {
+    const QString name = AgentToolRegistry::internalName(call.name);
+    const AgentToolSpec spec = AgentToolRegistry::find(name);
+    // 外部 MCP：工具由第三方服务器声明，计划批准也不覆盖。注册表里查不到的工具不算这一类
+    // （`AgentToolSpec` 的默认风险就是 `ExternalMcp`），按名字前缀认。
+    const bool unregistered = spec.name.isEmpty();
+    if (name.startsWith(QStringLiteral("mcp__")) ||
+        (!unregistered && spec.risk == AgentRisk::ExternalMcp)) {
+        return true;
+    }
+    // D9 诊断命令：默认关，开了也逐次确认。
+    if (name == QStringLiteral("command.diagnose")) return true;
+    // D13 新建实例：每次一张卡。
+    if (name == QStringLiteral("play.install")) return true;
+    // 决定 2 的逐次清单。
+    if (name == QStringLiteral("settings.set")) {
+        const QString key = argumentText(call, "key");
+        return key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm");
+    }
+    if (name == QStringLiteral("fs.write")) return isWorldPath(argumentText(call, "path"));
+    if (name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore")) {
+        return true;
+    }
+    return name == QStringLiteral("loader.install") || name == QStringLiteral("loader.attach") ||
+           name == QStringLiteral("loader.rollback");
+}
+
 Verdict decide(const Agent::ToolCall &call, const Context &context) {
     Verdict verdict;
     const QString name = AgentToolRegistry::internalName(call.name);
@@ -190,7 +212,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return verdict;
     };
 
-    // 1. 技能白名单、只读模式、失败阶段与计划/步序闸。顺序与复合层原实现一致。
+    // 1. 技能白名单、只读模式与失败阶段。计划不再在闸上拦：计划不覆盖的写操作落到后面的
+    //    逐次确认（决定 2），见第 5b、5c 段。
     if (context.checkWorkflowGate) {
         if (!context.skill.allows(name)) {
             return block(BlockKind::WorkflowGate,
@@ -209,23 +232,6 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                     name != QStringLiteral("workflow.finish") && isWriteRisk(risk)) {
                     return block(BlockKind::WorkflowGate,
                                  QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。"));
-                }
-                if (context.skill.requiresPlan && isWriteRisk(risk)) {
-                    if (context.autoSafeEnabled) {
-                        // Auto-safe 开着 = 全自动：计划审批与按步执行这两道闸不再拦。
-                    } else if (!context.planApproved) {
-                        return block(BlockKind::WorkflowGate,
-                                     QCoreApplication::translate("AgentCompositeToolEngine", "修复计划尚未批准。请先用 workflow.submitPlan 提交计划。"));
-                    } else if (!context.inPlanStep) {
-                        if (context.planExhausted) {
-                            return block(BlockKind::WorkflowGate,
-                                         QCoreApplication::translate("AgentCompositeToolEngine", "计划中的步骤已全部执行，不能继续写入。请先验证并提交报告。"));
-                        }
-                        return block(BlockKind::WorkflowGate,
-                                     QCoreApplication::translate("AgentCompositeToolEngine", "计划须按顺序执行：当前第 %1 步为 %2，不是 %3。")
-                                         .arg(context.nextStepIndex + 1)
-                                         .arg(context.expectedPlanTool, name));
-                    }
                 }
             }
         }
@@ -285,72 +291,57 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return allow();
     }
 
-    // 5. play 模式只有安装要卡；启动已有实例与平台查询都自动。
-    if (name.startsWith(QStringLiteral("play.")) && name != QStringLiteral("play.install")) {
+    // 5. play 模式只有安装要卡；启动已有实例与平台查询都自动。限定在 play 技能下：
+    //    主入口就算下发了 `play.*`，也不能凭工具名自动放行（Q11）。
+    if (context.skill.id == QStringLiteral("play") &&
+        name.startsWith(QStringLiteral("play.")) && name != QStringLiteral("play.install")) {
         return allow();
     }
 
-    // 6. Auto-safe 只担保写/启动类工具；NetworkRead 与外部 MCP 仍走各自的审批。
-    if (context.autoSafeEnabled && isAutoSafeRisk(risk)) {
-        if (name == QStringLiteral("settings.set")) {
-            const QString key = argumentText(call, "key");
-            if (key == QStringLiteral("java.path") || key == QStringLiteral("args.extraJvm")) {
-                return block(BlockKind::AutoSafeDeny,
-                             QCoreApplication::translate("AgentAutoSafe", "这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1").arg(key));
-            }
-            verdict.autoSafeApplied = true;
-            return allow();
-        }
-        if (name == QStringLiteral("fs.write")) {
-            const QString path = argumentText(call, "path");
-            if (isWorldPath(path)) return block(BlockKind::AutoSafeDeny, QCoreApplication::translate("AgentAutoSafe", "世界/存档不在事务授权范围"));
-            if (path.contains(QStringLiteral(".."))) {
-                return block(BlockKind::AutoSafeDeny, QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"));
-            }
-            if (context.autoSafeWorkspaceId.isEmpty()) {
-                return block(BlockKind::AutoSafeDeny,
-                             QCoreApplication::translate("AgentAutoSafe", "Auto-safe 下的写入必须先 repair.begin 打开事务工作区"));
-            }
-            if (workspaceId != context.autoSafeWorkspaceId) {
-                return block(BlockKind::AutoSafeDeny, QCoreApplication::translate("AgentAutoSafe", "写入必须落在本事务的工作区里"));
-            }
-            verdict.autoSafeApplied = true;
-            return allow();
-        }
-        if (name == QStringLiteral("mods.setEnabled") || name == QStringLiteral("mods.installFix")) {
-            if (context.autoSafeWorkspaceId.isEmpty()) {
-                return block(BlockKind::AutoSafeDeny,
-                             QCoreApplication::translate("AgentAutoSafe", "Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区"));
-            }
-            if (workspaceId != context.autoSafeWorkspaceId) {
-                return block(BlockKind::AutoSafeDeny, QCoreApplication::translate("AgentAutoSafe", "模组改动必须落在本事务的工作区里"));
-            }
-            verdict.autoSafeApplied = true;
-            return allow();
-        }
-        if (name == QStringLiteral("backup.create")) {
-            verdict.autoSafeApplied = true;
-            return allow();
-        }
-        if (name == QStringLiteral("backup.restore") || name == QStringLiteral("instance.repairCore") ||
-            name.startsWith(QStringLiteral("loader."))) {
+    // 5b. 始终逐次确认（决定 2）：计划和 Auto-safe 都覆盖不了。
+    if (alwaysConfirm(call)) {
+        return ask(QCoreApplication::translate(
+            "AgentApprovalPolicy", "这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。"));
+    }
+
+    // 5c. 计划内：计划已批准，而且这次调用的工具名与整份参数就是这一步 → 计划批准覆盖它。
+    //     只看写类：只读与外发确认走各自的规则，不受计划影响。
+    if (context.planCovers && isWriteRisk(risk)) {
+        verdict.planApplied = true;
+        return allow();
+    }
+
+    // 6. Auto-safe：只担保「同一事务工作区里的改动」与「不碰原实例的事务操作」这两类。
+    //    逐次清单在第 5b 段已经变成逐次确认，这里不再判；提交（`repair.finish commit`）不在
+    //    其中 —— 没有计划覆盖时它落到第 7 段，弹一张卡，卡上是最终差异。
+    if (context.autoSafeEnabled) {
+        // `fs.write` 的路径里带 `..` 越出工作区，换参数也绕不过去（§2.1 的硬阻断）。
+        if (name == QStringLiteral("fs.write") &&
+            argumentText(call, "path").contains(QStringLiteral(".."))) {
             return block(BlockKind::AutoSafeDeny,
-                         QCoreApplication::translate("AgentAutoSafe", "这个操作不在 Auto-safe 范围（会动原实例或共享库）"));
+                         QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"));
         }
-        if (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("repair.verify") ||
-            name == QStringLiteral("mods.bisect")) {
+        // 工作区写入：必须落在本事务的工作区里，换个工作区就回到逐次确认（不再硬拒）。
+        const bool sameWorkspace =
+            !context.autoSafeWorkspaceId.isEmpty() && workspaceId == context.autoSafeWorkspaceId;
+        if (sameWorkspace &&
+            (isWorkspaceBoundTool(name) || name == QStringLiteral("settings.set"))) {
+            verdict.autoSafeApplied = true;
+            return allow();
+        }
+        // 工作区内的启动验证：计进启动次数；目标是原实例的不归 Auto-safe 管。
+        if (sameWorkspace &&
+            (name == QStringLiteral("instance.testLaunch") || name == QStringLiteral("mods.bisect"))) {
             verdict.autoSafeApplied = true;
             verdict.autoSafeLaunches = launchCountOf(call);
             return allow();
         }
-        if (name.startsWith(QStringLiteral("repair."))) {
+        // 不碰原实例的两步：开隔离副本、建备份。
+        if (name == QStringLiteral("repair.begin") || name == QStringLiteral("backup.create")) {
             verdict.autoSafeApplied = true;
             return allow();
         }
-        return ask(QCoreApplication::translate("AgentAutoSafe", "工具 %1 不在 Auto-safe 的授权类型里").arg(name));
     }
-
-    if (name == QStringLiteral("play.install")) return ask();
 
     // 7. 其余工具前置条件与现行特例。
     if (name == QStringLiteral("workflow.submitPlan") && !context.planSubmissionAllowed) {

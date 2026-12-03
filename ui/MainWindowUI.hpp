@@ -1270,8 +1270,8 @@ public:
     static QString serverNoMatchText() {
         return QCoreApplication::translate("MainWindowUI", "没有符合筛选条件的服务端");
     }
-    /// 「新建服务端…」那一颗（正文面底部）。**是造一个新东西出来**，不是改已有的 ——
-    /// 所以它是这一页的主操作，摆在列表下面、整栏宽。
+    /// 管理页模式栏右侧的创建入口。
+    static QString newClientButtonName() { return QStringLiteral("newClientButton"); }
     static QString newServerButtonName() { return QStringLiteral("newServerButton"); }
     static QString newServerText() { return QCoreApplication::translate("MainWindowUI", "新建服务端…"); }
 
@@ -3537,8 +3537,10 @@ public:
     }
     /// 「还没有服务端」那句（平时收着）。
     QLabel *getServerEmptyLabel() const { return serverEmptyLabel; }
-    /// 「新建服务端…」那一颗。
+    /// 当前模式的创建入口由控制器接线。
+    QPushButton *getNewClientButton() const { return newClientButton; }
     QPushButton *getNewServerButton() const { return newServerButton; }
+    QPushButton *getNewPresetButton() const { return newPresetButton; }
     // 实例页右栏那三个按钮，作用于「实例列表」里当前选中的那一个实例。
     // / 「分组设置…」那一颗 —— 傍晚起它在「实例列表」那个框**外面**的右上角
     // / （这一页右栏那一排三颗只剩它一颗，见上面那段 NOTE）。
@@ -4043,7 +4045,9 @@ private:
     QLineEdit *serverSearchEdit = nullptr;
     QList<QPushButton *> serverFilterButtons;
     QLabel *serverEmptyLabel = nullptr;
+    QPushButton *newClientButton = nullptr;
     QPushButton *newServerButton = nullptr;
+    QPushButton *newPresetButton = nullptr;
     QComboBox *installedVersionCombo = nullptr;
     /// 下载页左栏那份「下载分类」（见头文件上面那段）与右栏那份 QStackedWidget。
     /// 五页**全是真**的：第 0 页「游戏」是版本树 + 安装页，其余四页
