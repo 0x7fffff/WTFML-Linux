@@ -12,6 +12,7 @@
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -57,6 +58,39 @@ void splitCitedEvidence(const QJsonArray &requested, const QStringList &known,
             if (!unknown->contains(id)) unknown->append(id);
         }
     }
+}
+
+QString sha256OfJson(const QJsonDocument &document) {
+    return QString::fromLatin1(
+        QCryptographicHash::hash(document.toJson(QJsonDocument::Compact), QCryptographicHash::Sha256)
+            .toHex());
+}
+
+/// 工作流里那份计划 → 落盘快照。只留哈希：`fs.write` 的参数里带文件内容原文。
+AgentRepairState::PlanRecord planRecordOf(const AgentWorkflow &workflow) {
+    AgentRepairState::PlanRecord record;
+    QJsonArray canonical;
+    for (const AgentPlanStep &step : workflow.planSteps()) {
+        const QJsonObject arguments{{QStringLiteral("arguments"), step.arguments},
+                                    {QStringLiteral("deferredArguments"), step.deferredArguments}};
+        AgentRepairState::PlanStepRecord stepRecord;
+        stepRecord.tool = step.tool;
+        stepRecord.verify = step.verify;
+        stepRecord.argumentsSha256 = sha256OfJson(QJsonDocument(arguments));
+        record.steps.append(stepRecord);
+        canonical.append(QJsonObject{{QStringLiteral("tool"), step.tool},
+                                     {QStringLiteral("arguments"), step.arguments},
+                                     {QStringLiteral("deferredArguments"), step.deferredArguments},
+                                     {QStringLiteral("verify"), step.verify}});
+    }
+    record.sha256 = sha256OfJson(QJsonDocument(canonical));
+    record.goal = workflow.planGoal();
+    record.approved = workflow.planApproved();
+    record.executedSteps = workflow.nextStepIndex();
+    // 失败步数：工作流没有读出口，按阶段推（失败即停，最多记一步）。
+    record.failedSteps = workflow.stageName() == QStringLiteral("failed") ? 1 : 0;
+    record.workflowStage = workflow.stageName();
+    return record;
 }
 
 }  // namespace
@@ -540,6 +574,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             m_approvalCalls.insert(approvalId, routed);
             m_approvalPlanIndex.insert(approvalId, planIndex);
         }
+        // 计划已提交、卡在等批准：先把快照记下来（计划卡回来之前这份就是待批的那份）。
+        if (internal == QStringLiteral("workflow.submitPlan")) syncPlanRecord();
     }
     onResult(routed, result, planIndex);
     return result;
@@ -644,6 +680,33 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     setStage(phaseName());
     // 流水在最后记：审批与异步两个出口也要留下这一条。
     recordOperation(routed, result);
+    // 计划快照同理放在最后：提交、批准、拒绝、执行一步都经过这里。
+    syncPlanRecord();
+}
+
+void AgentExecutionController::syncPlanRecord() {
+    if (m_workflow == nullptr) return;
+    const AgentRepairState::PlanRecord before = m_repairState.plan;
+    AgentRepairState::PlanRecord after;
+    if (m_workflow->planSteps().isEmpty()) {
+        // 计划被拒或工作流被重置：本进程里写过的那一份跟着清。从盘上读回的那份只是记录，
+        // 工作流里本来就没有计划，不能因为一次工具调用就把它抹掉。
+        if (!m_planSynced) return;
+        m_planSynced = false;
+    } else {
+        after = planRecordOf(*m_workflow);
+        // 批准时间跟着同一份计划走：计划换了（哈希变了）就重新记。
+        if (after.approved && !before.sha256.isEmpty() && before.sha256 == after.sha256) {
+            after.approvedAt = before.approvedAt;
+        }
+        if (after.approved && after.approvedAt.isEmpty()) {
+            after.approvedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        }
+        m_planSynced = true;
+    }
+    if (before.toJson() == after.toJson()) return;
+    m_repairState.plan = after;
+    if (onRepairStateChanged) onRepairStateChanged(m_repairState);
 }
 
 AgentToolResult AgentExecutionController::resolveApproval(const QString &approvalId,

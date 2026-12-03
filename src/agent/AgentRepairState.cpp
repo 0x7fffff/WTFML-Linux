@@ -272,8 +272,16 @@ bool Store::load(const QString &sessionId, State *state, QString *problem, LoadR
         // 读的时候不回写，也不在这里补一份空档。
         const QString corruptPath = corruptPathFor(sessionId);
         QFile::remove(corruptPath);
-        QFile::rename(path, corruptPath);
-        if (problem != nullptr) {
+        if (!QFile::rename(path, corruptPath)) {
+            // 改名失败（隔离位置是个非空目录之类）：原档一个字节都不动，本次运行内也不覆盖它，
+            // 免得下一次保存把唯一一份现场冲掉。
+            m_readOnly.insert(sessionId);
+            if (problem != nullptr) {
+                *problem = QCoreApplication::translate(
+                               "AgentRepairState", "状态文件损坏且无法隔离，本次运行内不覆盖：%1")
+                               .arg(path);
+            }
+        } else if (problem != nullptr) {
             *problem = QCoreApplication::translate("AgentRepairState", "状态文件损坏，已隔离：%1")
                            .arg(corruptPath);
         }
@@ -308,6 +316,17 @@ bool Store::save(const QString &sessionId, const State &state, QString *problem)
             *problem = QCoreApplication::translate("AgentRepairState", "会话 id 不合法。");
         }
         return false;
+    }
+    if (!m_readOnly.contains(sessionId) && QFileInfo::exists(path)) {
+        // 没读过就写：盘上那份可能是更新的版本写的，先看版本号再决定要不要覆盖。
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+            if (document.isObject() &&
+                document.object().value(QStringLiteral("schema")).toInt(kSchema) > kSchema) {
+                m_readOnly.insert(sessionId);
+            }
+        }
     }
     if (m_readOnly.contains(sessionId)) {
         if (problem != nullptr) {

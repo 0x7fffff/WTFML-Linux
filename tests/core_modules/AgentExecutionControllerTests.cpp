@@ -18,6 +18,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 
@@ -1251,6 +1252,146 @@ void runAgentExecutionControllerTests() {
                       QStringLiteral("LOADER_VERSION_TOO_OLD"),
               "执行控制器：reportBlocked 支持 wireName 并核对证据分流 cited/unknown",
               ok.summary);
+    }
+
+    // ---------------------------------------------------------------- #209 B2-2：计划快照落进任务状态
+    {
+        FakeInnerEngine inner;
+        inner.tools.removeAll(QStringLiteral("workflow.submitPlan"));
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentWorkflowEngine wfEngine(&workflow);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&wfEngine);
+        composite.addEngine(&inner);
+        composite.setWorkflow(&workflow);
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.beginIncident();
+        int saves = 0;
+        controller.onRepairStateChanged = [&saves](const AgentRepairState::State &) { ++saves; };
+
+        // 写步的参数里带一段原文：落盘只许出现哈希，不许出现它。
+        const QString secret = QStringLiteral("SECRET-CONTENT-9f3a");
+        const QJsonObject writeStep{
+            {QStringLiteral("tool"), QStringLiteral("fs.write")},
+            {QStringLiteral("arguments"),
+             QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                         {QStringLiteral("content"), secret},
+                         {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}},
+            {QStringLiteral("reason"), QStringLiteral("改配置")}};
+        const QJsonObject verifyStep{
+            {QStringLiteral("tool"), QStringLiteral("logs.search")},
+            {QStringLiteral("arguments"),
+             QJsonObject{{QStringLiteral("query"), QStringLiteral("ERROR")}}},
+            {QStringLiteral("reason"), QStringLiteral("验证")},
+            {QStringLiteral("verify"), true}};
+        const AgentToolResult asked = controller.invoke(callFor(
+            QStringLiteral("workflow.submitPlan"),
+            QJsonObject{{QStringLiteral("goal"), QStringLiteral("修好启动崩溃")},
+                        {QStringLiteral("steps"), QJsonArray{writeStep, verifyStep}}}));
+        check(asked.status == AgentToolResult::Status::ApprovalRequired,
+              "计划快照：计划提交之后挂起等批准", asked.summary);
+        const AgentRepairState::PlanRecord pending = controller.repairState().plan;
+        check(!pending.isEmpty() && !pending.approved &&
+                  pending.workflowStage == QStringLiteral("await-plan-approval") &&
+                  pending.steps.size() == 2 && !pending.sha256.isEmpty(),
+              "计划快照：待批时记下哈希、步数与阶段",
+              pending.workflowStage + QStringLiteral(" / ") + pending.sha256);
+        check(pending.steps.at(0).tool == QStringLiteral("fs.write") &&
+                  !pending.steps.at(0).verify && pending.steps.at(1).verify &&
+                  !pending.steps.at(0).argumentsSha256.isEmpty(),
+              "计划快照：每一步只记工具、验证标记与参数哈希");
+        check(!QString::fromUtf8(QJsonDocument(controller.repairState().toJson())
+                                    .toJson(QJsonDocument::Compact))
+                   .contains(secret),
+              "计划快照：参数不落原文");
+
+        // 批准。
+        const int savesBeforeApprove = saves;
+        const AgentToolResult approved = controller.resolveApproval(
+            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(approved.status == AgentToolResult::Status::Ok,
+              "计划快照：批准照旧放行", approved.summary);
+        const AgentRepairState::PlanRecord afterApprove = controller.repairState().plan;
+        check(afterApprove.approved && !afterApprove.approvedAt.isEmpty() &&
+                  afterApprove.workflowStage == QStringLiteral("execute"),
+              "计划快照：批准后记下批准时间与阶段",
+              afterApprove.workflowStage + QStringLiteral(" / ") + afterApprove.approvedAt);
+        check(saves > savesBeforeApprove, "计划快照：批准让状态落盘一次",
+              QString::number(saves));
+
+        // 执行第 1 步。
+        const AgentToolResult written = controller.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("content"), secret},
+                        {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        check(written.status == AgentToolResult::Status::Ok,
+              "计划快照：批准后的写步能执行", written.summary);
+        check(controller.repairState().plan.executedSteps == 1,
+              "计划快照：执行一步之后步数跟着走",
+              QString::number(controller.repairState().plan.executedSteps));
+
+        // 换一份计划再拒绝：计划作废、快照清空。
+        const QJsonObject disableStep{
+            {QStringLiteral("tool"), QStringLiteral("mods.setEnabled")},
+            {QStringLiteral("arguments"),
+             QJsonObject{{QStringLiteral("fileName"), QStringLiteral("x.jar")},
+                         {QStringLiteral("enabled"), false}}},
+            {QStringLiteral("reason"), QStringLiteral("停用冲突模组")}};
+        const AgentToolResult second = controller.invoke(callFor(
+            QStringLiteral("workflow.submitPlan"),
+            QJsonObject{{QStringLiteral("goal"), QStringLiteral("换一份计划")},
+                        {QStringLiteral("steps"), QJsonArray{disableStep, verifyStep}}}));
+        check(second.status == AgentToolResult::Status::ApprovalRequired,
+              "计划快照：新计划重新待批", second.summary);
+        const AgentRepairState::PlanRecord secondPending = controller.repairState().plan;
+        check(secondPending.sha256 != pending.sha256 && secondPending.approvedAt.isEmpty(),
+              "计划快照：换了计划之后哈希与批准时间都跟着换",
+              secondPending.sha256);
+        controller.resolveApproval(
+            second.approval.value(QStringLiteral("approvalId")).toString(), false);
+        check(controller.repairState().plan.isEmpty(), "计划快照：拒绝之后计划清空",
+              controller.repairState().plan.sha256);
+    }
+
+    // ---------------------------------------------------------------- #209 B2-2：重启读回的计划不算已批准
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        controller.setWorkflow(&workflow);
+
+        AgentRepairState::State restored = AgentRepairState::fresh(
+            QStringLiteral("session-plan-restore"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"));
+        restored.plan.sha256 = QStringLiteral("plan-sha-restored");
+        restored.plan.goal = QStringLiteral("停用冲突模组再验证");
+        restored.plan.approved = true;
+        restored.plan.approvedAt = QStringLiteral("2026-12-02T08:10:00Z");
+        restored.plan.executedSteps = 1;
+        restored.plan.workflowStage = QStringLiteral("execute");
+        AgentRepairState::PlanStepRecord step;
+        step.tool = QStringLiteral("mods.setEnabled");
+        step.argumentsSha256 = QStringLiteral("sha-restored");
+        restored.plan.steps = {step};
+        controller.setRepairState(restored.sessionId, restored, [] { return QString(); });
+
+        check(!controller.repairState().plan.approved &&
+                  controller.repairState().plan.workflowStage == QStringLiteral("restored"),
+              "计划快照：重启读回的计划不算已批准",
+              controller.repairState().plan.workflowStage);
+
+        // 读回之后跑一个只读工具：工作流里没有计划，但这份记录不许被抹掉。
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("ERROR")}}));
+        const AgentRepairState::PlanRecord kept = controller.repairState().plan;
+        check(kept.sha256 == QStringLiteral("plan-sha-restored") && kept.steps.size() == 1,
+              "计划快照：重启读回的计划不被只读工具抹掉", kept.sha256);
     }
 
 }
