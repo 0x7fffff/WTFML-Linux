@@ -107,12 +107,22 @@ QList<AgentToolSpec> AgentWorkflowEngine::specs() {
                                                 {QStringLiteral("maxLength"), 64}}},
                                    {QStringLiteral("description"),
                                     QStringLiteral("Evidence ids supporting the diagnosis and report.")}}}})});
+    list.append(AgentToolSpec{
+        QStringLiteral("workflow.startNewIncident"),
+        QCoreApplication::translate("AgentWorkflowEngine", "开始新的处置"),
+        QStringLiteral("玩家明确换了一个与当前处置无关的新问题时调用：清空当前计划与证据，开始新的处置；对话记录保留。同一问题的追问不要调用。"),  // i18n-ignore
+        AgentRisk::ReadOnly,
+        objectSchema({QStringLiteral("summary")},
+                     {{QStringLiteral("summary"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                                   {QStringLiteral("maxLength"), 300}}}})});
     return list;
 }
 
 bool AgentWorkflowEngine::isWorkflowTool(const QString &internalName) {
     return internalName == QStringLiteral("workflow.submitPlan") ||
-           internalName == QStringLiteral("workflow.finish");
+           internalName == QStringLiteral("workflow.finish") ||
+           internalName == QStringLiteral("workflow.startNewIncident");
 }
 
 AgentWorkflowEngine::AgentWorkflowEngine(AgentWorkflow *workflow) : m_workflow(workflow) {}
@@ -162,6 +172,9 @@ AgentToolResult AgentWorkflowEngine::invoke(const Agent::ToolCall &call) {
     }
     if (internal == QStringLiteral("workflow.submitPlan")) return handleSubmitPlan(call);
     if (internal == QStringLiteral("workflow.finish")) return handleFinish(call);
+    if (internal == QStringLiteral("workflow.startNewIncident")) {
+        return handleStartNewIncident(call);
+    }
     return errorResult(Agent::ErrorKind::ToolError, QCoreApplication::translate("AgentWorkflowEngine", "未知工具。"),
                        QStringLiteral("unsupported_operation"));
 }
@@ -332,6 +345,30 @@ AgentToolResult AgentWorkflowEngine::handleFinish(const Agent::ToolCall &call) {
         data.insert(QStringLiteral("unknownEvidenceIds"), QJsonArray::fromStringList(unknownEvidence));
     }
     result.data = data;
+    return result;
+}
+
+AgentToolResult AgentWorkflowEngine::handleStartNewIncident(const Agent::ToolCall &call) {
+    const QString summary = call.arguments.value(QStringLiteral("summary")).toString().trimmed();
+    if (summary.isEmpty()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentWorkflowEngine", "新问题摘要不能为空。"),
+                           QStringLiteral("invalid_arguments"));
+    }
+    const AgentApprovalPolicy::Verdict verdict =
+        AgentApprovalPolicy::decide(call, AgentApprovalPolicy::Context{});
+    if (verdict.action != AgentApprovalPolicy::Action::Allow) {
+        return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
+                           QStringLiteral("permission_denied"));
+    }
+    // 不在这里调工作流/执行控制器重置：先把本次结果交回，在下一次请求之前由外层重置，
+    // 避免执行控制器跑着本次调用时 `beginIncident()` 清掉 `m_approvalPlanIndex`。
+    AgentToolResult result;
+    result.status = AgentToolResult::Status::Ok;
+    result.summary =
+        QCoreApplication::translate("AgentWorkflowEngine", "已开始新的处置：%1").arg(summary);
+    result.data = QJsonObject{{QStringLiteral("summary"), summary},
+                              {QStringLiteral("newIncident"), true}};
     return result;
 }
 

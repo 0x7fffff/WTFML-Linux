@@ -58,11 +58,13 @@
 #include "tasks/TaskSnapshot.hpp"
 
 class MainWindow;
+class QThread;
 namespace Presets { struct InstalledModInventory; }
 
 class ResourceInstallController final : public QObject {
 public:
     explicit ResourceInstallController(MainWindow *owner);
+    ~ResourceInstallController() override;
 
     /// 标题和版本按值收，选目标时的嵌套事件循环可能关闭详情页或刷新版本清单。
     void install(ResourceCatalog::Kind kind, QString displayTitle,
@@ -127,6 +129,40 @@ public:
         QString sha1;
     };
 
+    /// 解析结果里的一行文件（主文件或一条前置）。
+    struct HeadlessPlanFile {
+        /// 前置的名字（主文件那一行为空 —— 名字是 plan 自己的 `title`）。
+        QString title;
+        /// 前置的版本号（主文件那一行为空 —— 版本号是 plan 自己的 `versionNumber`）。
+        QString versionNumber;
+        QString filename;
+        /// 落点（绝对路径）。前置一律在 `mods/`，主文件按类别落在那几类目录之一。
+        QString path;
+        qint64 size = -1;
+    };
+
+    /// 「解析」那一段的产出（#283 D2-2）：要下哪些文件、哪些同名文件盘上已经有了、一共多大。
+    ///
+    /// 预览交回它，玩家批准后 `installHeadlessPlanned()` 按它排队下载 —— 那一段不再联网挑版本
+    /// 或前置，卡片上写的和真要下的就是同一份。只在内存里活一趟：审批请求本身不跨重启，
+    /// plan 也跟着一起作废。
+    struct HeadlessInstallPlan {
+        /// 原样带走：实例、类别、来源、项目号（只填 `query` 的请求，项目号是搜出来的那一版）、
+        /// 标题（空的话这里已经补成解析出来的那个名字）。
+        HeadlessInstallRequest request;
+        /// 解析出来的那一版（下载地址在里面，不经过模型）。
+        ResourceCatalog::VersionEntry version;
+        /// 要一起装的必装前置（带下载地址与校验值）。
+        QList<ModDependencies::Resolved> dependencies;
+        HeadlessPlanFile mainFile;
+        /// 与 `dependencies` 同序。
+        QList<HeadlessPlanFile> dependencyFiles;
+        /// 预计会跳过的同名文件（绝对路径）。开始下载时按**那时的**盘面重算，这一份只是预估。
+        QStringList skippedFiles;
+        /// 要下的这些文件的大小之和（跳过的不算）。
+        qint64 totalSize = 0;
+    };
+
     /// 一次无界面安装的结果。
     struct HeadlessInstallResult {
         bool ok = false;
@@ -145,6 +181,12 @@ public:
         QString errorCode;       ///< 失败代码（成功时为空）。
         QString error;           ///< 给调用方看的原因。
         QString recordProblem;   ///< 记录没写成时的那一句（文件已经落盘）。
+        /// `already_installed` 时盘上那一份的文件名（其余情况为空）。模型据此告诉玩家
+        /// 「已经装的是哪个文件」，不用自己去猜名字。
+        QString installedFile;
+        /// 预览交回的解析结果（只有 `previewHeadless()` 成功时才有值；`installHeadless()`
+        /// 自己走完两段，不交 plan）。
+        std::optional<HeadlessInstallPlan> plan;
     };
 
     using HeadlessCompletion = std::function<void(const HeadlessInstallResult &)>;
@@ -157,6 +199,20 @@ public:
     /// `installHeadless()` 返回之前就被调用。D2 按「先返回、后回调」写会漏掉那些结果。
     bool installHeadless(HeadlessInstallRequest request, HeadlessCompletion done,
                          QString *problem = nullptr);
+
+    /// 第一段（#283 D2-2）：**只解析、不下载**。成功时 @p done 收到的结果里 `plan` 有值，
+    /// 盘上一个字节没动、下载队列里也没有这一单。
+    ///
+    /// 实例被占用 / 有活动修复事务 / 同项目已装，都在这段里就拒绝（`errorCode` 见 d-plan §2.5）。
+    bool previewHeadless(HeadlessInstallRequest request, HeadlessCompletion done,
+                         QString *problem = nullptr);
+
+    /// 第二段：按 @p plan 排队下载 —— 不再联网挑版本或前置。
+    ///
+    /// 真正开始下载时照旧复查实例目录、游戏目录，外加**实例占用与活动修复事务**：批准之后、
+    /// 落盘之前玩家完全可能开了修复，那时一个文件都不写（d-plan §8 说的那一处）。
+    bool installHeadlessPlanned(const HeadlessInstallPlan &plan, HeadlessCompletion done,
+                                QString *problem = nullptr);
 
     /// 下载页那一条终态信号先到这里。返回 true = 这一发是无界面安装自己的，界面那边不许再
     /// 收尾、不许弹「下载完成」。
@@ -279,6 +335,8 @@ private:
         enum class Stage { Search, Versions, Dependencies, Queued, Downloading } stage = Stage::Search;
         HeadlessInstallRequest request;
         HeadlessCompletion done;
+        /// 只解析不下载（#283 D2-2）：解析走到原本排下载队的那一处就带着 plan 结束。
+        bool previewOnly = false;
         QString consumer;
         QString searchKey;
         QString mainKey;
@@ -310,8 +368,24 @@ private:
     };
 
     HeadlessJob *headlessJob(quint64 id);
+    /// `installHeadless()` / `previewHeadless()` 共用的前半段：校验、建 job、起搜索或问版本。
+    /// @p previewOnly 只决定解析到最后是交回 plan 还是接着排队下载。
+    bool beginHeadless(HeadlessInstallRequest request, bool previewOnly, HeadlessCompletion done,
+                       QString *problem);
     void requestHeadlessVersions(quint64 id);
     void startHeadlessDependencyCheck(quint64 id);
+    /// 主文件 + 前置 → 下载清单（文件名校验、去重）。失败写 @p problem（能直接给用户看）。
+    bool buildHeadlessFiles(const HeadlessJob &job,
+                            const QList<ModDependencies::Resolved> &extras,
+                            QList<VersionManager::ResourceFile> *files, QString *problem) const;
+    /// 解析完了：交回 plan（盘上什么都不写、队列里什么都不排）。
+    HeadlessInstallResult headlessPlanResult(const HeadlessJob &job,
+                                            const QList<ModDependencies::Resolved> &extras) const;
+    /// 同项目已装那一道闸的第二段（#283 D2-2 R1）：`mods/` 里缓存没有的 jar 现场反查一次
+    /// 「这个文件是哪个资源」，回来再判。后台线程，结果按 job id 认回自己那一单
+    /// （那一单已经取消 / 收尾就把结果丢掉）。
+    void startHeadlessInstalledLookup(quint64 id, const QString &modsDir);
+    void finishHeadlessInstalledLookup(quint64 id, const QString &installedFile);
     void startHeadlessDownload(quint64 id, const QList<ModDependencies::Resolved> &extras);
     void startHeadlessQueuedDownload(quint64 id, Tasks::TaskId task);
     void concludeHeadless(quint64 id, HeadlessInstallResult result);
@@ -330,4 +404,7 @@ private:
     QList<PendingUpdateDepCheck> m_pendingUpdateChecks;
     QHash<quint64, HeadlessJob> m_headlessJobs;
     quint64 m_nextHeadlessId = 1;
+    /// 正在跑的反查线程（跑完 deleteLater，析构时等它们跑完 —— 同
+    /// `InstanceIconController::waitForLookup()` 那一条：线程还在跑时析构 `QThread` 会崩）。
+    QList<QThread *> m_installedLookups;
 };

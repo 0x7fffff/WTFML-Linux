@@ -618,14 +618,25 @@ Snapshot build(const SnapshotInput &input) {
     QJsonArray recommended;
     for (const QString &test : recommendedTests) recommended.append(test);
 
+    QJsonObject sourceObject{{QStringLiteral("kind"),
+                              input.sourceKind.isEmpty() ? parsed.kind : input.sourceKind},  // i18n-ignore
+                             {QStringLiteral("label"), input.sourceLabel},
+                             {QStringLiteral("reportId"), input.reportId},
+                             {QStringLiteral("bytes"),
+                              input.bytes > 0 ? input.bytes : parsed.totalBytes},
+                             {QStringLiteral("totalLines"), parsed.totalLines}};
+    if (input.sourceModifiedAt.isValid()) {
+        sourceObject.insert(QStringLiteral("modifiedAt"),
+                            input.sourceModifiedAt.toUTC().toString(Qt::ISODate));
+    }
+    const bool crashDetected =
+        input.sourceKind == QStringLiteral("crash-report") ||
+        parsed.kind == QStringLiteral("crash-report") ||
+        parsed.kind == QStringLiteral("native-log") || !parsed.exception.isEmpty() ||
+        !snapshot.matchedRuleIds.isEmpty() || fabric.detected;
     QJsonObject json{
-        {QStringLiteral("source"),
-         QJsonObject{{QStringLiteral("kind"),
-                      input.sourceKind.isEmpty() ? parsed.kind : input.sourceKind},  // i18n-ignore
-                     {QStringLiteral("label"), input.sourceLabel},
-                     {QStringLiteral("reportId"), input.reportId},
-                     {QStringLiteral("bytes"), input.bytes > 0 ? input.bytes : parsed.totalBytes},
-                     {QStringLiteral("totalLines"), parsed.totalLines}}},
+        {QStringLiteral("crashDetected"), crashDetected},
+        {QStringLiteral("source"), sourceObject},
         {QStringLiteral("environment"),
          QJsonObject{{QStringLiteral("minecraftVersion"), environment.minecraftVersion},
                      {QStringLiteral("loader"), environment.loader},
@@ -654,6 +665,23 @@ Snapshot build(const SnapshotInput &input) {
     }
     snapshot.json = json;
     return snapshot;
+}
+
+QString crashKey(const QString &instanceId, const QString &reportId, const QDateTime &exitedAt) {
+    const QString instance = instanceId.trimmed();
+    if (instance.isEmpty()) return QString();
+    const QString report = reportId.trimmed();
+    if (!report.isEmpty()) return instance + QLatin1Char('|') + report;
+    if (exitedAt.isValid()) {
+        return instance + QStringLiteral("|exit@") +
+               QString::number(exitedAt.toUTC().toSecsSinceEpoch());
+    }
+    return QString();
+}
+
+bool isExitFallbackKey(const QString &key) {
+    const int sep = key.indexOf(QLatin1Char('|'));
+    return sep > 0 && key.mid(sep + 1).startsWith(QStringLiteral("exit@"));
 }
 
 }  // namespace AgentCrashSnapshot

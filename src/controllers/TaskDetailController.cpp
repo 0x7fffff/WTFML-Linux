@@ -164,7 +164,10 @@ void TaskDetailController::action(const QString &key, TaskDetailPage::Action act
         const auto ask = m_host.askAgent;
         const QString context = handoff.context;
         const QString instanceId = handoff.instanceId;
-        QTimer::singleShot(0, this, [ask, context, instanceId] { ask(context, instanceId); });
+        const QString crashKey = handoff.crashKey;
+        QTimer::singleShot(0, this, [ask, context, instanceId, crashKey] {
+            ask(context, instanceId, crashKey);
+        });
         return;  // 页已经收了，下面那一遍重摆没有对象
     }
     case TaskDetailPage::Action::OpenAgentSession: {

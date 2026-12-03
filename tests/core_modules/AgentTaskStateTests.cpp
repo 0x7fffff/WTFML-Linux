@@ -71,8 +71,9 @@ QJsonObject legacyV1(const QString &sessionId, const QString &transactionId) {
 AgentRepairState::State sampleV2(const QString &sessionId) {
     AgentRepairState::State state = AgentRepairState::fresh(
         sessionId, QStringLiteral("inst-1"), QStringLiteral("crash-rescue"),
-        QString::fromLatin1(AgentRepairState::Reason::kCrash));
+        QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
     state.crashKey = QStringLiteral("crash-key-1");
+    state.crashAt = QStringLiteral("2026-12-03T10:00:00Z");
     state.stage = QStringLiteral("verifying");
     state.diagnosis =
         QJsonObject{{QStringLiteral("signature"), QStringLiteral("crash:x|phase:mod_init")}};
@@ -178,7 +179,8 @@ void runAgentTaskStateTests() {
                   loaded.skill == state.skill && loaded.stage == state.stage &&
                   loaded.incidentReason == state.incidentReason &&
                   loaded.incidentStartedAt == state.incidentStartedAt &&
-                  loaded.crashKey == state.crashKey,
+                  loaded.crashKey == state.crashKey &&
+                  loaded.crashAt == state.crashAt,
               "v2 往返：处置身份与起因一致");
         check(loaded.requiredMilestone == state.requiredMilestone &&
                   loaded.reachedMilestone == state.reachedMilestone &&

@@ -625,6 +625,7 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         }
         QSet<QString> paths;
         QStringList removePaths;
+        QHash<QString, QString> addedHashes;
         QSet<QString> seenAdded;
         QJsonArray settings;
         for (const AgentBackups::Item &item : group) {
@@ -633,6 +634,11 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                 if (seenAdded.contains(path.toLower())) continue;
                 seenAdded.insert(path.toLower());
                 removePaths.append(path);
+            }
+            for (auto it = item.addedHashes.cbegin(); it != item.addedHashes.cend(); ++it) {
+                if (item.added.contains(it.key()) && !addedHashes.contains(it.key())) {
+                    addedHashes.insert(it.key(), it.value());
+                }
             }
             for (const QJsonValue &entry : item.settings) settings.append(entry);
         }
@@ -678,7 +684,7 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         m_restoreDialog = guardedDialog.data();
         if (m_restoreDialog != nullptr) m_restoreDialog->setEnabled(false);
         if (m_host.setFileOperationBusy) m_host.setFileOperationBusy(versionId, true);
-        startFilesRestore(versionId, group, removePaths, settings,
+        startFilesRestore(versionId, group, removePaths, addedHashes, settings,
                           tr("还原「%1」的智能体备份").arg(displayName(versionId)));
     };
     pickZip(BackupFiles::Kind::Instance, QFileInfo(instanceDir).fileName(), tr("此实例"),
@@ -812,6 +818,7 @@ Tasks::TaskId BackupController::startRestore(const QString &zipPath,
 Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
                                                   const QList<AgentBackups::Item> &group,
                                                   const QStringList &removePaths,
+                                                  const QHash<QString, QString> &addedHashes,
                                                   const QJsonArray &settings,
                                                   const QString &title) {
     QList<Tasks::TaskStep> steps{{tr("读取备份"), Tasks::TaskStepState::Running, {}},
@@ -830,7 +837,7 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
     // 文件回去了再写设置；收尾在 restoreFinished()（主线程）。
     m_restoreSettings = settings;
     log(tr("%1：%2").arg(title, QDir::toNativeSeparators(instanceDir)));
-    runRestoreJob([group, instanceDir, instanceId, removePaths](
+    runRestoreJob([group, instanceDir, instanceId, removePaths, addedHashes](
                       const std::function<bool()> &cancelled) {
         // group 从新到旧；倒着读，同一个文件只留最早那一份（会话第一次写入前的原样）。
         QList<BackupFiles::FilePayload> files;
@@ -855,7 +862,8 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
         safety.root = QStringLiteral("files");
         safety.label = instanceId;
         safety.sourceInstanceId = instanceId;
-        return BackupFiles::restoreFiles(instanceDir, files, safety, removePaths, cancelled);
+        return BackupFiles::restoreFiles(instanceDir, files, safety, removePaths, addedHashes,
+                                         cancelled);
     }, tr("还原完成"), tr("还原未完成"));
     return m_taskId;
 }
@@ -1039,6 +1047,11 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         if (!skippedSettings.isEmpty()) {
             const QString line = tr("以下设置在修复后被改过，未还原：%1")
                                      .arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
+            text += QString(2, QChar(0x0A)) + line;
+            log(line);
+        }
+        if (!result.keptModified.isEmpty()) {
+            const QString line = BackupFiles::keptModifiedLine(result.keptModified);
             text += QString(2, QChar(0x0A)) + line;
             log(line);
         }

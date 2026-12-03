@@ -143,6 +143,9 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_execution = new AgentExecutionController();
     m_execution->setEngine(m_compositeEngine);
     m_execution->setWorkflow(&m_workflow);
+    m_execution->onCrashDetected = [this](const QString &crashKey, bool isNew) {
+        onCrashDetectedInSession(crashKey, isNew);
+    };
     m_loop->setToolEngine(m_execution);
     m_saveTimer = new QTimer(this);
     m_saveTimer->setSingleShot(true);
@@ -194,6 +197,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
             // 只有这条消息没 id、进不了消息列（upsertAssistant 直接丢）时才用提示条兜底。
             if (message.id.isEmpty() && !message.errorText.isEmpty()) m_page->showNotice(message.errorText);
         }
+        applyPendingNewCrash();
         refreshSessions();
     });
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
@@ -274,6 +278,14 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                                   ? AgentView::ToolCardStatus::Done
                                   : AgentView::ToolCardStatus::Error;
                 upsertPageToolCard(card);
+            });
+    connect(m_loop, &AgentLoop::toolCallFinished, this,
+            [this](const Agent::ToolCall &call, const AgentToolResult &result) {
+                if (result.status == AgentToolResult::Status::Ok &&
+                    AgentToolRegistry::internalName(call.name) ==
+                        QStringLiteral("workflow.startNewIncident")) {
+                    applyNewIncidentFromTool();
+                }
             });
     connect(m_loop, &AgentLoop::approvalRequested, this,
             [this](const QString &approvalId, const Agent::ToolCall &call,

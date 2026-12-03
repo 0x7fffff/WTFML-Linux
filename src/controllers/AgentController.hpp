@@ -110,7 +110,9 @@ public:
     /// 把崩溃摘要带进去直接开工，最后问一句要不要打开 Auto-safe。
     /// 没配置模型时走正常的设置页提示，不在这里偷偷替用户配一个。
     /// @param instanceId 崩的那个实例（可为空：空则按主页当前实例、第一次实例工具调用时锁定）。
-    bool askAboutCrash(const QString &context, const QString &instanceId = QString());
+    /// @param crashKey 此次崩溃的去重键（由 `AgentCrashSnapshot::crashKey()` 生成，可为空）。
+    bool askAboutCrash(const QString &context, const QString &instanceId = QString(),
+                       const QString &crashKey = QString());
 
 
     /// 测试专用：不经过设置页直接摆一份可用的 profile/key。
@@ -132,6 +134,10 @@ public:
     /// 测试专用：授权绑在哪个会话上（没有会话时打开的那份为空，`onSend` 补建会话后变成新会话）。
     QString autoSafeSessionForTest() const { return m_autoSafe.sessionId(); }
     QString currentSessionId() const { return m_session.meta.id; }
+    /// 测试专用：当前内存里的处置状态（incidentId / crashKey / skill / stage 等）。
+    AgentRepairState::State repairStateForTest() const {
+        return m_execution != nullptr ? m_execution->repairState() : AgentRepairState::State{};
+    }
 
     /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
     bool isConfigured() const { return m_configured; }
@@ -265,7 +271,14 @@ private:
      * @param keepAutoSafe 会话还没建出来、用户先打开的 Auto-safe 属于这一次处置，不要关。
      * 只有「发第一条消息时补建会话」用得着它：那时没有上一次处置可以作废。
      */
-    void startIncident(const char *reason, bool keepAutoSafe = false);
+    void startIncident(const char *reason, bool keepAutoSafe = false,
+                       const QString &crashKey = QString());
+    /// 会话内检测到崩溃时的处理：首次发现并入当前处置并切急救；更晚的新崩溃留到回合结束处理。
+    void onCrashDetectedInSession(const QString &crashKey, bool isNew);
+    /// 回合结束时落地待处理的更晚新崩溃（本处置有活动事务时不自动开始）。
+    void applyPendingNewCrash();
+    /// `workflow.startNewIncident` 结果交回后、下一次请求前开始新处置。
+    void applyNewIncidentFromTool();
     /// 切回已有会话：一样清内存账本，状态文件按 `stateForSession()` 续上（判据不变）。
     void resumeIncident();
     /// 上一次处置还有进度（没收尾、并且已经采过证据）。
@@ -348,4 +361,6 @@ private:
     static constexpr int kLongConversationPercent = 70;
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
+    /// 本回合内检测到的更晚新崩溃的 crashKey；回合结束且无活动事务时自动开始新处置。
+    QString m_pendingNewCrashKey;
 };

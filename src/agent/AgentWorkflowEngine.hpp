@@ -45,6 +45,7 @@ private:
 
     AgentToolResult handleSubmitPlan(const Agent::ToolCall &call);
     AgentToolResult handleFinish(const Agent::ToolCall &call);
+    AgentToolResult handleStartNewIncident(const Agent::ToolCall &call);
     AgentToolResult errorResult(Agent::ErrorKind kind, const QString &message,
                                 const QString &errorCode = QString()) const;
 

@@ -44,4 +44,8 @@ struct CrashReportFile {
 /// 两处目录里的 `crash-*.txt` 合并，同名只留实例目录那一份，按修改时间新到旧，最多 @p limit 条。
 QList<CrashReportFile> collectCrashReports(const QString &instanceId, int limit = 20);
 
+/// 从报告清单里挑属于本次启动的那一份：修改时间落在 `[startedAt, exitedAt + graceSecs]` 内的最新一份。
+QString pickCrashReportForRun(const QList<CrashReportFile> &reports, const QDateTime &startedAt,
+                              const QDateTime &exitedAt, int graceSecs = 5);
+
 }  // namespace AgentInstancePaths
