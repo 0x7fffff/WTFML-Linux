@@ -134,10 +134,7 @@ void AgentController::selectSession(const QString &sessionId) {
     m_saveTimer->stop();
     updateHeader();
     // 会话里记着它上一轮用哪个模式；换会话时工作流从头开始，旧计划不留。
-    disableAutoSafe(QStringLiteral("切换会话"));  // i18n-ignore
-    m_workflow.setSkill(usableSkill(m_session.meta.skill));
-    m_taskLedger->onWorkflowReset();
-    if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
+    resumeIncident();
     // 会话日志文件名 = 会话 id，和 sessions/<id>.json 一一对应。
     AgentSessionLog::begin(m_session.meta.id, m_workflow.skill().id, m_profile.model);
     // 标题取自第一条用户消息，加密会话里它同样是原文，只写指纹。
@@ -155,7 +152,6 @@ void AgentController::selectSession(const QString &sessionId) {
     }
     m_lastContextPercent = 0;
     updateLongConversationHint();
-    loadRepairState();
     refreshSkillUi();
 }
 
@@ -276,8 +272,9 @@ bool AgentController::ensureBlankSession() {
             return false;
         }
         m_session = created;
-        m_taskLedger->onWorkflowReset();
-        loadRepairState();  // 新会话没有状态文件，内存里也必须是干净的（#221 第 4 项）
+        // 新会话没有状态文件，内存里也必须是干净的（#221 第 4 项）；旧计划与 Auto-safe
+        // 一并作废（#209 B2-4 P1）。
+        startIncident(AgentRepairState::Reason::kNewSession);
     }
     return true;
 }

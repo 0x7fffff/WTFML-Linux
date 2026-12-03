@@ -180,7 +180,10 @@ void AgentExecutionController::beginIncident() {
     m_approvalPlanIndex.clear();
     m_pendingPlanIndex.clear();
     m_lastStateChange.clear();
-    // 证据不在这里清：跨回合的旧证据仍是事实（和 `AgentWorkflow` 的口径一致）。
+    m_evidence.clear();
+    m_bonus.clear();
+    // 持久化的证据由 `setRepairState` 按会话归属决定是否沿用；内存里的证据 id 和追加额度
+    // 只属于上一次处置。
 }
 
 void AgentExecutionController::ensureIncident() {

@@ -9,6 +9,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentApprovalPolicy.hpp"
+#include "agent/AgentExecutionController.hpp"
 #include "agent/AgentModSolve.hpp"
 #include "agent/AgentModToolEngine.hpp"
 #include "agent/AgentPaths.hpp"
@@ -70,6 +71,50 @@ AgentModSolve::Installed installed(const QString &modId, const QString &version,
     value.provides = provides;
     return value;
 }
+
+Agent::ToolCall toolCall(const QString &name, const QJsonObject &arguments = {}) {
+    Agent::ToolCall call;
+    call.id = QStringLiteral("call-b24");
+    call.name = name;
+    call.arguments = arguments;
+    return call;
+}
+
+/// 执行控制器给某个工具算出来的额度（`statusJson()` 的 `budgets` 那一格，只含用过的工具）。
+int budgetOf(const AgentExecutionController &controller, const QString &internal) {
+    return controller.statusJson()
+        .value(QStringLiteral("budgets"))
+        .toObject()
+        .value(internal)
+        .toObject()
+        .value(QStringLiteral("limit"))
+        .toInt();
+}
+
+/// #209 B2-4：只认 `logs.search`，每次回一条证据的假引擎；用来观察执行控制器的账本。
+class EvidenceEngine final : public AgentToolEngine {
+public:
+    QJsonArray schemas() const override { return {}; }
+    bool handles(const QString &internalName) const override {
+        return internalName == QLatin1String("logs.search");
+    }
+    AgentToolResult invoke(const Agent::ToolCall &call) override {
+        Q_UNUSED(call);
+        ++invokes;
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QStringLiteral("ok");
+        result.data = QJsonObject{
+            {QStringLiteral("evidence"),
+             QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("E1")},
+                                    {QStringLiteral("kind"), QStringLiteral("tool")}}}}};
+        return result;
+    }
+    AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+    void cancelPending() override {}
+
+    int invokes = 0;
+};
 
 }  // namespace
 
@@ -277,6 +322,42 @@ void runAgentIntelligenceTests() {
               "第 9 项：加密会话不存证据摘要原文，指纹与工具名照旧");
         check(!other.evidence.value(evidence.key).summary.isEmpty(),
               "第 9 项：只在落盘那一份上去掉，内存里的不动");
+    }
+
+    // ---------------------------------------------------------------- #209 B2-4 P3：新的一次处置清内存账本
+    {
+        EvidenceEngine engine;
+        AgentExecutionController controller;
+        controller.setEngine(&engine);
+        controller.beginIncident();
+
+        const Agent::ToolCall search = toolCall(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("ERROR")}});
+        const AgentToolResult first = controller.invoke(search);
+        check(first.status == AgentToolResult::Status::Ok &&
+                  controller.evidenceIds() == QStringList{QStringLiteral("E1")},
+              "B2-4：处置里采到的证据 id 记进了账",
+              controller.evidenceIds().join(QStringLiteral(",")));
+
+        // 先跑一次，`budgets` 里才会有这一项；这时是默认额度。
+        const int baseBudget = budgetOf(controller, QStringLiteral("logs.search"));
+        check(baseBudget > 0, "B2-4：logs.search 有默认预算", QString::number(baseBudget));
+        controller.invoke(toolCall(QStringLiteral("workflow.requestBudget"),
+                                   {{QStringLiteral("tool"), QStringLiteral("logs.search")},
+                                    {QStringLiteral("reason"), QStringLiteral("同一条日志要看两遍")},
+                                    {QStringLiteral("extraCalls"), 3}}));
+        check(budgetOf(controller, QStringLiteral("logs.search")) == baseBudget + 3,
+              "B2-4：申请到的追加额度当场生效",
+              QString::number(budgetOf(controller, QStringLiteral("logs.search"))));
+
+        // 新的一次处置：上一次的证据 id 与追加额度都不跟过来。
+        controller.beginIncident();
+        check(controller.evidenceIds().isEmpty(), "B2-4：新的一次处置没有上一次的证据 id",
+              controller.evidenceIds().join(QStringLiteral(",")));
+        const AgentToolResult again = controller.invoke(search);
+        const int afterReset = budgetOf(controller, QStringLiteral("logs.search"));
+        check(again.status == AgentToolResult::Status::Ok && afterReset == baseBudget,
+              "B2-4：新的一次处置没有上一次的追加额度", QString::number(afterReset));
     }
 
     // ---------------------------------------------------------------- R7/R12 现场指纹

@@ -89,15 +89,9 @@ void AgentController::onSkillChosen(const QString &skillId) {
         return;
     }
     if (m_workflow.skill().id == skill.id) return;
-    disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
     m_workflow.setSkill(skill);
-    if (m_execution != nullptr) {
-        m_execution->beginIncident();  // 换模式也是新的一次处置
-        // 换模式 = 换一套报警与验证目标，旧证据不能跨过去用：跨重启那份一起重来。
-        saveRepairState(AgentRepairState::fresh(m_session.meta.id, lockedInstance().id, skill.id));
-        loadRepairState();
-    }
-    m_taskLedger->onWorkflowReset();
+    // 换模式 = 新的一次处置：Auto-safe、旧计划与旧证据都不带过去。
+    startIncident(AgentRepairState::Reason::kModeSwitch);
     if (!m_session.meta.id.isEmpty()) {
         m_session.meta.skill = skill.id;
         flushSave(false);
@@ -163,15 +157,12 @@ void AgentController::syncAutoSafeContext() {
 }
 
 QPair<QString, QString> AgentController::incidentTransaction() const {
-    // shortcut: B2-1 合入后换成 AgentRepairState::transactionWorkspace()（B2-4 第 5 步）
     if (m_execution == nullptr) return {};
-    const AgentRepairState::State state = m_execution->repairState();
-    AgentRepairTransactionRecord record;
-    if (!m_transactions.load(state.transactionId, &record) || !record.active() ||
-        record.instanceId != lockedInstance().id) {
-        return {};
-    }
-    return {record.id, record.workspaceId};
+    const QString ws =
+        AgentRepairState::transactionWorkspace(m_execution->repairState(), m_transactions,
+                                              lockedInstance().id);
+    if (ws.isEmpty()) return {};
+    return {m_execution->repairState().transactionId, ws};
 }
 
 void AgentController::disableAutoSafe(const QString &reason) {
@@ -183,6 +174,28 @@ void AgentController::disableAutoSafe(const QString &reason) {
     if (m_repairTools != nullptr) m_repairTools->setAutoSafe(false);
     syncAutoSafeContext();
     if (m_page != nullptr) m_page->setAutoSafeEnabled(false);
+}
+
+void AgentController::startIncident(const char *reason) {
+    // 上一次处置留在内存里的授权、计划与账本都不带过来：边界上只有这一条路。
+    // Auto-safe 的审计理由就用这次处置的起因，换模式/换会话/崩溃转发分得开。
+    disableAutoSafe(QString::fromLatin1(reason));
+    m_workflow.reset();
+    m_taskLedger->onWorkflowReset();
+    if (m_execution != nullptr) m_execution->beginIncident();
+    // 盘上也要有一份新的：没有它，读回来的是上一次处置的证据与事务引用。
+    saveRepairState(AgentRepairState::fresh(m_session.meta.id, lockedInstance().id,
+                                           m_workflow.skill().id, QString::fromLatin1(reason)));
+    loadRepairState();
+}
+
+void AgentController::resumeIncident() {
+    // 切回已有会话：内存里属于上一次处置的东西照样清掉，盘上那份按会话归属续上。
+    disableAutoSafe(QStringLiteral("切换会话"));  // i18n-ignore
+    m_workflow.setSkill(usableSkill(m_session.meta.skill));
+    m_taskLedger->onWorkflowReset();
+    if (m_execution != nullptr) m_execution->beginIncident();  // 换会话 = 新的一次故障处置
+    loadRepairState();
 }
 
 void AgentController::refreshAutoSafeUi() {
