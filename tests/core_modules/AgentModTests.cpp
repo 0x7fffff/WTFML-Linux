@@ -293,39 +293,6 @@ public:
         Q_UNUSED(problem);
         return false;
     }
-    bool searchResources(const QString &sessionId,
-                         const AgentHostResourceSearchRequest &request,
-                         const ResourceSearchCompletion &done, QString *problem,
-                         QString *errorCode = nullptr) override {
-        Q_UNUSED(sessionId);
-        Q_UNUSED(request);
-        Q_UNUSED(done);
-        Q_UNUSED(problem);
-        Q_UNUSED(errorCode);
-        return false;
-    }
-    bool previewResourceInstall(const QString &sessionId,
-                                const AgentHostResourceInstallRequest &request,
-                                const ResourcePreviewCompletion &done, QString *problem,
-                                QString *errorCode = nullptr) override {
-        Q_UNUSED(sessionId);
-        Q_UNUSED(request);
-        Q_UNUSED(done);
-        Q_UNUSED(problem);
-        Q_UNUSED(errorCode);
-        return false;
-    }
-    bool installResource(const QString &sessionId, const QString &token,
-                         const ResourceInstallCompletion &done, QString *problem,
-                         QString *errorCode = nullptr) override {
-        Q_UNUSED(sessionId);
-        Q_UNUSED(token);
-        Q_UNUSED(done);
-        Q_UNUSED(problem);
-        Q_UNUSED(errorCode);
-        return false;
-    }
-    void discardResourcePreview(const QString &token) override { Q_UNUSED(token); }
 };
 
 class FakeModHost final : public AgentModHost {

@@ -408,7 +408,8 @@ bool writeResourceInstall(const QString &instanceId, const QString &sessionId,
                  backupId, nullptr, problem, added, {}, {}, addedHashes, title);
 }
 
-QString restoreManifestSettings(const QJsonArray &settings,                                const std::function<QJsonValue(const QString &)> &read,
+QString restoreManifestSettings(const QJsonArray &settings,
+                                const std::function<QJsonValue(const QString &)> &read,
                                 const std::function<bool(const QString &, const QJsonValue &,
                                                          QString *)> &apply,
                                 QStringList *skipped) {

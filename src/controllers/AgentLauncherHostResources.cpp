@@ -141,8 +141,8 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
     if (kind == ResourceCatalog::Kind::Mod) {
         installedKeys = m_owner->installedModKeys(lock.id, &installedKnown);
     }
-    const QString requestKey =
-        QStringLiteral("agent-resources-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString requestKey = QStringLiteral("agent-resources-%1").arg(requestId);
     auto connection = std::make_shared<QMetaObject::Connection>();
     *connection = QObject::connect(
         m_owner->m_resourceStore, &ResourceStore::searchFinished, m_owner,
@@ -157,7 +157,7 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
                                       ? QCoreApplication::translate("AgentLauncherHostImpl",
                                                                     "资源搜索失败。")
                                       : result.problem);
-            out.errorCode = QStringLiteral("network_error");
+            if (!out.ok) out.errorCode = QStringLiteral("network_error");
             for (const ResourceCatalog::Hit &hit : result.hits) {
                 if (out.hits.size() >= request.limit) break;
                 AgentHostResourceHit row;
@@ -317,7 +317,7 @@ bool AgentLauncherHostImpl::installResource(const QString &sessionId, const QStr
     QString why;
     if (!m_owner->m_resourceInstall->installHeadlessPlanned(preview.plan, completion, &why)) {
         if (problem != nullptr) *problem = why;
-        if (errorCode != nullptr) *errorCode = QStringLiteral("invalid_arguments");
+        if (errorCode != nullptr) *errorCode = QStringLiteral("unsupported_operation");
         return false;
     }
     return true;

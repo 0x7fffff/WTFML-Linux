@@ -372,7 +372,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         return ask();
     }
     if (name == QStringLiteral("mods.analyzeCompatibility") ||
-        name == QStringLiteral("mods.verifyFiles")) {        const bool platformQuery =
+        name == QStringLiteral("mods.verifyFiles")) {
+        const bool platformQuery =
             name == QStringLiteral("mods.analyzeCompatibility")
                 ? !call.arguments.value(QStringLiteral("offline")).toBool(false)
                 : call.arguments.value(QStringLiteral("platform")).toBool(false);
