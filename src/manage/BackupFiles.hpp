@@ -36,6 +36,7 @@
 #include <functional>
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -85,11 +86,17 @@ struct Manifest {
     QStringList excluded;
     QList<FileRecord> files;
     qint64 totalBytes = 0;
-    /// 以下仅 Files：谁做的这一份（`backup.create` / `fs.write` / `before-restore`），
-    /// 来自哪个智能体会话。还原只覆盖 `files` 里列出的文件。
+    /// 以下仅 Files：谁做的这一份（`backup.create` / `fs.write` / `before-restore` /
+    /// `repair.commit`），来自哪个智能体会话。还原只覆盖 `files` 里列出的文件，
+    /// 再删掉 `added` 里列出的。
     QString trigger;
     QString sessionId;
     QString sessionTitle;
+    /// 仅 Files：来自哪个修复事务、这次修复新增的相对路径（还原时删掉）、改过的启动设置
+    /// `[{key, old, new}]`（还原时由调用方写回）。
+    QString transactionId;
+    QStringList added;
+    QJsonArray settings;
 
     int fileCount() const { return int(files.size()); }
     /// 认得出来的一份清单（有格式标记、有前缀、有时间）。读盘读坏 / 拿一个别人的 zip
@@ -178,6 +185,12 @@ struct WriteResult {
     Manifest manifest;
     QString problem;
     QString zipPath;
+    /// `writeFilesBackupFromDisk()` 的两种可区分的失败：超过单次上限、目标卷空间不够。
+    /// 调用方拿它换自己那句人话（提交和 `backup.create` 的提示措辞不同）。
+    bool tooLarge = false;
+    bool noSpace = false;
+    /// 读不到、被跳过的源文件（只有 `skipUnreadable` 那一趟会有）。
+    QStringList skipped;
 };
 WriteResult writeBackup(const Manifest &manifest, const QString &sourceDir,
                         const QString &targetZip, const std::function<bool()> &cancelled = {});
@@ -262,11 +275,14 @@ int verifyTree(const QString &dir, const QList<FileRecord> &files,
 /// 世界备份和实例快照各拼各的，这里只提供"范围里那一条"怎么写的唯一出处。
 QString scopeLine(const QString &what, int fileCount);
 
-/// Files 备份里的一份文件：路径相对实例目录、`/` 分隔，内容整份放在内存里
-/// （智能体备份有单文件 8 MB、合计 32 MB 的上限）。
+/// Files 备份里的一份文件。内容两种来源：`data`（小文件、旧调用方）或 `sourcePath`
+/// （备份里那一份，还原时流式拷回去）；`sourcePath` 非空时 `size` / `sha1` 是它的凭据。
 struct FilePayload {
     QString path;
     QByteArray data;
+    QString sourcePath{};
+    qint64 size = 0;
+    QString sha1{};
 };
 
 /// 写一份 Files 备份：`<targetDir>/wtfml-backup.json` + `<targetDir>/<root>/<相对路径>`。
@@ -274,6 +290,15 @@ struct FilePayload {
 /// `files` / `totalBytes` 由这一趟按 @p files 填；`kind` 一律记成 Files。
 WriteResult writeFilesBackup(const Manifest &manifest, const QList<FilePayload> &files,
                              const QString &targetDir);
+
+/// 从盘上把 @p sourceRoot 底下的 @p relativePaths 逐个**流式**拷成一份 Files 备份：
+/// 边拷边算 sha1，写完清单再改名发布；单次 512 MB 上限加空间预检，超出时一份都不发布。
+/// @param skipUnreadable 读不到的源文件记进 `skipped` 继续（`backup.create` 用）；
+///        为假时整次失败（提交路径用：少一份原文件就回不到修复前）。
+WriteResult writeFilesBackupFromDisk(const Manifest &manifest, const QString &sourceRoot,
+                                     const QStringList &relativePaths, const QString &targetDir,
+                                     const std::function<bool()> &cancelled = {},
+                                     bool skipUnreadable = false);
 
 /// 读回一份 Files 备份的内容，逐个核对大小与 sha1；任何一份对不上整份不认。
 bool readFilesPayload(const QString &backupDir, QList<FilePayload> *files, QString *problemOut);
@@ -294,11 +319,14 @@ QList<FilesBackup> listFilesBackups(const QString &instanceId = QString());
  * 逐个原子写回 → 逐个核对 sha1。写回或核对任一失败：已写的改回原内容、新建的删掉。
  * 回滚也失败时 `recoveryFailed` 为真，安全备份留着供手动恢复。
  *
+ * `removePaths` 里列出的是「修复新增的文件」：还原时删掉，删之前同样进安全备份（回滚要放得回）。
+ * 有 `sourcePath` 的文件流式写回；`data` 的照旧。
+ *
  * @param safetyTemplate 安全备份的描述（来源实例、会话）；其余字段由这一趟填。
  * @return `safetyZip` 是安全备份的目录（这些文件原先都不存在时为空）。
  */
 RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> &files,
-                           const Manifest &safetyTemplate,
+                           const Manifest &safetyTemplate, const QStringList &removePaths = {},
                            const std::function<bool()> &cancelled = {});
 
 /// Files 备份的保留策略（按实例）：最多 @p maxCount 份、合计不超过 @p maxBytes，

@@ -481,20 +481,27 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::BackupCreate: {
         QString backupId;
         QString problem;
+        QStringList skipped;
         if (!m_host->createBackup(pending.context.sessionId, pending.context.instanceId,
-                                  pending.plan, &backupId, &problem)) {
+                                  pending.plan, &backupId, &problem, &skipped)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
+        const int written = pending.plan.relativePaths.size() - int(skipped.size());
         result.summary = QCoreApplication::translate("AgentLauncherTools", "备份完成：%1（%2 个文件）")
                              .arg(backupId)
-                             .arg(pending.plan.relativePaths.size());
+                             .arg(written);
+        if (!skipped.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += QCoreApplication::translate("AgentLauncherTools", "以下文件未能读取，未进入备份：%1").arg(skipped.join(QStringLiteral("、")));  // i18n-ignore
+        }
         result.data = QJsonObject{{QStringLiteral("backupId"), backupId},
                                   {QStringLiteral("scope"), pending.plan.scope},
-                                  {QStringLiteral("files"), pending.plan.relativePaths.size()},
+                                  {QStringLiteral("files"), written},
                                   {QStringLiteral("bytes"), pending.plan.bytes},
+                                  {QStringLiteral("skipped"), QJsonArray::fromStringList(skipped)},
                                   {QStringLiteral("owner"), QStringLiteral("agent")},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
@@ -502,8 +509,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::BackupRestore: {
         QString snapshotId;
         QString problem;
+        QStringList skippedSettings;
         if (!m_host->restoreBackup(pending.context.sessionId, pending.backup.backupId, &snapshotId,
-                                   &problem)) {
+                                   &problem, &skippedSettings)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
@@ -511,8 +519,14 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         result.status = AgentToolResult::Status::Ok;
         result.summary = QCoreApplication::translate("AgentLauncherTools", "已恢复备份 %1（恢复前快照 %2）")
                              .arg(pending.backup.backupId, snapshotId);
+        if (!skippedSettings.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += QCoreApplication::translate("AgentLauncherTools", "以下设置在修复后被改过，未还原：%1").arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
+        }
         result.data = QJsonObject{{QStringLiteral("backupId"), pending.backup.backupId},
                                   {QStringLiteral("preRestoreBackupId"), snapshotId},
+                                  {QStringLiteral("settingsSkipped"),
+                                   QJsonArray::fromStringList(skippedSettings)},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }

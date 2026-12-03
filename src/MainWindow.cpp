@@ -5,6 +5,7 @@
 #include "controllers/PlayAfterInstall.hpp"
 #include "AgentPage.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "util/AppPaths.hpp"
 /**
  * @file MainWindow.cpp
@@ -332,6 +333,11 @@ MainWindow::MainWindow(QWidget *parent)
         // Stage 2：启动器工具（诊断/设置/模组/备份/升级检查）走这一层；智能体核心只认
         // `AgentLauncherHost` 那张纯虚表，不认识 VersionManager / MainWindow。
         m_agentLauncherHost = std::make_unique<AgentLauncherHostImpl>(this);
+        // 启动时后台清掉 30 天前已结束事务的 `backups/`（玩家用不了那只占空间；
+        // `audit.json` 和事务记录留着）。只看事务记录的状态和时间，不拖慢启动。
+        (void)QtConcurrent::run([] {
+            AgentRepairTransactionStore().pruneOldBackupDirs();
+        });
         m_agentController->setLauncherHost(m_agentLauncherHost.get());
         m_agentController->setInstanceContextProvider([this] {
             AgentInstanceInfo info;
@@ -579,6 +585,19 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &id, bool busy) {
                 m_serverRun->setFileBusy(id, busy);
                 m_serverSettings->refreshRunStateIfShowing(id);
+            },
+            // 还原修复备份后把启动设置改回旧值：读和写都走智能体那一套
+            // （`AgentLauncherHostImpl::settings/applySetting`），备份页不另复制一份白名单。
+            [this](const QString &key) -> QJsonValue {
+                if (m_agentLauncherHost == nullptr) return QJsonValue();
+                AgentHostSettings settings;
+                QString problem;
+                if (!m_agentLauncherHost->settings(&settings, &problem)) return QJsonValue();
+                return settings.values.value(key);
+            },
+            [this](const QString &key, const QJsonValue &value, QString *problem) {
+                return m_agentLauncherHost != nullptr &&
+                       m_agentLauncherHost->applySetting(key, value, nullptr, problem);
             }},
         this);
     m_serverPingController = new ServerPingController(

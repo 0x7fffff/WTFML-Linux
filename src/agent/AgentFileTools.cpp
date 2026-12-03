@@ -287,6 +287,19 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
                                      QCoreApplication::translate("AgentFileTools", "待新建的文件在提交前已存在，已拒绝覆盖。"));
             return result;
         }
+        // 新建的文件没有原文件可备，但要记进一份备份的 `added`：还原那份备份时把它删掉，
+        // 才算回到这次写入之前。
+        if (m_backupBeforeWrite && backup) {
+            QString backupProblem;
+            if (!AgentBackups::write(QString(AgentBackups::kTriggerWrite), instanceId,
+                                     sourceSessionId, sessionTitle, QString(), {},
+                                     &result.backupId, &result.backupDir, &backupProblem, {normalized})) {
+                result.errorCode = QStringLiteral("unknown");
+                result.error = makeError(Agent::ErrorKind::ToolError,
+                                         QCoreApplication::translate("AgentFileTools", "写入前备份失败：%1").arg(backupProblem));
+                return result;
+            }
+        }
     } else {
         if (!exists || current.isDirectory) {
             result.errorCode = QStringLiteral("not_found");

@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include "manage/BackupFiles.hpp"
 #include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 
 #include "ActivityCenterController.hpp"
 #include "util/AppPaths.hpp"
@@ -116,23 +117,54 @@ QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) 
         if (fresh) bytes += it->bytes;
         if (!it->sessionTitle.isEmpty()) sessionTitle = it->sessionTitle;
     }
+    // 修复/写入新增的文件也要算进「这次动了哪些文件」，但它们不在备份里（还原时删掉）。
+    QStringList addedPaths;
+    QSet<QString> seenAdded;
+    for (const AgentBackups::Item &item : group) {
+        for (const QString &path : item.added) {
+            if (seenAdded.contains(path.toLower())) continue;
+            seenAdded.insert(path.toLower());
+            addedPaths.append(path);
+        }
+    }
     const AgentBackups::Item &newest = group.constFirst();
     const QString time = newest.createdAt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
     const QString first = paths.isEmpty() ? QString() : paths.constFirst();
     const QString files = paths.size() > 1 ? tr("%1 等 %2 个文件").arg(first).arg(paths.size()) : first;
     if (newest.trigger == AgentBackups::kTriggerWrite) {
+        // 会话里新建的文件也在 `added` 里：它们和备份的文件一样算进这一行的文件数。
+        const QStringList all = paths + addedPaths;
+        const QString firstAll = all.isEmpty() ? QString() : all.constFirst();
+        const QString filesText = all.size() > 1
+            ? tr("%1 等 %2 个文件").arg(firstAll).arg(all.size()) : firstAll;
         if (sessionTitle.isEmpty()) {
-            return tr("智能体写入前备份：%1（%2，%3）").arg(files, sizeText(bytes), time);
+            return tr("智能体写入前备份：%1（%2，%3）").arg(filesText, sizeText(bytes), time);
         }
         // 选择框一行约 30 个字：会话名放前面并截短，多文件只写个数、不写大小，时间才不被省略号吃掉。
         constexpr int kTitleChars = 6;
         const QString title = sessionTitle.size() > kTitleChars
             ? sessionTitle.left(kTitleChars) + QChar(0x2026) : sessionTitle;
-        const QString what = paths.size() > 1 ? tr("%1 个文件").arg(paths.size()) : first;
+        const QString what = all.size() > 1 ? tr("%1 个文件").arg(all.size()) : firstAll;
         return tr("智能体写入前备份：「%1」%2（%3）").arg(title, what, time);
     }
     if (newest.trigger == AgentBackups::kTriggerBeforeRestore) {
         return tr("智能体还原前备份：%1（%2，%3）").arg(files, sizeText(bytes), time);
+    }
+    if (newest.trigger == AgentBackups::kTriggerRepair) {
+        // 每次提交一行，不按会话合并。文件数按「原文件数 + 新增文件数」算。
+        const QStringList all = paths + addedPaths;
+        const QString firstAll = all.isEmpty() ? QString() : all.constFirst();
+        const QString what =
+            all.size() > 1 ? tr("%1 等 %2 个文件").arg(firstAll).arg(all.size()) : firstAll;
+        if (sessionTitle.isEmpty()) {
+            return tr("智能体修复前备份：%1（%2，%3）").arg(what, sizeText(bytes), time);
+        }
+        // 选择框一行约 30 个字：会话名放前面并截短，多文件只写个数、不写大小。
+        constexpr int kRepairTitleChars = 6;
+        const QString title = sessionTitle.size() > kRepairTitleChars
+            ? sessionTitle.left(kRepairTitleChars) + QChar(0x2026) : sessionTitle;
+        const QString summary = all.size() > 1 ? tr("%1 个文件").arg(all.size()) : firstAll;
+        return tr("智能体修复前备份：「%1」%2（%3）").arg(title, summary, time);
     }
     const QString scope = newest.scope.isEmpty() ? first
         : newest.scope.split(QLatin1Char('+'), Qt::SkipEmptyParts).join(tr("、"));
@@ -578,28 +610,75 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                || (m_host.isRunning && m_host.isRunning(versionId))
                || (m_host.isBeingModified && m_host.isBeingModified(versionId));
     };
-    const auto agentSelected = [this, versionId, guardedDialog, blocked](
+    // 新增的一道闸：这个实例有活动修复事务时，两边都在改同一批文件，谁先谁后都会坏。
+    const auto repairBusy = [versionId]() {
+        AgentRepairTransactionStore transactions;
+        return transactions.activeForInstance(versionId, nullptr, nullptr);
+    };
+    const auto agentSelected = [this, versionId, guardedDialog, blocked, repairBusy](
                                    const QList<AgentBackups::Item> &group, const QString &line) {
         if (blocked() || group.isEmpty()) return;
+        if (repairBusy()) {
+            InlineMessage::information(m_overlay, tr("暂时无法操作"),
+                                       tr("智能体正在修复此实例，请等修复结束后再还原。"));
+            return;
+        }
         QSet<QString> paths;
+        QStringList removePaths;
+        QSet<QString> seenAdded;
+        QJsonArray settings;
         for (const AgentBackups::Item &item : group) {
             for (const QString &path : item.paths) paths.insert(path.toLower());
+            for (const QString &path : item.added) {
+                if (seenAdded.contains(path.toLower())) continue;
+                seenAdded.insert(path.toLower());
+                removePaths.append(path);
+            }
+            for (const QJsonValue &entry : item.settings) settings.append(entry);
         }
-        const QString body = group.constFirst().trigger == AgentBackups::kTriggerWrite
-            ? tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。\n\n待还原备份：\n%3")
-            : tr("将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。\n\n待还原备份：\n%3");
+        const QChar newline(0x0A);
+        QString body;
+        if (group.constFirst().trigger == AgentBackups::kTriggerRepair) {
+            // §7.4 的正文：开头 + 三段（数量为 0 的不出现），段间用「，」。
+            QStringList parts;
+            if (!paths.isEmpty()) parts.append(tr("放回 %1 个修复前的文件").arg(paths.size()));
+            if (!removePaths.isEmpty()) {
+                parts.append(tr("删除 %1 个修复新增的文件").arg(removePaths.size()));
+            }
+            if (!settings.isEmpty()) parts.append(tr("恢复 %1 项启动设置").arg(settings.size()));
+            body = tr("将撤销这次智能体修复对「%1」的改动：").arg(displayName(versionId)) +
+                   parts.join(tr("，")) +
+                   tr("。还原前会先备份这些文件的当前内容。") + newline + newline +
+                   tr("待还原备份：") + newline + line;
+        } else if (group.constFirst().trigger == AgentBackups::kTriggerWrite) {
+            body = removePaths.isEmpty()
+                ? tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。")
+                          .arg(displayName(versionId)).arg(paths.size()) +
+                      newline + newline + tr("待还原备份：") + newline + line
+                : tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容，并删除该会话新建的 %3 个文件。还原前会先备份这些文件的当前内容。")
+                          .arg(displayName(versionId)).arg(paths.size()).arg(removePaths.size()) +
+                      newline + newline + tr("待还原备份：") + newline + line;
+        } else {
+            body = tr("将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。")
+                       .arg(displayName(versionId)).arg(paths.size()) +
+                   newline + newline + tr("待还原备份：") + newline + line;
+        }
         const QPointer<BackupController> alive(this);
-        if (!InlineMessage::question(m_overlay, tr("还原智能体备份"),
-                                     body.arg(displayName(versionId)).arg(paths.size()).arg(line),
-                                     tr("还原"), tr("取消"), false, true)) {
+        if (!InlineMessage::question(m_overlay, tr("还原智能体备份"), body, tr("还原"), tr("取消"),
+                                     false, true)) {
             return;
         }
         if (!alive || blocked()) return;
+        if (repairBusy()) {
+            InlineMessage::information(m_overlay, tr("暂时无法操作"),
+                                       tr("智能体正在修复此实例，请等修复结束后再还原。"));
+            return;
+        }
         m_restoreInstanceId = versionId;
         m_restoreDialog = guardedDialog.data();
         if (m_restoreDialog != nullptr) m_restoreDialog->setEnabled(false);
         if (m_host.setFileOperationBusy) m_host.setFileOperationBusy(versionId, true);
-        startFilesRestore(versionId, group,
+        startFilesRestore(versionId, group, removePaths, settings,
                           tr("还原「%1」的智能体备份").arg(displayName(versionId)));
     };
     pickZip(BackupFiles::Kind::Instance, QFileInfo(instanceDir).fileName(), tr("此实例"),
@@ -732,6 +811,8 @@ Tasks::TaskId BackupController::startRestore(const QString &zipPath,
 
 Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
                                                   const QList<AgentBackups::Item> &group,
+                                                  const QStringList &removePaths,
+                                                  const QJsonArray &settings,
                                                   const QString &title) {
     QList<Tasks::TaskStep> steps{{tr("读取备份"), Tasks::TaskStepState::Running, {}},
                                  {tr("备份当前文件"), Tasks::TaskStepState::Pending, {}},
@@ -746,8 +827,11 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
     m_refreshServerId.clear();
     m_busyServerId.clear();
     const QString instanceDir = AppPaths::versionDir(instanceId);
+    // 文件回去了再写设置；收尾在 restoreFinished()（主线程）。
+    m_restoreSettings = settings;
     log(tr("%1：%2").arg(title, QDir::toNativeSeparators(instanceDir)));
-    runRestoreJob([group, instanceDir, instanceId](const std::function<bool()> &cancelled) {
+    runRestoreJob([group, instanceDir, instanceId, removePaths](
+                      const std::function<bool()> &cancelled) {
         // group 从新到旧；倒着读，同一个文件只留最早那一份（会话第一次写入前的原样）。
         QList<BackupFiles::FilePayload> files;
         QSet<QString> seen;
@@ -771,7 +855,7 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
         safety.root = QStringLiteral("files");
         safety.label = instanceId;
         safety.sourceInstanceId = instanceId;
-        return BackupFiles::restoreFiles(instanceDir, files, safety, cancelled);
+        return BackupFiles::restoreFiles(instanceDir, files, safety, removePaths, cancelled);
     }, tr("还原完成"), tr("还原未完成"));
     return m_taskId;
 }
@@ -893,6 +977,21 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         m_host.setFileOperationBusy(restoredId, false);
     }
     if (!restoredDialog.isNull()) restoredDialog->setEnabled(true);
+    // 修复备份的启动设置：文件全回去了才改；玩家后来自己改过的那几项不动，列进跳过。
+    QStringList skippedSettings;
+    QString settingsProblem;
+    if (result.ok && !m_restoreSettings.isEmpty()) {
+        settingsProblem = AgentBackups::restoreManifestSettings(
+            m_restoreSettings,
+            [this](const QString &key) {
+                return m_host.readSetting ? m_host.readSetting(key) : QJsonValue();
+            },
+            [this](const QString &key, const QJsonValue &value, QString *problem) {
+                return m_host.applySetting && m_host.applySetting(key, value, problem);
+            },
+            &skippedSettings);
+    }
+    m_restoreSettings = QJsonArray();
     const auto stepOf = [](BackupFiles::RestoreResult::Stage stage) {
         switch (stage) {
         case BackupFiles::RestoreResult::Stage::ReadManifest: return 0;
@@ -936,6 +1035,16 @@ void BackupController::restoreFinished(const BackupFiles::RestoreResult &result,
         if (!result.safetyZip.isEmpty()) {
             text += tr("\n\n还原前的快照已保存在：\n%1")
                         .arg(QDir::toNativeSeparators(result.safetyZip));
+        }
+        if (!skippedSettings.isEmpty()) {
+            const QString line = tr("以下设置在修复后被改过，未还原：%1")
+                                     .arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
+            text += QString(2, QChar(0x0A)) + line;
+            log(line);
+        }
+        if (!settingsProblem.isEmpty()) {
+            text += QString(2, QChar(0x0A)) + settingsProblem;
+            log(settingsProblem);
         }
         log(tr("%1：%2").arg(successTitle, tr("已校验 %1 个文件").arg(result.checked)));
         InlineMessage::information(m_overlay, successTitle, text);

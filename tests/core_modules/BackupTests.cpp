@@ -1411,6 +1411,167 @@ void runBackupTests() {
               "ZQ13 保留策略：份数上限对最新几份也生效", byCount.join(QLatin1Char(',')));
         QDir(filesRoot).removeRecursively();
     }
+    // ---------- ZQ14. 修复前备份（C2-3）：提交前那份备份长什么样、还原怎么回到修复前 ----------
+    //
+    // 提交时把「会被覆盖或删除的原文件」写成一份 Files 备份，新增的文件记进 `added`、
+    // 改过的设置记进 `settings`。还原放回原文件、删掉新增的（删之前先安全备份）；
+    // 读回和还原都走 sourcePath 流式拷贝，20 MB 的模组 jar 不整读进内存。
+    {
+        const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+        QDir().mkpath(filesRoot);
+        const QDateTime repairAt =
+            QDateTime::fromString(QStringLiteral("2026-12-02T10:00:00"), Qt::ISODate);
+        const auto repairManifest = [&repairAt](const QString &instanceId,
+                                                const QString &sessionTitle) {
+            BackupFiles::Manifest manifest;
+            manifest.root = QStringLiteral("files");
+            manifest.label = instanceId;
+            manifest.sourceInstanceId = instanceId;
+            manifest.trigger = QStringLiteral("repair.commit");
+            manifest.transactionId = QStringLiteral("tx-fixture");
+            manifest.sessionId = QStringLiteral("s-repair");
+            manifest.sessionTitle = sessionTitle;
+            manifest.createdAt = repairAt;
+            return manifest;
+        };
+        const auto hasPath = [](const QList<BackupFiles::FilePayload> &list, const QString &path) {
+            for (const BackupFiles::FilePayload &file : list) {
+                if (file.path == path) return true;
+            }
+            return false;
+        };
+
+        // (a) 停用模组往返：备份里是 a.jar，修复后盘上是 a.jar.disabled。
+        {
+            const QByteArray jar("JAR");
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-toggle"), QStringLiteral("崩溃急救"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar.disabled")};
+            const QString dir = filesRoot + QStringLiteral("/repair-toggle");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackup(
+                manifest, {{QStringLiteral("mods/a.jar"), jar}}, dir);
+            check(written.ok, "ZQ14 修复备份写成功（原文件 + 新增文件 + 会话名）", written.problem);
+            bool readable = false;
+            const BackupFiles::Manifest readBack = BackupFiles::readManifest(dir, &readable, nullptr);
+            check(readable && readBack.transactionId == QStringLiteral("tx-fixture") &&
+                      readBack.added == QStringList{QStringLiteral("mods/a.jar.disabled")} &&
+                      readBack.sessionTitle == QStringLiteral("崩溃急救"),
+                  "★ ZQ14 清单带着事务 id / 新增文件 / 会话名");
+            const QString instanceDir = work + QStringLiteral("/repair-toggle-instance");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar.disabled"), jar);
+            writeFileAt(instanceDir + QStringLiteral("/config/keep.toml"), "KEEP");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) &&
+                      payload.size() == 1 && !payload.constFirst().sourcePath.isEmpty() &&
+                      payload.constFirst().data.isEmpty(),
+                  "★ ZQ14 读回只核对 sha1，内容走 sourcePath（不整读进内存）", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-toggle"), QString()),
+                readBack.added);
+            check(restored.ok && readAll(instanceDir + QStringLiteral("/mods/a.jar")) == jar &&
+                      !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar.disabled")) &&
+                      readAll(instanceDir + QStringLiteral("/config/keep.toml")) == "KEEP",
+                  "★★ ZQ14 还原修复备份：a.jar 回来、a.jar.disabled 删掉、别的文件不动",
+                  restored.problem);
+            QList<BackupFiles::FilePayload> safety;
+            check(!restored.safetyZip.isEmpty() &&
+                      BackupFiles::readFilesPayload(restored.safetyZip, &safety, &problem) &&
+                      hasPath(safety, QStringLiteral("mods/a.jar.disabled")),
+                  "★ ZQ14 要删的 a.jar.disabled 先进了安全备份", problem);
+        }
+
+        // (b) 新装模组往返：备份里没有原文件，只有 added；删掉的新文件在安全备份里，能再放回来。
+        {
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-added"), QString());
+            manifest.added = QStringList{QStringLiteral("mods/fix.jar")};
+            const QString dir = filesRoot + QStringLiteral("/repair-added");
+            const BackupFiles::WriteResult written =
+                BackupFiles::writeFilesBackup(manifest, {}, dir);
+            check(written.ok, "★ ZQ14 只新增文件的修复也发布一份备份", written.problem);
+            const QString instanceDir = work + QStringLiteral("/repair-added-instance");
+            writeFileAt(instanceDir + QStringLiteral("/mods/fix.jar"), "FIX");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) && payload.isEmpty(),
+                  "ZQ14 只有 added 的备份读得回（文件表为空）", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-added"), QString()),
+                manifest.added);
+            check(restored.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/fix.jar")),
+                  "★★ ZQ14 新装的模组被删掉", restored.problem);
+            QList<BackupFiles::FilePayload> safety;
+            check(!restored.safetyZip.isEmpty() &&
+                      BackupFiles::readFilesPayload(restored.safetyZip, &safety, &problem) &&
+                      safety.size() == 1 && safety.constFirst().path == QStringLiteral("mods/fix.jar"),
+                  "★ ZQ14 删之前进了安全备份", problem);
+            const BackupFiles::RestoreResult back = BackupFiles::restoreFiles(
+                instanceDir, safety, repairManifest(QStringLiteral("repair-added"), QString()));
+            check(back.ok && readAll(instanceDir + QStringLiteral("/mods/fix.jar")) == "FIX",
+                  "★★ ZQ14 再还原安全备份：fix.jar 回来", back.problem);
+        }
+
+        // (c) 20 MB 的模组 jar：备份和还原都流式，内存不随文件大小长。
+        {
+            const QString instanceDir = work + QStringLiteral("/repair-big-instance");
+            QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+            QFile big(instanceDir + QStringLiteral("/mods/big.jar"));
+            const qint64 bigBytes = 20LL * 1024 * 1024;
+            check(big.open(QIODevice::WriteOnly), "ZQ14 造 20 MB 的模组");
+            big.write(QByteArray(1024 * 1024, 'x'));
+            big.seek(bigBytes - 1);
+            big.write("z", 1);
+            big.close();
+            const QString dir = filesRoot + QStringLiteral("/repair-big");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
+                repairManifest(QStringLiteral("repair-big"), QString()), instanceDir,
+                QStringList{QStringLiteral("mods/big.jar")}, dir);
+            check(written.ok && written.manifest.files.size() == 1 &&
+                      written.manifest.files.constFirst().size == bigBytes,
+                  "★★ ZQ14 20 MB 的 jar 走流式备份", written.problem);
+            writeFileAt(instanceDir + QStringLiteral("/mods/big.jar"), "changed");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) &&
+                      payload.size() == 1 && payload.constFirst().size == bigBytes &&
+                      payload.constFirst().data.isEmpty() &&
+                      !payload.constFirst().sourcePath.isEmpty(),
+                  "★ ZQ14 20 MB 的备份读回不整读进内存", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-big"), QString()));
+            check(restored.ok && QFileInfo(instanceDir + QStringLiteral("/mods/big.jar")).size() == bigBytes,
+                  "★★ ZQ14 20 MB 的 jar 还原成功", restored.problem);
+        }
+
+        // (d) backup.create（Q15）：读不到的文件列进 skipped；超过 512 MB 整次失败、不留半份。
+        {
+            const QString instanceDir = work + QStringLiteral("/repair-create-instance");
+            writeFileAt(instanceDir + QStringLiteral("/config/a.toml"), "A");
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-create"), QString());
+            manifest.trigger = QStringLiteral("backup.create");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
+                manifest, instanceDir,
+                QStringList{QStringLiteral("config/a.toml"), QStringLiteral("mods/missing.jar")},
+                filesRoot + QStringLiteral("/create-skip"), {}, true);
+            check(written.ok && written.skipped == QStringList{QStringLiteral("mods/missing.jar")},
+                  "★ ZQ14 backup.create：读不到的文件列进 skipped，其余照常备份",
+                  written.skipped.join(QLatin1Char(',')));
+            QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+            QFile huge(instanceDir + QStringLiteral("/mods/huge.jar"));
+            check(huge.open(QIODevice::ReadWrite), "ZQ14 造 513 MB 的假 jar");
+            huge.resize(513LL * 1024 * 1024);
+            huge.close();
+            const BackupFiles::WriteResult tooBig = BackupFiles::writeFilesBackupFromDisk(
+                manifest, instanceDir, QStringList{QStringLiteral("mods/huge.jar")},
+                filesRoot + QStringLiteral("/create-too-big"));
+            check(!tooBig.ok && tooBig.tooLarge &&
+                      !QFileInfo::exists(filesRoot + QStringLiteral("/create-too-big")),
+                  "★★ ZQ14 超过 512 MB 整次失败，没有半份目录", tooBig.problem);
+        }
+    }
+
     AppPaths::setMinecraftDir(originalDir);
 }
 

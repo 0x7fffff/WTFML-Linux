@@ -283,10 +283,17 @@ void runAgentToolTests() {
                   AgentBackups::readFiles(listed.constFirst(), nullptr, &payload) &&
                   payload.size() == 1 &&
                   payload.constFirst().path == QStringLiteral("config/a.toml") &&
-                  payload.constFirst().data == QByteArray("maxMemory = 4096\n"),
-              "工具：写前备份可列出，内容是写入前的原文");
+                  payload.constFirst().data.isEmpty() &&
+                  !payload.constFirst().sourcePath.isEmpty() &&
+                  payload.constFirst().size == 17,
+              "工具：写前备份可列出（内容走 sourcePath，不整读进内存）");
+        if (!payload.isEmpty()) {
+            QFile backed(payload.constFirst().sourcePath);
+            check(backed.open(QIODevice::ReadOnly) && backed.size() == 17 &&
+                      backed.read(17).startsWith("maxMemory ="),
+                  "工具：写前备份的文件内容是写入前的原文");
+        }
     }
-
     // 写进修复工作区：不备份（那是副本，备份记原实例 id 会让「恢复」写回原实例）。
     {
         AgentWorkspaceStore workspaces;
