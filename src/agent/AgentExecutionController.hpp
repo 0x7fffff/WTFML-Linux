@@ -115,6 +115,12 @@ public:
     /// 有改动（采到新证据/阶段变了/拿到事务与工作区）时调一次，交给外面落盘。
     /// 这一层不自己写盘：写盘时机（保存节流、崩溃恢复）属于控制器。
     std::function<void(const AgentRepairState::State &)> onRepairStateChanged;
+    /// 会话内 `diagnostics.crash` / `diagnostics.crashSnapshot` 发现锁定实例真实崩溃时回调：
+    /// @p isNew == false 表示本处置首次发现崩溃并已并入当前处置；true 表示不同且更晚的新崩溃，
+    /// 交由外层在回合结束且无活动事务时自动开始新处置。
+    std::function<void(const QString &crashKey, bool isNew)> onCrashDetected;
+    /// 崩溃并入 / 自动新处置的通知定稿句（单一出处，控制器与回放共用）。
+    static QString crashNoticeText(bool isNew);
     /// 记一次阶段（与 workflow 的阶段同步，但跨重启仍然在）。
     void setStage(const QString &stage);
     /// 记下事务 id（由 `repair.begin` 的结果带出来）。只收 `tx-…`：工作区不在这里存副本，
@@ -127,7 +133,6 @@ public:
 
     // ---------- AgentToolEngine ----------
     QJsonArray schemas() const override;
-    QJsonArray inventorySchemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
     AgentToolResult resolveSessionApproval(const QString &approvalId) override;
@@ -144,7 +149,6 @@ public:
     static QJsonObject blockedSchema();
 
 private:
-    QJsonArray collectSchemas(bool fullInventory) const;
     /// 规范化签名：工具名 + 键排序后的参数。
     static QString signatureOf(const Agent::ToolCall &call);
     /// 这次调用会不会改变实例状态（成功了就要让 epoch 前进）。
@@ -162,6 +166,9 @@ private:
     /// 按步号记一份计划步骤结果（`$from` 从这里取值）；只记计划里这一格自己的工具。
     void recordStepResult(const Agent::ToolCall &call, const QJsonObject &data, int planIndex);
     void advancePhase(const QString &internal, const AgentToolResult &result);
+    void observeCrashDetection(const QString &internal, const Agent::ToolCall &routed,
+                               AgentToolResult &result);
+    void applyPendingNewIncident();
     int budgetFor(const QString &internal) const;
     int usedFor(const QString &internal) const;
     /// 记一次用量（按工具落在"按状态"或"按故障事件"那一份上）。
@@ -203,6 +210,8 @@ private:
     AgentRepairState::State m_repairState;
     /// 本进程里写过工作流的计划：工作流计划清空时才跟着清，从盘上读回的记录不动。
     bool m_planSynced = false;
+    /// `workflow.startNewIncident` 成功后记下：等本次调用交回结果、下一次调用前再重置。
+    bool m_pendingNewIncident = false;
     std::function<QString()> m_fingerprint;
     /// 记一次证据（同签名覆盖：最新那次才算数）。
     void recordEvidence(const Agent::ToolCall &call, const AgentToolResult &result,

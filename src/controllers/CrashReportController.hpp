@@ -34,8 +34,10 @@ public:
 
     struct Host {
         std::function<void(const QString &)> log;
-        /// 「使用智能体询问」：把这次崩溃的摘要和实例 id 交给智能体页。空 = 没接。
-        std::function<void(const QString &context, const QString &instanceId)> askAgent;
+        /// 「使用智能体询问」：把这次崩溃的摘要、实例 id 与 crashKey 交给智能体页。空 = 没接。
+        std::function<void(const QString &context, const QString &instanceId,
+                           const QString &crashKey)>
+            askAgent;
     };
 
     CrashReportController(ActivityCenterController *activity, OverlayHost *overlay,
@@ -72,6 +74,7 @@ public:
         bool available = false;
         QString instanceId;
         QString context;
+        QString crashKey;
     };
     AgentHandoff agentHandoff(const QString &key) const;
     void exportReport(const QString &key);
@@ -85,6 +88,7 @@ private:
         QString accountName;
         qint64 processId = 0;
         QDateTime startedAt;
+        QDateTime exitedAt;
         QString errorExcerpt;
         QString logTail;
         QString fullLog;

@@ -63,8 +63,6 @@ class AgentToolEngine {
 public:
     virtual ~AgentToolEngine() = default;
     virtual QJsonArray schemas() const = 0;
-    /// 完整声明供评测使用，权限仍由 invoke() 判定。
-    virtual QJsonArray inventorySchemas() const { return schemas(); }
     virtual AgentToolResult invoke(const Agent::ToolCall &call) = 0;
     virtual AgentToolResult resolveApproval(const QString &approvalId, bool approved) = 0;
     /// Auto-safe 拒绝时清掉子引擎已建立的待审批项；默认按“拒绝本次”消费，保证 id 一次性。

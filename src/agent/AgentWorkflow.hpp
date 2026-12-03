@@ -40,6 +40,9 @@ enum class AgentWorkflowStage { Collect, AwaitPlanApproval, Execute, Verify, Rep
 class AgentWorkflow {
 public:
     void setSkill(const AgentSkill &skill);
+    /// 同一次处置内并入新内部模式（例如 general 对话中发现崩溃切进 crash-rescue）：
+    /// 只换技能定义，不重置当前计划、步序与证据。
+    void adoptSkill(const AgentSkill &skill);
     void setInstanceId(const QString &instanceId) { m_instanceId = instanceId; }
     AgentSkill skill() const { return m_skill; }
     /// 换了技能/实例：旧计划作废，证据保留（旧工具结果仍是事实）。
@@ -49,7 +52,9 @@ public:
     QString stageName() const;
     /// 只供界面显示的阶段名；`stageName()` 是给模型和记录用的内部名。
     QString stageLabel() const;
-    bool active() const { return m_skill.id != QStringLiteral("general"); }
+    /// 工作流是否在工作：除启动游戏（只由 HUD 发起、工具恰好是 `play.*`）之外都算，
+    /// 主入口 `general` 里也能提交计划、走完成闸。
+    bool active() const { return m_skill.id != QStringLiteral("play"); }
     bool readOnly() const { return m_skill.readOnly; }
     bool requiresPlan() const { return m_skill.requiresPlan; }
 

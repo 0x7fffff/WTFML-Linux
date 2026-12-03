@@ -12,6 +12,7 @@
 #include <QHash>
 
 #include <algorithm>
+#include <limits>
 
 namespace {
 
@@ -92,6 +93,27 @@ QList<CrashReportFile> collectCrashReports(const QString &instanceId, int limit)
     });
     if (limit > 0 && files.size() > limit) files = files.mid(0, limit);
     return files;
+}
+
+QString pickCrashReportForRun(const QList<CrashReportFile> &reports, const QDateTime &startedAt,
+                              const QDateTime &exitedAt, int graceSecs) {
+    if (!startedAt.isValid()) return QString();
+    const qint64 minMs = startedAt.toMSecsSinceEpoch();
+    const qint64 maxMs = exitedAt.isValid()
+                             ? exitedAt.toMSecsSinceEpoch() + qint64(qMax(0, graceSecs)) * 1000
+                             : std::numeric_limits<qint64>::max();
+    QString bestName;
+    qint64 bestMs = std::numeric_limits<qint64>::min();
+    for (const CrashReportFile &file : reports) {
+        if (!file.modifiedAt.isValid()) continue;
+        const qint64 ms = file.modifiedAt.toMSecsSinceEpoch();
+        if (ms < minMs || ms > maxMs) continue;
+        if (bestName.isEmpty() || ms > bestMs) {
+            bestName = file.fileName;
+            bestMs = ms;
+        }
+    }
+    return bestName;
 }
 
 }  // namespace AgentInstancePaths

@@ -1066,8 +1066,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Switched to "%1": %2</translation>
         </message>
         <message>
-            <source>Auto-safe 只在崩溃急救与模组维护里可用。</source>
-            <translation>Auto-safe is only available in Crash rescue and Mod maintenance.</translation>
+            <source>Auto-safe 在启动游戏模式里不可用。</source>
+            <translation>Auto-safe is not available in Play mode.</translation>
         </message>
         <message>
             <source>Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。开着就一直有效，事务结束写审计。</source>
@@ -4763,8 +4763,8 @@ Start a separate chat for each separate question.</translation>
             <translation>Free chat</translation>
         </message>
         <message>
-            <source>对话及锁定实例内的受控文件与诊断工具，不含修复事务、测试启动与二分定位。</source>
-            <translation>Chat with controlled file and diagnostics tools in the locked instance; excludes repair transactions, test launch, and bisect.</translation>
+            <source>主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。</source>
+            <translation>Main entry: every built-in tool except Play; writes are confirmed one at a time, and a multi-step repair can submit a plan to approve them at once.</translation>
         </message>
         <message>
             <source>实例诊断</source>
@@ -15448,6 +15448,10 @@ File changes:
     </context>
     <context>
         <name>InstanceUpgradePage</name>
+        <message>
+            <source>显示快照版</source>
+            <translation>Show snapshots</translation>
+        </message>
         <message>
             <source>完整复制世界目录</source>
             <translation>Copy full world folders</translation>
@@ -32733,8 +32737,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Automatically select</translation>
         </message>
         <message>
-            <source>手动输入版本号</source>
-            <translation>Enter version numbers manually</translation>
+            <source>显示快照版</source>
+            <translation>Show snapshots</translation>
         </message>
         <message>
             <source>刷新版本列表</source>

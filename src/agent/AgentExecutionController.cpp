@@ -9,6 +9,7 @@
 #include "AgentExecutionController.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentCrashSnapshot.hpp"
 #include "AgentToolError.hpp"
 
 #include <QCoreApplication>
@@ -123,17 +124,13 @@ AgentExecutionController::AgentExecutionController() : m_limits(Limits::defaults
                      QStringLiteral("crash.readFull")};
 }
 
-QJsonArray AgentExecutionController::schemas() const { return collectSchemas(false); }
-
-QJsonArray AgentExecutionController::inventorySchemas() const { return collectSchemas(true); }
-
-QJsonArray AgentExecutionController::collectSchemas(bool fullInventory) const {
+QJsonArray AgentExecutionController::schemas() const {
     QJsonArray result;
-    if (m_inner != nullptr) result = fullInventory ? m_inner->inventorySchemas() : m_inner->schemas();
+    if (m_inner != nullptr) result = m_inner->schemas();
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    const auto append = [&result, &skill, fullInventory](const QString &name, const QString &description,
-                                                         const QJsonObject &schema) {
-        if (!fullInventory && !skill.allowedTools.isEmpty() && !skill.allows(name)) return;
+    const auto append = [&result, &skill](const QString &name, const QString &description,
+                                          const QJsonObject &schema) {
+        if (!skill.allowedTools.isEmpty() && !skill.allows(name)) return;
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;
@@ -343,6 +340,7 @@ AgentToolResult AgentExecutionController::invokeOwnTool(const Agent::ToolCall &c
 }
 
 AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
+    if (m_pendingNewIncident) applyPendingNewIncident();
     ensureIncident();
     const QString internal = AgentToolRegistry::internalName(call.name);
 
@@ -499,9 +497,18 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
 
     // 5. 重复检测：同一状态、同参数、上次成功过 → 直接回上次结果。
     //    只对读类（只读/联网读）成立 —— 写与启动每次都真执行，去重会让用户以为动过而其实没动。
+    //    若采集工具的磁盘现场指纹已变化（例如会话外又崩了一次），不复用旧缓存。
     const bool dedupeEligible = spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead;
+    bool staleFingerprint = false;
+    if (dedupeEligible && AgentRepairState::isCollectTool(internal) && m_fingerprint) {
+        const auto ev = m_repairState.evidence.constFind(signature);
+        if (ev != m_repairState.evidence.constEnd() && !ev->fingerprint.isEmpty()) {
+            const QString currentFp = m_fingerprint();
+            if (!currentFp.isEmpty() && currentFp != ev->fingerprint) staleFingerprint = true;
+        }
+    }
     if (auto cached = m_cache.find(signature);
-        dedupeEligible && cached != m_cache.end()) {
+        dedupeEligible && !staleFingerprint && cached != m_cache.end()) {
         AgentToolResult reused = cached.value();
         reused.summary = QCoreApplication::translate(
                              "AgentExecutionController",
@@ -602,8 +609,15 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     const bool wasBlocked = m_phase == Phase::Blocked;
 
     if (result.status == AgentToolResult::Status::Ok) {
-        if (spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) {
+        observeCrashDetection(internal, routed, result);
+        if ((spec.risk == AgentRisk::ReadOnly || spec.risk == AgentRisk::NetworkRead) &&
+            internal != QStringLiteral("workflow.startNewIncident")) {
             m_cache.insert(signatureOf(routed), result);
+        }
+        if (internal == QStringLiteral("workflow.startNewIncident")) {
+            // 不在本次调用还在执行控制器里时调 beginIncident()，否则会清掉 m_approvalPlanIndex；
+            // 先把结果交回，在下一次请求/调用前重置。
+            m_pendingNewIncident = true;
         }
         // 只读结果（含审批放行的平台查询）不改现场：不清去重缓存，也不回按状态计的预算。
         if (changesState(internal, spec.risk, result)) noteStateChange(internal);

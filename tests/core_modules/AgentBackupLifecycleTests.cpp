@@ -11,6 +11,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -182,5 +183,93 @@ void runAgentBackupLifecycleTests() {
               return entry.reason.contains(QStringLiteral("恢复"));  // i18n-ignore
           }),
           "备份：旧库没有新写入");
+
+    // ---------- C2-3：修复备份的启动设置写回（备份页与 backup.restore 共用这一处） ----------
+    {
+        const QJsonArray settings{
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
+                        {QStringLiteral("old"), 4096}, {QStringLiteral("new"), 8192}},
+            QJsonObject{{QStringLiteral("key"), QStringLiteral("memory.xms")},
+                        {QStringLiteral("old"), 1024}, {QStringLiteral("new"), 2048}}};
+        QJsonObject current{{QStringLiteral("memory.xmx"), 8192},
+                            {QStringLiteral("memory.xms"), 6144}};
+        QStringList applied;
+        QStringList skipped;
+        const QString problem = AgentBackups::restoreManifestSettings(
+            settings,
+            [&current](const QString &key) { return current.value(key); },
+            [&current, &applied](const QString &key, const QJsonValue &value, QString *) {
+                applied.append(key);
+                current.insert(key, value);
+                return true;
+            },
+            &skipped);
+        check(problem.isEmpty() && current.value(QStringLiteral("memory.xmx")).toInt() == 4096 &&
+                  current.value(QStringLiteral("memory.xms")).toInt() == 6144 &&
+                  applied == QStringList{QStringLiteral("memory.xmx")} &&
+                  skipped == QStringList{QStringLiteral("memory.xms")},
+              "★ 修复备份还原：只改「现值 == 修复写入的 new」的设置，玩家改过的不动",
+              skipped.join(QLatin1Char(',')));
+        // 写回失败要如实报出来，不能假装成功。
+        QJsonObject fresh{{QStringLiteral("memory.xmx"), 8192}};
+        const QString failed = AgentBackups::restoreManifestSettings(
+            QJsonArray{settings.at(0)},
+            [&fresh](const QString &key) { return fresh.value(key); },
+            [](const QString &, const QJsonValue &, QString *problem) {
+                if (problem != nullptr) *problem = QStringLiteral("写不进去");  // i18n-ignore
+                return false;
+            },
+            &skipped);
+        check(failed == QStringLiteral("写不进去"), "修复备份还原：设置写回失败如实返回", failed);
+    }
+
+    // ---------- D2-1：新增文件记 sha1（安装备份与修复/写入备份同一规则） ----------
+    {
+        const QString instanceId = QStringLiteral("d21-lifecycle");
+        const QString sha1 = QString::fromLatin1(
+            QCryptographicHash::hash(QByteArray("JEI"), QCryptographicHash::Sha1).toHex());
+        const QHash<QString, QString> addedHashes{{QStringLiteral("mods/jei.jar"), sha1}};
+        QString backupId;
+        QString backupDir;
+        QString problem;
+        check(AgentBackups::write(QString(AgentBackups::kTriggerResourceInstall),
+                                  instanceId, QStringLiteral("session-d21"),
+                                  QStringLiteral("装模组"), QString(), {}, &backupId, &backupDir,
+                                  &problem, {QStringLiteral("mods/jei.jar")}, {}, QString(),
+                                  addedHashes, QStringLiteral("JEI")),
+              "★ D2-1 安装备份写得出来（files 空、只有 added）", problem);
+        AgentBackups::Item item;
+        for (const AgentBackups::Item &candidate : AgentBackups::list(instanceId, &backups)) {
+            if (candidate.backupId == backupId) item = candidate;
+        }
+        check(item.trigger == QString(AgentBackups::kTriggerResourceInstall) &&
+                  item.addedHashes == addedHashes && item.title == QStringLiteral("JEI") &&
+                  item.added == QStringList{QStringLiteral("mods/jei.jar")},
+              "★ D2-1 列出来的那份备份带着 addedHashes 和资源名");
+        const QString instanceDir = AppPaths::versionDir(instanceId);
+        QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+        QFile current(instanceDir + QStringLiteral("/mods/jei.jar"));
+        check(current.open(QIODevice::WriteOnly), "D2-1 造装完之后又被改过的文件", current.fileName());
+        current.write("JEI+PLAYER");
+        current.close();
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = instanceId;
+        safety.sourceInstanceId = instanceId;
+        const BackupFiles::RestoreResult kept = BackupFiles::restoreFiles(
+            instanceDir, {}, safety, item.added, item.addedHashes);
+        check(kept.ok && kept.keptModified == QStringList{QStringLiteral("mods/jei.jar")} &&
+                  QFileInfo(instanceDir + QStringLiteral("/mods/jei.jar")).isFile(),
+              "★★ D2-1 装完改过的文件撤销时保留", kept.problem);
+        QFile reset(instanceDir + QStringLiteral("/mods/jei.jar"));
+        check(reset.open(QIODevice::WriteOnly | QIODevice::Truncate), "D2-1 把文件改回安装时的内容");
+        reset.write("JEI");
+        reset.close();
+        const BackupFiles::RestoreResult removed = BackupFiles::restoreFiles(
+            instanceDir, {}, safety, item.added, item.addedHashes);
+        check(removed.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/jei.jar")),
+              "★★ D2-1 内容没变就删掉", removed.problem);
+    }
+
     AppPaths::setMinecraftDir(originalGameDir);
 }

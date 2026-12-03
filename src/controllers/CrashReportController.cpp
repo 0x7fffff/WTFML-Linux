@@ -1,6 +1,8 @@
 #include "controllers/CrashReportController.hpp"
 #include "TextMarks.hpp"
 
+#include "agent/AgentCrashSnapshot.hpp"
+#include "agent/AgentInstancePaths.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
@@ -63,6 +65,7 @@ CrashReportController::Record CrashReportController::buildRecord(
     record.accountName = launch.accountName;
     record.processId = launch.processId;
     if (launch.startedAtMs > 0) record.startedAt = QDateTime::fromMSecsSinceEpoch(launch.startedAtMs);
+    record.exitedAt = QDateTime::currentDateTimeUtc();
     if (!launch.javaPath.isEmpty())
         record.facts.usedJavaMajor = GlobalJavaSettings::probeJavaMajorVersion(launch.javaPath);
     record.facts.totalMemoryMb = SystemMemory::read().totalMb;
@@ -228,7 +231,9 @@ void CrashReportController::showCrashDialog(Tasks::TaskId id, int overlayRetry) 
             continue;
         }
         if (clicked == 3) {
-            if (m_host.askAgent) m_host.askAgent(handoff.context, handoff.instanceId);
+            if (m_host.askAgent) {
+                m_host.askAgent(handoff.context, handoff.instanceId, handoff.crashKey);
+            }
             return;
         }
     }
@@ -251,6 +256,14 @@ CrashReportController::AgentHandoff CrashReportController::agentHandoff(const QS
                           .arg(where, GameExitDiagnosis::exitDescription(record.facts.exitCode));
     handoff.context += hints.isEmpty() ? tr("日志中未识别出明确原因。") : hints.join(QLatin1Char('\n'));
     if (handoff.context.size() > 6000) handoff.context = handoff.context.left(6000) + tr("\n…（已截断）");
+    const QString reportId =
+        record.facts.instanceId.isEmpty()
+            ? QString()
+            : AgentInstancePaths::pickCrashReportForRun(
+                  AgentInstancePaths::collectCrashReports(record.facts.instanceId, 10),
+                  record.startedAt, record.exitedAt);
+    handoff.crashKey =
+        AgentCrashSnapshot::crashKey(record.facts.instanceId, reportId, record.exitedAt);
     return handoff;
 }
 

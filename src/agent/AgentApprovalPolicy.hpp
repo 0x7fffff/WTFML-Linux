@@ -82,7 +82,7 @@ enum class BlockKind {
     None,
     Egress,        ///< D11 凭据 / 二进制 / 写路径白名单
     WorkflowGate,  ///< 技能白名单 / 只读模式 / 工作流失败
-    AutoSafeDeny,  ///< Auto-safe 硬禁止或越出工作区
+    AutoSafeDeny,  ///< Auto-safe 硬禁止（写路径带 `..`，越出工作区）
     Precondition,  ///< 诊断命令总开关关闭 / 活动事务期直写原实例等
 };
 
@@ -119,7 +119,6 @@ struct Context {
     bool checkPreconditions = true;
     bool operationNoop = false;
     bool planReused = false;
-    bool planSubmissionAllowed = true;
 };
 
 struct Verdict {

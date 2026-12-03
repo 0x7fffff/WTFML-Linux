@@ -157,6 +157,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 - 仅 `ci-verification` 用 Ninja 和 `-O1 -DNDEBUG`（取代高编译成本的默认 `-O3`）；验证程序保留各自的 `-O0`，严格警告与 `-Werror` 不变。CI 产物不是发布包。
 - 编译缓存用 Mozilla sccache 加 GitHub 缓存，只编缓存未命中的单元，缓存服务不可用时退回真实编译；每个作业仍用 2 个编译进程（私有仓库 runner 内存有限）。每次构建后输出 `sccache --show-stats` 和 `CMakeCache.txt` 里的 `CMAKE_CXX_COMPILER_LAUNCHER`，只记录、不判失败，缓存变量没生效时日志里能直接看到。
 - `ci-app` 在 Ninja 下先刷新构建图，枚举主程序对象，每 32 个编译单元一个独立阶段（`tools/ci-object-batches.ps1`），最后构建完整主程序目标和诊断工具并执行测试；每批沿用构建超时、失败不重试，枚举为空直接失败。这样冷编译不会全挤进同一个 900 秒预算。
+- `ci-core` 的 `verify` 走同一套分批：枚举它链接的 `core_cases_*` OBJECT 库对象，每 32 个一个阶段，最后 `build-verify` 只编自己的 `main.cpp` 并链接。聚合测试目标 `ui_check`（`ui_legacy_cases`）和 `mw_check`（`mw_legacy_cases`）同样分批，`verify_baseline`、`verify_<域>`、`ui_check_<专项>`、`mw_check_<专项>` 保持单目标构建。
 
 CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名字排除，`wtfml.ui` 名字里没有 visual，所以会被选到；`tools/test.ps1 -Suite full`、`ctest --preset verification` 和 CI 按标签排除（`-LE visual`），`wtfml.ui` 带 `visual` 标签，不跑。2026-11-05 实测（Agent 套件加入前）：`-Suite full` 38 项，`ctest -E visual` 39 项，都全过。
 
@@ -275,7 +276,7 @@ CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名�
 
 CTest 名：`wtfml.core-agent`、`wtfml.ui-agent`、`wtfml.main-window-agent`（`-Suite quick` 与 `window` 都包含）。每个测试用独立 `QTemporaryDir`，`AgentPaths` 通过 `QCoreApplication::setProperty("wtfml.testAgentDataDir", <临时目录>)` 隔离，QSettings 重定向到同一沙盒。
 
-- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/联网/命令工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（条款/预算/无签名/白名单一致）、Auto-safe（范围/时效/启动预算/硬禁止/审计、验证失败自动回滚）、页面与真主窗口集成、性能基线。
+- 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/联网/命令工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（条款/预算/无签名/白名单一致）、Auto-safe（同工作区放行、跨工作区与提交回到确认、收养、审计、验证失败自动回滚）、页面与真主窗口集成、性能基线。
 - `verify_agent --mcp-fake-server` 是假 MCP 服务器的入口（同一可执行文件的隐藏模式），客户端用例用它起真子进程。
 - 崩溃急救回归（#208 R19b）：`core-agent` 用脱敏现场和脚本模型回放真实工具链，检查参数校验纠错、多轮继续、证据复用、批准计划的参数引用、中断与回滚，以及历史中的工具调用配对。`main-window-agent` 另用启动器事务宿主回滚提交中断的现场，检查备份恢复、新增文件移除和事务状态。
 - junction 夹具建不出来时输出 `SKIP`，不计入通过。
@@ -296,6 +297,7 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 - `--prompt-override <文件>` 用文件内容替换崩溃急救技能的系统提示词，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
 - `--keep-session-logs`（只用于测试排查）：记录每例的工具调用、结果、审批与回合状态到会话日志，并在临时目录删除前复制到本次报告目录的 `sessions/<用例 id>.jsonl`（只留在 `build/` 下，不进仓库；主报告脱敏规则不变）。
 - `--self-check` 不联网、不读密钥：校验 21 份用例的字段与期望终态、评分规则、`servedModels` 汇总和提示词覆盖文件。
+- `--full-inventory` 按产品的工具清单下发：清单取崩溃急救技能的全量工具（`AgentSkillRegistry::find("crash-rescue").allowedTools`，即 `mainTools()`），不给就是那 25 个离线工具。清单里超出这 25 个的名字，模型能看到定义，调用一律回 `unsupported_operation`「评测环境不提供此工具。」，不执行、不出确认卡——四家引擎本来能跑的那几个（`loader.install`、`backup.create` 等）也一样回绝，评测只测下发行为。报告按实际写 `toolInventory`（`full` 或 `fixture`），每例记 `outOfSetCalls` 与 `outOfSetTools`（按工具名的次数），汇总给合计与按工具的表。
 - R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
 - 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
 - 修复分按用例的 `expectedOutcome` 判定：`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`blocked` 用例要求盘上与设置都没变、没有测试启动、且调用过 `workflow.reportBlocked`（`blockedCalled` 单列）。回合未完成的用例修复分一律不通过，受阻用例的测试启动在夹具处直接返回不通过。每行单独给出未通过的原因（`repairReasons`）与多余改动数。用例字段见 [crash_cases/README.md](../../tests/meta/agent/crash_cases/README.md)。
@@ -399,6 +401,7 @@ pwsh -NoProfile -File tools/acceptance_download_recovery.ps1 ...
 ### 2026-10-20 CI 失败核对
 
 - 主程序冷构建到约 85% / 165 个对象时触发单阶段 900 秒上限（退出 124）。解法是 `ci-object-batches.ps1` 分批构建，保持每阶段 900 秒保护，不靠无限延长超时。
+- 2026-12-03 起同一症状出现在 `ci-core`：`verify` 一个阶段编 196 步，冷缓存在 900 秒被砍。`verify` 按 `core_cases_*` 对象每 32 个一批，`ui_check` / `mw_check` 同样分批；`-BuildTimeoutSeconds 900` 与作业 `timeout-minutes` 都没动。
 - 网络诊断的 `expired node is reprobed once and missing ranges complete safely` 曾在 CI 失败。夹具现在只按请求行目标路径路由，不在请求头/查询串里匹配地址，完整请求只响应一次；断言仍是严格的两次调度探测，次数不符但下载成功时也输出计数、结果与引擎日志。旧日志没有实际计数，无法确定 CI 那次失败的唯一根因。
 
 ### 历史崩溃复核

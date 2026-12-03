@@ -225,8 +225,8 @@ void AgentLoop::retry() {
 
 QJsonArray AgentLoop::requestTools() {
     if (m_toolEngine == nullptr) return {};
-    const bool full = m_config.fullToolInventory;
-    const auto candidates = full ? m_toolEngine->inventorySchemas() : m_toolEngine->schemas();
+    // 主入口的白名单本来就是全量，不再有「只给评测用的全量下发」这条路（#209）。
+    const auto candidates = m_toolEngine->schemas();
     const auto nameOf = [](const QJsonValue &tool) {
         return tool.toObject().value(QStringLiteral("function")).toObject()
                    .value(QStringLiteral("name")).toString();

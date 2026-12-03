@@ -750,7 +750,7 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
             upgradePage->setLoaderVersions(pageVersions, loaderVersion->currentData().toString(), placeholder);
             evaluate();
         });
-    const auto populate = [owner, state, game, source, requestLoaders, upgradePage] {
+    const auto populate = [owner, state, game, source, requestLoaders, upgradePage](bool refreshLoaders = true) {
         if (state->preparing || state->executing) return;
         const QString previous = game->currentData().toString();
         const QString placeholder = QObject::tr("请选择 Minecraft 版本");
@@ -760,12 +760,15 @@ void InstanceUpdateFlow::attach(MainWindow *owner, InstanceSettingsDialog *dialo
         QStringList versions = owner->m_versionManager->availableVersions();
         if (!source.realVersion.isEmpty() && !versions.contains(source.realVersion)) versions.append(source.realVersion);
         versions.removeDuplicates();
+        versions = owner->m_versionManager->upgradeGameVersions(std::move(versions), upgradePage->showsSnapshots());
         for (const auto &version : versions) game->addItem(version, version);
         const int index = game->findData(previous);
         game->setCurrentIndex(index >= 0 ? index : 0);
         upgradePage->setVersionOptions(versions, placeholder);
-        requestLoaders();
+        if (refreshLoaders || (index < 0 && !previous.isEmpty())) requestLoaders();
     };
+    QObject::connect(upgradePage, &InstanceUpgradePage::snapshotVisibilityChanged, dialog,
+                     [populate] { populate(false); });
     QObject::connect(owner->m_versionManager, &VersionManager::versionsFetched, dialog, [populate](const QStringList &) { populate(); });
     QObject::connect(game, QOverload<int>::of(&QComboBox::currentIndexChanged), dialog, requestLoaders);
     QObject::connect(game, &QComboBox::editTextChanged, dialog, evaluate);

@@ -1411,6 +1411,359 @@ void runBackupTests() {
               "ZQ13 保留策略：份数上限对最新几份也生效", byCount.join(QLatin1Char(',')));
         QDir(filesRoot).removeRecursively();
     }
+    // ---------- ZQ14. 修复前备份（C2-3）：提交前那份备份长什么样、还原怎么回到修复前 ----------
+    //
+    // 提交时把「会被覆盖或删除的原文件」写成一份 Files 备份，新增的文件记进 `added`、
+    // 改过的设置记进 `settings`。还原放回原文件、删掉新增的（删之前先安全备份）；
+    // 读回和还原都走 sourcePath 流式拷贝，20 MB 的模组 jar 不整读进内存。
+    {
+        const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+        QDir().mkpath(filesRoot);
+        const QDateTime repairAt =
+            QDateTime::fromString(QStringLiteral("2026-12-02T10:00:00"), Qt::ISODate);
+        const auto repairManifest = [&repairAt](const QString &instanceId,
+                                                const QString &sessionTitle) {
+            BackupFiles::Manifest manifest;
+            manifest.root = QStringLiteral("files");
+            manifest.label = instanceId;
+            manifest.sourceInstanceId = instanceId;
+            manifest.trigger = QStringLiteral("repair.commit");
+            manifest.transactionId = QStringLiteral("tx-fixture");
+            manifest.sessionId = QStringLiteral("s-repair");
+            manifest.sessionTitle = sessionTitle;
+            manifest.createdAt = repairAt;
+            return manifest;
+        };
+        const auto hasPath = [](const QList<BackupFiles::FilePayload> &list, const QString &path) {
+            for (const BackupFiles::FilePayload &file : list) {
+                if (file.path == path) return true;
+            }
+            return false;
+        };
+
+        // (a) 停用模组往返：备份里是 a.jar，修复后盘上是 a.jar.disabled。
+        {
+            const QByteArray jar("JAR");
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-toggle"), QStringLiteral("崩溃急救"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar.disabled")};
+            const QString dir = filesRoot + QStringLiteral("/repair-toggle");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackup(
+                manifest, {{QStringLiteral("mods/a.jar"), jar}}, dir);
+            check(written.ok, "ZQ14 修复备份写成功（原文件 + 新增文件 + 会话名）", written.problem);
+            bool readable = false;
+            const BackupFiles::Manifest readBack = BackupFiles::readManifest(dir, &readable, nullptr);
+            check(readable && readBack.transactionId == QStringLiteral("tx-fixture") &&
+                      readBack.added == QStringList{QStringLiteral("mods/a.jar.disabled")} &&
+                      readBack.sessionTitle == QStringLiteral("崩溃急救"),
+                  "★ ZQ14 清单带着事务 id / 新增文件 / 会话名");
+            const QString instanceDir = work + QStringLiteral("/repair-toggle-instance");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar.disabled"), jar);
+            writeFileAt(instanceDir + QStringLiteral("/config/keep.toml"), "KEEP");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) &&
+                      payload.size() == 1 && !payload.constFirst().sourcePath.isEmpty() &&
+                      payload.constFirst().data.isEmpty(),
+                  "★ ZQ14 读回只核对 sha1，内容走 sourcePath（不整读进内存）", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-toggle"), QString()),
+                readBack.added);
+            check(restored.ok && readAll(instanceDir + QStringLiteral("/mods/a.jar")) == jar &&
+                      !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar.disabled")) &&
+                      readAll(instanceDir + QStringLiteral("/config/keep.toml")) == "KEEP",
+                  "★★ ZQ14 还原修复备份：a.jar 回来、a.jar.disabled 删掉、别的文件不动",
+                  restored.problem);
+            QList<BackupFiles::FilePayload> safety;
+            check(!restored.safetyZip.isEmpty() &&
+                      BackupFiles::readFilesPayload(restored.safetyZip, &safety, &problem) &&
+                      hasPath(safety, QStringLiteral("mods/a.jar.disabled")),
+                  "★ ZQ14 要删的 a.jar.disabled 先进了安全备份", problem);
+        }
+
+        // (b) 新装模组往返：备份里没有原文件，只有 added；删掉的新文件在安全备份里，能再放回来。
+        {
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-added"), QString());
+            manifest.added = QStringList{QStringLiteral("mods/fix.jar")};
+            const QString dir = filesRoot + QStringLiteral("/repair-added");
+            const BackupFiles::WriteResult written =
+                BackupFiles::writeFilesBackup(manifest, {}, dir);
+            check(written.ok, "★ ZQ14 只新增文件的修复也发布一份备份", written.problem);
+            const QString instanceDir = work + QStringLiteral("/repair-added-instance");
+            writeFileAt(instanceDir + QStringLiteral("/mods/fix.jar"), "FIX");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) && payload.isEmpty(),
+                  "ZQ14 只有 added 的备份读得回（文件表为空）", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-added"), QString()),
+                manifest.added);
+            check(restored.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/fix.jar")),
+                  "★★ ZQ14 新装的模组被删掉", restored.problem);
+            QList<BackupFiles::FilePayload> safety;
+            check(!restored.safetyZip.isEmpty() &&
+                      BackupFiles::readFilesPayload(restored.safetyZip, &safety, &problem) &&
+                      safety.size() == 1 && safety.constFirst().path == QStringLiteral("mods/fix.jar"),
+                  "★ ZQ14 删之前进了安全备份", problem);
+            const BackupFiles::RestoreResult back = BackupFiles::restoreFiles(
+                instanceDir, safety, repairManifest(QStringLiteral("repair-added"), QString()));
+            check(back.ok && readAll(instanceDir + QStringLiteral("/mods/fix.jar")) == "FIX",
+                  "★★ ZQ14 再还原安全备份：fix.jar 回来", back.problem);
+        }
+
+        // (c) 20 MB 的模组 jar：备份和还原都流式，内存不随文件大小长。
+        {
+            const QString instanceDir = work + QStringLiteral("/repair-big-instance");
+            QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+            QFile big(instanceDir + QStringLiteral("/mods/big.jar"));
+            const qint64 bigBytes = 20LL * 1024 * 1024;
+            check(big.open(QIODevice::WriteOnly), "ZQ14 造 20 MB 的模组");
+            big.write(QByteArray(1024 * 1024, 'x'));
+            big.seek(bigBytes - 1);
+            big.write("z", 1);
+            big.close();
+            const QString dir = filesRoot + QStringLiteral("/repair-big");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
+                repairManifest(QStringLiteral("repair-big"), QString()), instanceDir,
+                QStringList{QStringLiteral("mods/big.jar")}, dir);
+            check(written.ok && written.manifest.files.size() == 1 &&
+                      written.manifest.files.constFirst().size == bigBytes,
+                  "★★ ZQ14 20 MB 的 jar 走流式备份", written.problem);
+            writeFileAt(instanceDir + QStringLiteral("/mods/big.jar"), "changed");
+            QList<BackupFiles::FilePayload> payload;
+            QString problem;
+            check(BackupFiles::readFilesPayload(dir, &payload, &problem) &&
+                      payload.size() == 1 && payload.constFirst().size == bigBytes &&
+                      payload.constFirst().data.isEmpty() &&
+                      !payload.constFirst().sourcePath.isEmpty(),
+                  "★ ZQ14 20 MB 的备份读回不整读进内存", problem);
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, payload, repairManifest(QStringLiteral("repair-big"), QString()));
+            check(restored.ok && QFileInfo(instanceDir + QStringLiteral("/mods/big.jar")).size() == bigBytes,
+                  "★★ ZQ14 20 MB 的 jar 还原成功", restored.problem);
+        }
+
+        // (d) backup.create（Q15）：读不到的文件列进 skipped；超过 512 MB 整次失败、不留半份。
+        {
+            const QString instanceDir = work + QStringLiteral("/repair-create-instance");
+            writeFileAt(instanceDir + QStringLiteral("/config/a.toml"), "A");
+            BackupFiles::Manifest manifest =
+                repairManifest(QStringLiteral("repair-create"), QString());
+            manifest.trigger = QStringLiteral("backup.create");
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
+                manifest, instanceDir,
+                QStringList{QStringLiteral("config/a.toml"), QStringLiteral("mods/missing.jar")},
+                filesRoot + QStringLiteral("/create-skip"), {}, true);
+            check(written.ok && written.skipped == QStringList{QStringLiteral("mods/missing.jar")},
+                  "★ ZQ14 backup.create：读不到的文件列进 skipped，其余照常备份",
+                  written.skipped.join(QLatin1Char(',')));
+            QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+            QFile huge(instanceDir + QStringLiteral("/mods/huge.jar"));
+            check(huge.open(QIODevice::ReadWrite), "ZQ14 造 513 MB 的假 jar");
+            huge.resize(513LL * 1024 * 1024);
+            huge.close();
+            const BackupFiles::WriteResult tooBig = BackupFiles::writeFilesBackupFromDisk(
+                manifest, instanceDir, QStringList{QStringLiteral("mods/huge.jar")},
+                filesRoot + QStringLiteral("/create-too-big"));
+            check(!tooBig.ok && tooBig.tooLarge &&
+                      !QFileInfo::exists(filesRoot + QStringLiteral("/create-too-big")),
+                  "★★ ZQ14 超过 512 MB 整次失败，没有半份目录", tooBig.problem);
+        }
+    }
+
+    // ---------- ZQ15.（D2-1）还原只删「内容没变过」的新增文件 ----------
+    //
+    // 备份里 `addedHashes` 记着每个新增文件**新增时**的 sha1：还原时内容没变才删，
+    // 玩家装完/修完又改过的留着并列出来。没记 hash 的旧备份（C2-3 时期写的）照旧全删。
+    // `files`（覆盖过的原文件）不比 hash，照旧放回 —— 玩家后来的改动进安全备份。
+    {
+        const auto d21Manifest = [](const QString &instanceId) {
+            BackupFiles::Manifest manifest;
+            manifest.root = QStringLiteral("files");
+            manifest.label = instanceId;
+            manifest.sourceInstanceId = instanceId;
+            manifest.trigger = QStringLiteral("repair.commit");
+            manifest.createdAt = QDateTime::fromString(QStringLiteral("2026-12-03T09:00:00"),
+                                                       Qt::ISODate);
+            return manifest;
+        };
+
+        // (a) 没改过的新增文件：删掉，删之前进安全备份。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-untouched");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar"), "JAR");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-untouched"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            QList<BackupFiles::FilePayload> safety;
+            QString problem;
+            check(restored.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar")) &&
+                      restored.keptModified.isEmpty(),
+                  "★★★ D2-1 内容没变的新增文件被删掉", restored.problem);
+            check(!restored.safetyZip.isEmpty() &&
+                      BackupFiles::readFilesPayload(restored.safetyZip, &safety, &problem) &&
+                      safety.size() == 1 &&
+                      safety.constFirst().path == QStringLiteral("mods/a.jar"),
+                  "★ D2-1 删之前进了安全备份", problem);
+        }
+
+        // (b) 改过的新增文件：留着，列进 keptModified（不进安全备份 —— 没动它）。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-modified");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar"), "JAR+PLAYER");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-modified"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            check(restored.ok &&
+                      readAll(instanceDir + QStringLiteral("/mods/a.jar")) == "JAR+PLAYER" &&
+                      restored.keptModified == QStringList{QStringLiteral("mods/a.jar")} &&
+                      restored.safetyZip.isEmpty(),
+                  "★★★ D2-1 改过的新增文件保留，并记进 keptModified",
+                  restored.keptModified.join(QLatin1Char(',')));
+        }
+
+        // (c) 玩家在模组页停用过：a.jar 改名成 a.jar.disabled，内容是新增时那份 ⇒ 删 .disabled。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-disabled");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar.disabled"), "JAR");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-disabled"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            check(restored.ok &&
+                      !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar.disabled")) &&
+                      restored.keptModified.isEmpty(),
+                  "★★ D2-1 停用过的（.disabled、内容没变）也删掉", restored.problem);
+        }
+
+        // (d) 停用过但内容又被改过：留着，记的是 .disabled 那个路径。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-disabled-modified");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar.disabled"), "JAR+PLAYER");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-disabled-modified"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            check(restored.ok &&
+                      readAll(instanceDir + QStringLiteral("/mods/a.jar.disabled")) ==
+                          "JAR+PLAYER" &&
+                      restored.keptModified ==
+                          QStringList{QStringLiteral("mods/a.jar.disabled")},
+                  "★★ D2-1 停用过、内容又改过的保留（keptModified 记 .disabled）",
+                  restored.keptModified.join(QLatin1Char(',')));
+        }
+
+        // (e) 玩家自己删了：不报错、不记。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-gone");
+            QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-gone"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            check(restored.ok && restored.keptModified.isEmpty() && restored.safetyZip.isEmpty(),
+                  "★★ D2-1 已经被玩家删掉的新增文件不报错、不记", restored.problem);
+        }
+
+        // (f) 旧备份（整份没有 addedHashes）：照 C2-3 的行为全删。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-legacy");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar"), "JAR+PLAYER");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-legacy"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar")};
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added);
+            check(restored.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/a.jar")) &&
+                      !restored.safetyZip.isEmpty(),
+                  "★★ D2-1 没有 addedHashes 的旧备份照旧全删（先进安全备份）", restored.problem);
+        }
+
+        // (g) files 不比 hash：覆盖过的原文件玩家后来又改过，仍放回原文件。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-files");
+            writeFileAt(instanceDir + QStringLiteral("/mods/b.jar"), "AFTER-PLAYER");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-files"));
+            const QList<BackupFiles::FilePayload> files{
+                {QStringLiteral("mods/b.jar"), QByteArray("BEFORE-FIX")}};
+            const BackupFiles::RestoreResult restored =
+                BackupFiles::restoreFiles(instanceDir, files, manifest);
+            check(restored.ok &&
+                      readAll(instanceDir + QStringLiteral("/mods/b.jar")) == "BEFORE-FIX",
+                  "★★ D2-1 files 里的原文件照旧放回（不比 hash）", restored.problem);
+        }
+
+        // (h) 全被改过：删除和放回都是空的，按成功返回。
+        {
+            const QString instanceDir = work + QStringLiteral("/d21-all-kept");
+            writeFileAt(instanceDir + QStringLiteral("/mods/a.jar"), "JAR+PLAYER");
+            writeFileAt(instanceDir + QStringLiteral("/mods/c.jar"), "JAR-C+PLAYER");
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-all-kept"));
+            manifest.added = QStringList{QStringLiteral("mods/a.jar"), QStringLiteral("mods/c.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/a.jar"), sha1Of("JAR"));
+            manifest.addedHashes.insert(QStringLiteral("mods/c.jar"), sha1Of("JAR-C"));
+            const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                instanceDir, {}, manifest, manifest.added, manifest.addedHashes);
+            check(restored.ok && restored.checked == 0 && restored.keptModified.size() == 2,
+                  "★★ D2-1 全部被改过 ⇒ 按成功返回，只列保留的文件", restored.problem);
+            const QString line = BackupFiles::keptModifiedLine(restored.keptModified);
+            check(line.startsWith(QStringLiteral("以下文件在安装或修复后被改动过，已保留：")),
+                  "★ D2-1 保留清单那一句是定稿措辞", line);
+        }
+
+        // (i) 超过 5 个：只列前 5 个，后面写总数。
+        {
+            QStringList many;
+            for (int i = 0; i < 7; ++i) many.append(QStringLiteral("mods/%1.jar").arg(i));
+            const QString line = BackupFiles::keptModifiedLine(many);
+            check(line.contains(QStringLiteral("等 7 个文件")) &&
+                      !line.contains(QStringLiteral("mods/5.jar")),
+                  "★ D2-1 保留文件超过 5 个时只列前 5 个、后面写总数", line);
+        }
+
+        // (j) 清单往返：addedHashes / title 写得进、读得回；不带这两个字段的旧清单读成空。
+        {
+            const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+            QDir().mkpath(filesRoot);
+            BackupFiles::Manifest manifest = d21Manifest(QStringLiteral("d21-roundtrip"));
+            manifest.trigger = QStringLiteral("resources.install");
+            manifest.title = QStringLiteral("JEI");
+            manifest.added = QStringList{QStringLiteral("mods/jei.jar")};
+            manifest.addedHashes.insert(QStringLiteral("mods/jei.jar"), sha1Of("JEI"));
+            const QString dir = filesRoot + QStringLiteral("/d21-roundtrip");
+            QDir(dir).removeRecursively();
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackup(manifest, {}, dir);
+            bool readable = false;
+            QString problem;
+            const BackupFiles::Manifest readBack =
+                BackupFiles::readManifest(dir, &readable, &problem);
+            check(written.ok && readable && readBack.title == QStringLiteral("JEI") &&
+                      readBack.addedHashes == manifest.addedHashes &&
+                      readBack.added == manifest.added,
+                  "★ D2-1 清单往返：addedHashes / title / added 都读得回来", problem);
+            QFile json(dir + QStringLiteral("/wtfml-backup.json"));
+            check(json.open(QIODevice::ReadOnly), "★ D2-1 读清单 JSON", json.fileName());
+            QJsonObject root = QJsonDocument::fromJson(json.readAll()).object();
+            json.close();
+            root.remove(QStringLiteral("addedHashes"));
+            root.remove(QStringLiteral("title"));
+            bool legacyOk = false;
+            const BackupFiles::Manifest legacy = BackupFiles::manifestFromJson(
+                QJsonDocument(root).toJson(), &legacyOk);
+            check(legacyOk && legacy.addedHashes.isEmpty() && legacy.title.isEmpty() &&
+                      legacy.added == manifest.added,
+                  "★ D2-1 不带 addedHashes / title 的旧清单读成空");
+            QDir(dir).removeRecursively();
+        }
+    }
+
     AppPaths::setMinecraftDir(originalDir);
 }
 

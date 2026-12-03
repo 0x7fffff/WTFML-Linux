@@ -805,7 +805,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
         layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
-        auto addInput = [&](const QString &title, const QString &name) {
+        auto addInput = [&](const QString &title, const QString &name, QWidget *option = nullptr) {
             auto *row = new QWidget;
             auto *rowLayout = new QVBoxLayout(row);
             rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -815,28 +815,25 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
             combo->setInsertPolicy(QComboBox::NoInsert);
             combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             rowLayout->addWidget(new QLabel(title));
-            rowLayout->addWidget(combo);
+            if (option) {
+                auto *inputRow = new QHBoxLayout;
+                inputRow->addWidget(combo, 1);
+                inputRow->addWidget(option);
+                rowLayout->addLayout(inputRow);
+            } else {
+                rowLayout->addWidget(combo);
+            }
             layout->addWidget(row);
             return combo;
         };
-        m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"));
+        m_upgradeShowSnapshots = new QCheckBox(tr("显示快照版"));
+        m_upgradeShowSnapshots->setObjectName(QStringLiteral("serverUpgradeShowSnapshots"));
+        connect(m_upgradeShowSnapshots, &QCheckBox::toggled, this, &ServerSettingsPage::upgradeSnapshotVisibilityChanged);
+        m_upgradeVersion = addInput(tr("目标游戏版本"), QStringLiteral("serverUpgradeGame"), m_upgradeShowSnapshots);
+        m_upgradeVersion->setPlaceholderText(QCoreApplication::translate("QObject", "请选择 Minecraft 版本"));
         m_upgradeLoader = addInput(tr("目标加载器版本"), QStringLiteral("serverUpgradeLoader"));
         m_upgradeInstaller = addInput(tr("目标安装器版本"), QStringLiteral("serverUpgradeInstaller"));
         m_upgradeBuild = addInput(tr("目标构建号（可留空）"), QStringLiteral("serverUpgradeBuild"));
-        auto *manual = new QCheckBox(tr("手动输入版本号"));
-        manual->setObjectName(QStringLiteral("serverUpgradeManual"));
-        layout->addWidget(manual);
-        connect(manual, &QCheckBox::toggled, this, [this](bool enabled) {
-            for (auto *combo : {m_upgradeVersion, m_upgradeLoader, m_upgradeInstaller, m_upgradeBuild}) {
-                const QSignalBlocker blocked(combo);
-                const QString current = combo->currentText();
-                combo->setEditable(enabled);
-                if (enabled) combo->setEditText(current);
-                else combo->setCurrentIndex(combo->findText(current));
-            }
-            refreshSectionActions();
-            emit upgradeVersionEdited();
-        });
         auto *statusRow = new QHBoxLayout;
         m_upgradeChoiceStatus = makeNoteLabel(nullptr, QString());
         statusRow->addWidget(m_upgradeChoiceStatus, 1);
@@ -1034,6 +1031,7 @@ void ServerSettingsPage::setLogText(const QString &text) {
 }
 
 QString ServerSettingsPage::upgradeVersion() const { return m_upgradeVersion->currentText().trimmed(); }
+bool ServerSettingsPage::showsUpgradeSnapshots() const { return m_upgradeShowSnapshots->isChecked(); }
 QString ServerSettingsPage::upgradeLoader() const {
     if (m_upgradeLoader->parentWidget()->isHidden()) return {};
     const QString value = m_upgradeLoader->currentText().trimmed();
@@ -1054,6 +1052,12 @@ void ServerSettingsPage::setUpgradeFieldsVisible(bool loader, bool installer, bo
     m_upgradeBuild->parentWidget()->setVisible(build);
 }
 
+void ServerSettingsPage::setUpgradeGameVersions(const QStringList &values) {
+    const QString previous = upgradeVersion();
+    setUpgradeChoices(UpgradeField::Game, values);
+    if (upgradeVersion() != previous) emit upgradeVersionEdited();
+}
+
 void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList &values,
                                             bool automatic, bool selectFirst, bool keepValue) {
     QComboBox *combo = m_upgradeVersion;
@@ -1068,14 +1072,11 @@ void ServerSettingsPage::setUpgradeChoices(UpgradeField field, const QStringList
     combo->clear();
     if (automatic) combo->addItem(tr("自动选择"));
     combo->addItems(values);
-    if (keepValue && !current.isEmpty() && !combo->isEditable() && combo->findText(current) < 0)
+    if (field != UpgradeField::Game && !current.isEmpty() && combo->findText(current) < 0)
         combo->addItem(current);
     const int selected = current.isEmpty() ? -1 : combo->findText(current);
     if (selected >= 0) {
         combo->setCurrentIndex(selected);
-    } else if (combo->isEditable() && !current.isEmpty()) {
-        combo->setCurrentIndex(-1);
-        combo->setEditText(current);
     } else if (!automatic && !selectFirst) {
         combo->setCurrentIndex(-1);
     }
@@ -1089,13 +1090,18 @@ void ServerSettingsPage::setUpgradeChoiceStatus(const QString &status) {
 void ServerSettingsPage::setUpgradeFields(const QString &version, const QString &loader,
                                           const QString &installer, const QString &build, bool available) {
     const QSignalBlocker blocked(m_upgradeVersion);
+    const QSignalBlocker blockedSnapshots(m_upgradeShowSnapshots);
+    m_upgradeShowSnapshots->setChecked(false);
     setUpgradeChoices(UpgradeField::Game, {}, false, false, false);
     setUpgradeChoices(UpgradeField::Loader, {}, false, false, false);
     setUpgradeChoices(UpgradeField::Installer, {}, false, false, false);
     setUpgradeChoices(UpgradeField::Build, {}, false, false, false);
     for (const auto &[combo, value] : {std::pair{m_upgradeVersion, version}, std::pair{m_upgradeLoader, loader},
                                       std::pair{m_upgradeInstaller, installer}, std::pair{m_upgradeBuild, build}}) {
-        if (!value.isEmpty()) combo->addItem(value);
+        if (!value.isEmpty()) {
+            combo->addItem(value);
+            combo->setCurrentIndex(0);
+        }
     }
     m_upgradeAvailable = available;
     refreshSectionActions();

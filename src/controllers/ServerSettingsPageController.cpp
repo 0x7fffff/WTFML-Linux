@@ -268,8 +268,11 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_owner.refreshServerPlayers();
     m_owner.refreshServerContent();
     if (!m_upgradePicker) m_upgradePicker = new ServerVersionPicker(m_page, m_owner.m_versionManager);
-    m_upgradePicker->resetUpgrade(info.flavorKnown ? ServerInstall::flavorToken(info.flavor) : QString(), info.gameVersion);
-    m_page->setUpgradeFields(info.gameVersion, info.loaderVersion, info.installerVersion, info.buildId,
+    const auto defaultTargets = m_owner.m_versionManager->upgradeGameVersions({info.gameVersion}, false);
+    const QString defaultTarget = defaultTargets.value(0);
+    m_upgradePicker->resetUpgrade(info.flavorKnown ? ServerInstall::flavorToken(info.flavor) : QString(), defaultTarget);
+    m_page->setUpgradeFields(defaultTarget, defaultTarget.isEmpty() ? QString() : info.loaderVersion,
+                             info.installerVersion, defaultTarget.isEmpty() ? QString() : info.buildId,
                              info.flavorKnown && !info.gameVersion.isEmpty());
 
     // 开页要说清 `ownerTab`、并且**先切过去**（见 `OverlayHost::showPage` 那段）：这一页

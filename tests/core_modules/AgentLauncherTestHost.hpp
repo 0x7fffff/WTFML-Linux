@@ -16,6 +16,7 @@ class AgentLauncherTestHost : public AgentLauncherHost {
 public:
     QList<AgentDiagnosticProjection::InstanceFacts> instances;
     StartupDiagnosis::Report startupReport;
+    GameExitDiagnosis::Facts exitFacts;
     QList<AgentHostModEntry> modEntries;
     QList<AgentHostBackupRef> backupEntries;
     QList<AgentHostCrashReport> crashEntries;
@@ -26,6 +27,9 @@ public:
 
     bool created = false;
     bool restored = false;
+    /// 还原修复备份时「修复后被改过、未还原」的设置键（夹具用）。
+    QStringList restoreSkippedSettings;
+    QStringList restoreKeptModified;
     bool renamed = false;
     QString lastSettingKey;
     QJsonValue lastSettingValue;
@@ -61,7 +65,7 @@ public:
                     QStringList *hints, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
-        *facts = GameExitDiagnosis::Facts{};
+        *facts = exitFacts;
         hints->clear();
         return true;
     }
@@ -184,20 +188,25 @@ public:
     }
     bool createBackup(const QString &sessionId, const QString &instanceId,
                       const AgentHostBackupPlan &plan, QString *backupId,
-                      QString *problem) override {
+                      QString *problem, QStringList *skipped = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(instanceId);
         Q_UNUSED(plan);
         Q_UNUSED(problem);
+        Q_UNUSED(skipped);
         created = true;
         *backupId = QStringLiteral("backup-1");
         return true;
     }
     bool restoreBackup(const QString &sessionId, const QString &backupId,
-                       QString *preRestoreBackupId, QString *problem) override {
+                       QString *preRestoreBackupId, QString *problem,
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(backupId);
         Q_UNUSED(problem);
+        if (skippedSettings != nullptr) *skippedSettings = restoreSkippedSettings;
+        if (keptModified != nullptr) *keptModified = restoreKeptModified;
         restored = true;
         *preRestoreBackupId = QStringLiteral("snapshot-1");
         return true;

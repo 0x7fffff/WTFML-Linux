@@ -546,4 +546,30 @@ void runAgentCrashSnapshotTests() {
         check(!none.detected && none.problems.isEmpty(),
               "Fabric 解析：没有 Mod resolution failed 就不报");
     }
+
+    // ---------------------------------------------------------------- C1-3：crashKey 统一口径
+    {
+        const QDateTime exitAt =
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:00:00Z"), Qt::ISODate);
+        const QString reportKey = AgentCrashSnapshot::crashKey(
+            QStringLiteral("inst-1"), QStringLiteral("crash-2026-12-03_10.00.00-client.txt"),
+            exitAt);
+        check(reportKey == QStringLiteral("inst-1|crash-2026-12-03_10.00.00-client.txt") &&
+                  !AgentCrashSnapshot::isExitFallbackKey(reportKey),
+              "crashKey：有报告时用 instanceId|reportId", reportKey);
+
+        const QString exitKey =
+            AgentCrashSnapshot::crashKey(QStringLiteral("inst-1"), QString(), exitAt);
+        check(exitKey ==
+                  QStringLiteral("inst-1|exit@%1").arg(exitAt.toUTC().toSecsSinceEpoch()) &&
+                  AgentCrashSnapshot::isExitFallbackKey(exitKey),
+              "crashKey：无报告时用 instanceId|exit@UTC秒", exitKey);
+
+        check(AgentCrashSnapshot::crashKey(QString(), QStringLiteral("crash-1.txt"), exitAt)
+                  .isEmpty(),
+              "crashKey：缺实例 id 返回空串");
+        check(AgentCrashSnapshot::crashKey(QStringLiteral("inst-1"), QString(), QDateTime())
+                  .isEmpty(),
+              "crashKey：报告和退出时间都缺时返回空串");
+    }
 }

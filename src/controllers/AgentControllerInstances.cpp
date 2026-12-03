@@ -39,7 +39,8 @@
 
 using namespace AgentControllerInternals;
 
-bool AgentController::askAboutCrash(const QString &context, const QString &instanceId) {
+bool AgentController::askAboutCrash(const QString &context, const QString &instanceId,
+                                    const QString &crashKey) {
     if (m_page == nullptr || m_page->composer() == nullptr) return false;
     // 没配模型时先把设置页摆出来，别先切走用户的会话再报错。
     const QString problem = configurationProblem();
@@ -48,7 +49,36 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
         openSettings();
         return false;
     }
-    // 崩溃转发一律另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
+    // 崩溃卡片判重（Q13）：锁定同一实例且 crashKey 相等的会话已存在时，切回去不新建。
+    if (!crashKey.isEmpty() && !instanceId.isEmpty()) {
+        const auto matchesKey = [&](const QString &sessionId) {
+            if (sessionId.isEmpty()) return false;
+            if (sessionId == m_session.meta.id && m_execution != nullptr &&
+                m_execution->repairState().crashKey == crashKey) {
+                return true;
+            }
+            AgentRepairState::State state;
+            return m_repairState.load(sessionId, &state, nullptr) && state.crashKey == crashKey;
+        };
+        if (!m_session.meta.id.isEmpty() && m_session.meta.instanceLock.id == instanceId &&
+            matchesKey(m_session.meta.id)) {
+            updateHeader();
+            return true;
+        }
+        QList<AgentSessionMeta> metas;
+        m_store.list(&metas, nullptr);
+        for (const AgentSessionMeta &meta : metas) {
+            if (meta.corrupt || meta.archived || meta.deletionState != QLatin1String("none")) {
+                continue;
+            }
+            if (meta.instanceLock.id != instanceId) continue;
+            if (!matchesKey(meta.id)) continue;
+            selectSession(meta.id);
+            refreshSessions();
+            return true;
+        }
+    }
+    // 其他情况另起一条会话：旧对话里的证据、计划和实例锁都属于另一次事故。
     if (!ensureBlankSession()) return false;
     const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
     if (crash.id.isEmpty() || !crash.promptAvailable()) {
@@ -63,9 +93,8 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     m_session.meta.skill = crash.id;
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
     lockCrashInstance(instanceId);
-    // 崩溃转发是新的一次处置（#209 B2-4 P5）：盘上也要是 crash 起因的 fresh 状态，
-    // 实例归属取刚锁上的那台。
-    startIncident(AgentRepairState::Reason::kCrash);
+    // 崩溃转发是新的一次处置：盘上记 new_crash 起因并写入 crashKey，实例归属取刚锁上的那台。
+    startIncident(AgentRepairState::Reason::kNewCrash, /*keepAutoSafe=*/false, crashKey);
     flushSave(true);
     refreshSessions();
     refreshSkillUi();
@@ -128,16 +157,17 @@ void AgentController::offerAutoSafeForCrash() {
         return;
     }
     const QString skill = m_workflow.skill().id;
-    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) return;
+    // 只有崩溃转发这条入口会问；那时技能一定是 crash-rescue（模组维护模式已随 #209 删除）。
+    if (skill != QStringLiteral("crash-rescue")) return;
     if (m_autoSafe.enabled()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question,
         QCoreApplication::translate("AgentController", "要不要打开 Auto-safe"),
         QCoreApplication::translate(
             "AgentController",
-            "打开后，计划一旦批准就按计划执行到事务结束：计划内的写盘和测试启动不再逐步弹审批。\n\n"
-            "开着就一直有效；验证失败自动回滚；事务结束写审计。"
-            "java.path、args.extraJvm、saves/ 和跨工作区写入无论如何都会被拒绝。\n\n"
+            "打开后，隔离副本内的修改与测试启动不再逐步确认，本次对话内一直有效；"
+            "验证失败自动回滚，改动落到原实例之前仍会确认一次提交。\n\n"
+            "Java、JVM 参数、恢复备份与存档写入无论如何都逐次确认。\n\n"
             "不打开也可以修，只是每一步写盘都要你点一次「允许」。"),
         QStringList{QCoreApplication::translate("AgentController", "打开 Auto-safe"),
                     QCoreApplication::translate("AgentController", "逐步确认")},
@@ -307,7 +337,7 @@ void AgentController::onInstanceChosen(const QString &instanceId) {
     }
     m_session.pendingApproval = {};
     // 会话是新建的、或者换了实例：新的一次处置，旧计划与旧证据都作废（#209 B2-4 P2）。
-    startIncident(AgentRepairState::Reason::kInstanceSwitch);
+    startIncident(AgentRepairState::Reason::kUserNewProblem);
     flushSave(true);
     refreshSessions();
     updateHeader();

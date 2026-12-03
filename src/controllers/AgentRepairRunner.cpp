@@ -7,8 +7,10 @@
 
 #include "MainWindow.hpp"
 
+#include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentPaths.hpp"
 #include "launcher/LauncherManager.hpp"
+#include "manage/BackupFiles.hpp"
 #include "manage/VersionManager.hpp"
 #include "util/AppPaths.hpp"
 
@@ -18,12 +20,15 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
 #include <QStorageInfo>
 #include <QTimer>
+#include <QUuid>
 #include <QtConcurrent>
 
 #include <memory>
@@ -41,6 +46,23 @@ QString sha256Of(const QString &path) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
+/// 一遍读出两种校验：基线是 SHA-256，备份清单记的是 SHA-1。
+bool fileHashes(const QString &path, QString *sha256Out, QString *sha1Out) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    QCryptographicHash sha256(QCryptographicHash::Sha256);
+    QCryptographicHash sha1(QCryptographicHash::Sha1);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty()) return false;
+        sha256.addData(chunk);
+        sha1.addData(chunk);
+    }
+    if (sha256Out != nullptr) *sha256Out = QString::fromLatin1(sha256.result().toHex());
+    if (sha1Out != nullptr) *sha1Out = QString::fromLatin1(sha1.result().toHex());
+    return true;
+}
+
 bool safeRelative(const QString &path) {
     if (path.isEmpty() || path.startsWith(QLatin1Char('/')) || path.startsWith(QChar(0x5c))) {
         return false;
@@ -55,7 +77,19 @@ bool copyFile(const QString &from, const QString &to) {
     if (!source.open(QIODevice::ReadOnly)) return false;
     QSaveFile target(to);
     if (!target.open(QIODevice::WriteOnly)) return false;
-    if (!target.write(source.readAll())) return false;
+    // 流式：回滚可能搬的是几十 MB 的模组 jar，不整份读进内存。
+    while (true) {
+        const QByteArray chunk = source.read(1024 * 1024);
+        if (chunk.isEmpty()) break;
+        if (target.write(chunk) != chunk.size()) {
+            target.cancelWriting();
+            return false;
+        }
+    }
+    if (source.error() != QFileDevice::NoError) {
+        target.cancelWriting();
+        return false;
+    }
     return target.commit();
 }
 
@@ -263,8 +297,13 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         QSet<QString> changed;
         AgentWorkspaceRecord workspace;
         const QString sourceRoot = AppPaths::versionDir(record.instanceId);
-        const QString backupRoot = AgentPaths::transactionsDir() + QLatin1Char('/') + record.id +
-                                   QStringLiteral("/backups");
+        // 提交过的事务把原文件备份在启动器备份目录（record.backupPath）；没有这个字段的
+        // 旧事务照旧读事务目录里的那一份。
+        const QString legacyBackupRoot = AgentPaths::transactionsDir() + QLatin1Char('/') +
+                                         record.id + QStringLiteral("/backups");
+        const QString backupRoot = record.backupPath.isEmpty()
+                                       ? legacyBackupRoot
+                                       : record.backupPath + QStringLiteral("/files");
         if (!record.baseline.isEmpty() || QDir(backupRoot).exists()) {
             if (m_workspaces.load(record.workspaceId, &workspace, &restoreProblem)) {
                 const QString workspaceVersion = workspace.rootPath +
@@ -372,8 +411,6 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
     const QString sourceRoot = AppPaths::versionDir(record.instanceId);
     const QString workspaceVersion = workspace.rootPath + QStringLiteral("/versions/") +
                                      workspace.versionId;
-    const QString backupRoot = AgentPaths::transactionsDir() + QLatin1Char('/') + record.id +
-                               QStringLiteral("/backups");
 
     m_finishWatcher = new QFutureWatcher<FinishPrepared>(this);
     connect(m_finishWatcher, &QFutureWatcher<FinishPrepared>::finished, this,
@@ -396,8 +433,17 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
                     for (const auto &applied : appliedSettings) {
                         if (m_applySetting) m_applySetting(applied.first, applied.second, nullptr);
                     }
-                    m_transactions.updateState(record.id, QStringLiteral("rolled_back"),
-                                               prepared.problem, nullptr);
+                    // 回滚失败时那份备份要留着给玩家还原；回滚成功时已经删掉了，记录里别再指它。
+                    AgentRepairTransactionRecord updated;
+                    if (m_transactions.load(record.id, &updated, nullptr)) {
+                        updated.state = QStringLiteral("rolled_back");
+                        updated.problem = prepared.problem;
+                        if (prepared.backupRemoved) updated.backupPath.clear();
+                        m_transactions.save(updated, nullptr);
+                    } else {
+                        m_transactions.updateState(record.id, QStringLiteral("rolled_back"),
+                                                   prepared.problem, nullptr);
+                    }
                 }
                 m_active = false;
                 const AgentRepairHost::FinishCompletion callback = m_finishDone;
@@ -408,12 +454,13 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
                     result.committed = prepared.ok;
                     result.transactionId = record.id;
                     result.changedFiles = prepared.changed;
-                    result.backupIds = prepared.backups;
+                    if (!prepared.backupId.isEmpty()) result.backupIds.append(prepared.backupId);
                     result.problem = prepared.problem;
                     callback(result);
                 }
             });
-    m_finishWatcher->setFuture(QtConcurrent::run([=] {
+    // 提交这一趟要在后台把「备份位置」写回事务记录（`m_transactions`），所以显式带上 this。
+    m_finishWatcher->setFuture(QtConcurrent::run([=, this] {
         FinishPrepared prepared;
         QString diffProblem;
         const QList<AgentRepairFileChange> changes = AgentRepairTransactionStore::diff(
@@ -426,41 +473,103 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
             prepared.problem = QStringLiteral("事务差异超过 2000 个文件。");  // i18n-ignore
             return prepared;
         }
-        qint64 backupBytes = 0;
-        for (const AgentRepairFileChange &change : changes) {
-            if (change.kind == AgentRepairFileChange::Kind::Added) continue;
-            const QString path = sourceRoot + QLatin1Char('/') + change.relativePath;
-            backupBytes += QFileInfo(path).size();
-            if (backupBytes > 512LL * 1024 * 1024) {
-                prepared.problem = QStringLiteral("事务备份超过 512 MB。");  // i18n-ignore
-                return prepared;
-            }
+        // 空差异、也没改设置的提交是成功的空操作：不写备份（没东西可备），backupId 为空。
+        if (changes.isEmpty() && record.settings.isEmpty()) {
+            prepared.ok = true;
+            return prepared;
         }
-        QList<AgentRepairFileChange> applied;
+        // ① 核基线：被修改或删除的原文件要备份；新增的只记路径。
+        QStringList backupPaths;
+        QHash<QString, QString> expectedSha;
         for (const AgentRepairFileChange &change : changes) {
             if (!safeRelative(change.relativePath)) {
                 prepared.problem = QStringLiteral("事务差异里有不安全路径。");  // i18n-ignore
-                break;
+                return prepared;
             }
+            if (change.kind == AgentRepairFileChange::Kind::Added) continue;
+            const QString sourcePath = sourceRoot + QLatin1Char('/') + change.relativePath;
+            QString fileSha256;
+            QString fileSha1;
+            if (!QFileInfo(sourcePath).isFile() ||
+                !fileHashes(sourcePath, &fileSha256, &fileSha1) ||
+                fileSha256 != change.beforeSha256) {
+                prepared.problem = QStringLiteral("源文件在提交前被修改：%1")  // i18n-ignore
+                                       .arg(change.relativePath);  // i18n-ignore
+                return prepared;
+            }
+            backupPaths.append(change.relativePath);
+            expectedSha.insert(change.relativePath, fileSha1);
+        }
+        // ② 写成一份启动器 Files 备份并发布；发布成功之前不碰原实例。
+        BackupFiles::Manifest manifest;
+        manifest.kind = BackupFiles::Kind::Files;
+        manifest.root = QStringLiteral("files");
+        manifest.label = record.instanceId;
+        manifest.sourceInstanceId = record.instanceId;
+        manifest.createdAt = QDateTime::currentDateTime();
+        manifest.trigger = QString::fromLatin1("repair.commit");
+        manifest.transactionId = record.id;
+        manifest.sessionId = record.sessionId;
+        manifest.sessionTitle = record.sessionTitle;
+        for (const AgentRepairFileChange &change : changes) {
+            if (change.kind != AgentRepairFileChange::Kind::Added) continue;
+            manifest.added.append(change.relativePath);
+            // 新增的这份内容在**工作区**里（提交后原样落到实例），现在就把 sha1 记下来：
+            // 还原时只删内容没变的，玩家修完又改过的留着。读不动的那条不记 —— 还原按旧备份
+            // 处理、照旧删掉，不会因为算不出 hash 就拦住整次提交。
+            const QString sha1 = BackupFiles::sha1OfFile(
+                workspaceVersion + QLatin1Char('/') + change.relativePath);
+            if (!sha1.isEmpty()) manifest.addedHashes.insert(change.relativePath, sha1);
+        }
+        for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
+            const QJsonObject entry = it.value().toObject();
+            if (!entry.contains(QStringLiteral("old")) ||
+                !entry.contains(QStringLiteral("new"))) {
+                continue;
+            }
+            manifest.settings.append(QJsonObject{
+                {QStringLiteral("key"), it.key()},
+                {QStringLiteral("old"), entry.value(QStringLiteral("old"))},
+                {QStringLiteral("new"), entry.value(QStringLiteral("new"))}});
+        }
+        const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+        QDir().mkpath(filesRoot);
+        const QString backupId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString backupDir = QDir(filesRoot).filePath(backupId);
+        const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
+            manifest, sourceRoot, backupPaths, backupDir);
+        if (!written.ok) {
+            // 备份不成立就整次不提交：宁可不修，也不做半份备份、不动原实例。
+            prepared.problem = written.tooLarge
+                ? QStringLiteral("本次修复要替换的原文件超过 512 MB，未应用修复。")  // i18n-ignore
+                : written.noSpace
+                      ? QStringLiteral("磁盘空间不足，无法在修复前备份原文件，未应用修复。")  // i18n-ignore
+                      : written.problem;
+            return prepared;
+        }
+        for (const BackupFiles::FileRecord &file : written.manifest.files) {
+            if (expectedSha.value(file.path) != file.sha1) {
+                QDir(backupDir).removeRecursively();
+                prepared.problem = QStringLiteral("源文件在提交前被修改：%1")  // i18n-ignore
+                                       .arg(file.path);
+                return prepared;
+            }
+        }
+        // ③ 把备份位置记进事务记录并落盘，再开始重放差异。
+        AgentRepairTransactionRecord stamped = record;
+        stamped.backupPath = backupDir;
+        if (!m_transactions.save(stamped, nullptr)) {
+            QDir(backupDir).removeRecursively();
+            prepared.problem =
+                QStringLiteral("无法记录修复前备份的位置，未应用修复。");  // i18n-ignore
+            return prepared;
+        }
+        const QString backupFileRoot = backupDir + QStringLiteral("/files");
+        QList<AgentRepairFileChange> applied;
+        for (const AgentRepairFileChange &change : changes) {
             const QString sourcePath = sourceRoot + QLatin1Char('/') + change.relativePath;
             const QString workspacePath = workspaceVersion + QLatin1Char('/') + change.relativePath;
-            const QString backupPath = backupRoot + QLatin1Char('/') + change.relativePath;
             applied.append(change);
-            if (change.kind != AgentRepairFileChange::Kind::Added) {
-                if (!QFileInfo(sourcePath).isFile() ||
-                    sha256Of(sourcePath) != change.beforeSha256) {
-                    prepared.problem = QStringLiteral("源文件在提交前被修改：%1")  // i18n-ignore
-                                           .arg(change.relativePath);  // i18n-ignore
-                    break;
-                }
-                if (!copyFile(sourcePath, backupPath)) {
-                    prepared.problem = QStringLiteral("备份源文件失败：%1")  // i18n-ignore
-                                           .arg(change.relativePath);  // i18n-ignore
-                    break;
-                }
-                prepared.backups.append(record.id + QStringLiteral("/backups/") +
-                                        change.relativePath);
-            }
             if (change.kind == AgentRepairFileChange::Kind::Deleted) {
                 if (!QFile::remove(sourcePath)) {
                     prepared.problem = QStringLiteral("删除源文件失败：%1")  // i18n-ignore
@@ -503,20 +612,36 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
             prepared.changed.append(change.relativePath);
         }
         if (!prepared.problem.isEmpty()) {
+            // ④ 回滚：成功就删掉这份备份，失败就保留并给出 backupId 和还原位置。
+            bool rolled = true;
             for (int i = applied.size() - 1; i >= 0; --i) {
                 const AgentRepairFileChange &change = applied.at(i);
                 const QString sourcePath = sourceRoot + QLatin1Char('/') + change.relativePath;
-                const QString backupPath = backupRoot + QLatin1Char('/') + change.relativePath;
-                if (QFileInfo(backupPath).isFile()) {
-                    copyFile(backupPath, sourcePath);
-                } else if (change.kind == AgentRepairFileChange::Kind::Added) {
-                    QFile::remove(sourcePath);
+                if (change.kind == AgentRepairFileChange::Kind::Added) {
+                    rolled = (!QFileInfo::exists(sourcePath) || QFile::remove(sourcePath)) && rolled;
+                } else {
+                    rolled = copyFile(backupFileRoot + QLatin1Char('/') + change.relativePath,
+                                      sourcePath) &&
+                             rolled;
                 }
+            }
+            prepared.changed.clear();
+            if (rolled) {
+                QDir(backupDir).removeRecursively();
+                prepared.backupRemoved = true;
+            } else {
+                prepared.backupId = backupId;
+                prepared.problem +=
+                    QStringLiteral("修复未能完成，部分文件未能回滚；修复前的原文件备份已保留，")  // i18n-ignore
+                    + QStringLiteral("可在实例设置「备份与操作」页的「从快照恢复…」中还原。");  // i18n-ignore
             }
             return prepared;
         }
+        // ⑤ 成功：保留备份，按实例执行保留策略。
         prepared.ok = true;
         prepared.committed = true;
+        prepared.backupId = backupId;
+        BackupFiles::pruneFilesBackups(record.instanceId, record.sessionId);
         return prepared;
     }));
     return true;

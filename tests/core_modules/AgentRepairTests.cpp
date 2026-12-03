@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentAutoSafe.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
@@ -13,9 +14,12 @@
 #include "agent/AgentTestLaunch.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -361,6 +365,59 @@ void runAgentRepairTests() {
     check(deliveredResult.data.value(QStringLiteral("committed")).toBool(),
           "事务：commit 结果标记已提交");
 
+    // C2-3：提交结果必须带「修复前备份」的 id（模型据此应答「撤销刚才的修复」），
+    // summary 也照定稿句说明在哪儿还原。
+    {
+        delivered = false;
+        AgentToolResult commitResult = engine.invoke(
+            callFor(QStringLiteral("repair.finish"),
+                    QJsonObject{{QStringLiteral("transactionId"), verifyRecord.id},
+                                {QStringLiteral("action"), QStringLiteral("commit")}}));
+        commitResult = engine.resolveApproval(
+            commitResult.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(commitResult.status == AgentToolResult::Status::Pending,
+              "C2-3：提交进入等待");
+        AgentRepairFinishResult withBackup;
+        withBackup.ok = true;
+        withBackup.committed = true;
+        withBackup.transactionId = verifyRecord.id;
+        withBackup.backupIds = {QStringLiteral("backup-c2-3")};
+        repairHost.finishDone(withBackup);
+        check(delivered && deliveredResult.status == AgentToolResult::Status::Ok,
+              "C2-3：带备份的提交结果交付");
+        check(deliveredResult.data.value(QStringLiteral("backupIds")).toArray() ==
+                      QJsonArray{QStringLiteral("backup-c2-3")} &&
+                  deliveredResult.data.value(QStringLiteral("backupId")).toString() ==
+                      QStringLiteral("backup-c2-3"),
+              "★★ C2-3 提交结果带 backupId（backup.restore 直接用）",
+              deliveredResult.summary);
+        check(deliveredResult.summary.contains(QStringLiteral("从快照恢复")) &&
+                  deliveredResult.summary.contains(QStringLiteral("撤销这次修复")),
+              "★ C2-3 提交结果的 summary 照定稿句说明还原位置", deliveredResult.summary);
+    }
+    // R1：空差异、无设置的提交没有备份，summary 只写「修复已应用。」，不提备份。
+    {
+        delivered = false;
+        AgentToolResult commitResult = engine.invoke(
+            callFor(QStringLiteral("repair.finish"),
+                    QJsonObject{{QStringLiteral("transactionId"), verifyRecord.id},
+                                {QStringLiteral("action"), QStringLiteral("commit")}}));
+        commitResult = engine.resolveApproval(
+            commitResult.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(commitResult.status == AgentToolResult::Status::Pending,
+              "R1：空操作提交进入等待");
+        AgentRepairFinishResult noBackup;
+        noBackup.ok = true;
+        noBackup.committed = true;
+        noBackup.transactionId = verifyRecord.id;
+        repairHost.finishDone(noBackup);
+        check(delivered && deliveredResult.status == AgentToolResult::Status::Ok &&
+                  deliveredResult.summary == QStringLiteral("修复已应用。") &&
+                  !deliveredResult.data.contains(QStringLiteral("backupId")) &&
+                  deliveredResult.data.value(QStringLiteral("backupIds")).toArray().isEmpty(),
+              "★★ R1 没有备份的提交只写「修复已应用。」，不提备份", deliveredResult.summary);
+    }
+
     // ---------- 病例库：验证/提交写进本地病例库（默认关闭，打开后才落盘） ----------
     {
         AgentSettings::setRepairCasesEnabled(true);
@@ -457,7 +514,10 @@ void runAgentRepairTests() {
                                              if (contextProblem != nullptr) contextProblem->clear();
                                              return testContext();
                                          });
-        autoEngine.setAutoSafe(true);
+        AgentAutoSafe::Authorizer autoSafe;
+        autoSafe.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                        QDateTime::currentDateTimeUtc());
+        autoEngine.setAutoSafe(&autoSafe);
         bool autoDelivered = false;
         AgentToolResult autoResult;
         autoEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {
@@ -566,4 +626,68 @@ void runAgentRepairTests() {
 
         workspaces.cleanup(ws.id, nullptr);
     }
+
+    // ---------- C2-3：启动时清旧事务目录里的 `backups/`（30 天前、已结束的） ----------
+    {
+        QTemporaryDir txRoot;
+        AgentRepairTransactionStore store(txRoot.path() + QStringLiteral("/transactions"));
+        const auto makeRecord = [&store](const QString &id, const QString &state, int daysAgo) {
+            AgentRepairTransactionRecord record;
+            record.id = id;
+            record.instanceId = QStringLiteral("cleanup-instance");
+            record.workspaceId = QStringLiteral("ws-cleanup");
+            record.state = state;
+            if (!store.create(record, nullptr)) return false;
+            // create / save 都会把 updatedAt 刷成现在；这里按需改成 N 天前。
+            QFile file(store.recordPath(id));
+            if (!file.open(QIODevice::ReadOnly)) return false;
+            QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            object.insert(QStringLiteral("updatedAt"),
+                          QDateTime::currentDateTimeUtc().addDays(-daysAgo).toString(Qt::ISODate));
+            QSaveFile out(store.recordPath(id));
+            if (!out.open(QIODevice::WriteOnly)) return false;
+            out.write(QJsonDocument(object).toJson());
+            return out.commit();
+        };
+        const auto seed = [&store, &txRoot](const QString &id) {
+            const QString dir = txRoot.path() + QStringLiteral("/transactions/") + id;
+            QDir().mkpath(dir + QStringLiteral("/backups/mods"));
+            writeFileAt(dir + QStringLiteral("/backups/mods/a.jar"), "OLD");
+            writeFileAt(dir + QStringLiteral("/audit.json"), "{}");
+        };
+        const QString oldCommitted = AgentRepairTransactionStore::newId();
+        const QString oldFailed = AgentRepairTransactionStore::newId();
+        const QString recentCommitted = AgentRepairTransactionStore::newId();
+        const QString oldActive = AgentRepairTransactionStore::newId();
+        check(makeRecord(oldCommitted, QStringLiteral("committed"), 31) &&
+                  makeRecord(oldFailed, QStringLiteral("failed"), 40) &&
+                  makeRecord(recentCommitted, QStringLiteral("committed"), 5) &&
+                  makeRecord(oldActive, QStringLiteral("ready"), 40),
+              "清理：四种事务记录都造出来了");
+        seed(oldCommitted);
+        seed(oldFailed);
+        seed(recentCommitted);
+        seed(oldActive);
+        const QStringList removed = store.pruneOldBackupDirs();
+        const auto backupsDir = [&txRoot](const QString &id) {
+            return txRoot.path() + QStringLiteral("/transactions/") + id +
+                   QStringLiteral("/backups");
+        };
+        const auto auditFile = [&txRoot](const QString &id) {
+            return txRoot.path() + QStringLiteral("/transactions/") + id +
+                   QStringLiteral("/audit.json");
+        };
+        check(removed.size() == 2 && !QFileInfo::exists(backupsDir(oldCommitted)) &&
+                  !QFileInfo::exists(backupsDir(oldFailed)) &&
+                  QFileInfo::exists(backupsDir(recentCommitted)) &&
+                  QFileInfo::exists(backupsDir(oldActive)),
+              "★★ 清理：只删 30 天前已结束事务的 backups/，活动事务与近期的不动",
+              QString::number(removed.size()));
+        check(QFileInfo::exists(auditFile(oldCommitted)) && QFileInfo::exists(auditFile(oldFailed)) &&
+                  QFileInfo::exists(store.recordPath(oldCommitted)) &&
+                  QFileInfo::exists(store.recordPath(oldFailed)),
+              "★ 清理：audit.json 和事务记录都保留");
+    }
+
 }

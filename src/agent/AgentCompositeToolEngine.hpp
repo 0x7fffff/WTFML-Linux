@@ -45,7 +45,6 @@ public:
     }
 
     QJsonArray schemas() const override;
-    QJsonArray inventorySchemas() const override;
     bool allowsResultReuse(const Agent::ToolCall &call) const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
@@ -59,6 +58,8 @@ public:
     /// 当前错误/拒绝对话用的一句人话（给 UI 的提示用）。
 private:
     AgentToolEngine *findEngine(const QString &internalName) const;
+    /// 全部子引擎的工具声明，不过白名单（`schemas()` 在这一层之上按技能过滤）。
+    QJsonArray engineSchemas() const;
     /// 技能白名单 + 只读 + 失败阶段三道闸。`reason` 为空表示放行。
     ///
     /// 顺手带回判闸用的 `context`：`invoke()` 只按它挑错误码，不重判一遍闸 ——

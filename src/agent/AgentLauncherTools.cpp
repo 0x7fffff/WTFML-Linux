@@ -228,8 +228,8 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
     list.append(spec(QStringLiteral("loader.install"),
                      QCoreApplication::translate("AgentLauncherTools", "安装加载器版本"),
                      QStringLiteral("把指定版本的加载器装成**独立的**版本目录"
-                                    "（versions/<loaderId>/），不碰任何实例；每次都要审批，"
-                                    "Auto-safe 一律拒绝。装完还要 loader.attach 才切过去。"),
+                                    "（versions/<loaderId>/），不碰任何实例；每次都要单独确认，"
+                                    "计划批准和 Auto-safe 都不覆盖。装完还要 loader.attach 才切过去。"),
                      AgentRisk::Destructive,
                      objectSchema({QStringLiteral("loaderVersion")},
                                   {{QStringLiteral("loaderVersion"),

@@ -121,6 +121,33 @@ set_tests_properties(wtfml.workspace PROPERTIES LABELS "ci-integration")
     $emptyRejected = $false
     try { $null = Get-CiLauncherObjects @('unrelated: phony') } catch { $emptyRejected = $true }
     Check $emptyRejected 'empty launcher object plan fails closed'
+    $testObjectFixture = @(
+        'tests/CMakeFiles/core_cases_downloads.dir/CoreDownloads.cpp.obj: CXX_COMPILER__core_cases_downloads_unscanned_Release',
+        'tests/CMakeFiles/core_cases_agent.dir/CoreAgent.cpp.obj: CXX_COMPILER__core_cases_agent_unscanned_Release',
+        'tests/CMakeFiles/core_cases_agent.dir/CoreAgent.cpp.obj: CXX_COMPILER__core_cases_agent_unscanned_Release',
+        'tests/CMakeFiles/core_cases_agent.dir/sub/CoreAgentPart.cpp.obj: CXX_COMPILER__core_cases_agent_unscanned_Release',
+        'tests/CMakeFiles/ui_legacy_cases.dir/UiOther.cpp.obj: CXX_COMPILER__ui_legacy_cases_unscanned_Release',
+        'tests/CMakeFiles/verify.dir/main.cpp.obj: CXX_COMPILER__verify_unscanned_Release',
+        'tests/CMakeFiles/core_cases_agent.dir/CoreAgent.cpp.obj.ddi: CXX_SCAN__core_cases_agent_unscanned_Release',
+        'verify.exe: CXX_EXECUTABLE_LINKER__verify_Release'
+    )
+    $verifyObjects = @(Get-CiTestTargetObjects $testObjectFixture 'verify')
+    Check ($verifyObjects.Count -eq 3 -and @($verifyObjects | Where-Object { $_ -like '*ui_legacy_cases*' -or $_ -like '*verify.dir*' }).Count -eq 0) `
+        'verify object plan takes the core_cases libraries only, deduplicated'
+    $missingTargetRejected = $false
+    try { $null = Get-CiTestTargetObjects $testObjectFixture 'verify_baseline' } catch { $missingTargetRejected = $true }
+    Check $missingTargetRejected 'unknown batching target fails closed'
+    $emptyTestRejected = $false
+    try { $null = Get-CiTestTargetObjects $objectFixture 'verify' } catch { $emptyTestRejected = $true }
+    Check $emptyTestRejected 'empty verify object plan fails closed'
+    $batchInput = @('a.obj', 'b.obj', 'c.obj', 'd.obj', 'e.obj', 'f.obj', 'g.obj')
+    $batches = @(Split-CiObjectBatches $batchInput 3)
+    $flattened = @($batches | ForEach-Object { $_ })
+    Check ($batches.Count -eq 3 -and $batches[0].Count -eq 3 -and $batches[1].Count -eq 3 -and $batches[2].Count -eq 1) 'object batches respect the size cap'
+    Check (@(Compare-Object $flattened $batchInput).Count -eq 0 -and $flattened.Count -eq $batchInput.Count) 'object batches are disjoint and cover every compiler output'
+    $emptyBatchRejected = $false
+    try { $null = Split-CiObjectBatches @() 32 } catch { $emptyBatchRejected = $true }
+    Check $emptyBatchRejected 'empty object batch plan fails closed'
     foreach ($suite in @('core', 'mods', 'java', 'window')) {
         # These failures are intentional fixture outcomes, isolated from normal CI reports.
         $timeout = if ($suite -eq 'java') { 2 } else { 15 }

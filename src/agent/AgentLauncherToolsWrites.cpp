@@ -8,6 +8,7 @@
 
 #include "AgentLauncherTools.hpp"
 
+#include "../manage/BackupFiles.hpp"
 #include "../manage/InstanceFiles.hpp"
 #include "AgentApprovalPolicy.hpp"
 #include "AgentLauncherToolsInternals.hpp"
@@ -270,7 +271,16 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
                           .arg(plan.relativePaths.size())
                           .arg(plan.bytes)
                           .arg(plan.saveLocation);
-    for (const QString &path : plan.relativePaths) preview += QStringLiteral("  %1\n").arg(path);
+    // 确认卡最多列 50 个文件名，超出时末尾用总数带过；450 个文件会把卡片撑成一屏。
+    constexpr int kPreviewFileLimit = 50;
+    const int previewCount = qMin(int(plan.relativePaths.size()), kPreviewFileLimit);
+    for (int i = 0; i < previewCount; ++i) {
+        preview += QStringLiteral("  %1\n").arg(plan.relativePaths.at(i));
+    }
+    if (plan.relativePaths.size() > kPreviewFileLimit) {
+        preview += QCoreApplication::translate("AgentLauncherTools", "…… 等 %1 个文件\n")
+                       .arg(plan.relativePaths.size());
+    }
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "创建备份：%1（%2 个文件）")
                                 .arg(plan.scope)
                                 .arg(plan.relativePaths.size());
@@ -481,20 +491,27 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::BackupCreate: {
         QString backupId;
         QString problem;
+        QStringList skipped;
         if (!m_host->createBackup(pending.context.sessionId, pending.context.instanceId,
-                                  pending.plan, &backupId, &problem)) {
+                                  pending.plan, &backupId, &problem, &skipped)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
         AgentToolResult result;
         result.status = AgentToolResult::Status::Ok;
+        const int written = pending.plan.relativePaths.size() - int(skipped.size());
         result.summary = QCoreApplication::translate("AgentLauncherTools", "备份完成：%1（%2 个文件）")
                              .arg(backupId)
-                             .arg(pending.plan.relativePaths.size());
+                             .arg(written);
+        if (!skipped.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += QCoreApplication::translate("AgentLauncherTools", "以下文件未能读取，未进入备份：%1").arg(skipped.join(QStringLiteral("、")));  // i18n-ignore
+        }
         result.data = QJsonObject{{QStringLiteral("backupId"), backupId},
                                   {QStringLiteral("scope"), pending.plan.scope},
-                                  {QStringLiteral("files"), pending.plan.relativePaths.size()},
+                                  {QStringLiteral("files"), written},
                                   {QStringLiteral("bytes"), pending.plan.bytes},
+                                  {QStringLiteral("skipped"), QJsonArray::fromStringList(skipped)},
                                   {QStringLiteral("owner"), QStringLiteral("agent")},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
@@ -502,8 +519,10 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     case Pending::Kind::BackupRestore: {
         QString snapshotId;
         QString problem;
+        QStringList skippedSettings;
+        QStringList keptModified;
         if (!m_host->restoreBackup(pending.context.sessionId, pending.backup.backupId, &snapshotId,
-                                   &problem)) {
+                                   &problem, &skippedSettings, &keptModified)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
@@ -511,8 +530,20 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         result.status = AgentToolResult::Status::Ok;
         result.summary = QCoreApplication::translate("AgentLauncherTools", "已恢复备份 %1（恢复前快照 %2）")
                              .arg(pending.backup.backupId, snapshotId);
+        if (!skippedSettings.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += QCoreApplication::translate("AgentLauncherTools", "以下设置在修复后被改过，未还原：%1").arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
+        }
+        if (!keptModified.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += BackupFiles::keptModifiedLine(keptModified);
+        }
         result.data = QJsonObject{{QStringLiteral("backupId"), pending.backup.backupId},
                                   {QStringLiteral("preRestoreBackupId"), snapshotId},
+                                  {QStringLiteral("settingsSkipped"),
+                                   QJsonArray::fromStringList(skippedSettings)},
+                                  {QStringLiteral("keptModified"),
+                                   QJsonArray::fromStringList(keptModified)},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }

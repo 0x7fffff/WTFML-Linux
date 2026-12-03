@@ -227,20 +227,25 @@ public:
     }
     bool createBackup(const QString &sessionId, const QString &instanceId,
                       const AgentHostBackupPlan &plan, QString *backupId,
-                      QString *problem) override {
+                      QString *problem, QStringList *skipped = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(instanceId);
         Q_UNUSED(plan);
         Q_UNUSED(backupId);
         Q_UNUSED(problem);
+        Q_UNUSED(skipped);
         return false;
     }
     bool restoreBackup(const QString &sessionId, const QString &backupId,
-                       QString *preRestoreBackupId, QString *problem) override {
+                       QString *preRestoreBackupId, QString *problem,
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(backupId);
         Q_UNUSED(preRestoreBackupId);
         Q_UNUSED(problem);
+        Q_UNUSED(skippedSettings);
+        Q_UNUSED(keptModified);
         return false;
     }
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {

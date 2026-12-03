@@ -13,40 +13,43 @@
 
 void runAgentSkillsTests() {
     const QList<AgentSkill> skills = AgentSkillRegistry::builtins();
-    // 五个维护模式 + 只由 HUD 发起的「启动游戏」（方案 P4：不进模式胶囊）。
-    check(skills.size() == 6, "技能：六个内置技能", QString::number(skills.size()));
+    // #209 决定 1：内部模式只剩主入口 general、崩溃急救 crash-rescue、只由 HUD 发起的 play。
+    check(skills.size() == 3, "技能：只剩三个内置技能", QString::number(skills.size()));
 
     const AgentSkill general = AgentSkillRegistry::find(QStringLiteral("general"));
     check(general.id == QStringLiteral("general"), "技能：general 可查");
     check(general.name == QStringLiteral("自由对话"), "技能：名字是自由对话");
-    check(!general.allowedTools.isEmpty(), "技能：自由对话有显式工具白名单（S5.6）");
+    check(!general.allowedTools.isEmpty(), "技能：主入口有显式工具白名单（S5.6）");
     check(general.allowedTools.contains(QStringLiteral("fs.read")) &&
               general.allowedTools.contains(QStringLiteral("diagnostics.crashSnapshot")) &&
               general.allowedTools.contains(QStringLiteral("web.fetch")) &&
               general.allowedTools.contains(QStringLiteral("mcp__*")),
-          "技能：自由对话保留文件/诊断/联网/MCP 工具");
-    check(!general.allowedTools.contains(QStringLiteral("instance.testLaunch")) &&
-              !general.allowedTools.contains(QStringLiteral("repair.begin")) &&
-              !general.allowedTools.contains(QStringLiteral("repair.finish")) &&
-              !general.allowedTools.contains(QStringLiteral("mods.installFix")) &&
-              !general.allowedTools.contains(QStringLiteral("mods.bisect")) &&
-              !general.allowedTools.contains(QStringLiteral("instance.repairCore")) &&
-              !general.allowedTools.contains(QStringLiteral("workflow.submitPlan")),
-          "技能：自由对话不带 Stage 5 修复与计划工具");
+          "技能：主入口保留文件/诊断/联网/MCP 工具");
+    // 主入口拿到除 play.* 外的全部内置工具：修复事务、测试启动、二分、计划工具都在里面。
+    check(general.allowedTools.contains(QStringLiteral("instance.testLaunch")) &&
+              general.allowedTools.contains(QStringLiteral("repair.begin")) &&
+              general.allowedTools.contains(QStringLiteral("repair.finish")) &&
+              general.allowedTools.contains(QStringLiteral("mods.installFix")) &&
+              general.allowedTools.contains(QStringLiteral("mods.bisect")) &&
+              general.allowedTools.contains(QStringLiteral("instance.repairCore")) &&
+              general.allowedTools.contains(QStringLiteral("workflow.submitPlan")) &&
+              general.allowedTools.contains(QStringLiteral("workflow.requestBudget")) &&
+              general.allowedTools.contains(QStringLiteral("workflow.reportBlocked")) &&
+              general.allowedTools.contains(QStringLiteral("fs.write")) &&
+              general.allowedTools.contains(QStringLiteral("command.diagnose")),
+          "技能：主入口带全部内置工具（含修复事务与计划工具）");
     check(general.allows(QStringLiteral("mcp__server__tool")) &&
-              !general.allows(QStringLiteral("mods.bisect")),
-          "技能：通配白名单只放行对应前缀");
-    check(!general.requiresPlan, "技能：自由对话不需要提交计划");
+              !general.allows(QStringLiteral("play.launch")),
+          "技能：通配白名单只放行对应前缀，play.* 不进主入口");
+    check(!general.requiresPlan, "技能：主入口不要求提交计划");
+    check(!general.readOnly, "技能：主入口不是只读模式");
     check(general.promptId == QStringLiteral("general"), "提示词：general 的资源 id");
-    check(general.promptVersion >= 1, "提示词：general 有版本号");
+    check(general.promptVersion >= 6, "提示词：general 有版本号");
     check(general.promptProblem.isEmpty(), "提示词：general 资源可加载", general.promptProblem);
     check(general.promptHash.size() == 64, "提示词：general 有 SHA-256", general.promptHash);
     check(general.systemPrompt.contains(QStringLiteral("tools")) &&
               general.systemPrompt.contains(QStringLiteral("user confirmation")),
           "技能：系统提示与实际下发的工具一致（可读、写入须确认）");
-    check(general.systemPrompt.contains(QStringLiteral("no repair transactions")) &&
-              general.systemPrompt.contains(QStringLiteral("Crash Rescue")),
-          "提示词：自由对话说明修复要切模式");
     check(general.systemPrompt.contains(QStringLiteral("evidence")) &&
               general.systemPrompt.contains(QStringLiteral("cannot confirm")),
           "技能：系统提示要求引用证据");
@@ -57,28 +60,16 @@ void runAgentSkillsTests() {
               general.systemPrompt.contains(
                   QStringLiteral("interface language stated in the context")),
           "提示词：共享规则要求按最新消息或界面语言回复");
-
-    const AgentSkill inspection = AgentSkillRegistry::find(QStringLiteral("inspection"));
-    check(inspection.name == QStringLiteral("实例诊断"), "技能：体检已注册");
-    check(inspection.readOnly, "技能：体检是只读");
-    check(!inspection.requiresPlan, "技能：体检不要求计划");
-    check(inspection.allowedTools.contains(QStringLiteral("diagnostics.startup")),
-          "技能：体检能跑启动诊断");
-    check(!inspection.allowedTools.contains(QStringLiteral("fs.write")),
-          "技能：体检的工具集里没有写工具");
-    check(!inspection.allowedTools.contains(QStringLiteral("instance.testLaunch")),
-          "技能：体检不做测试启动");
-    check(inspection.requiredTools.contains(QStringLiteral("diagnostics.startup")),
-          "技能：体检必须跑启动诊断才能报完成");
-    check(inspection.promptId == QStringLiteral("inspection"), "提示词：体检的资源 id");
-    check(inspection.systemPrompt.contains(QStringLiteral("strictly read-only")),
-          "提示词：体检保留只读约束");
-    check(!inspection.systemPrompt.contains(QStringLiteral("workflow.submitPlan")),
-          "提示词：体检不接修复协议");
+    // general 也拼 repair_protocol：事务、预算、阻塞的契约不再只挂在崩溃急救上。
+    check(general.systemPrompt.contains(QStringLiteral("repair.begin")) &&
+              general.systemPrompt.contains(QStringLiteral("at most 1 active transaction")),
+          "提示词：主入口也带修复协议");
 
     const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
-    check(crash.requiresPlan, "技能：崩溃急救必须先提交计划");
-    check(!crash.readOnly, "技能：崩溃急救允许在计划内写");
+    check(crash.allowedTools == general.allowedTools,
+          "技能：崩溃急救与主入口的工具集完全相同，切急救只换提示词");
+    check(!crash.requiresPlan, "技能：崩溃急救不再以计划为写操作前提");
+    check(!crash.readOnly, "技能：崩溃急救允许写");
     check(crash.allowedTools.contains(QStringLiteral("settings.set")),
           "技能：崩溃急救能用设置工具");
     check(crash.allowedTools.contains(QStringLiteral("backup.create")),
@@ -88,9 +79,8 @@ void runAgentSkillsTests() {
     check(crash.allowedTools.contains(QStringLiteral("repair.begin")) &&
               crash.allowedTools.contains(QStringLiteral("repair.finish")),
           "技能：崩溃急救能用修复事务");
-    check(crash.allowedTools.contains(QStringLiteral("workflow.submitPlan")) &&
-              crash.allowedTools.contains(QStringLiteral("workflow.finish")),
-          "技能：崩溃急救能提交计划与报告");
+    check(crash.requiredTools.contains(QStringLiteral("diagnostics.crash")),
+          "技能：崩溃急救必须拿到现场才能报完成");
     check(crash.promptId == QStringLiteral("crash_rescue"), "提示词：崩溃急救的资源 id");
     check(crash.systemPrompt.contains(QStringLiteral("workflow.submitPlan")) &&
               crash.systemPrompt.contains(QStringLiteral("workflow.finish")),
@@ -99,23 +89,13 @@ void runAgentSkillsTests() {
               crash.systemPrompt.contains(QStringLiteral("rollback method")),
           "提示词：修复协议要求验证与回退");
 
-    const AgentSkill upgrade = AgentSkillRegistry::find(QStringLiteral("upgrade"));
-    check(upgrade.name.contains(QStringLiteral("升级")), "技能：升级技能已注册");
-    check(!upgrade.allowedTools.contains(QStringLiteral("settings.set")),
-          "技能：升级模式不改设置");
-    check(upgrade.promptId == QStringLiteral("upgrade"), "提示词：升级的资源 id");
-    check(upgrade.systemPrompt.contains(QStringLiteral("upgrade.inspect")),
-          "提示词：升级保留只读检查入口");
-
-    const AgentSkill mods = AgentSkillRegistry::find(QStringLiteral("mods"));
-    check(mods.allowedTools.contains(QStringLiteral("mods.setEnabled")),
-          "技能：模组维护能启停模组");
-    check(mods.requiredTools.contains(QStringLiteral("mods.list")),
-          "技能：模组维护必须先列清单");
-    check(mods.promptId == QStringLiteral("mods"), "提示词：模组维护的资源 id");
-    check(mods.systemPrompt.contains(QStringLiteral("repair.begin")) &&
-              mods.systemPrompt.contains(QStringLiteral("repair.finish")),
-          "提示词：模组维护带修复协议");
+    // 删掉的三个技能查不到；旧会话读回时由 `usableSkill()` 落到 general。
+    for (const QString &gone : {QStringLiteral("inspection"), QStringLiteral("upgrade"),
+                                QStringLiteral("mods")}) {
+        check(AgentSkillRegistry::find(gone).id.isEmpty() &&
+                  !AgentSkillRegistry::contains(gone),
+              "技能：已删除的技能查不到", gone);
+    }
 
     for (const AgentSkill &skill : skills) {
         check(!skill.promptHash.isEmpty(), "提示词：每个技能都有哈希", skill.id);
@@ -123,6 +103,10 @@ void runAgentSkillsTests() {
               "提示词：每个技能不超过硬上限", skill.id);
         check(skill.systemPrompt.contains(QStringLiteral("evidence id")),
               "提示词：共享规则覆盖每个技能", skill.id);
+        if (skill.id == QStringLiteral("play")) continue;
+        check(!skill.allows(QStringLiteral("play.launch")) &&
+                  !skill.allows(QStringLiteral("play.install")),
+              "技能：除启动游戏外都不含 play.*", skill.id);
     }
 
     // ------------------------------------------------------------ Prompt V2（S5.6）
@@ -156,10 +140,10 @@ void runAgentSkillsTests() {
               "提示词 V2：需要用户时说清缺什么");
         check(crashV2.systemPrompt.contains(QStringLiteral("mods.bisect")),
               "提示词 V2：崩溃急救指向二分工具");
-        check(crashV2.promptVersion == 13 &&
+        check(crashV2.promptVersion >= 14 &&
                   crashV2.systemPrompt.contains(QStringLiteral("rootCause")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("Do not output JSON")),
-              "提示词 V2：崩溃急救 v13 结构化字段走工具参数且用户回复不输出 JSON");
+              "提示词 V2：崩溃急救 v14 结构化字段走工具参数且用户回复不输出 JSON");
         check(crashV2.systemPrompt.contains(QStringLiteral("$from")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("step:0.result.data.workspaceId")) &&
                   crashV2.systemPrompt.contains(QStringLiteral("invalid_arguments")) &&
@@ -231,16 +215,12 @@ void runAgentSkillsTests() {
         check(outside.isEmpty(), "提示词 V2：提示词里的工具都在该模式白名单里",
               outside.join(QStringLiteral("; ")));
 
-        // 修复协议只挂在崩溃急救/模组维护上。
+        // 修复协议挂在 general 与 crash-rescue 上，只有启动游戏不带。
         check(crashV2.systemPrompt.contains(QStringLiteral("workflow.submitPlan")),
               "提示词 V2：崩溃急救带修复协议");
-        for (const AgentSkill &skill : skills) {
-            if (skill.id == QStringLiteral("crash-rescue") || skill.id == QStringLiteral("mods")) {
-                continue;
-            }
-            check(!skill.systemPrompt.contains(QStringLiteral("repair.begin")),
-                  "提示词 V2：非修复模式不带事务协议", skill.id);
-        }
+        const AgentSkill playSkill = AgentSkillRegistry::find(QStringLiteral("play"));
+        check(!playSkill.systemPrompt.contains(QStringLiteral("repair.begin")),
+              "提示词 V2：启动游戏不带事务协议");
     }
 
     QString missingProblem;
@@ -332,11 +312,6 @@ void runAgentSkillsTests() {
               "提示词：common 首句改成按模式区分（§7.1）");
     }
 
-    check(AgentSkillRegistry::orderedIds().size() == 5, "技能：界面顺序表有五项");
-    check(!AgentSkillRegistry::orderedIds().contains(QStringLiteral("play")),
-          "技能：启动游戏不进模式胶囊（P4）");
-    check(AgentSkillRegistry::orderedIds().constFirst() == QStringLiteral("general"),
-          "技能：自由对话排在最前");
     check(AgentSkillRegistry::contains(QStringLiteral("general")), "技能：注册表 contains");
     check(!AgentSkillRegistry::contains(QStringLiteral("diagnose")),
           "技能：未注册的 id 仍然被拒");

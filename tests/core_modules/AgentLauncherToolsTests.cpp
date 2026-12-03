@@ -390,6 +390,35 @@ void runAgentLauncherToolsTests() {
                   QStringLiteral("snapshot-1"),
               "启动器工具：恢复前留了快照");
     }
+    // C2-3：修复备份里「修复后被改过」的设置不覆盖，结果里如实列出（「撤销刚才的修复」走这条）。
+    {
+        host.restoreSkippedSettings = QStringList{QStringLiteral("memory.xmx")};
+        const AgentToolResult restore = tools.invoke(
+            callFor(QStringLiteral("backup.restore"),
+                    QJsonObject{{QStringLiteral("backupId"), QStringLiteral("backup-1")}}));
+        const AgentToolResult approved = tools.resolveApproval(approvalIdOf(restore), true);
+        check(approved.status == AgentToolResult::Status::Ok &&
+                  approved.summary.contains(QStringLiteral("未还原")) &&
+                  approved.data.value(QStringLiteral("settingsSkipped")).toArray() ==
+                      QJsonArray{QStringLiteral("memory.xmx")},
+              "★★ C2-3 还原修复备份：被改过的设置列进「未还原」", approved.summary);
+        host.restoreSkippedSettings.clear();
+    }
+    // D2-1：安装/修复后又被改过、因此留着没删的文件，结果里要说出来（三种备份通用）。
+    {
+        host.restoreKeptModified = QStringList{QStringLiteral("mods/jei.jar")};
+        const AgentToolResult restore = tools.invoke(
+            callFor(QStringLiteral("backup.restore"),
+                    QJsonObject{{QStringLiteral("backupId"), QStringLiteral("backup-1")}}));
+        const AgentToolResult approved = tools.resolveApproval(approvalIdOf(restore), true);
+        check(approved.status == AgentToolResult::Status::Ok &&
+                  approved.summary.contains(
+                      QStringLiteral("以下文件在安装或修复后被改动过，已保留：mods/jei.jar")) &&
+                  approved.data.value(QStringLiteral("keptModified")).toArray() ==
+                      QJsonArray{QStringLiteral("mods/jei.jar")},
+              "★★ D2-1 backup.restore 结果里列出保留的文件", approved.summary);
+        host.restoreKeptModified.clear();
+    }
     result = tools.invoke(callFor(QStringLiteral("backup.restore"),
                                   QJsonObject{{QStringLiteral("backupId"), QStringLiteral("nope")}}));
     check(result.status == AgentToolResult::Status::Error, "启动器工具：未知备份 id 被拒");

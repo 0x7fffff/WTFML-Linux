@@ -303,6 +303,19 @@ QStringList VersionManager::availableVersions() const {
     return versions;
 }
 
+QStringList VersionManager::upgradeGameVersions(QStringList candidates, bool showSnapshots) const {
+    if (showSnapshots) return candidates;
+    QHash<QString, VersionCategory::Channel> channels;
+    for (const auto &version : downloadManager->getAvailableVersions())
+        channels.insert(version.id, VersionCategory::channelFor(version.id, version.type));
+    candidates.removeIf([&channels](const QString &id) {
+        const auto channel = channels.constFind(id);
+        if (channel != channels.cend()) return *channel == VersionCategory::Channel::Snapshot;
+        return !VersionCategory::isAprilFoolsVersion(id) && ResourceCatalog::isSnapshotGameVersion(id);
+    });
+    return candidates;
+}
+
 QList<VersionManager::VersionChannel>
 VersionManager::groupIntoChannels(const QList<MinecraftVersion> &versions) {
     // 四堆**先全摆出来**（空的那几堆也在）：界面那四条分类是一条都不少的，点开是空的

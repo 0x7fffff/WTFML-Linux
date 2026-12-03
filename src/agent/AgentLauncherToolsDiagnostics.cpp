@@ -239,6 +239,19 @@ AgentToolResult AgentLauncherTools::handleCrashDiagnosis(const Agent::ToolCall &
                            QCoreApplication::translate("AgentLauncherTools", "最近一次启动正常退出，没有可诊断的异常。"),
                            QStringLiteral("not_found"));
     }
+    data.insert(QStringLiteral("crashDetected"), GameExitDiagnosis::isAbnormal(facts));
+    if (GameExitDiagnosis::isAbnormal(facts)) {
+        QList<AgentHostCrashReport> reports;
+        AgentHostCrashReport latest;
+        if (m_host->crashReports(context.instanceId, &reports, nullptr) &&
+            pickCrashReport(reports, QString(), &latest)) {
+            data.insert(QStringLiteral("reportId"), latest.fileName);
+            if (latest.modifiedAt.isValid()) {
+                data.insert(QStringLiteral("crashAt"),
+                            latest.modifiedAt.toUTC().toString(Qt::ISODate));
+            }
+        }
+    }
     data.insert(QStringLiteral("evidence"), evidenceJson(evidence));
     const QString summary = GameExitDiagnosis::summary(facts);
     QString preview = summary;
@@ -525,6 +538,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     QString label;
     QString sourceKind;
     QString reportId;
+    QDateTime sourceModifiedAt;
     qint64 bytes = 0;
     bool truncated = false;
     if (pickCrashReport(reports, requestedId, &report)) {
@@ -536,6 +550,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
         label = report.label;
         sourceKind = QStringLiteral("crash-report");
         reportId = report.fileName;
+        sourceModifiedAt = report.modifiedAt;
     } else if (!requestedId.isEmpty()) {
         return errorResult(Agent::ErrorKind::ToolError,
                            QCoreApplication::translate("AgentLauncherTools", "找不到这份崩溃报告；先用 crash.list 看有哪些。"),
@@ -556,6 +571,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
         }
         label = source.label;
         sourceKind = QStringLiteral("game-log");
+        sourceModifiedAt = source.modifiedAt;
     }
 
     AgentCrashSnapshot::SnapshotInput input;
@@ -568,6 +584,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     input.sourceKind = sourceKind;
     input.sourceLabel = label;
     input.reportId = reportId;
+    input.sourceModifiedAt = sourceModifiedAt;
     input.bytes = bytes;
     for (const AgentCrashSnapshot::ModEntry &entry : input.parsed.modList) {
         input.modVersions.insert(entry.modId.toLower(), entry.version);
@@ -587,6 +604,19 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
     }
     const AgentCrashSnapshot::Snapshot snapshot = AgentCrashSnapshot::build(input);
     QJsonObject data = snapshot.json;
+    data.insert(QStringLiteral("instanceId"), context.instanceId);
+    if (sourceKind == QStringLiteral("game-log") &&
+        input.parsed.kind == QStringLiteral("game-log")) {
+        // 来源为普通游戏日志时，须上一次启动确实异常退出（与 diagnostics.crash 同判据）才算崩溃。
+        GameExitDiagnosis::Facts exitFacts;
+        QStringList exitHints;
+        QString exitProblem;
+        const bool abnormalExit =
+            m_host->crashFacts(context.instanceId, &exitFacts, &exitHints, &exitProblem) &&
+            GameExitDiagnosis::isAbnormal(exitFacts);
+        data.insert(QStringLiteral("crashDetected"),
+                    data.value(QStringLiteral("crashDetected")).toBool() && abnormalExit);
+    }
     const QJsonObject crash = data.value(QStringLiteral("crash")).toObject();
     const QString exception = crash.value(QStringLiteral("exception")).toString();
     const QString phase = crash.value(QStringLiteral("phase")).toString();
