@@ -171,6 +171,13 @@ public:
     void pushDeltas(const QStringList &pieces) {
         for (const QString &piece : pieces) emit textDelta(lastRequest.requestId, piece);
     }
+    /// 让在飞的那一轮当场失败（`turnFailed`）：用来测收尾路径上攒着的正文去哪了。
+    void failCurrent(const QString &message) {
+        Agent::Error error;
+        error.kind = Agent::ErrorKind::Network;
+        error.message = message;
+        emit failed(lastRequest.requestId, error);
+    }
     void cancel(const QString &requestId) override {
         cancelled.append(requestId);
         Agent::RequestUsage usage;
@@ -2486,7 +2493,99 @@ int MwAgentChecks(QApplication &app) {
         AppPaths::setMinecraftDir(originalGameRoot);
     }
 
-    controller->shutdown();
+    // #240 收尾：50 ms 合并窗口里攒着的那一口，三条收尾路径都不能丢。
+    // 每条都是假模型先吐两口、再同步补一口，紧接着触发收尾——窗口还没到期。
+    {
+        const auto makeSession = [&](const QString &line) {
+            AgentSession made;
+            QString makeProblem;
+            if (!controller->sessionStore()->create(&made, &makeProblem)) return QString();
+            Agent::Message mine;
+            mine.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            mine.role = Agent::Role::User;
+            mine.content = line;
+            mine.status = Agent::MessageStatus::Complete;
+            mine.createdAt = QDateTime::currentDateTimeUtc();
+            made.messages.append(mine);
+            made.meta.title = line;
+            if (!controller->sessionStore()->save(made, false, &makeProblem)) return QString();
+            return made.meta.id;
+        };
+        const auto lastAssistantOf = [&](const QString &sessionId, Agent::Message *out,
+                                         QString *problem) {
+            AgentSession readBack;
+            if (!controller->sessionStore()->load(sessionId, &readBack, problem)) return false;
+            if (readBack.messages.isEmpty()) {
+                *problem = QStringLiteral("会话里没有消息");
+                return false;
+            }
+            *out = readBack.messages.constLast();
+            return out->role == Agent::Role::Assistant;
+        };
+        const auto describe = [](const Agent::Message &message, const QString &problem) {
+            return QStringLiteral("正文=%1 问题=%2").arg(message.content, problem);
+        };
+        // 假模型 `holdNext` 那一路先吐这两口，用例再同步补一口「最后一口。」。
+        const QString expected = QStringLiteral("收到：启动日志结论最后一口。");
+
+        // ① 报错：吐到一半失败，最后一口得进会话。
+        {
+            const QString id = makeSession(QStringLiteral("#240 收尾：途中报错"));
+            check(!id.isEmpty(), "#240 收尾：造一条会话（报错用例）");
+            controller->selectSessionForTest(id);
+            fake.holdNext = true;
+            controller->sendForTest(QStringLiteral("#240 收尾：路上断了"));
+            check(waitFor([&] { return !controller->loop()->assistantMessage().content.isEmpty(); }),
+                  "#240 收尾：假模型先吐了两口（报错用例）");
+            // 同一段栈里补最后一口再报错：合并窗口还没到期，控制器手里留着这一口。
+            fake.pushDeltas({QStringLiteral("最后一口。")});
+            fake.failCurrent(QStringLiteral("假模型中途报错"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Failed; }),
+                  "#240 收尾：报错用例以 Failed 收尾");
+            Agent::Message stored;
+            QString problem;
+            check(lastAssistantOf(id, &stored, &problem) && stored.content == expected,
+                  "#240 收尾：报错时窗口里攒着的那一口也进了会话", describe(stored, problem));
+        }
+
+        // ② 切会话：上一会话攒着最后一口，立刻切走。
+        {
+            const QString id = makeSession(QStringLiteral("#240 收尾：切走"));
+            check(!id.isEmpty(), "#240 收尾：造一条会话（切会话用例）");
+            controller->selectSessionForTest(id);
+            fake.holdNext = true;
+            controller->sendForTest(QStringLiteral("#240 收尾：切走看看"));
+            check(waitFor([&] { return !controller->loop()->assistantMessage().content.isEmpty(); }),
+                  "#240 收尾：假模型先吐了两口（切会话用例）");
+            const QString other = makeSession(QStringLiteral("#240 收尾：切过去"));
+            check(!other.isEmpty(), "#240 收尾：造第二条会话");
+            fake.pushDeltas({QStringLiteral("最后一口。")});
+            controller->selectSessionForTest(other);
+            check(controller->currentSessionId() == other, "#240 收尾：切到了另一条会话");
+            Agent::Message stored;
+            QString problem;
+            check(lastAssistantOf(id, &stored, &problem) && stored.content == expected,
+                  "#240 收尾：切会话时攒着的那一口留在上一会话", describe(stored, problem));
+        }
+
+        // ③ 关窗：攒着最后一口时 shutdown，落盘的那份得是全的。
+        {
+            const QString id = makeSession(QStringLiteral("#240 收尾：关窗"));
+            check(!id.isEmpty(), "#240 收尾：造一条会话（关窗用例）");
+            controller->selectSessionForTest(id);
+            fake.holdNext = true;
+            controller->sendForTest(QStringLiteral("#240 收尾：关窗看看"));
+            check(waitFor([&] { return !controller->loop()->assistantMessage().content.isEmpty(); }),
+                  "#240 收尾：假模型先吐了两口（关窗用例）");
+            fake.pushDeltas({QStringLiteral("最后一口。")});
+            controller->shutdown();
+            Agent::Message stored;
+            QString problem;
+            check(lastAssistantOf(id, &stored, &problem) && stored.content == expected,
+                  "#240 收尾：关窗时攒着的那一口也落了盘", describe(stored, problem));
+        }
+    }
+
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
               !controller->loop()->busy(),
           "真窗口：shutdown 后不再 busy");

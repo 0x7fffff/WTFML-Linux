@@ -119,6 +119,8 @@ public:
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }
     void sendForTest(const QString &text) { onSend(text); }
+    /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
+    void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
     /// 测试专用：直接切模式（等价于点模式卡片）。
     void chooseSkillForTest(const QString &skillId) { onSkillChosen(skillId); }
     /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
