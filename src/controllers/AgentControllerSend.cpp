@@ -52,10 +52,9 @@ void AgentController::sendFromHud(const QString &text) {
         return;
     }
     if (m_workflow.skill().id != play.id) {
-        disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
         m_workflow.setSkill(play);
-        if (m_execution != nullptr) m_execution->beginIncident();
-        m_taskLedger->onWorkflowReset();
+        // play 入口也是新的一次处置：旧会话的计划与 Auto-safe 不能带进来（#209 B2-4 P5）。
+        startIncident(AgentRepairState::Reason::kPlay);
     }
     m_session.meta.skill = play.id;
     applySkillToLoop();
@@ -91,7 +90,9 @@ void AgentController::onSend(const QString &text) {
             return;
         }
         m_session = created;
-        loadRepairState();  // 同上：新会话的状态从 fresh() 开始
+        // 新会话从一次新的处置开始。会话建出来之前打开的 Auto-safe 属于这一次处置
+        // （那时候还没有上一次处置可以作废），别在这里关掉它。
+        startIncident(AgentRepairState::Reason::kNewSession, /*keepAutoSafe=*/true);
     }
 
     QString textForSend = trimmed;

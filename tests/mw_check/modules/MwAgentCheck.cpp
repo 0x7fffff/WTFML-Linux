@@ -14,6 +14,7 @@
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
+#include "agent/AgentRepairState.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
@@ -38,6 +39,7 @@
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QDialog>
 #include <QComboBox>
@@ -106,6 +108,18 @@ public:
             });
             return;
         }
+        // 按剧本发工具调用（#209 B2-4）：每一轮取一条，发完就回到普通回复。
+        if (!script.isEmpty()) {
+            const Agent::ToolCall call = script.takeFirst();
+            QTimer::singleShot(0, this, [this, request, call] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.status = Agent::MessageStatus::Complete;
+                reply.message.toolCalls.append(call);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, request, hold] {
             emit textDelta(request.requestId, QStringLiteral("收到："));
             emit textDelta(request.requestId, QStringLiteral("启动日志结论"));
@@ -143,6 +157,8 @@ public:
     int toolRounds = 0;
     bool holdNext = false;
     bool toolCallNext = false;
+    /// 按剧本逐轮发出的工具调用（`toolCallNext` 那一格只管 `fs.read`）。
+    QList<Agent::ToolCall> script;
     QList<Agent::Error> nextChatErrors;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
@@ -1426,6 +1442,182 @@ int MwAgentChecks(QApplication &app) {
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }) &&
                   fake.starts == startsBeforeRetry + 1,
               "#211 重试回归：压缩后本轮失败，点重试能重新发出并完成");
+    }
+
+    // #209 B2-4：所有「新的一次处置」只走一个入口（`startIncident()` / `resumeIncident()`）。
+    // 盘上的 `incident.reason` 是那一次处置的收据；内存这边看计划与 Auto-safe 有没有残留。
+    {
+        // repair.begin 按 `AppPaths::versionDir(id)` 找实例目录，所以实例造在测试数据根下面。
+        AgentInstanceInfo home;
+        home.id = QStringLiteral("mw-b24-home");
+        home.name = QStringLiteral("B2-4 主页实例");
+        home.gameRootId = AgentInstanceLocks::gameRootId(QDir::tempPath());
+        AgentInstanceInfo other;
+        other.id = QStringLiteral("mw-b24-other");
+        other.name = QStringLiteral("B2-4 另一个实例");
+        other.gameRootId = home.gameRootId;
+        QDir().mkpath(AppPaths::versionDir(home.id) + QStringLiteral("/mods"));
+        QDir().mkpath(AppPaths::versionDir(other.id));
+        QFile modFile(AppPaths::versionDir(home.id) + QStringLiteral("/mods/a.jar"));
+        if (modFile.open(QIODevice::WriteOnly)) {
+            modFile.write("jar");
+            modFile.close();
+        }
+        // 两个实例要一起出现：`instances()` 只在没走测试实例时才问清单提供者。
+        controller->setInstanceListProvider([home, other] {
+            return QList<AgentInstanceInfo>{home, other};
+        });
+        controller->setInstanceContextProvider([home] { return home; });
+        AgentRepairState::Store states;
+
+        const auto approvePlan = [&](const QString &goal) {
+            AgentPlanStep open;
+            open.tool = QStringLiteral("repair.begin");
+            open.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+            open.reason = QStringLiteral("开一个事务");
+            AgentPlanStep verify;
+            verify.tool = QStringLiteral("diagnostics.crashSnapshot");
+            verify.reason = QStringLiteral("看一眼崩溃现场");
+            verify.verify = true;  // 计划必须带一条验证步，不然提交就被拒
+            QString planProblem;
+            const bool submitted = controller->workflow()->submitPlan(
+                goal, QList<AgentPlanStep>{open, verify}, &planProblem);
+            check(submitted, "B2-4 夹具：计划提交得上去", planProblem);
+            controller->workflow()->approvePlan(true);
+            check(controller->workflow()->planApproved(), "B2-4 夹具：计划已批准");
+        };
+        const auto statusText = [&](const QJsonObject &status) {
+            return QString::fromUtf8(QJsonDocument(status).toJson(QJsonDocument::Compact));
+        };
+
+        // (1) 新建会话：计划已批准时点「+」→ 工作流回到 collect，盘上记 new_session（P1）。
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        controller->sendForTest(QStringLiteral("先看崩溃日志"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "B2-4：急救模式下当前会话先有内容，「+」才会真的新建");
+        // 「+」优先复用盘上的空「新对话」：清掉别的空会话，这一下才一定新建。
+        QList<AgentSessionMeta> metas;
+        controller->sessionStore()->list(&metas, nullptr);
+        for (const AgentSessionMeta &meta : metas) {
+            if (meta.id != controller->currentSessionId() && meta.messageCount == 0) {
+                controller->deleteSessionForTest(meta.id);
+            }
+        }
+        approvePlan(QStringLiteral("修好启动崩溃"));
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const QString startedSession = controller->currentSessionId();
+        const QJsonObject afterNew = controller->workflowStatusForTest();
+        check(afterNew.value(QStringLiteral("stage")).toString() == QStringLiteral("collect") &&
+                  afterNew.value(QStringLiteral("steps")).toInt() == 0 &&
+                  !afterNew.value(QStringLiteral("planApproved")).toBool(),
+              "B2-4 P1：新建会话不带旧计划，工作流回到 collect", statusText(afterNew));
+        AgentRepairState::State newState;
+        check(states.load(startedSession, &newState) &&
+                  newState.incidentReason == QStringLiteral("new_session"),
+              "B2-4 P1：新会话的 state.json 记着 new_session", newState.incidentReason);
+
+        // (2) 崩溃转发：盘上记 crash 起因、crash-rescue 模式（P5）。
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+        const bool forwarded =
+            controller->askAboutCrash(QStringLiteral("java.lang.OutOfMemoryError: Java heap space"),
+                                      home.id);
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
+        check(forwarded, "B2-4：崩溃转发开得起来");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "B2-4：崩溃转发这一轮跑完");
+        AgentRepairState::State crashState;
+        check(states.load(controller->currentSessionId(), &crashState) &&
+                  crashState.incidentReason == QStringLiteral("crash") &&
+                  crashState.skill == QStringLiteral("crash-rescue"),
+              "B2-4 P5：崩溃转发写的是 crash 起因、crash-rescue 模式",
+              crashState.incidentReason + QLatin1Char('/') + crashState.skill);
+
+        // (3) 计划已批准时选「在本会话切换」：计划作废、记 instance_switch（P2）。
+        approvePlan(QStringLiteral("换实例前再批一次计划"));
+        answerNextPrompt(1);  // 「在本会话切换」（{新建会话, 在本会话切换, 取消}）
+        controller->chooseInstanceForTest(other.id);
+        QCoreApplication::processEvents();
+        const QJsonObject afterSwitch = controller->workflowStatusForTest();
+        check(afterSwitch.value(QStringLiteral("stage")).toString() == QStringLiteral("collect") &&
+                  afterSwitch.value(QStringLiteral("steps")).toInt() == 0 &&
+                  !afterSwitch.value(QStringLiteral("planApproved")).toBool(),
+              "B2-4 P2：「在本会话切换」之后旧计划作废", statusText(afterSwitch));
+        AgentRepairState::State switchState;
+        check(states.load(controller->currentSessionId(), &switchState) &&
+                  switchState.incidentReason ==
+                      QStringLiteral("instance_switch") &&
+                  switchState.instanceId == other.id,
+              "B2-4 P2：切换实例写的是 instance_switch 起因",
+              switchState.incidentReason + QLatin1Char('/') + switchState.instanceId);
+
+        // (4) 先 repair.begin 再开 Auto-safe：授权器当场就有那个事务，不等下一次工具调用（P4）。
+        approvePlan(QStringLiteral("先开事务再开 Auto-safe"));
+        Agent::ToolCall begin;
+        begin.id = QStringLiteral("mw-b24-begin");
+        begin.name = QStringLiteral("repair.begin");
+        begin.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        fake.script = {begin};
+        controller->sendForTest(QStringLiteral("开一个事务"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::AwaitingApproval; }),
+              "B2-4：repair.begin 停在审批");
+        controller->approveToolForTest(true);
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }, 15000),
+              "B2-4：repair.begin 复制完工作区、这一轮跑完");
+        AgentRepairState::State began;
+        check(states.load(controller->currentSessionId(), &began) &&
+                  began.transactionId.startsWith(QStringLiteral("tx-")),
+              "B2-4：事务 id 落进了任务状态", began.transactionId);
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "B2-4：急救模式下 Auto-safe 可见");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        const QPair<QString, QString> bound = controller->autoSafeTransactionForTest();
+        check(bound.first == began.transactionId && !bound.second.isEmpty(),
+              "审查第 5 条：先 repair.begin 再开 Auto-safe，授权器当场绑上那个事务",
+              bound.first + QLatin1Char('/') + bound.second);
+
+        // 收尾：关掉 Auto-safe（切回自由对话），删掉两个实例目录。
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        QCoreApplication::processEvents();
+        QDir(AppPaths::versionDir(home.id)).removeRecursively();
+        QDir(AppPaths::versionDir(other.id)).removeRecursively();
+    }
+
+    // #209 B2-4 修订：会话还没建出来时先打开的 Auto-safe 属于这一次处置。
+    // 发第一条消息会补建会话（走 startIncident(kNewSession)），这一步不能把开关关掉 ——
+    // 那时候没有「上一次处置」可以作废，关掉等于把用户刚点的设置吃了。
+    {
+        AgentRepairState::Store states;
+        QList<AgentSessionMeta> metas;
+        controller->sessionStore()->list(&metas, nullptr);
+        for (const AgentSessionMeta &meta : metas) controller->deleteSessionForTest(meta.id);
+        QCoreApplication::processEvents();
+        check(controller->currentSessionId().isEmpty(), "B2-4：先清到一条会话都没有",
+              controller->currentSessionId());
+
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "B2-4：没有会话时急救模式下 Auto-safe 可见");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
+              "B2-4：没有会话也能先打开 Auto-safe");
+
+        controller->sendForTest(QStringLiteral("第一条消息：先看崩溃日志"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "B2-4：补建会话这一轮跑完");
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
+              "★ B2-4：补建会话不关掉会话建出来之前打开的 Auto-safe");
+        AgentRepairState::State state;
+        check(states.load(controller->currentSessionId(), &state) &&
+                  state.incidentReason == QStringLiteral("new_session"),
+              "B2-4：补建出来的会话仍记 new_session 起因", state.incidentReason);
+
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        QCoreApplication::processEvents();
     }
 
     controller->shutdown();

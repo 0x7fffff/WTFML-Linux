@@ -58,12 +58,14 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
         return false;
     }
     if (m_workflow.skill().id != crash.id) {
-        disableAutoSafe(QStringLiteral("切换模式"));  // i18n-ignore
         m_workflow.setSkill(crash);
     }
     m_session.meta.skill = crash.id;
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。
     lockCrashInstance(instanceId);
+    // 崩溃转发是新的一次处置（#209 B2-4 P5）：盘上也要是 crash 起因的 fresh 状态，
+    // 实例归属取刚锁上的那台。
+    startIncident(AgentRepairState::Reason::kCrash);
     flushSave(true);
     refreshSessions();
     refreshSkillUi();
@@ -304,7 +306,8 @@ void AgentController::onInstanceChosen(const QString &instanceId) {
         m_session.meta.instanceLock = {};  // 跟随主页：下一次实例操作时再锁定主页当前实例
     }
     m_session.pendingApproval = {};
-    loadRepairState();  // 会话是新建的、或者换了实例：状态从 fresh() 重来（#221 第 4 项）
+    // 会话是新建的、或者换了实例：新的一次处置，旧计划与旧证据都作废（#209 B2-4 P2）。
+    startIncident(AgentRepairState::Reason::kInstanceSwitch);
     flushSave(true);
     refreshSessions();
     updateHeader();
@@ -343,8 +346,9 @@ QString AgentController::instanceFingerprint() const {
 }
 
 void AgentController::loadRepairState() {
-    // 新建会话、切换会话、启动时读回状态都走这一个入口（#221 第 4 项）：上一次留下的证据
-    // 一律不跨会话沿用。三处新建会话（ensureBlankSession / onSend 补建 / 新建按钮）都要调它。
+    // 载入状态这一步（#221 第 4 项）：上一次留下的证据一律不跨会话沿用。只管读，不管新建
+    // 处置 —— 「新的一次处置」走 `startIncident()`，切回已有会话走 `resumeIncident()`，
+    // 两个入口最后都落到这里（#209 B2-4）。
     m_pendingResume = AgentRepairState::State{};
     if (m_execution == nullptr) return;
     AgentRepairState::State loaded;

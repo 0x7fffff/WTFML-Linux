@@ -119,6 +119,16 @@ public:
     void sendForTest(const QString &text) { onSend(text); }
     /// 测试专用：直接切模式（等价于点模式卡片）。
     void chooseSkillForTest(const QString &skillId) { onSkillChosen(skillId); }
+    /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
+    void chooseInstanceForTest(const QString &instanceId) { onInstanceChosen(instanceId); }
+    /// 测试专用：工作流此刻的阶段、计划步数与批准状态（`AgentWorkflow::statusJson()`）。
+    QJsonObject workflowStatusForTest() const { return m_workflow.statusJson(); }
+    /// 测试专用：Auto-safe 授权器里此刻绑定的事务与工作区。
+    QPair<QString, QString> autoSafeTransactionForTest() const {
+        return {m_autoSafe.transactionId(), m_autoSafe.workspaceId()};
+    }
+    /// 测试专用：Auto-safe 授权器是不是开着（与页面开关那一份分开看）。
+    bool autoSafeEnabledForTest() const { return m_autoSafe.enabled(); }
     QString currentSessionId() const { return m_session.meta.id; }
 
     /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
@@ -246,6 +256,17 @@ private:
      * 不沿用上一个会话的证据；恢复说明留在 `m_pendingResume` 里，发一次就清。
      */
     void loadRepairState();
+    /**
+     * 新的一次处置（#209 B2-4）：关 Auto-safe、作废计划、清执行账本、写一份带 @p reason
+     * （`AgentRepairState::Reason::*`）的 fresh 状态并载入。新建会话、换实例、崩溃转发、
+     * play、换模式都只走这一个入口。
+     *
+     * @param keepAutoSafe 会话还没建出来、用户先打开的 Auto-safe 属于这一次处置，不要关。
+     * 只有「发第一条消息时补建会话」用得着它：那时没有上一次处置可以作废。
+     */
+    void startIncident(const char *reason, bool keepAutoSafe = false);
+    /// 切回已有会话：一样清内存账本，状态文件按 `stateForSession()` 续上（判据不变）。
+    void resumeIncident();
     /// 上一次处置还有进度（没收尾、并且已经采过证据）。
     bool resumeHasProgress() const;
     /// 上一次处置的说明文字（固定英文）：`onSend` 里并进用户消息的 `modelContext`。
