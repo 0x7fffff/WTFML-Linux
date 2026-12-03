@@ -28,6 +28,7 @@ public:
     bool restored = false;
     /// 还原修复备份时「修复后被改过、未还原」的设置键（夹具用）。
     QStringList restoreSkippedSettings;
+    QStringList restoreKeptModified;
     bool renamed = false;
     QString lastSettingKey;
     QJsonValue lastSettingValue;
@@ -198,11 +199,13 @@ public:
     }
     bool restoreBackup(const QString &sessionId, const QString &backupId,
                        QString *preRestoreBackupId, QString *problem,
-                       QStringList *skippedSettings = nullptr) override {
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(backupId);
         Q_UNUSED(problem);
         if (skippedSettings != nullptr) *skippedSettings = restoreSkippedSettings;
+        if (keptModified != nullptr) *keptModified = restoreKeptModified;
         restored = true;
         *preRestoreBackupId = QStringLiteral("snapshot-1");
         return true;

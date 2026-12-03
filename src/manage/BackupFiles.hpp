@@ -35,7 +35,9 @@
 #pragma once
 #include <functional>
 
+#include <QByteArray>
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QList>
 #include <QString>
@@ -99,6 +101,11 @@ struct Manifest {
     /// `[{key, old, new}]`（还原时由调用方写回）。
     QString transactionId;
     QStringList added;
+    /// 仅 Files：`added` 里每个新增文件的 sha1（相对路径 → 小写十六进制）。还原时**只删**
+    /// 内容还等于这个值的那些 —— 玩家装完/修完又改过的要留着。旧备份没有这一格，照旧全删。
+    QHash<QString, QString> addedHashes;
+    /// 仅 Files：资源的显示名（`resources.install` 写的那份备份用），其余为空。
+    QString title;
     QJsonArray settings;
 
     int fileCount() const { return int(files.size()); }
@@ -146,6 +153,18 @@ QString backupFileName(const QString &label, const QDateTime &at, bool safety = 
 /// 同一秒里自动那份排前面（它就是用户刚点的那份改动之前的原样，一眼要看得见）。
 /// 名字里认不出时间戳的那几份排在最后（按名字倒序，稳定可复现）。
 QStringList sortBackupsNewestFirst(const QStringList &paths, const QString &prefix);
+
+/// 一份文件的 sha1（小写十六进制）。读不动时回空串 —— **调用方必须把空串当失败**，
+/// 不能当成\"这个文件的哈希是空的\"（那样这一份备份就永远对得了账了）。
+/// 流式读，不把整个文件读进内存（几十 MB 的 region 文件、几百 MB 的 jar 都走它）。
+QString sha1OfFile(const QString &path, const std::function<bool()> &cancelled = {});
+
+/// 一段字节的 sha1（小写十六进制）。
+QString sha1Of(const QByteArray &bytes);
+
+/// 「以下文件在安装或修复后被改动过，已保留：…」这一句（备份页收尾与 `backup.restore`
+/// 共用一处措辞）。超过 5 个只列前 5 个，后面写「等 N 个文件」。
+QString keptModifiedLine(const QStringList &paths);
 
 /// 一份备份在那一列里怎么写大小（「12.4 MB」）。
 ///
@@ -226,6 +245,8 @@ struct RestoreResult {
     QString safetyZip;    ///< 这一趟自动做出来的安全快照（没做 = 空）
     QString retainedPath; ///< 发布成功但旧目录清理失败时的保留路径（应向用户提示）。
     int checked = 0;      ///< 还原之后逐文件对账对了几条
+    /// 备份之后又被改过、因此**留着没删**的新增文件（相对路径，`.disabled` 的记它自己的名字）。
+    QStringList keptModified;
     int mismatched = 0;   ///< 对不上的条数；>0 时不发布暂存内容，原目录保持不变。
     QString targetPath;   ///< 真正落回去的那个目录
 };
@@ -322,14 +343,20 @@ QList<FilesBackup> listFilesBackups(const QString &instanceId = QString());
  * 逐个原子写回 → 逐个核对 sha1。写回或核对任一失败：已写的改回原内容、新建的删掉。
  * 回滚也失败时 `recoveryFailed` 为真，安全备份留着供手动恢复。
  *
- * `removePaths` 里列出的是「修复新增的文件」：还原时删掉，删之前同样进安全备份（回滚要放得回）。
+ * `removePaths` 里列出的是「安装或修复新增的文件」：还原时删掉，删之前同样进安全备份
+ * （回滚要放得回）。**只删内容没变过的**：`addedHashes` 记了的那条与现值 sha1 相同才删；
+ * 不同（玩家后来又改过）就留着，记进 `keptModified`。文件不在了但同目录有
+ * `<文件名>.disabled` 且 sha1 相同，删那个（玩家在模组页停用过）。两个都不在 = 当作已删。
+ * `addedHashes` 里没有某条（C2-3 时期写的旧备份整份都没有）时，那一条照旧直接删。
  * 有 `sourcePath` 的文件流式写回；`data` 的照旧。
  *
  * @param safetyTemplate 安全备份的描述（来源实例、会话）；其余字段由这一趟填。
+ * @param addedHashes `removePaths` → 新增时的 sha1；空 = 旧备份，全删。
  * @return `safetyZip` 是安全备份的目录（这些文件原先都不存在时为空）。
  */
 RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> &files,
                            const Manifest &safetyTemplate, const QStringList &removePaths = {},
+                           const QHash<QString, QString> &addedHashes = {},
                            const std::function<bool()> &cancelled = {});
 
 /// Files 备份的保留策略（按实例）：最多 @p maxCount 份、合计不超过 @p maxBytes，

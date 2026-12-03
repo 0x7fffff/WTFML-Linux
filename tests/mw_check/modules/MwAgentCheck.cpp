@@ -1882,6 +1882,32 @@ int MwAgentChecks(QApplication &app) {
                       manifest.transactionId == item.transactionId && !jarSha.isEmpty() &&
                       jarSha == sha1Text("OLD-A"),
                   "★ C2-3 备份里的 a.jar 是修复前的原文（sha1 对得上）");
+            // D2-1：新增文件也要记 sha1 —— 还原只删内容没变的，玩家修完又改过的留着。
+            check(manifest.addedHashes.value(QStringLiteral("mods/fix.jar")) == sha1Text("FIX"),
+                  "★★ D2-1 修复备份给新增文件记下了 sha1",
+                  manifest.addedHashes.value(QStringLiteral("mods/fix.jar")));
+            {
+                QList<BackupFiles::FilePayload> payload;
+                check(AgentBackups::readFiles(items.constFirst(), nullptr, &payload),
+                      "D2-1 读回修复备份的内容");
+                check(writeBytes(item.sourceRoot + QStringLiteral("/mods/fix.jar"),
+                                 "FIX+PLAYER"),
+                      "D2-1 修复后玩家又改了新增的那个 jar");
+                BackupFiles::Manifest safety;
+                safety.root = QStringLiteral("files");
+                safety.label = item.instanceId;
+                safety.sourceInstanceId = item.instanceId;
+                const BackupFiles::RestoreResult restored = BackupFiles::restoreFiles(
+                    item.sourceRoot, payload, safety, items.constFirst().added,
+                    items.constFirst().addedHashes);
+                check(restored.ok &&
+                          restored.keptModified == QStringList{QStringLiteral("mods/fix.jar")} &&
+                          readBytes(item.sourceRoot + QStringLiteral("/mods/fix.jar")) ==
+                              "FIX+PLAYER" &&
+                          readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A",
+                      "★★★ D2-1 撤销这次修复：玩家改过的新增文件留着，原文件照旧放回",
+                      restored.keptModified.join(QLatin1Char(',')));
+            }
         }
 
         // (b) 备份发布失败：整次不提交，原实例一个字节不动，已应用的设置写回旧值。

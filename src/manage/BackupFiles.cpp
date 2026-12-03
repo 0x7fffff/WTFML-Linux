@@ -122,28 +122,6 @@ QString firstLinkInside(const QString &rootDir) {
     return QString();
 }
 
-/// 一份文件的 sha1（小写十六进制）。读不动时回空串 —— **调用方必须把空串当失败**，
-/// 不能当成"这个文件的哈希是空的"（那样这一份备份就永远对得了账了）。
-///
-/// NOTE: 走 `addData(QIODevice*)` 是**流式**的，不是 `readAll()`。一个存档的 region 文件
-/// 几十 MB、一个实例快照里有几百 MB 的 jar —— 整份读到内存里只是为了让哈希函数看
-/// 一遍，是不必要的峰值。
-QString sha1OfFile(const QString &path, const std::function<bool()> &cancelled = {}) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return QString();
-    }
-    QCryptographicHash hash(QCryptographicHash::Sha1);
-    while (!file.atEnd()) {
-        if (cancelled && cancelled()) return {};
-        const auto bytes = file.read(1024 * 1024);
-        if (bytes.isEmpty()) return {};
-        hash.addData(bytes);
-    }
-    if (file.error() != QFile::NoError || (cancelled && cancelled())) return {};
-    return QString::fromLatin1(hash.result().toHex());
-}
-
 /// 文件名里那个词能不能当文件名用（Windows 不认 `\/:*?"<>|` 和控制字符，
 /// 结尾的点和空格也会被悄悄吃掉 —— 吃掉之后两次备份可能撞成同一个名字）。
 QString safeLabel(const QString &label) {
@@ -233,6 +211,28 @@ bool isSafeComponent(const QString &name) {
 
 }  // namespace
 
+/// 一份文件的 sha1（小写十六进制）。读不动时回空串 —— **调用方必须把空串当失败**，
+/// 不能当成"这个文件的哈希是空的"（那样这一份备份就永远对得了账了）。
+///
+/// NOTE: 走 `addData(QIODevice*)` 是**流式**的，不是 `readAll()`。一个存档的 region 文件
+/// 几十 MB、一个实例快照里有几百 MB 的 jar —— 整份读到内存里只是为了让哈希函数看
+/// 一遍，是不必要的峰值。
+QString sha1OfFile(const QString &path, const std::function<bool()> &cancelled) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    while (!file.atEnd()) {
+        if (cancelled && cancelled()) return {};
+        const auto bytes = file.read(1024 * 1024);
+        if (bytes.isEmpty()) return {};
+        hash.addData(bytes);
+    }
+    if (file.error() != QFile::NoError || (cancelled && cancelled())) return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
 bool Manifest::isValid() const {
     if (root.isEmpty() || !createdAt.isValid()) {
         return false;
@@ -294,6 +294,16 @@ QByteArray manifestToJson(const Manifest &manifest) {
         }
         if (!manifest.added.isEmpty()) {
             root.insert(QStringLiteral("added"), QJsonArray::fromStringList(manifest.added));
+        }
+        if (!manifest.addedHashes.isEmpty()) {
+            QJsonObject hashes;
+            for (auto it = manifest.addedHashes.cbegin(); it != manifest.addedHashes.cend(); ++it) {
+                hashes.insert(it.key(), it.value());
+            }
+            root.insert(QStringLiteral("addedHashes"), hashes);
+        }
+        if (!manifest.title.isEmpty()) {
+            root.insert(QStringLiteral("title"), manifest.title);
         }
         if (!manifest.settings.isEmpty()) {
             root.insert(QStringLiteral("settings"), manifest.settings);
@@ -360,6 +370,14 @@ Manifest manifestFromJson(const QByteArray &bytes, bool *ok) {
     manifest.sessionTitle = root.value(QStringLiteral("sessionTitle")).toString();
     manifest.transactionId = root.value(QStringLiteral("transactionId")).toString();
     manifest.added = stringListOf(root.value(QStringLiteral("added")));
+    const QJsonObject addedHashes = root.value(QStringLiteral("addedHashes")).toObject();
+    for (auto it = addedHashes.begin(); it != addedHashes.end(); ++it) {
+        // 空串当没记（`sha1OfFile` 读不动也回空串）：那条按旧备份处理，照旧删。
+        if (it.value().isString() && !it.value().toString().isEmpty()) {
+            manifest.addedHashes.insert(it.key(), it.value().toString());
+        }
+    }
+    manifest.title = root.value(QStringLiteral("title")).toString();
     for (const QJsonValue &value : root.value(QStringLiteral("settings")).toArray()) {
         if (value.isObject()) manifest.settings.append(value);
     }
@@ -1247,6 +1265,20 @@ QString scopeLine(const QString &what, int fileCount) {
     return QObject::tr("%1（%2 个文件）").arg(what).arg(fileCount);
 }
 
+QString sha1Of(const QByteArray &bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+}
+
+QString keptModifiedLine(const QStringList &paths) {
+    if (paths.isEmpty()) return QString();
+    constexpr qsizetype kListed = 5;
+    QString listed = paths.mid(0, kListed).join(QStringLiteral("、"));  // i18n-ignore: 顿号
+    if (paths.size() > kListed) {
+        listed = QObject::tr("%1 等 %2 个文件").arg(listed).arg(paths.size());
+    }
+    return QObject::tr("以下文件在安装或修复后被改动过，已保留：%1").arg(listed);
+}
+
 namespace {
 
 /// Files 备份里的相对路径：逐段都得是 `isSafeComponent()` 认的目录名 / 文件名。
@@ -1260,10 +1292,6 @@ bool writeBytes(const QString &path, const QByteArray &bytes) {
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
     QSaveFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
-}
-
-QString sha1Of(const QByteArray &bytes) {
-    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
 }
 
 /// 流式拷一份文件，边拷边算 sha1。内存占用只有一个块（1 MB），不随文件大小长。
@@ -1527,6 +1555,7 @@ QList<FilesBackup> listFilesBackups(const QString &instanceId) {
 
 RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> &files,
                            const Manifest &safetyTemplate, const QStringList &removePaths,
+                           const QHash<QString, QString> &addedHashes,
                            const std::function<bool()> &cancelled) {
     RestoreResult result;
     result.targetPath = instanceDir;
@@ -1575,6 +1604,46 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
                         QObject::tr("备份中的路径无效或目标含链接，已拒绝还原：%1").arg(path));
         }
     }
+    // ①′ 定下来**哪些新增文件真的能删**：只删内容还等于记录值的那些。
+    // 玩家装完/修完又改过的（sha1 不同）留着，记进 `keptModified` —— 撤销不能连人家后来的
+    // 改动一起抹掉。整份没记 hash 的旧备份（C2-3 时期写的）照旧全删，兼容不变。
+    QStringList removeTargets;
+    for (const QString &path : removePaths) {
+        const QString recorded = addedHashes.value(path);
+        if (recorded.isEmpty()) {
+            removeTargets.append(path);
+            continue;
+        }
+        const QString full = instanceDir + QLatin1Char('/') + path;
+        if (QFileInfo(full).exists()) {
+            const QString current = sha1OfFile(full);
+            if (!current.isEmpty() && current == recorded) {
+                removeTargets.append(path);
+            } else {
+                result.keptModified.append(path);
+            }
+            continue;
+        }
+        // 文件不在：玩家在模组页停用过的话，同一份内容在 `<文件名>.disabled` 底下。
+        const QString disabled = QLatin1String(".disabled");
+        const QString disabledPath = full + disabled;
+        const QFileInfo disabledInfo(disabledPath);
+        if (disabledInfo.isFile() && !isLinkToElsewhere(disabledInfo)) {
+            const QString current = sha1OfFile(disabledPath);
+            if (!current.isEmpty() && current == recorded) {
+                // 路径校验只管了不要的那一条；要删的这一条自己再过一遍。
+                if (!pathIsSafe(path + disabled)) {
+                    return fail(RestoreResult::Stage::ReadManifest,
+                                QObject::tr("备份中的路径无效或目标含链接，已拒绝还原：%1")
+                                    .arg(path + disabled));
+                }
+                removeTargets.append(path + disabled);
+            } else {
+                result.keptModified.append(path + disabled);
+            }
+        }
+        // 两个都不在：玩家自己删掉了，还原要的就是这个状态，不报也不记。
+    }
     // ② 空间：写回这些文件，外加安全备份那一份。
     QStorageInfo storage(instanceDir);
     storage.refresh();
@@ -1605,7 +1674,7 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
                         QObject::tr("无法读取当前文件，已中止还原：%1").arg(file.path));
         }
     }
-    for (const QString &relative : removePaths) {
+    for (const QString &relative : removeTargets) {
         const QString path = instanceDir + QLatin1Char('/') + relative;
         if (!QFileInfo::exists(path)) continue;
         QFile current(path);
@@ -1691,7 +1760,7 @@ RestoreResult restoreFiles(const QString &instanceDir, const QList<FilePayload> 
         }
         written.insert(file.path);
     }
-    for (const QString &relative : removePaths) {
+    for (const QString &relative : removeTargets) {
         const QString path = instanceDir + QLatin1Char('/') + relative;
         if (!QFileInfo::exists(path)) continue;  // 已经不在了：还原要的就是这个状态
         if (!QFile::remove(path)) {

@@ -983,7 +983,8 @@ bool AgentLauncherHostImpl::createBackup(const QString &sessionId, const QString
 
 bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QString &backupId,
                                           QString *preRestoreBackupId, QString *problem,
-                                          QStringList *skippedSettings) {
+                                          QStringList *skippedSettings,
+                                          QStringList *keptModified) {
     const auto failWith = [problem](const QString &text) {
         if (problem != nullptr) *problem = text;
         return false;
@@ -1044,7 +1045,8 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
                                           &result.readProblem)) {
                 return result;
             }
-            result.restored = BackupFiles::restoreFiles(root, result.files, safety, item.added);
+            result.restored = BackupFiles::restoreFiles(root, result.files, safety, item.added,
+                                                        item.addedHashes);
             return result;
         }));
         loop.exec();
@@ -1070,6 +1072,7 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
         },
         &skipped);
     if (skippedSettings != nullptr) *skippedSettings = skipped;
+    if (keptModified != nullptr) *keptModified = work.restored.keptModified;
     if (!settingsProblem.isEmpty()) return failWith(settingsProblem);
     if (preRestoreBackupId != nullptr) {
         *preRestoreBackupId =

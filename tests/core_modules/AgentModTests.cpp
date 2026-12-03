@@ -238,12 +238,14 @@ public:
     }
     bool restoreBackup(const QString &sessionId, const QString &backupId,
                        QString *preRestoreBackupId, QString *problem,
-                       QStringList *skippedSettings = nullptr) override {
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override {
         Q_UNUSED(sessionId);
         Q_UNUSED(backupId);
         Q_UNUSED(preRestoreBackupId);
         Q_UNUSED(problem);
         Q_UNUSED(skippedSettings);
+        Q_UNUSED(keptModified);
         return false;
     }
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override {
