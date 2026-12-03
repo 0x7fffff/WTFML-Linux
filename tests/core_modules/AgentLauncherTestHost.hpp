@@ -252,6 +252,82 @@ public:
     QString lastLoaderKind;
     QString lastLoaderGame;
 
+    // ---------- 资源搜索 / 安装（#283 D2-3）----------
+    AgentHostResourceSearchResult resourceSearchResult;
+    AgentHostResourcePreviewResult resourcePreviewResult;
+    AgentHostResourceInstallResult resourceInstallResult;
+    bool searchStarts = true;
+    bool previewStarts = true;
+    bool installStarts = true;
+    QString searchProblem;
+    QString previewProblem;
+    QString installProblem;
+    QString resourceErrorCode;
+    int searchCalls = 0;
+    int previewCalls = 0;
+    int installCalls = 0;
+    QString lastSearchSessionId;
+    AgentHostResourceSearchRequest lastSearchRequest;
+    QString lastPreviewSessionId;
+    AgentHostResourceInstallRequest lastPreviewRequest;
+    QString lastInstallSessionId;
+    QString lastInstallToken;
+    QStringList discardedResourceTokens;
+
+    bool searchResources(const QString &sessionId,
+                         const AgentHostResourceSearchRequest &request,
+                         const ResourceSearchCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override {
+        ++searchCalls;
+        lastSearchSessionId = sessionId;
+        lastSearchRequest = request;
+        if (!searchStarts) {
+            if (problem != nullptr) *problem = searchProblem;
+            if (errorCode != nullptr) *errorCode = resourceErrorCode;
+            return false;
+        }
+        if (done) done(resourceSearchResult);
+        return true;
+    }
+    bool previewResourceInstall(const QString &sessionId,
+                                const AgentHostResourceInstallRequest &request,
+                                const ResourcePreviewCompletion &done, QString *problem,
+                                QString *errorCode = nullptr) override {
+        ++previewCalls;
+        lastPreviewSessionId = sessionId;
+        lastPreviewRequest = request;
+        if (!previewStarts) {
+            if (problem != nullptr) *problem = previewProblem;
+            if (errorCode != nullptr) *errorCode = resourceErrorCode;
+            return false;
+        }
+        if (done) done(resourcePreviewResult);
+        return true;
+    }
+    bool installResource(const QString &sessionId, const QString &token,
+                         const ResourceInstallCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override {
+        ++installCalls;
+        lastInstallSessionId = sessionId;
+        lastInstallToken = token;
+        // 丢掉 plan 之后同一个 token 不再认（产品宿主的行为，这里照着挡）。
+        if (discardedResourceTokens.contains(token)) {
+            if (problem != nullptr) *problem = QStringLiteral("这次安装的内容已经失效，请重新发起安装。");
+            if (errorCode != nullptr) *errorCode = QStringLiteral("not_found");
+            return false;
+        }
+        if (!installStarts) {
+            if (problem != nullptr) *problem = installProblem;
+            if (errorCode != nullptr) *errorCode = resourceErrorCode;
+            return false;
+        }
+        if (done) done(resourceInstallResult);
+        return true;
+    }
+    void discardResourcePreview(const QString &token) override {
+        discardedResourceTokens.append(token);
+    }
+
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);

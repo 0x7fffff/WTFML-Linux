@@ -20,8 +20,11 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
+
+#include <utility>
 
 class AgentLauncherTools : public AgentToolEngine {
 public:
@@ -30,6 +33,8 @@ public:
     AgentLauncherTools(AgentLauncherHost *host, ContextProvider provider);
 
     static QList<AgentToolSpec> specs();
+    /// `resources.search` / `resources.install` 的规格（同一条登记路径，见 specs()）。
+    static QList<AgentToolSpec> resourceSpecs();
     /// `settings.set` 允许写的键（唯一出处：schema 与执行共用这一份）。
     static QStringList settingsKeys();
     static bool isLauncherTool(const QString &internalName);
@@ -37,8 +42,10 @@ public:
     QJsonArray schemas() const override;
     AgentToolResult invoke(const Agent::ToolCall &call) override;
     AgentToolResult resolveApproval(const QString &approvalId, bool approved) override;
+    AgentToolResult resolveSessionApproval(const QString &approvalId) override;
     void cancelPending() override;
     bool handles(const QString &internalName) const override;
+    void setCompletionSink(AgentToolSink sink) override { m_sink = std::move(sink); }
 
     void setStrictEgress(bool strict) { m_strictEgress = strict; }
     void setHost(AgentLauncherHost *host) { m_host = host; }
@@ -57,6 +64,8 @@ private:
             LoaderAttach,
             /// 恢复最近一次加载器改动的 pre-image（只恢复 json）。
             LoaderRollback,
+            /// 往锁定实例里装一份资源（#283 D2-3）：plan 在宿主，这里只存 token。
+            ResourceInstall,
         };
         Kind kind = Kind::Generic;
         Agent::ToolCall call;
@@ -82,6 +91,11 @@ private:
         QString minecraftVersion;
         QString recordId;
         QString transactionId;
+        // ResourceInstall：宿主里的 plan 凭证；卡片行与按钮文字随这一发走。
+        QString resourceToken;
+        QJsonArray rows;
+        QString approveText;
+        QString denyText;
         // BackupCreate / BackupRestore
         AgentHostBackupPlan plan;
         QString reason;
@@ -137,6 +151,15 @@ private:
     /// `loader.attach` 真正落盘的那一段（调用前必须已有审批与快照）。
     bool attachLoaderToInstance(const Pending &pending, AgentToolResult *result, QString *problem);
     AgentToolResult handleOpenPage(const Agent::ToolCall &call, const AgentToolContext &context);
+    AgentToolResult handleResourcesSearch(const Agent::ToolCall &call,
+                                          const AgentToolContext &context);
+    AgentToolResult handleResourcesInstall(const Agent::ToolCall &call,
+                                           const AgentToolContext &context);
+    /// 批准之后按 token 取回宿主里的 plan 并开始下载；结果经 sink 回来。
+    AgentToolResult startResourceInstall(const Pending &pending);
+
+    /// 异步结果交回：从在飞表里摘掉这一发，再走 sink（没有 sink 时丢弃）。
+    void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
 
     /// 只读类的统一出口：D11 auto → 直接返回；confirm → 审批卡；block → 拒绝。
     AgentToolResult deliverRead(const AgentToolContext &context, const Agent::ToolCall &call,
@@ -161,5 +184,10 @@ private:
     AgentLauncherHost *m_host = nullptr;
     ContextProvider m_provider;
     QHash<QString, Pending> m_pending;
+    /// 在飞的异步调用（`resources.*`）：结果从 sink 回来；取消后迟到的结果丢掉。
+    QHash<QString, Agent::ToolCall> m_async;
+    AgentToolSink m_sink;
+    /// `resources.search` 的会话级放行（键 = 会话 + 实例，同平台查询那一套）。
+    QSet<QString> m_platformApproved;
     bool m_strictEgress = false;
 };

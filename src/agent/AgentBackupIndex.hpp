@@ -135,6 +135,14 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
            const QString &transactionId = QString(),
            const QHash<QString, QString> &addedHashes = {}, const QString &title = QString());
 
+/// 资源安装装完写的那一份撤销备份：`files` 空、`added` + `addedHashes` 非空，带资源显示名。
+/// 注意：`added` 与 `addedHashes` 的键是相对实例目录的路径。
+bool writeResourceInstall(const QString &instanceId, const QString &sessionId,
+                          const QString &sessionTitle, const QString &title,
+                          const QStringList &added,
+                          const QHash<QString, QString> &addedHashes, QString *backupId,
+                          QString *problem = nullptr);
+
 /// 还原一份修复备份里的启动设置：当前值等于修复写入的 `new` 才改回 `old`；
 /// 玩家后来自己改过的（现值 != new）记进 @p skipped，不覆盖。
 /// 备份页与 `backup.restore` 共用这一个入口（`apply` 指向同一处设置写回）。

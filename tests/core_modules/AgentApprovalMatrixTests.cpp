@@ -504,6 +504,41 @@ void runAgentApprovalMatrixTests() {
     }
     expectAsk("审批矩阵：play.install 异步校验后逐次", callFor(QStringLiteral("play.install")),
               playContext());
+    // D2：往锁定实例里装资源，计划内、会话允许、Auto-safe 下都是逐次确认。
+    {
+        const Agent::ToolCall installCall =
+            callFor(QStringLiteral("resources.install"),
+                    {{QStringLiteral("kind"), QStringLiteral("mod")},
+                     {QStringLiteral("projectId"), QStringLiteral("sodium")}});
+        expectAsk("审批矩阵：resources.install 计划内仍逐次", installCall, planContext());
+        expectAsk("审批矩阵：resources.install Auto-safe 下仍逐次", installCall,
+                  autoSafeContext());
+        expectAsk("审批矩阵：resources.install 主入口逐次", installCall, generalContext());
+        const Verdict verdict = AgentApprovalPolicy::decide(installCall, planContext());
+        check(verdict.batchForbidden &&
+                  AgentApprovalPolicy::infoFor(verdict.tier).key ==
+                      QStringLiteral("resource_install") &&
+                  !verdict.sessionAllowAvailable,
+              "审批矩阵：resources.install 单列资源安装档、不可批量、无会话放行");
+        expectAsk("审批矩阵：resources.search 首次平台查询逐次",
+                  callFor(QStringLiteral("resources.search"),
+                          {{QStringLiteral("kind"), QStringLiteral("mod")},
+                           {QStringLiteral("query"), QStringLiteral("sodium")}}),
+                  generalContext());
+        Context approved = generalContext();
+        approved.modPlatformSessionApproved = true;
+        expectAllow("审批矩阵：resources.search 同会话同实例不再询问",
+                    callFor(QStringLiteral("resources.search"),
+                            {{QStringLiteral("kind"), QStringLiteral("mod")},
+                             {QStringLiteral("query"), QStringLiteral("sodium")}}),
+                    approved);
+        approved.strictEgress = true;
+        expectAsk("审批矩阵：严格外发忽略 resources.search 的会话放行",
+                  callFor(QStringLiteral("resources.search"),
+                          {{QStringLiteral("kind"), QStringLiteral("mod")},
+                           {QStringLiteral("query"), QStringLiteral("sodium")}}),
+                  approved);
+    }
     {
         Context context = playContext();
         context.strictEgress = true;

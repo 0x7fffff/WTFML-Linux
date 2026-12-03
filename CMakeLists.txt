@@ -632,10 +632,11 @@ set(SOURCE_FILES
     src/agent/AgentFileToolEngine.cpp
     src/agent/AgentDiagnosticProjection.cpp
     src/agent/AgentLauncherTools.cpp
-    # AgentLauncherTools 的五份实现：规格与审批、诊断与日志、只读查询、加载器、写工具。
+    # AgentLauncherTools 的六份实现：规格与审批、诊断与日志、只读查询、加载器、写工具、资源。
     src/agent/AgentLauncherToolsDiagnostics.cpp
     src/agent/AgentLauncherToolsQueries.cpp
     src/agent/AgentLauncherToolsLoader.cpp
+    src/agent/AgentLauncherToolsResources.cpp
     src/agent/AgentLauncherToolsWrites.cpp
     src/agent/AgentWorkflow.cpp
     src/agent/AgentWorkflowEngine.cpp
@@ -674,6 +675,7 @@ set(SOURCE_FILES
     src/controllers/AgentControllerModel.cpp
     src/controllers/AgentTaskLedger.cpp
     src/controllers/AgentLauncherHostImpl.cpp
+    src/controllers/AgentLauncherHostResources.cpp
     src/controllers/AgentPlayHostImpl.cpp
     src/controllers/PlayAfterInstall.cpp
     src/controllers/AgentModPlatform.cpp

@@ -9,15 +9,18 @@
 #include "AgentLauncherTestHost.hpp"
 
 #include "agent/AgentArtifactStore.hpp"
+#include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
 #include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -886,6 +889,429 @@ void runAgentLauncherToolsTests() {
               QStringLiteral("%1 -> %2")
                   .arg(expectedXmx)
                   .arg(bigger.data.value(QStringLiteral("suggestedXmxMb")).toInt()));
+    }
+
+    // ---------- resources.search / resources.install（#283 D2-3）----------
+    {
+        QList<AgentToolResult> delivered;
+        tools.setCompletionSink(
+            [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                delivered.append(result);
+            });
+        AgentHostResourceHit hit;
+        hit.source = QStringLiteral("modrinth");
+        hit.projectId = QStringLiteral("sodium");
+        hit.title = QStringLiteral("Sodium");
+        hit.summary = QStringLiteral("现代渲染优化");
+        hit.downloads = 1234;
+        hit.installedKnown = true;
+        hit.installed = true;
+        host.resourceSearchResult = AgentHostResourceSearchResult{};
+        host.resourceSearchResult.ok = true;
+        host.resourceSearchResult.hits.append(hit);
+        host.searchCalls = 0;
+
+        AgentToolResult result = tools.invoke(callFor(
+            QStringLiteral("resources.search"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("query"), QStringLiteral("sodium")}}));
+        check(result.status == AgentToolResult::Status::Pending,
+              "启动器工具：resources.search 先回 Pending（平台查询是异步的）");
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::ApprovalRequired,
+              "启动器工具：resources.search 首次平台查询要确认",
+              delivered.isEmpty() ? QString() : delivered.constLast().summary);
+        const AgentToolResult searchCard = delivered.constLast();
+        check(searchCard.approval.value(QStringLiteral("sessionAllowAvailable")).toBool(),
+              "启动器工具：resources.search 卡片给「本会话允许」");
+        const QString searchApprovalId =
+            searchCard.approval.value(QStringLiteral("approvalId")).toString();
+        const AgentToolResult searchAllowed = tools.resolveSessionApproval(searchApprovalId);
+        check(searchAllowed.status == AgentToolResult::Status::Ok,
+              "启动器工具：resources.search 会话放行后交付结果");
+        const QJsonArray searchRows =
+            searchAllowed.data.value(QStringLiteral("results")).toArray();
+        check(searchRows.size() == 1 &&
+                  searchRows.at(0).toObject().value(QStringLiteral("projectId")).toString() ==
+                      QStringLiteral("sodium") &&
+                  searchRows.at(0).toObject().value(QStringLiteral("installed")).toBool(),
+              "启动器工具：resources.search 只回项目号/标题/简介/下载量/已装",
+              QString::fromUtf8(QJsonDocument(searchAllowed.data).toJson(QJsonDocument::Compact)));
+        const QString searchText = QString::fromUtf8(
+            QJsonDocument(searchAllowed.data).toJson(QJsonDocument::Compact));
+        check(!searchText.contains(QStringLiteral("http")),
+              "启动器工具：resources.search 结果不含地址", searchText);
+
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("resources.search"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("query"), QStringLiteral("sodium")}}));
+        check(result.status == AgentToolResult::Status::Pending && delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Ok,
+              "启动器工具：resources.search 同一会话同一实例不再询问",
+              delivered.isEmpty() ? QString() : delivered.constLast().summary);
+
+        // 安装：卡片行按类型/版本/前置/大小/来源/已存在排列；不带地址。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.ok = true;
+        host.resourcePreviewResult.token = QStringLiteral("plan-1");
+        host.resourcePreviewResult.title = QStringLiteral("Sodium");
+        host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourcePreviewResult.kind = QStringLiteral("mod");
+        host.resourcePreviewResult.source = QStringLiteral("modrinth");
+        host.resourcePreviewResult.dependencies = {
+            {QStringLiteral("Fabric API"), QStringLiteral("0.92.2")},
+            {QStringLiteral("Cloth Config"), QStringLiteral("15.0.140")}};
+        host.resourcePreviewResult.totalSize = 2048;
+        host.resourcePreviewResult.skippedFileCount = 1;
+        host.resourceInstallResult = AgentHostResourceInstallResult{};
+        host.resourceInstallResult.ok = true;
+        host.resourceInstallResult.title = QStringLiteral("Sodium");
+        host.resourceInstallResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourceInstallResult.backupId = QStringLiteral("backup-res-1");
+        host.resourceInstallResult.files = {QStringLiteral("mods/sodium.jar"),
+                                            QStringLiteral("mods/fabric-api.jar")};
+        host.resourceInstallResult.dependencies = host.resourcePreviewResult.dependencies;
+        host.resourceInstallResult.needsRestart = true;
+        host.previewCalls = 0;
+        host.installCalls = 0;
+
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("resources.install"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(result.status == AgentToolResult::Status::Pending && delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::ApprovalRequired,
+              "启动器工具：resources.install 出卡前先向宿主预览");
+        const AgentToolResult installCard = delivered.constLast();
+        const QJsonObject request = installCard.approval;
+        check(request.value(QStringLiteral("displayName")).toString() ==
+                  QStringLiteral("安装资源") &&
+                  request.value(QStringLiteral("approveText")).toString() ==
+                      QStringLiteral("安装") &&
+                  request.value(QStringLiteral("denyText")).toString() == QStringLiteral("取消"),
+              "启动器工具：安装卡显示名与按钮是定稿句");
+        check(request.value(QStringLiteral("backupHint")).toString() ==
+                  QStringLiteral("只新增文件，不覆盖已有文件；安装后可撤销。"),
+              "启动器工具：安装卡底注是定稿句");
+        check(request.value(QStringLiteral("summary")).toString() ==
+                  QStringLiteral("将「Sodium」0.5.8 安装到「我的整合包」。"),
+              "启动器工具：安装卡摘要是定稿句",
+              request.value(QStringLiteral("summary")).toString());
+        const QJsonArray rows = request.value(QStringLiteral("rows")).toArray();
+        QStringList keys;
+        for (const QJsonValue &value : rows) {
+            keys.append(value.toObject().value(QStringLiteral("key")).toString());
+        }
+        check(keys == QStringList({QStringLiteral("kind"), QStringLiteral("version"),
+                                   QStringLiteral("dependencies"), QStringLiteral("size"),
+                                   QStringLiteral("source"), QStringLiteral("existing")}),
+              "启动器工具：安装卡行的顺序是类型/版本/前置/大小/来源/已存在",
+              keys.join(','));
+        check(rows.at(2).toObject().value(QStringLiteral("value")).toString() ==
+                  QStringLiteral("Fabric API 0.92.2、Cloth Config 15.0.140"),
+              "启动器工具：前置行逐个写名称与版本号",
+              rows.at(2).toObject().value(QStringLiteral("value")).toString());
+        check(request.value(QStringLiteral("preview")).toString().contains(
+                  QStringLiteral("下载大小｜")) &&
+                  request.value(QStringLiteral("preview")).toString().contains(
+                      QStringLiteral("已存在｜1 个同名文件，不重复下载")),
+              "启动器工具：现有卡片靠 preview 显示「标签｜值」",
+              request.value(QStringLiteral("preview")).toString());
+        const QString cardText =
+            QString::fromUtf8(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        check(!cardText.contains(QStringLiteral("http")),
+              "启动器工具：审批请求里没有下载地址", cardText);
+
+        delivered.clear();
+        const AgentToolResult installing =
+            tools.resolveApproval(installCard.approval.value(QStringLiteral("approvalId")).toString(),
+                                  true);
+        check(installing.status == AgentToolResult::Status::Pending &&
+                  host.installCalls == 1 &&
+                  host.lastInstallToken == QStringLiteral("plan-1") &&
+                  delivered.size() == 1,
+              "启动器工具：批准后按同一个 token 让宿主开始下载");
+        const AgentToolResult installed = delivered.constLast();
+        check(installed.status == AgentToolResult::Status::Ok &&
+                  installed.summary ==
+                      QStringLiteral("已安装「Sodium」0.5.8 及 2 个前置，共 2 个文件。可在实例设置"
+                                     "「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销"
+                                     "这次安装。重新启动游戏后生效。"),
+              "启动器工具：安装成功的结果行是定稿句",
+              installed.summary);
+        check(installed.data.value(QStringLiteral("backupId")).toString() ==
+                  QStringLiteral("backup-res-1") &&
+                  installed.data.value(QStringLiteral("files")).toArray().size() == 2 &&
+                  installed.data.value(QStringLiteral("dependencies")).toArray().size() == 2,
+              "启动器工具：安装结果带 backupId / files / dependencies");
+        const QString installedText =
+            QString::fromUtf8(QJsonDocument(installed.data).toJson(QJsonDocument::Compact));
+        check(!installedText.contains(QStringLiteral("http")),
+              "启动器工具：给模型的结果里没有下载地址", installedText);
+
+        // 无前置：卡片上没有「前置」行。
+        host.resourcePreviewResult.dependencies.clear();
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("resources.install"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        const QJsonArray noDependencyRows =
+            delivered.constLast().approval.value(QStringLiteral("rows")).toArray();
+        bool hasDependencyRow = false;
+        for (const QJsonValue &value : noDependencyRows) {
+            if (value.toObject().value(QStringLiteral("key")).toString() ==
+                QStringLiteral("dependencies")) {
+                hasDependencyRow = true;
+            }
+        }
+        check(!hasDependencyRow, "启动器工具：没有前置时不出「前置」行");
+        tools.cancelPending();
+
+        // 参数校验：非法参数在工具层拒绝，宿主一次不被调用。
+        host.previewCalls = 0;
+        const QList<QJsonObject> invalidInstallArgs{
+            {{QStringLiteral("kind"), QStringLiteral("mod")},
+             {QStringLiteral("projectId"), QStringLiteral("sodium")},
+             {QStringLiteral("query"), QStringLiteral("sodium")}},
+            {{QStringLiteral("kind"), QStringLiteral("modpack")},
+             {QStringLiteral("projectId"), QStringLiteral("sodium")}},
+            {{QStringLiteral("kind"), QStringLiteral("mod")},
+             {QStringLiteral("projectId"), QStringLiteral("sodium")},
+             {QStringLiteral("limit"), 11}}};
+        for (const QJsonObject &arguments : invalidInstallArgs) {
+            result = tools.invoke(callFor(QStringLiteral("resources.install"), arguments));
+            check(result.status == AgentToolResult::Status::Error &&
+                      result.data.value(QStringLiteral("errorCode")).toString() ==
+                          QStringLiteral("invalid_arguments"),
+                  "启动器工具：resources.install 非法参数被工具层拒绝",
+                  QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact)));
+        }
+        check(host.previewCalls == 0, "启动器工具：非法参数没有调宿主");
+
+        // 无锁定实例：宿主回 no_instance，工具把码原样交回模型。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.errorCode = QStringLiteral("no_instance");
+        host.resourcePreviewResult.error = QStringLiteral("请先在对话中选择实例。");
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("resources.install"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(delivered.size() == 1 &&
+                  delivered.constLast().data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("no_instance") &&
+                  delivered.constLast().summary == QStringLiteral("请先在对话中选择实例。"),
+              "启动器工具：没有锁定实例回 no_instance",
+              delivered.isEmpty() ? QString() : delivered.constLast().summary);
+
+        // 拒绝：宿主的 plan 丢掉；同一个 token 再用不认。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.ok = true;
+        host.resourcePreviewResult.token = QStringLiteral("plan-deny");
+        host.resourcePreviewResult.title = QStringLiteral("Sodium");
+        host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourcePreviewResult.kind = QStringLiteral("mod");
+        host.resourcePreviewResult.source = QStringLiteral("modrinth");
+        host.discardedResourceTokens.clear();
+        delivered.clear();
+        result = tools.invoke(callFor(
+            QStringLiteral("resources.install"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                        {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        const AgentToolResult denyCard = delivered.constLast();
+        tools.resolveApproval(
+            denyCard.approval.value(QStringLiteral("approvalId")).toString(), false);
+        check(host.discardedResourceTokens.contains(QStringLiteral("plan-deny")),
+              "启动器工具：拒绝后把宿主里的 plan 丢掉");
+        QString denyProblem;
+        QString denyCode;
+        check(!host.installResource(QStringLiteral("session-1"), QStringLiteral("plan-deny"),
+                                    {}, &denyProblem, &denyCode),
+              "启动器工具：丢掉之后同一个 token 不再可用");
+
+        // 撤销备份：真的 AgentBackups、临时数据目录。
+        const QString previousGameDir = AppPaths::minecraftDir();
+        QTemporaryDir backupFixture;
+        AppPaths::setMinecraftDir(backupFixture.path());
+        QString resourceBackupId;
+        QString backupProblem;
+        const QStringList added{QStringLiteral("mods/sodium.jar"),
+                                QStringLiteral("mods/fabric-api.jar")};
+        const QHash<QString, QString> addedHashes{
+            {QStringLiteral("mods/sodium.jar"), BackupFiles::sha1Of(QByteArray("sodium"))},
+            {QStringLiteral("mods/fabric-api.jar"),
+             BackupFiles::sha1Of(QByteArray("fabric-api"))}};
+        check(AgentBackups::writeResourceInstall(QStringLiteral("inst-res"),
+                                                 QStringLiteral("session-1"),
+                                                 QStringLiteral("我的会话"),
+                                                 QStringLiteral("Sodium"), added, addedHashes,
+                                                 &resourceBackupId, &backupProblem),
+              "启动器工具：安装后写一份撤销备份", backupProblem);
+        const QList<AgentBackups::Item> items =
+            AgentBackups::list(QStringLiteral("inst-res"), nullptr);
+        bool foundResourceBackup = false;
+        for (const AgentBackups::Item &item : items) {
+            if (item.backupId != resourceBackupId) continue;
+            foundResourceBackup =
+                item.trigger == AgentBackups::kTriggerResourceInstall &&
+                item.paths.isEmpty() && item.added == added &&
+                item.addedHashes == addedHashes && item.title == QStringLiteral("Sodium");
+        }
+        check(foundResourceBackup,
+              "启动器工具：撤销备份 trigger=resources.install，added 与 addedHashes 对得上");
+        AppPaths::setMinecraftDir(previousGameDir);
+    }
+
+    // ---------- resources.install 的失败、取消与撤销（#283 D2-3 R5）----------
+    {
+        QList<AgentToolResult> delivered;
+        tools.setCompletionSink(
+            [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {
+                delivered.append(result);
+            });
+        const auto installWithCard = [&](const QString &token,
+                                         const AgentHostResourceInstallResult &install) {
+            host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+            host.resourcePreviewResult.ok = true;
+            host.resourcePreviewResult.token = token;
+            host.resourcePreviewResult.title = QStringLiteral("Sodium");
+            host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+            host.resourcePreviewResult.kind = QStringLiteral("mod");
+            host.resourcePreviewResult.source = QStringLiteral("modrinth");
+            host.resourceInstallResult = install;
+            delivered.clear();
+            tools.invoke(callFor(QStringLiteral("resources.install"),
+                                 QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                             {QStringLiteral("projectId"),
+                                              QStringLiteral("sodium")}}));
+            const AgentToolResult card = delivered.constLast();
+            tools.resolveApproval(
+                card.approval.value(QStringLiteral("approvalId")).toString(), true);
+            return delivered.constLast();
+        };
+
+        // 撤销备份写失败：文件留着、不回滚，整句列出装进去的文件。
+        AgentHostResourceInstallResult backupFailed;
+        backupFailed.ok = true;
+        backupFailed.title = QStringLiteral("Sodium");
+        backupFailed.versionNumber = QStringLiteral("0.5.8");
+        backupFailed.backupError = QStringLiteral("磁盘已满");
+        backupFailed.files = {QStringLiteral("mods/a.jar"), QStringLiteral("mods/b.jar")};
+        const AgentToolResult backupResult =
+            installWithCard(QStringLiteral("plan-backup"), backupFailed);
+        check(backupResult.status == AgentToolResult::Status::Ok &&
+                  backupResult.summary ==
+                      QStringLiteral("已安装「Sodium」0.5.8，但未能记录撤销信息（磁盘已满）。"
+                                     "如需移除，请手动删除：mods/a.jar、mods/b.jar"),
+              "★ 启动器工具：撤销备份写失败时整句如实回报", backupResult.summary);
+
+        // 用户取消。
+        AgentHostResourceInstallResult cancelled;
+        cancelled.cancelled = true;
+        const AgentToolResult cancelResult =
+            installWithCard(QStringLiteral("plan-cancel"), cancelled);
+        check(cancelResult.status == AgentToolResult::Status::Error &&
+                  cancelResult.summary == QStringLiteral("安装已取消。"),
+              "★ 启动器工具：取消后结果行是「安装已取消。」", cancelResult.summary);
+
+        // 下载失败：错误句后接「未留下任何文件。」。
+        AgentHostResourceInstallResult downloadFailed;
+        downloadFailed.error = QStringLiteral("文件下载失败：xxx。");
+        const AgentToolResult failedResult =
+            installWithCard(QStringLiteral("plan-fail"), downloadFailed);
+        check(failedResult.status == AgentToolResult::Status::Error &&
+                  failedResult.summary == QStringLiteral("文件下载失败：xxx。未留下任何文件。"),
+              "★ 启动器工具：下载失败时接「未留下任何文件。」", failedResult.summary);
+
+        // 同项目已装：直接回模型，带盘上那一份的文件名，不出卡。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.errorCode = QStringLiteral("already_installed");
+        host.resourcePreviewResult.error = QStringLiteral("这个项目已经装过了。");
+        host.resourcePreviewResult.installedFile = QStringLiteral("mods/sodium-0.5.8.jar");
+        host.installCalls = 0;
+        delivered.clear();
+        tools.invoke(callFor(QStringLiteral("resources.install"),
+                             QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                         {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Error &&
+                  delivered.constLast().data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("already_installed") &&
+                  delivered.constLast().data.value(QStringLiteral("installedFile")).toString() ==
+                      QStringLiteral("mods/sodium-0.5.8.jar") &&
+                  host.installCalls == 0,
+              "★ 启动器工具：同项目已装回 already_installed 与 installedFile，不出卡也没开始下载",
+              delivered.isEmpty() ? QString()
+                                  : QString::fromUtf8(QJsonDocument(delivered.constLast().data)
+                                                          .toJson(QJsonDocument::Compact)));
+
+        // 卡片还挂着时会话结束：宿主里的 plan 一并丢掉。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.ok = true;
+        host.resourcePreviewResult.token = QStringLiteral("plan-pending");
+        host.resourcePreviewResult.title = QStringLiteral("Sodium");
+        host.resourcePreviewResult.versionNumber = QStringLiteral("0.5.8");
+        host.resourcePreviewResult.kind = QStringLiteral("mod");
+        host.resourcePreviewResult.source = QStringLiteral("modrinth");
+        host.discardedResourceTokens.clear();
+        delivered.clear();
+        tools.invoke(callFor(QStringLiteral("resources.install"),
+                             QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                         {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(delivered.constLast().status == AgentToolResult::Status::ApprovalRequired,
+              "★ 启动器工具：卡片挂着时还没有开始下载", delivered.constLast().summary);
+        tools.cancelPending();
+        check(host.discardedResourceTokens.contains(QStringLiteral("plan-pending")),
+              "★ 启动器工具：出卡后 cancelPending 把宿主里的 plan 丢掉");
+
+        // 真文件撤销：临时游戏目录里放两个装进去的文件，撤销后两个都不在。
+        const QString previousGameDir = AppPaths::minecraftDir();
+        QTemporaryDir restoreFixture;
+        AppPaths::setMinecraftDir(restoreFixture.path());
+        const QString restoreInstance = QStringLiteral("inst-restore");
+        const QString restoreDir = AppPaths::versionDir(restoreInstance);
+        QDir().mkpath(restoreDir + QStringLiteral("/mods"));
+        const QHash<QString, QString> restoreHashes{
+            {QStringLiteral("mods/sodium.jar"), BackupFiles::sha1Of(QByteArray("sodium"))},
+            {QStringLiteral("mods/fabric-api.jar"),
+             BackupFiles::sha1Of(QByteArray("fabric-api"))}};
+        QFile sodiumFile(restoreDir + QStringLiteral("/mods/sodium.jar"));
+        check(sodiumFile.open(QIODevice::WriteOnly) && sodiumFile.write("sodium") == 6,
+              "★ 造一个装进去的文件", sodiumFile.fileName());
+        sodiumFile.close();
+        QFile fabricFile(restoreDir + QStringLiteral("/mods/fabric-api.jar"));
+        check(fabricFile.open(QIODevice::WriteOnly) && fabricFile.write("fabric-api") == 10,
+              "★ 造第二个装进去的文件", fabricFile.fileName());
+        fabricFile.close();
+        QString restoreBackupId;
+        QString restoreProblem;
+        const QStringList restoreAdded{QStringLiteral("mods/sodium.jar"),
+                                       QStringLiteral("mods/fabric-api.jar")};
+        check(AgentBackups::writeResourceInstall(
+                  restoreInstance, QStringLiteral("session-1"), QStringLiteral("我的会话"),
+                  QStringLiteral("Sodium"), restoreAdded, restoreHashes, &restoreBackupId,
+                  &restoreProblem),
+              "★ 启动器工具：真目录里写得出撤销备份", restoreProblem);
+        AgentBackups::Item restoreItem;
+        for (const AgentBackups::Item &candidate : AgentBackups::list(restoreInstance, nullptr)) {
+            if (candidate.backupId == restoreBackupId) restoreItem = candidate;
+        }
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = restoreInstance;
+        safety.sourceInstanceId = restoreInstance;
+        const BackupFiles::RestoreResult undone = BackupFiles::restoreFiles(
+            restoreDir, {}, safety, restoreItem.added, restoreItem.addedHashes);
+        check(undone.ok &&
+                  !QFileInfo::exists(restoreDir + QStringLiteral("/mods/sodium.jar")) &&
+                  !QFileInfo::exists(restoreDir + QStringLiteral("/mods/fabric-api.jar")) &&
+                  undone.keptModified.isEmpty(),
+              "★★ 启动器工具：装完没改过的文件按撤销备份真删掉", undone.problem);
+        AppPaths::setMinecraftDir(previousGameDir);
     }
 
     // ---------- schema / 未知参数 ----------

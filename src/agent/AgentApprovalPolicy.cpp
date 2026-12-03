@@ -55,12 +55,14 @@ bool isWorkspaceBoundTool(const QString &name) {
 }
 
 Tier tierOf(const QString &toolName, AgentRisk risk, const QString &workspaceId) {
-    // 六档按"它会动到哪一层盘"分，不是按风险等级分。风险等级只用来兜底。
+    // 各档按"它会动到哪一层盘"分，不是按风险等级分。风险等级只用来兜底。
     //
     // 为什么单独分"真实 versions/ 写入"与"共享 libraries/ 写入"：两者都动盘，
     // 但后者修的是所有实例共用的一份库，一个实例修坏就一起坏，不能让一次会话放行批量生效。
     if (toolName.startsWith(QStringLiteral("loader."))) return Tier::RealVersionWrite;
     if (toolName == QStringLiteral("instance.repairCore")) return Tier::SharedLibraryWrite;
+    // D2 资源安装单列一档：每次一张卡，计划批准与 Auto-safe 都不覆盖。
+    if (toolName == QStringLiteral("resources.install")) return Tier::ResourceInstall;
     // 联网工具单独一档：它是唯一实现了"本会话允许此来源"的一档（`AgentWebTools`）。
     // 平台查询与外部 MCP 的卡上不给这个按钮，点了也没有对应的实现。
     if (toolName == QStringLiteral("web.search") || toolName == QStringLiteral("web.fetch")) {
@@ -127,6 +129,12 @@ TierInfo infoFor(Tier tier, bool strictEgress) {
         info.sessionScoped = false;
         info.batchForbidden = true;
         break;
+    case Tier::ResourceInstall:
+        info.key = QStringLiteral("resource_install");
+        info.autoApprove = false;
+        info.sessionScoped = false;
+        info.batchForbidden = true;
+        break;
     }
     // 严格外发模式（D11）：连元数据都要逐次确认，会话放行一律不给。
     if (strictEgress) info.sessionScoped = false;
@@ -156,6 +164,8 @@ bool alwaysConfirm(const Agent::ToolCall &call) {
     if (name == QStringLiteral("command.diagnose")) return true;
     // D13 新建实例：每次一张卡。
     if (name == QStringLiteral("play.install")) return true;
+    // D2 往锁定实例里装资源：每次一张卡（计划批准、会话允许、Auto-safe 都不覆盖）。
+    if (name == QStringLiteral("resources.install")) return true;
     // 决定 2 的逐次清单。
     if (name == QStringLiteral("settings.set")) {
         const QString key = argumentText(call, "key");
@@ -192,6 +202,10 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     verdict.tier = tier.tier;
     verdict.sessionAllowAvailable = tier.sessionScoped;
     verdict.batchForbidden = tier.batchForbidden;
+    // 平台查询只有 `resources.search` 做了会话级放行（同一个会话 + 实例内不再询问）。
+    if (name == QStringLiteral("resources.search") && !context.strictEgress) {
+        verdict.sessionAllowAvailable = true;
+    }
 
     const auto block = [&verdict](BlockKind kind, const QString &reason) {
         verdict.action = Action::Block;
@@ -351,6 +365,10 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     if (name == QStringLiteral("workflow.submitPlan")) return context.planReused ? allow() : ask();
     if (name == QStringLiteral("web.search") || name == QStringLiteral("web.fetch")) {
         if (!context.strictEgress && context.webHostSessionAllowed) return allow();
+        return ask();
+    }
+    if (name == QStringLiteral("resources.search")) {
+        if (!context.strictEgress && context.modPlatformSessionApproved) return allow();
         return ask();
     }
     if (name == QStringLiteral("mods.analyzeCompatibility") ||

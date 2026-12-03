@@ -363,6 +363,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
     }
     const Pending pending = m_pending.take(approvalId);
     if (!approved) {
+        if (pending.kind == Pending::Kind::ResourceInstall && m_host != nullptr) {
+            m_host->discardResourcePreview(pending.resourceToken);
+        }
         AgentToolResult result = errorResult(
             Agent::ErrorKind::ApprovalDenied, QCoreApplication::translate("AgentLauncherTools", "用户已拒绝本次操作，未修改任何内容。"),
             QStringLiteral("permission_denied"));
@@ -677,6 +680,8 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             {QStringLiteral("recordId"), record.id}};
         return out;
     }
+    case Pending::Kind::ResourceInstall:
+        return startResourceInstall(pending);
     }
     return errorResult(Agent::ErrorKind::Internal, QCoreApplication::translate("AgentLauncherTools", "未知审批类型。"),
                        QStringLiteral("unsupported_operation"));
