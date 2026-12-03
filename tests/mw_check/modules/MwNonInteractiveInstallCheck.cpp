@@ -18,6 +18,7 @@
 // 它入队前什么都不问，提示关不关不影响；下载完进导入阶段后，那边 `ImportController`
 // 自己拿 `queueImportPrompt()` 排队等提示关闭。
 #include "Support.hpp"
+#include "agent/AgentRepairTransaction.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/DownloadQueueController.hpp"
@@ -26,8 +27,10 @@
 #include "controllers/InstallPageController.hpp"
 #include "controllers/ResourceInstallController.hpp"
 #include "download/FabricApi.hpp"
+#include "download/ResourceCatalog.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "manage/InstanceIconLookup.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
@@ -168,6 +171,59 @@ QJsonObject headlessRecordFileNamed(const QJsonObject &record, const QString &na
 /// `dependency_unverified` 失败（N5），夹具需要这个入口才能走到正常下载那一段。
 void recognizeHeadlessInstance(MainWindow &window, const QString &instanceId) {
     window.markInstanceFilesKnownForTest(instanceId);
+}
+
+/// 「这个文件是哪个资源」那一趟的结果（`InstanceIconLookup` 的盘上缓存，一个实例一份 json）。
+/// 产品读的是同一份：会话里 `MainWindow::installedModKeys()` 那张表就是它摊开来的，
+/// 无界面安装用它判「同项目已装」。这里直接写一条"这个 jar 就是那个项目"。
+void seedInstalledModIdentity(const QString &instanceId, const QString &jarPath,
+                              const QString &projectId) {
+    InstanceIconLookup::Options options;
+    options.cacheDir = AppPaths::instanceIconCacheDir();
+    options.cacheKey = instanceId;
+    const QString cachePath = InstanceIconLookup::cachePath(options);
+    const QFileInfo info(jarPath);
+    ResourceCatalog::Hit hit;
+    hit.projectId = projectId;
+    hit.slug = projectId;
+    hit.source = ResourceCatalog::Source::Modrinth;
+    const QJsonObject row{
+        {QStringLiteral("size"), static_cast<double>(info.size())},
+        {QStringLiteral("mtime"), static_cast<double>(info.lastModified().toMSecsSinceEpoch())},
+        {QStringLiteral("sha1"), headlessSha1(readHeadlessFile(jarPath))},
+        {QStringLiteral("hit"), ResourceCatalog::hitToJson(hit)}};
+    writeFileAt(cachePath,
+                QJsonDocument(QJsonObject{
+                    {QStringLiteral("version"), 1},
+                    {QStringLiteral("files"), QJsonObject{{info.absoluteFilePath(), row}}}})
+                    .toJson(QJsonDocument::Compact));
+}
+
+/// 开一个活动修复事务（记录落在这一节隔离的 agent 数据目录里）。回事务号，空 = 没开成。
+QString seedActiveRepairTransaction(const QString &instanceId) {
+    AgentRepairTransactionStore store;
+    AgentRepairTransactionRecord record;
+    record.id = AgentRepairTransactionStore::newId();
+    record.instanceId = instanceId;
+    record.workspaceId = instanceId + QStringLiteral("-workspace");
+    record.scopes = QStringList{QStringLiteral("mods")};
+    QString problem;
+    if (!store.create(record, &problem)) {
+        return QString();
+    }
+    return record.id;
+}
+
+void dropRepairTransaction(const QString &id) {
+    if (id.isEmpty()) return;
+    const AgentRepairTransactionStore store;
+    QFile::remove(store.recordPath(id));
+}
+
+/// 一个实例里某类目录下的文件名（只要文件，按名字排）。
+QStringList headlessDirFiles(const QString &instanceId, const QString &subdir) {
+    return QDir(QDir(AppPaths::versionDir(instanceId)).filePath(subdir))
+        .entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
 }
 
 /// 无界面安装（#209 D1）的本机接口：搜索 / 版本列表 / 文件下载。
@@ -1038,7 +1094,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                 }
             }
 
-            // ---- T47.15 目标文件已存在：不覆盖、不记进记录、结果里列出跳过项 ----
+            // ---- T47.15 目标文件已存在、这一趟一个新增的都没有：按 already_installed 拒绝 ----
             {
                 auto *store = window.findChild<ResourceStore *>();
                 if (store != nullptr) {
@@ -1085,20 +1141,25 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                           "T47.15 无界面装资源包开得起来", problem);
                     check(pumpUntil([&] { return finished; }, 20000),
                           "T47.15 结果回来了");
-                    check(result.ok && readHeadlessFile(existingPath) == userBytes,
+                    check(readHeadlessFile(existingPath) == userBytes,
                           "★ T47.15 已存在的同名文件没有被覆盖", result.error);
-                    check(result.files.isEmpty() && result.skippedFiles.size() == 1 &&
-                              result.skippedFiles.first() == existingPath,
-                          "★ T47.15 结果把跳过的文件列出来、不把它算成新增",
-                          QString::number(result.files.size()));
+                    // d-plan §2.5：主文件被跳过、也没有任何新文件 ⇒ 就是装过了，不再走一遍下载。
+                    check(!result.ok && result.errorCode == QStringLiteral("already_installed") &&
+                              result.installedFile == QStringLiteral("headless-existing.zip") &&
+                              result.error.contains(QStringLiteral("headless-existing.zip")) &&
+                              !result.plan.has_value(),
+                          "★ T47.15 同名文件已在、没有新文件：回 already_installed 并带上文件名",
+                          result.errorCode + QLatin1Char(' ') + result.error);
+                    check(result.skippedFiles.size() == 1 && result.skippedFiles.first() == existingPath,
+                          "★ T47.15 结果里仍然列着那个跳过的文件",
+                          result.skippedFiles.join(QLatin1Char(',')));
                     check(!api.requests.contains(QStringLiteral("/files/headless-existing.zip")),
                           "★ T47.15 已存在的文件根本没有发起下载", api.requests.join(QStringLiteral(" ")));
-                    const QJsonObject record = QJsonDocument::fromJson(
-                        readHeadlessFile(ResourceInstallController::installRecordPath(result.installId)))
-                                                  .object();
-                    check(!result.installId.isEmpty() &&
-                              record.value(QStringLiteral("files")).toArray().isEmpty(),
-                          "★ T47.15 安装记录里没有这个用户原有文件", result.installId);
+                    check(headlessDirFiles(QStringLiteral("t47h-existing"),
+                                            QStringLiteral("resourcepacks"))
+                                  .size() == 1 &&
+                              result.installId.isEmpty(),
+                          "★ T47.15 没有写安装记录、目录里还是那一份用户文件", result.installId);
                     QDir(AppPaths::versionDir(QStringLiteral("t47h-existing"))).removeRecursively();
                 }
             }
@@ -1717,6 +1778,473 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                           "★ T47.24 B 单的安装记录完整，前置的 size / sha1 与盘上一致",
                           bRecordPath);
 
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.25 / T47.26 拆两段：预览只交 plan；按 plan 下载不再联网挑版本 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                auto *queue = childOf<DownloadQueueController>(window);
+                if (store != nullptr && queue != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.25 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    const QString instanceId = QStringLiteral("t47h-preview");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, instanceId);
+                    const QByteArray modBytes("headless-preview-mod-bytes");
+                    const QByteArray depBytes("headless-preview-dep-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-preview.jar"), modBytes);
+                    api.files.insert(QStringLiteral("/files/headless-preview-dep.jar"), depBytes);
+                    api.versions.insert(
+                        QStringLiteral("head-preview"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-preview-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-preview.jar")),
+                                                QStringLiteral("headless-preview.jar"), modBytes,
+                                                QJsonArray{QJsonObject{
+                                                    {QStringLiteral("project_id"),
+                                                     QStringLiteral("head-preview-dep")},
+                                                    {QStringLiteral("version_id"), QString()},
+                                                    {QStringLiteral("dependency_type"),
+                                                     QStringLiteral("required")}}}),
+                        }).toJson(QJsonDocument::Compact));
+                    api.versions.insert(
+                        QStringLiteral("head-preview-dep"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-preview-dep-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-preview-dep.jar")),
+                                                QStringLiteral("headless-preview-dep.jar"), depBytes),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-preview");
+                    request.title = QStringLiteral("Headless Preview");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.25 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 20000), "T47.25 预览结果回来了");
+                    check(preview.ok && preview.plan.has_value(),
+                          "★ T47.25 预览交回 plan、不是结果",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    if (preview.plan.has_value()) {
+                        const ResourceInstallController::HeadlessInstallPlan plan = *preview.plan;
+                        check(plan.version.id == QStringLiteral("head-preview-release") &&
+                                  plan.version.versionNumber == QStringLiteral("1.0"),
+                              "★ T47.25 plan 里是解析出来的那一版",
+                              plan.version.id + QLatin1Char(' ') + plan.version.versionNumber);
+                        check(plan.mainFile.filename == QStringLiteral("headless-preview.jar") &&
+                                  plan.mainFile.size == modBytes.size(),
+                              "★ T47.25 plan 里主文件的名字与大小是接口报的那一份",
+                              plan.mainFile.filename + QLatin1Char(' ') +
+                                  QString::number(plan.mainFile.size));
+                        check(plan.dependencyFiles.size() == 1 &&
+                                  plan.dependencyFiles.first().filename ==
+                                      QStringLiteral("headless-preview-dep.jar") &&
+                                  plan.dependencyFiles.first().versionNumber ==
+                                      QStringLiteral("1.0") &&
+                                  plan.dependencyFiles.first().size == depBytes.size() &&
+                                  !plan.dependencyFiles.first().title.isEmpty(),
+                              "★ T47.25 plan 里前置清单逐条有名、有版本号、有文件名与大小",
+                              QString::number(plan.dependencyFiles.size()));
+                        check(plan.totalSize == modBytes.size() + depBytes.size(),
+                              "★ T47.25 plan 的总下载大小是主文件加前置",
+                              QString::number(plan.totalSize));
+                        check(plan.skippedFiles.isEmpty(),
+                              "★ T47.25 盘上什么都没有，plan 里没有要跳过的文件",
+                              plan.skippedFiles.join(QLatin1Char(',')));
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
+                                  !api.requests.contains(QStringLiteral("/files/headless-preview.jar")) &&
+                                  queue->pendingCount() == 0,
+                              "★ T47.25 预览不排队、不下载：盘上没新文件、队列里没任务",
+                              QString::fromUtf8(QJsonDocument(QJsonObject{
+                                  {QStringLiteral("queue"), queue->pendingCount()}})
+                                  .toJson(QJsonDocument::Compact)));
+
+                        // T47.26：把假网络那一版的版本列表整个换掉，再按 plan 下载 ——
+                        // 这一段不该再问一遍版本。
+                        const int versionAsks =
+                            api.requests.count(QStringLiteral("/project/head-preview/version"));
+                        api.files.insert(QStringLiteral("/files/headless-other.jar"),
+                                         QByteArrayLiteral("headless-other-bytes"));
+                        api.versions.insert(
+                            QStringLiteral("head-preview"),
+                            QJsonDocument(QJsonArray{
+                                headlessVersionJson(
+                                    QStringLiteral("head-preview-other"), QStringLiteral("9.0"),
+                                    QStringLiteral("release"), QStringLiteral("1.20.1"),
+                                    QStringLiteral("fabric"),
+                                    api.fileUrl(QStringLiteral("/files/headless-other.jar")),
+                                    QStringLiteral("headless-other.jar"),
+                                    QByteArrayLiteral("headless-other-bytes")),
+                            }).toJson(QJsonDocument::Compact));
+                        bool installed = false;
+                        ResourceInstallController::HeadlessInstallResult done;
+                        QString installProblem;
+                        check(installer->installHeadlessPlanned(
+                                  plan,
+                                  [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                      done = value;
+                                      installed = true;
+                                  },
+                                  &installProblem),
+                              "T47.26 按 plan 下载开得起来", installProblem);
+                        check(pumpUntil([&] { return installed; }, 20000),
+                              "T47.26 按 plan 下载的结果回来了");
+                        check(done.ok && done.versionId == plan.version.id &&
+                                  done.files.size() == 2,
+                              "★ T47.26 装的是 plan 里的那一版、两个文件都落了盘",
+                              done.error + QLatin1Char(' ') + done.versionId);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                  QStringList{QStringLiteral("headless-preview-dep.jar"),
+                                              QStringLiteral("headless-preview.jar")},
+                              "★ T47.26 下载的文件名与 plan 完全一致（换掉的那一版没被用上）",
+                              headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                        check(api.requests.count(QStringLiteral("/project/head-preview/version")) ==
+                                  versionAsks,
+                              "★ T47.26 按 plan 下载不再问版本列表",
+                              QString::number(api.requests.count(
+                                  QStringLiteral("/project/head-preview/version"))));
+                    }
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.27 同项目已装：按 projectKey 判，回 already_installed 并带上文件名 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.27 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    const QString instanceId = QStringLiteral("t47h-installed");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    const QByteArray body("headless-installed-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-installed.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-installed"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-installed-release"),
+                                                QStringLiteral("2.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(QStringLiteral("/files/headless-installed.jar")),
+                                                QStringLiteral("headless-installed.jar"), body),
+                        }).toJson(QJsonDocument::Compact));
+                    const QString modsDir =
+                        QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
+                    QDir().mkpath(modsDir);
+                    const QString installedJar =
+                        QDir(modsDir).filePath(QStringLiteral("sodium-0.5.jar"));
+                    writeFileAt(installedJar, QByteArrayLiteral("installed-mod-bytes"));
+                    // 已装模组清单：这个 jar 就是 head-installed 那个项目（写的是产品读的
+                    // 同一份身份缓存，见 seedInstalledModIdentity()）。
+                    seedInstalledModIdentity(instanceId, installedJar,
+                                             QStringLiteral("head-installed"));
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-installed");
+                    request.title = QStringLiteral("Sodium");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.27 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 20000), "T47.27 预览结果回来了");
+                    check(!preview.ok &&
+                              preview.errorCode == QStringLiteral("already_installed") &&
+                              preview.installedFile == QStringLiteral("sodium-0.5.jar") &&
+                              !preview.plan.has_value(),
+                          "★ T47.27 同一个项目已经装了就回 already_installed，不出 plan",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    check(preview.error ==
+                              QStringLiteral("「Sodium」已安装（sodium-0.5.jar），未重复安装。"),
+                          "★ T47.27 那句话里带着资源名与已装的文件名", preview.error);
+                    check(headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                              QStringList{QStringLiteral("sodium-0.5.jar")} &&
+                              !api.requests.contains(
+                                  QStringLiteral("/files/headless-installed.jar")),
+                          "★ T47.27 被拒的那一版一个字节都没有下",
+                          headlessDirFiles(instanceId, QStringLiteral("mods"))
+                              .join(QLatin1Char(',')));
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.28 活动修复事务（预览）：transaction_active，事务结束后照样能预览 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.28 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    const QString instanceId = QStringLiteral("t47h-txpreview");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    const QByteArray body("headless-txpreview-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-txpreview.zip"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-txpreview"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-txpreview-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-txpreview.zip")),
+                                                QStringLiteral("headless-txpreview.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+                    const QString transactionId = seedActiveRepairTransaction(instanceId);
+                    check(!transactionId.isEmpty(), "T47.28 前提：事务开起来了");
+
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-txpreview");
+                    request.title = QStringLiteral("Headless Tx");
+                    const auto previewOnce = [&](ResourceInstallController::HeadlessInstallResult *out) {
+                        bool finished = false;
+                        QString problem;
+                        const bool started = installer->previewHeadless(
+                            request,
+                            [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                *out = value;
+                                finished = true;
+                            },
+                            &problem);
+                        return started && pumpUntil([&] { return finished; }, 20000);
+                    };
+                    ResourceInstallController::HeadlessInstallResult refused;
+                    check(previewOnce(&refused), "T47.28 预览结果回来了");
+                    check(!refused.ok &&
+                              refused.errorCode == QStringLiteral("transaction_active") &&
+                              !refused.plan.has_value() &&
+                              refused.error.contains(QStringLiteral("mods.installFix")),
+                          "★ T47.28 有活动修复事务时预览就回 transaction_active、不出 plan",
+                          refused.errorCode + QLatin1Char(' ') + refused.error);
+
+                    dropRepairTransaction(transactionId);
+                    ResourceInstallController::HeadlessInstallResult allowed;
+                    check(previewOnce(&allowed), "T47.28 事务结束后的预览结果回来了");
+                    check(allowed.ok && allowed.plan.has_value(),
+                          "★ T47.28 事务结束之后同一单能预览出来（拒的是事务，不是别的）",
+                          allowed.errorCode + QLatin1Char(' ') + allowed.error);
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.29 活动修复事务（开始下载）：plan 排队后再开事务，一个字节都不写 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                auto *queue = childOf<DownloadQueueController>(window);
+                if (store != nullptr && queue != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.29 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    // 先把共享下载器占住（另一个实例的一单，慢慢下），要装的那一单才会真的
+                    // 停在队列里 —— 这一节要的正是"排队之后再开事务"那一刻。
+                    api.m_fileDelayMs = 3000;
+                    const QString blockerInstance = QStringLiteral("t47h-txblocker");
+                    const QString blockerProject = QStringLiteral("head-txblocker");
+                    const QString blockerFile = QStringLiteral("/files/headless-txblocker.zip");
+                    const QByteArray blockerBytes("headless-txblocker-bytes");
+                    seedHeadlessInstance(blockerInstance, QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    api.files.insert(blockerFile, blockerBytes);
+                    api.versions.insert(
+                        blockerProject,
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-txblocker-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("minecraft"),
+                                                api.fileUrl(blockerFile),
+                                                QStringLiteral("headless-txblocker.zip"),
+                                                blockerBytes),
+                        }).toJson(QJsonDocument::Compact));
+
+                    const QString instanceId = QStringLiteral("t47h-txstart");
+                    const QString project = QStringLiteral("head-txstart");
+                    const QString filePath = QStringLiteral("/files/headless-txstart.jar");
+                    const QByteArray body("headless-txstart-bytes");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, instanceId);
+                    api.files.insert(filePath, body);
+                    api.versions.insert(
+                        project,
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-txstart-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                                api.fileUrl(filePath),
+                                                QStringLiteral("headless-txstart.jar"), body),
+                        }).toJson(QJsonDocument::Compact));
+
+                    bool blockerFinished = false;
+                    ResourceInstallController::HeadlessInstallResult blockerResult;
+                    QString blockerProblem;
+                    ResourceInstallController::HeadlessInstallRequest blockerRequest;
+                    blockerRequest.instanceId = blockerInstance;
+                    blockerRequest.kind = ResourceCatalog::Kind::ResourcePack;
+                    blockerRequest.source = ResourceCatalog::Source::Modrinth;
+                    blockerRequest.projectId = blockerProject;
+                    check(installer->installHeadless(
+                              blockerRequest,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  blockerResult = value;
+                                  blockerFinished = true;
+                              },
+                              &blockerProblem),
+                          "T47.29 占住下载器的那一单开得起来", blockerProblem);
+                    check(pumpUntil([&] { return api.requests.contains(blockerFile); }, 10000),
+                          "T47.29 下载器被占住了");
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = project;
+                    request.title = QStringLiteral("Headless Tx Start");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.29 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 20000), "T47.29 预览结果回来了");
+                    check(preview.ok && preview.plan.has_value(), "T47.29 预览交回 plan",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    if (preview.plan.has_value()) {
+                        bool installed = false;
+                        ResourceInstallController::HeadlessInstallResult refused;
+                        QString installProblem;
+                        check(installer->installHeadlessPlanned(
+                                  *preview.plan,
+                                  [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                      refused = value;
+                                      installed = true;
+                                  },
+                                  &installProblem),
+                              "T47.29 按 plan 下载排进队列", installProblem);
+                        QApplication::processEvents();
+                        check(!installed, "T47.29 plan 在队列里排着（下载器被占着）");
+                        // 排队期间玩家让智能体开了修复事务。
+                        const QString transactionId = seedActiveRepairTransaction(instanceId);
+                        check(!transactionId.isEmpty(), "T47.29 前提：事务开起来了");
+                        check(pumpUntil([&] { return blockerFinished; }, 30000),
+                              "T47.29 占着下载器的那一单下完了");
+                        check(blockerResult.ok, "T47.29 占着下载器的那一单装成功了",
+                              blockerResult.error + QLatin1Char(' ') + blockerResult.errorCode);
+                        check(pumpUntil([&] { return installed; }, 30000),
+                              "T47.29 排队的那一单有结果了");
+                        check(!refused.ok &&
+                                  refused.errorCode == QStringLiteral("transaction_active") &&
+                                  refused.error ==
+                                      QStringLiteral("此实例已开始修复，安装未进行。"),
+                              "★ T47.29 开始下载时复查活动事务，拒绝并说清原因",
+                              refused.errorCode + QLatin1Char(' ') + refused.error);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
+                                  !api.requests.contains(filePath),
+                              "★ T47.29 盘上没有留下任何新文件、也没发起下载",
+                              headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                        dropRepairTransaction(transactionId);
+                    }
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    QDir(AppPaths::versionDir(blockerInstance)).removeRecursively();
+                }
+            }
+
+            // ---- T47.30 实例正在安装 / 搬文件：预览回 instance_busy ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.30 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    const QString instanceId = QStringLiteral("t47h-busy");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"), QStringLiteral("Fabric"));
+                    const QByteArray body("headless-busy-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-busy.zip"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-busy"),
+                        QJsonDocument(QJsonArray{
+                            headlessVersionJson(QStringLiteral("head-busy-release"),
+                                                QStringLiteral("1.0"), QStringLiteral("release"),
+                                                QStringLiteral("1.20.1"), QStringLiteral("minecraft"),
+                                                api.fileUrl(QStringLiteral("/files/headless-busy.zip")),
+                                                QStringLiteral("headless-busy.zip"), body),
+                        }).toJson(QJsonDocument::Compact));
+                    window.markFileOperationBusyForTest(instanceId);
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::ResourcePack;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-busy");
+                    request.title = QStringLiteral("Headless Busy");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.30 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 20000), "T47.30 预览结果回来了");
+                    check(!preview.ok && preview.errorCode == QStringLiteral("instance_busy") &&
+                              !preview.plan.has_value(),
+                          "★ T47.30 实例正被别的操作占着就回 instance_busy",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    check(api.requests.isEmpty(), "★ T47.30 被占用时连版本列表都不问",
+                          api.requests.join(QLatin1Char(' ')));
+
+                    window.releaseFileOperationBusyForTest(instanceId);
+                    bool allowedFinished = false;
+                    ResourceInstallController::HeadlessInstallResult allowed;
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  allowed = value;
+                                  allowedFinished = true;
+                              },
+                              &problem),
+                          "T47.30 占用解除后预览开得起来", problem);
+                    check(pumpUntil([&] { return allowedFinished; }, 20000),
+                          "T47.30 占用解除后的结果回来了");
+                    check(allowed.ok && allowed.plan.has_value(),
+                          "★ T47.30 占用解除之后同一单就能预览（拒的是占用，不是别的）",
+                          allowed.errorCode + QLatin1Char(' ') + allowed.error);
                     QDir(AppPaths::versionDir(instanceId)).removeRecursively();
                 }
             }
