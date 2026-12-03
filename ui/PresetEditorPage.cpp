@@ -230,8 +230,6 @@ void PresetEditorPage::addCapturePage(QWidget *panel) {
     m_capturePage = scroll;
     m_pages->addWidget(m_capturePage);
 
-    auto *group = new QListWidgetItem(QCoreApplication::translate("PresetManagePage", "实例操作"), m_navigation);
-    group->setFlags(Qt::ItemIsEnabled);
     m_navigation->addItem(QCoreApplication::translate("PresetManagePage", "从实例提取"));
 }
 void PresetEditorPage::setOverviewExtra(QWidget *widget) {
@@ -248,7 +246,6 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
 void PresetEditorPage::removeCapturePage() {
     if (!m_capturePage) return;
     if (m_pages->currentWidget() == m_capturePage) selectSection(0);
-    delete m_navigation->takeItem(m_navigation->count() - 1);
     delete m_navigation->takeItem(m_navigation->count() - 1);
     delete m_capturePage;
     m_capturePage = nullptr;
