@@ -190,21 +190,31 @@ int UiFilesRowsCheck(QApplication &app) {
 
     // ---- 守卫：行提示走自绘磨砂提示，屏幕上不出系统 QTipLabel（R6）----
     {
-        Popups::hideTooltip();
         const QRect firstRow = list->visualItemRect(list->item(0));
-        const QPoint pos(firstRow.left() + 56, firstRow.center().y());
-        QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
-        QApplication::sendEvent(viewport, &help);
-        app.processEvents();
-        bool systemTip = false;
-        for (QWidget *top : QApplication::topLevelWidgets()) {
-            if (top->isVisible() && QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel")) {
-                systemTip = true;
+        const auto systemTipShown = [] {
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                if (top->isVisible() && QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel")) {
+                    return true;
+                }
             }
+            return false;
+        };
+        // 整行扫一遍：图标、名字、行尾各个按钮的悬停都经过代理的 helpEvent。
+        bool anyPopup = false;
+        bool anySystem = false;
+        for (int x = firstRow.left() + 2; x < firstRow.right(); x += 6) {
+            Popups::hideTooltip();
+            QToolTip::hideText();
+            const QPoint pos(x, firstRow.center().y());
+            QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
+            QApplication::sendEvent(viewport, &help);
+            anyPopup |= Popups::tooltipVisible();
+            anySystem |= systemTipShown();
         }
-        expect(Popups::tooltipVisible() && !systemTip, "row tooltip uses Popups (no system QTipLabel on screen)",
-               QStringLiteral("popups=%1 system=%2").arg(Popups::tooltipVisible()).arg(systemTip));
+        expect(anyPopup && !anySystem, "row tooltips use Popups (no system QTipLabel on screen)",
+               QStringLiteral("popups=%1 system=%2").arg(anyPopup).arg(anySystem));
         Popups::hideTooltip();
+        QToolTip::hideText();
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
