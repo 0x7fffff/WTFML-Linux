@@ -272,8 +272,13 @@ int MwAgentChecks(QApplication &app) {
     check(fake.starts == 1, "真窗口：只发一次请求");
     check(!fake.lastRequest.apiKey.isEmpty() && fake.lastRequest.apiKey == secret,
           "真窗口：请求构造时带上 key（只在内存里）");
-    check(fake.lastRequest.systemPrompt.contains(QStringLiteral("no repair transactions")),
-          "真窗口：系统提示说明无工具权限");
+    // #209 决定 1：主入口拿到全量工具集，系统提示是 general 提示词（含修复事务协议），
+    // 不再是旧的「自由对话没有修复事务」那一版。
+    check(fake.lastRequest.systemPrompt.contains(
+              QStringLiteral("You are the main launcher assistant")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("repair transactions")) &&
+              fake.lastRequest.systemPrompt.contains(QStringLiteral("workflow.submitPlan")),
+          "真窗口：系统提示是主入口提示词，写明全量工具集与修复协议");
 
     AgentSession loaded;
     QString problem;
