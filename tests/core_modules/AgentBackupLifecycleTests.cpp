@@ -271,5 +271,127 @@ void runAgentBackupLifecycleTests() {
               "★★ D2-1 内容没变就删掉", removed.problem);
     }
 
+    // ---------- D2-1b：同一会话先新建、后改写的文件，整组还原只删不往回写 ----------
+    {
+        const QString path = QStringLiteral("config/x.toml");
+        const QString sha1 = QString::fromLatin1(
+            QCryptographicHash::hash(QByteArray("first\n"), QCryptographicHash::Sha1).toHex());
+        // 计划是纯函数：手搓两组 item，先按「从新到旧」把三条规则钉一遍。
+        AgentBackups::Item created;  // 第一份：新建（files 空、added 带 hash）
+        created.backupId = QStringLiteral("d21b-first");
+        created.trigger = QString(AgentBackups::kTriggerWrite);
+        created.sessionId = QStringLiteral("s-d21b");
+        created.added = QStringList{path};
+        created.addedHashes = {{path, sha1}};
+        AgentBackups::Item rewrote;  // 第二份：改写（paths）
+        rewrote.backupId = QStringLiteral("d21b-second");
+        rewrote.trigger = QString(AgentBackups::kTriggerWrite);
+        rewrote.sessionId = QStringLiteral("s-d21b");
+        rewrote.paths = QStringList{path};
+        const QList<AgentBackups::Item> group{rewrote, created};
+
+        const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
+        check(plan.files.isEmpty() && plan.removePaths == QStringList{path} &&
+                  plan.removeHashes.isEmpty(),
+              "★★ D2-1b 先建后改：计划里只删不放回，也不带 hash");
+        check(plan.files.size() + plan.removePaths.size() == 1,
+              "★ D2-1b 先建后改：备份页这一行只算 1 个文件",
+              QString::number(plan.files.size() + plan.removePaths.size()));
+        const AgentBackups::RestorePlan onlyCreated = AgentBackups::restorePlan({created});
+        check(onlyCreated.files.isEmpty() && onlyCreated.removePaths == QStringList{path} &&
+                  onlyCreated.removeHashes.value(path) == sha1,
+              "★★ D2-1b 只建没改：照 D2-1 带新增时的 sha1");
+        AgentBackups::Item older = rewrote;
+        older.backupId = QStringLiteral("d21b-older");
+        const AgentBackups::RestorePlan twice = AgentBackups::restorePlan({rewrote, older});
+        check(twice.removePaths.isEmpty() && twice.files.size() == 1 &&
+                  twice.files.constFirst().item == 1,
+              "★ D2-1b 先改后改：放回最早那一份");
+
+        // 整组还原：真造三份备份（新建 → 改写 → 再改写），盘上的文件是最后写进去的那份。
+        AppPaths::setMinecraftDir(fixture.path() + QStringLiteral("/game-d21b"));
+        const QString instanceId = QStringLiteral("1.20.1-d21b");
+        const QString instanceDir = AppPaths::versionDir(instanceId);
+        QDir().mkpath(instanceDir + QStringLiteral("/config"));
+        const auto putFile = [&instanceDir, &path](const QByteArray &bytes) {
+            QFile file(instanceDir + QLatin1Char('/') + path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+            return file.write(bytes) == bytes.size();
+        };
+        const auto writeBackup = [&](const QList<BackupFiles::FilePayload> &files,
+                                     const QHash<QString, QString> &hashes) {
+            QString id;
+            QString problem;
+            const QStringList added = files.isEmpty() ? QStringList{path} : QStringList{};
+            if (!AgentBackups::write(QString(AgentBackups::kTriggerWrite), instanceId,
+                                     QStringLiteral("s-d21b"), QStringLiteral("先建后改"),
+                                     QString(), files, &id, nullptr, &problem, added, {},
+                                     QString(), hashes)) {
+                check(false, "D2-1b 备份写得出来", problem);
+            }
+            return id;
+        };
+        const QString firstId = writeBackup({}, {{path, sha1}});
+        check(putFile("first\n"), "D2-1b 造出第一份写入后的文件");
+        const QString secondId = writeBackup({{path, QByteArray("first\n")}}, {});
+        check(putFile("second\n"), "D2-1b 盘上是后来写进去的内容");
+
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = instanceId;
+        safety.sourceInstanceId = instanceId;
+
+        // 先建后改：整组还原成功，文件删掉，安全备份里拿得回；不撞 restoreFiles 的路径判重。
+        QList<AgentBackups::Item> listed = AgentBackups::list(instanceId, &backups);
+        const auto itemOf = [&listed](const QString &id) {
+            for (const AgentBackups::Item &item : std::as_const(listed)) {
+                if (item.backupId == id) return item;
+            }
+            return AgentBackups::Item();
+        };
+        const QList<AgentBackups::Item> realGroup{itemOf(secondId), itemOf(firstId)};
+        const AgentBackups::RestorePlan realPlan = AgentBackups::restorePlan(realGroup);
+        const BackupFiles::RestoreResult removed = BackupFiles::restoreFiles(
+            instanceDir, {}, safety, realPlan.removePaths, realPlan.removeHashes);
+        QList<BackupFiles::FilePayload> safetyFiles;
+        QByteArray safetyContent;
+        if (BackupFiles::readFilesPayload(removed.safetyZip, &safetyFiles, nullptr) &&
+            safetyFiles.size() == 1) {
+            QFile kept(safetyFiles.constFirst().sourcePath);
+            if (kept.open(QIODevice::ReadOnly)) safetyContent = kept.readAll();
+        }
+        check(removed.ok && !QFileInfo::exists(instanceDir + QLatin1Char('/') + path) &&
+                  safetyFiles.size() == 1 && safetyFiles.constFirst().path == path &&
+                  safetyContent == QByteArray("second\n"),
+              "★★ D2-1b 先建后改整组还原：成功、文件删掉、还原前那份安全备份里拿得回",
+              removed.problem);
+
+        // 先改后改：两份都在 paths，照旧把最早那份内容放回去。
+        const QString thirdId = writeBackup({{path, QByteArray("second\n")}}, {});
+        check(putFile("second\n"), "D2-1b 再造出要还原掉的那份");
+        listed = AgentBackups::list(instanceId, &backups);
+        const QList<AgentBackups::Item> rewriteGroup{itemOf(thirdId), itemOf(secondId)};
+        const AgentBackups::RestorePlan rewritePlan = AgentBackups::restorePlan(rewriteGroup);
+        QList<BackupFiles::FilePayload> rewriteFiles;
+        for (const AgentBackups::RestorePlan::File &file : rewritePlan.files) {
+            QList<BackupFiles::FilePayload> part;
+            if (AgentBackups::readFiles(rewriteGroup.at(file.item), &backups, &part, nullptr)) {
+                for (const BackupFiles::FilePayload &payload : std::as_const(part)) {
+                    if (payload.path.compare(file.path, Qt::CaseInsensitive) == 0) {
+                        rewriteFiles.append(payload);
+                    }
+                }
+            }
+        }
+        const BackupFiles::RestoreResult back = BackupFiles::restoreFiles(
+            instanceDir, rewriteFiles, safety, rewritePlan.removePaths, rewritePlan.removeHashes);
+        QFile after(instanceDir + QLatin1Char('/') + path);
+        after.open(QIODevice::ReadOnly);
+        check(back.ok && rewriteFiles.size() == 1 && after.readAll() == QByteArray("first\n"),
+              "★ D2-1b 先改后改：放回最早那份内容（原行为不变）", back.problem);
+        after.close();
+    }
+
+
     AppPaths::setMinecraftDir(originalGameDir);
 }

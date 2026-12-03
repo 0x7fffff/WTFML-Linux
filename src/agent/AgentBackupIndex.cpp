@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -345,6 +346,45 @@ QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy) {
     std::stable_sort(items.begin(), items.end(),
                      [](const Item &a, const Item &b) { return a.createdAt > b.createdAt; });
     return items;
+}
+
+RestorePlan restorePlan(const QList<Item> &group) {
+    RestorePlan plan;
+    QSet<QString> seen;
+    QHash<QString, int> addedAt;  // 小写路径 → 把它算成新增的那一份
+    const auto take = [&seen](const QString &path) {
+        if (seen.contains(path.toLower())) return false;
+        seen.insert(path.toLower());
+        return true;
+    };
+    // 从旧到新走一遍：同一个路径只认最早提到它的那一份，
+    // `added` 优先于同一份的 `paths`。
+    for (int i = group.size() - 1; i >= 0; --i) {
+        for (const QString &path : group.at(i).added) {
+            if (!take(path)) continue;
+            addedAt.insert(path.toLower(), i);
+            plan.removePaths.append(path);
+        }
+        for (const QString &path : group.at(i).paths) {
+            if (take(path)) plan.files.append({path, i});
+        }
+    }
+    // 规则 3：先建的文件被更新的备份又写过，这段内容没有 sha1 记录
+    // → 不带 hash，照旧删。
+    const auto mentions = [](const QStringList &paths, const QString &key) {
+        return std::any_of(paths.cbegin(), paths.cend(), [&key](const QString &path) {
+            return path.compare(key, Qt::CaseInsensitive) == 0;
+        });
+    };
+    for (const QString &path : std::as_const(plan.removePaths)) {
+        const QString key = path.toLower();
+        bool rewritten = false;
+        for (int i = addedAt.value(key) - 1; i >= 0 && !rewritten; --i)
+            rewritten = mentions(group.at(i).paths, key) || mentions(group.at(i).added, key);
+        const QString hash = group.at(addedAt.value(key)).addedHashes.value(path);
+        if (!rewritten && !hash.isEmpty()) plan.removeHashes.insert(path, hash);
+    }
+    return plan;
 }
 
 bool readFiles(const Item &item, AgentBackupIndex *legacy,
