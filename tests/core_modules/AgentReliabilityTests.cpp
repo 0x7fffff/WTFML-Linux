@@ -304,7 +304,10 @@ void runAgentReliabilityTests() {
         }
 
         controller.invoke(callFor(QStringLiteral("repair.verify"), QJsonObject()));
-        workflow.recordResult(callFor(QStringLiteral("mods.setEnabled"), modelArgs), write);
+        // 记账用的是**派发出去的那一份**（`$from` 已解析）：参数与计划这一步一致才推进步号。
+        QJsonObject resolvedArgs = modelArgs;
+        resolvedArgs.insert(QStringLiteral("workspaceId"), QStringLiteral("ws-from-step"));
+        workflow.recordResult(callFor(QStringLiteral("mods.setEnabled"), resolvedArgs), write);
         check(workflow.planApproved() && workflow.nextStepIndex() == 2,
               "R2 执行：计划按顺序推进（引用步已计账）",
               QString::number(workflow.nextStepIndex()));

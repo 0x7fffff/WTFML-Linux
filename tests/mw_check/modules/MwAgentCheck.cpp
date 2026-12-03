@@ -691,9 +691,9 @@ int MwAgentChecks(QApplication &app) {
         repairCall.name = QStringLiteral("instance.repairCore");
         const AgentToolResult repairResult =
             controller->compositeEngine()->invoke(repairCall);
-        check(repairResult.status == AgentToolResult::Status::Error &&
-                  repairResult.summary.contains(QStringLiteral("计划")),
-              "真窗口：修复模式里 instance.repairCore 要先有已批准计划",
+        // 决定 2：核心文件修复在逐次清单里 —— 计划批准也覆盖不了，每次都要确认。
+        check(repairResult.status == AgentToolResult::Status::ApprovalRequired,
+              "真窗口：修复模式里 instance.repairCore 每次都要确认",
               repairResult.summary);
         controller->compositeEngine()->cancelPending();
         controller->chooseSkillForTest(QStringLiteral("general"));
@@ -1560,11 +1560,9 @@ int MwAgentChecks(QApplication &app) {
         begin.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
         fake.script = {begin};
         controller->sendForTest(QStringLiteral("开一个事务"));
-        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::AwaitingApproval; }),
-              "B2-4：repair.begin 停在审批");
-        controller->approveToolForTest(true);
+        // 决定 2：计划批准覆盖计划内的当前这一步（工具名与整份参数都对得上），不再弹卡。
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }, 15000),
-              "B2-4：repair.begin 复制完工作区、这一轮跑完");
+              "B2-4：计划覆盖 repair.begin，直接复制完工作区、这一轮跑完");
         AgentRepairState::State began;
         check(states.load(controller->currentSessionId(), &began) &&
                   began.transactionId.startsWith(QStringLiteral("tx-")),

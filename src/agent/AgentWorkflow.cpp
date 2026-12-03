@@ -315,6 +315,33 @@ bool AgentWorkflow::stepAllows(const QString &tool) const {
     return m_steps.at(m_executedSteps).tool == tool;
 }
 
+bool AgentWorkflow::stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments) {
+    // 整份参数对象比：计划这一步的静态参数，加上执行控制器从 `$from` 解析出来填进去的字段。
+    // 键集合相同、静态字段的值相同才算。`$from` 字段的取值只有执行控制器能给，计划里存的是
+    // 引用路径，这里确认它确实属于这一步就够了。
+    if (arguments.size() != step.arguments.size() + step.deferredArguments.size()) return false;
+    for (auto it = arguments.begin(); it != arguments.end(); ++it) {
+        if (step.arguments.contains(it.key())) {
+            if (step.arguments.value(it.key()) != it.value()) return false;
+            continue;
+        }
+        if (!step.deferredArguments.contains(it.key())) return false;
+    }
+    return true;
+}
+
+bool AgentWorkflow::planCovers(const QString &tool, const QJsonObject &resolvedArguments) const {
+    // 读回的计划不带批准（B2-2：盘上的 PlanRecord 一律 approved=false），所以 `m_planApproved`
+    // 为假时这里直接返回假，不需要另判来源。
+    if (!m_planApproved) return false;
+    // 失败或受阻之后计划不再覆盖任何一步：先说明原因、重新提交计划。
+    if (m_stage != AgentWorkflowStage::Execute && m_stage != AgentWorkflowStage::Verify) return false;
+    if (m_executedSteps >= m_steps.size()) return false;
+    const AgentPlanStep &step = m_steps.at(m_executedSteps);
+    if (AgentToolRegistry::internalName(step.tool) != AgentToolRegistry::internalName(tool)) return false;
+    return stepArgumentsMatch(step, resolvedArguments);
+}
+
 int AgentWorkflow::nextStepIndex() const { return m_executedSteps; }
 
 void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolResult &result) {
@@ -333,7 +360,8 @@ void AgentWorkflow::recordResult(const Agent::ToolCall &call, const AgentToolRes
     // 计划里的一步：按顺序推进；失败即停（不让模型跳过失败继续“成功”）。
     if (m_steps.size() > m_executedSteps) {
         const AgentPlanStep &step = m_steps.at(m_executedSteps);
-        if (step.tool != call.name) return;
+        // 同名不同参的调用不算这一步：它按计划外处理（逐次确认），也不推进步号。
+        if (step.tool != call.name || !stepArgumentsMatch(step, call.arguments)) return;
         if (result.status != AgentToolResult::Status::Ok) {
             ++m_failedSteps;
             m_failureReason = QCoreApplication::translate("AgentWorkflow", "第 %1 步（%2）失败：%3")

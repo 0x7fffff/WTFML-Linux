@@ -405,3 +405,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-03｜#247 服务端升级默认点选版本并保留手动输入开关｜服务端设置 102/102，合并预览的主窗口、预设和弹层专项 5/5｜主题隐藏箭头时普通下拉仍能点击，主窗口用本地版本清单验证选择实际目标。
 2026-12-03｜汇总实例升级、预设和服务端修复，补登记预设搜索浮层并修正回车关闭范围｜核心、升级及界面回归首跑 19/20，修正巡检入口后界面刷新、巡检及两档弹层复测 4/4，Windows 平台弹层通过｜在可见的提取与应用页验证回车仅关闭浮层。
 2026-12-02｜#209 B2-4 统一「新的一次处置」入口：startIncident(reason) 与 resumeIncident 收掉 7 个调用点，修 P1/P2/P3/P5；会话还没建出来时先开的 Auto-safe 由 keepAutoSafe 保留；Auto-safe 的事务来源换成 AgentRepairState::transactionWorkspace()｜core-agent 2978/2978、main-window-agent 221/221，模块、发布、译文检查 PASS｜计划提交要求显式 verify=true（diagnostics.* 不会被自动认成验证步），夹具要写明。
+
+2026-12-03｜#209 C2-1 审批矩阵：计划批准一次覆盖计划内的当前一步（工具名与整份参数都对得上，`$from` 换成真值后比），计划外与参数不符按逐次确认且不推进步号；逐次清单（java.path/args.extraJvm/saves/写/backup.restore/instance.repairCore/loader.* 写）+ 外部 MCP/command.diagnose/play.install 计划内也逐次；`play.*` 自动放行限定在 play 技能；计划卡带 confirmEachTime｜core-agent 3028/3028、main-window-agent 223/223，模块/发布/译文/文档/布局检查 PASS｜原 Auto-safe 硬拒的清单项改成逐次确认（C2-2 收窄 Auto-safe 时以那单为准）；提交 commit 按主脑口径由计划覆盖。

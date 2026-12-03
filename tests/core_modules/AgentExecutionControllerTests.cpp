@@ -511,13 +511,13 @@ void runAgentExecutionControllerTests() {
               "封口签名夹具：计划可提交", planProblem);
         workflow.approvePlan(true);
 
-        const AgentToolResult asked = controller.invoke(callFor(
+        // 计划覆盖第 1 步（工具名与整份参数都对得上）：复合层直接放行，不再出卡；
+        // 放行的结果照样入账，下一步的 `$from` 才取得到 workspaceId。
+        const AgentToolResult begun = controller.invoke(callFor(
             QStringLiteral("repair.begin"),
             QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
-        check(asked.status == AgentToolResult::Status::ApprovalRequired,
-              "封口签名夹具：begin 先审批", asked.summary);
-        controller.resolveApproval(
-            asked.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(begun.status == AgentToolResult::Status::Ok,
+              "封口签名夹具：计划覆盖 repair.begin，直接执行并留下结果", begun.summary);
 
         // 模型这一发不带 workspaceId：它来自计划里的 `$from`，解析后才有。
         const Agent::ToolCall write = callFor(
@@ -872,29 +872,25 @@ void runAgentExecutionControllerTests() {
               "R21 夹具：计划可提交", planProblem);
         workflow.approvePlan(true);
 
-        const AgentToolResult asked = controller.invoke(callFor(
+        // 计划覆盖第 1 步：复合层替用户点「允许」，结果照常入账（决定 2）。
+        const AgentToolResult begun = controller.invoke(callFor(
             QStringLiteral("repair.begin"),
             QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}}}));
-        check(asked.status == AgentToolResult::Status::ApprovalRequired,
-              "R21：逐步确认时 repair.begin 先出审批卡", asked.summary);
-        const QString approvalId = asked.approval.value(QStringLiteral("approvalId")).toString();
-        check(!approvalId.isEmpty(), "R21：审批卡带 approvalId");
-        const AgentToolResult approved = controller.resolveApproval(approvalId, true);
-        check(approved.status == AgentToolResult::Status::Ok,
-              "R21：批准之后 repair.begin 执行成功", approved.summary);
+        check(begun.status == AgentToolResult::Status::Ok,
+              "R21：计划覆盖 repair.begin，直接执行成功", begun.summary);
         // 状态里只记事务 id：工作区不存副本，要用时向事务记录现查
         //（现查那一路由 AgentTaskStateTests 的 transactionWorkspace 用例钉住）。
         check(controller.repairState().transactionId == QStringLiteral("tx-1"),
-              "R21：审批放行的事务也记进了处置状态",
+              "R21：放行的事务也记进了处置状态",
               controller.repairState().transactionId);
 
-        // 计划第 2 步引用第 1 步的 workspaceId：审批拿到的结果不入账，这里必然失败。
+        // 计划第 2 步引用第 1 步的 workspaceId：放行的结果不入账，这里必然失败。
         const AgentToolResult written = controller.invoke(callFor(
             QStringLiteral("fs.write"),
             QJsonObject{{QStringLiteral("path"), QStringLiteral("config/a.toml")},
                         {QStringLiteral("content"), QStringLiteral("body")}}));
         check(written.status == AgentToolResult::Status::Ok,
-              "R21：审批放行的结果入账，下一步的 $from 解析成功", written.summary);
+              "R21：放行的结果入账，下一步的 $from 解析成功", written.summary);
         check(inner.lastCall.arguments.value(QStringLiteral("workspaceId")).toString() ==
                   QStringLiteral("ws-1"),
               "R21：下一步真的拿到了上一步的 workspaceId",

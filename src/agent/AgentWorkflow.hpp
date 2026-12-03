@@ -6,8 +6,9 @@
  * 这一层只记事实：当前技能、提交的计划、每步结果、证据 id。工具分派与审批在
  * `AgentCompositeToolEngine`/`AgentWorkflowEngine`；提示词在 `AgentSkill`。
  *
- * 硬约束：计划必须由结构化工具提交并本地校验（自然语言计划不算）；写类工具只能在已批准
- * 的计划里执行；验证失败或用户拒绝某一步，阶段直接转 `Failed`，`workflow.finish` 会拒绝。
+ * 硬约束：计划必须由结构化工具提交并本地校验（自然语言计划不算）；计划批准一次覆盖计划内
+ * 的写步骤，判断"是不是计划里的这一步"要比工具名**加整份参数**（`planCovers()`）；验证失败
+ * 或用户拒绝某一步，阶段直接转 `Failed`，`workflow.finish` 会拒绝。
  */
 
 #pragma once
@@ -63,7 +64,12 @@ public:
 
     bool planApproved() const { return m_planApproved; }
     /// Execute 阶段：这个写类工具是不是**当前这一**步（计划按顺序执行，不能跳步）。
+    /// 只看工具名，给"结果能不能复用"用；审批判断一律用 `planCovers()`。
     bool stepAllows(const QString &tool) const;
+    /// 这次调用是不是**计划内的当前这一步**：计划已批准、阶段在 Execute/Verify、还有下一步，
+    /// 而且工具名与**整份参数对象**都对得上（`$from` 字段由执行控制器换成真值后再比）。
+    /// 少一个字段、多一个字段都不算计划内 —— 否则计划里少写一个 `content` 就等于开了空白支票。
+    bool planCovers(const QString &tool, const QJsonObject &resolvedArguments) const;
     /// 下一步在计划里的下标（== 已执行步数）。
     int nextStepIndex() const;
     void recordResult(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -86,6 +92,8 @@ public:
 private:
     bool isRepairStep(const AgentPlanStep &step) const;
     bool isVerifyStep(const AgentPlanStep &step) const;
+    /// 这一步声明的参数（静态字段 + `$from` 字段）和这次调用的参数是不是同一份。
+    static bool stepArgumentsMatch(const AgentPlanStep &step, const QJsonObject &arguments);
 
     AgentSkill m_skill;
     QString m_instanceId;
