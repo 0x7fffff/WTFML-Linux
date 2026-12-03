@@ -6,6 +6,7 @@
 #include "AgentRepairToolEngine.hpp"
 
 #include "AgentApprovalPolicy.hpp"
+#include "AgentAutoSafe.hpp"
 #include "AgentEgressPolicy.hpp"
 #include "AgentRedaction.hpp"
 #include "AgentRepairCases.hpp"
@@ -574,7 +575,7 @@ AgentToolResult AgentRepairToolEngine::handleVerify(const Agent::ToolCall &call,
                                    timedOut ? QStringLiteral("timeout")
                                             : QStringLiteral("verification_failed"));
                 // Auto-safe（D12）：验证失败自动回滚，把回滚结果并进验证结果再交付。
-                if (m_autoSafe && m_repairHost != nullptr) {
+                if (m_autoSafe != nullptr && m_autoSafe->enabled() && m_repairHost != nullptr) {
                     m_active = false;
                     m_autoRollbackBase = result;
                     m_autoRollbackCall = activeCall;

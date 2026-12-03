@@ -2,8 +2,9 @@
  * @file AgentControllerSkills.cpp
  * @brief `AgentController` 的技能切换、Auto-safe 与执行状态投影（见 .hpp）。
  *
- * 技能决定系统提示与工具白名单；Auto-safe 只在崩溃急救与模组维护里可用，开启后
- * 计划内的写盘与测试启动不再逐步确认，事务结束即关闭。
+ * 技能决定系统提示与工具白名单；Auto-safe 除启动游戏之外都能开，打开后隔离副本内的修改与
+ * 测试启动不再逐步确认，改动落到原实例之前仍确认一次提交。开关只活在这次对话里：换模式、
+ * 换会话、换实例、关窗才关，事务收尾不关。
  */
 
 #include "AgentController.hpp"
@@ -117,11 +118,11 @@ void AgentController::onAutoSafeToggled(bool enabled) {
 
 bool AgentController::enableAutoSafeForCurrentSession() {
     if (m_page == nullptr) return false;
-    const QString skill = m_workflow.skill().id;
-    if (skill != QStringLiteral("crash-rescue") && skill != QStringLiteral("mods")) {
+    // 只有「启动游戏」不用它：那一路是 HUD，本来就没有这颗胶囊（§2.4）。
+    if (m_workflow.skill().id == QStringLiteral("play")) {
         m_page->setAutoSafeEnabled(false);
         m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "Auto-safe 只在崩溃急救与模组维护里可用。"));  // i18n-ignore
+            "AgentController", "启动游戏模式不用 Auto-safe。"));  // i18n-ignore
         return false;
     }
     // 用会话已锁定的实例。**锁不到也允许开**：崩溃转发里那个实例可能已经不在当前游戏
@@ -133,21 +134,15 @@ bool AgentController::enableAutoSafeForCurrentSession() {
     // 状态行立刻能显示事务，第一发写也不用等下一次工具调用才刷新。
     const QPair<QString, QString> transaction = incidentTransaction();
     m_autoSafe.bindTransaction(transaction.first, transaction.second);
-    if (m_workflow.planApproved()) m_autoSafe.bindPlan(m_workflow.planSteps());
-    m_autoSafeUserOn = true;
-    m_repairTools->setAutoSafe(true);
     syncAutoSafeContext();
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
-                            QStringLiteral("enabled instance=%1 planApproved=%2 steps=%3")
-                                .arg(instanceId)
-                                .arg(m_workflow.planApproved() ? 1 : 0)
-                                .arg(m_workflow.planSteps().size()));
+                            QStringLiteral("enabled instance=%1 session=%2 transaction=%3")
+                                .arg(instanceId, m_session.meta.id, transaction.first));
     m_page->setAutoSafeEnabled(true);
     refreshAutoSafeUi();
-    m_page->showNotice(
-        QCoreApplication::translate("AgentController",
-                                    "Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认"  // i18n-ignore
-                                    "（计划外也一样）。开着就一直有效，事务结束写审计。"));  // i18n-ignore
+    m_page->showNotice(QCoreApplication::translate(
+        "AgentController",
+        "Auto-safe 已打开：隔离副本内的修改与测试启动不再逐步确认，本次对话内一直有效。"));
     return true;
 }
 
@@ -166,12 +161,10 @@ QPair<QString, QString> AgentController::incidentTransaction() const {
 }
 
 void AgentController::disableAutoSafe(const QString &reason) {
-    if (!m_autoSafe.enabled() && !m_autoSafeUserOn) return;
+    if (!m_autoSafe.enabled()) return;
     AgentSessionLog::append(m_session.meta.id, QStringLiteral("autosafe"),
                             QStringLiteral("disabled reason=%1").arg(reason));
     m_autoSafe.disable(QDateTime::currentDateTimeUtc(), reason);
-    m_autoSafeUserOn = false;
-    if (m_repairTools != nullptr) m_repairTools->setAutoSafe(false);
     syncAutoSafeContext();
     if (m_page != nullptr) m_page->setAutoSafeEnabled(false);
 }
@@ -201,15 +194,19 @@ void AgentController::resumeIncident() {
 
 void AgentController::refreshAutoSafeUi() {
     if (m_page == nullptr) return;
-    const QString skill = m_workflow.skill().id;
-    const bool available = skill == QStringLiteral("crash-rescue") ||
-                           skill == QStringLiteral("mods");
+    const bool available = m_workflow.skill().id != QStringLiteral("play");
     m_page->setAutoSafeVisible(available);
     if (!available) {
         disableAutoSafe(QStringLiteral("当前模式不支持"));  // i18n-ignore
         return;
     }
-    if (!m_autoSafe.enabled()) return;
+    if (!m_autoSafe.enabled()) {
+        // 开关状态只有授权器这一份：复核失败时它自己关掉，这里把胶囊与状态行同步过来。
+        m_page->setAutoSafeEnabled(false);
+        refreshExecutionUi();
+        return;
+    }
+    m_page->setAutoSafeEnabled(true);
     const QString tx = m_autoSafe.transactionId();
     m_page->setWorkflowStatus(
         QCoreApplication::translate("AgentController", "Auto-safe：%1，已启动 %2 次")  // i18n-ignore

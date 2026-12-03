@@ -5,6 +5,7 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentAutoSafe.hpp"
 #include "agent/AgentLaunchHost.hpp"
 #include "agent/AgentRepairCases.hpp"
 #include "agent/AgentSettings.hpp"
@@ -13,6 +14,7 @@
 #include "agent/AgentTestLaunch.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -457,7 +459,10 @@ void runAgentRepairTests() {
                                              if (contextProblem != nullptr) contextProblem->clear();
                                              return testContext();
                                          });
-        autoEngine.setAutoSafe(true);
+        AgentAutoSafe::Authorizer autoSafe;
+        autoSafe.enable(QStringLiteral("inst-1"), QStringLiteral("session-1"),
+                        QDateTime::currentDateTimeUtc());
+        autoEngine.setAutoSafe(&autoSafe);
         bool autoDelivered = false;
         AgentToolResult autoResult;
         autoEngine.setCompletionSink([&](const Agent::ToolCall &, const AgentToolResult &value) {

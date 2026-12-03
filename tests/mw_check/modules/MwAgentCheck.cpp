@@ -659,7 +659,7 @@ int MwAgentChecks(QApplication &app) {
         check(repairBlocked.status == AgentToolResult::Status::Error,
               "真窗口：自由对话不放行 instance.repairCore", repairBlocked.summary);
 
-        // Auto-safe（S5.7）：只在修复模式可开；换模式即关。
+        // Auto-safe（S5.7/C2-2）：除启动游戏之外的入口都能开；换模式即关，胶囊留在原位。
         controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
         auto *autoSafeButton =
             page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
@@ -668,9 +668,9 @@ int MwAgentChecks(QApplication &app) {
         if (autoSafeButton != nullptr) autoSafeButton->click();
         check(page->autoSafeEnabled(), "真窗口：点开 Auto-safe 后是勾选态");
         controller->chooseSkillForTest(QStringLiteral("general"));
-        check(autoSafeButton != nullptr && autoSafeButton->isHidden() &&
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden() &&
                   !page->autoSafeEnabled(),
-              "真窗口：回到自由对话后 Auto-safe 收起并关闭");
+              "真窗口：换模式关掉 Auto-safe；自由对话里这颗胶囊照样在");
 
         // 切到模组维护：修复工具才进白名单；仍要求事务工作区/审批。
         controller->chooseSkillForTest(QStringLiteral("mods"));
@@ -1577,6 +1577,13 @@ int MwAgentChecks(QApplication &app) {
               "审查第 5 条：先 repair.begin 再开 Auto-safe，授权器当场绑上那个事务",
               bound.first + QLatin1Char('/') + bound.second);
 
+        // C2-2 回归钉住：会话内换实例照旧关掉 Auto-safe（开关只活在打开时那台实例上）。
+        answerNextPrompt(1);  // 「在本会话切换」
+        controller->chooseInstanceForTest(home.id);
+        QCoreApplication::processEvents();
+        check(!controller->autoSafeEnabledForTest() && !page->autoSafeEnabled(),
+              "C2-2：会话内换实例关掉 Auto-safe");
+
         // 收尾：关掉 Auto-safe（切回自由对话），删掉两个实例目录。
         controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
@@ -1604,12 +1611,21 @@ int MwAgentChecks(QApplication &app) {
         if (autoSafeButton != nullptr) autoSafeButton->click();
         check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
               "B2-4：没有会话也能先打开 Auto-safe");
+        check(controller->autoSafeSessionForTest().isEmpty(),
+              "C2-2 收养：没有会话时打开的授权 sessionId 为空",
+              controller->autoSafeSessionForTest());
 
         controller->sendForTest(QStringLiteral("第一条消息：先看崩溃日志"));
         check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
               "B2-4：补建会话这一轮跑完");
         check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
               "★ B2-4：补建会话不关掉会话建出来之前打开的 Auto-safe");
+        // C2-2 收养：补建会话之后授权绑到新会话上，否则复核会让它第一发工具调用就失效。
+        check(controller->autoSafeSessionForTest() == controller->currentSessionId() &&
+                  !controller->autoSafeSessionForTest().isEmpty(),
+              "★ C2-2 收养：补建会话后 Auto-safe 绑的是新会话",
+              controller->autoSafeSessionForTest() + QLatin1Char('/') +
+                  controller->currentSessionId());
         AgentRepairState::State state;
         check(states.load(controller->currentSessionId(), &state) &&
                   state.incidentReason == QStringLiteral("new_session"),

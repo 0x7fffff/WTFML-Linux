@@ -202,6 +202,11 @@ void runAgentApprovalMatrixTests() {
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
     const QJsonObject settingsArgs{{QStringLiteral("key"), QStringLiteral("memory.xmx")},
                                    {QStringLiteral("value"), QStringLiteral("4096")}};
+    /// 带工作区的设置写：Auto-safe 只放行落在本事务工作区里的那种。
+    const QJsonObject workspaceSettingsArgs{
+        {QStringLiteral("key"), QStringLiteral("memory.xmx")},
+        {QStringLiteral("value"), QStringLiteral("4096")},
+        {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}};
     expectAsk("审批矩阵：general 配置写逐次", callFor(QStringLiteral("fs.write"), writeArgs),
               generalContext());
     {
@@ -215,11 +220,12 @@ void runAgentApprovalMatrixTests() {
               planOutsideContext());
     expectAllow("审批矩阵：Auto-safe 同工作区配置写自动",
                 callFor(QStringLiteral("fs.write"), writeArgs), autoSafeContext());
-    expectBlock("审批矩阵：Auto-safe 异工作区配置写拒绝",
-                callFor(QStringLiteral("fs.write"),
-                        {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
-                         {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}}),
-                autoSafeContext(), BlockKind::AutoSafeDeny);
+    // 跨工作区的写不归 Auto-safe 管，回到逐次确认（不再硬拒）。
+    expectAsk("审批矩阵：Auto-safe 异工作区配置写逐次",
+              callFor(QStringLiteral("fs.write"),
+                      {{QStringLiteral("path"), QStringLiteral("config/a.toml")},
+                       {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}}),
+              autoSafeContext());
     {
         Context context = directContext();
         context.hasActiveTransaction = true;
@@ -261,8 +267,11 @@ void runAgentApprovalMatrixTests() {
 
     expectAsk("审批矩阵：普通设置写逐次", callFor(QStringLiteral("settings.set"), settingsArgs),
               generalContext());
-    expectAllow("审批矩阵：Auto-safe 普通设置写自动",
-                callFor(QStringLiteral("settings.set"), settingsArgs), autoSafeContext());
+    expectAllow("审批矩阵：Auto-safe 带工作区的设置写自动",
+                callFor(QStringLiteral("settings.set"), workspaceSettingsArgs), autoSafeContext());
+    // 不带工作区的设置写改的是原实例，不归 Auto-safe 管。
+    expectAsk("审批矩阵：Auto-safe 直写设置逐次",
+              callFor(QStringLiteral("settings.set"), settingsArgs), autoSafeContext());
     expectAsk("审批矩阵：Auto-safe 下 Java 路径仍逐次",
               callFor(QStringLiteral("settings.set"),
                       {{QStringLiteral("key"), QStringLiteral("java.path")},
@@ -311,34 +320,45 @@ void runAgentApprovalMatrixTests() {
                 autoSafeContext());
     expectAllow("审批矩阵：事务验证直接执行", callFor(QStringLiteral("repair.verify")),
                 directContext());
-    {
-        Context context = autoSafeContext();
-        const Agent::ToolCall verify = callFor(QStringLiteral("repair.verify"),
-                                               {{QStringLiteral("repeat"), 2}});
-        const Verdict verdict = AgentApprovalPolicy::decide(verify, context);
-        check(verdict.action == Action::Allow && verdict.autoSafeApplied &&
-                  verdict.autoSafeLaunches == 2,
-              "审批矩阵：Auto-safe 验证自动并记启动次数");
-    }
+    expectAllow("审批矩阵：Auto-safe 验证照旧直接执行", callFor(QStringLiteral("repair.verify")),
+                autoSafeContext());
     expectAsk("审批矩阵：提交事务逐次",
               callFor(QStringLiteral("repair.finish"), {{QStringLiteral("action"), QStringLiteral("commit")}}),
               directContext());
     expectAllow("审批矩阵：回滚事务直接执行",
                 callFor(QStringLiteral("repair.finish"), {{QStringLiteral("action"), QStringLiteral("rollback")}}),
                 directContext());
-    expectAllow("审批矩阵：Auto-safe 提交事务自动",
-                callFor(QStringLiteral("repair.finish"), {{QStringLiteral("action"), QStringLiteral("commit")}}),
+    // Q4：提交不在 Auto-safe 的放行范围里，没有计划覆盖时仍要确认一次。
+    expectAsk("审批矩阵：Auto-safe 提交事务仍逐次",
+              callFor(QStringLiteral("repair.finish"), {{QStringLiteral("action"), QStringLiteral("commit")}}),
+              autoSafeContext());
+    expectAllow("审批矩阵：Auto-safe 回滚事务仍自动",
+                callFor(QStringLiteral("repair.finish"), {{QStringLiteral("action"), QStringLiteral("rollback")}}),
                 autoSafeContext());
     expectAsk("审批矩阵：测试启动逐次", callFor(QStringLiteral("instance.testLaunch")),
               directContext());
-    expectAllow("审批矩阵：Auto-safe 测试启动自动",
-                callFor(QStringLiteral("instance.testLaunch")), autoSafeContext());
+    {
+        // 工作区里的启动验证自动，并记启动次数；目标是原实例的不归 Auto-safe 管。
+        const QStringList launches{QStringLiteral("instance.testLaunch"), QStringLiteral("mods.bisect")};
+        for (const QString &tool : launches) {
+            const Agent::ToolCall call = callFor(tool, {{QStringLiteral("workspaceId"),
+                                                        QStringLiteral("ws-1")}});
+            const Verdict verdict = AgentApprovalPolicy::decide(call, autoSafeContext());
+            check(verdict.action == Action::Allow && verdict.autoSafeApplied &&
+                      verdict.autoSafeLaunches > 0,
+                  QStringLiteral("审批矩阵：Auto-safe %1 在事务工作区里自动并记启动次数").arg(tool),
+                  QStringLiteral("action=%1 applied=%2 launches=%3")
+                      .arg(int(verdict.action))
+                      .arg(verdict.autoSafeApplied)
+                      .arg(verdict.autoSafeLaunches));
+            expectAsk(QStringLiteral("审批矩阵：Auto-safe %1 打原实例逐次").arg(tool),
+                      callFor(tool), autoSafeContext());
+        }
+    }
     {
         Context context = directContext();
         context.hasActiveTransaction = true;
         expectAsk("审批矩阵：事务内二分逐次", callFor(QStringLiteral("mods.bisect")), context);
-        expectAllow("审批矩阵：Auto-safe 二分自动", callFor(QStringLiteral("mods.bisect")),
-                    autoSafeContext());
         context.hasActiveTransaction = false;
         expectBlock("审批矩阵：无事务二分前置拒绝", callFor(QStringLiteral("mods.bisect")), context,
                     BlockKind::Precondition);
@@ -374,11 +394,11 @@ void runAgentApprovalMatrixTests() {
                       callFor(item.tool, item.arguments), planOutsideContext(), item.action,
                       item.block);
     }
-    expectBlock("审批矩阵：Auto-safe 模组启停缺工作区拒绝",
-                callFor(QStringLiteral("mods.setEnabled"),
-                        {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
-                         {QStringLiteral("enabled"), false}}),
-                autoSafeContext(), BlockKind::AutoSafeDeny);
+    expectAsk("审批矩阵：Auto-safe 下不带工作区的模组启停逐次",
+              callFor(QStringLiteral("mods.setEnabled"),
+                      {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                       {QStringLiteral("enabled"), false}}),
+              autoSafeContext());
     {
         Context context = directContext();
         context.hasActiveTransaction = true;
@@ -528,26 +548,28 @@ void runAgentApprovalMatrixTests() {
         expectBlock("审批矩阵：Auto-safe 无事务拒绝模组修复",
                     callFor(QStringLiteral("mods.installFix"), installFixArgs), context,
                     BlockKind::Precondition);
-        expectAllow("审批矩阵：Auto-safe 普通设置写带前置也自动",
-                    callFor(QStringLiteral("settings.set"), settingsArgs), context);
+        expectAllow("审批矩阵：Auto-safe 带工作区的设置写不受前置影响",
+                    callFor(QStringLiteral("settings.set"), workspaceSettingsArgs), context);
+        expectAsk("审批矩阵：Auto-safe 普通设置写带前置仍逐次",
+                  callFor(QStringLiteral("settings.set"), settingsArgs), context);
         context.hasActiveTransaction = true;
         expectBlock("审批矩阵：Auto-safe 事务内直写设置拒绝",
                     callFor(QStringLiteral("settings.set"), settingsArgs), context,
                     BlockKind::Precondition);
         expectAllow("审批矩阵：Auto-safe 事务内模组修复自动",
                     callFor(QStringLiteral("mods.installFix"), installFixArgs), context);
-        expectBlock("审批矩阵：Auto-safe 异工作区模组修复拒绝",
-                    callFor(QStringLiteral("mods.installFix"),
-                            {{QStringLiteral("projectId"), QStringLiteral("proj-1")},
-                             {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}}),
-                    context, BlockKind::AutoSafeDeny);
+        // 跨工作区的写不再硬拒，回到逐次确认（前置过了之后）。
+        expectAsk("审批矩阵：Auto-safe 异工作区模组修复逐次",
+                  callFor(QStringLiteral("mods.installFix"),
+                          {{QStringLiteral("projectId"), QStringLiteral("proj-1")},
+                           {QStringLiteral("workspaceId"), QStringLiteral("ws-2")}}),
+                  context);
     }
     {
         Context context = autoSafeContext();
         context.autoSafeWorkspaceId.clear();
-        expectBlock("审批矩阵：Auto-safe 缺事务工作区拒绝写",
-                    callFor(QStringLiteral("fs.write"), writeArgs), context,
-                    BlockKind::AutoSafeDeny);
+        expectAsk("审批矩阵：Auto-safe 缺事务工作区时写回到逐次确认",
+                  callFor(QStringLiteral("fs.write"), writeArgs), context);
     }
     expectAsk("审批矩阵：Auto-safe 下写存档仍逐次（Q12）",
               callFor(QStringLiteral("fs.write"),
