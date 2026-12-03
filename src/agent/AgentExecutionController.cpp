@@ -123,17 +123,13 @@ AgentExecutionController::AgentExecutionController() : m_limits(Limits::defaults
                      QStringLiteral("crash.readFull")};
 }
 
-QJsonArray AgentExecutionController::schemas() const { return collectSchemas(false); }
-
-QJsonArray AgentExecutionController::inventorySchemas() const { return collectSchemas(true); }
-
-QJsonArray AgentExecutionController::collectSchemas(bool fullInventory) const {
+QJsonArray AgentExecutionController::schemas() const {
     QJsonArray result;
-    if (m_inner != nullptr) result = fullInventory ? m_inner->inventorySchemas() : m_inner->schemas();
+    if (m_inner != nullptr) result = m_inner->schemas();
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    const auto append = [&result, &skill, fullInventory](const QString &name, const QString &description,
-                                                         const QJsonObject &schema) {
-        if (!fullInventory && !skill.allowedTools.isEmpty() && !skill.allows(name)) return;
+    const auto append = [&result, &skill](const QString &name, const QString &description,
+                                          const QJsonObject &schema) {
+        if (!skill.allowedTools.isEmpty() && !skill.allows(name)) return;
         AgentToolSpec spec;
         spec.name = name;
         spec.description = description;

@@ -52,15 +52,20 @@ int UiServerSettingsChecks() {
             page.setUpgradeChoices(UpgradeField::Build, {QStringLiteral("232")}, true);
             check(page.upgradeVersion() == QStringLiteral("1.21.5") && page.upgradeLoader() == QStringLiteral("0.17.0")
                       && page.upgradeInstaller() == QStringLiteral("1.0.3") && page.upgradeBuild().isEmpty(),
-                  "Typed or selected upgrade choices retain actual versions and an automatic build option");
+                  "Selected upgrade choices retain actual versions and an automatic build option");
             build->setCurrentIndex(1);
             check(page.upgradeBuild() == QStringLiteral("232"), "Selecting a server build retains its number");
-            auto *manual = page.findChild<QCheckBox *>(QStringLiteral("serverUpgradeManual"));
-            check(manual != nullptr, "Server upgrade offers an explicit manual entry switch");
-            if (manual) manual->setChecked(true);
-            game->setEditText(QStringLiteral("1.21.6"));
-            page.setUpgradeChoices(UpgradeField::Game, {QStringLiteral("1.21.5")});
-            check(page.upgradeVersion() == QStringLiteral("1.21.6"), "Refreshed catalog preserves a manual target");
+            auto *snapshots = page.findChild<QCheckBox *>(QStringLiteral("serverUpgradeShowSnapshots"));
+            check(snapshots && !snapshots->isChecked() && !game->isEditable() &&
+                      !loader->isEditable() && !installer->isEditable() && !build->isEditable(),
+                  "Server upgrade starts with snapshots hidden and all version fields selectable");
+            int changes = 0;
+            const auto changed = QObject::connect(&page, &ServerSettingsPage::upgradeVersionEdited,
+                                                  &page, [&changes] { ++changes; });
+            page.setUpgradeGameVersions({QStringLiteral("1.21.6")});
+            check(page.upgradeVersion().isEmpty() && changes == 1,
+                  "A filtered-out server target is cleared and notifies the controller");
+            QObject::disconnect(changed);
             page.setSection(ServerSettingsPage::Section::Overview);
         }
 

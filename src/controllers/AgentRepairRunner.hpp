@@ -52,7 +52,11 @@ private:
         bool committed = false;
         QString problem;
         QStringList changed;
-        QStringList backups;
+        /// 提交写成的那份启动器 Files 备份（`backup.restore` 直接认这个 id）。
+        /// 回滚成功时是空的 —— 那份备份已经删了。
+        QString backupId;
+        /// 重放失败但回滚成功：备份已删（记录里的 `backupPath` 要清掉）。
+        bool backupRemoved = false;
     };
 
     MainWindow *m_owner = nullptr;

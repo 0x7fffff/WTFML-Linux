@@ -56,6 +56,7 @@ public:
         connect(page, &ServerSettingsPage::upgradeVersionEdited, this, [this] {
             const QString version = game();
             if (version != m_previousGame) {
+                m_key.clear();
                 m_upgradePage->setUpgradeChoices(Field::Loader, {}, m_upgradeFlavor == "quilt", false, false);
                 m_upgradePage->setUpgradeChoices(Field::Build, {}, true, false, false);
                 m_previousGame = version;
@@ -63,6 +64,9 @@ public:
             m_editDebounce.start();
         });
         connect(page, &ServerSettingsPage::upgradeSectionOpened, this, [this] { schedule(); });
+        connect(page, &ServerSettingsPage::upgradeSnapshotVisibilityChanged, this, [this] {
+            if (!m_upgradeGameChoices.isEmpty()) pushGameChoices();
+        });
         connect(page, &ServerSettingsPage::upgradeChoicesRetryRequested, this, [this] {
             m_cache.remove(m_upgradeFlavor);
             m_key.clear();
@@ -71,7 +75,12 @@ public:
             schedule();
         });
         connect(versions, &VersionManager::versionsFetched, this, [this](const QStringList &) {
-            if (!m_upgradeFlavor.isEmpty() && !hasBuilds()) pushGameChoices(m_versions->availableVersions());
+            if (!m_gameCatalogRequested) return;
+            if (!hasBuilds()) {
+                const auto candidates = m_versions->availableVersions();
+                if (!candidates.isEmpty()) m_upgradeGameChoices = candidates;
+            }
+            if (!m_upgradeGameChoices.isEmpty()) pushGameChoices();
         });
         connectLoaderVersions();
     }
@@ -82,6 +91,7 @@ public:
         m_previousGame = sourceGame;
         m_key.clear();
         m_gameCatalogRequested = false;
+        m_upgradeGameChoices.clear();
         delete m_request.data();
         delete m_gameRequest.data();
         delete m_buildRequest.data();
@@ -155,8 +165,9 @@ private:
     }
 
     bool hasBuilds() const { return m_upgradeFlavor == "paper" || m_upgradeFlavor == "purpur"; }
-    void pushGameChoices(const QStringList &list) {
-        m_upgradePage->setUpgradeChoices(Field::Game, list);
+    void pushGameChoices() {
+        const auto list = m_versions->upgradeGameVersions(m_upgradeGameChoices, m_upgradePage->showsUpgradeSnapshots());
+        m_upgradePage->setUpgradeGameVersions(list);
         setStatus(Field::Game, list.isEmpty() ? MainWindowUI::loaderVersionUnavailableText() : QString());
     }
 
@@ -179,9 +190,10 @@ private:
         if (m_gameCatalogRequested) return;
         m_gameCatalogRequested = true;
         if (!hasBuilds()) {
-            const auto versions = m_versions->availableVersions();
-            if (!versions.isEmpty()) {
-                pushGameChoices(versions);
+            const auto candidates = m_versions->availableVersions();
+            if (!candidates.isEmpty()) {
+                m_upgradeGameChoices = candidates;
+                pushGameChoices();
             } else {
                 setStatus(Field::Game, MainWindowUI::loaderVersionFetchingText());
                 m_versions->fetchAvailableVersions();
@@ -194,10 +206,14 @@ private:
             [this, token](const QByteArray &body) {
                 m_gameRequest = nullptr;
                 const auto project = QJsonDocument::fromJson(body).object();
-                const QStringList choices = token == "paper" ? ServerInstall::paperVersionsFromJson(project)
-                                                             : ServerInstall::purpurVersionsFromJson(project);
-                pushGameChoices(choices);
-                if (choices.isEmpty()) setStatus(Field::Game, MainWindowUI::loaderVersionFailedText());
+                const auto choices = token == "paper" ? ServerInstall::paperVersionsFromJson(project)
+                                                      : ServerInstall::purpurVersionsFromJson(project);
+                if (choices.isEmpty()) {
+                    setStatus(Field::Game, MainWindowUI::loaderVersionFailedText());
+                } else {
+                    m_upgradeGameChoices = choices;
+                    pushGameChoices();
+                }
             });
     }
 
@@ -274,11 +290,12 @@ private:
         QTimer::singleShot(0, this, [this] { m_scheduled = false; refresh(); });
     }
     void refresh() {
-        const QString token = flavor(), version = game();
+        const QString token = flavor();
         if (m_upgradePage) {
             if (token.isEmpty() || m_upgradePage->section() != ServerSettingsPage::Section::Upgrade) return;
             requestGameChoices();
         }
+        const QString version = game();
         const QString key = token + "/" + version;
         if (key == m_key) return;
         m_key = key;
@@ -322,6 +339,7 @@ private:
     QMap<Field, QString> m_status;
     QTimer m_editDebounce;
     bool m_gameCatalogRequested = false;
+    QStringList m_upgradeGameChoices;
     FabricApiState m_apiState = FabricApiState::Empty;
     QList<ResourceCatalog::VersionEntry> m_apiVersions;
     /// 那一行现在这份列表是哪个游戏版本的（空 = 还没问过）。

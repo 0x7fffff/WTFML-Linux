@@ -40,6 +40,12 @@ struct AgentRepairTransactionRecord {
     QJsonObject baseline; ///< 相对路径 -> SHA-256
     QJsonObject settings; ///< key -> {old, new}
     QJsonObject verification;
+    /// 提交时写成的那份启动器 Files 备份（`cache/backups/files/<id>`）。回滚读它；
+    /// 没有这个字段的旧事务照旧读 `transactions/<id>/backups`。
+    QString backupPath;
+    /// 发起这次修复的智能体会话（写进备份清单，玩家在备份页认得出是哪一次）。
+    QString sessionId;
+    QString sessionTitle;
     /// 本地修复病例库用的症状键与动作标签（P2）：验证时写入，提交/回滚时只改结果。
     QString symptomKey;
     QStringList actions;
@@ -79,6 +85,12 @@ public:
                          QString *problem = nullptr) const;
     bool activeForInstance(const QString &instanceId, AgentRepairTransactionRecord *record = nullptr,
                            QString *problem = nullptr) const;
+
+    /// 启动时清理：已结束（committed / rolled_back / failed）且最后更新超过
+    /// @p olderThanDays 天的事务，删掉它的 `backups/` 子目录。
+    /// 事务记录和 `audit.json` 一律保留；活动事务和未到期的一根手指都不碰。
+    /// @return 删掉的目录。
+    QStringList pruneOldBackupDirs(int olderThanDays = 30) const;
 
     /// 源实例选定范围的基线；`instanceRoot` 是源 `versions/<id>`。
     static QJsonObject captureBaseline(const QString &instanceRoot, const QStringList &scopes,

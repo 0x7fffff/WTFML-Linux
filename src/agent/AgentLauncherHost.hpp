@@ -129,11 +129,14 @@ public:
     virtual bool backups(QList<AgentHostBackupRef> *items, QString *problem) = 0;
     virtual bool planBackup(const QString &instanceId, const QStringList &scopes,
                             AgentHostBackupPlan *plan, QString *problem) = 0;
+    /// @param skipped 读不到、没进备份的文件（相对路径）；以前是静默跳过。
     virtual bool createBackup(const QString &sessionId, const QString &instanceId,
                               const AgentHostBackupPlan &plan, QString *backupId,
-                              QString *problem) = 0;
+                              QString *problem, QStringList *skipped = nullptr) = 0;
+    /// @param skippedSettings 修复备份里「修复后被改过、未还原」的设置键。
     virtual bool restoreBackup(const QString &sessionId, const QString &backupId,
-                               QString *preRestoreBackupId, QString *problem) = 0;
+                               QString *preRestoreBackupId, QString *problem,
+                               QStringList *skippedSettings = nullptr) = 0;
 
     // ---------- 加载器 ----------
     /// 查某个 Minecraft 版本可装哪些加载器版本（只读、走缓存）。

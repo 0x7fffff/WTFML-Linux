@@ -190,10 +190,9 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
         if (sameSteps) {
             AgentApprovalPolicy::Context policyContext;
             policyContext.planReused = true;
-            policyContext.planSubmissionAllowed = !m_workflow->readOnly();
             const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
             if (verdict.action == AgentApprovalPolicy::Action::Block) {
-                // 复用已批准计划被拒 = 当前模式不支持提交计划，不是参数写错。
+                // 复用已批准计划被拒：按审批规则给出的原因原样报回去。
                 return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
                                    QStringLiteral("unsupported_operation"));
             }
@@ -208,12 +207,10 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
             }
         }
     }
-    // 只读技能提交计划要先拒绝：不能让 submitPlan() 先把工作流状态改掉再报错。
-    AgentApprovalPolicy::Context policyContext;
-    policyContext.planSubmissionAllowed = !m_workflow->readOnly();
-    const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, policyContext);
+    // 先过审批再提交：不能让 submitPlan() 先把工作流状态改掉再报错。
+    const AgentApprovalPolicy::Verdict verdict =
+        AgentApprovalPolicy::decide(call, AgentApprovalPolicy::Context{});
     if (verdict.action == AgentApprovalPolicy::Action::Block) {
-        // 只读模式提交不了计划：这个模式里没有这条路。
         return errorResult(Agent::ErrorKind::ToolError, verdict.reason,
                            QStringLiteral("unsupported_operation"));
     }

@@ -100,6 +100,9 @@ QJsonObject AgentRepairTransactionRecord::toJson() const {
         {QStringLiteral("baseline"), baseline},
         {QStringLiteral("settings"), settings},
         {QStringLiteral("verification"), verification},
+        {QStringLiteral("backupPath"), backupPath},
+        {QStringLiteral("sessionId"), sessionId},
+        {QStringLiteral("sessionTitle"), sessionTitle},
         {QStringLiteral("symptomKey"), symptomKey},
         {QStringLiteral("actions"), QJsonArray::fromStringList(actions)},
         {QStringLiteral("problem"), problem},
@@ -120,6 +123,9 @@ AgentRepairTransactionRecord AgentRepairTransactionRecord::fromJson(const QJsonO
     record.baseline = object.value(QStringLiteral("baseline")).toObject();
     record.settings = object.value(QStringLiteral("settings")).toObject();
     record.verification = object.value(QStringLiteral("verification")).toObject();
+    record.backupPath = object.value(QStringLiteral("backupPath")).toString();
+    record.sessionId = object.value(QStringLiteral("sessionId")).toString();
+    record.sessionTitle = object.value(QStringLiteral("sessionTitle")).toString();
     record.symptomKey = object.value(QStringLiteral("symptomKey")).toString();
     for (const QJsonValue &value : object.value(QStringLiteral("actions")).toArray()) {
         if (value.isString()) record.actions.append(value.toString());
@@ -389,4 +395,27 @@ QList<AgentRepairFileChange> AgentRepairTransactionStore::diff(const QString &wo
         changes.append(change);
     }
     return changes;
+}
+
+QStringList AgentRepairTransactionStore::pruneOldBackupDirs(int olderThanDays) const {
+    QStringList removed;
+    const QDir dir(m_root);
+    if (!dir.exists()) return removed;
+    const QDateTime cutoff = QDateTime::currentDateTimeUtc().addDays(-qMax(1, olderThanDays));
+    const QStringList names = dir.entryList(QStringList{QStringLiteral("*.json")}, QDir::Files);
+    for (const QString &name : names) {
+        AgentRepairTransactionRecord record;
+        // 读不动的记录不动手：不知道它是不是还在跑，就别替它做决定。
+        if (!load(name.left(name.size() - 5), &record, nullptr)) continue;
+        const bool ended = record.state == QStringLiteral("committed") ||
+                           record.state == QStringLiteral("rolled_back") ||
+                           record.state == QStringLiteral("failed");
+        if (!ended) continue;
+        const QDateTime at = record.updatedAt.isValid() ? record.updatedAt : record.createdAt;
+        if (!at.isValid() || at > cutoff) continue;
+        const QString backups = m_root + QLatin1Char('/') + record.id + QStringLiteral("/backups");
+        if (!QFileInfo(backups).isDir()) continue;
+        if (QDir(backups).removeRecursively()) removed.append(backups);
+    }
+    return removed;
 }

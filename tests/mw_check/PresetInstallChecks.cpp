@@ -1007,6 +1007,8 @@ int runPresetInstallChecks() {
             captureSurface.show();
             QPointer<QDialog> shown;
             PresetController::Host captureHost;
+            bool sourceRunning = false;
+            captureHost.isRunning = [&](const QString &instanceId) { return sourceRunning && instanceId == vanilla; };
             captureHost.showPage = [&](QDialog *page, const QString &, int, std::function<void(int)> onClosed) {
                 page->setParent(&captureSurface, Qt::Widget);
                 shown = page;
@@ -1145,12 +1147,21 @@ int runPresetInstallChecks() {
             auto *nav = shown ? shown->findChild<QListWidget *>(QStringLiteral("presetEditorNavigation")) : nullptr;
             auto *panel = shown ? shown->findChild<PresetCapturePanel *>() : nullptr;
             auto *capture = panel ? panel->findChild<QPushButton *>(PresetManagePage::captureButtonName()) : nullptr;
-            check(nav && capture && !capture->isVisible(), "new preset extraction starts in the sidebar");
+            check(nav && capture && !capture->isVisible() &&
+                      nav->findItems(QStringLiteral("实例操作"), Qt::MatchExactly).isEmpty() &&
+                      nav->item(nav->count() - 1)->text() == QStringLiteral("从实例提取"),
+                  "new preset extraction is a direct sidebar item");
             if (capture) {
                 const auto originalEditor = shown;
                 const auto requestedName = QStringLiteral("Custom captured preset");
                 if (auto *name = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorName")))
                     name->setText(requestedName);
+                const auto iconPath = scratch.filePath(QStringLiteral("capture-cover.png"));
+                QImage cover(16, 16, QImage::Format_ARGB32);
+                cover.fill(Qt::magenta);
+                check(cover.save(iconPath), "new preset capture has a custom icon fixture");
+                if (auto *icon = shown->findChild<QLineEdit *>(QStringLiteral("presetEditorIcon")))
+                    icon->setText(iconPath);
                 if (nav) nav->setCurrentRow(nav->count() - 1);
                 auto *source = panel->findChild<QComboBox *>(PresetManagePage::captureInstanceComboName());
                 if (source) source->setCurrentIndex(source->findData(vanilla));
@@ -1160,6 +1171,14 @@ int runPresetInstallChecks() {
                 check(capture->isVisible() && capture->isEnabled() && choice.vanillaOptions && !choice.vanillaKeys &&
                           !choice.servers && !choice.mods && !choice.dataPacks,
                       "sidebar shows the shared extraction options");
+                const auto before = static_cast<PresetEditorPage *>(shown.data())->document(false);
+                const auto *blocked = shown->findChild<QLabel *>(QStringLiteral("presetEditorProblem"));
+                sourceRunning = true;
+                capture->click();
+                check(blocked && blocked->text().contains(QStringLiteral("请先停止实例")) &&
+                          static_cast<PresetEditorPage *>(shown.data())->document(false) == before,
+                      "extracting from a running instance preserves the open preset");
+                sourceRunning = false;
                 capture->click();
                 const bool captured = pump([&] {
                     if (!shown || shown != originalEditor) return false;
@@ -1174,10 +1193,19 @@ int runPresetInstallChecks() {
                 QStringList kinds;
                 const auto sections = state.value("sections").toArray();
                 for (const auto &section : sections) kinds.append(section.toObject().value("kind").toString());
-                check(captured, "sidebar extraction preserves the name and captures only the checked content",
+                const QImage savedCover(state.value("icon").toString());
+                check(captured && !savedCover.isNull() && savedCover.pixelColor(0, 0) == QColor(Qt::magenta),
+                      "sidebar extraction preserves the name and icon and captures only the checked content",
                       QStringLiteral("name=%1 sections=%2 visible=%3 enabled=%4 status=%5")
                           .arg(state.value("name").toString(), kinds.join(QLatin1Char(',')))
                           .arg(capture->isVisible()).arg(capture->isEnabled()).arg(problem ? problem->text() : QString()));
+                auto *editorPage = static_cast<PresetEditorPage *>(shown.data());
+                if (editorPage && nav) {
+                    editorPage->removeCapturePage();
+                    check(nav->count() == PresetEditorPage::sectionTitles().size() &&
+                              nav->item(nav->count() - 1)->text() == PresetEditorPage::sectionTitles().last(),
+                          "removing extraction preserves all standard sidebar items");
+                }
             }
             if (shown) shown->accept();
         }

@@ -1,6 +1,8 @@
 # Skill Prompts
 
-`AgentPromptLibrary` loads these files from the Qt resource path `:/agent/prompts/<id>.md`. Composition order is fixed as `common.md` + skill file + (`repair_protocol.md` for `crash-rescue` / `mods`), joined with blank lines.
+`AgentPromptLibrary` loads these files from the Qt resource path `:/agent/prompts/<id>.md`. Composition order is fixed as `common.md` + skill file + (`repair_protocol.md` for `general` / `crash-rescue`), joined with blank lines.
+
+Three skills use a skill file: `general` (the main entry, `general.md`), `crash-rescue` (`crash_rescue.md`) and `play` (`play.md`, HUD only, no repair protocol). `general` and `crash-rescue` send the same tool set; only this prompt section changes when a crash is detected.
 
 `compaction.md` is not a skill: it is the system prompt for the summary-compaction request (`AgentContextCompactor`). It is listed in `tools/check-agent-release.ps1` and `AgentSkillsTests`.
 

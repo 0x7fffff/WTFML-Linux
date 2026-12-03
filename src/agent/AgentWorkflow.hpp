@@ -49,7 +49,9 @@ public:
     QString stageName() const;
     /// 只供界面显示的阶段名；`stageName()` 是给模型和记录用的内部名。
     QString stageLabel() const;
-    bool active() const { return m_skill.id != QStringLiteral("general"); }
+    /// 工作流是否在工作：除启动游戏（只由 HUD 发起、工具恰好是 `play.*`）之外都算，
+    /// 主入口 `general` 里也能提交计划、走完成闸。
+    bool active() const { return m_skill.id != QStringLiteral("play"); }
     bool readOnly() const { return m_skill.readOnly; }
     bool requiresPlan() const { return m_skill.requiresPlan; }
 

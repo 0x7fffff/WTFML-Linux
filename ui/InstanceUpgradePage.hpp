@@ -21,6 +21,7 @@
 
 #include "operations/UpgradePageState.hpp"
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -34,6 +35,7 @@ public:
 
     /// 选项来源由调用方给（页面不自己去查版本列表）。只填下拉框，不改状态。
     void setVersionOptions(const QStringList &gameVersions, const QString &placeholder = {});
+    bool showsSnapshots() const;
     void setLoaderOptions(const QList<QPair<QString, QString>> &loaders, // (key, 展示名)
                           const QStringList &loaderVersions);
 
@@ -91,6 +93,7 @@ public:
     static QString previewButtonName();
 
 signals:
+    void snapshotVisibilityChanged();
     void targetVersionChanged(const QString &gameVersion);
     void targetLoaderChanged(const QString &loaderKey, const QString &loaderVersion);
     void instanceNameEdited(const QString &name);
@@ -111,6 +114,7 @@ private:
     QLabel *m_sourceName = nullptr;
     QLabel *m_sourceFacts = nullptr;
     QComboBox *m_targetVersion = nullptr;
+    QCheckBox *m_showSnapshots = nullptr;
     QComboBox *m_targetLoader = nullptr;
     QWidget *m_loaderVersionRow = nullptr;
     QComboBox *m_targetLoaderVersion = nullptr;

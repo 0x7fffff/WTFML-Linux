@@ -163,8 +163,7 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
         if (problem != nullptr) *problem = message;
         return false;
     };
-    if (!active()) return fail(QCoreApplication::translate("AgentWorkflow", "自由对话模式无需提交计划。"));
-    if (!requiresPlan()) return fail(QCoreApplication::translate("AgentWorkflow", "当前模式无需提交计划，可直接调用工具。"));
+    // 计划不再是写操作的前提：任何不是 `play` 的模式都可以提交，批准一次覆盖计划内多步。
     if (goal.trimmed().isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "计划缺少目标（goal）。"));
     if (goal.size() > kMaxGoalLength) return fail(QCoreApplication::translate("AgentWorkflow", "计划目标过长（上限 500 字）。"));
     if (steps.isEmpty()) return fail(QCoreApplication::translate("AgentWorkflow", "计划未包含任何步骤。"));
@@ -389,8 +388,9 @@ bool AgentWorkflow::canFinish(QString *problem) const {
     // 受阻是一条独立的终止路：已经上报“缺能力/权限/信息”，完成闸就不该再要求
     // 已批准的计划、全执行、已验证 —— 那些要求只会逼模型反复重提计划。
     if (m_stage == AgentWorkflowStage::Blocked) return true;
-    if (!active()) return true;  // 自由对话没有完成闸
-    if (m_skill.requiresPlan) {
+    if (!active()) return true;  // 启动游戏没有完成闸
+    // 计划是可选的，但一旦提交并批准了，完成闸就按计划验收：不能半途报完成。
+    if (m_skill.requiresPlan || m_planApproved) {
         if (!m_planApproved) {
             return fail(QCoreApplication::translate(
                 "AgentWorkflow",

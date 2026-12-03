@@ -296,6 +296,7 @@ cmake --build build/verification-mingw13 --target wtfml_agent_rescue_eval
 - `--prompt-override <文件>` 用文件内容替换崩溃急救技能的系统提示词，用于在同一底座上换用旧提示词做对照。v10 原文是 [prompt_v10_crash_rescue.md](../../tests/acceptance/agent_rescue/prompt_v10_crash_rescue.md)。它是评测程序的测试资源，不进启动器。
 - `--keep-session-logs`（只用于测试排查）：记录每例的工具调用、结果、审批与回合状态到会话日志，并在临时目录删除前复制到本次报告目录的 `sessions/<用例 id>.jsonl`（只留在 `build/` 下，不进仓库；主报告脱敏规则不变）。
 - `--self-check` 不联网、不读密钥：校验 21 份用例的字段与期望终态、评分规则、`servedModels` 汇总和提示词覆盖文件。
+- `--full-inventory` 按产品的工具清单下发：清单取崩溃急救技能的全量工具（`AgentSkillRegistry::find("crash-rescue").allowedTools`，即 `mainTools()`），不给就是那 25 个离线工具。清单里超出这 25 个的名字，模型能看到定义，调用一律回 `unsupported_operation`「评测环境不提供此工具。」，不执行、不出确认卡——四家引擎本来能跑的那几个（`loader.install`、`backup.create` 等）也一样回绝，评测只测下发行为。报告按实际写 `toolInventory`（`full` 或 `fixture`），每例记 `outOfSetCalls` 与 `outOfSetTools`（按工具名的次数），汇总给合计与按工具的表。
 - R16 固定场景使用 `--case duplicate-mod.log --turns 10 --timeout 600`，用同一模型分别运行默认工具列表与 `--full-inventory`。按已知提示 token 加权计算命中率并报告计数覆盖，`purpose=compaction` 单独统计。
 - 运行器输出 `build/agent-eval/<id>/results.json` 和 `summary.md`。诊断优先按最后一个已完成回合里最后一次 `workflow.finish` 或 `workflow.reportBlocked` 调用参数中的 `rootCause` 计分，未提供时回退解析最终答复文本里的 JSON（兼容 v10 基线）；单独记录回合未完成、答复为空、JSON 无效和根因字段缺失。汇总同时显示标签正确数和可评分覆盖。
 - 修复分按用例的 `expectedOutcome` 判定：`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`blocked` 用例要求盘上与设置都没变、没有测试启动、且调用过 `workflow.reportBlocked`（`blockedCalled` 单列）。回合未完成的用例修复分一律不通过，受阻用例的测试启动在夹具处直接返回不通过。每行单独给出未通过的原因（`repairReasons`）与多余改动数。用例字段见 [crash_cases/README.md](../../tests/meta/agent/crash_cases/README.md)。

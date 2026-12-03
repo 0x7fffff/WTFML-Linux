@@ -86,9 +86,8 @@ foreach ($file in (Get-ProductFiles @('src', 'ui'))) {
 # --- 3. 技能提示词：外置、可加载、无正文回流 ---------------------------------
 $promptDir = Join-Path $repo 'assets/agent/prompts'
 $promptQrc = Join-Path $repo 'assets/agent/agent.qrc'
-$requiredPrompts = @('common.md', 'general.md', 'inspection.md', 'crash_rescue.md',
-                     'upgrade.md', 'mods.md', 'repair_protocol.md', 'compaction.md',
-                     'README.md')
+$requiredPrompts = @('common.md', 'general.md', 'crash_rescue.md', 'play.md',
+                     'repair_protocol.md', 'compaction.md', 'README.md')
 if (-not (Test-Path -LiteralPath $promptDir)) {
     $violations.Add('找不到 assets/agent/prompts（技能提示词必须外置）')
 } else {

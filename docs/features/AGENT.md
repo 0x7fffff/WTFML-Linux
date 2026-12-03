@@ -17,7 +17,7 @@
 | D1 | 导航顺序 主页/管理/下载/设置/智能体，启动默认主页 |
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；技能编译进程序，不从远程下载 |
-| D4 | 用户看到的是"模式"（技能），Stage 1 只有自由对话；`play`（启动游戏）只由 HUD 发起，不进模式胶囊 |
+| D4 | 内部模式只有三个：主入口 `general`、检测到崩溃时自动进入的 `crash-rescue`（工具与 general 完全相同，只换提示词）、只由 HUD 发起的 `play`。界面上不再有模式胶囊 |
 | D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。已批准计划里的当前这一步由计划批准覆盖（工具名与整份参数都对得上才算），计划外照旧逐次确认；`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、外部 MCP、平台查询、`command.diagnose`、`play.install` 计划内也逐次确认。例外两条：D12（修复事务）与 D13（启动游戏） |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
@@ -188,7 +188,7 @@ agent/
 
 压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。
 
-工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加，与是否下发全量无关；工具移除或定义变更时，按当前注册表更新。默认只下发当前模式的工具；评测设置 `WTFML_AGENT_FULL_TOOL_INVENTORY=1` 后下发完整工具定义，工具实际权限继续由当前模式和执行闸判定，完整列表的启用范围由 #208 的评测确定。
+工具定义按内置工具、MCP 工具以及各组的名称排列。同一会话、配置、端点及模型内，已有工具维持相对位置，新增工具追加；工具移除或定义变更时，按当前注册表更新。主入口下发的就是除 `play.*` 外的全部内置工具加 MCP 工具，没有单独的全量下发开关。
 
 ## 8. 运行时
 
@@ -367,8 +367,8 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | --- | --- |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
 | `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖 |
-| `backup.create` | 范围 config/mods/options/servers；单文件 ≤8 MB、总量 ≤32 MB、≤400 文件；写进 `cache/backups/files` |
-| `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙时拒绝；恢复前先做备份，失败回滚；路径越界/绝对路径/链接拒绝 |
+| `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
+| `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 只接受 `projectId`/`versionId`/`expectedSha1`；先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝 |
 | `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
 | `mods.listVersions` | 每次（平台查询） | 列出项目在当前 Minecraft/加载器下的可用版本：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
@@ -418,7 +418,12 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 - 范围：`mods`、`config`、`defaultconfigs`、`options`、`settings`；不提交世界/存档。
 - 事务内写工具（`fs.write`、`mods.setEnabled`、`settings.set`）带 `workspaceId` 只改工作区；不带 `workspaceId` 的直接写和 `backup.restore` 在事务活动期间拒绝。
 - `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致、记录缺 `old` 或 `new`、写入失败都拒绝提交，并把这次已经应用的设置写回旧值。
-- 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。提交失败按已应用文件备份回滚，回滚失败保留现场。
+- 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。
+- 提交先把「会被覆盖或删除的原文件」写成一份启动器 Files 备份（`cache/backups/files/<id>`，`trigger=repair.commit`），这次新增的文件和改过的启动设置一起记进清单；备份发布成功之前不碰原实例。没有文件差异也没有设置改动的提交按成功的空操作处理，不写备份，`backupIds` 为空。要备份的原文件超过 512 MB、或备份卷空间不够时整次不提交，原实例一个字节不动。
+- 这份备份在实例设置「备份与操作」页的「从快照恢复…」里每次修复一行（「智能体修复前备份：…」）。还原会放回原文件、删掉修复新增的文件、把设置改回旧值（修复后被玩家改过的那几项列进跳过），还原前先给当前文件做安全备份。`repair.finish` 结果里的 `backupIds` 就是这份备份的 id，`backup.restore` 直接可用。
+- 重放中途失败用这份备份回滚：回滚成功就删掉它；回滚失败保留，错误里给出 `backupId` 和还原位置。
+- 实例有活动修复事务时，备份页和 `backup.restore` 都拒绝还原（「智能体正在修复此实例，请等修复结束后再还原。」）。
+- 启动器启动时后台清掉 30 天前已结束事务的 `transactions/<id>/backups/`；事务记录和 `audit.json` 保留。
 - `workflow.finish` 检测到未收尾事务时拒绝报完成；`repair.verify` 可作为计划的验证步，`repair.finish` 可在失败后回滚。
 - 病例库（默认关闭，设置页「记住修复病例」）：`repair.verify` 把「症状键、范围/设置/改动类别标签、验证结果」写进 `agent/repair-cases/`，`repair.finish` 只把结果改成 `committed` / `rolled_back`。同签名同动作合并成一条（尝试 +1、成功 +1 看验证），本地按拉普拉斯平滑成功率 + 最近使用排序；相对路径明细只存本地，发给模型的 `priorCases` 只有动作类别与结果。
 
@@ -608,14 +613,11 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 ### 11.1 技能（编译进程序）
 
-| 技能 | 模式 | 只读 | 要求计划 | 必须碰过 |
+| 技能 | 什么时候进入 | 只读 | 要求计划 | 必须碰过 |
 | --- | --- | --- | --- | --- |
-| `general` | 自由对话 | 否 | 否 | — |
-| `inspection` | 实例诊断 | 是 | 否 | `diagnostics.startup` |
-| `crash-rescue` | 崩溃急救 | 否 | 是 | `diagnostics.crash` 或 `diagnostics.crashSnapshot` |
-| `upgrade` | 版本升级 / 移植 | 否 | 是 | `upgrade.inspect` |
-| `mods` | 模组维护 | 否 | 是 | `mods.list` |
-| `play` | 启动游戏 | 否 | 否 | — |
+| `general` | 默认（主入口） | 否 | 否 | — |
+| `crash-rescue` | 检测到崩溃时自动进入 | 否 | 否 | `diagnostics.crash` 或 `diagnostics.crashSnapshot` |
+| `play` | 只由 HUD 发起 | 否 | 否 | — |
 
 每个模式都有一份**显式工具白名单**（S5.6），白名单在每个模式下都生效；技能只能缩小工具集合，改不了审批/外发策略。末尾带 `*` 的条目按前缀放行，只有 `mcp__*` 用到。
 
@@ -623,27 +625,25 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 
 | 模式 | 白名单大致范围 | 不含 |
 | --- | --- | --- |
-| 自由对话 | 文件工具、只读诊断、设置/模组启停/备份、联网与诊断命令、`mcp__*` | 事务（`repair.*`）、`instance.testLaunch`、`mods.installFix`、`mods.bisect`、`instance.repairCore`、`workflow.*` |
-| 实例诊断 | 只读诊断 + 分析/校验 | 一切写工具、启动测试、事务 |
-| 崩溃急救 / 模组维护 | 只读诊断 + 分析与校验 + 写工具 + 事务/启动测试/修复/二分 + `workflow.*` | — |
-| 版本升级 / 移植 | 只读诊断 + `backup.create` + 升级入口 | 设置写、事务、启动测试 |
-| 启动游戏 | `play.*`（7 个） | 其它一切 |
+| 主入口（`general`） | `AgentToolRegistry` 里登记的全部内置工具 + `mcp__*` | `play.*` |
+| 崩溃急救（`crash-rescue`） | 与主入口完全相同 | `play.*` |
+| 启动游戏（`play`） | `play.*`（7 个） | 其它一切 |
 
-模式记在会话 `skill` 字段；换模式作废旧计划、证据保留。联网与诊断命令只在自由对话可用；修复工具只在崩溃急救/模组维护里放行。Auto-safe（D12）除启动游戏之外都能开，不是第六个模式；换模式/换会话/换实例即关，事务结束不关。`play` 只由 HUD 发起，不进模式胶囊，也不锁定实例（§9.4.9）。
+主入口的工具清单从注册表现取，不手写：新登记一个内置工具就自动进白名单，漏登记不会发生。
+
+模式记在会话 `skill` 字段；旧会话里存的 `inspection`、`upgrade`、`mods` 读回时落到 `general`（`usableSkill()`）。计划是可选的：任何不是 `play` 的模式都能 `workflow.submitPlan`，批准一次覆盖计划内的步骤（含最后的 `repair.finish commit`）；提交计划后完成闸按计划验收。Auto-safe（D12）除启动游戏之外都能开，换模式/换会话/换实例即关，事务结束不关。`play` 只由 HUD 发起，也不锁定实例（§9.4.9）。
 
 ### 11.2 工作流
 
-- **实例诊断**：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项；不写盘。
+- **主入口（`general`）**：体检、升级评估、模组维护都在这里做，不再需要先切模式。体检：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项。升级评估：`upgrade.inspect` 只读检查 + 解释风险，执行一律打开现有升级向导。模组维护：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚；核心文件损坏走 `instance.repairCore`，说不清是哪几个模组时用 `mods.bisect` 在工作区二分。
 - **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、计划内的步骤一次批准覆盖、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。开了 Auto-safe 时隔离副本里的写步骤与测试启动不再逐个确认，提交仍确认一次，验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
 - **崩溃卡片转发**：游戏异常退出那张卡片上的「使用智能体询问」另起一条会话、切到崩溃急救、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定），发出去的第一句要求先取证据再修、做完再汇报；发完弹一次问话要不要打开 Auto-safe，默认落在「逐步确认」。任务中心里那一项详情页底条的「询问智能体」是同一个入口的第二个落点（`CrashReportController::agentHandoff()` 供同一份摘要与实例 id），点了先收页再排到下一轮转发。
-- **版本升级 / 移植**：`upgrade.inspect` 只读检查 + 解释风险；执行一律打开现有升级向导。
-- **模组维护**：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚。核心文件损坏走 `instance.repairCore`；说不清是哪几个模组时用 `mods.bisect` 在工作区二分（嫌疑来自 `diagnostics.crashSnapshot`）。
 
 ### 11.2.1 修复协议（模型侧契约，写在 `repair_protocol.md`）
 
 字段名与顺序是契约，不靠模型猜：`workflow.submitPlan({goal≤500, steps[{tool, arguments, reason, verify?, rollback?}]})`；`arguments` 不叫 `args`；`tool` 用点号规范名；写类计划里 `repair.begin` 必须是第一步执行步；至少一个修复步 + 一个只读验证步（或 `verify: true`）；步数不限。
 
-校验失败只给一次自动纠错；再失败就要求改走 `workflow.finish`。事务规则（唯一活动事务、`workspaceId`、提交前核对哈希、失败回滚）、Auto-safe 的放行范围与越界回到逐次确认、追加预算、阻塞上报、续跑与硬错误封口都写在同一份文件里，`mods` 模式复用。
+校验失败只给一次自动纠错；再失败就要求改走 `workflow.finish`。事务规则（唯一活动事务、`workspaceId`、提交前核对哈希、失败回滚）、Auto-safe 的放行范围与越界回到逐次确认、追加预算、阻塞上报、续跑与硬错误封口都写在同一份文件里，`general` 与 `crash-rescue` 都拼这一段。
 
 报告维度分开写：根因、实际改动、验证里程碑、仍然禁用/未升级/未恢复的部分、回退方式、未验证场景。
 
@@ -662,7 +662,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 
 提示词分三层（S5.6 Prompt V2）：技能提示词（角色、阶段、工具使用顺序、审批/验证/回滚要求）在 `assets/agent/prompts/`；诊断知识（崩溃签名、规则 id、置信度、建议验证）在 `assets/agent/knowledge/*.json`；工具在 `src/agent/`。提示词不背崩溃类型表，只引用当期白名单里存在的工具。
 
-`AgentPromptLibrary` 从 Qt 资源 `:/agent/prompts/` 加载；`AgentSkill.cpp` 只留技能 id、显示名、工具白名单、只读/计划标记和提示词 id。组合顺序为 `common.md` + 技能文件 +（崩溃急救/模组维护）`repair_protocol.md`，用空行连接。每个技能带 `promptId`、`promptHash`、`promptVersion`；资源缺失、为空、不是 UTF-8 或超过预算时技能不可用，发送前报错，不回退成空提示。这些校验发生在编译进程序的资源上，只有开发和测试会看到，所以 `AgentKnowledgeRules`、`AgentPromptLibrary` 的报错原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给一句兜底文案（「当前模式的提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
+`AgentPromptLibrary` 从 Qt 资源 `:/agent/prompts/` 加载；`AgentSkill.cpp` 只留技能 id、显示名、工具白名单、只读/计划标记和提示词 id。组合顺序为 `common.md` + 技能文件 +（`general` / `crash-rescue`）`repair_protocol.md`，用空行连接。每个技能带 `promptId`、`promptHash`、`promptVersion`；资源缺失、为空、不是 UTF-8 或超过预算时技能不可用，发送前报错，不回退成空提示。这些校验发生在编译进程序的资源上，只有开发和测试会看到，所以 `AgentKnowledgeRules`、`AgentPromptLibrary` 的报错原文不翻译（行尾 `// i18n-ignore`）；界面上由控制器给一句兜底文案（「当前模式的提示词不可用，请重启启动器后再试。」），细节写进启动器日志。
 
 | 预算 | 上限 |
 | --- | --- |
@@ -707,7 +707,7 @@ Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆�
 | 模组修复 / 核心修复 | 单文件 100 MB、单事务 500 MB、≤10 个文件；核心修复 10 min |
 | 依赖感知二分 | 默认 8 次、最多 20 次启动；默认 45 min；每次启动 10–600 s；连续 3 次启动失败就停 |
 | Auto-safe | 不设时效与启动次数；一次只有一个授权；不随会话记忆；事务结束不关 |
-| 修复事务 | 范围 5 类；基线文件 ≤20000 个、总大小 ≤512 MB；单实例同时 1 个活动事务；提交备份在 `agent/transactions/<id>/backups/` |
+| 修复事务 | 范围 5 类；基线文件 ≤20000 个、总大小 ≤512 MB；单实例同时 1 个活动事务；提交备份在 `cache/backups/files/<id>`（`trigger=repair.commit`） |
 | 目录列表 / `fs.read` / `fs.write` | 2000 项 / 256 KB（最大 1 MB）/ 1 MB |
 | artifact 单会话配额 | 64 MB（按会话目录密文总字节；0 表示不限，只在测试里用） |
 | 修复病例库 | ≤200 条、每条 ≤12 个动作标签与 ≤12 条路径明细；症状键 ≤160 字符；默认关闭 |

@@ -119,7 +119,6 @@ struct Context {
     bool checkPreconditions = true;
     bool operationNoop = false;
     bool planReused = false;
-    bool planSubmissionAllowed = true;
 };
 
 struct Verdict {

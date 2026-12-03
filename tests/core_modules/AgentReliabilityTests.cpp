@@ -325,8 +325,10 @@ void runAgentReliabilityTests() {
             stepFor(QStringLiteral("loader.verify"), QJsonObject(), QStringLiteral("验证"), true)};
         check(workflow.submitPlan(QStringLiteral("升级加载器"), plan, &problem),
               "R3：先有一份未批准的计划", problem);
-        check(!workflow.canFinish(&problem), "R3：计划未批准时不能提交报告");
-        check(problem.contains(QStringLiteral("审批")), "R3：说清是没审批", problem);
+        // 计划不再是写操作前提：没批准的计划不拦完成闸，拦的是必碰工具（要先看现场）。
+        check(!workflow.canFinish(&problem) &&
+                  problem.contains(QStringLiteral("diagnostics.crash")),
+              "R3：没取到现场时不能提交报告", problem);
 
         workflow.markBlocked(QStringLiteral("本模式没有 loader.install 权限"));
         check(workflow.blocked() &&
@@ -347,9 +349,17 @@ void runAgentReliabilityTests() {
                       QStringLiteral("needs_user"),
               "R3：受阻报告的结论是 needs_user，不是“已修复”");
 
+        // 主入口也走完成闸：没有证据不能报完成，补上证据之后可以。
         AgentWorkflow clean;
         clean.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
-        check(clean.canFinish(&problem), "R3：只读模式没有完成闸");
+        check(!clean.canFinish(&problem) && problem.contains(QStringLiteral("证据")),
+              "R3：主入口没有证据也不能报完成", problem);
+        AgentToolResult evidence;
+        evidence.status = AgentToolResult::Status::Ok;
+        evidence.summary = QStringLiteral("ok");
+        evidence.data = QJsonObject{{QStringLiteral("evidenceIds"), QJsonArray{QStringLiteral("E1")}}};
+        clean.recordResult(callFor(QStringLiteral("diagnostics.startup")), evidence);
+        check(clean.canFinish(&problem), "R3：主入口有证据后可以报完成", problem);
         AgentWorkflowEngine cleanEngine(&clean);
         QJsonObject normalArgs;
         normalArgs.insert(QStringLiteral("report"), QStringLiteral("看完了"));

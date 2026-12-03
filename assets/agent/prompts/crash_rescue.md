@@ -21,11 +21,11 @@ Cite an evidence id for every conclusion and name its source tool/line. Reuse va
 Build **one** complete plan and validate locally before submitting:
 
 - `workflow.submitPlan` takes `goal` (up to 500 characters) and `steps` (a JSON array of step objects, never a quoted string). Each step needs `tool`, `arguments`, `reason`; add `verify: true` for the verification step and `rollback` to say how it is undone. Use canonical internal names (`mods.setEnabled`, not `mods_set_enabled`) and `arguments`, not `args`.
-- Reference earlier 0-based step outputs via `{"$from": "step:<N>.result.data.<field>"}` (e.g. `step:0.result.data.workspaceId` for writes, `step:0.result.data.transactionId` for `repair.verify`).
-- Include at least one repair step and one read-only verification step; put `repair.begin` first in the plan for writes (never outside it). Keep `symptomKey` to ASCII alphanumerics + `_.:+|-` (no spaces), or omit it.
+- Reference earlier 0-based step outputs via `{"$from": "step:<N>.result.data.<field>"}` (e.g. `step:0.result.data.workspaceId` for writes, `step:0.result.data.transactionId` for `repair.verify` and `repair.finish`).
+- Put `repair.begin` first, at least one repair step, one read-only verification step, and `repair.finish` (`commit`) last so one approval covers the plan. Keep `symptomKey` to ASCII alphanumerics + `_.:+|-` (no spaces), or omit it.
 - Only call tools in the active tool list. When a needed tool/source is missing or no actionable defect exists (e.g. user-triggered F3+C debug crash with `no_action_needed`), call `workflow.reportBlocked` immediately; never open an empty transaction or run `repair.verify` without a concrete repair.
 
-After approval: `repair.begin`, pass `workspaceId` to every write, check `repair.diff`, verify with `repair.verify`, then `repair.finish` (`commit`). Commit only on passing verification; on failure or uncertainty, roll back once (`repair.finish` `rollback`), do not retry `repair.verify` or call `commit`, and report blocked if no viable fix remains.
+After approval, resend planned arguments verbatim: `repair.begin`, pass `workspaceId` to every write, check `repair.diff`, verify with `repair.verify`, then `repair.finish` (`commit`). Commit only on passing verification; on failure or uncertainty, roll back once (`repair.finish` `rollback`), do not retry `repair.verify` or call `commit`, and report blocked if no viable fix remains.
 
 If validation fails, fix the field and submit once more. Never open a second transaction for the same attempt.
 

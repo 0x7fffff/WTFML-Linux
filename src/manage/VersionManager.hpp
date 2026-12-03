@@ -72,6 +72,8 @@ public:
     /// @param reportWarnings 要不要收"有 jar 但认不出客户端"的告警（见 `installedVersions()`）。
     void requestInstalledVersions(bool reportWarnings = true);
     QStringList availableVersions() const;
+    /// 按清单分类筛选升级目标，保留调用方（如 Paper）的候选顺序。
+    QStringList upgradeGameVersions(QStringList candidates, bool showSnapshots) const;
 
     /// 四个分类里的一个，连同它底下的版本。
     struct VersionChannel {

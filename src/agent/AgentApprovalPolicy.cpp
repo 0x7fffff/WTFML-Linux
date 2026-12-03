@@ -344,9 +344,6 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     }
 
     // 7. 其余工具前置条件与现行特例。
-    if (name == QStringLiteral("workflow.submitPlan") && !context.planSubmissionAllowed) {
-        return block(BlockKind::Precondition, QCoreApplication::translate("AgentWorkflow", "当前模式仅限只读，不能提交修复计划。"));
-    }
     if (name == QStringLiteral("repair.verify")) return allow();
     if (name == QStringLiteral("repair.finish")) {
         return argumentText(call, "action") == QStringLiteral("rollback") ? allow() : ask();

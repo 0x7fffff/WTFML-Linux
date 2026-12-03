@@ -54,8 +54,9 @@ inline AgentView::Message viewMessage(const Agent::Message &message) {
     return view;
 }
 
-/// 会话里记着的模式若不存在或提示词资源不可用（打包漏文件/编码坏），退回自由对话；
-/// 自由对话自己也坏时返回同一个坏技能，由 onSend 拦住并报错。
+/// 会话里记着的技能 id 认不出来时退回主入口 `general`：删掉的 `inspection` / `upgrade` /
+/// `mods` 旧会话因此读回成 general，未知 id 也一样。提示词资源不可用（打包漏文件/编码坏）
+/// 也走这条；general 自己也坏时返回同一个坏技能，由 onSend 拦住并报错。
 inline AgentSkill usableSkill(const QString &id) {
     AgentSkill skill = AgentSkillRegistry::find(id);
     if (skill.id.isEmpty() || !skill.promptAvailable()) {

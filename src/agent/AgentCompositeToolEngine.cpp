@@ -143,10 +143,10 @@ bool AgentCompositeToolEngine::allowsResultReuse(const Agent::ToolCall &call) co
            !m_workflow->stepAllows(AgentToolRegistry::internalName(call.name));
 }
 
-QJsonArray AgentCompositeToolEngine::inventorySchemas() const {
+QJsonArray AgentCompositeToolEngine::engineSchemas() const {
     QJsonArray result;
     for (const AgentToolEngine *engine : m_engines) {
-        for (const QJsonValue &value : engine->inventorySchemas()) result.append(value);
+        for (const QJsonValue &value : engine->schemas()) result.append(value);
     }
     return result;
 }
@@ -154,7 +154,7 @@ QJsonArray AgentCompositeToolEngine::inventorySchemas() const {
 QJsonArray AgentCompositeToolEngine::schemas() const {
     QJsonArray result;
     const AgentSkill skill = m_workflow != nullptr ? m_workflow->skill() : AgentSkill{};
-    for (const QJsonValue &value : inventorySchemas()) {
+    for (const QJsonValue &value : engineSchemas()) {
         const QString wire = value.toObject().value(QStringLiteral("function")).toObject()
                                  .value(QStringLiteral("name")).toString();
         if (skill.allows(AgentToolRegistry::internalName(wire))) result.append(value);

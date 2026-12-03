@@ -1,6 +1,6 @@
 /**
  * @file AgentSkill.hpp
- * @brief 内置技能（模式）注册表：自由对话 + Stage 2 的四条维护工作流 + 只由 HUD 发起的启动游戏。
+ * @brief 内置技能（内部模式）注册表：主入口 `general`、崩溃急救 `crash-rescue`、只由 HUD 发起的 `play`。
  *
  * 技能编译进程序、版本随程序走，不从远程下载。技能**只能缩小**工具集合，改不了审批策略
  * 和外发策略（docs/features/AGENT.md §11.1）。工作流状态机在 `AgentWorkflow`，这里只放
@@ -36,6 +36,7 @@ struct AgentSkill {
     /// 一份计划最多几步。**0 = 不限制**（修复类模式默认这样：模组多的整合包要逐个改）。
     int maxSteps = 0;
     /// 必须先 `workflow.submitPlan` 并通过计划审批，才能调写类工具。
+    /// 三个内置技能都是 false：计划改成「一次批准覆盖多步」的手段，不再是写操作的前提。
     bool requiresPlan = false;
     QString completionCriteria;
     int version = 1;
@@ -58,10 +59,8 @@ struct AgentSkill {
 
 class AgentSkillRegistry {
 public:
-    /// 编译进程序的技能：`general` + 体检 / 崩溃急救 / 版本升级 / 模组维护 + 启动游戏。
+    /// 编译进程序的技能：主入口 `general`、崩溃急救 `crash-rescue`、只由 HUD 发起的 `play`。
     static QList<AgentSkill> builtins();
     static bool contains(const QString &id);
     static AgentSkill find(const QString &id);
-    /// 界面上按这个顺序摆模式卡片（`general` 在最前）。`play` 不进这张表（方案 P4）。
-    static QStringList orderedIds();
 };
