@@ -15449,6 +15449,10 @@ File changes:
     <context>
         <name>InstanceUpgradePage</name>
         <message>
+            <source>显示快照版</source>
+            <translation>Show snapshots</translation>
+        </message>
+        <message>
             <source>完整复制世界目录</source>
             <translation>Copy full world folders</translation>
         </message>
@@ -32733,8 +32737,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>Automatically select</translation>
         </message>
         <message>
-            <source>手动输入版本号</source>
-            <translation>Enter version numbers manually</translation>
+            <source>显示快照版</source>
+            <translation>Show snapshots</translation>
         </message>
         <message>
             <source>刷新版本列表</source>

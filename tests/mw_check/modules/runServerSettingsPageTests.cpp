@@ -509,6 +509,7 @@ void runServerSettingsPageTests() {
         auto *versions = w.findChild<VersionManager *>();
         QFile manifest(QDir(serverDir).filePath(QStringLiteral("upgrade-test-manifest.json")));
         const QByteArray manifestData = R"({"versions":[
+          {"id":"preview-fixture","type":"snapshot","url":"https://example.invalid/upgrade-preview.json"},
           {"id":"1.21.5-test","type":"release","url":"https://example.invalid/upgrade-new.json"},
           {"id":"1.20.1","type":"release","url":"https://example.invalid/upgrade-current.json"}
         ]})";
@@ -525,10 +526,26 @@ void runServerSettingsPageTests() {
             auto *game = page->findChild<QComboBox *>(QStringLiteral("serverUpgradeGame"));
             check(game && pumpUntil([game] { return game->findText(QStringLiteral("1.21.5-test")) >= 0; }, 4000)
                        && page->upgradeVersion() == QStringLiteral("1.20.1") && !game->isEditable(),
-                  "Entering the server upgrade page populates a dropdown with the current version selected");
+                  "Entering the server upgrade page populates a dropdown with the current version selected",
+                  QStringLiteral("target=%1 choices=%2").arg(page->upgradeVersion()).arg(game ? game->count() : 0));
             if (game) game->setCurrentIndex(game->findText(QStringLiteral("1.21.5-test")));
             check(page->upgradeVersion() == QStringLiteral("1.21.5-test"),
                   "Selecting the game version updates the actual upgrade target without typing");
+            auto *snapshots = page->findChild<QAbstractButton *>(QStringLiteral("serverUpgradeShowSnapshots"));
+            if (game && snapshots) {
+                const auto preview = QStringLiteral("preview-fixture");
+                check(!snapshots->isChecked() && game->findText(preview) == -1,
+                      "Server upgrade hides manifest snapshots by default");
+                snapshots->setChecked(true);
+                check(game->findText(preview) >= 0 && page->upgradeVersion() == QStringLiteral("1.21.5-test"),
+                      "Showing snapshots preserves the selected release");
+                game->setCurrentIndex(game->findText(preview));
+                snapshots->setChecked(false);
+                check(game->findText(preview) == -1 && page->upgradeVersion().isEmpty(),
+                      "Hiding snapshots clears the selected server preview");
+            } else {
+                check(false, "Server upgrade exposes the snapshot control");
+            }
             versions->setVersionManifestUrlOverride({});
         }
 

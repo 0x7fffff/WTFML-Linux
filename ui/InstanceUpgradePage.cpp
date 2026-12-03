@@ -8,6 +8,7 @@
 #include "InputSizing.hpp"
 #include "LoadingState.hpp"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QGridLayout>
@@ -134,7 +135,13 @@ InstanceUpgradePage::InstanceUpgradePage(QWidget *parent) : QWidget(parent) {
         m_targetVersion = new QComboBox(target);
         m_targetVersion->setObjectName(targetVersionName());
         m_targetVersion->setEditable(false);
-        layout->addWidget(m_targetVersion);
+        auto *versionRow = new QHBoxLayout;
+        versionRow->addWidget(m_targetVersion, 1);
+        m_showSnapshots = new QCheckBox(tr("显示快照版"), target);
+        m_showSnapshots->setObjectName(QStringLiteral("upgradeShowSnapshots"));
+        versionRow->addWidget(m_showSnapshots);
+        layout->addLayout(versionRow);
+        connect(m_showSnapshots, &QCheckBox::toggled, this, &InstanceUpgradePage::snapshotVisibilityChanged);
         m_targetLoader = new QComboBox(target);
         m_targetLoader->setObjectName(targetLoaderName());
         layout->addWidget(m_targetLoader);
@@ -259,6 +266,10 @@ void InstanceUpgradePage::setVersionOptions(const QStringList &gameVersions, con
     m_targetVersion->setPlaceholderText(placeholder);
     m_targetVersion->addItems(gameVersions);
     m_targetVersion->setCurrentIndex(m_targetVersion->findText(m_state.target.gameVersion));
+}
+
+bool InstanceUpgradePage::showsSnapshots() const {
+    return m_showSnapshots->isChecked();
 }
 
 void InstanceUpgradePage::setLoaderOptions(const QList<QPair<QString, QString>> &loaders,

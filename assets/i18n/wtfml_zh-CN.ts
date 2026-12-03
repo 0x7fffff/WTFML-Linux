@@ -15147,6 +15147,10 @@ Minecraft %2 / %3 %4</source>
     <context>
         <name>InstanceUpgradePage</name>
         <message>
+            <source>显示快照版</source>
+            <translation>显示快照版</translation>
+        </message>
+        <message>
             <source>完整复制世界目录</source>
             <translation type="unfinished"></translation>
         </message>
@@ -32151,8 +32155,8 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation>自动选择</translation>
         </message>
         <message>
-            <source>手动输入版本号</source>
-            <translation>手动输入版本号</translation>
+            <source>显示快照版</source>
+            <translation>显示快照版</translation>
         </message>
         <message>
             <source>刷新版本列表</source>

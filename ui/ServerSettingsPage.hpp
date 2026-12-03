@@ -57,6 +57,7 @@
 #include <QString>
 #include <QStringList>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPixmap;
@@ -119,12 +120,14 @@ public:
     void setLogText(const QString &text);
     enum class UpgradeField { Game, Loader, Installer, Build };
     QString upgradeVersion() const;
+    bool showsUpgradeSnapshots() const;
     QString upgradeLoader() const;
     QString upgradeInstaller() const;
     QString upgradeBuild() const;
     void setUpgradeFields(const QString &version, const QString &loader, const QString &installer,
                           const QString &build, bool available);
     void setUpgradeFieldsVisible(bool loader, bool installer, bool build);
+    void setUpgradeGameVersions(const QStringList &values);
     void setUpgradeChoices(UpgradeField field, const QStringList &values,
                            bool automatic = false, bool selectFirst = false, bool keepValue = true);
     void setUpgradeChoiceStatus(const QString &status);
@@ -302,6 +305,7 @@ signals:
     void sectionChanged(int section);
     void upgradeSectionOpened();
     void upgradeVersionEdited();
+    void upgradeSnapshotVisibilityChanged();
     void upgradeChoicesRetryRequested();
     /**
      * @brief 用户在**表单**或者**原始文本**里动了东西（每一下都发）。
@@ -409,6 +413,7 @@ private:
     QPushButton *m_migration = nullptr;
     QPushButton *m_migrationImport = nullptr;
     QComboBox *m_upgradeVersion = nullptr;
+    QCheckBox *m_upgradeShowSnapshots = nullptr;
     QComboBox *m_upgradeLoader = nullptr;
     QComboBox *m_upgradeInstaller = nullptr;
     QComboBox *m_upgradeBuild = nullptr;
