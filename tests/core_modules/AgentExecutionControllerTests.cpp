@@ -1322,6 +1322,53 @@ void runAgentExecutionControllerTests() {
         check(saves > savesBeforeApprove, "计划快照：批准让状态落盘一次",
               QString::number(saves));
 
+        // 重启读回那一份（批准状态不跨重启）：盘上留的是上次的批准时间，读回来只作记录。
+        const QString staleApprovedAt = QStringLiteral("2026-12-02T08:10:00Z");
+        AgentRepairState::State restored = controller.repairState();
+        restored.plan.approvedAt = staleApprovedAt;
+        controller.setRepairState(restored.sessionId, restored, [] { return QString(); });
+        // 重启之后去重缓存是空的：不清掉的话，同样的提交会拿缓存里的上一次结果答复。
+        controller.noteStateChange(QStringLiteral("restart"));
+        check(!controller.repairState().plan.approved &&
+                  controller.repairState().plan.approvedAt == staleApprovedAt,
+              "计划快照：读回的那份只留批准时间，不算已批准",
+              controller.repairState().plan.approvedAt);
+
+        workflow.reset();  // 重启之后工作流里没有计划，要靠模型重新提交
+        const QJsonObject resubmittedPlan{
+            {QStringLiteral("goal"), QStringLiteral("修好启动崩溃")},
+            {QStringLiteral("steps"), QJsonArray{writeStep, verifyStep}}};
+        const AgentToolResult resubmitted =
+            controller.invoke(callFor(QStringLiteral("workflow.submitPlan"), resubmittedPlan));
+        check(resubmitted.status == AgentToolResult::Status::ApprovalRequired,
+              "计划快照：重启之后重新提交同一份计划照样要批准", resubmitted.summary);
+        const AgentToolResult reApproved = controller.resolveApproval(
+            resubmitted.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(reApproved.status == AgentToolResult::Status::Ok,
+              "计划快照：重新批准照旧放行", reApproved.summary);
+        const AgentRepairState::PlanRecord reApprovedPlan = controller.repairState().plan;
+        check(reApprovedPlan.approved && !reApprovedPlan.approvedAt.isEmpty() &&
+                  reApprovedPlan.approvedAt != staleApprovedAt,
+              "计划快照：重新批准记这一次的时间，不沿用读回的那份",
+              reApprovedPlan.approvedAt);
+
+        // 同一进程里重读任务状态、工作流那份计划却还是批准状态：再提交同一份计划直接复用放行，
+        // 快照跟着变回已批准。这条路上旧代码会把盘上那个时间原样带回来，所以批准时间也得换。
+        const QString staleAgain = QStringLiteral("2026-12-01T07:00:00Z");
+        AgentRepairState::State reloaded = controller.repairState();
+        reloaded.plan.approvedAt = staleAgain;
+        controller.setRepairState(reloaded.sessionId, reloaded, [] { return QString(); });
+        controller.noteStateChange(QStringLiteral("reload"));
+        const AgentToolResult reused = controller.invoke(
+            callFor(QStringLiteral("workflow.submitPlan"), resubmittedPlan));
+        check(reused.status == AgentToolResult::Status::Ok &&
+                  reused.data.value(QStringLiteral("reusedRepeat")).toBool(),
+              "计划快照：同一份计划复用放行", reused.summary);
+        const AgentRepairState::PlanRecord reusedPlan = controller.repairState().plan;
+        check(reusedPlan.approved && !reusedPlan.approvedAt.isEmpty() &&
+                  reusedPlan.approvedAt != staleAgain,
+              "计划快照：复用已批准的计划也记这一次的批准时间", reusedPlan.approvedAt);
+
         // 执行第 1 步。
         const AgentToolResult written = controller.invoke(callFor(
             QStringLiteral("fs.write"),

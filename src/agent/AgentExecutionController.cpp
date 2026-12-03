@@ -695,8 +695,10 @@ void AgentExecutionController::syncPlanRecord() {
         m_planSynced = false;
     } else {
         after = planRecordOf(*m_workflow);
-        // 批准时间跟着同一份计划走：计划换了（哈希变了）就重新记。
-        if (after.approved && !before.sha256.isEmpty() && before.sha256 == after.sha256) {
+        // 批准时间跟着同一份计划走：之前已经是这份计划的批准状态才沿用，计划换了（哈希变了）
+        // 或者上一次压根没批准（重启读回的那份一律 approved=false）都按这次批准重新记。
+        if (after.approved && before.approved && !before.sha256.isEmpty() &&
+            before.sha256 == after.sha256) {
             after.approvedAt = before.approvedAt;
         }
         if (after.approved && after.approvedAt.isEmpty()) {
