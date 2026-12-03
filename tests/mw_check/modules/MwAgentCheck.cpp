@@ -29,6 +29,7 @@
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/AgentRepairRunner.hpp"
 #include "controllers/CrashReportController.hpp"
+#include "agent/AgentLauncherTools.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentModelClient.hpp"
@@ -1988,6 +1989,114 @@ int MwAgentChecks(QApplication &app) {
                   "C2-3 被拒时一个文件都没落盘");
             store.updateState(active.id, QStringLiteral("rolled_back"), QString(), nullptr);
         }
+        // (f) R1：空差异、无设置的提交是成功的空操作，不多出一份备份。
+        {
+            CommitCase item;
+            item.instanceId = QStringLiteral("mw-commit-empty");
+            item.sourceRoot = AppPaths::versionDir(item.instanceId);
+            QDir().mkpath(item.sourceRoot + QStringLiteral("/mods"));
+            check(writeBytes(item.sourceRoot + QStringLiteral("/mods/a.jar"), "OLD-A"),
+                  "R1：空差异夹具的原文件写好了");
+            AgentWorkspaceStore workspaces;
+            AgentWorkspaceRecord workspace;
+            workspace.id = AgentWorkspaceStore::newId();
+            workspace.sourceInstanceId = item.instanceId;
+            workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+            workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+            workspace.status = QStringLiteral("ready");
+            item.workspaceVersion =
+                workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+            // 工作区和原实例一模一样：差异为空。
+            check(writeBytes(item.workspaceVersion + QStringLiteral("/mods/a.jar"), "OLD-A"),
+                  "R1：空差异夹具的工作区和原文件一样");
+            AgentRepairTransactionRecord record;
+            record.id = AgentRepairTransactionStore::newId();
+            record.instanceId = item.instanceId;
+            record.workspaceId = workspace.id;
+            record.state = QStringLiteral("ready");
+            record.scopes = QStringList{QStringLiteral("mods")};
+            record.baseline =
+                AgentRepairTransactionStore::captureBaseline(item.sourceRoot, record.scopes, nullptr);
+            AgentRepairTransactionStore store;
+            check(workspaces.create(workspace, nullptr) && store.create(record, nullptr) &&
+                      store.setVerification(record.id,
+                                            QJsonObject{{QStringLiteral("ok"), true}}, nullptr),
+                  "R1：空差异夹具的事务建好了");
+            item.transactionId = record.id;
+            CommitRun run;
+            check(runCommit(item, &run), "R1：空差异的提交跑完了", run.problem);
+            check(run.result.ok && run.result.committed && run.result.backupIds.isEmpty(),
+                  "★★ R1 空差异、无设置的提交按成功返回，没有 backupId", run.result.problem);
+            check(repairItems(item.instanceId).isEmpty(),
+                  "★ R1 空差异的提交不多出一份备份");
+            check(readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A",
+                  "R1 空差异的提交不改原实例");
+        }
+
+        // (g) R2：450 个小文件全部进计划与备份；超过 512 MB 在计划阶段就报错、不弹确认。
+        {
+            const QString manyInstance = QStringLiteral("mw-backup-many");
+            const QString configDir = AppPaths::versionDir(manyInstance) + QStringLiteral("/config");
+            QDir().mkpath(configDir);
+            for (int i = 0; i < 450; ++i) {
+                QFile file(configDir + QStringLiteral("/f%1.toml").arg(i));
+                if (file.open(QIODevice::WriteOnly)) file.write("x");
+            }
+            AgentLauncherHostImpl host(&window);
+            AgentHostBackupPlan plan;
+            QString problem;
+            check(host.planBackup(manyInstance, QStringList{QStringLiteral("config")}, &plan,
+                                  &problem) &&
+                      plan.relativePaths.size() == 450,
+                  "★★ R2 450 个小文件全部进计划（不再截到 400 个）", problem);
+            QString backupId;
+            check(host.createBackup(QStringLiteral("r2"), manyInstance, plan, &backupId, &problem),
+                  "R2 450 个文件的备份建好了", problem);
+            bool readable = false;
+            const BackupFiles::Manifest manifest = BackupFiles::readManifest(
+                BackupFiles::backupDir(BackupFiles::Kind::Files) + QLatin1Char('/') + backupId,
+                &readable, nullptr);
+            check(readable && manifest.files.size() == 450,
+                  "★★ R2 450 个文件都进了备份", QString::number(manifest.files.size()));
+        }
+
+        // (h) R2 超限：计划阶段就报错，工具层不弹确认卡，也没有备份目录。
+        {
+            const QString hugeInstance = QStringLiteral("mw-backup-huge");
+            const QString hugeDir = AppPaths::versionDir(hugeInstance) + QStringLiteral("/config");
+            QDir().mkpath(hugeDir);
+            const QString hugePath = hugeDir + QStringLiteral("/huge.jar");
+            QFile huge(hugePath);
+            check(huge.open(QIODevice::ReadWrite), "R2：513 MB 的假 jar 造好了");
+            huge.resize(513LL * 1024 * 1024);
+            huge.close();
+            AgentLauncherHostImpl host(&window);
+            AgentHostBackupPlan hugePlan;
+            QString hugeProblem;
+            check(!host.planBackup(hugeInstance, QStringList{QStringLiteral("config")}, &hugePlan,
+                                   &hugeProblem) &&
+                      hugeProblem.contains(QStringLiteral("超过 512 MB")),
+                  "★★ R2 超过 512 MB 在计划阶段就报错", hugeProblem);
+            AgentToolContext backupContext;
+            backupContext.sessionId = QStringLiteral("r2");
+            backupContext.instanceId = hugeInstance;
+            AgentLauncherTools tools(&host, [&backupContext](QString *) { return backupContext; });
+            Agent::ToolCall backupCall;
+            backupCall.id = QStringLiteral("call-r2");
+            backupCall.name = QStringLiteral("backup.create");
+            backupCall.arguments =
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}},
+                            {QStringLiteral("reason"), QStringLiteral("r2")}};
+            const AgentToolResult backupResult = tools.invoke(backupCall);
+            check(backupResult.status == AgentToolResult::Status::Error &&
+                      !backupResult.approval.contains(QStringLiteral("approvalId")) &&
+                      backupResult.summary.contains(QStringLiteral("超过 512 MB")),
+                  "★★ R2 超过 512 MB 不出确认卡，直接报错", backupResult.summary);
+            check(BackupFiles::listFilesBackups(hugeInstance).isEmpty(),
+                  "R2 超限时没有备份目录");
+            QFile::remove(hugePath);
+        }
+
         AppPaths::setMinecraftDir(originalGameRoot);
     }
 

@@ -43,6 +43,9 @@
 
 namespace BackupFiles {
 
+/// Files 备份一次的上限（提交修复前备份与 `backup.create` 共用，计划和执行都按它判）。
+inline constexpr qint64 kMaxFilesBackupBytes = 512LL * 1024 * 1024;
+
 /// 这一份备份收的是哪一档东西。**决定它落在哪个子目录里、也决定还原到哪儿**。
 enum class Kind {
     World,     ///< 一个存档（`<实例>/saves/<世界名>`）。

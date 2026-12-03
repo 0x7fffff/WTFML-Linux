@@ -270,7 +270,16 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
                           .arg(plan.relativePaths.size())
                           .arg(plan.bytes)
                           .arg(plan.saveLocation);
-    for (const QString &path : plan.relativePaths) preview += QStringLiteral("  %1\n").arg(path);
+    // 确认卡最多列 50 个文件名，超出时末尾用总数带过；450 个文件会把卡片撑成一屏。
+    constexpr int kPreviewFileLimit = 50;
+    const int previewCount = qMin(int(plan.relativePaths.size()), kPreviewFileLimit);
+    for (int i = 0; i < previewCount; ++i) {
+        preview += QStringLiteral("  %1\n").arg(plan.relativePaths.at(i));
+    }
+    if (plan.relativePaths.size() > kPreviewFileLimit) {
+        preview += QCoreApplication::translate("AgentLauncherTools", "…… 等 %1 个文件\n")
+                       .arg(plan.relativePaths.size());
+    }
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "创建备份：%1（%2 个文件）")
                                 .arg(plan.scope)
                                 .arg(plan.relativePaths.size());

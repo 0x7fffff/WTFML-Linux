@@ -395,6 +395,28 @@ void runAgentRepairTests() {
                   deliveredResult.summary.contains(QStringLiteral("撤销这次修复")),
               "★ C2-3 提交结果的 summary 照定稿句说明还原位置", deliveredResult.summary);
     }
+    // R1：空差异、无设置的提交没有备份，summary 只写「修复已应用。」，不提备份。
+    {
+        delivered = false;
+        AgentToolResult commitResult = engine.invoke(
+            callFor(QStringLiteral("repair.finish"),
+                    QJsonObject{{QStringLiteral("transactionId"), verifyRecord.id},
+                                {QStringLiteral("action"), QStringLiteral("commit")}}));
+        commitResult = engine.resolveApproval(
+            commitResult.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(commitResult.status == AgentToolResult::Status::Pending,
+              "R1：空操作提交进入等待");
+        AgentRepairFinishResult noBackup;
+        noBackup.ok = true;
+        noBackup.committed = true;
+        noBackup.transactionId = verifyRecord.id;
+        repairHost.finishDone(noBackup);
+        check(delivered && deliveredResult.status == AgentToolResult::Status::Ok &&
+                  deliveredResult.summary == QStringLiteral("修复已应用。") &&
+                  !deliveredResult.data.contains(QStringLiteral("backupId")) &&
+                  deliveredResult.data.value(QStringLiteral("backupIds")).toArray().isEmpty(),
+              "★★ R1 没有备份的提交只写「修复已应用。」，不提备份", deliveredResult.summary);
+    }
 
     // ---------- 病例库：验证/提交写进本地病例库（默认关闭，打开后才落盘） ----------
     {

@@ -473,6 +473,11 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
             prepared.problem = QStringLiteral("事务差异超过 2000 个文件。");  // i18n-ignore
             return prepared;
         }
+        // 空差异、也没改设置的提交是成功的空操作：不写备份（没东西可备），backupId 为空。
+        if (changes.isEmpty() && record.settings.isEmpty()) {
+            prepared.ok = true;
+            return prepared;
+        }
         // ① 核基线：被修改或删除的原文件要备份；新增的只记路径。
         QStringList backupPaths;
         QHash<QString, QString> expectedSha;

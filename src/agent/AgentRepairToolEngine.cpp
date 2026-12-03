@@ -875,10 +875,13 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
             AgentToolResult result;
             result.status = finish.ok ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
             result.summary = finish.ok
-                ? QCoreApplication::translate(
-                      "AgentRepairToolEngine",
-                      "修复已应用。修复前的原文件已备份，可在实例设置「备份与操作」页的"
-                      "「从快照恢复…」中还原，也可以让智能体撤销这次修复。")
+                ? (finish.backupIds.isEmpty()
+                       // 没有备份（空差异、只改设置之外的场景）就别提备份。
+                       ? QCoreApplication::translate("AgentRepairToolEngine", "修复已应用。")
+                       : QCoreApplication::translate(
+                             "AgentRepairToolEngine",
+                             "修复已应用。修复前的原文件已备份，可在实例设置「备份与操作」页的"
+                             "「从快照恢复…」中还原，也可以让智能体撤销这次修复。"))
                 : (finish.problem.isEmpty()
                        ? QCoreApplication::translate("AgentRepairToolEngine", "事务提交失败。")
                        : finish.problem);

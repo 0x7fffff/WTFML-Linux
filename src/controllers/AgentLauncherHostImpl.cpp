@@ -43,6 +43,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QFutureWatcher>
 #include <QEventLoop>
 #include <QTimer>
 #include <QUuid>
@@ -53,7 +54,13 @@ namespace {
 constexpr qint64 kLogTailBytes = 256 * 1024;
 constexpr qint64 kCrashHeadBytes = 8 * 1024;
 constexpr int kIntegrityBudgetMs = 8000;
-constexpr int kBackupFileCountLimit = 400;
+
+/// 「要备份的文件太大」那一句：`backup.create` 的计划阶段和执行阶段共用，措辞只有一份。
+QString backupTooLargeProblem() {
+    return QCoreApplication::translate(
+        "AgentLauncherHostImpl",
+        "要备份的文件超过 512 MB，未创建备份。请缩小范围（例如只备份 config）。");
+}
 
 QString readHead(const QString &path, qint64 bytes) {
     QFile file(path);
@@ -893,9 +900,8 @@ bool AgentLauncherHostImpl::planBackup(const QString &instanceId, const QStringL
     const auto addFile = [&](const QString &relative) {
         const QFileInfo info(root + QLatin1Char('/') + relative);
         if (!info.isFile()) return;
-        if (relativePaths.size() >= kBackupFileCountLimit) return;
-        // 大小不再在这里截断：512 MB 上限由 `writeFilesBackupFromDisk()` 统一判，
-        // 以前超过 8 MB / 合计 32 MB 的文件被静默漏掉，备份却报成功（Q15）。
+        // 数量和大小都不在这里静默截断：范围内的文件全部列入，超过 512 MB 在计划阶段就报错
+        // （以前超过 400 个 / 8 MB / 合计 32 MB 的被静默漏掉，备份却报成功）。
         relativePaths.append(relative);
         bytes += info.size();
     };
@@ -917,6 +923,11 @@ bool AgentLauncherHostImpl::planBackup(const QString &instanceId, const QStringL
         } else if (scope == QStringLiteral("servers")) {
             addFile(QStringLiteral("servers.dat"));
         }
+    }
+    if (bytes > BackupFiles::kMaxFilesBackupBytes) {
+        // 计划和执行之间文件还会变大，`createBackup` 里同一个上限照旧再判一次。
+        if (problem != nullptr) *problem = backupTooLargeProblem();
+        return false;
     }
     plan->scope = scopes.join(QStringLiteral("+"));
     plan->relativePaths = relativePaths;
@@ -944,14 +955,23 @@ bool AgentLauncherHostImpl::createBackup(const QString &sessionId, const QString
     QDir().mkpath(filesRoot);
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString dir = QDir(filesRoot).filePath(id);
-    const BackupFiles::WriteResult written = BackupFiles::writeFilesBackupFromDisk(
-        manifest, root, plan.relativePaths, dir, {}, true);
+    // 单次最多 512 MB 的流式拷贝放后台线程，主线程用局部事件循环等结果，窗口不「未响应」。
+    BackupFiles::WriteResult written;
+    {
+        QFutureWatcher<BackupFiles::WriteResult> watcher;
+        QEventLoop loop;
+        QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+        const QStringList relativePaths = plan.relativePaths;
+        watcher.setFuture(QtConcurrent::run([manifest, root, relativePaths, dir] {
+            return BackupFiles::writeFilesBackupFromDisk(manifest, root, relativePaths, dir, {},
+                                                         true);
+        }));
+        loop.exec();
+        written = watcher.result();
+    }
     if (!written.ok) {
         if (problem != nullptr) {
-            *problem = written.tooLarge
-                ? QCoreApplication::translate("AgentLauncherHostImpl",
-                      "要备份的文件超过 512 MB，未创建备份。请缩小范围（例如只备份 config）。")
-                : written.problem;
+            *problem = written.tooLarge ? backupTooLargeProblem() : written.problem;
         }
         return false;
     }
@@ -999,20 +1019,41 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
                 "AgentLauncherHostImpl", "智能体正在修复此实例，请等修复结束后再还原。"));
         }
     }
-    QList<BackupFiles::FilePayload> files;
-    if (!AgentBackups::readFiles(item, &m_maintenance, &files, problem)) return false;
     BackupFiles::Manifest safety;
     safety.root = QStringLiteral("files");
     safety.label = instanceId;
     safety.sourceInstanceId = instanceId;
     safety.sessionId = sessionId;
-    if (m_owner != nullptr) m_owner->markFileOperationBusy(instanceId);
     // 修复备份：放回原文件、删掉修复新增的文件（`item.added`）；先给被删的那些做安全备份。
-    const BackupFiles::RestoreResult restored =
-        BackupFiles::restoreFiles(root, files, safety, item.added);
+    // 读清单（流式核 sha1）和写回都放后台线程，主线程用局部事件循环等结果；
+    // 忙碌标记在开工前打、等完再撤，都在主线程。
+    struct RestoreWork {
+        QList<BackupFiles::FilePayload> files;
+        BackupFiles::RestoreResult restored;
+        QString readProblem;
+    };
+    if (m_owner != nullptr) m_owner->markFileOperationBusy(instanceId);
+    RestoreWork work;
+    {
+        QFutureWatcher<RestoreWork> watcher;
+        QEventLoop loop;
+        QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run([this, item, root, safety] {
+            RestoreWork result;
+            if (!AgentBackups::readFiles(item, &m_maintenance, &result.files,
+                                          &result.readProblem)) {
+                return result;
+            }
+            result.restored = BackupFiles::restoreFiles(root, result.files, safety, item.added);
+            return result;
+        }));
+        loop.exec();
+        work = watcher.result();
+    }
     if (m_owner != nullptr) m_owner->releaseFileOperationBusy(instanceId);
     BackupFiles::pruneFilesBackups(instanceId, sessionId);
-    if (!restored.ok) return failWith(restored.problem);
+    if (!work.readProblem.isEmpty()) return failWith(work.readProblem);
+    if (!work.restored.ok) return failWith(work.restored.problem);
     // 文件都回去了才动设置：当前值等于修复写入的 new 才改回 old；
     // 修复后被玩家改过的那几项列进 `skippedSettings`，不覆盖。
     QStringList skipped;
@@ -1032,7 +1073,8 @@ bool AgentLauncherHostImpl::restoreBackup(const QString &sessionId, const QStrin
     if (!settingsProblem.isEmpty()) return failWith(settingsProblem);
     if (preRestoreBackupId != nullptr) {
         *preRestoreBackupId =
-            restored.safetyZip.isEmpty() ? QString() : QFileInfo(restored.safetyZip).fileName();
+            work.restored.safetyZip.isEmpty() ? QString()
+                                              : QFileInfo(work.restored.safetyZip).fileName();
     }
     return true;
 }

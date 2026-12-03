@@ -1266,9 +1266,6 @@ QString sha1Of(const QByteArray &bytes) {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
 }
 
-/// Files 备份一次的上限（提交修复前备份与 `backup.create` 共用）。
-constexpr qint64 kMaxFilesBackupBytes = 512LL * 1024 * 1024;
-
 /// 流式拷一份文件，边拷边算 sha1。内存占用只有一个块（1 MB），不随文件大小长。
 bool copyFileHashed(const QString &from, const QString &to, qint64 *sizeOut, QString *sha1Out,
                     QString *problem) {
