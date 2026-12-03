@@ -192,7 +192,7 @@ void AgentController::onCrashDetectedInSession(const QString &crashKey, bool isN
     m_session.meta.skill = crash.id;
     applySkillToLoop();
     scheduleSave();
-    refreshSkillUi();
+    refreshChipBar();
     if (m_page != nullptr) {
         m_page->showNotice(AgentExecutionController::crashNoticeText(false));
     }
@@ -212,7 +212,7 @@ void AgentController::applyPendingNewCrash() {
     startIncident(AgentRepairState::Reason::kNewCrash, /*keepAutoSafe=*/true, nextKey);
     applySkillToLoop();
     flushSave(false);
-    refreshSkillUi();
+    refreshChipBar();
     if (m_page != nullptr) {
         m_page->showNotice(AgentExecutionController::crashNoticeText(true));
     }
@@ -227,7 +227,7 @@ void AgentController::applyNewIncidentFromTool() {
     startIncident(AgentRepairState::Reason::kUserNewProblem, /*keepAutoSafe=*/true);
     applySkillToLoop();
     flushSave(false);
-    refreshSkillUi();
+    refreshChipBar();
     if (m_page != nullptr) {
         m_page->showNotice(QCoreApplication::translate(
             "AgentController", "已按新问题处理；之前的对话保留。"));
