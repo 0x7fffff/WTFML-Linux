@@ -494,6 +494,122 @@ void replayCrashRepair(const QJsonObject &fixture) {
           "崩溃剧本：每个工具调用在历史中恰好配对一条结果");
 }
 
+/// R19b（#280 C1-3）：general 会话里对话中发现崩溃 → 自动并入急救 → 走完诊断与收尾。
+void replayGeneralDiscoverCrash(const QJsonObject &fixture) {
+    const QString instanceId = QStringLiteral("r19b-general-crash");
+    const QString instanceDir = AppPaths::versionDir(instanceId);
+    const QString logPath = QDir(instanceDir).filePath(QStringLiteral("logs/latest.log"));
+    const QString log = readCaseLog(fixture);
+    check(!log.isEmpty(), "R19b general→急救：现场含脱敏日志");
+    if (log.isEmpty()) return;
+    writeFileAt(logPath, log.toUtf8());
+
+    AgentToolContext context;
+    context.sessionId = QStringLiteral("session-r19b-general");
+    context.instanceId = instanceId;
+    context.instanceName = fixture.value(QStringLiteral("title")).toString();
+    context.rootPath = instanceDir;
+    ReplayLauncherHost launcherHost(logPath);
+    auto &facts = launcherHost.instances.emplaceBack();
+    const QJsonObject instance = fixture.value(QStringLiteral("instance")).toObject();
+    facts.instanceId = instanceId;
+    facts.instanceName = context.instanceName;
+    facts.minecraftVersion = instance.value(QStringLiteral("minecraft")).toString();
+    facts.loaderName = instance.value(QStringLiteral("loader")).toString();
+    facts.loaderVersion = instance.value(QStringLiteral("loaderVersion")).toString();
+    facts.usedJavaMajor = instance.value(QStringLiteral("java")).toInt();
+    ReplayRepairHost repairHost(instanceDir, QStringLiteral("mods/dummy.jar"));
+    CrashReplay replay(&launcherHost, &repairHost, context, logPath);
+
+    // 从 general 模式起局，并模拟控制器把 crash-rescue 提示词与通知接上。
+    replay.workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+    AgentRepairState::State initial = AgentRepairState::fresh(
+        context.sessionId, instanceId, QStringLiteral("general"),
+        QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+    replay.execution.setRepairState(context.sessionId, initial, [logPath] {
+        const QFileInfo f(logPath);
+        return f.isFile() ? QStringLiteral("%1:%2").arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch())
+                          : QString();
+    });
+    const QString incidentBefore = replay.execution.repairState().incidentId;
+    QStringList notices;
+    replay.execution.onCrashDetected = [&](const QString &, bool isNew) {
+        if (!isNew) {
+            AgentLoop::Config cfg = replay.loop.config();
+            cfg.systemPrompt = replay.workflow.skill().systemPrompt;
+            replay.loop.setConfig(cfg);
+            notices.append(AgentExecutionController::crashNoticeText(false));
+        }
+    };
+
+    // 先在 general 里采一条只读证据并批准一份计划，再由 crashSnapshot 发现真实崩溃。
+    const QString ctxId = QStringLiteral("g-ctx");
+    const QString planId = QStringLiteral("g-plan");
+    const QString snapId = QStringLiteral("g-snap");
+    const QString blockedId = QStringLiteral("g-blocked");
+    const QString finishId = QStringLiteral("g-finish");
+    const QJsonArray steps{
+        planStep(QStringLiteral("repair.begin"),
+                 {{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+        planStep(QStringLiteral("diagnostics.crashSnapshot"), {}, true),
+    };
+    replay.allowedApprovals = {planId};
+    if (!replay.turn(QStringLiteral("游戏好像起不来，帮我查一下"),
+                     {{toolCall(ctxId, QStringLiteral("instance.context"))},
+                      {toolCall(planId, QStringLiteral("workflow.submitPlan"),
+                                {{QStringLiteral("goal"), QStringLiteral("检查实例并定位问题")},
+                                 {QStringLiteral("steps"), steps}})},
+                      {toolCall(snapId, QStringLiteral("diagnostics.crashSnapshot"))}, {}})) {
+        return;
+    }
+
+    const AgentRepairState::State mid = replay.execution.repairState();
+    check(!mid.crashKey.isEmpty() && mid.crashKey.startsWith(instanceId + QLatin1Char('|')),
+          "R19b general→急救：crashKey 已写入", mid.crashKey);
+    check(mid.incidentId == incidentBefore,
+          "R19b general→急救：并入急救不换 incidentId", mid.incidentId);
+    check(mid.skill == QStringLiteral("crash-rescue") &&
+              replay.workflow.skill().id == QStringLiteral("crash-rescue"),
+          "R19b general→急救：内部模式切到 crash-rescue", mid.skill);
+    check(replay.workflow.planApproved() && replay.workflow.planSteps().size() == 2 &&
+              mid.evidence.size() >= 2 && !replay.execution.evidenceIds().isEmpty(),
+          "R19b general→急救：原有计划与证据保留",
+          QStringLiteral("steps=%1 evidence=%2")
+              .arg(replay.workflow.planSteps().size())
+              .arg(mid.evidence.size()));
+    check(notices == QStringList{QStringLiteral("已按崩溃急救流程处理。")},
+          "R19b general→急救：发出「已按崩溃急救流程处理。」通知",
+          notices.join(QStringLiteral("; ")));
+
+    // 并入急救后走完受阻上报与 workflow.finish 收尾。
+    if (!replay.turn(
+            QStringLiteral("继续收尾"),
+            {{toolCall(blockedId, QStringLiteral("workflow.reportBlocked"),
+                       {{QStringLiteral("task"), QStringLiteral("补装缺失依赖")},
+                        {QStringLiteral("reason"), QStringLiteral("missing_capability")},
+                        {QStringLiteral("detail"), QStringLiteral("当前夹具未接入平台下载")},
+                        {QStringLiteral("rootCause"),
+                         fixture.value(QStringLiteral("rootCause")).toString()},
+                        {QStringLiteral("status"), QStringLiteral("needs_user")}})},
+             {toolCall(finishId, QStringLiteral("workflow.finish"),
+                       {{QStringLiteral("report"),
+                         QStringLiteral("已确认 Fabric 模组依赖冲突，未改动文件，无需回退。")},
+                        {QStringLiteral("unresolved"),
+                         QStringLiteral("需补装缺失依赖模组")},
+                        {QStringLiteral("rootCause"),
+                         fixture.value(QStringLiteral("rootCause")).toString()},
+                        {QStringLiteral("status"), QStringLiteral("needs_user")}})},
+             {}})) {
+        return;
+    }
+
+    check(replay.result(finishId).value(QStringLiteral("ok")).toBool(),
+          "R19b general→急救：走完诊断与 workflow.finish 收尾",
+          QString::fromUtf8(QJsonDocument(replay.result(finishId)).toJson(QJsonDocument::Compact)));
+    check(replay.pairedCalls({ctxId, planId, snapId, blockedId, finishId}),
+          "R19b general→急救：每个工具调用均配对结果");
+}
+
 }  // namespace
 
 void runAgentCrashRescueCasesTests() {
@@ -560,6 +676,9 @@ void runAgentCrashRescueCasesTests() {
           uncovered.join(QStringLiteral(",")));
 
     const QString replayFixture = dir.filePath(QStringLiteral("fabric-dependency-conflict.json"));
-    replayCrashRepair(QJsonDocument::fromJson(readText(replayFixture).toUtf8()).object());
+    const QJsonObject fixtureObject =
+        QJsonDocument::fromJson(readText(replayFixture).toUtf8()).object();
+    replayCrashRepair(fixtureObject);
+    replayGeneralDiscoverCrash(fixtureObject);
 }
 

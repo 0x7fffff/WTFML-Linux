@@ -12,6 +12,7 @@
 #include "AgentSettingsPage.hpp"
 #include "HudWindow.hpp"
 #include "OverlayHost.hpp"
+#include "agent/AgentCrashSnapshot.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRepairState.hpp"
@@ -1542,7 +1543,7 @@ int MwAgentChecks(QApplication &app) {
                   newState.incidentReason == QStringLiteral("new_session"),
               "B2-4 P1：新会话的 state.json 记着 new_session", newState.incidentReason);
 
-        // (2) 崩溃转发：盘上记 crash 起因、crash-rescue 模式（P5）。
+        // (2) 崩溃转发：盘上记 new_crash 起因、crash-rescue 模式（P5 / C1-3）。
         QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
         const bool forwarded =
             controller->askAboutCrash(QStringLiteral("java.lang.OutOfMemoryError: Java heap space"),
@@ -1553,12 +1554,12 @@ int MwAgentChecks(QApplication &app) {
               "B2-4：崩溃转发这一轮跑完");
         AgentRepairState::State crashState;
         check(states.load(controller->currentSessionId(), &crashState) &&
-                  crashState.incidentReason == QStringLiteral("crash") &&
+                  crashState.incidentReason == QStringLiteral("new_crash") &&
                   crashState.skill == QStringLiteral("crash-rescue"),
-              "B2-4 P5：崩溃转发写的是 crash 起因、crash-rescue 模式",
+              "C1-3：崩溃转发写的是 new_crash 起因、crash-rescue 模式",
               crashState.incidentReason + QLatin1Char('/') + crashState.skill);
 
-        // (3) 计划已批准时选「在本会话切换」：计划作废、记 instance_switch（P2）。
+        // (3) 计划已批准时选「在本会话切换」：计划作废、记 user_new_problem（P2 / C1-3）。
         approvePlan(QStringLiteral("换实例前再批一次计划"));
         answerNextPrompt(1);  // 「在本会话切换」（{新建会话, 在本会话切换, 取消}）
         controller->chooseInstanceForTest(other.id);
@@ -1571,9 +1572,9 @@ int MwAgentChecks(QApplication &app) {
         AgentRepairState::State switchState;
         check(states.load(controller->currentSessionId(), &switchState) &&
                   switchState.incidentReason ==
-                      QStringLiteral("instance_switch") &&
+                      QStringLiteral("user_new_problem") &&
                   switchState.instanceId == other.id,
-              "B2-4 P2：切换实例写的是 instance_switch 起因",
+              "C1-3：切换实例写的是 user_new_problem 起因",
               switchState.incidentReason + QLatin1Char('/') + switchState.instanceId);
 
         // (4) 先 repair.begin 再开 Auto-safe：授权器当场就有那个事务，不等下一次工具调用（P4）。
@@ -1657,6 +1658,286 @@ int MwAgentChecks(QApplication &app) {
 
         controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
+    }
+
+    // #280 C1-3：崩溃卡片判重、crashKey 补写、会话内进急救、回合结束新崩溃（含活动事务拦截）、
+    // 以及 workflow.startNewIncident（不弹卡、保留 Auto-safe 与对话记录）。
+    {
+        const QString instId = QStringLiteral("mw-c13-inst");
+        const QString instDir = AppPaths::versionDir(instId);
+        const QString crashDir = instDir + QStringLiteral("/crash-reports");
+        QDir().mkpath(crashDir);
+        QDir().mkpath(instDir + QStringLiteral("/mods"));
+        QDir().mkpath(instDir + QStringLiteral("/logs"));
+        {
+            QFile jar(instDir + QStringLiteral("/mods/sample.jar"));
+            if (jar.open(QIODevice::WriteOnly)) {
+                jar.write("jar");
+                jar.close();
+            }
+            QFile logFile(instDir + QStringLiteral("/logs/latest.log"));
+            if (logFile.open(QIODevice::WriteOnly)) {
+                logFile.write("[10:00:00] [main/INFO]: Starting\n");
+                logFile.close();
+            }
+        }
+        const auto writeCrashReport = [&](const QString &fileName, const QDateTime &mtime) {
+            QFile f(crashDir + QLatin1Char('/') + fileName);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                f.write("---- Minecraft Crash Report ----\n"
+                        "Description: Initializing game\n"
+                        "java.lang.OutOfMemoryError: Java heap space\n");
+                f.close();
+            }
+            QFile touch(crashDir + QLatin1Char('/') + fileName);
+            if (touch.open(QIODevice::ReadWrite)) {
+                touch.setFileTime(mtime, QFileDevice::FileModificationTime);
+                touch.close();
+            }
+        };
+        const auto noticeText = [&] {
+            auto *label = page->findChild<QLabel *>(QStringLiteral("agentNoticeText"));
+            return label != nullptr ? label->text() : QString();
+        };
+        const auto sessionCount = [&] {
+            QList<AgentSessionMeta> list;
+            controller->sessionStore()->list(&list, nullptr);
+            return list.size();
+        };
+
+        AgentInstanceInfo inst;
+        inst.id = instId;
+        inst.name = QStringLiteral("C1-3 测试实例");
+        inst.gameRootId = AgentInstanceLocks::gameRootId(QDir::tempPath());
+        controller->setInstanceListProvider([inst] { return QList<AgentInstanceInfo>{inst}; });
+        controller->setInstanceContextProvider([inst] { return inst; });
+        AgentRepairState::Store states;
+
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", true);
+
+        // (A) 卡片判重（Q13）：同一次崩溃点两次卡片 → 会话数不变，当前会话仍是第一次那条。
+        const QString keyA = AgentCrashSnapshot::crashKey(
+            instId, QStringLiteral("crash-c13-dup.txt"));
+        check(controller->askAboutCrash(QStringLiteral("OOM A"), instId, keyA),
+              "C1-3 卡片判重：第一次点崩溃卡片开会话");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 卡片判重：第一轮跑完");
+        const QString firstCrashSession = controller->currentSessionId();
+        const int countAfterFirst = sessionCount();
+        check(controller->askAboutCrash(QStringLiteral("OOM A"), instId, keyA),
+              "C1-3 卡片判重：当前就在这条会话上再点同一张卡片");
+        check(sessionCount() == countAfterFirst &&
+                  controller->currentSessionId() == firstCrashSession,
+              "C1-3 卡片判重：同崩溃点两次不新建会话",
+              QStringLiteral("count=%1/%2").arg(sessionCount()).arg(countAfterFirst));
+
+        // 切走后再点同一张卡片：仍切回第一次建的那条，不新建。
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const int countAfterBlank = sessionCount();
+        check(controller->askAboutCrash(QStringLiteral("OOM A"), instId, keyA),
+              "C1-3 卡片判重：切走后再点同一崩溃卡片");
+        check(controller->currentSessionId() == firstCrashSession &&
+                  sessionCount() <= countAfterBlank,
+              "C1-3 卡片判重：切回第一次建的那条会话、不新建",
+              controller->currentSessionId());
+
+        // (B) crashKey 补写：卡片用 exit@ 建会话 → 会话内 crashSnapshot 返回同一次崩溃的报告文件名
+        //     → crashKey 改成报告形式 → 再点同一次崩溃的卡片切回这条会话、不新建。
+        const QDateTime exitAt = QDateTime::currentDateTimeUtc().addSecs(-30);
+        const QString exitKey = AgentCrashSnapshot::crashKey(instId, QString(), exitAt);
+        const QString reportName = QStringLiteral("crash-c13-backfill.txt");
+        writeCrashReport(reportName, exitAt);
+        check(controller->askAboutCrash(QStringLiteral("OOM backfill"), instId, exitKey),
+              "C1-3 crashKey 补写：卡片以 exit@ 建会话");
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 crashKey 补写：卡片首轮跑完");
+        const QString backfillSession = controller->currentSessionId();
+        check(controller->repairStateForTest().crashKey == exitKey,
+              "C1-3 crashKey 补写：初始 crashKey 为 exit@ 形式",
+              controller->repairStateForTest().crashKey);
+
+        Agent::ToolCall snapBackfill;
+        snapBackfill.id = QStringLiteral("mw-c13-snap-backfill");
+        snapBackfill.name = QStringLiteral("diagnostics.crashSnapshot");
+        snapBackfill.arguments = QJsonObject{{QStringLiteral("reportId"), reportName}};
+        fake.script = {snapBackfill};
+        controller->sendForTest(QStringLiteral("查看这份崩溃报告"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 crashKey 补写：会话内 crashSnapshot 跑完");
+        const QString expectedReportKey = AgentCrashSnapshot::crashKey(instId, reportName);
+        AgentRepairState::State backfilledState;
+        check(states.load(backfillSession, &backfilledState) &&
+                  backfilledState.crashKey == expectedReportKey,
+              "C1-3 crashKey 补写：state.crashKey 补写成报告形式",
+              backfilledState.crashKey);
+
+        // 切去新会话后，用报告形式 crashKey 再点同一崩溃卡片 → 切回 backfillSession、不新建。
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        const int countBeforeReclick = sessionCount();
+        check(controller->askAboutCrash(QStringLiteral("OOM backfill"), instId, expectedReportKey),
+              "C1-3 crashKey 补写：以补写后的报告键再点卡片");
+        check(controller->currentSessionId() == backfillSession &&
+                  sessionCount() <= countBeforeReclick,
+              "C1-3 crashKey 补写：判重以补写后的值为准，切回原会话不新建",
+              controller->currentSessionId());
+
+        // (C) 新的崩溃（回合结束自动开始 new_crash，不弹卡，Auto-safe 保留且事务绑定清空，对话保留）。
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        if (autoSafeButton != nullptr && !controller->autoSafeEnabledForTest()) {
+            autoSafeButton->click();
+        }
+        check(controller->autoSafeEnabledForTest(), "C1-3 新崩溃：先打开 Auto-safe");
+        const QString beforeNewCrashIncident = controller->repairStateForTest().incidentId;
+        const QString newerReport = QStringLiteral("crash-c13-newer.txt");
+        writeCrashReport(newerReport, QDateTime::currentDateTimeUtc().addSecs(120));
+        Agent::ToolCall snapNewer;
+        snapNewer.id = QStringLiteral("mw-c13-snap-newer");
+        snapNewer.name = QStringLiteral("diagnostics.crashSnapshot");
+        snapNewer.arguments = QJsonObject{{QStringLiteral("reportId"), newerReport}};
+        fake.script = {snapNewer};
+        int approvalsDuringNewCrash = 0;
+        const QMetaObject::Connection approvalConn = QObject::connect(
+            controller->loop(), &AgentLoop::approvalRequested, controller,
+            [&] { ++approvalsDuringNewCrash; });
+        controller->sendForTest(QStringLiteral("刚才又崩了一次"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 新崩溃：回合跑完");
+        QObject::disconnect(approvalConn);
+        AgentRepairState::State afterNewCrash;
+        check(approvalsDuringNewCrash == 0 &&
+                  states.load(backfillSession, &afterNewCrash) &&
+                  afterNewCrash.incidentId != beforeNewCrashIncident &&
+                  afterNewCrash.incidentReason == QStringLiteral("new_crash") &&
+                  afterNewCrash.crashKey == AgentCrashSnapshot::crashKey(instId, newerReport) &&
+                  controller->autoSafeEnabledForTest() &&
+                  controller->autoSafeTransactionForTest().first.isEmpty() &&
+                  noticeText() == QStringLiteral("检测到新的崩溃，已按新问题处理；之前的对话保留。"),
+              "C1-3 新崩溃：回合结束自动 new_crash、不弹卡、Auto-safe 保留、出定稿通知",
+              afterNewCrash.incidentReason + QLatin1Char('/') + afterNewCrash.crashKey +
+                  QLatin1Char('/') + noticeText());
+
+        // (D) 新的崩溃遇上活动事务：回合结束不自动开始新处置、不出通知。
+        Agent::ToolCall beginTx;
+        beginTx.id = QStringLiteral("mw-c13-begin-tx");
+        beginTx.name = QStringLiteral("repair.begin");
+        beginTx.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        fake.script = {beginTx};
+        controller->sendForTest(QStringLiteral("先开个修复事务"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }, 15000),
+              "C1-3 活动事务挡新崩溃：Auto-safe 下开完事务");
+        const QString txIncidentId = controller->repairStateForTest().incidentId;
+        const QString txId = controller->repairStateForTest().transactionId;
+        check(txId.startsWith(QStringLiteral("tx-")),
+              "C1-3 活动事务挡新崩溃：事务已落进状态", txId);
+
+        const QString evenNewerReport = QStringLiteral("crash-c13-tx-blocked.txt");
+        writeCrashReport(evenNewerReport, QDateTime::currentDateTimeUtc().addSecs(240));
+        Agent::ToolCall snapWhileTx;
+        snapWhileTx.id = QStringLiteral("mw-c13-snap-tx");
+        snapWhileTx.name = QStringLiteral("diagnostics.crashSnapshot");
+        snapWhileTx.arguments = QJsonObject{{QStringLiteral("reportId"), evenNewerReport}};
+        fake.script = {snapWhileTx};
+        controller->sendForTest(QStringLiteral("事务期间再看一次崩溃"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 活动事务挡新崩溃：回合跑完");
+        AgentRepairState::State blockedState;
+        check(states.load(backfillSession, &blockedState) &&
+                  blockedState.incidentId == txIncidentId &&
+                  blockedState.crashKey == AgentCrashSnapshot::crashKey(instId, newerReport) &&
+                  noticeText() != QStringLiteral("检测到新的崩溃，已按新问题处理；之前的对话保留。"),
+              "C1-3 活动事务挡新崩溃：有活动事务时不自动新处置、不出通知",
+              blockedState.incidentId + QLatin1Char('/') + noticeText());
+
+        // (E) workflow.startNewIncident：不弹卡，下一工具看到新 incidentId，计划清空，
+        //     Auto-safe 保留且事务绑定清空，对话保留，出定稿通知。
+        AgentPlanStep dummyBegin;
+        dummyBegin.tool = QStringLiteral("repair.begin");
+        dummyBegin.arguments =
+            QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        dummyBegin.reason = QStringLiteral("开事务");
+        AgentPlanStep dummyStep;
+        dummyStep.tool = QStringLiteral("logs.search");
+        dummyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERR")}};
+        dummyStep.reason = QStringLiteral("查日志");
+        dummyStep.verify = true;
+        QString dummyProblem;
+        const bool oldPlanOk = controller->workflow()->submitPlan(
+            QStringLiteral("旧问题计划"), {dummyBegin, dummyStep}, &dummyProblem);
+        controller->workflow()->approvePlan(true);
+        check(oldPlanOk && controller->workflow()->planApproved(),
+              "C1-3 新问题：调用前已有已批准的旧计划", dummyProblem);
+        const QString beforeNewProbId = controller->repairStateForTest().incidentId;
+        AgentSession beforeSess;
+        controller->sessionStore()->load(backfillSession, &beforeSess);
+        const qsizetype msgCountBefore = beforeSess.messages.size();
+
+        Agent::ToolCall startNew;
+        startNew.id = QStringLiteral("mw-c13-start-new");
+        startNew.name = QStringLiteral("workflow.startNewIncident");
+        startNew.arguments = QJsonObject{{QStringLiteral("summary"), QStringLiteral("改查光影帧率")}};
+        Agent::ToolCall afterNewRead;
+        afterNewRead.id = QStringLiteral("mw-c13-after-new");
+        afterNewRead.name = QStringLiteral("logs.search");
+        afterNewRead.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("Starting")}};
+        fake.script = {startNew, afterNewRead};
+        int approvalsDuringNewProb = 0;
+        const QMetaObject::Connection probApprovalConn = QObject::connect(
+            controller->loop(), &AgentLoop::approvalRequested, controller,
+            [&] { ++approvalsDuringNewProb; });
+        controller->sendForTest(QStringLiteral("换个问题，帮我看看光影为什么掉帧"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 新问题：startNewIncident + 下一次工具调用跑完");
+        QObject::disconnect(probApprovalConn);
+
+        AgentRepairState::State afterNewProb;
+        AgentSession afterSess;
+        controller->sessionStore()->load(backfillSession, &afterSess);
+        check(approvalsDuringNewProb == 0 &&
+                  states.load(backfillSession, &afterNewProb) &&
+                  afterNewProb.incidentId != beforeNewProbId &&
+                  afterNewProb.incidentReason == QStringLiteral("user_new_problem") &&
+                  controller->workflow()->planSteps().isEmpty() &&
+                  !controller->workflow()->planApproved() &&
+                  controller->autoSafeEnabledForTest() &&
+                  controller->autoSafeTransactionForTest().first.isEmpty() &&
+                  afterSess.messages.size() > msgCountBefore &&
+                  noticeText() == QStringLiteral("已按新问题处理；之前的对话保留。"),
+              "C1-3 新问题：无审批卡、新 incidentId、计划清空、Auto-safe 保留并清事务绑定、对话保留、出定稿通知",
+              afterNewProb.incidentReason + QLatin1Char('/') + noticeText());
+
+        // (F) general 会话内首次发现崩溃：并入当前处置、不换 incidentId、切 crash-rescue、出定稿通知。
+        emit page->newSessionRequested();
+        QCoreApplication::processEvents();
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        QCoreApplication::processEvents();
+        const QString genIncidentId = controller->repairStateForTest().incidentId;
+        Agent::ToolCall snapInGeneral;
+        snapInGeneral.id = QStringLiteral("mw-c13-snap-gen");
+        snapInGeneral.name = QStringLiteral("diagnostics.crashSnapshot");
+        snapInGeneral.arguments = QJsonObject{{QStringLiteral("reportId"), reportName}};
+        fake.script = {snapInGeneral};
+        controller->sendForTest(QStringLiteral("帮我看看为什么起不来"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "C1-3 general→急救：回合跑完");
+        AgentRepairState::State genAfter;
+        check(states.load(controller->currentSessionId(), &genAfter) &&
+                  genAfter.incidentId == genIncidentId &&
+                  genAfter.crashKey == expectedReportKey &&
+                  genAfter.skill == QStringLiteral("crash-rescue") &&
+                  noticeText() == QStringLiteral("已按崩溃急救流程处理。"),
+              "C1-3 general→急救：写 crashKey、incidentId 不变、切 crash-rescue、出定稿通知",
+              genAfter.skill + QLatin1Char('/') + genAfter.crashKey + QLatin1Char('/') +
+                  noticeText());
+
+        // 收尾：滚掉前面测试开的事务、关闭 Auto-safe 并清理测试实例目录。
+        AgentRepairTransactionStore().updateState(txId, QStringLiteral("rolled_back"), {}, nullptr);
+        QCoreApplication::instance()->setProperty("wtfml.suppressAgentPrompt", false);
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        QCoreApplication::processEvents();
+        QDir(instDir).removeRecursively();
     }
 
     // 修复事务提交（#208）：设置条目缺 `old`/`new`、旧值被外部改过、写入失败，三种都得当场

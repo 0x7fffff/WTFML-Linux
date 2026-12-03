@@ -53,14 +53,12 @@ namespace AgentRepairState {
 /// 落盘格式版本。读到更高版本的状态文件时不覆盖（见 `Store::LoadResult::TooNew`）。
 inline constexpr int kSchema = 2;
 
-/// 处置从哪里开始（`incident.reason`）。C1 会把取值收成 new_session / crash / user_new_problem。
+/// 处置从哪里开始（`incident.reason`）：新建会话、新的崩溃、玩家换了新问题，外加旧档 `legacy`。
 namespace Reason {
 inline constexpr char kLegacy[] = "legacy";  ///< 从 schema 1 迁移过来的旧档
 inline constexpr char kNewSession[] = "new_session";
-inline constexpr char kModeSwitch[] = "mode_switch";  ///< C1 删除模式后废弃
-inline constexpr char kInstanceSwitch[] = "instance_switch";
-inline constexpr char kCrash[] = "crash";  ///< 崩溃卡片转发
-inline constexpr char kPlay[] = "play";
+inline constexpr char kNewCrash[] = "new_crash";
+inline constexpr char kUserNewProblem[] = "user_new_problem";
 }  // namespace Reason
 
 /// 一条"已经采到的证据"。

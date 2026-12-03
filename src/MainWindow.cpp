@@ -535,8 +535,8 @@ MainWindow::MainWindow(QWidget *parent)
         m_activityCenter, m_ui->overlay(), this,
         CrashReportController::Host{
             [this](const QString &text) { appendLog(text); },
-            [this](const QString &context, const QString &instanceId) {
-                askAgentAboutCrash(context, instanceId);
+            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
+                askAgentAboutCrash(context, instanceId, crashKey);
             }},
         this);
     // 工具箱那九件小工具：页面、算术、线程全在那个 controller 里，这儿只有
@@ -885,9 +885,9 @@ MainWindow::MainWindow(QWidget *parent)
                 else if (m_presetController && m_presetController->ownsModTask(id)) m_presetController->pauseModDownload(id);
                 else if (m_toolboxController) m_toolboxController->pauseDownloadTask(id);
             },
-            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（另起会话 / 崩溃急救 / 锁实例）。
-            [this](const QString &context, const QString &instanceId) {
-                askAgentAboutCrash(context, instanceId);
+            // 「询问智能体」：和崩溃卡片上那一颗走同一条路（同崩溃判重 / 另起会话 / 崩溃急救 / 锁实例）。
+            [this](const QString &context, const QString &instanceId, const QString &crashKey) {
+                askAgentAboutCrash(context, instanceId, crashKey);
             },
             [this](const QString &key) {
                 // 会话已删除时 openTaskSession() 自己弹「会话不存在」，详情页留着。

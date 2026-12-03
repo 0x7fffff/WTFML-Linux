@@ -71,7 +71,7 @@ QJsonObject legacyV1(const QString &sessionId, const QString &transactionId) {
 AgentRepairState::State sampleV2(const QString &sessionId) {
     AgentRepairState::State state = AgentRepairState::fresh(
         sessionId, QStringLiteral("inst-1"), QStringLiteral("crash-rescue"),
-        QString::fromLatin1(AgentRepairState::Reason::kCrash));
+        QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
     state.crashKey = QStringLiteral("crash-key-1");
     state.stage = QStringLiteral("verifying");
     state.diagnosis =

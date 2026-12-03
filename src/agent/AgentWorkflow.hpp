@@ -40,6 +40,9 @@ enum class AgentWorkflowStage { Collect, AwaitPlanApproval, Execute, Verify, Rep
 class AgentWorkflow {
 public:
     void setSkill(const AgentSkill &skill);
+    /// 同一次处置内并入新内部模式（例如 general 对话中发现崩溃切进 crash-rescue）：
+    /// 只换技能定义，不重置当前计划、步序与证据。
+    void adoptSkill(const AgentSkill &skill);
     void setInstanceId(const QString &instanceId) { m_instanceId = instanceId; }
     AgentSkill skill() const { return m_skill; }
     /// 换了技能/实例：旧计划作废，证据保留（旧工具结果仍是事实）。
