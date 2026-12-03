@@ -323,6 +323,21 @@ void runAgentLauncherToolsTests() {
           "启动器工具：settings.set 非数字同样是 invalid_arguments",
           result.data.value(QStringLiteral("errorCode")).toString());
 
+    // 事务里改一个宿主读不到当前值的键（生产上 `java.path` 只写不读）：没有旧值可回放，
+    // 当场拒，连审批卡都不该出现 —— 否则用户批了也只会得到「已提交但没生效」。
+    host.lastSettingKey.clear();
+    result = tools.invoke(callFor(QStringLiteral("settings.set"),
+                                  QJsonObject{{QStringLiteral("key"), QStringLiteral("launch.showGameLog")},
+                                              {QStringLiteral("value"), QStringLiteral("true")},
+                                              {QStringLiteral("workspaceId"), QStringLiteral("ws-unreadable")}}));
+    check(result.status == AgentToolResult::Status::Error &&
+              result.data.value(QStringLiteral("errorCode")).toString() ==
+                  QStringLiteral("unsupported_operation"),
+          "启动器工具：事务里读不到原值的设置键被拒（unsupported_operation）",
+          result.data.value(QStringLiteral("errorCode")).toString());
+    check(approvalIdOf(result).isEmpty() && host.lastSettingKey.isEmpty(),
+          "启动器工具：这种拒绝不产生待审批卡，也没写任何设置");
+
     // 找不到模组：盘上确实没有这个文件，换参数才可能成功，不是参数写错。
     result = tools.invoke(callFor(QStringLiteral("mods.setEnabled"),
                                   QJsonObject{{QStringLiteral("fileName"),

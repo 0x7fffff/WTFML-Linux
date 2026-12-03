@@ -53,6 +53,16 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
                            QStringLiteral("missing_required_context"));
     }
     const QJsonValue oldValue = settings.values.value(key);
+    // 事务里的设置写入在提交时要按 `old` 回放：连当前值都读不到就没有旧值可记，
+    // 记录里只剩 `new`、提交时被跳过，用户在审批卡上白点一次。这种情况当场拒。
+    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
+    if (!workspaceId.isEmpty() && oldValue.isUndefined()) {
+        return errorResult(Agent::ErrorKind::ToolError,
+                           QCoreApplication::translate("AgentLauncherTools",
+                                                       "无法读取该设置的当前值，不能在修复事务中修改：%1")
+                               .arg(key),
+                           QStringLiteral("unsupported_operation"));
+    }
     // 值统一按字符串传，类型按当前值（或已知键）决定：布尔/整数/枚举各一档。
     QJsonValue parsed = raw;
     const bool booleanKey = key == QStringLiteral("memory.auto") ||
@@ -76,7 +86,6 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
         }
         parsed = number;
     }
-    const QString workspaceId = call.arguments.value(QStringLiteral("workspaceId")).toString();
     QString transactionId;
     if (!workspaceId.isEmpty()) {
         AgentRepairTransactionStore transactions;

@@ -148,6 +148,17 @@ void runAgentRepairTests() {
               loaded.settings.value(QStringLiteral("memory.xmx")).toObject()
                       .value(QStringLiteral("new")).toInt() == 4096,
           "事务：设置增量落盘");
+    // 原值读不到（undefined）就没有可回放的旧值：这样的记录提交时只能跳过，拒绝记录。
+    QString undefinedProblem;
+    // 先调用再拼文案：两个实参之间没有求值顺序，写在一行里读到的是调用前的空串。
+    const bool recordedUndefined =
+        store.recordSetting(record.id, QStringLiteral("java.autoSelect"),
+                            QJsonValue(QJsonValue::Undefined), true, &undefinedProblem);
+    check(!recordedUndefined,
+          "事务：原值读不到时拒绝记录设置（" + undefinedProblem + "）");
+    check(store.load(record.id, &loaded, &problem) &&
+              !loaded.settings.contains(QStringLiteral("java.autoSelect")),
+          "事务：被拒的设置没有进记录");
 
     for (const QString &name : {QStringLiteral("repair.begin"), QStringLiteral("repair.diff"),
                                 QStringLiteral("repair.verify"), QStringLiteral("repair.finish"),

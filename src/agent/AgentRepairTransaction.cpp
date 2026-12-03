@@ -266,7 +266,16 @@ bool AgentRepairTransactionStore::recordSetting(const QString &id, const QString
     AgentRepairTransactionRecord record;
     if (!load(id, &record, problem)) return false;
     QJsonObject entry = record.settings.value(key).toObject();
-    if (entry.isEmpty()) entry.insert(QStringLiteral("old"), oldValue);
+    if (entry.isEmpty()) {
+        // 原值读不到就没有可回放的旧值：这样的条目提交时只能跳过，等于没写。
+        if (oldValue.isUndefined()) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("该设置的原值读不到，不能记进事务：%1").arg(key);  // i18n-ignore
+            }
+            return false;
+        }
+        entry.insert(QStringLiteral("old"), oldValue);
+    }
     entry.insert(QStringLiteral("new"), newValue);
     record.settings.insert(key, entry);
     record.updatedAt = QDateTime::currentDateTimeUtc();

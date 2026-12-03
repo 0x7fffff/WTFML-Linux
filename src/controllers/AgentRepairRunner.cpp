@@ -335,7 +335,16 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
     for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
         const QJsonObject entry = it.value().toObject();
         if (!entry.contains(QStringLiteral("old")) || !entry.contains(QStringLiteral("new"))) {
-            continue;
+            // 记录不完整的设置没法回放：以前直接跳过、事务照样报提交成功，设置却没落盘。
+            const QString incomplete =
+                QStringLiteral("设置 %1 的事务记录不完整，无法提交。").arg(it.key());  // i18n-ignore
+            for (const auto &applied : appliedSettings) {
+                m_applySetting(applied.first, applied.second, nullptr);
+            }
+            if (problem != nullptr) *problem = incomplete;
+            m_transactions.updateState(record.id, QStringLiteral("failed"), incomplete, nullptr);
+            m_active = false;
+            return false;
         }
         const QJsonValue oldValue = entry.value(QStringLiteral("old"));
         const QJsonValue newValue = entry.value(QStringLiteral("new"));

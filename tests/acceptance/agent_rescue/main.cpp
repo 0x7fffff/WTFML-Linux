@@ -302,18 +302,16 @@ public:
     SystemMemory::Usage systemMemory() const override { return m_systemMemory; }
     SystemMemory::Usage m_systemMemory{16384, 12288};
 
-    /// 用例的 `settingsBefore` 直接当启动器设置的当前值读（没写的键补启动器默认值）。
-    /// 这样 `settings.get` / `instance.context` 看到的堆内存与用例声明一致，不再是 0。
+    /// 用例的 `settingsBefore` 直接当启动器设置的当前值读，只把没写的 `memory.*` 补成启动器
+    /// 默认值：这样 `settings.get` / `instance.context` 看到的堆内存与用例声明一致，用例点名的
+    /// 其它键（如 `java.autoSelect`）也照样读得到 —— 读不到的键在事务里没法回放旧值。
     static QJsonObject effectiveSettings(const QJsonObject &before) {
-        const QJsonValue xmx = before.value(u"memory.xmx"_s);
-        const QJsonValue autoMemory = before.value(u"memory.auto"_s);
-        return QJsonObject{
-            {u"memory.xmx"_s,
-             xmx.isDouble() ? QJsonValue(xmx.toInt())
-                            : QJsonValue(GlobalJavaSettings::defaultXmxMb())},
-            {u"memory.auto"_s,
-             autoMemory.isBool() ? autoMemory
-                                 : QJsonValue(GlobalJavaSettings::defaultAutoMemory())}};
+        QJsonObject values = before;
+        if (!values.value(u"memory.xmx"_s).isDouble())
+            values.insert(u"memory.xmx"_s, GlobalJavaSettings::defaultXmxMb());
+        if (!values.value(u"memory.auto"_s).isBool())
+            values.insert(u"memory.auto"_s, GlobalJavaSettings::defaultAutoMemory());
+        return values;
     }
 
     /// 用例 `filesBefore` 里 `mods/` 下启用的 jar 数（不含 `.jar.disabled`），与生产宿主一致；
@@ -1212,6 +1210,44 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
     expect(settingsSatisfied(QJsonObject{}, QJsonObject{}), u"设置规则：空期望表恒真"_s);
     expect(!validSettingRule(QJsonObject{{u"min"_s, 1}}), u"设置规则：只有 min 的写法不合法"_s);
 
+    // 事务设置记录不完整（缺 `old`）时提交必须当场失败：以前是静默跳过 + 报「已提交」，
+    // 设置却没落盘，模型看着像修好了。用隔离的数据目录，别碰到真实的 transactions。
+    {
+        QTemporaryDir dataDir;
+        QCoreApplication *app = QCoreApplication::instance();
+        const QVariant savedDir = app->property("wtfml.testAgentDataDir");
+        app->setProperty("wtfml.testAgentDataDir", dataDir.filePath(u"agent"_s));
+        AgentRepairTransactionStore store;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = u"self-check-instance"_s;
+        record.workspaceId = u"self-check-workspace"_s;
+        record.state = u"ready"_s;
+        // 故意只写 `new`：模拟宿主读不到原值那次记录被丢掉的旧条目。
+        record.settings.insert(u"java.autoSelect"_s, QJsonObject{{u"new"_s, true}});
+        QString recordProblem;
+        expect(store.create(record, &recordProblem), u"事务提交：夹具记录可建（%1）"_s.arg(recordProblem));
+        expect(store.setVerification(record.id, QJsonObject{{u"ok"_s, true}}, &recordProblem),
+               u"事务提交：夹具记录可标验证通过（%1）"_s.arg(recordProblem));
+        int applied = 0;
+        AgentRepairRunner runner(
+            nullptr,
+            [&applied](const QString &, const QJsonValue &, QString *) {
+                ++applied;
+                return true;
+            },
+            [](const QString &) { return QJsonValue(); });
+        QString commitProblem;
+        const bool started = runner.finish(record.id, true, {}, &commitProblem);
+        expect(!started && commitProblem.contains(u"事务记录不完整"_s),
+               u"事务提交：设置记录缺 old 时拒绝提交（%1）"_s.arg(commitProblem));
+        AgentRepairTransactionRecord after;
+        expect(store.load(record.id, &after, nullptr) && after.state == u"failed"_s,
+               u"事务提交：记录不完整的事务置为 failed（%1）"_s.arg(after.state));
+        expect(applied == 0, u"事务提交：记录不完整时一个设置都没应用"_s);
+        app->setProperty("wtfml.testAgentDataDir", savedDir);
+    }
+
     // 实际服务模型：有 responseModel 按值汇总，没有记 unknown 且不报错。
     ServedModels served;
     served.add(QJsonObject{{u"responseModel"_s, u"deepseek-v4.1-flash"_s}});
@@ -1242,7 +1278,8 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath) {
     }
     QTextStream(stdout) << "PASS 自检：" << files.size() << " 份用例（修复 " << repairCases
                         << " 份 / 受阻 " << blockedCases << " 份）、设置基线（"
-                        << settingsBaselineCases << " 例未改动即一致）、评分规则与报告字段。\n";
+                        << settingsBaselineCases
+                        << " 例未改动即一致）、事务设置缺旧值即拒提交、评分规则与报告字段。\n";
     return 0;
 }
 
