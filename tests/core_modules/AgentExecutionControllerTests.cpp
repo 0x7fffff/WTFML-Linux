@@ -7,8 +7,12 @@
 
 #include "Support.hpp"
 
+#include "AgentLauncherTestHost.hpp"
+
 #include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentCrashSnapshot.hpp"
 #include "agent/AgentExecutionController.hpp"
+#include "agent/AgentLauncherTools.hpp"
 #include "agent/AgentRepairState.hpp"
 #include "agent/AgentTool.hpp"
 #include "agent/AgentToolError.hpp"
@@ -20,7 +24,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPair>
 #include <QString>
+#include <QTemporaryDir>
 
 namespace {
 
@@ -36,6 +42,7 @@ Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) 
 class FakeInnerEngine final : public AgentToolEngine {
 public:
     QStringList tools{QStringLiteral("diagnostics.crashSnapshot"),
+                      QStringLiteral("instance.context"),
                       QStringLiteral("logs.search"),
                       QStringLiteral("mods.analyzeCompatibility"),
                       QStringLiteral("fs.write"),
@@ -43,8 +50,11 @@ public:
                       QStringLiteral("repair.begin"),
                       QStringLiteral("repair.verify"),
                       QStringLiteral("repair.finish"),
+                      QStringLiteral("instance.testLaunch"),
+                      QStringLiteral("mods.bisect"),
                       QStringLiteral("workflow.submitPlan"),
                       QStringLiteral("workflow.finish"),
+                      QStringLiteral("workflow.startNewIncident"),
                       QStringLiteral("mods.listVersions"),
                       QStringLiteral("loader.inspect")};
 
@@ -1441,6 +1451,411 @@ void runAgentExecutionControllerTests() {
         const AgentRepairState::PlanRecord kept = controller.repairState().plan;
         check(kept.sha256 == QStringLiteral("plan-sha-restored") && kept.steps.size() == 1,
               "计划快照：重启读回的计划不被只读工具抹掉", kept.sha256);
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3 P6：重启读回恢复阶段
+    {
+        QTemporaryDir sandbox;
+        AgentRepairState::Store store(sandbox.path());
+        const QString sessionId = QStringLiteral("session-c13-p6");
+        AgentRepairState::State saved = AgentRepairState::fresh(
+            sessionId, QStringLiteral("inst-p6"), QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        saved.stage = QStringLiteral("verifying");
+        check(store.save(sessionId, saved), "C1-3 P6：先落一份 stage=verifying 的 state.json");
+
+        AgentRepairState::State loaded;
+        check(store.load(sessionId, &loaded), "C1-3 P6：读回 state.json");
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.onRepairStateChanged = [&](const AgentRepairState::State &updated) {
+            store.save(sessionId, updated);
+        };
+        controller.setRepairState(sessionId, loaded, [] { return QString(); });
+        check(controller.phaseName() == QStringLiteral("verifying"),
+              "C1-3 P6：setRepairState 后 phaseName 恢复成 verifying", controller.phaseName());
+
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("INFO")}}));
+        AgentRepairState::State afterRead;
+        check(store.load(sessionId, &afterRead) &&
+                  controller.phaseName() == QStringLiteral("verifying") &&
+                  afterRead.stage == QStringLiteral("verifying"),
+              "C1-3 P6：调只读工具之后盘上 stage 仍是 verifying", afterRead.stage);
+
+        // 无法映射的阶段回退 collecting。
+        loaded.stage = QStringLiteral("unknown_stage");
+        controller.setRepairState(sessionId, loaded, [] { return QString(); });
+        check(controller.phaseName() == QStringLiteral("collecting"),
+              "C1-3 P6：未知阶段回退 collecting", controller.phaseName());
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3：会话内进急救 / 工作区崩溃不算 / crashKey 补写 / 新崩溃
+    {
+        FakeInnerEngine inner;
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.setWorkflow(&workflow);
+
+        AgentRepairState::State state = AgentRepairState::fresh(
+            QStringLiteral("session-c13-crash"), QStringLiteral("inst-1"),
+            QStringLiteral("general"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+        state.incidentStartedAt = QStringLiteral("2026-12-03T10:00:00Z");
+        controller.setRepairState(state.sessionId, state, [] { return QString(); });
+
+        // 先在 general 会话里采一条证据并批准一份计划。
+        controller.invoke(callFor(QStringLiteral("logs.search"),
+                                  {{QStringLiteral("query"), QStringLiteral("WARN")}}));
+        AgentPlanStep step;
+        step.tool = QStringLiteral("repair.begin");
+        step.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        step.reason = QStringLiteral("准备修复");
+        AgentPlanStep verifyStep;
+        verifyStep.tool = QStringLiteral("logs.search");
+        verifyStep.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("OK")}};
+        verifyStep.reason = QStringLiteral("验证");
+        verifyStep.verify = true;
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("排查前计划"), {step, verifyStep}, &planProblem),
+              "C1-3：general 会话先建计划", planProblem);
+        workflow.approvePlan(true);
+        const QString originalIncidentId = controller.repairState().incidentId;
+        const QStringList evidenceBefore = controller.evidenceIds();
+
+        QList<QPair<QString, bool>> detected;
+        controller.onCrashDetected = [&](const QString &key, bool isNew) {
+            detected.append({key, isNew});
+        };
+
+        // 1) 工作区测试崩溃不算：repair.verify / instance.testLaunch / mods.bisect 不写 crashKey。
+        inner.extraData = QJsonObject{{QStringLiteral("crashDetected"), true},
+                                      {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+                                      {QStringLiteral("reportId"), QStringLiteral("crash-ws.txt")}};
+        controller.invoke(callFor(QStringLiteral("repair.verify"),
+                                  {{QStringLiteral("transactionId"), QStringLiteral("tx-1")}}));
+        controller.invoke(callFor(QStringLiteral("instance.testLaunch"),
+                                  {{QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        controller.invoke(callFor(QStringLiteral("mods.bisect"),
+                                  {{QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
+        check(controller.repairState().crashKey.isEmpty() && detected.isEmpty(),
+              "C1-3：工作区里的测试启动/验证崩溃不写 crashKey",
+              controller.repairState().crashKey);
+
+        // 2) general 会话里 crashSnapshot 发现真实崩溃：写入 crashKey，切到 crash-rescue，
+        //    incidentId 不变，计划和证据都保留。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-first.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T09:59:50Z")}}}};
+        const AgentToolResult firstSnap =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(firstSnap.status == AgentToolResult::Status::Ok &&
+                  !firstSnap.data.value(QStringLiteral("newCrash")).toBool(),
+              "C1-3：首次发现崩溃不标 newCrash");
+        const AgentRepairState::State afterFirst = controller.repairState();
+        check(afterFirst.crashKey == QStringLiteral("inst-1|crash-first.txt") &&
+                  afterFirst.skill == QStringLiteral("crash-rescue") &&
+                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  afterFirst.incidentId == originalIncidentId && workflow.planApproved() &&
+                  workflow.planSteps().size() == 2 &&
+                  controller.evidenceIds().contains(evidenceBefore.constFirst()),
+              "C1-3：general 首次发现崩溃 → 写 crashKey、切急救、incidentId 不变、计划与证据保留",
+              afterFirst.crashKey + QLatin1Char('/') + afterFirst.skill);
+        check(detected.size() == 1 && detected.first().first == QStringLiteral("inst-1|crash-first.txt") &&
+                  !detected.first().second,
+              "C1-3：首次发现崩溃触发 onCrashDetected(isNew=false)");
+
+        // 3) 不同且更晚的崩溃：标 newCrash=true，但本回合内不重置 incidentId / crashKey。
+        AgentExecutionController::Limits generous = AgentExecutionController::Limits::defaults();
+        generous.perTool.insert(QStringLiteral("diagnostics.crashSnapshot"), 5);
+        controller.setLimits(generous);
+        controller.noteStateChange(QStringLiteral("after-first"));
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-later.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T10:05:00Z")}}}};
+        const AgentToolResult laterSnap =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(laterSnap.status == AgentToolResult::Status::Ok &&
+                  laterSnap.data.value(QStringLiteral("newCrash")).toBool(),
+              "C1-3：更晚的新崩溃在结果里标 newCrash=true");
+        check(controller.repairState().incidentId == originalIncidentId &&
+                  controller.repairState().crashKey == QStringLiteral("inst-1|crash-first.txt"),
+              "C1-3：新崩溃在调用期不重置 incidentId 与 crashKey");
+        check(detected.size() == 2 &&
+                  detected.last().first == QStringLiteral("inst-1|crash-later.txt") &&
+                  detected.last().second,
+              "C1-3：更晚的新崩溃触发 onCrashDetected(isNew=true)");
+
+        // 4) crashKey 补写：exit@ 会话在 crashSnapshot 返回同一崩溃的报告文件名后改成报告形式。
+        AgentRepairState::State exitState = AgentRepairState::fresh(
+            QStringLiteral("session-c13-backfill"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        exitState.incidentStartedAt = QStringLiteral("2026-12-03T10:00:05Z");
+        exitState.crashKey = AgentCrashSnapshot::crashKey(
+            QStringLiteral("inst-1"), QString(),
+            QDateTime::fromString(QStringLiteral("2026-12-03T10:00:00Z"), Qt::ISODate));
+        controller.setRepairState(exitState.sessionId, exitState, [] { return QString(); });
+        controller.noteStateChange(QStringLiteral("backfill"));
+        detected.clear();
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-same.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T10:00:00Z")}}}};
+        const AgentToolResult backfillRes =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(backfillRes.status == AgentToolResult::Status::Ok &&
+                  !backfillRes.data.value(QStringLiteral("newCrash")).toBool() &&
+                  controller.repairState().crashKey == QStringLiteral("inst-1|crash-same.txt") &&
+                  detected.isEmpty(),
+              "C1-3：exit@ crashKey 在拿到同一崩溃报告文件名后补写成报告形式",
+              controller.repairState().crashKey);
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3：workflow.startNewIncident 延迟重置
+    {
+        FakeInnerEngine inner;
+        inner.tools.removeAll(QStringLiteral("workflow.startNewIncident"));
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        AgentWorkflowEngine wfEngine(&workflow);
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&inner);
+        composite.addEngine(&wfEngine);
+        composite.setWorkflow(&workflow);
+
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        AgentRepairState::State initial = AgentRepairState::fresh(
+            QStringLiteral("session-c13-newprob"), QStringLiteral("inst-1"),
+            QStringLiteral("crash-rescue"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewCrash));
+        controller.setRepairState(initial.sessionId, initial, [] { return QString(); });
+
+        AgentPlanStep beginStep;
+        beginStep.tool = QStringLiteral("repair.begin");
+        beginStep.arguments = QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}};
+        beginStep.reason = QStringLiteral("开事务");
+        AgentPlanStep s;
+        s.tool = QStringLiteral("logs.search");
+        s.arguments = QJsonObject{{QStringLiteral("query"), QStringLiteral("ERR")}};
+        s.reason = QStringLiteral("查日志");
+        s.verify = true;
+        QString planProblem;
+        check(workflow.submitPlan(QStringLiteral("旧计划"), {beginStep, s}, &planProblem),
+              "C1-3 startNewIncident：先建旧计划", planProblem);
+        workflow.approvePlan(true);
+        const QString beforeId = controller.repairState().incidentId;
+
+        const AgentToolResult started = controller.invoke(callFor(
+            QStringLiteral("workflow.startNewIncident"),
+            QJsonObject{{QStringLiteral("summary"), QStringLiteral("排查光影卡顿")}}));
+        check(started.status == AgentToolResult::Status::Ok &&
+                  started.summary == QStringLiteral("已开始新的处置：排查光影卡顿"),
+              "C1-3 startNewIncident：无需审批卡，返回定稿 summary", started.summary);
+        // 重点 1：调用执行期间不立刻重置，等下一次调用前才重置。
+        check(controller.repairState().incidentId == beforeId,
+              "C1-3 startNewIncident：调用期未立即 beginIncident");
+
+        const AgentToolResult nextCall = controller.invoke(callFor(
+            QStringLiteral("logs.search"), {{QStringLiteral("query"), QStringLiteral("shader")}}));
+        check(nextCall.status == AgentToolResult::Status::Ok &&
+                  controller.repairState().incidentId != beforeId &&
+                  controller.repairState().incidentReason ==
+                      QString::fromLatin1(AgentRepairState::Reason::kUserNewProblem) &&
+                  workflow.planSteps().isEmpty() && !workflow.planApproved(),
+              "C1-3 startNewIncident：下一次工具调用看到新 incidentId、原因 user_new_problem、计划清空",
+              controller.repairState().incidentId + QLatin1Char('/') +
+                  controller.repairState().incidentReason);
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3 R1：看更早报告不算新崩溃
+    {
+        FakeInnerEngine inner;
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        controller.setWorkflow(&workflow);
+        AgentExecutionController::Limits generous = AgentExecutionController::Limits::defaults();
+        generous.perTool.insert(QStringLiteral("diagnostics.crashSnapshot"), 5);
+        controller.setLimits(generous);
+
+        AgentRepairState::State state = AgentRepairState::fresh(
+            QStringLiteral("session-c13-r1"), QStringLiteral("inst-1"), QStringLiteral("general"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+        state.incidentStartedAt = QStringLiteral("2026-12-03T10:00:00Z");
+        controller.setRepairState(state.sessionId, state, [] { return QString(); });
+
+        QList<QPair<QString, bool>> detected;
+        controller.onCrashDetected = [&](const QString &key, bool isNew) {
+            detected.append({key, isNew});
+        };
+
+        // 先发现较晚的崩溃 B（10:05），再按 reportId 回看更早的报告 A（10:02，虽晚于 10:00 但早于 B）。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-B.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T10:05:00Z")}}}};
+        controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(controller.repairState().crashKey == QStringLiteral("inst-1|crash-B.txt") &&
+                  controller.repairState().crashAt == QStringLiteral("2026-12-03T10:05:00Z"),
+              "C1-3 R1：首次崩溃记下 crashKey 与 crashAt",
+              controller.repairState().crashKey + QLatin1Char('@') +
+                  controller.repairState().crashAt);
+
+        detected.clear();
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-A.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T10:02:00Z")}}}};
+        const AgentToolResult earlier = controller.invoke(callFor(
+            QStringLiteral("diagnostics.crashSnapshot"),
+            QJsonObject{{QStringLiteral("reportId"), QStringLiteral("crash-A.txt")}}));
+        check(earlier.status == AgentToolResult::Status::Ok &&
+                  !earlier.data.value(QStringLiteral("newCrash")).toBool() &&
+                  controller.repairState().crashKey == QStringLiteral("inst-1|crash-B.txt") &&
+                  detected.isEmpty(),
+              "C1-3 R1：回看早于当前崩溃时间的报告不标 newCrash、crashKey 不变",
+              controller.repairState().crashKey);
+
+        // 真正晚于 B 的崩溃 C（10:08）仍标 newCrash=true。
+        inner.extraData = QJsonObject{
+            {QStringLiteral("crashDetected"), true},
+            {QStringLiteral("instanceId"), QStringLiteral("inst-1")},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("crash-report")},
+                         {QStringLiteral("reportId"), QStringLiteral("crash-C.txt")},
+                         {QStringLiteral("modifiedAt"), QStringLiteral("2026-12-03T10:08:00Z")}}}};
+        const AgentToolResult newer = controller.invoke(callFor(
+            QStringLiteral("diagnostics.crashSnapshot"),
+            QJsonObject{{QStringLiteral("reportId"), QStringLiteral("crash-C.txt")}}));
+        check(newer.data.value(QStringLiteral("newCrash")).toBool() &&
+                  detected.size() == 1 && detected.first().second,
+              "C1-3 R1：同时晚于处置开始与当前崩溃的报告才标 newCrash");
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3 R3：正常退出的日志不算崩溃
+    {
+        QTemporaryDir sandbox;
+        const QString logPath = sandbox.filePath(QStringLiteral("latest.log"));
+        {
+            QFile logFile(logPath);
+            if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                logFile.write("[10:00:00] [main/ERROR]: Non-fatal plugin warning\n"
+                              "java.lang.NullPointerException: harmless client tick\n"
+                              "\tat com.example.Mod.tick(Mod.java:10)\n");
+                logFile.close();
+            }
+        }
+        class NoReportsHost final : public AgentLauncherTestHost {
+        public:
+            bool crashReports(const QString &, QList<AgentHostCrashReport> *items,
+                              QString *) override {
+                items->clear();
+                return true;
+            }
+        } host;
+        host.logPath = logPath;
+        host.exitFacts.exitCode = 0;
+        host.exitFacts.crashed = false;
+        AgentDiagnosticProjection::InstanceFacts inst;
+        inst.instanceId = QStringLiteral("inst-r3");
+        inst.instanceName = QStringLiteral("R3 Normal Exit");
+        host.instances = {inst};
+
+        AgentToolContext ctx;
+        ctx.sessionId = QStringLiteral("session-c13-r3");
+        ctx.instanceId = inst.instanceId;
+        ctx.instanceName = inst.instanceName;
+        ctx.rootPath = sandbox.path();
+        AgentLauncherTools launcher(&host, [ctx](QString *) { return ctx; });
+        AgentWorkflow workflow;
+        workflow.setSkill(AgentSkillRegistry::find(QStringLiteral("general")));
+        AgentCompositeToolEngine composite;
+        composite.addEngine(&launcher);
+        composite.setWorkflow(&workflow);
+
+        AgentExecutionController controller;
+        controller.setEngine(&composite);
+        controller.setWorkflow(&workflow);
+        controller.setRepairState(
+            ctx.sessionId,
+            AgentRepairState::fresh(ctx.sessionId, inst.instanceId, QStringLiteral("general"),
+                                    QString::fromLatin1(AgentRepairState::Reason::kNewSession)),
+            [] { return QString(); });
+        bool notified = false;
+        controller.onCrashDetected = [&](const QString &, bool) { notified = true; };
+
+        const AgentToolResult normalSnap =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(normalSnap.status == AgentToolResult::Status::Ok &&
+                  !normalSnap.data.value(QStringLiteral("crashDetected")).toBool() &&
+                  workflow.skill().id == QStringLiteral("general") &&
+                  controller.repairState().skill == QStringLiteral("general") &&
+                  controller.repairState().crashKey.isEmpty() && !notified,
+              "C1-3 R3：正常退出且日志含异常 → general 不切急救、不写 crashKey、无通知",
+              workflow.skill().id + QLatin1Char('/') + controller.repairState().crashKey);
+
+        // 上一次启动确实异常退出时，同样读游戏日志才切进急救。
+        host.exitFacts.crashed = true;
+        AgentExecutionController::Limits generous = AgentExecutionController::Limits::defaults();
+        generous.perTool.insert(QStringLiteral("diagnostics.crashSnapshot"), 5);
+        controller.setLimits(generous);
+        controller.noteStateChange(QStringLiteral("after-crash"));
+        const AgentToolResult crashSnap =
+            controller.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        check(crashSnap.status == AgentToolResult::Status::Ok &&
+                  crashSnap.data.value(QStringLiteral("crashDetected")).toBool() &&
+                  workflow.skill().id == QStringLiteral("crash-rescue") &&
+                  !controller.repairState().crashKey.isEmpty() && notified,
+              "C1-3 R3：异常退出后读游戏日志才切进急救并写 crashKey",
+              controller.repairState().crashKey);
+    }
+
+    // ---------------------------------------------------------------- #280 C1-3 R4：现场指纹变化跳过同 epoch 去重缓存
+    {
+        FakeInnerEngine inner;
+        AgentExecutionController controller;
+        controller.setEngine(&inner);
+        QString fp = QStringLiteral("fp-v1");
+        const AgentRepairState::State state = AgentRepairState::fresh(
+            QStringLiteral("session-c13-r4"), QStringLiteral("inst-1"), QStringLiteral("general"),
+            QString::fromLatin1(AgentRepairState::Reason::kNewSession));
+        controller.setRepairState(state.sessionId, state, [&] { return fp; });
+
+        const Agent::ToolCall call = callFor(QStringLiteral("instance.context"));
+        const AgentToolResult first = controller.invoke(call);
+        check(first.status == AgentToolResult::Status::Ok && inner.invokes == 1,
+              "C1-3 R4：采集工具首次真执行");
+        fp = QStringLiteral("fp-v2");
+        const AgentToolResult second = controller.invoke(call);
+        check(second.status == AgentToolResult::Status::Ok && inner.invokes == 2 &&
+                  !second.data.value(QStringLiteral("reusedRepeat")).toBool() &&
+                  !second.data.value(QStringLiteral("reusedEvidence")).toBool(),
+              "C1-3 R4：现场指纹变更后同签名采集工具跳过旧缓存真执行",
+              QString::number(inner.invokes));
     }
 
 }

@@ -100,6 +100,8 @@ void AgentWorkflow::setSkill(const AgentSkill &skill) {
     reset();
 }
 
+void AgentWorkflow::adoptSkill(const AgentSkill &skill) { m_skill = skill; }
+
 QString AgentWorkflow::stageName() const {
     switch (m_stage) {
     case AgentWorkflowStage::Collect: return QStringLiteral("collect");

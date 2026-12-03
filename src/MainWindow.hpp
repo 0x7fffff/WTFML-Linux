@@ -3184,7 +3184,8 @@ private:
     void reportGameCrash(int sessionId, int exitCode, bool crashed);
 
     /// 崩溃卡片上的「使用智能体询问」：切到智能体页，另起一条崩溃急救会话并发问。
-    void askAgentAboutCrash(const QString &context, const QString &instanceId);
+    void askAgentAboutCrash(const QString &context, const QString &instanceId,
+                            const QString &crashKey = QString());
 
     void exportCrashReport(const QString &key);
     void openCrashReportsDir(const QString &key);

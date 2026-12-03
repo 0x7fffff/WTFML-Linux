@@ -16,6 +16,7 @@ class AgentLauncherTestHost : public AgentLauncherHost {
 public:
     QList<AgentDiagnosticProjection::InstanceFacts> instances;
     StartupDiagnosis::Report startupReport;
+    GameExitDiagnosis::Facts exitFacts;
     QList<AgentHostModEntry> modEntries;
     QList<AgentHostBackupRef> backupEntries;
     QList<AgentHostCrashReport> crashEntries;
@@ -64,7 +65,7 @@ public:
                     QStringList *hints, QString *problem) override {
         Q_UNUSED(instanceId);
         Q_UNUSED(problem);
-        *facts = GameExitDiagnosis::Facts{};
+        *facts = exitFacts;
         hints->clear();
         return true;
     }

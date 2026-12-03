@@ -145,12 +145,13 @@ void MainWindow::reportGameCrash(int sessionId, int exitCode, bool crashed) {
     m_crashReports->report(sessionId, exitCode, crashed, facts, errors, all);
 }
 
-void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId) {
+void MainWindow::askAgentAboutCrash(const QString &context, const QString &instanceId,
+                                    const QString &crashKey) {
     if (m_agentController == nullptr || m_ui->getTabWidget() == nullptr) {
         return;
     }
     m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
-    m_agentController->askAboutCrash(context, instanceId);
+    m_agentController->askAboutCrash(context, instanceId, crashKey);
 }
 
 void MainWindow::exportCrashReport(const QString &key) {

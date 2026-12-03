@@ -53,8 +53,8 @@ void AgentController::sendFromHud(const QString &text) {
     }
     if (m_workflow.skill().id != play.id) {
         m_workflow.setSkill(play);
-        // play 入口也是新的一次处置：旧会话的计划与 Auto-safe 不能带进来（#209 B2-4 P5）。
-        startIncident(AgentRepairState::Reason::kPlay);
+        // HUD 新开 play 会话归入 new_session：旧会话的计划与 Auto-safe 不带进来。
+        startIncident(AgentRepairState::Reason::kNewSession);
     }
     m_session.meta.skill = play.id;
     applySkillToLoop();
