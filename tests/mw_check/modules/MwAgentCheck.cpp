@@ -7,6 +7,7 @@
 
 #include "AgentApprovalCard.hpp"
 #include "AgentMcpPage.hpp"
+#include "AgentMessageView.hpp"
 #include "AgentPage.hpp"
 #include "AgentToolCard.hpp"
 #include "AgentSettingsPage.hpp"
@@ -121,6 +122,29 @@ public:
             });
             return;
         }
+        // 一次吐出很多小增量：控制器应当把它们攒成一两次重排（#240）。
+        if (!deltasNext.isEmpty()) {
+            const QStringList deltas = deltasNext.takeFirst();
+            QTimer::singleShot(0, this, [this, request, deltas] {
+                QString all;
+                for (const QString &piece : deltas) {
+                    all += piece;
+                    emit textDelta(request.requestId, piece);
+                }
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.content = all;
+                reply.message.status = Agent::MessageStatus::Complete;
+                reply.usage = Agent::Usage{12, 5, false, 3, 9};
+                Agent::RequestUsage usage;
+                usage.requestId = request.requestId;
+                usage.model = request.model;
+                usage.usage = reply.usage;
+                emit requestUsageRecorded(request.sessionId, usage);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, request, hold] {
             emit textDelta(request.requestId, QStringLiteral("收到："));
             emit textDelta(request.requestId, QStringLiteral("启动日志结论"));
@@ -137,6 +161,10 @@ public:
             emit requestUsageRecorded(request.sessionId, usage);
             emit finished(request.requestId, reply);
         });
+    }
+    /// 按当前请求吐一串增量、**不结束这一轮**：用来观察控制器的合并窗口（#240）。
+    void pushDeltas(const QStringList &pieces) {
+        for (const QString &piece : pieces) emit textDelta(lastRequest.requestId, piece);
     }
     void cancel(const QString &requestId) override {
         cancelled.append(requestId);
@@ -160,6 +188,8 @@ public:
     bool toolCallNext = false;
     /// 按剧本逐轮发出的工具调用（`toolCallNext` 那一格只管 `fs.read`）。
     QList<Agent::ToolCall> script;
+    /// 下一次回复要吐的增量；取走一份就按它吐完并收尾（每个元素是一片正文）。
+    QList<QStringList> deltasNext;
     QList<Agent::Error> nextChatErrors;
     QStringList cancelled;
     Agent::ModelRequest lastRequest;
@@ -328,6 +358,35 @@ int MwAgentChecks(QApplication &app) {
     check(loaded.usageRequestCount == 2 && loaded.usage.promptTokens == 12 &&
               loaded.usage.completionTokens == 5,
           "真窗口：取消的请求单独计数且未知用量不冲销已知值");
+
+    // #240：长会话流式时一口增量一行字，控制器得把它们攒成一两次重排。
+    // 判据落在会话正文与界面正文上：攒着的增量不能丢，也不能把同一段排十来次。
+    {
+        fake.deltasNext.append(QStringList{QStringLiteral("第一段，"), QStringLiteral("第二段，"),
+                                           QStringLiteral("第三段。")});
+        controller->sendForTest(QStringLiteral("分段说"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "#240 分段流式的一轮完成");
+        check(waitFor([&] {
+                  for (AgentMessageView *view : page->findChildren<AgentMessageView *>()) {
+                      auto *body = view->findChild<QLabel *>(QStringLiteral("agentMessageBody"));
+                      if (body != nullptr && body->text().contains(QStringLiteral("第三段"))) {
+                          return true;
+                      }
+                  }
+                  return false;
+              }),
+              "#240 攒着的最后一段也上了屏");
+        AgentSession streamed;
+        check(controller->sessionStore()->load(controller->currentSessionId(), &streamed,
+                                               &problem),
+              "#240 分段流式的会话可读回", problem);
+        const Agent::Message streamedAssistant = streamed.messages.constLast();
+        check(streamedAssistant.role == Agent::Role::Assistant &&
+                  streamedAssistant.content == QStringLiteral("第一段，第二段，第三段。") &&
+                  streamedAssistant.status == Agent::MessageStatus::Complete,
+              "#240 攒窗口不丢增量：正文是拼完的那一份", streamedAssistant.content);
+    }
 
     // Stage 1B：实例锁定 + 文件读审批 + 工具卡 + 活动会话删除。
     {

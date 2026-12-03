@@ -65,6 +65,12 @@ public:
     void setTitle(const QString &title);
     void setMessages(const QList<AgentView::Message> &messages);
     void upsertMessage(const AgentView::Message &message);
+    /// 同上，但先攒到下一轮事件循环再改：一段正文只排一次字。
+    /// 流式增量走这一道，收尾（Status != Streaming）与别的调用仍走 `upsertMessage()` 即时生效，
+    /// 所以调用方拿到的保证不变：调完之后再取状态，看到的总是最新那一份。
+    void upsertMessageBatched(const AgentView::Message &message);
+    /// 把攒着的改动立刻落到界面（切会话、清空、停止、取图前）。
+    void flushBatchedMessages();
     void removeMessage(const QString &messageId);
     void clearMessages();
     void setToolCards(const QList<AgentView::ToolCard> &cards);
@@ -73,8 +79,7 @@ public:
     void showApproval(const QJsonObject &request);
     void hideApproval();
 
-    void setStreaming(bool streaming);
-    /// @param statusText 未配置时进警示胶囊的悬停提示，已配置时进 ⚙ 的悬停提示。
+    void setStreaming(bool streaming);    /// @param statusText 未配置时进警示胶囊的悬停提示，已配置时进 ⚙ 的悬停提示。
     void setConfigured(bool configured, const QString &statusText = QString());
     /// 当前模型（「配置名 · 模型 ID」），写进 ⚙ 的悬停提示。
     void setModelLabel(const QString &label);
@@ -219,6 +224,9 @@ private:
     QHash<QString, AgentToolCard *> m_toolCards;
     AgentApprovalCard *m_approvalCard = nullptr;
     QHash<QString, AgentView::SessionMeta> m_metaById;
+    /// 攒着等下一轮事件循环再落的正文（流式增量，一段正文只排一次字）。
+    QHash<QString, AgentView::Message> m_pendingMessages;
+    bool m_messageFlushQueued = false;
     QString m_currentSessionId;
     QString m_modelLabel;
     QString m_statusText;

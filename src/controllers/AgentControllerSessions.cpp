@@ -109,6 +109,9 @@ void AgentController::refreshSessions() {
 
 void AgentController::selectSession(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
+    // 上一会话还没排上去的那段正文属于它，不能跟着下一条消息跑到新会话里。
+    m_streamTimer->stop();
+    m_streamPendingValid = false;
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);
@@ -203,8 +206,31 @@ void AgentController::upsertAssistant(const Agent::Message &message) {
     scheduleSave();
 }
 
+void AgentController::scheduleAssistantFlush() {
+    if (m_streamTimer == nullptr) return;
+    if (!m_streamTimer->isActive()) m_streamTimer->start();
+}
+
+void AgentController::flushAssistantUpdate() {
+    if (m_streamTimer != nullptr) m_streamTimer->stop();
+    if (!m_streamPendingValid) return;
+    m_streamPendingValid = false;
+    const Agent::Message message = m_streamPending;
+    m_streamPending = {};
+    // 消息 id 不变、只是内容长了：去原位置换一份。
+    upsertAssistant(message);
+}
+
 void AgentController::upsertPageMessage(const AgentView::Message &message) {
-    if (m_page != nullptr) m_page->upsertMessage(message);
+    if (m_page != nullptr) {
+        // 还在流式的那一条走批量：一段正文只排一次字（#240）。收尾那一份即时落，
+        // 保证调用方随后读到的界面状态就是最新的。
+        if (message.status == AgentView::MessageStatus::Streaming) {
+            m_page->upsertMessageBatched(message);
+        } else {
+            m_page->upsertMessage(message);
+        }
+    }
     if (isHudSession()) emit hudMessage(message);
 }
 

@@ -184,6 +184,9 @@ private:
     void scheduleSave();
     void flushSave(bool snapshot);
     void upsertAssistant(const Agent::Message &message);
+    /// 流式增量的合并窗口（#240）：{停止累积后}、切会话、关窗、回合结束时必须刷出。
+    void flushAssistantUpdate();
+    void scheduleAssistantFlush();
     // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。
     void upsertPageMessage(const AgentView::Message &message);
     void upsertPageToolCard(const AgentView::ToolCard &card);
@@ -335,6 +338,10 @@ private:
     QPointer<AgentSettingsPage> m_settingsPage;
     QMetaObject::Connection m_modelsListConnection;  ///< 设置页列模型：只连最新一次请求
     QTimer *m_saveTimer = nullptr;
+    /// 流式增量的合并窗口（#240）：一次增量一行字，逐行重排正文与落盘会把界面线程占满。
+    QTimer *m_streamTimer = nullptr;
+    Agent::Message m_streamPending;
+    bool m_streamPendingValid = false;
     bool m_configured = false;
     bool m_savePending = false;
     bool m_settingsOpenQueued = false;  // 让位后排了下一轮重开 API 设置页
@@ -348,4 +355,7 @@ private:
     static constexpr int kLongConversationPercent = 70;
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
+    /// 合并窗口的间隔：与页面侧的「攒到下一帧再排字」一起，把长会话流式更新的开销
+    /// 从「每行两次」降到「每帧一次」。
+    static constexpr int kStreamFlushMs = 50;
 };

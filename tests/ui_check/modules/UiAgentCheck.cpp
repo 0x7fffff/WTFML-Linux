@@ -646,6 +646,107 @@ int UiAgentCheck() {
         }
     }
 
+    // 流式增量（#240）：一段正文只排一次字。连着十几口增量攒到下一轮事件循环里，
+    // 每口都不是「最新那份」的旧正文；最后一版（状态非 Streaming）一落地就生效——
+    // 这就是调用方随后读界面时看到的那一份。
+    {
+        AgentView::Message streaming;
+        streaming.id = QStringLiteral("stream-1");
+        streaming.user = false;
+        streaming.status = AgentView::MessageStatus::Streaming;
+        streaming.content = QStringLiteral("日志里说缺少前置模组");
+        page->upsertMessage(streaming);
+        QApplication::processEvents();
+
+        auto bodyText = [page] {
+            for (AgentMessageView *view : page->findChildren<AgentMessageView *>()) {
+                if (view->messageId() != QStringLiteral("stream-1")) continue;
+                auto *body = view->findChild<QLabel *>(QStringLiteral("agentMessageBody"));
+                return body != nullptr ? body->text() : QString();
+            }
+            return QString();
+        };
+        for (int i = 0; i < 12; ++i) {
+            AgentView::Message delta = streaming;
+            delta.content += QStringLiteral("；第 %1 段").arg(i);
+            page->upsertMessageBatched(delta);
+        }
+        check(bodyText() == AgentMarkdown::toHtml(streaming.content),
+              "智能体 UI：同一轮里的十几口增量先攒着，不逐口重排", bodyText());
+        const QList<AgentMessageView *> streamingViews = page->findChildren<AgentMessageView *>();
+        int streamViews = 0;
+        for (AgentMessageView *view : streamingViews) {
+            if (view->messageId() == QStringLiteral("stream-1")) ++streamViews;
+        }
+        check(streamViews == 1, "智能体 UI：攒着的增量不会多建一条消息视图",
+              QString::number(streamViews));
+
+        // 收尾那一发（Complete）立刻落地：此后读界面必须是最新正文。
+        AgentView::Message finished = streaming;
+        finished.content += QStringLiteral("；收尾");
+        finished.status = AgentView::MessageStatus::Complete;
+        page->upsertMessage(finished);
+        check(bodyText().contains(QStringLiteral("；收尾")),
+              "智能体 UI：收尾那一份立刻上屏，不等下一轮", bodyText());
+        // 再补一口流式增量、然后 processEvents：只落地最后那一版，不会把正文写回旧样子。
+        AgentView::Message late = finished;
+        late.status = AgentView::MessageStatus::Streaming;
+        late.content += QStringLiteral("；又一段");
+        page->upsertMessageBatched(late);
+        page->upsertMessage(finished);
+        QApplication::processEvents();
+        check(!bodyText().contains(QStringLiteral("；又一段")) &&
+                  bodyText().contains(QStringLiteral("；收尾")),
+              "智能体 UI：收尾后迟到的攒稿不会把正文改回旧样子", bodyText());
+
+        // 实测口径（docs/dev/perf-notes/AGENT_STAGE4.md §2）：同一条长正文上 200 口增量，
+        // 逐口直排 vs 攒到下一轮再排。两边都含最后一次 processEvents（真正排字的那一次）。
+        {
+            AgentView::Message longMessage = finished;
+            longMessage.content = QString(4000, QChar(u'字'));
+            page->setMessages({longMessage});
+            QApplication::processEvents();
+            QElapsedTimer directClock;
+            directClock.start();
+            for (int i = 0; i < 200; ++i) {
+                AgentView::Message delta = longMessage;
+                delta.status = AgentView::MessageStatus::Streaming;
+                delta.content.append(QString::number(i));
+                page->upsertMessage(delta);
+            }
+            QApplication::processEvents();
+            const qint64 directMs = directClock.elapsed();
+            std::printf("[perf] agent-stream-200-direct=%lldms\n", static_cast<long long>(directMs));
+            std::fflush(stdout);
+
+            QElapsedTimer batchedClock;
+            batchedClock.start();
+            for (int i = 0; i < 200; ++i) {
+                AgentView::Message delta = longMessage;
+                delta.status = AgentView::MessageStatus::Streaming;
+                delta.content.append(QStringLiteral("批")).append(QString::number(i));
+                page->upsertMessageBatched(delta);
+            }
+            QApplication::processEvents();
+            const qint64 batchedMs = batchedClock.elapsed();
+            std::printf("[perf] agent-stream-200-batched=%lldms\n", static_cast<long long>(batchedMs));
+            std::fflush(stdout);
+            check(batchedMs <= directMs,
+                  "智能体 UI：攒着再排不比逐口重排慢",
+                  QStringLiteral("direct=%1ms batched=%2ms").arg(directMs).arg(batchedMs));
+        }
+
+        // 切会话 / 清空会把攒着的稿子丢掉，不会落到下一份会话里。
+        page->upsertMessageBatched(late);
+        page->clearMessages();
+        // 清空会把视图排给 deleteLater，这一轮事件循环里它们还在。
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        check(page->findChildren<AgentMessageView *>().isEmpty(),
+              "智能体 UI：清空时丢掉攒着的增量",
+              QString::number(page->findChildren<AgentMessageView *>().size()));
+    }
+
     AgentView::ToolCard toolCard;
     toolCard.id = QStringLiteral("call-1");
     toolCard.title = QStringLiteral("查看目录概况");

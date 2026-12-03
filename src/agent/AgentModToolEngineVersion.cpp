@@ -184,6 +184,7 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
     run.pending = pending;
     run.generation = m_generation;
     m_run = run;  // cancelPending() 要拿这个 call 回一条取消
+    QString problem;
     const bool started = m_modHost->listModVersions(
         instanceId, pending.projectId, limit,
         [this, sink, run](const QJsonArray &versions, const QString &problem) {
@@ -221,12 +222,15 @@ AgentToolResult AgentModToolEngine::startVersionList(const Pending &pending) {
             }
             if (sink) sink(run.pending.call, out);
         },
-        nullptr);
+        &problem);
     if (!started) {
         m_active = false;
+        // 宿主写明的原因（版本认不出、来源矛盾、缺项目号）比「无法开始」有用得多。
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentModToolEngine",
-                                                       "无法开始查询版本列表。"));
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentModToolEngine",
+                                                             "无法开始查询版本列表。")
+                               : problem);
     }
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
@@ -307,6 +311,7 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
     m_run = run;
     AgentToolSink sink = m_sink;
     const QString instanceId = pending.context.instanceId;
+    QString problem;
     const bool started = m_modHost->lookupModPlatform(
         instanceId, pending.target.gameVersion, pending.target.loaderVersion, pending.target.loader,
         QStringList{sha1},
@@ -348,12 +353,15 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                                       {QStringLiteral("matchedBy"), QStringLiteral("sha1")}};
             if (sink) sink(run.pending.call, result);
         },
-        nullptr);
+        &problem);
     if (!started) {
         m_active = false;
+        // 照实回宿主写下的原因：没说清才退回笼统的一句。
         return errorResult(Agent::ErrorKind::ToolError,
-                           QCoreApplication::translate("AgentModToolEngine",
-                                                       "无法开始平台查询。"));
+                           problem.isEmpty()
+                               ? QCoreApplication::translate("AgentModToolEngine",
+                                                             "无法开始平台查询。")
+                               : problem);
     }
     AgentToolResult pendingResult;
     pendingResult.status = AgentToolResult::Status::Pending;
@@ -399,6 +407,7 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index) {
         return;
     }
     const QPair<QString, QString> target = run.pending.targets.at(index);
+    QString problem;
     const bool started = m_modHost->listModVersions(
         run.pending.context.instanceId, target.first, 100,
         [this, run, index, target](const QJsonArray &versions,
@@ -439,11 +448,13 @@ void AgentModToolEngine::querySetTargets(const Run &run, int index) {
             }
             querySetTargets(run, index + 1);
         },
-        nullptr);
+        &problem);
     if (!started) {
         finishSetProblem(run,
-                         QCoreApplication::translate("AgentModToolEngine",
-                                                     "无法开始查询可用版本。"),
+                         problem.isEmpty()
+                             ? QCoreApplication::translate("AgentModToolEngine",
+                                                           "无法开始查询可用版本。")
+                             : problem,
                          Agent::ErrorKind::ToolError,
                          QStringLiteral("missing_required_context"), false);
     }

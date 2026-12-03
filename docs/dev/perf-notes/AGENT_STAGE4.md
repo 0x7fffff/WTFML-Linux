@@ -30,16 +30,46 @@
 | `agent-page-2000-messages` | 一次性 `setMessages(2000)` 并处理一轮事件（2026-11-19，未窗口化） | 3820 ms |
 | `agent-page-2000-messages` | 同上（2026-11-25，只摆末尾 200 条） | 56 ms |
 | `agent-page-2000-windowed` | 窗口化后实际创建的 `AgentMessageView` 个数 | 200 个 |
+| `agent-stream-200-direct` | 同一条 4000 字正文上 200 口增量逐口 `upsertMessage()`，最后一次 `processEvents()` | 171 ms（2026-12-03） |
+| `agent-stream-200-batched` | 同上，200 口走 `upsertMessageBatched()`（攒到下一轮事件循环只排一次） | 2 ms（2026-12-03） |
 
 量法：先建好 2000 条 `AgentView::Message`，`QElapsedTimer` 包住 `setMessages` + 一次 `processEvents()`。这一项量的是"极端长会话一次全量重摆"的代价，不是滚动帧率；日常会话切回来走的是同一路径，所以它是上界。
 
 已知：3820 ms 出现在 offscreen 首次布局（含 2000 个 `AgentMessageView` 的创建与 Markdown 渲染），说明长会话一次性重摆偏慢。现在的做法是窗口化：`AgentPage` 只渲染末尾 200 条（`kMessageWindow`），更早的点顶部「显示更早的 N 条消息」再补一页，追加新消息时回收最老的一页视图；2000 条一次 `setMessages` 降到 56 ms，视图数 200。量法与上面同一条用例（`ui_check_agent`，offscreen，`build/verification-mingw13` Release），只多了一个窗口化后的视图计数打印。限制：窗口外的消息不参与查找/跳转，真机长会话的手感仍留在 [AGENT](../../features/AGENT.md) §13.3 的人工项里。
+
+### 流式更新的合并窗口（#240）
+
+长会话白屏的入口是流式那一口：`AgentLoop` 每收到一小段文本就发一次 `assistantUpdated`，
+控制器再逐次换掉会话里的那一条、交给页面重排整段正文，并排一次落盘。一口一个字的模型在
+4000 字正文上就是几百次整段重排。
+
+现在的做法是两处合并，都不改接口语义：
+
+- 控制器把流式增量攒到 50 ms 窗口（`AgentController::kStreamFlushMs`）再更新会话与界面；
+  回合收尾、失败、切会话、关窗都先把攒着的丢掉并立刻落终态那一份，所以「调完就能读到最新」
+  这条保证不变。
+- 页面把 `Status == Streaming` 的那条攒到下一轮事件循环（`AgentPage::upsertMessageBatched()`），
+  同一轮里对同一条消息的多次更新只排一次；收尾那份（状态不是 Streaming）直接走
+  `upsertMessage()` 立刻落地，并顺手丢掉攒着的旧稿。
+- `AgentMessageView::refresh()` 记住上一次排进 QLabel 的正文与思考原文，没变就不重转 Markdown、
+  不重设文本。
+
+量法与 `agent-page-2000-messages` 同一处（`ui_check_agent`，offscreen，`build/verification-mingw13`
+Release）：一条 4000 字正文，200 口增量，两档都含最后一次 `processEvents()`（真正排字的那一次）。
+
+| 档 | 2026-12-03 |
+| --- | --- |
+| 逐口直排（改前的行为） | 171 ms |
+| 攒到下一轮再排 | 2 ms |
+
+限制：这一项量的是"同一条正文被重排多少次"，不是真机滚动帧率；真实模型流的间隔与增量大小
+取决于服务端，rollup 之后界面每 50 ms 至多更新一次，比模型的增量频率低一个量级。
 
 ## 3. 未测量
 
 | 项 | 原因 |
 | --- | --- |
 | 首开智能体页到可输入的时长 | 需要真窗口 + 计时钩子，本轮只做了消息重摆 |
-| 流式刷新连续帧 | 需要真实模型流或节流夹具 |
+| 流式刷新的真机帧率 | 上表的量法不含真实模型流与真窗口滚动；合并窗口只保证重排次数有界 |
 | 工具大输出（16 KB）在消息流里的渲染 | 与 2000 条消息同一路径，未单列 |
 | 加密会话在真机磁盘上的读写 | 本机 SSD，未覆盖慢盘 |
