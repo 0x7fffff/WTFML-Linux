@@ -12,7 +12,7 @@
  * 【两层的形状都照着这一栏里已有的样子】
  *
  * 列表那一层和「客户端实例」「服务端」是同一页形（顶上左边是筛选 chip、右边是搜索框，
- * 中间一整棵不画外框、按类别分组的树、底下那颗建东西的主操作）。详情沿用实例设置的
+ * 中间一整棵不画外框、按类别分组的树、顶部右侧的新建操作）。详情沿用实例设置的
  * 面包屑和身份页眉，页眉右侧是「应用」，左栏切换详情和编辑内容。
  * 点一行进细节、按返回回列表 —— 和实例页点一行进实例设置是同一条路。
  *
@@ -35,6 +35,7 @@
 #include <QDialog>
 #include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -47,6 +48,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class PresetEditorPage;
+class PresetCapturePanel;
 class QPushButton;
 class QStackedWidget;
 class QTreeWidget;
@@ -121,10 +123,11 @@ public:
         bool malilib = true;
         bool malilibValues = false;
         bool dataPacks = false;
+        bool mods = false;
 
         bool isEmpty() const {
             return !vanillaOptions && !vanillaKeys && !servers && !config && !defaultConfigs &&
-                   !resourcePacks && !shaderPacks && !malilib && !dataPacks;
+                   !resourcePacks && !shaderPacks && !malilib && !dataPacks && !mods;
         }
     };
 
@@ -141,6 +144,7 @@ public:
         CaptureMalilib = 1u << 7,
         CaptureMalilibValues = 1u << 8,
         CaptureDataPacks = 1u << 9,
+        CaptureMods = 1u << 10,
     };
     static quint32 captureMaskAll() { return 0x3FFu; }
 
@@ -171,7 +175,7 @@ public:
         QString backupDir;
     };
 
-    explicit PresetManagePage(QWidget *parent = nullptr);
+    explicit PresetManagePage(QWidget *parent = nullptr, QPushButton *createButton = nullptr);
 
     QString titleText() const;
 
@@ -184,7 +188,7 @@ public:
     void setCategories(const QList<CategoryOption> &categories);
     /// 这一份预设能收哪几样（掩码见 `CaptureBit`）。不许收的那几格**禁掉并清勾**，
     /// `note` 挂到它们的工具提示尾巴上（一句人话：为什么这一类不收）。
-    void setCaptureAvailability(quint32 mask, const QString &note);
+    void setCaptureAvailability(quint32 mask);
     /// 右栏"这一份是什么"。
     void showPreset(const QString &id, const QString &name, const QString &description,
                     const QString &categoryText, const QList<SectionItem> &sections);
@@ -200,6 +204,7 @@ public:
     void showApplyResult(const ApplyView &result);
     /// 底下那行状态（提取结果、保存成功之类）。
     void showStatus(const QString &text);
+    void showApplyStatus(const QString &text, bool error = false);
     void showError(const QString &text);
     void showNameError(const QString &text);
     /// 清掉计划（换了预设 / 实例 / 段表之后调用）。
@@ -236,7 +241,6 @@ public:
     /// 而 `groupIdRole()` 是 `UserRole + 1` —— 撞上去的症状是每一行都被当成组头。
     static constexpr int rowIdRole() { return Qt::UserRole; }
     static constexpr int rowBrokenRole() { return Qt::UserRole + 21; }
-    static QString newCategoryComboName() { return QStringLiteral("presetNewCategoryCombo"); }
     static QString newButtonName() { return QStringLiteral("presetNewButton"); }
     static QString duplicateButtonName() { return QStringLiteral("presetDuplicateButton"); }
     static QString deleteButtonName() { return QStringLiteral("presetDeleteButton"); }
@@ -249,8 +253,6 @@ public:
     static QString sectionListName() { return QStringLiteral("presetSectionList"); }
     static QString captureInstanceComboName() { return QStringLiteral("presetCaptureInstanceCombo"); }
     static QString captureButtonName() { return QStringLiteral("presetCaptureButton"); }
-    static QString captureAsNewButtonName() { return QStringLiteral("presetCaptureAsNewButton"); }
-    static QString newPresetNameEditName() { return QStringLiteral("presetNewNameEdit"); }
     static QString applyInstanceComboName() { return QStringLiteral("presetApplyInstanceCombo"); }
     static QString previewButtonName() { return QStringLiteral("presetPreviewButton"); }
     static QString planListName() { return QStringLiteral("presetPlanList"); }
@@ -268,8 +270,7 @@ signals:
     void previewCancelRequested();
 
     // ---------- 增删改 ----------
-    // / @param categoryKey 用户在「新建为」下拉框里选的那一类（不透明钥匙，外面翻成枚举）。
-    void createRequested(const QString &categoryKey);
+    void createRequested();
     void duplicateRequested(const QString &id);
     /// 名字和说明一起交出去（改名 + 改说明是一颗按钮干的两件事）。
     void detailsEdited(const QString &id, const QString &name, const QString &description);
@@ -281,9 +282,6 @@ signals:
     // ---------- 提取 ----------
     void captureRequested(const QString &presetId, const QString &instanceId,
                           const PresetManagePage::CaptureChoice &choice);
-    void captureAsNewRequested(const QString &instanceId, const QString &name,
-                               const QString &categoryKey,
-                               const PresetManagePage::CaptureChoice &choice);
 
     // ---------- 应用 ----------
     void planRequested(const QString &presetId, const QString &instanceId);
@@ -291,7 +289,7 @@ signals:
     void applyRequested(const QString &presetId, const QString &instanceId,
                         bool replaceConfirmed);
     void executionReportRequested(const QString &presetId, const QString &instanceId);
-    void resumeRequested(const QString &presetId, const QString &instanceId);
+    void resumeRequested(const QString &presetId, const QString &instanceId, bool replaceConfirmed);
 
 private:
     void buildUi();
@@ -316,11 +314,10 @@ private:
     void refreshCaptureEnabled();
     /// 整棵树按「类别分组」重建（见文件头「左边那一列」）。
     void rebuildPresetList(const QString &selectId, bool emitSelection);
-    void setCaptureCheckEnabled(QCheckBox *box, quint32 bit, quint32 mask,
-                                const QString &note);
     void armDelete();
     void disarmDelete();
-    void armApply();
+    void requestApply(bool resume);
+    void armApply(QPushButton *button);
     void disarmApply();
     void onCurrentPresetChanged(QTreeWidgetItem *current, QTreeWidgetItem *previous);
     /// 现在选中的那一条能不能动手（不是组头、不是读不回来的那一份）。
@@ -330,8 +327,8 @@ private:
     bool defaultAppliesToSelection() const;
     /// 同一个组里往前 / 往后那一份（`delta` = -1 / +1，跳过的不可用行）。没有就是 nullptr。
     QTreeWidgetItem *siblingPreset(int delta) const;
-    void fillInstances(QComboBox *combo, const QList<InstanceItem> &instances,
-                       const QString &selectId);
+    static void fillInstances(QComboBox *combo, const QList<InstanceItem> &instances,
+                              const QString &selectId);
     static QString comboInstanceId(const QComboBox *combo);
 
     /// 顶层那两层：0 = 列表、1 = 细节（和实例页 / 下载页那两个栈同一个用法 ——
@@ -357,14 +354,13 @@ private:
     /// 服务端页那两张列表同一个写法（组头粗体 + 右端箭头，见 `InstanceGroupDelegate`）。
     QTreeWidget *m_presetList = nullptr;
     QLineEdit *m_searchEdit = nullptr;
-    QComboBox *m_newCategoryCombo = nullptr;
     QList<PresetItem> m_presets;
     QList<BrokenItem> m_broken;
     /// 组的先后次序和组名（`setCategories()` 灌进来）。组名这一层不认识 ——
     /// 外面翻好了再给，和别的 POD 同一条规矩。
     QStringList m_groupOrder;
     QHash<QString, QString> m_groupText;
-    QPushButton *m_newButton = nullptr;
+    QPointer<QPushButton> m_newButton;
     QPushButton *m_duplicateButton = nullptr;
     QPushButton *m_deleteButton = nullptr;
     QPushButton *m_defaultButton = nullptr;
@@ -385,34 +381,17 @@ private:
     QStackedWidget *m_detailPages = nullptr;
     PresetEditorPage *m_embeddedEditor = nullptr;
 
-    QComboBox *m_captureInstanceCombo = nullptr;
-    QCheckBox *m_captureOptions = nullptr;
-    QCheckBox *m_captureKeys = nullptr;
-    QCheckBox *m_captureServers = nullptr;
-    QCheckBox *m_captureConfig = nullptr;
-    QCheckBox *m_captureDefaultConfigs = nullptr;
-    QCheckBox *m_captureResourcePacks = nullptr;
-    QCheckBox *m_captureShaderPacks = nullptr;
-    QCheckBox *m_captureMalilib = nullptr;
-    QCheckBox *m_captureMalilibValues = nullptr;
-    QCheckBox *m_captureDataPacks = nullptr;
-    QPushButton *m_captureButton = nullptr;
-    QPushButton *m_captureAsNewButton = nullptr;
-    QLineEdit *m_newPresetNameEdit = nullptr;
-    /// 每一格勾选框**出厂时**的那句工具提示（`setCaptureAvailability()` 会临时往后拼一句，
-    /// 反复切换类别时要能还原成原来那句，不能越拼越长）。
-    QHash<QCheckBox *, QString> m_captureTips;
-    /// 当前这一份预设能收哪几样（`setCaptureAvailability()` 灌进来，`refreshCaptureEnabled()`
-    /// 靠它保住"这一类不许收"的格子，别被忙碌状态那一趟重新点亮）。
-    quint32 m_captureMask = 0x3FFu;
-    QString m_captureNote;
+    friend class PresetCapturePanel;
+    PresetCapturePanel *m_capturePanel = nullptr;
 
     QComboBox *m_applyInstanceCombo = nullptr;
     QPushButton *m_previewButton = nullptr;
     QListWidget *m_planList = nullptr;
     QLabel *m_planHint = nullptr;
     QPushButton *m_applyButton = nullptr;
+    QPushButton *m_resumeButton = nullptr;
     QLabel *m_applyBlocker = nullptr;
+    QLabel *m_applyStatus = nullptr;
     QLabel *m_statusLabel = nullptr;
 
     bool m_busy = false;
@@ -420,7 +399,7 @@ private:
     bool m_detailsAvailable = true;
     bool m_deleteArmed = false;
     int m_deleteToken = 0;
-    bool m_applyArmed = false;
+    QPushButton *m_armedApplyButton = nullptr;
     int m_applyToken = 0;
     /// 这一份计划「应用」那一下要不要先点一次确认（`PlanView::needsConfirm`）。
     bool m_planNeedsConfirm = false;
@@ -430,4 +409,32 @@ private:
     QString m_currentId;
     /// 灌列表时挡信号用（`setCurrentRow` 不该伪装成"用户选了一份"）。
     bool m_fillingList = false;
+};
+
+/// 新建与已有预设共用提取选项和可搜索的来源实例下拉。
+class PresetCapturePanel final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit PresetCapturePanel(bool creating, QWidget *parent);
+    void setInstances(const QList<PresetManagePage::InstanceItem> &instances, const QString &selectId = {});
+    void setAvailability(quint32 mask);
+    QString instanceId() const;
+    PresetManagePage::CaptureChoice choice() const;
+
+signals:
+    void captureRequested(const QString &instanceId, const PresetManagePage::CaptureChoice &choice);
+
+private:
+    void refreshAction();
+    struct Option {
+        quint32 bit;
+        QCheckBox *box;
+        bool PresetManagePage::CaptureChoice::*field;
+    };
+    QList<Option> m_options;
+    QWidget *m_body = nullptr;
+    QGridLayout *m_grid = nullptr;
+    QComboBox *m_instances = nullptr;
+    QPushButton *m_submit = nullptr;
 };

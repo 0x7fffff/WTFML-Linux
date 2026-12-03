@@ -98,7 +98,8 @@ bool copyFile(const QString &source, const QString &target, QString *problem) {
     return true;
 }
 } // namespace
-EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &input, bool draft) {
+EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &input, bool draft,
+                                    const QString &captureSource) {
     EditorSaveResult result;
     auto state = input;
     const auto id = state.value("id").toString();
@@ -128,9 +129,13 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
     }
     if(!WriteDirectoryGuard::acquire(presetDir(destinationRoot,id),&result.problem))return result;
     bool oldOk = false;
-    auto old = loadManifest(root, id, &oldOk);
-    if (oldOk)
+    const auto old = loadManifest(captureSource.isEmpty() ? root : destinationRoot, id, &oldOk);
+    if (oldOk) {
         manifest.createdAt = old.createdAt;
+        manifest.description = old.description;
+        manifest.sourceInstanceId = old.sourceInstanceId;
+    }
+    if (!captureSource.isEmpty()) manifest.sourceInstanceId = captureSource;
     const auto enabled = state.value("enabledParts").toObject();
     auto on = [&](const QString &part) {
         if (part == "shaderPacks" && !enabled.contains(part) && enabled.contains("resourcePacks"))
@@ -232,26 +237,34 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
             QString relative = item.value("path").toString();
             const auto source = item.value("_source").toString();
             if (!source.isEmpty()) {
+                const QFileInfo info(source);
                 QFile file(source);
-                if (QFileInfo(source).isSymLink() || !file.open(QIODevice::ReadOnly)) {
+                const bool directory = !captureSource.isEmpty() && info.isDir();
+                if (info.isSymLink() || info.isJunction() || (!directory && !file.open(QIODevice::ReadOnly))) {
                     result.problem = QCoreApplication::translate("PresetWorkspace", "无法读取资源文件：%1").arg(source);
                     return result;
                 }
                 QCryptographicHash hash(QCryptographicHash::Sha256);
-                if (!hash.addData(&file)) {
+                if (!directory && !hash.addData(&file)) {
                     result.problem = QCoreApplication::translate("PresetWorkspace", "资源文件校验失败。");
                     return result;
                 }
-                relative = QFileInfo(relative).path() + "/" +
-                           QString::fromLatin1(hash.result().toHex().left(12)) + "-" +
+                const QString token = directory ? newPresetId() : QString::fromLatin1(hash.result().toHex().left(12));
+                relative = QFileInfo(relative).path() + "/" + token + "-" +
                            QFileInfo(relative).fileName();
                 if (!isSafeRelativePath(relative)) {
                     result.problem = QCoreApplication::translate("PresetWorkspace", "资源文件路径无效。");
                     return result;
                 }
-                if (!copyFile(source, filesDir(destinationRoot, id) + "/" + relative,
-                              &result.problem))
+                const QString target = filesDir(destinationRoot, id) + "/" + relative;
+                if (directory && !DownloadCheckpoint::safePath(target)) {
+                    result.problem = QCoreApplication::translate("PresetWorkspace", "资源目标路径不安全。");
                     return result;
+                }
+                if (!(directory ? copyTreeWithoutFollowingLinks(source, target, {}, &result.problem)
+                                : copyFile(source, target, &result.problem))) {
+                    return result;
+                }
                 item["path"] = relative;
                 if (item.contains("world"))
                     item["name"] = QFileInfo(relative).fileName();
@@ -295,6 +308,17 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
         if (!part.isEmpty() && on(part))
             manifest.sections.append(section);
     }
+    // 保留旧版混合清单，应用时才能同时访问编辑器未管理的段。
+    bool keepLegacyLayout = false;
+    if (!captureSource.isEmpty() && oldOk && old.editorState.value("components").toObject().isEmpty()) {
+        for (const auto &section : old.sections) {
+            if (editorSectionPart(section).isEmpty()) {
+                manifest.sections.append(section);
+                keepLegacyLayout = true;
+            }
+        }
+        if (keepLegacyLayout) manifest.category = old.category;
+    }
     const QString icon = state.value("icon").toString();
     if (!icon.isEmpty() && QFileInfo::exists(icon)) {
         QFile file(icon);
@@ -325,7 +349,7 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
             discardInternalComponent(root, childId);
         }
     };
-    if (!draft && activeParts.size() > 1) {
+    if (!draft && activeParts.size() > 1 && !keepLegacyLayout) {
         for (const auto &part : activeParts) {
             auto child = manifest;
             child.id = newPresetId();

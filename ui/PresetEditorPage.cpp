@@ -152,8 +152,12 @@ PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent,
         m_navigation->setFont(Theme::textFont(m_navigation->font(), Theme::TextRole::Body));
         m_navigation->addItems(sectionTitles());
         side->addWidget(m_navigation, 1);
-        connect(m_navigation, &QListWidget::currentRowChanged, m_pages,
-                &QStackedWidget::setCurrentIndex);
+        connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int row) {
+            if (m_capturePage && row == m_navigation->count() - 1)
+                m_pages->setCurrentWidget(m_capturePage);
+            else if (row >= 0 && row < sectionTitles().size())
+                m_pages->setCurrentIndex(row);
+        });
         outer->addWidget(left);
         actionParent = left;
         actions = side;
@@ -188,7 +192,7 @@ PresetEditorPage::PresetEditorPage(const QJsonObject &document, QWidget *parent,
         setDocument(state);
     });
     setDocument(document);
-    m_original = this->document();
+    m_original = this->document(false);
 }
 void PresetEditorPage::reject() {
     if (backRequested)
@@ -200,7 +204,7 @@ void PresetEditorPage::selectSection(int section) {
     if (m_lazySections && !m_fullBuilt && section > 0) {
         // 先收下概览里已经改过的名称 / 图标 / 勾选，再用它重建后面的分节；
         // 直接拿旧的 m_base 重建会把用户刚选的图标和名称丢掉。
-        m_base = document();
+        m_base = document(false);
         m_lazySections = false;
         m_fullBuilt = true;
         rebuildPages(m_base);
@@ -211,9 +215,24 @@ void PresetEditorPage::selectSection(int section) {
 
 void PresetEditorPage::setDocument(const QJsonObject &document) {
     const int page = qMax(0, m_pages->currentIndex());
+    const bool capturing = m_capturePage && m_pages->currentWidget() == m_capturePage;
     rebuildPages(document);
-    selectSection(page);
+    if (capturing) m_pages->setCurrentWidget(m_capturePage);
+    else selectSection(page);
     showProblem({});
+}
+
+void PresetEditorPage::addCapturePage(QWidget *panel) {
+    auto *scroll = new QScrollArea(m_pages);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(panel);
+    m_capturePage = scroll;
+    m_pages->addWidget(m_capturePage);
+
+    auto *group = new QListWidgetItem(QCoreApplication::translate("PresetManagePage", "实例操作"), m_navigation);
+    group->setFlags(Qt::ItemIsEnabled);
+    m_navigation->addItem(QCoreApplication::translate("PresetManagePage", "从实例提取"));
 }
 void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     if (m_overviewExtra == widget) return;
@@ -223,18 +242,27 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     }
     m_overviewExtra = widget;
     if (m_overviewExtra != nullptr) m_overviewExtra->hide();
-    setDocument(document());
+    setDocument(document(false));
+}
+
+void PresetEditorPage::removeCapturePage() {
+    if (!m_capturePage) return;
+    if (m_pages->currentWidget() == m_capturePage) selectSection(0);
+    delete m_navigation->takeItem(m_navigation->count() - 1);
+    delete m_navigation->takeItem(m_navigation->count() - 1);
+    delete m_capturePage;
+    m_capturePage = nullptr;
 }
 
 void PresetEditorPage::setInstalledModProvider(PresetModEditor::InstalledProvider provider) {
     m_installedModProvider = std::move(provider);
-    if (m_mods != nullptr) setDocument(document());
+    if (m_mods != nullptr) setDocument(document(false));
 }
 
 void PresetEditorPage::setModIconProvider(
     std::function<QString(const PresetModEditor::Entry &)> provider) {
     m_modIconProvider = std::move(provider);
-    if (m_mods != nullptr) setDocument(document());
+    if (m_mods != nullptr) setDocument(document(false));
 }
 
 void PresetEditorPage::setModProjectLookup(std::function<void(PresetModEditor *)> connectLookup) {
@@ -253,6 +281,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         m_overviewExtra->setParent(this);
         m_overviewExtra->hide();
     }
+    if (m_capturePage) m_pages->removeWidget(m_capturePage);
     while (m_pages->count())
         delete m_pages->widget(0);
     m_enabled.clear();
@@ -450,6 +479,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         layout->addLayout(actions);
         m_pages->addWidget(page);
     }
+    if (m_capturePage) m_pages->addWidget(m_capturePage);
     if (!m_navigation)  // 没有自带左栏 = 内嵌在预设详情里
         for (int i = 0; i < m_pages->count(); ++i) alignEmbeddedPage(m_pages->widget(i));
 }
@@ -486,7 +516,7 @@ void PresetEditorPage::addPack(const QString &part) {
         appendPackRow(table, item, QFileInfo(path).fileName());
     }
 }
-QJsonObject PresetEditorPage::document() const {
+QJsonObject PresetEditorPage::document(bool includeUntouchedDefaults) const {
     auto state = m_base;
     state["name"] = m_name->text().trimmed();
     state["icon"] = m_icon->text();
@@ -522,7 +552,8 @@ QJsonObject PresetEditorPage::document() const {
                 originals[item.toObject().value("key").toString()] = item.toObject();
         }
         QJsonArray items;
-        for (const auto &e : editor->entries()) {
+        for (const auto &e : editor->entries(includeUntouchedDefaults &&
+                                              m_base.value("includeGameSettingDefaults").toBool(true))) {
             auto item = originals.value(e.key);
             item["key"] = e.key;
             item["value"] = e.value;
@@ -578,10 +609,10 @@ QJsonObject PresetEditorPage::document() const {
     state["modReferences"] = refs;
     return state;
 }
-bool PresetEditorPage::isDirty() const { return document() != m_original; }
+bool PresetEditorPage::isDirty() const { return document(false) != m_original; }
 void PresetEditorPage::markSaved(const QJsonObject &document) {
     setDocument(document);
-    m_original = this->document();
+    m_original = this->document(false);
 }
 void PresetEditorPage::showProblem(const QString &text) {
     m_problem->setStyleSheet({});

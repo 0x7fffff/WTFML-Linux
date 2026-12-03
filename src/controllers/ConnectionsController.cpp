@@ -149,6 +149,11 @@ void ConnectionsController::setup() {
             connect(button, &QPushButton::clicked, m_owner,
                     [this, mode] { m_owner->setInstanceMode(mode); });
         }
+        connect(m_owner->m_ui->getNewClientButton(), &QPushButton::clicked, m_owner, [this] {
+            m_owner->backToVersionTree();
+            m_owner->openDownloadCategory(
+                MainWindowUI::downloadCategoryKeys().value(MainWindowUI::downloadCategoryGameIndex()), {});
+        });
         if (QPushButton *newServer = m_owner->m_ui->getNewServerButton()) {
             connect(newServer, &QPushButton::clicked, m_owner, &MainWindow::openNewServerPage);
         }

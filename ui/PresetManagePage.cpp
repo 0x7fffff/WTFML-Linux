@@ -4,7 +4,7 @@
  *
  * 两页一个形状，都照着这一栏里已有的样子：
  *   第 0 页（列表）沿用客户端和服务端的布局，左边是类别筛选，右边是搜索框。
- *     预设按类别分组，每行显示封面、名称和类别，底部提供新建操作。
+ *     预设按类别分组，每行显示封面、名称和类别，顶部提供新建操作。
  *   第 1 页（详情）沿用实例设置的面包屑与身份页眉，主要操作在页眉右侧，正文按左栏切换。
  */
 
@@ -30,10 +30,10 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QIcon>
-#include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QListView>
+#include <QMouseEvent>
 #include <QSortFilterProxyModel>
 #include <QComboBox>
 #include <QFont>
@@ -134,12 +134,13 @@ protected:
         }
         if (isVisible() && watched == m_search && event->type() == QEvent::KeyPress) {
             const int key = static_cast<QKeyEvent *>(event)->key();
+            // 候选期间保留输入法的确认、取消和翻页键。
+            if (m_composing) return false;
             if (key == Qt::Key_Return || key == Qt::Key_Enter) {
-                if (m_composing) QGuiApplication::inputMethod()->commit();
-                else choose(m_list->currentIndex());
+                choose(m_list->currentIndex());
                 return true;
             }
-            if (!m_composing && (key == Qt::Key_Up || key == Qt::Key_Down)) {
+            if (key == Qt::Key_Up || key == Qt::Key_Down) {
                 const int row = m_list->currentIndex().row();
                 const int next = row < 0 ? 0 : qBound(0, row + (key == Qt::Key_Up ? -1 : 1),
                                                        qMax(0, m_matches->rowCount() - 1));
@@ -185,10 +186,27 @@ public:
 
     void hidePopup() override {
         if (m_popover) m_popover->close();
-        QComboBox::hidePopup();
     }
 
 protected:
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            event->accept();
+            return;
+        }
+        QComboBox::mousePressEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            // 等点击结束再交出焦点，避开 QComboBox 的原生弹出逻辑。
+            event->accept();
+            if (rect().contains(event->position().toPoint())) showPopup();
+            return;
+        }
+        QComboBox::mouseReleaseEvent(event);
+    }
+
     void hideEvent(QHideEvent *event) override {
         hidePopup();
         QComboBox::hideEvent(event);
@@ -259,7 +277,8 @@ void applyHintStyle(QLabel *hint) {
 }  // namespace
 
 
-PresetManagePage::PresetManagePage(QWidget *parent) : QDialog(parent) {
+PresetManagePage::PresetManagePage(QWidget *parent, QPushButton *createButton)
+    : QDialog(parent), m_newButton(createButton) {
     setWindowTitle(titleText());
     resize(kDialogWidth, kDialogHeight);
     buildUi();
@@ -299,7 +318,7 @@ void PresetManagePage::buildUi() {
     outer->addWidget(m_statusLabel);
 }
 
-/// 第 0 层：搜索 + 类别 + 一棵按类别分组的树 + 底下那颗「新建预设…」。
+/// 第 0 层：搜索 + 类别 + 一棵按类别分组的树。
 ///
 /// 类别筛选和搜索共用一行，窄窗时可横向滚动左侧类别。
 void PresetManagePage::buildListLayer() {
@@ -308,6 +327,17 @@ void PresetManagePage::buildListLayer() {
     auto *layout = new QVBoxLayout(m_listLayer);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kFilterRowSpacing);
+
+    if (!m_newButton) {
+        m_newButton = new QPushButton(m_listLayer);
+        Theme::addScrollGutterAligned(layout, m_newButton, Qt::AlignRight);
+    }
+    m_newButton->setText(tr("新建预设…"));
+    m_newButton->setObjectName(newButtonName());
+    m_newButton->setAutoDefault(false);
+    m_newButton->setToolTip(tr("创建空预设；创建后可在编辑页填写内容。"));
+    Theme::markButton(m_newButton, Theme::ButtonKind::Accent);
+    connect(m_newButton.data(), &QPushButton::clicked, this, &PresetManagePage::createRequested);
 
     auto *filterBox = new QWidget(m_listLayer);
     filterBox->setObjectName(QStringLiteral("presetFilterRow"));
@@ -340,12 +370,6 @@ void PresetManagePage::buildListLayer() {
     layout->addWidget(filterBox);
     connect(m_searchEdit, &QLineEdit::textChanged, this,
             [this] { rebuildPresetList(QString(), true); });
-
-    // 「新建为」那个下拉框：新建的类别现在由**内容**决定（编辑器保存时按启用了哪几部分
-    // 推出来），这一格只剩「提取为新预设」那条老路在用。它不占界面（外面也一直藏着它）。
-    m_newCategoryCombo = new QComboBox(this);
-    m_newCategoryCombo->setObjectName(newCategoryComboName());
-    m_newCategoryCombo->hide();
 
     // 「没有符合筛选条件的预设」那一行：位置和实例页那一句一样（筛选行下面、树上面）——
     // 筛空了的时候那句话直接跟着筛选行读下来才对得上"是上面那些条件把它滤没的"。
@@ -402,15 +426,6 @@ void PresetManagePage::buildListLayer() {
 
     // 底下那颗新建：和「服务端」那一页底下那颗「新建服务端…」同一个位置、同一档样式
     // （造一个新东西出来 = 这一页的主操作，走主题色）。
-    m_newButton = new QPushButton(tr("新建预设…"), m_listLayer);
-    m_newButton->setObjectName(newButtonName());
-    m_newButton->setAutoDefault(false);
-    m_newButton->setToolTip(QCoreApplication::translate("PresetManagePage", "创建空预设；创建后可在编辑页填写内容。"));
-    Theme::markButton(m_newButton, Theme::ButtonKind::Accent);
-    Theme::addScrollGutterAligned(layout, m_newButton);
-    connect(m_newButton, &QPushButton::clicked, this, [this] {
-        emit createRequested(m_newCategoryCombo->currentData().toString());
-    });
 
     m_layers->addWidget(m_listLayer);
 }
@@ -525,10 +540,14 @@ void PresetManagePage::buildDetailLayer() {
         body->addWidget(buildCaptureSection(body->parentWidget()));
         body->addStretch(1);
     }));
-    m_detailPages->addWidget(makePage([this](QVBoxLayout *body) {
+    auto *applyPage = makePage([this](QVBoxLayout *body) {
         body->addWidget(buildApplySection(body->parentWidget()));
         body->addStretch(1);
-    }));
+    });
+    m_detailPages->addWidget(applyPage);
+    connect(m_detailPages, &QStackedWidget::currentChanged, this, [this, applyPage] {
+        if (m_detailPages->currentWidget() != applyPage) showApplyStatus({});
+    });
     columns->addWidget(m_detailPages, 1);
     connect(m_detailNav, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *item, QTreeWidgetItem *previous) {
@@ -554,27 +573,12 @@ void PresetManagePage::buildDetailLayer() {
     connectRowActivation(m_detailNav, [](QTreeWidgetItem *item) {
         item->setExpanded(!item->isExpanded());
     }, [](const QTreeWidgetItem *item) { return item && item->childCount() > 0; });
-    connect(m_applyButton, &QPushButton::clicked, this, [this] {
-        if (!m_planCanApply || m_busy) return;
-        const QString presetId = currentPresetId();
-        const QString instanceId = comboInstanceId(m_applyInstanceCombo);
-        if (presetId.isEmpty() || instanceId.isEmpty()) return;
-        if (m_planNeedsConfirm && !m_applyArmed) {
-            armApply();
-            return;
-        }
-        const bool confirmed = m_planNeedsConfirm || m_planReplaceConfirmed;
-        disarmApply();
-        emit applyRequested(presetId, instanceId, confirmed);
-    });
-
+    connect(m_applyButton, &QPushButton::clicked, this, [this] { requestApply(false); });
     m_layers->addWidget(m_detailLayer);
 }
 
 void PresetManagePage::enableEditorTabs() {
     m_saveDetailsButton->hide();
-    m_newPresetNameEdit->hide();
-    m_captureAsNewButton->hide();
     m_nameEdit->hide();
     m_nameEdit->parentWidget()->hide();
     const auto titles = PresetEditorPage::sectionTitles();
@@ -757,122 +761,160 @@ QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     return section;
 }
 
-/// 「从实例提取」那一小节：一按展开十样勾选 + 来源实例 + 两颗按钮。
+/// 「从实例提取」更新已选预设的勾选项。
 QWidget *PresetManagePage::buildCaptureSection(QWidget *parent) {
+    m_capturePanel = new PresetCapturePanel(false, parent);
+    connect(m_capturePanel, &PresetCapturePanel::captureRequested, this,
+            [this](const QString &instanceId, const CaptureChoice &choice) {
+                const auto presetId = currentPresetId();
+                if (!presetId.isEmpty() && !m_busy) emit captureRequested(presetId, instanceId, choice);
+            });
+    return m_capturePanel;
+}
+
+PresetCapturePanel::PresetCapturePanel(bool creating, QWidget *parent) : QWidget(parent) {
+    using Bits = PresetManagePage;
+    using Choice = PresetManagePage::CaptureChoice;
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
     QVBoxLayout *card = nullptr;
-    auto *section = makePageSection(tr("从实例提取"), parent, &card);
-
-    auto *captureBody = new QWidget(section);
-    captureBody->setObjectName(QStringLiteral("presetCaptureBody"));
-    auto *captureLayout = new QVBoxLayout(captureBody);
+    auto *section = makePageSection(QCoreApplication::translate("PresetManagePage", "从实例提取"), this, &card);
+    layout->addWidget(section);
+    layout->addStretch(1);
+    m_body = new QWidget(section);
+    m_body->setObjectName(QStringLiteral("presetCaptureBody"));
+    auto *captureLayout = new QVBoxLayout(m_body);
     captureLayout->setContentsMargins(0, 0, 0, 0);
-    card->addWidget(captureBody);
+    card->addWidget(m_body);
 
-    auto *captureGrid = new QGridLayout;
-    captureGrid->setObjectName(QStringLiteral("presetCaptureGrid"));
-    captureGrid->setContentsMargins(0, 0, 0, 0);
-    captureGrid->setHorizontalSpacing(12);
-    captureGrid->setVerticalSpacing(6);
-    auto addCheck = [this, captureGrid, section](int row, int column, const QString &text,
+    m_grid = new QGridLayout;
+    m_grid->setObjectName(QStringLiteral("presetCaptureGrid"));
+    m_grid->setContentsMargins(0, 0, 0, 0);
+    m_grid->setHorizontalSpacing(12);
+    m_grid->setVerticalSpacing(6);
+    auto addCheck = [this, section](int row, int column, const QString &text,
                                                const QString &tooltip, bool checked,
-                                               QCheckBox **out) {
+                                               bool Choice::*field, quint32 bit) {
         auto *box = new QCheckBox(text, section);
         box->setChecked(checked);
         box->setToolTip(tooltip);
-        m_captureTips.insert(box, tooltip);
-        captureGrid->addWidget(box, row, column);
-        *out = box;
-        connect(box, &QCheckBox::toggled, this, &PresetManagePage::refreshCaptureEnabled);
+        m_grid->addWidget(box, row, column);
+        m_options.append({bit, box, field});
+        connect(box, &QCheckBox::toggled, this, &PresetCapturePanel::refreshAction);
         return box;
     };
-    captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "游戏设置"), section), 0, 0);
+    m_grid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "游戏设置"), section), 0, 0);
     addCheck(0, 1, QCoreApplication::translate("PresetManagePage", "基础设置"),
              QCoreApplication::translate("PresetManagePage", "FOV、界面缩放、语言、音量、渲染距离等。"),
-             true, &m_captureOptions);
+             true, &Choice::vanillaOptions, Bits::CaptureVanillaOptions);
     addCheck(0, 2, QCoreApplication::translate("PresetManagePage", "标准按键"),
              QCoreApplication::translate("PresetManagePage", "options.txt 中的 key_*。"),
-             true, &m_captureKeys);
-    captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "服务器"), section), 1, 0);
+             true, &Choice::vanillaKeys, Bits::CaptureVanillaKeys);
+    m_grid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "服务器"), section), 1, 0);
     addCheck(1, 1, QCoreApplication::translate("PresetManagePage", "服务器列表"),
              QCoreApplication::translate("PresetManagePage", "servers.dat；追加到目标实例，已有地址不重复。"),
-             true, &m_captureServers);
-    captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "配置文件"), section), 2, 0);
+             true, &Choice::servers, Bits::CaptureServers);
+    m_grid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "配置文件"), section), 2, 0);
     addCheck(2, 1, QStringLiteral("config/"),
              QCoreApplication::translate("PresetManagePage", "按「仅在缺失时复制」部署，不覆盖目标已有同名项。"),
-             true, &m_captureConfig);
+             true, &Choice::config, Bits::CaptureConfig);
     addCheck(2, 2, QStringLiteral("defaultconfigs/"),
              QCoreApplication::translate("PresetManagePage", "新实例首次启动时，模组会据此生成配置。"), false,
-             &m_captureDefaultConfigs);
-    captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "资源包 / 光影"), section), 3, 0);
+             &Choice::defaultConfigs, Bits::CaptureDefaultConfigs);
+    m_grid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "资源包 / 光影"), section), 3, 0);
     addCheck(3, 1, QCoreApplication::translate("PresetManagePage", "资源包"),
              QCoreApplication::translate("PresetManagePage", "resourcepacks/。文件通常较大，默认排除。"), false,
-             &m_captureResourcePacks);
+             &Choice::resourcePacks, Bits::CaptureResourcePacks);
     addCheck(3, 2, QCoreApplication::translate("PresetManagePage", "光影包"),
-             QCoreApplication::translate("PresetManagePage", "shaderpacks/。文件通常较大，默认排除。"), false, &m_captureShaderPacks);
-    captureGrid->addWidget(new QLabel(QStringLiteral("MaLiLib"), section), 4, 0);
+             QCoreApplication::translate("PresetManagePage", "shaderpacks/。文件通常较大，默认排除。"), false, &Choice::shaderPacks, Bits::CaptureShaderPacks);
+    m_grid->addWidget(new QLabel(QStringLiteral("MaLiLib"), section), 4, 0);
     addCheck(4, 1, QCoreApplication::translate("PresetManagePage", "热键"),
              QCoreApplication::translate("PresetManagePage", "按结构识别此类配置，每个模组一段；默认仅收集已绑定的热键。"),
-             true, &m_captureMalilib);
+             true, &Choice::malilib, Bits::CaptureMalilib);
     addCheck(4, 2, QCoreApplication::translate("PresetManagePage", "同时收集值"),
              QCoreApplication::translate("PresetManagePage", "包含开关和其他设置。"),
-             false, &m_captureMalilibValues);
-    captureGrid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "数据包"), section), 5, 0);
+             false, &Choice::malilibValues, Bits::CaptureMalilibValues);
+    m_grid->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "数据包"), section), 5, 0);
     addCheck(5, 1, QCoreApplication::translate("PresetManagePage", "存档数据包"),
              QCoreApplication::translate("PresetManagePage", "saves/<世界>/datapacks/；目标实例无该存档时先记为「待应用」。"),
-             false, &m_captureDataPacks);
-    captureGrid->setColumnStretch(3, 1);
-    captureLayout->addLayout(captureGrid);
+             false, &Choice::dataPacks, Bits::CaptureDataPacks);
+    if (creating) {
+        addCheck(6, 1, QCoreApplication::translate("PresetManagePage", "模组"),
+                 {}, true, &Choice::mods, Bits::CaptureMods);
+    }
+    m_grid->setColumnStretch(3, 1);
+    captureLayout->addLayout(m_grid);
 
-    auto *captureRow = new QHBoxLayout;
-    captureRow->setContentsMargins(0, 0, 0, 0);
-    captureRow->setSpacing(8);
-    captureRow->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "来源实例"), section));
-    m_captureInstanceCombo = new InstanceChoiceCombo(section);
-    m_captureInstanceCombo->setObjectName(captureInstanceComboName());
-    m_captureInstanceCombo->setMinimumWidth(220);
-    captureRow->addWidget(m_captureInstanceCombo, 1);
-    captureLayout->addLayout(captureRow);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(8);
+    row->addWidget(new QLabel(QCoreApplication::translate("PresetManagePage", "来源实例"), section));
+    m_instances = new InstanceChoiceCombo(section);
+    m_instances->setObjectName(Bits::captureInstanceComboName());
+    m_instances->setMinimumWidth(220);
+    row->addWidget(m_instances, 1);
+    captureLayout->addLayout(row);
 
-    auto *captureButtons = new QHBoxLayout;
-    captureButtons->setContentsMargins(0, 0, 0, 0);
-    captureButtons->setSpacing(8);
-    m_captureButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "更新当前预设"), section);
-    m_captureButton->setObjectName(captureButtonName());
-    m_captureButton->setAutoDefault(false);
-    m_captureButton->setToolTip(
-        QCoreApplication::translate("PresetManagePage", "提取的内容会替换现有预设中的同名部分，其他部分保留。"));
-    Theme::markButton(m_captureButton, Theme::ButtonKind::Accent);
-    captureButtons->addWidget(m_captureButton);
-    m_newPresetNameEdit = new QLineEdit(section);
-    m_newPresetNameEdit->setObjectName(newPresetNameEditName());
-    m_newPresetNameEdit->setPlaceholderText(QCoreApplication::translate("PresetManagePage", "新预设名称（可选）"));
-    InputSizing::shortValue(m_newPresetNameEdit, InputSizing::kNameChars, InputSizing::Script::Han);
-    m_newPresetNameEdit->setMaximumWidth(220);
-    captureButtons->addWidget(m_newPresetNameEdit);
-    m_captureAsNewButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "提取为新预设"), section);
-    m_captureAsNewButton->setObjectName(captureAsNewButtonName());
-    m_captureAsNewButton->setAutoDefault(false);
-    Theme::markButton(m_captureAsNewButton, Theme::ButtonKind::Neutral);
-    captureButtons->addWidget(m_captureAsNewButton);
-    captureButtons->addStretch(1);
-    captureLayout->addLayout(captureButtons);
+    m_submit = new QPushButton(creating
+        ? QCoreApplication::translate("PresetController", "提取为新预设")
+        : QCoreApplication::translate("PresetManagePage", "更新当前预设"), section);
+    m_submit->setObjectName(Bits::captureButtonName());
+    m_submit->setAutoDefault(false);
+    if (!creating)
+        m_submit->setToolTip(QCoreApplication::translate("PresetManagePage", "提取的内容会替换现有预设中的同名部分，其他部分保留。"));
+    Theme::markButton(m_submit, Theme::ButtonKind::Accent);
+    captureLayout->addWidget(m_submit, 0, Qt::AlignLeft);
 
-    connect(m_captureButton, &QPushButton::clicked, this, [this] {
-        const QString presetId = currentPresetId();
-        const QString instanceId = comboInstanceId(m_captureInstanceCombo);
-        if (presetId.isEmpty() || instanceId.isEmpty()) return;
-        emit captureRequested(presetId, instanceId, captureChoice());
+    connect(m_instances, &QComboBox::currentIndexChanged, this, &PresetCapturePanel::refreshAction);
+    connect(m_submit, &QPushButton::clicked, this, [this] {
+        if (m_submit->isEnabled()) emit captureRequested(instanceId(), choice());
     });
-    connect(m_captureAsNewButton, &QPushButton::clicked, this, [this] {
-        const QString instanceId = comboInstanceId(m_captureInstanceCombo);
-        if (instanceId.isEmpty()) return;
-        emit captureAsNewRequested(instanceId, m_newPresetNameEdit->text().trimmed(),
-                                   m_newCategoryCombo->currentData().toString(),
-                                   captureChoice());
-    });
-    connect(m_captureInstanceCombo, &QComboBox::currentIndexChanged, this,
-            &PresetManagePage::refreshCaptureEnabled);
-    return section;
+    refreshAction();
+}
+
+void PresetCapturePanel::setInstances(const QList<PresetManagePage::InstanceItem> &instances, const QString &selectId) {
+    PresetManagePage::fillInstances(m_instances, instances, selectId);
+    refreshAction();
+}
+
+QString PresetCapturePanel::instanceId() const {
+    return PresetManagePage::comboInstanceId(m_instances);
+}
+
+void PresetCapturePanel::setAvailability(quint32 mask) {
+    for (const auto &option : m_options) {
+        const bool allowed = (mask & option.bit) != 0;
+        option.box->setVisible(allowed);
+        if (!allowed) option.box->setChecked(false);
+    }
+    for (int row = 0; row < m_grid->rowCount(); ++row) {
+        if (auto *label = m_grid->itemAtPosition(row, 0); label && label->widget()) {
+            const auto visible = [this, row](int col) {
+                const auto *item = m_grid->itemAtPosition(row, col);
+                return item && item->widget() && !item->widget()->isHidden();
+            };
+            label->widget()->setVisible(visible(1) || visible(2));
+        }
+    }
+    m_body->setVisible(mask != 0);
+    refreshAction();
+}
+
+PresetManagePage::CaptureChoice PresetCapturePanel::choice() const {
+    PresetManagePage::CaptureChoice result;
+    for (const auto &option : m_options) result.*(option.field) = option.box->isChecked();
+    result.malilibValues = result.malilib && result.malilibValues;
+    return result;
+}
+
+void PresetCapturePanel::refreshAction() {
+    if (!m_submit) return;
+    const auto selected = choice();
+    for (const auto &option : m_options) {
+        if (option.field == &PresetManagePage::CaptureChoice::malilibValues)
+            option.box->setEnabled(selected.malilib);
+    }
+    m_submit->setEnabled(!instanceId().isEmpty() && !selected.isEmpty());
 }
 
 /// 「应用到实例」那一小节：先选目标实例、再看一眼计划、最后按底下那颗「应用」。
@@ -899,10 +941,11 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     reportButton->setObjectName(QStringLiteral("presetExecutionReportButton"));
     Theme::markButton(reportButton, Theme::ButtonKind::Neutral);
     applyRow->addWidget(reportButton);
-    auto *resumeButton = new QPushButton(tr("继续未完成"), section);
-    resumeButton->setObjectName(QStringLiteral("presetResumeButton"));
-    Theme::markButton(resumeButton, Theme::ButtonKind::Neutral);
-    applyRow->addWidget(resumeButton);
+    m_resumeButton = new QPushButton(tr("继续未完成"), section);
+    m_resumeButton->setObjectName(QStringLiteral("presetResumeButton"));
+    Theme::markButton(m_resumeButton, Theme::ButtonKind::Neutral);
+    m_resumeButton->setAutoDefault(false);
+    applyRow->addWidget(m_resumeButton);
     applyRow->addStretch(1);
     m_applyButton = new QPushButton(QCoreApplication::translate("PresetManagePage", "应用"), section);
     m_applyButton->setObjectName(applyButtonName());
@@ -912,6 +955,13 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     m_applyButton->hide();
     applyRow->addWidget(m_applyButton);
     card->addLayout(applyRow);
+    m_applyStatus = new QLabel(section);
+    m_applyStatus->setObjectName(QStringLiteral("presetApplyStatus"));
+    m_applyStatus->setTextFormat(Qt::PlainText);
+    m_applyStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    applyHintStyle(m_applyStatus);
+    m_applyStatus->hide();
+    card->addWidget(m_applyStatus);
     m_applyBlocker = new QLabel(section);
     m_applyBlocker->setObjectName(QStringLiteral("presetApplyBlocker"));
     applyHintStyle(m_applyBlocker);
@@ -936,22 +986,7 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     connect(reportButton, &QPushButton::clicked, this, [this] {
         if (!m_busy) emit executionReportRequested(currentPresetId(), comboInstanceId(m_applyInstanceCombo));
     });
-    connect(resumeButton, &QPushButton::clicked, this, [this, resumeButton] {
-        if (m_busy || currentPresetId().isEmpty() || comboInstanceId(m_applyInstanceCombo).isEmpty()) return;
-        const QString selection = currentPresetId() + QLatin1Char(':') + comboInstanceId(m_applyInstanceCombo);
-        if (resumeButton->property("armedSelection").toString() != selection) {
-            emit executionReportRequested(currentPresetId(), comboInstanceId(m_applyInstanceCombo));
-            resumeButton->setProperty("armedSelection", selection);
-            resumeButton->setText(tr("再次选择以继续未完成的操作"));
-            QTimer::singleShot(4000, resumeButton, [resumeButton] {
-                resumeButton->setProperty("armedSelection", QString()); resumeButton->setText(tr("继续未完成"));
-            });
-            return;
-        }
-        resumeButton->setProperty("armedSelection", QString()); resumeButton->setText(tr("继续未完成"));
-        emit resumeRequested(currentPresetId(), comboInstanceId(m_applyInstanceCombo));
-    });
-
+    connect(m_resumeButton, &QPushButton::clicked, this, [this] { requestApply(true); });
     m_planList = new QListWidget(section);
     m_planList->setObjectName(planListName());
     m_planList->setSelectionMode(QAbstractItemView::NoSelection);
@@ -997,6 +1032,7 @@ void PresetManagePage::showDetailLayer(bool detail) {
     }
     auto *next = detail ? m_detailLayer : m_listLayer;
     if (next == m_layers->currentWidget()) return;
+    if (!detail) showApplyStatus({});
     emit detailVisibilityChanged(detail);
     m_layers->setCurrentWidget(next);
     if (detail) requestOverviewEditor();
@@ -1222,22 +1258,6 @@ void PresetManagePage::setCategories(const QList<CategoryOption> &categories) {
         m_groupText.insert(option.key, option.text);
     }
 
-    // 「新建为」：只列真正能新建的那些（「全部」那一项不进下拉框）。
-    const QString keepNew = m_newCategoryCombo->currentData().toString();
-    {
-        const QSignalBlocker blocker(m_newCategoryCombo);
-        m_newCategoryCombo->clear();
-        for (const CategoryOption &option : categories) {
-            if (!option.key.isEmpty() && !option.filterOnly) {
-                m_newCategoryCombo->addItem(option.text, option.key);
-            }
-        }
-        const int index = m_newCategoryCombo->findData(keepNew);
-        if (index >= 0) {
-            m_newCategoryCombo->setCurrentIndex(index);
-        }
-    }
-
     // 类别 chip 摆在搜索框左边。空钥匙对应「全部」。
     rebuildCategoryChips();
 
@@ -1322,40 +1342,8 @@ void PresetManagePage::syncCategoryChips() {
     }
 }
 
-void PresetManagePage::setCaptureCheckEnabled(QCheckBox *box, quint32 bit, quint32 mask,
-                                              const QString &note) {
-    if (box == nullptr) {
-        return;
-    }
-    const bool allowed = (mask & bit) != 0;
-    if (!allowed) {
-        box->setChecked(false);
-    }
-    box->setEnabled(allowed && !m_busy && m_detailsAvailable);
-    box->setVisible(allowed);
-    QString tip = m_captureTips.value(box, box->toolTip());
-    if (!allowed && !note.isEmpty()) {
-        tip += QStringLiteral("\n%1").arg(note);
-    }
-    box->setToolTip(tip);
-}
-
-void PresetManagePage::setCaptureAvailability(quint32 mask, const QString &note) {
-    m_captureMask = mask;
-    m_captureNote = note;
-    setCaptureCheckEnabled(m_captureOptions, CaptureVanillaOptions, mask, note);
-    setCaptureCheckEnabled(m_captureKeys, CaptureVanillaKeys, mask, note);
-    setCaptureCheckEnabled(m_captureServers, CaptureServers, mask, note);
-    setCaptureCheckEnabled(m_captureConfig, CaptureConfig, mask, note);
-    setCaptureCheckEnabled(m_captureDefaultConfigs, CaptureDefaultConfigs, mask, note);
-    setCaptureCheckEnabled(m_captureResourcePacks, CaptureResourcePacks, mask, note);
-    setCaptureCheckEnabled(m_captureShaderPacks, CaptureShaderPacks, mask, note);
-    setCaptureCheckEnabled(m_captureMalilib, CaptureMalilib, mask, note);
-    setCaptureCheckEnabled(m_captureMalilibValues, CaptureMalilibValues, mask, note);
-    setCaptureCheckEnabled(m_captureDataPacks, CaptureDataPacks, mask, note);
-    if (auto *body = findChild<QWidget *>(QStringLiteral("presetCaptureBody")))
-        body->setVisible(mask != 0);
-    refreshCaptureEnabled();
+void PresetManagePage::setCaptureAvailability(quint32 mask) {
+    m_capturePanel->setAvailability(mask);
 }
 
 void PresetManagePage::showPreset(const QString &id, const QString &name,
@@ -1429,12 +1417,12 @@ void PresetManagePage::fillInstances(QComboBox *combo, const QList<InstanceItem>
 }
 
 QString PresetManagePage::captureInstanceId() const {
-    return comboInstanceId(m_captureInstanceCombo);
+    return m_capturePanel->instanceId();
 }
 
 void PresetManagePage::setInstances(const QList<InstanceItem> &instances,
                                     const QString &selectId) {
-    fillInstances(m_captureInstanceCombo, instances, selectId);
+    m_capturePanel->setInstances(instances, selectId);
     fillInstances(m_applyInstanceCombo, instances, selectId);
     // The same instance id may now refer to another game root or run state.
     clearPlan();
@@ -1457,13 +1445,13 @@ void PresetManagePage::setPlanLoading(bool loading) {
 }
 
 void PresetManagePage::showPlan(const PlanView &plan) {
+    showApplyStatus({});
     setPlanLoading(false);
     m_planList->clear();
     m_planCanApply = plan.canApply;
     m_planNeedsConfirm = plan.needsConfirm;
     m_planReplaceConfirmed = plan.replaceConfirmed;
-    m_applyArmed = false;
-    m_applyToken++;
+    disarmApply();
 
     if (!plan.ok) {
         auto *item = new QListWidgetItem(
@@ -1501,12 +1489,12 @@ void PresetManagePage::showPlan(const PlanView &plan) {
 }
 
 void PresetManagePage::showApplyResult(const ApplyView &result) {
+    showApplyStatus({});
     m_planList->clear();
     m_planCanApply = false;
     m_planNeedsConfirm = false;
     m_planReplaceConfirmed = false;
-    m_applyArmed = false;
-    m_applyToken++;
+    disarmApply();
 
     if (result.needsConfirm) {
         auto *item = new QListWidgetItem(QCoreApplication::translate("PresetManagePage", "尚未确认覆盖。再次选择「应用」将执行覆盖。"),
@@ -1550,6 +1538,14 @@ void PresetManagePage::showStatus(const QString &text) {
     m_statusLabel->setVisible(!text.isEmpty());
 }
 
+void PresetManagePage::showApplyStatus(const QString &text, bool error) {
+    m_applyStatus->setStyleSheet(error
+        ? QStringLiteral("color: %1; font-weight: 600;").arg(Theme::errorTextColor(palette()).name())
+        : QString());
+    m_applyStatus->setText(text);
+    m_applyStatus->setVisible(!text.isEmpty());
+}
+
 void PresetManagePage::showError(const QString &text) {
     showStatus(text);
     m_statusLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
@@ -1562,13 +1558,13 @@ void PresetManagePage::showNameError(const QString &text) {
 }
 
 void PresetManagePage::clearPlan() {
+    showApplyStatus({});
     m_planList->clear();
     m_planHint->clear();
     m_planCanApply = false;
     m_planNeedsConfirm = false;
     m_planReplaceConfirmed = false;
-    m_applyArmed = false;
-    m_applyToken++;
+    disarmApply();
     m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
     refreshActions();
 }
@@ -1620,19 +1616,7 @@ QString PresetManagePage::selectedApplyInstanceId() const {
 }
 
 PresetManagePage::CaptureChoice PresetManagePage::captureChoice() const {
-    CaptureChoice choice;
-    choice.vanillaOptions = m_captureOptions->isChecked();
-    choice.vanillaKeys = m_captureKeys->isChecked();
-    choice.servers = m_captureServers->isChecked();
-    choice.config = m_captureConfig->isChecked();
-    choice.defaultConfigs = m_captureDefaultConfigs->isChecked();
-    choice.resourcePacks = m_captureResourcePacks->isChecked();
-    choice.shaderPacks = m_captureShaderPacks->isChecked();
-    choice.malilib = m_captureMalilib->isChecked();
-    // 「连值一起收」只在「热键」也勾着的时候才有意义（不勾这一族就一段都不收）。
-    choice.malilibValues = m_captureMalilib->isChecked() && m_captureMalilibValues->isChecked();
-    choice.dataPacks = m_captureDataPacks->isChecked();
-    return choice;
+    return m_capturePanel->choice();
 }
 
 void PresetManagePage::refreshActions() {
@@ -1642,7 +1626,7 @@ void PresetManagePage::refreshActions() {
     for (const auto &name : {QStringLiteral("presetEditModsButton"), QStringLiteral("presetEditOptionsButton")})
         if (auto *button = findChild<QPushButton *>(name)) button->setEnabled(editable);
 
-    m_newButton->setEnabled(!m_busy);
+    if (m_newButton) m_newButton->setEnabled(!m_busy);
     m_duplicateButton->setEnabled(editable && !draft);
     m_deleteButton->setEnabled(editable);
     // 「设为默认」只对**四类**有意义（默认项现在每类各一个）。综合预设（好几类拼的）、
@@ -1680,7 +1664,9 @@ void PresetManagePage::refreshActions() {
     }
 
     m_previewButton->setEnabled(!draft && (m_planLoading || (editable && !comboInstanceId(m_applyInstanceCombo).isEmpty())));
-    m_applyButton->setEnabled(!m_busy && m_detailsAvailable && m_planCanApply && valid);
+    m_applyButton->setEnabled(editable && !draft && !m_planLoading && m_planCanApply && !selectedApplyInstanceId().isEmpty());
+    m_resumeButton->setEnabled(m_applyButton->isEnabled());
+    if (!m_applyButton->isEnabled() && m_armedApplyButton) disarmApply();
     QString blocker;
     if (!m_applyButton->isEnabled()) {
         blocker = m_busy ? tr("正在处理，暂时不能应用。")
@@ -1689,9 +1675,10 @@ void PresetManagePage::refreshActions() {
                  : tr("当前预设不可应用。");
     }
     m_applyButton->setToolTip(blocker);
+    m_resumeButton->setToolTip(blocker);
     m_applyBlocker->setText(blocker);
     m_applyBlocker->setVisible(!blocker.isEmpty());
-    if (!m_applyArmed) {
+    if (!m_armedApplyButton) {
         m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
     }
 
@@ -1699,44 +1686,8 @@ void PresetManagePage::refreshActions() {
 }
 
 void PresetManagePage::refreshCaptureEnabled() {
-    if (m_captureButton == nullptr) {
-        return;  // 构造里第一轮 refreshActions() 可能先到（见 buildUi 末尾）
-    }
-    // 每一格能不能点 = 「这一类收不收它」（`m_captureMask`）×「忙不忙」。
-    // 只按忙碌状态写的话，切回这一份预设之后被禁掉的格子会重新亮起来 —— 那就是
-    // "不串类别"在界面上破了一个口子。
-    const quint32 mask = m_captureMask;
-    auto enable = [this, mask](QCheckBox *box, quint32 bit, bool extra = true) {
-        if (box != nullptr) {
-            box->setEnabled((mask & bit) != 0 && !m_busy && m_detailsAvailable && extra);
-        }
-    };
-    enable(m_captureOptions, CaptureVanillaOptions);
-    enable(m_captureKeys, CaptureVanillaKeys);
-    enable(m_captureServers, CaptureServers);
-    enable(m_captureConfig, CaptureConfig);
-    enable(m_captureDefaultConfigs, CaptureDefaultConfigs);
-    enable(m_captureResourcePacks, CaptureResourcePacks);
-    enable(m_captureShaderPacks, CaptureShaderPacks);
-    enable(m_captureMalilib, CaptureMalilib);
-    enable(m_captureMalilibValues, CaptureMalilibValues, m_captureMalilib->isChecked());
-    enable(m_captureDataPacks, CaptureDataPacks);
-    if (auto *grid = findChild<QGridLayout *>(QStringLiteral("presetCaptureGrid"))) {
-        for (int row = 0; row < grid->rowCount(); ++row) {
-            bool visible = false;
-            for (int col = 1; col <= 2; ++col) {
-                const auto *item = grid->itemAtPosition(row, col);
-                if (item && item->widget() && !item->widget()->isHidden()) visible = true;
-            }
-            if (auto *label = grid->itemAtPosition(row, 0); label && label->widget()) label->widget()->setVisible(visible);
-        }
-    }
-
-    const bool hasPreset = !currentPresetId().isEmpty();
-    const bool hasInstance = !comboInstanceId(m_captureInstanceCombo).isEmpty();
-    const bool any = !captureChoice().isEmpty();
-    m_captureButton->setEnabled(!m_busy && m_detailsAvailable && hasPreset && hasInstance && any);
-    m_captureAsNewButton->setEnabled(!m_busy && m_detailsAvailable && hasInstance && any);
+    if (m_capturePanel) m_capturePanel->setEnabled(!m_busy && m_detailsAvailable &&
+                                                   !currentPresetId().isEmpty());
 }
 
 void PresetManagePage::armDelete() {
@@ -1756,21 +1707,38 @@ void PresetManagePage::disarmDelete() {
     m_deleteButton->setText(QCoreApplication::translate("PresetManagePage", "删除"));
 }
 
-void PresetManagePage::armApply() {
-    m_applyArmed = true;
-    m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "再次选择以确认覆盖"));
-    const int token = ++m_applyToken;
+void PresetManagePage::requestApply(bool resume) {
+    auto *button = resume ? m_resumeButton : m_applyButton;
+    if (!button->isEnabled()) return;
+    const QString presetId = currentPresetId();
+    const QString instanceId = selectedApplyInstanceId();
+    if (presetId.isEmpty() || instanceId.isEmpty()) return;
+
+    if ((resume || m_planNeedsConfirm) && m_armedApplyButton != button) {
+        armApply(button);
+        return;
+    }
+    const bool confirmed = m_planNeedsConfirm || m_planReplaceConfirmed;
+    disarmApply();
+    if (resume) emit resumeRequested(presetId, instanceId, confirmed);
+    else emit applyRequested(presetId, instanceId, confirmed);
+}
+
+void PresetManagePage::armApply(QPushButton *button) {
+    disarmApply();
+    m_armedApplyButton = button;
+    button->setText(button == m_resumeButton ? tr("再次选择以继续未完成的操作") : tr("再次选择以确认覆盖"));
+    const int token = m_applyToken;
     QTimer::singleShot(4000, this, [this, token] {
-        if (token == m_applyToken && m_applyArmed) {
-            disarmApply();
-        }
+        if (token == m_applyToken) disarmApply();
     });
 }
 
 void PresetManagePage::disarmApply() {
-    m_applyArmed = false;
-    m_applyToken++;
-    m_applyButton->setText(QCoreApplication::translate("PresetManagePage", "应用"));
+    m_armedApplyButton = nullptr;
+    ++m_applyToken;
+    m_applyButton->setText(tr("应用"));
+    m_resumeButton->setText(tr("继续未完成"));
 }
 
 // ---------------------------------------------------------------------------

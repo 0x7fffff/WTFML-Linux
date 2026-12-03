@@ -2,6 +2,7 @@
 #include "ListRowDelegate.hpp"
 #include "VersionIcons.hpp"
 #include "ServerSettingsPage.hpp"
+#include "PresetManagePage.hpp"
 int MwServerCreationChecks(const QDir &root) {
     // 判据层（洗名字 / 认档 / 读写 meta）在 verify 的 ZW / ZX 段；这一节只验"这一按接出去
     // 是什么效果"。服务端根目录按用户的答复落在 `<数据目录>/Servers`（一个自己的文件夹，
@@ -58,6 +59,7 @@ int MwServerCreationChecks(const QDir &root) {
             &w, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Client));
         auto *serverChip = byObjectName<QPushButton>(
             &w, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Server));
+        auto *newClientBtn = byObjectName<QPushButton>(&w, MainWindowUI::newClientButtonName());
         auto *newServerBtn = byObjectName<QPushButton>(&w, MainWindowUI::newServerButtonName());
         auto *stack = byObjectName<QStackedWidget>(&w, MainWindowUI::instanceModeStackName());
         auto *serverTree = byObjectName<QTreeWidget>(&w, MainWindowUI::serverListName());
@@ -69,6 +71,33 @@ int MwServerCreationChecks(const QDir &root) {
               "T39.0 前提：模式那两颗 chip / 「新建服务端…」/ 换页容器 / 服务端那棵树 / "
               "空状态那句都找得到");
         if (wired) {
+            auto *tabs = byObjectName<QTabWidget>(&w, MainWindowUI::tabWidgetName());
+            auto *categories = byObjectName<QListWidget>(&w, MainWindowUI::downloadCategoryListName());
+            auto *gameStack = byObjectName<QStackedWidget>(&w, MainWindowUI::downloadGameStackName());
+            auto *modeRow = byObjectName<QWidget>(&w, MainWindowUI::instanceModeRowName());
+            check(newClientBtn && modeRow && modeRow->isAncestorOf(newClientBtn) &&
+                      modeRow->isAncestorOf(newServerBtn) && !newClientBtn->isHidden() && newServerBtn->isHidden(),
+                  "top creation buttons follow the management mode");
+            if (tabs && categories && gameStack && newClientBtn) {
+                categories->setCurrentRow(MainWindowUI::downloadCategoryServerIndex());
+                gameStack->setCurrentIndex(MainWindowUI::downloadGameInstallIndex());
+                tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
+                newClientBtn->click();
+                QApplication::processEvents();
+                check(tabs->currentIndex() == MainWindowUI::downloadTabIndex() &&
+                          categories->currentRow() == MainWindowUI::downloadCategoryGameIndex() &&
+                          gameStack->currentIndex() == MainWindowUI::downloadGameTreeIndex(),
+                      "top new instance opens the game version list from a previous download category and form");
+                tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
+            }
+            auto *presetChip = byObjectName<QPushButton>(
+                &w, MainWindowUI::instanceModeButtonName(MainWindowUI::InstanceMode::Preset));
+            if (presetChip) presetChip->click();
+            auto *newPresetBtn = byObjectName<QPushButton>(&w, PresetManagePage::newButtonName());
+            check(newPresetBtn && modeRow && modeRow->isAncestorOf(newPresetBtn) &&
+                      !newPresetBtn->isHidden() && newClientBtn && newClientBtn->isHidden() && newServerBtn->isHidden(),
+                  "preset mode places its creation action in the same top row");
+            clientChip->click();
             // ---------- ① 起手：一个服务端都没有 ----------
             // 这里读的是 `isHidden()` 而**不是** `isVisible()`：起手界面停在客户端那一页，
             // 服务端那一页整个是藏着的，于是它下面任何一个控件的 `isVisible()` 都是 false
@@ -293,7 +322,9 @@ int MwServerCreationChecks(const QDir &root) {
                 newServerBtn->click();
                 QApplication::processEvents();
                 auto *serverStack = w.findChild<QStackedWidget *>(MainWindowUI::downloadServerStackName());
-                check(serverStack && serverStack->currentIndex() == MainWindowUI::downloadServerListIndex(),
+                check(serverStack && serverStack->currentIndex() == MainWindowUI::downloadServerListIndex() &&
+                          tabs && tabs->currentIndex() == MainWindowUI::downloadTabIndex() &&
+                          categories && categories->currentRow() == MainWindowUI::downloadCategoryServerIndex(),
                       "management new server starts at version selection even after a previous form");
                 auto *download = byObjectName<QPushButton>(&w, MainWindowUI::downloadNewServerButtonName());
                 if (download) {

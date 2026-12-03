@@ -24096,6 +24096,14 @@ Not supported by this preset category: %1.</translation>
             <translation>Couldn't query CurseForge: %1</translation>
         </message>
         <message>
+            <source>正在提取实例内容…</source>
+            <translation>Extracting instance content…</translation>
+        </message>
+        <message>
+            <source>没有未完成的预设操作。</source>
+            <translation>No unfinished preset operation.</translation>
+        </message>
+        <message>
             <source>正在提取实例内容并识别模组来源…</source>
             <translation>Extracting instance content and identifying mod sources…</translation>
         </message>

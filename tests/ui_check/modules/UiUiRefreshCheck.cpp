@@ -1383,6 +1383,65 @@ int UiUiRefreshCheck(QApplication &app) {
             QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             Anim::setEnabled(animWas);
         }
+        {
+            QMainWindow window;
+            MainWindowUI management(&window);
+            auto *tree = management.getInstanceList();
+            for (int i = 0; i < 60; ++i) {
+                new QTreeWidgetItem(tree, {QStringLiteral("Fixture instance %1").arg(i)});
+            }
+            window.resize(1000, 650);
+            auto *scrollbar = tree->verticalScrollBar();
+            window.show();
+            app.processEvents();
+
+            Anim::installScrollBarAnimation(app);
+            Anim::setEnabled(true);
+            auto *tabs = management.getTabWidget();
+            management.titleBar()->navButton(MainWindowUI::instancesTabIndex())->click();
+            QCoreApplication::sendPostedEvents(tabs, QEvent::MetaCall);
+            auto *cover = tabs->findChild<QWidget *>(QStringLiteral("wtfmlPageCurtain"),
+                                                     Qt::FindDirectChildrenOnly);
+            expect(tabs->currentIndex() == MainWindowUI::instancesTabIndex() &&
+                       cover && cover->isVisible() && scrollbar->isVisible() && scrollbar->maximum() > 0,
+                   "first sidebar visit animates a scrollable management list");
+            expect(scrollbar->graphicsEffect() == nullptr,
+                   "management snapshot includes the scrollbar at its final opacity");
+            const auto scrollbarPixel = [&window, scrollbar] {
+                const qreal dpr = window.devicePixelRatioF();
+                QImage snapshot((QSizeF(window.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+                snapshot.setDevicePixelRatio(dpr);
+                snapshot.fill(Qt::transparent);
+                window.render(&snapshot);
+                const QPoint point = scrollbar->mapTo(&window, QPoint(scrollbar->width() / 2, 20));
+                return snapshot.pixelColor((QPointF(point) * dpr).toPoint());
+            };
+            QColor transitionPixel;
+            if (cover && cover->isVisible()) {
+                if (auto *motion = cover->findChild<QVariantAnimation *>())
+                    motion->setCurrentTime(motion->duration() - 1);
+                transitionPixel = scrollbarPixel();
+            }
+            Anim::finishPageAppear(tabs);
+            const auto livePixel = scrollbarPixel();
+            const bool matchingPixel = transitionPixel.isValid() && livePixel.isValid() &&
+                       qAbs(transitionPixel.red() - livePixel.red()) <= 3 &&
+                       qAbs(transitionPixel.green() - livePixel.green()) <= 3 &&
+                       qAbs(transitionPixel.blue() - livePixel.blue()) <= 3;
+            if (!matchingPixel) {
+                printf("Scrollbar pixels at handoff: %s, %s\n",
+                       qPrintable(transitionPixel.name(QColor::HexArgb)),
+                       qPrintable(livePixel.name(QColor::HexArgb)));
+            }
+            expect(matchingPixel,
+                   "the scrollbar looks the same as the management animation hands off to the live page");
+
+            scrollbar->hide();
+            scrollbar->show();
+            expect(scrollbar->graphicsEffect() != nullptr,
+                   "scrollbars that appear outside a page transition still fade in");
+            Anim::setEnabled(false);
+        }
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
     

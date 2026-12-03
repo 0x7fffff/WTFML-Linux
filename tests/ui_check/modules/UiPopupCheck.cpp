@@ -1,7 +1,9 @@
 #include "Support.hpp"
 #include "Popups.hpp"
 #include "PresetManagePage.hpp"
+#include <QInputMethod>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QTreeWidget>
 
 #include <QElapsedTimer>
@@ -1027,8 +1029,12 @@ int UiPopupCheck(QApplication &app) {
     }
 
     {
+        QWidget window;
+        window.resize(980, 640);
+        QWidget anchor(&window);
+        anchor.resize(window.size());
+        OverlayHost overlay(&anchor, &window);
         PresetManagePage presets;
-        presets.resize(980, 640);
         presets.enableEditorTabs();
         PresetManagePage::PresetItem preset;
         preset.id = QStringLiteral("ime-test");
@@ -1042,8 +1048,9 @@ int UiPopupCheck(QApplication &app) {
         presets.setInstances({{QStringLiteral("a"), QStringLiteral("原版")},
                               {QStringLiteral("b"), QStringLiteral("海波篮子")},
                               {QStringLiteral("c"), QStringLiteral("测试世界")}}, QStringLiteral("a"));
-        presets.show();
-        presets.activateWindow();
+        window.show();
+        window.activateWindow();
+        expect(overlay.showPage(&presets, QStringLiteral("预设管理")), "Preset management opens in the production overlay");
         app.processEvents();
         auto *nav = presets.findChild<QTreeWidget *>(QStringLiteral("presetDetailNav"));
         auto *transfer = nav ? nav->topLevelItem(3) : nullptr;
@@ -1059,13 +1066,22 @@ int UiPopupCheck(QApplication &app) {
                     app.processEvents();
                     QThread::msleep(5);
                 }
-                if (combo && combo->isVisible()) combo->showPopup();
+                if (combo && combo->isVisible()) {
+                    const QPoint pos = combo->rect().center();
+                    QMouseEvent press(QEvent::MouseButtonPress, pos, combo->mapToGlobal(pos),
+                                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(combo, &press);
+                    QMouseEvent release(QEvent::MouseButtonRelease, pos, combo->mapToGlobal(pos),
+                                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                    QApplication::sendEvent(combo, &release);
+                }
                 app.processEvents();
-                auto *search = presets.findChild<QLineEdit *>(QStringLiteral("presetInstanceChoiceSearch"));
-                auto *list = presets.findChild<QListView *>(QStringLiteral("presetInstanceChoiceList"));
+                auto *search = window.findChild<QLineEdit *>(QStringLiteral("presetInstanceChoiceSearch"));
+                auto *list = window.findChild<QListView *>(QStringLiteral("presetInstanceChoiceList"));
                 expect(combo && search && list && search->window() == combo->window() && search->hasFocus()
                            && QGuiApplication::focusWindow() == search->window()->windowHandle()
-                           && QGuiApplication::focusObject() == search,
+                           && QGuiApplication::focusObject() == search
+                           && QInputMethod::queryFocusObject(Qt::ImEnabled, {}).toBool(),
                        "Preset picker search owns input focus in the active window",
                        QStringLiteral("%1 visible=%2 search=%3")
                            .arg(combos.at(page)).arg(combo && combo->isVisible()).arg(search != nullptr));
@@ -1087,6 +1103,7 @@ int UiPopupCheck(QApplication &app) {
                 app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
             }
         }
+        overlay.closeOverlay();
     }
 
     printf("%s %d 项失败\n", failures == 0 ? "PASS" : "FAIL", failures);

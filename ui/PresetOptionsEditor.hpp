@@ -8,7 +8,7 @@ public:
     struct Entry { QString key, value; };
     enum class Mode { All, Options, Keys };
     explicit PresetOptionsEditor(const QList<Entry> &entries, QWidget *parent = nullptr, Mode mode = Mode::All);
-    QList<Entry> entries() const;
+    QList<Entry> entries(bool includeUntouchedDefaults = true) const;
 private:
     QTableWidgetItem *append(const Entry &entry, int row, int column, bool included = true);
     QWidget *createValueEditor(QTableWidgetItem *value, QWidget *parent);

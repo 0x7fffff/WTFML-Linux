@@ -10,5 +10,6 @@ struct EditorSaveResult {
     PresetManifest manifest;
     QJsonObject document;
 };
-EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &document, bool draft);
+EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &document, bool draft,
+                                    const QString &captureSource = {});
 } // namespace Presets

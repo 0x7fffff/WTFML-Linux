@@ -28,7 +28,7 @@ class PresetEditorPage final : public QDialog {
     void selectSection(int section);
     /// 返回箭头 / Esc：由控制器统一检查未保存的修改。
     void reject() override;
-    QJsonObject document() const;
+    QJsonObject document(bool includeUntouchedDefaults = true) const;
     void setDocument(const QJsonObject &document);
     bool isDirty() const;
     void markSaved(const QJsonObject &document);
@@ -37,6 +37,8 @@ class PresetEditorPage final : public QDialog {
 
     /// 概览页底部挂一块外部控件（预设内容列表 / 操作）。控件仍由调用方持有。
     void setOverviewExtra(QWidget *widget);
+    void addCapturePage(QWidget *panel);
+    void removeCapturePage();
     /// 「从实例选择」模组时的候选项提供者。
     void setInstalledModProvider(PresetModEditor::InstalledProvider provider);
     /// 按平台 + 项目 ID 给真实图标路径（本地缓存）；返回空则不画图标。
@@ -59,6 +61,7 @@ class PresetEditorPage final : public QDialog {
     QLineEdit *m_icon = nullptr;
     QLabel *m_iconPreview = nullptr;
     QWidget *m_overviewExtra = nullptr;
+    QWidget *m_capturePage = nullptr;
     PresetModEditor::InstalledProvider m_installedModProvider;
     std::function<QString(const PresetModEditor::Entry &)> m_modIconProvider;
     std::function<void(PresetModEditor *)> m_connectModProjectLookup;
