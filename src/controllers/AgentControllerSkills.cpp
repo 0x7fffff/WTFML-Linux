@@ -135,6 +135,10 @@ bool AgentController::enableAutoSafeForCurrentSession() {
     // 没有实例 id 时授权只绑会话，第一次实例工具调用锁定哪台就跟哪台。
     const QString instanceId = m_session.meta.instanceLock.id;
     m_autoSafe.enable(instanceId, m_session.meta.id, QDateTime::currentDateTimeUtc());
+    // 事务可能在本开关之前就开了（repair.begin 早于打开 Auto-safe）：按同一个来源马上绑一次，
+    // 状态行立刻能显示事务，第一发写也不用等下一次工具调用才刷新。
+    const QPair<QString, QString> transaction = incidentTransaction();
+    m_autoSafe.bindTransaction(transaction.first, transaction.second);
     if (m_workflow.planApproved()) m_autoSafe.bindPlan(m_workflow.planSteps());
     m_autoSafeUserOn = true;
     m_repairTools->setAutoSafe(true);
@@ -156,6 +160,18 @@ bool AgentController::enableAutoSafeForCurrentSession() {
 void AgentController::syncAutoSafeContext() {
     if (m_compositeEngine == nullptr) return;
     m_compositeEngine->setAutoSafeContext(m_session.meta.id, m_session.meta.instanceLock.id);
+}
+
+QPair<QString, QString> AgentController::incidentTransaction() const {
+    // shortcut: B2-1 合入后换成 AgentRepairState::transactionWorkspace()（B2-4 第 5 步）
+    if (m_execution == nullptr) return {};
+    const AgentRepairState::State state = m_execution->repairState();
+    AgentRepairTransactionRecord record;
+    if (!m_transactions.load(state.transactionId, &record) || !record.active() ||
+        record.instanceId != lockedInstance().id) {
+        return {};
+    }
+    return {record.id, record.workspaceId};
 }
 
 void AgentController::disableAutoSafe(const QString &reason) {

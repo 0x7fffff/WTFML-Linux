@@ -133,6 +133,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_compositeEngine->setWorkflow(&m_workflow);
     // Stage 5.7：Auto-safe 事务授权（默认关闭，不随会话记忆）。
     m_compositeEngine->setAutoSafe(&m_autoSafe);
+    // #209 B2-3：Auto-safe 的事务与工作区不再自己留副本，每次工具调用前从本处置的任务状态现查。
+    m_compositeEngine->setTransactionSource([this]() { return incidentTransaction(); });
     syncAutoSafeContext();
     // 模型 → 执行控制器 → 复合引擎 → 各工具。状态机、参数校验、预算、去重都在中间这一层。
     m_execution = new AgentExecutionController();
