@@ -223,5 +223,53 @@ void runAgentBackupLifecycleTests() {
         check(failed == QStringLiteral("写不进去"), "修复备份还原：设置写回失败如实返回", failed);
     }
 
+    // ---------- D2-1：新增文件记 sha1（安装备份与修复/写入备份同一规则） ----------
+    {
+        const QString instanceId = QStringLiteral("d21-lifecycle");
+        const QString sha1 = QString::fromLatin1(
+            QCryptographicHash::hash(QByteArray("JEI"), QCryptographicHash::Sha1).toHex());
+        const QHash<QString, QString> addedHashes{{QStringLiteral("mods/jei.jar"), sha1}};
+        QString backupId;
+        QString backupDir;
+        QString problem;
+        check(AgentBackups::write(QString(AgentBackups::kTriggerResourceInstall),
+                                  instanceId, QStringLiteral("session-d21"),
+                                  QStringLiteral("装模组"), QString(), {}, &backupId, &backupDir,
+                                  &problem, {QStringLiteral("mods/jei.jar")}, {}, QString(),
+                                  addedHashes, QStringLiteral("JEI")),
+              "★ D2-1 安装备份写得出来（files 空、只有 added）", problem);
+        AgentBackups::Item item;
+        for (const AgentBackups::Item &candidate : AgentBackups::list(instanceId, &backups)) {
+            if (candidate.backupId == backupId) item = candidate;
+        }
+        check(item.trigger == QString(AgentBackups::kTriggerResourceInstall) &&
+                  item.addedHashes == addedHashes && item.title == QStringLiteral("JEI") &&
+                  item.added == QStringList{QStringLiteral("mods/jei.jar")},
+              "★ D2-1 列出来的那份备份带着 addedHashes 和资源名");
+        const QString instanceDir = AppPaths::versionDir(instanceId);
+        QDir().mkpath(instanceDir + QStringLiteral("/mods"));
+        QFile current(instanceDir + QStringLiteral("/mods/jei.jar"));
+        check(current.open(QIODevice::WriteOnly), "D2-1 造装完之后又被改过的文件", current.fileName());
+        current.write("JEI+PLAYER");
+        current.close();
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = instanceId;
+        safety.sourceInstanceId = instanceId;
+        const BackupFiles::RestoreResult kept = BackupFiles::restoreFiles(
+            instanceDir, {}, safety, item.added, item.addedHashes);
+        check(kept.ok && kept.keptModified == QStringList{QStringLiteral("mods/jei.jar")} &&
+                  QFileInfo(instanceDir + QStringLiteral("/mods/jei.jar")).isFile(),
+              "★★ D2-1 装完改过的文件撤销时保留", kept.problem);
+        QFile reset(instanceDir + QStringLiteral("/mods/jei.jar"));
+        check(reset.open(QIODevice::WriteOnly | QIODevice::Truncate), "D2-1 把文件改回安装时的内容");
+        reset.write("JEI");
+        reset.close();
+        const BackupFiles::RestoreResult removed = BackupFiles::restoreFiles(
+            instanceDir, {}, safety, item.added, item.addedHashes);
+        check(removed.ok && !QFileInfo::exists(instanceDir + QStringLiteral("/mods/jei.jar")),
+              "★★ D2-1 内容没变就删掉", removed.problem);
+    }
+
     AppPaths::setMinecraftDir(originalGameDir);
 }

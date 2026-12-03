@@ -512,7 +512,14 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
         manifest.sessionId = record.sessionId;
         manifest.sessionTitle = record.sessionTitle;
         for (const AgentRepairFileChange &change : changes) {
-            if (change.kind == AgentRepairFileChange::Kind::Added) manifest.added.append(change.relativePath);
+            if (change.kind != AgentRepairFileChange::Kind::Added) continue;
+            manifest.added.append(change.relativePath);
+            // 新增的这份内容在**工作区**里（提交后原样落到实例），现在就把 sha1 记下来：
+            // 还原时只删内容没变的，玩家修完又改过的留着。读不动的那条不记 —— 还原按旧备份
+            // 处理、照旧删掉，不会因为算不出 hash 就拦住整次提交。
+            const QString sha1 = BackupFiles::sha1OfFile(
+                workspaceVersion + QLatin1Char('/') + change.relativePath);
+            if (!sha1.isEmpty()) manifest.addedHashes.insert(change.relativePath, sha1);
         }
         for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
             const QJsonObject entry = it.value().toObject();

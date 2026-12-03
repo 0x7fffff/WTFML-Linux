@@ -65,7 +65,8 @@ public:
                       QStringList *skipped = nullptr) override;
     bool restoreBackup(const QString &sessionId, const QString &backupId,
                        QString *preRestoreBackupId, QString *problem,
-                       QStringList *skippedSettings = nullptr) override;
+                       QStringList *skippedSettings = nullptr,
+                       QStringList *keptModified = nullptr) override;
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,

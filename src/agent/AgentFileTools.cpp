@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QSaveFile>
 
 namespace {
@@ -288,12 +289,16 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
             return result;
         }
         // 新建的文件没有原文件可备，但要记进一份备份的 `added`：还原那份备份时把它删掉，
-        // 才算回到这次写入之前。
+        // 才算回到这次写入之前。`addedHashes` 记的是马上要写进去的那份内容的 sha1 ——
+        // 还原只删内容没变的，玩家后来又改过的留着。
         if (m_backupBeforeWrite && backup) {
             QString backupProblem;
+            const QHash<QString, QString> addedHashes{
+                {normalized, BackupFiles::sha1Of(plan.newContent.toUtf8())}};
             if (!AgentBackups::write(QString(AgentBackups::kTriggerWrite), instanceId,
                                      sourceSessionId, sessionTitle, QString(), {},
-                                     &result.backupId, &result.backupDir, &backupProblem, {normalized})) {
+                                     &result.backupId, &result.backupDir, &backupProblem,
+                                     {normalized}, {}, QString(), addedHashes)) {
                 result.errorCode = QStringLiteral("unknown");
                 result.error = makeError(Agent::ErrorKind::ToolError,
                                          QCoreApplication::translate("AgentFileTools", "写入前备份失败：%1").arg(backupProblem));
