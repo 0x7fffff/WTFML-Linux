@@ -13,7 +13,7 @@
 | S5.4 | 共用 `ModDeclarations`；`mods.analyzeCompatibility`/`mods.verifyFiles`/`mods.installFix`/`instance.repairCore`；平台只发 SHA-1 | AGENT §9.4.5 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.5 | 依赖感知二分 `mods.bisect`（纯状态机 + 工作区重置/恢复） | AGENT §9.4.6 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.6 | Prompt V2 与知识分层；自由对话显式白名单；提示词预算 | AGENT §11.4 | ACCEPTANCE_LOG 2026-11-24 |
-| S5.7 | Auto-safe 事务授权（D12）：一次批准有范围、有时效的事务，验证失败自动回滚，结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
+| S5.7 | Auto-safe 事务授权（D12）：同一事务工作区的写入与测试启动、开事务、建备份不再逐次确认，提交仍确认一次；验证失败自动回滚，事务结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
 
 ## 2. 代码在哪
 

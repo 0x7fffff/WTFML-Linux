@@ -91,8 +91,10 @@ void AgentController::onSend(const QString &text) {
         }
         m_session = created;
         // 新会话从一次新的处置开始。会话建出来之前打开的 Auto-safe 属于这一次处置
-        // （那时候还没有上一次处置可以作废），别在这里关掉它。
+        // （那时候还没有上一次处置可以作废），别在这里关掉它；授权里空着的 sessionId
+        // 在这里认领新会话 —— 不认领的话，附着在旧会话上的复核会让它第一发工具调用就失效。
         startIncident(AgentRepairState::Reason::kNewSession, /*keepAutoSafe=*/true);
+        if (m_autoSafe.adoptSession(m_session.meta.id)) syncAutoSafeContext();
     }
 
     QString textForSend = trimmed;

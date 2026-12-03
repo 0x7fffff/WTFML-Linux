@@ -127,8 +127,10 @@ public:
     QPair<QString, QString> autoSafeTransactionForTest() const {
         return {m_autoSafe.transactionId(), m_autoSafe.workspaceId()};
     }
-    /// 测试专用：Auto-safe 授权器是不是开着（与页面开关那一份分开看）。
+    /// 测试专用：Auto-safe 授权器是不是开着（页面那颗胶囊是同一份状态的投影）。
     bool autoSafeEnabledForTest() const { return m_autoSafe.enabled(); }
+    /// 测试专用：授权绑在哪个会话上（没有会话时打开的那份为空，`onSend` 补建会话后变成新会话）。
+    QString autoSafeSessionForTest() const { return m_autoSafe.sessionId(); }
     QString currentSessionId() const { return m_session.meta.id; }
 
     /// API 配好没有（`refreshApiState()` 算的那一份）。HUD 输入框据此只读 / 可写（#432 §4.3）。
@@ -301,7 +303,6 @@ private:
     AgentRepairToolEngine *m_repairTools = nullptr;
     AgentModToolEngine *m_modTools = nullptr;
     AgentAutoSafe::Authorizer m_autoSafe;
-    bool m_autoSafeUserOn = false;
     AgentCompositeToolEngine *m_compositeEngine = nullptr;
     /// 模型与工具之间那一层（状态机/校验/预算/去重/事务与证据）；Loop 直接接它。
     AgentExecutionController *m_execution = nullptr;
