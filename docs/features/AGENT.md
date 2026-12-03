@@ -18,7 +18,7 @@
 | D2 | 会话是启动器级全局目录 `%LOCALAPPDATA%\WTFML\agent`，默认明文 JSON，与游戏文件夹解耦 |
 | D3 | 原生 loop + 受控工具；技能编译进程序，不从远程下载 |
 | D4 | 用户看到的是"模式"（技能），Stage 1 只有自由对话；`play`（启动游戏）只由 HUD 发起，不进模式胶囊 |
-| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。例外两条：D12（修复事务）与 D13（启动游戏） |
+| D5 | 只读自动；写/删/升级/命令/外部 MCP 逐次确认；备份创建也要审批；没有"全自动"。已批准计划里的当前这一步由计划批准覆盖（工具名与整份参数都对得上才算），计划外照旧逐次确认；`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写、外部 MCP、平台查询、`command.diagnose`、`play.install` 计划内也逐次确认。例外两条：D12（修复事务）与 D13（启动游戏） |
 | D6 | 只做 OpenAI-compatible 子集 + 枚举化适配，不接受任意 header/URL 模板/脚本 |
 | D7 | MCP 只做 stdio，单独验收；首次启动/改配置/重连都确认；文件身份变了重新确认；不自动重连；工具逐次审批 |
 | D8 | 首次实例工具调用锁定实例；之后不跟主页切换；工具不接受模型传的实例 id（实例维护类模式；启动游戏模式见 D13） |
@@ -313,7 +313,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `real_version_write` 真实 `versions/` 写入 | `loader.install` / `attach` / `rollback`，以及**不带**工作区的写（直接落到真实实例上） | 逐次 | **不可以** |
 | `shared_library_write` 共享 `libraries/` 写入 | `instance.repairCore` | 逐次 | **不可以** |
 
-"本会话放行"只有联网那一档成立（`sessionAllowAvailable` 由档位决定，卡片据此显示或隐藏按钮）：唯一实现了它的是 `AgentWebTools`，别的档上给按钮点了也不生效。后三档另有 `batchForbidden`，不可批量放行，也不受 Auto-safe 影响（D12 的硬禁止项另行列出）。完整实例清单、完整模组文件名、配置读取仍逐次确认。
+"本会话放行"只有联网那一档成立（`sessionAllowAvailable` 由档位决定，卡片据此显示或隐藏按钮）：唯一实现了它的是 `AgentWebTools`，别的档上给按钮点了也不生效。后三档另有 `batchForbidden`，不可批量放行；逐次清单里的操作（`java.path`、`args.extraJvm`、`saves/` 写、`backup.restore`、`instance.repairCore`、`loader.*` 的写）连计划批准与 Auto-safe 都不覆盖，永远逐次确认。完整实例清单、完整模组文件名、配置读取仍逐次确认。
 
 联网工具（`web.search` / `web.fetch`）额外提供"本会话允许此来源"：点过之后同一个 host 在这个会话里不再逐次弹审批，换 host、换会话、重启后都要重新确认。严格外发模式（D11）打开时这颗按钮不出现，之前放行过的 host 也重新逐次确认。唯一另一处例外是 D12 Auto-safe：用户显式打开后，写/启停/启动测试/提交一律自动执行（计划外也放行），硬禁止项照旧拒绝。
 
@@ -634,7 +634,7 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 ### 11.2 工作流
 
 - **实例诊断**：锁定实例 → 启动诊断 → 日志/模组/完整性 → 分级结论 + 证据 + 下一步选项；不写盘。
-- **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、每步单独审批、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。开了 Auto-safe 时计划批准后的写步骤不再逐个确认，验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
+- **崩溃急救**：`diagnostics.crashSnapshot` 拿环境、阶段、异常链与命中规则（需要行号时再 `logs.search`，原文走 `crash.readFull`）→ 按 `matchedRules`、嫌疑的 role/置信度与证据决定下一步（类型清单在知识库，不写进提示词，也不猜具体模组）→ 计划 → `repair.begin` 建事务 → 逐步执行（事务内写工作区、计划内的步骤一次批准覆盖、失败即停）→ `repair.verify` 在隔离工作区验证 → `repair.finish(commit/rollback)` → 报告写回退方式与未解决项。结构化字段（`rootCause`、`status`、`evidenceIds`）随 `workflow.finish` 或受阻时的 `workflow.reportBlocked`（`status` 为 `needs_user`）参数提交；给用户的最终回复用自然语言简短总结，不输出 JSON。开了 Auto-safe 时计划批准后的写步骤不再逐个确认，验证失败自动回滚；世界问题只在副本世界验证，不打开源存档。
 - **崩溃卡片转发**：游戏异常退出那张卡片上的「使用智能体询问」另起一条会话、切到崩溃急救、锁住这次崩的实例（不在当前游戏目录就不锁，留给首次实例工具调用按主页锁定），发出去的第一句要求先取证据再修、做完再汇报；发完弹一次问话要不要打开 Auto-safe，默认落在「逐步确认」。任务中心里那一项详情页底条的「询问智能体」是同一个入口的第二个落点（`CrashReportController::agentHandoff()` 供同一份摘要与实例 id），点了先收页再排到下一轮转发。
 - **版本升级 / 移植**：`upgrade.inspect` 只读检查 + 解释风险；执行一律打开现有升级向导。
 - **模组维护**：列清单 → `mods.analyzeCompatibility` 读声明查加载器/版本/缺前置/重复 → 需要逐文件哈希时 `mods.verifyFiles` → `repair.begin` → 在工作区启停/备份，或用 `mods.installFix` 按平台记录换掉损坏/不兼容的文件 → `repair.diff`/`repair.verify` → 提交或回滚。核心文件损坏走 `instance.repairCore`；说不清是哪几个模组时用 `mods.bisect` 在工作区二分（嫌疑来自 `diagnostics.crashSnapshot`）。
@@ -650,12 +650,12 @@ JSON-RPC 2.0、stdio、换行分隔。`initialize`（提议 `2024-11-05`，以�
 ### 11.3 工作流状态机
 
 ```
-Collect → AwaitPlanApproval → Execute*（每步审批）→ Verify → Report
+Collect → AwaitPlanApproval → Execute*（计划内的步骤一次批准覆盖）→ Verify → Report
                     ↘ 用户拒绝 → Collect        ↘ 某步失败 → Failed（写工具全锁）
 ```
 
-- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）、步数 ≤20。
-- 计划按数组顺序执行；不是当前这一步的写工具被拒绝并点名该做哪一步；批准计划 ≠ 批准写入。
+- `workflow.submitPlan`：结构化 `{goal(≤500), steps[{tool, arguments, reason(≤300), verify}]}`；本地校验工具在白名单、参数过 schema、只读不许写、至少一个修复步与一个验证步（验证步必须只读）、步数 ≤20。计划卡带 `confirmEachTime`，按步标出执行时还会单独确认的那几步（`AgentApprovalPolicy::alwaysConfirm()`）。
+- 计划按数组顺序执行。批准计划覆盖计划内的步骤：工具名与**整份参数对象**（`$from` 换成真值后）都对得上，这一步就不再逐次确认，结果照常记步；对不上、不是当前这一步、或步数已用尽，按计划外逐次确认，也不推进步号。逐次清单里的操作、外部 MCP、平台查询、敏感读、`command.diagnose`、`play.install` 即使在计划内也逐次确认。
 - `workflow.finish`：`report(≤8000)` + 可选 `unresolved(≤2000)`、`rootCause`、`status`、`evidenceIds`；本地核对计划已批准、每步有结果、跑过验证步、必需工具碰过、至少一条证据；缺一项拒绝，失败过不能报完成。模型自报的 `status` 只能往保守方向收（原值记 `claimedStatus`），受阻一律 `needs_user`，未达验证里程碑降为 `fixed_unverified`；`evidenceIds` 保持引擎收集列表，模型传入的核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`。
 
 ### 11.4 核心提示词

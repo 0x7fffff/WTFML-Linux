@@ -405,16 +405,18 @@ void replayCrashRepair(const QJsonObject &fixture) {
                    QJsonObject{{QStringLiteral("$from"),
                                 QStringLiteral("step:0.result.data.transactionId")}}}}, true),
     };
-    replay.allowedApprovals = {planId, beginId, toggleId};
+    // 决定 2 之后计划批准一次覆盖计划内的步骤：`repair.begin` 与 `mods.setEnabled`（`$from`
+    // 解析后参数一致）都不再单独弹卡，只剩计划本身那张卡。
+    replay.allowedApprovals = {planId};
     if (!replay.turn(QStringLiteral("继续"),
                      {{toolCall(planId, QStringLiteral("workflow.submitPlan"),
                                 {{QStringLiteral("goal"), QStringLiteral("Test isolated repair")},
                                  {QStringLiteral("steps"), steps}})},
                       {toolCall(beginId, QStringLiteral("repair.begin"), scopes)},
                       {toolCall(toggleId, QStringLiteral("mods.setEnabled"), toggle)}, {}})) return;
-    check(replay.approvals == QStringList{planId, beginId, toggleId} &&
+    check(replay.approvals == QStringList{planId} &&
               replay.workflow.planApproved() && replay.workflow.nextStepIndex() == 2,
-          "崩溃剧本：批准计划与写入后按顺序完成前两步",
+          "崩溃剧本：批准计划后按顺序完成前两步、不再逐次弹卡",
           replay.approvals.join(QLatin1Char(',')));
     const QJsonObject begun = replay.data(beginId);
     const QString transactionId = begun.value(QStringLiteral("transactionId")).toString();

@@ -233,6 +233,16 @@ AgentToolResult AgentWorkflowEngine::handleSubmitPlan(const Agent::ToolCall &cal
         planEgress());
     request.insert(QStringLiteral("approvalId"), approvalId);
     request.insert(QStringLiteral("plan"), m_workflow->planJson());
+    // 每一步执行时还会不会单独弹卡（决定 2 的逐次清单）：用户在批准之前就能看到。
+    // 与 `plan.steps` 同序同长；界面上的标注归 C1-2，这里只给数据。
+    QJsonArray confirmEachTime;
+    for (const AgentPlanStep &step : steps) {
+        Agent::ToolCall stepCall;
+        stepCall.name = step.tool;
+        stepCall.arguments = step.arguments;
+        confirmEachTime.append(AgentApprovalPolicy::alwaysConfirm(stepCall));
+    }
+    request.insert(QStringLiteral("confirmEachTime"), confirmEachTime);
     m_pending.insert(approvalId, pending);
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;

@@ -210,20 +210,20 @@ void runAgentAutoSafeTests() {
         check(decide(callFor(QStringLiteral("fs.write"),
                              {{QStringLiteral("path"), QStringLiteral("saves/level.dat")},
                               {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}})) ==
-                  AgentAutoSafe::Decision::Deny,
-              "Auto-safe：世界/存档直接拒绝", reason);
+                  AgentAutoSafe::Decision::RequireApproval,
+              "Auto-safe：世界/存档改成逐次确认（决定 2 的逐次清单）", reason);
         check(decide(callFor(QStringLiteral("settings.set"),
                              {{QStringLiteral("key"), QStringLiteral("memory.xmx")}})) ==
                   AgentAutoSafe::Decision::Allow,
               "Auto-safe：计划内的设置键放行");
         check(decide(callFor(QStringLiteral("settings.set"),
                              {{QStringLiteral("key"), QStringLiteral("args.extraJvm")}})) ==
-                  AgentAutoSafe::Decision::Deny,
-              "Auto-safe：args.extraJvm 直接拒绝", reason);
+                  AgentAutoSafe::Decision::RequireApproval,
+              "Auto-safe：args.extraJvm 逐次确认（决定 2 的逐次清单）", reason);
         check(decide(callFor(QStringLiteral("settings.set"),
                              {{QStringLiteral("key"), QStringLiteral("java.path")}})) ==
-                  AgentAutoSafe::Decision::Deny,
-              "Auto-safe：java.path 直接拒绝", reason);
+                  AgentAutoSafe::Decision::RequireApproval,
+              "Auto-safe：java.path 逐次确认（决定 2 的逐次清单）", reason);
         check(decide(callFor(QStringLiteral("settings.set"),
                              {{QStringLiteral("key"), QStringLiteral("memory.xms")}})) ==
                   AgentAutoSafe::Decision::Allow,
@@ -239,11 +239,11 @@ void runAgentAutoSafeTests() {
                   AgentAutoSafe::Decision::Allow,
               "Auto-safe：计划外的项目也放行");
         check(decide(callFor(QStringLiteral("backup.restore"))) ==
-                  AgentAutoSafe::Decision::Deny,
-              "Auto-safe：恢复备份直接拒绝");
+                  AgentAutoSafe::Decision::RequireApproval,
+              "Auto-safe：恢复备份逐次确认（决定 2 的逐次清单）");
         check(decide(callFor(QStringLiteral("instance.repairCore"))) ==
-                  AgentAutoSafe::Decision::Deny,
-              "Auto-safe：核心文件修复不在授权里");
+                  AgentAutoSafe::Decision::RequireApproval,
+              "Auto-safe：核心文件修复逐次确认（决定 2 的逐次清单）");
         check(decide(callFor(QStringLiteral("repair.finish"),
                              {{QStringLiteral("transactionId"), QStringLiteral("tx-1")}})) ==
                   AgentAutoSafe::Decision::Allow,
@@ -433,22 +433,21 @@ void runAgentAutoSafeTests() {
             outsideComposite.cancelPending();
         }
 
-        // 计划里没有 args.extraJvm：硬禁止（不消耗计划步骤）。
+        // 计划里没有 args.extraJvm：逐次确认（不消耗计划步骤）。
         AgentToolResult result = composite.invoke(callFor(
             QStringLiteral("settings.set"),
             {{QStringLiteral("key"), QStringLiteral("args.extraJvm")}}));
-        check(result.status == AgentToolResult::Status::Error &&
-                  result.data.value(QStringLiteral("autoSafeDenied")).toBool(),
-              "Auto-safe：args.extraJvm 被直接拒绝", result.summary);
-        check(engine.resolveCalls == 0, "Auto-safe：被拒的调用没有触发批准");
-        check(engine.m_pending.isEmpty(), "Auto-safe：被拒的调用清理子引擎待审批项");
-        check(workflow.nextStepIndex() == 0, "Auto-safe：被拒的调用不消耗计划步骤");
+        check(result.status == AgentToolResult::Status::ApprovalRequired,
+              "Auto-safe：args.extraJvm 逐次确认", result.summary);
+        check(engine.resolveCalls == 0, "Auto-safe：逐次确认的调用没有替用户批准");
+        check(workflow.nextStepIndex() == 0, "Auto-safe：逐次确认的调用不消耗计划步骤");
+        composite.cancelPending();
 
-        // 计划内的设置键：替用户点"允许"。
+        // 计划内的设置键：计划批准覆盖这一步，替用户点"允许"。
         result = composite.invoke(callFor(
             QStringLiteral("settings.set"),
             {{QStringLiteral("key"), QStringLiteral("memory.xmx")},
-             {QStringLiteral("value"), QStringLiteral("6144")}}));
+             {QStringLiteral("value"), QStringLiteral("4096")}}));
         check(result.status == AgentToolResult::Status::Ok && engine.resolveCalls == 1,
               "Auto-safe：计划内的设置写入不再弹审批", result.summary);
         check(workflow.nextStepIndex() == 1, "Auto-safe：执行过的步骤推进计划");
@@ -461,7 +460,7 @@ void runAgentAutoSafeTests() {
              {QStringLiteral("fileIdentityToken"), QStringLiteral("token")},
              {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
         check(result.status == AgentToolResult::Status::Ok && engine.resolveCalls == 2,
-              "Auto-safe：计划内的配置写入不再弹审批", result.summary);
+              "Auto-safe：工作区配置写入不再弹审批（这一发是计划外，靠 Auto-safe）", result.summary);
 
         result = composite.invoke(callFor(
             QStringLiteral("mods.setEnabled"),
@@ -469,7 +468,7 @@ void runAgentAutoSafeTests() {
              {QStringLiteral("enabled"), false},
              {QStringLiteral("workspaceId"), QStringLiteral("ws-1")}}));
         check(result.status == AgentToolResult::Status::Ok && engine.resolveCalls == 3,
-              "Auto-safe：计划内的模组启停不再弹审批", result.summary);
+              "Auto-safe：工作区模组启停不再弹审批（计划外，靠 Auto-safe）", result.summary);
 
         // 外发确认不归 Auto-safe 管。
         result = composite.invoke(callFor(QStringLiteral("mods.analyzeCompatibility")));
@@ -566,10 +565,11 @@ void runAgentAutoSafeTests() {
         composite.setAutoSafe(&authorizer);
         composite.setAutoSafeContext(QStringLiteral("session-2"), QStringLiteral("inst-1"));
 
+        // 参数与计划这一步不同（6145 对 6144）：计划不覆盖，这一发只能靠 Auto-safe 放行。
         const AgentToolResult result = composite.invoke(callFor(
             QStringLiteral("settings.set"),
             {{QStringLiteral("key"), QStringLiteral("memory.xmx")},
-             {QStringLiteral("value"), QStringLiteral("6144")}}));
+             {QStringLiteral("value"), QStringLiteral("6145")}}));
         check(result.status == AgentToolResult::Status::ApprovalRequired,
               "Auto-safe 复核：会话对不上时不替用户点允许", result.summary);
         check(!authorizer.enabled(), "Auto-safe 复核：对不上就当场关掉");
