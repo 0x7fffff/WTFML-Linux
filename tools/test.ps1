@@ -27,6 +27,9 @@ $run = Join-Path $reports ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::
 $null = New-Item -ItemType Directory -Path $run -Force
 $null = New-Item -ItemType Directory -Path (Join-Path $run 'temp') -Force
 $stages = [Collections.Generic.List[object]]::new()
+# Aggregate C++ targets whose cold compilation is spread over bounded object batches
+# of 32 compiler outputs; tools/ci-object-batches.ps1 owns the enumeration.
+$objectBatchTargets = @('WTFMinecraftLauncher', 'verify', 'ui_check', 'mw_check')
 $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
 $hasher = [Security.Cryptography.SHA256]::Create()
@@ -210,30 +213,38 @@ try {
         foreach ($runtime in @(Get-TestRuntimeTargets $targets)) {
             Invoke-Stage "build-$runtime" $cmake @('--build', $build, '--target', $runtime, '--parallel', "$BuildJobs") $BuildTimeoutSeconds
         }
-        foreach ($target in $targets) {
-            if ($Suite -in @('ci-app', 'affected', 'full') -and $target -eq 'WTFMinecraftLauncher') {
-                # Cold launcher compilation can exceed one 900s stage. Build explicit,
-                # non-overlapping object batches first, then let CMake link the full target.
-                # Dependencies (including Qt autogen) remain managed by Ninja itself.
-                $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
-                if ($cache -contains 'CMAKE_GENERATOR:INTERNAL=Ninja') {
-                    # Refresh before enumerating: newly added translation units must join
-                    # a bounded batch, not accumulate in the final link stage.
-                    Invoke-Stage 'refresh-build-graph' $cmake @('-S', $repo, '-B', $build) $BuildTimeoutSeconds
-                    $makeLine = @($cache | Where-Object { $_ -match '^CMAKE_MAKE_PROGRAM:FILEPATH=' })
-                    if ($makeLine.Count -ne 1) { throw 'Cannot identify the configured Ninja executable.' }
-                    $ninja = ($makeLine[0] -split '=', 2)[1]
-                    Invoke-Stage 'list-launcher-objects' $ninja @('-C', $build, '-t', 'targets', 'all') 60
-                    . (Join-Path $PSScriptRoot 'ci-object-batches.ps1')
-                    $objects = @(Get-CiLauncherObjects (Get-Content -LiteralPath (Join-Path $run 'list-launcher-objects.stdout.log')))
-                    for ($offset = 0; $offset -lt $objects.Count; $offset += 32) {
-                        $last = [math]::Min($offset + 31, $objects.Count - 1)
-                        $batch = @($objects[$offset..$last])
-                        Invoke-Stage "build-launcher-objects-$([int]($offset / 32) + 1)" $cmake `
+        $batchTargets = @($targets | Where-Object { $_ -in $objectBatchTargets })
+        if ($batchTargets.Count -gt 0) {
+            # Cold compilation of an aggregate target can exceed one 900s stage. Build
+            # explicit, non-overlapping object batches first, then let CMake link the
+            # full target. Dependencies (including Qt autogen) remain Ninja's job.
+            $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
+            if ($cache -contains 'CMAKE_GENERATOR:INTERNAL=Ninja') {
+                # Refresh before enumerating: newly added translation units must join
+                # a bounded batch, not accumulate in the final link stage.
+                Invoke-Stage 'refresh-build-graph' $cmake @('-S', $repo, '-B', $build) $BuildTimeoutSeconds
+                $makeLine = @($cache | Where-Object { $_ -match '^CMAKE_MAKE_PROGRAM:FILEPATH=' })
+                if ($makeLine.Count -ne 1) { throw 'Cannot identify the configured Ninja executable.' }
+                $ninja = ($makeLine[0] -split '=', 2)[1]
+                Invoke-Stage 'list-build-objects' $ninja @('-C', $build, '-t', 'targets', 'all') 60
+                $listing = Get-Content -LiteralPath (Join-Path $run 'list-build-objects.stdout.log')
+                . (Join-Path $PSScriptRoot 'ci-object-batches.ps1')
+                foreach ($batchTarget in $batchTargets) {
+                    $objects = if ($batchTarget -eq 'WTFMinecraftLauncher') {
+                        @(Get-CiLauncherObjects $listing)
+                    } else {
+                        @(Get-CiTestTargetObjects $listing $batchTarget)
+                    }
+                    $index = 0
+                    foreach ($batch in @(Split-CiObjectBatches $objects 32)) {
+                        $index++
+                        Invoke-Stage "build-$batchTarget-objects-$index" $cmake `
                             (@('--build', $build, '--parallel', "$BuildJobs", '--target') + $batch) $BuildTimeoutSeconds
                     }
                 }
             }
+        }
+        foreach ($target in $targets) {
             Invoke-Stage "build-$target" $cmake @('--build', $build, '--target', $target, '--parallel', "$BuildJobs") $BuildTimeoutSeconds
         }
     }
