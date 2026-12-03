@@ -16,7 +16,9 @@
 #include "agent/AgentLauncherHost.hpp"
 #include "agent/AgentModHost.hpp"
 #include "agent/AgentRepairHost.hpp"
+#include "ResourceInstallController.hpp"
 
+#include <QHash>
 #include <memory>
 
 class MainWindow;
@@ -75,6 +77,18 @@ public:
     bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                               const QString &loaderVersion,
                               const LoaderInstallCompletion &done, QString *problem) override;
+    bool searchResources(const QString &sessionId,
+                         const AgentHostResourceSearchRequest &request,
+                         const ResourceSearchCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override;
+    bool previewResourceInstall(const QString &sessionId,
+                                const AgentHostResourceInstallRequest &request,
+                                const ResourcePreviewCompletion &done, QString *problem,
+                                QString *errorCode = nullptr) override;
+    bool installResource(const QString &sessionId, const QString &token,
+                         const ResourceInstallCompletion &done, QString *problem,
+                         QString *errorCode = nullptr) override;
+    void discardResourcePreview(const QString &token) override;
     bool openPage(const QString &page, const QString &instanceId, QString *problem) override;
 
     // ---------- 测试启动（异步） ----------
@@ -114,6 +128,12 @@ private:
         DownloadCompletion done;
     };
 
+    /// 预览出来、还没批准的那一份安装计划（含下载地址）。token 换回它。
+    struct ResourcePreview {
+        QString sessionId;
+        ResourceInstallController::HeadlessInstallPlan plan;
+    };
+
     MainWindow *m_owner = nullptr;
     AgentBackupIndex m_maintenance;
     std::unique_ptr<AgentTestLaunchRunner> m_testLaunchRunner;
@@ -122,4 +142,5 @@ private:
     bool m_modResolveBusy = false;
     DownloadManager *m_modDownloader = nullptr;
     std::unique_ptr<ModDownloadJob> m_modDownloadJob;
+    QHash<QString, ResourcePreview> m_resourcePreviews;
 };
