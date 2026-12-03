@@ -411,3 +411,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-03｜管理页滚动条随页面淡入｜ui-refresh 离屏通过，Windows 窗口下转场像素和独立滚动条淡入用例通过｜Windows 整组另有主页启动图标断言失败。
 2026-12-03｜管理页的创建入口移到模式栏右侧，预设报告提示移到应用区｜主窗口、窗口边框、非交互安装及预设安装 4/4 通过｜缺少报告时保留已有预览；切换子页或返回列表时清除提示。
 2026-12-03｜#240 长会话流式白屏（流式增量合并）与「无法开始查询版本列表」透传宿主原因｜core-agent 50 s、ui-agent 5 s、main-window-agent 8 s 全部通过，文档、译文、布局、测试模块检查 PASS｜4000 字正文 200 口增量：逐口直排 171 ms，攒到下一轮 2 ms，`check-i18n` 未新增未包中文字面量。
+2026-12-03｜#209 C2-1 审批矩阵：计划批准一次覆盖计划内的当前一步（工具名与整份参数都对得上，`$from` 换成真值后比），计划外与参数不符按逐次确认且不推进步号；逐次清单（java.path/args.extraJvm/saves/写/backup.restore/instance.repairCore/loader.* 写）+ 外部 MCP/command.diagnose/play.install 计划内也逐次；`play.*` 自动放行限定在 play 技能；计划卡带 confirmEachTime｜core-agent 3028/3028、main-window-agent 223/223，模块/发布/译文/文档/布局检查 PASS｜原 Auto-safe 硬拒的清单项改成逐次确认（C2-2 收窄 Auto-safe 时以那单为准）；提交 commit 按主脑口径由计划覆盖。

@@ -217,7 +217,10 @@ void runAgentTaskLedgerTests() {
         Rig rig;
         rig.approvePlan(twoSteps());
         const Tasks::TaskId plan = rig.ledger.planTask();
-        rig.run(callOf(QStringLiteral("s1"), QStringLiteral("mods.setEnabled")), false);
+        rig.run(callOf(QStringLiteral("s1"), QStringLiteral("mods.setEnabled"),
+                                 {{QStringLiteral("fileName"), QStringLiteral("a.jar")},
+                                  {QStringLiteral("enabled"), false}}),
+                false);
         const Tasks::TaskSnapshot snap = rig.tasks.snapshot(plan);
         check(snap.state == Tasks::TaskState::Failed && snap.steps.at(0).state == Tasks::TaskStepState::Failed &&
                   snap.errorSummary.contains(QStringLiteral("第 1 步")),
