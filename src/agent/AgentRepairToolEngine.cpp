@@ -815,12 +815,16 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
         const QString symptomKey = pending.symptomKey;
         const bool started = m_repairHost->beginTransaction(
             pending.context.instanceId, pending.scopes,
-            [this, activeCall, symptomKey](const AgentRepairBeginResult &begin) {
+            [this, activeCall, symptomKey, sessionId = pending.context.sessionId,
+             sessionTitle = pending.context.sessionTitle](const AgentRepairBeginResult &begin) {
                 if (!m_active) return;
-                if (begin.ok && !symptomKey.isEmpty()) {
+                if (begin.ok) {
+                    // 会话写进事务记录：提交时那份「修复前备份」要标明来自哪次会话。
                     AgentRepairTransactionRecord created;
                     if (m_store.load(begin.transactionId, &created, nullptr)) {
-                        created.symptomKey = symptomKey;
+                        if (!symptomKey.isEmpty()) created.symptomKey = symptomKey;
+                        created.sessionId = sessionId;
+                        created.sessionTitle = sessionTitle;
                         m_store.save(created, nullptr);
                     }
                 }
@@ -870,13 +874,25 @@ AgentToolResult AgentRepairToolEngine::resolveApproval(const QString &approvalId
             if (!m_active) return;
             AgentToolResult result;
             result.status = finish.ok ? AgentToolResult::Status::Ok : AgentToolResult::Status::Error;
-            result.summary = finish.ok ? QStringLiteral("事务已提交。")  // i18n-ignore
-                                       : (finish.problem.isEmpty() ? QStringLiteral("事务提交失败。")  // i18n-ignore
-                                                                   : finish.problem);
+            result.summary = finish.ok
+                ? (finish.backupIds.isEmpty()
+                       // 没有备份（空差异、只改设置之外的场景）就别提备份。
+                       ? QCoreApplication::translate("AgentRepairToolEngine", "修复已应用。")
+                       : QCoreApplication::translate(
+                             "AgentRepairToolEngine",
+                             "修复已应用。修复前的原文件已备份，可在实例设置「备份与操作」页的"
+                             "「从快照恢复…」中还原，也可以让智能体撤销这次修复。"))
+                : (finish.problem.isEmpty()
+                       ? QCoreApplication::translate("AgentRepairToolEngine", "事务提交失败。")
+                       : finish.problem);
             result.data = QJsonObject{{QStringLiteral("transactionId"), transactionId},
                                       {QStringLiteral("committed"), finish.committed},
                                       {QStringLiteral("changedFiles"), QJsonArray::fromStringList(finish.changedFiles)},
                                       {QStringLiteral("backupIds"), QJsonArray::fromStringList(finish.backupIds)}};
+            if (!finish.backupIds.isEmpty()) {
+                // 玩家说「撤销刚才的修复」时模型直接拿它调 backup.restore。
+                result.data.insert(QStringLiteral("backupId"), finish.backupIds.constFirst());
+            }
             if (!finish.ok) {
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;

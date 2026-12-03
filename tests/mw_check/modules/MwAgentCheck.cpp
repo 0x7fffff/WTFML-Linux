@@ -29,12 +29,16 @@
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/AgentRepairRunner.hpp"
 #include "controllers/CrashReportController.hpp"
+#include "agent/AgentLauncherTools.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
 #include "agent/AgentModelClient.hpp"
 #include "agent/OpenAiCompatibleClient.hpp"
+#include "manage/BackupFiles.hpp"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDeadlineTimer>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -1724,6 +1728,376 @@ int MwAgentChecks(QApplication &app) {
                       !applied.at(1).second.toBool(),
                   "修复事务提交：旧值被外部改过时，前面已应用的设置也写回旧值", commitProblem);
         }
+    }
+
+    // ---------- C2-3：修复提交前的原文件备份（repair.commit），以及回滚出口 ----------
+    //
+    // 提交先把原文件写成一份启动器 Files 备份并发布，发布成功之前不碰原实例；
+    // 重放失败用这份备份回滚：成功就删掉，失败就保留并在错误里给 backupId。
+    {
+        // 用本进程那份沙盒数据根：窗口在事件循环里可能把 AppPaths 切回当前文件夹，
+        // 另开一个临时根会在 `waitFor` 期间被换掉，提交线程读到的实例目录就变了。
+        const QString originalGameRoot = AppPaths::minecraftDir();
+        AppPaths::setMinecraftDir(AppPaths::defaultMinecraftDir());
+        const auto readBytes = [](const QString &path) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) return QByteArray();
+            return file.readAll();
+        };
+        const auto writeBytes = [](const QString &path, const QByteArray &bytes) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+        };
+        const auto sha1Text = [](const QByteArray &bytes) {
+            return QString::fromLatin1(
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+        };
+        struct CommitCase {
+            QString instanceId;
+            QString sourceRoot;
+            QString workspaceVersion;
+            QString transactionId;
+        };
+        const auto prepare = [&writeBytes](const QString &instanceId, CommitCase *out) {
+            out->instanceId = instanceId;
+            out->sourceRoot = AppPaths::versionDir(instanceId);
+            QDir().mkpath(out->sourceRoot + QStringLiteral("/mods"));
+            QDir().mkpath(out->sourceRoot + QStringLiteral("/config"));
+            if (!writeBytes(out->sourceRoot + QStringLiteral("/mods/a.jar"), "OLD-A") ||
+                !writeBytes(out->sourceRoot + QStringLiteral("/config/b.toml"), "OLD-B") ||
+                !writeBytes(out->sourceRoot + QStringLiteral("/config/gone.toml"), "OLD-G")) {
+                return false;
+            }
+            AgentWorkspaceStore workspaces;
+            AgentWorkspaceRecord workspace;
+            workspace.id = AgentWorkspaceStore::newId();
+            workspace.sourceInstanceId = instanceId;
+            workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+            workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+            workspace.status = QStringLiteral("ready");
+            out->workspaceVersion =
+                workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+            // 工作区：改 a.jar、删 gone.toml、新建 fix.jar（b.toml 不动）。
+            if (!writeBytes(out->workspaceVersion + QStringLiteral("/mods/a.jar"), "NEW-A") ||
+                !writeBytes(out->workspaceVersion + QStringLiteral("/config/b.toml"), "OLD-B") ||
+                !writeBytes(out->workspaceVersion + QStringLiteral("/mods/fix.jar"), "FIX")) {
+                return false;
+            }
+            AgentRepairTransactionRecord record;
+            record.id = AgentRepairTransactionStore::newId();
+            record.instanceId = instanceId;
+            record.workspaceId = workspace.id;
+            record.state = QStringLiteral("ready");
+            record.scopes = QStringList{QStringLiteral("mods"), QStringLiteral("config")};
+            record.settings = QJsonObject{
+                {QStringLiteral("memory.xmx"),
+                 QJsonObject{{QStringLiteral("old"), 4096}, {QStringLiteral("new"), 8192}}}};
+            record.sessionId = QStringLiteral("mw-c2-3");
+            record.sessionTitle = QStringLiteral("提交前备份");
+            record.baseline = AgentRepairTransactionStore::captureBaseline(
+                out->sourceRoot, record.scopes, nullptr);
+            AgentRepairTransactionStore store;
+            if (!workspaces.create(workspace, nullptr) || !store.create(record, nullptr) ||
+                !store.setVerification(record.id, QJsonObject{{QStringLiteral("ok"), true}},
+                                       nullptr)) {
+                return false;
+            }
+            out->transactionId = record.id;
+            return true;
+        };
+        struct CommitRun {
+            AgentRepairFinishResult result;
+            QString problem;
+            QJsonObject current;
+            QList<QPair<QString, QJsonValue>> applied;
+            bool finished = false;
+            bool started = false;
+        };
+        const auto runCommit = [](const CommitCase &item, CommitRun *run) {
+            run->current = QJsonObject{{QStringLiteral("memory.xmx"), 4096}};
+            AgentRepairRunner runner(
+                nullptr,
+                [run](const QString &key, const QJsonValue &value, QString *) {
+                    run->applied.append({key, value});
+                    run->current.insert(key, value);
+                    return true;
+                },
+                [run](const QString &key) { return run->current.value(key); });
+            run->started = runner.finish(
+                item.transactionId, true,
+                [run](const AgentRepairFinishResult &value) {
+                    run->result = value;
+                    run->finished = true;
+                },
+                &run->problem);
+            if (!run->started) return false;
+            return waitFor([run] { return run->finished; }, 20000);
+        };
+        const auto repairItems = [](const QString &instanceId) {
+            QList<AgentBackups::Item> items;
+            for (const AgentBackups::Item &item : AgentBackups::list(instanceId, nullptr)) {
+                if (item.trigger == AgentBackups::kTriggerRepair) items.append(item);
+            }
+            return items;
+        };
+
+        // (a) 成功：原文件 + 新增文件 + 设置都进备份；事务目录里不再有 backups/。
+        {
+            CommitCase item;
+            check(prepare(QStringLiteral("mw-commit-ok"), &item), "C2-3：提交夹具建好了");
+            CommitRun run;
+            check(runCommit(item, &run), "C2-3：提交跑完", run.problem);
+            check(run.result.ok && run.result.committed && run.result.backupIds.size() == 1,
+                  "★★ C2-3 提交成功并返回一份备份 id", run.result.problem);
+            check(readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "NEW-A" &&
+                      !QFileInfo::exists(item.sourceRoot + QStringLiteral("/config/gone.toml")) &&
+                      readBytes(item.sourceRoot + QStringLiteral("/mods/fix.jar")) == "FIX" &&
+                      readBytes(item.sourceRoot + QStringLiteral("/config/b.toml")) == "OLD-B",
+                  "C2-3 提交把差异重放到原实例");
+            check(run.current.value(QStringLiteral("memory.xmx")).toInt() == 8192,
+                  "C2-3 提交把设置写成新值");
+            const QString legacyBackups = AgentPaths::transactionsDir() + QLatin1Char('/') +
+                                          item.transactionId + QStringLiteral("/backups");
+            check(!QFileInfo::exists(legacyBackups), "★ C2-3 不再往事务目录里写 backups/");
+            const QList<AgentBackups::Item> items = repairItems(item.instanceId);
+            check(items.size() == 1 &&
+                      items.constFirst().backupId == run.result.backupIds.constFirst() &&
+                      items.constFirst().transactionId == item.transactionId &&
+                      items.constFirst().paths.size() == 2 &&
+                      items.constFirst().added == QStringList{QStringLiteral("mods/fix.jar")} &&
+                      items.constFirst().settings.size() == 1 &&
+                      items.constFirst().sessionId == QStringLiteral("mw-c2-3"),
+                  "★★ C2-3 备份清单：两个原文件、一个新增文件、一项设置、来源会话",
+                  QString::number(items.size()));
+            bool readable = false;
+            const BackupFiles::Manifest manifest = items.isEmpty()
+                ? BackupFiles::Manifest()
+                : BackupFiles::readManifest(items.constFirst().path, &readable, nullptr);
+            QString jarSha;
+            for (const BackupFiles::FileRecord &file : manifest.files) {
+                if (file.path == QStringLiteral("mods/a.jar")) jarSha = file.sha1;
+            }
+            check(readable && manifest.trigger == QStringLiteral("repair.commit") &&
+                      manifest.transactionId == item.transactionId && !jarSha.isEmpty() &&
+                      jarSha == sha1Text("OLD-A"),
+                  "★ C2-3 备份里的 a.jar 是修复前的原文（sha1 对得上）");
+        }
+
+        // (b) 备份发布失败：整次不提交，原实例一个字节不动，已应用的设置写回旧值。
+        {
+            CommitCase item;
+            check(prepare(QStringLiteral("mw-commit-nobackup"), &item),
+                  "C2-3：发布失败夹具建好了");
+            const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+            QDir(filesRoot).removeRecursively();
+            QDir().mkpath(QFileInfo(filesRoot).absolutePath());
+            QFile blocker(filesRoot);
+            check(blocker.open(QIODevice::WriteOnly), "C2-3：把备份根占成一个文件");
+            blocker.write("x");
+            blocker.close();
+            CommitRun run;
+            check(runCommit(item, &run), "C2-3：发布失败的提交也跑完了", run.problem);
+            QFile::remove(filesRoot);
+            check(!run.result.ok && run.result.backupIds.isEmpty(),
+                  "★★ C2-3 备份发布失败 ⇒ 不提交、没有 backupId", run.result.problem);
+            check(readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A" &&
+                      readBytes(item.sourceRoot + QStringLiteral("/config/gone.toml")) == "OLD-G" &&
+                      !QFileInfo::exists(item.sourceRoot + QStringLiteral("/mods/fix.jar")),
+                  "★★★ C2-3 发布成功之前不碰原实例");
+            check(run.current.value(QStringLiteral("memory.xmx")).toInt() == 4096 &&
+                      run.applied.size() == 2 && run.applied.constLast().second.toInt() == 4096,
+                  "C2-3 提交失败时已应用的设置写回旧值");
+        }
+
+        // (c) 备份发布后、重放前发现源文件被改：整次回滚，备份删掉，原实例不动。
+        {
+            CommitCase item;
+            check(prepare(QStringLiteral("mw-commit-replay"), &item), "C2-3：重放失败夹具建好了");
+            // gone.toml 是差异里的「删除」，提交前它却不见了 ⇒ 核基线失败。
+            QFile::remove(item.sourceRoot + QStringLiteral("/config/gone.toml"));
+            CommitRun run;
+            check(runCommit(item, &run), "C2-3：重放失败的提交也跑完了", run.problem);
+            check(!run.result.ok && run.result.backupIds.isEmpty(),
+                  "★★ C2-3 重放前失败 ⇒ 不提交、没有 backupId", run.result.problem);
+            check(readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A" &&
+                      !QFileInfo::exists(item.sourceRoot + QStringLiteral("/mods/fix.jar")),
+                  "C2-3 失败时原实例回到提交前");
+            check(repairItems(item.instanceId).isEmpty(),
+                  "★ C2-3 回滚成功的那份备份被删掉（不留在备份页里）");
+            AgentRepairTransactionRecord after;
+            check(AgentRepairTransactionStore().load(item.transactionId, &after, nullptr) &&
+                      after.state == QStringLiteral("rolled_back") && after.backupPath.isEmpty(),
+                  "C2-3 回滚成功后记录里不再指着一份已删的备份", after.state);
+        }
+
+        // (d) 回滚也失败：原文件是只读的，写不进也回不去 ⇒ 备份保留，错误里给 backupId。
+        {
+            CommitCase item;
+            check(prepare(QStringLiteral("mw-commit-stuck"), &item), "C2-3：回滚失败夹具建好了");
+            const QString jar = item.sourceRoot + QStringLiteral("/mods/a.jar");
+            QFile::setPermissions(jar, QFileDevice::ReadOwner | QFileDevice::ReadUser);
+            CommitRun run;
+            check(runCommit(item, &run), "C2-3：回滚失败的提交也跑完了", run.problem);
+            QFile::setPermissions(jar, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            check(!run.result.ok && run.result.backupIds.size() == 1,
+                  "★★ C2-3 回滚失败时保留备份并把 backupId 交回去", run.result.problem);
+            check(run.result.problem.contains(QStringLiteral("从快照恢复")),
+                  "★ C2-3 错误里写明在哪里还原", run.result.problem);
+            const QList<AgentBackups::Item> items = repairItems(item.instanceId);
+            check(items.size() == 1 && items.constFirst().backupId == run.result.backupIds.constFirst(),
+                  "C2-3 保留的那份备份能在备份页列出");
+            AgentRepairTransactionRecord after;
+            check(AgentRepairTransactionStore().load(item.transactionId, &after, nullptr) &&
+                      !after.backupPath.isEmpty() &&
+                      QFileInfo::exists(after.backupPath),
+                  "C2-3 事务记录指向保留的那份备份");
+        }
+
+        // (e) 活动事务闸：智能体正在修复这个实例时，backup.restore 拒绝还原。
+        {
+            const QString gateInstance = QStringLiteral("mw-gate-instance");
+            QDir().mkpath(AppPaths::versionDir(gateInstance));
+            BackupFiles::Manifest manifest;
+            manifest.root = QStringLiteral("files");
+            manifest.label = gateInstance;
+            manifest.sourceInstanceId = gateInstance;
+            manifest.trigger = QStringLiteral("repair.commit");
+            manifest.createdAt = QDateTime::currentDateTime();
+            const QString filesRoot = BackupFiles::backupDir(BackupFiles::Kind::Files);
+            QDir().mkpath(filesRoot);
+            const BackupFiles::WriteResult written = BackupFiles::writeFilesBackup(
+                manifest, {{QStringLiteral("options.txt"), QByteArray("x")}},
+                filesRoot + QStringLiteral("/gate"));
+            check(written.ok, "C2-3：闸夹具的备份写好了", written.problem);
+            AgentRepairTransactionStore store;
+            AgentRepairTransactionRecord active;
+            active.id = AgentRepairTransactionStore::newId();
+            active.instanceId = gateInstance;
+            active.workspaceId = QStringLiteral("ws-gate");
+            active.state = QStringLiteral("ready");
+            check(store.create(active, nullptr), "C2-3：活动事务造好了");
+            AgentLauncherHostImpl host(&window);
+            QString snapshot;
+            QString problem;
+            const bool restored = host.restoreBackup(QStringLiteral("s1"), QStringLiteral("gate"),
+                                                     &snapshot, &problem);
+            check(!restored && problem.contains(QStringLiteral("智能体正在修复此实例")),
+                  "★★ C2-3 有活动修复事务时 backup.restore 拒绝还原", problem);
+            check(!QFileInfo::exists(AppPaths::versionDir(gateInstance) +
+                                     QStringLiteral("/options.txt")),
+                  "C2-3 被拒时一个文件都没落盘");
+            store.updateState(active.id, QStringLiteral("rolled_back"), QString(), nullptr);
+        }
+        // (f) R1：空差异、无设置的提交是成功的空操作，不多出一份备份。
+        {
+            CommitCase item;
+            item.instanceId = QStringLiteral("mw-commit-empty");
+            item.sourceRoot = AppPaths::versionDir(item.instanceId);
+            QDir().mkpath(item.sourceRoot + QStringLiteral("/mods"));
+            check(writeBytes(item.sourceRoot + QStringLiteral("/mods/a.jar"), "OLD-A"),
+                  "R1：空差异夹具的原文件写好了");
+            AgentWorkspaceStore workspaces;
+            AgentWorkspaceRecord workspace;
+            workspace.id = AgentWorkspaceStore::newId();
+            workspace.sourceInstanceId = item.instanceId;
+            workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+            workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+            workspace.status = QStringLiteral("ready");
+            item.workspaceVersion =
+                workspace.rootPath + QStringLiteral("/versions/") + workspace.versionId;
+            // 工作区和原实例一模一样：差异为空。
+            check(writeBytes(item.workspaceVersion + QStringLiteral("/mods/a.jar"), "OLD-A"),
+                  "R1：空差异夹具的工作区和原文件一样");
+            AgentRepairTransactionRecord record;
+            record.id = AgentRepairTransactionStore::newId();
+            record.instanceId = item.instanceId;
+            record.workspaceId = workspace.id;
+            record.state = QStringLiteral("ready");
+            record.scopes = QStringList{QStringLiteral("mods")};
+            record.baseline =
+                AgentRepairTransactionStore::captureBaseline(item.sourceRoot, record.scopes, nullptr);
+            AgentRepairTransactionStore store;
+            check(workspaces.create(workspace, nullptr) && store.create(record, nullptr) &&
+                      store.setVerification(record.id,
+                                            QJsonObject{{QStringLiteral("ok"), true}}, nullptr),
+                  "R1：空差异夹具的事务建好了");
+            item.transactionId = record.id;
+            CommitRun run;
+            check(runCommit(item, &run), "R1：空差异的提交跑完了", run.problem);
+            check(run.result.ok && run.result.committed && run.result.backupIds.isEmpty(),
+                  "★★ R1 空差异、无设置的提交按成功返回，没有 backupId", run.result.problem);
+            check(repairItems(item.instanceId).isEmpty(),
+                  "★ R1 空差异的提交不多出一份备份");
+            check(readBytes(item.sourceRoot + QStringLiteral("/mods/a.jar")) == "OLD-A",
+                  "R1 空差异的提交不改原实例");
+        }
+
+        // (g) R2：450 个小文件全部进计划与备份；超过 512 MB 在计划阶段就报错、不弹确认。
+        {
+            const QString manyInstance = QStringLiteral("mw-backup-many");
+            const QString configDir = AppPaths::versionDir(manyInstance) + QStringLiteral("/config");
+            QDir().mkpath(configDir);
+            for (int i = 0; i < 450; ++i) {
+                QFile file(configDir + QStringLiteral("/f%1.toml").arg(i));
+                if (file.open(QIODevice::WriteOnly)) file.write("x");
+            }
+            AgentLauncherHostImpl host(&window);
+            AgentHostBackupPlan plan;
+            QString problem;
+            check(host.planBackup(manyInstance, QStringList{QStringLiteral("config")}, &plan,
+                                  &problem) &&
+                      plan.relativePaths.size() == 450,
+                  "★★ R2 450 个小文件全部进计划（不再截到 400 个）", problem);
+            QString backupId;
+            check(host.createBackup(QStringLiteral("r2"), manyInstance, plan, &backupId, &problem),
+                  "R2 450 个文件的备份建好了", problem);
+            bool readable = false;
+            const BackupFiles::Manifest manifest = BackupFiles::readManifest(
+                BackupFiles::backupDir(BackupFiles::Kind::Files) + QLatin1Char('/') + backupId,
+                &readable, nullptr);
+            check(readable && manifest.files.size() == 450,
+                  "★★ R2 450 个文件都进了备份", QString::number(manifest.files.size()));
+        }
+
+        // (h) R2 超限：计划阶段就报错，工具层不弹确认卡，也没有备份目录。
+        {
+            const QString hugeInstance = QStringLiteral("mw-backup-huge");
+            const QString hugeDir = AppPaths::versionDir(hugeInstance) + QStringLiteral("/config");
+            QDir().mkpath(hugeDir);
+            const QString hugePath = hugeDir + QStringLiteral("/huge.jar");
+            QFile huge(hugePath);
+            check(huge.open(QIODevice::ReadWrite), "R2：513 MB 的假 jar 造好了");
+            huge.resize(513LL * 1024 * 1024);
+            huge.close();
+            AgentLauncherHostImpl host(&window);
+            AgentHostBackupPlan hugePlan;
+            QString hugeProblem;
+            check(!host.planBackup(hugeInstance, QStringList{QStringLiteral("config")}, &hugePlan,
+                                   &hugeProblem) &&
+                      hugeProblem.contains(QStringLiteral("超过 512 MB")),
+                  "★★ R2 超过 512 MB 在计划阶段就报错", hugeProblem);
+            AgentToolContext backupContext;
+            backupContext.sessionId = QStringLiteral("r2");
+            backupContext.instanceId = hugeInstance;
+            AgentLauncherTools tools(&host, [&backupContext](QString *) { return backupContext; });
+            Agent::ToolCall backupCall;
+            backupCall.id = QStringLiteral("call-r2");
+            backupCall.name = QStringLiteral("backup.create");
+            backupCall.arguments =
+                QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("config")}},
+                            {QStringLiteral("reason"), QStringLiteral("r2")}};
+            const AgentToolResult backupResult = tools.invoke(backupCall);
+            check(backupResult.status == AgentToolResult::Status::Error &&
+                      !backupResult.approval.contains(QStringLiteral("approvalId")) &&
+                      backupResult.summary.contains(QStringLiteral("超过 512 MB")),
+                  "★★ R2 超过 512 MB 不出确认卡，直接报错", backupResult.summary);
+            check(BackupFiles::listFilesBackups(hugeInstance).isEmpty(),
+                  "R2 超限时没有备份目录");
+            QFile::remove(hugePath);
+        }
+
+        AppPaths::setMinecraftDir(originalGameRoot);
     }
 
     controller->shutdown();
