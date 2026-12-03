@@ -205,23 +205,30 @@ void AgentController::resumeIncident() {
 }
 
 void AgentController::onCrashDetectedInSession(const QString &crashKey, bool isNew) {
-    if (isNew) { m_pendingNewCrashKey = crashKey; return; }
+    if (isNew) {
+        m_pendingNewCrashKey = crashKey;
+        return;
+    }
     if (m_session.meta.skill == QStringLiteral("crash-rescue")) return;
     const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
     if (crash.id.isEmpty() || !crash.promptAvailable()) return;
-    m_workflow.adoptSkill(crash);  // 不另开处置，保留计划与证据，只换提示词
+    // 不另开处置：工作流与证据保留，只换提示词那一段。
+    m_workflow.adoptSkill(crash);
     m_session.meta.skill = crash.id;
     applySkillToLoop();
     scheduleSave();
     refreshSkillUi();
-    if (m_page != nullptr) m_page->showNotice(AgentExecutionController::crashNoticeText(false));
+    if (m_page != nullptr) {
+        m_page->showNotice(AgentExecutionController::crashNoticeText(false));
+    }
 }
 
 void AgentController::applyPendingNewCrash() {
     if (m_pendingNewCrashKey.isEmpty()) return;
     const QString nextKey = std::exchange(m_pendingNewCrashKey, QString());
     if (m_loop == nullptr || m_loop->state() != AgentLoop::State::Completed) return;
-    if (!incidentTransaction().first.isEmpty()) return;  // 有活动事务时不自动开始新处置、不出通知
+    // 本处置仍有活动事务（工作区没提交也没回滚）时不自动开始新处置、不出通知。
+    if (!incidentTransaction().first.isEmpty()) return;
     const AgentSkill crash = AgentSkillRegistry::find(QStringLiteral("crash-rescue"));
     if (!crash.id.isEmpty() && crash.promptAvailable()) {
         m_workflow.setSkill(crash);
@@ -231,7 +238,9 @@ void AgentController::applyPendingNewCrash() {
     applySkillToLoop();
     flushSave(false);
     refreshSkillUi();
-    if (m_page != nullptr) m_page->showNotice(AgentExecutionController::crashNoticeText(true));
+    if (m_page != nullptr) {
+        m_page->showNotice(AgentExecutionController::crashNoticeText(true));
+    }
 }
 
 void AgentController::applyNewIncidentFromTool() {
@@ -244,8 +253,10 @@ void AgentController::applyNewIncidentFromTool() {
     applySkillToLoop();
     flushSave(false);
     refreshSkillUi();
-    if (m_page != nullptr)
-        m_page->showNotice(QCoreApplication::translate("AgentController", "已按新问题处理；之前的对话保留。"));
+    if (m_page != nullptr) {
+        m_page->showNotice(QCoreApplication::translate(
+            "AgentController", "已按新问题处理；之前的对话保留。"));
+    }
 }
 
 void AgentController::refreshAutoSafeUi() {
