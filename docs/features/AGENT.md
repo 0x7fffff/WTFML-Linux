@@ -417,7 +417,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 - 范围：`mods`、`config`、`defaultconfigs`、`options`、`settings`；不提交世界/存档。
 - 事务内写工具（`fs.write`、`mods.setEnabled`、`settings.set`）带 `workspaceId` 只改工作区；不带 `workspaceId` 的直接写和 `backup.restore` 在事务活动期间拒绝。
-- `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致就拒绝提交，记录里缺 `old` 或 `new` 的条目按失败处理并回滚已应用的设置。
+- `settings.set` 在事务内只记旧值/新值，`repair.finish(commit)` 时才通过启动器设置写回；旧值不一致、记录缺 `old` 或 `new`、写入失败都拒绝提交，并把这次已经应用的设置写回旧值。
 - 提交前逐个核对源文件 SHA-256 等于基线；源文件被外部修改就拒绝并列出文件。提交失败按已应用文件备份回滚，回滚失败保留现场。
 - `workflow.finish` 检测到未收尾事务时拒绝报完成；`repair.verify` 可作为计划的验证步，`repair.finish` 可在失败后回滚。
 - 病例库（默认关闭，设置页「记住修复病例」）：`repair.verify` 把「症状键、范围/设置/改动类别标签、验证结果」写进 `agent/repair-cases/`，`repair.finish` 只把结果改成 `committed` / `rolled_back`。同签名同动作合并成一条（尝试 +1、成功 +1 看验证），本地按拉普拉斯平滑成功率 + 最近使用排序；相对路径明细只存本地，发给模型的 `priorCases` 只有动作类别与结果。

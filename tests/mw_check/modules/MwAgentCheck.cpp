@@ -27,6 +27,7 @@
 #include "auth/AccountStore.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
+#include "controllers/AgentRepairRunner.hpp"
 #include "controllers/CrashReportController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "agent/AgentBackupIndex.hpp"
@@ -1618,6 +1619,97 @@ int MwAgentChecks(QApplication &app) {
 
         controller->chooseSkillForTest(QStringLiteral("general"));
         QCoreApplication::processEvents();
+    }
+
+    // 修复事务提交（#208）：设置条目缺 `old`/`new`、旧值被外部改过、写入失败，三种都得当场
+    // 失败并把前面已应用的设置写回旧值。以前只在 EXCLUDE_FROM_ALL 的评测程序里验，CI 跑不到；
+    // mw_check 已经直接编 AgentRepairRunner.cpp，数据目录也是沙箱。
+    {
+        const auto commitScenario = [](const QJsonObject &settings, const QJsonObject &current,
+                                       QList<QPair<QString, QJsonValue>> *applied,
+                                       QString *problem) {
+            AgentRepairTransactionStore store;
+            AgentRepairTransactionRecord record;
+            record.id = AgentRepairTransactionStore::newId();
+            record.instanceId = QStringLiteral("mw-check-instance");
+            record.workspaceId = QStringLiteral("mw-check-workspace");
+            record.state = QStringLiteral("ready");
+            record.settings = settings;
+            QString storeProblem;
+            if (!store.create(record, &storeProblem) ||
+                !store.setVerification(record.id, QJsonObject{{QStringLiteral("ok"), true}},
+                                       &storeProblem)) {
+                if (problem != nullptr) *problem = storeProblem;
+                return QStringLiteral("store-failed");
+            }
+            AgentRepairRunner runner(
+                nullptr,
+                [applied](const QString &key, const QJsonValue &value, QString *) {
+                    if (applied != nullptr) applied->append({key, value});
+                    return true;
+                },
+                [current](const QString &key) { return current.value(key); });
+            QString commitProblem;
+            if (runner.finish(record.id, true, {}, &commitProblem)) return QStringLiteral("committed");
+            if (problem != nullptr) *problem = commitProblem;
+            AgentRepairTransactionRecord after;
+            return store.load(record.id, &after, nullptr) ? after.state
+                                                          : QStringLiteral("load-failed");
+        };
+
+        // (a) 只有一条缺 `old`：拒绝提交，一个都没应用。
+        {
+            QList<QPair<QString, QJsonValue>> applied;
+            QString commitProblem;
+            const QString state = commitScenario(
+                QJsonObject{{QStringLiteral("memory.auto"),
+                             QJsonObject{{QStringLiteral("new"), true}}}},
+                QJsonObject{}, &applied, &commitProblem);
+            check(state == QStringLiteral("failed") &&
+                      commitProblem.contains(QStringLiteral("事务记录不完整")) && applied.isEmpty(),
+                  "修复事务提交：设置缺 old 时拒绝提交、一条都没应用", commitProblem);
+        }
+
+        // (b) 第一条完整、第二条缺 `old`：第一条先应用，随后被写回旧值。
+        {
+            QList<QPair<QString, QJsonValue>> applied;
+            QString commitProblem;
+            const QString state = commitScenario(
+                QJsonObject{{QStringLiteral("memory.auto"),
+                             QJsonObject{{QStringLiteral("old"), false},
+                                         {QStringLiteral("new"), true}}},
+                            {QStringLiteral("memory.xmx"),
+                             QJsonObject{{QStringLiteral("new"), 8192}}}},
+                QJsonObject{{QStringLiteral("memory.auto"), false},
+                            {QStringLiteral("memory.xmx"), 4096}},
+                &applied, &commitProblem);
+            check(state == QStringLiteral("failed") &&
+                      commitProblem.contains(QStringLiteral("事务记录不完整")) &&
+                      applied.size() == 2 && applied.at(0).second.toBool() &&
+                      !applied.at(1).second.toBool(),
+                  "修复事务提交：记录缺 old 时，前面已应用的新设置写回旧值", commitProblem);
+        }
+
+        // (c) 两条都完整，但第二条的当前值已被外部改过：第一条也要回滚。
+        {
+            QList<QPair<QString, QJsonValue>> applied;
+            QString commitProblem;
+            const QString state = commitScenario(
+                QJsonObject{{QStringLiteral("memory.auto"),
+                             QJsonObject{{QStringLiteral("old"), false},
+                                         {QStringLiteral("new"), true}}},
+                            {QStringLiteral("memory.xmx"),
+                             QJsonObject{{QStringLiteral("old"), 4096},
+                                         {QStringLiteral("new"), 8192}}}},
+                QJsonObject{{QStringLiteral("memory.auto"), false},
+                            {QStringLiteral("memory.xmx"), 9999}},
+                &applied, &commitProblem);
+            check(state == QStringLiteral("failed") &&
+                      commitProblem.contains(QStringLiteral("已被外部修改")) &&
+                      applied.size() == 2 && applied.at(0).second.toBool() &&
+                      !applied.at(1).second.toBool(),
+                  "修复事务提交：旧值被外部改过时，前面已应用的设置也写回旧值", commitProblem);
+        }
     }
 
     controller->shutdown();

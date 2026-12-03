@@ -332,52 +332,42 @@ bool AgentRepairRunner::finish(const QString &transactionId, bool commit,
 
     m_transactions.updateState(record.id, QStringLiteral("committing"), QString(), nullptr);
     QList<QPair<QString, QJsonValue>> appliedSettings;
+    // 提交路径的失败出口只有一个形状：把已经应用的设置写回旧值、事务置 failed、返回 false。
+    // 以前「已被外部修改」那支漏了回滚，前面几条设置就留在盘上了；`*problem` 在调用方
+    // 传 nullptr 时还会空指针。收进这里，一处管住。
+    const auto failCommit = [&](const QString &reason) {
+        for (const auto &applied : appliedSettings) {
+            m_applySetting(applied.first, applied.second, nullptr);
+        }
+        if (problem != nullptr) *problem = reason;
+        m_transactions.updateState(record.id, QStringLiteral("failed"), reason, nullptr);
+        m_active = false;
+        return false;
+    };
     for (auto it = record.settings.begin(); it != record.settings.end(); ++it) {
         const QJsonObject entry = it.value().toObject();
         if (!entry.contains(QStringLiteral("old")) || !entry.contains(QStringLiteral("new"))) {
             // 记录不完整的设置没法回放：以前直接跳过、事务照样报提交成功，设置却没落盘。
-            const QString incomplete =
-                QStringLiteral("设置 %1 的事务记录不完整，无法提交。").arg(it.key());  // i18n-ignore
-            for (const auto &applied : appliedSettings) {
-                m_applySetting(applied.first, applied.second, nullptr);
-            }
-            if (problem != nullptr) *problem = incomplete;
-            m_transactions.updateState(record.id, QStringLiteral("failed"), incomplete, nullptr);
-            m_active = false;
-            return false;
+            return failCommit(
+                QStringLiteral("设置 %1 的事务记录不完整，无法提交。").arg(it.key()));  // i18n-ignore
         }
         const QJsonValue oldValue = entry.value(QStringLiteral("old"));
         const QJsonValue newValue = entry.value(QStringLiteral("new"));
         if (m_readSetting && m_readSetting(it.key()) != oldValue) {
-            if (problem != nullptr) *problem = QStringLiteral("设置 %1 已被外部修改。").arg(it.key());  // i18n-ignore
-            m_transactions.updateState(record.id, QStringLiteral("failed"), *problem, nullptr);
-            m_active = false;
-            return false;
+            return failCommit(
+                QStringLiteral("设置 %1 已被外部修改。").arg(it.key()));  // i18n-ignore
         }
         QString applyProblem;
         if (!m_applySetting || !m_applySetting(it.key(), newValue, &applyProblem)) {
-            for (const auto &applied : appliedSettings) {
-                m_applySetting(applied.first, applied.second, nullptr);
-            }
-            if (problem != nullptr) {
-                *problem = applyProblem.isEmpty() ? QStringLiteral("设置提交失败。") : applyProblem;  // i18n-ignore
-            }
-            m_transactions.updateState(record.id, QStringLiteral("failed"), *problem, nullptr);
-            m_active = false;
-            return false;
+            return failCommit(applyProblem.isEmpty() ? QStringLiteral("设置提交失败。")  // i18n-ignore
+                                                     : applyProblem);
         }
         appliedSettings.append({it.key(), oldValue});
     }
 
     AgentWorkspaceRecord workspace;
     if (!m_workspaces.load(record.workspaceId, &workspace, &txProblem)) {
-        for (const auto &applied : appliedSettings) {
-            m_applySetting(applied.first, applied.second, nullptr);
-        }
-        if (problem != nullptr) *problem = txProblem;
-        m_transactions.updateState(record.id, QStringLiteral("failed"), txProblem, nullptr);
-        m_active = false;
-        return false;
+        return failCommit(txProblem);
     }
     const QString sourceRoot = AppPaths::versionDir(record.instanceId);
     const QString workspaceVersion = workspace.rootPath + QStringLiteral("/versions/") +
