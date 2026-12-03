@@ -2671,8 +2671,12 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 }
                 if (QClipboard *clipboard = QApplication::clipboard()) {
                     clipboard->setText(address);
-                    Popups::showTooltip(tr("已复制服务器地址"), QCursor::pos());
-                    QTimer::singleShot(1500, m_owner, [] { Popups::hideTooltip(); });
+                    const QString text = tr("已复制服务器地址");
+                    Popups::showTooltip(text, QCursor::pos());
+                    // 只关自己这一句：这 1.5 秒里别处弹出的提示不动。
+                    QTimer::singleShot(1500, m_owner, [text] {
+                        if (Popups::tooltipText() == text) Popups::hideTooltip();
+                    });
                     m_owner->appendLog(tr("已复制服务器地址：%1").arg(address));
                 }
             });

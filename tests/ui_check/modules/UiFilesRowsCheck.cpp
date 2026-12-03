@@ -194,7 +194,8 @@ int UiFilesRowsCheck(QApplication &app) {
         const auto systemTipShown = [] {
             if (QToolTip::isVisible()) return true;
             for (QWidget *top : QApplication::topLevelWidgets()) {
-                if (top->isVisible() && QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel")) {
+                const bool isTip = QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel");
+                if (top->isVisible() && isTip) {
                     return true;
                 }
             }
@@ -209,7 +210,8 @@ int UiFilesRowsCheck(QApplication &app) {
             const QPoint pos(x, firstRow.center().y());
             QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
             // 直接叫代理：全局驱动见到条目有提示会先接走事件，不会走到这里。
-            list->itemDelegate()->helpEvent(&help, list, QStyleOptionViewItem(), list->indexFromItem(list->item(0)));
+            list->itemDelegate()->helpEvent(&help, list, QStyleOptionViewItem(),
+                                            list->indexFromItem(list->item(0)));
             anyPopup |= Popups::tooltipVisible();
             anySystem |= systemTipShown();
         }
