@@ -3,6 +3,9 @@
 #include "Support.hpp"
 #include "UiInstanceFilesTestHelpers.hpp"
 
+#include "Popups.hpp"
+
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QScrollBar>
@@ -183,6 +186,25 @@ int UiFilesRowsCheck(QApplication &app) {
         app.processEvents();
         expect(!list->property("wtfmlKeyboardFocus").toBool() && rowImage() == mouseMode,
                "a mouse press hides it again (back to the mouse-mode pixels)");
+    }
+
+    // ---- 守卫：行提示走自绘磨砂提示，屏幕上不出系统 QTipLabel（R6）----
+    {
+        Popups::hideTooltip();
+        const QRect firstRow = list->visualItemRect(list->item(0));
+        const QPoint pos(firstRow.left() + 56, firstRow.center().y());
+        QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
+        QApplication::sendEvent(viewport, &help);
+        app.processEvents();
+        bool systemTip = false;
+        for (QWidget *top : QApplication::topLevelWidgets()) {
+            if (top->isVisible() && QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel")) {
+                systemTip = true;
+            }
+        }
+        expect(Popups::tooltipVisible() && !systemTip, "row tooltip uses Popups (no system QTipLabel on screen)",
+               QStringLiteral("popups=%1 system=%2").arg(Popups::tooltipVisible()).arg(systemTip));
+        Popups::hideTooltip();
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

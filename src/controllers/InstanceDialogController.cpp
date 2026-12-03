@@ -17,6 +17,7 @@
 #include "InstanceFilesPage.hpp"
 #include "MainWindowUI.hpp"
 #include "OverlayHost.hpp"
+#include "Popups.hpp"
 #include "WorldSettingsPage.hpp"
 #include "VersionIcons.hpp"
 #include "Theme.hpp"
@@ -40,7 +41,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
-#include <QToolTip>
 #include <QSet>
 #include <atomic>
 #include <functional>
@@ -2671,7 +2671,8 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
                 }
                 if (QClipboard *clipboard = QApplication::clipboard()) {
                     clipboard->setText(address);
-                    QToolTip::showText(QCursor::pos(), tr("已复制服务器地址"), nullptr, QRect(), 1500);
+                    Popups::showTooltip(tr("已复制服务器地址"), QCursor::pos());
+                    QTimer::singleShot(1500, m_owner, [] { Popups::hideTooltip(); });
                     m_owner->appendLog(tr("已复制服务器地址：%1").arg(address));
                 }
             });

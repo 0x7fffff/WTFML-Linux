@@ -1,5 +1,5 @@
 #pragma once
-// 智能体页真窗口样张（--agent-shots，#280 C1-2）：无会话空状态、急救进行中且 Auto-safe 已开（带悬停提示）、
+// 智能体页真窗口样张（--agent-shots，#280 C1-2）：无会话空状态、急救进行中且 Auto-safe 已开、
 // 崩溃转发后的「是否开启 Auto-safe」确认框、计划审批卡（带「执行时单独确认」）、
 // 「从快照恢复…」里智能体修复前备份一行与点开后的还原确认框。
 // 会话、计划与备份都是写进隔离目录的演示数据，模型是不收尾的假客户端，不发请求。开发工具，不进启动器。
@@ -15,11 +15,9 @@
 #include "controllers/BackupController.hpp"
 
 #include <QJsonArray>
-#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QTimer>
-#include <QToolTip>
 
 namespace AgentShots {
 
@@ -27,7 +25,6 @@ struct Shot {
     QString file;
     QString theme;
     std::function<QWidget *(MainWindow &)> setup;
-    bool tooltip = false;  // 悬停提示是独立窗口，grab() 不含它：true 时把可见的提示合成进图
 };
 
 inline void prepareController(MainWindow &w, bool streaming) {
@@ -61,7 +58,7 @@ inline QWidget *emptyState(MainWindow &w) {
     return &w;
 }
 
-/// 急救进行中：走真控制器（askAboutCrash 另起急救会话），再点开 Auto-safe、把悬停提示摆出来。
+/// 急救进行中：走真控制器（askAboutCrash 另起急救会话），再点开 Auto-safe。
 inline QWidget *rescueRunning(MainWindow &w) {
     w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
     w.ui()->overlay()->evict();
@@ -74,10 +71,6 @@ inline QWidget *rescueRunning(MainWindow &w) {
     auto *page = w.findChild<AgentPage *>();
     auto *button = page != nullptr ? page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) : nullptr;
     if (button != nullptr && !button->isChecked()) button->click();
-    QTimer::singleShot(500, &w, [button] {
-        if (button != nullptr) QToolTip::showText(button->mapToGlobal(QPoint(button->width() / 2, button->height())),
-                                                  button->toolTip(), button);
-    });
     return &w;
 }
 
@@ -240,22 +233,8 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         QTimer::singleShot(300, &window, [&window]() { window.resize(1280, 800); });
         QTimer::singleShot(1400, &window, [&window, root, shot, target]() {
             QImage image = target ? target->grab().toImage() : QImage();
-            if (shot.tooltip && !image.isNull()) {
-                QPainter painter(&image);
-                // 提示的真实位置会被夹进本机屏幕；样张里摆在按钮正上方、夹进窗口内，等同宽屏上的悬停。
-                const auto *button = target->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
-                for (QWidget *top : QApplication::topLevelWidgets()) {
-                    if (!top->isVisible() || QLatin1String(top->metaObject()->className()) != QLatin1String("QTipLabel")) continue;
-                    const QPixmap tip = top->grab();
-                    const QPoint above = button != nullptr ? button->mapTo(target, QPoint(button->width() / 2, -6))
-                                                           : QPoint(0, 0);
-                    painter.drawPixmap(qBound(8, above.x() - tip.width() / 2, image.width() - tip.width() - 8),
-                                       above.y() - tip.height(), tip);
-                }
-            }
             const bool saved = !image.isNull() && image.save(root + QLatin1Char('/') + shot.file);
             report.append(QJsonObject{{"file", shot.file}, {"saved", saved}});
-            QToolTip::hideText();
             window.ui()->overlay()->evict();
             QTimer::singleShot(300, &window, [&window]() {
                 window.ui()->overlay()->evict();

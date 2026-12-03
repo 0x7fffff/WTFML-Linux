@@ -308,10 +308,6 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
     m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
     m_autoSafeButton->setCheckable(true);
     m_autoSafeButton->setCursor(Qt::PointingHandCursor);
-    m_autoSafeButton->setToolTip(QCoreApplication::translate(
-        "AgentPage",
-        "开启后，隔离副本内的修改与测试启动不再逐步确认；Java 路径、JVM 参数与恢复备份等仍逐次确认，"
-        "修复应用前会自动备份原文件。"));
     m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
     Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
     connect(m_autoSafeButton, &QPushButton::toggled, this,

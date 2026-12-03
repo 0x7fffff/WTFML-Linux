@@ -1025,6 +1025,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Auto-safe is on: changes and test launches inside the isolated copy no longer need step-by-step confirmation, for the rest of this chat.</translation>
         </message>
         <message>
+            <source>已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>崩溃急救 · %1</source>
             <translation>Crash rescue · %1</translation>
         </message>
@@ -1095,6 +1099,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>配置已删除。</source>
             <translation>Profile deleted.</translation>
+        </message>
+        <message>
+            <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按崩溃急救流程处理。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -3540,10 +3552,6 @@ Location: %4
             <translation>Ctrl+End jumps to latest message</translation>
         </message>
         <message>
-            <source>开启后，隔离副本内的修改与测试启动不再逐步确认；Java 路径、JVM 参数与恢复备份等仍逐次确认，修复应用前会自动备份原文件。</source>
-            <translation>With Auto-safe on, changes and test launches inside the isolated copy no longer need step-by-step confirmation. Java path, JVM arguments, backup restores, and similar actions are still confirmed each time, and original files are backed up automatically before a repair is applied.</translation>
-        </message>
-        <message>
             <source>思考强度</source>
             <translation>Thinking effort</translation>
         </message>
@@ -3602,10 +3610,6 @@ Location: %4
         <message>
             <source>取消固定</source>
             <translation>Unpin</translation>
-        </message>
-        <message>
-            <source>点一下换下一档（发给支持推理的模型）</source>
-            <translation>Click to cycle (sent only to models that support reasoning)</translation>
         </message>
         <message>
             <source>开始对话</source>
@@ -5347,6 +5351,10 @@ Start a new chat for each separate problem.</translation>
             <translation>Submit completion report</translation>
         </message>
         <message>
+            <source>开始新的处置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>工作流未接入。</source>
             <translation>Workflow not connected.</translation>
         </message>
@@ -5365,6 +5373,14 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>已提交受阻报告（等待用户处理）。</source>
             <translation>Blocked report submitted (waiting for the user).</translation>
+        </message>
+        <message>
+            <source>新问题摘要不能为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始新的处置：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -19659,6 +19675,10 @@ You can undo the last update in "Update center".</translation>
             <translation>Exit</translation>
         </message>
         <message>
+            <source>「%1」已安装（%2），未重复安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>缺少安装结果回调。</source>
             <translation>The install result callback is missing.</translation>
         </message>
@@ -19681,6 +19701,18 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>资源安装组件未就绪。</source>
             <translation>The resource installer isn't ready.</translation>
+        </message>
+        <message>
+            <source>实例正在安装或被其他操作占用，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装计划里没有版本。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
@@ -19717,6 +19749,10 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>目标实例已移除，未开始下载。</source>
             <translation>The target instance was removed, so the download didn't start.</translation>
+        </message>
+        <message>
+            <source>此实例已开始修复，安装未进行。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法校验已下载的文件，已撤销本次安装。</source>
@@ -29154,6 +29190,14 @@ Restore canceled; existing files were kept.</translation>
         <message>
             <source>%1（%2 个文件）</source>
             <translation>%1 (%2 files)</translation>
+        </message>
+        <message>
+            <source>%1 等 %2 个文件</source>
+            <translation type="unfinished">%1, %2 files total</translation>
+        </message>
+        <message>
+            <source>以下文件在安装或修复后被改动过，已保留：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>读取不到要备份的文件：%1</source>

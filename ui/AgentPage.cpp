@@ -194,8 +194,6 @@ void AgentPage::setReasoningLevels(const QList<QPair<QString, QString>> &levels,
     if (available) {
         m_reasoningChip->setText(QCoreApplication::translate("AgentPage", "思考：%1")
                                      .arg(levels.at(m_reasoningIndex).second));
-        m_reasoningChip->setToolTip(QCoreApplication::translate(
-            "AgentPage", "点一下换下一档（发给支持推理的模型）"));
     }
     refreshChipBar();
 }

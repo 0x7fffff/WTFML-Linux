@@ -1000,6 +1000,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>崩溃急救 · %1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1069,6 +1073,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>配置已删除。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按崩溃急救流程处理。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -3509,10 +3521,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>开启后，隔离副本内的修改与测试启动不再逐步确认；Java 路径、JVM 参数与恢复备份等仍逐次确认，修复应用前会自动备份原文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>思考强度</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3570,10 +3578,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>取消固定</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>点一下换下一档（发给支持推理的模型）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5313,6 +5317,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>开始新的处置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>工作流未接入。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5330,6 +5338,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>已提交受阻报告（等待用户处理）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>新问题摘要不能为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始新的处置：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -19202,6 +19218,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>「%1」已安装（%2），未重复安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>缺少安装结果回调。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -19223,6 +19243,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>资源安装组件未就绪。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例正在安装或被其他操作占用，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装计划里没有版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -19259,6 +19291,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>目标实例已移除，未开始下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此实例已开始修复，安装未进行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -28602,6 +28638,14 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>%1（%2 个文件）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 等 %2 个文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下文件在安装或修复后被改动过，已保留：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

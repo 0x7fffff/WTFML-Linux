@@ -54,7 +54,8 @@ void markConfirmEachTime(QPlainTextEdit *edit, const QJsonArray &flags) {
     QTextCharFormat note;
     note.setForeground(edit->palette().color(QPalette::PlaceholderText));
     const QString text = QCoreApplication::translate("AgentApprovalCard", " · 执行时单独确认");
-    for (QTextBlock block = edit->document()->lastBlock(); block.isValid(); block = block.previous()) {
+    for (QTextBlock block = edit->document()->lastBlock(); block.isValid();
+         block = block.previous()) {
         const QRegularExpressionMatch match = stepLine.match(block.text());
         if (!match.hasMatch()) continue;
         const int index = match.captured(1).toInt() - 1;
