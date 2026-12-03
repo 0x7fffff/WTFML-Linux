@@ -25,6 +25,7 @@
 
 #include "Animations.hpp"
 #include "InstanceFilesPageInternals.hpp"
+#include "Popups.hpp"
 #include "MainWindowUI.hpp"
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
@@ -47,7 +48,6 @@
 #include <QMouseEvent>
 #include <QStyleOptionToolButton>
 #include <QStyledItemDelegate>
-#include <QToolTip>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QToolButton>
@@ -164,9 +164,9 @@ public:
             text = item->toolTip();
         }
         if (text.isEmpty()) {
-            QToolTip::hideText();
+            Popups::hideTooltip();
         } else {
-            QToolTip::showText(event->globalPos(), text, view->viewport());
+            Popups::showTooltip(text, event->globalPos(), view->viewport());
         }
         return true;
     }

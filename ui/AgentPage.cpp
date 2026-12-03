@@ -148,46 +148,18 @@ void AgentPage::openMoreMenu() {
     static_cast<PopMenu *>(m_moreMenu)->popBelow(m_moreButton);
 }
 
-void AgentPage::setSkills(const QList<AgentView::SkillOption> &skills,
-                          const QString &currentId) {
-    if (m_skillLayout == nullptr) return;
-    while (QLayoutItem *item = m_skillLayout->takeAt(0)) {
-        // 先摘父级再 deleteLater：旧按钮立刻不在 findChild() 的范围里，重建后不会
-        // 查出上一轮的控件（测试和读屏都会拿到错的那个）。
-        if (QWidget *widget = item->widget()) {
-            if (widget == m_autoSafeButton) continue;  // 常驻开关，不跟着模式按钮重建
-            if (widget == m_reasoningChip) continue;    // 同上：思考强度不随模式变
-            widget->hide();
-            widget->setParent(nullptr);
-            widget->deleteLater();
-        }
-        delete item;
-    }
-    for (const AgentView::SkillOption &skill : skills) {
-        auto *button = new QPushButton(skill.name, m_skillBar);
-        button->setObjectName(QStringLiteral("agentSkill_") + skill.id);
-        button->setCheckable(true);
-        button->setChecked(skill.id == currentId);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setToolTip(skill.description);
-        button->setAccessibleName(skill.name);
-        Theme::markButton(button, skill.id == currentId ? Theme::ButtonKind::Primary
-                                                       : Theme::ButtonKind::Ghost);
-        const QString id = skill.id;
-        connect(button, &QPushButton::clicked, this, [this, id] { emit skillChosen(id); });
-        m_skillLayout->addWidget(button);
-    }
-    m_skillLayout->addStretch(1);
-    if (m_autoSafeButton != nullptr) m_skillLayout->addWidget(m_autoSafeButton);
-    if (m_reasoningChip != nullptr && m_reasoningChip->isVisibleTo(this)) {
-        m_skillLayout->addWidget(m_reasoningChip);
-    }
+void AgentPage::refreshChipBar() {
+    if (m_chipBar == nullptr) return;
+    // 两颗胶囊都不显示时整行收起，不留空白。
+    m_chipBar->setVisible(m_autoSafeButton->isVisibleTo(m_chipBar) ||
+                          m_reasoningChip->isVisibleTo(m_chipBar));
 }
 
 void AgentPage::setAutoSafeVisible(bool visible) {
     if (m_autoSafeButton == nullptr) return;
     m_autoSafeButton->setVisible(visible);
     if (!visible) setAutoSafeEnabled(false);
+    refreshChipBar();
 }
 
 void AgentPage::setAutoSafeEnabled(bool enabled) {
@@ -222,13 +194,8 @@ void AgentPage::setReasoningLevels(const QList<QPair<QString, QString>> &levels,
     if (available) {
         m_reasoningChip->setText(QCoreApplication::translate("AgentPage", "思考：%1")
                                      .arg(levels.at(m_reasoningIndex).second));
-        m_reasoningChip->setToolTip(QCoreApplication::translate(
-            "AgentPage", "点一下换下一档（发给支持推理的模型）"));
-        // 和 Auto-safe 一样挂在那条模式胶囊行上（重建模式按钮时不会被删，见 setSkills）。
-        if (m_skillLayout != nullptr && m_reasoningChip->parentWidget() == m_skillBar) {
-            m_skillLayout->addWidget(m_reasoningChip);
-        }
     }
+    refreshChipBar();
 }
 
 QString AgentPage::reasoningLevel() const {
@@ -272,7 +239,7 @@ void AgentPage::updateEmptyState() {
     m_emptyText->setText(
         m_configured
             ? QCoreApplication::translate("AgentPage",
-                                          "可查看关联实例的文件；写入文件前会先征得确认。"
+                                          "可诊断关联实例、查找原因并修复；修改前会征得确认，并自动备份原文件。"
                                           "\n不同的问题请分别新建会话。")
             : QCoreApplication::translate("AgentPage", "填写服务地址和密钥后即可开始对话。"));
     if (!m_configured) m_composer->setPlaceholderText(unconfiguredPlaceholder());

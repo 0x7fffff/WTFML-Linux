@@ -611,7 +611,8 @@ AgentToolResult AgentModToolEngine::invoke(const Agent::ToolCall &call) {
                          facts.loaderName.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "原版") : facts.loaderName);
             const QString preview =
                 QCoreApplication::translate("AgentModToolEngine", "本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，"
-                      "结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。");  // i18n-ignore
+                      "结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。"
+                      "确认后，本会话内的平台查询不再询问。");  // i18n-ignore
             return approvalRequired(pending,
                            QCoreApplication::translate("AgentModToolEngine", "模组兼容性分析"),
                            summary, preview,

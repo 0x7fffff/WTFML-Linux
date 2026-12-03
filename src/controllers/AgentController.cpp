@@ -101,6 +101,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         nullptr, nullptr, [this](QString *problem) { return toolContext(problem); }, this,
         nullptr);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
+    m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
     // 逐次审批与异步交付。配置读不出来就当作没有服务器，不阻断其它功能。
     QString mcpProblem;
@@ -346,7 +347,6 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::instanceChipRequested, this, &AgentController::onInstanceMenuRequested);
     connect(m_page, &AgentPage::instanceChosen, this, &AgentController::onInstanceChosen);
     connect(m_page, &AgentPage::sessionExportRequested, this, &AgentController::onExport);
-    connect(m_page, &AgentPage::skillChosen, this, &AgentController::onSkillChosen);
     connect(m_page, &AgentPage::autoSafeToggled, this, &AgentController::onAutoSafeToggled);
     connect(m_page, &AgentPage::reasoningLevelChosen, this, [this](const QString &level) {
         m_profile.reasoningEffort = level;
@@ -462,7 +462,7 @@ void AgentController::wirePage() {
                             m_page->showNotice(
                                 QCoreApplication::translate(
                                     "AgentController",
-                                    "事务结束，Auto-safe 仍然开着：审计已写入 %1（%2 次启动）。")
+                                    "事务已结束，Auto-safe 保持开启；审计已写入 %1（启动 %2 次）。")
                                     .arg(audit.value(QStringLiteral("path")).toString())
                                     .arg(audit.value(QStringLiteral("launches")).toInt()));
                         }

@@ -10,6 +10,7 @@
 #include "AgentComposer.hpp"
 #include "AgentMessageView.hpp"
 #include "AgentMcpPage.hpp"
+#include <QRegularExpression>
 #include "AgentPage.hpp"
 #include "AgentProviderCatalog.hpp"
 #include "AgentSecretEdit.hpp"
@@ -28,6 +29,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QJsonArray>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -776,34 +778,20 @@ int UiAgentCheck() {
                          {QStringLiteral("egress"),
                           QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
                                       {QStringLiteral("reason"), QStringLiteral("逐次确认")}}}};
-    // 模式卡片（Stage 2）：五颗胶囊按钮，选中的那颗可勾选；换选中态后状态行跟着变。
-    page->setSkills({{QStringLiteral("general"), QStringLiteral("自由对话"),
-                      QStringLiteral("对话 + 受控工具")},
-                     {QStringLiteral("inspection"), QStringLiteral("实例诊断"),
-                      QStringLiteral("只读诊断")}},
-                    QStringLiteral("general"));
+    // 胶囊行：没有模式按钮，只剩 Auto-safe 与思考强度；两颗都不显示时整行收起。
+    check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
+          "智能体 UI：没有模式胶囊（agentSkill_*）");
+    auto *chipBar = page->findChild<QWidget *>(QStringLiteral("agentChipBar"));
+    check(chipBar != nullptr, "智能体 UI：胶囊行 agentChipBar 存在");
     QApplication::processEvents();
-    auto *generalChip = page->findChild<QPushButton *>(QStringLiteral("agentSkill_general"));
-    auto *inspectionChip = page->findChild<QPushButton *>(QStringLiteral("agentSkill_inspection"));
-    check(generalChip != nullptr && inspectionChip != nullptr,
-          "智能体 UI：模式卡片按技能 id 摆出来");
-    check(generalChip != nullptr && generalChip->isChecked(),
-          "智能体 UI：默认停在自由对话");
-    page->setSkills({{QStringLiteral("general"), QStringLiteral("自由对话"),
-                      QStringLiteral("对话 + 受控工具")},
-                     {QStringLiteral("inspection"), QStringLiteral("实例诊断"),
-                      QStringLiteral("只读诊断")}},
-                    QStringLiteral("inspection"));
-    QApplication::processEvents();
-    inspectionChip = page->findChild<QPushButton *>(QStringLiteral("agentSkill_inspection"));
-    check(inspectionChip != nullptr && inspectionChip->isChecked(),
-          "智能体 UI：换模式后选中态跟着走");
+    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：两颗胶囊都不显示时整行收起");
     // Auto-safe（S5.7）：只在崩溃急救/模组维护显示；勾选后发信号、可外部复位。
     auto *autoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
     check(autoSafe != nullptr && autoSafe->isHidden(), "智能体 UI：Auto-safe 默认不出现");
     page->setAutoSafeVisible(true);
     QApplication::processEvents();
     check(autoSafe != nullptr && !autoSafe->isHidden(), "智能体 UI：修复模式下 Auto-safe 出现");
+    check(chipBar != nullptr && chipBar->isVisible(), "智能体 UI：Auto-safe 出现时胶囊行展开");
     check(autoSafe != nullptr && !autoSafe->isChecked(), "智能体 UI：Auto-safe 默认关闭");
     bool autoSafeSignal = false;
     QObject::connect(page, &AgentPage::autoSafeToggled, page,
@@ -821,6 +809,14 @@ int UiAgentCheck() {
     QApplication::processEvents();
     check(autoSafe != nullptr && autoSafe->isHidden() && !page->autoSafeEnabled(),
           "智能体 UI：离开展示后 Auto-safe 收起并复位");
+    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：Auto-safe 收起后整行跟着收起");
+    page->setReasoningLevels({{QString(), QStringLiteral("不发送")}, {QStringLiteral("low"), QStringLiteral("低")}},
+                             QString());
+    QApplication::processEvents();
+    check(chipBar != nullptr && chipBar->isVisible(), "智能体 UI：只有思考胶囊时胶囊行也展开");
+    page->setReasoningLevels({}, QString());
+    QApplication::processEvents();
+    check(chipBar != nullptr && !chipBar->isVisible(), "智能体 UI：思考胶囊收起后整行收起");
     page->setWorkflowStatus(QStringLiteral("模式：实例诊断 · 阶段：collect"));
     QApplication::processEvents();
     auto *statusLabel = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
@@ -1178,6 +1174,25 @@ int UiAgentCheck() {
     page->hideApproval();
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     check(page->findChild<AgentApprovalCard *>() == nullptr, "智能体 UI：审批卡可收起");
+
+    // 计划卡：confirmEachTime 为真的步骤行末尾标「执行时单独确认」，其余不标。
+    {
+        AgentApprovalCard planCard;
+        planCard.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("plan1")},
+            {QStringLiteral("displayName"), QStringLiteral("修复计划")},
+            {QStringLiteral("preview"),
+             QStringLiteral("目标：修复\n1. fs.write — 改配置\n{}\n2. loader.install — 装加载器\n3. mods.setEnabled — 禁用")},
+            {QStringLiteral("confirmEachTime"), QJsonArray{false, true, false}}});
+        auto *preview = planCard.findChild<QPlainTextEdit *>(QStringLiteral("agentEgressPreviewCard"));
+        const QStringList lines = preview != nullptr ? preview->toPlainText().split(QChar(10)) : QStringList();
+        const QString mark = QStringLiteral("执行时单独确认");
+        int marked = 0;
+        for (const QString &line : lines) marked += line.contains(mark) ? 1 : 0;
+        check(marked == 1 && lines.value(3).startsWith(QStringLiteral("2. loader.install")) &&
+                  lines.value(3).contains(mark),
+              "智能体 UI：计划卡只给 confirmEachTime 为真的步骤标注", lines.join(QStringLiteral("|")));
+    }
 
     // #136：960×620 与 1280×800 两档窗口，多会话 + 长对话时竖滑条计数。
     {

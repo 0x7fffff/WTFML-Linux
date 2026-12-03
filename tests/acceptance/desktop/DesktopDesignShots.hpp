@@ -521,9 +521,12 @@ class StreamingAgentClient final : public AgentModelClient {
 public:
     using AgentModelClient::AgentModelClient;
     void start(const Agent::ModelRequest &request) override {
+        // 只吐一小段、不收尾：页面停在「正在生成…」，对话不会被刷成一长串重复行。
         auto *timer = new QTimer(this);
+        timer->setSingleShot(true);
         QObject::connect(timer, &QTimer::timeout, this, [this, id = request.requestId] {
-            emit textDelta(id, QStringLiteral("正在查看崩溃日志，随后给出修复计划。\n\n"));
+            emit textDelta(id, QStringLiteral("先看一下最近一次崩溃的日志，确认是哪个模组触发的。\n\n"
+                                              "找到原因后，我会先给出修复计划，请你确认后再动手。"));
         });
         timer->start(120);
     }

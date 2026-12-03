@@ -15,9 +15,15 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
+
 class AgentWorkflowEngine : public AgentToolEngine {
 public:
     explicit AgentWorkflowEngine(AgentWorkflow *workflow);
+    /// 计划卡「目标」行用的实例显示名；拿不到（或没设）就是空，卡上整行不显示。
+    void setInstanceNameProvider(std::function<QString()> provider) {
+        m_instanceName = std::move(provider);
+    }
 
     static QList<AgentToolSpec> specs();
     static bool isWorkflowTool(const QString &internalName);
@@ -46,5 +52,6 @@ private:
                                 const QString &errorCode = QString()) const;
 
     AgentWorkflow *m_workflow = nullptr;
+    std::function<QString()> m_instanceName;
     QHash<QString, Pending> m_pending;
 };
