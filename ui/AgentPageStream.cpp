@@ -39,6 +39,8 @@ void AgentPage::setMessages(const QList<AgentView::Message> &messages) {
 }
 
 void AgentPage::upsertMessage(const AgentView::Message &message) {
+    // 直接落地的那一份更晚：把攒着的旧正文取消掉，否则下一轮会把界面写回旧样子。
+    m_pendingMessages.remove(message.id);
     int index = messageIndex(message.id);
     if (index < 0) {
         m_allMessages.append(message);
@@ -64,7 +66,27 @@ void AgentPage::upsertMessage(const AgentView::Message &message) {
     scrollToLatestIfSticky();
 }
 
+void AgentPage::upsertMessageBatched(const AgentView::Message &message) {
+    if (message.id.isEmpty()) return;
+    m_pendingMessages.insert(message.id, message);
+    if (m_messageFlushQueued) return;
+    m_messageFlushQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_messageFlushQueued = false;
+        flushBatchedMessages();
+    });
+}
+
+void AgentPage::flushBatchedMessages() {
+    if (m_pendingMessages.isEmpty()) return;
+    // 只处理这一次取到的那几份：处理期间新来的继续攒着，下一轮再排。
+    const QHash<QString, AgentView::Message> pending = m_pendingMessages;
+    m_pendingMessages.clear();
+    for (const AgentView::Message &message : pending) upsertMessage(message);
+}
+
 void AgentPage::removeMessage(const QString &messageId) {
+    m_pendingMessages.remove(messageId);
     const int index = messageIndex(messageId);
     if (index >= 0) {
         m_allMessages.removeAt(index);
@@ -81,6 +103,8 @@ void AgentPage::removeMessage(const QString &messageId) {
 }
 
 void AgentPage::clearMessages() {
+    // 攒着的那几份属于上一份列表，不能在两份会话之间落地。
+    m_pendingMessages.clear();
     const auto views = m_views;
     m_views.clear();
     for (AgentMessageView *view : views) {

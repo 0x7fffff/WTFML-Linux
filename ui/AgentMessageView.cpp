@@ -150,7 +150,11 @@ void AgentMessageView::refresh() {
         m_body->setTextFormat(Qt::PlainText);
         m_body->setAlignment(Qt::AlignCenter);
         m_body->setForegroundRole(QPalette::PlaceholderText);
-        m_body->setText(m_message.content);
+        if (m_bodyMarkdown != m_message.content) {
+            m_bodyMarkdown = m_message.content;
+            m_body->setText(m_message.content);
+        }
+        m_reasoningMarkdown.clear();
         setAccessibleName(tr("说明"));
         return;
     }
@@ -160,7 +164,11 @@ void AgentMessageView::refresh() {
     m_body->setForegroundRole(QPalette::WindowText);
     m_role->setText(user ? tr("你") : tr("助手"));
     setAccessibleName(m_role->text());
-    m_body->setText(AgentMarkdown::toHtml(m_message.content));
+    // 正文没变就不重转 Markdown、不重排：只有状态或思考在涨时省下的是整段重解析。
+    if (m_bodyMarkdown != m_message.content) {
+        m_bodyMarkdown = m_message.content;
+        m_body->setText(AgentMarkdown::toHtml(m_message.content));
+    }
     if (user) {
         QTextDocument doc;
         doc.setDefaultFont(m_body->font());
@@ -170,7 +178,10 @@ void AgentMessageView::refresh() {
     }
     const bool hasReasoning = !m_message.reasoning.trimmed().isEmpty();
     m_reasoningToggle->setVisible(hasReasoning);
-    m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+    if (m_reasoningMarkdown != m_message.reasoning) {
+        m_reasoningMarkdown = m_message.reasoning;
+        m_reasoning->setText(AgentMarkdown::toHtml(m_message.reasoning));
+    }
     if (!hasReasoning) m_reasoning->hide();
     refreshReasoningToggle();
 

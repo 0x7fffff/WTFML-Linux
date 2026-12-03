@@ -306,8 +306,10 @@ public:
     QHash<QString, QJsonArray> versionListsByProject;
     /// 平台结果延后几轮事件循环再回调：真宿主经 `QtConcurrent` + `invokeMethod` 是多跳投递的。
     int versionListHops = 1;
-    /// 为假时模拟"这次查询没能开始"（平台没接入、参数不全）。
+    /// 为假时模拟"这次查询没能开始"（平台没接入、参数不全）；`versionListStartProblem`
+    /// 是宿主写下的原因，引擎要照实回给模型（#240）。
     bool versionListStarts = true;
+    QString versionListStartProblem = QStringLiteral("缺少项目号。");
     QString versionListProblem;
     int versionListCalls = 0;
     QStringList versionListProjects;
@@ -319,7 +321,7 @@ public:
         versionListProjects.append(projectId);
         if (!versionListStarts) {
             if (problem != nullptr) {
-                *problem = QStringLiteral("缺少项目号。");
+                *problem = versionListStartProblem;
             }
             return false;
         }
@@ -360,6 +362,9 @@ public:
         queue([work, hops] { queueHops(work, hops - 1); });
     }
 
+    /// 同上：为假时这次平台查询没能开始，`platformStartProblem` 是宿主写下的原因。
+    bool platformStarts = true;
+    QString platformStartProblem;
     bool lookupModPlatform(const QString &instanceId, const QString &gameVersion,
                            const QString &loaderVersion, const QString &loader,
                            const QStringList &sha1s, const PlatformCompletion &done,
@@ -368,7 +373,10 @@ public:
         Q_UNUSED(gameVersion);
         Q_UNUSED(loaderVersion);
         Q_UNUSED(loader);
-        Q_UNUSED(problem);
+        if (!platformStarts) {
+            if (problem != nullptr) *problem = platformStartProblem;
+            return false;
+        }
         ++platformCalls;
         platformSha1s = sha1s;
         queue([this, done] { done(platformEntries, platformProblem); });
@@ -1788,6 +1796,84 @@ displayName="Forge Example"
         const QJsonObject dep = first.value(QStringLiteral("dependencies")).toArray().at(0).toObject();
         check(dep.value(QStringLiteral("dependencyType")).toString() == QStringLiteral("required"),
               "模组工具：依赖带类型");
+
+        // #240：「无法开始查询版本列表」不是宿主的真实原因。宿主写明的原因要照实回给模型，
+        // 模型才分得清"版本认不出"和"网络没通"。
+        modHost.versionListStarts = false;
+        modHost.versionListStartProblem =
+            QStringLiteral("实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。");
+        const AgentToolResult notStartedApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")}}));
+        check(notStartedApproval.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：查询没能开始的用例仍先要确认", notStartedApproval.summary);
+        const AgentToolResult notStarted =
+            engine.resolveApproval(approvalIdOf(notStartedApproval), true);
+        check(notStarted.status == AgentToolResult::Status::Error,
+              "模组工具：查询没能开始时是一次错误结果", notStarted.summary);
+        check(notStarted.summary == modHost.versionListStartProblem,
+              "模组工具：重用宿主写下的原因，不换成笼统的一句", notStarted.summary);
+        check(notStarted.error.message == modHost.versionListStartProblem &&
+                  !notStarted.summary.contains(QStringLiteral("无法开始查询版本列表")),
+              "模组工具：错误正文同样照实", notStarted.error.message);
+        // 宿主什么也没说时仍给一句兜底，不把空串当结果交出去。
+        modHost.versionListStartProblem.clear();
+        const AgentToolResult noReasonApproval = engine.invoke(callFor(
+            QStringLiteral("mods.listVersions"),
+            QJsonObject{{QStringLiteral("projectId"), QStringLiteral("proj-example")}}));
+        const AgentToolResult noReason =
+            engine.resolveApproval(approvalIdOf(noReasonApproval), true);
+        check(noReasonApproval.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：兜底文案的用例也先要确认", noReasonApproval.summary);
+        check(noReason.status == AgentToolResult::Status::Error &&
+                  noReason.summary == QStringLiteral("无法开始查询版本列表。"),
+              "模组工具：宿主没写原因时保留兜底文案", noReason.summary);
+        modHost.versionListStarts = true;
+    }
+
+    // #240：按哈希认领与候选求解的"没能开始"同样回宿主的原因。
+    {
+        modHost.platformStarts = false;
+        modHost.platformStartProblem =
+            QStringLiteral("无法识别此实例的 Minecraft 版本，已停止解析下载地址。");
+        const AgentToolResult claimNotStarted = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveProject"),
+            QJsonObject{{QStringLiteral("modId"), QStringLiteral("examplemod")}}));
+        check(claimNotStarted.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：认领没能开始前仍先要确认", claimNotStarted.summary);
+        const AgentToolResult claimNotStartedDone =
+            resolveEngine.resolveApproval(approvalIdOf(claimNotStarted), true);
+        check(claimNotStartedDone.status == AgentToolResult::Status::Error &&
+                  claimNotStartedDone.summary == modHost.platformStartProblem,
+              "模组工具：认领没能开始时回宿主的原因", claimNotStartedDone.summary);
+
+        // 候选求解：同一句原因要进求解的错误结果，而不是「无法开始查询可用版本」。
+        modHost.versionListStarts = false;
+        modHost.versionListStartProblem =
+            QStringLiteral("实例的 Minecraft 版本来源互相矛盾，已停止查询版本列表。");
+        resolveCollector.done = false;
+        const AgentToolResult solveNotStarted = resolveEngine.invoke(callFor(
+            QStringLiteral("mods.resolveCompatibleSet"),
+            QJsonObject{{QStringLiteral("targets"),
+                         QJsonArray{QJsonObject{{QStringLiteral("projectId"),
+                                                 QStringLiteral("proj-sodium")},
+                                                {QStringLiteral("modId"),
+                                                 QStringLiteral("sodium")}}}}}));
+        check(solveNotStarted.status == AgentToolResult::Status::ApprovalRequired,
+              "模组工具：候选求解没能开始前仍先要确认");
+        const AgentToolResult solveNotStartedDone =
+            resolveEngine.resolveApproval(approvalIdOf(solveNotStarted), true);
+        check(solveNotStartedDone.status == AgentToolResult::Status::Pending &&
+                  waitFor(resolveCollector),
+              "模组工具：候选求解没能开始时也有终态");
+        check(resolveCollector.result.status == AgentToolResult::Status::Error &&
+                  resolveCollector.result.summary == modHost.versionListStartProblem,
+              "模组工具：候选求解没能开始时回宿主的原因",
+              resolveCollector.result.summary);
+        modHost.versionListStarts = true;
+        modHost.versionListStartProblem.clear();
+        modHost.platformStarts = true;
+        modHost.platformStartProblem.clear();
     }
 
     // ---------------------------------------------------------------- 安装修复

@@ -152,6 +152,11 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_saveTimer, &QTimer::timeout, this, [this] {
         if (m_savePending) flushSave(false);
     });
+    // 流式增量先攒着：一段正文只排一次字、只排一次落盘（#240）。
+    m_streamTimer = new QTimer(this);
+    m_streamTimer->setSingleShot(true);
+    m_streamTimer->setInterval(kStreamFlushMs);
+    connect(m_streamTimer, &QTimer::timeout, this, [this] { flushAssistantUpdate(); });
 
     const QList<AgentProviderProfile> profiles = AgentSettings::profiles();
     const QString active = AgentSettings::activeProfileId();
@@ -183,8 +188,32 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         }
     });
     connect(m_loop, &AgentLoop::assistantUpdated, this,
-            [this](const Agent::Message &message) { upsertAssistant(message); });
+            [this](const Agent::Message &message) {
+                // 流式增量一次一行字：攒到窗口结束再排一次字、落一次盘（#240）。
+                m_streamPending = message;
+                m_streamPendingValid = true;
+                scheduleAssistantFlush();
+            });
+    connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
+        // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
+        flushAssistantUpdate();
+        m_session.pendingApproval = {};
+        if (m_page != nullptr) {
+            setPageStreaming(false);
+            hidePageApproval();
+            m_page->showNotice(
+                error.message,
+                error.kind == Agent::ErrorKind::ContextOverflow
+                    ? QCoreApplication::translate("AgentController", "新建会话")
+                    : QString());
+        }
+    });
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
+        // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
+        // 否则它晚一步落地，会话又回到「正在生成…」。
+        m_streamTimer->stop();
+        m_streamPendingValid = false;
+        m_streamPending = {};
         upsertAssistant(message);
         m_session.pendingApproval = {};
         m_saveTimer->stop();
@@ -198,18 +227,6 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         }
         applyPendingNewCrash();
         refreshSessions();
-    });
-    connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
-        m_session.pendingApproval = {};
-        if (m_page != nullptr) {
-            setPageStreaming(false);
-            hidePageApproval();
-            m_page->showNotice(
-                error.message,
-                error.kind == Agent::ErrorKind::ContextOverflow
-                    ? QCoreApplication::translate("AgentController", "新建会话")
-                    : QString());
-        }
     });
     connect(m_loop, &AgentLoop::streamUsageUnsupported, this, [this](const QString &profileId) {
         // 端点不认 `stream_options`：写进配置，下次启动直接不发，不必先撞一次 400。
@@ -458,6 +475,9 @@ void AgentController::wirePage() {
 void AgentController::shutdown() {
     if (m_shuttingDown) return;
     m_shuttingDown = true;
+    // 先刷窗口里攒着的那段正文，再停存盘定时器：刷出会排一次存盘，那个定时器在这儿之后
+    // 没有机会再跑，顺序反了这一次存盘就丢了。
+    flushAssistantUpdate();
     if (m_saveTimer != nullptr) m_saveTimer->stop();
     if (m_loop != nullptr && m_loop->busy()) {
         m_loop->cancel();

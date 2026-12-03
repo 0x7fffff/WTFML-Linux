@@ -119,6 +119,8 @@ public:
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }
     void sendForTest(const QString &text) { onSend(text); }
+    /// 测试专用：直接切会话（等价于点列表里那一行），不走界面、不经过事件循环。
+    void selectSessionForTest(const QString &sessionId) { selectSession(sessionId); }
     /// 测试专用：直接切模式（等价于点模式卡片）。
     void chooseSkillForTest(const QString &skillId) { onSkillChosen(skillId); }
     /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
@@ -192,6 +194,9 @@ private:
     void scheduleSave();
     void flushSave(bool snapshot);
     void upsertAssistant(const Agent::Message &message);
+    /// 流式增量的合并窗口（#240）：切会话、关窗、回合结束、回合失败时都要先刷出。
+    void flushAssistantUpdate();
+    void scheduleAssistantFlush();
     // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。
     void upsertPageMessage(const AgentView::Message &message);
     void upsertPageToolCard(const AgentView::ToolCard &card);
@@ -349,6 +354,10 @@ private:
     QPointer<AgentSettingsPage> m_settingsPage;
     QMetaObject::Connection m_modelsListConnection;  ///< 设置页列模型：只连最新一次请求
     QTimer *m_saveTimer = nullptr;
+    /// 流式增量的合并窗口（#240）：一次增量一行字，逐行重排正文与落盘会把界面线程占满。
+    QTimer *m_streamTimer = nullptr;
+    Agent::Message m_streamPending;
+    bool m_streamPendingValid = false;
     bool m_configured = false;
     bool m_savePending = false;
     bool m_settingsOpenQueued = false;  // 让位后排了下一轮重开 API 设置页
@@ -362,6 +371,9 @@ private:
     static constexpr int kLongConversationPercent = 70;
     /// HUD 这一次那一段会话的号。只放内存，重启后从新会话开始（方案 §4.1）。
     QString m_hudSessionId;
+    /// 合并窗口的间隔：与页面侧的「攒到下一帧再排字」一起，把长会话流式更新的开销
+    /// 从「每行两次」降到「每帧一次」。
+    static constexpr int kStreamFlushMs = 50;
     /// 本回合内检测到的更晚新崩溃的 crashKey；回合结束且无活动事务时自动开始新处置。
     QString m_pendingNewCrashKey;
 };

@@ -47,6 +47,10 @@ private:
     QWidget *m_bubble = nullptr;  ///< 内容那一块；自己的话时它靠右、定宽，底色画在它下面
     QLabel *m_role = nullptr;
     QLabel *m_body = nullptr;
+    /// 上一次排进 QLabel 的正文与思考（原文）：没变就不再转一次 Markdown、不再重排。
+    /// 流式时必须留着：同一段正文的每一次刷新都重转会把长会话的界面线程吃满。
+    QString m_bodyMarkdown;
+    QString m_reasoningMarkdown;
     QLabel *m_reasoning = nullptr;
     QToolButton *m_reasoningToggle = nullptr;
     /// 按在思考正文上的位置；松开时还在附近才算一次点击。
