@@ -157,6 +157,7 @@ $env:WTFML_TEST_TEMP = 'D:\Desktop\the_project\.tmp-test'
 - 仅 `ci-verification` 用 Ninja 和 `-O1 -DNDEBUG`（取代高编译成本的默认 `-O3`）；验证程序保留各自的 `-O0`，严格警告与 `-Werror` 不变。CI 产物不是发布包。
 - 编译缓存用 Mozilla sccache 加 GitHub 缓存，只编缓存未命中的单元，缓存服务不可用时退回真实编译；每个作业仍用 2 个编译进程（私有仓库 runner 内存有限）。每次构建后输出 `sccache --show-stats` 和 `CMakeCache.txt` 里的 `CMAKE_CXX_COMPILER_LAUNCHER`，只记录、不判失败，缓存变量没生效时日志里能直接看到。
 - `ci-app` 在 Ninja 下先刷新构建图，枚举主程序对象，每 32 个编译单元一个独立阶段（`tools/ci-object-batches.ps1`），最后构建完整主程序目标和诊断工具并执行测试；每批沿用构建超时、失败不重试，枚举为空直接失败。这样冷编译不会全挤进同一个 900 秒预算。
+- `ci-core` 的 `verify` 走同一套分批：枚举它链接的 `core_cases_*` OBJECT 库对象，每 32 个一个阶段，最后 `build-verify` 只编自己的 `main.cpp` 并链接。聚合测试目标 `ui_check`（`ui_legacy_cases`）和 `mw_check`（`mw_legacy_cases`）同样分批，`verify_baseline`、`verify_<域>`、`ui_check_<专项>`、`mw_check_<专项>` 保持单目标构建。
 
 CTest 的两种"排除 visual"选到的数量不同：`ctest -E visual` 按名字排除，`wtfml.ui` 名字里没有 visual，所以会被选到；`tools/test.ps1 -Suite full`、`ctest --preset verification` 和 CI 按标签排除（`-LE visual`），`wtfml.ui` 带 `visual` 标签，不跑。2026-11-05 实测（Agent 套件加入前）：`-Suite full` 38 项，`ctest -E visual` 39 项，都全过。
 
@@ -400,6 +401,7 @@ pwsh -NoProfile -File tools/acceptance_download_recovery.ps1 ...
 ### 2026-10-20 CI 失败核对
 
 - 主程序冷构建到约 85% / 165 个对象时触发单阶段 900 秒上限（退出 124）。解法是 `ci-object-batches.ps1` 分批构建，保持每阶段 900 秒保护，不靠无限延长超时。
+- 2026-11 起同一症状出现在 `ci-core`：`verify` 一个阶段编 196 步，冷缓存在 900 秒被砍。`verify` 按 `core_cases_*` 对象每 32 个一批，`ui_check` / `mw_check` 同样分批；`-BuildTimeoutSeconds 900` 与作业 `timeout-minutes` 都没动。
 - 网络诊断的 `expired node is reprobed once and missing ranges complete safely` 曾在 CI 失败。夹具现在只按请求行目标路径路由，不在请求头/查询串里匹配地址，完整请求只响应一次；断言仍是严格的两次调度探测，次数不符但下载成功时也输出计数、结果与引擎日志。旧日志没有实际计数，无法确定 CI 那次失败的唯一根因。
 
 ### 历史崩溃复核
