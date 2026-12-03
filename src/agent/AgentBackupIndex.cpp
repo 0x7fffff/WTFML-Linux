@@ -317,6 +317,8 @@ QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy) {
         item.scope = manifest.scope.join(QLatin1Char('+'));
         for (const BackupFiles::FileRecord &record : manifest.files) item.paths.append(record.path);
         item.added = manifest.added;
+        item.addedHashes = manifest.addedHashes;
+        item.title = manifest.title;
         item.settings = manifest.settings;
         item.transactionId = manifest.transactionId;
         item.bytes = manifest.totalBytes;
@@ -365,7 +367,8 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
            const QString &sessionTitle, const QString &scope,
            const QList<BackupFiles::FilePayload> &files, QString *backupId, QString *backupDir,
            QString *problem, const QStringList &added, const QJsonArray &settings,
-           const QString &transactionId) {
+           const QString &transactionId, const QHash<QString, QString> &addedHashes,
+           const QString &title) {
     BackupFiles::Manifest manifest;
     manifest.kind = BackupFiles::Kind::Files;
     manifest.root = QStringLiteral("files");
@@ -377,6 +380,8 @@ bool write(const QString &trigger, const QString &instanceId, const QString &ses
     manifest.sessionTitle = sessionTitle;
     manifest.transactionId = transactionId;
     manifest.added = added;
+    manifest.addedHashes = addedHashes;
+    manifest.title = title;
     manifest.settings = settings;
     if (!scope.isEmpty()) manifest.scope = QStringList{scope};
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);

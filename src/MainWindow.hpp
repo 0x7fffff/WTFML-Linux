@@ -1378,9 +1378,6 @@ protected:
     /// 它一析构，链子上那个 QProcess 的析构就会把游戏 **kill()** 掉。
     void closeEvent(QCloseEvent *event) override;
 
-    /// 完整界面不管怎么最小化（任务栏按钮、Win+M、Win+↓）都改成收进托盘（实现在 MainWindowHud.cpp）。
-    void changeEvent(QEvent *event) override;
-
     /**
      * @brief 有东西被拖到**窗口**上。
      *

@@ -3,6 +3,7 @@
 #include "tasks/TaskId.hpp"
 
 #include <QAtomicInt>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QObject>
@@ -103,11 +104,13 @@ private:
                  const QString &agentInstanceId = QString(),
                  std::function<void(QList<AgentBackups::Item>, QString)> agentSelected = {});
     /// 还原一组智能体备份：每个文件取组里最早那一份，只覆盖这些文件；
-    /// @p removePaths 是修复/写入新增的文件（还原时删掉，备份里没有它们的内容）。
+    /// @p removePaths 是安装/修复新增的文件（还原时删掉，备份里没有它们的内容）；
+    /// @p addedHashes 是这些文件新增时的 sha1（只删内容没变的，改过的留着）。
     Tasks::TaskId startFilesRestore(const QString &instanceId,
                                     const QList<AgentBackups::Item> &group,
-                                    const QStringList &removePaths, const QJsonArray &settings,
-                                    const QString &title);
+                                    const QStringList &removePaths,
+                                    const QHash<QString, QString> &addedHashes,
+                                    const QJsonArray &settings, const QString &title);
     /// 在后台线程跑一趟还原（@p job 拿停止条件），收尾走 restoreFinished()。
     void runRestoreJob(std::function<BackupFiles::RestoreResult(const std::function<bool()> &)> job,
                        const QString &successTitle, const QString &failureTitle);

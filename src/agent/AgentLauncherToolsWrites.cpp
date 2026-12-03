@@ -8,6 +8,7 @@
 
 #include "AgentLauncherTools.hpp"
 
+#include "../manage/BackupFiles.hpp"
 #include "../manage/InstanceFiles.hpp"
 #include "AgentApprovalPolicy.hpp"
 #include "AgentLauncherToolsInternals.hpp"
@@ -519,8 +520,9 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
         QString snapshotId;
         QString problem;
         QStringList skippedSettings;
+        QStringList keptModified;
         if (!m_host->restoreBackup(pending.context.sessionId, pending.backup.backupId, &snapshotId,
-                                   &problem, &skippedSettings)) {
+                                   &problem, &skippedSettings, &keptModified)) {
             return errorResult(Agent::ErrorKind::ToolError, problem,
                                QStringLiteral("not_found"));
         }
@@ -532,10 +534,16 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
             result.summary += QChar(0x0A);
             result.summary += QCoreApplication::translate("AgentLauncherTools", "以下设置在修复后被改过，未还原：%1").arg(skippedSettings.join(QStringLiteral("、")));  // i18n-ignore
         }
+        if (!keptModified.isEmpty()) {
+            result.summary += QChar(0x0A);
+            result.summary += BackupFiles::keptModifiedLine(keptModified);
+        }
         result.data = QJsonObject{{QStringLiteral("backupId"), pending.backup.backupId},
                                   {QStringLiteral("preRestoreBackupId"), snapshotId},
                                   {QStringLiteral("settingsSkipped"),
                                    QJsonArray::fromStringList(skippedSettings)},
+                                  {QStringLiteral("keptModified"),
+                                   QJsonArray::fromStringList(keptModified)},
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }

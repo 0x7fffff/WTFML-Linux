@@ -328,6 +328,44 @@ void runAgentToolTests() {
         QDir(workspace.rootPath).removeRecursively();
     }
 
+    // D2-1：新建文件的那份备份要记下写入内容的 sha1 —— 还原时只删内容没变的，
+    // 玩家后来又改过的留着。
+    {
+        const AgentToolResult askNew = engine.invoke(callFor(
+            QStringLiteral("fs.write"),
+            QJsonObject{{QStringLiteral("path"), QStringLiteral("config/new.toml")},
+                        {QStringLiteral("content"), QStringLiteral("fresh = 1\n")}}));
+        check(askNew.status == AgentToolResult::Status::ApprovalRequired,
+              "工具：新建文件也要审批");
+        const AgentToolResult wroteNew = engine.resolveApproval(
+            askNew.approval.value(QStringLiteral("approvalId")).toString(), true);
+        check(wroteNew.ok(), "工具：新建文件写入成功", wroteNew.summary);
+        const QString newSha1 = QString::fromLatin1(QCryptographicHash::hash(
+            QByteArray("fresh = 1\n"), QCryptographicHash::Sha1).toHex());
+        AgentBackups::Item item;
+        for (const AgentBackups::Item &candidate : AgentBackups::list(QStringLiteral("inst-1"), nullptr)) {
+            if (candidate.backupId == wroteNew.data.value(QStringLiteral("backupId")).toString()) {
+                item = candidate;
+            }
+        }
+        check(item.added == QStringList{QStringLiteral("config/new.toml")} &&
+                  item.addedHashes.value(QStringLiteral("config/new.toml")) == newSha1,
+              "★★ D2-1 新建文件的备份记下了写入内容的 sha1", item.addedHashes.keys().join(','));
+        QFile playerEdit(root + QStringLiteral("/config/new.toml"));
+        check(playerEdit.open(QIODevice::WriteOnly | QIODevice::Truncate),
+              "D2-1 玩家后来又改了新建的文件", playerEdit.fileName());
+        playerEdit.write("fresh = 2\n");
+        playerEdit.close();
+        BackupFiles::Manifest safety;
+        safety.root = QStringLiteral("files");
+        safety.label = QStringLiteral("inst-1");
+        safety.sourceInstanceId = QStringLiteral("inst-1");
+        const BackupFiles::RestoreResult kept = BackupFiles::restoreFiles(
+            root, {}, safety, item.added, item.addedHashes);
+        check(kept.ok && kept.keptModified == QStringList{QStringLiteral("config/new.toml")} &&
+                  QFileInfo(root + QStringLiteral("/config/new.toml")).isFile(),
+              "★★ D2-1 撤销这次写入时保留被玩家改过的新建文件", kept.problem);
+    }
     // prepare 之后对象被替换：提交拒绝，不假装成功。
     const AgentFileReadResult snapshot = files.read(root, QStringLiteral("config/a.toml"), 4096);
     const AgentToolResult pending = engine.invoke(callFor(
