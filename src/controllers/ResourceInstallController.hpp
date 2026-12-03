@@ -58,11 +58,13 @@
 #include "tasks/TaskSnapshot.hpp"
 
 class MainWindow;
+class QThread;
 namespace Presets { struct InstalledModInventory; }
 
 class ResourceInstallController final : public QObject {
 public:
     explicit ResourceInstallController(MainWindow *owner);
+    ~ResourceInstallController() override;
 
     /// 标题和版本按值收，选目标时的嵌套事件循环可能关闭详情页或刷新版本清单。
     void install(ResourceCatalog::Kind kind, QString displayTitle,
@@ -379,6 +381,11 @@ private:
     /// 解析完了：交回 plan（盘上什么都不写、队列里什么都不排）。
     HeadlessInstallResult headlessPlanResult(const HeadlessJob &job,
                                             const QList<ModDependencies::Resolved> &extras) const;
+    /// 同项目已装那一道闸的第二段（#283 D2-2 R1）：`mods/` 里缓存没有的 jar 现场反查一次
+    /// 「这个文件是哪个资源」，回来再判。后台线程，结果按 job id 认回自己那一单
+    /// （那一单已经取消 / 收尾就把结果丢掉）。
+    void startHeadlessInstalledLookup(quint64 id, const QString &modsDir);
+    void finishHeadlessInstalledLookup(quint64 id, const QString &installedFile);
     void startHeadlessDownload(quint64 id, const QList<ModDependencies::Resolved> &extras);
     void startHeadlessQueuedDownload(quint64 id, Tasks::TaskId task);
     void concludeHeadless(quint64 id, HeadlessInstallResult result);
@@ -397,4 +404,7 @@ private:
     QList<PendingUpdateDepCheck> m_pendingUpdateChecks;
     QHash<quint64, HeadlessJob> m_headlessJobs;
     quint64 m_nextHeadlessId = 1;
+    /// 正在跑的反查线程（跑完 deleteLater，析构时等它们跑完 —— 同
+    /// `InstanceIconController::waitForLookup()` 那一条：线程还在跑时析构 `QThread` 会崩）。
+    QList<QThread *> m_installedLookups;
 };

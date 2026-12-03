@@ -31,6 +31,7 @@
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/InstanceIconLookup.hpp"
+#include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
@@ -226,11 +227,56 @@ QStringList headlessDirFiles(const QString &instanceId, const QString &subdir) {
         .entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
 }
 
-/// 无界面安装（#209 D1）的本机接口：搜索 / 版本列表 / 文件下载。
+/// 把「这个文件是哪个资源」那两个根地址指到本机假接口上一小会儿。
+///
+/// 反查那两条（`POST /version_files`、`POST /fingerprints`）的地址来自 `LauncherSettings`
+/// 那两格（`Launcher/ModrinthApiBase` / `Launcher/CurseForgeApiBase`）—— 产品只读不写，
+/// 验证工程把它们写进去再让设置重读一遍。出去时按原样放回去（这两个键平时是空的）。
+class ScopedLookupBase {
+public:
+    ScopedLookupBase(MainWindow &window, const QString &base) : m_window(window) {
+        QSettings settings;
+        m_oldModrinth = settings.value(QStringLiteral("Launcher/ModrinthApiBase"));
+        m_oldCurseForge = settings.value(QStringLiteral("Launcher/CurseForgeApiBase"));
+        settings.setValue(QStringLiteral("Launcher/ModrinthApiBase"), base);
+        settings.setValue(QStringLiteral("Launcher/CurseForgeApiBase"), base);
+        settings.sync();
+        reload();
+    }
+    ~ScopedLookupBase() {
+        QSettings settings;
+        for (const auto &pair : {qMakePair(QStringLiteral("Launcher/ModrinthApiBase"), m_oldModrinth),
+                                 qMakePair(QStringLiteral("Launcher/CurseForgeApiBase"),
+                                           m_oldCurseForge)}) {
+            if (pair.second.isValid()) {
+                settings.setValue(pair.first, pair.second);
+            } else {
+                settings.remove(pair.first);
+            }
+        }
+        settings.sync();
+        reload();
+    }
+
+private:
+    void reload() {
+        if (auto *loaded = m_window.findChild<LauncherSettings *>()) loaded->load();
+    }
+
+    MainWindow &m_window;
+    QVariant m_oldModrinth;
+    QVariant m_oldCurseForge;
+};
+
+/// 无界面安装（#209 D1）的本机接口：搜索 / 版本列表 / 文件下载 / 身份反查。
 ///
 /// 这一节要的是「产品自己那条无界面路真的把文件装进了指定实例」——所以版本正文和文件字节
 /// 都得由夹具给，不能只断言"请求发出来了"。地址根由 `store->setModrinthApiBaseOverride()`
 /// 指到这一台。
+///
+/// 反查那两条（`POST /version_files`、`POST /fingerprints`，#283 D2-2 R1 用）也在这里：
+/// 同项目已装那一道闸在缓存空时会现场问一次身份，那一趟走的是 `InstanceIconLookup`，
+/// 根地址来自 `LauncherSettings` 那两格（见 `ScopedLookupBase`）。
 class HeadlessInstallApi {
 public:
     bool start() {
@@ -245,23 +291,89 @@ public:
                         socket->setProperty("buffer", input);
                         return;
                     }
+                    // POST 的正文可能还在路上：`Content-Length` 没读满就再等一拍。
+                    // 反查那两条的请求体里带着 sha1，回复要按它编（见 lookupProjectsBySha1）。
+                    const QByteArray head = input.left(headerEnd);
+                    const int contentLength = [&head] {
+                        for (const QByteArray &line : head.split('\n')) {
+                            const QByteArray trimmed = line.trimmed();
+                            if (!trimmed.toLower().startsWith("content-length:")) continue;
+                            return trimmed.mid(15).trimmed().toInt();
+                        }
+                        return 0;
+                    }();
+                    const QByteArray body = input.mid(headerEnd + 4);
+                    if (body.size() < contentLength) {
+                        socket->setProperty("buffer", input);
+                        return;
+                    }
                     socket->setProperty("answered", true);
                     const QString target = QString::fromLatin1(input.split(' ').value(1));
                     const QString path = target.section(QLatin1Char('?'), 0, 0);
                     requests.append(target);
                     if (files.contains(path)) {
-                        const QByteArray body = files.value(path);
+                        const QByteArray payload = files.value(path);
                         if (m_fileDelayMs <= 0) {
-                            send(socket, 200, body, QByteArrayLiteral("application/octet-stream"));
+                            send(socket, 200, payload, QByteArrayLiteral("application/octet-stream"));
                             return;
                         }
                         // 延迟回文件正文：让用例有机会在下载途中暂停 / 让位。
                         QPointer<QTcpSocket> guard(socket);
-                        QTimer::singleShot(m_fileDelayMs, socket, [guard, body] {
+                        QTimer::singleShot(m_fileDelayMs, socket, [guard, payload] {
                             if (guard) {
-                                send(guard, 200, body, QByteArrayLiteral("application/octet-stream"));
+                                send(guard, 200, payload,
+                                     QByteArrayLiteral("application/octet-stream"));
                             }
                         });
+                        return;
+                    }
+                    // 身份反查：sha1 → 项目号。`lookupProjectsBySha1` 是夹具给的那张表；
+                    // 空表 = 一个都认不出来（照真接口"这两家都没有"的形状）。
+                    if (path == QStringLiteral("/version_files")) {
+                        if (m_lookupFails) {
+                            send(socket, 500, QByteArrayLiteral("{}"));
+                            return;
+                        }
+                        const auto hashes = QJsonDocument::fromJson(body)
+                                                .object()
+                                                .value(QStringLiteral("hashes"))
+                                                .toArray();
+                        QJsonObject reply;
+                        for (const QJsonValue &value : hashes) {
+                            const QString sha1 = value.toString().toLower();
+                            const QString projectId = lookupProjectsBySha1.value(sha1);
+                            if (projectId.isEmpty()) continue;
+                            // 形状照真接口那一发：解析那一层要求 `url` 与 `sha512` 都非空
+                            // （`ModpackExport::parseModrinthVersionFiles`），给一份假的。
+                            reply.insert(
+                                sha1,
+                                QJsonObject{
+                                    {QStringLiteral("id"), projectId + QStringLiteral("-v")},
+                                    {QStringLiteral("project_id"), projectId},
+                                    {QStringLiteral("version_number"), QStringLiteral("1.0")},
+                                    {QStringLiteral("name"), QStringLiteral("1.0")},
+                                    {QStringLiteral("files"),
+                                     QJsonArray{QJsonObject{
+                                         {QStringLiteral("filename"),
+                                          projectId + QStringLiteral(".jar")},
+                                         {QStringLiteral("url"),
+                                          base() + QStringLiteral("/files/") + projectId +
+                                              QStringLiteral(".jar")},
+                                         {QStringLiteral("size"), 1},
+                                         {QStringLiteral("primary"), true},
+                                         {QStringLiteral("hashes"),
+                                          QJsonObject{
+                                              {QStringLiteral("sha1"), sha1},
+                                              {QStringLiteral("sha512"),
+                                               QString(128, QLatin1Char('b'))}}}}}}});
+                        }
+                        send(socket, 200, QJsonDocument(reply).toJson(QJsonDocument::Compact));
+                        return;
+                    }
+                    // CurseForge 那两条：一个都不认（反查那一趟照真接口的形状收工）。
+                    if (path == QStringLiteral("/fingerprints")) {
+                        send(socket, 200,
+                             QByteArrayLiteral("{\"data\":{\"exactMatches\":[]}}"));
                         return;
                     }
                     if (path == QStringLiteral("/search")) {
@@ -287,19 +399,25 @@ public:
         return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
     }
     QString fileUrl(const QString &path) const { return base() + path; }
+    /// 身份反查那一发故意失败（断网 / 接口报错那一档）。
+    void setLookupFails(bool fails) { m_lookupFails = fails; }
 
     QByteArray searchBody;
     QHash<QString, QByteArray> versions;  ///< 项目号 -> `/project/<id>/version` 的正文
     QHash<QString, QByteArray> files;     ///< 路径 -> 文件字节
+    QHash<QString, QString> lookupProjectsBySha1;  ///< sha1 -> 项目号（反查那一发的答案）
     QStringList requests;
     int m_fileDelayMs = 0;                ///< 文件正文延迟多少毫秒再发（0 = 立即）
 
 private:
+    bool m_lookupFails = false;
     static void send(QTcpSocket *socket, int status, const QByteArray &body,
                      const QByteArray &contentType = QByteArrayLiteral("application/json")) {
-        socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) +
-                      (status == 200 ? QByteArrayLiteral(" OK\r\n")
-                                     : QByteArrayLiteral(" Not Found\r\n")));
+        const QByteArray reason = status == 200   ? QByteArrayLiteral(" OK")
+                                  : status == 500 ? QByteArrayLiteral(" Internal Server Error")
+                                                  : QByteArrayLiteral(" Not Found");
+        socket->write(QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) + reason +
+                      QByteArrayLiteral("\r\n"));
         socket->write(QByteArrayLiteral("Content-Type: ") + contentType +
                       QByteArrayLiteral("\r\nContent-Length: ") + QByteArray::number(body.size()) +
                       QByteArrayLiteral("\r\nConnection: close\r\n\r\n"));
@@ -2245,6 +2363,148 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     check(allowed.ok && allowed.plan.has_value(),
                           "★ T47.30 占用解除之后同一单就能预览（拒的是占用，不是别的）",
                           allowed.errorCode + QLatin1Char(' ') + allowed.error);
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.31 同项目已装（身份缓存是空的）：现场反查认出来了 → already_installed ----
+            //
+            // 这一条钉的是 R1：玩家从没打开过这个实例的模组页时身份缓存是空的。以前这一道
+            // 闸这时候看不见任何已装模组，智能体会装上同一个模组的第二个版本。
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.31 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    // 反查那两条的地址走设置（产品那一份），让它指到同一台假接口上。
+                    ScopedLookupBase lookupBase(window, api.base());
+                    const QString instanceId = QStringLiteral("t47h-lookup");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, instanceId);
+                    const QString jarName = QStringLiteral("sodium-0.5.jar");
+                    const QByteArray jarBytes("headless-lookup-installed-jar-bytes");
+                    const QString modsDir =
+                        QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
+                    QDir().mkpath(modsDir);
+                    writeFileAt(QDir(modsDir).filePath(jarName), jarBytes);
+                    // 反查那一发认得出来：这个 jar 的 sha1 属于 head-lookup 那个项目。
+                    api.lookupProjectsBySha1.insert(headlessSha1(jarBytes),
+                                                    QStringLiteral("head-lookup"));
+                    const QByteArray body("headless-lookup-new-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-lookup.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-lookup"),
+                        QJsonDocument(QJsonArray{headlessVersionJson(
+                                          QStringLiteral("head-lookup-release"),
+                                          QStringLiteral("2.0"), QStringLiteral("release"),
+                                          QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                          api.fileUrl(QStringLiteral("/files/headless-lookup.jar")),
+                                          QStringLiteral("headless-lookup.jar"), body)})
+                            .toJson(QJsonDocument::Compact));
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-lookup");
+                    request.title = QStringLiteral("Sodium");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.31 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 30000),
+                          "T47.31 结果回来了（含后台那一次反查）");
+                    check(api.requests.contains(QStringLiteral("/version_files")),
+                          "★ T47.31 缓存空时真的发了一发身份反查",
+                          api.requests.join(QLatin1Char(' ')));
+                    check(!preview.ok &&
+                              preview.errorCode == QStringLiteral("already_installed") &&
+                              preview.installedFile == jarName && !preview.plan.has_value() &&
+                              preview.error ==
+                                  QStringLiteral("「Sodium」已安装（sodium-0.5.jar），未重复安装。"),
+                          "★ T47.31 反查认出来之后就回 already_installed（带文件名）",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    check(headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                              QStringList{jarName} &&
+                              !api.requests.contains(QStringLiteral("/files/headless-lookup.jar")),
+                          "★ T47.31 被拒的那一版一个字节都没有下",
+                          headlessDirFiles(instanceId, QStringLiteral("mods"))
+                              .join(QLatin1Char(',')));
+                    QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ---- T47.32 同项目已装（缓存空 + 反查失败）：照旧出 plan，宁可不拦也不猜 ----
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "T47.32 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    ScopedLookupBase lookupBase(window, api.base());
+                    const QString instanceId = QStringLiteral("t47h-lookupfail");
+                    seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                         QStringLiteral("Fabric"));
+                    recognizeHeadlessInstance(window, instanceId);
+                    const QByteArray jarBytes("headless-lookupfail-installed-jar-bytes");
+                    const QString modsDir =
+                        QDir(AppPaths::versionDir(instanceId)).filePath(QStringLiteral("mods"));
+                    QDir().mkpath(modsDir);
+                    writeFileAt(QDir(modsDir).filePath(QStringLiteral("sodium-0.5.jar")), jarBytes);
+                    api.lookupProjectsBySha1.insert(headlessSha1(jarBytes),
+                                                    QStringLiteral("head-lookupfail"));
+                    // 反查那一发挂掉（断网 / 接口报错是同一档）。
+                    api.setLookupFails(true);
+                    const QByteArray body("headless-lookupfail-new-bytes");
+                    api.files.insert(QStringLiteral("/files/headless-lookupfail.jar"), body);
+                    api.versions.insert(
+                        QStringLiteral("head-lookupfail"),
+                        QJsonDocument(QJsonArray{headlessVersionJson(
+                                          QStringLiteral("head-lookupfail-release"),
+                                          QStringLiteral("2.0"), QStringLiteral("release"),
+                                          QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                          api.fileUrl(QStringLiteral("/files/headless-lookupfail.jar")),
+                                          QStringLiteral("headless-lookupfail.jar"), body)})
+                            .toJson(QJsonDocument::Compact));
+
+                    bool previewed = false;
+                    ResourceInstallController::HeadlessInstallResult preview;
+                    QString problem;
+                    ResourceInstallController::HeadlessInstallRequest request;
+                    request.instanceId = instanceId;
+                    request.kind = ResourceCatalog::Kind::Mod;
+                    request.source = ResourceCatalog::Source::Modrinth;
+                    request.projectId = QStringLiteral("head-lookupfail");
+                    request.title = QStringLiteral("Sodium");
+                    check(installer->previewHeadless(
+                              request,
+                              [&](const ResourceInstallController::HeadlessInstallResult &value) {
+                                  preview = value;
+                                  previewed = true;
+                              },
+                              &problem),
+                          "T47.32 预览开得起来", problem);
+                    check(pumpUntil([&] { return previewed; }, 30000),
+                          "T47.32 结果回来了");
+                    check(api.requests.contains(QStringLiteral("/version_files")) &&
+                              preview.ok && preview.plan.has_value(),
+                          "★ T47.32 反查失败时照旧出 plan（不拦）",
+                          preview.errorCode + QLatin1Char(' ') + preview.error);
+                    if (preview.plan.has_value()) {
+                        check(preview.plan->mainFile.filename ==
+                                  QStringLiteral("headless-lookupfail.jar"),
+                              "★ T47.32 出的 plan 就是要装的那一版",
+                              preview.plan->mainFile.filename);
+                    }
                     QDir(AppPaths::versionDir(instanceId)).removeRecursively();
                 }
             }
