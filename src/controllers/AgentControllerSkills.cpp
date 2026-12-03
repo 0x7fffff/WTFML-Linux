@@ -44,16 +44,8 @@ void AgentController::applySkillToLoop() {
     m_loop->setCompaction(AgentContextCompactor::State::fromJson(m_session.summary));
 }
 
-void AgentController::refreshSkillUi() {
+void AgentController::refreshChipBar() {
     if (m_page == nullptr) return;
-    QList<AgentView::SkillOption> options;
-    // 内部模式只剩 general / crash-rescue / play；胶囊行由 C1-2 删掉，这里先把除 play 之外的
-    // 技能照旧列出去，界面行为不变。
-    for (const AgentSkill &skill : AgentSkillRegistry::builtins()) {
-        if (skill.id == QStringLiteral("play") || !skill.promptAvailable()) continue;
-        options.append(AgentView::SkillOption{skill.id, skill.name, skill.description});
-    }
-    m_page->setSkills(options, m_workflow.skill().id);
     refreshReasoningUi();
     refreshAutoSafeUi();
     refreshExecutionUi();
@@ -74,24 +66,11 @@ void AgentController::refreshReasoningUi() {
     m_page->setReasoningLevels(levels, m_profile.reasoningEffort);
 }
 
-void AgentController::onSkillChosen(const QString &skillId) {
+void AgentController::chooseSkillForTest(const QString &skillId) {
     const AgentSkill skill = AgentSkillRegistry::find(skillId);
-    if (skill.id.isEmpty()) return;
-    if (!skill.promptAvailable()) {
-        logPromptProblem(skill);
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate("AgentController", "模式「%1」不可用，请重启启动器后再试。")
-                                   .arg(skill.name));
-        }
-        return;
-    }
-    if (m_loop->busy()) {
-        if (m_page != nullptr) m_page->showNotice(QCoreApplication::translate("AgentController", "先停止当前回复再切换模式。"));
-        return;
-    }
+    if (skill.id.isEmpty() || !skill.promptAvailable() || m_loop->busy()) return;
     if (m_workflow.skill().id == skill.id) return;
     m_workflow.setSkill(skill);
-    // 换模式 = 新的一次处置：Auto-safe、旧计划与旧证据都不带过去。
     startIncident(AgentRepairState::Reason::kModeSwitch);
     if (!m_session.meta.id.isEmpty()) {
         m_session.meta.skill = skill.id;
@@ -99,12 +78,7 @@ void AgentController::onSkillChosen(const QString &skillId) {
         refreshSessions();
     }
     applySkillToLoop();
-    refreshSkillUi();
-    if (m_page != nullptr) {
-        m_page->showNotice(skill.id == QStringLiteral("general")
-                               ? QCoreApplication::translate("AgentController", "已切换至自由对话。")
-                               : QCoreApplication::translate("AgentController", "已切换至「%1」：%2").arg(skill.name, skill.description));
-    }
+    refreshChipBar();
 }
 
 void AgentController::onAutoSafeToggled(bool enabled) {
@@ -142,7 +116,7 @@ bool AgentController::enableAutoSafeForCurrentSession() {
     refreshAutoSafeUi();
     m_page->showNotice(QCoreApplication::translate(
         "AgentController",
-        "Auto-safe 已打开：隔离副本内的修改与测试启动不再逐步确认，本次对话内一直有效。"));
+        "Auto-safe 已开启：隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效。"));
     return true;
 }
 
@@ -217,6 +191,9 @@ void AgentController::refreshAutoSafeUi() {
 
 void AgentController::refreshExecutionUi() {
     if (m_page == nullptr) return;
-    const QString workflow = m_workflow.statusLine();
+    QString workflow = m_workflow.statusLine();
+    if (!workflow.isEmpty() && m_workflow.skill().id == QStringLiteral("crash-rescue")) {
+        workflow = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(workflow);
+    }
     m_page->setWorkflowStatus(m_execution != nullptr ? m_execution->statusLine(workflow) : workflow);
 }

@@ -78,8 +78,6 @@ public:
     void setConfigured(bool configured, const QString &statusText = QString());
     /// 当前模型（「配置名 · 模型 ID」），写进 ⚙ 的悬停提示。
     void setModelLabel(const QString &label);
-    /// 模式卡片（自由对话 / 体检 / 崩溃急救 / 升级 / 模组维护）。@p currentId 是选中的那个。
-    void setSkills(const QList<AgentView::SkillOption> &skills, const QString &currentId);
     /// 工作流的阶段/计划进度那一行（空串收起）。
     void setWorkflowStatus(const QString &text);
     /// 「思考强度」那颗循环胶囊：空 = 当前模型不支持（整颗收起来）。
@@ -136,7 +134,6 @@ signals:
     void approvalDenied(const QString &approvalId);
     void approvalSessionAllowed(const QString &approvalId);
     /// 点了模式卡片。
-    void skillChosen(const QString &skillId);
     /// 点了 Auto-safe 开关。
     void autoSafeToggled(bool enabled);
     /// 用户点了「思考强度」，换了下一档（走一轮：off → low → medium → high → off）。
@@ -172,6 +169,8 @@ private:
     void buildHeader(QWidget *chat, QVBoxLayout *chatLayout);
     void buildStream(QWidget *chat, QVBoxLayout *chatLayout);
     void buildChipBar(QWidget *chat, QVBoxLayout *chatLayout);
+    /// Auto-safe 与思考强度两颗胶囊都不显示时收起整行。
+    void refreshChipBar();
     void buildComposer(QWidget *chat, QVBoxLayout *chatLayout);
     void buildDrawer();
     void wire();
@@ -208,8 +207,7 @@ private:
     QLabel *m_noticeText = nullptr;
     QPushButton *m_noticeAction = nullptr;
     QWidget *m_longHint = nullptr;
-    QWidget *m_skillBar = nullptr;
-    QHBoxLayout *m_skillLayout = nullptr;
+    QWidget *m_chipBar = nullptr;
     QLabel *m_workflowStatus = nullptr;
     QPushButton *m_reasoningChip = nullptr;
     QList<QPair<QString, QString>> m_reasoningLevels;

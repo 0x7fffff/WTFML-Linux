@@ -152,7 +152,7 @@ void AgentController::selectSession(const QString &sessionId) {
     }
     m_lastContextPercent = 0;
     updateLongConversationHint();
-    refreshSkillUi();
+    refreshChipBar();
 }
 
 void AgentController::updateHeader() {

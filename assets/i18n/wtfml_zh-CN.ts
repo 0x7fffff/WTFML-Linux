@@ -384,6 +384,10 @@
     <context>
         <name>AgentApprovalCard</name>
         <message>
+            <source> · 执行时单独确认</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>展开全文</source>
             <translation type="unfinished"></translation>
         </message>
@@ -449,6 +453,13 @@
         </message>
     </context>
     <context>
+        <name>AgentApprovalPolicy</name>
+        <message>
+            <source>这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentArtifactStore</name>
         <message>
             <source>artifact 缺少会话 ID。</source>
@@ -490,39 +501,7 @@
     <context>
         <name>AgentAutoSafe</name>
         <message>
-            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>世界/存档不在事务授权范围</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>路径里带 .. 不在授权范围</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>写入必须落在本事务的工作区里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -577,6 +556,10 @@
         </message>
         <message>
             <source>备份目录未能完全删除。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>设置 %1 未能写回。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -681,18 +664,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>修复计划尚未批准。请先用 workflow.submitPlan 提交计划。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>计划中的步骤已全部执行，不能继续写入。请先验证并提交报告。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>计划须按顺序执行：当前第 %1 步为 %2，不是 %3。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>未知工具。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -724,11 +695,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>事务结束：Auto-safe 审计已写入 %1（%2 次启动）。</source>
+            <source>Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>事务已结束，Auto-safe 关闭。</source>
+            <source>事务已结束，Auto-safe 保持开启；审计已写入 %1（启动 %2 次）。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -757,14 +728,6 @@
         </message>
         <message>
             <source>上次未完成的审批已作废；需要重新请求并确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>打开后，计划一旦批准就按计划执行到事务结束：计划内的写盘和测试启动不再逐步弹审批。
-
-开着就一直有效；验证失败自动回滚；事务结束写审计。java.path、args.extraJvm、saves/ 和跨工作区写入无论如何都会被拒绝。
-
-不打开也可以修，只是每一步写盘都要你点一次「允许」。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -836,10 +799,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>Auto-safe 已绑定事务 %1：写入与启动都不再逐步确认。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -854,14 +813,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>要不要打开 Auto-safe</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>打开 Auto-safe</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>逐步确认</source>
             <translation type="unfinished"></translation>
         </message>
@@ -871,6 +822,22 @@
         </message>
         <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>是否开启 Auto-safe</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>开启后，隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效；验证失败将自动回滚，修复应用到原实例前仍需确认一次。
+
+Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
+
+不开启也可修复：批准修复计划后，计划内的步骤不再逐一确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>开启 Auto-safe</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1029,23 +996,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>先停止当前回复再切换模式。</source>
+            <source>Auto-safe 已开启：隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已切换至自由对话。</source>
+            <source>崩溃急救 · %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已切换至「%1」：%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 只在崩溃急救与模组维护里可用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。开着就一直有效，事务结束写审计。</source>
+            <source>Auto-safe 在启动游戏模式里不可用。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1078,10 +1037,6 @@
         </message>
         <message>
             <source>会话已导出：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模式「%1」不可用，请重启启动器后再试。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1176,10 +1131,6 @@
         </message>
         <message>
             <source>未知工具：%1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1303,6 +1254,22 @@
         </message>
         <message>
             <source>修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>找不到这个工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个工作区不属于当前活动事务，不能读。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（事务工作区副本）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这是事务工作区里的副本：先用 fs.read 带上同一个 workspaceId 重读工作区里的这份文件，再用它返回的 fileIdentityToken 写入。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1580,6 +1547,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体正在修复此实例，请等修复结束后再还原。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>版本管理未接入。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1604,6 +1575,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>要备份的文件超过 512 MB，未创建备份。请缩小范围（例如只备份 config）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1624,7 +1599,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未读取到可备份的文件。</source>
+            <source>智能体修复前备份：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2111,6 +2086,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>无法读取该设置的当前值，不能在修复事务中修改：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>该设置键只接受 true 或 false。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2191,6 +2170,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>…… 等 %1 个文件
+</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>创建备份：%1（%2 个文件）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2259,7 +2243,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>以下文件未能读取，未进入备份：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>已恢复备份 %1（恢复前快照 %2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下设置在修复后被改过，未还原：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2958,10 +2950,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>模组兼容性分析</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3015,6 +3003,10 @@
         </message>
         <message>
             <source>仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。确认后，本会话内的平台查询不再询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3429,11 +3421,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可查看关联实例的文件；写入文件前会先征得确认。
-不同的问题请分别新建会话。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>显示更早的 %1 条消息</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3510,10 +3497,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>开着就一直有效：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>配置 API</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3523,6 +3506,10 @@
         </message>
         <message>
             <source>Ctrl+End 回到最新消息</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>开启后，隔离副本内的修改与测试启动不再逐步确认；Java 路径、JVM 参数与恢复备份等仍逐次确认，修复应用前会自动备份原文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3595,6 +3582,11 @@
         </message>
         <message>
             <source>请先配置 API</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可诊断关联实例、查找原因并修复；修改前会征得确认，并自动备份原文件。
+不同的问题请分别新建会话。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4051,7 +4043,19 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>状态文件损坏：%1</source>
+            <source>状态文件损坏且无法隔离，本次运行内不覆盖：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>状态文件损坏，已隔离：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>状态文件来自更新的版本，本次运行内不覆盖：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>处置状态删除失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4091,6 +4095,18 @@
         </message>
         <message>
             <source>提交修复事务</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复已应用。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复已应用。修复前的原文件已备份，可在实例设置「备份与操作」页的「从快照恢复…」中还原，也可以让智能体撤销这次修复。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>事务提交失败。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4279,10 +4295,6 @@
         </message>
         <message>
             <source>会话附属文件删除失败：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>处置状态删除失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4731,15 +4743,7 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>对话及锁定实例内的受控文件与诊断工具，不含修复事务、测试启动与二分定位。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>实例诊断</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>只读检查：运行启动诊断、完整性校验与模组统计，列出问题及后续操作。</source>
+            <source>主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4748,22 +4752,6 @@
         </message>
         <message>
             <source>支持诊断、计划、逐步审批修复与验证，每步均可拒绝或回滚。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>版本升级 / 移植</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>只读检查升级目标，执行升级时打开升级向导。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组维护</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5165,14 +5153,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>自由对话模式无需提交计划。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式无需提交计划，可直接调用工具。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>计划缺少目标（goal）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5315,10 +5295,6 @@
         </message>
         <message>
             <source>已失败</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>当前模式仅限只读，不能提交修复计划。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -6585,6 +6561,50 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体正在修复此实例，请等修复结束后再还原。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>放回 %1 个修复前的文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>删除 %1 个修复新增的文件</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>恢复 %1 项启动设置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将撤销这次智能体修复对「%1」的改动：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>，</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>。还原前会先备份这些文件的当前内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待还原备份：</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容，并删除该会话新建的 %3 个文件。还原前会先备份这些文件的当前内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>此实例</source>
             <translation type="unfinished"></translation>
         </message>
@@ -6743,6 +6763,14 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体修复前备份：%1（%2，%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体修复前备份：「%1」%2（%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>、</source>
             <translation type="unfinished"></translation>
         </message>
@@ -6849,20 +6877,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。
-
-待还原备份：
-%3</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。
-
-待还原备份：
-%3</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>还原智能体备份</source>
             <translation type="unfinished"></translation>
         </message>
@@ -6965,6 +6979,10 @@
 
 还原前的快照已保存在：
 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以下设置在修复后被改过，未还原：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15148,7 +15166,7 @@ Minecraft %2 / %3 %4</source>
         <name>InstanceUpgradePage</name>
         <message>
             <source>显示快照版</source>
-            <translation>显示快照版</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>完整复制世界目录</source>
@@ -15240,9 +15258,7 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message numerus="yes">
             <source> · %n 个世界 · %1</source>
-            <translation>
-                <numerusform> · %n 个世界 · %1</numerusform>
-            </translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已选 %1 类</source>
@@ -17178,23 +17194,23 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>输入玩家名称。在线服务端会查询官方玩家档案。</source>
-            <translation>输入玩家名称。在线服务端会查询官方玩家档案。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</source>
-            <translation>玩家名称须包含 1 至 16 个英文字母、数字或下划线。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未找到玩家「%1」的官方档案。</source>
-            <translation>未找到玩家「%1」的官方档案。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法查询玩家「%1」的官方档案，请稍后重试。</source>
-            <translation>无法查询玩家「%1」的官方档案，请稍后重试。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>服务端的在线模式已更改，请重新添加玩家。</source>
-            <translation>服务端的在线模式已更改，请重新添加玩家。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>「%1」已在名单中。</source>
@@ -23225,7 +23241,7 @@ SHA-256：%2
         <name>PresetController</name>
         <message>
             <source>提取为新预设</source>
-            <translation>提取为新预设</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在识别来源…</source>
@@ -23261,22 +23277,6 @@ SHA-256：%2
         </message>
         <message>
             <source>草稿</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>旧版预设未记录类别，九类均可收集。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>「游戏设置」预设不收录资源包与光影包。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>数据包按存档应用；目标中无同名存档时标记为「待应用」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅提取游戏设置、按键和资源清单。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23316,32 +23316,8 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已收到 %1 条平台模组引用</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>此类预设不收录：%1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>
 此类预设不收录：%1。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无法确认此实例模组的来源平台。其安装记录可能缺失，或文件已被替换。预设未创建。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未选择任何项，未创建新预设。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>此类预设不收录：%1；未创建新预设。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>未收到任何内容，未创建新预设。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23665,18 +23641,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>仅提取资源包。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>仅提取光影包。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>基础设置</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23794,43 +23758,11 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>未找到带有效平台安装记录的模组，未提取模组预设内容。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>内容已提取，但无法保存预设。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>；另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>未选择任何项。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已收到 %1 条平台模组引用（新增 %2 条）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已收到 %1 条平台模组引用。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>、</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>预设目录不可写，未创建新预设。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24218,7 +24150,7 @@ SHA-256：%2
         <name>PresetManagePage</name>
         <message>
             <source>搜索实例</source>
-            <translation>搜索实例</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>搜索名称或说明</source>
@@ -24393,14 +24325,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>新预设名称（可选）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>提取为新预设</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>目标实例</source>
             <translation type="unfinished"></translation>
         </message>
@@ -24511,6 +24435,10 @@ SHA-256：%2
         </message>
         <message>
             <source>saves/&lt;世界&gt;/datapacks/；目标实例无该存档时先记为「待应用」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -28677,6 +28605,26 @@ Minecraft %2 / %3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>读取不到要备份的文件：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法写入备份文件：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>写入备份文件失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取要备份的文件失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法提交备份文件：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>备份中的路径无效：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -28690,6 +28638,22 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>无法写入备份目录：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>要备份的文件超过 512 MB。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>磁盘空间不足，无法备份这些文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>备份已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>备份文件失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -28738,6 +28702,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>无法写回 %1。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法删除修复新增的文件：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32152,15 +32120,15 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>自动选择</source>
-            <translation>自动选择</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>显示快照版</source>
-            <translation>显示快照版</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>刷新版本列表</source>
-            <translation>刷新版本列表</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>目标构建号（可留空）</source>
@@ -34695,11 +34663,11 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     <context>
         <name>UpgradePageState</name>
         <message>
-            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
-            <translation>目标游戏版本低于当前版本，请选择相同或更新的版本。</translation>
+            <source>请选择目标游戏版本和加载器。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请选择目标游戏版本和加载器。</source>
+            <source>目标游戏版本低于当前版本，请选择相同或更新的版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

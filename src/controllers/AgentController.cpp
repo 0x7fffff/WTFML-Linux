@@ -317,7 +317,6 @@ void AgentController::wirePage() {
     connect(m_page, &AgentPage::instanceChipRequested, this, &AgentController::onInstanceMenuRequested);
     connect(m_page, &AgentPage::instanceChosen, this, &AgentController::onInstanceChosen);
     connect(m_page, &AgentPage::sessionExportRequested, this, &AgentController::onExport);
-    connect(m_page, &AgentPage::skillChosen, this, &AgentController::onSkillChosen);
     connect(m_page, &AgentPage::autoSafeToggled, this, &AgentController::onAutoSafeToggled);
     connect(m_page, &AgentPage::reasoningLevelChosen, this, [this](const QString &level) {
         m_profile.reasoningEffort = level;
@@ -433,7 +432,7 @@ void AgentController::wirePage() {
                             m_page->showNotice(
                                 QCoreApplication::translate(
                                     "AgentController",
-                                    "事务结束，Auto-safe 仍然开着：审计已写入 %1（%2 次启动）。")
+                                    "事务已结束，Auto-safe 保持开启；审计已写入 %1（启动 %2 次）。")
                                     .arg(audit.value(QStringLiteral("path")).toString())
                                     .arg(audit.value(QStringLiteral("launches")).toInt()));
                         }

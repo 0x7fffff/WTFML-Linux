@@ -11,6 +11,7 @@
 #include "AgentToolCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "HudWindow.hpp"
+#include <QRegularExpression>
 #include "OverlayHost.hpp"
 #include "agent/AgentPaths.hpp"
 #include "agent/AgentProviderAdapters.hpp"
@@ -501,8 +502,8 @@ int MwAgentChecks(QApplication &app) {
         controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
         check(controller->workflow()->skill().id == QStringLiteral("crash-rescue"),
               "真窗口：切到崩溃急救模式");
-        check(page->findChild<QPushButton *>(QStringLiteral("agentSkill_crash-rescue")) != nullptr,
-              "真窗口：模式卡片跟着换");
+        check(page->findChildren<QPushButton *>(QRegularExpression(QStringLiteral("^agentSkill_"))).isEmpty(),
+              "真窗口：界面上没有模式按钮");
         AgentSession skillSession;
         controller->sessionStore()->load(controller->currentSessionId(), &skillSession, nullptr);
         check(skillSession.meta.skill == QStringLiteral("crash-rescue"),
@@ -1153,6 +1154,14 @@ int MwAgentChecks(QApplication &app) {
         check(asked.contains(QStringLiteral("0xC0000005")), "崩溃转发：崩溃摘要带进提问", asked.left(80));
         check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Crash Rescue")),
               "崩溃转发：这一轮的系统提示就是崩溃急救");
+        auto *crashStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
+        check(crashStatus != nullptr && crashStatus->text().startsWith(QStringLiteral("崩溃急救 · ")),
+              "崩溃转发：状态行以「崩溃急救 · 」开头", crashStatus != nullptr ? crashStatus->text() : QString());
+        auto *mainAutoSafe = page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(mainAutoSafe != nullptr && !mainAutoSafe->isHidden(), "主界面：Auto-safe 胶囊可见");
+        check(window.hudWindow() != nullptr &&
+                  window.hudWindow()->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton")) == nullptr,
+              "HUD：没有 Auto-safe 胶囊");
         controller->chooseSkillForTest(QStringLiteral("general"));
 
         // 任务中心那一颗「询问智能体」走的是**同一条路**：先有一笔崩溃记录（带实例与退出码），

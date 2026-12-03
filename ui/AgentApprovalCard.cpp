@@ -10,10 +10,12 @@
 #include "VersionIcons.hpp"
 
 #include <QAbstractTextDocumentLayout>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QKeyEvent>
 #include <QLabel>
@@ -21,7 +23,9 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QRegularExpression>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -41,6 +45,25 @@ public:
 protected:
     void wheelEvent(QWheelEvent *event) override { event->ignore(); }
 };
+
+/// 计划卡：执行时还会单独弹卡的步骤，在步骤行末尾标注（次要说明色）。
+/// 步骤行形如「2. tool — reason」，与 `confirmEachTime` 同序。
+void markConfirmEachTime(QPlainTextEdit *edit, const QJsonArray &flags) {
+    if (flags.isEmpty()) return;
+    static const QRegularExpression stepLine(QStringLiteral("^(\\d+)\\. "));
+    QTextCharFormat note;
+    note.setForeground(edit->palette().color(QPalette::PlaceholderText));
+    const QString text = QCoreApplication::translate("AgentApprovalCard", " · 执行时单独确认");
+    for (QTextBlock block = edit->document()->lastBlock(); block.isValid(); block = block.previous()) {
+        const QRegularExpressionMatch match = stepLine.match(block.text());
+        if (!match.hasMatch()) continue;
+        const int index = match.captured(1).toInt() - 1;
+        if (index < 0 || index >= flags.size() || !flags.at(index).toBool()) continue;
+        QTextCursor cursor(block);
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertText(text, note);
+    }
+}
 
 }  // namespace
 
@@ -178,6 +201,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString preview = request.value(QStringLiteral("preview")).toString();
     m_previewExpanded = false;
     m_preview->setPlainText(diff.isEmpty() ? preview : diff);
+    markConfirmEachTime(m_preview, request.value(QStringLiteral("confirmEachTime")).toArray());
     m_preview->setVisible(!diff.isEmpty() || !preview.isEmpty());
     updatePreviewToggleStyle();
     updatePreviewHeight();

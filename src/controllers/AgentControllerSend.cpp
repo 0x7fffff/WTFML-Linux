@@ -58,7 +58,7 @@ void AgentController::sendFromHud(const QString &text) {
     }
     m_session.meta.skill = play.id;
     applySkillToLoop();
-    refreshSkillUi();
+    refreshChipBar();
     onSend(trimmed);
 }
 

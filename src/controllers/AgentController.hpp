@@ -117,8 +117,8 @@ public:
     void applyProfileForTest(const AgentProviderProfile &profile, const QString &apiKey);
     void cancelForTest() { onStop(); }
     void sendForTest(const QString &text) { onSend(text); }
-    /// 测试专用：直接切模式（等价于点模式卡片）。
-    void chooseSkillForTest(const QString &skillId) { onSkillChosen(skillId); }
+    /// 测试专用：直接切内部模式并开始一次新处置（界面已没有模式入口）。
+    void chooseSkillForTest(const QString &skillId);
     /// 测试专用：直接选实例（等价于点实例下拉里的一项），跳过不了那个三岔口确认框。
     void chooseInstanceForTest(const QString &instanceId) { onInstanceChosen(instanceId); }
     /// 测试专用：工作流此刻的阶段、计划步数与批准状态（`AgentWorkflow::statusJson()`）。
@@ -232,7 +232,6 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
-    void onSkillChosen(const QString &skillId);
     void onAutoSafeToggled(bool enabled);
     void disableAutoSafe(const QString &reason);
     void refreshAutoSafeUi();
@@ -279,7 +278,7 @@ private:
     QPair<QString, QString> incidentTransaction() const;
     /// 状态落盘：加密会话去掉证据摘要原文。
     void saveRepairState(const AgentRepairState::State &state);
-    void refreshSkillUi();
+    void refreshChipBar();
     /// 把执行控制器的状态行（阶段 · 证据条数 · 预算）刷到界面。
     void refreshExecutionUi();
     /// 「思考强度」那颗胶囊：当前模型支持推理时才给 low/medium/high 三档。

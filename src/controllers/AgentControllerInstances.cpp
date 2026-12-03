@@ -68,7 +68,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     startIncident(AgentRepairState::Reason::kCrash);
     flushSave(true);
     refreshSessions();
-    refreshSkillUi();
+    refreshChipBar();
     updateHeader();
 
     const QString prompt =
@@ -133,14 +133,14 @@ void AgentController::offerAutoSafeForCrash() {
     if (m_autoSafe.enabled()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question,
-        QCoreApplication::translate("AgentController", "要不要打开 Auto-safe"),
+        QCoreApplication::translate("AgentController", "是否开启 Auto-safe"),
         QCoreApplication::translate(
             "AgentController",
-            "打开后，隔离副本内的修改与测试启动不再逐步确认，本次对话内一直有效；"
-            "验证失败自动回滚，改动落到原实例之前仍会确认一次提交。\n\n"
-            "Java、JVM 参数、恢复备份与存档写入无论如何都逐次确认。\n\n"
-            "不打开也可以修，只是每一步写盘都要你点一次「允许」。"),
-        QStringList{QCoreApplication::translate("AgentController", "打开 Auto-safe"),
+            "开启后，隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效；"
+            "验证失败将自动回滚，修复应用到原实例前仍需确认一次。\n\n"
+            "Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。\n\n"
+            "不开启也可修复：批准修复计划后，计划内的步骤不再逐一确认。"),
+        QStringList{QCoreApplication::translate("AgentController", "开启 Auto-safe"),
                     QCoreApplication::translate("AgentController", "逐步确认")},
         1 /* 默认落在「逐步确认」：这是 D12 的默认关 */, -1);
     if (choice != 0) return;

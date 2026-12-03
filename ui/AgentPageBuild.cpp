@@ -287,28 +287,28 @@ void AgentPage::buildStream(QWidget *chat, QVBoxLayout *chatLayout) {
 }
 
 void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
-    // ---------- 模式卡片（Stage 2）----------
-    // 一行胶囊按钮：自由对话 / 实例诊断 / 崩溃急救 / 版本升级 / 模组维护。点一下切技能；
-    // 工具箱与提示词跟着换（控制器负责），这里只画和发信号。
-    m_skillBar = new QWidget(chat);
-    m_skillBar->setObjectName(QStringLiteral("agentSkillBar"));
-    m_skillBar->setMaximumWidth(kColumnMax);
-    m_skillLayout = new QHBoxLayout(m_skillBar);
-    m_skillLayout->setContentsMargins(0, 0, 0, 6);
-    m_skillLayout->setSpacing(6);
+    // ---------- 胶囊行 ----------
+    // 右对齐的 Auto-safe 与「思考：…」两颗胶囊；都不显示时整行收起（refreshChipBar）。
+    m_chipBar = new QWidget(chat);
+    m_chipBar->setObjectName(QStringLiteral("agentChipBar"));
+    m_chipBar->setMaximumWidth(kColumnMax);
+    auto *chipLayout = new QHBoxLayout(m_chipBar);
+    chipLayout->setContentsMargins(0, 0, 0, 6);
+    chipLayout->setSpacing(6);
+    chipLayout->addStretch(1);
     m_workflowStatus = new QLabel(chat);
     m_workflowStatus->setObjectName(QStringLiteral("agentWorkflowStatus"));
     m_workflowStatus->setFont(pxFont(m_workflowStatus->font(), 12));
     m_workflowStatus->setForegroundRole(QPalette::PlaceholderText);
     m_workflowStatus->hide();
     // Auto-safe：隔离副本里的改动自动走，提交前仍确认一次（S5.7）。除启动游戏外都出现。
-    m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_skillBar);
+    m_autoSafeButton = new QPushButton(QStringLiteral("Auto-safe"), m_chipBar);
     m_autoSafeButton->setObjectName(QStringLiteral("agentAutoSafeButton"));
     m_autoSafeButton->setCheckable(true);
     m_autoSafeButton->setCursor(Qt::PointingHandCursor);
     m_autoSafeButton->setToolTip(QCoreApplication::translate(
         "AgentPage",
-        "开启后，隔离副本内的修改与测试启动不再逐步确认；Java、JVM 参数与恢复备份等仍逐次确认，"
+        "开启后，隔离副本内的修改与测试启动不再逐步确认；Java 路径、JVM 参数与恢复备份等仍逐次确认，"
         "修复应用前会自动备份原文件。"));
     m_autoSafeButton->setAccessibleName(QStringLiteral("Auto-safe"));
     Theme::markButton(m_autoSafeButton, Theme::ButtonKind::Ghost);
@@ -316,7 +316,7 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
             [this](bool checked) { emit autoSafeToggled(checked); });
     m_autoSafeButton->hide();
     // 思考强度：一颗循环胶囊（和 pi 的 /thinking 同一个手感）——点一下换下一档。
-    m_reasoningChip = new QPushButton(m_skillBar);
+    m_reasoningChip = new QPushButton(m_chipBar);
     m_reasoningChip->setObjectName(QStringLiteral("agentReasoningChip"));
     m_reasoningChip->setCursor(Qt::PointingHandCursor);
     m_reasoningChip->setAccessibleName(QCoreApplication::translate("AgentPage", "思考强度"));
@@ -330,13 +330,16 @@ void AgentPage::buildChipBar(QWidget *chat, QVBoxLayout *chatLayout) {
         emit reasoningLevelChosen(entry.first);
     });
     m_reasoningChip->hide();
+    chipLayout->addWidget(m_autoSafeButton);
+    chipLayout->addWidget(m_reasoningChip);
+    m_chipBar->hide();
     {
         auto *skillLine = new QHBoxLayout;
         skillLine->setContentsMargins(0, 0, Theme::scrollBarGutterInset(), 0);
         auto *skillColumn = new QVBoxLayout;
         skillColumn->setContentsMargins(0, 0, 0, 0);
         skillColumn->setSpacing(2);
-        skillColumn->addWidget(m_skillBar);
+        skillColumn->addWidget(m_chipBar);
         skillColumn->addWidget(m_workflowStatus);
         skillLine->addWidget(new QWidget(chat), 1);
         skillLine->addLayout(skillColumn);
