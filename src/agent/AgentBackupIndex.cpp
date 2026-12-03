@@ -357,7 +357,8 @@ RestorePlan restorePlan(const QList<Item> &group) {
         seen.insert(path.toLower());
         return true;
     };
-    // 从旧到新走一遍：同一个路径只认最早提到它的那一份，`added` 优先于同一份的 `paths`。
+    // 从旧到新走一遍：同一个路径只认最早提到它的那一份，
+    // `added` 优先于同一份的 `paths`。
     for (int i = group.size() - 1; i >= 0; --i) {
         for (const QString &path : group.at(i).added) {
             if (!take(path)) continue;
@@ -368,7 +369,8 @@ RestorePlan restorePlan(const QList<Item> &group) {
             if (take(path)) plan.files.append({path, i});
         }
     }
-    // 规则 3：先建的文件被更新的备份又写过，这段内容没有 sha1 记录 → 不带 hash，照旧删。
+    // 规则 3：先建的文件被更新的备份又写过，这段内容没有 sha1 记录
+    // → 不带 hash，照旧删。
     const auto mentions = [](const QStringList &paths, const QString &key) {
         return std::any_of(paths.cbegin(), paths.cend(), [&key](const QString &path) {
             return path.compare(key, Qt::CaseInsensitive) == 0;

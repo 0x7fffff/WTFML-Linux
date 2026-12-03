@@ -105,7 +105,10 @@ QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) 
     const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
     QStringList paths;
     QSet<int> contributors;
-    for (const auto &file : plan.files) { paths.append(file.path); contributors.insert(file.item); }
+    for (const auto &file : plan.files) {
+        paths.append(file.path);
+        contributors.insert(file.item);
+    }
     qint64 bytes = 0;
     for (const int index : std::as_const(contributors)) bytes += group.at(index).bytes;
     QString sessionTitle;
@@ -115,7 +118,8 @@ QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) 
             break;
         }
     }
-    // 修复/写入新增的文件也要算进「这次动了哪些文件」，但它们不在备份里（还原时删掉）。
+    // 修复/写入新增的文件也要算进「这次动了哪些文件」，
+    // 但它们不在备份里（还原时删掉）。
     const QStringList &addedPaths = plan.removePaths;
     const AgentBackups::Item &newest = group.constFirst();
     const QString time = newest.createdAt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
@@ -613,7 +617,8 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                                        tr("智能体正在修复此实例，请等修复结束后再还原。"));
             return;
         }
-        // 放回哪些、删哪些、删的带不带 hash：与 agentPickLine / startFilesRestore 同一份计划。
+        // 放回哪些、删哪些、删的带不带 hash：
+        // 与 agentPickLine / startFilesRestore 同一份计划。
         const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
         const int restored = int(plan.files.size());
         const QStringList &removePaths = plan.removePaths;
@@ -819,16 +824,19 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
     log(tr("%1：%2").arg(title, QDir::toNativeSeparators(instanceDir)));
     runRestoreJob([group, instanceDir, instanceId, removePaths, addedHashes](
                       const std::function<bool()> &cancelled) {
-        // group 从新到旧；只读计划选中的那几份，规则 1 的路径即使在某份 `paths` 里也跳过。
+        // group 从新到旧；只读计划选中的那几份，
+        // 规则 1 的路径即使在某份 `paths` 里也跳过。
         const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
         QHash<QString, int> wanted;
+        QSet<int> needed;
         for (const AgentBackups::RestorePlan::File &file : plan.files) {
             wanted.insert(file.path.toLower(), file.item);
+            needed.insert(file.item);
         }
         QList<BackupFiles::FilePayload> files;
         AgentBackupIndex legacy;
         for (int i = group.size() - 1; i >= 0; --i) {
-            if (!wanted.values().contains(i)) continue;
+            if (!needed.contains(i)) continue;
             QList<BackupFiles::FilePayload> part;
             QString problem;
             if (!AgentBackups::readFiles(group.at(i), &legacy, &part, &problem)) {
