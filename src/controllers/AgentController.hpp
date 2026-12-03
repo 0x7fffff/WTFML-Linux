@@ -192,7 +192,7 @@ private:
     void scheduleSave();
     void flushSave(bool snapshot);
     void upsertAssistant(const Agent::Message &message);
-    /// 流式增量的合并窗口（#240）：{停止累积后}、切会话、关窗、回合结束时必须刷出。
+    /// 流式增量的合并窗口（#240）：切会话、关窗、回合结束、回合失败时都要先刷出。
     void flushAssistantUpdate();
     void scheduleAssistantFlush();
     // 下面五个：界面那一份调用 + HUD 那一发信号，一处发完（只在 HUD 会话时发后者）。

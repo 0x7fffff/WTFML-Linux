@@ -109,9 +109,8 @@ void AgentController::refreshSessions() {
 
 void AgentController::selectSession(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
-    // 上一会话还没排上去的那段正文属于它，不能跟着下一条消息跑到新会话里。
-    m_streamTimer->stop();
-    m_streamPendingValid = false;
+    // 上一会话还没排上去的那段正文先刷进它自己，再切换。
+    flushAssistantUpdate();
     if (m_loop->busy()) {
         m_loop->cancel();
         flushSave(true);

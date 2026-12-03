@@ -195,8 +195,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 scheduleAssistantFlush();
             });
     connect(m_loop, &AgentLoop::turnFailed, this, [this](const Agent::Error &error) {
-        m_streamTimer->stop();
-        m_streamPendingValid = false;
+        // 失败收尾前先把手里的正文刷进会话，再走原来的失败处理。
+        flushAssistantUpdate();
         m_session.pendingApproval = {};
         if (m_page != nullptr) {
             setPageStreaming(false);
@@ -475,10 +475,10 @@ void AgentController::wirePage() {
 void AgentController::shutdown() {
     if (m_shuttingDown) return;
     m_shuttingDown = true;
+    // 先刷窗口里攒着的那段正文，再停存盘定时器：刷出会排一次存盘，那个定时器在这儿之后
+    // 没有机会再跑，顺序反了这一次存盘就丢了。
+    flushAssistantUpdate();
     if (m_saveTimer != nullptr) m_saveTimer->stop();
-    if (m_streamTimer != nullptr) m_streamTimer->stop();
-    // 还没排上去的那一段正文先交给会话，否则关窗会把最后几个字丢掉。
-    m_streamPendingValid = false;
     if (m_loop != nullptr && m_loop->busy()) {
         m_loop->cancel();
     }
