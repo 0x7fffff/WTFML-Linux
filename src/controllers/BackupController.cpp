@@ -101,32 +101,22 @@ QString BackupController::pickLine(const QString &zipPath, const QString &from) 
 
 QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) {
     if (group.isEmpty()) return QString();
-    // 组里同一个文件只算最早那一份（还原时也只用它）。
+    // 组里同一个文件只算一次：放回 / 删除的分法见 AgentBackups::restorePlan。
+    const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
     QStringList paths;
-    QSet<QString> seen;
+    QSet<int> contributors;
+    for (const auto &file : plan.files) { paths.append(file.path); contributors.insert(file.item); }
     qint64 bytes = 0;
+    for (const int index : std::as_const(contributors)) bytes += group.at(index).bytes;
     QString sessionTitle;
-    for (auto it = group.crbegin(); it != group.crend(); ++it) {
-        bool fresh = false;
-        for (const QString &path : it->paths) {
-            if (seen.contains(path.toLower())) continue;
-            seen.insert(path.toLower());
-            paths.append(path);
-            fresh = true;
+    for (const AgentBackups::Item &item : group) {
+        if (!item.sessionTitle.isEmpty()) {
+            sessionTitle = item.sessionTitle;
+            break;
         }
-        if (fresh) bytes += it->bytes;
-        if (!it->sessionTitle.isEmpty()) sessionTitle = it->sessionTitle;
     }
     // 修复/写入新增的文件也要算进「这次动了哪些文件」，但它们不在备份里（还原时删掉）。
-    QStringList addedPaths;
-    QSet<QString> seenAdded;
-    for (const AgentBackups::Item &item : group) {
-        for (const QString &path : item.added) {
-            if (seenAdded.contains(path.toLower())) continue;
-            seenAdded.insert(path.toLower());
-            addedPaths.append(path);
-        }
-    }
+    const QStringList &addedPaths = plan.removePaths;
     const AgentBackups::Item &newest = group.constFirst();
     const QString time = newest.createdAt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
     const QString first = paths.isEmpty() ? QString() : paths.constFirst();
@@ -623,23 +613,13 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                                        tr("智能体正在修复此实例，请等修复结束后再还原。"));
             return;
         }
-        QSet<QString> paths;
-        QStringList removePaths;
-        QHash<QString, QString> addedHashes;
-        QSet<QString> seenAdded;
+        // 放回哪些、删哪些、删的带不带 hash：与 agentPickLine / startFilesRestore 同一份计划。
+        const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
+        const int restored = int(plan.files.size());
+        const QStringList &removePaths = plan.removePaths;
+        const QHash<QString, QString> &addedHashes = plan.removeHashes;
         QJsonArray settings;
         for (const AgentBackups::Item &item : group) {
-            for (const QString &path : item.paths) paths.insert(path.toLower());
-            for (const QString &path : item.added) {
-                if (seenAdded.contains(path.toLower())) continue;
-                seenAdded.insert(path.toLower());
-                removePaths.append(path);
-            }
-            for (auto it = item.addedHashes.cbegin(); it != item.addedHashes.cend(); ++it) {
-                if (item.added.contains(it.key()) && !addedHashes.contains(it.key())) {
-                    addedHashes.insert(it.key(), it.value());
-                }
-            }
             for (const QJsonValue &entry : item.settings) settings.append(entry);
         }
         const QChar newline(0x0A);
@@ -647,7 +627,7 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         if (group.constFirst().trigger == AgentBackups::kTriggerRepair) {
             // §7.4 的正文：开头 + 三段（数量为 0 的不出现），段间用「，」。
             QStringList parts;
-            if (!paths.isEmpty()) parts.append(tr("放回 %1 个修复前的文件").arg(paths.size()));
+            if (restored > 0) parts.append(tr("放回 %1 个修复前的文件").arg(restored));
             if (!removePaths.isEmpty()) {
                 parts.append(tr("删除 %1 个修复新增的文件").arg(removePaths.size()));
             }
@@ -659,14 +639,14 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         } else if (group.constFirst().trigger == AgentBackups::kTriggerWrite) {
             body = removePaths.isEmpty()
                 ? tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。")
-                          .arg(displayName(versionId)).arg(paths.size()) +
+                          .arg(displayName(versionId)).arg(restored) +
                       newline + newline + tr("待还原备份：") + newline + line
                 : tr("将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容，并删除该会话新建的 %3 个文件。还原前会先备份这些文件的当前内容。")
-                          .arg(displayName(versionId)).arg(paths.size()).arg(removePaths.size()) +
+                          .arg(displayName(versionId)).arg(restored).arg(removePaths.size()) +
                       newline + newline + tr("待还原备份：") + newline + line;
         } else {
             body = tr("将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。")
-                       .arg(displayName(versionId)).arg(paths.size()) +
+                       .arg(displayName(versionId)).arg(restored) +
                    newline + newline + tr("待还原备份：") + newline + line;
         }
         const QPointer<BackupController> alive(this);
@@ -839,23 +819,26 @@ Tasks::TaskId BackupController::startFilesRestore(const QString &instanceId,
     log(tr("%1：%2").arg(title, QDir::toNativeSeparators(instanceDir)));
     runRestoreJob([group, instanceDir, instanceId, removePaths, addedHashes](
                       const std::function<bool()> &cancelled) {
-        // group 从新到旧；倒着读，同一个文件只留最早那一份（会话第一次写入前的原样）。
+        // group 从新到旧；只读计划选中的那几份，规则 1 的路径即使在某份 `paths` 里也跳过。
+        const AgentBackups::RestorePlan plan = AgentBackups::restorePlan(group);
+        QHash<QString, int> wanted;
+        for (const AgentBackups::RestorePlan::File &file : plan.files) {
+            wanted.insert(file.path.toLower(), file.item);
+        }
         QList<BackupFiles::FilePayload> files;
-        QSet<QString> seen;
         AgentBackupIndex legacy;
-        for (auto it = group.crbegin(); it != group.crend(); ++it) {
+        for (int i = group.size() - 1; i >= 0; --i) {
+            if (!wanted.values().contains(i)) continue;
             QList<BackupFiles::FilePayload> part;
             QString problem;
-            if (!AgentBackups::readFiles(*it, &legacy, &part, &problem)) {
+            if (!AgentBackups::readFiles(group.at(i), &legacy, &part, &problem)) {
                 BackupFiles::RestoreResult failed;
                 failed.stage = BackupFiles::RestoreResult::Stage::ReadManifest;
                 failed.problem = problem;
                 return failed;
             }
             for (const BackupFiles::FilePayload &file : std::as_const(part)) {
-                if (seen.contains(file.path.toLower())) continue;
-                seen.insert(file.path.toLower());
-                files.append(file);
+                if (wanted.value(file.path.toLower(), -1) == i) files.append(file);
             }
         }
         BackupFiles::Manifest safety;

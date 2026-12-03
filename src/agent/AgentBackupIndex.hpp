@@ -108,6 +108,17 @@ struct Item {
     bool legacy() const { return path.isEmpty(); }
 };
 
+/// 一组备份整组还原时算哪些文件放回、哪些删掉：每个路径按小写比只看最早提到它的那份（`added` 优先）。
+struct RestorePlan {
+    struct File {
+        QString path;
+        int item = -1;  ///< 从哪一份取内容（group 下标，0 = 最新）
+    };
+    QList<File> files;        ///< 要放回的（照旧取最早那份的内容）
+    QStringList removePaths;  ///< 要删掉的新增文件
+    QHash<QString, QString> removeHashes;  ///< 没被更新的备份改写过的才带 D2-1 记的 sha1
+};
+RestorePlan restorePlan(const QList<Item> &group);
 /// 新旧两库里 @p instanceId 的备份（为空 = 全部），从新到旧。@p legacy 为空则不读旧库。
 QList<Item> list(const QString &instanceId, AgentBackupIndex *legacy);
 /// 读回一份备份的全部文件（新格式逐个核对 sha1，旧格式解密）。
