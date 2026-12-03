@@ -90,7 +90,9 @@ void AgentController::onSend(const QString &text) {
             return;
         }
         m_session = created;
-        startIncident(AgentRepairState::Reason::kNewSession);  // 同上：新会话从一次新的处置开始
+        // 新会话从一次新的处置开始。会话建出来之前打开的 Auto-safe 属于这一次处置
+        // （那时候还没有上一次处置可以作废），别在这里关掉它。
+        startIncident(AgentRepairState::Reason::kNewSession, /*keepAutoSafe=*/true);
     }
 
     QString textForSend = trimmed;

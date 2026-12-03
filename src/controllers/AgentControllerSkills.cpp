@@ -176,10 +176,11 @@ void AgentController::disableAutoSafe(const QString &reason) {
     if (m_page != nullptr) m_page->setAutoSafeEnabled(false);
 }
 
-void AgentController::startIncident(const char *reason) {
+void AgentController::startIncident(const char *reason, bool keepAutoSafe) {
     // 上一次处置留在内存里的授权、计划与账本都不带过来：边界上只有这一条路。
     // Auto-safe 的审计理由就用这次处置的起因，换模式/换会话/崩溃转发分得开。
-    disableAutoSafe(QString::fromLatin1(reason));
+    // `keepAutoSafe`：会话都还没建出来，用户先开的开关属于这一次处置，不能关。
+    if (!keepAutoSafe) disableAutoSafe(QString::fromLatin1(reason));
     m_workflow.reset();
     m_taskLedger->onWorkflowReset();
     if (m_execution != nullptr) m_execution->beginIncident();

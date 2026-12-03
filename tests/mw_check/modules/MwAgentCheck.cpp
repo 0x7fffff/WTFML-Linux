@@ -1585,6 +1585,41 @@ int MwAgentChecks(QApplication &app) {
         QDir(AppPaths::versionDir(other.id)).removeRecursively();
     }
 
+    // #209 B2-4 修订：会话还没建出来时先打开的 Auto-safe 属于这一次处置。
+    // 发第一条消息会补建会话（走 startIncident(kNewSession)），这一步不能把开关关掉 ——
+    // 那时候没有「上一次处置」可以作废，关掉等于把用户刚点的设置吃了。
+    {
+        AgentRepairState::Store states;
+        QList<AgentSessionMeta> metas;
+        controller->sessionStore()->list(&metas, nullptr);
+        for (const AgentSessionMeta &meta : metas) controller->deleteSessionForTest(meta.id);
+        QCoreApplication::processEvents();
+        check(controller->currentSessionId().isEmpty(), "B2-4：先清到一条会话都没有",
+              controller->currentSessionId());
+
+        controller->chooseSkillForTest(QStringLiteral("crash-rescue"));
+        auto *autoSafeButton =
+            page->findChild<QPushButton *>(QStringLiteral("agentAutoSafeButton"));
+        check(autoSafeButton != nullptr && !autoSafeButton->isHidden(),
+              "B2-4：没有会话时急救模式下 Auto-safe 可见");
+        if (autoSafeButton != nullptr) autoSafeButton->click();
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
+              "B2-4：没有会话也能先打开 Auto-safe");
+
+        controller->sendForTest(QStringLiteral("第一条消息：先看崩溃日志"));
+        check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+              "B2-4：补建会话这一轮跑完");
+        check(controller->autoSafeEnabledForTest() && page->autoSafeEnabled(),
+              "★ B2-4：补建会话不关掉会话建出来之前打开的 Auto-safe");
+        AgentRepairState::State state;
+        check(states.load(controller->currentSessionId(), &state) &&
+                  state.incidentReason == QStringLiteral("new_session"),
+              "B2-4：补建出来的会话仍记 new_session 起因", state.incidentReason);
+
+        controller->chooseSkillForTest(QStringLiteral("general"));
+        QCoreApplication::processEvents();
+    }
+
     controller->shutdown();
     check(controller->loop()->state() == AgentLoop::State::Cancelled ||
               !controller->loop()->busy(),
