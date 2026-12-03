@@ -200,7 +200,7 @@ inline QList<Shot> shots() {
     }
     for (const QString theme : {QStringLiteral("emerald"), QStringLiteral("dark")}) {
         if (en && theme == QLatin1String("dark")) continue;
-        list.append({"2-rescue-autosafe" + suffix(theme), theme, rescueRunning, true});
+        list.append({"2-rescue-autosafe" + suffix(theme), theme, rescueRunning});
         if (!en) list.append({"3-crash-prompt" + suffix(theme), theme, crashPrompt});
     }
     return list;

@@ -199,10 +199,10 @@ int UiFilesRowsCheck(QApplication &app) {
             }
             return false;
         };
-        // 整行扫一遍：图标、名字、行尾各个按钮的悬停都经过代理的 helpEvent。
+        // 扫行尾：开关、删除等按钮没有条目级提示，只能走代理的 helpEvent（名字区的提示由全局驱动接管，不经它）。
         bool anyPopup = false;
         bool anySystem = false;
-        for (int x = firstRow.left() + 2; x < firstRow.right(); x += 6) {
+        for (int x = firstRow.right() - 200; x < firstRow.right(); x += 4) {
             Popups::hideTooltip();
             QToolTip::hideText();
             const QPoint pos(x, firstRow.center().y());
