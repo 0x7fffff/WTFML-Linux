@@ -16463,6 +16463,10 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Sign-in expired; sign in again</translation>
         </message>
         <message>
+            <source>尚未登录账号。</source>
+            <translation>Not signed in to an account yet.</translation>
+        </message>
+        <message>
             <source>离线账号，无需联网登录</source>
             <translation>Offline account; no sign-in needed</translation>
         </message>
@@ -23967,6 +23971,41 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>返回</source>
             <translation>Back</translation>
+        </message>
+    </context>
+    <context>
+        <name>PlayAfterInstall</name>
+        <message>
+            <source>原因见任务中心。</source>
+            <translation>See the task center for the reason.</translation>
+        </message>
+        <message>
+            <source>%1 已启动。</source>
+            <translation>%1 launched.</translation>
+        </message>
+        <message>
+            <source>%1 已装好，但没有启动：%2</source>
+            <translation>%1 is installed but didn't launch: %2</translation>
+        </message>
+        <message>
+            <source>%1 的安装已取消。</source>
+            <translation>The installation of %1 was canceled.</translation>
+        </message>
+        <message>
+            <source>%1 安装失败：%2</source>
+            <translation>Couldn't install %1: %2</translation>
+        </message>
+        <message>
+            <source>%1 已装好，登录后自动启动。</source>
+            <translation>%1 is installed. It starts automatically after you sign in.</translation>
+        </message>
+        <message>
+            <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
+            <translation>This modpack asks for %1 GB of memory; this machine may not have enough.</translation>
+        </message>
+        <message>
+            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
+            <translation>This modpack asks for %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the instance's Java page.</translation>
         </message>
     </context>
     <context>

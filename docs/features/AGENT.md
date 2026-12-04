@@ -571,10 +571,13 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 - **审批前**（宿主同步校验，不合格直接回错误，不弹卡）：名称过 `InstanceFiles::validateDirName()` 与 `DownloadQueueController::reservationProblem()`；与已有实例或未完成安装重名时回错误并给 `suggestedName`，由模型再问用户，不弹「校验并修复」；有未完成的整合包导入记录直接报错；`vanilla` / `loader` 的 `minecraftVersion` 必须在在线清单里，`loader.version` 必须在 `play.loaderVersions` 的结果里，或者是 `latest` / `stable`；`modpack` 的 `(source, projectId, versionId)` 必须在本会话缓存里。
 - **审批卡**：数据整块放在审批请求的 `play` 对象里，`rows` 不再发，`preview`（审批请求的通封套键）留空串：`instanceName`、`minecraftVersion`、`loader{type, version}`（`type` 用显示名 NeoForge / Forge / Fabric / Quilt，不知道版本时 `version` 为空）、`modpack`（只有项目标题）、`modpackVersion`（版本名去掉与标题在单词边界上的公共前缀、再掐掉首尾的 `-_ `）、`source`（显示名）、`downloadSize`（压缩包字节数）；没有的键不写。行、标签与配色在 `ui/AgentApprovalCard.cpp`；按钮「安装并启动」「取消」（`approveText` / `denyText`），启动游戏模式的卡不设默认按钮，回车不误触安装。
 - **卡上那两行提醒都不拦安装**：`account` 在账号没就绪时写「未登录，装好后需登录才能启动」，登录过期时写「登录已过期，装好后需重新登录才能启动」，就绪时不带这个键；`java` 只对整合包和带加载器的版本算，现读一次该游戏版本的 `javaVersion.majorVersion`（`VersionManager::inspectVersionDetails()`），本机没有够新的 Java 时写「将自动下载 Java 21」这种话，15 秒读不到或读失败时不带这个键，装的时候照样会自动处理。
-- **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()` 并带上搜到的那条 hit 的图标身份（`ResourceCatalog::Hit::iconCacheId()`），实例图标用项目 logo；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上，不再收到后续结果。
+- **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()` 并带上搜到的那条 hit 的图标身份（`ResourceCatalog::Hit::iconCacheId()`），实例图标用项目 logo；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上等结果，但结果会**回到这条对话**（见下一节）。
+- **装完的结果回到对话**：`PlayAfterInstall` 在终态时往批准那张卡所属的会话追加一条本地助手消息——「X 已启动。」「X 已装好，但没有启动：原因」「X 安装失败：原因」「X 的安装已取消。」「X 已装好，登录后自动启动。」。消息落盘，下一轮随历史发给模型；失败原因原样带出（Java 自动下载失败中止整条安装时，那一条原因也在里面）。用户中途换了会话时只写盘，不动屏上那一段。
+- **没登录不启动**：装好那一刻账号没就绪（没有离线账号、没登录，或需要重新登录）就不启动，只记下这一个实例：HUD 浮层显示「X 已装好，登录后自动启动」和一个「登录」按钮，登录成功或选中离线账号之后自动启动，只触发一次；待启动记录只在内存里。
+- **建议内存只提示**：整合包清单写了建议内存（CurseForge 的 `minecraft.recommendedRam`），且当前是手动档、生效值低于建议值时，在 HUD 和对话里各说一句（「整合包建议分配 8 GB 内存，当前为 4 GB，可能卡顿；可在实例设置的 Java 页调整。」）；本机内存减 4 GB 后仍不够建议值时改说「本机内存可能不足」。不改成任何设置，也不加按钮。
 - **取消**：会话停止或取消时，引擎把在飞的调用逐个回 `Cancelled`。
 
-限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动；搜索结果与图标身份的缓存只放内存，重启启动器后同一组参数会重新请求。
+限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动；等登录的那一个实例也只记在内存里。搜索结果与图标身份的缓存只放内存，重启启动器后同一组参数会重新请求。
 
 ### 9.5 联网与固定诊断命令
 

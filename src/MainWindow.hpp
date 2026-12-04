@@ -209,6 +209,9 @@ public:
     void minimizeToTray();
     /// 托盘左键：恢复收起前那个界面。
     void restoreFromTray();
+    /// 账号就绪了（登录成功 / 选中离线账号）：收掉 HUD 那一行「登录后自动启动」，
+    /// 装好等着启动的实例接着启动（HUD 修复 #2，只这一次）。
+    void onAccountReady();
     HudWindow *hudWindow() const { return m_hud; }
     QSystemTrayIcon *trayIcon() const { return m_tray; }
     /// 测试钩子：按"有 @p running 个游戏在跑"摆 HUD 置顶（真实入口是 LauncherManager 的开始 / 结束信号）。
@@ -3205,6 +3208,9 @@ private:
     QPointer<QWidget> m_lastSurface;
     /// HUD 上点 ▷ 时没账号：登录成功后接着启动这一个。
     QString m_hudPendingLaunchId;
+    /// HUD 是被主覆盖层的一次提示撑成完整界面的（#4）：提示收干净就回 HUD。
+    /// `expandToFull()` 的其它入口（托盘、W 标、标题栏）会先把它清掉，不硬把人拉回去。
+    bool m_expandedForPrompt = false;
     /// HUD 对话这一段走到了终态（Done / Failed / Cancelled）：下一次提交先 `endHudSession()` 另起一条（§4.1）。
     bool m_hudSegmentOver = false;
 };

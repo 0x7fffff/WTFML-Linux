@@ -55,7 +55,6 @@
 #include <QJsonDocument>
 #include <QSettings>
 #include <QTimer>
-#include <QUrl>
 #include <QUuid>
 
 #include "AgentControllerInternals.hpp"

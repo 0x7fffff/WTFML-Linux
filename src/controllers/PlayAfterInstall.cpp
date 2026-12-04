@@ -9,6 +9,40 @@
 
 #include <QCoreApplication>
 
+#include <utility>
+
+namespace {
+
+/// 建议值和生效值都是 MB，提示里那句写 GB（8196 MB 给 8，4096 给 4）。
+QString gbText(int mb) {
+    return QString::number((mb + 512) / 1024);  // 四舍五入到整 GB，不引浮点
+}
+
+/// 终态那句话给不出原因时的兜底（任务的失败原因可能被上游漏填）。
+QString reasonOrFallback(const QString &reason) {
+    return reason.trimmed().isEmpty()
+               ? QCoreApplication::translate("PlayAfterInstall", "原因见任务中心。")
+               : reason;
+}
+
+/// #6 的那一句（定稿）：自动档、没有建议值、生效值已经够了，都不说话。
+QString memoryNoticeText(const PlayAfterInstall::MemoryFacts &facts) {
+    if (facts.autoMemory || facts.recommendedMb <= 0 || facts.effectiveMb <= 0) return QString();
+    if (facts.effectiveMb >= facts.recommendedMb) return QString();
+    // 本机内存减去 4 GB 之后仍不够建议值：那句话换成「本机内存可能不足」，不再提当前设置。
+    if (facts.hostTotalMb > 0 && facts.hostTotalMb - 4096 < facts.recommendedMb) {
+        return QCoreApplication::translate("PlayAfterInstall",
+                                          "整合包建议分配 %1 GB 内存，本机内存可能不足。")
+            .arg(gbText(facts.recommendedMb));
+    }
+    return QCoreApplication::translate(
+               "PlayAfterInstall",
+               "整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。")
+        .arg(gbText(facts.recommendedMb), gbText(facts.effectiveMb));
+}
+
+}  // namespace
+
 PlayAfterInstall::PlayAfterInstall(QObject *parent) : QObject(parent) {}
 
 void PlayAfterInstall::setTaskManager(Tasks::TaskManager *tasks) {
@@ -26,12 +60,46 @@ void PlayAfterInstall::watch(Tasks::TaskId taskId, const QString &instanceName) 
     if (taskId == Tasks::invalidTaskId() || instanceName.isEmpty()) return;
     if (m_watched.contains(taskId)) return;
     m_watched.insert(taskId, instanceName);
+    m_tracked.insert(instanceName);
+    // 会话只在登记时问一次：装十几分钟，中途用户可能另开了对话，结果仍要回到当时那一条。
+    if (m_sessionProbe) m_sessions.insert(instanceName, m_sessionProbe());
+}
+
+bool PlayAfterInstall::watchingInstance(const QString &instanceName) const {
+    if (instanceName.isEmpty()) return false;
+    for (auto it = m_watched.cbegin(); it != m_watched.cend(); ++it) {
+        if (it.value() == instanceName) return true;
+    }
+    return m_tracked.contains(instanceName) || m_launching.contains(instanceName) ||
+           m_launchTasks.values().contains(instanceName);
+}
+
+void PlayAfterInstall::note(const QString &sessionId, const QString &text) {
+    if (text.isEmpty()) return;
+    emit conversationNote(sessionId, text);
+}
+
+void PlayAfterInstall::settle(const QString &instanceName) {
+    m_tracked.remove(instanceName);
+    m_launching.remove(instanceName);
 }
 
 void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
     const Tasks::TaskSnapshot task = m_tasks != nullptr ? m_tasks->snapshot(id) : Tasks::TaskSnapshot{};
     if (const auto launch = m_launchTasks.constFind(id); launch != m_launchTasks.cend()) {
-        emit launchResult(launch.value(), success, success ? QString() : task.errorSummary);
+        // 同一个启动任务重复终态只报一次（`TaskManager` 本来只发一发，这一条是兜底）。
+        if (m_reportedLaunchTasks.contains(id)) return;
+        m_reportedLaunchTasks.insert(id);
+        const QString instanceName = launch.value();
+        const QString reason = success ? QString() : reasonOrFallback(task.errorSummary);
+        emit launchResult(instanceName, success, reason);
+        note(sessionOf(instanceName), success
+                                          ? QCoreApplication::translate("PlayAfterInstall", "%1 已启动。")
+                                                .arg(instanceName)
+                                          : QCoreApplication::translate("PlayAfterInstall",
+                                                                        "%1 已装好，但没有启动：%2")
+                                                .arg(instanceName, reason));
+        settle(instanceName);
         return;
     }
     const auto it = m_watched.find(id);
@@ -39,14 +107,50 @@ void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
     // 先摘掉再启动：同一个任务重复终态只启动一次（`TaskManager` 本来也只发一次，这一条是兜底）。
     const QString instanceName = it.value();
     m_watched.erase(it);
+    const QString sessionId = sessionOf(instanceName);
     if (!success) {
         if (task.state == Tasks::TaskState::Cancelled) {
             emit installCancelled(instanceName);
+            note(sessionId, QCoreApplication::translate("PlayAfterInstall", "%1 的安装已取消。")
+                                .arg(instanceName));
         } else {
-            emit installFailed(instanceName, task.errorSummary);
+            // #1：原因原样带出去（Java 自动下载失败会让整条安装带原因中止），对话里也是这一句。
+            const QString reason = reasonOrFallback(task.errorSummary);
+            emit installFailed(instanceName, reason);
+            note(sessionId, QCoreApplication::translate("PlayAfterInstall", "%1 安装失败：%2")
+                                .arg(instanceName, reason));
         }
+        settle(instanceName);
         return;
     }
+    announceMemory(instanceName, sessionId);
+    if (m_accountReady && !m_accountReady()) {
+        // #2：没登录就不启动。只记这一个实例，登录成功（或选中离线账号）后由 `onAccountReady()` 接着走。
+        m_pendingLoginName = instanceName;
+        m_pendingLoginSession = sessionId;
+        emit launchNeedsLogin(instanceName);
+        note(sessionId, QCoreApplication::translate("PlayAfterInstall", "%1 已装好，登录后自动启动。")
+                            .arg(instanceName));
+        return;
+    }
+    if (!m_launch) return;
+    expectLaunch(instanceName);
+    m_launch(instanceName);
+}
+
+void PlayAfterInstall::announceMemory(const QString &instanceName, const QString &sessionId) {
+    if (!m_memoryProbe) return;
+    const QString text = memoryNoticeText(m_memoryProbe(instanceName));
+    if (text.isEmpty()) return;
+    emit memoryNotice(instanceName, text);
+    note(sessionId, text);
+}
+
+void PlayAfterInstall::onAccountReady() {
+    if (m_pendingLoginName.isEmpty()) return;
+    const QString instanceName = std::exchange(m_pendingLoginName, QString());
+    m_pendingLoginSession.clear();
+    m_tracked.remove(instanceName);
     if (!m_launch) return;
     expectLaunch(instanceName);
     m_launch(instanceName);
@@ -80,6 +184,11 @@ void PlayAfterInstall::onTaskChanged(Tasks::TaskId id) {
 void PlayAfterInstall::launchReturned(const QString &instanceName) {
     if (!m_launching.remove(instanceName)) return;
     // 早退（没选上实例、别的启动正在半路）不建任务；原因要去任务中心看，照抄宿主那一句。
-    emit launchResult(instanceName, false,
-                      QCoreApplication::translate("AgentPlayHostImpl", "启动没有完成，原因见任务中心。"));
+    const QString reason =
+        QCoreApplication::translate("AgentPlayHostImpl", "启动没有完成，原因见任务中心。");
+    emit launchResult(instanceName, false, reason);
+    note(sessionOf(instanceName),
+         QCoreApplication::translate("PlayAfterInstall", "%1 已装好，但没有启动：%2")
+             .arg(instanceName, reason));
+    settle(instanceName);
 }

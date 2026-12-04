@@ -9,6 +9,7 @@
 #include "Support.hpp"
 
 #include "AgentApprovalCard.hpp"
+#include "ActivityPopover.hpp"
 #include "AgentPage.hpp"
 #include "HudConversation.hpp"
 #include "HudWindow.hpp"
@@ -32,6 +33,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QScreen>
 #include <QSystemTrayIcon>
 
@@ -352,7 +354,11 @@ int MwHudChecks(QApplication &app) {
         settle();
         check(heading.contains(QStringLiteral("正在启动")),
               "HUD-12 向 HUD 发关窗事件：走到主窗口 closeEvent（问「正在启动」）", heading);
-        check(window.isVisible(), "HUD-12 要确认时自动展开完整界面；答「继续启动」后不退出");
+        // 答「继续启动」= 不关。提示是被这次确认撑开的，收掉之后按 #4 回到 HUD —— 所以
+        // 判据是"还有界面活着、进程没退"，不是"完整界面还开着"。
+        check(hud->isVisible() || window.isVisible(),
+              "HUD-12 要确认时自动展开完整界面；答「继续启动」后不退出",
+              hud->isVisible() ? QStringLiteral("hud") : QStringLiteral("full"));
         launch->setStartingForTest(false);
     }
 
@@ -545,6 +551,188 @@ int MwHudChecks(QApplication &app) {
                           QCoreApplication::translate("AgentPlayHostImpl", "启动没有完成，原因见任务中心。"),
                   "B7-7 早退一个任务都没建：HUD 显示兜底句", conv->endLine()->text());
         }
+
+        // ================= 单 B：装完之后（#1 / #2 / #4 / #8 / #9 / #11） =================
+
+        // ---- B-1 被「装完就启动」盯着的导入不弹完成弹窗，结果回到对话（#1） ----
+        {
+            while (overlay->isOpen()) overlay->closeOverlay();
+            settle();
+            // ① 前提：没被盯着的那一趟照旧弹「整合包已安装」，这条弹窗确实会来。
+            bool sawCompletePrompt = false;
+            QString completeTitle;
+            QTimer::singleShot(50, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) {
+                    if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
+                        completeTitle = title->text();
+                    }
+                    sawCompletePrompt = true;
+                    box->reject();
+                }
+            });
+            QTimer::singleShot(3000, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            window.simulateModpackImportFinishedForTest(
+                idB, QStringLiteral("整合包「B」已安装为实例「%1」。").arg(idB));
+            waitUntil([] { return false; }, 300);
+            check(sawCompletePrompt && completeTitle == QStringLiteral("整合包已安装"),
+                  "B-1 前提：没被「装完就启动」盯着的导入照旧弹「整合包已安装」", completeTitle);
+
+            // ② 被盯着的那一趟：装完不弹，结果由 HUD 和对话说。
+            // 次序照真机：装完那一刻先建出启动任务（同一轮里、事件还没跑），导入收尾随后到，
+            // 启动任务最后才有结果 —— 收尾那一下正落在「装完就启动那一段」里面。
+            const Tasks::TaskId watchedInstall = installTask();  // 里面已经 watch(idA)
+            tasks->succeed(watchedInstall);
+            const Tasks::TaskId brokenLaunch =
+                tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
+            sawCompletePrompt = false;
+            completeTitle.clear();
+            QTimer::singleShot(50, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) {
+                    sawCompletePrompt = true;
+                    box->reject();
+                }
+            });
+            window.simulateModpackImportFinishedForTest(
+                idA, QStringLiteral("整合包「A」已安装为实例「%1」。").arg(idA));
+            waitUntil([] { return false; }, 300);
+            check(!sawCompletePrompt,
+                  "B-1 被「装完就启动」盯着的导入装完不弹「整合包已安装」（HUD 与对话负责报告）");
+
+            // ③ 那一次启动失败：HUD 会话里多一句结果，原因原样。
+            tasks->fail(brokenLaunch, QStringLiteral("找不到可用的 Java 21"));
+            settle();
+            QString noted;
+            for (QLabel *bubble : conv->findChildren<QLabel *>(QStringLiteral("hudAssistantLine"))) {
+                if (bubble->text().contains(QStringLiteral("没有启动"))) noted = bubble->text();
+            }
+            check(noted.contains(QStringLiteral("没有启动")) &&
+                      noted.contains(QStringLiteral("找不到可用的 Java 21")),
+                  "B-1 启动失败：HUD 会话里多出一条「…已装好，但没有启动：原因」", noted);
+        }
+
+        // ---- B-2 装好但没登录：HUD「登录后自动启动」那一行；账号就绪后收掉（#2） ----
+        {
+            window.showHud();
+            settle();
+            emit after->launchNeedsLogin(idA);
+            settle();
+            check(!conv->loginRow()->isHidden() &&
+                      labelText(conv, QStringLiteral("hudLoginText"))
+                          .contains(QStringLiteral("登录后自动启动")) &&
+                      conv->findChild<QPushButton *>(QStringLiteral("hudLoginButton")) != nullptr,
+                  "B-2 装好但没登录：HUD 显示「…已装好，登录后自动启动」+「登录」",
+                  labelText(conv, QStringLiteral("hudLoginText")));
+            window.onAccountReady();
+            settle();
+            check(conv->loginRow()->isHidden(), "B-2 账号就绪之后那一行收掉");
+        }
+
+        // ---- B-4 HUD 被提示撑开之后回得去（#4） ----
+        {
+            window.showHud();
+            settle();
+            QTimer::singleShot(50, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            QTimer::singleShot(3000, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            InlineMessage::information(overlay, QStringLiteral("b4-probe"), QStringLiteral("body"));
+            settle();
+            settle();
+            check(window.activeSurface() == hud && hud->isVisible() && !window.isVisible(),
+                  "B-4 提示收掉之后回到 HUD（不再一去不回）",
+                  window.activeSurface() == hud ? QStringLiteral("hud") : QStringLiteral("full"));
+
+            // 用户在提示开着的时候自己切到完整界面：不要把他拉回 HUD。
+            window.showHud();
+            settle();
+            QTimer::singleShot(50, &window, [&] {
+                window.expandToFull();
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            QTimer::singleShot(3000, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            InlineMessage::information(overlay, QStringLiteral("b4-probe-2"), QStringLiteral("body"));
+            settle();
+            settle();
+            check(window.isVisible() && !hud->isVisible() && window.activeSurface() == &window,
+                  "B-4 中途自己展开完整界面：提示收掉后停在完整界面");
+        }
+
+        // ---- B-9 摆提示之前先收起任务中心（#9） ----
+        {
+            // 底栏中间那格弹的是 `ActivityPopover`（Qt::Popup 独立窗口），它压在主窗口的提示上面。
+            window.expandToFull();
+            settle();
+            auto *summary = window.findChild<QPushButton *>(MainWindowUI::taskSummaryButtonName());
+            check(summary != nullptr, "B-9 前提：底栏中间那格（任务摘要）在");
+            if (summary != nullptr) summary->click();
+            settle();
+            QPointer<QWidget> popover = window.findChild<QWidget *>(ActivityPopover::objectNameValue());
+            check(!popover.isNull() && popover->isVisible(), "B-9 前提：任务中心浮动面板开着");
+            bool panelHiddenWhilePrompt = false;
+            QTimer::singleShot(50, &window, [&] {
+                panelHiddenWhilePrompt = popover.isNull() || !popover->isVisible();
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            QTimer::singleShot(3000, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            InlineMessage::information(overlay, QStringLiteral("b9-probe"), QStringLiteral("body"));
+            settle();
+            check(panelHiddenWhilePrompt, "B-9 弹提示之前先收起任务中心面板（它压不住提示）");
+        }
+
+        // ---- B-8 / B-11 胶囊跟着主页选中项切换；名字用玩家起的那个（#8、#11） ----
+        {
+            const QString packId = QStringLiteral("ATM10");
+            const QString dir = AppPaths::versionDir(packId);
+            QDir().mkpath(dir);
+            writeFileAt(dir + QLatin1Char('/') + packId + QStringLiteral(".json"),
+                        QJsonDocument(QJsonObject{{QStringLiteral("id"), packId},
+                                                  {QStringLiteral("type"), QStringLiteral("release")}})
+                            .toJson(QJsonDocument::Compact));
+            writeFileAt(dir + QLatin1Char('/') + packId + QStringLiteral(".jar"), QByteArrayLiteral("hud-jar"));
+            // wtfml.meta 里那三格就是 displayParts() 读的：名字、实际版本、加载器。
+            writeFileAt(dir + QStringLiteral("/wtfml.meta"),
+                        QJsonDocument(QJsonObject{{QStringLiteral("name"), packId},
+                                                  {QStringLiteral("realVersion"), QStringLiteral("1.21.1")},
+                                                  {QStringLiteral("loaderName"), QStringLiteral("NeoForge")}})
+                            .toJson(QJsonDocument::Compact));
+            window.refreshInstalledVersionsForTest();
+            settle();
+
+            auto *page = window.findChild<AgentPage *>(QStringLiteral("agentPage"));
+            auto *chip = page == nullptr ? nullptr
+                                         : page->findChild<QLabel *>(QStringLiteral("agentInstanceValue"));
+            QComboBox *home = window.ui()->getInstalledVersionCombo();
+            check(chip != nullptr && home != nullptr && home->findData(packId) >= 0,
+                  "B-8 前提：实例胶囊、主页下拉框、新实例都在");
+            if (chip != nullptr && home != nullptr && home->findData(packId) >= 0) {
+                home->setCurrentIndex(home->findData(idA));
+                settle();
+                const QString chipBefore = chip->text();
+                home->setCurrentIndex(home->findData(packId));
+                settle();
+                check(chip->text() == packId && chipBefore != chip->text(),
+                      "B-11 主页选中项一换，胶囊就跟着换（不用重进页面）",
+                      chipBefore + QStringLiteral(" → ") + chip->text());
+                check(chip->text() == packId,
+                      "B-8 智能体侧的实例名就是玩家起的「ATM10」，不带「-1.21.1-NeoForge」",
+                      chip->text());
+                // 收尾：把主页选中项放回原来那个实例，再删掉临时实例。
+                home->setCurrentIndex(home->findData(idA));
+                settle();
+            }
+            QDir(AppPaths::versionDir(packId)).removeRecursively();
+            window.refreshInstalledVersionsForTest();
+            settle();
+        }
+
         launch->setStartingForTest(false);
     }
 

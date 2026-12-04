@@ -283,6 +283,8 @@ void AgentController::updateInstanceChip() {
                             lock.isValid());
 }
 
+void AgentController::homeInstanceChanged() { updateInstanceChip(); }
+
 void AgentController::onInstanceMenuRequested() {
     if (m_page == nullptr) return;
     QList<AgentView::InstanceOption> options;

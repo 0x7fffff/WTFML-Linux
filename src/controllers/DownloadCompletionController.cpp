@@ -23,6 +23,7 @@
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "manage/VersionManager.hpp"
 
 #include <QPointer>
@@ -255,6 +256,15 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
             // —— 用户自己挑的版本比"刚做完的那个"更重要，所以下面那道
             // currentIndex() < 0 的守卫不能省。
             const bool oneClickModpack = m_owner.takeOneClickModpack(versionId);
+            // 这一次安装是「装完就启动」盯着的（智能体 / HUD 那一趟）：结果由 HUD 和对话报告，
+            // 不弹「整合包已安装」（HUD 修复 #1）。那个弹窗会盖住 HUD 的过程，它的三个按钮
+            // 也和已经在走的自动启动打架。实例照旧选中，等下就能直接点启动。
+            const bool watched = m_owner.m_playAfterInstall != nullptr &&
+                                 m_owner.m_playAfterInstall->watchingInstance(versionId);
+            if (watched) {
+                selectImportedVersion();
+                return;
+            }
             if (oneClickModpack || combo->currentIndex() < 0) {
                 selectImportedVersion();
             }

@@ -163,6 +163,14 @@ public:
     /// 当前会话是不是 HUD 那一条（`hud*` 信号只对它发）。
     bool isHudSession() const { return !m_hudSessionId.isEmpty() && m_session.meta.id == m_hudSessionId; }
 
+    // ---------- 装完之后（HUD 修复单 B） ----------
+    /// 装完就启动那一段的结果写进对话（#1）：本地助手消息，落盘，下一轮随历史发给模型。
+    /// @param sessionId 被盯的安装所属的会话（`PlayAfterInstall::watch()` 时记下来的）；
+    ///        不是当前这条会话时只改盘上那一份，不动屏上这一段。
+    void notePlayOutcome(const QString &sessionId, const QString &text);
+    /// 主页选中的实例换了（#11）：胶囊跟着换。会话锁了实例时显示的还是锁定的那个，不受影响。
+    void homeInstanceChanged();
+
 signals:
     /// 每次 `refreshApiState()` 算完都发（值可能没变）。
     void configuredChanged(bool configured);
@@ -362,7 +370,6 @@ private:
     bool m_settingsOpenQueued = false;  // 让位后排了下一轮重开 API 设置页
     bool m_mcpOpenQueued = false;       // 同上，这一发是「MCP 服务器…」
     bool m_shuttingDown = false;
-    QString m_autoNoticeShownFor;
     /// 上一轮发出去的那份上下文用掉几分满（0–100）；≥ 70% 时输入框上方提示新建会话。
     int m_lastContextPercent = 0;
     int m_lastContextTokens = 0;

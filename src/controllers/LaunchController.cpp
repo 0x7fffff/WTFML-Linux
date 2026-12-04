@@ -566,7 +566,9 @@ void LaunchController::onStartButtonClicked() {
                                      ? tr("请先登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
                                      : tr("%1\n\n请重新登录微软账号，或在「管理账号与皮肤」中添加离线账号。")
                                            .arg(tokenError));
-            failReason = tr("登录状态失效，请重新登录");
+            failReason = m_owner->m_authManager->loggedIn()
+                             ? tr("登录状态失效，请重新登录")
+                             : tr("尚未登录账号。");
             return;
         }
     }

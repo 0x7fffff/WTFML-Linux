@@ -35,6 +35,7 @@
 #include "auth/SkinApi.hpp"
 #include "controllers/GameSessionController.hpp"
 #include "controllers/MainWindowViewData.hpp"
+#include "controllers/PlayAfterInstall.hpp"
 #include "controllers/PlayerSkinController.hpp"
 #include "controllers/ServerRunController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
@@ -296,6 +297,8 @@ void MainWindow::onOfflineAccountRequested(const QString &name) {
     // 列表、状态行、预览、披风这一整套刷新 —— 和切换账号之后做的事情一样。
     //
     refreshAccountSkin();
+    // 账号就绪了：装好等着启动的实例接着走（HUD 修复 #2）。
+    onAccountReady();
 }
 
 void MainWindow::onBottomBarPanelAction(bool account, const QString &key, int action) {
@@ -449,6 +452,8 @@ void MainWindow::onAccountSwitchRequested(const QString &uuid) {
     appendLog(tr("已切换到账号「%1」。").arg(AccountStore::nameOf(uuid)));
     // 切号不刷新令牌；若页开着且当前令牌未过期，用本地令牌拉新账号的披风，已过期则在失败行提示。
     refreshAccountSkin();
+    // 选中离线账号也算账号就绪（HUD 修复 #2）：装好等着启动的实例接着走。
+    if (offline) onAccountReady();
 }
 
 void MainWindow::onAccountRemoveRequested(const QString &uuid) {
@@ -743,12 +748,18 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         refreshAccountSkin();
     }
     if (m_loginPrompt != nullptr) m_loginPrompt->close();
+    // 装好了、就等着登录的那一个（HUD 修复 #2）：HUD 那一行收掉，接着自动启动，只这一次。
+    const bool installWaiting =
+        m_playAfterInstall != nullptr && !m_playAfterInstall->waitingForLogin().isEmpty();
+    onAccountReady();
     // HUD 上点 ▷ 起的这次登录：接着启动刚才那个实例。不再弹「登录成功」—— 那一句弹在主覆盖层，
     // 会把 HUD 展开成完整界面，而用户要的是进游戏。
     if (!m_hudPendingLaunchId.isEmpty()) {
         launchFromHud(std::exchange(m_hudPendingLaunchId, QString()));
         return;
     }
+    // 同上：这一趟登录是为了把装好的那个实例启动起来，不弹「登录成功」。
+    if (installWaiting) return;
     // 用户刚在浏览器里看到过「登录成功」，这里再说一声是为了把**登录到的是哪个账户**
     // 摆出来：拿错微软账户登录（家里共用的机器上很常见）只有这句话能看出来。
     InlineMessage::information(m_ui->overlay(), tr("登录成功"), tr("已登录为「%1」。").arg(playerName));

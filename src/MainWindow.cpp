@@ -345,7 +345,9 @@ MainWindow::MainWindow(QWidget *parent)
             if (combo == nullptr || combo->currentIndex() < 0) return info;
             info.id = combo->currentData().toString();
             if (info.id.isEmpty()) return info;
-            info.name = instanceDisplayName(info.id);
+            // 名字统一成「玩家起的那个名字」（HUD 修复 #8）：有名称就只用名称，
+            // 没有才是「版本-加载器」。下拉框那边照旧带版本号区分同名实例，是另一件事。
+            info.name = launchStatusName(m_versionManager->displayParts(info.id));
             info.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
             info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
             return info;
@@ -359,7 +361,7 @@ MainWindow::MainWindow(QWidget *parent)
                 AgentInstanceInfo info;
                 info.id = combo->itemData(i).toString();
                 if (info.id.isEmpty()) continue;
-                info.name = instanceDisplayName(info.id);
+                info.name = launchStatusName(m_versionManager->displayParts(info.id));
                 info.gameRootId = root;
                 info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
                 list.append(info);
@@ -412,6 +414,32 @@ MainWindow::MainWindow(QWidget *parent)
     // 「确认一次就装完再启动」那一条只放内存（方案 §6.1、§6.3）。
     m_playAfterInstall = new PlayAfterInstall(this);
     m_playAfterInstall->setTaskManager(m_activityCenter->tasks());
+    // 结果回到对话（HUD 修复 #1）：装好/装失败/启动不起来都写进当时那条会话，下一轮随历史发给模型。
+    if (m_agentController != nullptr) {
+        connect(m_playAfterInstall, &PlayAfterInstall::conversationNote, m_agentController,
+                &AgentController::notePlayOutcome);
+        m_playAfterInstall->setSessionProbe(
+            [this] { return m_agentController->currentSessionId(); });
+    }
+    // 没登录就不启动（#2）：判据和启动那条路一致（离线账号也算就绪；要重新登录的不算）。
+    m_playAfterInstall->setAccountReadyProbe([this] {
+        return offlineIdentity() || (m_authManager->loggedIn() && !m_authManager->needsRelogin());
+    });
+    // 内存提示（#6）：建议值读导入报告，生效值按「每实例覆盖 + 全局」合一份，只用来提示。
+    m_playAfterInstall->setMemoryProbe([this](const QString &instanceId) {
+        PlayAfterInstall::MemoryFacts facts;
+        facts.recommendedMb =
+            ModpackImport::readRecommendedMemoryMb(AppPaths::versionDir(instanceId));
+        if (facts.recommendedMb <= 0) return facts;  // 包里没写建议值：不提示
+        const JavaSettingsOverride override =
+            javaOverrideFromJson(m_versionManager->versionMeta(instanceId));
+        const EffectiveJavaSettings java =
+            resolveJavaSettings(m_javaSettings->effective(), override);
+        facts.autoMemory = java.autoMemory;
+        facts.effectiveMb = java.xmx;
+        facts.hostTotalMb = SystemMemory::read().totalMb;
+        return facts;
+    });
     m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
         // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
         QTimer::singleShot(0, this, [this, instanceName] {

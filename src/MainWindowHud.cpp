@@ -22,6 +22,7 @@
 
 #include "MainWindow.hpp"
 
+#include "..\ui\GlassPopover.hpp"
 #include "..\ui\HudConversation.hpp"
 #include "..\ui\HudWindow.hpp"
 #include "..\ui\MainWindowUI.hpp"
@@ -120,15 +121,47 @@ void MainWindow::setupHud() {
     connect(after, &PlayAfterInstall::launchProgress, m_hud, &HudWindow::setLaunchProgress);
     connect(after, &PlayAfterInstall::launchResult, m_hud,
             [this](const QString &, bool started, const QString &reason) { m_hud->setLaunchResult(started, reason); });
+    // 装好了但没登录（#2）：浮层写「{实例} 已装好，登录后自动启动」+「登录」，登录成功自动接着启动。
+    connect(after, &PlayAfterInstall::launchNeedsLogin, m_hud, &HudWindow::setLaunchNeedsLogin);
+    connect(m_hud, &HudWindow::loginRequested, this, [this] {
+        if (m_authManager->loginInFlight()) return;  // 已经在等网页那边，别起第二趟
+        m_authManager->loginMicrosoft();
+    });
+    // 建议内存高于当前设置（#6）：浮层里一句，不改成任何设置。
+    connect(after, &PlayAfterInstall::memoryNotice, m_hud,
+            [this](const QString &, const QString &text) { m_hud->showNotice(text); });
+
+    // #11：胶囊显示的是主页当前选中的实例，主页那边一换就跟着换（不锁实例的会话才看得到）。
+    if (QComboBox *home = m_ui->getInstalledVersionCombo()) {
+        connect(home, &QComboBox::currentIndexChanged, this,
+                [this] { m_agentController->homeInstanceChanged(); });
+    }
 
     // 主覆盖层要弹东西：HUD 是当前形态就先展开（提示不能弹在看不见的窗口上）。
     OverlayHost *overlay = m_ui->overlay();
     connect(overlay, &OverlayHost::aboutToOpen, this, [this] {
-        if (activeSurface() == m_hud) expandToFull();
+        // #9：底栏那几块浮动面板（任务中心那一块是 `ActivityPopover`）是 Qt::Popup 独立窗口，
+        // 永远压在主窗口里的提示上面。提示更要紧，先收掉它们（随时能重新点开）。
+        GlassPopover::closeAllIn(this);
+        if (activeSurface() == m_hud) {
+            expandToFull();              // 里面会清掉 m_expandedForPrompt
+            m_expandedForPrompt = true;  // #4：这一趟是被提示撑开的，提示收干净就回去
+        }
         // 这一发在摆出来之前，提示开没开要等这一轮走完再看。
         QTimer::singleShot(0, this, &MainWindow::syncHudSwitchEnabled);
     });
-    connect(overlay, &OverlayHost::promptClosed, this, &MainWindow::syncHudSwitchEnabled);
+    connect(overlay, &OverlayHost::promptClosed, this, [this] {
+        syncHudSwitchEnabled();
+        // #4：被撑开过就回 HUD。排到下一轮 —— 排着的通知 / 页面可能紧接着再弹一条，那一发
+        // 会再走一遍 aboutToOpen（标记仍在），等真的收干净了再回来。
+        QTimer::singleShot(0, this, [this] {
+            if (!m_expandedForPrompt) return;
+            OverlayHost *host = m_ui->overlay();
+            if (host != nullptr && host->isOpen()) return;
+            m_expandedForPrompt = false;
+            showHud();
+        });
+    });
 
     TitleBar *bar = m_ui->titleBar();
     connect(bar, &TitleBar::hudRequested, this, &MainWindow::showHud);
@@ -202,6 +235,9 @@ void MainWindow::showHud() {
 }
 
 void MainWindow::expandToFull() {
+    // 用户自己展开的（托盘、W 标、标题栏、托盘「打开完整界面」）：这是他要的界面，
+    // 后面就算有提示收掉，也不要把他拉回 HUD（#4）。
+    m_expandedForPrompt = false;
     m_lastSurface = this;
     if (m_hud != nullptr && m_hud->isVisible()) m_hud->hide();
     setWindowState(windowState() & ~Qt::WindowMinimized);
@@ -276,6 +312,12 @@ void MainWindow::syncHudSwitchEnabled() {
     if (QAbstractButton *button = m_ui->titleBar()->hudButton()) {
         button->setEnabled(!m_ui->overlay()->promptOpen());
     }
+}
+
+void MainWindow::onAccountReady() {
+    // #2：装好了才去登录的那一趟 —— HUD 那一行收掉，装完等着的那一个接着启动（只这一次）。
+    if (m_hud != nullptr) m_hud->clearLaunchNeedsLogin();
+    if (m_playAfterInstall != nullptr) m_playAfterInstall->onAccountReady();
 }
 
 void MainWindow::quitFromSurface() {

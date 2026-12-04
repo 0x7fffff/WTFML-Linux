@@ -180,6 +180,34 @@ void AgentController::onStop() {
     refreshSessions();
 }
 
+void AgentController::notePlayOutcome(const QString &sessionId, const QString &text) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return;
+    const QString target = sessionId.trimmed();
+    if (target.isEmpty()) return;
+    // 一条本地助手消息（#1）：装完就启动那一段没有模型参与，但下一轮它要读得到发生了什么
+    // ——所以落盘、随 `m_session.messages` 一起进历史。
+    Agent::Message note;
+    note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    note.role = Agent::Role::Assistant;
+    note.status = Agent::MessageStatus::Complete;
+    note.createdAt = QDateTime::currentDateTimeUtc();
+    note.content = trimmed;
+    if (target != m_session.meta.id) {
+        // 装的时候在另一条会话里（用户中途换了对话）：只改盘上那一份，屏上这一段不动。
+        // NOTE: `keepUpdatedAt` 留着 —— 十分钟前那条会话不该因为一句结果重排到列表最上面。
+        AgentSession session;
+        QString problem;
+        if (!m_store.load(target, &session, &problem)) return;
+        session.messages.append(note);
+        m_store.save(session, true, &problem, /*keepUpdatedAt=*/true);
+        refreshSessions();
+        return;
+    }
+    upsertAssistant(note);
+    flushSave(true);
+}
+
 bool AgentController::showHudSession() {
     if (m_hudSessionId.isEmpty()) return false;
     if (m_session.meta.id != m_hudSessionId) {

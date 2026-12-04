@@ -16149,6 +16149,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>尚未登录账号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>离线账号，无需联网登录</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23467,6 +23471,41 @@ SHA-256：%2
         </message>
         <message>
             <source>返回</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>PlayAfterInstall</name>
+        <message>
+            <source>原因见任务中心。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已装好，但没有启动：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 的安装已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 安装失败：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已装好，登录后自动启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

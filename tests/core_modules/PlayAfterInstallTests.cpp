@@ -4,7 +4,8 @@
  *
  * 覆盖四格：成功 → 启动一次；失败 / 取消 → 不启动；同一任务重复终态只启动一次；
  * 两个任务交错各管各的。B7 加三格：安装进度与终态的信号、装完那一次启动的进度与结果、
- * 启动早退没建任务时按失败收尾。
+ * 启动早退没建任务时按失败收尾。HUD 修复单 B 再加五格：被盯实例的判据、结果回到对话、
+ * 没登录不启动 + 登录后只启动一次、内存只提示不改设置、失败原因原样带出。
  */
 
 #include "Support.hpp"
@@ -39,6 +40,7 @@ struct Rig {
 /// 记下每个信号收到的参数（core 测试不链 Qt Test，不用 QSignalSpy）。
 struct Spies {
     QList<QVariantList> progress, cancelled, failed, launchProgress, launchResult;
+    QList<QVariantList> needsLogin, notes, memory;
 
     explicit Spies(PlayAfterInstall &a) {
         QObject::connect(&a, &PlayAfterInstall::installProgress, &a,
@@ -51,6 +53,12 @@ struct Spies {
                          [this](const QString &n, const QString &s, int p) { launchProgress.append({n, s, p}); });
         QObject::connect(&a, &PlayAfterInstall::launchResult, &a,
                          [this](const QString &n, bool ok, const QString &r) { launchResult.append({n, ok, r}); });
+        QObject::connect(&a, &PlayAfterInstall::launchNeedsLogin, &a,
+                         [this](const QString &n) { needsLogin.append({n}); });
+        QObject::connect(&a, &PlayAfterInstall::conversationNote, &a,
+                         [this](const QString &s, const QString &t) { notes.append({s, t}); });
+        QObject::connect(&a, &PlayAfterInstall::memoryNotice, &a,
+                         [this](const QString &n, const QString &t) { memory.append({n, t}); });
     }
 };
 
@@ -212,5 +220,183 @@ void runPlayAfterInstallTests() {
               "PA7 回调返回时还没认领到启动任务 → 失败，带兜底原因");
         rig.afterInstall.launchReturned(QStringLiteral("早退"));
         check(launchResult.size() == 1, "PA7 只收一次尾");
+    }
+
+    section("PA8. watchingInstance：完成弹窗据此让位（#1）");
+    {
+        Rig rig;
+        const QString name = QStringLiteral("盯着的");
+        check(!rig.afterInstall.watchingInstance(name), "PA8 还没登记：不算盯着");
+        const Tasks::TaskId task = rig.installTask(name);
+        rig.afterInstall.watch(task, name);
+        check(rig.afterInstall.watchingInstance(name) && !rig.afterInstall.watchingInstance(QStringLiteral("别人的")),
+              "PA8 登记之后：这个实例算盯着，别的实例不算");
+        // 装完那一刻仍在盯 —— 收尾弹窗和被盯的安装走的是同一条终态信号，先后次序不定，
+        // 这一格短暂留着才能保证完成弹窗确实让开。
+        rig.tasks.succeed(task);
+        check(rig.afterInstall.watchingInstance(name), "PA8 装完、启动那一段还没收尾时仍算盯着");
+        // 启动收尾（认领过的任务结束 / 回调早退）之后摘掉。
+        rig.afterInstall.launchReturned(name);
+        check(!rig.afterInstall.watchingInstance(name), "PA8 启动收尾之后不算盯着了");
+
+        const Tasks::TaskId broken = rig.installTask(QStringLiteral("装失败的"));
+        rig.afterInstall.watch(broken, QStringLiteral("装失败的"));
+        rig.tasks.fail(broken, QStringLiteral("磁盘满了"));
+        check(!rig.afterInstall.watchingInstance(QStringLiteral("装失败的")),
+              "PA8 装失败的：终态之后就不算盯着了");
+    }
+
+    section("PA9. 启动失败只发一次结果，原因原样（#1）");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        auto &launchResult = spy.launchResult;
+        const Tasks::TaskId install = rig.installTask(QStringLiteral("起不来"));
+        rig.afterInstall.watch(install, QStringLiteral("起不来"));
+        rig.tasks.succeed(install);
+        const Tasks::TaskId launch =
+            rig.tasks.begin(Tasks::TaskKind::Launch, QStringLiteral("启动 起不来"), QStringLiteral("起不来"));
+        rig.tasks.fail(launch, QStringLiteral("找不到可用的 Java 21"));
+        rig.afterInstall.onTaskFinished(launch, false);  // 重复终态：兜底不重复报
+        check(launchResult.size() == 1 && !launchResult.constFirst().at(1).toBool() &&
+                  launchResult.constFirst().at(2).toString() == QStringLiteral("找不到可用的 Java 21"),
+              "PA9 启动失败：只发一次 launchResult，原因原样",
+              QString::number(launchResult.size()) + QLatin1Char('|') +
+                  (launchResult.isEmpty() ? QString() : launchResult.constFirst().at(2).toString()));
+    }
+
+    section("PA10. 没登录不启动，登录后只启动一次（#2）");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        bool accountReady = false;
+        rig.afterInstall.setAccountReadyProbe([&accountReady] { return accountReady; });
+        const QString name = QStringLiteral("ATM10");
+        const Tasks::TaskId install = rig.installTask(name);
+        rig.afterInstall.watch(install, name);
+        rig.tasks.succeed(install);
+        check(rig.launched.isEmpty() && spy.needsLogin.size() == 1 &&
+                  spy.needsLogin.constFirst().at(0).toString() == name &&
+                  rig.afterInstall.waitingForLogin() == name,
+              "PA10 账号没就绪：不启动，发 launchNeedsLogin，记下待启动的实例");
+        accountReady = true;
+        rig.afterInstall.onAccountReady();
+        check(rig.launched == QStringList{name} && rig.afterInstall.waitingForLogin().isEmpty(),
+              "PA10 登录成功：启动那个实例，待启动记录清空", rig.launched.join(QLatin1Char(',')));
+        rig.afterInstall.onAccountReady();
+        check(rig.launched.size() == 1, "PA10 只触发一次", QString::number(rig.launched.size()));
+
+        // 账号就绪时照旧直接启动，不发那一条。
+        accountReady = true;
+        const Tasks::TaskId second = rig.installTask(QStringLiteral("直接启动"));
+        rig.afterInstall.watch(second, QStringLiteral("直接启动"));
+        rig.tasks.succeed(second);
+        check(spy.needsLogin.size() == 1 && rig.launched.size() == 2,
+              "PA10 账号就绪：不发 launchNeedsLogin，直接启动", QString::number(spy.needsLogin.size()));
+    }
+
+    section("PA11. 建议内存高于当前设置才提示，不改任何设置（#6）");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        PlayAfterInstall::MemoryFacts facts{8196, 4096, false, 32768};
+        rig.afterInstall.setMemoryProbe([&facts](const QString &) { return facts; });
+        const Tasks::TaskId few = rig.installTask(QStringLiteral("内存紧的"));
+        rig.afterInstall.watch(few, QStringLiteral("内存紧的"));
+        rig.tasks.succeed(few);
+        const QString text = spy.memory.isEmpty() ? QString() : spy.memory.constFirst().at(1).toString();
+        check(spy.memory.size() == 1 && spy.memory.constFirst().at(0).toString() == QStringLiteral("内存紧的") &&
+                  text.contains(QStringLiteral("建议分配 8 GB")) && text.contains(QStringLiteral("当前为 4 GB")),
+              "PA11 建议 8 GB、生效 4 GB、手动档：发一句内存提示", text);
+
+        // 本机内存减 4 GB 之后仍不够建议值：换成「本机内存可能不足」那一句。
+        PlayAfterInstall::MemoryFacts tight{8196, 4096, false, 8196 + 4096 - 1};
+        rig.afterInstall.setMemoryProbe([&tight](const QString &) { return tight; });
+        const Tasks::TaskId tightTask = rig.installTask(QStringLiteral("本机不够"));
+        rig.afterInstall.watch(tightTask, QStringLiteral("本机不够"));
+        rig.tasks.succeed(tightTask);
+        check(spy.memory.size() == 2 &&
+                  spy.memory.constLast().at(1).toString() ==
+                      QCoreApplication::translate("PlayAfterInstall",
+                                                  "整合包建议分配 %1 GB 内存，本机内存可能不足。").arg(8),
+              "PA11 本机物理内存不够：只说「本机内存可能不足」",
+              spy.memory.isEmpty() ? QString() : spy.memory.constLast().at(1).toString());
+
+        // 自动档：值由我们现算，不提示。
+        PlayAfterInstall::MemoryFacts autoTier{8196, 4096, true, 32768};
+        rig.afterInstall.setMemoryProbe([&autoTier](const QString &) { return autoTier; });
+        const Tasks::TaskId autoTask = rig.installTask(QStringLiteral("自动档"));
+        rig.afterInstall.watch(autoTask, QStringLiteral("自动档"));
+        rig.tasks.succeed(autoTask);
+        check(spy.memory.size() == 2, "PA11 自动档不提示", QString::number(spy.memory.size()));
+
+        // 生效值已经不低于建议值：不提示。
+        PlayAfterInstall::MemoryFacts enough{8196, 8196, false, 32768};
+        rig.afterInstall.setMemoryProbe([&enough](const QString &) { return enough; });
+        const Tasks::TaskId enoughTask = rig.installTask(QStringLiteral("够用"));
+        rig.afterInstall.watch(enoughTask, QStringLiteral("够用"));
+        rig.tasks.succeed(enoughTask);
+        check(spy.memory.size() == 2, "PA11 生效值够了不提示", QString::number(spy.memory.size()));
+
+        // 包里没写建议值：不提示。
+        PlayAfterInstall::MemoryFacts none{0, 4096, false, 32768};
+        rig.afterInstall.setMemoryProbe([&none](const QString &) { return none; });
+        const Tasks::TaskId noneTask = rig.installTask(QStringLiteral("没建议值"));
+        rig.afterInstall.watch(noneTask, QStringLiteral("没建议值"));
+        rig.tasks.succeed(noneTask);
+        check(spy.memory.size() == 2, "PA11 没有建议值不提示", QString::number(spy.memory.size()));
+    }
+
+    section("PA12. 结果回到对话（#1）：四种终态各一句，失败原因原样");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        rig.afterInstall.setSessionProbe([] { return QStringLiteral("session-1"); });
+        const QString name = QStringLiteral("ATM10");
+        const auto noteText = [&spy](int index) {
+            return index < spy.notes.size() ? spy.notes.at(index).at(1).toString() : QString();
+        };
+
+        const Tasks::TaskId failed = rig.installTask(name);
+        rig.afterInstall.watch(failed, name);
+        rig.tasks.fail(failed, QStringLiteral("Java 21 下载失败：连接中断"));
+        check(spy.notes.size() == 1 && spy.notes.constFirst().at(0).toString() == QStringLiteral("session-1") &&
+                  noteText(0) == QStringLiteral("ATM10 安装失败：Java 21 下载失败：连接中断"),
+              "PA12 安装失败：写进那条会话，原因原样带回（单 C 的 Java 下载失败也在内）", noteText(0));
+
+        const Tasks::TaskId cancelled = rig.installTask(QStringLiteral("ATM10"));
+        rig.afterInstall.watch(cancelled, QStringLiteral("ATM10"));
+        rig.tasks.cancel(cancelled);
+        check(spy.notes.size() == 2 && noteText(1) == QStringLiteral("ATM10 的安装已取消。"),
+              "PA12 安装取消", noteText(1));
+
+        bool accountReady = true;
+        rig.afterInstall.setAccountReadyProbe([&accountReady] { return accountReady; });
+        const Tasks::TaskId ok = rig.installTask(name);
+        rig.afterInstall.watch(ok, name);
+        rig.tasks.succeed(ok);
+        const Tasks::TaskId launch =
+            rig.tasks.begin(Tasks::TaskKind::Launch, QStringLiteral("启动 ATM10"), name);
+        rig.tasks.succeed(launch);
+        check(spy.notes.size() == 3 && noteText(2) == QStringLiteral("ATM10 已启动。"),
+              "PA12 启动成功", noteText(2));
+
+        const Tasks::TaskId ok2 = rig.installTask(name);
+        rig.afterInstall.watch(ok2, name);
+        rig.tasks.succeed(ok2);
+        const Tasks::TaskId launch2 =
+            rig.tasks.begin(Tasks::TaskKind::Launch, QStringLiteral("启动 ATM10"), name);
+        rig.tasks.fail(launch2, QStringLiteral("内存不足，无法创建 Java 虚拟机"));
+        check(spy.notes.size() == 4 &&
+                  noteText(3) == QStringLiteral("ATM10 已装好，但没有启动：内存不足，无法创建 Java 虚拟机"),
+              "PA12 启动失败：原因原样", noteText(3));
+
+        // 没登录那一档也有一句（登录之后才启动，对话框里要看得到这句话）。
+        accountReady = false;
+        const Tasks::TaskId waiting = rig.installTask(name);
+        rig.afterInstall.watch(waiting, name);
+        rig.tasks.succeed(waiting);
+        check(spy.notes.size() == 5 && noteText(4) == QStringLiteral("ATM10 已装好，登录后自动启动。"),
+              "PA12 装好但没登录", noteText(4));
     }
 }
