@@ -20101,6 +20101,42 @@ Minecraft %2 / %3 %4</source>
             <source>下载的文件</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>应用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>许可</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看许可证</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>许可证</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>以 GNU GPL v3 发布。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>打开仓库</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>源代码</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>源码与许可原文在 GitHub 上公开。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>
@@ -21412,6 +21448,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>个性化</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>关于</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -1,4 +1,4 @@
-// 设置页：顶部 4 个分段页签（启动 / 提示 / 个性化 / 下载）+ 单栏表单（最宽 720，居中）。
+// 设置页：顶部 5 个分段页签（启动 / 提示 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
 // 输入失焦或回车即存，右上淡出「已保存」；少用项收进每页底部「高级」展开行。
 // 部件在 SettingsPageParts.*；这里只摆控件。
@@ -20,6 +20,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QDesktopServices>
 #include <QEvent>
 #include <QFont>
 #include <QGridLayout>
@@ -36,6 +37,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "MainWindowPageLayout.hpp"
@@ -181,7 +183,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     pageLayout->setContentsMargins(0, 0, Theme::pageInsetRight(), 0);  // 滑条外缘 → 窗口右缘
     pageLayout->setSpacing(0);
 
-    // ---- 页头：标题「设置」 + 4 个分段页签 + 右侧搜索（最宽 720，和表单同宽、同样居中） ----
+    // ---- 页头：标题「设置」 + 5 个分段页签 + 右侧搜索（最宽 720，和表单同宽、同样居中） ----
     auto *header = new QWidget(page);
     header->setObjectName(pageHeaderName(QStringLiteral("settings")));
     auto *headerOuter = new QHBoxLayout(header);
@@ -221,7 +223,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     headLayout->addWidget(search);
     pageLayout->addWidget(header);
 
-    // ---- 页体：四页堆叠，各自一层滚动区 ----
+    // ---- 页体：五页堆叠，各自一层滚动区 ----
     settingsCategoryStack = new QStackedWidget(page);
     settingsCategoryStack->setObjectName(settingsCategoryStackName());
     pageLayout->addWidget(settingsCategoryStack, 1);
@@ -230,6 +232,7 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     setupSettingsWarnPanel(settingsCategoryStack);
     setupSettingsLookPanel(settingsCategoryStack);
     setupSettingsDownloadPanel(settingsCategoryStack);
+    setupSettingsAboutPanel(settingsCategoryStack);
 
     QObject::connect(settingsTabs, &SettingsParts::SlidingTabs::currentChanged, settingsCategoryStack,
                      [this](int index) {
@@ -885,6 +888,51 @@ void MainWindowUI::setupSettingsDownloadPanel(QStackedWidget *stack) {
     downloadAutoIntoInstanceCheck->setObjectName(downloadAutoIntoInstanceCheckName());
     addSwitch(files, downloadAutoIntoInstanceCheck, downloadAutoIntoInstanceRowText(),
               QCoreApplication::translate("MainWindowSettingsPage", "下载或拖入资源时选择目标实例；关闭后改用系统文件夹选择。"));
+    panel.layout->addStretch(1);
+}
+
+void MainWindowUI::setupSettingsAboutPanel(QStackedWidget *stack) {
+    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("about"));
+    QWidget *form = panel.form;
+
+    // 版本号只有一份：`main.cpp` 把 CMakeLists.txt 的 `project(... VERSION ...)` 设进
+    // `QApplication`，这里读回来，不写字面量。本地构建与远程 dev 分支取的是同一个值。
+    SettingsGroup *app = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "应用"));
+    auto *version = new QLabel(form);
+    version->setObjectName(aboutVersionLabelName());
+    const QString applicationVersion = QCoreApplication::applicationVersion().trimmed();
+    version->setText(applicationVersion.isEmpty() ? QStringLiteral("—") : applicationVersion);
+    version->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    addRow(app, QCoreApplication::translate("MainWindowSettingsPage", "版本"), version, Placement::Natural);
+
+    SettingsGroup *license = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "许可"));
+    {
+        auto *box = new QWidget(form);
+        auto *layout = new QHBoxLayout(box);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(10);
+        auto *name = new QLabel(QStringLiteral("GNU General Public License v3.0"), box);
+        name->setObjectName(QStringLiteral("aboutLicenseName"));
+        layout->addWidget(name);
+        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "查看许可证"), box);
+        button->setObjectName(aboutLicenseButtonName());
+        button->setToolTip(aboutLicenseUrl());
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutLicenseUrl())); });
+        layout->addWidget(button);
+        layout->addStretch(1);
+        addRow(license, QCoreApplication::translate("MainWindowSettingsPage", "许可证"), box, Placement::Wide,
+               QCoreApplication::translate("MainWindowSettingsPage", "以 GNU GPL v3 发布。"));
+    }
+    {
+        auto *button = textButton(QCoreApplication::translate("MainWindowSettingsPage", "打开仓库"), form);
+        button->setObjectName(aboutSourceButtonName());
+        button->setToolTip(aboutSourceUrl());
+        QObject::connect(button, &QPushButton::clicked, button,
+                         [] { QDesktopServices::openUrl(QUrl(MainWindowUI::aboutSourceUrl())); });
+        addRow(license, QCoreApplication::translate("MainWindowSettingsPage", "源代码"), button, Placement::Natural,
+               QCoreApplication::translate("MainWindowSettingsPage", "源码与许可原文在 GitHub 上公开。"));
+    }
     panel.layout->addStretch(1);
 }
 

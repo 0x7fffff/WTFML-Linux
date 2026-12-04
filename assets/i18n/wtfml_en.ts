@@ -20558,6 +20558,42 @@ You can undo the last update in "Update center".</translation>
             <source>下载的文件</source>
             <translation>Downloaded files</translation>
         </message>
+        <message>
+            <source>应用</source>
+            <translation>Application</translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation>Version</translation>
+        </message>
+        <message>
+            <source>许可</source>
+            <translation>License</translation>
+        </message>
+        <message>
+            <source>查看许可证</source>
+            <translation>View license</translation>
+        </message>
+        <message>
+            <source>许可证</source>
+            <translation>License</translation>
+        </message>
+        <message>
+            <source>以 GNU GPL v3 发布。</source>
+            <translation>Released under GNU GPL v3.</translation>
+        </message>
+        <message>
+            <source>打开仓库</source>
+            <translation>Open repository</translation>
+        </message>
+        <message>
+            <source>源代码</source>
+            <translation>Source code</translation>
+        </message>
+        <message>
+            <source>源码与许可原文在 GitHub 上公开。</source>
+            <translation>Source code and the license text are available on GitHub.</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowUI</name>
@@ -21876,6 +21912,10 @@ You can still remove online players with "Kick…"; output appears in the consol
         <message>
             <source>个性化</source>
             <translation>Personalization</translation>
+        </message>
+        <message>
+            <source>关于</source>
+            <translation>About</translation>
         </message>
         <message>
             <source>Java 版本不符时提醒</source>
