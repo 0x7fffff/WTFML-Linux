@@ -891,8 +891,22 @@ void runAgentLauncherToolsTests() {
                   .arg(bigger.data.value(QStringLiteral("suggestedXmxMb")).toInt()));
     }
 
-    // ---------- resources.search / resources.install（#283 D2-3）----------
+    // ---------- resources.search / resources.install（#283 D2-3 / D2-5a）----------
     {
+        const AgentToolSpec searchSpec = AgentToolRegistry::find(QStringLiteral("resources.search"));
+        const AgentToolSpec installSpec =
+            AgentToolRegistry::find(QStringLiteral("resources.install"));
+        check(searchSpec.description.contains(QStringLiteral("当前会话锁定实例")) &&
+                  searchSpec.description.contains(QStringLiteral("不返回下载地址")),
+              "启动器工具：resources.search 说明写清当前实例过滤与不返回下载地址",
+              searchSpec.description);
+        check(installSpec.description.contains(QStringLiteral("当前会话锁定的实例")) &&
+                  installSpec.description.contains(QStringLiteral("每次都要玩家确认")) &&
+                  installSpec.description.contains(QStringLiteral("只新增文件")) &&
+                  installSpec.description.contains(QStringLiteral("backupId")),
+              "启动器工具：resources.install 说明写清实例范围、逐次确认、只新增与 backupId",
+              installSpec.description);
+
         QList<AgentToolResult> delivered;
         tools.setCompletionSink(
             [&delivered](const Agent::ToolCall &, const AgentToolResult &result) {

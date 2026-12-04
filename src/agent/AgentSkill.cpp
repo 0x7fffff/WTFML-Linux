@@ -80,7 +80,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     list.append(make(
         QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
         QCoreApplication::translate("AgentSkill", "主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。"),
-        QStringLiteral("general"), true, mainTools(), false, false, {}, {}, 7));
+        QStringLiteral("general"), true, mainTools(), false, false, {}, {}, 8));
 
     // 崩溃急救：工具与 general 完全相同，只换提示词；检测到崩溃时自动进入（§2.3）。
     list.append(make(
