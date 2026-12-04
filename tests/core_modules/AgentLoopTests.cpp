@@ -84,14 +84,17 @@ public:
                 reply.message.role = Agent::Role::Assistant;
                 reply.message.content.clear();
                 reply.message.status = Agent::MessageStatus::Complete;
-                Agent::ToolCall call;
-                call.id = QStringLiteral("call-1");
-                call.name = toolName;
-                // 每轮换一个路径：默认同一个参数会被 `AgentLoop` 的去重（kRepeatReuseWindow）
-                // 直接复用，测不到"不设限"那一条。
-                call.arguments = QJsonObject{
-                    {QStringLiteral("path"), QStringLiteral("dir-%1").arg(repeatArguments ? 1 : toolRounds)}};
-                reply.message.toolCalls.append(call);
+                for (int i = 0; i < qMax(1, toolCallsPerRound); ++i) {
+                    Agent::ToolCall call;
+                    call.id = i == 0 ? QStringLiteral("call-1")
+                                     : QStringLiteral("call-%1").arg(i + 1);
+                    call.name = toolName;
+                    // 每轮换一个路径：默认同一个参数会被 `AgentLoop` 的去重（kRepeatReuseWindow）
+                    // 直接复用，测不到"不设限"那一条。
+                    call.arguments = QJsonObject{
+                        {QStringLiteral("path"), QStringLiteral("dir-%1").arg(repeatArguments ? 1 : toolRounds)}};
+                    reply.message.toolCalls.append(call);
+                }
                 emit finished(request.requestId, reply);
             });
             return;
@@ -141,6 +144,8 @@ public:
     int toolRounds = 0;
     /// 连续发几轮工具调用（默认 1 = 老行为：只发一次，之后收尾）。
     int toolRoundLimit = 1;
+    /// 一次回复里发几条工具调用（默认 1）；参数都一样，用来测同一批里的同参重复。
+    int toolCallsPerRound = 1;
     bool useTools = false;
     bool repeatArguments = false;
     bool holdCompaction = false;
@@ -260,6 +265,31 @@ public:
     int resolvedCount = 0;
     bool cancelled = false;
     AgentToolSink m_sink;
+};
+
+class CountingEngine : public AgentToolEngine {
+public:
+    QJsonArray schemas() const override {
+        return QJsonArray{QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("function")},
+            {QStringLiteral("function"),
+             QJsonObject{{QStringLiteral("name"), QStringLiteral("fs.list")}}}}};
+    }
+    AgentToolResult invoke(const Agent::ToolCall &) override {
+        ++invokeCount;
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Error;
+        result.summary = QStringLiteral("无法开始查询版本列表。");
+        result.error.kind = Agent::ErrorKind::ToolError;
+        result.error.message = result.summary;
+        return result;
+    }
+    AgentToolResult resolveApproval(const QString &, bool) override { return {}; }
+    void cancelPending() override {}
+    bool handles(const QString &internalName) const override {
+        return internalName == QStringLiteral("fs.list");
+    }
+    int invokeCount = 0;
 };
 
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 2000) {
@@ -1233,6 +1263,38 @@ void runAgentLoopTests() {
         QCoreApplication::processEvents();
         check(loop.state() == AgentLoop::State::Cancelled,
               "Loop 异步：取消后的迟到结果被丢弃");
+    }
+    {
+        // #290 同一批里同名同参的重复调用只执行一次：其余直接复用上一条结果，失败也算
+        // （12-02 那次一轮里连发 5 次 mods.listVersions，同一个错）。
+        FakeModelClient client;
+        client.useTools = true;
+        client.toolCallsPerRound = 5;
+        CountingEngine engine;
+        AgentLoop loop(&client);
+        loop.setToolEngine(&engine);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        loop.setHistory({user(QStringLiteral("列版本"))});
+        loop.start();
+        const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+        int toolMessages = 0;
+        int reused = 0;
+        for (const Agent::Message &message : loop.history()) {
+            if (message.role != Agent::Role::Tool) continue;
+            ++toolMessages;
+            if (message.content.contains(QStringLiteral("reusedRepeat"))) ++reused;
+        }
+        check(done && engine.invokeCount == 1 && toolMessages == 5 && reused == 4,
+              "#290 同一批里同参重复调用只执行一次，其余复用结果",
+              QString("执行 %1 次 / 结果 %2 条 / 复用 %3 条")
+                  .arg(engine.invokeCount)
+                  .arg(toolMessages)
+                  .arg(reused));
     }
 
 }

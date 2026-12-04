@@ -464,6 +464,7 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     if (!m_assistant.toolCalls.isEmpty()) {
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;
+        m_batchResults.clear();  // 新的一批：同参重复只在这一批里复用
         processToolCalls();
         return;
     }
@@ -630,7 +631,7 @@ void AgentLoop::processToolCalls() {
         const Agent::ToolCall call = m_toolQueue.at(m_nextToolCall);
         const bool reusable = canReuseResult(call);
         if (reusable && m_toolEngine != nullptr && m_toolEngine->allowsResultReuse(call) &&
-            reuseRepeatedResult(call)) {
+            (reuseRepeatedResult(call) || reuseBatchResult(call))) {
             ++m_nextToolCall;
             continue;
         }
@@ -708,6 +709,7 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
     toolMessage.content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;
+    if (canReuseResult(call)) m_batchResults.insert(callSignature(call), result);
     // 失败也占用最近调用窗口，重试时仍走工具执行；只有成功结果可以复用。
     if (recordForReuse && canReuseResult(call)) {
         m_recentResults.append({callSignature(call), result});
@@ -749,6 +751,17 @@ bool AgentLoop::reuseRepeatedResult(const Agent::ToolCall &call) {
         return true;
     }
     return false;
+}
+
+bool AgentLoop::reuseBatchResult(const Agent::ToolCall &call) {
+    const auto found = m_batchResults.constFind(callSignature(call));
+    if (found == m_batchResults.constEnd()) return false;
+    AgentToolResult reused = found.value();
+    reused.summary = tr("与本轮上一次调用参数相同，已复用上次结果（没有重新执行）。") +
+                     (reused.summary.isEmpty() ? QString() : QLatin1Char('\n') + reused.summary);
+    reused.data.insert(QStringLiteral("reusedRepeat"), true);
+    handleToolOutcome(call, reused, false);
+    return true;
 }
 
 void AgentLoop::resolveSessionApproval() {

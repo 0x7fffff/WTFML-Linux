@@ -146,6 +146,8 @@ private:
     /// 上面那次工具调用的签名（工具名 + 规范化参数）在最近几次里有没有成功过；有就把结果
     /// 抄一份回来，summary 标一句「重复调用，已复用上次结果」。
     bool reuseRepeatedResult(const Agent::ToolCall &call);
+    /// 同一批里（同一个 assistant 消息）同参的调用已经执行过：直接复用它的结果，成功失败都算。
+    bool reuseBatchResult(const Agent::ToolCall &call);
     static bool canReuseResult(const Agent::ToolCall &call);
     static QString callSignature(const Agent::ToolCall &call);
     void invalidateRequest();
@@ -170,6 +172,8 @@ private:
     int m_generation = 0;
     int m_toolSteps = 0;
     int m_sessionToolCalls = 0;
+    /// 同一批里已经执行过的只读调用（含失败的）：同参重复直接复用上一条结果，不再执行一遍。
+    QHash<QString, AgentToolResult> m_batchResults;
     /// 最近几次实际执行的只读调用。写入或其他有副作用的调用会清空这份结果。
     QList<QPair<QString, AgentToolResult>> m_recentResults;
     int m_reusedToolRounds = 0;

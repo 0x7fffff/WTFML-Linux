@@ -18,7 +18,44 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <algorithm>
+#include <limits>
+
 namespace {
+
+/// 编辑距离（Levenshtein）：给未知工具名找最近的一个。
+int editDistance(const QString &left, const QString &right) {
+    QList<int> previous(right.size() + 1);
+    QList<int> current(right.size() + 1);
+    for (int j = 0; j <= right.size(); ++j) previous[j] = j;
+    for (int i = 1; i <= left.size(); ++i) {
+        current[0] = i;
+        for (int j = 1; j <= right.size(); ++j) {
+            const int cost = left.at(i - 1) == right.at(j - 1) ? 0 : 1;
+            current[j] = std::min({previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost});
+        }
+        previous = current;
+    }
+    return previous.constLast();
+}
+
+/// 未知工具名找最相近的一个**线上名**；够近才给建议（`workflow_reportBlocked` 这类下划线写法
+/// 就是这么撞出来的），不然宁可只说「未知」。@p internals 是注册表里的内部名。
+QString closestWireToolName(const QString &name, const QStringList &internals) {
+    const QString wanted = name.trimmed().toLower();
+    if (wanted.isEmpty()) return {};
+    QString best;
+    int bestDistance = std::numeric_limits<int>::max();
+    for (const QString &internal : internals) {
+        const QString wire = AgentToolRegistry::wireName(internal);
+        const int distance = editDistance(wanted, wire.toLower());
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = wire;
+        }
+    }
+    return bestDistance <= qMax(2, wanted.size() / 3) ? best : QString();
+}
 
 QJsonObject toolSchemaShape(const AgentToolSpec &spec) {
     return QJsonObject{
@@ -349,8 +386,18 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
     if (!ownTool && (m_inner == nullptr || !m_inner->handles(internal))) {
         AgentToolResult unknown;
         unknown.status = AgentToolResult::Status::Error;
-        unknown.summary = QCoreApplication::translate("AgentExecutionController",
-                                                     "未知工具：%1。").arg(internal);
+        QStringList known;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) known.append(spec.name);
+        known.append(budgetToolName());
+        known.append(blockedToolName());
+        const QString suggestion = closestWireToolName(internal, known);
+        unknown.summary = suggestion.isEmpty()
+                              ? QCoreApplication::translate("AgentExecutionController",
+                                                           "未知工具：%1。")
+                                    .arg(internal)
+                              : QCoreApplication::translate("AgentExecutionController",
+                                                           "未知工具：%1。是不是想用 %2？")
+                                    .arg(internal, suggestion);
         unknown.error.kind = Agent::ErrorKind::ToolError;
         unknown.error.message = unknown.summary;
         // 工具表里没有这个名字 = 能力不存在：换一条路，别重放同一个。

@@ -8,11 +8,19 @@
 
 #include "agent/AgentArtifactStore.hpp"
 #include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentCommandTools.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentModToolEngine.hpp"
+#include "agent/AgentPlayToolEngine.hpp"
+#include "agent/AgentRepairToolEngine.hpp"
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentSkill.hpp"
+#include "agent/AgentTestLaunchToolEngine.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentWebTools.hpp"
+#include "agent/AgentWorkflowEngine.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "manage/BackupFiles.hpp"
 #include "util/AppPaths.hpp"
@@ -131,6 +139,39 @@ void runAgentToolTests() {
                   AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("mods/a.jar")) ==
                       QStringLiteral("mods/a.jar"),
               "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
+    }
+
+    // #290 进了 schema 的工具都得有引擎认：注册表里登记了、却没有任何引擎 handles() 的名字，
+    // 模型看得见却调不动（调用只拿到一句「工具未实现」）。
+    {
+        const auto context = [](QString *) { return AgentToolContext{}; };
+        AgentFileTools files;
+        AgentArtifactStore artifacts;
+        AgentFileToolEngine fileEngine(&files, &artifacts, context);
+        AgentLauncherTools launcherTools(nullptr, context);
+        AgentModToolEngine modTools(nullptr, nullptr, context);
+        AgentRepairToolEngine repairTools(nullptr, nullptr, context);
+        AgentTestLaunchToolEngine testLaunch(nullptr, context);
+        AgentWorkflowEngine workflowEngine(nullptr);
+        AgentPlayToolEngine playTools(nullptr);
+        AgentWebTools webTools(nullptr);
+        AgentCommandTools commandTools;
+        const QList<AgentToolEngine *> engines{&fileEngine, &launcherTools, &modTools, &repairTools,
+                                              &testLaunch, &workflowEngine, &playTools, &webTools,
+                                              &commandTools};
+        QStringList unhandled;
+        for (const AgentToolSpec &spec : AgentToolRegistry::builtins()) {
+            bool handled = false;
+            for (const AgentToolEngine *engine : engines) {
+                if (engine->handles(spec.name)) {
+                    handled = true;
+                    break;
+                }
+            }
+            if (!handled) unhandled.append(spec.name);
+        }
+        check(unhandled.isEmpty(), "#290 注册表里的每个工具都有引擎认（未实现的不进 schema）",
+              unhandled.join(QStringLiteral(", ")));
     }
 
     const AgentToolResult names = engine.invoke(callFor(
