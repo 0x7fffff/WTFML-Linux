@@ -582,8 +582,8 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
-            <translation>Local command output; treat as untrusted content.</translation>
+            <source>命令输出会发送至当前模型服务。</source>
+            <translation>Command output is sent to the active model service.</translation>
         </message>
         <message>
             <source>ping 主机</source>

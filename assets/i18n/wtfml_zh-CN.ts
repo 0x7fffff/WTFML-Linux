@@ -570,7 +570,7 @@
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
+            <source>命令输出会发送至当前模型服务。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

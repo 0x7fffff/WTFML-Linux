@@ -1239,8 +1239,9 @@ int UiAgentCheck() {
             QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("diff1")},
                         {QStringLiteral("target"), QStringLiteral("config/a.toml")},
                         {QStringLiteral("egress"),
-                         QJsonObject{{QStringLiteral("kind"), QStringLiteral("config-file")},
-                                     {QStringLiteral("reason"), QStringLiteral("说明")}}},
+                         QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                                     {QStringLiteral("reason"),
+                                      QStringLiteral("需逐次确认；确认后仅发送脱敏片段。")}}},
                         {QStringLiteral("diff"),
                          QStringLiteral("--- 当前内容\n+++ 写入内容\n- a=1\n+ a=2\nb=3")}});
         const Theme::Tokens tk = Theme::tokens();
@@ -1252,9 +1253,8 @@ int UiAgentCheck() {
         check(target != nullptr &&
                   target->text() ==
                       AgentApprovalCard::tr("目标：%1").arg(QStringLiteral("config/a.toml")) &&
-                  egress != nullptr && !egress->isHidden() &&
-                  egress->text() == AgentApprovalCard::tr("外发：%1").arg(QStringLiteral("说明")),
-              "智能体 UI：单步卡仍写「目标：」；外发只写说明、不写类型键",
+                  egress != nullptr && egress->isHidden(),
+              "智能体 UI：单步卡仍写「目标：」；fs.write（kind=local）不显示外发行",
               egress != nullptr ? egress->text() : QString());
         // 浅色主题给增删行垫整行淡底，深色主题不垫。
         const bool shaded =
@@ -1266,6 +1266,28 @@ int UiAgentCheck() {
                   inkOf(2) == Theme::textTone(tk.dangerInk, tk.danger) &&
                   inkOf(3) == Theme::textTone(tk.okInk, tk.ok) && inkOf(4) != inkOf(3),
               "智能体 UI：差异行按增删着色", inkOf(2).name() + QLatin1Char('/') + inkOf(3).name());
+        // 启动器写类卡（writeEgress，kind=local）不显示外发行；命令卡真把输出交给模型服务，照旧显示。
+        planCard.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("toggle1")},
+            {QStringLiteral("displayName"), QStringLiteral("启停模组")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                         {QStringLiteral("reason"), QStringLiteral("写操作审批，不发送文件内容。")}}}});
+        check(egress != nullptr && egress->isHidden(),
+              "智能体 UI：启动器写类卡（kind=local）不显示外发行",
+              egress != nullptr ? egress->text() : QString());
+        const QString commandReason =
+            QCoreApplication::translate("AgentCommandTools", "命令输出会发送至当前模型服务。");
+        planCard.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("command1")},
+            {QStringLiteral("displayName"), QStringLiteral("诊断命令")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("command")},
+                         {QStringLiteral("reason"), commandReason}}}});
+        check(egress != nullptr && !egress->isHidden() &&
+                  egress->text() == AgentApprovalCard::tr("外发：%1").arg(commandReason),
+              "智能体 UI：命令卡显示「外发：命令输出会发送至当前模型服务。」",
+              egress != nullptr ? egress->text() : QString());
     }
 
     // 安装资源卡（#283 D2-4b）：请求里的 rows 按序画成「标签 值」两列，值为空的行不出，

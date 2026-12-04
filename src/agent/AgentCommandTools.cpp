@@ -38,7 +38,7 @@ QJsonObject objectSchema(const QStringList &required, const QJsonObject &propert
 QJsonObject autoEgress() {
     return QJsonObject{{QStringLiteral("kind"), QStringLiteral("command")},
                        {QStringLiteral("decision"), QStringLiteral("confirm")},
-                       {QStringLiteral("reason"), QCoreApplication::translate("AgentCommandTools", "本机命令输出，按不可信内容处理。")}};
+                       {QStringLiteral("reason"), QCoreApplication::translate("AgentCommandTools", "命令输出会发送至当前模型服务。")}};
 }
 
 }  // namespace

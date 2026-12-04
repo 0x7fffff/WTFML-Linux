@@ -56,9 +56,10 @@ inline void addEvidence(QList<AgentDiagnosticProjection::Evidence> *evidence, co
     evidence->append(item);
 }
 
-/// 写类工具也带一个 egress 字段：审批卡统一显示「外发」那一行，这里说明这次不发文件内容。
-inline QJsonObject writeEgress(const QString &kindKey) {
-    return QJsonObject{{QStringLiteral("kind"), kindKey},
+/// 写类工具也带一个 egress 字段：kind 为 `local`（什么都不发出本机，审批卡不显示外发行），
+/// 说明留给模型看。
+inline QJsonObject writeEgress() {
+    return QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
                        {QStringLiteral("decision"), QStringLiteral("auto")},
                        {QStringLiteral("reason"),
                         QCoreApplication::translate("AgentLauncherTools", "写操作审批，不发送文件内容。")},

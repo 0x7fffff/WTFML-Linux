@@ -178,7 +178,7 @@ inline QWidget *approvalCard(MainWindow &w, const QString &kind) {
             QCoreApplication::translate(
                 "AgentFileToolEngine",
                 "写入前会先备份，可在实例设置「备份与操作」页的「从快照恢复…」中还原。"),
-            egress("config-file", QCoreApplication::translate(
+            egress("local", QCoreApplication::translate(
                                       "AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。")));
     } else if (kind == QLatin1String("platform")) {
         request = AgentApprovalPolicy::request(
