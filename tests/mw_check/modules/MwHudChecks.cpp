@@ -562,7 +562,8 @@ int MwHudChecks(QApplication &app) {
             // ① 前提：没被盯着的那一趟照旧弹「整合包已安装」，这条弹窗确实会来。
             bool sawCompletePrompt = false;
             QString completeTitle;
-            QTimer::singleShot(50, &window, [&] {
+            QObject scopeGuard;
+            QTimer::singleShot(50, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) {
                     if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
                         completeTitle = title->text();
@@ -571,7 +572,7 @@ int MwHudChecks(QApplication &app) {
                     box->reject();
                 }
             });
-            QTimer::singleShot(3000, &window, [&] {
+            QTimer::singleShot(3000, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) box->reject();
             });
             window.simulateModpackImportFinishedForTest(
@@ -589,7 +590,7 @@ int MwHudChecks(QApplication &app) {
                 tasks->begin(Tasks::TaskKind::Launch, QStringLiteral("启动 %1").arg(idA), idA);
             sawCompletePrompt = false;
             completeTitle.clear();
-            QTimer::singleShot(50, &window, [&] {
+            QTimer::singleShot(50, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) {
                     sawCompletePrompt = true;
                     box->reject();
@@ -621,7 +622,8 @@ int MwHudChecks(QApplication &app) {
             // ① 前提：没被盯着的手工导入照旧弹「导入失败」。
             bool sawFailPrompt = false;
             QString failTitle;
-            QTimer::singleShot(50, &window, [&] {
+            QObject scopeGuard;
+            QTimer::singleShot(50, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) {
                     if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
                         failTitle = title->text();
@@ -630,7 +632,7 @@ int MwHudChecks(QApplication &app) {
                     box->reject();
                 }
             });
-            QTimer::singleShot(3000, &window, [&] {
+            QTimer::singleShot(3000, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) box->reject();
             });
             window.simulateModpackImportFailedForTest(idB, QStringLiteral("磁盘满了"));
@@ -644,7 +646,7 @@ int MwHudChecks(QApplication &app) {
             tasks->fail(failedInstall, reason);
             sawFailPrompt = false;
             failTitle.clear();
-            QTimer::singleShot(50, &window, [&] {
+            QTimer::singleShot(50, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) {
                     sawFailPrompt = true;
                     if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
@@ -664,34 +666,79 @@ int MwHudChecks(QApplication &app) {
                   "B-1b 失败原因回到 HUD 会话里，原样带出", failedNote);
         }
 
-        // ---- B-2 装好但没登录：HUD「登录后自动启动」那一行；账号就绪后收掉（#2） ----
+        // ---- B-2 装好但没登录：HUD 登录行写「尚未登录账号」+「登录」；账号就绪后收掉（#2 / 2C #3） ----
         {
             window.showHud();
             settle();
             emit after->launchNeedsLogin(idA);
             settle();
             check(!conv->loginRow()->isHidden() &&
-                      labelText(conv, QStringLiteral("hudLoginText"))
-                          .contains(QStringLiteral("登录后自动启动")) &&
+                      labelText(conv, QStringLiteral("hudLoginText")) == QStringLiteral("尚未登录账号") &&
                       conv->findChild<QPushButton *>(QStringLiteral("hudLoginButton")) != nullptr,
-                  "B-2 装好但没登录：HUD 显示「…已装好，登录后自动启动」+「登录」",
+                  "B-2 装好但没登录：HUD 登录行显示「尚未登录账号」+「登录」",
                   labelText(conv, QStringLiteral("hudLoginText")));
             window.onAccountReady();
             settle();
             check(conv->loginRow()->isHidden(), "B-2 账号就绪之后那一行收掉");
         }
 
+        // ---- 2C-3 装好且内存偏低 + 未登录：内存提示只在对话里出现一次，不在 HUD 收尾行重复 ----
+        {
+            window.showHud();
+            settle();
+            const auto countMemoryBubbles = [&] {
+                int n = 0;
+                for (QLabel *bubble : conv->findChildren<QLabel *>(QStringLiteral("hudAssistantLine"))) {
+                    if (bubble->text().contains(QStringLiteral("GB 内存"))) ++n;
+                }
+                return n;
+            };
+            const int beforeBubbles = countMemoryBubbles();
+            after->setAccountReadyProbe([] { return false; });
+            after->setMemoryProbe([](const QString &) {
+                PlayAfterInstall::MemoryFacts facts;
+                facts.recommendedMb = 8192;
+                facts.effectiveMb = 4096;
+                facts.autoMemory = false;
+                facts.hostTotalMb = 16384;
+                return facts;
+            });
+            const Tasks::TaskId memInstall = installTask();
+            tasks->succeed(memInstall);
+            settle();
+            const int addedBubbles = countMemoryBubbles() - beforeBubbles;
+            const bool endHasMemory =
+                !conv->endLine()->isHidden() && conv->endLine()->text().contains(QStringLiteral("GB 内存"));
+            check(!endHasMemory && addedBubbles == 1,
+                  "2C-3 内存提示只在 HUD 对话区出现一次，不重复出现在收尾行",
+                  QStringLiteral("addedBubbles=%1 endHidden=%2 endText=%3")
+                      .arg(addedBubbles)
+                      .arg(conv->endLine()->isHidden())
+                      .arg(conv->endLine()->text()));
+            check(!conv->loginRow()->isHidden() &&
+                      labelText(conv, QStringLiteral("hudLoginText")) == QStringLiteral("尚未登录账号"),
+                  "2C-3 装好未登录流程中登录行写「尚未登录账号」",
+                  labelText(conv, QStringLiteral("hudLoginText")));
+            after->setAccountReadyProbe([] { return true; });
+            after->setMemoryProbe({});
+            window.onAccountReady();
+            settle();
+        }
+
         // ---- B-4 HUD 被提示撑开之后回得去（#4） ----
         {
             window.showHud();
             settle();
-            QTimer::singleShot(50, &window, [&] {
-                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-            });
-            QTimer::singleShot(3000, &window, [&] {
-                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-            });
-            InlineMessage::information(overlay, QStringLiteral("b4-probe"), QStringLiteral("body"));
+            {
+                QObject guard1;
+                QTimer::singleShot(50, &guard1, [&] {
+                    if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+                });
+                QTimer::singleShot(3000, &guard1, [&] {
+                    if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+                });
+                InlineMessage::information(overlay, QStringLiteral("b4-probe"), QStringLiteral("body"));
+            }
             settle();
             settle();
             check(window.activeSurface() == hud && hud->isVisible() && !window.isVisible(),
@@ -701,14 +748,17 @@ int MwHudChecks(QApplication &app) {
             // 用户在提示开着的时候自己切到完整界面：不要把他拉回 HUD。
             window.showHud();
             settle();
-            QTimer::singleShot(50, &window, [&] {
-                window.expandToFull();
-                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-            });
-            QTimer::singleShot(3000, &window, [&] {
-                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-            });
-            InlineMessage::information(overlay, QStringLiteral("b4-probe-2"), QStringLiteral("body"));
+            {
+                QObject guard2;
+                QTimer::singleShot(50, &guard2, [&] {
+                    window.expandToFull();
+                    if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+                });
+                QTimer::singleShot(3000, &guard2, [&] {
+                    if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+                });
+                InlineMessage::information(overlay, QStringLiteral("b4-probe-2"), QStringLiteral("body"));
+            }
             settle();
             settle();
             check(window.isVisible() && !hud->isVisible() && window.activeSurface() == &window,
@@ -717,6 +767,7 @@ int MwHudChecks(QApplication &app) {
 
         // ---- B-9 摆提示之前先收起任务中心（#9） ----
         {
+            QObject scopeGuard;
             // 底栏中间那格弹的是 `ActivityPopover`（Qt::Popup 独立窗口），它压在主窗口的提示上面。
             window.expandToFull();
             settle();
@@ -727,11 +778,11 @@ int MwHudChecks(QApplication &app) {
             QPointer<QWidget> popover = window.findChild<QWidget *>(ActivityPopover::objectNameValue());
             check(!popover.isNull() && popover->isVisible(), "B-9 前提：任务中心浮动面板开着");
             bool panelHiddenWhilePrompt = false;
-            QTimer::singleShot(50, &window, [&] {
+            QTimer::singleShot(50, &scopeGuard, [&] {
                 panelHiddenWhilePrompt = popover.isNull() || !popover->isVisible();
                 if (InlineMessageBox *box = promptOn(overlay)) box->reject();
             });
-            QTimer::singleShot(3000, &window, [&] {
+            QTimer::singleShot(3000, &scopeGuard, [&] {
                 if (InlineMessageBox *box = promptOn(overlay)) box->reject();
             });
             InlineMessage::information(overlay, QStringLiteral("b9-probe"), QStringLiteral("body"));

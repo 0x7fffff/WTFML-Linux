@@ -469,9 +469,10 @@ void HudConversation::setInstallCancelled() {
 }
 
 void HudConversation::setLaunchNeedsLogin(const QString &name) {
+    Q_UNUSED(name);
     m_progress->hide();
     m_progressKind = Progress::None;
-    m_loginText->setText(tr("%1 已装好，登录后自动启动").arg(name));
+    m_loginText->setText(tr("尚未登录账号"));
     m_loginRow->show();
     setState(HudAgentState::Done);
     touched();

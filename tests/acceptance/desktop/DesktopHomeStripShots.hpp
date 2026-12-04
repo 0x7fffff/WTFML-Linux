@@ -9,10 +9,16 @@
 #include "Animations.hpp"
 #include "InlineMessage.hpp"
 #include "Theme.hpp"
+#include "controllers/LaunchHistoryController.hpp"
+#include "manage/InstanceFiles.hpp"
+#include "util/AppPaths.hpp"
+
+#include <QDateTime>
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
 #include <QRegularExpression>
 
 namespace HomeStripShots {
@@ -81,6 +87,66 @@ inline QJsonObject measure(MainWindow &window, const QString &label, const QList
 }
 
 inline void run(QApplication &app, MainWindow &window, const QString &root) {
+    if (qEnvironmentVariable("WTFML_SHOT_FILTER") == QStringLiteral("2c")) {
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(app);
+        // 写入带整合包封面的 ATM10 与 create 实例，经真 MainWindow::updateHomeRecent() 刷新主页实例带。
+        const QString atmId = QStringLiteral("All the Mods 10-8.6");
+        const QString atmDir = AppPaths::versionDir(atmId);
+        QDir().mkpath(atmDir);
+        if (QFile jar(atmDir + QLatin1Char('/') + atmId + QStringLiteral(".jar")); jar.open(QIODevice::WriteOnly)) {
+            jar.write("stub");
+        }
+        if (QFile meta(atmDir + QStringLiteral("/wtfml.meta")); meta.open(QIODevice::WriteOnly)) {
+            meta.write(QJsonDocument(QJsonObject{{"name", atmId},
+                                                 {"realVersion", QStringLiteral("1.21.1")},
+                                                 {"loaderName", QStringLiteral("NeoForge")},
+                                                 {"loaderVersion", QStringLiteral("21.1.266")}})
+                           .toJson());
+        }
+        const auto makeBadge = [](const QColor &bg, const QString &glyph) {
+            QImage img(64, 64, QImage::Format_ARGB32);
+            img.fill(Qt::transparent);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            p.setBrush(bg);
+            p.drawRoundedRect(QRectF(0, 0, 64, 64), 12, 12);
+            QFont f;
+            f.setBold(true);
+            f.setPixelSize(26);
+            p.setFont(f);
+            p.setPen(Qt::white);
+            p.drawText(QRect(0, 0, 64, 64), Qt::AlignCenter, glyph);
+            return img;
+        };
+        makeBadge(QColor(241, 100, 54), QStringLiteral("CF")).save(InstanceFiles::modpackCoverPath(atmId), "PNG");
+        makeBadge(QColor(34, 177, 130), QStringLiteral("MR"))
+            .save(InstanceFiles::modpackCoverPath(QStringLiteral("create")), "PNG");
+        if (auto *history = window.findChild<LaunchHistoryController *>()) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            history->recordStart(QStringLiteral("sakura"), QStringLiteral("樱花小屋"), QStringLiteral("offline"), {},
+                                 now - 3600000);
+            history->recordStart(QStringLiteral("spring"), QStringLiteral("春日生存"), QStringLiteral("offline"), {},
+                                 now - 1800000);
+            history->recordStart(QStringLiteral("create"), QStringLiteral("机械动力 Create"),
+                                 QStringLiteral("offline"), {}, now - 600000);
+            history->recordStart(atmId, atmId, QStringLiteral("offline"), {}, now - 60000);
+        }
+        window.refreshInstalledVersionsForTest();
+        window.showNormal();
+        window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+        window.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+        window.ui()->setHomeQuickMode(MainWindowUI::HomeQuickMode::Recent);
+        window.ui()->setHomeQuickCollapsed(false, false);
+        QTimer::singleShot(500, &window, [&app, &window, root] {
+            window.resize(MainWindowPageLayout::kMainWindowDefaultWidth, MainWindowPageLayout::kMainWindowDefaultHeight);
+            QApplication::processEvents();
+            window.grab().save(root + QStringLiteral("/2c-home-strip.png"));
+            app.exit(0);
+        });
+        return;
+    }
     struct Shot { QString theme, state; };
     static QList<Shot> shots;
     for (const QString &theme : {QStringLiteral("dark"), QStringLiteral("emerald")})

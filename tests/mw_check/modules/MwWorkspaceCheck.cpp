@@ -196,6 +196,47 @@ int MwWorkspaceCheck(QApplication &app) {
             check(groups->pinInstance(key, &error), "management favorite write succeeds", error);
             app.processEvents();
             check(homeHasFavorite(), "management favorite immediately appears on home without restarting");
+            // 2C #6：主页实例带未手挑图标时显示整合包封面（与管理页共用 instanceCoverMark）。
+            {
+                const QString coverPath = InstanceFiles::modpackCoverPath(version);
+                QImage solid(64, 64, QImage::Format_ARGB32);
+                const QColor expected(220, 40, 180);
+                solid.fill(expected);
+                check(solid.save(coverPath, "PNG"), "2C-6 前提：写入纯色整合包封面成功", coverPath);
+                window.refreshInstalledVersionsForTest();
+                app.processEvents();
+                auto *favSection = window.findChild<QWidget *>(QStringLiteral("homeFavoriteSection"));
+                auto *card = favSection ? favSection->findChild<QPushButton *>(QStringLiteral("homeQuickCard_") + version)
+                                        : nullptr;
+                QLabel *coverLabel = nullptr;
+                if (card != nullptr) {
+                    for (QLabel *label : card->findChildren<QLabel *>()) {
+                        if (label->size() == QSize(48, 48) && !label->pixmap().isNull()) {
+                            coverLabel = label;
+                            break;
+                        }
+                    }
+                }
+                QColor center;
+                if (coverLabel != nullptr) {
+                    const QImage img = coverLabel->pixmap().toImage().convertToFormat(QImage::Format_ARGB32);
+                    center = img.pixelColor(img.width() / 2, img.height() / 2);
+                }
+                const bool matched = coverLabel != nullptr && qAbs(center.red() - expected.red()) <= 8 &&
+                                     qAbs(center.green() - expected.green()) <= 8 &&
+                                     qAbs(center.blue() - expected.blue()) <= 8;
+                check(matched, "2C-6 主页实例带未手挑图标时显示整合包封面而非默认方块",
+                      QStringLiteral("center=(%1,%2,%3) expected=(%4,%5,%6)")
+                          .arg(center.red())
+                          .arg(center.green())
+                          .arg(center.blue())
+                          .arg(expected.red())
+                          .arg(expected.green())
+                          .arg(expected.blue()));
+                QFile::remove(coverPath);
+                window.refreshInstalledVersionsForTest();
+                app.processEvents();
+            }
             check(groups->unpinInstance(key, &error), "management favorite removal succeeds", error);
             app.processEvents();
             check(!homeHasFavorite(), "removing favorite immediately updates home");
