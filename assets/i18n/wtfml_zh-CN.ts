@@ -2642,6 +2642,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>回复被单次输出上限截断，工具参数可能不完整。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>本轮已结束，该调用未执行。</source>
             <translation type="unfinished"></translation>
         </message>

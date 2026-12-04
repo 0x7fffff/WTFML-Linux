@@ -2673,6 +2673,10 @@ Location: %4
             <translation>The context exceeds the model's limit. Start a new chat.</translation>
         </message>
         <message>
+            <source>回复被单次输出上限截断，工具参数可能不完整。</source>
+            <translation>The reply hit the max output limit and was cut off, so tool arguments may be incomplete.</translation>
+        </message>
+        <message>
             <source>本轮已结束，该调用未执行。</source>
             <translation>This turn has ended; the call wasn't executed.</translation>
         </message>
