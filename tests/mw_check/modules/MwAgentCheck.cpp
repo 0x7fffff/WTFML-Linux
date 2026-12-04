@@ -24,6 +24,7 @@
 #include "agent/AgentSessionStore.hpp"
 #include "agent/AgentSessionLog.hpp"
 #include "controllers/AgentController.hpp"
+#include "controllers/BackupController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "tasks/TaskManager.hpp"
@@ -2503,6 +2504,160 @@ int MwAgentChecks(QApplication &app) {
             QFile::remove(hugePath);
         }
 
+        AppPaths::setMinecraftDir(originalGameRoot);
+    }
+
+    // ---------- D2-4a：备份页「从快照恢复…」撤销智能体安装（resources.install） ----------
+    {
+        const QString originalGameRoot = AppPaths::minecraftDir();
+        AppPaths::setMinecraftDir(AppPaths::defaultMinecraftDir());
+        auto *backup = window.findChild<BackupController *>();
+        check(backup != nullptr, "D2-4a：BackupController 在");
+        if (backup != nullptr) {
+            const auto runPicker = [&](const QString &instanceId, bool openConfirm,
+                                       QStringList *pickerLines, QString *confirmTitle,
+                                       QString *confirmBody, QStringList *confirmButtons) {
+                ++g_modalHandlerGeneration;
+                bool done = false;
+                int stage = 0;
+                QTimer driver;
+                driver.setInterval(10);
+                QObject::connect(&driver, &QTimer::timeout, [&] {
+                    InlineMessageBox *box = currentPrompt();
+                    if (box == nullptr) return;
+                    if (stage == 0) {
+                        QListWidget *list = box->listWidget();
+                        if (list == nullptr) return;
+                        pickerLines->clear();
+                        for (int i = 0; i < list->count(); ++i) {
+                            pickerLines->append(list->item(i)->text());
+                        }
+                        if (openConfirm && list->count() > 0) {
+                            list->setCurrentRow(0);
+                            stage = 1;
+                            if (QPushButton *ok = box->buttonAt(0)) ok->click();
+                        } else {
+                            done = true;
+                            driver.stop();
+                            if (QPushButton *cancel = box->buttonAt(1)) {
+                                cancel->click();
+                            } else {
+                                box->reject();
+                            }
+                        }
+                        return;
+                    }
+                    if (stage == 1) {
+                        if (box->listWidget() != nullptr) return;
+                        if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
+                            *confirmTitle = title->text();
+                        }
+                        if (auto *text = box->findChild<QLabel *>(InlineMessageBox::textLabelName())) {
+                            *confirmBody = text->text();
+                        }
+                        confirmButtons->clear();
+                        for (int i = 0;; ++i) {
+                            QPushButton *btn = box->buttonAt(i);
+                            if (btn == nullptr) break;
+                            confirmButtons->append(btn->text());
+                        }
+                        done = true;
+                        driver.stop();
+                        if (QPushButton *cancel = box->buttonAt(1)) {
+                            cancel->click();
+                        } else {
+                            box->reject();
+                        }
+                    }
+                });
+                driver.start();
+                backup->restoreInstance(instanceId);
+                const bool finished = waitFor([&] { return done; }, 10000);
+                driver.stop();
+                return finished;
+            };
+
+            const QString fakeSha1 = QStringLiteral("0123456789abcdef0123456789abcdef01234567");
+
+            // (a) 有 title、2 个 added：选择框行文字 + 确认框标题/按钮/正文均为定稿句。
+            {
+                const QString inst = QStringLiteral("mw-d24a-titled");
+                QDir().mkpath(AppPaths::versionDir(inst));
+                QString backupId, writeProblem;
+                check(AgentBackups::writeResourceInstall(
+                          inst, QStringLiteral("d24a-s1"), QStringLiteral("装模组"),
+                          QStringLiteral("Sodium"),
+                          {QStringLiteral("mods/sodium-0.6.jar"), QStringLiteral("mods/fabric-api.jar")},
+                          {{QStringLiteral("mods/sodium-0.6.jar"), fakeSha1},
+                           {QStringLiteral("mods/fabric-api.jar"), fakeSha1}},
+                          &backupId, &writeProblem),
+                      "D2-4a：写好带 title 的 resources.install 备份", writeProblem);
+                QStringList pickerLines, confirmButtons;
+                QString confirmTitle, confirmBody;
+                check(runPicker(inst, true, &pickerLines, &confirmTitle, &confirmBody, &confirmButtons),
+                      "D2-4a：打开选择框并进入撤销确认框");
+                const QRegularExpression multiRe(
+                    QStringLiteral("^智能体安装：Sodium 等 2 个文件（\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}）$"));
+                check(pickerLines.size() == 1 && multiRe.match(pickerLines.constFirst()).hasMatch(),
+                      "★★★ D2-4a 选择框出现「智能体安装：Sodium 等 2 个文件（时间）」",
+                      pickerLines.join(QStringLiteral(" | ")));
+                check(confirmTitle == QStringLiteral("撤销智能体安装"),
+                      "★★ D2-4a 确认框标题为「撤销智能体安装」", confirmTitle);
+                check(confirmButtons == QStringList({QStringLiteral("撤销"), QStringLiteral("取消")}),
+                      "★★ D2-4a 确认框按钮为「撤销 / 取消」",
+                      confirmButtons.join(QStringLiteral(" / ")));
+                const QString expectedBody =
+                    QStringLiteral("将删除这次为「%1」安装的 2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。\n\n待撤销：\n%2")
+                        .arg(inst, pickerLines.value(0));
+                check(confirmBody == expectedBody,
+                      "★★★ D2-4a 确认框正文为定稿句", confirmBody);
+            }
+
+            // (b) 超 12 字 title、1 个 added：截断到 12 字加「…」，不带「等 N 个文件」。
+            {
+                const QString inst = QStringLiteral("mw-d24a-long");
+                QDir().mkpath(AppPaths::versionDir(inst));
+                QString backupId, writeProblem;
+                check(AgentBackups::writeResourceInstall(
+                          inst, QStringLiteral("d24a-s2"), QString(),
+                          QStringLiteral("ComplementaryReimagined"),
+                          {QStringLiteral("shaderpacks/comp.zip")},
+                          {{QStringLiteral("shaderpacks/comp.zip"), fakeSha1}},
+                          &backupId, &writeProblem),
+                      "D2-4a：写好超长 title 的 resources.install 备份", writeProblem);
+                QStringList pickerLines, confirmButtons;
+                QString confirmTitle, confirmBody;
+                check(runPicker(inst, false, &pickerLines, &confirmTitle, &confirmBody, &confirmButtons),
+                      "D2-4a：超长 title 备份打开选择框");
+                const QRegularExpression truncRe(
+                    QStringLiteral("^智能体安装：Complementar…（\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}）$"));
+                check(pickerLines.size() == 1 && truncRe.match(pickerLines.constFirst()).hasMatch(),
+                      "★★ D2-4a 资源名超 12 字截断加「…」，单文件格式正确",
+                      pickerLines.join(QStringLiteral(" | ")));
+            }
+
+            // (c) title 为空：退成第一个文件名。
+            {
+                const QString inst = QStringLiteral("mw-d24a-notitle");
+                QDir().mkpath(AppPaths::versionDir(inst));
+                QString backupId, writeProblem;
+                check(AgentBackups::writeResourceInstall(
+                          inst, QStringLiteral("d24a-s3"), QString(), QString(),
+                          {QStringLiteral("mods/iris.jar")},
+                          {{QStringLiteral("mods/iris.jar"), fakeSha1}},
+                          &backupId, &writeProblem),
+                      "D2-4a：写好空 title 的 resources.install 备份", writeProblem);
+                QStringList pickerLines, confirmButtons;
+                QString confirmTitle, confirmBody;
+                check(runPicker(inst, false, &pickerLines, &confirmTitle, &confirmBody, &confirmButtons),
+                      "D2-4a：空 title 备份打开选择框");
+                const QRegularExpression fallbackRe(
+                    QStringLiteral("^智能体安装：iris\\.jar（\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}）$"));
+                check(pickerLines.size() == 1 && fallbackRe.match(pickerLines.constFirst()).hasMatch(),
+                      "★★★ D2-4a title 为空时退成第一个文件名",
+                      pickerLines.join(QStringLiteral(" | ")));
+            }
+        }
         AppPaths::setMinecraftDir(originalGameRoot);
     }
 

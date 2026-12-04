@@ -157,6 +157,20 @@ inline void seedRepairBackup() {
                         {QStringLiteral("mods/fix.jar")}, settings, QStringLiteral("tx-demo"));
 }
 
+inline void seedInstallBackup() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    QString id, problem;
+    AgentBackups::writeResourceInstall(
+        QStringLiteral("spring"), QStringLiteral("demo-install"), QStringLiteral("装钠模组"),
+        QStringLiteral("Sodium"),
+        {QStringLiteral("mods/sodium-fabric-0.6.5.jar"), QStringLiteral("mods/fabric-api-0.114.0.jar")},
+        {{QStringLiteral("mods/sodium-fabric-0.6.5.jar"), QStringLiteral("0123456789abcdef0123456789abcdef01234567")},
+         {QStringLiteral("mods/fabric-api-0.114.0.jar"), QStringLiteral("fedcba9876543210fedcba9876543210fedcba98")}},
+        &id, &problem);
+}
+
 /// 点掉当前提示框的默认（没有默认就第一颗）按钮。
 inline void clickPrompt(MainWindow &w) {
     for (auto *box : w.ui()->overlay()->findChildren<InlineMessageBox *>()) {
@@ -181,6 +195,18 @@ inline QWidget *restorePicker(MainWindow &w, bool confirm) {
     return &w;
 }
 
+/// 「从快照恢复…」：撤销智能体安装（D2-4a）。
+inline QWidget *installUndoPicker(MainWindow &w, bool confirm) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    DesignShots::seedHome(w);
+    seedInstallBackup();
+    QTimer::singleShot(0, &w, [&w, confirm] {
+        if (confirm) QTimer::singleShot(500, &w, [&w] { clickPrompt(w); });
+        if (auto *backup = w.findChild<BackupController *>()) backup->restoreInstance(QStringLiteral("spring"));
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     const QString lang = qgetenv("WTFML_SHOT_LANG") == "en" ? QStringLiteral("-en") : QString();
@@ -197,6 +223,8 @@ inline QList<Shot> shots() {
         list.append({"4-plan-card" + suffix(theme), theme, planCard});
         list.append({"5a-restore-picker" + suffix(theme), theme, [](MainWindow &w) { return restorePicker(w, false); }});
         list.append({"5b-restore-confirm" + suffix(theme), theme, [](MainWindow &w) { return restorePicker(w, true); }});
+        list.append({"6a-install-undo-picker" + suffix(theme), theme, [](MainWindow &w) { return installUndoPicker(w, false); }});
+        list.append({"6b-install-undo-confirm" + suffix(theme), theme, [](MainWindow &w) { return installUndoPicker(w, true); }});
     }
     for (const QString theme : {QStringLiteral("emerald"), QStringLiteral("dark")}) {
         if (en && theme == QLatin1String("dark")) continue;

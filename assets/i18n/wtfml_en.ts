@@ -6844,6 +6844,14 @@ Backup folder: %2</translation>
             <translation>Agent pre-restore backup: %1 (%2, %3)</translation>
         </message>
         <message>
+            <source>智能体安装：%1 等 %2 个文件（%3）</source>
+            <translation>Agent install: %1, %2 files total (%3)</translation>
+        </message>
+        <message>
+            <source>智能体安装：%1（%2）</source>
+            <translation>Agent install: %1 (%2)</translation>
+        </message>
+        <message>
             <source>智能体修复前备份：%1（%2，%3）</source>
             <translation>Agent pre-repair backup: %1 (%2, %3)</translation>
         </message>
@@ -6970,6 +6978,22 @@ Redownloadable assets and libraries are skipped by default.</translation>
         <message>
             <source>还原智能体备份</source>
             <translation>Restore agent backup</translation>
+        </message>
+        <message>
+            <source>撤销智能体安装</source>
+            <translation>Undo agent install</translation>
+        </message>
+        <message>
+            <source>撤销</source>
+            <translation>Undo</translation>
+        </message>
+        <message>
+            <source>将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。</source>
+            <translation>This will delete the %2 files installed in "%1". Files modified after installation are kept. Files are backed up before deletion.</translation>
+        </message>
+        <message>
+            <source>待撤销：</source>
+            <translation>Install to undo:</translation>
         </message>
         <message>
             <source>还原「%1」的智能体备份</source>
