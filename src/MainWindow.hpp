@@ -1899,6 +1899,13 @@ private:
     /// @return 整合包的推荐堆内存，0 表示沿用常规启动检查。
     int resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
                                const JavaSettingsOverride &override, qint64 availableMb = -1);
+    /// 把这个实例的内存覆盖写成 @p mb（手动档 + 一对 xms/xmx），全局设置一个字节都不动。
+    ///
+    /// 两个调用点，语义一样：装完那一刻按整合包的要求值写（`PlayAfterInstall` 判断放不放得下），
+    /// 以及启动弹窗里用户点「使用 X MB 启动」（同一句话，所以记成实例设置，下次不再问）。
+    /// 写失败只记日志、不拦调用方：这一句是后面「已按整合包要求分配」的前提，但存不下一个
+    /// 偏好不该把玩家刚批准的那一步掐掉，而它的后果（下次还问一句）看得见。
+    void setInstanceHeapMb(const QString &versionId, int mb);
     /// 这个实例的 `mods/` 目录里有多少个模组（按 `*.jar` 数）。
     ///
     /// 只数 `*.jar`：禁用的模组在盘上是 `X.jar.disabled`（见 InstanceFilesPage 的

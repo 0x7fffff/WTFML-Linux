@@ -7,6 +7,8 @@
 
 #include "tasks/TaskManager.hpp"
 
+#include "util/MemoryBudget.hpp"
+
 #include <QCoreApplication>
 #include <QTimer>
 
@@ -47,22 +49,36 @@ QString reasonOrFallback(const QString &reason) {
                : reason;
 }
 
-/// #6 的那一句（定稿）：自动档、没有建议值、生效值已经够了，都不说话。
-QString memoryNoticeText(const PlayAfterInstall::MemoryFacts &facts) {
-    if (facts.autoMemory || facts.recommendedMb <= 0 || facts.effectiveMb <= 0) return QString();
-    if (facts.effectiveMb >= facts.recommendedMb) return QString();
-    // 本机内存减去 4 GB 之后仍不够建议值：那句话换成「本机内存可能不足」，不再提当前设置。
-    if (facts.hostTotalMb > 0 && facts.hostTotalMb - 4096 < facts.recommendedMb) {
-        return QCoreApplication::translate("PlayAfterInstall",
-                                          "整合包建议分配 %1 GB 内存，本机内存可能不足。")
-            .arg(gbText(facts.recommendedMb));
+/// 装完那一刻对这个实例的内存该做什么（#2，方案 §5 走「甲：合并成一次自动处理，并记住」）。
+struct MemoryDecision {
+    int applyMb = 0;  ///< 要写成这个实例的内存覆盖（0 = 不改设置）
+    QString text;     ///< 写进对话的那一句（空 = 什么都不说）
+};
+
+/// 判据：要求值只认一个数 —— 包里 Memory Settings 的客户端最低值，没有才用清单的建议值。
+/// 自动档（值由我们现算）、没有要求值、生效值已经够了，都不说话。
+///
+/// 放得下就改这一个实例的内存（全局不动）：要求值不超过当前可用内存的 80%，和启动检查
+/// （`MemoryBudget::lowMemory()`）同一个口径，所以装完调的数和下次启动查的数是同一个，
+/// 「登录后自动启动」不会再被那个弹窗打断。放不下就不改设置，只提醒。
+MemoryDecision memoryDecision(const PlayAfterInstall::MemoryFacts &facts) {
+    const int requiredMb = facts.minimumMb > 0 ? facts.minimumMb : facts.recommendedMb;
+    if (facts.autoMemory || requiredMb <= 0 || facts.effectiveMb <= 0) return {};
+    if (facts.effectiveMb >= requiredMb) return {};
+    const bool fits = facts.availableMb > 0 &&
+                      qint64(requiredMb) <= MemoryBudget::heapLimitMb(facts.availableMb);
+    if (!fits) {
+        return {0, QCoreApplication::translate(
+                       "PlayAfterInstall",
+                       "整合包需要 %1 GB 内存，本机当前可用内存不足，启动时可能卡顿。")
+                       .arg(gbText(requiredMb))};
     }
-    // 指路那句写实例设置左栏「启动设置」页（`InstanceSettingsDialog` 里 `launch` 那一档）：
+    // 页名写实例设置左栏「启动设置」那一档（`InstanceSettingsDialog` 里 `launch`）：
     // Java 与内存都在那儿，实例设置里没有单独叫「Java」的页。
-    return QCoreApplication::translate(
-               "PlayAfterInstall",
-               "整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。")
-        .arg(gbText(facts.recommendedMb), gbText(facts.effectiveMb));
+    return {requiredMb, QCoreApplication::translate(
+                            "PlayAfterInstall",
+                            "已按整合包要求为此实例分配 %1 GB 内存，可在实例设置的「启动设置」页调整。")
+                            .arg(gbText(requiredMb))};
 }
 
 }  // namespace
@@ -179,10 +195,16 @@ void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
 
 void PlayAfterInstall::announceMemory(const QString &instanceName, const QString &sessionId) {
     if (!m_memoryProbe) return;
-    const QString text = memoryNoticeText(m_memoryProbe(instanceName));
-    if (text.isEmpty()) return;
-    emit memoryNotice(instanceName, text);
-    note(sessionId, text);
+    const MemoryDecision decision = memoryDecision(m_memoryProbe(instanceName));
+    if (decision.text.isEmpty()) return;
+    if (decision.applyMb > 0) {
+        // 没有接线的一端（没接 `setMemoryApply()` 的宿主、测试）不改设置，也不说「已分配」：
+        // 那句话里有一半就不成立了。
+        if (!m_applyMemory) return;
+        m_applyMemory(instanceName, decision.applyMb);
+    }
+    emit memoryNotice(instanceName, decision.text);
+    note(sessionId, decision.text);
 }
 
 void PlayAfterInstall::onAccountReady() {

@@ -5,7 +5,7 @@
  * 覆盖四格：成功 → 启动一次；失败 / 取消 → 不启动；同一任务重复终态只启动一次；
  * 两个任务交错各管各的。B7 加三格：安装进度与终态的信号、装完那一次启动的进度与结果、
  * 启动早退没建任务时按失败收尾。HUD 修复单 B 再加五格：被盯实例的判据、结果回到对话、
- * 没登录不启动 + 登录后只启动一次、内存只提示不改设置、失败原因原样带出。
+ * 没登录不启动 + 登录后只启动一次、内存（单 A 改成按整合包要求值设这个实例）、失败原因原样带出。
  * 第二轮 HUD 修复再加两格：步骤有小字时 HUD 显示小字（R8）、收尾之后同一个实例再启动
  * 不再写回原来那条会话（#4）。
  */
@@ -302,60 +302,121 @@ void runPlayAfterInstallTests() {
               "PA10 账号就绪：不发 launchNeedsLogin，直接启动", QString::number(spy.needsLogin.size()));
     }
 
-    section("PA11. 建议内存高于当前设置才提示，不改任何设置（#6）");
+    section("PA11. 装完按整合包要求值设这个实例的内存，放不下只提醒（#2）");
     {
         Rig rig;
         Spies spy(rig.afterInstall);
-        PlayAfterInstall::MemoryFacts facts{8196, 4096, false, 32768};
+        QList<QPair<QString, int>> applied;
+        rig.afterInstall.setMemoryApply(
+            [&applied](const QString &n, int mb) { applied.append({n, mb}); });
+        const auto installAndSucceed = [&rig](const QString &name) {
+            const Tasks::TaskId task = rig.installTask(name);
+            rig.afterInstall.watch(task, name);
+            rig.tasks.succeed(task);
+        };
+        const auto lastNote = [&spy] {
+            return spy.notes.isEmpty() ? QString() : spy.notes.constLast().at(1).toString();
+        };
+
+        // ① 手动档、包里最低 6000、清单建议 8196、生效 4096、本机可用 9200（上限 7360）：放得下。
+        PlayAfterInstall::MemoryFacts facts;
+        facts.recommendedMb = 8196;
+        facts.minimumMb = 6000;
+        facts.effectiveMb = 4096;
+        facts.autoMemory = false;
+        facts.availableMb = 9200;
         rig.afterInstall.setMemoryProbe([&facts](const QString &) { return facts; });
-        const Tasks::TaskId few = rig.installTask(QStringLiteral("内存紧的"));
-        rig.afterInstall.watch(few, QStringLiteral("内存紧的"));
-        rig.tasks.succeed(few);
-        const QString text = spy.memory.isEmpty() ? QString() : spy.memory.constFirst().at(1).toString();
-        check(spy.memory.size() == 1 && spy.memory.constFirst().at(0).toString() == QStringLiteral("内存紧的") &&
-                  text.contains(QStringLiteral("建议分配 8 GB")) && text.contains(QStringLiteral("当前为 4 GB")),
-              "PA11 建议 8 GB、生效 4 GB、手动档：发一句内存提示", text);
-        // 指路那句要落在实例设置左栏真实存在的那一页上（`launch` 档叫「启动设置」，
-        // Java 与内存都在那儿）：写错页名玩家找不到，界面上又看不出来。
-        check(text.contains(QStringLiteral("实例设置的「启动设置」页")),
-              "PA11 指路写的是实例设置的「启动设置」页", text);
+        installAndSucceed(QStringLiteral("内存紧的"));
+        check(applied.size() == 1 && applied.constFirst().first == QStringLiteral("内存紧的") &&
+                  applied.constFirst().second == 6000,
+              "PA11 放得下：把这个实例的内存设成要求值 6000（有 minimumClient 就不看建议的 8196）",
+              QString::number(applied.isEmpty() ? 0 : applied.constFirst().second));
+        check(spy.notes.size() == 1 &&
+                  lastNote() == QCoreApplication::translate(
+                                    "PlayAfterInstall",
+                                    "已按整合包要求为此实例分配 %1 GB 内存，可在实例设置的「启动设置」页调整。")
+                                    .arg(6),
+              "PA11 对话里只有这一句，说的是 6 GB（不是建议值的 8 GB）", lastNote());
+        // 页名要落在实例设置左栏真实存在的那一页上（`launch` 档叫「启动设置」）。
+        check(lastNote().contains(QStringLiteral("实例设置的「启动设置」页")),
+              "PA11 指路写的是实例设置的「启动设置」页", lastNote());
+        check(spy.memory.size() == 1 && spy.memory.constFirst().at(1).toString() == lastNote(),
+              "PA11 memoryNotice 照发同一句（HUD 那头已不接，测试和别的宿主还用）");
 
-        // 本机内存减 4 GB 之后仍不够建议值：换成「本机内存可能不足」那一句。
-        PlayAfterInstall::MemoryFacts tight{8196, 4096, false, 8196 + 4096 - 1};
+        // ② 本机可用 4000（上限 3200）放不下 6000：不改设置，只提醒。
+        PlayAfterInstall::MemoryFacts tight = facts;
+        tight.availableMb = 4000;
         rig.afterInstall.setMemoryProbe([&tight](const QString &) { return tight; });
-        const Tasks::TaskId tightTask = rig.installTask(QStringLiteral("本机不够"));
-        rig.afterInstall.watch(tightTask, QStringLiteral("本机不够"));
-        rig.tasks.succeed(tightTask);
-        check(spy.memory.size() == 2 &&
-                  spy.memory.constLast().at(1).toString() ==
-                      QCoreApplication::translate("PlayAfterInstall",
-                                                  "整合包建议分配 %1 GB 内存，本机内存可能不足。").arg(8),
-              "PA11 本机物理内存不够：只说「本机内存可能不足」",
-              spy.memory.isEmpty() ? QString() : spy.memory.constLast().at(1).toString());
+        installAndSucceed(QStringLiteral("本机不够"));
+        check(applied.size() == 1,
+              "PA11 放不下：一次都没改设置", QString::number(applied.size()));
+        check(spy.notes.size() == 2 &&
+                  lastNote() == QCoreApplication::translate(
+                                    "PlayAfterInstall",
+                                    "整合包需要 %1 GB 内存，本机当前可用内存不足，启动时可能卡顿。")
+                                    .arg(6),
+              "PA11 放不下：只说「本机当前可用内存不足」那一句", lastNote());
 
-        // 自动档：值由我们现算，不提示。
-        PlayAfterInstall::MemoryFacts autoTier{8196, 4096, true, 32768};
+        // ③ 问不到可用内存（-1）也不动设置：没数就不猜。
+        PlayAfterInstall::MemoryFacts unknown = facts;
+        unknown.availableMb = -1;
+        rig.afterInstall.setMemoryProbe([&unknown](const QString &) { return unknown; });
+        installAndSucceed(QStringLiteral("容量未知"));
+        check(applied.size() == 1 && spy.notes.size() == 3,
+              "PA11 问不到可用内存：不改设置，照旧提醒一句");
+
+        // ④ 自动档：值由我们现算，不改设置也不说话。
+        PlayAfterInstall::MemoryFacts autoTier = facts;
+        autoTier.autoMemory = true;
         rig.afterInstall.setMemoryProbe([&autoTier](const QString &) { return autoTier; });
-        const Tasks::TaskId autoTask = rig.installTask(QStringLiteral("自动档"));
-        rig.afterInstall.watch(autoTask, QStringLiteral("自动档"));
-        rig.tasks.succeed(autoTask);
-        check(spy.memory.size() == 2, "PA11 自动档不提示", QString::number(spy.memory.size()));
+        installAndSucceed(QStringLiteral("自动档"));
+        check(applied.size() == 1 && spy.notes.size() == 3, "PA11 自动档：不说也不改",
+              QString::number(spy.notes.size()));
 
-        // 生效值已经不低于建议值：不提示。
-        PlayAfterInstall::MemoryFacts enough{8196, 8196, false, 32768};
+        // ⑤ 生效值已经够了：什么都不做。
+        PlayAfterInstall::MemoryFacts enough = facts;
+        enough.effectiveMb = 6000;
         rig.afterInstall.setMemoryProbe([&enough](const QString &) { return enough; });
-        const Tasks::TaskId enoughTask = rig.installTask(QStringLiteral("够用"));
-        rig.afterInstall.watch(enoughTask, QStringLiteral("够用"));
-        rig.tasks.succeed(enoughTask);
-        check(spy.memory.size() == 2, "PA11 生效值够了不提示", QString::number(spy.memory.size()));
+        installAndSucceed(QStringLiteral("够用"));
+        check(applied.size() == 1 && spy.notes.size() == 3, "PA11 生效值够了：不说也不改",
+              QString::number(spy.notes.size()));
 
-        // 包里没写建议值：不提示。
-        PlayAfterInstall::MemoryFacts none{0, 4096, false, 32768};
+        // ⑥ 包里没写最低值、也没写建议值：不说也不改。
+        PlayAfterInstall::MemoryFacts none;
+        none.effectiveMb = 4096;
+        none.autoMemory = false;
+        none.availableMb = 16000;
         rig.afterInstall.setMemoryProbe([&none](const QString &) { return none; });
-        const Tasks::TaskId noneTask = rig.installTask(QStringLiteral("没建议值"));
-        rig.afterInstall.watch(noneTask, QStringLiteral("没建议值"));
-        rig.tasks.succeed(noneTask);
-        check(spy.memory.size() == 2, "PA11 没有建议值不提示", QString::number(spy.memory.size()));
+        installAndSucceed(QStringLiteral("没写要求"));
+        check(applied.size() == 1 && spy.notes.size() == 3, "PA11 没有要求值：不说也不改",
+              QString::number(spy.notes.size()));
+
+        // ⑦ 只有清单的建议值（没有 Memory Settings 的 minimumClient）：改到建议值。
+        PlayAfterInstall::MemoryFacts onlyRecommended;
+        onlyRecommended.recommendedMb = 8196;
+        onlyRecommended.effectiveMb = 4096;
+        onlyRecommended.autoMemory = false;
+        onlyRecommended.availableMb = 16000;
+        rig.afterInstall.setMemoryProbe(
+            [&onlyRecommended](const QString &) { return onlyRecommended; });
+        installAndSucceed(QStringLiteral("只有建议值"));
+        check(applied.size() == 2 && applied.constLast().second == 8196 &&
+                  lastNote().contains(QStringLiteral("8 GB")),
+              "PA11 只有 recommendedRam：设成 8196，说 8 GB",
+              QString::number(applied.isEmpty() ? 0 : applied.constLast().second));
+
+        // ⑧ 没有接 setMemoryApply（别的宿主）：放得下也不说「已分配」，更不改设置。
+        PlayAfterInstall orphanInstall;
+        orphanInstall.setTaskManager(&rig.tasks);
+        orphanInstall.setMemoryProbe([&facts](const QString &) { return facts; });
+        int orphanNotes = 0;
+        QObject::connect(&orphanInstall, &PlayAfterInstall::conversationNote,
+                         [&orphanNotes](const QString &, const QString &) { ++orphanNotes; });
+        const Tasks::TaskId orphan = rig.installTask(QStringLiteral("没接线"));
+        orphanInstall.watch(orphan, QStringLiteral("没接线"));
+        rig.tasks.succeed(orphan);
+        check(orphanNotes == 0, "PA11 没接 apply：放得下也不说「已分配」",
+              QString::number(orphanNotes));
     }
 
     section("PA12. 结果回到对话（#1）：四种终态各一句，失败原因原样");

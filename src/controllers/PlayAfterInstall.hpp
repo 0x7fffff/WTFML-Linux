@@ -22,8 +22,9 @@
  *   写进 `watch()` 那一刻记下的那条会话。失败原因原样带出去（Java 自动下载失败会让整条安装带原因中止）。
  * - **没登录不启动**（#2）：账号没就绪就记下这一个实例、发 `launchNeedsLogin()`，等 `onAccountReady()`
  *   再启动，只触发一次。
- * - **内存提示**（#6）：`MemoryFacts` 由主窗口给（建议值读导入报告），只发一句 `memoryNotice()`，
- *   不改任何设置。
+ * - **内存**（#6、#2）：`MemoryFacts` 由主窗口给（包里 Memory Settings 的客户端最低值、清单的建议值、
+ *   生效值、当前可用内存）。手动档、生效值低于要求值、且要求值放得进当前可用内存时，把**这个实例**
+ *   的内存覆盖设成要求值并说一句；放不下就只提醒。自动档不动。
  */
 
 #pragma once
@@ -48,15 +49,23 @@ public:
     /// 装成功之后做什么：正式启动这个实例（实例名就是 `versions/` 下面那个目录名）。
     using LaunchCallback = std::function<void(const QString &instanceName)>;
 
-    /// 装好那一刻的三格事实（#6）。由主窗口算好递进来：建议值来自导入报告，生效值来自
-    /// `EffectiveJavaSettings`，本机总量来自系统。判据留在这里，测试才好钉。
+    /// 装好那一刻的四格事实（#6），由主窗口算好递进来：要求值来自包里的 Memory Settings 与导入报告，
+    /// 生效值来自 `EffectiveJavaSettings`，可用内存问系统。判据留在这里，测试才好钉。
     struct MemoryFacts {
-        int recommendedMb = 0;   ///< 整合包建议分配（0 = 包里没写，不提示）
-        int effectiveMb = 0;     ///< 这次启动真的会给 JVM 的 -Xmx
-        bool autoMemory = true;  ///< 自动档：值由我们现算，不提示
-        qint64 hostTotalMb = 0;  ///< 本机物理内存总量（0 = 不知道）
+        /// 整合包建议分配（CurseForge 清单的 `recommendedRam`，0 = 包里没写）
+        int recommendedMb = 0;
+        /// 整合包要求的客户端最低内存（Memory Settings 的 `minimumClient`，0 = 包里没写这个模组/没写值）。
+        /// 有它就用它：启动时那条检查用的也是它。
+        int minimumMb = 0;
+        int effectiveMb = 0;   ///< 这次启动真的会给 JVM 的 -Xmx
+        bool autoMemory = true;  ///< 自动档：值由我们现算，不提示也不改设置
+        /// 本机**当前**可用物理内存（MB，-1 = 问不到）。判据是"要求值放不放得进现在这点内存"，
+        /// 和启动检查（`MemoryBudget::lowMemory()`）同一个口径。
+        qint64 availableMb = -1;
     };
     using MemoryProbe = std::function<MemoryFacts(const QString &instanceName)>;
+    /// 把这个实例的内存覆盖设成给定值（全局不动）。主窗口接 `MainWindow::setInstanceHeapMb()`。
+    using MemoryApply = std::function<void(const QString &instanceName, int mb)>;
 
     explicit PlayAfterInstall(QObject *parent = nullptr);
 
@@ -67,8 +76,10 @@ public:
     void setAccountReadyProbe(std::function<bool()> probe) { m_accountReady = std::move(probe); }
     /// 这次安装属于哪一条对话（`watch()` 时问一次，结果回到那条会话里）。
     void setSessionProbe(std::function<QString()> probe) { m_sessionProbe = std::move(probe); }
-    /// 建议内存与生效内存（#6）。
+    /// 建议内存、要求内存与当前可用内存（#6、#2）。
     void setMemoryProbe(MemoryProbe probe) { m_memoryProbe = std::move(probe); }
+    /// 把要求值写成这个实例的内存覆盖（#2）。不接就不改设置，也不说「已分配」。
+    void setMemoryApply(MemoryApply apply) { m_applyMemory = std::move(apply); }
 
     /// 记一条：这个任务装完就启动这个实例。同一个任务重复记是空操作。
     void watch(Tasks::TaskId taskId, const QString &instanceName);
@@ -108,7 +119,8 @@ signals:
     void launchNeedsLogin(const QString &instanceName);
     /// 要写进对话的一句（#1）。@p sessionId 是 `watch()` 那一刻的会话，空串就交给调用方兜底。
     void conversationNote(const QString &sessionId, const QString &text);
-    /// 建议内存高于当前设置（#6）：只说一句，不改设置。
+    /// 内存那一句（#2）。放得下要求值时设置已经改好（见 `setMemoryApply()`），这句是「已分配」；
+    /// 放不下时这句只提醒。HUD 那一头的连线已去掉，留这个信号是给测试和别的宿主用。
     void memoryNotice(const QString &instanceName, const QString &text);
 
 private:
@@ -123,6 +135,7 @@ private:
     std::function<bool()> m_accountReady;
     std::function<QString()> m_sessionProbe;
     MemoryProbe m_memoryProbe;
+    MemoryApply m_applyMemory;
     /// 任务号 → 实例名。只在内存里（方案 §6.3「重启」那一条）。
     QHash<Tasks::TaskId, QString> m_watched;
     /// 实例名 → 这条安装所属的会话号（`watch()` 时问一次，`settle()` 收尾时摘掉）。

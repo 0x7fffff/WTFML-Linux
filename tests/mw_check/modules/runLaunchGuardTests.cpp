@@ -376,6 +376,63 @@ void runLaunchGuardTests() {
                 }
                 qputenv("WTFML_AVAILABLE_MB", previousAvailable);
                 if (!wasAuto) javaSettings->restoreManualMemory();
+
+                // ---- AJ10 手动档低于整合包最低值：点「使用 6000 MB 启动」记成实例设置，下次不再问 ----
+                {
+                    const bool wasAutoBefore = javaSettings->autoMemory();
+                    if (wasAutoBefore) javaSettings->restoreManualMemory();  // 先回到手动档
+                    javaSettings->setXmx(4096);
+                    javaSettings->setXms(1024);
+                    writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
+                                R"json({"minimumClient":{"minimumClient":6000}})json");
+                    qputenv("WTFML_AVAILABLE_MB", "16000");
+                    const QString packTitle = QStringLiteral("整合包内存分配偏低");
+                    {
+                        const auto answered = startWith({2});
+                        const auto games = manager->runningGames();
+                        const QString detail = answered.isEmpty() ? QString() : answered.constFirst().text;
+                        check(titlesOf(answered) == QStringList({packTitle}) && games.size() == 1 &&
+                                  games.first().xmxMb == 6000,
+                              "AJ10 手动档 4096 低于整合包最低 6000：点「使用 6000 MB 启动」这次按 6000 起",
+                              titlesOf(answered).join(QStringLiteral(" | ")));
+                        check(detail.contains(QStringLiteral("本次启动最多分配 4096 MB 内存，"
+                                                             "整合包最低需要 6000 MB。")) &&
+                                  detail.contains(QStringLiteral("此实例以后都按 6000 MB 启动")) &&
+                                  detail.contains(QStringLiteral("实例设置的「启动设置」页")),
+                              "AJ10 弹窗写明这次多少、以后按 6000 MB、去哪儿改", detail);
+                        for (const auto &game : games) manager->stopGame(game.sessionId);
+                        check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                              "AJ10 关闭测试会话（第一次）");
+                    }
+                    {
+                        const QJsonObject meta = QJsonDocument::fromJson(
+                            readBytesAt(instanceDir.filePath(QStringLiteral("wtfml.meta")))).object();
+                        const JavaSettingsOverride saved = javaOverrideFromJson(meta);
+                        check(saved.xmx.has_value() && *saved.xmx == 6000 &&
+                                  saved.autoMemory.has_value() && !*saved.autoMemory,
+                              "AJ10 实例 meta 记成手动档 6000",
+                              QString::number(saved.xmx.value_or(-1)));
+                        check(javaSettings->xmx() == 4096,
+                              "AJ10 全局仍是 4096（只改这个实例）",
+                              QString::number(javaSettings->xmx()));
+                    }
+                    {
+                        // 再启动一次：实例已经是 6000 ≥ 6000，同一个问题不该再问。
+                        const auto answered = startWith({0});
+                        check(titlesOf(answered).isEmpty() && manager->runningGames().size() == 1,
+                              "AJ10 再启动不弹「整合包内存分配偏低」",
+                              titlesOf(answered).join(QStringLiteral(" | ")));
+                        for (const auto &game : manager->runningGames()) manager->stopGame(game.sessionId);
+                        check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                              "AJ10 关闭测试会话（第二次）");
+                    }
+                    qputenv("WTFML_AVAILABLE_MB", previousAvailable);
+                    if (!wasAutoBefore) {
+                        javaSettings->restoreManualMemory();
+                    } else {
+                        javaSettings->setAutoMemory(true);
+                    }
+                }
             } else {
                 check(false, "AJ9 整合包内存选择测试前置条件");
             }

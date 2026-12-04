@@ -976,11 +976,12 @@ void LaunchController::onStartButtonClicked() {
     if (packMinimumMb > javaSettings.xmx) {
         const bool canRaiseHeap = availableMb > 0 &&
             !MemoryBudget::lowMemoryFor(packMinimumMb, alreadyRunningMb, availableMb);
-        QString details = tr("本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。")
+        QString details = tr("本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。")
                               .arg(javaSettings.xmx).arg(packMinimumMb);
         details += QStringLiteral("\n\n") + (canRaiseHeap
-            ? tr("可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。")
-            : tr("可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。"));
+            ? tr("选择「使用 %1 MB 启动」后，此实例以后都按 %1 MB 启动；可在实例设置的「启动设置」页修改。")
+                  .arg(packMinimumMb)
+            : tr("可关闭其他程序释放内存，或在实例设置的「启动设置」页调整内存分配。"));
         const int choice = InlineMessage::ask(
             m_owner->m_ui->overlay(), MessageKind::Warning, tr("整合包内存分配偏低"), details,
             {tr("取消"), tr("仍要启动"), canRaiseHeap
@@ -997,7 +998,10 @@ void LaunchController::onStartButtonClicked() {
             return;
         }
         if (choice == 2) {
+            // 「使用 X MB 启动」是用户对这个实例内存的表态：这次按它启动，也记成实例设置
+            // （全局不动），下次不再问同一个问题。弹窗正文里已经明写了这一条。
             javaSettings.xmx = packMinimumMb;
+            m_owner->setInstanceHeapMb(versionId, packMinimumMb);
         } else if (choice != 1) {
             return;
         }

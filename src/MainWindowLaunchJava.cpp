@@ -113,6 +113,23 @@ int MainWindow::instanceModCount(const QString &versionId) const {
     return QDir(modsDir).entryList({QStringLiteral("*.jar")}, QDir::Files).size();
 }
 
+void MainWindow::setInstanceHeapMb(const QString &versionId, int mb) {
+    if (versionId.isEmpty() || mb <= 0) return;
+    JavaSettingsOverride override =
+        javaOverrideFromJson(m_versionManager->versionMeta(versionId));
+    // 手动档 + 一对 xms/xmx：自动档下写了 xmx 也不算数（`resolveJavaSettings()` 里
+    // 自动档只在没有覆盖时才成立），所以 autoMemory 一起落成 false。
+    override.autoMemory = false;
+    override.xmx = mb;
+    override.xms = GlobalJavaSettings::suggestXmsMb(mb);
+    QString error;
+    if (!m_versionManager->updateVersionMeta(versionId, javaOverrideToJson(override), &error)) {
+        appendLog(tr("无法保存「%1」的内存设置：%2").arg(instanceDisplayName(versionId), error));
+        return;
+    }
+    appendLog(tr("「%1」的内存分配已设为 %2 MB。").arg(instanceDisplayName(versionId)).arg(mb));
+}
+
 int MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSettings &io,
                                      const JavaSettingsOverride &override, qint64 availableMb) {
     if (!io.autoMemory) {

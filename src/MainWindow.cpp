@@ -249,9 +249,10 @@
 // 纯函数，`verify` 的 ZY 一节直接钉它。这里只用到那几个翻译。
 #include "server/ServerInstallRun.hpp"
 #include "server/ServerRun.hpp"  // 服务端"跑"的那几条判据（纯头，见它的文件头）
+// 装的整合包要求多少内存（包里 Memory Settings 的最低值，装完那一刻据此写实例设置）。
+#include "util/MemoryBudget.hpp"
 // 同一页的「刷新」：真的连上去问一遍每台现在什么样（图标 / MOTD / 人数 / 延迟）。
 #include "util/ServerPing.hpp"
-#include "util/SystemMemory.hpp"
 // 「导入整合包…」要读压缩包根目录里的 modrinth.index.json（ZipUtil::readEntry）。
 #include "util/ZipUtil.hpp"
 
@@ -425,20 +426,26 @@ MainWindow::MainWindow(QWidget *parent)
     m_playAfterInstall->setAccountReadyProbe([this] {
         return offlineIdentity() || (m_authManager->loggedIn() && !m_authManager->needsRelogin());
     });
-    // 内存提示（#6）：建议值读导入报告，生效值按「每实例覆盖 + 全局」合一份，只用来提示。
+    // 内存（#2）：要求值 = 包里 Memory Settings 的客户端最低值，没有才用清单的建议值；生效值
+    // 按「每实例覆盖 + 全局」合一份；可用内存读现在这一刻的，和启动检查同一口径。
     m_playAfterInstall->setMemoryProbe([this](const QString &instanceId) {
         PlayAfterInstall::MemoryFacts facts;
-        facts.recommendedMb =
-            ModpackImport::readRecommendedMemoryMb(AppPaths::versionDir(instanceId));
-        if (facts.recommendedMb <= 0) return facts;  // 包里没写建议值：不提示
+        const QString gameDir = AppPaths::versionDir(instanceId);
+        facts.recommendedMb = ModpackImport::readRecommendedMemoryMb(gameDir);
+        facts.minimumMb = MemoryBudget::modpackMinimumMb(gameDir);
+        if (facts.recommendedMb <= 0 && facts.minimumMb <= 0) return facts;  // 包里没声明：不动
         const JavaSettingsOverride override =
             javaOverrideFromJson(m_versionManager->versionMeta(instanceId));
         const EffectiveJavaSettings java =
             resolveJavaSettings(m_javaSettings->effective(), override);
         facts.autoMemory = java.autoMemory;
         facts.effectiveMb = java.xmx;
-        facts.hostTotalMb = SystemMemory::read().totalMb;
+        facts.availableMb = MemoryBudget::availablePhysicalMb();
         return facts;
+    });
+    // 放得下就把要求值写成这个实例的内存覆盖（全局不动，可在实例设置里改回去）。
+    m_playAfterInstall->setMemoryApply([this](const QString &instanceId, int mb) {
+        setInstanceHeapMb(instanceId, mb);
     });
     m_playAfterInstall->setLaunchCallback([this](const QString &instanceName) {
         // 装完那一刻正走的是下载队列的收尾，启动那条路是同步的：排到下一轮再进。
