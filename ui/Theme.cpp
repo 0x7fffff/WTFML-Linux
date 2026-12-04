@@ -2762,18 +2762,20 @@ QString widgetStyleSheet() {
                "QPushButton:checked, QPushButton[%1=\"neutral\"]:checked { background-color: palette(highlight); color: palette(link); }"
                "QPushButton:disabled, QPushButton[%1=\"neutral\"]:disabled { background-color: palette(light);"
                " color: palette(link-visited); }"
-               // 扁平 QToolButton（思考过程折叠、工具卡详情、密码眼睛、实例页眉打开目录、文件行尾图标）：
-               // 默认透明无框，悬停 / 按下照同页文字按钮铺浅层中性底，勾选态给强调色淡底 + 强调字，
-               // 不落回 Fusion 原生浅色底块（深色下会把半透明 button 角色画成不透明白块）。
-               "QToolButton { background-color: transparent; color: palette(placeholder-text);"
-               " border: 1px solid transparent; border-radius: %4px; padding: 3px 6px; }"
-               "QToolButton:hover:enabled { background-color: palette(light); color: palette(window-text); }"
-               "QToolButton:pressed:enabled { background-color: palette(midlight); color: palette(window-text); }"
-               "QToolButton:checked { background-color: palette(highlight); color: palette(link); }"
-               "QToolButton:checked:hover:enabled { background-color: palette(highlight); color: palette(link); }"
-               "QToolButton:checked:pressed:enabled { background-color: palette(midlight); color: palette(link); }"
-               "QToolButton[wtfmlKeyboardFocus=\"true\"]:focus { border-color: palette(highlight); }"
-               "QToolButton:disabled { background-color: transparent; color: palette(link-visited); }"
+               // 扁平 QToolButton（仅精确类且 autoRaise=true：思考过程折叠、工具卡详情、密码眼睛、
+               // 实例页眉打开目录、文件行尾图标）：排除非 autoRaise 钮（日志筛选钮、更改图标 neutral 格）
+               // 及 QToolButton 子类（如 QLineEditIconButton 清除/搜索图标）。
+               // 对称 padding: 3px 与 1px 透明边使 20px / 18px 纯图标钮保持原生 28×28 / 26×26 方寸；
+               // 悬停 / 按下铺浅层中性底，勾选态给强调色淡底 + 强调字，不再落回 Fusion 原生白块。
+               ".QToolButton[autoRaise=\"true\"] { background-color: transparent; color: palette(placeholder-text);"
+               " border: 1px solid transparent; border-radius: %4px; padding: 3px; }"
+               ".QToolButton[autoRaise=\"true\"]:hover:enabled { background-color: palette(light); color: palette(window-text); }"
+               ".QToolButton[autoRaise=\"true\"]:pressed:enabled { background-color: palette(midlight); color: palette(window-text); }"
+               ".QToolButton[autoRaise=\"true\"]:checked { background-color: palette(highlight); color: palette(link); }"
+               ".QToolButton[autoRaise=\"true\"]:checked:hover:enabled { background-color: palette(highlight); color: palette(link); }"
+               ".QToolButton[autoRaise=\"true\"]:checked:pressed:enabled { background-color: palette(midlight); color: palette(link); }"
+               ".QToolButton[autoRaise=\"true\"][wtfmlKeyboardFocus=\"true\"]:focus { border-color: palette(highlight); }"
+               ".QToolButton[autoRaise=\"true\"]:disabled { background-color: transparent; color: palette(link-visited); }"
                // 挂了 neutral 的 QToolButton（「更改图标」浮层里图上字下那几格）与上面胶囊同一档；
                // 不挂就是原生白底，深色主题下字看不清。
                "QToolButton[%1=\"neutral\"] { background-color: palette(button); color: palette(button-text);"
