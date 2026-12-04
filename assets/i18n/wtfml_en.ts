@@ -1102,7 +1102,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
-            <translation>New crash detected; handled as a new issue, and the earlier conversation is kept.</translation>
+            <translation>New crash detected. Handled as a new issue; the earlier conversation is kept.</translation>
         </message>
         <message>
             <source>已按崩溃急救流程处理。</source>
@@ -5352,7 +5352,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>开始新的处置</source>
-            <translation>Start a new incident</translation>
+            <translation>Start new incident</translation>
         </message>
         <message>
             <source>工作流未接入。</source>
@@ -5376,7 +5376,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>新问题摘要不能为空。</source>
-            <translation>The new issue summary can't be empty.</translation>
+            <translation>New issue summary can't be empty.</translation>
         </message>
         <message>
             <source>已开始新的处置：%1</source>
@@ -19708,7 +19708,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
-            <translation>This instance is being repaired. Install after the repair finishes; to add mods while repairing, use mods.installFix.</translation>
+            <translation>This instance is being repaired. Install after the repair finishes; to add mods during the repair, use mods.installFix.</translation>
         </message>
         <message>
             <source>安装计划里没有版本。</source>
@@ -29193,11 +29193,11 @@ Restore canceled; existing files were kept.</translation>
         </message>
         <message>
             <source>%1 等 %2 个文件</source>
-            <translation>%1, %2 files total</translation>
+            <translation>%1 (%2 files total)</translation>
         </message>
         <message>
             <source>以下文件在安装或修复后被改动过，已保留：%1</source>
-            <translation>These files changed after an install or repair and were kept: %1</translation>
+            <translation>These files were modified after installation or repair and kept: %1</translation>
         </message>
         <message>
             <source>读取不到要备份的文件：%1</source>
