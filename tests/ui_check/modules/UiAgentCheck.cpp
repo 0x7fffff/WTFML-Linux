@@ -958,6 +958,53 @@ int UiAgentCheck() {
         settingsPage.setAvailableModels({});
         settingsPage.close();
     }
+    // #287：接口声明的上下文与输出上限自动顶满；接口没给就回落到内置清单并在说明里写明出处；
+    // 本次打开设置页后手改过那两个框，就不再被后到的回包冲掉。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *contextWindow = settingsPage.findChild<QSpinBox *>(QStringLiteral("agentContextWindowSpin"));
+        auto *maxOutput = settingsPage.findChild<QSpinBox *>(QStringLiteral("agentMaxOutputSpin"));
+        auto *modelInfo = settingsPage.findChild<QLabel *>(QStringLiteral("agentModelInfo"));
+        check(contextWindow != nullptr && maxOutput != nullptr && modelInfo != nullptr,
+              "智能体 UI：设置页有上下文长度、单次最多输出与模型说明");
+        if (contextWindow != nullptr && maxOutput != nullptr && modelInfo != nullptr) {
+            AgentView::ProviderDraft draft;
+            draft.id = QStringLiteral("default");
+            draft.name = QStringLiteral("默认模型服务");
+            draft.providerId = QStringLiteral("deepseek");
+            draft.baseUrl = QStringLiteral("https://api.deepseek.com");
+            draft.model = QStringLiteral("deepseek-flash");
+            draft.contextWindow = 65536;
+            draft.maxOutput = 4098;
+            settingsPage.setProfile(draft, true, QStringLiteral("credential-manager"));
+            QApplication::processEvents();
+            check(contextWindow->value() == 65536 && maxOutput->value() == 4098,
+                  "#287 打开设置页先摆出配置里已有的值",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 1048576, 384000}});
+            QApplication::processEvents();
+            check(contextWindow->value() == 1048576 && maxOutput->value() == 384000,
+                  "#287 接口给的上限自动顶满",
+                  QStringLiteral("%1 / %2").arg(contextWindow->value()).arg(maxOutput->value()));
+            check(modelInfo->text().contains(QStringLiteral("来自接口")),
+                  "#287 模型说明写明上限来自接口", modelInfo->text());
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("deepseek-flash")}});
+            QApplication::processEvents();
+            check(contextWindow->value() == 1048576 && maxOutput->value() == 384000 &&
+                      modelInfo->text().contains(QStringLiteral("来自内置清单")),
+                  "#287 接口没给上限时回落到内置清单", modelInfo->text());
+            contextWindow->setValue(200000);
+            settingsPage.setAvailableModels(
+                {AgentView::ModelInfo{QStringLiteral("deepseek-flash"), 1048576, 384000}});
+            QApplication::processEvents();
+            check(contextWindow->value() == 200000 && maxOutput->value() == 384000,
+                  "#287 手改过的上下文长度不被回包覆盖", QString::number(contextWindow->value()));
+        }
+        settingsPage.close();
+    }
     // #456：删掉「连接」段，本机 / 云端按地址推断；地址与密钥齐了防抖后自动拉模型列表；
     // 拉到的列表进下拉、失败按错误显示原因；手填是次要入口。
     {
@@ -1031,7 +1078,8 @@ int UiAgentCheck() {
         check(localDraft.baseUrl == QStringLiteral("http://127.0.0.1:3425/v1"), "#456 草稿带回接口地址");
 
         if (modelCombo != nullptr && modelEdit != nullptr && manual != nullptr && note != nullptr) {
-            settingsPage.setAvailableModels({QStringLiteral("group/ds"), QStringLiteral("gpt-test")});
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("group/ds")},
+                                             AgentView::ModelInfo{QStringLiteral("gpt-test")}});
             check(modelCombo->count() == 2 && !modelCombo->isHidden() && modelEdit->isHidden(),
                   "#456 拉到的模型填进下拉，下拉在前、输入框收起", QString::number(modelCombo->count()));
             check(note->text() == QStringLiteral("已获取 2 个模型。") && !note->isHidden(), "#456 写明拉到几个",

@@ -53,7 +53,7 @@
 
 ### 5.1 Provider 与模型
 
-设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按模型能力顶满上下文上限与输出上限：`GET /models` 里服务端声明的 `context_window` 与 `max_output_tokens` 优先（离谱的值当没给，输出上限大于上下文上限时也当没给），内置清单兜底，两者都没有就不动；模型说明那一行写明上限来自接口还是内置清单。打开设置页后接口元数据到达时，对当前模型再顶满一次；本次打开期间手改过「上下文长度」或「单次最多输出」就不再覆盖，换模型时重新顶满。
 
 本机 / 云端不由用户设置：主机是 127.0.0.1、localhost 或 ::1 即为本机服务，允许 http://；其他主机必须 https://（`AgentProviderAdapters::validateBaseUrl()`）。保存时控制器按地址推断写入配置的 `deployment` 与 `localHttpAllowed`，旧配置无需迁移。
 
@@ -166,6 +166,8 @@ agent/
 
 保守估算 token（CJK 1、ASCII 0.3、其它 1）。可用输入为 `contextWindow − maxOutput − 512`，先扣掉实际下发的系统提示和工具定义，再计算消息占用。可用的输入预算全部用于本次请求，不再按轮裁掉历史；放不下时由摘要压缩处理。
 
+**在线校准**：每次聊天回复带回服务端实际的输入 token，与本次未校正的估算比一次，记最近 5 次里最大的那个比值（上限 4，只放大不缩小），下一次预算判断（压缩阈值、是否放得下、提示条百分比）都按「估算 × 比值」算。压缩请求不参与校准；换端点、换模型时清空重记。
+
 ### 7.3 摘要压缩与长会话提醒
 
 上下文接近上限时，先让模型把此前的对话写成交接摘要，再用摘要替换早先历史。压缩替代了按轮滑动与省略说明：两次压缩之间，请求开头保持不变，服务端前缀缓存能继续命中。
@@ -179,11 +181,15 @@ agent/
 
 每轮发出去之前把用量报给控制器（`AgentLoop::contextBudgetUpdated`，0–100），供提示条判断。
 
-限制：估算按字符启发式，不等同于服务商的 tokenizer；真实上下文是否放得下仍以端点和压缩后的估算为准。
+限制：估算按字符启发式，不等同于服务商的 tokenizer；在线校准只按最近几次的实测比值放大，仍可能低估一次从未见过的内容形状。真实上下文是否放得下以端点为准：端点报上下文超长时照 7.3 压一次再重试。
 
 ### 7.4 消息转换
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
+
+发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：没有声明过的 `tool_call_id` 的工具结果丢掉，没有结果的 `tool_calls` 去掉（正文留着）。端点要求每个 `tool_call_id` 都有结果、每个结果都有调用，不配对会整轮被拒。
+
+工具结果超过单次上限（输入预算的 1/8，夹在 2000~12000 token）时整份存成模型可读 artifact，消息里只留 `summary` 与 `data.artifactId` / `chars` / `estimatedTokens` 并标 `truncated: true`，模型用 `artifact.read` 按 offset / length 分页取。存不成（没会话、配额满）时照原样发，不把结果弄丢。
 
 系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
 
@@ -203,11 +209,11 @@ agent/
 | 参数校验 | 派发前按注册表 JSON Schema 判；错误指出具体字段与允许值，不派发。`minItems` / `items` 也照判 |
 | 调用预算 | 按工具计次。按**故障事件**计的（`diagnostics.crashSnapshot` / `diagnostics.crash` / `crash.readFull`）整个处置只给一次；按**状态**计的（`mods.analyzeCompatibility`、`logs.*`、`instance.testLaunch` 等）在写盘/启动/事务之后回额度。用完回一条带 `workflow.requestBudget` 提示的错误，不是硬拒绝 |
 | 追加预算 | `workflow.requestBudget({tool, reason, extraCalls})`：写明理由才批，批多少记进审计 |
-| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行 |
+| 重复检测 | 工具名 + 规范化参数完全相同且 `epoch` 未变 → 直接回上次结果（`reusedRepeat=true`），不派发。只对只读/联网读成立；写与启动每次都真执行。同一个 assistant 消息里（同一批）同参的重复调用也只执行一次：后发的直接复用本批上一条结果，**成功失败都算**，不把同一个错再撞一遍 |
 | 状态失效 | 成功的写/启停/测试启动/事务开合让 `epoch` +1，同时清掉去重缓存与按状态计的预算 |
 | 硬错误封口 | 同一次调用（含参数）上次回的是不可重试错误 → 不再执行第二次，直到状态变化 |
 | 写操作工作区 | 事务模式下 `fs.write` / `mods.setEnabled` / `mods.installFix` 不带 `workspaceId` 直接拒 |
-| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId` |
+| 计划参数引用 | 计划里的参数可以写成 `{"$from":"step:N.result.data.<字段>"}`：提交时只校验写法与顺序（只能引用前序步骤，静态字段照旧逐个校），执行到那一步之前由这一层从上一步结果里取值。取不到就回 `invalid_arguments` 并指出步骤号与字段，不要求模型猜一个还没生成的 `workspaceId`。提交时缺 `transactionId` / `workspaceId` 的报错直接把模板写出来（`{"$from":"step:0.result.data.transactionId"}`）并指明是第几步 `repair.begin` 的输出 |
 | 结果入账 | 同步返回、逐次审批放行、本会话放行、异步完成四个出口走同一处记账：计划步骤结果、证据、事务/工作区、里程碑、阶段与操作流水。审批或异步拿到的 `repair.begin` 结果同样入账，下一步的 `$from` 才取得到 `workspaceId`；复用证据的步骤也按步号记一份完整 `data` |
 | 审批与状态 | 放行后只有真的改了实例状态（写盘 / 启停 / 启动测试 / 事务）才让 `epoch` +1；只读平台查询放行后去重缓存与按状态计的预算都保留 |
 | 受阻终止 | `workflow.reportBlocked` 把工作流推到 `Blocked`，此后 `workflow.finish` 只要求 `report` / `unresolved` 非空，结论是 `needs_user`；不再要求已批准的计划、全执行、已验证 |
@@ -215,7 +221,7 @@ agent/
 | 计划纠错 | `workflow.submitPlan` 本地校验失败只允许自动改一次，第二次之后一律拒绝并要求改为报告；不可重试的错误（含本地校验失败）同样计入硬失败，同一份计划原样再交直接拒绝，不再派发 |
 | 阻塞上报 | `workflow.reportBlocked({task, reason, requiredCapability, detail, rootCause?, status?, evidenceIds?})`：`reason` 取 `missing_capability` / `missing_permission` / `missing_information` / `not_retryable`；可选带回 `rootCause` / `status`（仅 `needs_user`） / `evidenceIds`（核对后拆成 `citedEvidenceIds` 与 `unknownEvidenceIds`），记进状态与报告 |
 | 错误分类 | 每次工具失败都带 `errorCode`（`invalid_arguments` / `missing_required_context` / `unsupported_operation` / `no_solution` / `network_error` / `not_found` / `permission_denied` / `integrity_failure` / `verification_failed` / `timeout` / `transaction_conflict`）与 `retryable` / `maxRetries` / `needsEvidence` / `needsApproval` / `terminal`。`no_solution` 表示"这组候选里没有可行方案"，换候选可以再解，所以可重试且不终结；`verification_failed` 表示验证跑过了但没达到目标（不可重试、不终结，改了再验可以）；平台没接入、查询没能开始回 `missing_required_context`，不套 `network_error`。封口判据看 `terminal`，不看 `Agent::ErrorKind` 那一个抽屉；没有码的工具错一律按"不可重试"处理，不猜成可重试 |
-| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试 |
+| 拦截点归码 | 这一层自己拒绝的调用也带码：工具表里没有的名字、模式白名单拒绝、计划纠错用尽、同一次调用已封口、工具预算用完都归 `unsupported_operation`（授权解不开，只能换一条路），参数不合法归 `invalid_arguments`（改参数可以再来），`$from` 取不到值归 `missing_required_context`。码的 `retryable` / `terminal` 一起铺进 `data`，模型不必只凭句子猜能不能再试。工具表里没有的名字会附带编辑距离最近的一个线上名（「是不是想用 X？」），差得远的只说「未知工具」 |
 | 硬错误封口 | 记录与检查用的是同一份签名 —— `$from` 解析之后的那一发，而不是模型原始参数。`missing_required_context` 不记封口（补上下文后同一调用还要能成功）；`workflow.submitPlan` 的计划获批时清空封口（只清这一项，去重缓存与预算不动） |
 | 证据新鲜度 | 采集类工具（`diagnostics.*` / `instance.context` / `mods.list` / `mods.analyzeCompatibility` / `loader.inspect` / `java.list` / `instance.integrity`）的结果带采集当时的**现场指纹**（模组清单 + 版本 json + 日志尾 + 崩溃报告 + config 顶层文件）。同一签名再调时指纹没变就回一条"证据仍有效"的短结果（`reusedEvidence=true`），不重采；指纹变了或算不出来就照常重采。这一条跨回合、跨重启成立 |
 | 处置状态 | `sessions/<id>.state.json` 是 schema 2 的统一任务状态：`incident`（id、起因 `reason`、开始时间、模式、`crashKey`）、阶段、诊断摘要、证据指纹表、事务 id、验证里程碑、计划快照与撤销引用；`transaction.id` 只放 `tx-…`，工作区向 `AgentRepairTransactionStore` 现查，不存副本。所有新处置走同一入口（`AgentController::startIncident()`：作废计划、清执行账本、写一份带起因的 `fresh()` 状态），切回已有会话走 `AgentController::resumeIncident()`：没有状态文件、读坏了或换过实例都按 `fresh()` 重来，证据不跨会话沿用。起因记在 `incident.reason`，收成三种：`new_session`（新建会话、补建会话、HUD 新开会话）、`new_crash`（崩溃卡片转发、会话内发现更晚的新崩溃在回合结束自动开始）、`user_new_problem`（`workflow.startNewIncident`、会话内切换实例），旧档迁移过来的是 `legacy`。`crashKey` 由 `AgentCrashSnapshot::crashKey()` 统一算为 `instanceId + "|" + 报告文件名`（无报告时取 `"exit@" + 退出时间（UTC，秒）`）：崩溃卡片按同一 `(instanceId, crashKey)` 判重切回已有会话，卡片拿不到报告时用 `exit@` 建会话，会话内检测拿到报告文件名后补写，判重以补写后为准；`general` 会话首次发现锁定实例真实崩溃时并入当前处置切进 `crash-rescue`、保留计划与证据；发现更晚的新崩溃时先在结果标 `newCrash: true`，回合结束且本处置无活动事务时自动开始 `new_crash` 新处置；事务工作区里的测试启动崩溃不写 `crashKey`。同会话、同实例的 `new_crash` / `user_new_problem` 新处置保留 Auto-safe 并清空授权里的事务绑定，换会话或换实例照旧关闭。重启读回时按 `stage` 恢复执行阶段（映射不出时回退 `collecting`）；用户只说"继续"时把已知进度压成固定英文说明放进用户消息的 `modelContext`（不进 `content`），发一次就清。加密会话落盘时不写证据摘要原文与计划目标原文。旧档（schema 1）读取时自动迁移、不回写；坏档隔离为 `.state.json.corrupt`（只留最近一份）；更新的版本写的档本次运行内不覆盖 |
@@ -268,9 +274,13 @@ agent/
 
 首字节前网络/429/5xx 最多 2 次；流开始后失败不自动重发。取消时终止请求、清定时器、停止工具并保存部分消息。已经收到的完整工具调用逐条补齐结果，区分中断中的调用与尚未执行的调用，下一轮可沿用这段历史。
 
+回复撞到单次输出上限（`finish_reason=length`）时把 `maxOutput` 翻倍重发一次，前提是翻倍后的输入预算仍放得下这一发且不到压缩阈值；放不下就不重发，照收已到的部分并提示「回复达到单次输出上限被截断」。截断那一发带的 `tool_calls` 一律不执行：逐条补一条 `status=error` 的结果说明参数可能不完整，模型下一轮自己重发。
+
 ### 8.4 持久化时机
 
 用户消息后、assistant 完成/中断后、每个工具结果后、审批创建/决定后、重命名/固定/删除后保存；流式每 2 秒最多一次。
+
+assistant 的终稿在 `AgentLoop::messageAdded` 就写进会话（带 `tool_calls`、状态不再是 streaming），不只靠流式窗口：那个窗口只有一个槽位，下一轮的流式更新会把它盖掉，终稿就落不了盘。已经落盘的非 streaming 消息不会被后来的流式旧稿覆盖。
 
 ### 8.5 异步工具
 
@@ -296,7 +306,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 ### 9.1 工具接口
 
-每个工具声明名称、风险等级、JSON Schema、超时与幂等性；未声明风险按 `ExternalMcp` 逐次审批；参数校验失败不执行；实例由会话锁定提供，参数里没有实例 id；`additionalProperties=false`。
+每个工具声明名称、风险等级、JSON Schema、超时与幂等性；未声明风险按 `ExternalMcp` 逐次审批；参数校验失败不执行；实例由会话锁定提供，参数里没有实例 id；`additionalProperties=false`。注册表里登记的每个工具都必须有引擎 `handles()` 认（验证工程逐条钉住）：登记了却没实现的名字会随 schema 下发给模型，模型看得见却调不动。
 
 `AgentToolSpec` 的 `displayName` 是用户可见的（工具卡标题、审批卡标题、命令摘要），一律按界面语言翻译；`description` 只发给模型（`tools[].function.description`），统一用源语言中文、不跟随界面语言 —— 同一份工具列表只有一个语言，不会半中半英。工具卡标题用 `displayName`（`AgentController::toolCardTitle()` 查注册表），MCP 等未登记的外部工具保留原名。
 
@@ -331,7 +341,7 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读。带 `workspaceId` 而身份对不上时提示先用同一个 `workspaceId` 的 `fs.read` 重读副本 |
 | `artifact.read` | 自动 | 单次 ≤1 MB（默认 64 KB）；每次重新脱敏；本地原始存档不可读 |
 
-路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。
+路径校验是字符串拒绝（绝对路径、`..`、盘符、UNC、ADS、保留名、尾点/空格）+ Win32 句柄级最终路径/文件 ID/reparse 核对；受保护目录（`versions/libraries/assets/java/servers`）原始写一律拒绝。模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉这一层前缀（工具的根就是实例目录本身，照原样拼会得到两层）；只认根目录自己的名字，别的 `versions/` 照旧。
 
 报错只说结论，不回显主机路径：目标不存在回 `路径不存在…` 并标 `errorCode: not_found`，权限/占用回 `permission_denied`，写法本身不合法回 `invalid_arguments`。盘符与绝对路径不进模型上下文。
 
@@ -386,9 +396,9 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 
 #### 9.4.1 诊断结果字段白名单
 
-**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）。
+**实例版本字段分三样写**：`instanceId`（目录名）、`minecraftVersion`（认不出来就是空串，**绝不用 id 兜底**）、`loader{type, version}`。取值顺序：meta 的 `realVersion` → 版本 json 的 `inheritsFrom` 链底 → 该 id 在在线清单里（清单没取到时看形状是否为 `1.21.4` 这种纯版本号）→ 版本 json 自己写的 `clientVersion`（PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出基于哪个原版；判据与前一档同一套）。
 
-同一个对象里还带 `minecraftVersionSource`（`meta` / `inheritsfrom` / `manifest` / `empty`）与可选的 `versionConflicts`（`{"meta":"26.2","inheritsfrom":"26.1"}`）。前面几档取值不一致时不再静默取第一档：这两个字段让调用方看见矛盾并决定报错；`mods.listVersions` / `mods.installFix` / `loader.inspect` 遇到冲突或版本为空直接回一句明确原因，不带着推错的版本去问平台。这句原因经宿主的 `problem` 出参一路原样回到模型（工具结果的 `summary` 与 `error.message`），不被换成一句笼统的「无法开始」。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
+同一个对象里还带 `minecraftVersionSource`（`meta` / `inheritsfrom` / `manifest` / `clientversion` / `empty`）与可选的 `versionConflicts`（`{"meta":"26.2","inheritsfrom":"26.1"}`）。前面几档取值不一致时不再静默取第一档：这两个字段让调用方看见矛盾并决定报错；`mods.listVersions` / `mods.installFix` / `loader.inspect` 遇到冲突或版本为空直接回一句明确原因，不带着推错的版本去问平台。这句原因经宿主的 `problem` 出参一路原样回到模型（工具结果的 `summary` 与 `error.message`），不被换成一句笼统的「无法开始」。Minecraft 版本认不出来时兼容性分析**跳过**版本判断并记一条 `unknown`，不拿实例名去比。
 
 `diagnostics.startup`、`diagnostics.crash`、`instance.integrity` 自动执行，但结果先经 `AgentDiagnosticProjection`：只留实例名/版本/加载器、Java 主版本、Xmx/Xms、模组数、退出码、崩溃分类、OOM/缺前置等布尔事实、发现的 severity/code/title/hint 与证据 id；Java 路径、数据根、日志/崩溃报告绝对路径、账户、环境变量、原始 stack trace 一律剔除。空结果不报成功。
 

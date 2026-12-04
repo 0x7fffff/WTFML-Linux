@@ -211,13 +211,40 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
             }
         }
         QString schemaProblem;
+        // 缺 transactionId / workspaceId 时把模板直接给出来：这两个值由 `repair.begin` 执行后才
+        // 产生，提交时只能写成引用；只说"缺字段"模型会在同一面墙上撞五次（#290）。
+        const auto schemaFailure = [&](const QString &problem) {
+            const bool wantsTransaction = problem.contains(QStringLiteral("transactionId")) ||
+                                          problem.contains(QStringLiteral("workspaceId"));
+            int beginAt = -1;
+            if (wantsTransaction) {
+                for (int j = 0; j < i; ++j) {
+                    if (steps.at(j).tool == QStringLiteral("repair.begin")) {
+                        beginAt = j;
+                        break;
+                    }
+                }
+            }
+            if (beginAt < 0) {
+                return QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2")
+                    .arg(label, problem);
+            }
+            return QCoreApplication::translate(
+                       "AgentWorkflow",
+                       "%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 repair.begin "
+                       "执行后才产生，提交计划时写成 "
+                       "{\"$from\":\"step:%4.result.data.transactionId\"}（workspaceId 同理）。")
+                .arg(label, problem)
+                .arg(beginAt + 1)
+                .arg(beginAt);
+        };
         // 静态部分照旧逐个字段校：缺字段、多字段、类型不对都在提交时指出来。
         if (!staticArgs.isEmpty() &&
             !AgentToolRegistry::validateArguments(toolSpec.schema, staticArgs, &schemaProblem)) {
             const bool onlyDeferredMissing =
                 schemaProblem.contains(QStringLiteral("is missing required field"));
             if (!onlyDeferredMissing || deferred.isEmpty()) {
-                return fail(QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2").arg(label, schemaProblem));
+                return fail(schemaFailure(schemaProblem));
             }
             // 缺的字段正好全在引用里：只校验引用覆盖了哪些必填字段，不再要求现在就给值。
             const QJsonObject schema = toolSpec.schema;
@@ -231,7 +258,7 @@ bool AgentWorkflow::submitPlan(const QString &goal, const QList<AgentPlanStep> &
                 return true;
             }();
             if (!covered) {
-                return fail(QCoreApplication::translate("AgentWorkflow", "%1 的参数无效：%2").arg(label, schemaProblem));
+                return fail(schemaFailure(schemaProblem));
             }
         }
         if (step.reason.size() > kMaxReasonLength) {

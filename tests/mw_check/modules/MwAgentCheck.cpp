@@ -463,6 +463,28 @@ int MwAgentChecks(QApplication &app) {
         }
         check(hasToolMessage, "真窗口：工具结果进了会话正文");
 
+        // #289：落盘的 assistant 终稿必须带着 tool_calls，且没有 assistant 停在 streaming。
+        {
+            QSet<QString> declared;
+            bool paired = true;
+            bool streaming = false;
+            for (const Agent::Message &message : readSession.messages) {
+                if (message.role == Agent::Role::Assistant) {
+                    if (message.status == Agent::MessageStatus::Streaming) streaming = true;
+                    for (const Agent::ToolCall &call : message.toolCalls) declared.insert(call.id);
+                }
+                if (message.role == Agent::Role::Tool && !declared.contains(message.toolCallId)) {
+                    paired = false;
+                }
+            }
+            check(paired && !streaming && !declared.isEmpty(),
+                  "#289 落盘：每条工具结果都有对应的 tool_calls，没有 assistant 停在 streaming",
+                  QString("配对 %1 / streaming %2 / 声明 %3 条")
+                      .arg(paired ? QStringLiteral("是") : QStringLiteral("否"))
+                      .arg(streaming ? QStringLiteral("有") : QStringLiteral("无"))
+                      .arg(declared.size()));
+        }
+
         // #130：智能体任务走任务中心的「取消」与「查看会话」。
         auto *activity = window.findChild<ActivityCenterController *>();
         auto *detail = window.findChild<TaskDetailController *>();
@@ -863,13 +885,15 @@ int MwAgentChecks(QApplication &app) {
                 refresh->click();
                 check(fake.listRequests.size() == 2, "#456 「重新获取」立即再拉一次");
                 if (fake.listRequests.size() == 2) {
-                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true, {QStringLiteral("stale-model")},
-                                           QString());
+                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true,
+                                           {Agent::ModelInfo{QStringLiteral("stale-model")}}, QString());
                     QCoreApplication::processEvents();
                     check(modelCombo->findData(QStringLiteral("stale-model")) < 0,
                           "#456 旧请求的回包被丢掉");
                     emit fake.modelsListed(fake.listRequests.at(1).requestId, true,
-                                           {QStringLiteral("group/ds"), QStringLiteral("gpt-test")}, QString());
+                                           {Agent::ModelInfo{QStringLiteral("group/ds")},
+                                            Agent::ModelInfo{QStringLiteral("gpt-test")}},
+                                           QString());
                     QCoreApplication::processEvents();
                     check(modelCombo->count() == 2 && modelCombo->findData(QStringLiteral("group/ds")) >= 0 &&
                               modelCombo->isVisibleTo(settings) && !modelEdit->isVisibleTo(settings),

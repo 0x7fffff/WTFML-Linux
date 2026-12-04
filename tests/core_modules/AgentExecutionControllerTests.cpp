@@ -666,6 +666,16 @@ void runAgentExecutionControllerTests() {
         check(unknown.status == AgentToolResult::Status::Error &&
                   unknown.summary.contains(QStringLiteral("未知工具")),
               "执行控制器：未知工具给出明确答复", unknown.summary);
+
+        // #290：名字打错或写成下划线时，把最相近的线上名一起给出来。
+        const AgentToolResult typo = controller.invoke(callFor(QStringLiteral("logs.taill")));
+        check(typo.status == AgentToolResult::Status::Error &&
+                  typo.summary.contains(QStringLiteral("logs_tail")),
+              "#290 未知工具给出最相近的线上名", typo.summary);
+        const AgentToolResult far = controller.invoke(callFor(QStringLiteral("zzzzzzzzzz")));
+        check(far.status == AgentToolResult::Status::Error &&
+                  !far.summary.contains(QStringLiteral("是不是想用")),
+              "#290 差得远的名字不给建议", far.summary);
     }
 
     // ---------------------------------------------------------------- R7/R12：证据仍有效

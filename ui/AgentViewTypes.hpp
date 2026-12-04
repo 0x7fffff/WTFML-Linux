@@ -67,6 +67,15 @@ struct InstanceOption {
     QString name;
 };
 
+/// `GET /models` 拉到的模型列表里的一条：服务端给的 id 与它声明的上限（0 = 没给）。
+struct ModelInfo {
+    QString id;
+    /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。
+    int contextWindow = 0;
+    /// 单次输出上限（token）；0 = 服务端没给。
+    int maxOutput = 0;
+};
+
 /// 设置页收集的 provider 字段（非密）。密钥永远单独走 AgentSecretEdit。
 struct ProviderDraft {
     QString id;

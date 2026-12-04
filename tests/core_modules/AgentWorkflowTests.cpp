@@ -175,6 +175,26 @@ void runAgentWorkflowTests() {
               &problem),
           "工作流：repair.verify 可作为验证步", problem);
 
+    // #290：缺 transactionId 时报错直接把 $from 模板给出来 —— 这个值由第 1 步 repair.begin
+    // 执行后才产生，只说「缺字段」模型会在同一面墙上反复撞。
+    {
+        AgentWorkflow hintWorkflow;
+        hintWorkflow.setSkill(AgentSkillRegistry::find(QStringLiteral("crash-rescue")));
+        QString hintProblem;
+        check(!hintWorkflow.submitPlan(
+                  QStringLiteral("事务修复"),
+                  {stepFor(QStringLiteral("repair.begin"),
+                           QJsonObject{{QStringLiteral("scopes"), QJsonArray{QStringLiteral("mods")}}}),
+                   stepFor(QStringLiteral("repair.verify"),
+                           QJsonObject{{QStringLiteral("milestone"), QStringLiteral("main_menu")}},
+                           QStringLiteral("事务验证"), true)},
+                  &hintProblem),
+              "#290 缺 transactionId 的计划被拒");
+        check(hintProblem.contains(QStringLiteral("step:0.result.data.transactionId")) &&
+                  hintProblem.contains(QStringLiteral("repair.begin")),
+              "#290 报错给出 $from 模板并指明是第 1 步 repair.begin", hintProblem);
+    }
+
     check(!workflow.submitPlan(QStringLiteral("修一下"),
                                {stepFor(QStringLiteral("mods.setEnabled"),
                                         QJsonObject{{QStringLiteral("fileName"),

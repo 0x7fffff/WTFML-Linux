@@ -691,6 +691,10 @@
     <context>
         <name>AgentController</name>
         <message>
+            <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在压缩上下文…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1129,6 +1133,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     </context>
     <context>
         <name>AgentExecutionController</name>
+        <message>
+            <source>未知工具：%1。是不是想用 %2？</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>阶段：%1</source>
             <translation type="unfinished"></translation>
@@ -2609,6 +2617,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     </context>
     <context>
         <name>AgentLoop</name>
+        <message>
+            <source>与本轮上一次调用参数相同，已复用上次结果（没有重新执行）。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>模型客户端未就绪。</source>
             <translation type="unfinished"></translation>
@@ -4947,7 +4959,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token，支持思考强度。</source>
+            <source>上下文上限 %1 token（来自内置清单），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单次输出上限 %1 token。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4963,7 +4983,11 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token。</source>
+            <source>上下文上限 %1 token（来自内置清单）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口）。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -5478,6 +5502,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     </context>
     <context>
         <name>AgentWorkflow</name>
+        <message>
+            <source>%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 repair.begin 执行后才产生，提交计划时写成 {"$from":"step:%4.result.data.transactionId"}（workspaceId 同理）。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>参数 %1 的引用格式有误（%2）；仅支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
             <translation type="unfinished"></translation>

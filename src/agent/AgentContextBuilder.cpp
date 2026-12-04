@@ -7,10 +7,12 @@
 
 #include "../../ui/UiLanguage.hpp"
 
+#include <QHash>
 #include <QJsonDocument>
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -92,6 +94,36 @@ int AgentContextBuilder::reservedOutputTokens(int maxOutput) {
     return qMax(1, maxOutput);
 }
 
+QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
+    QHash<QString, bool> resultSeen;
+    for (const Agent::Message &message : messages) {
+        if (message.role == Agent::Role::Tool) resultSeen.insert(message.toolCallId, true);
+    }
+    QList<Agent::Message> paired;
+    paired.reserve(messages.size());
+    QHash<QString, bool> declared;
+    for (Agent::Message message : messages) {
+        if (message.role == Agent::Role::Tool) {
+            // 没有声明过这个 tool_call_id 的结果：端点会整轮拒，丢掉。
+            if (!declared.value(message.toolCallId)) continue;
+            paired.append(message);
+            continue;
+        }
+        if (message.role == Agent::Role::Assistant && !message.toolCalls.isEmpty()) {
+            QList<Agent::ToolCall> calls;
+            for (const Agent::ToolCall &call : message.toolCalls) {
+                if (resultSeen.value(call.id) && !declared.value(call.id)) {
+                    calls.append(call);
+                    declared.insert(call.id, true);
+                }
+            }
+            message.toolCalls = calls;  // 没拿到结果的调用去掉，正文留着
+        }
+        paired.append(message);
+    }
+    return paired;
+}
+
 int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
     return int(qMax<qint64>(0, qint64(contextWindow) - reservedOutputTokens(maxOutput) - 512));
 }
@@ -119,22 +151,29 @@ QString AgentContextBuilder::withRuntimeContext(const QString &systemPrompt) {
 QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &history,
                                                  const QString &systemPrompt, int contextWindow,
                                                  int maxOutput, AgentContextReport *report,
-                                                 const QJsonArray &tools, bool echoReasoning) {
+                                                 const QJsonArray &tools, bool echoReasoning,
+                                                 double calibration) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
-    qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
 
     QList<Agent::Message> picked;
     picked.reserve(history.size());
     for (const Agent::Message &message : history) {
         if (message.role == Agent::Role::System) continue;  // 只在本地显示
         picked.append(message);
+    }
+    picked = pairToolMessages(picked);
+    qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
+    for (const Agent::Message &message : std::as_const(picked)) {
         fixedTokens += estimateMessage(message, echoReasoning);
     }
 
     result.messageCount = picked.size();
-    result.overBudget = fixedTokens > result.budgetTokens;
-    result.estimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
+    result.rawEstimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
+    // 校正只放大：估算偏低时把占用算大一点，预算判断才拦得住；偏高时不缩小，免得放出去被端点拒。
+    const double scaled = double(fixedTokens) * qMax(1.0, calibration);
+    result.estimatedTokens = int(qMin<double>(scaled, double(std::numeric_limits<int>::max())));
+    result.overBudget = result.estimatedTokens > result.budgetTokens;
     result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
     if (report != nullptr) *report = result;
     return picked;

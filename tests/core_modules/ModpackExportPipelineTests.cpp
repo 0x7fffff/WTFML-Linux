@@ -339,6 +339,9 @@ void runModpackExportPipelineTests(const QString &sandbox) {
         check(vm.instanceGameVersion(idPcl) == QStringLiteral("26.2"),
               "V5o PCL 那种合过的 json：原版从 clientVersion 读得出来（26.2）",
               vm.instanceGameVersion(idPcl));
+        check(vm.instanceMinecraftVersion(idPcl) == QStringLiteral("26.2"),
+              "#290 PCL 那种合过的 json：智能体那条版本识别也读得出 clientVersion（26.2）",
+              vm.instanceMinecraftVersion(idPcl));
         {
             QString key;
             QString version;
@@ -357,6 +360,9 @@ void runModpackExportPipelineTests(const QString &sandbox) {
         check(vm.instanceGameVersion(idSpacey).isEmpty(),
               "V5o 目录名以数字开头但带空格 ⇒ 不许顶成游戏版本（写进清单就是个假版本号）",
               vm.instanceGameVersion(idSpacey));
+        check(vm.instanceMinecraftVersion(idSpacey).isEmpty(),
+              "#290 没有 clientVersion、目录名也不像版本号 ⇒ 智能体那条同样认不出来",
+              vm.instanceMinecraftVersion(idSpacey));
         {
             QString key;
             QString version;

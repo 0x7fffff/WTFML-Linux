@@ -219,11 +219,16 @@ void AgentController::upsertAssistant(const Agent::Message &message) {
     if (message.id.isEmpty()) return;
     bool replaced = false;
     for (Agent::Message &existing : m_session.messages) {
-        if (existing.id == message.id) {
-            existing = message;
-            replaced = true;
-            break;
+        if (existing.id != message.id) continue;
+        // 流式旧稿不许盖掉已经落盘的终稿：终稿带着 tool_calls 与最终状态，旧稿只会把它退回
+        // 「正在生成…」，工具结果也跟着配不上（#289）。
+        if (message.status == Agent::MessageStatus::Streaming &&
+            existing.status != Agent::MessageStatus::Streaming) {
+            return;
         }
+        existing = message;
+        replaced = true;
+        break;
     }
     if (!replaced) {
         m_session.messages.append(message);

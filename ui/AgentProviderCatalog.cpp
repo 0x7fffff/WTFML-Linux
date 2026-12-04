@@ -52,7 +52,12 @@ QList<AgentCatalogProvider> providers() {
         p.id = QStringLiteral("deepseek");
         p.name = QStringLiteral("DeepSeek");
         p.baseUrl = QStringLiteral("https://api.deepseek.com/v1");
-        p.models = {model(QStringLiteral("deepseek-chat"), 65536, 8192),
+        // 数字来自 DeepSeek 官方「模型 & 价格」页（2026-12）：上下文长度 1M、输出长度最大 384K，
+        // 两个模型都支持思考模式。`deepseek-chat` / `deepseek-reasoner` 已不在该页的模型表里，
+        // 它们的数字没人能再核实，先按原样留着，别猜。
+        p.models = {model(QStringLiteral("deepseek-flash"), 1048576, 384000, true),
+                    model(QStringLiteral("deepseek-v4-pro"), 1048576, 384000, true),
+                    model(QStringLiteral("deepseek-chat"), 65536, 8192),
                     model(QStringLiteral("deepseek-reasoner"), 65536, 8192, true)};
         list.append(p);
     }
