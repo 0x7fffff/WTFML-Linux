@@ -6989,7 +6989,7 @@ Redownloadable assets and libraries are skipped by default.</translation>
         </message>
         <message>
             <source>将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。</source>
-            <translation>This will delete the files installed for "%1" (files: %2). Files modified after installation are kept. These files are backed up before deletion.</translation>
+            <translation>This will delete the %2 files installed in "%1". Files modified after installation are kept. Files are backed up before deletion.</translation>
         </message>
         <message>
             <source>待撤销：</source>
