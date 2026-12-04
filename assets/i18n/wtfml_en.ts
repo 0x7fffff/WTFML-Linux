@@ -691,6 +691,10 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentController</name>
         <message>
+            <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
+            <translation>The reply hit the max output limit and was cut off; the part received is kept. Raise "Max output tokens" in API and model settings, then retry.</translation>
+        </message>
+        <message>
             <source>正在压缩上下文…</source>
             <translation>Compacting the conversation…</translation>
         </message>

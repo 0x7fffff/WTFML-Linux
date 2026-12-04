@@ -127,6 +127,29 @@ void runAgentContextTests() {
     }
 
     {
+        // #288 在线校准：系数把占用放大，预算判断跟着变；小于 1 的系数不缩小。
+        QList<Agent::Message> one;
+        Agent::Message message;
+        message.id = QStringLiteral("u1");
+        message.role = Agent::Role::User;
+        message.content = QString(400, QLatin1Char('a'));
+        one.append(message);
+        AgentContextReport plain;
+        AgentContextBuilder::build(one, QStringLiteral("system"), 912, 200, &plain);
+        AgentContextReport scaled;
+        AgentContextBuilder::build(one, QStringLiteral("system"), 912, 200, &scaled, {}, false, 2.0);
+        AgentContextReport shrunk;
+        AgentContextBuilder::build(one, QStringLiteral("system"), 912, 200, &shrunk, {}, false, 0.5);
+        check(!plain.overBudget && scaled.rawEstimatedTokens == plain.estimatedTokens &&
+                  scaled.estimatedTokens == plain.estimatedTokens * 2 && scaled.overBudget,
+              "#288 上下文：校正系数把占用放大，放不下的一发按校正后判",
+              QString("%1 -> %2 / 预算 %3").arg(plain.estimatedTokens).arg(scaled.estimatedTokens)
+                  .arg(scaled.budgetTokens));
+        check(shrunk.estimatedTokens == plain.estimatedTokens,
+              "#288 上下文：系数小于 1 时不缩小估算");
+    }
+
+    {
         check(AgentContextBuilder::interfaceLanguageName() == QStringLiteral("Simplified Chinese"),
               "上下文：未装英文翻译时界面语言为 Simplified Chinese");
         check(AgentContextBuilder::withRuntimeContext(QStringLiteral("sys")) ==
