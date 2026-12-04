@@ -13,12 +13,32 @@
 #include <QJsonDocument>
 #include <QUuid>
 
+#include <algorithm>
+#include <memory>
+#include <utility>
+
 namespace {
 
 constexpr int kMaxInstances = 200;
 constexpr int kMaxSearchHits = 10;
 constexpr int kMaxModpackVersions = 20;
 constexpr int kMaxLoaderVersions = 40;
+
+/// 不带 `source` 时两个源都搜（方案 §1 #5）。
+QStringList defaultSearchSources() {
+    return {QStringLiteral("modrinth"), QStringLiteral("curseforge")};
+}
+
+/// 标题合并用的写法：转小写、只留字母与数字（`All the Mods 10 - ATM10` 与
+/// `all-the-mods-10--atm10` 算同一个）。
+QString normalizedTitle(const QString &title) {
+    QString out;
+    out.reserve(title.size());
+    for (const QChar ch : title) {
+        if (ch.isLetterOrNumber()) out.append(ch.toLower());
+    }
+    return out;
+}
 
 QJsonObject stringField(int maxLength) {
     return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
@@ -427,43 +447,137 @@ AgentToolResult AgentPlayToolEngine::handleSearchModpacks(const Agent::ToolCall 
     const QString minecraftVersion =
         call.arguments.value(QStringLiteral("minecraftVersion")).toString().trimmed();
     const QString loader = call.arguments.value(QStringLiteral("loader")).toString();
-    QString source = call.arguments.value(QStringLiteral("source")).toString();
-    if (source.isEmpty()) source = QStringLiteral("modrinth");
+    const QString wantedSource = call.arguments.value(QStringLiteral("source")).toString();
     int limit = call.arguments.value(QStringLiteral("limit")).toInt(5);
     if (limit <= 0) limit = 5;
     limit = qBound(1, limit, kMaxSearchHits);
 
+    // 同一组参数在这一次运行里只发一次请求（方案 §1 #5 第 2 条）：拿到上次那份直接回，
+    // 摘要写清楚"没变"，免得模型以为又搜了一趟。
+    const QString cacheKey = wantedSource + QLatin1Char('|') + query + QLatin1Char('|') +
+                             minecraftVersion + QLatin1Char('|') + loader;
+    const auto cached = m_searchCache.constFind(cacheKey);
+    if (cached != m_searchCache.constEnd()) {
+        AgentToolResult repeated = cached.value();
+        repeated.summary = QCoreApplication::translate("AgentPlayToolEngine", "与上次相同的搜索，结果未变。");
+        return repeated;
+    }
+
+    // 没指定来源就两个源都搜，回来再合并；指定了就照旧只搜那一家。
+    const QStringList sources =
+        wantedSource.isEmpty() ? defaultSearchSources() : QStringList{wantedSource};
+    const int sourceCount = int(sources.size());
+
+    struct SearchRound {
+        QList<AgentPlayHit> hits;
+        QStringList failed;
+        QString problem;
+        int started = 0;
+        int pending = 0;
+        bool delivered = false;
+    };
+    auto round = std::make_shared<SearchRound>();
+
+    // 都回来之后合并交付：下载量降序，标题规范化之后相同的只留一条，另一家记进 `alsoOn`。
+    const auto finish = [this, call, limit, round, sourceCount, cacheKey] {
+        if (round->delivered) return;
+        round->delivered = true;
+        if (round->failed.size() >= sourceCount) {
+            // 两个源都没取到才报错；只有一个失败时下面照常交回另一个的结果。
+            deliver(call, errorResult(Agent::ErrorKind::ToolError,
+                                      round->problem.isEmpty()
+                                          ? QCoreApplication::translate("AgentPlayToolEngine", "搜索没有开始。")
+                                          : round->problem));
+            return;
+        }
+        std::stable_sort(round->hits.begin(), round->hits.end(),
+                         [](const AgentPlayHit &left, const AgentPlayHit &right) {
+                             return left.downloads > right.downloads;
+                         });
+        QList<AgentPlayHit> kept;
+        QList<QStringList> alsoOn;
+        QHash<QString, int> seen;
+        for (const AgentPlayHit &hit : std::as_const(round->hits)) {
+            const QString title = normalizedTitle(hit.title);
+            // 没标题的（接口没给）按项目 id 各算一条，别把两家不相干的东西并在一起。
+            const QString key = title.isEmpty()
+                                    ? hit.source + QLatin1Char('|') + hit.projectId
+                                    : title;
+            const auto found = seen.constFind(key);
+            if (found != seen.constEnd()) {
+                if (!alsoOn[found.value()].contains(hit.source)) {
+                    alsoOn[found.value()].append(hit.source);
+                }
+                continue;
+            }
+            seen.insert(key, int(kept.size()));
+            kept.append(hit);
+            alsoOn.append(QStringList());
+        }
+        QJsonArray array;
+        for (int i = 0; i < kept.size(); ++i) {
+            const AgentPlayHit &hit = kept.at(i);
+            // 装这个整合包时实例图标用这条 hit 的图标（方案 §1 #13），地址不出这一层。
+            // 被 `limit` 截掉的也记：模型看过前几条之后照样可能装更后面那条。
+            if (!hit.iconId.isEmpty()) {
+                m_hitIcons.insert(hit.source + QLatin1Char('|') + hit.projectId, hit.iconId);
+            }
+            if (i >= limit) continue;
+            QJsonObject row{
+                {QStringLiteral("source"), hit.source},
+                {QStringLiteral("projectId"), hit.projectId},
+                {QStringLiteral("title"), hit.title},
+                {QStringLiteral("summary"), hit.summary},
+                {QStringLiteral("downloads"), double(hit.downloads)},
+                {QStringLiteral("gameVersions"), jsonArray(hit.gameVersions)},
+                {QStringLiteral("loaders"), jsonArray(hit.loaders)},
+            };
+            // 两家的搜索结果撞上时，被并掉的那一家照实写出来，模型才知道两边都有。
+            if (!alsoOn.at(i).isEmpty()) {
+                row.insert(QStringLiteral("alsoOn"), jsonArray(alsoOn.at(i)));
+            }
+            array.append(row);
+        }
+        AgentToolResult out;
+        out.status = AgentToolResult::Status::Ok;
+        out.summary =
+            array.isEmpty()
+                ? QCoreApplication::translate("AgentPlayToolEngine", "没有搜到整合包。")
+                : round->failed.isEmpty()
+                      ? QCoreApplication::translate("AgentPlayToolEngine", "搜到 %1 个整合包。").arg(array.size())
+                      : QCoreApplication::translate("AgentPlayToolEngine",
+                                                    "搜到 %1 个整合包（有一个来源没有取到）。")
+                            .arg(array.size());
+        out.data = QJsonObject{{QStringLiteral("hits"), array}};
+        if (!round->failed.isEmpty()) {
+            out.data.insert(QStringLiteral("partial"), jsonArray(round->failed));
+        }
+        m_searchCache.insert(cacheKey, out);
+        deliver(call, out);
+    };
+
     m_async.insert(call.id, call);
     QString problem;
-    const bool started = m_host->searchModpacks(
-        query, minecraftVersion, loader, source, limit,
-        [this, call, limit](const QList<AgentPlayHit> &hits) {
-            QJsonArray array;
-            for (int i = 0; i < hits.size() && i < limit; ++i) {
-                const AgentPlayHit &hit = hits.at(i);
-                array.append(QJsonObject{
-                    {QStringLiteral("source"), hit.source},
-                    {QStringLiteral("projectId"), hit.projectId},
-                    {QStringLiteral("title"), hit.title},
-                    {QStringLiteral("summary"), hit.summary},
-                    {QStringLiteral("downloads"), double(hit.downloads)},
-                    {QStringLiteral("gameVersions"), jsonArray(hit.gameVersions)},
-                    {QStringLiteral("loaders"), jsonArray(hit.loaders)},
-                });
-            }
-            AgentToolResult out;
-            out.status = AgentToolResult::Status::Ok;
-            out.summary = hits.isEmpty() ? QCoreApplication::translate("AgentPlayToolEngine", "没有搜到整合包。")
-                                         : QCoreApplication::translate("AgentPlayToolEngine", "搜到 %1 个整合包。").arg(array.size());
-            out.data = QJsonObject{{QStringLiteral("hits"), array}};
-            deliver(call, out);
-        },
-        &problem);
-    if (!started) {
-        m_async.remove(call.id);
-        return errorResult(Agent::ErrorKind::ToolError,
-                           problem.isEmpty() ? QCoreApplication::translate("AgentPlayToolEngine", "搜索没有开始。") : problem);
+    for (const QString &source : sources) {
+        ++round->started;
+        ++round->pending;
+        const bool began = m_host->searchModpacks(
+            query, minecraftVersion, loader, source, limit,
+            [round, finish, sourceCount](const QList<AgentPlayHit> &hits) {
+                round->hits.append(hits);
+                --round->pending;
+                // 宿主可以在 `invoke()` 的栈里就回调，所以"都回来了"要看两件事：这一轮
+                // 该起几家都起过了（`started`），并且没有还在飞的。
+                if (round->pending == 0 && round->started == sourceCount) finish();
+            },
+            &problem);
+        if (began) continue;
+        --round->pending;
+        round->failed.append(source);
+        if (round->problem.isEmpty()) round->problem = problem;
+        if (round->pending == 0 && round->started == sourceCount) finish();
     }
+    if (!round->delivered && round->pending == 0 && round->started == sourceCount) finish();
     AgentToolResult result;
     result.status = AgentToolResult::Status::Pending;
     result.summary = QCoreApplication::translate("AgentPlayToolEngine", "正在搜索整合包…");
@@ -566,19 +680,39 @@ AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
     const QString approvalId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_pending.insert(approvalId, pending);
 
-    // 审批卡的行来自 validateInstall；没有的行不写（方案 §6.2）。
-    QString preview;
-    const QStringList rowKeys{QStringLiteral("gameVersion"), QStringLiteral("loader"),
-                              QStringLiteral("fabricApi"), QStringLiteral("modpack"),
-                              QStringLiteral("source"), QStringLiteral("downloadSize")};
-    for (const QString &key : rowKeys) {
+    // 审批卡的数据整块交出去，键照方案 §1 #7 那张表：卡片只在有 `play` 对象时才进
+    // play 模式（带标签的行），`preview` 与 `rows` 不再发。没有的行不写。
+    QJsonObject play;
+    const auto copyText = [&rows, &play](const QString &key) {
         const QString value = rows.value(key).toString();
-        if (!value.isEmpty()) preview += value + QLatin1Char('\n');
+        if (!value.isEmpty()) play.insert(key, value);
+    };
+    copyText(QStringLiteral("instanceName"));
+    copyText(QStringLiteral("minecraftVersion"));
+    copyText(QStringLiteral("modpack"));
+    copyText(QStringLiteral("modpackVersion"));
+    copyText(QStringLiteral("source"));
+    copyText(QStringLiteral("java"));
+    copyText(QStringLiteral("account"));
+    // 加载器：宿主给 `{type, version}`（`type` 是显示名）。老样子只给一串字时按 `type` 用。
+    const QJsonValue loader = rows.value(QStringLiteral("loader"));
+    if (loader.isObject()) {
+        play.insert(QStringLiteral("loader"), loader.toObject());
+    } else if (loader.isString() && !loader.toString().trimmed().isEmpty()) {
+        play.insert(QStringLiteral("loader"),
+                    QJsonObject{{QStringLiteral("type"), loader.toString().trimmed()},
+                                {QStringLiteral("version"), QString()}});
     }
+    // 下载大小按字节数给，卡片自己格式化（方案 §1 #7：不再给「196.3 MB」这种串）。
+    const QJsonValue size = rows.value(QStringLiteral("downloadSize"));
+    if (size.isDouble() && size.toDouble() > 0) {
+        play.insert(QStringLiteral("downloadSize"), size.toDouble());
+    }
+
     const QString summary = QCoreApplication::translate("AgentPlayToolEngine", "安装「%1」并启动。").arg(pending.instanceName);
     QJsonObject request = AgentApprovalPolicy::request(
         call.name, QCoreApplication::translate("AgentPlayToolEngine", "安装并启动"), pending.instanceName, summary,
-        preview.trimmed(), QString(), QCoreApplication::translate("AgentPlayToolEngine", "安装由下载队列执行，完成后自动启动。"),
+        QString(), QString(), QCoreApplication::translate("AgentPlayToolEngine", "安装由下载队列执行，完成后自动启动。"),
         QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
                     {QStringLiteral("decision"), QStringLiteral("auto")},
                     {QStringLiteral("reason"), QCoreApplication::translate("AgentPlayToolEngine", "安装只写本机目录")},
@@ -587,7 +721,7 @@ AgentToolResult AgentPlayToolEngine::approvalResult(const Agent::ToolCall &call,
     // 两个可选字段：卡片有值就用它，没有就沿用「允许本次」「拒绝」（方案 §6.2）。
     request.insert(QStringLiteral("approveText"), QCoreApplication::translate("AgentPlayToolEngine", "安装并启动"));
     request.insert(QStringLiteral("denyText"), QCoreApplication::translate("AgentPlayToolEngine", "取消"));
-    request.insert(QStringLiteral("rows"), rows);
+    request.insert(QStringLiteral("play"), play);
     AgentToolResult result;
     result.status = AgentToolResult::Status::ApprovalRequired;
     result.summary = summary;
@@ -611,9 +745,17 @@ AgentToolResult AgentPlayToolEngine::resolveApproval(const QString &approvalId, 
     }
     const Agent::ToolCall call = pending.call;
     m_async.insert(call.id, call);
+    // 装整合包时把搜到的那条 hit 的图标钥匙带上：实例图标直接用项目 logo（方案 §1 #13）。
+    QString iconId;
+    if (call.arguments.value(QStringLiteral("kind")).toString() == QLatin1String("modpack")) {
+        const QJsonObject modpack = call.arguments.value(QStringLiteral("modpack")).toObject();
+        iconId = m_hitIcons.value(modpack.value(QStringLiteral("source")).toString() +
+                                 QLatin1Char('|') +
+                                 modpack.value(QStringLiteral("projectId")).toString());
+    }
     QString problem;
     const bool started = m_host->install(
-        pending.arguments,
+        pending.arguments, iconId,
         [this, call](const QJsonObject &result) {
             AgentToolResult out;
             const QString failReason = result.value(QStringLiteral("error")).toString();

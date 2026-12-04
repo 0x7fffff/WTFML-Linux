@@ -21,6 +21,7 @@
 #include "download/VersionCategory.hpp"
 #include "launcher/LauncherManager.hpp"
 #include "manage/InstanceFiles.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "tasks/TaskManager.hpp"
 #include "util/AppPaths.hpp"
 
@@ -72,18 +73,42 @@ QString loaderKey(const QString &minecraftVersion, const QString &loader) {
     return minecraftVersion.trimmed().toLower() + QLatin1Char('|') + loader.trimmed().toLower();
 }
 
-/// 审批卡上那一行「下载大小」；不知道就不写这一行（方案 §6.2）。
-QString sizeText(qint64 bytes) {
-    if (bytes <= 0) return QString();
-    if (bytes >= 1024 * 1024) {
-        return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-    }
-    return QStringLiteral("%1 KB").arg(double(bytes) / 1024.0, 0, 'f', 0);
+/// 加载器那一行的 `type`：显示名（NeoForge / Forge / Fabric / Quilt），认不出时原样保留。
+QString loaderDisplayNameOf(const QString &loaderKeyText) {
+    VersionManager::LoaderKind kind = VersionManager::LoaderKind::Fabric;
+    const QString key = loaderKeyText.trimmed().toLower();
+    return loaderKindOf(key, &kind) ? VersionManager::loaderDisplayName(kind) : key;
 }
 
-QString modpackSizeText(const ResourceCatalog::VersionEntry &version) {
-    const ResourceCatalog::FileEntry *file = version.primaryFile();
-    return file == nullptr ? QString() : sizeText(file->size);
+/// 版本名去掉与标题重复的前缀（方案 §1 #7）：最长公共前缀要落在两侧的单词边界上，
+/// 切完再掐掉首尾的 `-_ `；切完什么都没剩就保留原样（`All the Mods 10-8.6` 对
+/// `All the Mods 10 - ATM10` 得到 `8.6`）。
+QString stripTitlePrefix(const QString &title, const QString &versionName) {
+    if (title.isEmpty() || versionName.isEmpty()) return versionName;
+    const QString haystack = title.toLower();
+    const QString needle = versionName.toLower();
+    const auto atBoundary = [](const QString &text, int at) {
+        return at >= text.size() || !text.at(at).isLetterOrNumber();
+    };
+    int common = 0;
+    while (common < haystack.size() && common < needle.size() &&
+           haystack.at(common) == needle.at(common)) {
+        ++common;
+    }
+    // 退到最近的单词边界：`Foo` 与 `Foobar 1.0` 这种不能切出半截词。
+    int cut = common;
+    while (cut > 0 && !(atBoundary(haystack, cut) && atBoundary(needle, cut))) --cut;
+    if (cut <= 0) return versionName;
+    const QString rest = versionName.mid(cut);
+    const auto trimChar = [](QChar ch) {
+        return ch == QLatin1Char('-') || ch == QLatin1Char('_') || ch == QLatin1Char(' ');
+    };
+    int begin = 0;
+    int end = int(rest.size());
+    while (begin < end && trimChar(rest.at(begin))) ++begin;
+    while (end > begin && trimChar(rest.at(end - 1))) --end;
+    const QString trimmed = rest.mid(begin, end - begin);
+    return trimmed.isEmpty() ? versionName : trimmed;
 }
 
 /// 重名时给模型一个能直接问用户的候选名（方案 P11：不弹「校验并修复」）。
@@ -401,8 +426,19 @@ bool AgentPlayHostImpl::searchModpacks(const QString &query, const QString &mine
                 row.downloads = hit.downloads;
                 row.gameVersions = hit.gameVersions;
                 row.loaders = hit.loaders();
+                row.iconId = hit.iconCacheId();
                 hits.append(row);
-                m_modpackTitles.insert(row.source + QLatin1Char('|') + hit.projectId, hit.title);
+                const QString hitKey = row.source + QLatin1Char('|') + hit.projectId;
+                m_modpackTitles.insert(hitKey, hit.title);
+                // 整条 hit 存一份（键是"这一条是哪个资源"），装整合包时实例图标就取它的
+                // `iconCacheId()`（方案 §1 #13）。和下载页那条路同一个做法：命中之后先记进
+                // `m_resourceHits`，再请求图标 —— logo 在下载整合包的同时就开始取，通常远早
+                // 于导入结束；取不到时退回包内图标，再不行是默认方块。
+                m_modpackHits.insert(hitKey, hit);
+                if (m_owner != nullptr) {
+                    m_owner->m_resourceHits.insert(hit.iconCacheId(), hit);
+                    m_owner->m_resourceStore->requestIcon(hit);
+                }
             }
             if (done) done(hits);
         });
@@ -473,7 +509,12 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
     plan->kind = args.value(QStringLiteral("kind")).toString();
     plan->name = args.value(QStringLiteral("instanceName")).toString().trimmed();
     plan->gameVersion = args.value(QStringLiteral("minecraftVersion")).toString().trimmed();
-    if (rows != nullptr) rows->insert(QStringLiteral("instanceName"), plan->name);
+    if (rows != nullptr) {
+        rows->insert(QStringLiteral("instanceName"), plan->name);
+        // 账号就绪与否与装什么无关，先写在这一行；不拦安装（方案 §1 #2）。
+        const QString account = accountNotice();
+        if (!account.isEmpty()) rows->insert(QStringLiteral("account"), account);
+    }
 
     // ---- 名字：与安装页那条路同一份判据（`enqueueInstall()` 里也是这几道）----
     QString invalid = InstanceFiles::validateDirName(plan->name);
@@ -518,27 +559,43 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
                 "这个整合包版本不在本次会话的缓存里：先查一次版本列表，再从里面挑。"));
         }
         plan->modpack = cached.value();
-        plan->modpackTitle = m_modpackTitles.value(
-            sourceKeyOf(plan->source) + QLatin1Char('|') + projectId, projectId);
-        plan->downloadSize = modpackSizeText(plan->modpack);
+        const QString projectTitleKey =
+            sourceKeyOf(plan->source) + QLatin1Char('|') + projectId;
+        plan->modpackTitle = m_modpackTitles.value(projectTitleKey, projectId);
+        // 实例图标用项目 logo：搜到的那条 hit 上记着图标身份（方案 §1 #13）。
+        plan->iconId = m_modpackHits.value(projectTitleKey).iconCacheId();
+        const ResourceCatalog::FileEntry *file = plan->modpack.primaryFile();
+        plan->downloadSize = file != nullptr ? file->size : 0;
         if (rows != nullptr) {
-            if (!plan->gameVersion.isEmpty()) {
-                rows->insert(QStringLiteral("gameVersion"), plan->gameVersion);
-            } else if (!plan->modpack.gameVersions.isEmpty()) {
-                rows->insert(QStringLiteral("gameVersion"), plan->modpack.gameVersions.constFirst());
+            // 卡片上的那几项：键与写法照方案 §1 #7 那张表（卡片整块交给引擎的 `play` 对象）。
+            const QString gameVersionText = !plan->gameVersion.isEmpty()
+                                                ? plan->gameVersion
+                                                : (plan->modpack.gameVersions.isEmpty()
+                                                       ? QString()
+                                                       : plan->modpack.gameVersions.constFirst());
+            if (!gameVersionText.isEmpty()) {
+                rows->insert(QStringLiteral("minecraftVersion"), gameVersionText);
             }
             if (!plan->modpack.loaders.isEmpty()) {
+                // 加载器用显示名（NeoForge / Forge / Fabric / Quilt）；整合包不知道具体的
+                // 加载器版本，`version` 留空。
                 rows->insert(QStringLiteral("loader"),
-                             plan->modpack.loaders.join(QStringLiteral(" / ")));
+                             QJsonObject{{QStringLiteral("type"),
+                                          loaderDisplayNameOf(plan->modpack.loaders.constFirst())},
+                                         {QStringLiteral("version"), QString()}});
             }
-            const QString versionLabel = plan->modpack.versionNumber.isEmpty()
-                                             ? plan->modpack.name
-                                             : plan->modpack.versionNumber;
-            rows->insert(QStringLiteral("modpack"),
-                         QStringLiteral("%1 %2").arg(plan->modpackTitle, versionLabel).trimmed());
+            const QString versionName = plan->modpack.versionNumber.isEmpty()
+                                            ? plan->modpack.name
+                                            : plan->modpack.versionNumber;
+            rows->insert(QStringLiteral("modpack"), plan->modpackTitle);
+            const QString versionLabel = stripTitlePrefix(plan->modpackTitle, versionName);
+            if (!versionLabel.isEmpty()) {
+                rows->insert(QStringLiteral("modpackVersion"), versionLabel);
+            }
             rows->insert(QStringLiteral("source"), sourceTitle(plan->source));
-            if (!plan->downloadSize.isEmpty()) {
-                rows->insert(QStringLiteral("downloadSize"), plan->downloadSize);
+            // 字节数，不是「196.3 MB」这种串：卡片自己按宽度格式化，我们拿不到总下载量。
+            if (plan->downloadSize > 0) {
+                rows->insert(QStringLiteral("downloadSize"), double(plan->downloadSize));
             }
         }
         return true;
@@ -560,7 +617,7 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
         return fail(QCoreApplication::translate("AgentPlayHostImpl", "在线版本清单里没有「%1」。")
                         .arg(plan->gameVersion));
     }
-    if (rows != nullptr) rows->insert(QStringLiteral("gameVersion"), plan->gameVersion);
+    if (rows != nullptr) rows->insert(QStringLiteral("minecraftVersion"), plan->gameVersion);
 
     if (plan->kind == QLatin1String("loader")) {
         const QJsonObject loader = args.value(QStringLiteral("loader")).toObject();
@@ -595,8 +652,11 @@ bool AgentPlayHostImpl::planInstall(const QJsonObject &args, InstallPlan *plan,
             }
         }
         if (rows != nullptr) {
+            // 用户点名的那一版照原样写（`latest` / `stable` 也照写），`type` 用显示名。
             rows->insert(QStringLiteral("loader"),
-                         QStringLiteral("%1 %2").arg(plan->loaderType, plan->loaderVersion));
+                         QJsonObject{{QStringLiteral("type"),
+                                      VersionManager::loaderDisplayName(plan->loaderKind)},
+                                     {QStringLiteral("version"), plan->loaderVersion}});
         }
     }
     return true;
@@ -655,6 +715,89 @@ void AgentPlayHostImpl::requestFabricApiVersions(const QString &gameVersion,
                                             QStringLiteral("fabric"));
 }
 
+QString AgentPlayHostImpl::accountNotice() const {
+    if (m_owner == nullptr) return QString();
+    // 就绪的判据与启动那条路一致（`AgentPlayHostImpl::launch()` / `LaunchController`）：
+    // 离线账号在场，或者登录着并且没有"需要重新登录"的标记。
+    if (m_owner->offlineIdentity()) return QString();
+    AuthManager *auth = m_owner->m_authManager;
+    if (auth == nullptr) {
+        return QCoreApplication::translate("AgentPlayHostImpl", "未登录，装好后需登录才能启动");
+    }
+    if (auth->loggedIn() && !auth->needsRelogin()) return QString();
+    return auth->needsRelogin()
+               ? QCoreApplication::translate("AgentPlayHostImpl", "登录已过期，装好后需重新登录才能启动")
+               : QCoreApplication::translate("AgentPlayHostImpl", "未登录，装好后需登录才能启动");
+}
+
+void AgentPlayHostImpl::requestJavaRow(const QString &gameVersion, const QJsonObject &rows,
+                                       const InstallRowsCompletion &done) {
+    if (m_owner == nullptr || m_owner->m_versionManager == nullptr ||
+        m_owner->m_javaSettings == nullptr || gameVersion.trimmed().isEmpty()) {
+        if (done) done(rows);
+        return;
+    }
+    VersionManager *versions = m_owner->m_versionManager;
+    // 这一行要的只有版本 json 里的 `javaVersion.majorVersion`：手上已经有就直接算，不联网。
+    const auto javaLine = [this](const QJsonObject &json) -> QString {
+        if (json.isEmpty()) return QString();
+        const int requiredMajor =
+            qMax(8, json.value(QStringLiteral("javaVersion"))
+                         .toObject()
+                         .value(QStringLiteral("majorVersion"))
+                         .toInt(8));
+        if (requiredMajor <= 0 || m_owner == nullptr || m_owner->m_javaSettings == nullptr) {
+            return QString();
+        }
+        // 判据与安装那条路同一个（`ImportController::resolveInstallerJavaForPack()`）：
+        // 本机没有够新的 Java 时，装的时候会走自动下载，卡上提前说一句。
+        QString installerJava;
+        QString reason;
+        if (GlobalJavaSettings::installerJavaFor(requiredMajor, m_owner->m_javaSettings->javaPath(),
+                                                 &installerJava, &reason)) {
+            return QString();
+        }
+        return QCoreApplication::translate("AgentPlayHostImpl", "将自动下载 Java %1").arg(requiredMajor);
+    };
+    const QJsonObject cachedJson = versions->getVersionJson(gameVersion);
+    if (!cachedJson.isEmpty()) {
+        QJsonObject out = rows;
+        const QString line = javaLine(cachedJson);
+        if (!line.isEmpty()) out.insert(QStringLiteral("java"), line);
+        if (done) done(out);
+        return;
+    }
+    // 在线清单里都没有这个版本时问也问不出来（`fetchVersionJson()` 只认清单里的 id），
+    // 直接不写这一行 —— 卡片不该为了一个补充说明停在这里。
+    if (!versions->availableVersions().contains(gameVersion)) {
+        if (done) done(rows);
+        return;
+    }
+    // 一次问一答：先把结果备住，超时与回调谁先到算谁（迟到的那个直接丢掉）。
+    struct Probe {
+        bool answered = false;
+        QJsonObject rows;
+    };
+    auto probe = std::make_shared<Probe>();
+    probe->rows = rows;
+    // 15 秒上限：读不到版本信息就不写这一行，装的时候照样会自动处理（方案 §1 #3）。
+    QTimer::singleShot(15000, m_owner, [probe, done] {
+        if (probe->answered) return;
+        probe->answered = true;
+        if (done) done(probe->rows);
+    });
+    m_owner->m_versionManager->inspectVersionDetails(
+        gameVersion.trimmed(), m_owner, [this, probe, done, javaLine](const QJsonObject &json) {
+            if (probe->answered) return;
+            probe->answered = true;
+            QJsonObject out = probe->rows;
+            // 拿不到版本信息就不写：那一行只是提前说一声，不参与判断。
+            const QString line = javaLine(json);
+            if (!line.isEmpty()) out.insert(QStringLiteral("java"), line);
+            if (done) done(out);
+        });
+}
+
 bool AgentPlayHostImpl::validateInstall(const QJsonObject &args,
                                         const InstallValidationCompletion &done, QString *problem) {
     Q_UNUSED(problem);  // 校验本身都开得起来；不合格走 `done(false, rows)`
@@ -664,21 +807,36 @@ bool AgentPlayHostImpl::validateInstall(const QJsonObject &args,
         deliverValidation(done, false, rows);
         return true;
     }
+    // 卡片上的「Java」那一行：整合包与带加载器的版本各按自己的游戏版本现读一次。
+    // 读完（或等超时）之后才把卡交出去，所以这一发是异步的。
+    const QString javaProbeVersion = [&plan] {
+        if (!plan.gameVersion.isEmpty()) return plan.gameVersion;
+        return plan.modpack.gameVersions.isEmpty() ? QString() : plan.modpack.gameVersions.constFirst();
+    }();
+    const bool needsJavaRow = plan.kind == QLatin1String("modpack") || plan.withLoader;
+    const auto deliverWithJava = [this, done, needsJavaRow, javaProbeVersion](const QJsonObject &current) {
+        if (!needsJavaRow) {
+            deliverValidation(done, true, current);
+            return;
+        }
+        requestJavaRow(javaProbeVersion, current,
+                       [this, done](const QJsonObject &finished) { deliverValidation(done, true, finished); });
+    };
     if (plan.withLoader && plan.loaderKind == VersionManager::LoaderKind::Fabric) {
         // 装 Fabric：先查一次 Fabric API 的版本列表，默认版填进审批卡（要联网，所以结果走
         // `done`；这一层不开嵌套事件循环）。
         requestFabricApiVersions(
-            plan.gameVersion, [this, rows, done](const QList<ResourceCatalog::VersionEntry> &versions) {
+            plan.gameVersion, [this, rows, deliverWithJava](const QList<ResourceCatalog::VersionEntry> &versions) {
                 QJsonObject out = rows;
                 const int index = FabricApi::defaultVersionIndex(versions);
                 if (index >= 0) {
                     out.insert(QStringLiteral("fabricApi"), fabricApiRowText(versions.at(index)));
                 }
-                deliverValidation(done, true, out);
+                deliverWithJava(out);
             });
         return true;
     }
-    deliverValidation(done, true, rows);
+    deliverWithJava(rows);
     return true;
 }
 
@@ -689,8 +847,8 @@ void AgentPlayHostImpl::deliverLater(const InstallCompletion &done, const QJsonO
     });
 }
 
-bool AgentPlayHostImpl::install(const QJsonObject &args, const InstallCompletion &done,
-                                QString *problem) {
+bool AgentPlayHostImpl::install(const QJsonObject &args, const QString &iconId,
+                                const InstallCompletion &done, QString *problem) {
     // 批准之后再核一遍：从弹卡到点「安装并启动」之间可能有人建了同名实例。
     InstallPlan plan;
     QJsonObject rows;
@@ -707,8 +865,11 @@ bool AgentPlayHostImpl::install(const QJsonObject &args, const InstallCompletion
         }
         QString why;
         const QString title = plan.modpackTitle.isEmpty() ? plan.modpack.name : plan.modpackTitle;
+        // 实例图标：引擎从搜到的那条 hit 带回来的图标身份优先，宿主自己记着的那条兜底
+        // （方案 §1 #13 —— 以前这里传的是空串，所以智能体装的整合包没有图标）。
+        const QString coverId = !iconId.isEmpty() ? iconId : plan.iconId;
         const Tasks::TaskId taskId = m_owner->m_resourceInstall->installModpackConfirmed(
-            title, plan.modpack, plan.name, QString(), &why);
+            title, plan.modpack, plan.name, coverId, &why);
         if (taskId == Tasks::invalidTaskId()) {
             if (problem != nullptr) *problem = why;
             return false;

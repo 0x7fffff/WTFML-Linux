@@ -48,6 +48,9 @@ struct AgentPlayHit {
     qint64 downloads = 0;
     QStringList gameVersions;
     QStringList loaders;
+    /// 图标在缓存里的身份（宿主取 `ResourceCatalog::Hit::iconCacheId()`）。装这个整合包时
+    /// 引擎把它原样带回 `install()`，实例图标就用这张图（方案 §1 #13）。空 = 没有图标。
+    QString iconId;
 };
 
 /// `play.modpackVersions` 的一条。不含下载地址。
@@ -94,7 +97,9 @@ public:
 
     using HitsCompletion = std::function<void(const QList<AgentPlayHit> &hits)>;
     // play.searchModpacks —— B6 用 `ResourceStore::search(key, Kind::Modpack, source, …)`，
-    // 排序沿用 #186。
+    // 排序沿用 #186。`source` 一定是具体的一家（引擎不带来源时自己分两发，见
+    // `AgentPlayToolEngine::handleSearchModpacks()`）；`done` 只报这一家的结果，
+    // 失败的源由引擎那边计数，宿主仍照契约回一张（可能空的）表。
     virtual bool searchModpacks(const QString &query, const QString &minecraftVersion,
                                 const QString &loader, const QString &source, int limit,
                                 const HitsCompletion &done, QString *problem) = 0;
@@ -111,20 +116,35 @@ public:
     // `ResourceInstallController::installModpackConfirmed()`（整合包），再把
     // `(taskId, instanceName)` 交给 `PlayAfterInstall`。
     // 回调交回 `{queued, taskId, instanceName, waiting}`。
-    virtual bool install(const QJsonObject &args, const InstallCompletion &done, QString *problem) = 0;
+    //
+    // `iconId` 是引擎从搜到的那条 hit 上带回来的图标身份（见 `AgentPlayHit::iconId`）；
+    // 整合包装成实例时用它当实例图标（方案 §1 #13）。宿主自己记着的 hit 可以兜底，所以
+    // 空串不等于没有图标（引擎没搜过、或会话恢复后重装都走这一格）。
+    virtual bool install(const QJsonObject &args, const QString &iconId,
+                         const InstallCompletion &done, QString *problem) = 0;
 
-    using InstallValidationCompletion =
-        std::function<void(bool ok, const QJsonObject &rows)>;
+    using InstallValidationCompletion = std::function<void(bool ok, const QJsonObject &rows)>;
     // play.install 审批前的校验 —— B6 用 `InstanceFiles::validateDirName()`、
     // `DownloadQueueController::reservationProblem()`、在线清单 / `play.loaderVersions` 的结果，
     // 以及自己的整合包版本缓存。
     //
     // 结果一律走 `done`（宿主排到下一轮再回，别在 `invoke()` 的栈里回调）：装 Fabric 时
     // 要先查一次 Fabric API 的版本列表，那一发是网络的。不合格时 `ok` 为假、`rows` 写
-    // `{error, suggestedName?}`；合格时 `ok` 为真、`rows` 写审批卡要显示的行
-    // （`instanceName` / `gameVersion` / `loader` / `fabricApi` / `modpack` / `source` /
-    // `downloadSize`，没有的行不写）。
-    // 返回假 = 连校验都开不了（`problem` 写一句给模型的原因）。
+    // `{error, suggestedName?}`；合格时 `ok` 为真、`rows` 写审批卡要显示的那几项，键照
+    // 方案 §1 #7 那张表（卡片整块由引擎搬进审批请求的 `play` 对象）：
+    // - `instanceName`：实例名；
+    // - `minecraftVersion`：游戏版本；
+    // - `loader`：`{type, version}`，`type` 用显示名（NeoForge / Forge / Fabric / Quilt），
+    //   不知道版本时 `version` 是空串；
+    // - `modpack`：只有项目标题，不带版本号；
+    // - `modpackVersion`：版本名去掉与标题重复的前缀之后剩下的那一段；
+    // - `source`：来源的显示名；
+    // - `downloadSize`：压缩包字节数（数字，不是「196.3 MB」这种串）；
+    // - `java`：需要下载 Java 时那一句，不需要时不写；
+    // - `account`：账号没就绪时那一句（未登录 / 登录已过期），就绪时不写。
+    //
+    // `fabricApi` 不在表里：装 Fabric 时那一行留给安装页的默认版对照（见 T47.11）。
+    // 没有的行不写。返回假 = 连校验都开不了（`problem` 写一句给模型的原因）。
     virtual bool validateInstall(const QJsonObject &args, const InstallValidationCompletion &done,
                                  QString *problem) = 0;
 };

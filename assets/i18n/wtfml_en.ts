@@ -3806,6 +3806,18 @@ Start a new chat for each separate problem.</translation>
             <source>认不出加载器「%1」。</source>
             <translation>Unknown loader "%1".</translation>
         </message>
+        <message>
+            <source>未登录，装好后需登录才能启动</source>
+            <translation>Not signed in. Sign in after the install to launch the game.</translation>
+        </message>
+        <message>
+            <source>登录已过期，装好后需重新登录才能启动</source>
+            <translation>Sign-in expired. Sign in again after the install to launch the game.</translation>
+        </message>
+        <message>
+            <source>将自动下载 Java %1</source>
+            <translation>Java %1 will be downloaded automatically.</translation>
+        </message>
     </context>
     <context>
         <name>AgentPlayToolEngine</name>
@@ -3916,6 +3928,14 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>搜到 %1 个整合包。</source>
             <translation>Modpacks found: %1.</translation>
+        </message>
+        <message>
+            <source>搜到 %1 个整合包（有一个来源没有取到）。</source>
+            <translation>Modpacks found: %1 (one source couldn't be reached).</translation>
+        </message>
+        <message>
+            <source>与上次相同的搜索，结果未变。</source>
+            <translation>Same search as last time; the results are unchanged.</translation>
         </message>
         <message>
             <source>搜索没有开始。</source>

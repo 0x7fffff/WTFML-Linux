@@ -3774,6 +3774,18 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>认不出加载器「%1」。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>未登录，装好后需登录才能启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>登录已过期，装好后需重新登录才能启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将自动下载 Java %1</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentPlayToolEngine</name>
@@ -3883,6 +3895,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>搜到 %1 个整合包。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜到 %1 个整合包（有一个来源没有取到）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>与上次相同的搜索，结果未变。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

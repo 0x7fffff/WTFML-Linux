@@ -558,20 +558,23 @@ Auto-safe 自动批准的异步修复步骤同样等待完成结果，再绑定�
 | `play.launch` | `{instanceId}` | 写工具，**启动游戏模式下自动** | `Pending`；启动任务结束回 `{started, instanceId, failReason?}` |
 | `play.gameVersions` | `{query?, type: release\|snapshot\|all = release, limit ≤50 = 20}` | 只读，自动 | `{versions[{id, type}], truncated}` |
 | `play.loaderVersions` | `{minecraftVersion, loader: fabric\|forge\|neoforge\|quilt}` | 只读，自动 | `{versions[], stable[], truncated}`，新到旧，≤40 |
-| `play.searchModpacks` | `{query, minecraftVersion?, loader?, source: modrinth\|curseforge = modrinth, limit ≤10 = 5}` | 平台查询，自动 | `{hits[{source, projectId, title, summary, downloads, gameVersions[], loaders[]}]}`；不含地址 |
+| `play.searchModpacks` | `{query, minecraftVersion?, loader?, source?: modrinth\|curseforge, limit ≤10 = 5}` | 平台查询，自动 | `{hits[{source, projectId, title, summary, downloads, gameVersions[], loaders[], alsoOn?}], partial?}`；不含地址 |
 | `play.modpackVersions` | `{source, projectId, minecraftVersion?}` | 平台查询，自动 | ≤20 条 `{versionId, name, versionNumber, gameVersions[], loaders[], fileSize, published}`；完整的 `VersionEntry` 按 `(source, projectId, versionId)` 留在宿主的会话缓存里，下载地址不进模型 |
 | `play.install` | `{kind: vanilla\|loader\|modpack, instanceName, minecraftVersion?, loader?{type, version}, modpack?{source, projectId, versionId}}` | 写工具，**每次审批** | 批准后回 `{queued, taskId, instanceName, waiting}`；拒绝回 `denied` |
+
+`play.searchModpacks` 不带 `source` 时两个源都搜（Modrinth 与 CurseForge），都回来之后按下载量降序合并：标题转小写、去掉非字母数字之后相同的几条只留下载量大的一条，另一家的来源写进 `alsoOn`，最后截到 `limit`。一个源失败时用另一个源的结果，`data.partial` 列出失败的源；两个都失败才按工具错误上报。同一组参数（`source`、`query`、`minecraftVersion`、`loader`）在一次运行里只发一次请求，再来一次直接回上次那份，摘要写「与上次相同的搜索，结果未变。」。
 
 `play.launch` 的 `instanceId` 取自 `play.instances`，宿主每次对照当前游戏目录的已安装实例现查，不存在或正在安装、导入的回 `InstanceUnavailable`。启动前先做登录判断：没有可用账号时先登微软账号，登录成功后接着启动。
 
 `play.install` 的校验与执行：
 
 - **审批前**（宿主同步校验，不合格直接回错误，不弹卡）：名称过 `InstanceFiles::validateDirName()` 与 `DownloadQueueController::reservationProblem()`；与已有实例或未完成安装重名时回错误并给 `suggestedName`，由模型再问用户，不弹「校验并修复」；有未完成的整合包导入记录直接报错；`vanilla` / `loader` 的 `minecraftVersion` 必须在在线清单里，`loader.version` 必须在 `play.loaderVersions` 的结果里，或者是 `latest` / `stable`；`modpack` 的 `(source, projectId, versionId)` 必须在本会话缓存里。
-- **审批卡**：标题「安装并启动」，行取「实例名称」「游戏版本」「加载器」「整合包」「来源」「下载大小」，装 Fabric 时多一行「Fabric API」，没有的行不显示；按钮「安装并启动」「取消」（`approveText` / `denyText`）。启动游戏模式的卡不设默认按钮，回车不误触安装。
-- **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()`；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上，不再收到后续结果。
+- **审批卡**：数据整块放在审批请求的 `play` 对象里，`rows` 不再发，`preview`（审批请求的通封套键）留空串：`instanceName`、`minecraftVersion`、`loader{type, version}`（`type` 用显示名 NeoForge / Forge / Fabric / Quilt，不知道版本时 `version` 为空）、`modpack`（只有项目标题）、`modpackVersion`（版本名去掉与标题在单词边界上的公共前缀、再掐掉首尾的 `-_ `）、`source`（显示名）、`downloadSize`（压缩包字节数）；没有的键不写。行、标签与配色在 `ui/AgentApprovalCard.cpp`；按钮「安装并启动」「取消」（`approveText` / `denyText`），启动游戏模式的卡不设默认按钮，回车不误触安装。
+- **卡上那两行提醒都不拦安装**：`account` 在账号没就绪时写「未登录，装好后需登录才能启动」，登录过期时写「登录已过期，装好后需重新登录才能启动」，就绪时不带这个键；`java` 只对整合包和带加载器的版本算，现读一次该游戏版本的 `javaVersion.majorVersion`（`VersionManager::inspectVersionDetails()`），本机没有够新的 Java 时写「将自动下载 Java 21」这种话，15 秒读不到或读失败时不带这个键，装的时候照样会自动处理。
+- **批准后**：`vanilla` / `loader` 走 `InstallPageController::enqueueInstall()`，`modpack` 走 `ResourceInstallController::installModpackConfirmed()` 并带上搜到的那条 hit 的图标身份（`ResourceCatalog::Hit::iconCacheId()`），实例图标用项目 logo；随后把 `(taskId, instanceName)` 交给 `PlayAfterInstall`，任务成功就正式启动，失败与取消都不启动。装 Fabric 时与安装页默认一致，带上 Fabric API。模型不在这条链上，不再收到后续结果。
 - **取消**：会话停止或取消时，引擎把在飞的调用逐个回 `Cancelled`。
 
-限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动。
+限制：安装完成后自动启动只在本次运行内有效，重启后续装完成不自动启动；搜索结果与图标身份的缓存只放内存，重启启动器后同一组参数会重新请求。
 
 ### 9.5 联网与固定诊断命令
 
