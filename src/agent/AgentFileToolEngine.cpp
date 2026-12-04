@@ -149,7 +149,8 @@ bool AgentFileToolEngine::autoNotice(const AgentEgressPolicy::Result &result) co
 
 AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
                                                 const AgentToolContext &context) {
-    const QString relative = call.arguments.value(QStringLiteral("path")).toString();
+    const QString relative = AgentFileTools::relativeToInstanceRoot(
+        context.rootPath, call.arguments.value(QStringLiteral("path")).toString());
     QString problem;
     QString errorCode;
     const AgentDirMetadata metadata =
@@ -195,7 +196,8 @@ AgentToolResult AgentFileToolEngine::handleList(const Agent::ToolCall &call,
 
 AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call,
                                                      const AgentToolContext &context) {
-    const QString relative = call.arguments.value(QStringLiteral("path")).toString();
+    const QString relative = AgentFileTools::relativeToInstanceRoot(
+        context.rootPath, call.arguments.value(QStringLiteral("path")).toString());
     const int limit = call.arguments.value(QStringLiteral("limit")).toInt(2000);
     bool truncated = false;
     QString problem;
@@ -242,7 +244,8 @@ AgentToolResult AgentFileToolEngine::handleListNames(const Agent::ToolCall &call
 
 AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
                                                 const AgentToolContext &context) {
-    const QString relative = call.arguments.value(QStringLiteral("path")).toString();
+    const QString relative = AgentFileTools::relativeToInstanceRoot(
+        context.rootPath, call.arguments.value(QStringLiteral("path")).toString());
     const AgentEgressPolicy::Kind kind = AgentEgressPolicy::kindForPath(relative);
     if (kind == AgentEgressPolicy::Kind::CredentialFile) {
         return errorResult(Agent::ErrorKind::EgressBlocked,
@@ -329,7 +332,8 @@ AgentToolResult AgentFileToolEngine::handleRead(const Agent::ToolCall &call,
 
 AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
                                                  const AgentToolContext &context) {
-    const QString relative = call.arguments.value(QStringLiteral("path")).toString();
+    const QString relative = AgentFileTools::relativeToInstanceRoot(
+        context.rootPath, call.arguments.value(QStringLiteral("path")).toString());
     const QString content = call.arguments.value(QStringLiteral("content")).toString();
     const QString expected = call.arguments.value(QStringLiteral("expectedSha256")).toString();
     const QString token = call.arguments.value(QStringLiteral("fileIdentityToken")).toString();

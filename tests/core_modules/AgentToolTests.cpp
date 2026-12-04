@@ -111,6 +111,28 @@ void runAgentToolTests() {
           "工具：fs.list 不返回文件名", QString::fromUtf8(listJson));
     check(list.data.value(QStringLiteral("files")).toInt() >= 0, "工具：fs.list 返回数量");
 
+    // #290 模型常把路径写成启动器视角的 `versions/<实例名>/…`，而这些工具的根就是实例目录
+    // 本身：照原样拼会得到两层 `versions/<实例名>`。只剥根目录自己那一层。
+    {
+        const AgentFileReadResult direct = files.read(root, QStringLiteral("config/a.toml"), 0);
+        const AgentFileReadResult prefixed =
+            files.read(root, QStringLiteral("versions/instance/config/a.toml"), 0);
+        check(direct.ok && prefixed.ok && prefixed.sha256 == direct.sha256,
+              "#290 fs.read：versions/<实例名>/ 前缀剥掉，读到同一份文件",
+              prefixed.error.message);
+        const AgentFileReadResult other =
+            files.read(root, QStringLiteral("versions/other-instance/config/a.toml"), 0);
+        check(!other.ok, "#290 fs.read：别的实例名的 versions/ 前缀不剥，照旧读不到");
+        const AgentDirMetadata prefixedRoot = files.list(root, QStringLiteral("versions/instance"));
+        check(prefixedRoot.exists && prefixedRoot.fileCount == 1 && prefixedRoot.directoryCount == 1,
+              "#290 fs.list：versions/<实例名> 本身按实例根处理", prefixedRoot.summary);
+        check(AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("versions/instance")) ==
+                  QString() &&
+                  AgentFileTools::relativeToInstanceRoot(root, QStringLiteral("mods/a.jar")) ==
+                      QStringLiteral("mods/a.jar"),
+              "#290 路径归一：剥完是空串 = 实例根，别的路径原样");
+    }
+
     const AgentToolResult names = engine.invoke(callFor(
         QStringLiteral("fs.listNames"), QJsonObject{{QStringLiteral("path"), QStringLiteral(".")}}));
     check(names.status == AgentToolResult::Status::ApprovalRequired,
