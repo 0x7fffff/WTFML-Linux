@@ -23799,6 +23799,14 @@ How to complete: Open the project page above, find the file matching the game ve
     <context>
         <name>PresetController</name>
         <message>
+            <source>已提取模组：%1 项。</source>
+            <translation>Extracted %1 mods.</translation>
+        </message>
+        <message>
+            <source>%1 个模组未能确认来源，已保留原有模组记录。</source>
+            <translation>The source of %1 mods could not be confirmed. Existing mod entries were kept.</translation>
+        </message>
+        <message>
             <source>提取为新预设</source>
             <translation>Extract as New Preset</translation>
         </message>
@@ -24414,6 +24422,10 @@ Not captured: %1</translation>
     <context>
         <name>PresetEditorPage</name>
         <message>
+            <source>%1 项</source>
+            <translation>%1 items</translation>
+        </message>
+        <message>
             <source>概览</source>
             <translation>Overview</translation>
         </message>
@@ -24709,6 +24721,26 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetManagePage</name>
+        <message>
+            <source>本次应用内容</source>
+            <translation>Content to apply</translation>
+        </message>
+        <message>
+            <source>尝试应用模组按键</source>
+            <translation>Try to apply mod keybinds</translation>
+        </message>
+        <message>
+            <source>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</source>
+            <translation>Write mod keybinds to the target instance. The bindings take effect when the corresponding mods support them.</translation>
+        </message>
+        <message>
+            <source>请选择本次要应用的内容。</source>
+            <translation>Select the content to apply.</translation>
+        </message>
+        <message>
+            <source>识别实例中已启用模组的下载来源。</source>
+            <translation>Identify the download sources of enabled mods in the instance.</translation>
+        </message>
         <message>
             <source>搜索实例</source>
             <translation>Search instances</translation>
@@ -25331,6 +25363,10 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetOptionCatalog</name>
+        <message>
+            <source>强制使用 Unicode 字体</source>
+            <translation>Force Unicode font</translation>
+        </message>
         <message>
             <source>界面尺寸</source>
             <translation>GUI Scale</translation>
@@ -26146,6 +26182,30 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetOptionsEditor</name>
+        <message>
+            <source>游戏语言</source>
+            <translation>Game language</translation>
+        </message>
+        <message>
+            <source>使用原生网络传输</source>
+            <translation>Use native network transport</translation>
+        </message>
+        <message>
+            <source>跳过多人游戏警告</source>
+            <translation>Skip multiplayer warning</translation>
+        </message>
+        <message>
+            <source>同步写入区块</source>
+            <translation>Write chunks synchronously</translation>
+        </message>
+        <message>
+            <source>允许服务器列表显示玩家名</source>
+            <translation>Allow servers to list player name</translation>
+        </message>
+        <message>
+            <source>界面音量</source>
+            <translation>Interface volume</translation>
+        </message>
         <message>
             <source>编辑游戏设置预设</source>
             <translation>Edit game settings preset</translation>

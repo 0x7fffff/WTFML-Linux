@@ -250,6 +250,7 @@ EditorSaveResult saveEditorDocument(const QString &root, const QJsonObject &inpu
                     return result;
                 }
                 const QString token = directory ? newPresetId() : QString::fromLatin1(hash.result().toHex().left(12));
+                item["displayName"] = QFileInfo(relative).fileName();
                 relative = QFileInfo(relative).path() + "/" + token + "-" +
                            QFileInfo(relative).fileName();
                 if (!isSafeRelativePath(relative)) {

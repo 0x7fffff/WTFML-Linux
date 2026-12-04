@@ -21,6 +21,7 @@
 #include <QLineEdit>
 #include <QSignalBlocker>
 #include <QApplication>
+#include <QRegularExpression>
 #include <cmath>
 #include <functional>
 #include <utility>
@@ -28,6 +29,7 @@
 namespace {
 using namespace PresetOptionCatalog;
 constexpr int kFiltered = Qt::UserRole + 1;
+constexpr int kOptionLabel = Qt::UserRole + 2;
 
 // 原版 Java 1.21.1 的选项槽位。空槽对应预设目录中没有的游戏选项。
 using Pair = std::pair<const char *, const char *>;
@@ -53,6 +55,7 @@ const auto accessibilityRows = {
     Pair{"screenEffectScale", "fovEffectScale"}, Pair{"darknessEffectScale", "damageTiltStrength"},
     Pair{"glintSpeed", "glintStrength"}, Pair{"hideLightningFlash", "darkMojangStudiosBackground"},
     Pair{"panoramaScrollSpeed", "hideSplashTexts"}, Pair{"narratorHotkey", "rotateWithMinecart"},
+    Pair{"forceUnicodeFont", nullptr},
 };
 const auto chatRows = {
     Pair{"chatVisibility", "chatColors"}, Pair{"chatLinks", "chatLinksPrompt"},
@@ -234,6 +237,16 @@ private:
 };
 
 QString keyLabel(const QString &value) {
+    const qsizetype modifier = value.indexOf(QLatin1Char(':'));
+    if (modifier > 0 && modifier == value.lastIndexOf(QLatin1Char(':'))) {
+        const auto suffix = value.mid(modifier + 1).toUpper();
+        if (suffix == QLatin1String("NONE")) return keyLabel(value.left(modifier));
+        if (suffix == QLatin1String("SHIFT") || suffix == QLatin1String("CONTROL") || suffix == QLatin1String("ALT")) {
+            const auto label = suffix == QLatin1String("CONTROL") ? QStringLiteral("Ctrl")
+                : suffix.left(1) + suffix.mid(1).toLower();
+            return label + QStringLiteral(" + ") + keyLabel(value.left(modifier));
+        }
+    }
     static const QHash<QString, QString> names{
         {"key.keyboard.space", QCoreApplication::translate("PresetOptionsEditor", "空格")},
         {"key.keyboard.left.shift", QCoreApplication::translate("PresetOptionsEditor", "左Shift")},
@@ -303,6 +316,34 @@ QString keyLabel(const QString &value) {
     }
     if (value.startsWith("key.keyboard.")) return value.mid(13).toUpper();
     return value;
+}
+
+QString importedOptionLabel(const QString &key) {
+    static const QHash<QString, QString> labels{
+        {"lang", QCoreApplication::translate("PresetOptionsEditor", "游戏语言")},
+        {"useNativeTransport", QCoreApplication::translate("PresetOptionsEditor", "使用原生网络传输")},
+        {"skipMultiplayerWarning", QCoreApplication::translate("PresetOptionsEditor", "跳过多人游戏警告")},
+        {"syncChunkWrites", QCoreApplication::translate("PresetOptionsEditor", "同步写入区块")},
+        {"allowServerListing", QCoreApplication::translate("PresetOptionsEditor", "允许服务器列表显示玩家名")},
+        {"soundCategory_ui", QCoreApplication::translate("PresetOptionsEditor", "界面音量")},
+    };
+    return labels.value(key);
+}
+
+QString readableOptionLabel(QString key) {
+    if (const auto label = importedOptionLabel(key); !label.isEmpty()) return label;
+    if (key.startsWith(QLatin1String("key_"))) key.remove(0, 4);
+    if (key.startsWith(QLatin1String("key."))) key.remove(0, 4);
+    static const QRegularExpression camel(QStringLiteral("([a-z0-9])([A-Z])"));
+    auto readable = [&](QString text) {
+        text.replace(camel, QStringLiteral("\\1 \\2"));
+        text.replace(QLatin1Char('_'), QLatin1Char(' '));
+        text.replace(QLatin1Char('.'), QLatin1Char(' '));
+        return text.simplified();
+    };
+    const auto separator = key.indexOf(QLatin1Char('.'));
+    return separator < 0 ? readable(key)
+                         : readable(key.mid(separator + 1)) + QStringLiteral(" · ") + readable(key.left(separator));
 }
 class KeyCapture : public QPushButton {
 public:
@@ -405,6 +446,11 @@ public:
     }
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
         const auto *spec = PresetOptionCatalog::find(index.siblingAtColumn(index.column() - 1).data().toString());
+        if (index.column() % 2 == 1 && !spec && index.siblingAtColumn(index.column() - 1).data().toString().startsWith("key_")) {
+            const auto value = index.data().toString();
+            if (value.startsWith("key.keyboard.") || value.startsWith("key.mouse."))
+                return new KeyCapture(parent);
+        }
         if (index.column() % 2 == 1 && spec) {
             if (spec->kind == Kind::Key) return new KeyCapture(parent);
             if (spec->kind == Kind::Boolean || spec->kind == Kind::Choice || spec->key == "guiScale") {
@@ -443,7 +489,10 @@ public:
     }
     void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override {
         if (auto *slider = dynamic_cast<OptionSlider *>(editor)) { model->setData(index, slider->value()); return; }
-        if (auto *combo = qobject_cast<QComboBox *>(editor)) { model->setData(index, combo->currentData().toString()); return; }
+        if (auto *combo = qobject_cast<QComboBox *>(editor)) {
+            model->setData(index, combo->currentData().toString());
+            return;
+        }
         if (dynamic_cast<KeyCapture *>(editor)) return;
         QStyledItemDelegate::setModelData(editor, model, index);
     }
@@ -454,8 +503,8 @@ protected:
             // 右栏的输入控件负责显示设置值。透明底下只画行底，原始值留在模型里供搜索和保存。
             option->text.clear();
             option->features.setFlag(QStyleOptionViewItem::HasDisplay, false);
-        } else if (const auto *spec = PresetOptionCatalog::find(index.data().toString())) {
-            option->text = spec->name;
+        } else if (const auto label = index.data(kOptionLabel).toString(); !label.isEmpty()) {
+            option->text = label;
         }
     }
 };
@@ -566,17 +615,27 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         }
     }
     const int groupedEnd = m_table->rowCount();
+    int extraRow = -1;
+    int extraColumn = 0;
+    const auto nextExtraCell = [&] {
+        if (extraColumn == 0) extraRow = newRow();
+        const auto cell = std::pair{extraRow, extraColumn};
+        extraColumn = paired && extraColumn == 0 ? 2 : 0;
+        return cell;
+    };
     for (int index = 0; index < entries.size(); ++index) {
         if (existing.at(index)) continue;
         const auto &entry = entries.at(index);
-        existing[index] = append(entry, newRow(), 0);
+        const auto [row, column] = nextExtraCell();
+        existing[index] = append(entry, row, column);
         remaining.remove(entry.key);
         placed.insert(entry.key);
     }
     for (const auto &spec : PresetOptionCatalog::all()) {
         if (placed.contains(spec.key) || (mode == Mode::Keys && spec.kind != Kind::Key) ||
             (mode == Mode::Options && spec.kind == Kind::Key)) continue;
-        place(spec, newRow(), 0);
+        const auto [row, column] = nextExtraCell();
+        place(spec, row, column);
     }
     m_options = existing + m_options;
     if (pairedTable) pairedTable->fitLabels(pairedTable->viewport()->width());
@@ -586,8 +645,8 @@ PresetOptionsEditor::PresetOptionsEditor(const QList<Entry> &entries, QWidget *p
         for (auto *item : std::as_const(m_options)) {
             auto *value = m_table->item(item->row(), item->column() + 1);
             const auto *spec = PresetOptionCatalog::find(item->text());
-            const QString haystack = item->text() + " " + (spec ? spec->name + " " + spec->group : QString())
-                + " " + value->text();
+            const QString haystack = item->text() + " " + item->data(kOptionLabel).toString() +
+                " " + (spec ? spec->group : QString()) + " " + value->text() + " " + keyLabel(value->text());
             const bool match = haystack.contains(query, Qt::CaseInsensitive);
             item->setData(kFiltered, !match);
             value->setData(kFiltered, !match);
@@ -648,7 +707,10 @@ QTableWidgetItem *PresetOptionsEditor::append(const Entry &entry, int row, int c
         key->setCheckState(included ? Qt::Checked : Qt::Unchecked);
     }
     const auto *spec = PresetOptionCatalog::find(entry.key);
-    key->setToolTip(spec ? spec->name + QLatin1Char('\n') + spec->group + " / " + entry.key : entry.key);
+    const auto label = spec ? spec->name : readableOptionLabel(entry.key);
+    key->setData(kOptionLabel, label);
+    key->setToolTip(spec ? label + QLatin1Char('\n') + spec->group + " / " + entry.key
+                        : label == entry.key ? entry.key : label + QLatin1Char('\n') + entry.key);
     auto *value = new QTableWidgetItem(entry.value);
     value->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     m_table->setItem(row, column, key);
@@ -703,11 +765,22 @@ QWidget *PresetOptionsEditor::createValueEditor(QTableWidgetItem *value, QWidget
     bool valid = true;
     const double number = value->text().toDouble(&valid);
     const double display = key == "fov" ? 70 + 40 * number : number;
-    bool supported = spec != nullptr;
+    const bool binding = key.startsWith("key_") && (value->text().startsWith("key.keyboard.") || value->text().startsWith("key.mouse."));
+    const bool boolean = !spec && !binding && key != QLatin1String("lang") &&
+                         (value->text() == "true" || value->text() == "false");
+    bool supported = spec != nullptr || binding;
     if (spec && (spec->kind == Kind::Integer || spec->kind == Kind::Fraction))
         supported = valid && display >= spec->minimum && display <= spec->maximum;
-    QWidget *editor = supported ? m_table->itemDelegate()->createEditor(parent, {}, index)
-                                : new QLineEdit(parent);
+    QWidget *editor = nullptr;
+    if (boolean) {
+        auto *combo = new QComboBox(parent);
+        combo->addItem(QCoreApplication::translate("OptionValueDelegate", "关"), "false");
+        combo->addItem(QCoreApplication::translate("OptionValueDelegate", "开"), "true");
+        editor = combo;
+        supported = true;
+    } else {
+        editor = supported ? m_table->itemDelegate()->createEditor(parent, {}, index) : new QLineEdit(parent);
+    }
     if (supported) m_table->itemDelegate()->setEditorData(editor, index);
     else qobject_cast<QLineEdit *>(editor)->setText(value->text());
     editor->setObjectName(QStringLiteral("presetValue_") + key);
@@ -718,9 +791,22 @@ QWidget *PresetOptionsEditor::createValueEditor(QTableWidgetItem *value, QWidget
     if (auto *capture = dynamic_cast<KeyCapture *>(editor))
         capture->changed = [value](const QString &binding) { value->setText(binding); };
     else if (auto *slider = dynamic_cast<OptionSlider *>(editor)) connect(slider->slider(), &QSlider::valueChanged, this, commit);
-    else if (auto *combo = qobject_cast<QComboBox *>(editor)) connect(combo,qOverload<int>(&QComboBox::currentIndexChanged),this,commit);
+    else if (auto *combo = qobject_cast<QComboBox *>(editor)) connect(combo, &QComboBox::currentIndexChanged, this, commit);
     else if (auto *line = qobject_cast<QLineEdit *>(editor)) connect(line,&QLineEdit::textChanged,this,commit);
     return editor;
+}
+
+void PresetOptionsEditor::setOptionLabels(const QHash<QString, QString> &labels) {
+    for (auto *item : std::as_const(m_options)) {
+        const QString key = item->text();
+        if (PresetOptionCatalog::find(key) || !importedOptionLabel(key).isEmpty()) continue;
+        const QString translationKey = key.startsWith("key_") ? key.mid(4) : key;
+        const QString label = labels.value(translationKey, labels.value(QStringLiteral("options.") + translationKey));
+        if (label.isEmpty() || label == translationKey) continue;
+        item->setData(kOptionLabel, label);
+        item->setToolTip(label + QLatin1Char('\n') + key);
+    }
+    m_table->viewport()->update();
 }
 QList<PresetOptionsEditor::Entry> PresetOptionsEditor::entries(bool includeUntouchedDefaults) const {
     QList<Entry> result;

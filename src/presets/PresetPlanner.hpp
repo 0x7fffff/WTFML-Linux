@@ -142,6 +142,8 @@ struct PlanRequest {
     /// false，理由在 `blockedReason` 里）：游戏自己会在退出时把 `options.txt` 整份重写一遍，
     /// 我们这一趟写进去的东西会被它盖掉（而用户看到的是"应用成功了，重启就没了"）。
     bool gameRunning = false;
+    /// 指定时，仅在这组按键上执行写入和覆盖删除。
+    std::optional<QSet<QString>> keyBindingAllowlist;
 };
 
 // ---------------------------------------------------------------------------

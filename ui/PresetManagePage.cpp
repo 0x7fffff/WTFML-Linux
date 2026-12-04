@@ -52,6 +52,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <algorithm>
 #include <functional>
 #include <QTimer>
 #include <QTreeWidget>
@@ -606,7 +607,11 @@ void PresetManagePage::enableEditorTabs() {
 
 void PresetManagePage::embedEditor(PresetEditorPage *editor) {
     m_embeddedEditor = editor;
-    if (m_presetContentSection != nullptr) editor->setOverviewExtra(m_presetContentSection);
+    if (m_presetContentSection != nullptr) {
+        m_sectionHeading->hide();
+        m_sectionList->hide();
+        editor->setOverviewExtra(m_presetContentSection);
+    }
     m_detailPages->addWidget(editor);
     m_detailPages->setCurrentWidget(editor);
     m_applyButton->hide();
@@ -626,6 +631,8 @@ void PresetManagePage::removeEmbeddedEditor() {
             m_detailOverviewLayout->addWidget(m_presetContentSection);
         }
         m_presetContentSection->show();
+        m_sectionHeading->show();
+        m_sectionList->show();
     }
     m_detailPages->removeWidget(editor);
     const QSignalBlocker blocker(m_detailNav);
@@ -667,6 +674,7 @@ QWidget *PresetManagePage::buildDetailsFields(QWidget *parent) {
 QWidget *PresetManagePage::buildPresetContentSection(QWidget *parent) {
     QVBoxLayout *card = nullptr;
     auto *section = makePageSection(tr("预设内容"), parent, &card);
+    m_sectionHeading = card->itemAt(0)->widget();
 
     m_sectionList = new QListWidget(section);
     m_sectionList->setObjectName(sectionListName());
@@ -839,10 +847,9 @@ PresetCapturePanel::PresetCapturePanel(bool creating, QWidget *parent) : QWidget
     addCheck(5, 1, QCoreApplication::translate("PresetManagePage", "存档数据包"),
              QCoreApplication::translate("PresetManagePage", "saves/<世界>/datapacks/；目标实例无该存档时先记为「待应用」。"),
              false, &Choice::dataPacks, Bits::CaptureDataPacks);
-    if (creating) {
-        addCheck(6, 1, QCoreApplication::translate("PresetManagePage", "模组"),
-                 {}, true, &Choice::mods, Bits::CaptureMods);
-    }
+    addCheck(6, 1, QCoreApplication::translate("PresetManagePage", "模组"),
+             QCoreApplication::translate("PresetManagePage", "识别实例中已启用模组的下载来源。"),
+             creating, &Choice::mods, Bits::CaptureMods);
     m_grid->setColumnStretch(3, 1);
     captureLayout->addLayout(m_grid);
 
@@ -955,6 +962,24 @@ QWidget *PresetManagePage::buildApplySection(QWidget *parent) {
     m_applyButton->hide();
     applyRow->addWidget(m_applyButton);
     card->addLayout(applyRow);
+    m_applySections = new QWidget(section);
+    m_applySections->setObjectName(QStringLiteral("presetApplySections"));
+    auto *scopeLayout = new QVBoxLayout(m_applySections);
+    scopeLayout->setContentsMargins(0, 0, 0, 0);
+    scopeLayout->addWidget(new QLabel(tr("本次应用内容"), m_applySections));
+    m_applySectionChoices = new QGridLayout;
+    scopeLayout->addLayout(m_applySectionChoices);
+    m_applyModKeys = new QCheckBox(tr("尝试应用模组按键"), m_applySections);
+    m_applyModKeys->setObjectName(QStringLiteral("presetApplyModKeys"));
+    m_applyModKeys->setToolTip(tr("将模组按键写入目标实例。对应模组支持这些键位时才会生效。"));
+    m_applyModKeys->hide();
+    scopeLayout->addWidget(m_applyModKeys);
+    connect(m_applyModKeys, &QCheckBox::toggled, this, [this] {
+        clearPlan();
+        emit applySectionsChanged();
+    });
+    card->addWidget(m_applySections);
+    m_applySections->hide();
     m_applyStatus = new QLabel(section);
     m_applyStatus->setObjectName(QStringLiteral("presetApplyStatus"));
     m_applyStatus->setTextFormat(Qt::PlainText);
@@ -1370,6 +1395,16 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
     m_presetMeta->setText(parts.join(QStringLiteral(" / ")));
 
     m_sectionList->clear();
+    const auto previousScope = selectedApplySections();
+    const bool keepScope = m_applySectionsPreset == id;
+    QSet<QString> oldScopeIds;
+    while (auto *entry = m_applySectionChoices->takeAt(0)) {
+        oldScopeIds.insert(entry->widget()->property("sectionId").toString());
+        delete entry->widget();
+        delete entry;
+    }
+    m_applySectionsPreset = id;
+    m_modKeySections.clear();
     if (sections.isEmpty()) {
         auto *item = new QListWidgetItem(tr("暂无内容"),
                                          m_sectionList);
@@ -1385,8 +1420,26 @@ void PresetManagePage::showPreset(const QString &id, const QString &name,
             }
             auto *item = new QListWidgetItem(text, m_sectionList);
             item->setToolTip(QCoreApplication::translate("PresetManagePage", "%1（%2）").arg(title, section.kindText));
+            if (!section.applicable || section.id.isEmpty()) continue;
+            if (section.hasModKeyBindings) m_modKeySections.append(section.id);
+            auto *check = new QCheckBox(title, m_applySections);
+            check->setToolTip(text);
+            check->setProperty("sectionId", section.id);
+            check->setChecked(!keepScope || !oldScopeIds.contains(section.id) || previousScope.contains(section.id));
+            const int index = m_applySectionChoices->count();
+            m_applySectionChoices->addWidget(check, index / 3, index % 3);
+            connect(check, &QCheckBox::toggled, this, [this] {
+                clearPlan();
+                emit applySectionsChanged();
+            });
         }
     }
+    if (!keepScope || m_modKeySections.isEmpty()) {
+        const QSignalBlocker blocker(m_applyModKeys);
+        m_applyModKeys->setChecked(false);
+    }
+    m_applyModKeys->setVisible(!m_modKeySections.isEmpty());
+    m_applySections->setVisible(m_applySectionChoices->count() > 0);
     clearPlan();
     refreshActions();
     requestOverviewEditor();
@@ -1615,6 +1668,19 @@ QString PresetManagePage::selectedApplyInstanceId() const {
     return comboInstanceId(m_applyInstanceCombo);
 }
 
+QStringList PresetManagePage::selectedApplySections() const {
+    QStringList result;
+    for (int i = 0; i < m_applySectionChoices->count(); ++i) {
+        const auto *check = static_cast<QCheckBox *>(m_applySectionChoices->itemAt(i)->widget());
+        if (check->isChecked()) result.append(check->property("sectionId").toString());
+    }
+    return result;
+}
+
+bool PresetManagePage::applyModKeyBindings() const {
+    return !m_applyModKeys->isHidden() && m_applyModKeys->isChecked();
+}
+
 PresetManagePage::CaptureChoice PresetManagePage::captureChoice() const {
     return m_capturePanel->choice();
 }
@@ -1663,14 +1729,21 @@ void PresetManagePage::refreshActions() {
         m_deleteButton->setText(QCoreApplication::translate("PresetManagePage", "删除"));
     }
 
-    m_previewButton->setEnabled(!draft && (m_planLoading || (editable && !comboInstanceId(m_applyInstanceCombo).isEmpty())));
-    m_applyButton->setEnabled(editable && !draft && !m_planLoading && m_planCanApply && !selectedApplyInstanceId().isEmpty());
+    const auto scope = selectedApplySections();
+    const bool hasApplyScope = !scope.isEmpty();
+    m_applySections->setEnabled(editable);
+    m_applyModKeys->setEnabled(std::any_of(m_modKeySections.cbegin(), m_modKeySections.cend(),
+                                         [&scope](const QString &id) { return scope.contains(id); }));
+    m_previewButton->setEnabled(!draft && (m_planLoading || (editable && hasApplyScope && !selectedApplyInstanceId().isEmpty())));
+    m_applyButton->setEnabled(editable && !draft && hasApplyScope && !m_planLoading &&
+                              m_planCanApply && !selectedApplyInstanceId().isEmpty());
     m_resumeButton->setEnabled(m_applyButton->isEnabled());
     if (!m_applyButton->isEnabled() && m_armedApplyButton) disarmApply();
     QString blocker;
     if (!m_applyButton->isEnabled()) {
         blocker = m_busy ? tr("正在处理，暂时不能应用。")
                  : !m_detailsAvailable ? tr("请选择一个预设。")
+                 : !hasApplyScope && m_applySectionChoices->count() > 0 ? tr("请选择本次要应用的内容。")
                  : !m_planCanApply ? tr("请先预览计划，并确认没有阻塞项。")
                  : tr("当前预设不可应用。");
     }

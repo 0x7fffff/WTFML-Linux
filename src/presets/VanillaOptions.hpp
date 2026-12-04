@@ -53,6 +53,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <optional>
 
 #include "PresetTypes.hpp"
 
@@ -266,12 +267,14 @@ struct OptionsApplyResult {
  */
 OptionsApplyResult applyOptions(SectionKind kind, const OptionsFile &target,
                                 const OptionsFile &source, const QSet<QString> &selected,
-                                ApplyMode mode, bool replaceConfirmed = false);
+                                ApplyMode mode, bool replaceConfirmed = false,
+                                const std::optional<QSet<QString>> &keyBindingAllowlist = {});
 
 /// 只要计划（= `applyOptions()` 的 `report`）。存在的意义是调用顺序只有一处。
 OptionsApplyReport planOptionsApply(SectionKind kind, const OptionsFile &source,
                                     const OptionsFile &target, const QSet<QString> &selected,
-                                    ApplyMode mode, bool replaceConfirmed = false);
+                                    ApplyMode mode, bool replaceConfirmed = false,
+                                    const std::optional<QSet<QString>> &keyBindingAllowlist = {});
 
 /// 这一段的种类归不归这一层管（`VanillaOptions` / `VanillaKeys`）。应用那一层按它分派。
 bool optionsHandlesSection(SectionKind kind);
