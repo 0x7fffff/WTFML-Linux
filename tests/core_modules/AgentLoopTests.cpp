@@ -123,7 +123,7 @@ public:
             reply.message.role = Agent::Role::Assistant;
             reply.message.content = QStringLiteral("你好");
             reply.message.status = Agent::MessageStatus::Complete;
-            reply.usage = Agent::Usage{10, 2, false};
+            reply.usage = Agent::Usage{reportedPromptTokens, 2, false};
             emit finished(request.requestId, reply);
         });
     }
@@ -147,6 +147,8 @@ public:
     QString heldCompactionId;
     QString compactionReplyText = QStringLiteral("HAND-OFF SUMMARY");
     QString toolName = QStringLiteral("fs.list");
+    /// 服务端回报的输入 token；在线校准拿它跟本机估算比。
+    qint64 reportedPromptTokens = 10;
     QList<int> behaviours;
     QList<int> compactBehaviours;
     QList<Agent::ModelRequest> requests;
@@ -1233,6 +1235,35 @@ void runAgentLoopTests() {
         QCoreApplication::processEvents();
         check(loop.state() == AgentLoop::State::Cancelled,
               "Loop 异步：取消后的迟到结果被丢弃");
+    }
+    {
+        // #288 在线校准：服务端回报的输入 token 远大于本机估算时，下一次预算判断按放大后的
+        // 占用算。原始估算放得下、校正后放不下的那一发直接拒绝，不再发出去。
+        FakeModelClient client;
+        client.reportedPromptTokens = 4000;
+        AgentLoop loop(&client);
+        AgentLoop::Config config;
+        config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        config.profile.model = QStringLiteral("m");
+        config.profile.contextWindow = 2048;
+        config.profile.maxOutput = 512;
+        config.apiKey = QStringLiteral("k");
+        loop.setConfig(config);
+        loop.setRetryDelaysForTest({0, 0});
+        Agent::ErrorKind failedKind = Agent::ErrorKind::None;
+        QObject::connect(&loop, &AgentLoop::turnFailed, &loop,
+                         [&failedKind](const Agent::Error &error) { failedKind = error.kind; });
+        loop.setHistory({user(QString(300, QChar(u'文')))});
+        loop.start();
+        check(waitFor([&] { return loop.state() == AgentLoop::State::Completed; }) &&
+                  client.requests.size() == 1,
+              "#288 第一发按未校正的估算发出去", QString::number(client.requests.size()));
+        loop.setHistory({user(QString(300, QChar(u'文')))});
+        loop.start();
+        check(waitFor([&] { return failedKind != Agent::ErrorKind::None; }) &&
+                  failedKind == Agent::ErrorKind::ContextOverflow && client.requests.size() == 1,
+              "#288 校正后放不下的一发直接拒绝，不再发请求",
+              QString::number(client.requests.size()));
     }
 
 }

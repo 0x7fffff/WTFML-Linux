@@ -11,7 +11,10 @@
 #include <QString>
 
 struct AgentContextReport {
+    /// 已乘上校正系数的估算；预算判断（压缩阈值、是否放得下）用这个。
     int estimatedTokens = 0;
+    /// 未校正的字符启发式估算；在线校准拿它跟服务端回报的 prompt token 比。
+    int rawEstimatedTokens = 0;
     int budgetTokens = 0;
     qsizetype messageCount = 0;
     int usedPercent = 0;
@@ -42,8 +45,11 @@ public:
 
     /// 从完整历史取出发给模型的消息：只去掉本地 system 说明，不再按轮裁剪。
     /// @param tools 本次请求携带的工具 schema，计入固定开销。
+    /// @param calibration 本机估算与服务端实际输入 token 的比值（`AgentLoop` 的在线校准）；
+    ///                    1.0 = 不校正，小于 1 的值按 1.0 算（只放大不缩小）。
     static QList<Agent::Message> build(const QList<Agent::Message> &history,
                                        const QString &systemPrompt, int contextWindow,
                                        int maxOutput, AgentContextReport *report = nullptr,
-                                       const QJsonArray &tools = {}, bool echoReasoning = false);
+                                       const QJsonArray &tools = {}, bool echoReasoning = false,
+                                       double calibration = 1.0);
 };

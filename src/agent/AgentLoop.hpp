@@ -97,6 +97,9 @@ public:
     /// 本轮内相同参数的只读工具可以复用最近的成功结果。连续整轮只复用达到此次数时停止循环。
     static constexpr int kRepeatReuseWindow = 3;
 
+    /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
+    static constexpr int kEstimateRatioWindow = 5;
+
     /// 测试专用：把退避压成 0，避免单测等 1s/4s。
     void setRetryDelaysForTest(const QList<int> &delays);
 
@@ -149,6 +152,8 @@ private:
     static bool canReuseResult(const Agent::ToolCall &call);
     static QString callSignature(const Agent::ToolCall &call);
     void invalidateRequest();
+    /// 估算校正系数：最近几次比值里最大的那个（只放大不缩小，上限 4）。
+    double estimateCalibration() const;
     /// 异步工具（MCP）的最终结果从这里回来；generation 或状态不对就丢弃。
     void onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result);
     Agent::Error configurationError() const;
@@ -165,6 +170,11 @@ private:
     Agent::Message m_assistant;
     Agent::Error m_lastError;
     QString m_requestId;
+    /// 在线校准：最近几次「实际输入 token / 本机估算」的比值，换端点或模型时清空。
+    QList<double> m_estimateRatios;
+    /// 刚发出去那一发请求的估算（原始与校正后），`handleFinished` 拿它跟服务端回报比对。
+    int m_lastRawEstimate = 0;
+    int m_lastEstimate = 0;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
     int m_generation = 0;

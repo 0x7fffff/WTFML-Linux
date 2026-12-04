@@ -71,7 +71,19 @@ void AgentLoop::setConfig(const Config &config) {
         m_compaction = {};
         m_compactionStart = 0;
     }
+    if (config.profile.id != m_config.profile.id ||
+        config.profile.baseUrl != m_config.profile.baseUrl ||
+        config.profile.model != m_config.profile.model) {
+        // 换了端点或模型：之前那几次的比值是别家的，不拿来校正这一家。
+        m_estimateRatios.clear();
+    }
     m_config = config;
+}
+
+double AgentLoop::estimateCalibration() const {
+    double worst = 1.0;
+    for (const double ratio : m_estimateRatios) worst = qMax(worst, ratio);
+    return qMin(worst, 4.0);
 }
 
 void AgentLoop::setToolEngine(AgentToolEngine *engine) {
@@ -190,6 +202,8 @@ void AgentLoop::start() {
     m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
+    m_lastRawEstimate = 0;
+    m_lastEstimate = 0;
     beginRequest(false);
 }
 
@@ -220,6 +234,8 @@ void AgentLoop::retry() {
     m_compactionStart = 0;
     m_assistant = {};
     m_assistantAppended = false;
+    m_lastRawEstimate = 0;
+    m_lastEstimate = 0;
     beginRequest(false);
 }
 
@@ -381,7 +397,9 @@ void AgentLoop::beginRequest(bool isRetry) {
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
         outgoing, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
-        &report, tools, echoReasoning);
+        &report, tools, echoReasoning, estimateCalibration());
+    m_lastRawEstimate = report.rawEstimatedTokens;
+    m_lastEstimate = report.estimatedTokens;
 
     // 发送前估算达到输入预算的 85%：先压缩再发。还要有更早的消息可压，否则说明当前这一轮
     // 自己就放不下，交给下面的 overBudget 判断。
@@ -452,6 +470,14 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     }
     if (requestId != m_requestId || m_state != State::Requesting) return;
     m_requestId.clear();
+    // 在线校准：服务端回报的真实输入 token 与本机估算的比值，记最近几次里最坏的那一个。
+    // 压缩请求不走这里（它有自己的 id），不参与校准。
+    if (reply.usage.promptTokens > 0 && m_lastRawEstimate > 0) {
+        m_estimateRatios.append(double(reply.usage.promptTokens) / double(m_lastRawEstimate));
+        while (m_estimateRatios.size() > kEstimateRatioWindow) m_estimateRatios.removeFirst();
+    }
+    m_lastRawEstimate = 0;
+    m_lastEstimate = 0;
     if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
     if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
     if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
