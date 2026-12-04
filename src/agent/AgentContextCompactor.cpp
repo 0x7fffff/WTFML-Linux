@@ -290,31 +290,7 @@ Projection project(const QList<Agent::Message> &history, const State &state, int
     }
 
     // 不配对收尾：没有结果的 tool_calls 去掉调用（保留正文），没有声明的 tool 结果丢掉。
-    QHash<QString, bool> resultSeen;
-    for (const Agent::Message &message : std::as_const(kept)) {
-        if (message.role == Agent::Role::Tool) resultSeen.insert(message.toolCallId, true);
-    }
-    QList<Agent::Message> sanitized;
-    QHash<QString, bool> declared;
-    for (Agent::Message message : std::as_const(kept)) {
-        if (message.role == Agent::Role::Tool) {
-            if (!declared.value(message.toolCallId)) continue;
-            sanitized.append(message);
-            continue;
-        }
-        if (message.role == Agent::Role::Assistant && !message.toolCalls.isEmpty()) {
-            QList<Agent::ToolCall> paired;
-            for (const Agent::ToolCall &call : message.toolCalls) {
-                if (resultSeen.value(call.id) && !declared.value(call.id)) {
-                    paired.append(call);
-                    declared.insert(call.id, true);
-                }
-            }
-            message.toolCalls = paired;
-        }
-        sanitized.append(message);
-    }
-    result.messages = sanitized;
+    result.messages = AgentContextBuilder::pairToolMessages(kept);
     return result;
 }
 

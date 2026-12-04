@@ -7,10 +7,12 @@
 
 #include "../../ui/UiLanguage.hpp"
 
+#include <QHash>
 #include <QJsonDocument>
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -92,6 +94,36 @@ int AgentContextBuilder::reservedOutputTokens(int maxOutput) {
     return qMax(1, maxOutput);
 }
 
+QList<Agent::Message> AgentContextBuilder::pairToolMessages(const QList<Agent::Message> &messages) {
+    QHash<QString, bool> resultSeen;
+    for (const Agent::Message &message : messages) {
+        if (message.role == Agent::Role::Tool) resultSeen.insert(message.toolCallId, true);
+    }
+    QList<Agent::Message> paired;
+    paired.reserve(messages.size());
+    QHash<QString, bool> declared;
+    for (Agent::Message message : messages) {
+        if (message.role == Agent::Role::Tool) {
+            // 没有声明过这个 tool_call_id 的结果：端点会整轮拒，丢掉。
+            if (!declared.value(message.toolCallId)) continue;
+            paired.append(message);
+            continue;
+        }
+        if (message.role == Agent::Role::Assistant && !message.toolCalls.isEmpty()) {
+            QList<Agent::ToolCall> calls;
+            for (const Agent::ToolCall &call : message.toolCalls) {
+                if (resultSeen.value(call.id) && !declared.value(call.id)) {
+                    calls.append(call);
+                    declared.insert(call.id, true);
+                }
+            }
+            message.toolCalls = calls;  // 没拿到结果的调用去掉，正文留着
+        }
+        paired.append(message);
+    }
+    return paired;
+}
+
 int AgentContextBuilder::budgetFor(int contextWindow, int maxOutput) {
     return int(qMax<qint64>(0, qint64(contextWindow) - reservedOutputTokens(maxOutput) - 512));
 }
@@ -122,13 +154,16 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
                                                  const QJsonArray &tools, bool echoReasoning) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
-    qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
 
     QList<Agent::Message> picked;
     picked.reserve(history.size());
     for (const Agent::Message &message : history) {
         if (message.role == Agent::Role::System) continue;  // 只在本地显示
         picked.append(message);
+    }
+    picked = pairToolMessages(picked);
+    qint64 fixedTokens = estimateSystemPrompt(systemPrompt) + estimateTools(tools);
+    for (const Agent::Message &message : std::as_const(picked)) {
         fixedTokens += estimateMessage(message, echoReasoning);
     }
 

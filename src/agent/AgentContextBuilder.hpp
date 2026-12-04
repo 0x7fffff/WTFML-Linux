@@ -31,6 +31,9 @@ public:
                                const QString &systemPrompt, const QJsonArray &tools,
                                bool echoReasoning = false);
     static int reservedOutputTokens(int maxOutput);
+    /// 配对清洗：丢掉没有对应 `tool_calls` 的 tool 结果，去掉没有结果的 `tool_calls`。
+    /// 发给模型前的最后一道闸 —— 端点要求每个 `tool_call_id` 都有结果、每个结果都有调用。
+    static QList<Agent::Message> pairToolMessages(const QList<Agent::Message> &messages);
     /// 输入总预算（上下文窗口减去预留输出和 512 token 安全余量）。
     static int budgetFor(int contextWindow, int maxOutput);
     /// 输入总预算的占用百分比（0–100，向上取整）。
@@ -40,7 +43,8 @@ public:
     static QString runtimeContextLine();
     static QString withRuntimeContext(const QString &systemPrompt);
 
-    /// 从完整历史取出发给模型的消息：只去掉本地 system 说明，不再按轮裁剪。
+    /// 从完整历史取出发给模型的消息：只去掉本地 system 说明，不再按轮裁剪；
+    /// tool_calls 与 tool 结果在这里做一次配对清洗。
     /// @param tools 本次请求携带的工具 schema，计入固定开销。
     static QList<Agent::Message> build(const QList<Agent::Message> &history,
                                        const QString &systemPrompt, int contextWindow,
