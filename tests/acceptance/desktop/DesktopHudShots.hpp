@@ -249,19 +249,15 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       chat->setInstances(demoInstances(), QStringLiteral("spring"));
                       chat->setAnchor(anchor);
                       chat->show(); chat->raise(); chat->activateWindow();
-                      ask(QStringLiteral("u1"), QStringLiteral("想玩机械动力，整合包那种"));
-                      say(QStringLiteral("a1"), false,
-                          QStringLiteral("好的。机械动力的整合包里，**飞升之上**（Create: Above and Beyond）最适合入门："),
-                          true); }},
+                      ask(QStringLiteral("u1"), QStringLiteral("装 ATM10，装好直接开"));
+                      say(QStringLiteral("a1"), false, QStringLiteral("All the Mods 10（ATM10）在 CurseForge 上，"), true); }},
         // ---- 对话态（A3） ----
         {800, [=]() { shotOf(chat, QStringLiteral("a3-thinking"));
                       chat->showToolStatus(QStringLiteral("搜索整合包")); }},
         {500, [=]() { shotOf(chat, QStringLiteral("a3-tool"));
                       chat->showToolStatus(QString());
                       say(QStringLiteral("a1"), false,
-                          QStringLiteral("好的。机械动力的整合包里，**飞升之上**（Create: Above and Beyond）最适合入门，"
-                                         "流程有引导、配方围绕机械动力展开。\n\n"
-                                         "它只有 1.18.2 的版本，下载约 400 MB。要装这个吗？"));
+                          QStringLiteral("All the Mods 10（ATM10）在 CurseForge 上，Minecraft 1.21.1、NeoForge，整合包约 196 MB。"));
                       chat->setAgentStreaming(false); }},
         {500, [=]() { QPalette pal = desk->palette();
                       pal.setBrush(QPalette::Window, QBrush(QPixmap(QStringLiteral(":/assets/scenes/ocean.jpg"))
@@ -270,7 +266,6 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       desk->setPalette(pal); desk->update(); }},
         {500, [=]() { shotOf(chat, QStringLiteral("capsule-panel-on-scenery")); deskColor(QColor(24, 28, 36)); }},
         {400, [=]() { shotOf(chat, QStringLiteral("a3-asking"));
-                      ask(QStringLiteral("u2"), QStringLiteral("就装这个"));
                       say(QStringLiteral("a2"), false, QStringLiteral("好的，安装前请确认："));
                       chat->showApproval(playCard);
                       chat->setAgentStreaming(false); }},
