@@ -51,6 +51,7 @@ set(HEADER_FILES
     ${REPO_ROOT}/src/controllers/ThemeSettingsController.hpp
     ${REPO_ROOT}/src/controllers/AgentController.hpp
     ${REPO_ROOT}/src/controllers/AgentControllerInternals.hpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.hpp
     ${REPO_ROOT}/src/controllers/PlayerSkinController.hpp
     # 「上一次启动」那本账的驱动层：MainWindow.hpp 里
     # 那三个给验证工程摆现场的 inline 入口直接调它的静态函数和成员函数，少了这个头就编不过。
@@ -187,6 +188,9 @@ set(SOURCE_FILES
     ${REPO_ROOT}/src/controllers/AgentControllerSkills.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerMcp.cpp
     ${REPO_ROOT}/src/controllers/AgentControllerModel.cpp
+    # 工具卡详情摘要（#14）：AgentController 调它，少了这一个文件链接期会报
+    # `undefined reference to AgentToolDetailText::format`。
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostImpl.cpp
     ${REPO_ROOT}/src/controllers/AgentLauncherHostResources.cpp
     # 「启动游戏」（HUD 的 play 技能）的宿主与「装完就启动」：主窗口在这里建它们。

@@ -1,0 +1,101 @@
+/**
+ * @file AgentToolDetailTextTests.cpp
+ * @brief #14：工具卡详情是给人读的摘要，不是原始 JSON。
+ */
+
+#include "Support.hpp"
+
+#include "agent/AgentToolDetailText.hpp"
+
+#include <QJsonArray>
+#include <QJsonObject>
+
+void runAgentToolDetailTextTests() {
+    // 版本清单：字节数换 MB、日期取到天、没有 JSON 的括号和字段名。
+    {
+        const QJsonObject data{
+            {QStringLiteral("versions"),
+             QJsonArray{QJsonObject{
+                 {QStringLiteral("versionId"), QStringLiteral("v1")},
+                 {QStringLiteral("name"), QStringLiteral("All the Mods 10-8.6")},
+                 {QStringLiteral("versionNumber"), QStringLiteral("8.6")},
+                 {QStringLiteral("fileSize"), 205884168},
+                 {QStringLiteral("datePublished"), QStringLiteral("2026-11-14T09:31:00Z")}}}},
+            {QStringLiteral("truncated"), false}};
+        const QString text =
+            AgentToolDetailText::format(QStringLiteral("play.modpackVersions"), data);
+        check(text.contains(QStringLiteral("196.3 MB")), "详情：字节数换成 MB", text);
+        check(text.contains(QStringLiteral("2026-11-14")), "详情：发布日期取到天", text);
+        check(!text.contains(QStringLiteral("{")), "详情：不出现 JSON 花括号", text);
+        check(!text.contains(QStringLiteral("fileSize")), "详情：不出现字段名", text);
+        check(text.contains(QStringLiteral("共 1 个版本")), "详情：末尾写共几个版本", text);
+    }
+    // 不认识的工具走兜底：常见键给中文标签，内部字段一个都不列。
+    {
+        const QJsonObject data{
+            {QStringLiteral("truncated"), true},
+            {QStringLiteral("count"), 3},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("instance-metadata")}}},
+            {QStringLiteral("autoReadNotice"), true},
+            {QStringLiteral("approvalId"), QStringLiteral("approval-1")}};
+        const QString text = AgentToolDetailText::format(QStringLiteral("some.unknownTool"), data);
+        check(text.contains(QStringLiteral("数量：3")), "详情：兜底给常见键中文标签", text);
+        check(text.contains(QStringLiteral("只列出了一部分")), "详情：截断时写一句", text);
+        check(!text.contains(QStringLiteral("egress")), "详情：兜底不列内部字段 egress", text);
+        check(!text.contains(QStringLiteral("autoReadNotice")) &&
+                  !text.contains(QStringLiteral("approvalId")),
+              "详情：兜底不列 autoReadNotice 与 approvalId", text);
+    }
+    // 实例清单：一行一个实例，名称 · 游戏版本 · 加载器。
+    {
+        const QJsonObject data{
+            {QStringLiteral("count"), 1},
+            {QStringLiteral("instances"),
+             QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("atm10")},
+                                    {QStringLiteral("name"), QStringLiteral("ATM10")},
+                                    {QStringLiteral("minecraftVersion"), QStringLiteral("1.21.1")},
+                                    {QStringLiteral("loader"),
+                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("NeoForge")},
+                                                 {QStringLiteral("version"),
+                                                  QStringLiteral("21.1.80")}}}}}}};
+        const QString text = AgentToolDetailText::format(QStringLiteral("play.instances"), data);
+        check(text == QStringLiteral("ATM10 · 1.21.1 · NeoForge 21.1.80"),
+              "详情：实例一行写完名称、版本与加载器", text);
+        check(!text.contains(QStringLiteral("count")), "详情：专门的摘要不列 count", text);
+    }
+    // 版本号一串：前 10 个用顿号连起来，再写共几个。
+    {
+        QJsonArray versions;
+        for (int i = 0; i < 12; ++i) {
+            versions.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("1.%1").arg(i)},
+                                        {QStringLiteral("type"), QStringLiteral("release")}});
+        }
+        const QString text = AgentToolDetailText::format(
+            QStringLiteral("play.gameVersions"), QJsonObject{{QStringLiteral("versions"), versions}});
+        check(text.startsWith(QStringLiteral("1.0、1.1、")) &&
+                  text.endsWith(QStringLiteral("共 12 个")) && !text.contains(QStringLiteral("1.10")),
+              "详情：版本号只列前 10 个，末尾写共几个", text);
+    }
+    // 还在跑的那张卡：数据是参数不是结果，兜底照旧给「键：值」，不会拼出半句摘要。
+    {
+        const QString text = AgentToolDetailText::format(
+            QStringLiteral("play.install"),
+            QJsonObject{{QStringLiteral("source"), QStringLiteral("curseforge")},
+                        {QStringLiteral("projectId"), QStringLiteral("atm10")}});
+        check(text.contains(QStringLiteral("来源：curseforge")) &&
+                  !text.contains(QStringLiteral("任务已排队")),
+              "详情：参数形态走兜底，不冒充结果摘要", text);
+    }
+    // 安装/启动的结果：一行说完。
+    check(AgentToolDetailText::format(QStringLiteral("play.install"),
+                                      QJsonObject{{QStringLiteral("instanceName"),
+                                                   QStringLiteral("ATM10")}}) ==
+              QStringLiteral("ATM10 · 任务已排队"),
+          "详情：安装结果一行写完");
+    check(AgentToolDetailText::format(QStringLiteral("play.launch"),
+                                      QJsonObject{{QStringLiteral("instanceId"),
+                                                   QStringLiteral("atm10")}}) ==
+              QStringLiteral("atm10 · 已开始启动"),
+          "详情：启动结果一行写完");
+}

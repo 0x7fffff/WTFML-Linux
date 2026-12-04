@@ -769,6 +769,24 @@ int MwAgentChecks(QApplication &app) {
               "真窗口：crash.readFull 读得到实例目录里的报告", fullResult.summary);
         check(!fullResult.data.value(QStringLiteral("artifactId")).toString().isEmpty(),
               "真窗口：crash.readFull 存了 artifact");
+
+        // #10：那句「自动读取的以下日志或元数据可能发送给当前模型服务」整句删了。
+        // `logs.tail` 的结果里仍然带 `autoReadNotice`，走一遍真的工具调用，界面上不该再出现这句话。
+        {
+            Agent::ToolCall noticeLog;
+            noticeLog.id = QStringLiteral("mw-notice-log");
+            noticeLog.name = QStringLiteral("logs.tail");
+            noticeLog.arguments = QJsonObject{{QStringLiteral("lines"), 5}};
+            fake.script = {noticeLog};
+            controller->sendForTest(QStringLiteral("看一眼日志"));
+            check(waitFor([&] { return controller->loop()->state() == AgentLoop::State::Completed; }),
+                  "#10 外发提示：脚本化的 logs.tail 跑完");
+            auto *noticeText = page->findChild<QLabel *>(QStringLiteral("agentNoticeText"));
+            check(noticeText != nullptr &&
+                      !noticeText->text().contains(QStringLiteral("可能发送给当前模型服务")),
+                  "#10 外发提示：自动读取不再弹那句提示",
+                  noticeText != nullptr ? noticeText->text() : QString());
+        }
     }
 
     // Stage 3：联网与诊断命令都接上了；诊断命令默认关闭，联网工具每次都要审批。
@@ -1367,6 +1385,11 @@ int MwAgentChecks(QApplication &app) {
               "HUD 那一轮请求完成");
         check(fake.lastRequest.systemPrompt.contains(QStringLiteral("Launch Game")),
               "HUD 请求带的是启动游戏的提示词");
+        // #10：启动游戏模式没有工作流，状态行整个不显示，别一直挂着「阶段：收集信息」。
+        auto *playStatus = page->findChild<QLabel *>(QStringLiteral("agentWorkflowStatus"));
+        check(playStatus != nullptr && playStatus->text().isEmpty(),
+              "HUD：启动游戏模式不显示阶段行",
+              playStatus != nullptr ? playStatus->text() : QString());
         AgentSession hudSession;
         QString hudProblem;
         check(controller->sessionStore()->load(controller->currentSessionId(), &hudSession,
@@ -2751,6 +2774,102 @@ int MwAgentChecks(QApplication &app) {
             QString problem;
             check(lastAssistantOf(id, &stored, &problem) && stored.content == expected,
                   "#240 收尾：关窗时攒着的那一口也落了盘", describe(stored, problem));
+        }
+    }
+
+    // #10：启动后落在空白新对话（不多建会话文件）；只有最近那条还有没收尾的修复事务时才打开它。
+    // 这件事只在控制器构造时做一次，所以另开窗口，让它真的走一遍启动流程。
+    {
+        AgentSessionStore sessions;
+        AgentRepairState::Store states;
+        const auto makeSession = [&](const QString &title, const QString &skill) {
+            AgentSession made;
+            QString problem;
+            if (!sessions.create(&made, &problem)) return QString();
+            Agent::Message line;
+            line.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            line.role = Agent::Role::User;
+            line.content = QStringLiteral("启动就崩，帮我看看");
+            line.status = Agent::MessageStatus::Complete;
+            line.createdAt = QDateTime::currentDateTimeUtc();
+            made.messages.append(line);
+            made.meta.title = title;
+            made.meta.skill = skill;
+            if (!sessions.save(made, false, &problem)) return QString();
+            return made.meta.id;
+        };
+        const QString crashSession =
+            makeSession(QStringLiteral("上次的崩溃急救"), QStringLiteral("crash-rescue"));
+        check(!crashSession.isEmpty(), "#10 默认会话：先摆一条崩溃急救会话");
+        QList<AgentSessionMeta> before;
+        sessions.list(&before, nullptr);
+        const int countBefore = before.size();
+        {
+            MainWindow probe;
+            probe.show();
+            QCoreApplication::processEvents();
+            AgentController *fresh = probe.agentController();
+            check(fresh != nullptr && fresh->currentSessionId().isEmpty(),
+                  "#10 默认会话：启动后停在空白新对话",
+                  fresh != nullptr ? fresh->currentSessionId() : QString());
+            QList<AgentSessionMeta> after;
+            sessions.list(&after, nullptr);
+            QStringList appeared;
+            for (const AgentSessionMeta &meta : after) {
+                bool known = false;
+                for (const AgentSessionMeta &older : before) {
+                    if (older.id == meta.id) known = true;
+                }
+                if (!known) appeared << meta.title + QLatin1Char('/') + meta.skill;
+            }
+            check(after.size() == countBefore, "#10 默认会话：没有多建会话文件",
+                  QString::number(after.size()) + QLatin1Char('/') + QString::number(countBefore) +
+                      QStringLiteral(" 新出现的：") + appeared.join(QStringLiteral("、")));
+        }
+
+        // 最近那条挂着没收尾的修复事务：启动后直接打开它，玩家得找得到正在修的东西。
+        AgentWorkspaceStore workspaces;
+        AgentWorkspaceRecord workspace;
+        workspace.id = AgentWorkspaceStore::newId();
+        workspace.sourceInstanceId = QStringLiteral("mw-default-session");
+        workspace.versionId = AgentWorkspaceStore::newVersionId(workspace.id);
+        workspace.rootPath = workspaces.workspaceRoot(workspace.id);
+        workspace.status = QStringLiteral("ready");
+        AgentRepairTransactionStore transactions;
+        AgentRepairTransactionRecord record;
+        record.id = AgentRepairTransactionStore::newId();
+        record.instanceId = workspace.sourceInstanceId;
+        record.workspaceId = workspace.id;
+        record.state = QStringLiteral("prepared");
+        record.sessionId = crashSession;
+        AgentRepairState::State state = AgentRepairState::fresh(
+            crashSession, workspace.sourceInstanceId, QStringLiteral("crash-rescue"));
+        state.transactionId = record.id;
+        QString transactionProblem;
+        check(workspaces.create(workspace, &transactionProblem) &&
+                  transactions.create(record, &transactionProblem) &&
+                  states.save(crashSession, state, &transactionProblem),
+              "#10 默认会话：给最近那条挂一个没收尾的修复事务", transactionProblem);
+        {
+            MainWindow probe;
+            probe.show();
+            QCoreApplication::processEvents();
+            AgentController *fresh = probe.agentController();
+            check(fresh != nullptr && fresh->currentSessionId() == crashSession,
+                  "#10 默认会话：有活动事务时打开它",
+                  fresh != nullptr ? fresh->currentSessionId() : QString());
+        }
+
+        // 收尾：事务收掉、会话删掉，别影响后面的用例。
+        transactions.updateState(record.id, QStringLiteral("rolled_back"), QString(), nullptr);
+        workspaces.remove(workspace.id, true, nullptr);
+        const QStringList created{crashSession};
+        for (const QString &id : created) {
+            QString deleteProblem;
+            if (sessions.requestDeletion(id, &deleteProblem)) {
+                sessions.completeDeletion(id, &deleteProblem, nullptr);
+            }
+            states.remove(id, nullptr);
         }
     }
 

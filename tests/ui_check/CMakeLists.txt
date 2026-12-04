@@ -284,6 +284,12 @@ function(add_ui_module target source)
 endfunction()
 add_ui_module(ui_check_install_layout modules/UiInstallLayoutCheck.cpp UiInstallLayoutCheck)
 add_ui_module(ui_check_agent modules/UiAgentCheck.cpp UiAgentCheck)
+# #12 那条模型输入框守护用 QTest::keyClicks 逐字敲；只有这一个模块链 QtTest。
+find_package(Qt6 REQUIRED COMPONENTS Test)
+target_link_libraries(ui_check_agent_case PRIVATE Qt6::Test)
+if(TARGET ui_check_agent)
+ target_link_libraries(ui_check_agent PRIVATE Qt6::Test)
+endif()
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
 # 兼容性报告弹窗专项（#253）：组头整行单次翻转、快速点击、过滤刷新与销毁回归，独立非 visual 入口。
 add_ui_module(ui_check_upgrade_report modules/UiUpgradeReportChecks.cpp UiUpgradeReportChecks)

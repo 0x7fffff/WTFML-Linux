@@ -12,6 +12,7 @@
 #include "AgentControllerInternals.hpp"
 
 #include "agent/AgentSessionLog.hpp"
+#include "agent/AgentToolDetailText.hpp"
 
 #include "AgentViewTypes.hpp"
 #include "InlineMessage.hpp"
@@ -60,6 +61,21 @@ QList<AgentView::SessionMeta> viewMetas(const QList<AgentSessionMeta> &metas) {
 
 }  // namespace
 
+/// 这条会话上一次处置还没收尾（#10）：状态文件里记着事务 id，事务记录还在办，工作区登记着。
+/// 事务不在这里存副本：id 对不上、记录不在、已经结束，一律当没有。
+bool hasUnfinishedTransaction(AgentRepairState::Store &states,
+                             const AgentRepairTransactionStore &transactions,
+                             const QString &sessionId) {
+    AgentRepairState::State state;
+    if (!states.load(sessionId, &state, nullptr)) return false;
+    if (!AgentRepairTransactionStore::validId(state.transactionId)) return false;
+    AgentRepairTransactionRecord record;
+    if (!transactions.load(state.transactionId, &record) || !record.active()) return false;
+    if (record.workspaceId.isEmpty()) return false;
+    if (!record.sessionId.isEmpty() && record.sessionId != sessionId) return false;
+    return true;
+}
+
 void AgentController::loadInitialSession() {
     QStringList problems;
     m_store.finalizePendingDeletions(&problems);
@@ -78,7 +94,18 @@ void AgentController::loadInitialSession() {
         return;
     }
     if (m_page != nullptr) m_page->setSessions(viewMetas(metas));
-    selectSession(metas.constFirst().id);
+    // 启动后落在空白新对话（#10）：会话文件留到玩家真发第一句话时才建（`ensureBlankSession()`），
+    // 旧会话都在左侧列表里。只有最近那条还有没收尾的修复事务时才打开它 —— 玩家得找得到正在修的东西。
+    const QString latest = metas.constFirst().id;
+    if (hasUnfinishedTransaction(m_repairState, m_transactions, latest)) {
+        selectSession(latest);
+        return;
+    }
+    m_session = {};
+    m_savePending = false;
+    m_saveTimer->stop();
+    // `setCurrentSession(QString())` 自己清消息区，标题写回「新对话」。
+    if (m_page != nullptr) m_page->setCurrentSession(QString());
 }
 
 /// 从一条没动过的空「新对话」切走时把它丢掉：「+」复用空会话只管「别再建」，这里管「别攒下」
@@ -468,7 +495,8 @@ QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
         card.summary = body.value(QStringLiteral("summary")).toString();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();
-        card.detail = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented));
+        card.detail = AgentToolDetailText::format(message.toolName, data);
+        card.rawDetail = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented));
         const bool ok = body.value(QStringLiteral("ok")).toBool(false);
         card.status = ok ? AgentView::ToolCardStatus::Done : AgentView::ToolCardStatus::Error;
         cards.append(card);

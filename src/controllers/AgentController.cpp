@@ -29,6 +29,7 @@
 #include "agent/AgentPlayHost.hpp"
 #include "agent/AgentPlayToolEngine.hpp"
 #include "agent/AgentRepairToolEngine.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "agent/McpTypes.hpp"
 
 #include "AgentMcpPage.hpp"
@@ -268,7 +269,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         card.id = call.id;
         card.title = toolCardTitle(call.name);
         card.summary = QCoreApplication::translate("AgentController", "参数已接收");
-        card.detail = QString::fromUtf8(
+        card.detail = AgentToolDetailText::format(call.name, call.arguments);
+        card.rawDetail = QString::fromUtf8(
             QJsonDocument(call.arguments).toJson(QJsonDocument::Indented));
         card.status = AgentView::ToolCardStatus::Running;
         upsertPageToolCard(card);
@@ -276,20 +278,12 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
                 if (m_page == nullptr) return;
-                if (result.data.value(QStringLiteral("autoReadNotice")).toBool(false)) {
-                    const QString host = QUrl(m_profile.baseUrl).host();
-                    if (m_autoNoticeShownFor != host) {
-                        m_autoNoticeShownFor = host;
-                        m_page->showNotice(
-                            QCoreApplication::translate("AgentController", "自动读取的以下日志或元数据可能发送给当前模型服务：%1")
-                                .arg(host));
-                    }
-                }
                 AgentView::ToolCard card;
                 card.id = call.id;
                 card.title = toolCardTitle(call.name);
                 card.summary = result.summary;
-                card.detail = QString::fromUtf8(
+                card.detail = AgentToolDetailText::format(call.name, result.data);
+                card.rawDetail = QString::fromUtf8(
                     QJsonDocument(result.data).toJson(QJsonDocument::Indented));
                 card.status = result.status == AgentToolResult::Status::Ok
                                   ? AgentView::ToolCardStatus::Done

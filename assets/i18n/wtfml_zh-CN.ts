@@ -711,10 +711,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>自动读取的以下日志或元数据可能发送给当前模型服务：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5142,6 +5138,101 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>失败</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentToolDetailText</name>
+        <message>
+            <source>%1 次下载</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>数量</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>路径</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件名</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>内容</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>说明</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>结果</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>是</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>否</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 项</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（只列出了一部分）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>任务已排队</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始启动</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

@@ -46,6 +46,7 @@ void runAgentToolTests();
 void runAgentOpenAiClientTests();
 void runAgentDiagnosticProjectionTests();
 void runAgentLauncherToolsTests();
+void runAgentToolDetailTextTests();
 void runAgentWorkflowTests();
 void runAgentMcpProtocolTests();
 void runAgentMcpTrustTests();
@@ -247,6 +248,7 @@ int main(int argc, char **argv) {
     runAgentOpenAiClientTests();
     runAgentDiagnosticProjectionTests();
     runAgentLauncherToolsTests();
+    runAgentToolDetailTextTests();
     runAgentWorkflowTests();
     runAgentMcpProtocolTests();
     runAgentMcpTrustTests();

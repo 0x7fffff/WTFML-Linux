@@ -40,6 +40,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QThread>
+#include <QTest>
 #include <QToolButton>
 
 namespace {
@@ -1054,6 +1055,40 @@ int UiAgentCheck() {
             settingsPage.setModelsError(QStringLiteral("接口返回 500。"));
             check(modelCombo->count() >= 2 && note->text().endsWith(QStringLiteral("已显示内置清单。")),
                   "#456 有内置清单的厂商失败后回落内置清单", note->text());
+        }
+        settingsPage.close();
+    }
+    // #12：模型名在手动填写框里逐字打进去，一个字都不能丢。启动器这一侧本来就没有会改写输入的
+    // 路径；这条守住它，真机重测时再用真键盘敲一次。
+    {
+        AgentSettingsPage settingsPage;
+        settingsPage.show();
+        QApplication::processEvents();
+        auto *provider = settingsPage.findChild<QComboBox *>(QStringLiteral("agentProviderCombo"));
+        auto *manual = settingsPage.findChild<QPushButton *>(QStringLiteral("agentManualModelButton"));
+        auto *modelEdit = settingsPage.findChild<QLineEdit *>(QStringLiteral("agentModelEdit"));
+        check(provider != nullptr && manual != nullptr && modelEdit != nullptr,
+              "#12 设置页里有厂商下拉、手填入口与模型框");
+        if (provider != nullptr) {
+            const int custom = provider->findData(QStringLiteral("custom"));
+            check(custom >= 0, "#12 厂商下拉里有「自定义」");
+            if (custom >= 0) provider->setCurrentIndex(custom);
+        }
+        QApplication::processEvents();
+        if (manual != nullptr && !manual->isHidden()) manual->click();
+        QApplication::processEvents();
+        const QString typed = QStringLiteral("commandcode/deepseek/deepseek-v4.1-flash");
+        if (modelEdit != nullptr) {
+            modelEdit->setFocus();
+            modelEdit->clear();
+            QTest::keyClicks(modelEdit, typed);
+            QApplication::processEvents();
+            check(modelEdit->text() == typed, "#12 模型名逐字打进去，一字不差", modelEdit->text());
+            // 打字中间拉了一次模型列表：手填的文字不能因此被改写。
+            settingsPage.setAvailableModels({QStringLiteral("gpt-test")});
+            QApplication::processEvents();
+            check(modelEdit->text() == typed, "#12 中途刷新可选模型后仍然一字不差",
+                  modelEdit->text());
         }
         settingsPage.close();
     }

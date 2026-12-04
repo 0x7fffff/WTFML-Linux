@@ -161,6 +161,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentWinPath.hpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentEgressPolicy.hpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.cpp
+    ${REPO_ROOT}/src/agent/AgentToolDetailText.hpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.cpp
     ${REPO_ROOT}/src/agent/AgentExecutionControllerState.cpp
     ${REPO_ROOT}/src/agent/AgentExecutionController.hpp

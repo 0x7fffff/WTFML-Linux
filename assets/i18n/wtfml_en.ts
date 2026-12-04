@@ -723,10 +723,6 @@ Select "Sign out" to try again.</translation>
             <translation>Arguments received</translation>
         </message>
         <message>
-            <source>自动读取的以下日志或元数据可能发送给当前模型服务：%1</source>
-            <translation>Auto-read logs or metadata may be sent to the current model service: %1</translation>
-        </message>
-        <message>
             <source>Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。</source>
             <translation>Auto-safe is bound to transaction %1: changes and test launches inside the isolated copy no longer need step-by-step confirmation.</translation>
         </message>
@@ -5176,6 +5172,101 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>失败</source>
             <translation>Failed</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentToolDetailText</name>
+        <message>
+            <source>%1 次下载</source>
+            <translation>%1 downloads</translation>
+        </message>
+        <message>
+            <source>共 %1 个版本</source>
+            <translation>%1 versions</translation>
+        </message>
+        <message>
+            <source>共 %1 个</source>
+            <translation>%1 total</translation>
+        </message>
+        <message>
+            <source>数量</source>
+            <translation>Count</translation>
+        </message>
+        <message>
+            <source>实例</source>
+            <translation>Instance</translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation>Version</translation>
+        </message>
+        <message>
+            <source>路径</source>
+            <translation>Path</translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation>Status</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation>Mods</translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation>Enabled</translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation>Disabled</translation>
+        </message>
+        <message>
+            <source>文件名</source>
+            <translation>Filename</translation>
+        </message>
+        <message>
+            <source>内容</source>
+            <translation>Content</translation>
+        </message>
+        <message>
+            <source>说明</source>
+            <translation>Summary</translation>
+        </message>
+        <message>
+            <source>结果</source>
+            <translation>Results</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation>Source</translation>
+        </message>
+        <message>
+            <source>是</source>
+            <translation>Yes</translation>
+        </message>
+        <message>
+            <source>否</source>
+            <translation>No</translation>
+        </message>
+        <message>
+            <source>%1 项</source>
+            <translation>%1 items</translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>（只列出了一部分）</source>
+            <translation>(partial list)</translation>
+        </message>
+        <message>
+            <source>任务已排队</source>
+            <translation>Task queued</translation>
+        </message>
+        <message>
+            <source>已开始启动</source>
+            <translation>Launch started</translation>
         </message>
     </context>
     <context>

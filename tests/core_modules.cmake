@@ -266,6 +266,7 @@ add_library(core_cases_agent OBJECT
  core_modules/AgentOpenAiClientTests.cpp
  core_modules/AgentDiagnosticProjectionTests.cpp
  core_modules/AgentLauncherToolsTests.cpp
+ core_modules/AgentToolDetailTextTests.cpp
  core_modules/AgentWorkflowTests.cpp
  core_modules/AgentMcpProtocolTests.cpp
  core_modules/AgentMcpTrustTests.cpp
