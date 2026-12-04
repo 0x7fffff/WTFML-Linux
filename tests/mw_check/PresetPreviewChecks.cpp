@@ -64,6 +64,11 @@ int runPresetPreviewChecks() {
         Presets::ManifestSnapshot result;
         result.ok = true; result.manifest.id = id; result.manifest.name = id;
         result.manifest.category = Presets::PresetCategory::GameSettings;
+        Presets::PresetSection section;
+        section.id = Presets::sectionIdFor(Presets::SectionKind::VanillaOptions);
+        section.kind = Presets::SectionKind::VanillaOptions;
+        section.items.append(QJsonObject{{"key", "fov"}, {"value", "0.5"}});
+        result.manifest.sections.append(section);
         return result;
     };
     callbacks.readPreview = [one, two](const Presets::PreviewRequest &request) {

@@ -4,7 +4,7 @@
 
 ## 构建
 
-需要 **Qt 6.10 + MinGW 13.1**。两台开发机的 Qt 安装根不一样，“两台机器的 Qt 布局”一节有对照表；下面的命令按 `D:/Qt` 那一种写。动态那份（开发用）：
+默认使用 **Qt 6.10 + MinGW 13.1**。下面的命令按 `D:/Qt` 布局构建动态版，MSVC 构建见下文。
 
 ```bash
 cmake -S . -B build -G "MinGW Makefiles" \
@@ -13,6 +13,20 @@ cmake -S . -B build -G "MinGW Makefiles" \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
+
+### 使用 MSVC 构建 Windows x64 版
+
+安装 Visual Studio 生成工具的 C++ 桌面开发组件，以及 Qt 6.10.1 的 `msvc2022_64` 套件。在 x64 Native Tools 命令提示符中运行以下命令，把 Qt 路径换成本机位置。
+
+```bat
+set "WTFML_MSVC_QT=D:\Qt\6.10.1\msvc2022_64"
+cmake --preset msvc-release "-DCMAKE_PREFIX_PATH=%WTFML_MSVC_QT%"
+cmake --build --preset msvc-release --parallel
+```
+
+构建预设会用配置时选定的 Qt 套件，将 DLL 和 Windows 平台插件部署到 `build/release-msvc`。构建完成后可双击该目录的 `WTFMinecraftLauncher.exe`，运行时使用本机的 Microsoft Visual C++ 运行库。
+
+预设需要 PATH 中的 Ninja。应用使用 Qt 提供的 Windows 入口，并将 `res/wtfml.manifest` 随资源编入可执行文件。MinGW 开发、验证与发版继续使用现有预设。
 
 ### 两台机器的 Qt 布局
 

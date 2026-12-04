@@ -21,6 +21,7 @@
 #include "PresetModEditor.hpp"
 #include "PresetModReview.hpp"
 #include "PresetOptionsEditor.hpp"
+#include "PresetOptionCatalog.hpp"
 #include "presets/PresetModInstaller.hpp"
 #include "presets/PresetModTargets.hpp"
 #include "controllers/ActivityCenterController.hpp"
@@ -59,6 +60,17 @@
 #include <algorithm>
 
 namespace {
+
+const QSet<QString> &vanillaBindingKeys() {
+    static const QSet<QString> keys = [] {
+        // 旧版本用 swapHands，新版本用 swapOffhand。
+        QSet<QString> result{QStringLiteral("key_key.swapHands")};
+        for (const auto &option : PresetOptionCatalog::all())
+            if (option.kind == PresetOptionCatalog::Kind::Key) result.insert(option.key);
+        return result;
+    }();
+    return keys;
+}
 
 // Embedded pages must not inherit QDialog's Escape/Enter dismissal behavior.
 class EmbeddedPresetManagePage final : public PresetManagePage {  // surface-registry-ignore: 嵌在预设控制器里的副本，随 preset-manage 那个表面一起扫
@@ -285,6 +297,7 @@ void PresetController::buildPage() {
     connect(m_page, &PresetManagePage::captureRequested, this, &PresetController::captureInto);
     connect(m_page, &PresetManagePage::planRequested, this, &PresetController::previewPlan);
     connect(m_page, &PresetManagePage::applyTargetChanged, this, [this] { invalidatePreview(); });
+    connect(m_page, &PresetManagePage::applySectionsChanged, this, &PresetController::invalidatePreview);
     connect(m_page, &PresetManagePage::previewCancelRequested, this, [this] {
         invalidatePreview();
         if (m_page) m_page->showApplyStatus(tr("已取消预览，实例未修改。"));
@@ -392,10 +405,9 @@ quint32 PresetController::captureMaskFor(Presets::PresetCategory category) {
     case Presets::PresetCategory::ShaderPacks:
         return Bits::CaptureShaderPacks;
     case Presets::PresetCategory::DataPacks:
-        // 数据包只收世界里的那一坨；模组类仍然没有可提取的段。
         return Bits::CaptureDataPacks;
     case Presets::PresetCategory::Mods:
-        return 0;
+        return Bits::CaptureMods;
     }
     return PresetManagePage::captureMaskAll();
 }
@@ -630,6 +642,7 @@ QList<PresetManagePage::SectionItem> PresetController::sectionItems(
         PresetManagePage::SectionItem item;
         item.title = tr("平台模组清单"); item.kindText = tr("模组");
         item.modeText = tr("按目标版本解析"); item.itemCount = manifest.modReferences.size();
+        item.id = PresetManagePage::modApplySectionId();
         items.append(item);
     }
     for (const Presets::PresetSection &section : manifest.sections) {
@@ -638,6 +651,14 @@ QList<PresetManagePage::SectionItem> PresetController::sectionItems(
         item.kindText = sectionKindText(section);
         item.modeText = modeText(section.mode);
         item.itemCount = static_cast<int>(section.items.size());
+        item.id = section.id;
+        item.applicable = section.mode != Presets::ApplyMode::Skip;
+        if (section.kind == Presets::SectionKind::VanillaKeys) {
+            item.hasModKeyBindings = std::any_of(section.items.cbegin(), section.items.cend(), [](const auto &value) {
+                const auto key = value.toObject().value("key").toString();
+                return key.startsWith(QLatin1String("key_")) && !vanillaBindingKeys().contains(key);
+            });
+        }
         if (item.title.isEmpty()) {
             item.title = item.kindText;
         }
@@ -891,10 +912,15 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
     const auto root = presetsRoot();
     const auto source = instanceRoot(instanceId);
     const auto selection = toSelection(choice);
+    const QString modrinthBase = m_versions ? m_versions->modrinthApiRoot() : QString();
+    const auto curseForge = m_versions ? m_versions->curseForgeResolveSettings() : VersionManager::CurseForgeResolveSettings{};
+    const QString curseForgeKey = m_presetApiKey;
     struct CaptureResult {
         Presets::CaptureReport report;
         QString error;
         QStringList skipped;
+        int modCount = 0;
+        int unresolvedMods = 0;
         bool saved = false;
     };
 
@@ -917,14 +943,23 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
                     return;
                 }
                 refreshList(presetId);
-                auto status = captureSummary(result.report);
+                auto status = result.report.ok ? captureSummary(result.report) : QString();
+                if (result.modCount > 0) {
+                    if (!status.isEmpty()) status += QLatin1Char('\n');
+                    status += tr("已提取模组：%1 项。").arg(result.modCount);
+                }
+                if (result.unresolvedMods > 0) {
+                    if (!status.isEmpty()) status += QLatin1Char('\n');
+                    status += tr("%1 个模组未能确认来源，已保留原有模组记录。").arg(result.unresolvedMods);
+                }
                 if (!result.skipped.isEmpty()) {
                     status += tr("\n此类预设不收录：%1。").arg(result.skipped.join(tr("、")));
                 }
                 page->showStatus(status);
             });
 
-    watcher->setFuture(QtConcurrent::run([root, source, instanceId, id, draft, selection] {
+    watcher->setFuture(QtConcurrent::run([root, source, instanceId, id, draft, selection, captureMods = choice.mods,
+                                         modrinthBase, curseForgeBase = curseForge.apiBaseOverride, curseForgeKey] {
         CaptureResult result;
         const auto destination = draft ? root + QStringLiteral("/drafts") : root;
         bool loaded = false;
@@ -935,7 +970,8 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
             return result;
         }
         const auto selected = filterCapture(manifest.category, selection, &result.skipped);
-        if (selected.isEmpty()) {
+        const bool includeMods = captureMods && (captureMaskFor(manifest.category) & PresetManagePage::CaptureMods);
+        if (selected.isEmpty() && !includeMods) {
             result.error = tr("未选择任何项。");
             return result;
         }
@@ -952,13 +988,47 @@ void PresetController::captureInto(const QString &presetId, const QString &insta
         request.instanceRoot = source;
         request.presetFilesRoot = staging.path();
         request.selection = selected;
-        result.report = Presets::captureFromInstance(request);
-        if (!result.report.ok) {
+        if (!selected.isEmpty()) result.report = Presets::captureFromInstance(request);
+        auto document = Presets::editorDocument(manifest);
+        if (includeMods) {
+            QString problem;
+            const auto captured = resolveCapturedMods(source, modrinthBase, curseForgeKey, curseForgeBase, &problem);
+            QJsonArray refs;
+            QSet<QString> seen;
+            const auto append = [&](const QJsonValue &value) {
+                const auto ref = Presets::modReferenceFromJson(value.toObject());
+                const auto key = ref.key().isEmpty() ? ref.name : ref.key();
+                if (seen.contains(key)) return;
+                seen.insert(key);
+                refs.append(value);
+            };
+            for (const auto &value : captured) {
+                if (Presets::modReferenceFromJson(value.toObject()).key().isEmpty() && !draft)
+                    ++result.unresolvedMods;
+            }
+            if (result.unresolvedMods > 0)
+                for (const auto &value : document.value("modReferences").toArray()) append(value);
+            for (const auto &value : captured) {
+                const auto ref = Presets::modReferenceFromJson(value.toObject());
+                if (draft || !ref.key().isEmpty()) {
+                    ++result.modCount;
+                    append(value);
+                }
+            }
+            if (result.modCount > 0) document["modReferences"] = refs;
+            if (!problem.isEmpty()) result.report.problems.append(problem);
+        }
+        if (!result.report.ok && result.modCount == 0) {
+            if (result.unresolvedMods > 0) {
+                result.error = tr("%1 个模组未能确认来源，已保留原有模组记录。").arg(result.unresolvedMods);
+                return result;
+            }
+            if (result.report.problem.isEmpty())
+                result.report.problem = result.report.problems.value(0, tr("未收到任何内容。"));
             result.error = tr("提取失败：%1").arg(result.report.problem);
             return result;
         }
 
-        auto document = Presets::editorDocument(manifest);
         document["_filesRoot"] = Presets::filesDir(destination, id);
         QList<Presets::PresetSection> sections;
         const auto previous = document.value("sections").toArray();
@@ -1019,6 +1089,9 @@ void PresetController::previewPlan(const QString &presetId, const QString &insta
     request.instanceRoot = instanceRoot(instanceId);
     request.supportsDataPacks = m_versions && m_versions->instanceSupportsDatapacks(instanceId);
     request.gameRunning = m_host.isRunning ? m_host.isRunning(instanceId) : false;
+    request.sectionIds = m_page->selectedApplySections();
+    request.includeMods = request.sectionIds->removeAll(PresetManagePage::modApplySectionId()) > 0;
+    if (!m_page->applyModKeyBindings()) request.keyBindingAllowlist = vanillaBindingKeys();
     const QPointer<PresetManagePage> page = m_page;
     page->setPlanLoading(true);
     m_previewLoader->load(request, [this, page](const Presets::PreviewSnapshot &result) {
@@ -1055,9 +1128,9 @@ void PresetController::showPreview(const Presets::PreviewSnapshot &snapshot) {
     view.needsConfirm = plan.needsConfirm();
     view.replaceConfirmed = false;
     view.canApply = plan.canApply() && plan.writesAnything();
-    if (manifest.category == Presets::PresetCategory::Mods && !manifest.modReferences.isEmpty() &&
-        !snapshot.request.gameRunning && plan.ok) {
-        view.canApply = true;
+    if (!manifest.modReferences.isEmpty()) {
+        if (!snapshot.request.gameRunning && plan.ok && plan.blockedReason.isEmpty())
+            view.canApply = true;
         view.rows.append({tr("平台模组 %1 项；应用时联网检查发行版本、依赖和冲突，必要项无法确认则不安装。")
                           .arg(manifest.modReferences.size()), false});
     }
@@ -1134,7 +1207,10 @@ void PresetController::showExecutionReport(const QString &presetId, const QStrin
     bool loaded = false;
     const auto manifest = Presets::loadManifest(presetsRoot(), presetId, &loaded);
     if (!loaded) { m_page->showApplyStatus(tr("预设不可读，无法核对执行报告。"), true); return; }
-    const bool mods = manifest.category == Presets::PresetCategory::Mods;
+    const auto scope = m_page->selectedApplySections();
+    const bool mods = !manifest.modReferences.isEmpty() &&
+        (manifest.category == Presets::PresetCategory::Mods ||
+         scope == QStringList{PresetManagePage::modApplySectionId()});
     const QString path = mods ? instanceRoot(instanceId) + QStringLiteral("/wtfml.preset-mod-install.json")
         : Presets::presetExecutionReportPath(instanceRoot(instanceId));
     QFile file(path);
@@ -1171,9 +1247,13 @@ void PresetController::applyPlan(const QString &presetId, const QString &instanc
 
 void PresetController::applyPlanImpl(const QString &presetId, const QString &instanceId,
                                  bool replaceConfirmed, bool resume) {
-    if (m_page == nullptr) {
+    if (m_page == nullptr || m_page->currentPresetId() != presetId ||
+        m_page->selectedApplyInstanceId() != instanceId) {
         return;
     }
+    auto scope = m_page->selectedApplySections();
+    if (scope.isEmpty()) return;
+    const bool includeMods = scope.removeAll(PresetManagePage::modApplySectionId()) > 0;
     PresetManagePage::ApplyView view;
 
     if (m_host.isInstanceBusy && m_host.isInstanceBusy(instanceId)) {
@@ -1184,28 +1264,36 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
 
     bool ok = false;
     QString reason;
-    const Presets::PresetManifest manifest =
+    Presets::PresetManifest manifest =
         Presets::loadManifest(presetsRoot(), presetId, &ok, &reason);
     if (!ok) {
         view.problem = tr("无法读取源预设：%1").arg(reason);
         m_page->showApplyResult(view);
         return;
     }
+    Presets::PresetApplyRequest request;
+    request.instanceId = instanceId;
+    request.instanceRoot = instanceRoot(instanceId);
+    request.gameRunning = m_host.isRunning ? m_host.isRunning(instanceId) : false;
+    request.replaceConfirmed = replaceConfirmed;
+    request.resumeUnfinished = resume;
+    request.supportsDataPacks = m_versions && m_versions->instanceSupportsDatapacks(instanceId);
+    if (!m_page->applyModKeyBindings()) request.keyBindingAllowlist = vanillaBindingKeys();
+    Presets::restrictPresetApplication(manifest, scope, includeMods, request.keyBindingAllowlist);
     const auto componentIds=manifest.editorState.value("components").toObject();
+    const auto modPresetId = componentIds.value("mods").toString(presetId);
+    const bool applyMods = !manifest.modReferences.isEmpty();
+    const bool applyLocal = std::any_of(manifest.sections.cbegin(), manifest.sections.cend(),
+                                      [](const auto &section) { return section.mode != Presets::ApplyMode::Skip; });
     // 本地报告只在模组阶段成功后才写。继续时直接按报告恢复本地段。
-    if (!resume && !componentIds.isEmpty() && !manifest.modReferences.isEmpty()) {
-        Presets::PresetApplyRequest request;
-        request.instanceId=instanceId;request.instanceRoot=instanceRoot(instanceId);
-        request.gameRunning=m_host.isRunning&&m_host.isRunning(instanceId);
-        request.replaceConfirmed=replaceConfirmed;request.resumeUnfinished=resume;
-        request.supportsDataPacks=m_versions&&m_versions->instanceSupportsDatapacks(instanceId);
+    if (!resume && applyMods && applyLocal) {
         const auto preview=planOnly(manifest,request);
         if(preview.needsConfirm||!preview.blockedReason.isEmpty()||!preview.problem.isEmpty()) {
             view.needsConfirm=preview.needsConfirm;view.problem=!preview.blockedReason.isEmpty()?preview.blockedReason:preview.problem;
             m_page->showApplyResult(view);return;
         }
         const auto root=presetsRoot();const auto page=m_page;
-        installModsAfterInstall({componentIds.value("mods").toString()},instanceId,[this,root,page,manifest,request](bool success,const QString &message) {
+        installModsAfterInstall({modPresetId},instanceId,[this,root,page,manifest,request](bool success,const QString &message) {
             if (!page) { return; }
             PresetManagePage::ApplyView view;
             view.lines=message.split('\n');
@@ -1217,8 +1305,8 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
         });
         return;
     }
-    if (manifest.category == Presets::PresetCategory::Mods && !manifest.modReferences.isEmpty()) {
-        QStringList selected{presetId};
+    if (applyMods && !applyLocal) {
+        QStringList selected{modPresetId};
         if (resume) {
             const QString path = instanceRoot(instanceId) + QStringLiteral("/wtfml.preset-mod-install.json");
             QFile file(path);
@@ -1241,7 +1329,7 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
                 }
                 selected.append(id);
             }
-            if (selected.isEmpty() || !selected.contains(presetId)) {
+            if (selected.isEmpty() || !selected.contains(modPresetId)) {
                 m_page->showApplyStatus(tr("报告不属于当前所选预设，未继续。"), true); return;
             }
         }
@@ -1256,15 +1344,7 @@ void PresetController::applyPlanImpl(const QString &presetId, const QString &ins
         });
         return;
     }
-
-    Presets::PresetApplyRequest request;
-    request.instanceId = instanceId;
-    request.instanceRoot = instanceRoot(instanceId);
-    request.gameRunning = m_host.isRunning ? m_host.isRunning(instanceId) : false;
-    request.replaceConfirmed = replaceConfirmed;
-    request.resumeUnfinished = resume;
-    request.supportsDataPacks =
-        m_versions != nullptr && m_versions->instanceSupportsDatapacks(instanceId);
+    if (!applyLocal) return;
 
     const Presets::PresetApplyResult result =
         Presets::applyPresetToInstance(presetsRoot(), manifest, request);
@@ -1678,6 +1758,7 @@ Presets::PresetApplyResult PresetController::planOnly(
     planRequest.target = snapshot;
     planRequest.replaceConfirmed = request.replaceConfirmed;
     planRequest.gameRunning = request.gameRunning;
+    planRequest.keyBindingAllowlist = request.keyBindingAllowlist;
 
     const Presets::ApplyPlan plan = Presets::planPresetApplication(planRequest);
     out.ok = plan.ok;

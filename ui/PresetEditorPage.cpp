@@ -12,6 +12,8 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDir>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -20,6 +22,7 @@
 #include <QListWidget>
 #include <QPixmap>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -37,12 +40,26 @@ QPushButton *button(const QString &text, QWidget *parent, QBoxLayout *layout,
     layout->addWidget(b);
     return b;
 }
-void appendPackRow(QTableWidget *table, const QJsonObject &item, const QString &label,
-                   const QIcon &icon = {}) {
+QString packLabel(const QJsonObject &item) {
+    const QString stored = QFileInfo(item.value("path").toString()).fileName();
+    QString name = item.value("displayName").toString(stored);
+    if (!item.contains("displayName")) {
+        static const QRegularExpression storagePrefix(QStringLiteral("^(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})-"));
+        name.remove(storagePrefix);
+    }
+    static const QRegularExpression styles(QStringLiteral("\\x{00a7}[0-9A-FK-ORX]"), QRegularExpression::CaseInsensitiveOption);
+    name.remove(styles);
+    return name.trimmed().isEmpty() ? stored : name.trimmed();
+}
+
+void appendPackRow(QTableWidget *table, const QJsonObject &item, const QIcon &icon = {}) {
     const int row = table->rowCount();
     table->insertRow(row);
-    auto *name = new QTableWidgetItem(icon, label);
+    auto *name = new QTableWidgetItem(icon.isNull() ? VersionIcons::puzzleMark(24, table->palette().color(QPalette::PlaceholderText))
+                                                   : icon, packLabel(item));
+    name->setToolTip(name->text());
     name->setData(Qt::UserRole, item);
+    name->setData(Qt::UserRole + 1, !icon.isNull());
     name->setFlags(name->flags() & ~Qt::ItemIsEditable);
     table->setItem(row, 0, name);
     table->setRowHeight(row, 40);
@@ -50,6 +67,16 @@ void appendPackRow(QTableWidget *table, const QJsonObject &item, const QString &
     enabled->setCheckState(!item.contains("enabled") ? Qt::PartiallyChecked
         : (item.value("enabled").toBool() ? Qt::Checked : Qt::Unchecked));
     table->setItem(row, 1, enabled);
+}
+
+QString packSource(const QJsonObject &item, const QString &root) {
+    const auto source = item.value("_source").toString();
+    if (!source.isEmpty()) return source;
+    const auto relative = item.value("path").toString();
+    const auto clean = QDir::cleanPath(relative);
+    if (root.isEmpty() || QDir::isAbsolutePath(relative) || relative.contains(QLatin1Char('\\')) ||
+        clean != relative || clean == QStringLiteral("..") || clean.startsWith("../")) return {};
+    return QDir(root).filePath(relative);
 }
 
 QString partFor(const QJsonObject &section) {
@@ -243,6 +270,45 @@ void PresetEditorPage::setOverviewExtra(QWidget *widget) {
     setDocument(document(false));
 }
 
+void PresetEditorPage::setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider) {
+    m_packIconProvider = std::move(provider);
+    for (auto *table : std::as_const(m_packs)) requestPackIcons(table);
+}
+
+void PresetEditorPage::setOptionLabels(const QHash<QString, QString> &labels) {
+    m_optionLabels = labels;
+    if (m_options) m_options->setOptionLabels(labels);
+    if (m_keys) m_keys->setOptionLabels(labels);
+}
+
+void PresetEditorPage::requestPackIcons(QTableWidget *table) {
+    if (!m_packIconProvider) return;
+    const auto root = m_base.value("_filesRoot").toString();
+    QStringList paths;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const auto *item = table->item(row, 0);
+        if (item->data(Qt::UserRole + 1).toBool()) continue;
+        const auto path = packSource(item->data(Qt::UserRole).toJsonObject(), root);
+        if (!path.isEmpty()) paths.append(path);
+    }
+    if (paths.isEmpty()) return;
+    paths.removeDuplicates();
+    auto *watcher = new QFutureWatcher<QHash<QString, QImage>>(table);
+    connect(watcher, &QFutureWatcherBase::finished, table, [watcher, table, root] {
+        const auto icons = watcher->result();
+        watcher->deleteLater();
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto *item = table->item(row, 0);
+            const auto path = packSource(item->data(Qt::UserRole).toJsonObject(), root);
+            const auto icon = icons.constFind(path);
+            if (icon == icons.cend()) continue;
+            item->setIcon(QPixmap::fromImage(*icon));
+            item->setData(Qt::UserRole + 1, true);
+        }
+    });
+    watcher->setFuture(m_packIconProvider(paths));
+}
+
 void PresetEditorPage::removeCapturePage() {
     if (!m_capturePage) return;
     if (m_pages->currentWidget() == m_capturePage) selectSection(0);
@@ -283,6 +349,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         delete m_pages->widget(0);
     m_enabled.clear();
     m_packs.clear();
+    m_options = nullptr;
+    m_keys = nullptr;
+    m_mods = nullptr;
     m_base = state;
     auto *overview = new QWidget(m_pages);
     auto *layout = new QVBoxLayout(overview);
@@ -335,14 +404,21 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
             m_icon->setText(path);
     });
     updateIconPreview();
-    layout->addWidget(new QLabel(QCoreApplication::translate("PresetEditorPage", "启用部分"), overview));
+    auto *contentTitle = new QLabel(QCoreApplication::translate("PresetManagePage", "预设内容"), overview);
+    QFont titleFont = contentTitle->font();
+    titleFont.setBold(true);
+    contentTitle->setFont(titleFont);
+    layout->addWidget(contentTitle);
     const auto enabled = state.value("enabledParts").toObject();
     const auto sections = state.value("sections").toArray();
     // 勾选框始终可操作；只有「游戏设置」在没有内容时默认不勾（其余分节沿用原来的默认）。
-    const bool hasGameSettings = std::any_of(sections.cbegin(), sections.cend(), [](const auto &value) {
+    QHash<QString, int> itemCounts;
+    for (const auto &value : sections) {
         const auto section = value.toObject();
-        return partFor(section) == "gameSettings" && !section.value("items").toArray().isEmpty();
-    });
+        itemCounts[partFor(section)] += section.value("items").toArray().size();
+    }
+    itemCounts["mods"] = state.value("modReferences").toArray().size();
+    const bool hasGameSettings = itemCounts.value("gameSettings") > 0;
     const QStringList titles{
         QCoreApplication::translate("PresetEditorPage", "游戏设置"),
         QCoreApplication::translate("PresetEditorPage", "模组"),
@@ -353,6 +429,7 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     for (int i = 0; i < parts.size(); ++i) {
         auto *check = new QCheckBox(titles[i], overview);
         check->setObjectName("presetEditorEnabled_" + parts[i]);
+        check->setAccessibleName(titles[i]);
         const bool legacyShaderDisabled = parts[i] == QStringLiteral("shaderPacks") &&
             !enabled.contains(parts[i]) && enabled.contains(QStringLiteral("resourcePacks")) &&
             !enabled.value(QStringLiteral("resourcePacks")).toBool();
@@ -361,7 +438,13 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
                           (!enabled.contains(parts[i]) || enabled.value(parts[i]).toBool()));
         // 不置灰：空分节也让用户能主动勾选。
         m_enabled[parts[i]] = check;
-        layout->addWidget(check);
+        auto *row = new QHBoxLayout;
+        row->addWidget(check);
+        auto *count = new QLabel(QCoreApplication::translate("PresetEditorPage", "%1 项").arg(itemCounts.value(parts[i])), overview);
+        count->setForegroundRole(QPalette::PlaceholderText);
+        row->addWidget(count);
+        row->addStretch(1);
+        layout->addLayout(row);
     }
     if (m_overviewExtra != nullptr) {
         layout->addWidget(m_overviewExtra);
@@ -397,6 +480,8 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
     m_keys = new PresetOptionsEditor(keys, m_pages, PresetOptionsEditor::Mode::Keys);
     embed(m_keys);
     m_pages->addWidget(m_keys);
+    m_options->setOptionLabels(m_optionLabels);
+    m_keys->setOptionLabels(m_optionLabels);
     QList<PresetModEditor::Entry> refs;
     for (const auto &v : state.value("modReferences").toArray()) {
         auto r = v.toObject();
@@ -435,8 +520,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
         if (part != "resourcePacks") table->hideColumn(1);
         table->horizontalHeaderItem(0)->setToolTip(QCoreApplication::translate("PresetEditorPage", "资源包列表上方优先。"));
         for (const auto &item : fileItems) {
-            appendPackRow(table, item, item.value("path").toString());
+            appendPackRow(table, item);
         }
+        requestPackIcons(table);
         auto *actions = new QHBoxLayout;
         auto add = [&](const QString &label, auto action) {
             auto *b = new QPushButton(label, page);
@@ -452,8 +538,9 @@ void PresetEditorPage::rebuildPages(const QJsonObject &state) {
                 auto value = item.data.toJsonObject();
                 if (value.value("path").toString().isEmpty() || value.value("_source").toString().isEmpty()) continue;
                 value["enabled"] = true;
-                appendPackRow(table, value, item.name, QIcon(QPixmap::fromImage(item.icon)));
+                appendPackRow(table, value, item.icon.isNull() ? QIcon() : QIcon(QPixmap::fromImage(item.icon)));
             }
+            requestPackIcons(table);
         });
         add(QCoreApplication::translate("PresetEditorPage", "移除"), [table] {
             for (int i = table->rowCount() - 1; i >= 0; --i)
@@ -510,8 +597,9 @@ void PresetEditorPage::addPack(const QString &part) {
             item["name"] = QFileInfo(path).fileName();
         }
         item["enabled"] = true;
-        appendPackRow(table, item, QFileInfo(path).fileName());
+        appendPackRow(table, item);
     }
+    requestPackIcons(table);
 }
 QJsonObject PresetEditorPage::document(bool includeUntouchedDefaults) const {
     auto state = m_base;

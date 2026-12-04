@@ -342,6 +342,7 @@ private:
     void pushInstances();
     void captureForEditor(const QString &instanceId, PresetEditorPage *creationEditor,
                           Presets::CaptureSelection selection, bool captureMods);
+    void loadEditorOptionLabels(PresetEditorPage *editor, const QString &instanceId);
     void pushPresetToPage(const QString &id);
     void updatePageBusy();
     void invalidatePreview();
@@ -353,7 +354,11 @@ private:
     static constexpr quint32 kSupportedEditorCapture =
         PresetManagePage::CaptureVanillaOptions | PresetManagePage::CaptureVanillaKeys |
         PresetManagePage::CaptureServers | PresetManagePage::CaptureResourcePacks |
-        PresetManagePage::CaptureShaderPacks | PresetManagePage::CaptureDataPacks;
+        PresetManagePage::CaptureShaderPacks | PresetManagePage::CaptureDataPacks |
+        PresetManagePage::CaptureMods;
+    static QJsonArray resolveCapturedMods(const QString &instanceRoot, const QString &modrinthBase,
+                                         const QString &curseForgeKey, const QString &curseForgeBase,
+                                         QString *problem);
     static Presets::CaptureSelection toSelection(const PresetManagePage::CaptureChoice &choice);
     /// 把页面勾的那几样按类别闸一遍；被闸掉的样名收进 @p skipped（可为空）。
     static Presets::CaptureSelection filterCapture(Presets::PresetCategory category,

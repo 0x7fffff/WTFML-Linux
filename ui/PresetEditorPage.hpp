@@ -4,6 +4,8 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QDialog>
+#include <QFuture>
+#include <QImage>
 #include <functional>
 class QLineEdit;
 class QListWidget;
@@ -47,6 +49,8 @@ class PresetEditorPage final : public QDialog {
     /// 选中项的 data 存放可直接加入预设文档的文件条目。
     void setPackPickerProvider(
         std::function<QList<PresetInstancePicker::Item>(const QString &part)> provider);
+    void setPackIconProvider(std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> provider);
+    void setOptionLabels(const QHash<QString, QString> &labels);
     std::function<void(bool)> saveRequested;
     std::function<bool(const QString &)> confirmReset;
     std::function<void()> backRequested;
@@ -56,6 +60,7 @@ class PresetEditorPage final : public QDialog {
     void rebuildPages(const QJsonObject &document);
     void buildSectionPages(const QJsonObject &document);
     void addPack(const QString &part);
+    void requestPackIcons(QTableWidget *table);
     QJsonObject m_original, m_base;
     QLineEdit *m_name = nullptr;
     QLineEdit *m_icon = nullptr;
@@ -66,6 +71,8 @@ class PresetEditorPage final : public QDialog {
     std::function<QString(const PresetModEditor::Entry &)> m_modIconProvider;
     std::function<void(PresetModEditor *)> m_connectModProjectLookup;
     std::function<QList<PresetInstancePicker::Item>(const QString &)> m_packPickerProvider;
+    std::function<QFuture<QHash<QString, QImage>>(const QStringList &)> m_packIconProvider;
+    QHash<QString, QString> m_optionLabels;
     QListWidget *m_navigation = nullptr;
     QStackedWidget *m_pages = nullptr;
     QLabel *m_problem = nullptr;

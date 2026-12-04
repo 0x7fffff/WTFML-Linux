@@ -346,6 +346,8 @@ private:
         QString loader;
         ModDependencies::Target dependencyTarget;
         QList<ModDependencies::Lookup> missing;
+        /// 前置名字那一发的钥匙（空 = 没在等名字：缓存里都有，或者回信已经到了）。
+        QString titleRequestKey;
         QSet<QString> pendingDependencyKeys;
         QHash<QString, QList<ResourceCatalog::VersionEntry>> answers;
         ResourceCatalog::VersionEntry version;
@@ -374,6 +376,12 @@ private:
                        QString *problem);
     void requestHeadlessVersions(quint64 id);
     void startHeadlessDependencyCheck(quint64 id);
+    /// 缺的前置的版本和名字都回来了：算 plan，失败收尾，成了开始下载。
+    void maybeStartHeadlessDependencyPlan(quint64 id);
+    /// 前置名字那一发回来了（`ResourceStore::projectsFinished`）。按钥匙认自己那一单。
+    bool onHeadlessProjectsFinished(const QString &requestKey,
+                                    const QList<ResourceCatalog::Hit> &hits,
+                                    const QString &problem);
     /// 主文件 + 前置 → 下载清单（文件名校验、去重）。失败写 @p problem（能直接给用户看）。
     bool buildHeadlessFiles(const HeadlessJob &job,
                             const QList<ModDependencies::Resolved> &extras,

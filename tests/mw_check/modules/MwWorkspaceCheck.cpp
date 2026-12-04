@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "controllers/HomeQuickController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/TaskDetailController.hpp"
 #include "manage/ModpackInstallReport.hpp"
 #include "manage/ModpackCompletion.hpp"
@@ -141,25 +142,48 @@ int MwWorkspaceCheck(QApplication &app) {
             check(false, "workspace 的假外网起来了（起不来就不往下跑：会打到真地址上）");
             return 2;
         }
+        fakeNet.versionManifestDelayMs = 450;
         installFakeNetworkSettings(fakeNet);
         MainWindow window;
         window.resize(1100, 700);
         window.show();
-        app.processEvents();
-        pumpUntil([&fakeNet]() {
-            return fakeNet.count(QStringLiteral("/version_manifest_v2.json")) >= 1;
-        }, 5000);
-        check(fakeNet.count(QStringLiteral("/version_manifest_v2.json")) == 1,
-              "workspace 冷启动那一发版本清单打到了夹具上（正好一发）",
-              QStringLiteral("次数=%1 最先几条=%2")
-                  .arg(fakeNet.count(QStringLiteral("/version_manifest_v2.json")))
-                  .arg(fakeNet.paths.mid(0, 4).join(QStringLiteral(", "))));
         auto *tabs = window.findChild<QTabWidget *>(MainWindowUI::tabWidgetName());
         auto *host = window.findChild<OverlayHost *>();
         check(tabs && host, "workspace navigation widgets exist");
         if (!tabs || !host) return 2;
         auto *groups = window.findChild<InstanceGroupStore *>();
         auto *versions = window.findChild<VersionManager *>();
+        auto *tree = window.ui()->getInstanceList();
+        if (versions && tree) {
+            const auto findInstance = [&]() -> QTreeWidgetItem * {
+                for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                    if (MainWindowViewData::instanceIdOf(*it) == version) return *it;
+                return nullptr;
+            };
+            int scans = 0;
+            int resets = 0;
+            const auto scanned = QObject::connect(versions, &VersionManager::installedVersionsScanned, &window,
+                                                  [&] { ++scans; });
+            const auto reset = QObject::connect(tree->model(), &QAbstractItemModel::modelReset, &window,
+                                                [&] { ++resets; });
+            tabs->setCurrentIndex(MainWindowUI::instancesTabIndex());
+            const auto *firstRow = findInstance();
+            check(firstRow && pumpUntil([&] { return scans == 1; }, 5000)
+                      && fakeNet.count(QStringLiteral("/version_manifest_v2.json")) == 1
+                      && resets == 0 && firstRow == findInstance(),
+                  "首次切到管理后，延迟返回的在线清单让后台扫描一次，无变化时保留现有列表条目",
+                  QStringLiteral("扫描 %1 次，列表重置 %2 次").arg(scans).arg(resets));
+            fakeNet.versionManifestDelayMs = 0;
+            const auto renamed = QStringLiteral("Renamed workspace fixture");
+            check(versions->updateVersionMeta(version, {{QStringLiteral("name"), renamed}}),
+                  "后台刷新测试写入实际变化的实例名称");
+            versions->fetchAvailableVersions();
+            check(pumpUntil([&] { return scans == 2; }, 5000) && resets > 0
+                      && findInstance() && findInstance()->text(0) == renamed,
+                  "后台扫描发现实例变化时更新管理列表");
+            QObject::disconnect(scanned);
+            QObject::disconnect(reset);
+        }
         check(groups && versions && versions->instanceId(version) == QStringLiteral("workspace-stable-identity"),
               "favorite regression uses stable identity distinct from directory name");
         if (groups && versions) {

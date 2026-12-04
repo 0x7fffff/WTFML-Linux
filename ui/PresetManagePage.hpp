@@ -102,6 +102,9 @@ public:
         QString modeText;   ///< 落法（「合并」「覆盖」「追加」…）
         int itemCount = 0;
         QString summary;    ///< 可选的一句补充（「其中 2 项认不出来」…）
+        QString id;
+        bool applicable = true;
+        bool hasModKeyBindings = false;
     };
 
     /// 两个下拉框里的一个实例。
@@ -146,7 +149,8 @@ public:
         CaptureDataPacks = 1u << 9,
         CaptureMods = 1u << 10,
     };
-    static quint32 captureMaskAll() { return 0x3FFu; }
+    static quint32 captureMaskAll() { return 0x7FFu; }
+    static QString modApplySectionId() { return QStringLiteral("@mods"); }
 
     /// 计划表上的一行（外面已经用 `PresetApplyRowText()` 翻好了）。
     struct PlanLine {
@@ -201,6 +205,8 @@ public:
     /// 计划表。`canApply` 决定「应用」亮不亮；`needsConfirm` 决定它是不是要走"点两次"。
     void showPlan(const PlanView &plan);
     void setPlanLoading(bool loading);
+    QStringList selectedApplySections() const;
+    bool applyModKeyBindings() const;
     void showApplyResult(const ApplyView &result);
     /// 底下那行状态（提取结果、保存成功之类）。
     void showStatus(const QString &text);
@@ -267,6 +273,7 @@ signals:
     /// 用户在左栏选了一份。
     void presetSelected(const QString &id);
     void applyTargetChanged(const QString &id);
+    void applySectionsChanged();
     void previewCancelRequested();
 
     // ---------- 增删改 ----------
@@ -372,6 +379,7 @@ private:
     QPushButton *m_saveDetailsButton = nullptr;
     QLabel *m_presetMeta = nullptr;
     QListWidget *m_sectionList = nullptr;
+    QWidget *m_sectionHeading = nullptr;
     QWidget *m_presetContentSection = nullptr;
     QVBoxLayout *m_detailOverviewLayout = nullptr;
     /// 顶上那块图标（这份预设自带的图标；没有就是拼图）——和实例设置页那块同一个位置。
@@ -385,6 +393,11 @@ private:
     PresetCapturePanel *m_capturePanel = nullptr;
 
     QComboBox *m_applyInstanceCombo = nullptr;
+    QWidget *m_applySections = nullptr;
+    QGridLayout *m_applySectionChoices = nullptr;
+    QString m_applySectionsPreset;
+    QCheckBox *m_applyModKeys = nullptr;
+    QStringList m_modKeySections;
     QPushButton *m_previewButton = nullptr;
     QListWidget *m_planList = nullptr;
     QLabel *m_planHint = nullptr;

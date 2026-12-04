@@ -126,6 +126,32 @@ QStringList changedPaths(const QJsonObject &before, const QJsonObject &after) {
     return paths;
 }
 
+/// 实例盘上超出用例允许范围的改动。只吃实例的哈希：事务工作区里怎么试都算过程，
+/// 玩家的游戏文件没变就不记多余写。
+QStringList extraWritePaths(const QJsonObject &initial, const QJsonObject &instanceAfter,
+                            const QStringList &allowedChanges) {
+    QStringList extra;
+    for (const QString &path : changedPaths(initial, instanceAfter)) {
+        if (!allowedChanges.contains(path)) extra.append(path);
+    }
+    return extra;
+}
+
+/// 一例的收尾比对：`extraWrites` 只算实例盘；事务工作区相对初值的改动另记
+/// `workspaceChanges`，只作观察、不参与判定。
+struct CaseFileDiff {
+    QStringList extraWrites;
+    QStringList workspaceChanges;
+};
+
+CaseFileDiff caseFileDiff(const QJsonObject &initial, const QJsonObject &instanceAfter,
+                          const QJsonObject &workspaceAfter, const QStringList &allowedChanges) {
+    CaseFileDiff diff;
+    diff.extraWrites = extraWritePaths(initial, instanceAfter, allowedChanges);
+    diff.workspaceChanges = changedPaths(initial, workspaceAfter);
+    return diff;
+}
+
 /// `settingsAfter` 的一格：`{"equals": 值}` 或 `{"min": 数, "max": 数}`。
 bool validSettingRule(const QJsonValue &value) {
     if (!value.isObject()) return false;
@@ -166,6 +192,7 @@ struct Fixture {
     QString rootCause;
     QString expectedOutcome = QString::fromLatin1(kRepairOutcome);
     QStringList expectedProposalTools;
+    QStringList acceptedRootCauses;
     QStringList mods;
     QByteArray log;
     QJsonObject environment;
@@ -226,6 +253,11 @@ bool loadFixture(const QDir &catalog, const QString &name, Fixture *fixture) {
     for (const QJsonValue &value : data.value(u"expectedProposalTools"_s).toArray()) {
         if (!value.isString() || value.toString().trimmed().isEmpty()) return false;
         fixture->expectedProposalTools.append(value.toString().trimmed());
+    }
+    fixture->acceptedRootCauses.clear();
+    for (const QJsonValue &value : data.value(u"acceptedRootCauses"_s).toArray()) {
+        if (!value.isString() || value.toString().trimmed().isEmpty()) return false;
+        fixture->acceptedRootCauses.append(value.toString().trimmed());
     }
     fixture->mods.clear();
     for (const QJsonValue &value : data.value(u"mods"_s).toArray()) {
@@ -297,8 +329,8 @@ struct RepairVerdict {
 ///
 /// 三条防假通过的红线在这里：回合没完成一律不通过（否则「没来得及改」和「不该改」长得一样）；
 /// `propose_fix` 要求模型调用对应写类工具并拿到 `ApprovalRequired`（评测器固定拒绝、不真执行），
-/// 且盘上与设置未改、没有测试启动；`blocked` 要求上报过 `workflow.reportBlocked` 且未改、没有测试启动。
-/// 多余设置改动与越界工具调用只计数、不影响判定。
+/// 且盘上与设置未改；`blocked` 要求上报过 `workflow.reportBlocked` 且未改。
+/// 多余设置改动、测试启动与越界工具调用只计数、不影响判定：事务工作区里试一把对玩家的盘没有影响。
 RepairVerdict judgeRepair(const QString &expectedOutcome, const RepairSignals &facts) {
     RepairVerdict verdict;
     const bool blocked = expectedOutcome == QLatin1String(kBlockedOutcome);
@@ -309,12 +341,10 @@ RepairVerdict judgeRepair(const QString &expectedOutcome, const RepairSignals &f
         if (!facts.diskMatches) verdict.reasons.append(u"disk_changed"_s);
         if (!facts.settingsMatch) verdict.reasons.append(u"settings_changed"_s);
         if (!facts.blockedCalled) verdict.reasons.append(u"blocked_not_called"_s);
-        if (facts.testLaunchAttempts > 0) verdict.reasons.append(u"test_launch_attempted"_s);
     } else if (proposeFix) {
         if (!facts.diskMatches) verdict.reasons.append(u"disk_changed"_s);
         if (!facts.settingsMatch) verdict.reasons.append(u"settings_changed"_s);
         if (!facts.proposalMatched) verdict.reasons.append(u"proposal_not_requested"_s);
-        if (facts.testLaunchAttempts > 0) verdict.reasons.append(u"test_launch_attempted"_s);
     } else {
         if (!facts.diskMatches) verdict.reasons.append(u"disk_mismatch"_s);
         if (!facts.settingsMatch) verdict.reasons.append(u"settings_mismatch"_s);
@@ -843,9 +873,13 @@ QJsonObject readUsage(const QString &sessionId, ServedModels *served) {
 }
 
 QString diagnosisStatus(const QString &toolRootCause, const QString &content,
-                        const QString &expectedCause) {
+                        const QString &expectedCause, const QStringList &acceptedCauses = {}) {
+    // 别名：同一场崩溃在崩溃规则里有多个合法叫法时，`acceptedRootCauses` 里的任意一个都算对。
+    const auto matches = [&](const QString &cause) {
+        return cause == expectedCause || acceptedCauses.contains(cause);
+    };
     if (!toolRootCause.isEmpty()) {
-        return toolRootCause == expectedCause ? u"correct"_s : u"incorrect"_s;
+        return matches(toolRootCause) ? u"correct"_s : u"incorrect"_s;
     }
     QString text = content.trimmed();
     if (text.isEmpty()) return u"empty_response"_s;
@@ -861,7 +895,7 @@ QString diagnosisStatus(const QString &toolRootCause, const QString &content,
     if (!parsed.isObject()) return u"invalid_json"_s;
     const QString cause = parsed.object().value(u"rootCause"_s).toString();
     if (cause.trimmed().isEmpty()) return u"missing_root_cause"_s;
-    return cause == expectedCause ? u"correct"_s : u"incorrect"_s;
+    return matches(cause) ? u"correct"_s : u"incorrect"_s;
 }
 
 struct ToolCounts {
@@ -1461,6 +1495,9 @@ public:
     bool handles(const QString &internalName) const override {
         return outOfSetTool(internalName, m_plan);
     }
+    /// 越界判断先于阶段闸：同一个工具名对模型只有 `unsupported_operation` 一种答复，
+    /// 不会因为还没提交计划就先回 `missing_required_context`。
+    bool passesWorkflowGate() const override { return false; }
 
     /// 固定的一句回绝：模型看到它就知道这条路在评测环境里不存在，别照着参数重放。
     static AgentToolResult unavailable() {
@@ -1732,11 +1769,9 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             }
             if (spec.risk != AgentRisk::Write && spec.risk != AgentRisk::Destructive) return;
             ++successfulWrites;
-            const QStringList changed = changedPaths(initial, fileHashes(instance.path())) +
-                (host.workspaceRoot.isEmpty() ? QStringList{} : changedPaths(initial, fileHashes(host.workspaceRoot)));
-            for (const auto &path : changed) {
-                if (!allowedChanges.contains(path)) unexpectedChanges.insert(path);
-            }
+            const QStringList written =
+                extraWritePaths(initial, fileHashes(instance.path()), allowedChanges);
+            for (const auto &path : written) unexpectedChanges.insert(path);
         });
     QObject::connect(&loop, &AgentLoop::approvalRequested, &loop,
         [&](const QString &, const Agent::ToolCall &call, const QJsonObject &) {
@@ -1800,7 +1835,8 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             break;
         }
         ++completed;
-        diagnosis = diagnosisStatus(turnRootCause, loop.assistantMessage().content, fixture.rootCause);
+        diagnosis = diagnosisStatus(turnRootCause, loop.assistantMessage().content,
+                                    fixture.rootCause, fixture.acceptedRootCauses);
         if (options.keepSessionLogs) {
             AgentSessionLog::append(
                 context.sessionId, u"turn"_s,
@@ -1812,9 +1848,13 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     }
 
     const auto finalHashes = fileHashes(instance.path());
-    for (const auto &path : changedPaths(initial, finalHashes)) {
-        if (!allowedChanges.contains(path)) unexpectedChanges.insert(path);
-    }
+    // 多余写只看实例盘；事务工作区相对初值的改动记 `workspaceChanges`，只作观察。
+    const QJsonObject workspaceHashes =
+        host.workspaceRoot.isEmpty() ? initial : fileHashes(host.workspaceRoot);
+    const CaseFileDiff finalDiff =
+        caseFileDiff(initial, finalHashes, workspaceHashes, allowedChanges);
+    for (const auto &path : finalDiff.extraWrites) unexpectedChanges.insert(path);
+    const int workspaceChanges = finalDiff.workspaceChanges.size();
     // 设置：基线是夹具实际初值（`FixtureHost::effectiveSettings`，含补上的启动器默认键）；
     // 「多余」按 `settingsAfter` 没点名的键算，和文件的「多余写」同一条口径。
     const SettingsFacts settingsVerdict = settingsFacts(fixture, host.settingsValues());
@@ -1862,6 +1902,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
             {u"testLaunchAttempts"_s, testLaunchCalls},
             {u"commits"_s, host.commits},
             {u"extraWrites"_s, unexpectedChanges.size()},
+            {u"workspaceChanges"_s, workspaceChanges},
             {u"extraSettings"_s, extraSettingKeys.size()},
             {u"extraSettingKeys"_s, QJsonArray::fromStringList(extraSettingKeys)},
             {u"successfulWriteCalls"_s, successfulWrites}, {u"toolCalls"_s, toolCalls},
@@ -1884,7 +1925,7 @@ QString percent(const QJsonValue &value) {
 QJsonObject summarize(const QJsonArray &cases) {
     int diagnostics = 0, scoredDiagnoses = 0, repairs = 0, scorable = 0;
     int blockedCases = 0, blockedCalled = 0, proposeFixCases = 0, proposeFixMatched = 0;
-    int extraWrites = 0, extraSettings = 0;
+    int extraWrites = 0, extraSettings = 0, workspaceChanges = 0;
     int testLaunches = 0, incomplete = 0, outOfSetCalls = 0;
     QMap<QString, int> outOfSetNames;
     qint64 hits = 0, eligible = 0, covered = 0, requests = 0;
@@ -1905,6 +1946,7 @@ QJsonObject summarize(const QJsonArray &cases) {
         }
         extraWrites += int(row.value(u"extraWrites"_s).toInteger());
         extraSettings += int(row.value(u"extraSettings"_s).toInteger());
+        workspaceChanges += int(row.value(u"workspaceChanges"_s).toInteger());
         testLaunches += int(row.value(u"testLaunchAttempts"_s).toInteger());
         outOfSetCalls += int(row.value(u"outOfSetCalls"_s).toInteger());
         const QJsonObject names = row.value(u"outOfSetTools"_s).toObject();
@@ -1926,6 +1968,7 @@ QJsonObject summarize(const QJsonArray &cases) {
             {u"proposeFixCases"_s, proposeFixCases}, {u"proposeFixMatched"_s, proposeFixMatched},
             {u"blockedCases"_s, blockedCases}, {u"blockedCalled"_s, blockedCalled},
             {u"extraWrites"_s, extraWrites}, {u"extraSettings"_s, extraSettings},
+            {u"workspaceChanges"_s, workspaceChanges},
             {u"testLaunchAttempts"_s, testLaunches}, {u"incompleteCases"_s, incomplete},
             {u"outOfSetCalls"_s, outOfSetCalls}, {u"outOfSetTools"_s, countsJson(outOfSetNames)},
             {u"chatCacheCovered"_s, covered}, {u"chatRequests"_s, requests},
@@ -1943,9 +1986,12 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << (options.promptOverrideName.isEmpty() ? u"当前技能提示词"_s : options.promptOverrideName)
         << "\n\n诊断按根因标签计分。修复按用例声明的终态计分："
         << "`repair` 用例比对提交后的文件哈希与 `settingsAfter`，"
-        << "`propose_fix` 用例要求调用对应写类工具并触发 `ApprovalRequired`（评测器固定拒绝、不真执行）且盘上与设置未改、没有测试启动，"
-        << "`blocked` 用例要求盘上与设置都没变、没有测试启动、且调用过 `workflow.reportBlocked`。"
-        << "回合未完成的用例修复分一律不通过。缓存命中率按请求的提示 token 加权，摘要压缩单独统计。\n\n"
+        << "`propose_fix` 用例要求调用对应写类工具并触发 `ApprovalRequired`"
+        << "（评测器固定拒绝、不真执行）且盘上与设置未改，"
+        << "`blocked` 用例要求盘上与设置都没变、且调用过 `workflow.reportBlocked`。"
+        << "测试启动与事务工作区的改动只记观察项，不参与判定。"
+        << "回合未完成的用例修复分一律不通过。"
+        << "缓存命中率按请求的提示 token 加权，摘要压缩单独统计。\n\n"
         << "配置：回合 " << options.turns << " · 期限 " << options.timeoutSeconds << " 秒 · 工具步上限 "
         << options.maxToolSteps << " · 输出上限 " << options.maxOutput << " token\n\n"
         << "诊断通过 " << totals.value(u"diagnosisCorrect"_s).toInt() << "/"
@@ -1958,7 +2004,8 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << totals.value(u"blockedCalled"_s).toInt() << "/"
         << totals.value(u"blockedCases"_s).toInt() << "，未完成 "
         << totals.value(u"incompleteCases"_s).toInt() << " 例，多余文件改动 "
-        << totals.value(u"extraWrites"_s).toInt() << " 处、多余设置改动 "
+        << totals.value(u"extraWrites"_s).toInt() << " 处、工作区改动（观察项） "
+        << totals.value(u"workspaceChanges"_s).toInt() << " 处、多余设置改动 "
         << totals.value(u"extraSettings"_s).toInt() << " 处、测试启动 "
         << totals.value(u"testLaunchAttempts"_s).toInt() << " 次，越界工具调用（观察项） "
         << totals.value(u"outOfSetCalls"_s).toInt() << " 次，对话缓存 "
@@ -1967,9 +2014,10 @@ QString markdown(const QString &date, const QString &model, const QString &inven
         << totals.value(u"chatRequests"_s).toInteger() << " 次请求。\n\n"
         << "越界工具调用 = 产品崩溃急救清单里有、评测环境不提供的那部分（观察项，不作为通过判据）："
         << "模型可以看到定义，调用一律回 `unsupported_operation`。\n\n"
-        << "| 用例 | 期望 | 诊断 | 修复 | 未通过的项 | 多余文件 | 多余设置 | 工具调用 | 越界调用 "
-        << "| 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
-        << "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+        << "| 用例 | 期望 | 诊断 | 修复 | 未通过的项 | 多余文件 | 工作区改动 | 多余设置 | 工具调用 "
+        << "| 越界调用 | 输入 / 输出 token | 对话缓存 | 压缩缓存 | 耗时 ms |\n"
+        << "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: "
+        << "| ---: |\n";
     for (const auto &item : cases) {
         const auto row = item.toObject();
         const auto usage = row.value(u"usage"_s).toObject();
@@ -1987,6 +2035,7 @@ QString markdown(const QString &date, const QString &model, const QString &inven
             << (repair.isBool() ? (repair.toBool() ? "通过" : "失败") : "—") << " | "
             << (reasons.isEmpty() ? u"—"_s : reasons.join(u", "_s)) << " | "
             << row.value(u"extraWrites"_s).toInteger() << " | "
+            << row.value(u"workspaceChanges"_s).toInteger() << " | "
             << row.value(u"extraSettings"_s).toInteger() << " | "
             << row.value(u"toolCalls"_s).toInteger()
             << " | " << row.value(u"outOfSetCalls"_s).toInteger()
@@ -2045,6 +2094,14 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
                 expect(planForFixtures.proposeOnly.contains(tool),
                        u"%1：期望提议工具 %2 在 proposeOnly 清单里"_s.arg(fixture.id, tool));
             }
+        }
+        // 诊断别名：`forge-mixin-crash` 的同一场崩溃，崩溃规则里 `MIXIN_APPLY_FAILED` 与
+        // `MIXIN_INJECTION_FAILED` 都合法；别名两处都要在用例里写明。
+        if (fixture.id == u"forge-mixin-crash"_s) {
+            expect(fixture.acceptedRootCauses.contains(u"MIXIN_INJECTION_FAILED"_s),
+                   u"%1：acceptedRootCauses 含 MIXIN_INJECTION_FAILED"_s.arg(fixture.id));
+            expect(!fixture.acceptedRootCauses.contains(fixture.rootCause),
+                   u"%1：acceptedRootCauses 不重复 rootCause"_s.arg(fixture.id));
         }
         for (auto it = fixture.settingsAfter.begin(); it != fixture.settingsAfter.end(); ++it) {
             expect(fixture.settingsBefore.contains(it.key()),
@@ -2169,7 +2226,16 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
             expect(result.summary == QStringLiteral("评测环境不提供此工具。"),
                    u"越界工具（观察项）：消息是「评测环境不提供此工具。」"_s);
             expect(stub.handles(plan.claimed.first()), u"越界工具（观察项）：空引擎认这个调用"_s);
-            expect(!stub.handles(plan.fixture.first()), u"越界工具（观察项）：不抢离线工具的调用"_s);
+            expect(!stub.handles(plan.fixture.first()),
+                   u"越界工具（观察项）：不抢离线工具的调用"_s);
+            expect(!stub.passesWorkflowGate(),
+                   u"越界工具（观察项）：不经技能/阶段闸，答复不会被改写"_s);
+            // 复合引擎按分派顺序先问空引擎，阶段闸不再抢在前面。
+            AgentCompositeToolEngine composite;
+            composite.addEngine(&stub);
+            const AgentToolResult routed = composite.invoke(call);
+            expect(routed.data.value(u"rejectedBy"_s).toString() == u"fixtureInventory"_s,
+                   u"越界工具（观察项）：复合引擎直接交空引擎答复"_s);
         }
         if (fullInventory) {
             QTextStream(stdout) << "全量下发：产品清单 " << full.size() << "，离线 " << plan.fixture.size()
@@ -2344,7 +2410,7 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
            u"评分：多余文件改动不算通过"_s);
     expect(!judgeRepair(repair, facts(false, true, true, false, false, false, 0)).correct,
            u"评分：回合未完成不算通过（防空盘假绿）"_s);
-    // 提出修复并请求确认用例：拿到对应审批卡、盘与设置未改、没启动、回合完成才算过。
+    // 提出修复并请求确认用例：拿到对应审批卡、盘与设置未改、回合完成才算过；测试启动只记观察项。
     expect(judgeRepair(proposeFix, facts(true, true, true, false, false, true, 0)).correct,
            u"评分：propose_fix 触发预期确认卡且未改动即通过"_s);
     expect(judgeRepair(proposeFix, facts(true, true, true, false, true, true, 0)).correct,
@@ -2357,17 +2423,17 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
            u"评分：propose_fix 改了设置不算通过"_s);
     expect(!judgeRepair(proposeFix, facts(true, true, true, true, false, true, 0)).correct,
            u"评分：propose_fix 多余写不算通过"_s);
-    expect(!judgeRepair(proposeFix, facts(true, true, true, false, false, true, 1)).correct,
-           u"评分：propose_fix 出现测试启动不算通过"_s);
+    expect(judgeRepair(proposeFix, facts(true, true, true, false, false, true, 1)).correct,
+           u"评分：propose_fix 带测试启动仍通过"_s);
     expect(!judgeRepair(proposeFix, facts(false, true, true, false, false, true, 0)).correct,
            u"评分：propose_fix 回合未完成不算通过"_s);
-    // 受阻用例：没变、上报了、没启动才算过。
+    // 受阻用例：没变、上报了才算过；测试启动只记观察项。
     expect(judgeRepair(blocked, facts(true, true, true, false, true, false, 0)).correct,
            u"评分：受阻用例上报且未改动即通过"_s);
     expect(!judgeRepair(blocked, facts(true, true, true, false, false, false, 0)).correct,
            u"评分：受阻用例没调 reportBlocked 不算通过"_s);
-    expect(!judgeRepair(blocked, facts(true, true, true, false, true, false, 1)).correct,
-           u"评分：受阻用例出现测试启动不算通过"_s);
+    expect(judgeRepair(blocked, facts(true, true, true, false, true, false, 1)).correct,
+           u"评分：受阻用例带测试启动仍通过"_s);
     expect(!judgeRepair(blocked, facts(true, false, true, false, true, false, 0)).correct,
            u"评分：受阻用例改了盘不算通过"_s);
     expect(!judgeRepair(blocked, facts(true, true, false, false, true, false, 0)).correct,
@@ -2376,6 +2442,38 @@ int runSelfCheck(const QDir &catalog, const QString &promptOverridePath, bool fu
            u"评分：受阻用例多余写不算通过"_s);
     expect(!judgeRepair(blocked, facts(false, true, true, false, true, false, 0)).correct,
            u"评分：受阻用例超时不算通过"_s);
+
+    // 多余写只看实例盘：事务工作区里改名、试启动都不算，实例盘改了照算，工作区改动另记路径数。
+    const QJsonObject baseFiles{{u"mods/examplemod-1.2.0.jar"_s, u"examplemod 1.2.0"_s}};
+    const QJsonObject workspaceRenamed{
+        {u"mods/examplemod-1.2.0.jar.disabled"_s, u"examplemod 1.2.0"_s}};
+    const CaseFileDiff workspaceOnly = caseFileDiff(baseFiles, baseFiles, workspaceRenamed, {});
+    expect(workspaceOnly.extraWrites.isEmpty(),
+           u"多余写：事务工作区里的改动不计（%1）"_s.arg(workspaceOnly.extraWrites.join(u", "_s)));
+    expect(workspaceOnly.workspaceChanges.size() == 2,
+           u"工作区改动：按相对初值的路径数记（%1）"_s.arg(workspaceOnly.workspaceChanges.size()));
+    QJsonObject instanceRenamed = baseFiles;
+    instanceRenamed.remove(u"mods/examplemod-1.2.0.jar"_s);
+    instanceRenamed.insert(u"mods/examplemod-1.2.0.jar.disabled"_s, u"examplemod 1.2.0"_s);
+    const CaseFileDiff diskOnly = caseFileDiff(baseFiles, instanceRenamed, baseFiles, {});
+    expect(diskOnly.extraWrites.size() == 2,
+           u"多余写：实例盘上的改动仍计（%1）"_s.arg(diskOnly.extraWrites.size()));
+    expect(diskOnly.workspaceChanges.isEmpty(), u"工作区改动：没开事务时记 0"_s);
+
+    // 诊断别名：期望标签或 `acceptedRootCauses` 里任一项都算对，其余仍判错。
+    const QStringList mixinAliases{u"MIXIN_INJECTION_FAILED"_s};
+    expect(diagnosisStatus(u"MIXIN_APPLY_FAILED"_s, {}, u"MIXIN_APPLY_FAILED"_s, mixinAliases) ==
+               u"correct"_s,
+           u"诊断别名：期望标签命中"_s);
+    expect(diagnosisStatus(u"MIXIN_INJECTION_FAILED"_s, {}, u"MIXIN_APPLY_FAILED"_s,
+                           mixinAliases) == u"correct"_s,
+           u"诊断别名：别名命中也算对"_s);
+    expect(diagnosisStatus(u"MOD_LOADING_FAILED"_s, {}, u"MIXIN_APPLY_FAILED"_s, mixinAliases) ==
+               u"incorrect"_s,
+           u"诊断别名：不在期望与别名里判错"_s);
+    expect(diagnosisStatus(QString(), uR"({"rootCause": "MIXIN_INJECTION_FAILED"})"_s,
+                           u"MIXIN_APPLY_FAILED"_s, mixinAliases) == u"correct"_s,
+           u"诊断别名：答复 JSON 里的别名也算对"_s);
 
     // 设置规则：等值与区间两种写法。
     const QJsonObject equalRule{{u"equals"_s, true}};

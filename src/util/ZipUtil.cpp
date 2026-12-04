@@ -447,7 +447,26 @@ try {
     $zip=[IO.Compression.ZipFile]::OpenRead($archivePath.ioPath)
     foreach($name in $inputData.entries) {
      $entry=$null
-     if($name -eq '@wtfml-icon') {
+     if($name -eq '@wtfml-lang') {
+      $files=[ordered]@{}; [long]$langBytes=0
+      foreach($language in $zip.Entries) {
+       if($watch.Elapsed.TotalSeconds -gt 55 -or $files.Count -ge 32){break}
+       if($language.FullName -notmatch '^assets/[A-Za-z0-9_.-]+/lang/(en_us|zh_cn)\.(json|lang)$'){continue}
+       if($language.Length -gt 524288 -or ($langBytes+$language.Length) -gt 1048576){continue}
+       $reader=$null
+       try {
+        $reader=[IO.StreamReader]::new($language.Open())
+        $chars=New-Object char[] 524289; $count=$reader.ReadBlock($chars,0,$chars.Length)
+        if($count -gt 524288){continue}
+        $files[$language.FullName]=[string]::new($chars,0,$count); $langBytes+=$language.Length
+       } catch {} finally {if($reader){$reader.Dispose()}}
+      }
+      $lang=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $files -Compress))
+      if($lang.Length -le 1048576 -and ($total+$lang.Length) -le 16777216){
+       $row.entries[$name]=[Convert]::ToBase64String($lang); $total+=$lang.Length
+      }
+      continue
+     } elseif($name -eq '@wtfml-icon') {
       $candidates=[Collections.Generic.List[string]]::new()
       foreach($meta in @('fabric.mod.json','quilt.mod.json','mcmod.info','META-INF/neoforge.mods.toml','META-INF/mods.toml')) {
        $declaration=$zip.GetEntry($meta)

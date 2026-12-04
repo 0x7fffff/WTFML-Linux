@@ -144,6 +144,19 @@ QString BackupController::agentPickLine(const QList<AgentBackups::Item> &group) 
     if (newest.trigger == AgentBackups::kTriggerBeforeRestore) {
         return tr("智能体还原前备份：%1（%2，%3）").arg(files, sizeText(bytes), time);
     }
+    if (newest.trigger == AgentBackups::kTriggerResourceInstall) {
+        const QStringList all = paths + addedPaths;
+        const QString firstName = all.isEmpty() ? QString() : QFileInfo(all.constFirst()).fileName();
+        const QString trimmedTitle = newest.title.trimmed();
+        const QString rawName = trimmedTitle.isEmpty() ? firstName : trimmedTitle;
+        constexpr int kInstallTitleChars = 12;
+        const QString name = rawName.size() > kInstallTitleChars
+            ? rawName.left(kInstallTitleChars) + QChar(0x2026) : rawName;
+        if (all.size() > 1) {
+            return tr("智能体安装：%1 等 %2 个文件（%3）").arg(name).arg(all.size()).arg(time);
+        }
+        return tr("智能体安装：%1（%2）").arg(name, time);
+    }
     if (newest.trigger == AgentBackups::kTriggerRepair) {
         // 每次提交一行，不按会话合并。文件数按「原文件数 + 新增文件数」算。
         const QStringList all = paths + addedPaths;
@@ -629,7 +642,15 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
         }
         const QChar newline(0x0A);
         QString body;
-        if (group.constFirst().trigger == AgentBackups::kTriggerRepair) {
+        QString promptTitle = tr("还原智能体备份");
+        QString acceptText = tr("还原");
+        if (group.constFirst().trigger == AgentBackups::kTriggerResourceInstall) {
+            promptTitle = tr("撤销智能体安装");
+            acceptText = tr("撤销");
+            body = tr("将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。")
+                       .arg(displayName(versionId)).arg(removePaths.size()) +
+                   newline + newline + tr("待撤销：") + newline + line;
+        } else if (group.constFirst().trigger == AgentBackups::kTriggerRepair) {
             // §7.4 的正文：开头 + 三段（数量为 0 的不出现），段间用「，」。
             QStringList parts;
             if (restored > 0) parts.append(tr("放回 %1 个修复前的文件").arg(restored));
@@ -655,7 +676,7 @@ void BackupController::restoreInstance(const QString &versionId, InstanceSetting
                    newline + newline + tr("待还原备份：") + newline + line;
         }
         const QPointer<BackupController> alive(this);
-        if (!InlineMessage::question(m_overlay, tr("还原智能体备份"), body, tr("还原"), tr("取消"),
+        if (!InlineMessage::question(m_overlay, promptTitle, body, acceptText, tr("取消"),
                                      false, true)) {
             return;
         }

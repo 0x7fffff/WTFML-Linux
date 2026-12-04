@@ -1030,7 +1030,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>已按新问题处理；之前的对话保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>Handled as a new issue; the earlier conversation is kept.</translation>
         </message>
         <message>
             <source>崩溃急救 · %1</source>
@@ -1106,11 +1106,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>New crash detected. Handled as a new issue; the earlier conversation is kept.</translation>
         </message>
         <message>
             <source>已按崩溃急救流程处理。</source>
-            <translation type="unfinished"></translation>
+            <translation>Handled with the Crash rescue workflow.</translation>
         </message>
     </context>
     <context>
@@ -5364,7 +5364,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>开始新的处置</source>
-            <translation type="unfinished"></translation>
+            <translation>Start new incident</translation>
         </message>
         <message>
             <source>工作流未接入。</source>
@@ -5388,11 +5388,11 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>新问题摘要不能为空。</source>
-            <translation type="unfinished"></translation>
+            <translation>New issue summary can't be empty.</translation>
         </message>
         <message>
             <source>已开始新的处置：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Started a new incident: %1</translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -6856,6 +6856,14 @@ Backup folder: %2</translation>
             <translation>Agent pre-restore backup: %1 (%2, %3)</translation>
         </message>
         <message>
+            <source>智能体安装：%1 等 %2 个文件（%3）</source>
+            <translation>Agent install: %1, %2 files total (%3)</translation>
+        </message>
+        <message>
+            <source>智能体安装：%1（%2）</source>
+            <translation>Agent install: %1 (%2)</translation>
+        </message>
+        <message>
             <source>智能体修复前备份：%1（%2，%3）</source>
             <translation>Agent pre-repair backup: %1 (%2, %3)</translation>
         </message>
@@ -6982,6 +6990,22 @@ Redownloadable assets and libraries are skipped by default.</translation>
         <message>
             <source>还原智能体备份</source>
             <translation>Restore agent backup</translation>
+        </message>
+        <message>
+            <source>撤销智能体安装</source>
+            <translation>Undo agent install</translation>
+        </message>
+        <message>
+            <source>撤销</source>
+            <translation>Undo</translation>
+        </message>
+        <message>
+            <source>将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。</source>
+            <translation>This will delete the %2 files installed in "%1". Files modified after installation are kept. Files are backed up before deletion.</translation>
+        </message>
+        <message>
+            <source>待撤销：</source>
+            <translation>Install to undo:</translation>
         </message>
         <message>
             <source>还原「%1」的智能体备份</source>
@@ -19688,7 +19712,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>「%1」已安装（%2），未重复安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>"%1" is already installed (%2); it wasn't installed again.</translation>
         </message>
         <message>
             <source>缺少安装结果回调。</source>
@@ -19716,15 +19740,15 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>实例正在安装或被其他操作占用，请稍后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance is being installed or busy with another operation; try again later.</translation>
         </message>
         <message>
             <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
-            <translation type="unfinished"></translation>
+            <translation>This instance is being repaired. Install after the repair finishes; to add mods during the repair, use mods.installFix.</translation>
         </message>
         <message>
             <source>安装计划里没有版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>The install plan has no version.</translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
@@ -19764,7 +19788,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>此实例已开始修复，安装未进行。</source>
-            <translation type="unfinished"></translation>
+            <translation>A repair has started on this instance; nothing was installed.</translation>
         </message>
         <message>
             <source>无法校验已下载的文件，已撤销本次安装。</source>
@@ -23787,6 +23811,14 @@ How to complete: Open the project page above, find the file matching the game ve
     <context>
         <name>PresetController</name>
         <message>
+            <source>已提取模组：%1 项。</source>
+            <translation>Extracted %1 mods.</translation>
+        </message>
+        <message>
+            <source>%1 个模组未能确认来源，已保留原有模组记录。</source>
+            <translation>The source of %1 mods could not be confirmed. Existing mod entries were kept.</translation>
+        </message>
+        <message>
             <source>提取为新预设</source>
             <translation>Extract as New Preset</translation>
         </message>
@@ -24402,6 +24434,10 @@ Not captured: %1</translation>
     <context>
         <name>PresetEditorPage</name>
         <message>
+            <source>%1 项</source>
+            <translation>%1 items</translation>
+        </message>
+        <message>
             <source>概览</source>
             <translation>Overview</translation>
         </message>
@@ -24697,6 +24733,26 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetManagePage</name>
+        <message>
+            <source>本次应用内容</source>
+            <translation>Content to apply</translation>
+        </message>
+        <message>
+            <source>尝试应用模组按键</source>
+            <translation>Try to apply mod keybinds</translation>
+        </message>
+        <message>
+            <source>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</source>
+            <translation>Write mod keybinds to the target instance. The bindings take effect when the corresponding mods support them.</translation>
+        </message>
+        <message>
+            <source>请选择本次要应用的内容。</source>
+            <translation>Select the content to apply.</translation>
+        </message>
+        <message>
+            <source>识别实例中已启用模组的下载来源。</source>
+            <translation>Identify the download sources of enabled mods in the instance.</translation>
+        </message>
         <message>
             <source>搜索实例</source>
             <translation>Search instances</translation>
@@ -25319,6 +25375,10 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetOptionCatalog</name>
+        <message>
+            <source>强制使用 Unicode 字体</source>
+            <translation>Force Unicode font</translation>
+        </message>
         <message>
             <source>界面尺寸</source>
             <translation>GUI Scale</translation>
@@ -26134,6 +26194,30 @@ Not captured: %1</translation>
     </context>
     <context>
         <name>PresetOptionsEditor</name>
+        <message>
+            <source>游戏语言</source>
+            <translation>Game language</translation>
+        </message>
+        <message>
+            <source>使用原生网络传输</source>
+            <translation>Use native network transport</translation>
+        </message>
+        <message>
+            <source>跳过多人游戏警告</source>
+            <translation>Skip multiplayer warning</translation>
+        </message>
+        <message>
+            <source>同步写入区块</source>
+            <translation>Write chunks synchronously</translation>
+        </message>
+        <message>
+            <source>允许服务器列表显示玩家名</source>
+            <translation>Allow servers to list player name</translation>
+        </message>
+        <message>
+            <source>界面音量</source>
+            <translation>Interface volume</translation>
+        </message>
         <message>
             <source>编辑游戏设置预设</source>
             <translation>Edit game settings preset</translation>
@@ -29205,11 +29289,11 @@ Restore canceled; existing files were kept.</translation>
         </message>
         <message>
             <source>%1 等 %2 个文件</source>
-            <translation type="unfinished">%1, %2 files total</translation>
+            <translation>%1 (%2 files total)</translation>
         </message>
         <message>
             <source>以下文件在安装或修复后被改动过，已保留：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>These files were modified after installation or repair and kept: %1</translation>
         </message>
         <message>
             <source>读取不到要备份的文件：%1</source>

@@ -113,7 +113,8 @@ void planOptionsRow(const PlanRequest &request, const PresetSection &section, Ap
 
     // 一律按"已确认"算（见文件头），"还没点头"由 `markConfirm()` 标在行上。
     const OptionsApplyReport report =
-        planOptionsApply(section.kind, source, request.target.options, selected, section.mode, true);
+        planOptionsApply(section.kind, source, request.target.options, selected, section.mode, true,
+                         request.keyBindingAllowlist);
     if (!report.ok) {
         row->blocked = true;
         row->problem = report.problem;

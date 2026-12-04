@@ -1407,23 +1407,29 @@ int UiUiRefreshCheck(QApplication &app) {
                    "first sidebar visit animates a scrollable management list");
             expect(scrollbar->graphicsEffect() == nullptr,
                    "management snapshot includes the scrollbar at its final opacity");
-            const auto scrollbarPixel = [&window, scrollbar] {
+            const auto pageShot = [&window] {
                 const qreal dpr = window.devicePixelRatioF();
                 QImage snapshot((QSizeF(window.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
                 snapshot.setDevicePixelRatio(dpr);
                 snapshot.fill(Qt::transparent);
                 window.render(&snapshot);
+                return snapshot;
+            };
+            const auto scrollbarPixel = [&window, scrollbar](const QImage &snapshot) {
+                const qreal dpr = snapshot.devicePixelRatio();
                 const QPoint point = scrollbar->mapTo(&window, QPoint(scrollbar->width() / 2, 20));
                 return snapshot.pixelColor((QPointF(point) * dpr).toPoint());
             };
-            QColor transitionPixel;
+            QImage transitionShot;
             if (cover && cover->isVisible()) {
                 if (auto *motion = cover->findChild<QVariantAnimation *>())
                     motion->setCurrentTime(motion->duration() - 1);
-                transitionPixel = scrollbarPixel();
+                transitionShot = pageShot();
             }
             Anim::finishPageAppear(tabs);
-            const auto livePixel = scrollbarPixel();
+            const auto liveShot = pageShot();
+            const auto transitionPixel = transitionShot.isNull() ? QColor() : scrollbarPixel(transitionShot);
+            const auto livePixel = scrollbarPixel(liveShot);
             const bool matchingPixel = transitionPixel.isValid() && livePixel.isValid() &&
                        qAbs(transitionPixel.red() - livePixel.red()) <= 3 &&
                        qAbs(transitionPixel.green() - livePixel.green()) <= 3 &&
@@ -1435,6 +1441,27 @@ int UiUiRefreshCheck(QApplication &app) {
             }
             expect(matchingPixel,
                    "the scrollbar looks the same as the management animation hands off to the live page");
+            const auto listRegion = QRect(tree->viewport()->mapTo(&window, QPoint()), tree->viewport()->size());
+            const qreal dpr = liveShot.devicePixelRatio();
+            const auto pixelRegion = QRect((QPointF(listRegion.topLeft()) * dpr).toPoint(),
+                                           (QSizeF(listRegion.size()) * dpr).toSize()).intersected(liveShot.rect());
+            const auto before = transitionShot.copy(pixelRegion);
+            const auto after = liveShot.copy(pixelRegion);
+            const bool validFrames = !before.isNull() && before.size() == after.size();
+            int changed = 0;
+            if (validFrames) {
+                for (int y = 0; y < before.height(); ++y) {
+                    const auto *a = reinterpret_cast<const QRgb *>(before.constScanLine(y));
+                    const auto *b = reinterpret_cast<const QRgb *>(after.constScanLine(y));
+                    for (int x = 0; x < before.width(); ++x)
+                        changed += qMax(qAbs(qRed(a[x]) - qRed(b[x])),
+                                        qMax(qAbs(qGreen(a[x]) - qGreen(b[x])), qAbs(qBlue(a[x]) - qBlue(b[x])))) > 8;
+                }
+            }
+            printf("management list handoff: %d changed pixels in %dx%d at %.2f DPR\n",
+                   changed, before.width(), before.height(), double(dpr));
+            expect(validFrames && changed == 0,
+                   "management list pixels stay consistent when the transition reveals the live page");
 
             scrollbar->hide();
             scrollbar->show();

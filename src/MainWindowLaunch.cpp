@@ -187,7 +187,7 @@ QList<MainWindowUI::HomePickerInstance> MainWindow::currentFolderInstancePickerR
                            .arg(loader.isEmpty() ? tr("原版") : loader,
                                 part.realVersion.isEmpty() ? part.id : part.realVersion)
                            .trimmed();
-        row.icon = m_instancePageMarks.value(part.id);
+        row.icon = QIcon(m_instancePageRows.value(part.id).mark);
         row.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(part.id));
         row.recentRank = recentRank.value(part.id, -1);
         row.recent = row.recentRank >= 0;

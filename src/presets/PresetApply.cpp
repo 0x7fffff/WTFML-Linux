@@ -296,6 +296,7 @@ PresetApplyResult applyPresetToInstance(const QString &presetsRoot, const Preset
     planRequest.target = snapshot;
     planRequest.replaceConfirmed = request.replaceConfirmed;
     planRequest.gameRunning = request.gameRunning;
+    planRequest.keyBindingAllowlist = request.keyBindingAllowlist;
 
     const ApplyPlan plan = planPresetApplication(planRequest);
     if (!plan.ok) {
@@ -356,7 +357,8 @@ PresetApplyResult applyPresetToInstance(const QString &presetsRoot, const Preset
                 selected.insert(key);
             }
             const OptionsApplyResult applied =
-                applyOptions(section.kind, running, source, selected, section.mode, true);
+                applyOptions(section.kind, running, source, selected, section.mode, true,
+                             request.keyBindingAllowlist);
             if (!applied.report.ok) {
                 continue;
             }
@@ -564,7 +566,7 @@ PresetApplyResult applyPresetToInstance(const QString &presetsRoot, const Preset
             }
             const OptionsApplyResult applied = applyOptions(
                 section.kind, optionsTarget, source, selected, section.mode,
-                request.replaceConfirmed);
+                request.replaceConfirmed, request.keyBindingAllowlist);
             if (!applied.report.ok) {
                 row.blocked = true;
                 row.problem = applied.report.problem;

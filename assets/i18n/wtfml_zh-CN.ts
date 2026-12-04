@@ -6791,6 +6791,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体安装：%1 等 %2 个文件（%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体安装：%1（%2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>智能体修复前备份：%1（%2，%3）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -6906,6 +6914,22 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>还原智能体备份</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销智能体安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待撤销：</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23288,6 +23312,14 @@ SHA-256：%2
     <context>
         <name>PresetController</name>
         <message>
+            <source>已提取模组：%1 项。</source>
+            <translation>已提取模组：%1 项。</translation>
+        </message>
+        <message>
+            <source>%1 个模组未能确认来源，已保留原有模组记录。</source>
+            <translation>%1 个模组未能确认来源，已保留原有模组记录。</translation>
+        </message>
+        <message>
             <source>提取为新预设</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23901,6 +23933,10 @@ SHA-256：%2
     <context>
         <name>PresetEditorPage</name>
         <message>
+            <source>%1 项</source>
+            <translation>%1 项</translation>
+        </message>
+        <message>
             <source>概览</source>
             <translation type="unfinished"></translation>
         </message>
@@ -24196,6 +24232,26 @@ SHA-256：%2
     </context>
     <context>
         <name>PresetManagePage</name>
+        <message>
+            <source>本次应用内容</source>
+            <translation>本次应用内容</translation>
+        </message>
+        <message>
+            <source>尝试应用模组按键</source>
+            <translation>尝试应用模组按键</translation>
+        </message>
+        <message>
+            <source>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</source>
+            <translation>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</translation>
+        </message>
+        <message>
+            <source>请选择本次要应用的内容。</source>
+            <translation>请选择本次要应用的内容。</translation>
+        </message>
+        <message>
+            <source>识别实例中已启用模组的下载来源。</source>
+            <translation>识别实例中已启用模组的下载来源。</translation>
+        </message>
         <message>
             <source>搜索实例</source>
             <translation type="unfinished"></translation>
@@ -24817,6 +24873,10 @@ SHA-256：%2
     </context>
     <context>
         <name>PresetOptionCatalog</name>
+        <message>
+            <source>强制使用 Unicode 字体</source>
+            <translation>强制使用 Unicode 字体</translation>
+        </message>
         <message>
             <source>界面尺寸</source>
             <translation type="unfinished"></translation>
@@ -25632,6 +25692,30 @@ SHA-256：%2
     </context>
     <context>
         <name>PresetOptionsEditor</name>
+        <message>
+            <source>游戏语言</source>
+            <translation>游戏语言</translation>
+        </message>
+        <message>
+            <source>使用原生网络传输</source>
+            <translation>使用原生网络传输</translation>
+        </message>
+        <message>
+            <source>跳过多人游戏警告</source>
+            <translation>跳过多人游戏警告</translation>
+        </message>
+        <message>
+            <source>同步写入区块</source>
+            <translation>同步写入区块</translation>
+        </message>
+        <message>
+            <source>允许服务器列表显示玩家名</source>
+            <translation>允许服务器列表显示玩家名</translation>
+        </message>
+        <message>
+            <source>界面音量</source>
+            <translation>界面音量</translation>
+        </message>
         <message>
             <source>编辑游戏设置预设</source>
             <translation type="unfinished"></translation>

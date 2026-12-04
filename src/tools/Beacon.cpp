@@ -10,6 +10,8 @@
 #include <QCoreApplication>
 #include <QList>
 
+#include <bit>
+
 namespace Beacon {
 
 namespace {
@@ -187,7 +189,7 @@ Layout compactLayout(int level, int count) {
     Layout best;
     best.blocks = -1;
     for (int mask = 0; mask < (1 << 9); ++mask) {
-        if (__builtin_popcount(unsigned(mask)) != count) {
+        if (std::popcount(static_cast<unsigned>(mask)) != count) {
             continue;
         }
         QList<Cell> cells;

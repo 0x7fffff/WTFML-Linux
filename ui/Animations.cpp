@@ -279,6 +279,8 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent, underlay);
         m_content = QImage();   // 这一发重新照一张
         m_plate = QImage();
+        m_finalFrame = QImage();
+        m_finalBlend = 0.0;
         m_snapshotRect = QRect();
         // 主页风景正在淡入 / 淡出（`Glass::Backdrop`）：底板里就有那一层，风景每变一拍就跟着重拍一次。
         // 挂在风景自己的信号上而不是幕布的节拍上 —— 幕布那一拍可能先走，拍到的是上一拍的风景，
@@ -289,6 +291,8 @@ public:
             m_heroLink = connect(backdrop, &Glass::Backdrop::heroOpacityChanged, this, [this]() {
                 if (m_target == nullptr || m_grabbing || !isVisible()) return;
                 m_plate = underlayOf(m_target);
+                m_finalFrame = QImage();
+                ensureFinalFrame();
                 update();
             });
         // 摆位置和照这一张都在 ensureSnapshot() 里；照这一张**必须**在 paintEvent 外面（理由见类头上 那一段）。
@@ -298,16 +302,23 @@ public:
     }
 
     /// 这一帧长什么样。`shift` = 内容往下挪多少（逻辑像素），`opacity` = 整块多不透。
-    void setFrame(qreal shift, qreal opacity) {
+    void setFrame(qreal shift, qreal opacity, qreal finalBlend = 0.0) {
         m_shift = shift;
         m_opacity = opacity;
+        m_finalBlend = finalBlend;
         // 目标中间挪了位置或改了尺寸（第一拍迟到、摆版还没落定的那一下）就在这儿跟过去补照：
         // 每一拍都在 paint 外面，是唯一安全的补照时机。没变时它只是一句比较，一个像素都不抓。
         ensureSnapshot();
+        ensureFinalFrame();
         update();   // ★ 普通控件，这一句就是"这一帧真的会重画"的唯一出处
     }
 
 protected:
+    void hideEvent(QHideEvent *event) override {
+        m_finalFrame = QImage();
+        QWidget::hideEvent(event);
+    }
+
     void paintEvent(QPaintEvent *) override {
         if (m_target == nullptr || m_grabbing) {
             return;
@@ -349,9 +360,28 @@ protected:
         const qreal dpr = m_content.devicePixelRatio() > 0.0 ? m_content.devicePixelRatio() : 1.0;
         const qreal shift = qRound(m_shift * dpr) / dpr;
         painter.drawImage(QPointF(inMe.topLeft()) + QPointF(0.0, shift), m_content);
+        if (!m_finalFrame.isNull() && m_finalBlend > 0.0) {
+            // Source 带全局透明度会在两张已合成的画面之间插值，保留底板的透明度。
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
+            painter.setOpacity(m_finalBlend);
+            painter.drawImage(inMe.topLeft(), m_finalFrame);
+        }
     }
 
 private:
+    void ensureFinalFrame() {
+        if (m_finalBlend <= 0.0 || !m_finalFrame.isNull() || m_plate.isNull() || m_target == nullptr) return;
+        // Windows 在透明图像上画灰阶字形，在不透明像素上可用子像素字形。
+        // 将当前页直接画到原样底板上，使动画终点沿用真实窗口的合成顺序。
+        m_finalFrame = m_plate.copy();
+        m_grabbing = true;
+        {
+            QPainter painter(&m_finalFrame);
+            m_target->render(&painter, QPoint(), QRegion(m_target->rect()), QWidget::DrawChildren);
+        }
+        m_grabbing = false;
+    }
+
     /// 照那一张"起手定住"的图。**只能在 paintEvent 外面调**（在里面抓 = 抓到自己，
     /// 见类头上那一段）。
     void ensureSnapshot() {
@@ -368,6 +398,7 @@ private:
             return;
         }
         setGeometry(at);
+        m_finalFrame = QImage();
         // NOTE: 照进 **QImage**，不用 `grab()`（QPixmap）：`Glass::Backdrop` 认"往 QPixmap 里画"
         // 为截图、按风景底画一张不透明的图（DWM 那层拍不进位图）；往 QImage 里画它走屏上那条路，
         // 只写半透明着色层 —— 照出来的就是屏上那一块真实的像素（连 alpha）。
@@ -400,10 +431,12 @@ private:
     QPointer<QWidget> m_target;   ///< 要抬的那一块（照它、也按它的尺寸定位）。
     QImage m_content;             ///< 起手照的那一张内容（定住，不含底）。
     QImage m_plate;               ///< 它底下那层底（含整窗磨砂的着色层，连 alpha）。
+    QImage m_finalFrame;
     QRect m_snapshotRect;         ///< 照那一张时目标在父控件里的矩形（变了就跟过去重照）。
     bool m_underlay = false;
     qreal m_shift = 0.0;
     qreal m_opacity = 1.0;
+    qreal m_finalBlend = 0.0;
     bool m_grabbing = false;      ///< 正在照那一张（照的时候自己别画）。
     QMetaObject::Connection m_heroLink;   ///< 风景淡变 → 重拍底板（见 `start()`）。
 };
@@ -1473,7 +1506,7 @@ void scrollBarAppear(QWidget *bar) {
                 [effect](qreal progress) { effect->setOpacity(progress); });
 }
 
-void pageAppear(QWidget *widget) {
+void pageAppear(QWidget *widget, bool blendFinalFrame) {
     if (widget == nullptr || !enabled()) {
         return;
     }
@@ -1534,10 +1567,13 @@ void pageAppear(QWidget *widget) {
                         c->hide();
                     }
                 },
-                [curtain, rise, from](qreal t) {
+                [curtain, rise, from, blendFinalFrame](qreal t) {
                     // Movement uses ease-out; a gentler opacity ramp keeps the fade visible
                     // instead of becoming opaque in the first few movement frames.
-                    curtain->setFrame(rise * (1.0 - t), from + (1.0 - from) * t * t);
+                    constexpr qreal blendStart = 0.94;
+                    const qreal finalBlend = blendFinalFrame
+                        ? qBound(0.0, (t - blendStart) / (1.0 - blendStart), 1.0) : 0.0;
+                    curtain->setFrame(rise * (1.0 - t), from + (1.0 - from) * t * t, finalBlend);
                 });
 }
 
