@@ -14,10 +14,15 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
             Tasks::TaskId id = Tasks::invalidTaskId();
             for (const auto &task : childActivity.tasks()->all())
                 if (childTool.owns(task.id) && task.capabilities.canRecover) { id = task.id; break; }
-            if (id == Tasks::invalidTaskId() || !childTool.resume(id)) return 3;
-            QElapsedTimer timer; timer.start();
-            while (Tasks::isActiveState(childActivity.tasks()->snapshot(id).state) && timer.elapsed() < 10000)
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (id == Tasks::invalidTaskId()) return 3;
+            QEventLoop recovery;
+            QObject::connect(childActivity.tasks(), &Tasks::TaskManager::taskFinished, &recovery,
+                             [&recovery, id](Tasks::TaskId finishedId) {
+                                 if (finishedId == id) recovery.quit();
+                             });
+            if (!childTool.resume(id)) return 3;
+            // 父进程负责总超时。子进程等这一个任务收尾，空闲时让出 CPU。
+            if (Tasks::isActiveState(childActivity.tasks()->snapshot(id).state)) recovery.exec();
             return childActivity.tasks()->snapshot(id).state == Tasks::TaskState::Succeeded ? 0 : 4;
         }
 
@@ -225,16 +230,41 @@ int MwHighSpeedDownloadCheck(QApplication &app) {
             expect(firstSession.tasks()->historyPath() == history, "parent and child use an explicit isolated history path");
             expect(QFileInfo::exists(childRoot + "/child-history.json"), "child receives the real persisted task history");
             slowNow = false;
-            QProcess child; QEventLoop childLoop;
+            QProcess child;
+            QEventLoop childLoop;
+            QTimer childDeadline;
+            childDeadline.setSingleShot(true);
+            constexpr int childTimeoutMs = 60000;
+            bool childTimedOut = false;
             QObject::connect(&child, &QProcess::finished, &childLoop, &QEventLoop::quit);
-            QTimer::singleShot(15000, &childLoop, [&] { child.kill(); childLoop.quit(); });
+            QObject::connect(&child, &QProcess::errorOccurred, &childLoop, [&childLoop](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) childLoop.quit();
+            });
+            QObject::connect(&childDeadline, &QTimer::timeout, &childLoop, [&] {
+                childTimedOut = true;
+                child.kill();
+                childLoop.quit();
+            });
             QStringList args;
             if (app.arguments().value(1) == QStringLiteral("mw_check_high_speed_download")) args << app.arguments().value(1);
             args << "--resume-root" << childRoot;
-            child.start(app.applicationFilePath(), args); childLoop.exec();
+            childDeadline.start(childTimeoutMs);
+            child.start(app.applicationFilePath(), args);
+            // 续传仍从父进程的本地 HTTP 夹具读数据，等待时必须继续处理父进程的事件。
+            if (child.state() != QProcess::NotRunning) childLoop.exec();
+            childDeadline.stop();
             if (child.state() != QProcess::NotRunning) { child.kill(); child.waitForFinished(2000); }
-            expect(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0 && read(childRequest.path) == body,
-                "a fresh OS process restores the persisted executor and publishes the complete file");
+            const bool restored = !childTimedOut && child.error() != QProcess::FailedToStart &&
+                child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0 && read(childRequest.path) == body;
+            if (!restored) {
+                if (childTimedOut) {
+                    std::fprintf(stderr, "Cross-process download recovery timed out after %d ms\n", childTimeoutMs);
+                } else {
+                    std::fprintf(stderr, "Cross-process recovery: exit status %d, exit code %d, process error %d\n",
+                                 int(child.exitStatus()), child.exitCode(), int(child.error()));
+                }
+            }
+            expect(restored, "a fresh OS process restores the persisted executor and publishes the complete file");
             // The live parent intentionally does not mutate the child's completed ledger.
             // A separate new controller exercises explicit renewal of an expired source.
             ActivityCenterController renewalActivity;

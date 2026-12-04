@@ -45,6 +45,8 @@ exe 在 `build/verification-mingw13/WTFMinecraftLauncher.exe`，改完代码重�
 | `visual` | `visual` 标签：完整历史 UI（`wtfml.ui`） |
 | `ci-app` / `ci-core` / `ci-ui` / `ci-integration` | 各自分片标签的非 visual 测试，CI 用，见「CI 分片」 |
 
+`high-speed-download` 的跨进程恢复用例等待子进程中的下载任务进入终态。父进程继续提供本地 HTTP 响应，并以 60 秒为子进程启动和恢复的总上限。成功时同时核对退出码与完整文件内容。
+
 `-Modules <名,…>` 只能配 `affected` 或 `ci-*` 套件，按测试名与所属分区取交集；`affected` 显式传 `-Modules` 时以传入的为准（不再用改动影响分析覆盖，也不因无改动/仅文档改动跳过），交集为空时直接报错退出并列出这些模块里的测试实际所在分区。例如：
 
 ```powershell
