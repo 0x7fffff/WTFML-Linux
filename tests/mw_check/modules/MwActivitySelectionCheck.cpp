@@ -11,12 +11,21 @@ int MwActivitySelectionCheck() {
         };
         {
             ActivityCenterController updates;
-            const auto id = updates.begin(Tasks::TaskKind::Other, QStringLiteral("资源更新检查"));
+            // 按稳定的 TaskKind::UpdateCheck 识别，不依赖中文标题前缀。
+            const auto id = updates.begin(Tasks::TaskKind::UpdateCheck, QStringLiteral("Mod update check / Demo"),
+                                          QStringLiteral("demo-inst"));
             updates.finish(id, false, QStringLiteral("A：这一版不在列表里（可能不是给这个实例的，或者作者已经删了它）。\nB：读取失败"), false);
             const auto item = updates.item(updates.tasks()->snapshot(id), false, false, false);
-            expect(item.errorSummary == QStringLiteral("更新检查结果可能不完整"), "historical update failures use one concise summary");
+            expect(item.errorSummary == QStringLiteral("更新检查结果可能不完整"), "update-check failures are recognised by TaskKind regardless of title");
             expect(item.detail.contains(QStringLiteral("A：当前文件版本不在兼容版本列表中。")) &&
-                   item.detail.contains(QStringLiteral("B：读取失败")), "historical update details preserve the first resource and formalise wording");
+                   item.detail.contains(QStringLiteral("B：读取失败")), "update-check details preserve the first mod and formalise wording");
+            // 同实例再发一条不同结果：旧记录与旧未读失败标记一并被替换，只留最新一条。
+            const auto id2 = updates.begin(Tasks::TaskKind::UpdateCheck, QStringLiteral("Mod update check / Demo"),
+                                           QStringLiteral("demo-inst"));
+            updates.tasks()->succeed(id2, QStringLiteral("已检查 3 个模组，1 个有新版本。1 个模组未能检查。"));
+            expect(updates.tasks()->finished().size() == 1 && updates.tasks()->finished().first().id == id2 &&
+                       !updates.isUnreadFailure(id),
+                   "newer update-check for the same instance replaces previous finished record and clears stale unread failure");
         }
         {
             const QString previous = AppPaths::minecraftDir();

@@ -12,6 +12,7 @@
 #include <QWidget>
 
 class QLabel;
+class QPlainTextEdit;
 class QToolButton;
 
 class AgentToolCard : public QWidget {
@@ -29,10 +30,13 @@ protected:
 
 private:
     void refresh();
+    void syncExpandedVisibility();
 
     AgentView::ToolCard m_card;
     QLabel *m_title = nullptr;
     QLabel *m_summary = nullptr;
     QLabel *m_detail = nullptr;
     QToolButton *m_toggle = nullptr;
+    QToolButton *m_rawToggle = nullptr;
+    QPlainTextEdit *m_rawDetail = nullptr;
 };

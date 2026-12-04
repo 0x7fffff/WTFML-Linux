@@ -790,7 +790,7 @@ QString updateOutdatedText() { return QCoreApplication::translate("ModDependenci
 QString updateUnknownText() { return QCoreApplication::translate("ModDependencies", "无法确认"); }
 
 QString updateSummaryText(int checked, int outdated) {
-    return QCoreApplication::translate("ModDependencies", "已检查 %1 个资源，%2 "
+    return QCoreApplication::translate("ModDependencies", "已检查 %1 个模组，%2 "
                                                           "个有新版本。").arg(checked).arg(outdated);
 }
 

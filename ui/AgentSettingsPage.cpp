@@ -247,11 +247,11 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     row(tools, QCoreApplication::translate("AgentSettingsPage", "SearXNG 地址"), m_searxng, Placement::Wide, QString(),
         QCoreApplication::translate("AgentSettingsPage", "填写自建 SearXNG 实例地址后方可联网搜索，搜索词将发送至该实例。"));
     m_diagnoseToggle = toggle("agentDiagnoseCommandsToggle", false);
-    row(tools, QCoreApplication::translate("AgentSettingsPage", "允许诊断命令"), m_diagnoseToggle, Placement::Column,
+    row(tools, QCoreApplication::translate("AgentSettingsPage", "允许诊断命令"), m_diagnoseToggle, Placement::Natural,
         QCoreApplication::translate("AgentSettingsPage", "默认关闭。开启后可执行固定诊断命令（java -version、ping、nslookup、netstat -ano 等），每次均须确认；不开放任意命令。"));
     m_repairCasesToggle = toggle("agentRepairCasesToggle", false);
     row(tools, QCoreApplication::translate("AgentSettingsPage", "记住修复病例"), m_repairCasesToggle,
-        Placement::Column,
+        Placement::Natural,
         QCoreApplication::translate("AgentSettingsPage",
                                     "默认关闭。打开后把「症状、改动、验证结果」记在本机，"
                                     "下次遇到同类崩溃时按成功率排序提示；只记结构化字段，"

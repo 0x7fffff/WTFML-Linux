@@ -1080,5 +1080,68 @@ void runTaskLedgerTests() {
               "★★ AO6 已完成任务在 8s 窗口内的 100% 不会漏进下一次同步等待",
               QString::number(waitAfterDone.percent));
     }
+
+    section("AO7. 模组更新检查（TaskKind::UpdateCheck）落盘往返与同实例只留最新一条");
+    {
+        QTemporaryDir dir;
+        if (!dir.isValid()) {
+            check(false, "AO7 建临时目录");
+            return;
+        }
+        const QString historyFile = dir.filePath(QStringLiteral("wtfml.tasks"));
+        Tasks::TaskManager manager;
+        manager.setHistoryPath(historyFile);
+
+        // 同一实例连发两次不同结果的模组更新检查：只保留最新一条已结束记录。
+        const Tasks::TaskId first = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        check(manager.succeed(first, QStringLiteral("已检查 10 个模组，1 个有新版本。1 个模组未能检查。")),
+              "AO7 第一次模组更新检查完成");
+        const Tasks::TaskId second = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        check(manager.fail(second, QStringLiteral("更新检查结果可能不完整\n已检查 10 个模组，0 个有新版本。")),
+              "AO7 第二次模组更新检查失败收尾");
+        const QList<Tasks::TaskSnapshot> afterSame = manager.finished();
+        check(afterSame.size() == 1 && afterSame.first().id == second &&
+                  afterSame.first().kind == Tasks::TaskKind::UpdateCheck,
+              "★★ AO7 同一实例连发两次不同结果后只保留最新一条已结束记录",
+              QStringLiteral("count=%1 id=%2").arg(afterSame.size()).arg(afterSame.isEmpty() ? 0 : afterSame.first().id));
+
+        // 另一个实例的模组更新检查不受影响；同实例的其他种类任务也不受影响。
+        const Tasks::TaskId otherInst = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Beta"), QStringLiteral("beta"));
+        manager.succeed(otherInst, QStringLiteral("已检查 5 个模组，0 个有新版本。"));
+        const Tasks::TaskId download = manager.begin(
+            Tasks::TaskKind::Download, QStringLiteral("更新「Alpha」的 1 个模组"), QStringLiteral("alpha"));
+        manager.succeed(download);
+        // 正在进行中的同实例模组更新检查不被新结束记录删掉。
+        const Tasks::TaskId running = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        const Tasks::TaskId third = manager.begin(
+            Tasks::TaskKind::UpdateCheck, QStringLiteral("模组更新检查 / Alpha"), QStringLiteral("alpha"));
+        manager.succeed(third, QStringLiteral("已检查 10 个模组，2 个有新版本。1 个模组未能检查。"));
+        check(manager.active().size() == 1 && manager.active().first().id == running,
+              "★★ AO7 正在进行的同实例模组更新检查不被替换");
+        int alphaUpdateChecks = 0;
+        int betaUpdateChecks = 0;
+        int alphaDownloads = 0;
+        for (const Tasks::TaskSnapshot &t : manager.finished()) {
+            if (t.kind == Tasks::TaskKind::UpdateCheck && t.targetId == QLatin1String("alpha")) ++alphaUpdateChecks;
+            if (t.kind == Tasks::TaskKind::UpdateCheck && t.targetId == QLatin1String("beta")) ++betaUpdateChecks;
+            if (t.kind == Tasks::TaskKind::Download && t.targetId == QLatin1String("alpha")) ++alphaDownloads;
+        }
+        check(alphaUpdateChecks == 1 && betaUpdateChecks == 1 && alphaDownloads == 1 &&
+                  !manager.has(second) && manager.has(third),
+              "★★ AO7 同实例只留最新模组更新检查，别实例与别种类任务均保留",
+              QStringLiteral("alpha=%1 beta=%2 dl=%3").arg(alphaUpdateChecks).arg(betaUpdateChecks).arg(alphaDownloads));
+
+        // TaskHistory 落盘往返保留 TaskKind::UpdateCheck（"update-check"）。
+        Tasks::TaskManager reloaded;
+        reloaded.setHistoryPath(historyFile);
+        reloaded.loadHistory();
+        check(reloaded.has(third) && reloaded.snapshot(third).kind == Tasks::TaskKind::UpdateCheck,
+              "★★ AO7 TaskHistory 落盘再读回保留 TaskKind::UpdateCheck",
+              QString::number(static_cast<int>(reloaded.snapshot(third).kind)));
+    }
 }
 

@@ -371,12 +371,31 @@ void runUpdateCheckSourceFallbackTests() {
                   "★★ T32.3 一个查成、一个没查成 ⇒ 任务记为**完成**（不挂失败摘要）",
                   QStringLiteral("%1 条任务，状态 %2").arg(records.size()).arg(
                       records.isEmpty() ? -1 : static_cast<int>(records.first().state)));
-            check(completed && detail.contains(ModDependencies::updateSummaryText(2, 1)) &&
-                      detail.contains(QStringLiteral("1 个资源未能检查。")) &&
+            check(completed && records.first().kind == Tasks::TaskKind::UpdateCheck &&
+                      records.first().title.startsWith(QStringLiteral("模组更新检查 / ")) &&
+                      ModDependencies::updateSummaryText(2, 1).contains(QStringLiteral("模组")) &&
+                      detail.contains(ModDependencies::updateSummaryText(2, 1)) &&
+                      detail.contains(QStringLiteral("1 个模组未能检查。")) &&
                       detail.contains(cfOnlyTitle) && !detail.contains(dualTitle),
-                  "★★ T32.3 完成的那一条详情 = 摘要（后面多一句「1 个资源未能检查。」）+ "
-                  "没查成的那一条（查成了的那条不列）",
+                  "★★ T32.3 模组更新检查记为 UpdateCheck 且文案写「模组」，详情 = 摘要 + 没查成的那条",
                   detail);
+            // 连发第二次且结果不同（两条都失败）：任务中心里这个实例仍只留最新一条，不叠成两条。
+            const Tasks::TaskId firstId = records.isEmpty() ? Tasks::invalidTaskId() : records.first().id;
+            api.curseForgeVersionListByMod[QString::number(dualModId)] = QByteArrayLiteral("{\"data\":[]}");
+            QMetaObject::invokeMethod(page, "checkUpdatesRequested", Qt::DirectConnection);
+            check(pumpUntil([&] { return !controller->findChild<QThread *>(); }, 20000),
+                  "T32.3b 第二次不同结果的模组更新检查完成");
+            const auto afterSecond = activity->tasks()->finished();
+            check(afterSecond.size() == 1 && afterSecond.first().id != firstId &&
+                      afterSecond.first().kind == Tasks::TaskKind::UpdateCheck &&
+                      afterSecond.first().state == Tasks::TaskState::Failed,
+                  "★★ T32.3b 同实例连发两次不同结果的模组更新检查，任务中心只留最新一条",
+                  QStringLiteral("count=%1 first=%2 latest=%3 state=%4")
+                      .arg(afterSecond.size())
+                      .arg(firstId)
+                      .arg(afterSecond.isEmpty() ? 0 : afterSecond.first().id)
+                      .arg(afterSecond.isEmpty() ? -1 : static_cast<int>(afterSecond.first().state)));
+            api.curseForgeVersionListByMod[QString::number(dualModId)] = dualVersionList;
             host->closeOverlay();
         });
         QMetaObject::invokeMethod(&w, "openInstanceSettings", Qt::DirectConnection, Q_ARG(QString, idV));

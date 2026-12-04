@@ -298,10 +298,6 @@ Select "Sign out" to try again.</translation>
             <translation>This file version isn't in the compatible versions list.</translation>
         </message>
         <message>
-            <source>资源更新检查</source>
-            <translation>Check for resource updates</translation>
-        </message>
-        <message>
             <source>更新检查结果可能不完整</source>
             <translation>Update check may be incomplete</translation>
         </message>
@@ -1518,11 +1514,11 @@ This server runs with your Windows user privileges and can access local files an
         <name>AgentLauncherHost</name>
         <message>
             <source>资源搜索还没接好。</source>
-            <translation type="unfinished">Resource search isn't connected yet.</translation>
+            <translation>Resource search isn't connected yet.</translation>
         </message>
         <message>
             <source>资源安装还没接好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource install isn't connected yet.</translation>
         </message>
     </context>
     <context>
@@ -1697,39 +1693,39 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>请先在对话中选择实例。</source>
-            <translation type="unfinished"></translation>
+            <translation>Select an instance in the chat first.</translation>
         </message>
         <message>
             <source>资源搜索还没接好。</source>
-            <translation type="unfinished">Resource search isn't connected yet.</translation>
+            <translation>Resource search isn't connected yet.</translation>
         </message>
         <message>
             <source>认不出资源类别「%1」。</source>
-            <translation type="unfinished"></translation>
+            <translation>Unknown resource type "%1".</translation>
         </message>
         <message>
             <source>认不出来源「%1」。</source>
-            <translation type="unfinished">Unknown source "%1".</translation>
+            <translation>Unknown source "%1".</translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
-            <translation type="unfinished">Resource search failed.</translation>
+            <translation>Resource search failed.</translation>
         </message>
         <message>
             <source>资源安装还没接好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource install isn't connected yet.</translation>
         </message>
         <message>
             <source>资源参数不完整。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource parameters are incomplete.</translation>
         </message>
         <message>
             <source>这次安装的内容已经失效，请重新发起安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>The pending install is no longer valid; run the install again.</translation>
         </message>
         <message>
             <source>会话锁定的实例已经变了，请重新发起安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance locked to this chat has changed; run the install again.</translation>
         </message>
     </context>
     <context>
@@ -1876,11 +1872,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>本次资源操作已取消。</source>
-            <translation type="unfinished"></translation>
+            <translation>This resource operation was canceled.</translation>
         </message>
         <message>
             <source>本会话内不再询问。</source>
-            <translation type="unfinished"></translation>
+            <translation>Don't ask again in this chat.</translation>
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
@@ -2398,139 +2394,139 @@ Location: %4
         </message>
         <message>
             <source>模组</source>
-            <translation type="unfinished"></translation>
+            <translation>Mod</translation>
         </message>
         <message>
             <source>资源包</source>
-            <translation type="unfinished">Resource packs</translation>
+            <translation>Resource pack</translation>
         </message>
         <message>
             <source>光影</source>
-            <translation type="unfinished"></translation>
+            <translation>Shader pack</translation>
         </message>
         <message>
             <source>、</source>
-            <translation type="unfinished">, </translation>
+            <translation>, </translation>
         </message>
         <message>
             <source>…等 %1 个</source>
-            <translation type="unfinished"></translation>
+            <translation>… (%1 total)</translation>
         </message>
         <message>
             <source>安装只写本机目录</source>
-            <translation type="unfinished">The install only writes to local folders</translation>
+            <translation>The install only writes to local folders</translation>
         </message>
         <message>
             <source>安装已取消。</source>
-            <translation type="unfinished">Installation canceled.</translation>
+            <translation>Installation canceled.</translation>
         </message>
         <message>
             <source>文件下载失败。</source>
-            <translation type="unfinished">File download failed.</translation>
+            <translation>File download failed.</translation>
         </message>
         <message>
             <source>未留下任何文件。</source>
-            <translation type="unfinished"></translation>
+            <translation> No files were written.</translation>
         </message>
         <message>
             <source>已安装「%1」%2，但未能记录撤销信息（%3）。如需移除，请手动删除：%4</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2, but the undo record couldn't be saved (%3). To remove it, delete these files manually: %4</translation>
         </message>
         <message>
             <source>已安装「%1」%2，共 %3 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2 (%3 files). Undo it via "Restore from snapshot…" on the "Backup and actions" tab in instance settings, or ask the agent to undo this install.</translation>
         </message>
         <message>
             <source>已安装「%1」%2 及 %3 个前置，共 %4 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2 with %3 dependencies (%4 files). Undo it via "Restore from snapshot…" on the "Backup and actions" tab in instance settings, or ask the agent to undo this install.</translation>
         </message>
         <message>
             <source>%1 个同名文件已存在，未重复下载。</source>
-            <translation type="unfinished"></translation>
+            <translation> %1 files with the same name already exist and weren't downloaded again.</translation>
         </message>
         <message>
             <source>重新启动游戏后生效。</source>
-            <translation type="unfinished"></translation>
+            <translation> Takes effect after the game restarts.</translation>
         </message>
         <message>
             <source>搜索资源</source>
-            <translation type="unfinished"></translation>
+            <translation>Search resources</translation>
         </message>
         <message>
             <source>安装资源</source>
-            <translation type="unfinished"></translation>
+            <translation>Install resource</translation>
         </message>
         <message>
             <source>会话尚未准备好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Chat isn't ready yet.</translation>
         </message>
         <message>
             <source>搜索词不能为空。</source>
-            <translation type="unfinished">Search query can't be empty.</translation>
+            <translation>Search query can't be empty.</translation>
         </message>
         <message>
             <source>共 %1 个结果。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 results.</translation>
         </message>
         <message>
             <source>正在搜索资源…</source>
-            <translation type="unfinished"></translation>
+            <translation>Searching resources…</translation>
         </message>
         <message>
             <source>缺少项目号。</source>
-            <translation type="unfinished">Missing project ID.</translation>
+            <translation>Missing project ID.</translation>
         </message>
         <message>
             <source>类型</source>
-            <translation type="unfinished">Type</translation>
+            <translation>Type</translation>
         </message>
         <message>
             <source>版本</source>
-            <translation type="unfinished">Version</translation>
+            <translation>Version</translation>
         </message>
         <message>
             <source>前置</source>
-            <translation type="unfinished"></translation>
+            <translation>Dependencies</translation>
         </message>
         <message>
             <source>下载大小</source>
-            <translation type="unfinished">Download size</translation>
+            <translation>Download size</translation>
         </message>
         <message>
             <source>来源</source>
-            <translation type="unfinished">Source</translation>
+            <translation>Source</translation>
         </message>
         <message>
             <source>已存在</source>
-            <translation type="unfinished"></translation>
+            <translation>Already present</translation>
         </message>
         <message>
             <source>%1 个同名文件，不重复下载</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 files with the same name; skipped</translation>
         </message>
         <message>
             <source>安装</source>
-            <translation type="unfinished">Install</translation>
+            <translation>Install</translation>
         </message>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
         <message>
             <source>将「%1」%2 安装到「%3」。</source>
-            <translation type="unfinished"></translation>
+            <translation>Install "%1" %2 into "%3".</translation>
         </message>
         <message>
             <source>只新增文件，不覆盖已有文件；安装后可撤销。</source>
-            <translation type="unfinished"></translation>
+            <translation>Adds new files only and never overwrites existing ones; can be undone after install.</translation>
         </message>
         <message>
             <source>正在核对安装内容…</source>
-            <translation type="unfinished"></translation>
+            <translation>Verifying install contents…</translation>
         </message>
         <message>
             <source>正在安装…</source>
-            <translation type="unfinished"></translation>
+            <translation>Installing…</translation>
         </message>
     </context>
     <context>
@@ -2874,10 +2870,6 @@ Location: %4
             <translation>Reasoning</translation>
         </message>
         <message>
-            <source>点一下折叠或展开思考过程</source>
-            <translation>Click to collapse or expand the thinking</translation>
-        </message>
-        <message>
             <source>重试</source>
             <translation>Retry</translation>
         </message>
@@ -2886,12 +2878,16 @@ Location: %4
             <translation>Thinking (collapsed · %1 chars)</translation>
         </message>
         <message>
-            <source>点一下折叠思考过程</source>
-            <translation>Click to collapse the thinking</translation>
+            <source>折叠或展开思考过程</source>
+            <translation>Collapse or expand reasoning</translation>
         </message>
         <message>
-            <source>点一下展开思考过程</source>
-            <translation>Click to expand the thinking</translation>
+            <source>折叠思考过程</source>
+            <translation>Collapse reasoning</translation>
+        </message>
+        <message>
+            <source>展开思考过程</source>
+            <translation>Expand reasoning</translation>
         </message>
         <message>
             <source>说明</source>
@@ -5156,6 +5152,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>详情</source>
             <translation>Details</translation>
+        </message>
+        <message>
+            <source>原始数据</source>
+            <translation>Raw data</translation>
         </message>
         <message>
             <source>待执行</source>
@@ -14146,20 +14146,8 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Check for updates</translation>
         </message>
         <message>
-            <source>检查资源更新，不修改文件。</source>
-            <translation>Check for resource updates without modifying files.</translation>
-        </message>
-        <message>
-            <source>按当前游戏版本和加载器检查资源更新；无法识别的标为「无法确认」。</source>
-            <translation>Checks updates for the current game version and loader; unrecognized items are marked "Can't verify".</translation>
-        </message>
-        <message>
             <source>更新中心</source>
             <translation>Update center</translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新资源或撤销上次更新。</source>
-            <translation>View check results, update resources, or undo the last update.</translation>
         </message>
         <message>
             <source>支持更新、忽略版本、固定版本和撤销上次更新。</source>
@@ -14228,6 +14216,18 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>校验并补齐客户端、库和资源；下载或安装期间不可执行。</source>
             <translation>Verify and download missing client, library, and asset files; unavailable during downloads or installs.</translation>
+        </message>
+        <message>
+            <source>检查模组更新，不修改文件。</source>
+            <translation>Check for mod updates without modifying files.</translation>
+        </message>
+        <message>
+            <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
+            <translation>Checks mod updates for the current game version and loader; unrecognized items are marked "Can't verify".</translation>
+        </message>
+        <message>
+            <source>查看检查结果、更新模组或撤销上次更新。</source>
+            <translation>View check results, update mods, or undo the last update.</translation>
         </message>
         <message>
             <source>检查并修复</source>
@@ -15296,8 +15296,8 @@ Full snapshot: %1</translation>
             <translation>• %1 - %2: %3</translation>
         </message>
         <message>
-            <source>%1 个资源未能检查。</source>
-            <translation>Couldn't check %1 resources.</translation>
+            <source>%1 个模组未能检查。</source>
+            <translation>Couldn't check %1 mods.</translation>
         </message>
     </context>
     <context>
@@ -17717,16 +17717,16 @@ Verify and repair missing or corrupted files?</translation>
             <translation>This version requires Java %1; using %2 for installation.</translation>
         </message>
         <message>
-            <source>正在检查「%1」的资源更新（%2 个文件）…</source>
-            <translation>Checking updates for "%1" (%2 files)…</translation>
+            <source>正在检查「%1」的模组更新（%2 个文件）…</source>
+            <translation>Checking mod updates for "%1" (%2 files)…</translation>
         </message>
         <message>
-            <source>无法读取 %1 个文件，相关资源未完成检查。</source>
-            <translation>Couldn't read %1 files; those resources weren't checked.</translation>
+            <source>无法读取 %1 个文件，相关模组未完成检查。</source>
+            <translation>Couldn't read %1 files; those mods weren't checked.</translation>
         </message>
         <message>
-            <source>资源更新检查 / %1</source>
-            <translation>Check for resource updates / %1</translation>
+            <source>模组更新检查 / %1</source>
+            <translation>Mod update check / %1</translation>
         </message>
         <message>
             <source>更新检查结果可能不完整</source>
@@ -19077,6 +19077,18 @@ This game directory and other instances won't be affected.</translation>
             <translation>No updates found for these files. Run "Check for updates" in Overview, then open "Update center".</translation>
         </message>
         <message>
+            <source>更新「%1」的 %2 个模组</source>
+            <translation>Update %2 mods in "%1"</translation>
+        </message>
+        <message>
+            <source>「%1」的模组更新已加入队列，轮到后开始更新。</source>
+            <translation>Mod update for "%1" was added to the queue; it starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的模组，可在任务中心查看进度。</source>
+            <translation>Started updating mods for "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation>Didn't update "%1": couldn't create rollback point (%2).</translation>
         </message>
@@ -19095,18 +19107,6 @@ This game directory and other instances won't be affected.</translation>
         <message>
             <source>「%1」中的 %2 个更新</source>
             <translation>%2 updates in "%1"</translation>
-        </message>
-        <message>
-            <source>更新「%1」的 %2 个资源</source>
-            <translation>Update %2 resources in "%1"</translation>
-        </message>
-        <message>
-            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
-            <translation>Resource update for "%1" was added to the queue; it starts when its turn comes.</translation>
-        </message>
-        <message>
-            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
-            <translation>Started updating resources for "%1". Check progress in Task center.</translation>
         </message>
         <message>
             <source>游戏目录已切换，未开始更新。</source>
@@ -22569,8 +22569,8 @@ Download them together?</translation>
             <translation>This version requires %1 dependencies (names unavailable).</translation>
         </message>
         <message>
-            <source>已检查 %1 个资源，%2 个有新版本。</source>
-            <translation>Checked %1 resources; %2 have updates.</translation>
+            <source>已检查 %1 个模组，%2 个有新版本。</source>
+            <translation>Checked %1 mods; %2 have updates.</translation>
         </message>
         <message>
             <source>%1：%2</source>
