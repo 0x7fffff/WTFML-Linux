@@ -1026,7 +1026,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>已按新问题处理；之前的对话保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>Handled as a new issue; the earlier conversation is kept.</translation>
         </message>
         <message>
             <source>崩溃急救 · %1</source>
@@ -1102,11 +1102,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>New crash detected; handled as a new issue, and the earlier conversation is kept.</translation>
         </message>
         <message>
             <source>已按崩溃急救流程处理。</source>
-            <translation type="unfinished"></translation>
+            <translation>Handled with the Crash rescue workflow.</translation>
         </message>
     </context>
     <context>
@@ -5352,7 +5352,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>开始新的处置</source>
-            <translation type="unfinished"></translation>
+            <translation>Start a new incident</translation>
         </message>
         <message>
             <source>工作流未接入。</source>
@@ -5376,11 +5376,11 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>新问题摘要不能为空。</source>
-            <translation type="unfinished"></translation>
+            <translation>The new issue summary can't be empty.</translation>
         </message>
         <message>
             <source>已开始新的处置：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Started a new incident: %1</translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -19676,7 +19676,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>「%1」已安装（%2），未重复安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>"%1" is already installed (%2); it wasn't installed again.</translation>
         </message>
         <message>
             <source>缺少安装结果回调。</source>
@@ -19704,15 +19704,15 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>实例正在安装或被其他操作占用，请稍后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance is being installed or busy with another operation; try again later.</translation>
         </message>
         <message>
             <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
-            <translation type="unfinished"></translation>
+            <translation>This instance is being repaired. Install after the repair finishes; to add mods while repairing, use mods.installFix.</translation>
         </message>
         <message>
             <source>安装计划里没有版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>The install plan has no version.</translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
@@ -19752,7 +19752,7 @@ You can undo the last update in "Update center".</translation>
         </message>
         <message>
             <source>此实例已开始修复，安装未进行。</source>
-            <translation type="unfinished"></translation>
+            <translation>A repair has started on this instance; nothing was installed.</translation>
         </message>
         <message>
             <source>无法校验已下载的文件，已撤销本次安装。</source>
@@ -29193,11 +29193,11 @@ Restore canceled; existing files were kept.</translation>
         </message>
         <message>
             <source>%1 等 %2 个文件</source>
-            <translation type="unfinished">%1, %2 files total</translation>
+            <translation>%1, %2 files total</translation>
         </message>
         <message>
             <source>以下文件在安装或修复后被改动过，已保留：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>These files changed after an install or repair and were kept: %1</translation>
         </message>
         <message>
             <source>读取不到要备份的文件：%1</source>
