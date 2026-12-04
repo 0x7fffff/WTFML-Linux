@@ -287,7 +287,15 @@ add_ui_module(ui_check_agent modules/UiAgentCheck.cpp UiAgentCheck)
 # #12 那条模型输入框守护用 QTest::keyClicks 逐字敲；只有这一个模块链 QtTest。
 find_package(Qt6 REQUIRED COMPONENTS Test)
 target_link_libraries(ui_check_agent_case PRIVATE Qt6::Test)
-if(TARGET ui_check_agent)
+# 紧凑运行器（CI 的 ci-ui / ci-integration）下 ui_check_agent 是
+# wtfml_compact_module 用 add_custom_target 造的 utility 聚合目标，
+# 不能当 target_link_libraries 的对象（configure 阶段就报错）。
+# 这份对象最终进哪个可执行，就给哪个可执行链 Qt6::Test 解析
+# QTest::asciiToKey / qWait 那几个导入符号（光编译过不够）：紧凑模式下是
+# 共用的 ui_check_modules，普通模式下是 ui_check_agent 自己。
+if(WTFML_COMPACT_TEST_RUNNERS)
+ target_link_libraries(ui_check_modules PRIVATE Qt6::Test)
+else()
  target_link_libraries(ui_check_agent PRIVATE Qt6::Test)
 endif()
 add_ui_module(ui_check_hud modules/UiHudChecks.cpp UiHudChecks)
