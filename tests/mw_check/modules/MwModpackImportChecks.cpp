@@ -2,7 +2,9 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include <algorithm>
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
     // ------------------------------------------------------------------
     // 这一节驱动的是 MainWindow::applyModpackImport() —— 导入的**执行部分**，
@@ -1103,6 +1105,164 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
               "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
         check(finishIsDefault, "424 两颗按钮时默认按钮是「完成安装」");
         QDir(versionsDir.filePath(id)).removeRecursively();
+        QApplication::processEvents();
+    }
+    // ---- AA20 Java 自动档不问、直接下载（#3）------------------------------------
+    //
+    // 12-03 实测：本机没有版本要的 Java，一键导入停在一句「需要 Java 环境」上，人不点，
+    // 整条安装就那样等了八分钟。改法：Java 设置是**自动档**时不再问，直接下载，并把
+    // 「正在下载 Java N…」写进这条安装任务当前那一步；手动档（用户明确选过 java.exe）
+    // 照旧问一句。
+    //
+    // 这一节不去真下 Java：装的是「本机没有、网上也没有」的 Java 99，然后在下载刚起步时
+    // 把任务取消掉。取消位是产品自己接的那一条（任务中心按「取消」不该还在下几百 MB），
+    // 所以这里量到的两件事仍然是产品行为：**有没有问**、**任务步骤里写了什么**。
+    {
+        auto *activity = window.findChild<ActivityCenterController *>();
+        auto *imports = window.findChild<ImportController *>();
+        check(activity != nullptr && imports != nullptr && windowJava != nullptr,
+              "AA20 前提：任务账本 / 导入控制器 / 窗口里那份 Java 设置都找得到");
+        QTemporaryDir packDir;
+        const QByteArray manifestBytes = QByteArrayLiteral(R"({
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "自动档下载 Java 的假包",
+            "dependencies": {"minecraft": "1.21.4", "neoforge": "21.1.72"},
+            "files": [{"path": "mods/example.jar",
+                       "hashes": {"sha1": "0000000000000000000000000000000000000000"},
+                       "downloads": ["https://example.invalid/example.jar"],
+                       "fileSize": 1234}]
+        })");
+        const QString manifestPath = packDir.filePath(QStringLiteral("modrinth.index.json"));
+        const QString mrpackPath = packDir.filePath(QStringLiteral("java-auto.mrpack"));
+        writeFileAt(manifestPath, manifestBytes);
+        QString zipError;
+        const bool zipped = ZipUtil::createZip(
+            mrpackPath, {{QStringLiteral("modrinth.index.json"), manifestPath}}, &zipError);
+        check(zipped, "AA20 前提：测试用 .mrpack 打出来了", zipError);
+
+        // 「这个版本要 Java 99」：预先放一份版本 json（不清求远端），于是 installerJavaFor()
+        // 必然挑不出够新的 Java —— 两条路的分岔就在这一格上。
+        const QString kJava99Id = QStringLiteral("1.21.4");
+        const QString javaJsonPath =
+            versionsDir.filePath(kJava99Id + QLatin1Char('/') + kJava99Id + QStringLiteral(".json"));
+        bool javaJsonExisted = false;
+        if (!QFileInfo::exists(javaJsonPath)) {
+            writeFileAt(javaJsonPath,
+                        QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
+        } else {
+            // 沙盒里本来就有这一份（别的节留下的）：不动它，这一条也不跑。
+            javaJsonExisted = true;
+        }
+        check(!javaJsonExisted, "AA20 前提：1.21.4 的版本 json 是这一节自己摆的（要 Java 99）",
+              javaJsonPath);
+
+        // 扫本地 Java 的最后一步是遍历 Program Files（最长 20 秒）。这一节点它到空目录，既
+        // 不等它、也不受这台机器上装了什么的影响。跑完还回去。
+        const QByteArray savedProgramFiles = qgetenv("ProgramFiles");
+        const QByteArray savedProgramFilesX86 = qgetenv("ProgramFiles(x86)");
+        const QByteArray savedProgramW6432 = qgetenv("ProgramW6432");
+        QTemporaryDir emptyProgramFiles;
+        qputenv("ProgramFiles", emptyProgramFiles.path().toUtf8());
+        qputenv("ProgramFiles(x86)", emptyProgramFiles.path().toUtf8());
+        qputenv("ProgramW6432", emptyProgramFiles.path().toUtf8());
+
+        if (zipped && activity != nullptr && imports != nullptr && windowJava != nullptr) {
+            const auto runOneClick = [&](const QString &instanceId, bool expectAuto,
+                                         QStringList *notesOut, QStringList *promptsOut) {
+                const bool autoMode = windowJava->autoSelectJava();
+                check(autoMode == expectAuto,
+                      expectAuto ? QStringLiteral("AA20 这一趟是「Java 自动」档")
+                                 : QStringLiteral("AA20 这一趟是手动档"),
+                      autoMode ? QStringLiteral("自动") : QStringLiteral("手动"));
+                const Tasks::TaskId taskId = activity->begin(
+                    Tasks::TaskKind::Import, QStringLiteral("安装整合包 %1").arg(instanceId),
+                    instanceId, MainWindowViewData::modpackOneClickSteps());
+                // 下载页那一趟走到这里时是「第 1 步在跑」（第 0 步已下载完），照它摆。
+                activity->tasks()->setStepState(taskId, 0, Tasks::TaskStepState::Done);
+                activity->tasks()->setStepState(taskId, 1, Tasks::TaskStepState::Running,
+                                                QStringLiteral("整合包文件已下载，正在解析清单…"));
+                const QMetaObject::Connection notesLink = QObject::connect(
+                    activity->tasks(), &Tasks::TaskManager::taskChanged, &window,
+                    [activity, taskId, notesOut](Tasks::TaskId changed) {
+                        if (notesOut == nullptr || changed != taskId) return;
+                        for (const auto &step : activity->tasks()->snapshot(taskId).steps) {
+                            if (!step.note.isEmpty()) notesOut->append(step.note);
+                        }
+                    });
+                // 真弹了框就点最后一颗（「取消」）并记下来 —— 修复被撤掉时这一发会弹框，
+                // 不点的话整节挂在这儿（不是红，是不动了）。
+                QTimer promptCloser;
+                QObject::connect(&promptCloser, &QTimer::timeout, &window, [promptsOut] {
+                    if (currentPrompt() == nullptr) return;
+                    clickPromptButton(2);
+                    if (promptsOut != nullptr) promptsOut->append(g_modalTitle);
+                });
+                promptCloser.start(20);
+                // 下载刚起步就把任务取消：产品该停下来，这一节也不用等一个注定失败的下载。
+                QTimer canceller;
+                QObject::connect(&canceller, &QTimer::timeout, &window,
+                                 [activity, taskId] { activity->tasks()->cancel(taskId); });
+                canceller.start(50);
+                g_modalTitle.clear();
+                g_modalText.clear();
+                const bool invoked = QMetaObject::invokeMethod(
+                    &window, "importModpackOneClick", Qt::DirectConnection,
+                    Q_ARG(QString, mrpackPath), Q_ARG(QString, instanceId),
+                    Q_ARG(Tasks::TaskId, taskId));
+                canceller.stop();
+                promptCloser.stop();
+                QObject::disconnect(notesLink);
+                QApplication::processEvents();
+                return invoked;
+            };
+
+            // ① 自动档：不弹「需要 Java 环境」，任务步骤里写着正在下载 Java 99。
+            {
+                unpinGlobalJava();  // 「自动」那一档：用户没钉死路径
+                QApplication::processEvents();
+                QStringList notes;
+                QStringList prompts;
+                const int javaLogsBefore =
+                    countOccurrences(messagesSnapshot(), QStringLiteral("正在下载 Java 99"));
+                const bool invoked =
+                    runOneClick(QStringLiteral("java-auto-dl"), true, &notes, &prompts);
+                check(invoked, "AA20 自动档：一键导入接得上");
+                check(!prompts.contains(QStringLiteral("需要 Java 环境")),
+                      "AA20 自动档不再问「需要 Java 环境」", prompts.join(QLatin1Char('/')));
+                check(!notes.isEmpty() &&
+                          std::any_of(notes.cbegin(), notes.cend(), [](const QString &note) {
+                              return note.contains(QStringLiteral("正在下载 Java 99"));
+                          }),
+                      "AA20 自动档把「正在下载 Java 99…」写进了这条安装任务的步骤",
+                      notes.join(QLatin1Char('|')));
+                check(countOccurrences(messagesSnapshot(), QStringLiteral("正在下载 Java 99")) >
+                          javaLogsBefore,
+                      "AA20 自动档日志里留下一句正在下载（用户翻日志时看得见）");
+            }
+            // ② 手动档：照旧问一句（用户明确选过 java.exe，要尊重这个选择）。
+            {
+                pinGlobalJava(QStringLiteral("C:/没有这个目录/java.exe"));
+                QApplication::processEvents();
+                QStringList notes;
+                QStringList prompts;
+                const bool invoked =
+                    runOneClick(QStringLiteral("java-manual-dl"), false, &notes, &prompts);
+                check(invoked, "AA20 手动档：一键导入接得上");
+                check(prompts.contains(QStringLiteral("需要 Java 环境")),
+                      "AA20 手动档仍然提示「需要 Java 环境」", prompts.join(QLatin1Char('/')));
+                unpinGlobalJava();
+            }
+            QApplication::processEvents();
+        }
+
+        qputenv("ProgramFiles", savedProgramFiles);
+        qputenv("ProgramFiles(x86)", savedProgramFilesX86);
+        qputenv("ProgramW6432", savedProgramW6432);
+        if (!javaJsonExisted) {
+            QDir(versionsDir.filePath(kJava99Id)).removeRecursively();
+        }
         QApplication::processEvents();
     }
     return 0;

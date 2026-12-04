@@ -645,11 +645,79 @@ bool ImportController::promptCurseForgeFileIssuesIfNeeded(const ModpackImport::P
     }
 }
 
+bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskId taskId,
+                                             QString *installerJavaOut, bool *cancelledOut,
+                                             QString *reasonOut) {
+    if (cancelledOut != nullptr) *cancelledOut = false;
+    GlobalJavaSettings *javaStore = m_owner->m_javaSettings;
+    QString found;
+    QString javaReason;
+    // 再核一遍本机：进来之前调的人核过，但这一段中间可能已经有人把 Java 装好了。
+    if (javaStore->installerJavaFor(requiredJavaMajor, javaStore->javaPath(), &found, &javaReason)) {
+        if (installerJavaOut != nullptr) *installerJavaOut = found;
+        return true;
+    }
+
+    const QString note = tr("正在下载 Java %1…").arg(requiredJavaMajor);
+    m_owner->appendLog(note);
+    // 写进这条安装任务**当前那一步**的小字：任务中心看得到，装完自动启动那边读的也是它
+    // （`PlayAfterInstall::installProgress`）。本地导入还没有任务，`taskId` 无效时什么也不写。
+    Tasks::TaskManager *tasks =
+        m_owner->m_activityCenter != nullptr ? m_owner->m_activityCenter->tasks() : nullptr;
+    const auto setJavaNote = [tasks, taskId](const QString &text) {
+        if (tasks == nullptr || taskId == Tasks::invalidTaskId() || !tasks->has(taskId)) return;
+        const QList<Tasks::TaskStep> steps = tasks->snapshot(taskId).steps;
+        for (int i = 0; i < steps.size(); ++i) {
+            if (steps.at(i).state != Tasks::TaskStepState::Running) continue;
+            tasks->setStepState(taskId, i, Tasks::TaskStepState::Running, text);
+            return;
+        }
+    };
+    setJavaNote(note);
+
+    // 用户在任务中心按了取消：这一趟要停下来。`ensureJavaForVersion()` 收的是一个合作式
+    // 取消位（启动那条路也用同一个口子），它在每个数据块 / 下一步之前看一眼 —— 不接的话
+    // 任务已经显示「已取消」，后台还在下几百 MB。
+    const auto userCancelled = std::make_shared<std::atomic_bool>(false);
+    QMetaObject::Connection cancelLink;
+    if (tasks != nullptr && taskId != Tasks::invalidTaskId()) {
+        cancelLink = connect(tasks, &Tasks::TaskManager::taskChanged, this,
+                             [tasks, taskId, userCancelled](Tasks::TaskId changed) {
+                                 if (changed != taskId) return;
+                                 if (Tasks::isTerminalState(tasks->snapshot(taskId).state)) {
+                                     userCancelled->store(true);
+                                 }
+                             });
+    }
+
+    EffectiveJavaSettings io = javaStore->effective();
+    bool ready = false;
+    QString downloadError;
+    m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
+    runOffUiThread([&] {
+        ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
+                                               &downloadError, false, true, {},
+                                               userCancelled.get());
+    });
+    m_owner->leaveSyncWait();
+    disconnect(cancelLink);
+
+    if (ready && javaStore->installerJavaFor(requiredJavaMajor, io.javaPath, &found, &javaReason)) {
+        if (installerJavaOut != nullptr) *installerJavaOut = found;
+        return true;
+    }
+    setJavaNote(userCancelled->load() ? tr("Java 下载已取消") : tr("Java 下载未完成"));
+    if (cancelledOut != nullptr) *cancelledOut = userCancelled->load();
+    if (reasonOut != nullptr) *reasonOut = downloadError.isEmpty() ? javaReason : downloadError;
+    return false;
+}
+
 bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pack,
                                                    bool allowInteractivePrompt,
                                                    QString *installerJavaOut,
                                                    bool *cancelledOut,
-                                                   QString *reasonOut) {
+                                                   QString *reasonOut,
+                                                   Tasks::TaskId taskId) {
     // 判据说明见 applyResolvedModpackImport() 里安装器 Java 那段；
     // 这里额外支持一键安装路径在未自动找到 Java 时交互下载或手动选择 java.exe。
     if (cancelledOut != nullptr) {
@@ -714,6 +782,21 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
         return false;
     }
 
+    // 自动档不问：Java 设置留在「自动」上，就是让我们自己补。这次实测里那一声询问把人
+    // 空了 8 分钟（#3）—— 提示框开在导入流程中间，人不点，整条安装就停在那儿，界面上
+    // 看不出是在等什么。手动档（用户明确选过 java.exe）仍然问一句：他要的就是那个路径。
+    // 版本号读不出来（`requiredJavaMajor <= 0`）时不下载：不知道该装哪一版，照旧交给用户。
+    if (m_owner->m_javaSettings->autoSelectJava() && requiredJavaMajor > 0) {
+        QString downloadReason;
+        if (downloadInstallerJava(requiredJavaMajor, taskId, installerJavaOut, cancelledOut,
+                                  &downloadReason)) {
+            return true;
+        }
+        if (reasonOut != nullptr) *reasonOut = downloadReason;
+        m_owner->appendLog(tr("自动下载 Java %1 未成功：%2").arg(requiredJavaMajor).arg(downloadReason));
+        return false;
+    }
+
     while (true) {
         auto *overlay = m_owner->m_ui->overlay();
         if (!overlay || overlay->promptOpen()) {
@@ -737,33 +820,10 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
                 .arg(javaReason),
             buttons, 0, -1);
         if (!downloadText.isEmpty() && choice == 0) {
-            GlobalJavaSettings *javaStore = m_owner->m_javaSettings;
-            QString alreadyFound;
-            if (javaStore->installerJavaFor(requiredJavaMajor, javaStore->javaPath(),
-                                            &alreadyFound, &javaReason)) {
-                if (installerJavaOut != nullptr) {
-                    *installerJavaOut = alreadyFound;
-                }
+            // 用户在这张框里主动选了「自动下载 Java N」：和自动档走同一段（含任务步骤上
+            // 那一句），失败就回到这张框再问一次。
+            if (downloadInstallerJava(requiredJavaMajor, taskId, installerJavaOut, nullptr, &javaReason)) {
                 return true;
-            }
-            EffectiveJavaSettings io = javaStore->effective();
-            bool ready = false;
-            QString downloadError;
-            m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
-            runOffUiThread([&] {
-                ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
-                                                        &downloadError, false, true);
-            });
-            m_owner->leaveSyncWait();
-            if (ready && m_owner->m_javaSettings->installerJavaFor(
-                             requiredJavaMajor, io.javaPath, &installerJava, &javaReason)) {
-                if (installerJavaOut != nullptr) {
-                    *installerJavaOut = installerJava;
-                }
-                return true;
-            }
-            if (!downloadError.isEmpty()) {
-                javaReason = downloadError;
             }
             continue;
         }
@@ -940,7 +1000,8 @@ void ImportController::continueOneClickImport(PreparedModpack &prepared,
     QString installerJava;
     bool javaCancelled = false;
     QString javaReason;
-    if (!resolveInstallerJavaForPack(prepared.pack, true, &installerJava, &javaCancelled, &javaReason)) {
+    if (!resolveInstallerJavaForPack(prepared.pack, true, &installerJava, &javaCancelled, &javaReason,
+                                     taskId)) {
         finishAbortedImportTask(taskId, javaCancelled,
                                 javaCancelled && javaReason.isEmpty() ? tr("Java 选择已取消") : javaReason);
         return;
