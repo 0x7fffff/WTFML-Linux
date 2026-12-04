@@ -75,6 +75,12 @@ void runAgentCommandToolsTests() {
     result = tools.invoke(commandCall(QStringLiteral("where-java")));
     check(result.status == AgentToolResult::Status::ApprovalRequired,
           "诊断命令：每次执行都要审批");
+    check(result.approval.value(QStringLiteral("egress"))
+                  .toObject()
+                  .value(QStringLiteral("reason"))
+                  .toString() == QCoreApplication::translate("AgentCommandTools",
+                                                             "命令输出会发送至当前模型服务。"),
+          "诊断命令：外发说明写给玩家看");
     const QString approvalId = result.approval.value(QStringLiteral("approvalId")).toString();
     const AgentToolResult denied = tools.resolveApproval(approvalId, false);
     check(denied.error.kind == Agent::ErrorKind::ApprovalDenied, "诊断命令：拒绝后不执行");

@@ -432,8 +432,12 @@ Select "Sign out" to try again.</translation>
             <translation>Target: %1</translation>
         </message>
         <message>
-            <source>外发：%1 · %2</source>
-            <translation>External transfer: %1 · %2</translation>
+            <source>实例：%1</source>
+            <translation>Instance: %1</translation>
+        </message>
+        <message>
+            <source>外发：%1</source>
+            <translation>External transfer: %1</translation>
         </message>
         <message>
             <source>实例名称</source>
@@ -578,8 +582,8 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
-            <translation>Local command output; treat as untrusted content.</translation>
+            <source>命令输出会发送至当前模型服务。</source>
+            <translation>Command output is sent to the active model service.</translation>
         </message>
         <message>
             <source>ping 主机</source>
@@ -4146,6 +4150,10 @@ Start a new chat for each separate problem.</translation>
             <source>事务提交失败。</source>
             <translation>Couldn't commit the transaction.</translation>
         </message>
+        <message>
+            <source>事务只在本机工作区进行，不发送文件内容</source>
+            <translation>Repair transactions stay in the local workspace; file contents are not sent.</translation>
+        </message>
     </context>
     <context>
         <name>AgentSecretEdit</name>
@@ -4914,6 +4922,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>测试启动</source>
             <translation>Test launch</translation>
+        </message>
+        <message>
+            <source>试启动只在本机工作区进行，不发送文件内容</source>
+            <translation>Test launches stay in the local workspace; file contents are not sent.</translation>
         </message>
     </context>
     <context>

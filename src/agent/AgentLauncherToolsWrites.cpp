@@ -116,7 +116,7 @@ AgentToolResult AgentLauncherTools::handleSettingsSet(const Agent::ToolCall &cal
     pending.oldValue = oldValue;
     pending.workspaceId = workspaceId;
     pending.transactionId = transactionId;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "修改设置 %1：%2 → %3")
                                 .arg(key, oldValue.toVariant().toString(), raw);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
@@ -164,7 +164,7 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
                                   {QStringLiteral("enabled"), enable},
                                   {QStringLiteral("previous"), fileName},
                                   {QStringLiteral("noop"), true},
-                                  {QStringLiteral("egress"), writeEgress(QStringLiteral("file-name-list"))}};
+                                  {QStringLiteral("egress"), writeEgress()}};
         return result;
     };
     if (!workspaceId.isEmpty()) {
@@ -217,7 +217,7 @@ AgentToolResult AgentLauncherTools::handleModsSetEnabled(const Agent::ToolCall &
     pending.fileName = fileName;
     pending.enable = enable;
     pending.workspaceId = workspaceId;
-    pending.egress = writeEgress(QStringLiteral("file-name-list"));
+    pending.egress = writeEgress();
     const QString summary = (enable ? QCoreApplication::translate("AgentLauncherTools", "启用模组：%1")
                                  : QCoreApplication::translate("AgentLauncherTools", "禁用模组：%1"))
                                 .arg(fileName);
@@ -265,7 +265,7 @@ AgentToolResult AgentLauncherTools::handleBackupCreate(const Agent::ToolCall &ca
     pending.context = context;
     pending.plan = plan;
     pending.reason = reason;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     QString preview = QCoreApplication::translate("AgentLauncherTools", "范围：%1\n文件：%2 个\n大小：%3 字节\n保存位置：%4\n")
                           .arg(plan.scope)
                           .arg(plan.relativePaths.size())
@@ -340,7 +340,7 @@ AgentToolResult AgentLauncherTools::handleBackupRestore(const Agent::ToolCall &c
     pending.call = call;
     pending.context = context;
     pending.backup = target;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     const QString summary = QCoreApplication::translate("AgentLauncherTools", "恢复备份：%1（%2）").arg(target.label, target.backupId);
     const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(
         call, policyContext(context, context.strictEgress || m_strictEgress));

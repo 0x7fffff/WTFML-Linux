@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QFormLayout>
 #include <QJsonArray>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -36,6 +37,8 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QThread>
 #include <QToolButton>
 
@@ -1175,23 +1178,203 @@ int UiAgentCheck() {
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     check(page->findChild<AgentApprovalCard *>() == nullptr, "智能体 UI：审批卡可收起");
 
-    // 计划卡：confirmEachTime 为真的步骤行末尾标「执行时单独确认」，其余不标。
+    // 计划卡（#209）：按 plan.steps 一步一行，预览框收起；参数写成「键: 值」，
+    // confirmEachTime 为真的那一步标「执行时单独确认」，其余不标。
     {
         AgentApprovalCard planCard;
+        const auto step = [](const char *tool, const char *reason, const QJsonObject &arguments) {
+            return QJsonObject{{QStringLiteral("tool"), QString::fromLatin1(tool)},
+                               {QStringLiteral("reason"), QString::fromUtf8(reason)},
+                               {QStringLiteral("arguments"), arguments}};
+        };
         planCard.setRequest(QJsonObject{
             {QStringLiteral("approvalId"), QStringLiteral("plan1")},
             {QStringLiteral("displayName"), QStringLiteral("修复计划")},
-            {QStringLiteral("preview"),
-             QStringLiteral("目标：修复\n1. fs.write — 改配置\n{}\n2. loader.install — 装加载器\n3. mods.setEnabled — 禁用")},
+            {QStringLiteral("target"), QStringLiteral("机械动力")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("workflow-plan")},
+                         {QStringLiteral("reason"), QStringLiteral("计划不含文件内容")}}},
+            {QStringLiteral("preview"), QStringLiteral("目标：修复\n1. fs.write — 改配置")},
+            {QStringLiteral("plan"),
+             QJsonObject{
+                 {QStringLiteral("steps"),
+                  QJsonArray{
+                      step("fs.write", "<b>改</b>配置",
+                           {{QStringLiteral("path"), QStringLiteral("config/a.toml")}}),
+                      step("loader.install", "装加载器",
+                           {{QStringLiteral("loader"), QStringLiteral("fabric")}}),
+                      step("mods.setEnabled", "禁用", {{QStringLiteral("enabled"), false}})}}}},
             {QStringLiteral("confirmEachTime"), QJsonArray{false, true, false}}});
         auto *preview = planCard.findChild<QPlainTextEdit *>(QStringLiteral("agentEgressPreviewCard"));
-        const QStringList lines = preview != nullptr ? preview->toPlainText().split(QChar(10)) : QStringList();
+        const auto details =
+            planCard.findChildren<QLabel *>(QStringLiteral("agentApprovalStepDetail"));
         const QString mark = QStringLiteral("执行时单独确认");
+        QStringList texts;
         int marked = 0;
-        for (const QString &line : lines) marked += line.contains(mark) ? 1 : 0;
-        check(marked == 1 && lines.value(3).startsWith(QStringLiteral("2. loader.install")) &&
-                  lines.value(3).contains(mark),
-              "智能体 UI：计划卡只给 confirmEachTime 为真的步骤标注", lines.join(QStringLiteral("|")));
+        for (QLabel *label : details) {
+            texts << label->text();
+            marked += label->text().contains(mark) ? 1 : 0;
+        }
+        check(preview != nullptr && preview->isHidden() && details.size() == 3 && marked == 1 &&
+                  texts.value(1).contains(mark) &&
+                  texts.value(0).contains(QStringLiteral("path: config/a.toml")) &&
+                  texts.value(2).contains(QStringLiteral("enabled: false")) &&
+                  !texts.join(QString()).contains(QLatin1Char('{')),
+              "智能体 UI：计划卡按步骤画、只给 confirmEachTime 为真的步骤标注",
+              texts.join(QStringLiteral("|")));
+        auto *reason = planCard.findChild<QLabel *>(QStringLiteral("agentApprovalStepReason"));
+        auto *target = planCard.findChild<QLabel *>(QStringLiteral("agentApprovalTarget"));
+        auto *egress = planCard.findChild<QLabel *>(QStringLiteral("agentApprovalEgress"));
+        check(reason != nullptr && reason->textFormat() == Qt::PlainText &&
+                  reason->text() == QStringLiteral("<b>改</b>配置"),
+              "智能体 UI：步骤理由按纯文本显示");
+        check(target != nullptr &&
+                  target->text() ==
+                      AgentApprovalCard::tr("实例：%1").arg(QStringLiteral("机械动力")) &&
+                  egress != nullptr && egress->isHidden(),
+              "智能体 UI：计划卡写「实例：」；workflow-plan 不发出本机，外发行不显示",
+              target != nullptr ? target->text() : QString());
+        // 差异卡：「+ 」「- 」行分别着成功、危险色，正文行不动。
+        planCard.setRequest(
+            QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("diff1")},
+                        {QStringLiteral("target"), QStringLiteral("config/a.toml")},
+                        {QStringLiteral("egress"),
+                         QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                                     {QStringLiteral("reason"),
+                                      QStringLiteral("需逐次确认；确认后仅发送脱敏片段。")}}},
+                        {QStringLiteral("diff"),
+                         QStringLiteral("--- 当前内容\n+++ 写入内容\n- a=1\n+ a=2\nb=3")}});
+        const Theme::Tokens tk = Theme::tokens();
+        const auto inkOf = [preview](int blockNumber) {
+            if (preview == nullptr) return QColor();
+            const QTextBlock block = preview->document()->findBlockByNumber(blockNumber);
+            return block.begin().fragment().charFormat().foreground().color();
+        };
+        check(target != nullptr &&
+                  target->text() ==
+                      AgentApprovalCard::tr("目标：%1").arg(QStringLiteral("config/a.toml")) &&
+                  egress != nullptr && egress->isHidden(),
+              "智能体 UI：单步卡仍写「目标：」；fs.write（kind=local）不显示外发行",
+              egress != nullptr ? egress->text() : QString());
+        // 浅色主题给增删行垫整行淡底，深色主题不垫。
+        const bool shaded =
+            preview != nullptr &&
+            preview->document()->findBlockByNumber(3).blockFormat().background().style() !=
+                Qt::NoBrush;
+        check(shaded == !Theme::isDark(), "智能体 UI：浅色主题差异行带淡底、深色不带");
+        check(preview != nullptr && !preview->isHidden() &&
+                  inkOf(2) == Theme::textTone(tk.dangerInk, tk.danger) &&
+                  inkOf(3) == Theme::textTone(tk.okInk, tk.ok) && inkOf(4) != inkOf(3),
+              "智能体 UI：差异行按增删着色", inkOf(2).name() + QLatin1Char('/') + inkOf(3).name());
+        // 启动器写类卡（writeEgress，kind=local）不显示外发行；命令卡真把输出交给模型服务，照旧显示。
+        planCard.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("toggle1")},
+            {QStringLiteral("displayName"), QStringLiteral("启停模组")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                         {QStringLiteral("reason"), QStringLiteral("写操作审批，不发送文件内容。")}}}});
+        check(egress != nullptr && egress->isHidden(),
+              "智能体 UI：启动器写类卡（kind=local）不显示外发行",
+              egress != nullptr ? egress->text() : QString());
+        const QString commandReason =
+            QCoreApplication::translate("AgentCommandTools", "命令输出会发送至当前模型服务。");
+        planCard.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("command1")},
+            {QStringLiteral("displayName"), QStringLiteral("诊断命令")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("command")},
+                         {QStringLiteral("reason"), commandReason}}}});
+        check(egress != nullptr && !egress->isHidden() &&
+                  egress->text() == AgentApprovalCard::tr("外发：%1").arg(commandReason),
+              "智能体 UI：命令卡显示「外发：命令输出会发送至当前模型服务。」",
+              egress != nullptr ? egress->text() : QString());
+    }
+
+    // 安装资源卡（#283 D2-4b）：请求里的 rows 按序画成「标签 值」两列，值为空的行不出，
+    // 预览框不再显示拼接文字；play 卡用同一套画法，行不变。
+    {
+        AgentApprovalCard card;
+        const auto row = [](const char *key, const char *label, const QString &value) {
+            return QJsonObject{{QStringLiteral("key"), QString::fromLatin1(key)},
+                               {QStringLiteral("label"), QString::fromUtf8(label)},
+                               {QStringLiteral("value"), value}};
+        };
+        // 表单里从上到下的值控件名（去掉前缀）。
+        const auto shownKeys = [&card](const QString &prefix) {
+            QStringList keys;
+            auto *rows = card.findChild<QWidget *>(QStringLiteral("agentApprovalPlayRows"));
+            auto *form = rows != nullptr ? qobject_cast<QFormLayout *>(rows->layout()) : nullptr;
+            if (form == nullptr || rows->isHidden()) return keys;
+            for (int i = 0; i < form->rowCount(); ++i) {
+                QLayoutItem *item = form->itemAt(i, QFormLayout::FieldRole);
+                if (item == nullptr || item->widget() == nullptr) continue;
+                const QString name = item->widget()->objectName();
+                if (name.startsWith(prefix)) keys << name.mid(prefix.size());
+            }
+            return keys;
+        };
+        const QString rowPrefix = QStringLiteral("agentApprovalRow_");
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("install1")},
+            {QStringLiteral("displayName"), QStringLiteral("安装资源")},
+            {QStringLiteral("summary"), QStringLiteral("将「Sodium」0.5.8 安装到「机械动力」。")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                         {QStringLiteral("reason"), QStringLiteral("安装只写本机目录")}}},
+            {QStringLiteral("preview"), QStringLiteral("类型｜模组\n版本｜0.5.8")},
+            {QStringLiteral("rows"),
+             QJsonArray{row("kind", "类型", QStringLiteral("模组")),
+                        row("version", "版本", QStringLiteral("0.5.8")),
+                        row("dependencies", "前置", QStringLiteral("Fabric API 0.92.2")),
+                        row("size", "下载大小", QStringLiteral("1.2 MB")),
+                        row("source", "来源", QStringLiteral("Modrinth")),
+                        row("existing", "已存在", QStringLiteral("1 个同名文件，不重复下载"))}}});
+        auto *installPreview =
+            card.findChild<QPlainTextEdit *>(QStringLiteral("agentEgressPreviewCard"));
+        auto *dependencies = card.findChild<QLabel *>(rowPrefix + QStringLiteral("dependencies"));
+        auto *installEgress = card.findChild<QLabel *>(QStringLiteral("agentApprovalEgress"));
+        check(installEgress != nullptr && installEgress->isHidden(),
+              "智能体 UI：安装资源卡 kind=local 不发出本机，外发行不显示",
+              installEgress != nullptr ? installEgress->text() : QString());
+        check(shownKeys(rowPrefix) == QStringList{QStringLiteral("kind"), QStringLiteral("version"),
+                                                  QStringLiteral("dependencies"),
+                                                  QStringLiteral("size"), QStringLiteral("source"),
+                                                  QStringLiteral("existing")} &&
+                  dependencies != nullptr && dependencies->textFormat() == Qt::PlainText &&
+                  dependencies->text() == QStringLiteral("Fabric API 0.92.2") &&
+                  installPreview != nullptr && installPreview->isHidden(),
+              "智能体 UI：安装资源卡按 rows 顺序画行、预览框不显示",
+              shownKeys(rowPrefix).join(QLatin1Char(',')));
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("install2")},
+            {QStringLiteral("displayName"), QStringLiteral("安装资源")},
+            {QStringLiteral("rows"),
+             QJsonArray{row("kind", "类型", QStringLiteral("光影")),
+                        row("dependencies", "前置", QStringLiteral("  ")),
+                        row("source", "来源", QStringLiteral("CurseForge"))}}});
+        check(shownKeys(rowPrefix) ==
+                      QStringList{QStringLiteral("kind"), QStringLiteral("source")} &&
+                  card.findChild<QLabel *>(rowPrefix + QStringLiteral("dependencies")) == nullptr,
+              "智能体 UI：安装资源卡值为空的行不出", shownKeys(rowPrefix).join(QLatin1Char(',')));
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("play1")},
+            {QStringLiteral("play"),
+             QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("机械动力")},
+                         {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+                         {QStringLiteral("loader"),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")},
+                                      {QStringLiteral("version"), QStringLiteral("47.3.0")}}},
+                         {QStringLiteral("source"), QStringLiteral("Modrinth")},
+                         {QStringLiteral("downloadSize"), 1048576}}}});
+        const QString playPrefix = QStringLiteral("agentApprovalPlay_");
+        auto *loader = card.findChild<QLabel *>(playPrefix + QStringLiteral("loader"));
+        check(shownKeys(playPrefix) ==
+                      QStringList{QStringLiteral("instanceName"), QStringLiteral("minecraftVersion"),
+                                  QStringLiteral("loader"), QStringLiteral("source"),
+                                  QStringLiteral("downloadSize")} &&
+                  shownKeys(rowPrefix).isEmpty() && loader != nullptr &&
+                  loader->text() == QStringLiteral("Forge 47.3.0"),
+              "智能体 UI：play 卡的行不变", shownKeys(playPrefix).join(QLatin1Char(',')));
     }
 
     // #136：960×620 与 1280×800 两档窗口，多会话 + 长对话时竖滑条计数。

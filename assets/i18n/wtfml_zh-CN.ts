@@ -420,7 +420,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>外发：%1 · %2</source>
+            <source>实例：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>外发：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -566,7 +570,7 @@
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
+            <source>命令输出会发送至当前模型服务。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4113,6 +4117,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>事务提交失败。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>事务只在本机工作区进行，不发送文件内容</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentSecretEdit</name>
@@ -4880,6 +4888,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>试启动只在本机工作区进行，不发送文件内容</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

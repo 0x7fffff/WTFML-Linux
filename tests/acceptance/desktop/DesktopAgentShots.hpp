@@ -15,6 +15,7 @@
 #include "controllers/BackupController.hpp"
 
 #include <QJsonArray>
+#include <QLocale>
 #include <QPointer>
 #include <QPushButton>
 #include <QTimer>
@@ -115,6 +116,7 @@ inline QWidget *planCard(MainWindow &w) {
                             : QStringLiteral("修复光影包导致的启动崩溃");
     QString preview = (en ? QStringLiteral("Goal: ") : QStringLiteral("目标：")) + goal + QLatin1Char(10);
     QJsonArray confirm;
+    QJsonArray planSteps;
     int index = 1;
     for (const Step &step : steps) {
         preview += QStringLiteral("%1. %2 — %3\n").arg(index++).arg(QString::fromLatin1(step.tool),
@@ -125,19 +127,123 @@ inline QWidget *planCard(MainWindow &w) {
         call.name = QString::fromLatin1(step.tool);
         call.arguments = step.arguments;
         confirm.append(AgentApprovalPolicy::alwaysConfirm(call));
+        planSteps.append(
+            QJsonObject{{QStringLiteral("tool"), call.name},
+                        {QStringLiteral("arguments"), step.arguments},
+                        {QStringLiteral("reason"), QString::fromUtf8(step.reason)},
+                        {QStringLiteral("verify"), call.name == QLatin1String("repair.verify")}});
     }
+    const QJsonObject plan{{QStringLiteral("goal"), goal}, {QStringLiteral("steps"), planSteps}};
     page->showApproval(QJsonObject{
         {QStringLiteral("approvalId"), QStringLiteral("plan-demo")},
-        {QStringLiteral("displayName"), QCoreApplication::translate("AgentWorkflowEngine", "修复计划")},
+        {QStringLiteral("displayName"),
+         QCoreApplication::translate("AgentWorkflowEngine", "修复计划")},
         {QStringLiteral("target"), QStringLiteral("机械动力 Create")},
         {QStringLiteral("summary"), goal},
         {QStringLiteral("preview"), preview.trimmed()},
         {QStringLiteral("backupHint"),
-         QCoreApplication::translate("AgentWorkflowEngine", "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。")},
+         QCoreApplication::translate(
+             "AgentWorkflowEngine",
+             "开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。")},
         {QStringLiteral("egress"),
          QJsonObject{{QStringLiteral("kind"), QStringLiteral("workflow-plan")},
-                     {QStringLiteral("reason"), QCoreApplication::translate("AgentWorkflowEngine", "计划不含文件内容")}}},
-        {QStringLiteral("confirmEachTime"), confirm}});
+                     {QStringLiteral("reason"),
+                      QCoreApplication::translate("AgentWorkflowEngine", "计划不含文件内容")}}},
+        {QStringLiteral("confirmEachTime"), confirm},
+        {QStringLiteral("plan"), plan}});
+    return &w;
+}
+
+/// 审批卡六种样子（#209）：单步写入、修复计划、平台查询首次确认、联网来源、play「安装并启动」、
+/// 安装资源（带前置行）。
+/// 请求走真的 AgentApprovalPolicy::request（档位字段与真卡一致），文字是演示数据。
+inline QWidget *approvalCard(MainWindow &w, const QString &kind) {
+    if (kind == QLatin1String("plan")) return planCard(w);
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page == nullptr) return &w;
+    const auto egress = [](const char *kindKey, const QString &reason) {
+        return QJsonObject{{QStringLiteral("kind"), QString::fromLatin1(kindKey)},
+                           {QStringLiteral("decision"), QStringLiteral("confirm")},
+                           {QStringLiteral("reason"), reason}};
+    };
+    QJsonObject request;
+    if (kind == QLatin1String("write")) {
+        request = AgentApprovalPolicy::request(
+            QStringLiteral("fs.write"), QStringLiteral("写入文件"),
+            QStringLiteral("config/iris.properties"),
+            QStringLiteral("写入 config/iris.properties（58 → 51 字节）"), QString(),
+            QStringLiteral("--- 当前内容\n+++ 写入内容\n- shaderPack=Complementary\n- "
+                           "maxShadowRenderDistance=32\n"
+                           "+ shaderPack=\n+ maxShadowRenderDistance=12"),
+            QCoreApplication::translate(
+                "AgentFileToolEngine",
+                "写入前会先备份，可在实例设置「备份与操作」页的「从快照恢复…」中还原。"),
+            egress("local", QCoreApplication::translate(
+                                      "AgentEgressPolicy", "需逐次确认；确认后仅发送脱敏片段。")));
+    } else if (kind == QLatin1String("platform")) {
+        request = AgentApprovalPolicy::request(
+            QStringLiteral("mods.analyzeCompatibility"), QStringLiteral("模组兼容性分析"),
+            QStringLiteral("机械动力 Create"),
+            QStringLiteral("分析模组兼容性：212 个文件（1.20.1 Forge）"),
+            QStringLiteral("本地先读每个 JAR 的声明（不联网）；平台查询只发 "
+                           "SHA-1，不发文件名，结果按哈希缓存。"
+                           "加 offline=true / platform=false "
+                           "可只做本地分析。确认后，本会话内的平台查询不再询问。"),
+            QString(), QStringLiteral("平台查询只发 SHA-1；本地分析不写盘。"),
+            egress("platform-query",
+                   QStringLiteral("把 212 个模组文件的 SHA-1 发给 Modrinth，不发文件名")));
+    } else if (kind == QLatin1String("web")) {
+        request = AgentApprovalPolicy::request(
+            QStringLiteral("web.fetch"), QStringLiteral("抓取网页"),
+            QStringLiteral("www.curseforge.com"),
+            QStringLiteral(
+                "抓取网页：https://www.curseforge.com/minecraft/mc-mods/iris-shaders/files"),
+            QStringLiteral("https://www.curseforge.com/minecraft/mc-mods/iris-shaders/files"),
+            QString(), QStringLiteral("仅连接公网地址，不跟随至内网；结果按不可信内容处理。"),
+            egress("web", QStringLiteral("请求将发送至第三方站点 www.curseforge.com")));
+    } else if (kind == QLatin1String("install")) {
+        const auto tr = [](const char *text) {
+            return QCoreApplication::translate("AgentLauncherTools", text);
+        };
+        const auto row = [](const char *key, const QString &label, const QString &value) {
+            return QJsonObject{{QStringLiteral("key"), QString::fromLatin1(key)},
+                               {QStringLiteral("label"), label},
+                               {QStringLiteral("value"), value}};
+        };
+        request = AgentApprovalPolicy::request(
+            QStringLiteral("resources.install"), tr("安装资源"), QString(),
+            tr("将「%1」%2 安装到「%3」。")
+                .arg(QStringLiteral("Iris Shaders"), QStringLiteral("1.7.2+1.20.1"),
+                     QStringLiteral("机械动力 Create")),
+            QString(), QString(), tr("只新增文件，不覆盖已有文件；安装后可撤销。"),
+            QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                        {QStringLiteral("decision"), QStringLiteral("auto")},
+                        {QStringLiteral("reason"), tr("安装只写本机目录")}});
+        request.insert(QStringLiteral("approveText"), tr("安装"));
+        request.insert(QStringLiteral("denyText"), tr("取消"));
+        request.insert(
+            QStringLiteral("rows"),
+            QJsonArray{row("kind", tr("类型"), QStringLiteral("模组")),
+                       row("version", tr("版本"), QStringLiteral("1.7.2+1.20.1")),
+                       row("dependencies", tr("前置"),
+                           QStringLiteral("Sodium 0.5.8、Fabric API 0.92.2")),
+                       row("size", tr("下载大小"), QLocale().formattedDataSize(4830000)),
+                       row("source", tr("来源"), QStringLiteral("Modrinth"))});
+    } else {
+        request = QJsonObject{
+            {QStringLiteral("play"),
+             QJsonObject{
+                 {QStringLiteral("instanceName"), QStringLiteral("机械动力：飞升之上")},
+                 {QStringLiteral("minecraftVersion"), QStringLiteral("1.18.2")},
+                 {QStringLiteral("loader"),
+                  QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")},
+                              {QStringLiteral("version"), QStringLiteral("40.2.4")}}},
+                 {QStringLiteral("modpack"), QStringLiteral("Create: Above and Beyond 1.3")},
+                 {QStringLiteral("source"), QStringLiteral("CurseForge")},
+                 {QStringLiteral("downloadSize"), 412000000.0}}}};
+    }
+    request.insert(QStringLiteral("approvalId"), QStringLiteral("approval-") + kind);
+    page->showApproval(request);
     return &w;
 }
 
@@ -225,6 +331,20 @@ inline QList<Shot> shots() {
         list.append({"5b-restore-confirm" + suffix(theme), theme, [](MainWindow &w) { return restorePicker(w, true); }});
         list.append({"6a-install-undo-picker" + suffix(theme), theme, [](MainWindow &w) { return installUndoPicker(w, false); }});
         list.append({"6b-install-undo-confirm" + suffix(theme), theme, [](MainWindow &w) { return installUndoPicker(w, true); }});
+    }
+    // 审批卡六种（#209）：浅、深各一张；单步写入另拍落日海崖，三套主题齐。
+    if (!en) {
+        for (const QString theme :
+             {QStringLiteral("emerald"), QStringLiteral("dark"), QStringLiteral("ocean")}) {
+            for (const QString kind :
+                 {QStringLiteral("write"), QStringLiteral("plan"), QStringLiteral("platform"),
+                  QStringLiteral("web"), QStringLiteral("play"), QStringLiteral("install")}) {
+                if (theme == QLatin1String("ocean") && kind != QLatin1String("write")) continue;
+                list.append(
+                    {"6-approval-" + kind + QLatin1Char('-') + theme + QStringLiteral(".png"),
+                     theme, [kind](MainWindow &w) { return approvalCard(w, kind); }});
+            }
+        }
     }
     for (const QString theme : {QStringLiteral("emerald"), QStringLiteral("dark")}) {
         if (en && theme == QLatin1String("dark")) continue;

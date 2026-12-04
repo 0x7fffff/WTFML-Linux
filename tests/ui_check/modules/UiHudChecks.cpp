@@ -893,11 +893,13 @@ int UiHudChecks(QApplication &app) {
             card.resize(360, card.sizeHint().height());
             const QImage face = card.grab().toImage().convertToFormat(QImage::Format_ARGB32);
             const QColor c = QColor::fromRgba(face.pixel(4, face.height() / 2));
-            check(c.red() > c.blue() + 20, "智能体页卡：仍垫警示暖色", rgbText(c));
+            check(c.red() <= c.blue() + 20, "智能体页卡：中性底、不垫警示暖色（#209）", rgbText(c));
         }
         check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝"),
               "智能体页卡：默认字「允许本次」「拒绝」");
-        check(deny->isDefault() && !allow->property("wtfmlButtonKind").isValid(), "智能体页卡：拒绝是默认钮、允许不挂按钮档");
+        check(deny->isDefault() && allow->property("wtfmlButtonKind").toString() ==
+                                       Theme::buttonKindKey(Theme::ButtonKind::Primary),
+              "智能体页卡：拒绝是默认钮、允许是主按钮（#209）");
         QJsonObject custom = generic(QStringLiteral("y"));
         custom.insert(QStringLiteral("approveText"), QStringLiteral("写入"));
         custom.insert(QStringLiteral("denyText"), QStringLiteral("不写"));
