@@ -187,6 +187,8 @@ agent/
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
+工具结果超过单次上限（输入预算的 1/8，夹在 2000~12000 token）时整份存成模型可读 artifact，消息里只留 `summary` 与 `data.artifactId` / `chars` / `estimatedTokens` 并标 `truncated: true`，模型用 `artifact.read` 按 offset / length 分页取。存不成（没会话、配额满）时照原样发，不把结果弄丢。
+
 系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
 
 压缩生效后，用户消息前面带固定英文摘要前缀（`Summary of the earlier conversation (original messages were compacted):` + 摘要正文 + 按从旧到新排列的 `Recent user messages (oldest first):`）。窗口从 assistant 开始时，另起一条用户消息放这段摘要并固定附带覆盖点前的最后一条用户原话，不随后续轮次变化。

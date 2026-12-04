@@ -87,6 +87,11 @@ double AgentLoop::estimateCalibration() const {
     return qMin(worst, 4.0);
 }
 
+int AgentLoop::toolResultTokenCap(int contextWindow, int maxOutput) {
+    const int budget = AgentContextBuilder::budgetFor(contextWindow, maxOutput);
+    return qBound(2000, budget / 8, 12000);
+}
+
 void AgentLoop::setToolEngine(AgentToolEngine *engine) {
     m_toolEngine = engine;
     if (m_toolEngine != nullptr) {
@@ -767,7 +772,27 @@ void AgentLoop::handleToolOutcome(const Agent::ToolCall &call, const AgentToolRe
                      {QStringLiteral("summary"), result.summary},
                      {QStringLiteral("data"), result.data}};
     if (!result.error.isEmpty()) body.insert(QStringLiteral("error"), result.error.toJson());
-    toolMessage.content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+    QString content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+    // 超限：整份落成模型可读 artifact，上下文里只留摘要与引用，模型用 artifact.read 分页取。
+    // 落不成（没接 sink、没会话、配额满）就照原样发：宁可大一点，也不把结果弄丢。
+    const int cap = toolResultTokenCap(m_config.profile.contextWindow, m_config.profile.maxOutput);
+    if (m_resultArtifactSink && AgentContextBuilder::estimateTokens(content) > cap) {
+        const QString artifactId = m_resultArtifactSink(call.name, content);
+        if (!artifactId.isEmpty()) {
+            const QJsonObject pointer{
+                {QStringLiteral("artifactId"), artifactId},
+                {QStringLiteral("chars"), content.size()},
+                {QStringLiteral("estimatedTokens"), AgentContextBuilder::estimateTokens(content)},
+                {QStringLiteral("hint"), QStringLiteral("结果超过单次上限，整份存成模型可读 artifact：用 artifact.read 按 offset / length 分页读。")}};  // i18n-ignore
+            body = QJsonObject{{QStringLiteral("ok"), result.status == AgentToolResult::Status::Ok},
+                               {QStringLiteral("summary"), result.summary},
+                               {QStringLiteral("data"), pointer},
+                               {QStringLiteral("truncated"), true}};
+            if (!result.error.isEmpty()) body.insert(QStringLiteral("error"), result.error.toJson());
+            content = QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+        }
+    }
+    toolMessage.content = content;
     m_history.append(toolMessage);
     m_sessionToolCalls += 1;
     // 失败也占用最近调用窗口，重试时仍走工具执行；只有成功结果可以复用。

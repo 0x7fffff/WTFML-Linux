@@ -26,6 +26,8 @@
 #include <QPair>
 #include <QString>
 
+#include <functional>
+
 class QTimer;
 
 class AgentLoop : public QObject {
@@ -99,6 +101,14 @@ public:
 
     /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
     static constexpr int kEstimateRatioWindow = 5;
+
+    /// 单个工具结果的估算 token 上限：输入预算的 1/8，夹在 2000~12000 之间。
+    /// 超过就把整份结果落成模型可读 artifact，上下文里只留摘要与引用。
+    static int toolResultTokenCap(int contextWindow, int maxOutput);
+
+    /// 工具结果超限时把整份内容存成模型可读 artifact，返回 artifactId（空 = 没存成）。
+    using ResultArtifactSink = std::function<QString(const QString &toolName, const QString &content)>;
+    void setResultArtifactSink(ResultArtifactSink sink) { m_resultArtifactSink = std::move(sink); }
 
     /// 测试专用：把退避压成 0，避免单测等 1s/4s。
     void setRetryDelaysForTest(const QList<int> &delays);
@@ -180,6 +190,7 @@ private:
     /// 回复被 max_tokens 截断后的重发：这一轮用翻倍后的单次输出上限，且只重发一次。
     int m_outputOverride = 0;
     int m_lengthRetries = 0;
+    ResultArtifactSink m_resultArtifactSink;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
     int m_generation = 0;

@@ -268,6 +268,36 @@ public:
     AgentToolSink m_sink;
 };
 
+class BigResultEngine : public AgentToolEngine {
+public:
+    QJsonArray schemas() const override {
+        return QJsonArray{QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("function")},
+            {QStringLiteral("function"),
+             QJsonObject{{QStringLiteral("name"), QStringLiteral("fs.list")}}}}};
+    }
+    AgentToolResult invoke(const Agent::ToolCall &) override {
+        ++invokeCount;
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary = QStringLiteral("依赖图：87 个模组、381 条边");
+        result.data = QJsonObject{{QStringLiteral("nodes"), QString(payloadChars, QLatin1Char('x'))}};
+        return result;
+    }
+    AgentToolResult resolveApproval(const QString &, bool) override {
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Error;
+        result.summary = QStringLiteral("不审批");
+        return result;
+    }
+    void cancelPending() override {}
+    bool handles(const QString &internalName) const override {
+        return internalName == QStringLiteral("fs.list");
+    }
+    int invokeCount = 0;
+    int payloadChars = 60000;
+};
+
 bool waitFor(const std::function<bool()> &predicate, int timeoutMs = 2000) {
     QElapsedTimer clock;
     clock.start();
@@ -1321,6 +1351,50 @@ void runAgentLoopTests() {
                   engine.invokeCount == 0 && loop.history().constLast().role == Agent::Role::Tool,
               "#288 装不下就不重发：截断的工具调用不执行，只提示",
               QString("%1 次请求 / 工具执行 %2 次").arg(client.requests.size()).arg(engine.invokeCount));
+    }
+    {
+        // #288 工具结果超过单次上限：整份落成模型可读 artifact，上下文里只留摘要与引用；
+        // 没超限的结果照原样发。
+        for (const int payload : {60000, 100}) {
+            FakeModelClient client;
+            client.useTools = true;
+            BigResultEngine engine;
+            engine.payloadChars = payload;
+            AgentLoop loop(&client);
+            loop.setToolEngine(&engine);
+            AgentLoop::Config config;
+            config.profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+            config.profile.model = QStringLiteral("m");
+            config.profile.contextWindow = 8192;
+            config.profile.maxOutput = 512;
+            config.apiKey = QStringLiteral("k");
+            loop.setConfig(config);
+            loop.setRetryDelaysForTest({0, 0});
+            QStringList sunk;
+            loop.setResultArtifactSink([&sunk](const QString &toolName, const QString &content) {
+                sunk.append(toolName + QLatin1Char(':') + QString::number(content.size()));
+                return QStringLiteral("artifact-1");
+            });
+            loop.setHistory({user(QStringLiteral("看依赖图"))});
+            loop.start();
+            const bool done = waitFor([&] { return loop.state() == AgentLoop::State::Completed; });
+            QString toolContent;
+            for (const Agent::Message &message : loop.history()) {
+                if (message.role == Agent::Role::Tool) toolContent = message.content;
+            }
+            if (payload > 1000) {
+                check(done && sunk.size() == 1 && engine.invokeCount == 1 &&
+                          toolContent.contains(QStringLiteral("artifact-1")) &&
+                          toolContent.contains(QStringLiteral("truncated")) &&
+                          toolContent.size() < 1000,
+                      "#288 超限的工具结果落成 artifact，上下文只留摘要与引用",
+                      QString("落盘 %1 / 上下文 %2 字符").arg(sunk.value(0)).arg(toolContent.size()));
+            } else {
+                check(done && sunk.isEmpty() && toolContent.contains(QString(payload, QLatin1Char('x'))),
+                      "#288 没超限的工具结果照原样发",
+                      QString("上下文 %1 字符").arg(toolContent.size()));
+            }
+        }
     }
 
 }
