@@ -71,6 +71,13 @@ QString versionIdOf(const QJsonValue &value) {
     return value.toObject().value(QStringLiteral("id")).toString();
 }
 
+/// 版本总数：引擎在截断前把它写进 `total`；旧会话里的结果没有这个键，退回数组长度。
+int versionTotal(const QJsonObject &data, const QJsonArray &rows) {
+    const QJsonValue total = data.value(QStringLiteral("total"));
+    if (total.isDouble()) return total.toInt();
+    return int(rows.size());
+}
+
 /// play.instances：每个实例一行「名称 · 游戏版本 · 加载器」。
 QString instancesDetail(const QJsonObject &data) {
     const QJsonArray rows = data.value(QStringLiteral("instances")).toArray();
@@ -128,7 +135,7 @@ QString modpackVersionsDetail(const QJsonObject &data) {
             QStringLiteral(" · "));
         if (!line.isEmpty()) lines << line;
     }
-    lines << tr("共 %1 个版本").arg(rows.size());
+    lines << tr("共 %1 个版本").arg(versionTotal(data, rows));
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -142,7 +149,8 @@ QString versionListDetail(const QJsonObject &data) {
         const QString id = versionIdOf(value);
         if (!id.isEmpty()) ids << id;
     }
-    return ids.join(QStringLiteral("、")) + QLatin1Char('\n') + tr("共 %1 个").arg(rows.size());  // i18n-ignore
+    const QString total = tr("共 %1 个").arg(versionTotal(data, rows));  // i18n-ignore
+    return ids.join(QStringLiteral("、")) + QLatin1Char('\n') + total;  // i18n-ignore
 }
 
 QString instanceNameOf(const QJsonObject &data) {

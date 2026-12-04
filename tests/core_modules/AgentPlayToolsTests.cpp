@@ -82,7 +82,7 @@ public:
         lastQuery = query;
         lastType = type;
         QList<AgentPlayGameVersion> versions;
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < gameVersionCount; ++i) {
             AgentPlayGameVersion version;
             version.id = QStringLiteral("1.20.%1").arg(i);
             version.type = i % 2 == 0 ? QStringLiteral("release") : QStringLiteral("snapshot");
@@ -103,7 +103,7 @@ public:
         }
         QStringList versions;
         QList<bool> stable;
-        for (int i = 0; i < 50; ++i) {
+        for (int i = 0; i < loaderVersionCount; ++i) {
             versions.append(QStringLiteral("0.15.%1").arg(i));
             stable.append(i == 0);
         }
@@ -156,7 +156,7 @@ public:
         lastSource = source;
         lastProjectId = projectId;
         QList<AgentPlayVersionEntry> versions;
-        for (int i = 0; i < 25; ++i) {
+        for (int i = 0; i < modpackVersionCount; ++i) {
             AgentPlayVersionEntry entry;
             entry.versionId = QStringLiteral("ver%1").arg(i);
             entry.name = QStringLiteral("Create %1").arg(i);
@@ -228,6 +228,10 @@ public:
     }
 
     int rowCount = 3;
+    // 三个列表工具回多少条由这几个字段定：用例里改小就能测「没截断」那条路。
+    int gameVersionCount = 60;
+    int loaderVersionCount = 50;
+    int modpackVersionCount = 25;
     bool validateCalled = false;
     bool installCalled = false;
     bool withFabricApi = false;
@@ -380,6 +384,11 @@ void runAgentPlayToolsTests() {
               delivered.constLast().status == AgentToolResult::Status::Ok &&
               delivered.constLast().data.value(QStringLiteral("versions")).toArray().size() == 5,
           "启动游戏：游戏版本按 limit 裁剪");
+    // #5：总数（截断前）进 data.total，摘要写「，列出前 N 个」，头一行和详情才对得上。
+    check(delivered.constLast().data.value(QStringLiteral("total")).toInt() == 60 &&
+              delivered.constLast().summary.contains(QStringLiteral("列出前 5 个")),
+          "★ 启动游戏：游戏版本带截断前的总数，摘要写列出前几个",
+          delivered.constLast().summary);
 
     delivered.clear();
     engine.invoke(callFor(QStringLiteral("play.loaderVersions"),
@@ -389,6 +398,10 @@ void runAgentPlayToolsTests() {
               delivered.constLast().data.value(QStringLiteral("versions")).toArray().size() == 40 &&
               delivered.constLast().data.value(QStringLiteral("truncated")).toBool(),
           "启动游戏：加载器版本最多 40 条");
+    check(delivered.constLast().data.value(QStringLiteral("total")).toInt() == 50 &&
+              delivered.constLast().summary.contains(QStringLiteral("列出前 40 个")),
+          "★ 启动游戏：加载器版本带截断前的总数，摘要写列出前几个",
+          delivered.constLast().summary);
 
     // 宿主回错误：按工具失败交回，不回一张空表（模型分不清「没有」和「没查到」）。
     delivered.clear();
@@ -510,6 +523,22 @@ void runAgentPlayToolsTests() {
                                       QStringLiteral("published"), QStringLiteral("versionId"),
                                       QStringLiteral("versionNumber")}),
           "启动游戏：版本行只有白名单字段", versionKeys.join(QLatin1Char(',')));
+    check(versions.data.value(QStringLiteral("total")).toInt() == 25 &&
+              versions.summary.contains(QStringLiteral("列出前 20 个")),
+          "★ 启动游戏：整合包版本带截断前的总数，摘要写列出前几个", versions.summary);
+
+    // 没截断：总数就是条数，摘要只写总数、不写「列出前几个」。
+    host.modpackVersionCount = 3;
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.modpackVersions"),
+                          QJsonObject{{QStringLiteral("source"), QStringLiteral("modrinth")},
+                                      {QStringLiteral("projectId"), QStringLiteral("proj0")}}));
+    const AgentToolResult fewVersions = delivered.value(0);
+    check(fewVersions.data.value(QStringLiteral("total")).toInt() == 3 &&
+              fewVersions.data.value(QStringLiteral("versions")).toArray().size() == 3 &&
+              !fewVersions.data.value(QStringLiteral("truncated")).toBool() &&
+              fewVersions.summary == QStringLiteral("3 个版本。"),
+          "★ 启动游戏：没截断时摘要只写总数", fewVersions.summary);
 
     // play.install：校验失败直接报错、不弹审批（P11）。校验的结果一律经 sink 交回
     // （装 Fabric 时那一发要联网，所以 `invoke()` 只能先回 Pending）。
