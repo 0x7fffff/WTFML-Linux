@@ -11005,8 +11005,8 @@ Restore defaults?</translation>
             <translation>Installation canceled.</translation>
         </message>
         <message>
-            <source>%1 已装好，登录后自动启动</source>
-            <translation>%1 installed. Launches after sign-in</translation>
+            <source>尚未登录账号</source>
+            <translation>Not signed in to an account</translation>
         </message>
     </context>
     <context>

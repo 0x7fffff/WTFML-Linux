@@ -838,7 +838,7 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(hud.agentState() == State::Done && !conv->progressBlock()->isVisible(), "启动成功：Done，进度条收起");
 
-        // 装好了但没登录：一行「{name} 已装好，登录后自动启动」+「登录」；点按钮发 loginRequested；清除后那一行消失。
+        // 装好了但没登录：一行「尚未登录账号」+「登录」；点按钮发 loginRequested；清除后那一行消失。
         {
             int logins = 0;
             QObject::connect(&hud, &HudWindow::loginRequested, [&]() { ++logins; });
@@ -847,10 +847,10 @@ int UiHudChecks(QApplication &app) {
             pump();
             auto *loginButton = conv->findChild<QPushButton *>(QStringLiteral("hudLoginButton"));
             check(conv->loginText()->isVisible() &&
-                      conv->loginText()->text() == HudConversation::tr("%1 已装好，登录后自动启动").arg(QStringLiteral("ATM10")) &&
+                      conv->loginText()->text() == HudConversation::tr("尚未登录账号") &&
                       loginButton != nullptr && loginButton->isVisible() && loginButton->text() == HudConversation::tr("登录") &&
                       !conv->progressBlock()->isVisible(),
-                  "装好未登录：出现「已装好，登录后自动启动」和「登录」按钮，进度条收起", conv->loginText()->text());
+                  "装好未登录：出现「尚未登录账号」和「登录」按钮，进度条收起", conv->loginText()->text());
             if (loginButton != nullptr) loginButton->click();
             check(logins == 1, "「登录」按钮发 loginRequested");
             submit(QStringLiteral("随便问一句"));

@@ -34,6 +34,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QScreen>
@@ -89,6 +90,73 @@ inline QList<HudWindow::Instance> demoInstances() {
 }
 
 inline void run(QApplication &app, MainWindow &window, const QString &root) {
+    if (qEnvironmentVariable("WTFML_SHOT_FILTER") == QStringLiteral("2c")) {
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(app);
+        window.hide();
+        AgentController *agent = window.agentController();
+        auto *model = new B7Model(&window);
+        model->reply = QStringLiteral("已找到 All the Mods 10（ATM10）8.6，正在开始安装。");
+        agent->setModelClientForTest(model);
+        AgentProviderProfile profile;
+        profile.id = QStringLiteral("shot");
+        profile.name = QStringLiteral("示例服务");
+        profile.baseUrl = QStringLiteral("https://api.example.com/v1");
+        profile.model = QStringLiteral("example-model");
+        agent->applyProfileForTest(profile, QStringLiteral("sk-example"));
+        auto *after = window.findChild<PlayAfterInstall *>();
+        if (after != nullptr) {
+            after->setAccountReadyProbe([] { return false; });
+            after->setMemoryProbe([](const QString &) {
+                PlayAfterInstall::MemoryFacts facts;
+                facts.recommendedMb = 8192;
+                facts.effectiveMb = 4096;
+                facts.autoMemory = false;
+                facts.hostTotalMb = 16384;
+                return facts;
+            });
+        }
+        window.showHud();
+        QTimer::singleShot(400, &window, [&window] {
+            if (HudWindow *real = window.hudWindow()) {
+                real->raise();
+                submitOnHud(real, QStringLiteral("我想玩 ATM10"));
+            }
+        });
+        QTimer::singleShot(1100, &window, [&window] {
+            auto *activity = window.findChild<ActivityCenterController *>();
+            auto *afterPtr = window.findChild<PlayAfterInstall *>();
+            if (activity != nullptr && afterPtr != nullptr) {
+                const QString pack = QStringLiteral("All the Mods 10-8.6");
+                const Tasks::TaskId id = activity->tasks()->begin(
+                    Tasks::TaskKind::Install, QStringLiteral("安装 %1").arg(pack), pack,
+                    {Tasks::TaskStep{QStringLiteral("下载模组"), Tasks::TaskStepState::Running, QString()}});
+                afterPtr->watch(id, pack);
+                activity->tasks()->succeed(id);
+            }
+        });
+        QTimer::singleShot(1700, &window, [&app, &window, root] {
+            HudWindow *real = window.hudWindow();
+            if (real != nullptr) {
+                QApplication::processEvents();
+                QWidget *below = real->belowPanel();
+                QRect area = real->geometry();
+                if (below != nullptr && below->isVisible()) area |= below->geometry();
+                area.adjust(-24, -24, 24, 24);
+                QImage canvas(area.size(), QImage::Format_ARGB32);
+                canvas.fill(QColor(24, 28, 36));
+                QPainter painter(&canvas);
+                painter.drawPixmap(real->geometry().topLeft() - area.topLeft(), real->grab());
+                if (below != nullptr && below->isVisible()) {
+                    painter.drawPixmap(below->geometry().topLeft() - area.topLeft(), below->grab());
+                }
+                painter.end();
+                canvas.save(root + QStringLiteral("/2c-hud-needs-login.png"));
+            }
+            app.exit(0);
+        });
+        return;
+    }
     window.hide();  // HUD 显示时主窗口藏着（方案 §2.2）
     auto *hud = new HudWindow;
     // 置顶（§12.1 HUD 本来就置顶）：桌面上别的窗口挡在那块时，截屏截到的是它们。

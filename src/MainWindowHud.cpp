@@ -121,15 +121,12 @@ void MainWindow::setupHud() {
     connect(after, &PlayAfterInstall::launchProgress, m_hud, &HudWindow::setLaunchProgress);
     connect(after, &PlayAfterInstall::launchResult, m_hud,
             [this](const QString &, bool started, const QString &reason) { m_hud->setLaunchResult(started, reason); });
-    // 装好了但没登录（#2）：浮层写「{实例} 已装好，登录后自动启动」+「登录」，登录成功自动接着启动。
+    // 装好了但没登录（#2）：对话说明「已装好，登录后自动启动」，浮层登录行只显示「尚未登录账号」+「登录」。
     connect(after, &PlayAfterInstall::launchNeedsLogin, m_hud, &HudWindow::setLaunchNeedsLogin);
     connect(m_hud, &HudWindow::loginRequested, this, [this] {
         if (m_authManager->loginInFlight()) return;  // 已经在等网页那边，别起第二趟
         m_authManager->loginMicrosoft();
     });
-    // 建议内存高于当前设置（#6）：浮层里一句，不改成任何设置。
-    connect(after, &PlayAfterInstall::memoryNotice, m_hud,
-            [this](const QString &, const QString &text) { m_hud->showNotice(text); });
 
     // #11：胶囊显示的是主页当前选中的实例，主页那边一换就跟着换（不锁实例的会话才看得到）。
     if (QComboBox *home = m_ui->getInstalledVersionCombo()) {
