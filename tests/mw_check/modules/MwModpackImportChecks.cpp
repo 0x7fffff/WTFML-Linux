@@ -1003,7 +1003,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         answerNextPrompt(0);  // 点「查看实例」
         window.simulateModpackImportFinishedForTest(
             kImportedId,
-            QStringLiteral("整合包「All the Mods 9」已导入，实例列表中名称为「All the Mods 9 - Test」。"));
+            QStringLiteral("整合包「All the Mods 9」已安装为实例「All the Mods 9 - Test」。"));
         for (int i = 0; i < 6; ++i) {
             QApplication::processEvents();
         }
@@ -1263,6 +1263,226 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         if (!javaJsonExisted) {
             QDir(versionsDir.filePath(kJava99Id)).removeRecursively();
         }
+        QApplication::processEvents();
+    }
+    // ---- AA21 导入收尾：完成文字用玩家起的名字、覆盖文件只写日志、平台 logo 优先 -------
+    //
+    // 三件事一起量，走的是**同一次真导入**（本地原版清单 + 本地文件地址，一个外网包都不发）：
+    // - #8 完成那一句要写「整合包「ATM10」已安装为实例「ATM10」。」，不再拼
+    //   「名称-版本-加载器」（`ATM10-1.99.147`）—— 实例列表、确认卡上写的都是那个名字；
+    // - #9 「（已解压 N 个覆盖文件）」不进完成弹窗，数量写进日志；
+    // - #13 下载页那条路传下来的项目 logo（`coverCacheId`）优先于包里那张 `icon.png`；
+    //   没有这个键（本地 zip 导入）时仍用包里的图。
+    {
+        auto *vm = window.findChild<VersionManager *>();
+        auto *imports = window.findChild<ImportController *>();
+        check(vm != nullptr && imports != nullptr,
+              "AA21 前提：VersionManager / ImportController 都找得到");
+        QTemporaryDir packDir;
+        const QString root = packDir.path();
+        const QByteArray clientBytes = QByteArrayLiteral("atm10-client");
+        const QByteArray modBytes = QByteArrayLiteral("atm10-mod");
+        const QByteArray overrideBytes = QByteArrayLiteral("[atm10]\nkey=value\n");
+        const auto sha1Hex = [](const QByteArray &bytes) {
+            return QString::fromLatin1(
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+        };
+        writeFileAt(root + QStringLiteral("/client.bin"), clientBytes);
+        writeFileAt(root + QStringLiteral("/mod.bin"), modBytes);
+        writeFileAt(root + QStringLiteral("/atm10.toml"), overrideBytes);
+        // 包里那张图标是**蓝色**，平台 logo 那张是**红色**：一眼分得出用的是哪一张。
+        QImage packIcon(16, 16, QImage::Format_ARGB32);
+        packIcon.fill(Qt::blue);
+        const QString packIconPath = root + QStringLiteral("/icon.png");
+        const bool packIconSaved = packIcon.save(packIconPath, "PNG");
+        QImage platformLogo(16, 16, QImage::Format_ARGB32);
+        platformLogo.fill(Qt::red);
+        const QString platformLogoPath = root + QStringLiteral("/platform-logo.png");
+        const bool platformLogoSaved = platformLogo.save(platformLogoPath, "PNG");
+
+        const QString baseUrl = QUrl::fromLocalFile(root + QStringLiteral("/base.json")).toString();
+        const QString clientUrl = QUrl::fromLocalFile(root + QStringLiteral("/client.bin")).toString();
+        const QString modUrl = QUrl::fromLocalFile(root + QStringLiteral("/mod.bin")).toString();
+        const QJsonObject baseJson{
+            {QStringLiteral("id"), QStringLiteral("1.99.147")},
+            {QStringLiteral("type"), QStringLiteral("release")},
+            {QStringLiteral("mainClass"), QStringLiteral("net.minecraft.client.main.Main")},
+            {QStringLiteral("libraries"), QJsonArray{}},
+            {QStringLiteral("downloads"),
+             QJsonObject{{QStringLiteral("client"),
+                          QJsonObject{{QStringLiteral("url"), clientUrl},
+                                      {QStringLiteral("sha1"), sha1Hex(clientBytes)},
+                                      {QStringLiteral("size"), clientBytes.size()}}}}}};
+        writeFileAt(root + QStringLiteral("/base.json"), QJsonDocument(baseJson).toJson());
+        const QString indexPath = root + QStringLiteral("/index.json");
+        writeFileAt(indexPath,
+                    QJsonDocument(QJsonObject{
+                                      {QStringLiteral("versions"),
+                                       QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("1.99.147")},
+                                                              {QStringLiteral("type"), QStringLiteral("release")},
+                                                              {QStringLiteral("url"), baseUrl}}}}})
+                        .toJson());
+        const QByteArray manifestBytes = QByteArrayLiteral(R"({
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "8.6",
+            "name": "ATM10",
+            "dependencies": {"minecraft": "1.99.147"},
+            "files": [{"path": "mods/atm10.jar",
+                       "hashes": {"sha1": "__SHA1__"},
+                       "downloads": ["__URL__"],
+                       "fileSize": __SIZE__}]
+        })")
+                                          .replace("__SHA1__", sha1Hex(modBytes).toUtf8())
+                                          .replace("__URL__", modUrl.toUtf8())
+                                          .replace("__SIZE__", QByteArray::number(modBytes.size()));
+        const QString manifestPath = root + QStringLiteral("/modrinth.index.json");
+        writeFileAt(manifestPath, manifestBytes);
+        const QString mrpackPath = root + QStringLiteral("/atm10.mrpack");
+        QString zipErr;
+        const bool zipped = packIconSaved && platformLogoSaved &&
+                            ZipUtil::createZip(mrpackPath,
+                                               {{QStringLiteral("modrinth.index.json"), manifestPath},
+                                                {QStringLiteral("overrides/config/atm10.toml"),
+                                                 root + QStringLiteral("/atm10.toml")},
+                                                {QStringLiteral("overrides/icon.png"), packIconPath}},
+                                               &zipErr);
+        check(zipped, "AA21 前提：带覆盖文件和包内图标的 .mrpack 打出来了", zipErr);
+
+        const QString platformCoverId = QStringLiteral("AAatm10A");
+        const QString platformCoverPath = ResourceStore::iconCachePath(platformCoverId);
+        const bool logoCached =
+            zipped && !platformCoverPath.isEmpty() &&
+            QDir().mkpath(QFileInfo(platformCoverPath).absolutePath()) &&
+            QFile::copy(platformLogoPath, platformCoverPath);
+        check(logoCached, "AA21 前提：平台 logo 的缓存图摆好了", platformCoverPath);
+
+        const bool prevMirror = vm != nullptr && vm->downloads()->useMirror();
+        if (vm != nullptr) {
+            vm->setUseMirror(false);
+            vm->setVersionManifestUrlOverride(QUrl::fromLocalFile(indexPath).toString());
+            bool manifestReady = false;
+            QEventLoop manifestLoop;
+            const auto manifestConn = QObject::connect(
+                vm, &VersionManager::versionsFetched, &manifestLoop,
+                [&](const QStringList &versions) {
+                    if (versions.contains(QStringLiteral("1.99.147"))) manifestReady = true;
+                    manifestLoop.quit();
+                });
+            QTimer::singleShot(3000, &manifestLoop, &QEventLoop::quit);
+            vm->fetchAvailableVersions();
+            manifestLoop.exec();
+            QObject::disconnect(manifestConn);
+            check(manifestReady, "AA21 前提：本地原版清单 1.99.147 已载入");
+        }
+
+        // 同一份包装两次：第一次带平台 logo 的钥匙，第二次不带（= 本地 zip 导入那条路）。
+        //
+        // NOTE: 装完那一刻产品会弹一张**模态**的「整合包已安装」（`InlineMessage::ask`，
+        // 查看实例 / 立即启动 / 确定），它开在导入自己的事件循环里。没人点就一直等 ——
+        // 所以每一趟都排一个答框的定时器，点最后一颗（「确定」）并记下标题。
+        const auto runImport = [&](const QString &instanceId, const QString &coverCacheId,
+                                   QString *messageOut, QStringList *promptsOut) {
+            if (vm == nullptr || imports == nullptr) return false;
+            bool done = false, ok = false;
+            QString message;
+            const QMetaObject::Connection finishConn = QObject::connect(
+                vm, &VersionManager::versionDownloadFinished, &window,
+                [&](const QString &id, bool success, const QString &text) {
+                    if (id != instanceId) return;
+                    done = true;
+                    ok = success;
+                    message = text;
+                });
+            if (QFileInfo::exists(AppPaths::versionDir(instanceId))) {
+                QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+            }
+            QTimer promptCloser;
+            QObject::connect(&promptCloser, &QTimer::timeout, &window, [promptsOut] {
+                InlineMessageBox *box = currentPrompt();
+                if (box == nullptr) return;
+                int last = 0;
+                while (box->findChild<QPushButton *>(InlineMessageBox::buttonName(last + 1)) != nullptr) {
+                    ++last;
+                }
+                clickPromptButton(last);
+                if (promptsOut != nullptr) promptsOut->append(g_modalTitle);
+            });
+            promptCloser.start(20);
+            imports->importModpackOneClick(mrpackPath, instanceId, Tasks::invalidTaskId(), true,
+                                           coverCacheId, QString());
+            const bool settled = pumpUntil([&] { return done; }, 20000);
+            promptCloser.stop();
+            QObject::disconnect(finishConn);
+            QApplication::processEvents();
+            if (messageOut != nullptr) *messageOut = message;
+            return settled && ok;
+        };
+
+        if (zipped && logoCached && vm != nullptr && imports != nullptr) {
+            QString message;
+            QStringList prompts;
+            const bool imported = runImport(QStringLiteral("ATM10"), platformCoverId, &message, &prompts);
+            check(imported, "AA21 前提：带平台 logo 的一次导入成功", message);
+            check(prompts.contains(QStringLiteral("整合包已安装")),
+                  "AA21 前提：装完弹出「整合包已安装」", prompts.join(QLatin1Char('/')));
+            // #8 完成文字用玩家起的名字
+            check(message.contains(QStringLiteral("实例「ATM10」")),
+                  "#8 完成文字写「整合包「ATM10」已安装为实例「ATM10」。」", message);
+            check(!message.contains(QStringLiteral("ATM10-1.99.147")),
+                  "#8 完成文字不再拼「名称-版本-加载器」", message);
+            // #9 「已解压」不进完成弹窗，数量写进日志
+            check(!message.contains(QStringLiteral("覆盖文件")),
+                  "#9 完成文字里没有「（已解压 N 个覆盖文件）」", message);
+            // 这一条要和旧写法分得开：旧文案「（已解压 N 个覆盖文件）」挂在完成那一句后面，
+            // 而完成那一句本身也会进日志 —— 只数「已解压」几个字，撤掉修复照样绿。所以认的是
+            // **新写的那一整句**（句号结尾、不带括号）。
+            check(countOccurrences(messagesSnapshot(), QStringLiteral("已解压 1 个覆盖文件。")) > 0,
+                  "#9 解压了几个覆盖文件写进了日志",
+                  QString::number(countOccurrences(messagesSnapshot(), QStringLiteral("已解压"))));
+            // #13 平台 logo 优先
+            const QImage installed(InstanceFiles::modpackCoverPath(QStringLiteral("ATM10")));
+            check(!installed.isNull() && installed.pixelColor(8, 8) == Qt::red,
+                  "#13 下载页那条路装出来的图标用平台 logo（不是包里那张蓝色 icon.png）",
+                  installed.isNull() ? QStringLiteral("<没有图标>")
+                                     : installed.pixelColor(8, 8).name());
+            // #6 报告里那一格：Modrinth 清单没有建议内存 → 0（有值的那一档在 core 里钉）
+            check(ModpackImport::readRecommendedMemoryMb(AppPaths::versionDir(QStringLiteral("ATM10"))) == 0,
+                  "#6 Modrinth 包的导入报告里没有建议内存（0 = 不提示）");
+
+            // 收掉「整合包已安装」那张完成提示：它还开着的话，第二次导入会被排进"等提示关掉"
+            // 那一队，永远不会开始。
+            if (OverlayHost *overlay = window.ui()->overlay()) {
+                while (overlay->isOpen()) overlay->closeOverlay();
+            }
+            QApplication::processEvents();
+
+            QString localMessage;
+            QStringList localPrompts;
+            const bool localImported =
+                runImport(QStringLiteral("ATM10-本地"), QString(), &localMessage, &localPrompts);
+            check(localImported, "AA21 前提：不带平台 logo 的一次导入成功", localMessage);
+            const QImage localCover(InstanceFiles::modpackCoverPath(QStringLiteral("ATM10-本地")));
+            check(!localCover.isNull() && localCover.pixelColor(8, 8) == Qt::blue,
+                  "#13 没有平台 logo 时仍用包里的 icon.png（本地 zip 那条路不变）",
+                  localCover.isNull() ? QStringLiteral("<没有图标>")
+                                      : localCover.pixelColor(8, 8).name());
+        }
+
+        if (OverlayHost *overlay = window.ui()->overlay()) {
+            while (overlay->isOpen()) overlay->closeOverlay();
+        }
+        if (vm != nullptr) {
+            vm->setVersionManifestUrlOverride(QString());
+            vm->setUseMirror(prevMirror);
+        }
+        QFile::remove(platformCoverPath);
+        QFile::remove(platformCoverPath + QStringLiteral(".meta"));
+        QApplication::processEvents();
+        QDir(versionsDir.filePath(QStringLiteral("ATM10"))).removeRecursively();
+        QDir(versionsDir.filePath(QStringLiteral("ATM10-本地"))).removeRecursively();
+        QDir(versionsDir.filePath(QStringLiteral("1.99.147"))).removeRecursively();
+        window.refreshInstalledVersionsForTest();
         QApplication::processEvents();
     }
     return 0;

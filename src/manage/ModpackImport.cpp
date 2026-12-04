@@ -8,7 +8,8 @@
  */
 #include "ModpackImport.hpp"
 #include <QCoreApplication>
-
+#include <QDir>
+#include <QFile>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -141,6 +142,17 @@ QStringList preferredUrlOrder(const QStringList &urls) {
         }
     }
     return ordered;
+}
+
+int readRecommendedMemoryMb(const QString &instanceDir) {
+    if (instanceDir.isEmpty()) return 0;
+    QFile file(QDir(instanceDir).filePath(QStringLiteral("wtfml.import-report.json")));
+    if (!file.open(QIODevice::ReadOnly)) return 0;
+    const QJsonObject root = QJsonDocument::fromJson(file.read(256 * 1024)).object();
+    const int value = root.value(QStringLiteral("recommendedMemoryMb")).toInt();
+    // 报告是盘上的文件（能手改），荒唐的值当没有：调用方拿它去比大小，别让一个 0 或
+    // 一个天文数字变成一句提示。
+    return value > 0 && value <= 1024 * 1024 ? value : 0;
 }
 
 QString suggestInstanceName(const QString &packName) {
@@ -1442,6 +1454,12 @@ Result parseCurseForgeManifest(const QByteArray &json, bool allowEmptyFiles) {
         pack.name = root.value(QStringLiteral("version")).toString().trimmed();
     }
     pack.version = root.value(QStringLiteral("version")).toString().trimmed();
+
+    // 作者建议的内存（`minecraft.recommendedRam`，单位 MB）。ATM10 写的是 8196。
+    // 只读数据：装完之后拿它跟实例生效的最大内存比一句，**不据此改任何设置** ——
+    // 本机内存紧，替人调大是另一件事（#6）。
+    const int recommendedRam = minecraft.value(QStringLiteral("recommendedRam")).toInt();
+    if (recommendedRam > 0 && recommendedRam <= 1024 * 1024) pack.recommendedMemoryMb = recommendedRam;
 
     // 加载器：`modLoaders` 里挑 `primary` 那一条。CurseForge 允许多条（真有包写了不止一条），
     // 挑不出来时取**第一条**；一条都没有 = 纯原版整合包，不是错误。
