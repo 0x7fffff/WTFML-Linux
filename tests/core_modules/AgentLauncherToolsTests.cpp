@@ -903,8 +903,9 @@ void runAgentLauncherToolsTests() {
         check(installSpec.description.contains(QStringLiteral("当前会话锁定的实例")) &&
                   installSpec.description.contains(QStringLiteral("每次都要玩家确认")) &&
                   installSpec.description.contains(QStringLiteral("只新增文件")) &&
+                  installSpec.description.contains(QStringLiteral("mods.installFix")) &&
                   installSpec.description.contains(QStringLiteral("backupId")),
-              "启动器工具：resources.install 说明写清实例范围、逐次确认、只新增与 backupId",
+              "启动器工具：resources.install 说明写清实例范围、逐次确认、只新增、修复改用 mods.installFix 与 backupId",
               installSpec.description);
 
         QList<AgentToolResult> delivered;
