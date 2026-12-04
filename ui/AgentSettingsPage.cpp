@@ -399,6 +399,13 @@ AgentSettingsPage::AgentSettingsPage(QWidget *parent) : QDialog(parent) {
     connect(m_modelCombo, &QComboBox::currentIndexChanged, this,
             [this](int) { applyModelDefaults(m_modelCombo->currentData().toString()); });
     connect(m_modelEdit, &QLineEdit::textEdited, this, [this](const QString &text) { applyModelDefaults(text); });
+    // 这两个框被用户亲手改过就不再被自动顶满覆盖；程序自己写值的那一段不算。
+    connect(m_contextWindow, &QSpinBox::valueChanged, this, [this](int) {
+        if (!m_applyingLimits) m_limitsTouched = true;
+    });
+    connect(m_maxOutput, &QSpinBox::valueChanged, this, [this](int) {
+        if (!m_applyingLimits) m_limitsTouched = true;
+    });
     connect(m_refreshModels, &QPushButton::clicked, this, [this] {
         m_modelsDebounce->stop();
         emit modelsRequested();
@@ -528,6 +535,9 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     m_secret->clear();
     m_secret->setStoredKey(hasStoredKey);
     m_clearKey = false;
+    // 上面那几句 setValue 会让 valueChanged 把「手改过」标上；打开设置页时这两个值是配置里带来的，
+    // 不算手改，接口元数据到了照旧可以顶满。
+    m_limitsTouched = false;
     m_storage->setText(hasStoredKey
                            ? (storageBackend == QLatin1String("dpapi-fallback")
                                   ? QCoreApplication::translate("AgentSettingsPage", "已加密保存在本机，"
@@ -617,7 +627,7 @@ void AgentSettingsPage::refreshModelCombo() {
     m_modelCombo->clear();
     QStringList ids;
     if (!m_availableModels.isEmpty()) {
-        ids = m_availableModels;
+        for (const AgentView::ModelInfo &model : m_availableModels) ids.append(model.id);
     } else {
         for (const AgentCatalogModel &model : AgentProviderCatalog::find(providerId).models) {
             ids.append(model.id);
@@ -625,10 +635,11 @@ void AgentSettingsPage::refreshModelCombo() {
     }
     for (const QString &id : ids) {
         const AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, id);
+        const int contextWindow = limitsFor(id).contextWindow;
         const QString label = entry.name.isEmpty()
-                                  ? (entry.contextWindow > 0
+                                  ? (contextWindow > 0
                                          ? QStringLiteral("%1 · %2K").arg(id, QString::number(
-                                                                              entry.contextWindow / 1024))
+                                                                              contextWindow / 1024))
                                          : id)
                                   : QStringLiteral("%1 · %2").arg(entry.name, id);
         m_modelCombo->addItem(label, id);
@@ -645,39 +656,91 @@ void AgentSettingsPage::refreshModelCombo() {
     }
 }
 
+AgentView::ModelInfo AgentSettingsPage::liveModel(const QString &modelId) const {
+    for (const AgentView::ModelInfo &model : m_availableModels) {
+        if (model.id == modelId) return model;  // 模型 id 区分大小写
+    }
+    return {};
+}
+
+AgentSettingsPage::ModelLimits AgentSettingsPage::limitsFor(const QString &modelId) const {
+    ModelLimits limits;
+    const AgentView::ModelInfo live = liveModel(modelId);
+    if (live.contextWindow > 0) {
+        // 接口给了上下文就整条按接口走：输出上限它没给就不动，不拿清单里的旧值来混。
+        limits.contextWindow = live.contextWindow;
+        limits.maxOutput = live.maxOutput;
+        limits.fromInterface = true;
+        return limits;
+    }
+    const QString providerId = m_provider->currentData().toString();
+    AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
+    if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
+    limits.contextWindow = entry.contextWindow;
+    limits.maxOutput = entry.maxOutput;
+    return limits;
+}
+
 void AgentSettingsPage::applyModelDefaults(const QString &modelId) {
     if (m_applyingCatalog || modelId.trimmed().isEmpty()) return;
     const QString providerId = m_provider->currentData().toString();
     AgentCatalogModel entry = AgentProviderCatalog::findModel(providerId, modelId);
     if (entry.id.isEmpty()) entry = AgentProviderCatalog::findModelAnywhere(modelId);
-    if (entry.id.isEmpty()) {
+    const ModelLimits limits = limitsFor(modelId);
+    if (limits.contextWindow <= 0 && limits.maxOutput <= 0 && entry.id.isEmpty()) {
         m_modelInfo->hide();
         return;
     }
-    // 上下文与输出上限照目录填（这就是「顶满模型上限」那一条）；用户手改过的值不再被覆盖
-    // 直到他换一个模型。
-    if (entry.contextWindow > 0) m_contextWindow->setValue(entry.contextWindow);
-    if (entry.maxOutput > 0) m_maxOutput->setValue(entry.maxOutput);
-    if (!entry.supportsReasoning && m_reasoningEffort->currentData().toString().isEmpty() == false) {
-        // 换了不支持推理的模型：回到「不发送」，免得服务端拒请求。
+    // 上下文与输出上限照模型能力顶满（这就是「顶满模型上限」那一条）：接口给的值优先，
+    // 内置清单兜底。换了模型就重新顶满，所以这里把「手改过」清掉。
+    m_applyingLimits = true;
+    if (limits.contextWindow > 0) m_contextWindow->setValue(limits.contextWindow);
+    if (limits.maxOutput > 0) m_maxOutput->setValue(limits.maxOutput);
+    m_applyingLimits = false;
+    m_limitsTouched = false;
+    if (!entry.id.isEmpty() && !entry.supportsReasoning &&
+        m_reasoningEffort->currentData().toString().isEmpty() == false) {
+        // 换了目录里标了不支持推理的模型：回到「不发送」，免得服务端拒请求。
+        // 目录里没有的模型（只有接口给了上限）不知道支不支持，照旧不动。
         m_reasoningEffort->setCurrentIndex(0);
     }
-    m_modelInfo->setText(
-        entry.supportsReasoning
-            ? QCoreApplication::translate("AgentSettingsPage", "上下文上限 %1 token，支持思考强度。")
-                  .arg(entry.contextWindow)
-            : QCoreApplication::translate("AgentSettingsPage", "上下文上限 %1 token。")
-                  .arg(entry.contextWindow));
-    m_modelInfo->setVisible(entry.contextWindow > 0);
+    if (limits.contextWindow <= 0) {
+        m_modelInfo->hide();
+        return;
+    }
+    QString text =
+        limits.fromInterface
+            ? (entry.supportsReasoning
+                   ? QCoreApplication::translate("AgentSettingsPage",
+                                                 "上下文上限 %1 token（来自接口），支持思考强度。")
+                         .arg(limits.contextWindow)
+                   : QCoreApplication::translate("AgentSettingsPage", "上下文上限 %1 token（来自接口）。")
+                         .arg(limits.contextWindow))
+            : (entry.supportsReasoning
+                   ? QCoreApplication::translate("AgentSettingsPage",
+                                                 "上下文上限 %1 token（来自内置清单），支持思考强度。")
+                         .arg(limits.contextWindow)
+                   : QCoreApplication::translate("AgentSettingsPage",
+                                                 "上下文上限 %1 token（来自内置清单）。")
+                         .arg(limits.contextWindow));
+    if (limits.maxOutput > 0) {
+        text += QCoreApplication::translate("AgentSettingsPage", "单次输出上限 %1 token。")
+                    .arg(limits.maxOutput);
+    }
+    m_modelInfo->setText(text);
+    m_modelInfo->setVisible(true);
 }
 
-void AgentSettingsPage::setAvailableModels(const QStringList &models) {
+void AgentSettingsPage::setAvailableModels(const QList<AgentView::ModelInfo> &models) {
     m_availableModels = models;
     refreshModelCombo();
     if (!models.isEmpty()) {
         setModelsNote(QCoreApplication::translate("AgentSettingsPage", "已获取 %1 个模型。").arg(models.size()),
                       false);
     }
+    // 接口把上限给出来了：当前模型在列表里就按它顶满。本次打开设置页后手改过那两个框就不动，
+    // 免得刚调好的值被后到的回包冲掉。
+    if (!m_limitsTouched) applyModelDefaults(currentModelId());
 }
 
 void AgentSettingsPage::setModelsError(const QString &reason) {

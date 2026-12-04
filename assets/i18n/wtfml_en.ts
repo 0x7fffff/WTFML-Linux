@@ -4753,8 +4753,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Choose from list</translation>
         </message>
         <message>
-            <source>上下文上限 %1 token，支持思考强度。</source>
-            <translation>Context limit %1 tokens. Supports thinking effort.</translation>
+            <source>上下文上限 %1 token（来自内置清单），支持思考强度。</source>
+            <translation>Context limit %1 tokens (from the built-in list). Supports thinking effort.</translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
+            <translation>Context limit %1 tokens (from the endpoint). Supports thinking effort.</translation>
+        </message>
+        <message>
+            <source>单次输出上限 %1 token。</source>
+            <translation>Max output tokens: %1.</translation>
         </message>
         <message>
             <source>已获取 %1 个模型。</source>
@@ -4769,8 +4777,12 @@ Start a new chat for each separate problem.</translation>
             <translation>Showing the built-in list.</translation>
         </message>
         <message>
-            <source>上下文上限 %1 token。</source>
-            <translation>Context limit %1 tokens.</translation>
+            <source>上下文上限 %1 token（来自内置清单）。</source>
+            <translation>Context limit %1 tokens (from the built-in list).</translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口）。</source>
+            <translation>Context limit %1 tokens (from the endpoint).</translation>
         </message>
     </context>
     <context>

@@ -302,11 +302,21 @@ void AgentController::onSettingsModelsRequested() {
     disconnect(m_modelsListConnection);
     m_modelsListConnection = connect(
         m_client, &AgentModelClient::modelsListed, page,
-        [this, page, requestId](const QString &id, bool ok, const QStringList &models, const QString &summary) {
+        [this, page, requestId](const QString &id, bool ok, const QList<Agent::ModelInfo> &models,
+                               const QString &summary) {
             if (id != requestId) return;
             disconnect(m_modelsListConnection);
-            if (ok) page->setAvailableModels(models);
-            else page->setModelsError(summary);
+            if (!ok) {
+                page->setModelsError(summary);
+                return;
+            }
+            // 核心层的值类型翻成界面那一份：ui/ 不 include src/，所以两边各有一份形状。
+            QList<AgentView::ModelInfo> listed;
+            listed.reserve(models.size());
+            for (const Agent::ModelInfo &model : models) {
+                listed.append(AgentView::ModelInfo{model.id, model.contextWindow, model.maxOutput});
+            }
+            page->setAvailableModels(listed);
         });
     Agent::ModelRequest request;
     request.requestId = requestId;

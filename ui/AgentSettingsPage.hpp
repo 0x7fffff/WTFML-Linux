@@ -53,8 +53,8 @@ public:
     /// P2 修复病例库开关（默认关闭）。
     void setRepairCases(bool enabled);
     bool repairCases() const;
-    /// 厂商目录里拉到的模型 id（`GET /models` 的结果）；空 = 用内置清单。
-    void setAvailableModels(const QStringList &models);
+    /// 厂商目录里拉到的模型（`GET /models` 的结果）；空 = 用内置清单。
+    void setAvailableModels(const QList<AgentView::ModelInfo> &models);
     /// 列模型的状态（拉取中 / 拉到几个 / 出错），写在下拉下面；出错用危险色。
     void setModelsNote(const QString &text, bool error = false);
     /// 列模型失败：清掉拉到的列表（回落内置清单），把原因按错误显示。
@@ -90,8 +90,20 @@ private:
     bool autoFetchReady() const;
     QLabel *m_catalogNote = nullptr;
     QPushButton *m_refreshModels = nullptr;
-    QStringList m_availableModels;
+    QList<AgentView::ModelInfo> m_availableModels;
     bool m_applyingCatalog = false;
+    /// 用户本次打开设置页后亲手改过「上下文长度」或「单次最多输出」；改过就不再被自动顶满覆盖。
+    bool m_limitsTouched = false;
+    /// 正在按模型能力写那两个框：这一段的 valueChanged 不算用户手改。
+    bool m_applyingLimits = false;
+    /// 当前模型的上限与出处：接口（`/models`）给的优先，内置清单兜底，都没有就是 0。
+    struct ModelLimits {
+        int contextWindow = 0;
+        int maxOutput = 0;
+        bool fromInterface = false;
+    };
+    AgentView::ModelInfo liveModel(const QString &modelId) const;
+    ModelLimits limitsFor(const QString &modelId) const;
     void applyProviderDefaults(const QString &providerId, bool fillUrl);
     void applyModelDefaults(const QString &modelId);
     void refreshModelCombo();

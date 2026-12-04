@@ -205,11 +205,14 @@ inline QWidget *agentApi(MainWindow &w, int kind) {
     draft.model = kind == 0 ? QStringLiteral("group/ds") : kind == 1 ? QStringLiteral("deepseek-chat") : QString();
     page->setProfile(draft, kind != 0, QStringLiteral("credential-manager"));
     if (kind == 0) {
-        page->setAvailableModels({QStringLiteral("group/claude"), QStringLiteral("group/ds"),
-                                  QStringLiteral("group/gemini"), QStringLiteral("gpt-4.1"),
-                                  QStringLiteral("qwen3-coder-plus")});
+        page->setAvailableModels({AgentView::ModelInfo{QStringLiteral("group/claude")},
+                                  AgentView::ModelInfo{QStringLiteral("group/ds")},
+                                  AgentView::ModelInfo{QStringLiteral("group/gemini")},
+                                  AgentView::ModelInfo{QStringLiteral("gpt-4.1")},
+                                  AgentView::ModelInfo{QStringLiteral("qwen3-coder-plus")}});
     } else if (kind == 1) {
-        page->setAvailableModels({QStringLiteral("deepseek-chat"), QStringLiteral("deepseek-reasoner")});
+        page->setAvailableModels({AgentView::ModelInfo{QStringLiteral("deepseek-chat")},
+                                  AgentView::ModelInfo{QStringLiteral("deepseek-reasoner")}});
     } else {
         page->setModelsError(QStringLiteral("接口返回 401：密钥无效或未填写。"));
     }

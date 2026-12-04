@@ -4720,7 +4720,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token，支持思考强度。</source>
+            <source>上下文上限 %1 token（来自内置清单），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单次输出上限 %1 token。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4736,7 +4744,11 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token。</source>
+            <source>上下文上限 %1 token（来自内置清单）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口）。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

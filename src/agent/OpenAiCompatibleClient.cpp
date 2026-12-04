@@ -29,6 +29,17 @@
 
 namespace {
 
+/// `/models` 里声明的上限照收，但只收像样的整数：这两个数直接决定本机算出来的输入预算。
+constexpr int kListedContextMin = 1024;
+constexpr int kListedContextMax = 20000000;
+
+int listedLimit(const QJsonValue &value, int minimum, int maximum) {
+    if (!value.isDouble()) return 0;
+    const double raw = value.toDouble();
+    if (!(raw >= double(minimum)) || raw > double(maximum)) return 0;
+    return int(raw);
+}
+
 int clampTimeout(int seconds) { return qBound(5, seconds, 600); }
 
 qint64 tokenCount(const QJsonValue &value) { return qMax<qint64>(-1, value.toInteger(-1)); }
@@ -432,12 +443,29 @@ void OpenAiCompatibleClient::beginModelList(const Agent::ModelRequest &request) 
             return;
         }
         const QJsonDocument document = QJsonDocument::fromJson(body);
-        QStringList models;
+        QList<Agent::ModelInfo> models;
         for (const QJsonValue &value : document.object().value(QStringLiteral("data")).toArray()) {
-            const QString modelId = value.toObject().value(QStringLiteral("id")).toString();
-            if (!modelId.isEmpty() && !models.contains(modelId)) models.append(modelId);
+            const QJsonObject object = value.toObject();
+            const QString modelId = object.value(QStringLiteral("id")).toString();
+            if (modelId.isEmpty()) continue;
+            const bool known = std::any_of(models.cbegin(), models.cend(),
+                                           [&modelId](const Agent::ModelInfo &entry) {
+                                               return entry.id == modelId;
+                                           });
+            if (known) continue;
+            Agent::ModelInfo info;
+            info.id = modelId;
+            // DeepSeek 的 `/models` 带 `context_window` 与 `max_output_tokens`；输出上限比上下文还大就当没给。
+            info.contextWindow = listedLimit(object.value(QStringLiteral("context_window")),
+                                             kListedContextMin, kListedContextMax);
+            const int output = listedLimit(object.value(QStringLiteral("max_output_tokens")), 1,
+                                           kListedContextMax);
+            info.maxOutput = info.contextWindow > 0 && output > info.contextWindow ? 0 : output;
+            models.append(info);
         }
-        models.sort(Qt::CaseInsensitive);
+        std::sort(models.begin(), models.end(), [](const Agent::ModelInfo &left, const Agent::ModelInfo &right) {
+            return left.id.compare(right.id, Qt::CaseInsensitive) < 0;
+        });
         if (models.isEmpty()) {
             emit modelsListed(id, false, {}, tr("接口未返回任何模型。"));
             return;
