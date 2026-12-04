@@ -32,6 +32,29 @@ public:
         // 属性在**构造时**就写上（不是等谁调 setElideMode() 才写）：没调过的标签也该读得出
         // 它当下用的就是默认那一档，否则验证工程读一个没写过的属性只会拿到 0。
         setProperty("elideMode", static_cast<int>(m_elideMode));
+        // 悬停提示只在落在字上时出（见 textRect()），而"从空白处挪到字上"不会再有 Enter ——
+        // 没有鼠标移动事件就没人补那一次判定，所以这里开着跟踪。
+        setMouseTracking(true);
+    }
+
+    /// 画出来的那截字**实际占的矩形**（控件比文字宽时，右边那片空白不算）。
+    ///
+    /// 为什么要它：这一格常比文字宽得多（页头那行路径吃满整行），提示挂在整个控件上的话
+    /// 鼠标落在右边空白处也会弹全文 —— 悬停提示该只认字。`ui/Popups.cpp` 的
+    /// `TooltipDriver` 用它判"这一下算不算悬停"。
+    QRect textRect() const {
+        const QRect box = contentsRect();
+        const QString shown = fontMetrics().elidedText(text(), m_elideMode, box.width());
+        const int width = qMin(box.width(), fontMetrics().horizontalAdvance(shown));
+        QRect rect = box;
+        rect.setWidth(width);
+        const Qt::Alignment align = alignment();
+        if (align & Qt::AlignRight) {
+            rect.moveRight(box.right());
+        } else if (align & Qt::AlignHCenter) {
+            rect.moveLeft(box.left() + (box.width() - width) / 2);
+        }
+        return rect;  // 默认（也是 QLabel 的默认）是靠左
     }
 
     /// 从**哪一头**省略。默认是尾巴（底栏那几行是句子，尾巴上的字最不要紧）。
