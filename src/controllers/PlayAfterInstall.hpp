@@ -112,6 +112,8 @@ private:
     void announceMemory(const QString &instanceName, const QString &sessionId);
     void note(const QString &sessionId, const QString &text);
     void settle(const QString &instanceName);
+    /// 同 `settle()`，但名字要留到本轮事件循环走完才摘（安装失败那一格用，见 .cpp）。
+    void settleSoon(const QString &instanceName);
 
     Tasks::TaskManager *m_tasks = nullptr;
     LaunchCallback m_launch;

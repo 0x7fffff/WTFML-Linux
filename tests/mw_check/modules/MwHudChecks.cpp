@@ -354,10 +354,11 @@ int MwHudChecks(QApplication &app) {
         settle();
         check(heading.contains(QStringLiteral("正在启动")),
               "HUD-12 向 HUD 发关窗事件：走到主窗口 closeEvent（问「正在启动」）", heading);
-        // 答「继续启动」= 不关。提示是被这次确认撑开的，收掉之后按 #4 回到 HUD —— 所以
-        // 判据是"还有界面活着、进程没退"，不是"完整界面还开着"。
-        check(hud->isVisible() || window.isVisible(),
-              "HUD-12 要确认时自动展开完整界面；答「继续启动」后不退出",
+        // 答「继续启动」= 不关。这次确认是提示撑开的，提示收掉之后按 #4 **回到 HUD**
+        // （`promptClosed` 里那一发排到下一轮，`settle()` 把那一轮转完再断言）。
+        settle();
+        check(hud->isVisible() && !window.isVisible(),
+              "HUD-12 要确认时自动展开完整界面；答「继续启动」后回到 HUD 且不退出",
               hud->isVisible() ? QStringLiteral("hud") : QStringLiteral("full"));
         launch->setStartingForTest(false);
     }
@@ -610,6 +611,57 @@ int MwHudChecks(QApplication &app) {
             check(noted.contains(QStringLiteral("没有启动")) &&
                       noted.contains(QStringLiteral("找不到可用的 Java 21")),
                   "B-1 启动失败：HUD 会话里多出一条「…已装好，但没有启动：原因」", noted);
+        }
+
+        // ---- B-1b 被盯着的导入失败也不弹「导入失败」，原因只到 HUD 和对话（#1） ----
+        {
+            while (overlay->isOpen()) overlay->closeOverlay();
+            window.showHud();
+            settle();
+            // ① 前提：没被盯着的手工导入照旧弹「导入失败」。
+            bool sawFailPrompt = false;
+            QString failTitle;
+            QTimer::singleShot(50, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) {
+                    if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
+                        failTitle = title->text();
+                    }
+                    sawFailPrompt = true;
+                    box->reject();
+                }
+            });
+            QTimer::singleShot(3000, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            window.simulateModpackImportFailedForTest(idB, QStringLiteral("磁盘满了"));
+            waitUntil([] { return false; }, 300);
+            check(sawFailPrompt && failTitle == QStringLiteral("导入失败"),
+                  "B-1b 前提：没被盯着的导入失败照旧弹「导入失败」", failTitle);
+
+            // ② 被盯着的那一趟：不弹框，原因进 HUD 的会话（任务中心的记录照旧）。
+            const QString reason = QStringLiteral("Java 21 下载失败：连接中断");
+            const Tasks::TaskId failedInstall = installTask();  // 里面已经 watch(idA)
+            tasks->fail(failedInstall, reason);
+            sawFailPrompt = false;
+            failTitle.clear();
+            QTimer::singleShot(50, &window, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) {
+                    sawFailPrompt = true;
+                    if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) {
+                        failTitle = title->text();
+                    }
+                    box->reject();
+                }
+            });
+            window.simulateModpackImportFailedForTest(idA, reason);
+            waitUntil([] { return false; }, 300);
+            check(!sawFailPrompt, "B-1b 被「装完就启动」盯着的导入失败不弹「导入失败」", failTitle);
+            QString failedNote;
+            for (QLabel *bubble : conv->findChildren<QLabel *>(QStringLiteral("hudAssistantLine"))) {
+                if (bubble->text().contains(QStringLiteral("安装失败"))) failedNote = bubble->text();
+            }
+            check(failedNote.contains(QStringLiteral("安装失败")) && failedNote.contains(reason),
+                  "B-1b 失败原因回到 HUD 会话里，原样带出", failedNote);
         }
 
         // ---- B-2 装好但没登录：HUD「登录后自动启动」那一行；账号就绪后收掉（#2） ----

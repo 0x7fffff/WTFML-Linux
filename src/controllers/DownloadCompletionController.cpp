@@ -341,6 +341,13 @@ void DownloadCompletionController::onFinished(const QString &versionId, bool suc
         } else {
             m_owner.takeOneClickModpack(versionId);
             m_owner.appendLog(TextMarks::failed(tr("整合包未导入：%1").arg(errorMessage)));
+            // 被「装完就启动」盯着的那一次（HUD 里说一句话就装的那一趟）：也不弹失败框。
+            // 玩家刚说完一句话，失败原因由 HUD 浮层和对话说；弹一个框只会把 HUD 撑成完整界面
+            // （#4 正是要消灭这个），同一句原因还要看两遍。任务中心里的失败记录照旧。
+            // NOTE: 这一位要在**本轮**里问 —— 两份终态是同一轮到的（见 `PlayAfterInstall::settleSoon()`）。
+            const bool watched = m_owner.m_playAfterInstall != nullptr &&
+                                 m_owner.m_playAfterInstall->watchingInstance(versionId);
+            if (watched) return;
             const auto showFailPrompt = [weakOwner = QPointer<MainWindow>(&m_owner), errorMessage]() {
                 if (weakOwner.isNull()) {
                     return;
@@ -495,4 +502,10 @@ void MainWindow::simulateModpackImportFinishedForTest(const QString &versionId,
                                                       const QString &message) {
     m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, versionId);
     m_downloadCompletion->onFinished(versionId, true, message);
+}
+
+void MainWindow::simulateModpackImportFailedForTest(const QString &versionId,
+                                                    const QString &message) {
+    m_installOccupancy.setBatch(InstallOccupancy::Batch::Import, versionId);
+    m_downloadCompletion->onFinished(versionId, false, message);
 }

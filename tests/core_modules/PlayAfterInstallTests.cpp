@@ -242,8 +242,13 @@ void runPlayAfterInstallTests() {
         const Tasks::TaskId broken = rig.installTask(QStringLiteral("装失败的"));
         rig.afterInstall.watch(broken, QStringLiteral("装失败的"));
         rig.tasks.fail(broken, QStringLiteral("磁盘满了"));
+        // 失败那一格同样要留到本轮走完：`DownloadCompletionController` 的「导入失败」和任务的
+        // 终态是同一轮到的，谁先谁后不定 —— 让位靠的就是这一小段窗口。
+        check(rig.afterInstall.watchingInstance(QStringLiteral("装失败的")),
+              "PA8 装失败那一刻仍算盯着（本轮的失败提示据此让位）");
+        QCoreApplication::processEvents();  // 排到下一轮的那一发把名字摘掉
         check(!rig.afterInstall.watchingInstance(QStringLiteral("装失败的")),
-              "PA8 装失败的：终态之后就不算盯着了");
+              "PA8 本轮走完就不算了，之后的手工导入照旧弹提示");
     }
 
     section("PA9. 启动失败只发一次结果，原因原样（#1）");

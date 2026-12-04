@@ -8,6 +8,7 @@
 #include "tasks/TaskManager.hpp"
 
 #include <QCoreApplication>
+#include <QTimer>
 
 #include <utility>
 
@@ -84,6 +85,14 @@ void PlayAfterInstall::settle(const QString &instanceName) {
     m_launching.remove(instanceName);
 }
 
+void PlayAfterInstall::settleSoon(const QString &instanceName) {
+    // 安装失败这一格：`DownloadCompletionController` 的「导入失败」是和任务的终态在同一轮里
+    // 到的（同一个 `versionDownloadFinished`），谁先谁后不定。被盯着的失败不弹那个框，判据是
+    // `watchingInstance()` —— 所以名字留到本轮事件循环走完再摘，之后就不该再算了。
+    m_launching.remove(instanceName);
+    QTimer::singleShot(0, this, [this, instanceName] { m_tracked.remove(instanceName); });
+}
+
 void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
     const Tasks::TaskSnapshot task = m_tasks != nullptr ? m_tasks->snapshot(id) : Tasks::TaskSnapshot{};
     if (const auto launch = m_launchTasks.constFind(id); launch != m_launchTasks.cend()) {
@@ -120,7 +129,8 @@ void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
             note(sessionId, QCoreApplication::translate("PlayAfterInstall", "%1 安装失败：%2")
                                 .arg(instanceName, reason));
         }
-        settle(instanceName);
+        // 失败这一格：本轮的「导入失败」收尾也得先认得它（见 `settleSoon()`）。
+        settleSoon(instanceName);
         return;
     }
     announceMemory(instanceName, sessionId);

@@ -291,6 +291,9 @@ public:
     /// **给验证工程摆现场用**：把某实例标为整合包导入占用并走真实收尾回调，用于验证完成后跳转。
     /// NOTE: 产品代码里**不要**调它。
     void simulateModpackImportFinishedForTest(const QString &versionId, const QString &message);
+    /// **给验证工程摆现场用**：同上，但走的是失败那一条（「导入失败」收尾）。
+    /// NOTE: 产品代码里**不要**调它。
+    void simulateModpackImportFailedForTest(const QString &versionId, const QString &message);
     /// **给验证工程用**：同步重扫已安装实例列表（清理临时测试实例后恢复现场）。
     void refreshInstalledVersionsForTest() { refreshInstalledVersions(); }
     /// **给验证工程摆现场用**：把实例标成"已认过 mods/"，让无界面依赖检查走到正常路径。
