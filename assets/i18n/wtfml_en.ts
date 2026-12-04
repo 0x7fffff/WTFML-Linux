@@ -16464,7 +16464,7 @@ Re-import the modpack with the same instance name to resume downloading.</transl
         </message>
         <message>
             <source>尚未登录账号。</source>
-            <translation>Not signed in to an account yet.</translation>
+            <translation>Not signed in to an account.</translation>
         </message>
         <message>
             <source>离线账号，无需联网登录</source>
@@ -23997,15 +23997,15 @@ How to complete: Open the project page above, find the file matching the game ve
         </message>
         <message>
             <source>%1 已装好，登录后自动启动。</source>
-            <translation>%1 is installed. It starts automatically after you sign in.</translation>
+            <translation>%1 is installed. It will launch automatically after you sign in.</translation>
         </message>
         <message>
             <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
-            <translation>This modpack asks for %1 GB of memory; this machine may not have enough.</translation>
+            <translation>This modpack recommends %1 GB of memory; this machine may not have enough.</translation>
         </message>
         <message>
             <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
-            <translation>This modpack asks for %1 GB of memory and %2 GB is set, so it may stutter. You can change this in Instance settings on the Java page.</translation>
+            <translation>This modpack recommends %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the "Launch settings" tab in instance settings.</translation>
         </message>
     </context>
     <context>
