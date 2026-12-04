@@ -10,9 +10,14 @@
  * 没有就照旧「允许本次」「拒绝」。
  *
  * play 模式（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
- * 「名称 值」（`instanceName` / `minecraftVersion` / `loader` / `modpack` / `source` / `downloadSize`，
- * 没有的行不显示），允许那颗是主按钮，默认字「安装并启动」「取消」。不带 `play` 的请求（智能体页）
- * 外观和行为一点不变。
+ * 「名称 值」（`instanceName` / `minecraftVersion` / `loader` / `modpack` / `source` /
+ * `downloadSize`，
+ * 没有的行不显示），默认字「安装并启动」「取消」，「取消」不设为默认钮；普通卡的默认钮是「拒绝」。
+ *
+ * 外观（#209）：和工具卡同一档的中性面，两种卡的允许都是主按钮；差异按增删着色；
+ * 计划卡按 `plan.steps` 一步一行（参数写成「键:
+ * 值」，要单独确认的步骤末尾标出），不再摊开预览文字，
+ * 第二行写「实例：」（单步卡仍是「目标：」）。外发行只写说明，不写类型键，没有说明不显示。
  */
 
 #pragma once
@@ -21,6 +26,7 @@
 #include <QWidget>
 
 class QFormLayout;
+class QJsonArray;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -50,7 +56,10 @@ private:
     void updatePreviewHeight();
     void setPlayRows(const QJsonObject &play);
     void updatePreviewToggleStyle();
+    void restyle();
+    void setPlanSteps(const QJsonArray &steps, const QJsonArray &confirmEachTime);
 
+    QJsonObject m_request;
     QString m_approvalId;
     QLabel *m_title = nullptr;
     QLabel *m_target = nullptr;
@@ -63,6 +72,7 @@ private:
     QPushButton *m_deny = nullptr;
     QPushButton *m_sessionAllow = nullptr;
     QWidget *m_playRows = nullptr;
+    QWidget *m_steps = nullptr;
     QFormLayout *m_playForm = nullptr;
     bool m_playMode = false;
     bool m_previewExpanded = false;
