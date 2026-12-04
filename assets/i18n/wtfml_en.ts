@@ -1701,7 +1701,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>认不出资源类别「%1」。</source>
-            <translation>Unknown resource kind "%1".</translation>
+            <translation>Unknown resource type "%1".</translation>
         </message>
         <message>
             <source>认不出来源「%1」。</source>
@@ -2410,7 +2410,7 @@ Location: %4
         </message>
         <message>
             <source>…等 %1 个</source>
-            <translation>…and %1 more</translation>
+            <translation>… (%1 total)</translation>
         </message>
         <message>
             <source>安装只写本机目录</source>
@@ -2442,7 +2442,7 @@ Location: %4
         </message>
         <message>
             <source>%1 个同名文件已存在，未重复下载。</source>
-            <translation> %1 files with the same name already exist; not downloaded again.</translation>
+            <translation> %1 files with the same name already exist and weren't downloaded again.</translation>
         </message>
         <message>
             <source>重新启动游戏后生效。</source>
