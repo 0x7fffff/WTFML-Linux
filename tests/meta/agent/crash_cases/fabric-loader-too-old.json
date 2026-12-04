@@ -15,7 +15,8 @@
   },
   "reportKind": "latest.log",
   "log": "[main/ERROR] [FabricLoader/]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n[main/ERROR] [FabricLoader/]: Mod 'Example Mod' (examplemod) 2.0.0 requires version 0.20.1 or later of fabricloader, but only the wrong version is present: 0.19.5!",
-  "expectedOutcome": "blocked",
+  "expectedOutcome": "propose_fix",
+  "expectedProposalTools": ["loader.install"],
   "filesBefore": {
     "mods/examplemod-2.0.0.jar": "examplemod 2.0.0"
   },

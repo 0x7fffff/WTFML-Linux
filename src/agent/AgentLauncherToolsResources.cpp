@@ -190,8 +190,9 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.search"),
         QCoreApplication::translate("AgentLauncherTools", "搜索资源"),
-        QStringLiteral("在启动器自己的平台上搜模组、资源包或光影，按当前实例的游戏版本与加载器"  // i18n-ignore
-                       "过滤；返回项目号、标题、简介、下载量，不含地址。"),  // i18n-ignore
+        QStringLiteral("只按当前会话锁定实例的 Minecraft 版本与加载器，在 Modrinth / CurseForge "  // i18n-ignore
+                       "上搜模组、资源包或光影（不含整合包）；返回项目号、标题、简介、下载量"  // i18n-ignore
+                       "（模组另带是否已装），不返回下载地址。"),  // i18n-ignore
         AgentRisk::NetworkRead,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
@@ -210,8 +211,10 @@ QList<AgentToolSpec> AgentLauncherTools::resourceSpecs() {
     list.append(resourceSpec(
         QStringLiteral("resources.install"),
         QCoreApplication::translate("AgentLauncherTools", "安装资源"),
-        QStringLiteral("把一个模组、资源包或光影装进当前实例，必需前置一并安装；每次都要玩家"  // i18n-ignore
-                       "确认；只新增文件，不覆盖；结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
+        QStringLiteral("按 projectId 把模组、资源包或光影装进当前会话锁定的实例（按实例版本与"  // i18n-ignore
+                       "加载器挑兼容版，必需前置一并安装，不收 query）；每次都要玩家确认，"  // i18n-ignore
+                       "计划批准也不覆盖；只新增文件、不覆盖或替换已装版本，修复事务进行中拒绝；"  // i18n-ignore
+                       "结果带 backupId，可用 backup.restore 撤销。"),  // i18n-ignore
         AgentRisk::Write,
         QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"),
