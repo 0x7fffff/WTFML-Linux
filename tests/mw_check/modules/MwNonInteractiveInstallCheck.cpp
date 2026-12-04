@@ -55,6 +55,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QUrl>
 
 #include <functional>
 #include <utility>
@@ -390,6 +391,38 @@ public:
                              QByteArrayLiteral("{\"data\":{\"exactMatches\":[]}}"));
                         return;
                     }
+                    // 批量问项目（`GET /projects?ids=["a","b"]`）：前置名字那一发。只回夹具
+                    // 登记过名字的那几个，其余按真接口「这个号没有」的样子丢掉（少几条不是错）。
+                    if (path == QStringLiteral("/projects")) {
+                        if (m_projectsFails) {
+                            send(socket, 500, QByteArrayLiteral("{}"));
+                            return;
+                        }
+                        const QString query = QUrl::fromPercentEncoding(
+                            target.section(QLatin1Char('?'), 1, 1).toUtf8());
+                        const QJsonArray ids = QJsonDocument::fromJson(
+                                                   query.mid(query.indexOf(QLatin1Char('=')) + 1)
+                                                       .toUtf8())
+                                                   .array();
+                        QJsonArray reply;
+                        for (const QJsonValue &value : ids) {
+                            const QString id = value.toString();
+                            const QString title = projectTitles.value(id);
+                            if (title.isEmpty()) continue;
+                            reply.append(QJsonObject{
+                                {QStringLiteral("id"), id},
+                                {QStringLiteral("slug"), id},
+                                {QStringLiteral("title"), title},
+                                {QStringLiteral("description"), QStringLiteral("R19b 夹具")},
+                                {QStringLiteral("downloads"), 1},
+                                {QStringLiteral("updated"), QStringLiteral("2025-01-01T00:00:00Z")},
+                                {QStringLiteral("categories"), QJsonArray{}},
+                                {QStringLiteral("game_versions"), QJsonArray{}},
+                                {QStringLiteral("loaders"), QJsonArray{}}});
+                        }
+                        send(socket, 200, QJsonDocument(reply).toJson(QJsonDocument::Compact));
+                        return;
+                    }
                     if (path == QStringLiteral("/search")) {
                         send(socket, 200, searchBody);
                         return;
@@ -415,16 +448,20 @@ public:
     QString fileUrl(const QString &path) const { return base() + path; }
     /// 身份反查那一发故意失败（断网 / 接口报错那一档）。
     void setLookupFails(bool fails) { m_lookupFails = fails; }
+    /// 批量问项目（前置名字）那一发故意失败：卡上退成项目号，安装照旧。
+    void setProjectsFails(bool fails) { m_projectsFails = fails; }
 
     QByteArray searchBody;
     QHash<QString, QByteArray> versions;  ///< 项目号 -> `/project/<id>/version` 的正文
     QHash<QString, QByteArray> files;     ///< 路径 -> 文件字节
     QHash<QString, QString> lookupProjectsBySha1;  ///< sha1 -> 项目号（反查那一发的答案）
+    QHash<QString, QString> projectTitles;         ///< 项目号 -> 名字（批量问项目那一发的答案）
     QStringList requests;
     int m_fileDelayMs = 0;                ///< 文件正文延迟多少毫秒再发（0 = 立即）
 
 private:
     bool m_lookupFails = false;
+    bool m_projectsFails = false;
     static void send(QTcpSocket *socket, int status, const QByteArray &body,
                      const QByteArray &contentType = QByteArrayLiteral("application/json")) {
         const QByteArray reason = status == 200   ? QByteArrayLiteral(" OK")
@@ -3310,6 +3347,146 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                               "★ R19b-8 搜索结果把已装的那一条标成「已装」",
                               QString::fromUtf8(QJsonDocument(search.last.data)
                                                     .toJson(QJsonDocument::Compact)));
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // ---- R19b-9 前置名字：非 Fabric API 的前置也要问出名字 ----
+                    //
+                    // 卡上的「前置」行是玩家批准前唯一能看到"要一起装什么"的地方，写项目号
+                    // 等于没写。无界面安装那一趟和界面一样先问一遍名字（`GET /projects`）。
+                    {
+                        const QString instanceId = QStringLiteral("r19b-named");
+                        const QString sessionId = QStringLiteral("r19b-session-9");
+                        const QString mainMod = QStringLiteral("r19b-needs-cloth");
+                        const QString cloth = QStringLiteral("r19b-cloth");
+                        const QString clothFile = QStringLiteral("cloth-config-1.0.jar");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray clothBody("r19b-cloth-bytes");
+                        const QByteArray mainBody("r19b-needs-cloth-bytes");
+                        api.projectTitles.insert(cloth, QStringLiteral("Cloth Config"));
+                        api.files.insert(QStringLiteral("/files/r19b-cloth.jar"), clothBody);
+                        api.files.insert(QStringLiteral("/files/r19b-needs-cloth.jar"), mainBody);
+                        api.versions.insert(
+                            cloth,
+                            QJsonDocument(QJsonArray{headlessVersionJson(
+                                              QStringLiteral("r19b-cloth-1.0"),
+                                              QStringLiteral("1.0"), QStringLiteral("release"),
+                                              QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                              api.fileUrl(QStringLiteral("/files/r19b-cloth.jar")),
+                                              clothFile, clothBody)})
+                                .toJson(QJsonDocument::Compact));
+                        api.versions.insert(
+                            mainMod,
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-needs-cloth-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-needs-cloth.jar"),
+                                              QStringLiteral("r19b-needs-cloth-1.0.jar"), mainBody,
+                                              QJsonArray{QJsonObject{
+                                                  {QStringLiteral("project_id"), cloth},
+                                                  {QStringLiteral("version_id"), QString()},
+                                                  {QStringLiteral("dependency_type"),
+                                                   QStringLiteral("required")}}}))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 前置名字");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-9-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"), mainMod}},
+                            InstallScript::Button::Approve);
+                        const QString dependencyRow =
+                            cardRowValue(install.card, QStringLiteral("dependencies"));
+                        check(install.cardShown() && dependencyRow.contains(
+                                                         QStringLiteral("Cloth Config")),
+                              "★ R19b-9 卡的「前置」行写出前置的名字", dependencyRow);
+                        check(!dependencyRow.contains(cloth),
+                              "★ R19b-9 卡的「前置」行没有项目号", dependencyRow);
+                        check(install.last.status == AgentToolResult::Status::Ok &&
+                                  headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                      QStringList{clothFile,
+                                                  QStringLiteral("r19b-needs-cloth-1.0.jar")},
+                              "★ R19b-9 批准后前置和主模组都装上", install.last.summary);
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // ---- R19b-10 名字接口报错：卡上退成项目号，批准后照旧装上 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-nameless");
+                        const QString sessionId = QStringLiteral("r19b-session-10");
+                        const QString mainMod = QStringLiteral("r19b-needs-cloth-err");
+                        const QString cloth = QStringLiteral("r19b-cloth-err");
+                        const QString clothFile = QStringLiteral("cloth-config-err-1.0.jar");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray clothBody("r19b-cloth-err-bytes");
+                        const QByteArray mainBody("r19b-needs-cloth-err-bytes");
+                        api.setProjectsFails(true);
+                        api.files.insert(QStringLiteral("/files/r19b-cloth-err.jar"), clothBody);
+                        api.files.insert(QStringLiteral("/files/r19b-needs-cloth-err.jar"),
+                                         mainBody);
+                        api.versions.insert(
+                            cloth,
+                            QJsonDocument(QJsonArray{headlessVersionJson(
+                                              QStringLiteral("r19b-cloth-err-1.0"),
+                                              QStringLiteral("1.0"), QStringLiteral("release"),
+                                              QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                              api.fileUrl(
+                                                  QStringLiteral("/files/r19b-cloth-err.jar")),
+                                              clothFile, clothBody)})
+                                .toJson(QJsonDocument::Compact));
+                        api.versions.insert(
+                            mainMod,
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-needs-cloth-err-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-needs-cloth-err.jar"),
+                                              QStringLiteral("r19b-needs-cloth-err-1.0.jar"),
+                                              mainBody,
+                                              QJsonArray{QJsonObject{
+                                                  {QStringLiteral("project_id"), cloth},
+                                                  {QStringLiteral("version_id"), QString()},
+                                                  {QStringLiteral("dependency_type"),
+                                                   QStringLiteral("required")}}}))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 名字接口报错");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-10-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"), mainMod}},
+                            InstallScript::Button::Approve);
+                        api.setProjectsFails(false);
+                        const QString dependencyRow =
+                            cardRowValue(install.card, QStringLiteral("dependencies"));
+                        check(install.cardShown() && dependencyRow.contains(cloth),
+                              "★ R19b-10 名字取不到时卡上退成项目号，照样出卡", dependencyRow);
+                        check(install.last.status == AgentToolResult::Status::Ok &&
+                                  headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                      QStringList{
+                                          clothFile,
+                                          QStringLiteral("r19b-needs-cloth-err-1.0.jar")},
+                              "★ R19b-10 名字接口报错不挡安装，两个文件都装上",
+                              install.last.summary);
                         QDir(AppPaths::versionDir(instanceId)).removeRecursively();
                     }
                 }

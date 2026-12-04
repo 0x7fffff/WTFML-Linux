@@ -380,6 +380,10 @@ void ResourceInstallController::startDependencyCheck(ResourceCatalog::Kind kind,
 void ResourceInstallController::onProjectsFinished(const QString &requestKey,
                                                    const QList<ResourceCatalog::Hit> &hits,
                                                    const QString &problem) {
+    // 无界面安装那一趟也接这个信号（见 `startHeadlessDependencyCheck()`），按自己的钥匙认人。
+    if (onHeadlessProjectsFinished(requestKey, hits, problem)) {
+        return;
+    }
     MainWindow &owner = m_owner;
     if (!m_check.active || requestKey != m_check.titleRequestKey) {
         return; // 不是这一趟等的（用户中途又点了别的下载）
