@@ -6779,6 +6779,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>智能体安装：%1 等 %2 个文件（%3）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>智能体安装：%1（%2）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>智能体修复前备份：%1（%2，%3）</source>
             <translation type="unfinished"></translation>
         </message>
@@ -6894,6 +6902,22 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>还原智能体备份</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销智能体安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>撤销</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将删除这次为「%1」安装的 %2 个文件。安装后被改动过的文件会保留。删除前会先备份这些文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>待撤销：</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
