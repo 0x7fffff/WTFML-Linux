@@ -23980,6 +23980,10 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>See the task center for the reason.</translation>
         </message>
         <message>
+            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。</source>
+            <translation>This modpack recommends %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the "Launch settings" tab in instance settings.</translation>
+        </message>
+        <message>
             <source>%1 已启动。</source>
             <translation>%1 launched.</translation>
         </message>
@@ -24002,10 +24006,6 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
             <translation>This modpack recommends %1 GB of memory; this machine may not have enough.</translation>
-        </message>
-        <message>
-            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
-            <translation>This modpack recommends %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the "Launch settings" tab in instance settings.</translation>
         </message>
     </context>
     <context>

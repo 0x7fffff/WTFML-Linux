@@ -36,9 +36,11 @@ QString memoryNoticeText(const PlayAfterInstall::MemoryFacts &facts) {
                                           "整合包建议分配 %1 GB 内存，本机内存可能不足。")
             .arg(gbText(facts.recommendedMb));
     }
+    // 指路那句写实例设置左栏「启动设置」页（`InstanceSettingsDialog` 里 `launch` 那一档）：
+    // Java 与内存都在那儿，实例设置里没有单独叫「Java」的页。
     return QCoreApplication::translate(
                "PlayAfterInstall",
-               "整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。")
+               "整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。")
         .arg(gbText(facts.recommendedMb), gbText(facts.effectiveMb));
 }
 

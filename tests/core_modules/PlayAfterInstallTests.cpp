@@ -313,6 +313,10 @@ void runPlayAfterInstallTests() {
         check(spy.memory.size() == 1 && spy.memory.constFirst().at(0).toString() == QStringLiteral("内存紧的") &&
                   text.contains(QStringLiteral("建议分配 8 GB")) && text.contains(QStringLiteral("当前为 4 GB")),
               "PA11 建议 8 GB、生效 4 GB、手动档：发一句内存提示", text);
+        // 指路那句要落在实例设置左栏真实存在的那一页上（`launch` 档叫「启动设置」，
+        // Java 与内存都在那儿）：写错页名玩家找不到，界面上又看不出来。
+        check(text.contains(QStringLiteral("实例设置的「启动设置」页")),
+              "PA11 指路写的是实例设置的「启动设置」页", text);
 
         // 本机内存减 4 GB 之后仍不够建议值：换成「本机内存可能不足」那一句。
         PlayAfterInstall::MemoryFacts tight{8196, 4096, false, 8196 + 4096 - 1};

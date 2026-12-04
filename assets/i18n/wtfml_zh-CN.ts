@@ -23481,6 +23481,10 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>%1 已启动。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23502,10 +23506,6 @@ SHA-256：%2
         </message>
         <message>
             <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
