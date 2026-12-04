@@ -184,6 +184,11 @@ void runAgentLauncherToolsTests() {
                                               {QStringLiteral("enabled"), false}}));
     check(result.status == AgentToolResult::Status::ApprovalRequired,
           "启动器工具：启停模组要审批");
+    check(result.approval.value(QStringLiteral("egress"))
+                  .toObject()
+                  .value(QStringLiteral("kind"))
+                  .toString() == QStringLiteral("local"),
+          "启动器工具：写类审批的 egress kind 为 local");
     {
         const AgentToolResult denied = tools.resolveApproval(approvalIdOf(result), false);
         check(denied.error.kind == Agent::ErrorKind::ApprovalDenied, "启动器工具：拒绝启停");

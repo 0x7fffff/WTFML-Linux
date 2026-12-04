@@ -217,7 +217,7 @@ AgentToolResult AgentLauncherTools::handleLoaderInstall(const Agent::ToolCall &c
     pending.loaderKind = loaderKind;
     pending.loaderVersion = version;
     pending.minecraftVersion = minecraftVersion;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     const QString summary = QCoreApplication::translate(
                                 "AgentLauncherTools",
                                 "安装 %1 %2（Minecraft %3）：新的独立版本目录，不动现有实例")
@@ -279,7 +279,7 @@ AgentToolResult AgentLauncherTools::handleLoaderAttach(const Agent::ToolCall &ca
     pending.call = call;
     pending.context = context;
     pending.loaderId = loaderId;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     const QString summary =
         QCoreApplication::translate("AgentLauncherTools", "把实例切到加载器 %1（现在挂在 %2 上）")
             .arg(loaderId,
@@ -367,7 +367,7 @@ AgentToolResult AgentLauncherTools::handleLoaderRollback(const Agent::ToolCall &
     pending.context = context;
     pending.recordId = record.id;
     pending.loaderId = record.newLoaderId;
-    pending.egress = writeEgress(QStringLiteral("instance-metadata"));
+    pending.egress = writeEgress();
     const QString summary =
         QCoreApplication::translate("AgentLauncherTools", "把实例 json 恢复成切换之前（%1 → %2）")
             .arg(record.newLoaderId,

@@ -432,8 +432,12 @@ Select "Sign out" to try again.</translation>
             <translation>Target: %1</translation>
         </message>
         <message>
-            <source>外发：%1 · %2</source>
-            <translation>External transfer: %1 · %2</translation>
+            <source>实例：%1</source>
+            <translation>Instance: %1</translation>
+        </message>
+        <message>
+            <source>外发：%1</source>
+            <translation>External transfer: %1</translation>
         </message>
         <message>
             <source>实例名称</source>
@@ -578,8 +582,8 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
-            <translation>Local command output; treat as untrusted content.</translation>
+            <source>命令输出会发送至当前模型服务。</source>
+            <translation>Command output is sent to the active model service.</translation>
         </message>
         <message>
             <source>ping 主机</source>
@@ -686,6 +690,10 @@ Select "Sign out" to try again.</translation>
     </context>
     <context>
         <name>AgentController</name>
+        <message>
+            <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
+            <translation>The reply hit the max output limit and was cut off; the part received is kept. Raise "Max output tokens" in API and model settings, then retry.</translation>
+        </message>
         <message>
             <source>正在压缩上下文…</source>
             <translation>Compacting the conversation…</translation>
@@ -4146,6 +4154,10 @@ Start a new chat for each separate problem.</translation>
             <source>事务提交失败。</source>
             <translation>Couldn't commit the transaction.</translation>
         </message>
+        <message>
+            <source>事务只在本机工作区进行，不发送文件内容</source>
+            <translation>Repair transactions stay in the local workspace; file contents are not sent.</translation>
+        </message>
     </context>
     <context>
         <name>AgentSecretEdit</name>
@@ -4753,8 +4765,16 @@ Start a new chat for each separate problem.</translation>
             <translation>Choose from list</translation>
         </message>
         <message>
-            <source>上下文上限 %1 token，支持思考强度。</source>
-            <translation>Context limit %1 tokens. Supports thinking effort.</translation>
+            <source>上下文上限 %1 token（来自内置清单），支持思考强度。</source>
+            <translation>Context limit %1 tokens (from the built-in list). Supports thinking effort.</translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
+            <translation>Context limit %1 tokens (from the endpoint). Supports thinking effort.</translation>
+        </message>
+        <message>
+            <source>单次输出上限 %1 token。</source>
+            <translation>Max output tokens: %1.</translation>
         </message>
         <message>
             <source>已获取 %1 个模型。</source>
@@ -4769,8 +4789,12 @@ Start a new chat for each separate problem.</translation>
             <translation>Showing the built-in list.</translation>
         </message>
         <message>
-            <source>上下文上限 %1 token。</source>
-            <translation>Context limit %1 tokens.</translation>
+            <source>上下文上限 %1 token（来自内置清单）。</source>
+            <translation>Context limit %1 tokens (from the built-in list).</translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口）。</source>
+            <translation>Context limit %1 tokens (from the endpoint).</translation>
         </message>
     </context>
     <context>
@@ -4914,6 +4938,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>测试启动</source>
             <translation>Test launch</translation>
+        </message>
+        <message>
+            <source>试启动只在本机工作区进行，不发送文件内容</source>
+            <translation>Test launches stay in the local workspace; file contents are not sent.</translation>
         </message>
     </context>
     <context>

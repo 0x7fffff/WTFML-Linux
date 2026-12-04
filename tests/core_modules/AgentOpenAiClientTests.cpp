@@ -582,11 +582,11 @@ void runAgentOpenAiClientTests() {
     QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), 1));
     const auto listModels = [&](const QString &id, const QString &key) {
         bool listedOk = false;
-        QStringList listed;
+        QList<Agent::ModelInfo> listed;
         QString summary;
         QMetaObject::Connection connection = QObject::connect(
             &client, &AgentModelClient::modelsListed, &loop,
-            [&](const QString &replyId, bool ok, const QStringList &models, const QString &text) {
+            [&](const QString &replyId, bool ok, const QList<Agent::ModelInfo> &models, const QString &text) {
                 if (replyId != id) return;
                 listedOk = ok;
                 listed = models;
@@ -605,13 +605,18 @@ void runAgentOpenAiClientTests() {
         QObject::disconnect(connection);
         return std::make_tuple(listedOk, listed, summary);
     };
+    const auto listedIds = [](const QList<Agent::ModelInfo> &models) {
+        QStringList ids;
+        for (const Agent::ModelInfo &model : models) ids.append(model.id);
+        return ids;
+    };
     prepareResponse("200 OK", "application/json",
         R"({"object":"list","data":[{"id":"gpt-test","object":"model"},{"id":"group/ds","object":"model"},{"id":"gpt-test"}]})");
     {
         [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-nokey"), QString());
-        check(ok && models == QStringList{QStringLiteral("gpt-test"), QStringLiteral("group/ds")},
+        check(ok && listedIds(models) == QStringList{QStringLiteral("gpt-test"), QStringLiteral("group/ds")},
               "#456 列模型：没有密钥也发出请求并解析 data[].id（去重、排序）",
-              summary + QStringLiteral(" / ") + models.join(QLatin1Char(',')));
+              summary + QStringLiteral(" / ") + listedIds(models).join(QLatin1Char(',')));
         check(requestBody.startsWith("GET /v1/models HTTP/1.1"),
               "#456 列模型：请求路径为 <接口地址>/models，末尾斜杠不重复", QString::fromLatin1(requestBody.left(40)));
         check(!requestBody.toLower().contains("authorization:"), "#456 列模型：没有密钥时不带认证头");
@@ -639,6 +644,33 @@ void runAgentOpenAiClientTests() {
     {
         [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-empty"), QString());
         check(!ok && summary == QStringLiteral("接口未返回任何模型。"), "#456 列模型：空列表按失败处理", summary);
+    }
+    // #287 接口声明的上下文与输出上限照收；离谱的值当没给，免得把本机的输入预算算错。
+    prepareResponse("200 OK", "application/json",
+        R"({"object":"list","data":[)"
+        R"({"id":"deepseek-flash","context_window":1048576,"max_output_tokens":384000},)"
+        R"({"id":"no-limits"},)"
+        R"({"id":"odd-high","context_window":99999999999,"max_output_tokens":5},)"
+        R"({"id":"odd-low","context_window":12,"max_output_tokens":100},)"
+        R"({"id":"output-too-big","context_window":4096,"max_output_tokens":8192}]})");
+    {
+        [[maybe_unused]] const auto [ok, models, summary] = listModels(QStringLiteral("models-limits"), QString());
+        const auto limitsOf = [&models](const QString &id) {
+            for (const Agent::ModelInfo &model : models) {
+                if (model.id == id) return QStringLiteral("%1/%2").arg(model.contextWindow).arg(model.maxOutput);
+            }
+            return QStringLiteral("missing");
+        };
+        check(ok && models.size() == 5 &&
+                  limitsOf(QStringLiteral("deepseek-flash")) == QStringLiteral("1048576/384000") &&
+                  limitsOf(QStringLiteral("no-limits")) == QStringLiteral("0/0") &&
+                  limitsOf(QStringLiteral("odd-high")) == QStringLiteral("0/5") &&
+                  limitsOf(QStringLiteral("odd-low")) == QStringLiteral("0/100") &&
+                  limitsOf(QStringLiteral("output-too-big")) == QStringLiteral("4096/0"),
+              "#287 列模型：带出 context_window 与 max_output_tokens，离谱的值当没给",
+              limitsOf(QStringLiteral("deepseek-flash")) + QStringLiteral(" / ") +
+                  limitsOf(QStringLiteral("output-too-big")) + QStringLiteral(" / ") +
+                  limitsOf(QStringLiteral("odd-low")));
     }
     QNetworkProxy::setApplicationProxy(previousProxy);
     check(records.isEmpty(), "#207 列模型 GET 不产生聊天用量记录");

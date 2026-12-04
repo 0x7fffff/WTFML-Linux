@@ -151,7 +151,8 @@ QString AgentContextBuilder::withRuntimeContext(const QString &systemPrompt) {
 QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &history,
                                                  const QString &systemPrompt, int contextWindow,
                                                  int maxOutput, AgentContextReport *report,
-                                                 const QJsonArray &tools, bool echoReasoning) {
+                                                 const QJsonArray &tools, bool echoReasoning,
+                                                 double calibration) {
     AgentContextReport result;
     result.budgetTokens = budgetFor(contextWindow, maxOutput);
 
@@ -168,8 +169,11 @@ QList<Agent::Message> AgentContextBuilder::build(const QList<Agent::Message> &hi
     }
 
     result.messageCount = picked.size();
-    result.overBudget = fixedTokens > result.budgetTokens;
-    result.estimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
+    result.rawEstimatedTokens = int(qMin<qint64>(fixedTokens, std::numeric_limits<int>::max()));
+    // 校正只放大：估算偏低时把占用算大一点，预算判断才拦得住；偏高时不缩小，免得放出去被端点拒。
+    const double scaled = double(fixedTokens) * qMax(1.0, calibration);
+    result.estimatedTokens = int(qMin<double>(scaled, double(std::numeric_limits<int>::max())));
+    result.overBudget = result.estimatedTokens > result.budgetTokens;
     result.usedPercent = usedPercent(result.estimatedTokens, contextWindow, maxOutput);
     if (report != nullptr) *report = result;
     return picked;

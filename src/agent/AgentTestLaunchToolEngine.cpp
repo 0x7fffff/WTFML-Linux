@@ -71,7 +71,9 @@ AgentToolSpec spec() {
 QJsonObject localEgress() {
     return QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
                        {QStringLiteral("decision"), QStringLiteral("auto")},
-                       {QStringLiteral("reason"), QStringLiteral("Test launch runs in the local workspace and never sends file contents")},
+                       {QStringLiteral("reason"),
+                        QCoreApplication::translate("AgentTestLaunchToolEngine",
+                                                    "试启动只在本机工作区进行，不发送文件内容")},
                        {QStringLiteral("redactionHits"), 0}};
 }
 

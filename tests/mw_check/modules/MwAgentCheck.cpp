@@ -867,13 +867,15 @@ int MwAgentChecks(QApplication &app) {
                 refresh->click();
                 check(fake.listRequests.size() == 2, "#456 「重新获取」立即再拉一次");
                 if (fake.listRequests.size() == 2) {
-                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true, {QStringLiteral("stale-model")},
-                                           QString());
+                    emit fake.modelsListed(fake.listRequests.at(0).requestId, true,
+                                           {Agent::ModelInfo{QStringLiteral("stale-model")}}, QString());
                     QCoreApplication::processEvents();
                     check(modelCombo->findData(QStringLiteral("stale-model")) < 0,
                           "#456 旧请求的回包被丢掉");
                     emit fake.modelsListed(fake.listRequests.at(1).requestId, true,
-                                           {QStringLiteral("group/ds"), QStringLiteral("gpt-test")}, QString());
+                                           {Agent::ModelInfo{QStringLiteral("group/ds")},
+                                            Agent::ModelInfo{QStringLiteral("gpt-test")}},
+                                           QString());
                     QCoreApplication::processEvents();
                     check(modelCombo->count() == 2 && modelCombo->findData(QStringLiteral("group/ds")) >= 0 &&
                               modelCombo->isVisibleTo(settings) && !modelEdit->isVisibleTo(settings),

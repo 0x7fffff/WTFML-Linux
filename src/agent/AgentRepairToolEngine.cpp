@@ -60,7 +60,9 @@ AgentToolSpec spec(const QString &name, const QString &displayName, const QStrin
 QJsonObject localEgress() {
     return QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
                        {QStringLiteral("decision"), QStringLiteral("auto")},
-                       {QStringLiteral("reason"), QStringLiteral("Transactions stay inside the local workspace and never send file contents")},
+                       {QStringLiteral("reason"),
+                        QCoreApplication::translate("AgentRepairToolEngine",
+                                                    "事务只在本机工作区进行，不发送文件内容")},
                        {QStringLiteral("redactionHits"), 0}};
 }
 

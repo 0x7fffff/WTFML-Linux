@@ -11,6 +11,7 @@
 #include "Popups.hpp"
 
 #include "Animations.hpp"
+#include "ElidedLabel.hpp"
 #include "Glass.hpp"
 #include "GlassPopover.hpp"
 #include "Theme.hpp"
@@ -57,7 +58,9 @@ constexpr qreal kPopupRadius = GlassPopover::kRadius;     // 14：和窗口里�
 constexpr int kPopupFadeMs = GlassPopover::kFadeMs;       // 150ms：同上，同一个淡入时长
 constexpr int kPopupPadding = 6;        // 弹层内边距
 constexpr int kTooltipDelayMs = 500;    // 停 500ms 才出
+constexpr int kTooltipFadeMs = 120;     // 淡入时长（只动透明度）
 constexpr int kTooltipWakeMs = 1000;    // 收起后 1 秒内换到相邻控件：不等，立刻出
+constexpr int kTooltipSwapMs = 120;     // 离开后延这么久才真收：紧挨着的两格之间挪过去时提示原地换字、不闪
 constexpr int kTooltipMaxTextWidth = 420;  // 正文最宽 420：到了就换行，字少时框跟着变窄（框高只随行数走）
 constexpr QPoint kTooltipCursorOffset(14, 22);  // 落在鼠标右下方，错开指针本身
 constexpr int kRowHeight = 30;          // 下拉项高：照 PCL 那种紧凑（它 26），本仓正文 14px 留够点中的余地
@@ -286,6 +289,35 @@ public:
 
     QString body() const { return m_text; }
 
+    /// 淡入。**只动透明度，不动位置**：提示的位置由鼠标说了算（`moveTooltipTo()` 鼠标一动就挪），
+    /// 再叠一段位移动画就是两处抢同一个坐标 —— 屏幕上就是提示在抖。
+    void fadeIn(int ms) {
+        stopFade();
+        if (!Anim::enabled()) {
+            return;
+        }
+        setWindowOpacity(0.0);
+        auto *fade = new QPropertyAnimation(this, "windowOpacity", this);
+        fade->setDuration(ms);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        m_fade = fade;
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    /// 把还在跑的那段淡入停掉、透明度落回 1。
+    ///
+    /// 收起来又立刻弹出来（相邻控件之间来回）的时候，不停上一段就是两段动画同时写
+    /// `windowOpacity`，透明度来回跳。
+    void stopFade() {
+        if (!m_fade.isNull()) {
+            m_fade->stop();
+            m_fade.clear();
+        }
+        setWindowOpacity(1.0);
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
@@ -298,6 +330,7 @@ private:
     // 词边界换行；整段没有空格的（路径、长英文串）也能在任意处断开。
     static constexpr int kBodyFlags = Qt::TextWordWrap | Qt::TextWrapAnywhere;
     QString m_text;
+    QPointer<QPropertyAnimation> m_fade;
 };
 
 TooltipBubble *bubble() {
@@ -330,8 +363,26 @@ QPoint placeNearCursor(const QSize &size, const QPoint &cursor) {
     return target;
 }
 
+/// 这一格是不是“只认画出来的那截字”。`ElidedLabel` 常比文字宽得多（页头那行路径就吃满
+/// 整行），提示挂在整个控件上的话，鼠标落在右边空白处也会弹全文。
+///
+/// NOTE: 用 `dynamic_cast` 而不是 `qobject_cast`：`ElidedLabel` 是纯头文件里的类，没有
+/// `Q_OBJECT`（给头文件里的类挂它就得把 moc 产物拖进每一个包含者）。
+bool isTextHitWidget(const QWidget *widget) {
+    return dynamic_cast<const ElidedLabel *>(widget) != nullptr;
+}
+
+/// @p globalPos（鼠标 / 事件给的那个全局坐标）落的地方该不该出提示。
+bool hitsTip(const QWidget *widget, const QPoint &globalPos) {
+    const auto *label = dynamic_cast<const ElidedLabel *>(widget);
+    if (label == nullptr) {
+        return true;
+    }
+    return label->textRect().contains(label->mapFromGlobal(globalPos));
+}
+
 // ---------------------------------------------------------------------------
-// tooltip 的调度：进控件 500ms 才出、离开立刻收、1 秒内换到相邻控件不等
+// tooltip 的调度：进控件 500ms 才出、离开后延一拍收、1 秒内换到相邻控件不等
 // ---------------------------------------------------------------------------
 
 class TooltipDriver : public QObject {
@@ -345,27 +396,52 @@ public:
             if (m_pending.isNull()) {
                 return;
             }
+            // 等的这 500ms 里鼠标可能已经挪开了（挪到文字之外）：那一刻再量一次。
+            if (!hitsTip(m_pending.data(), QCursor::pos())) {
+                return;
+            }
             Popups::showTooltip(m_pending->toolTip(), QCursor::pos(), m_pending.data());
         });
         m_hideGuard.setSingleShot(true);
-        m_hideGuard.setInterval(0);
+        m_hideGuard.setInterval(kTooltipSwapMs);
+        QObject::connect(&m_hideGuard, &QTimer::timeout, this, [this] { hideNow(); });
     }
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         switch (event->type()) {
-        case QEvent::Enter: {
+        case QEvent::Enter:
+        case QEvent::MouseMove: {
             auto *widget = qobject_cast<QWidget *>(watched);
-            if (widget == nullptr || !widget->isVisible()) {
+            if (widget == nullptr || !widget->isVisible() || widget == bubble()) {
                 return false;
+            }
+            // 提示亮着时跟着鼠标走（只挪位置，文字不变）：停在哪就出现在哪。
+            if (bubble()->isVisible()) {
+                Popups::moveTooltipTo(QCursor::pos());
+            }
+            if (event->type() == QEvent::MouseMove && !isTextHitWidget(widget)) {
+                return false;  // 普通控件：进 / 出由 Enter / Leave 说，鼠标动不该另起一次计时
             }
             const QString text = widget->toolTip();
             if (text.isEmpty() || Popups::isTextButton(widget)) {
                 return false;  // 文字按钮不出提示（按 text() 判，见 `isTextButton`）
             }
+            if (!hitsTip(widget, QCursor::pos())) {
+                // 落在画出来的那截字之外：这一格现在不算悬停（等着的计时也作废）。
+                m_delay.stop();
+                m_pending.clear();
+                hideSoon();
+                return false;
+            }
+            if (event->type() == QEvent::MouseMove && m_pending == widget) {
+                return false;  // 已经在这颗上等着了：别把 500ms 从头再数一遍
+            }
             m_pending = widget;
-            if (QDateTime::currentMSecsSinceEpoch() - m_lastHideMs < kTooltipWakeMs) {
-                Popups::showTooltip(text, QCursor::pos(), widget);  // 换到相邻控件：不等
+            m_hideGuard.stop();
+            if (bubble()->isVisible() ||
+                QDateTime::currentMSecsSinceEpoch() - m_lastHideMs < kTooltipWakeMs) {
+                Popups::showTooltip(text, QCursor::pos(), widget);  // 换到相邻控件：不等，原地换字
             } else {
                 m_delay.start();
             }
@@ -377,31 +453,37 @@ protected:
             if (widget == nullptr) {
                 return false;
             }
-            auto *help = static_cast<QHelpEvent *>(event);
-            const QString text = textAt(widget, help->pos());
             if (Popups::isTextButton(widget)) {
                 return true;
             }
+            auto *help = static_cast<QHelpEvent *>(event);
+            const QString text = textAt(widget, help->pos());
             if (text.isEmpty()) {
                 return false;  // 条目自带的提示由代理自己叫 `showTooltip()`，这里别抢
             }
+            if (!hitsTip(widget, help->globalPos())) {
+                return true;  // 落在文字之外：吃掉，不出
+            }
             m_delay.stop();
-            Popups::showTooltip(text, help->globalPos(), widget);
+            m_hideGuard.stop();
+            m_pending = widget;
+            // 位置只看鼠标：`help->globalPos()` 是 Qt 起计时那一刻的坐标，鼠标早挪走了，
+            // 照它摆就是提示往回跳一下。
+            Popups::showTooltip(text, QCursor::pos(), widget);
             return true;
         }
-        case QEvent::MouseMove:
-            // 提示亮着时跟着鼠标走（只挪位置，文字不变）：停在哪就出现在哪。
-            if (bubble()->isVisible() && watched != bubble() && watched->isWidgetType()) {
-                Popups::moveTooltipTo(QCursor::pos());
-            }
-            return false;
         case QEvent::Leave:
+            m_delay.stop();
+            m_pending.clear();
+            hideSoon();  // 延一拍：从这一格挪到紧挨着的那一格时，提示原地换字、不收起重弹
+            return false;
         case QEvent::Hide:
         case QEvent::MouseButtonPress:
         case QEvent::MouseButtonDblClick:
         case QEvent::Wheel:
         case QEvent::KeyPress:
             m_delay.stop();
+            m_pending.clear();
             hideNow();
             return false;
         default:
@@ -428,9 +510,18 @@ private:
         return widget->toolTip();
     }
 
+    /// 延一拍再收（见 `kTooltipSwapMs`）。下一格马上出提示的话会把它取消。
+    void hideSoon() {
+        if (bubble()->isVisible()) {
+            m_hideGuard.start();
+        }
+    }
+
     void hideNow() {
+        m_hideGuard.stop();
         TooltipBubble *tip = bubble();
         if (tip->isVisible()) {
+            tip->stopFade();
             tip->hide();
             m_lastHideMs = QDateTime::currentMSecsSinceEpoch();
         }
@@ -1078,13 +1169,18 @@ void Popups::showTooltip(const QString &text, const QPoint &globalPos, const QWi
         return;
     }
     TooltipBubble *tip = bubble();
-    tip->setBody(text, qMin(kTooltipMaxTextWidth, qMax(120, tooltipScreenArea(globalPos).width() - 60)));
-    tip->move(placeNearCursor(tip->size(), globalPos));
+    const int maxWidth = qMin(kTooltipMaxTextWidth, qMax(120, tooltipScreenArea(globalPos).width() - 60));
     const bool wasVisible = tip->isVisible();
+    // 亮着的时候文案没变就不重排：尺寸一动窗口就重建一次，鼠标还在动的时候那一下就是抖。
+    if (!wasVisible || tip->body() != text) {
+        tip->setBody(text, maxWidth);
+    }
+    tip->move(placeNearCursor(tip->size(), globalPos));
     tip->show();
     tip->raise();
+    // 已经亮着（相邻控件之间换字）：原地换，不把淡入重弹一遍。
     if (!wasVisible) {
-        fadeIn(tip, 120, -2);  // 120ms 淡入 + 上移 2px
+        tip->fadeIn(kTooltipFadeMs);
     }
 }
 
@@ -1098,6 +1194,7 @@ void Popups::moveTooltipTo(const QPoint &globalPos) {
 void Popups::hideTooltip() {
     TooltipBubble *tip = bubble();
     if (tip->isVisible()) {
+        tip->stopFade();
         tip->hide();
     }
 }
