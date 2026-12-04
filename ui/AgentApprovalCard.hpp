@@ -11,13 +11,16 @@
  *
  * play 模式（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
  * 「名称 值」（`instanceName` / `minecraftVersion` / `loader` / `modpack` / `source` /
- * `downloadSize`，
- * 没有的行不显示），默认字「安装并启动」「取消」，「取消」不设为默认钮；普通卡的默认钮是「拒绝」。
+ * `downloadSize`，没有的行不显示），默认字「安装并启动」「取消」，「取消」不设为默认钮；
+ * 普通卡的默认钮是「拒绝」。
+ *
+ * 普通卡带 `rows`（有序数组，每项 {key, label, value}，如 `resources.install`）时，
+ * 在摘要下按序画同样的「名称 值」行，值为空的不出，预览框不再显示。
  *
  * 外观（#209）：和工具卡同一档的中性面，两种卡的允许都是主按钮；差异按增删着色；
- * 计划卡按 `plan.steps` 一步一行（参数写成「键:
- * 值」，要单独确认的步骤末尾标出），不再摊开预览文字，
- * 第二行写「实例：」（单步卡仍是「目标：」）。外发行只写说明，不写类型键，没有说明不显示。
+ * 计划卡按 `plan.steps` 一步一行（参数写成「键: 值」，要单独确认的步骤末尾标出），
+ * 不再摊开预览文字，第二行写「实例：」（单步卡仍是「目标：」）。
+ * 外发行只写说明，不写类型键，没有说明不显示。
  */
 
 #pragma once
@@ -55,6 +58,8 @@ protected:
 private:
     void updatePreviewHeight();
     void setPlayRows(const QJsonObject &play);
+    /// 按序画「标签 值」两列（`rows` 每项 {key, label, value}），值为空的行不出。
+    void setRows(const QJsonArray &rows, const QString &objectNamePattern);
     void updatePreviewToggleStyle();
     void restyle();
     void setPlanSteps(const QJsonArray &steps, const QJsonArray &confirmEachTime);

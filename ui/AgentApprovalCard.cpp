@@ -238,12 +238,12 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const QString denyText = request.value(QStringLiteral("denyText")).toString();
     m_allow->setText(!approveText.isEmpty() ? approveText : playMode ? tr("安装并启动") : tr("允许本次"));
     m_deny->setText(!denyText.isEmpty() ? denyText : playMode ? tr("取消") : tr("拒绝"));
-    m_playRows->setVisible(playMode);
     m_target->setVisible(!playMode);
     m_summary->setVisible(!playMode);
     m_egress->setVisible(!playMode);
     if (playMode) {
         setPlayRows(play);
+        m_playRows->show();
         m_title->setText(tr("安装并启动"));
         m_preview->clear();
         m_preview->hide();
@@ -265,6 +265,9 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_target->setText((planCard ? tr("实例：%1") : tr("目标：%1")).arg(target));
     m_target->setVisible(!target.isEmpty());
     m_summary->setText(request.value(QStringLiteral("summary")).toString());
+    // 有序的「标签 值」行（resources.install），和 play 卡同一套画法；预览里那段拼接文字就不再显示。
+    setRows(request.value(QStringLiteral("rows")).toArray(), QStringLiteral("agentApprovalRow_%1"));
+    m_playRows->setVisible(m_playForm->rowCount() > 0);
     m_previewExpanded = false;
     restyle();
     updatePreviewToggleStyle();
@@ -291,7 +294,8 @@ void AgentApprovalCard::restyle() {
     m_preview->setPlainText(diff.isEmpty() ? preview : diff);
     if (!diff.isEmpty()) tintDiff(m_preview);
     // 计划卡由步骤行替代预览：预览里那份「目标 + 步骤 + JSON」和步骤行一模一样。
-    m_preview->setVisible(steps.isEmpty() && (!diff.isEmpty() || !preview.isEmpty()));
+    const bool rows = !m_request.value(QStringLiteral("rows")).toArray().isEmpty();
+    m_preview->setVisible(steps.isEmpty() && !rows && (!diff.isEmpty() || !preview.isEmpty()));
     updatePreviewHeight();
 }
 
@@ -344,7 +348,6 @@ void AgentApprovalCard::setPlanSteps(const QJsonArray &steps, const QJsonArray &
 }
 
 void AgentApprovalCard::setPlayRows(const QJsonObject &play) {
-    while (m_playForm->rowCount() > 0) m_playForm->removeRow(0);
     // 值可以是字符串；加载器也可以是 {type, version}；下载大小也可以是字节数。
     const auto valueText = [](const QJsonValue &value) {
         if (value.isObject()) {
@@ -359,13 +362,26 @@ void AgentApprovalCard::setPlayRows(const QJsonObject &play) {
         {"instanceName", tr("实例名称")}, {"minecraftVersion", tr("游戏版本")}, {"loader", tr("加载器")},
         {"modpack", tr("整合包")},        {"source", tr("来源")},           {"downloadSize", tr("下载大小")},
     };
+    QJsonArray ordered;
     for (const auto &[key, name] : rows) {
-        const QString value = valueText(play.value(QLatin1String(key)));
+        ordered.append(QJsonObject{{QStringLiteral("key"), QLatin1String(key)},
+                                   {QStringLiteral("label"), name},
+                                   {QStringLiteral("value"), valueText(play.value(QLatin1String(key)))}});
+    }
+    setRows(ordered, QStringLiteral("agentApprovalPlay_%1"));
+}
+
+void AgentApprovalCard::setRows(const QJsonArray &rows, const QString &objectNamePattern) {
+    while (m_playForm->rowCount() > 0) m_playForm->removeRow(0);
+    for (const QJsonValue &item : rows) {
+        const QJsonObject row = item.toObject();
+        const QString value = row.value(QStringLiteral("value")).toString().trimmed();
         if (value.isEmpty()) continue;  // 没有的行不显示
-        auto *label = new QLabel(name, m_playRows);
+        auto *label = new QLabel(row.value(QStringLiteral("label")).toString(), m_playRows);
+        label->setTextFormat(Qt::PlainText);
         label->setForegroundRole(QPalette::PlaceholderText);
         auto *text = new QLabel(value, m_playRows);
-        text->setObjectName(QStringLiteral("agentApprovalPlay_%1").arg(QLatin1String(key)));
+        text->setObjectName(objectNamePattern.arg(row.value(QStringLiteral("key")).toString()));
         text->setTextFormat(Qt::PlainText);
         text->setWordWrap(true);
         m_playForm->addRow(label, text);

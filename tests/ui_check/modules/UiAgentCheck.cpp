@@ -29,6 +29,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QFormLayout>
 #include <QJsonArray>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -1264,6 +1265,86 @@ int UiAgentCheck() {
                   inkOf(2) == Theme::textTone(tk.dangerInk, tk.danger) &&
                   inkOf(3) == Theme::textTone(tk.okInk, tk.ok) && inkOf(4) != inkOf(3),
               "智能体 UI：差异行按增删着色", inkOf(2).name() + QLatin1Char('/') + inkOf(3).name());
+    }
+
+    // 安装资源卡（#283 D2-4b）：请求里的 rows 按序画成「标签 值」两列，值为空的行不出，
+    // 预览框不再显示拼接文字；play 卡用同一套画法，行不变。
+    {
+        AgentApprovalCard card;
+        const auto row = [](const char *key, const char *label, const QString &value) {
+            return QJsonObject{{QStringLiteral("key"), QString::fromLatin1(key)},
+                               {QStringLiteral("label"), QString::fromUtf8(label)},
+                               {QStringLiteral("value"), value}};
+        };
+        // 表单里从上到下的值控件名（去掉前缀）。
+        const auto shownKeys = [&card](const QString &prefix) {
+            QStringList keys;
+            auto *rows = card.findChild<QWidget *>(QStringLiteral("agentApprovalPlayRows"));
+            auto *form = rows != nullptr ? qobject_cast<QFormLayout *>(rows->layout()) : nullptr;
+            if (form == nullptr || rows->isHidden()) return keys;
+            for (int i = 0; i < form->rowCount(); ++i) {
+                QLayoutItem *item = form->itemAt(i, QFormLayout::FieldRole);
+                if (item == nullptr || item->widget() == nullptr) continue;
+                const QString name = item->widget()->objectName();
+                if (name.startsWith(prefix)) keys << name.mid(prefix.size());
+            }
+            return keys;
+        };
+        const QString rowPrefix = QStringLiteral("agentApprovalRow_");
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("install1")},
+            {QStringLiteral("displayName"), QStringLiteral("安装资源")},
+            {QStringLiteral("summary"), QStringLiteral("将「Sodium」0.5.8 安装到「机械动力」。")},
+            {QStringLiteral("preview"), QStringLiteral("类型｜模组\n版本｜0.5.8")},
+            {QStringLiteral("rows"),
+             QJsonArray{row("kind", "类型", QStringLiteral("模组")),
+                        row("version", "版本", QStringLiteral("0.5.8")),
+                        row("dependencies", "前置", QStringLiteral("Fabric API 0.92.2")),
+                        row("size", "下载大小", QStringLiteral("1.2 MB")),
+                        row("source", "来源", QStringLiteral("Modrinth")),
+                        row("existing", "已存在", QStringLiteral("1 个同名文件，不重复下载"))}}});
+        auto *installPreview =
+            card.findChild<QPlainTextEdit *>(QStringLiteral("agentEgressPreviewCard"));
+        auto *dependencies = card.findChild<QLabel *>(rowPrefix + QStringLiteral("dependencies"));
+        check(shownKeys(rowPrefix) == QStringList{QStringLiteral("kind"), QStringLiteral("version"),
+                                                  QStringLiteral("dependencies"),
+                                                  QStringLiteral("size"), QStringLiteral("source"),
+                                                  QStringLiteral("existing")} &&
+                  dependencies != nullptr && dependencies->textFormat() == Qt::PlainText &&
+                  dependencies->text() == QStringLiteral("Fabric API 0.92.2") &&
+                  installPreview != nullptr && installPreview->isHidden(),
+              "智能体 UI：安装资源卡按 rows 顺序画行、预览框不显示",
+              shownKeys(rowPrefix).join(QLatin1Char(',')));
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("install2")},
+            {QStringLiteral("displayName"), QStringLiteral("安装资源")},
+            {QStringLiteral("rows"),
+             QJsonArray{row("kind", "类型", QStringLiteral("光影")),
+                        row("dependencies", "前置", QStringLiteral("  ")),
+                        row("source", "来源", QStringLiteral("CurseForge"))}}});
+        check(shownKeys(rowPrefix) ==
+                      QStringList{QStringLiteral("kind"), QStringLiteral("source")} &&
+                  card.findChild<QLabel *>(rowPrefix + QStringLiteral("dependencies")) == nullptr,
+              "智能体 UI：安装资源卡值为空的行不出", shownKeys(rowPrefix).join(QLatin1Char(',')));
+        card.setRequest(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("play1")},
+            {QStringLiteral("play"),
+             QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("机械动力")},
+                         {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")},
+                         {QStringLiteral("loader"),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")},
+                                      {QStringLiteral("version"), QStringLiteral("47.3.0")}}},
+                         {QStringLiteral("source"), QStringLiteral("Modrinth")},
+                         {QStringLiteral("downloadSize"), 1048576}}}});
+        const QString playPrefix = QStringLiteral("agentApprovalPlay_");
+        auto *loader = card.findChild<QLabel *>(playPrefix + QStringLiteral("loader"));
+        check(shownKeys(playPrefix) ==
+                      QStringList{QStringLiteral("instanceName"), QStringLiteral("minecraftVersion"),
+                                  QStringLiteral("loader"), QStringLiteral("source"),
+                                  QStringLiteral("downloadSize")} &&
+                  shownKeys(rowPrefix).isEmpty() && loader != nullptr &&
+                  loader->text() == QStringLiteral("Forge 47.3.0"),
+              "智能体 UI：play 卡的行不变", shownKeys(playPrefix).join(QLatin1Char(',')));
     }
 
     // #136：960×620 与 1280×800 两档窗口，多会话 + 长对话时竖滑条计数。
