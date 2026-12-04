@@ -279,6 +279,7 @@ CTest 名：`wtfml.core-agent`、`wtfml.ui-agent`、`wtfml.main-window-agent`（
 - 覆盖：SSE/适配/错误与重试、会话与加密、凭据、上下文、路径矩阵与句柄级校验、审批矩阵、D11 外发、artifact 分离、实例锁、备份生命周期、文件/启动器/工作流/联网/命令工具、MCP 假服务器、诊断投影、崩溃规则与坏规则跳过、崩溃报告解析、mixin 配置归属、日志行索引与按行读取、模组声明解析、兼容性判定（加载器/版本/缺前置/重复/损坏/平台结论）、修复工具的审批与失败不改工作区、二分的缩减/依赖保留/组合冲突/不可复现/不一致/预算与工作区恢复、提示词 V2（条款/预算/无签名/白名单一致）、Auto-safe（同工作区放行、跨工作区与提交回到确认、收养、审计、验证失败自动回滚）、页面与真主窗口集成、性能基线。
 - `verify_agent --mcp-fake-server` 是假 MCP 服务器的入口（同一可执行文件的隐藏模式），客户端用例用它起真子进程。
 - 崩溃急救回归（#208 R19b）：`core-agent` 用脱敏现场和脚本模型回放真实工具链，检查参数校验纠错、多轮继续、证据复用、批准计划的参数引用、中断与回滚，以及历史中的工具调用配对。`main-window-agent` 另用启动器事务宿主回滚提交中断的现场，检查备份恢复、新增文件移除和事务状态。
+- 安装八剧本（#209 D2-5b，模块 `install`）：`tests/mw_check/modules/MwNonInteractiveInstallCheck.cpp` 起真 `MainWindow`、真 `AgentLauncherHostImpl` 和本机假接口，按固定顺序直接调 `resources.search` / `resources.install` / `backup.restore` 并批准或拒绝卡片。覆盖无前置安装、带 Fabric API 前置、拒绝、撤销、撤销时文件被改过、计划已批准仍逐次确认、修复事务进行中、同项目已装。
 - junction 夹具建不出来时输出 `SKIP`，不计入通过。
 - 计数见 [TEST_RUN_HISTORY.md](../archive/TEST_RUN_HISTORY.md)；待人工验证清单见 [AGENT.md](../features/AGENT.md) §13.3 与 [ROADMAP](../ROADMAP.md)；记录写进 [ACCEPTANCE_LOG.md](../archive/ACCEPTANCE_LOG.md)。
 

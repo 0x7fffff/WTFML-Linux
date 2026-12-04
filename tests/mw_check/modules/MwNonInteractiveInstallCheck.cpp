@@ -17,14 +17,25 @@
 // 一处**不该拦**的判据（T47.10）：覆盖层上开着一条看得见的提示时，整合包入口照样入队。
 // 它入队前什么都不问，提示关不关不影响；下载完进导入阶段后，那边 `ImportController`
 // 自己拿 `queueImportPrompt()` 排队等提示关闭。
+#include "InstanceSettingsDialog.hpp"
 #include "Support.hpp"
+#include "agent/AgentBackupIndex.hpp"
+#include "agent/AgentCompositeToolEngine.hpp"
+#include "agent/AgentInstanceLock.hpp"
+#include "agent/AgentLauncherTools.hpp"
+#include "agent/AgentPaths.hpp"
 #include "agent/AgentRepairTransaction.hpp"
+#include "agent/AgentSession.hpp"
+#include "agent/AgentSkill.hpp"
+#include "agent/AgentWorkflow.hpp"
+#include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/DownloadTaskLedgerController.hpp"
 #include "controllers/ImportController.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/InstanceIconController.hpp"
 #include "controllers/ResourceInstallController.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceCatalog.hpp"
@@ -44,6 +55,9 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
+
+#include <functional>
+#include <utility>
 
 namespace {
 
@@ -466,6 +480,160 @@ void seedHeadlessInstance(const QString &id, const QString &gameVersion,
                                           {QStringLiteral("realVersion"), gameVersion},
                                           {QStringLiteral("loaderName"), loaderName}})
                     .toJson(QJsonDocument::Compact));
+}
+
+// ---------- R19b 安装剧本（#209 D2-5b）：真宿主 + 假网络 ----------
+//
+// 这一节的「假模型」就是按固定顺序直接调工具引擎：search → install → 出卡 → 批准或拒绝 →
+// 读结果 → backup.restore。宿主是真的 `AgentLauncherHostImpl`
+// （`src/controllers/AgentLauncherHostResources.cpp`），网络还是上面那台
+// `HeadlessInstallApi`，所以宿主层那套胶水第一次被端到端跑到。
+
+/// 会话锁定的实例：三个资源入口都只读 `AgentPaths::sessionMetaPath` 这一份。
+void seedAgentSessionLock(const QString &sessionId, const QString &instanceId) {
+    AgentSessionMeta meta;
+    meta.id = sessionId;
+    meta.title = QStringLiteral("R19b 安装剧本");
+    meta.createdAt = QDateTime::currentDateTimeUtc();
+    meta.updatedAt = meta.createdAt;
+    meta.instanceLock.id = instanceId;
+    meta.instanceLock.name = instanceId;
+    meta.instanceLock.gameRootId = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
+    meta.instanceLock.lockedAt = meta.createdAt;
+    writeFileAt(AgentPaths::sessionMetaPath(sessionId),
+                QJsonDocument(meta.toJson()).toJson(QJsonDocument::Compact));
+}
+
+/// 审批卡上一行的值（按 `key` 找）。
+QString cardRowValue(const AgentToolResult &card, const QString &key) {
+    for (const QJsonValue &value : card.approval.value(QStringLiteral("rows")).toArray()) {
+        const QJsonObject row = value.toObject();
+        if (row.value(QStringLiteral("key")).toString() == key) {
+            return row.value(QStringLiteral("value")).toString();
+        }
+    }
+    return QString();
+}
+
+/// 这个实例名下某一份备份（找不到就是空 Item）。
+AgentBackups::Item backupNamed(const QString &instanceId, const QString &backupId) {
+    if (backupId.isEmpty()) return {};
+    for (const AgentBackups::Item &item : AgentBackups::list(instanceId, nullptr)) {
+        if (item.backupId == backupId) return item;
+    }
+    return {};
+}
+
+/// 工具层两种交结果的方式都认：`resources.*` 是异步的（卡与最终结果从 sink 回来），
+/// `backup.restore` 是同步的（`invoke()` 直接回卡）。这个类把它们摊平成
+/// 「发一发 → 拿到卡 → 按剧本点按钮 → 拿到最终结果」。
+class InstallScript {
+public:
+    enum class Button {
+        Approve,
+        Deny,
+        LeaveOnScreen,
+    };
+
+    struct Outcome {
+        AgentToolResult first;  ///< `invoke()` 当场回的那一个
+        AgentToolResult card;   ///< 审批卡（没出卡时 status 不是 ApprovalRequired）
+        AgentToolResult last;   ///< 最后交回模型的那一个
+
+        bool cardShown() const {
+            return card.status == AgentToolResult::Status::ApprovalRequired;
+        }
+    };
+
+    InstallScript(AgentLauncherHostImpl *host, AgentToolContext context)
+        : m_context(std::move(context)),
+          m_tools(host, [this](QString *) { return m_context; }) {
+        m_tools.setCompletionSink(
+            [this](const Agent::ToolCall &, const AgentToolResult &result) {
+                m_delivered.append(result);
+            });
+    }
+
+    Outcome run(const QString &id, const QString &tool, const QJsonObject &arguments,
+                Button button = Button::Approve,
+                const std::function<void(const AgentToolResult &)> &onCard = {}) {
+        Outcome out;
+        Agent::ToolCall call;
+        call.id = id;
+        call.name = tool;
+        call.arguments = arguments;
+        m_delivered.clear();
+        out.first = m_tools.invoke(call);
+        out.last = out.first;
+        if (out.first.status == AgentToolResult::Status::Pending) {
+            if (!waitDelivered(kWaitMs)) return out;
+            out.last = takeDelivered();
+        }
+        if (out.last.status != AgentToolResult::Status::ApprovalRequired) return out;
+        out.card = out.last;
+        // 卡片挂在屏幕上的那一刻：剧本在这里量「点了没有」之前盘上的样子。
+        if (onCard) onCard(out.card);
+        if (button == Button::LeaveOnScreen) return out;
+        m_delivered.clear();
+        out.last = m_tools.resolveApproval(
+            out.card.approval.value(QStringLiteral("approvalId")).toString(),
+            button == Button::Approve);
+        if (out.last.status == AgentToolResult::Status::Pending &&
+            waitDelivered(kWaitMs)) {
+            out.last = takeDelivered();
+        }
+        return out;
+    }
+
+    AgentLauncherTools &tools() { return m_tools; }
+
+    /// 一次下载/解析的上限。本机假接口，20 秒已经宽得离谱。
+    static constexpr qint64 kWaitMs = 20000;
+
+private:
+    bool waitDelivered(qint64 timeoutMs) {
+        return pumpUntil([this] { return !m_delivered.isEmpty(); }, timeoutMs);
+    }
+    AgentToolResult takeDelivered() {
+        const AgentToolResult result =
+            m_delivered.isEmpty() ? AgentToolResult{} : m_delivered.constLast();
+        m_delivered.clear();
+        return result;
+    }
+
+    AgentToolContext m_context;
+    AgentLauncherTools m_tools;
+    QList<AgentToolResult> m_delivered;
+};
+
+/// 一条「能下载、带游戏版本与加载器」的模组版本（R19b 八个剧本的公共形状）。
+QJsonArray installScriptVersions(const HeadlessInstallApi &api, const QString &versionId,
+                                 const QString &versionNumber, const QString &filePath,
+                                 const QString &filename, const QByteArray &body,
+                                 const QJsonArray &dependencies = {}) {
+    return QJsonArray{headlessVersionJson(versionId, versionNumber, QStringLiteral("release"),
+                                          QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                          api.fileUrl(filePath), filename, body, dependencies)};
+}
+
+QJsonObject installScriptSearchHit(const QString &projectId, const QString &title) {
+    return QJsonObject{
+        {QStringLiteral("project_id"), projectId},
+        {QStringLiteral("slug"), projectId},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("description"), QStringLiteral("R19b 夹具")},
+        {QStringLiteral("author"), QStringLiteral("fixture")},
+        {QStringLiteral("downloads"), 1},
+        {QStringLiteral("categories"), QJsonArray{QStringLiteral("fabric")}},
+        {QStringLiteral("versions"), QJsonArray{QStringLiteral("1.20.1")}}};
+}
+
+QByteArray installScriptSearchBody(const QJsonObject &hit) {
+    return QJsonDocument(QJsonObject{{QStringLiteral("hits"), QJsonArray{hit}},
+                                     {QStringLiteral("offset"), 0},
+                                     {QStringLiteral("limit"), 20},
+                                     {QStringLiteral("total_hits"), 1}})
+        .toJson(QJsonDocument::Compact);
 }
 
 }  // namespace
@@ -2506,6 +2674,644 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                               preview.plan->mainFile.filename);
                     }
                     QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                }
+            }
+
+            // ================= R19b 安装八剧本（#209 D2-5b）=================
+            //
+            // 真 MainWindow + 真 `AgentLauncherHostImpl` + 上面那台假接口。每个剧本换一个实例与
+            // 一条会话，会话锁先写进盘（`AgentPaths::sessionMetaPath`），宿主只认它。
+            {
+                auto *store = window.findChild<ResourceStore *>();
+                check(store != nullptr, "R19b 前提：资源仓库找得到");
+                if (store != nullptr) {
+                    HeadlessInstallApi api;
+                    check(api.start(), "R19b 前提：本机接口起来了");
+                    store->setModrinthApiBaseOverride(api.base());
+                    const auto modsOf = [](const QString &instanceId) {
+                        return QDir(AppPaths::versionDir(instanceId))
+                            .filePath(QStringLiteral("mods"));
+                    };
+
+                    // ---- R19b-1 装一个没有前置的模组：search → install → 卡 → 批准 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-plain");
+                        const QString sessionId = QStringLiteral("r19b-session-1");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray body("r19b-plain-bytes");
+                        api.files.insert(QStringLiteral("/files/r19b-plain.jar"), body);
+                        api.searchBody = installScriptSearchBody(installScriptSearchHit(
+                            QStringLiteral("r19b-plain"), QStringLiteral("R19b Plain Mod")));
+                        api.versions.insert(
+                            QStringLiteral("r19b-plain"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-plain-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-plain.jar"),
+                                              QStringLiteral("r19b-plain-1.0.jar"), body))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 无前置");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+
+                        const InstallScript::Outcome search = script.run(
+                            QStringLiteral("r19b-1-search"), QStringLiteral("resources.search"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("query"),
+                                         QStringLiteral("R19b Plain Mod")}});
+                        const QJsonArray hits =
+                            search.last.data.value(QStringLiteral("results")).toArray();
+                        const QJsonObject firstHit =
+                            hits.isEmpty() ? QJsonObject{} : hits.at(0).toObject();
+                        check(search.last.status == AgentToolResult::Status::Ok &&
+                                  hits.size() == 1 &&
+                                  firstHit.value(QStringLiteral("projectId")).toString() ==
+                                      QStringLiteral("r19b-plain") &&
+                                  firstHit.contains(QStringLiteral("installed")) &&
+                                  !firstHit.value(QStringLiteral("installed")).toBool(),
+                              "★ R19b-1 search 有结果，宿主按已认过的 mods/ 标了「没装」",
+                              QString::fromUtf8(QJsonDocument(search.last.data)
+                                                    .toJson(QJsonDocument::Compact)));
+
+                        bool emptyBeforeApproval = false;
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-1-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-plain")}},
+                            InstallScript::Button::Approve,
+                            [&emptyBeforeApproval, &instanceId](const AgentToolResult &) {
+                                emptyBeforeApproval =
+                                    headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty();
+                            });
+                        check(install.cardShown(), "★ R19b-1 install 出卡（卡上还没有下载）",
+                              install.last.summary);
+                        check(install.cardShown() &&
+                                  cardRowValue(install.card, QStringLiteral("kind")) ==
+                                      QStringLiteral("模组") &&
+                                  cardRowValue(install.card, QStringLiteral("version")) ==
+                                      QStringLiteral("1.0") &&
+                                  cardRowValue(install.card, QStringLiteral("source")) ==
+                                      QStringLiteral("Modrinth"),
+                              "★ R19b-1 卡的行里有类型、版本、来源",
+                              QString::fromUtf8(QJsonDocument(install.card.approval)
+                                                    .toJson(QJsonDocument::Compact)));
+                        check(emptyBeforeApproval,
+                              "★ R19b-1 卡没点之前一个文件都没落盘");
+                        const QString backupId =
+                            install.last.data.value(QStringLiteral("backupId")).toString();
+                        check(install.last.status == AgentToolResult::Status::Ok &&
+                                  readHeadlessFile(QDir(modsOf(instanceId))
+                                                       .filePath(QStringLiteral(
+                                                           "r19b-plain-1.0.jar"))) == body,
+                              "★ R19b-1 批准后文件落在 mods/", install.last.summary);
+                        const AgentBackups::Item backup = backupNamed(instanceId, backupId);
+                        check(!backupId.isEmpty() && backup.backupId == backupId &&
+                                  backup.trigger == QStringLiteral("resources.install") &&
+                                  backup.added == QStringList{QStringLiteral(
+                                                    "mods/r19b-plain-1.0.jar")} &&
+                                  backup.addedHashes.value(
+                                      QStringLiteral("mods/r19b-plain-1.0.jar")) ==
+                                      headlessSha1(body),
+                              "★ R19b-1 结果带 backupId，撤销备份的 added 带 hash", backupId);
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // 剧本 4、5 用剧本 2 那一份撤销备份：实例、会话、backupId 放在外面。
+                    const QString fabricInstance = QStringLiteral("r19b-fabric");
+                    const QString fabricSession = QStringLiteral("r19b-session-2");
+                    const QString fabricModFile = QStringLiteral("r19b-fabric-1.0.jar");
+                    const QString fabricApiFile = QStringLiteral("fabric-api-0.92.2.jar");
+                    const QByteArray fabricModBody("r19b-fabric-mod-bytes");
+                    const QByteArray fabricApiBody("r19b-fabric-api-bytes");
+                    QString fabricBackupId;
+
+                    // ---- R19b-2 装一个要 Fabric API 的模组：前置行、两个文件、两条带 hash 的 added ----
+                    {
+                        const QString instanceId = fabricInstance;
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(fabricSession, instanceId);
+                        api.files.insert(QStringLiteral("/files/r19b-fabric.jar"), fabricModBody);
+                        api.files.insert(QStringLiteral("/files/r19b-fabric-api.jar"),
+                                         fabricApiBody);
+                        api.versions.insert(
+                            QStringLiteral("r19b-fabric"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-fabric-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-fabric.jar"),
+                                              fabricModFile, fabricModBody,
+                                              QJsonArray{QJsonObject{
+                                                  {QStringLiteral("project_id"),
+                                                   FabricApi::modrinthProjectId()},
+                                                  {QStringLiteral("version_id"), QString()},
+                                                  {QStringLiteral("dependency_type"),
+                                                   QStringLiteral("required")}}}))
+                                .toJson(QJsonDocument::Compact));
+                        api.versions.insert(
+                            FabricApi::modrinthProjectId(),
+                            QJsonDocument(QJsonArray{headlessVersionJson(
+                                QStringLiteral("fabric-api-0.92.2"),
+                                QStringLiteral("0.92.2"), QStringLiteral("release"),
+                                QStringLiteral("1.20.1"), QStringLiteral("fabric"),
+                                api.fileUrl(QStringLiteral("/files/r19b-fabric-api.jar")),
+                                fabricApiFile, fabricApiBody)})
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = fabricSession;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 带前置");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+
+                        bool emptyBeforeApproval = false;
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-2-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-fabric")}},
+                            InstallScript::Button::Approve,
+                            [&emptyBeforeApproval, &instanceId](const AgentToolResult &) {
+                                emptyBeforeApproval =
+                                    headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty();
+                            });
+                        const QString dependencyRow =
+                            cardRowValue(install.card, QStringLiteral("dependencies"));
+                        check(install.cardShown() &&
+                                  dependencyRow.contains(QStringLiteral("Fabric API")) &&
+                                  dependencyRow.contains(QStringLiteral("0.92.2")),
+                              "★ R19b-2 卡的「前置」行列出 Fabric API", dependencyRow);
+                        check(emptyBeforeApproval,
+                              "★ R19b-2 卡没点之前两个文件都还没落盘");
+                        check(install.last.status == AgentToolResult::Status::Ok &&
+                                  headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                      QStringList{fabricApiFile, fabricModFile},
+                              "★ R19b-2 批准后两个文件都装上", install.last.summary);
+                        fabricBackupId =
+                            install.last.data.value(QStringLiteral("backupId")).toString();
+                        const AgentBackups::Item backup =
+                            backupNamed(instanceId, fabricBackupId);
+                        const QString backupModPath = QStringLiteral("mods/") + fabricModFile;
+                        const QString backupApiPath = QStringLiteral("mods/") + fabricApiFile;
+                        check(!fabricBackupId.isEmpty() && backup.added.size() == 2 &&
+                                  backup.added.contains(backupModPath) &&
+                                  backup.added.contains(backupApiPath) &&
+                                  backup.addedHashes.value(backupModPath) ==
+                                      headlessSha1(fabricModBody) &&
+                                  backup.addedHashes.value(backupApiPath) ==
+                                      headlessSha1(fabricApiBody),
+                              "★ R19b-2 撤销备份的 added 有两条，而且都带 hash",
+                              backup.added.join(QLatin1Char(',')));
+                    }
+
+                    // ---- R19b-3 拒绝卡片：一个文件不落盘、一份备份不写 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-deny");
+                        const QString sessionId = QStringLiteral("r19b-session-3");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray body("r19b-deny-bytes");
+                        api.files.insert(QStringLiteral("/files/r19b-deny.jar"), body);
+                        api.versions.insert(
+                            QStringLiteral("r19b-deny"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-deny-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-deny.jar"),
+                                              QStringLiteral("r19b-deny-1.0.jar"), body))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 拒绝");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+                        const int backupsBefore =
+                            int(AgentBackups::list(instanceId, nullptr).size());
+
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-3-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-deny")}},
+                            InstallScript::Button::Deny);
+                        check(install.cardShown() &&
+                                  install.last.status == AgentToolResult::Status::Error &&
+                                  install.last.data.value(QStringLiteral("denied")).toBool(),
+                              "★ R19b-3 拒绝后回「用户已拒绝」，没开始下载",
+                              install.last.summary);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
+                                  !api.requests.contains(
+                                      QStringLiteral("/files/r19b-deny.jar")),
+                              "★ R19b-3 拒绝之后一个字节都没下");
+                        check(int(AgentBackups::list(instanceId, nullptr).size()) ==
+                                  backupsBefore,
+                              "★ R19b-3 拒绝之后没有新备份");
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // ---- R19b-4 撤销：用剧本 2 的 backupId → 两个文件都没了、安全备份里有它们 ----
+                    {
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = fabricSession;
+                        context.instanceId = fabricInstance;
+                        context.instanceName = QStringLiteral("R19b 带前置");
+                        context.rootPath = AppPaths::versionDir(fabricInstance);
+                        InstallScript script(&host, context);
+
+                        const InstallScript::Outcome restore = script.run(
+                            QStringLiteral("r19b-4-restore"), QStringLiteral("backup.restore"),
+                            QJsonObject{{QStringLiteral("backupId"), fabricBackupId}});
+                        check(restore.cardShown() &&
+                                  restore.card.approval
+                                          .value(QStringLiteral("displayName"))
+                                          .toString() == QStringLiteral("恢复备份"),
+                              "★ R19b-4 backup.restore 先出卡", restore.card.summary);
+                        const QString safetyId = restore.last.data
+                                                     .value(QStringLiteral("preRestoreBackupId"))
+                                                     .toString();
+                        check(restore.last.status == AgentToolResult::Status::Ok &&
+                                  restore.last.data.value(QStringLiteral("backupId")).toString() ==
+                                      fabricBackupId &&
+                                  !safetyId.isEmpty(),
+                              "★ R19b-4 批准后按那份备份还原", restore.last.summary);
+                        check(headlessDirFiles(fabricInstance, QStringLiteral("mods")).isEmpty(),
+                              "★ R19b-4 两个文件都没了",
+                              headlessDirFiles(fabricInstance, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                        const AgentBackups::Item safety =
+                            backupNamed(fabricInstance, safetyId);
+                        const QString safetyModPath = QStringLiteral("mods/") + fabricModFile;
+                        const QString safetyApiPath = QStringLiteral("mods/") + fabricApiFile;
+                        QList<BackupFiles::FilePayload> payloads;
+                        QString safetyProblem;
+                        const bool safetyReadable = AgentBackups::readFiles(
+                            safety, nullptr, &payloads, &safetyProblem);
+                        bool safetyHasMod = false;
+                        bool safetyHasApi = false;
+                        for (const BackupFiles::FilePayload &payload : payloads) {
+                            // 流式备份里内容是 `sourcePath` 指的那一份，`data` 是空的。
+                            const QByteArray content = payload.sourcePath.isEmpty()
+                                                           ? payload.data
+                                                           : readHeadlessFile(payload.sourcePath);
+                            if (payload.path == safetyModPath &&
+                                content == fabricModBody) {
+                                safetyHasMod = true;
+                            }
+                            if (payload.path == safetyApiPath &&
+                                content == fabricApiBody) {
+                                safetyHasApi = true;
+                            }
+                        }
+                        check(safety.backupId == safetyId && safety.paths.size() == 2 &&
+                                  safety.paths.contains(safetyModPath) &&
+                                  safety.paths.contains(safetyApiPath) && safetyReadable &&
+                                  payloads.size() == 2 && safetyHasMod && safetyHasApi,
+                              "★ R19b-4 恢复前的安全备份里有那两个文件", safetyProblem);
+                    }
+
+                    // ---- R19b-5 撤销时其中一个文件被改过：改过的留着、另一个删掉 ----
+                    {
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = fabricSession;
+                        context.instanceId = fabricInstance;
+                        context.instanceName = QStringLiteral("R19b 带前置");
+                        context.rootPath = AppPaths::versionDir(fabricInstance);
+                        InstallScript script(&host, context);
+
+                        // 先照剧本 2 再装一遍：盘上重新有那两个文件，撤销备份也是新的一份。
+                        // 上一步的还原删掉过文件，盘上的模组清单要重新认一遍（不然依赖检查
+                        // 按 `dependency_unverified` 拒绝开工）。
+                        recognizeHeadlessInstance(window, fabricInstance);
+                        const InstallScript::Outcome install = script.run(
+                            QStringLiteral("r19b-5-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-fabric")}});
+                        const QString backupId =
+                            install.last.data.value(QStringLiteral("backupId")).toString();
+                        check(install.last.status == AgentToolResult::Status::Ok &&
+                                  !backupId.isEmpty() &&
+                                  headlessDirFiles(fabricInstance, QStringLiteral("mods"))
+                                          .size() == 2,
+                              "R19b-5 前提：那一单又装上了，拿到新的撤销备份",
+                              install.last.summary);
+                        // 玩家装完之后自己改了其中一个 jar。
+                        const QByteArray replaced("r19b-fabric-api-replaced-by-player");
+                        writeFileAt(QDir(modsOf(fabricInstance)).filePath(fabricApiFile),
+                                    replaced);
+
+                        const InstallScript::Outcome restore = script.run(
+                            QStringLiteral("r19b-5-restore"), QStringLiteral("backup.restore"),
+                            QJsonObject{{QStringLiteral("backupId"), backupId}});
+                        const QJsonArray keptModified =
+                            restore.last.data.value(QStringLiteral("keptModified")).toArray();
+                        check(restore.last.status == AgentToolResult::Status::Ok &&
+                                  keptModified == QJsonArray{QStringLiteral("mods/") +
+                                                             fabricApiFile},
+                              "★ R19b-5 改过的那个留在原地，结果里列出它",
+                              QString::fromUtf8(QJsonDocument(restore.last.data)
+                                                    .toJson(QJsonDocument::Compact)));
+                        check(headlessDirFiles(fabricInstance, QStringLiteral("mods")) ==
+                                      QStringList{fabricApiFile} &&
+                                  readHeadlessFile(
+                                      QDir(modsOf(fabricInstance)).filePath(fabricApiFile)) ==
+                                      replaced,
+                              "★ R19b-5 没改过的那个删掉了，改过的连内容一起留着",
+                              headlessDirFiles(fabricInstance, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                    }
+
+                    // ---- R19b-6 计划已经批准，再调 install：仍然出卡 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-plan");
+                        const QString sessionId = QStringLiteral("r19b-session-6");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray body("r19b-plan-bytes");
+                        api.files.insert(QStringLiteral("/files/r19b-plan.jar"), body);
+                        api.versions.insert(
+                            QStringLiteral("r19b-plan"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-plan-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-plan.jar"),
+                                              QStringLiteral("r19b-plan-1.0.jar"), body))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 计划");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+
+                        const QJsonObject arguments{{QStringLiteral("kind"),
+                                                     QStringLiteral("mod")},
+                                                    {QStringLiteral("projectId"),
+                                                     QStringLiteral("r19b-plan")}};
+                        AgentWorkflow workflow;
+                        workflow.setSkill(
+                            AgentSkillRegistry::find(QStringLiteral("general")));
+                        AgentPlanStep step;
+                        step.tool = QStringLiteral("resources.install");
+                        step.arguments = arguments;
+                        // 计划至少要带一步验证（`workflow.submitPlan` 的规矩）。
+                        AgentPlanStep verifyStep;
+                        verifyStep.tool = QStringLiteral("mods.list");
+                        verifyStep.verify = true;
+                        QString planProblem;
+                        check(workflow.submitPlan(QStringLiteral("装上 R19b 计划模组"),
+                                                  {step, verifyStep}, &planProblem),
+                              "R19b-6 前提：计划提交得上去", planProblem);
+                        check(!workflow.planCovers(QStringLiteral("resources.install"),
+                                                   arguments),
+                              "R19b-6 前提：计划没批准时这一步不算计划内");
+                        workflow.approvePlan(true);
+                        check(workflow.planCovers(QStringLiteral("resources.install"),
+                                                  arguments),
+                              "R19b-6 前提：计划批准后这一发正是计划里的那一步");
+
+                        AgentCompositeToolEngine composite;
+                        composite.addEngine(&script.tools());
+                        composite.setWorkflow(&workflow);
+                        QList<AgentToolResult> delivered;
+                        composite.setCompletionSink(
+                            [&delivered](const Agent::ToolCall &,
+                                         const AgentToolResult &result) {
+                                delivered.append(result);
+                            });
+                        Agent::ToolCall call;
+                        call.id = QStringLiteral("r19b-6-install");
+                        call.name = QStringLiteral("resources.install");
+                        call.arguments = arguments;
+                        const AgentToolResult pending = composite.invoke(call);
+                        check(pending.status == AgentToolResult::Status::Pending &&
+                                  pumpUntil([&delivered] { return !delivered.isEmpty(); },
+                                            InstallScript::kWaitMs),
+                              "★ R19b-6 计划内的一发 install 走到了工具层");
+                        const AgentToolResult card =
+                            delivered.isEmpty() ? AgentToolResult{} : delivered.constLast();
+                        check(card.status == AgentToolResult::Status::ApprovalRequired,
+                              "★ R19b-6 计划已经批准，再调 resources.install 仍然出卡",
+                              card.summary);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty(),
+                              "★ R19b-6 卡没点之前一个文件都没下");
+                        const AgentToolResult denied = composite.resolveApproval(
+                            card.approval.value(QStringLiteral("approvalId")).toString(), false);
+                        check(denied.status == AgentToolResult::Status::Error,
+                              "R19b-6 这一发点「取消」收干净", denied.summary);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
+                                  !api.requests.contains(
+                                      QStringLiteral("/files/r19b-plan.jar")),
+                              "★ R19b-6 取消之后盘上还是空的",
+                              headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // ---- R19b-7 修复事务进行中调 install：transaction_active、不出卡 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-tx");
+                        const QString sessionId = QStringLiteral("r19b-session-7");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray body("r19b-tx-bytes");
+                        api.files.insert(QStringLiteral("/files/r19b-tx.jar"), body);
+                        api.versions.insert(
+                            QStringLiteral("r19b-tx"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-tx-1.0"),
+                                              QStringLiteral("1.0"),
+                                              QStringLiteral("/files/r19b-tx.jar"),
+                                              QStringLiteral("r19b-tx-1.0.jar"), body))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 事务");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+                        const QString transactionId = seedActiveRepairTransaction(instanceId);
+                        check(!transactionId.isEmpty(), "R19b-7 前提：活动事务开起来了");
+
+                        const InstallScript::Outcome refused = script.run(
+                            QStringLiteral("r19b-7-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-tx")}});
+                        check(!refused.cardShown(),
+                              "★ R19b-7 修复事务进行中不出卡", refused.last.summary);
+                        check(refused.last.status == AgentToolResult::Status::Error &&
+                                  refused.last.data.value(QStringLiteral("errorCode")).toString() ==
+                                      QStringLiteral("transaction_active") &&
+                                  refused.last.summary.contains(QStringLiteral("mods.installFix")),
+                              "★ R19b-7 回 transaction_active 并指向 mods.installFix",
+                              refused.last.summary);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")).isEmpty() &&
+                                  !api.requests.contains(QStringLiteral("/files/r19b-tx.jar")),
+                              "★ R19b-7 一个文件都没下");
+
+                        dropRepairTransaction(transactionId);
+                        const InstallScript::Outcome allowed = script.run(
+                            QStringLiteral("r19b-7-install-again"),
+                            QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-tx")}});
+                        check(allowed.cardShown() &&
+                                  allowed.last.status == AgentToolResult::Status::Ok &&
+                                  headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                      QStringList{QStringLiteral("r19b-tx-1.0.jar")},
+                              "★ R19b-7 事务结束之后同一单能装上（拒的是事务）",
+                              allowed.last.summary);
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
+
+                    // ---- R19b-8 同一个项目已经装了：already_installed、不出卡 ----
+                    {
+                        const QString instanceId = QStringLiteral("r19b-installed");
+                        const QString sessionId = QStringLiteral("r19b-session-8");
+                        const QString installedJar = QStringLiteral("sodium-0.5.jar");
+                        seedHeadlessInstance(instanceId, QStringLiteral("1.20.1"),
+                                             QStringLiteral("Fabric"));
+                        recognizeHeadlessInstance(window, instanceId);
+                        seedAgentSessionLock(sessionId, instanceId);
+                        const QByteArray installedBytes("r19b-installed-jar-bytes");
+                        const QString installedPath =
+                            QDir(modsOf(instanceId)).filePath(installedJar);
+                        writeFileAt(installedPath, installedBytes);
+                        seedInstalledModIdentity(instanceId, installedPath,
+                                                 QStringLiteral("r19b-installed"));
+                        const QByteArray body("r19b-installed-new-bytes");
+                        api.files.insert(QStringLiteral("/files/r19b-installed.jar"), body);
+                        api.versions.insert(
+                            QStringLiteral("r19b-installed"),
+                            QJsonDocument(installScriptVersions(
+                                              api, QStringLiteral("r19b-installed-2.0"),
+                                              QStringLiteral("2.0"),
+                                              QStringLiteral("/files/r19b-installed.jar"),
+                                              QStringLiteral("r19b-installed-2.0.jar"), body))
+                                .toJson(QJsonDocument::Compact));
+
+                        AgentLauncherHostImpl host(&window);
+                        AgentToolContext context;
+                        context.sessionId = sessionId;
+                        context.instanceId = instanceId;
+                        context.instanceName = QStringLiteral("R19b 已装");
+                        context.rootPath = AppPaths::versionDir(instanceId);
+                        InstallScript script(&host, context);
+                        const int backupsBefore =
+                            int(AgentBackups::list(instanceId, nullptr).size());
+
+                        // 先把实例的文件页开一次：`installedModKeys()` 那张表的出处是
+                        // `InstanceIconController` 的会话缓存，只有走过那一页才填得起来
+                        // （`markInstanceFilesKnownForTest()` 只置「认过」这个标记，不填表）。
+                        QMetaObject::invokeMethod(&window, "openInstanceSettings",
+                                                  Qt::DirectConnection,
+                                                  Q_ARG(QString, instanceId));
+                        InstanceSettingsDialog *settings = nullptr;
+                        pumpUntil(
+                            [&settings, &window] {
+                                settings = window.findChild<InstanceSettingsDialog *>();
+                                return settings != nullptr;
+                            },
+                            15000);
+                        check(settings != nullptr, "R19b-8 前提：实例设置页开得起来");
+                        if (settings != nullptr) {
+                            settings->showPage(QStringLiteral("mod"));
+                        }
+                        InstanceIconController *icons =
+                            window.findChild<InstanceIconController *>();
+                        const bool identityVisible =
+                            icons != nullptr &&
+                            pumpUntil(
+                                [icons, &modsOf, &instanceId] {
+                                    return icons
+                                        ->recognizedResourceKeysUnder(modsOf(instanceId))
+                                        .contains(QStringLiteral("modrinth-r19b-installed"));
+                                },
+                                15000);
+                        check(identityVisible && icons != nullptr &&
+                                  icons->recognizedInstanceIs(instanceId),
+                              "R19b-8 前提：文件页认出了这个 jar 是哪个资源",
+                              icons == nullptr ? QStringLiteral("no controller")
+                                               : QStringLiteral("known"));
+                        if (window.ui()->overlay()->isOpen()) {
+                            window.ui()->overlay()->closeOverlay();
+                        }
+                        QApplication::processEvents();
+
+                        const InstallScript::Outcome refused = script.run(
+                            QStringLiteral("r19b-8-install"), QStringLiteral("resources.install"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("projectId"),
+                                         QStringLiteral("r19b-installed")}});
+                        check(!refused.cardShown(),
+                              "★ R19b-8 同项目已装就不出卡", refused.last.summary);
+                        check(refused.last.status == AgentToolResult::Status::Error &&
+                                  refused.last.data.value(QStringLiteral("errorCode")).toString() ==
+                                      QStringLiteral("already_installed") &&
+                                  refused.last.data.value(QStringLiteral("installedFile"))
+                                          .toString() == installedJar,
+                              "★ R19b-8 回 already_installed 并带上盘上那个文件名",
+                              refused.last.summary);
+                        check(headlessDirFiles(instanceId, QStringLiteral("mods")) ==
+                                      QStringList{installedJar} &&
+                                  !api.requests.contains(
+                                      QStringLiteral("/files/r19b-installed.jar")),
+                              "★ R19b-8 被拒的那一版一个字节都没下",
+                              headlessDirFiles(instanceId, QStringLiteral("mods"))
+                                  .join(QLatin1Char(',')));
+                        check(int(AgentBackups::list(instanceId, nullptr).size()) ==
+                                  backupsBefore,
+                              "★ R19b-8 被拒之后没有新备份");
+
+                        // 搜索里也要认得出来它已经装了：宿主判「已装」用的键必须和
+                        // `installedModKeys()` 那张表同一个写法（`<来源>-<项目号>`）。
+                        api.searchBody = installScriptSearchBody(installScriptSearchHit(
+                            QStringLiteral("r19b-installed"), QStringLiteral("R19b Installed")));
+                        const InstallScript::Outcome search = script.run(
+                            QStringLiteral("r19b-8-search"), QStringLiteral("resources.search"),
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                        {QStringLiteral("query"),
+                                         QStringLiteral("R19b Installed")}});
+                        const QJsonArray searchRows =
+                            search.last.data.value(QStringLiteral("results")).toArray();
+                        check(search.last.status == AgentToolResult::Status::Ok &&
+                                  searchRows.size() == 1 &&
+                                  searchRows.at(0).toObject().value(QStringLiteral("installed"))
+                                      .toBool(),
+                              "★ R19b-8 搜索结果把已装的那一条标成「已装」",
+                              QString::fromUtf8(QJsonDocument(search.last.data)
+                                                    .toJson(QJsonDocument::Compact)));
+                        QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+                    }
                 }
             }
 
