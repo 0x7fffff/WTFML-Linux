@@ -2765,10 +2765,11 @@ QString widgetStyleSheet() {
                // 扁平 QToolButton（仅精确类且 autoRaise=true：思考过程折叠、工具卡详情、密码眼睛、
                // 实例页眉打开目录、文件行尾图标）：排除非 autoRaise 钮（日志筛选钮、更改图标 neutral 格）
                // 及 QToolButton 子类（如 QLineEditIconButton 清除/搜索图标）。
-               // 对称 padding: 3px 与 1px 透明边使 20px / 18px 纯图标钮保持原生 28×28 / 26×26 方寸；
+               // QStyleSheetStyle 在 CT_ToolButton 上已有 +3px 固有开销，配 1px 透明边 + padding: 1px 2px 1px 1px
+               // 后与 77590b05 原生 Fusion 实测尺寸完全一致（20px 图标 28×27，18px 图标 26×25），不带歪文件行尾列；
                // 悬停 / 按下铺浅层中性底，勾选态给强调色淡底 + 强调字，不再落回 Fusion 原生白块。
                ".QToolButton[autoRaise=\"true\"] { background-color: transparent; color: palette(placeholder-text);"
-               " border: 1px solid transparent; border-radius: %4px; padding: 3px; }"
+               " border: 1px solid transparent; border-radius: %4px; padding: 1px 2px 1px 1px; }"
                ".QToolButton[autoRaise=\"true\"]:hover:enabled { background-color: palette(light); color: palette(window-text); }"
                ".QToolButton[autoRaise=\"true\"]:pressed:enabled { background-color: palette(midlight); color: palette(window-text); }"
                ".QToolButton[autoRaise=\"true\"]:checked { background-color: palette(highlight); color: palette(link); }"

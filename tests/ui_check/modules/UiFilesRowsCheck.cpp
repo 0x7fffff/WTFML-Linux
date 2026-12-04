@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 int UiFilesRowsCheck(QApplication &app) {
     app.setStyle(Theme::createStyle());
@@ -219,6 +220,43 @@ int UiFilesRowsCheck(QApplication &app) {
                QStringLiteral("popups=%1 system=%2").arg(anyPopup).arg(anySystem));
         Popups::hideTooltip();
         QToolTip::hideText();
+    }
+
+    // ---- 守卫：#525 R2 纯图标 autoRaise QToolButton 的 sizeHint 不受全局样式 padding 漂移 ----
+    // 改前基线（77590b05，无 .QToolButton[autoRaise="true"] QSS）：
+    //   m_buttonProbe（20×20 图标）= 28×27，instanceHeaderFolder（18×18 图标）= 26×25。
+    // 任一处 padding 改动若把它们撑大，模组列表行尾列和实例页眉就会整体移位。
+    {
+        constexpr QSize kExpectedRowProbeHint(28, 27);
+        constexpr QSize kExpectedHeaderFolderHint(26, 25);
+        QToolButton *probe = nullptr;
+        for (auto *btn : page.findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (btn->autoRaise() && !btn->isVisible()) {
+                probe = btn;
+                break;
+            }
+        }
+        const QSize probeHint = probe != nullptr ? probe->sizeHint() : QSize();
+        const QSize rowDeleteSize = page.rowActionRect(0, InstanceFilesPage::RowAction::Delete).size();
+        expect(probe != nullptr && probeHint == kExpectedRowProbeHint && rowDeleteSize == kExpectedRowProbeHint,
+               "m_buttonProbe sizeHint matches 77590b05 baseline (28x27)",
+               QStringLiteral("probe=%1x%2 rowRect=%3x%4")
+                   .arg(probeHint.width())
+                   .arg(probeHint.height())
+                   .arg(rowDeleteSize.width())
+                   .arg(rowDeleteSize.height()));
+
+        InstanceSettingsDialog::GlobalValues global;
+        InstanceSettingsDialog dialog(QStringLiteral("1.20.1"), QStringLiteral("1.20.1-Forge"),
+                                      InstanceSettingsDialog::Override(), global, QStringList(), false);
+        dialog.resize(900, 620);
+        dialog.show();
+        app.processEvents();
+        auto *folder = dialog.findChild<QToolButton *>(QStringLiteral("instanceHeaderFolder"));
+        const QSize folderHint = folder != nullptr ? folder->sizeHint() : QSize();
+        expect(folder != nullptr && folderHint == kExpectedHeaderFolderHint,
+               "instanceHeaderFolder sizeHint matches 77590b05 baseline (26x25)",
+               QStringLiteral("folder=%1x%2").arg(folderHint.width()).arg(folderHint.height()));
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

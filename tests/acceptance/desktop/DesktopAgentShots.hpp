@@ -8,6 +8,7 @@
 #include "ActivityPopover.hpp"
 #include "AgentApprovalCard.hpp"
 #include "AgentPage.hpp"
+#include "AgentSecretEdit.hpp"
 #include "AgentSettingsPage.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
@@ -419,6 +420,134 @@ inline QWidget *hudFixTaskCenter(MainWindow &w) {
     return &w;
 }
 
+/// #525 R2 对照样张：日志筛选钮悬停一颗已勾选的。
+inline QWidget *hudFixR2GameLogHover(MainWindow &w) {
+    Q_UNUSED(w);
+    auto *log = new GameLogWindow(QStringLiteral("春日生存"), nullptr);
+    log->appendText(QStringLiteral(
+        "[12:00:01] [main/DEBUG]: Resolving mixin targets for 42 mods\n"
+        "[12:00:02] [main/INFO]: Loading Minecraft 1.21.4 with Fabric Loader 0.16.9\n"
+        "[12:00:03] [main/WARN]: Mod sodium uses a deprecated mixin config\n"
+        "[12:00:05] [Render thread/ERROR]: Failed to load texture minecraft:textures/misc/unknown.png\n"
+        "[12:00:07] [Render thread/FATAL]: Uncaught exception in render loop\n"));
+    log->resize(960, 600);
+    log->show();
+    QTimer::singleShot(450, log, [log] {
+        if (auto *btn = log->getFilterButton(GameLogWindow::LogLevel::Error)) {
+            if (!btn->isChecked()) btn->setChecked(true);
+            simulateHover(btn);
+        }
+    });
+    return log;
+}
+
+/// #525 R2 对照样张：模组列表行尾图标与页眉文件夹钮同时悬停（顺带打印两处 sizeHint 供回归断言核对）。
+inline QWidget *hudFixR2ModsRowFolderHover(MainWindow &w) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    w.ui()->overlay()->evict();
+    DesignShots::seedHome(w);
+    const QString mods = AppPaths::versionDir(QStringLiteral("create")) + QStringLiteral("/mods/");
+    QDir().mkpath(mods);
+    for (const char *name : {"appleskin-forge-2.5.1.jar", "create-1.20.1-0.5.1.f.jar",
+                             "jei-1.20.1-forge-15.3.0.4.jar", "journeymap-5.9.18.jar"}) {
+        QFile file(mods + QLatin1String(name));
+        if (!file.exists() && file.open(QIODevice::WriteOnly)) file.write("stub");
+    }
+    QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
+                              Q_ARG(QString, QStringLiteral("mod")));
+    QTimer::singleShot(500, &w, [&w] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        if (dialog == nullptr) return;
+        QToolButton *folder = dialog->findChild<QToolButton *>(QStringLiteral("instanceHeaderFolder"));
+        simulateHover(folder);
+        InstanceFilesPage *files = dialog->filesPage(QStringLiteral("mod"));
+        if (files != nullptr && files->list() != nullptr && files->list()->count() > 0) {
+            const QRect delRect = files->rowActionRect(0, InstanceFilesPage::RowAction::Delete);
+            const QPoint center = delRect.center();
+            QWidget *vp = files->list()->viewport();
+            QMouseEvent move(QEvent::MouseMove, QPointF(center), QPointF(vp->mapToGlobal(center)),
+                             Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(vp, &move);
+            vp->update();
+            const QSize probe = delRect.size();
+            const QSize folderHint = folder != nullptr ? folder->sizeHint() : QSize();
+            std::fprintf(stdout, "R2_SIZEHINT m_buttonProbe=%dx%d instanceHeaderFolder=%dx%d\n",
+                         probe.width(), probe.height(), folderHint.width(), folderHint.height());
+            std::fflush(stdout);
+        }
+    });
+    return &w;
+}
+
+/// #525 R2 对照样张：智能体设置顶部的密钥眼睛钮（悬停 / 勾选）。
+inline QWidget *hudFixR2SecretEye(MainWindow &w, bool checked) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();
+    prepareController(w, false);
+    w.agentController()->openSettingsFromHud();
+    QTimer::singleShot(450, &w, [&w, checked] {
+        if (auto *settings = w.ui()->overlay()->findChild<AgentSettingsPage *>()) {
+            if (auto *scroll = settings->findChild<QScrollArea *>()) {
+                if (QScrollBar *bar = scroll->verticalScrollBar()) bar->setValue(0);
+            }
+            if (auto *secret = settings->findChild<AgentSecretEdit *>()) {
+                secret->setText(QStringLiteral("sk-demo-525-visible-key"));
+                if (QToolButton *eye = secret->revealButton()) {
+                    eye->setChecked(checked);
+                    if (!checked) simulateHover(eye);
+                }
+            }
+        }
+    });
+    return &w;
+}
+
+/// #525 R2 对照样张：「更改图标」浮层展开，含选中态与悬停态。
+inline QWidget *hudFixR2IconPicker(MainWindow &w) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    w.ui()->overlay()->evict();
+    DesignShots::seedHome(w);
+    QMetaObject::invokeMethod(&w, "openInstanceSettings", Q_ARG(QString, QStringLiteral("create")),
+                              Q_ARG(QString, InstanceSettingsDialog::overviewCategoryKey()));
+    QTimer::singleShot(450, &w, [&w] {
+        InstanceSettingsDialog *dialog = nullptr;
+        for (auto *one : w.findChildren<InstanceSettingsDialog *>())
+            if (one->isVisible()) dialog = one;
+        if (dialog == nullptr) return;
+        if (auto *change = dialog->findChild<QAbstractButton *>(InstanceSettingsDialog::changeIconButtonName()))
+            change->click();
+        QTimer::singleShot(200, &w, [dialog] {
+            if (auto *btn0 = dialog->findChild<QToolButton *>(InstanceSettingsDialog::iconCandidateButtonName(0)))
+                btn0->setChecked(true);
+            if (auto *btn1 = dialog->findChild<QToolButton *>(InstanceSettingsDialog::iconCandidateButtonName(1)))
+                simulateHover(btn1);
+        });
+    });
+    return &w;
+}
+
+/// #525 R2 对照样张：智能体会话搜索框（有文字、清除钮悬停）。
+inline QWidget *hudFixR2SearchClearHover(MainWindow &w) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page == nullptr) return &w;
+    QTimer::singleShot(450, &w, [page] {
+        page->openSessionDrawer();
+        if (auto *search = page->findChild<QLineEdit *>(QStringLiteral("agentSessionSearch"))) {
+            search->setText(QStringLiteral("光影"));
+            QApplication::processEvents();
+            QToolButton *clearBtn = nullptr;
+            for (auto *btn : search->findChildren<QToolButton *>()) {
+                if (!btn->isVisible()) continue;
+                if (clearBtn == nullptr || btn->geometry().right() > clearBtn->geometry().right()) clearBtn = btn;
+            }
+            simulateHover(clearBtn);
+        }
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     const QString lang = qgetenv("WTFML_SHOT_LANG") == "en" ? QStringLiteral("-en") : QString();
@@ -468,6 +597,22 @@ inline QList<Shot> shots() {
                      [](MainWindow &w) { return hudFixAgentToggle(w, true, true); }});
         list.append({"7e-agent-settings-diag-dark.png", QStringLiteral("dark"), hudFixSettingsDiag});
         list.append({"7f-task-center-update-check-dark.png", QStringLiteral("dark"), hudFixTaskCenter});
+        list.append({"r2-1a-reasoning-hover.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, false, false); }});
+        list.append({"r2-1b-reasoning-expanded.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, false, true); }});
+        list.append({"r2-1c-tool-hover.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, true, false); }});
+        list.append({"r2-1d-tool-expanded.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, true, true); }});
+        list.append({"r2-2-gamelog-filter-hover.png", QStringLiteral("dark"), hudFixR2GameLogHover});
+        list.append({"r2-3-mods-row-folder-hover.png", QStringLiteral("dark"), hudFixR2ModsRowFolderHover});
+        list.append({"r2-4a-secret-eye-hover.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixR2SecretEye(w, false); }});
+        list.append({"r2-4b-secret-eye-checked.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixR2SecretEye(w, true); }});
+        list.append({"r2-5-icon-picker-hover.png", QStringLiteral("dark"), hudFixR2IconPicker});
+        list.append({"r2-6-search-clear-hover.png", QStringLiteral("dark"), hudFixR2SearchClearHover});
     }
     return list;
 }
@@ -498,9 +643,21 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         QPointer<QWidget> target = shot.setup(window);
         QTimer::singleShot(300, &window, [&window]() { window.resize(1280, 800); });
         QTimer::singleShot(1400, &window, [&window, root, shot, target]() {
-            QImage image = target ? target->grab().toImage() : QImage();
-            const bool saved = !image.isNull() && image.save(root + QLatin1Char('/') + shot.file);
+            QPixmap shotImage = target ? target->grab() : QPixmap();
+            if (target == &window) {
+                if (auto *iconMenu = window.findChild<QWidget *>(InstanceSettingsDialog::iconMenuName());
+                    iconMenu != nullptr && iconMenu->isVisible()) {
+                    QPainter painter(&shotImage);
+                    painter.drawPixmap(window.mapFromGlobal(iconMenu->mapToGlobal(QPoint(0, 0))), iconMenu->grab());
+                    iconMenu->close();
+                }
+            }
+            const bool saved = !shotImage.isNull() && shotImage.save(root + QLatin1Char('/') + shot.file);
             report.append(QJsonObject{{"file", shot.file}, {"saved", saved}});
+            if (target && target != &window) {
+                target->close();
+                target->deleteLater();
+            }
             window.ui()->overlay()->evict();
             QTimer::singleShot(300, &window, [&window]() {
                 window.ui()->overlay()->evict();
