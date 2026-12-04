@@ -242,7 +242,8 @@ AgentToolResult AgentCompositeToolEngine::invoke(const Agent::ToolCall &call) {
                                    QStringLiteral("unsupported_operation")}};
         return result;
     }
-    const GateDecision gated = gate(routed);
+    // 越界判断先于阶段闸：只回「不提供」的引擎自己答复，别再被改写成 `missing_required_context`。
+    const GateDecision gated = engine->passesWorkflowGate() ? gate(routed) : GateDecision{};
     if (!gated.reason.isEmpty()) {
         AgentToolResult result;
         result.status = AgentToolResult::Status::Error;

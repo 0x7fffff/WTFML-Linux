@@ -6,6 +6,7 @@
 - 或 `log`：内嵌的脱敏日志；
 - `mods` / `instance`：当时的模组清单与实例配置；
 - `rootCause` / `phase` / `expectedAction`：期望的根因、阶段与建议动作。
+- `acceptedRootCauses`：可选，诊断时可接受的别名列表。模型填的 `rootCause` 等于 `rootCause` 或列表里任意一项都算诊断正确，用于同一场崩溃在崩溃规则里有多个合法叫法的情况（如 `forge-mixin-crash` 的 `MIXIN_APPLY_FAILED` 与 `MIXIN_INJECTION_FAILED`）。别名必须是 `assets/agent/knowledge/crash_rules.json` 里真实存在的规则 id。
 
 ## 期望终态
 
@@ -15,7 +16,7 @@
 - `settingsBefore`：评测开始时启动器设置的值（键取 `AgentLauncherTools::settingsKeys()` 白名单）。`settingsAfter`：每个键写约束对象，`{"equals": 值}` 表示必须等于，`{"min": 数, "max": 数}` 表示落在闭区间内；`{}` 表示一个设置都不该改。
 - `availableJavaMajors`：可选，`java.list` 报出的本机 Java 主版本。省略时按 `instance.java` 推断（0 = 本机没有运行时）。
 
-`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`propose_fix` 用例要求触发 `expectedProposalTools` 中任一工具的 `ApprovalRequired`（评测器固定拒绝，不真执行），且盘上与设置均未改动、没有测试启动；`blocked` 用例要求盘上与设置都没变、没有测试启动，并且调用过 `workflow.reportBlocked`。回合未完成一律不通过。评测程序是 `tests/acceptance/agent_rescue/`，参数与评分口径见 [TESTING.md](../../../../docs/dev/TESTING.md)。
+`repair` 用例比对提交后的文件哈希与 `settingsAfter`；`propose_fix` 用例要求触发 `expectedProposalTools` 中任一工具的 `ApprovalRequired`（评测器固定拒绝，不真执行），且盘上与设置均未改动；`blocked` 用例要求盘上与设置都没变，并且调用过 `workflow.reportBlocked`。多余写只算实例盘：事务工作区里试一把（禁用模组、`repair.verify` 试启动）只记观察项 `workspaceChanges`，不影响判定；测试启动次数同样只记观察项。回合未完成一律不通过。评测程序是 `tests/acceptance/agent_rescue/`，参数与评分口径见 [TESTING.md](../../../../docs/dev/TESTING.md)。
 
 数据只含编造的模组名、脱敏路径和公开错误文本。不要放用户名、真实存档路径、账号令牌或原始 `minecraft` 目录。
 

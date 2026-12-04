@@ -78,6 +78,9 @@ public:
     virtual bool committing() const { return false; }
     /// 这个引擎认不认这个内部工具名（复合引擎按它分派，不用试错）。
     virtual bool handles(const QString &internalName) const = 0;
+    /// 复合引擎的技能/阶段闸要不要先于这个引擎判。只回固定「不提供」的引擎可以关掉：
+    /// 否则同一个工具名会先被阶段闸改写成 `missing_required_context`，模型看到两种答复。
+    virtual bool passesWorkflowGate() const { return true; }
     /// 只有会回 `Pending` 的引擎需要接这条线；同步引擎忽略。
     virtual void setCompletionSink(AgentToolSink sink) { Q_UNUSED(sink); }
     virtual bool allowsResultReuse(const Agent::ToolCall &) const { return true; }
