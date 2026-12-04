@@ -2,7 +2,9 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ImportController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourceInstallController.hpp"
+#include <algorithm>
 int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJavaSettings * &windowJava, const std::function<void(const QString &)> &pinGlobalJava, const std::function<void()> &unpinGlobalJava) {
     // ------------------------------------------------------------------
     // 这一节驱动的是 MainWindow::applyModpackImport() —— 导入的**执行部分**，
@@ -1001,7 +1003,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
         answerNextPrompt(0);  // 点「查看实例」
         window.simulateModpackImportFinishedForTest(
             kImportedId,
-            QStringLiteral("整合包「All the Mods 9」已导入，实例列表中名称为「All the Mods 9 - Test」。"));
+            QStringLiteral("整合包「All the Mods 9」已安装为实例「All the Mods 9 - Test」。"));
         for (int i = 0; i < 6; ++i) {
             QApplication::processEvents();
         }
@@ -1103,6 +1105,384 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
               "424 点「完成安装」失败后框留在原地并写出结果", failureNote);
         check(finishIsDefault, "424 两颗按钮时默认按钮是「完成安装」");
         QDir(versionsDir.filePath(id)).removeRecursively();
+        QApplication::processEvents();
+    }
+    // ---- AA20 Java 自动档不问、直接下载（#3）------------------------------------
+    //
+    // 12-03 实测：本机没有版本要的 Java，一键导入停在一句「需要 Java 环境」上，人不点，
+    // 整条安装就那样等了八分钟。改法：Java 设置是**自动档**时不再问，直接下载，并把
+    // 「正在下载 Java N…」写进这条安装任务当前那一步；手动档（用户明确选过 java.exe）
+    // 照旧问一句。
+    //
+    // 这一节不去真下 Java：装的是「本机没有、网上也没有」的 Java 99，然后在下载刚起步时
+    // 把任务取消掉。取消位是产品自己接的那一条（任务中心按「取消」不该还在下几百 MB），
+    // 所以这里量到的两件事仍然是产品行为：**有没有问**、**任务步骤里写了什么**。
+    {
+        auto *activity = window.findChild<ActivityCenterController *>();
+        auto *imports = window.findChild<ImportController *>();
+        check(activity != nullptr && imports != nullptr && windowJava != nullptr,
+              "AA20 前提：任务账本 / 导入控制器 / 窗口里那份 Java 设置都找得到");
+        QTemporaryDir packDir;
+        const QByteArray manifestBytes = QByteArrayLiteral(R"({
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "1.0.0",
+            "name": "自动档下载 Java 的假包",
+            "dependencies": {"minecraft": "1.21.4", "neoforge": "21.1.72"},
+            "files": [{"path": "mods/example.jar",
+                       "hashes": {"sha1": "0000000000000000000000000000000000000000"},
+                       "downloads": ["https://example.invalid/example.jar"],
+                       "fileSize": 1234}]
+        })");
+        const QString manifestPath = packDir.filePath(QStringLiteral("modrinth.index.json"));
+        const QString mrpackPath = packDir.filePath(QStringLiteral("java-auto.mrpack"));
+        writeFileAt(manifestPath, manifestBytes);
+        QString zipError;
+        const bool zipped = ZipUtil::createZip(
+            mrpackPath, {{QStringLiteral("modrinth.index.json"), manifestPath}}, &zipError);
+        check(zipped, "AA20 前提：测试用 .mrpack 打出来了", zipError);
+
+        // 「这个版本要 Java 99」：预先放一份版本 json（不清求远端），于是 installerJavaFor()
+        // 必然挑不出够新的 Java —— 两条路的分岔就在这一格上。
+        const QString kJava99Id = QStringLiteral("1.21.4");
+        const QString javaJsonPath =
+            versionsDir.filePath(kJava99Id + QLatin1Char('/') + kJava99Id + QStringLiteral(".json"));
+        bool javaJsonExisted = false;
+        if (!QFileInfo::exists(javaJsonPath)) {
+            writeFileAt(javaJsonPath,
+                        QByteArrayLiteral("{\"id\":\"1.21.4\",\"javaVersion\":{\"majorVersion\":99}}"));
+        } else {
+            // 沙盒里本来就有这一份（别的节留下的）：不动它，这一条也不跑。
+            javaJsonExisted = true;
+        }
+        check(!javaJsonExisted, "AA20 前提：1.21.4 的版本 json 是这一节自己摆的（要 Java 99）",
+              javaJsonPath);
+
+        // 扫本地 Java 的最后一步是遍历 Program Files（最长 20 秒）。这一节点它到空目录，既
+        // 不等它、也不受这台机器上装了什么的影响。跑完还回去。
+        const QByteArray savedProgramFiles = qgetenv("ProgramFiles");
+        const QByteArray savedProgramFilesX86 = qgetenv("ProgramFiles(x86)");
+        const QByteArray savedProgramW6432 = qgetenv("ProgramW6432");
+        QTemporaryDir emptyProgramFiles;
+        qputenv("ProgramFiles", emptyProgramFiles.path().toUtf8());
+        qputenv("ProgramFiles(x86)", emptyProgramFiles.path().toUtf8());
+        qputenv("ProgramW6432", emptyProgramFiles.path().toUtf8());
+
+        if (zipped && activity != nullptr && imports != nullptr && windowJava != nullptr) {
+            const auto runOneClick = [&](const QString &instanceId, bool expectAuto,
+                                         QStringList *notesOut, QStringList *promptsOut) {
+                const bool autoMode = windowJava->autoSelectJava();
+                check(autoMode == expectAuto,
+                      expectAuto ? QStringLiteral("AA20 这一趟是「Java 自动」档")
+                                 : QStringLiteral("AA20 这一趟是手动档"),
+                      autoMode ? QStringLiteral("自动") : QStringLiteral("手动"));
+                const Tasks::TaskId taskId = activity->begin(
+                    Tasks::TaskKind::Import, QStringLiteral("安装整合包 %1").arg(instanceId),
+                    instanceId, MainWindowViewData::modpackOneClickSteps());
+                // 下载页那一趟走到这里时是「第 1 步在跑」（第 0 步已下载完），照它摆。
+                activity->tasks()->setStepState(taskId, 0, Tasks::TaskStepState::Done);
+                activity->tasks()->setStepState(taskId, 1, Tasks::TaskStepState::Running,
+                                                QStringLiteral("整合包文件已下载，正在解析清单…"));
+                const QMetaObject::Connection notesLink = QObject::connect(
+                    activity->tasks(), &Tasks::TaskManager::taskChanged, &window,
+                    [activity, taskId, notesOut](Tasks::TaskId changed) {
+                        if (notesOut == nullptr || changed != taskId) return;
+                        for (const auto &step : activity->tasks()->snapshot(taskId).steps) {
+                            if (!step.note.isEmpty()) notesOut->append(step.note);
+                        }
+                    });
+                // 真弹了框就点最后一颗（「取消」）并记下来 —— 修复被撤掉时这一发会弹框，
+                // 不点的话整节挂在这儿（不是红，是不动了）。
+                QTimer promptCloser;
+                QObject::connect(&promptCloser, &QTimer::timeout, &window, [promptsOut] {
+                    if (currentPrompt() == nullptr) return;
+                    clickPromptButton(2);
+                    if (promptsOut != nullptr) promptsOut->append(g_modalTitle);
+                });
+                promptCloser.start(20);
+                // 下载刚起步就把任务取消：产品该停下来，这一节也不用等一个注定失败的下载。
+                QTimer canceller;
+                QObject::connect(&canceller, &QTimer::timeout, &window,
+                                 [activity, taskId] { activity->tasks()->cancel(taskId); });
+                canceller.start(50);
+                g_modalTitle.clear();
+                g_modalText.clear();
+                const bool invoked = QMetaObject::invokeMethod(
+                    &window, "importModpackOneClick", Qt::DirectConnection,
+                    Q_ARG(QString, mrpackPath), Q_ARG(QString, instanceId),
+                    Q_ARG(Tasks::TaskId, taskId));
+                canceller.stop();
+                promptCloser.stop();
+                QObject::disconnect(notesLink);
+                QApplication::processEvents();
+                return invoked;
+            };
+
+            // ① 自动档：不弹「需要 Java 环境」，任务步骤里写着正在下载 Java 99。
+            {
+                unpinGlobalJava();  // 「自动」那一档：用户没钉死路径
+                QApplication::processEvents();
+                QStringList notes;
+                QStringList prompts;
+                const int javaLogsBefore =
+                    countOccurrences(messagesSnapshot(), QStringLiteral("正在下载 Java 99"));
+                const bool invoked =
+                    runOneClick(QStringLiteral("java-auto-dl"), true, &notes, &prompts);
+                check(invoked, "AA20 自动档：一键导入接得上");
+                check(!prompts.contains(QStringLiteral("需要 Java 环境")),
+                      "AA20 自动档不再问「需要 Java 环境」", prompts.join(QLatin1Char('/')));
+                check(!notes.isEmpty() &&
+                          std::any_of(notes.cbegin(), notes.cend(), [](const QString &note) {
+                              return note.contains(QStringLiteral("正在下载 Java 99"));
+                          }),
+                      "AA20 自动档把「正在下载 Java 99…」写进了这条安装任务的步骤",
+                      notes.join(QLatin1Char('|')));
+                check(countOccurrences(messagesSnapshot(), QStringLiteral("正在下载 Java 99")) >
+                          javaLogsBefore,
+                      "AA20 自动档日志里留下一句正在下载（用户翻日志时看得见）");
+            }
+            // ② 手动档：照旧问一句（用户明确选过 java.exe，要尊重这个选择）。
+            {
+                pinGlobalJava(QStringLiteral("C:/没有这个目录/java.exe"));
+                QApplication::processEvents();
+                QStringList notes;
+                QStringList prompts;
+                const bool invoked =
+                    runOneClick(QStringLiteral("java-manual-dl"), false, &notes, &prompts);
+                check(invoked, "AA20 手动档：一键导入接得上");
+                check(prompts.contains(QStringLiteral("需要 Java 环境")),
+                      "AA20 手动档仍然提示「需要 Java 环境」", prompts.join(QLatin1Char('/')));
+                unpinGlobalJava();
+            }
+            QApplication::processEvents();
+        }
+
+        qputenv("ProgramFiles", savedProgramFiles);
+        qputenv("ProgramFiles(x86)", savedProgramFilesX86);
+        qputenv("ProgramW6432", savedProgramW6432);
+        if (!javaJsonExisted) {
+            QDir(versionsDir.filePath(kJava99Id)).removeRecursively();
+        }
+        QApplication::processEvents();
+    }
+    // ---- AA21 导入收尾：完成文字用玩家起的名字、覆盖文件只写日志、平台 logo 优先 -------
+    //
+    // 三件事一起量，走的是**同一次真导入**（本地原版清单 + 本地文件地址，一个外网包都不发）：
+    // - #8 完成那一句要写「整合包「ATM10」已安装为实例「ATM10」。」，不再拼
+    //   「名称-版本-加载器」（`ATM10-1.99.147`）—— 实例列表、确认卡上写的都是那个名字；
+    // - #9 「（已解压 N 个覆盖文件）」不进完成弹窗，数量写进日志；
+    // - #13 下载页那条路传下来的项目 logo（`coverCacheId`）优先于包里那张 `icon.png`；
+    //   没有这个键（本地 zip 导入）时仍用包里的图。
+    {
+        auto *vm = window.findChild<VersionManager *>();
+        auto *imports = window.findChild<ImportController *>();
+        check(vm != nullptr && imports != nullptr,
+              "AA21 前提：VersionManager / ImportController 都找得到");
+        QTemporaryDir packDir;
+        const QString root = packDir.path();
+        const QByteArray clientBytes = QByteArrayLiteral("atm10-client");
+        const QByteArray modBytes = QByteArrayLiteral("atm10-mod");
+        const QByteArray overrideBytes = QByteArrayLiteral("[atm10]\nkey=value\n");
+        const auto sha1Hex = [](const QByteArray &bytes) {
+            return QString::fromLatin1(
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex());
+        };
+        writeFileAt(root + QStringLiteral("/client.bin"), clientBytes);
+        writeFileAt(root + QStringLiteral("/mod.bin"), modBytes);
+        writeFileAt(root + QStringLiteral("/atm10.toml"), overrideBytes);
+        // 包里那张图标是**蓝色**，平台 logo 那张是**红色**：一眼分得出用的是哪一张。
+        QImage packIcon(16, 16, QImage::Format_ARGB32);
+        packIcon.fill(Qt::blue);
+        const QString packIconPath = root + QStringLiteral("/icon.png");
+        const bool packIconSaved = packIcon.save(packIconPath, "PNG");
+        QImage platformLogo(16, 16, QImage::Format_ARGB32);
+        platformLogo.fill(Qt::red);
+        const QString platformLogoPath = root + QStringLiteral("/platform-logo.png");
+        const bool platformLogoSaved = platformLogo.save(platformLogoPath, "PNG");
+
+        const QString baseUrl = QUrl::fromLocalFile(root + QStringLiteral("/base.json")).toString();
+        const QString clientUrl = QUrl::fromLocalFile(root + QStringLiteral("/client.bin")).toString();
+        const QString modUrl = QUrl::fromLocalFile(root + QStringLiteral("/mod.bin")).toString();
+        const QJsonObject baseJson{
+            {QStringLiteral("id"), QStringLiteral("1.99.147")},
+            {QStringLiteral("type"), QStringLiteral("release")},
+            {QStringLiteral("mainClass"), QStringLiteral("net.minecraft.client.main.Main")},
+            {QStringLiteral("libraries"), QJsonArray{}},
+            {QStringLiteral("downloads"),
+             QJsonObject{{QStringLiteral("client"),
+                          QJsonObject{{QStringLiteral("url"), clientUrl},
+                                      {QStringLiteral("sha1"), sha1Hex(clientBytes)},
+                                      {QStringLiteral("size"), clientBytes.size()}}}}}};
+        writeFileAt(root + QStringLiteral("/base.json"), QJsonDocument(baseJson).toJson());
+        const QString indexPath = root + QStringLiteral("/index.json");
+        writeFileAt(indexPath,
+                    QJsonDocument(QJsonObject{
+                                      {QStringLiteral("versions"),
+                                       QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("1.99.147")},
+                                                              {QStringLiteral("type"), QStringLiteral("release")},
+                                                              {QStringLiteral("url"), baseUrl}}}}})
+                        .toJson());
+        const QByteArray manifestBytes = QByteArrayLiteral(R"({
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": "8.6",
+            "name": "ATM10",
+            "dependencies": {"minecraft": "1.99.147"},
+            "files": [{"path": "mods/atm10.jar",
+                       "hashes": {"sha1": "__SHA1__"},
+                       "downloads": ["__URL__"],
+                       "fileSize": __SIZE__}]
+        })")
+                                          .replace("__SHA1__", sha1Hex(modBytes).toUtf8())
+                                          .replace("__URL__", modUrl.toUtf8())
+                                          .replace("__SIZE__", QByteArray::number(modBytes.size()));
+        const QString manifestPath = root + QStringLiteral("/modrinth.index.json");
+        writeFileAt(manifestPath, manifestBytes);
+        const QString mrpackPath = root + QStringLiteral("/atm10.mrpack");
+        QString zipErr;
+        const bool zipped = packIconSaved && platformLogoSaved &&
+                            ZipUtil::createZip(mrpackPath,
+                                               {{QStringLiteral("modrinth.index.json"), manifestPath},
+                                                {QStringLiteral("overrides/config/atm10.toml"),
+                                                 root + QStringLiteral("/atm10.toml")},
+                                                {QStringLiteral("overrides/icon.png"), packIconPath}},
+                                               &zipErr);
+        check(zipped, "AA21 前提：带覆盖文件和包内图标的 .mrpack 打出来了", zipErr);
+
+        const QString platformCoverId = QStringLiteral("AAatm10A");
+        const QString platformCoverPath = ResourceStore::iconCachePath(platformCoverId);
+        const bool logoCached =
+            zipped && !platformCoverPath.isEmpty() &&
+            QDir().mkpath(QFileInfo(platformCoverPath).absolutePath()) &&
+            QFile::copy(platformLogoPath, platformCoverPath);
+        check(logoCached, "AA21 前提：平台 logo 的缓存图摆好了", platformCoverPath);
+
+        const bool prevMirror = vm != nullptr && vm->downloads()->useMirror();
+        if (vm != nullptr) {
+            vm->setUseMirror(false);
+            vm->setVersionManifestUrlOverride(QUrl::fromLocalFile(indexPath).toString());
+            bool manifestReady = false;
+            QEventLoop manifestLoop;
+            const auto manifestConn = QObject::connect(
+                vm, &VersionManager::versionsFetched, &manifestLoop,
+                [&](const QStringList &versions) {
+                    if (versions.contains(QStringLiteral("1.99.147"))) manifestReady = true;
+                    manifestLoop.quit();
+                });
+            QTimer::singleShot(3000, &manifestLoop, &QEventLoop::quit);
+            vm->fetchAvailableVersions();
+            manifestLoop.exec();
+            QObject::disconnect(manifestConn);
+            check(manifestReady, "AA21 前提：本地原版清单 1.99.147 已载入");
+        }
+
+        // 同一份包装两次：第一次带平台 logo 的钥匙，第二次不带（= 本地 zip 导入那条路）。
+        //
+        // NOTE: 装完那一刻产品会弹一张**模态**的「整合包已安装」（`InlineMessage::ask`，
+        // 查看实例 / 立即启动 / 确定），它开在导入自己的事件循环里。没人点就一直等 ——
+        // 所以每一趟都排一个答框的定时器，点最后一颗（「确定」）并记下标题。
+        const auto runImport = [&](const QString &instanceId, const QString &coverCacheId,
+                                   QString *messageOut, QStringList *promptsOut) {
+            if (vm == nullptr || imports == nullptr) return false;
+            bool done = false, ok = false;
+            QString message;
+            const QMetaObject::Connection finishConn = QObject::connect(
+                vm, &VersionManager::versionDownloadFinished, &window,
+                [&](const QString &id, bool success, const QString &text) {
+                    if (id != instanceId) return;
+                    done = true;
+                    ok = success;
+                    message = text;
+                });
+            if (QFileInfo::exists(AppPaths::versionDir(instanceId))) {
+                QDir(AppPaths::versionDir(instanceId)).removeRecursively();
+            }
+            QTimer promptCloser;
+            QObject::connect(&promptCloser, &QTimer::timeout, &window, [promptsOut] {
+                InlineMessageBox *box = currentPrompt();
+                if (box == nullptr) return;
+                int last = 0;
+                while (box->findChild<QPushButton *>(InlineMessageBox::buttonName(last + 1)) != nullptr) {
+                    ++last;
+                }
+                clickPromptButton(last);
+                if (promptsOut != nullptr) promptsOut->append(g_modalTitle);
+            });
+            promptCloser.start(20);
+            imports->importModpackOneClick(mrpackPath, instanceId, Tasks::invalidTaskId(), true,
+                                           coverCacheId, QString());
+            const bool settled = pumpUntil([&] { return done; }, 20000);
+            promptCloser.stop();
+            QObject::disconnect(finishConn);
+            QApplication::processEvents();
+            if (messageOut != nullptr) *messageOut = message;
+            return settled && ok;
+        };
+
+        if (zipped && logoCached && vm != nullptr && imports != nullptr) {
+            QString message;
+            QStringList prompts;
+            const bool imported = runImport(QStringLiteral("ATM10"), platformCoverId, &message, &prompts);
+            check(imported, "AA21 前提：带平台 logo 的一次导入成功", message);
+            check(prompts.contains(QStringLiteral("整合包已安装")),
+                  "AA21 前提：装完弹出「整合包已安装」", prompts.join(QLatin1Char('/')));
+            // #8 完成文字用玩家起的名字
+            check(message.contains(QStringLiteral("实例「ATM10」")),
+                  "#8 完成文字写「整合包「ATM10」已安装为实例「ATM10」。」", message);
+            check(!message.contains(QStringLiteral("ATM10-1.99.147")),
+                  "#8 完成文字不再拼「名称-版本-加载器」", message);
+            // #9 「已解压」不进完成弹窗，数量写进日志
+            check(!message.contains(QStringLiteral("覆盖文件")),
+                  "#9 完成文字里没有「（已解压 N 个覆盖文件）」", message);
+            // 这一条要和旧写法分得开：旧文案「（已解压 N 个覆盖文件）」挂在完成那一句后面，
+            // 而完成那一句本身也会进日志 —— 只数「已解压」几个字，撤掉修复照样绿。所以认的是
+            // **新写的那一整句**（句号结尾、不带括号）。
+            check(countOccurrences(messagesSnapshot(), QStringLiteral("已解压 1 个覆盖文件。")) > 0,
+                  "#9 解压了几个覆盖文件写进了日志",
+                  QString::number(countOccurrences(messagesSnapshot(), QStringLiteral("已解压"))));
+            // #13 平台 logo 优先
+            const QImage installed(InstanceFiles::modpackCoverPath(QStringLiteral("ATM10")));
+            check(!installed.isNull() && installed.pixelColor(8, 8) == Qt::red,
+                  "#13 下载页那条路装出来的图标用平台 logo（不是包里那张蓝色 icon.png）",
+                  installed.isNull() ? QStringLiteral("<没有图标>")
+                                     : installed.pixelColor(8, 8).name());
+            // #6 报告里那一格：Modrinth 清单没有建议内存 → 0（有值的那一档在 core 里钉）
+            check(ModpackImport::readRecommendedMemoryMb(AppPaths::versionDir(QStringLiteral("ATM10"))) == 0,
+                  "#6 Modrinth 包的导入报告里没有建议内存（0 = 不提示）");
+
+            // 收掉「整合包已安装」那张完成提示：它还开着的话，第二次导入会被排进"等提示关掉"
+            // 那一队，永远不会开始。
+            if (OverlayHost *overlay = window.ui()->overlay()) {
+                while (overlay->isOpen()) overlay->closeOverlay();
+            }
+            QApplication::processEvents();
+
+            QString localMessage;
+            QStringList localPrompts;
+            const bool localImported =
+                runImport(QStringLiteral("ATM10-本地"), QString(), &localMessage, &localPrompts);
+            check(localImported, "AA21 前提：不带平台 logo 的一次导入成功", localMessage);
+            const QImage localCover(InstanceFiles::modpackCoverPath(QStringLiteral("ATM10-本地")));
+            check(!localCover.isNull() && localCover.pixelColor(8, 8) == Qt::blue,
+                  "#13 没有平台 logo 时仍用包里的 icon.png（本地 zip 那条路不变）",
+                  localCover.isNull() ? QStringLiteral("<没有图标>")
+                                      : localCover.pixelColor(8, 8).name());
+        }
+
+        if (OverlayHost *overlay = window.ui()->overlay()) {
+            while (overlay->isOpen()) overlay->closeOverlay();
+        }
+        if (vm != nullptr) {
+            vm->setVersionManifestUrlOverride(QString());
+            vm->setUseMirror(prevMirror);
+        }
+        QFile::remove(platformCoverPath);
+        QFile::remove(platformCoverPath + QStringLiteral(".meta"));
+        QApplication::processEvents();
+        QDir(versionsDir.filePath(QStringLiteral("ATM10"))).removeRecursively();
+        QDir(versionsDir.filePath(QStringLiteral("ATM10-本地"))).removeRecursively();
+        QDir(versionsDir.filePath(QStringLiteral("1.99.147"))).removeRecursively();
+        window.refreshInstalledVersionsForTest();
         QApplication::processEvents();
     }
     return 0;

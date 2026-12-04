@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "ModpackDomainChecks.hpp"
 #include <QUuid>
+#include "manage/ModpackInstallReport.hpp"
 #include "util/PowerShell.hpp"
 
 void runMultiMCPatchImportTests(const QString &sandbox);
@@ -598,6 +599,50 @@ void runModpackImportTests(const QString &sandbox) {
         check(nn.ok && nn.pack.name == QStringLiteral("9.9") && nn.pack.version == QStringLiteral("9.9"),
               "V4 没有 name：退化成版本号，不因为缺名字拒绝整个包",
               nn.ok ? nn.pack.name : nn.problem);
+    }
+
+    // --- V4b. 作者建议的内存（CurseForge 的 minecraft.recommendedRam）----------------
+    //
+    // 数据只有 CurseForge 那份清单里有（ATM10 写的是 8196）。装完那一刻拿它跟实例生效的
+    // 最大内存比一句，**不据此改任何设置**（本机内存紧，替人调大是另一件事）。
+    {
+        const QByteArray atmManifest = R"json({
+            "manifestVersion": 1, "manifestType": "minecraftModpack",
+            "name": "All the Mods 10", "version": "8.6",
+            "minecraft": {"version": "1.21.1",
+                          "modLoaders": [{"id": "neoforge-21.1.266", "primary": true}],
+                          "recommendedRam": 8196},
+            "files": []
+        })json";
+        const ModpackImport::Result atm = ModpackImport::parseCurseForgeManifest(atmManifest, true);
+        check(atm.ok && atm.pack.recommendedMemoryMb == 8196,
+              "V4b CurseForge 清单里的 recommendedRam 读进 Pack（ATM10 就是 8196）",
+              atm.ok ? QString::number(atm.pack.recommendedMemoryMb) : atm.problem);
+        const ModpackImport::Result mr = ModpackImport::parseModrinthIndex(R"json({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1.0",
+            "dependencies": {"minecraft": "1.21.1"},
+            "files": [{"path": "mods/a.jar", "downloads": ["https://example.invalid/a.jar"]}]
+        })json");
+        check(mr.ok && mr.pack.recommendedMemoryMb == 0,
+              "V4b Modrinth 清单没有建议内存 → 0（不猜一个）");
+
+        // 报告那一格：写得进去、读得回来 —— 装完之后那一段只认 readRecommendedMemoryMb()。
+        const QString dir = sandbox + QStringLiteral("/recommended-memory-report");
+        QDir(dir).removeRecursively();
+        QDir().mkpath(dir);
+        ModpackImport::Pack pack;
+        pack.name = QStringLiteral("All the Mods 10");
+        pack.recommendedMemoryMb = 8196;
+        QString reportProblem;
+        const bool written = ModpackInstallReport::write(dir, pack, {}, true, &reportProblem);
+        check(written && ModpackImport::readRecommendedMemoryMb(dir) == 8196,
+              "V4b 建议内存写进 wtfml.import-report.json，readRecommendedMemoryMb() 读得回来",
+              reportProblem.isEmpty() ? QString::number(ModpackImport::readRecommendedMemoryMb(dir))
+                                      : reportProblem);
+        check(ModpackImport::readRecommendedMemoryMb(sandbox + QStringLiteral("/no-such-instance")) == 0 &&
+                  ModpackImport::readRecommendedMemoryMb(QString()) == 0,
+              "V4b 没有报告 / 没给目录 → 0（装完之后那一段据此跳过提示）");
+        QDir(dir).removeRecursively();
     }
 
     // --- V5. ZipUtil：真造一个压缩包、真解一次 -------------------------------

@@ -400,6 +400,18 @@ namespace {
 
 QImage readModpackCover(const QString &archive, const ModpackImport::Pack &pack,
                         const std::function<bool()> &cancelled) {
+    // 下载页那条路把项目 logo 的缓存键传了下来：它比包里那张 `icon.png` 更像"这个整合包的
+    // 图标"（PCL 从下载页装整合包时也是直接用项目 logo）。所以**先**用它；读不出来再到
+    // 包里找，最后退默认方块。本地 zip 导入没有这个键，行为不变。
+    if (!pack.coverCacheId.isEmpty() && !cancelled()) {
+        const QString cachePath = ResourceStore::iconCachePath(pack.coverCacheId);
+        QFile cache(cachePath);
+        if (!cachePath.isEmpty() && cache.open(QIODevice::ReadOnly) && cache.size() <= 1024 * 1024) {
+            const QImage cached = ImageDecode::decode(cache.read(1024 * 1024), {1024, 1024 * 1024});
+            if (!cached.isNull()) return cached;
+        }
+    }
+
     QStringList roots{QString()};
     if (!pack.overridesDir.isEmpty()) roots.append(pack.overridesDir + QLatin1Char('/'));
     if (!pack.clientOverridesDir.isEmpty()) roots.append(pack.clientOverridesDir + QLatin1Char('/'));
@@ -422,12 +434,7 @@ QImage readModpackCover(const QString &archive, const ModpackImport::Pack &pack,
         const QImage image = ImageDecode::decode(files.value(path), {1024, 1024 * 1024});
         if (!image.isNull()) return image;
     }
-
-    if (pack.coverCacheId.isEmpty() || cancelled()) return {};
-    const QString cachePath = ResourceStore::iconCachePath(pack.coverCacheId);
-    QFile cache(cachePath);
-    if (cachePath.isEmpty() || !cache.open(QIODevice::ReadOnly) || cache.size() > 1024 * 1024) return {};
-    return ImageDecode::decode(cache.read(1024 * 1024), {1024, 1024 * 1024});
+    return {};
 }
 
 }  // namespace
@@ -562,7 +569,9 @@ void VersionManager::commitModpackImport(const QList<ModpackImport::FileIssue> &
                      .arg(skipped);
     }
     if (extracted > 0) {
-        extra += tr("（已解压 %1 个覆盖文件）").arg(extracted);
+        // 数量留给日志。写在完成弹窗里是写给开发看的（"已解压 11972 个覆盖文件"），
+        // 玩家要的只是"装完了"（#9）。
+        emit modpackImportMessage(tr("已解压 %1 个覆盖文件。").arg(extracted));
     }
     // 到这里已通过逐项校验；不要仍把用户手动补齐的内容称作缺失。
     if (notDistributable > 0) {
@@ -592,10 +601,12 @@ void VersionManager::commitModpackImport(const QList<ModpackImport::FileIssue> &
         extra += QStringLiteral("\n\n") + pack.supportNote;
     }
 
-    const QString displayName = formatVersionName(displayParts(id));
+    // 完成那一句用**玩家起的那个名字**：实例列表、确认卡上写的都是它。`formatVersionName()`
+    // 拼出来的是「名称-版本-加载器」（`ATM10-1.21.1-NeoForge`），和别处对不上（#8）。
+    const QString displayName = launchStatusName(displayParts(id));
     m_modpackInstall.reset();
     emit versionDownloadFinished(id, true,
-                                 tr("整合包「%1」已导入，实例列表中名称为「%2」。%3")
+                                 tr("整合包「%1」已安装为实例「%2」。%3")
                                      .arg(pack.name, displayName.isEmpty() ? id : displayName, extra));
 }
 

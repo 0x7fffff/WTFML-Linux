@@ -47,8 +47,15 @@ private:
     bool resolveCurseForgeManifestIfNeeded(ModpackImport::Pack *pack, ModpackImport::Format format,
                                            const QString &sourceName, QString *problemOut);
     bool promptCurseForgeFileIssuesIfNeeded(const ModpackImport::Pack &pack, const QString &instanceName);
+    /// 定下这次安装加载器要用的 Java。@p taskId 是这条安装任务（本地导入还没有任务时是
+    /// `invalidTaskId()`），下载 Java 的那一句要写进它当前那一步。
     bool resolveInstallerJavaForPack(const ModpackImport::Pack &pack, bool allowInteractivePrompt,
-                                     QString *installerJavaOut, bool *cancelledOut, QString *reasonOut);
+                                     QString *installerJavaOut, bool *cancelledOut, QString *reasonOut,
+                                     Tasks::TaskId taskId = Tasks::invalidTaskId());
+    /// 自动下载 @p requiredJavaMajor 运行时，并把进度写进 @p taskId 当前那一步。
+    /// 调用方已经确认过本机没有合适的 Java（本函数开头还会再核一次）。
+    bool downloadInstallerJava(int requiredJavaMajor, Tasks::TaskId taskId,
+                               QString *installerJavaOut, bool *cancelledOut, QString *reasonOut);
     void finishAbortedImportTask(Tasks::TaskId taskId, bool cancelled, const QString &reason);
     void repairFromReport(const QString &reportPath);
     /// 把 MultiMC 包的原启动补丁留在实例目录（导出时原样带回）。失败只写日志，不影响导入。

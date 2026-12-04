@@ -129,6 +129,13 @@ struct Pack {
     QString clientOverridesDir = QStringLiteral("client-overrides");
     /// 下载页已知的项目封面缓存键，按来源隔离。
     QString coverCacheId;
+    /// 包作者建议的内存（MB）。只有 CurseForge 的 `minecraft.recommendedRam` 有这个字段，
+    /// ATM10 写的是 8196；其余格式（Modrinth / MultiMC / 懒人包）是 0 = 没有建议值。
+    ///
+    /// 它是**只读数据**：装完那一刻拿去跟实例生效的最大内存比一句，不据此改任何设置
+    /// （见 `docs/features/MODPACK_IMPORT.md` 里那条）。MultiMC 的 `instance.cfg`
+    /// 里那个 `MaxMemAlloc` 不读 —— 那是包作者自己机器上的设置，不是建议值。
+    int recommendedMemoryMb = 0;
     /// 包内与 instance.cfg 同级的 MultiMC / Prism 图标条目。
     QString instanceIconEntry;
     /// 清单里点了名的文件总数（**不管下不下得成**）。确认框上那句"要下载的文件：N 个"
@@ -553,6 +560,18 @@ OneClickInstanceName suggestOneClickInstanceName(
     const QString &packName,
     const std::function<bool(const QString &)> &isUnfinished = {},
     const std::function<bool(const QString &)> &isAvailable = {});
+
+/**
+ * @brief 这个实例的整合包作者建议了多少内存（MB）；没有建议值（或者没装过整合包）返回 0。
+ * @param instanceDir 实例目录（`AppPaths::versionDir(id)`）。
+ *
+ * 读的是导入时写下的 `wtfml.import-report.json` 里那一格（见 `Pack::recommendedMemoryMb`）。
+ * 只读：拿它跟实例生效值比一句，**不据此改任何设置**。
+ *
+ * NOTE: 这是本文件里唯一读盘的一个函数。放在这儿是因为调用方（装完之后那一段）只需要
+ * "这个实例建议多少"这一件事，不该为了它认识导入报告的格式。
+ */
+int readRecommendedMemoryMb(const QString &instanceDir);
 
 /**
  * @brief 清单里给的那几条地址，按"先试哪条"重排一遍：`cdn.modrinth.com` 排最前。
