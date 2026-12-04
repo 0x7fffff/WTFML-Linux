@@ -1144,7 +1144,7 @@ int UiAgentCheck() {
             QApplication::processEvents();
             check(modelEdit->text() == typed, "#12 模型名逐字打进去，一字不差", modelEdit->text());
             // 打字中间拉了一次模型列表：手填的文字不能因此被改写。
-            settingsPage.setAvailableModels({QStringLiteral("gpt-test")});
+            settingsPage.setAvailableModels({AgentView::ModelInfo{QStringLiteral("gpt-test")}});
             QApplication::processEvents();
             check(modelEdit->text() == typed, "#12 中途刷新可选模型后仍然一字不差",
                   modelEdit->text());
