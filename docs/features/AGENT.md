@@ -53,7 +53,7 @@
 
 ### 5.1 Provider 与模型
 
-设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按目录填上下文上限与输出上限。
+设置页先选**厂商**（内置目录 `ui/AgentProviderCatalog`：OpenAI、DeepSeek、通义千问、Kimi、智谱、SiliconFlow、OpenRouter、Ollama、LM Studio、自定义），选完自动填接口地址与认证方式。接口地址合法、且有密钥（填了或存过）或主机是本机回环地址时，停手 600ms 后自动 `GET /models`（`AgentModelClient::listModels()`），打开已配好的设置页也拉一次；拉到的模型进一颗不可编辑的下拉，是选模型的主方式，「手动填写」换成输入框，给不提供列表的服务用，「重新获取」手动再拉。没有密钥也照发，只是不带认证头。失败时按错误显示原因（如「接口返回 401：密钥无效或未填写。」），并回落到目录里的内置清单。选中模型后按模型能力顶满上下文上限与输出上限：`GET /models` 里服务端声明的 `context_window` 与 `max_output_tokens` 优先（离谱的值当没给，输出上限大于上下文上限时也当没给），内置清单兜底，两者都没有就不动；模型说明那一行写明上限来自接口还是内置清单。打开设置页后接口元数据到达时，对当前模型再顶满一次；本次打开期间手改过「上下文长度」或「单次最多输出」就不再覆盖，换模型时重新顶满。
 
 本机 / 云端不由用户设置：主机是 127.0.0.1、localhost 或 ::1 即为本机服务，允许 http://；其他主机必须 https://（`AgentProviderAdapters::validateBaseUrl()`）。保存时控制器按地址推断写入配置的 `deployment` 与 `localHttpAllowed`，旧配置无需迁移。
 
