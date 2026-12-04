@@ -117,6 +117,8 @@ signals:
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
     /// 发生了一次压缩：@p state 是新的摘要与覆盖点。控制器据此写进会话并在对话里插一行说明。
     void compacted(const AgentContextCompactor::State &state);
+    /// 这一轮回复撞到单次输出上限（`finish_reason=length`）且没能重发：控制器据此提示。
+    void replyTruncated(const Agent::Message &message);
     void messageAdded(const Agent::Message &message);
     void toolCallStarted(const Agent::ToolCall &call);
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -175,6 +177,9 @@ private:
     /// 刚发出去那一发请求的估算（原始与校正后），`handleFinished` 拿它跟服务端回报比对。
     int m_lastRawEstimate = 0;
     int m_lastEstimate = 0;
+    /// 回复被 max_tokens 截断后的重发：这一轮用翻倍后的单次输出上限，且只重发一次。
+    int m_outputOverride = 0;
+    int m_lengthRetries = 0;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
     int m_generation = 0;

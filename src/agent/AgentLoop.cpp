@@ -76,6 +76,7 @@ void AgentLoop::setConfig(const Config &config) {
         config.profile.model != m_config.profile.model) {
         // 换了端点或模型：之前那几次的比值是别家的，不拿来校正这一家。
         m_estimateRatios.clear();
+        m_outputOverride = 0;
     }
     m_config = config;
 }
@@ -204,6 +205,8 @@ void AgentLoop::start() {
     m_assistantAppended = false;
     m_lastRawEstimate = 0;
     m_lastEstimate = 0;
+    m_outputOverride = 0;
+    m_lengthRetries = 0;
     beginRequest(false);
 }
 
@@ -236,6 +239,8 @@ void AgentLoop::retry() {
     m_assistantAppended = false;
     m_lastRawEstimate = 0;
     m_lastEstimate = 0;
+    m_outputOverride = 0;
+    m_lengthRetries = 0;
     beginRequest(false);
 }
 
@@ -375,6 +380,8 @@ void AgentLoop::beginRequest(bool isRetry) {
     const QJsonArray tools = requestTools();
     const QString sessionId = m_config.sessionId;
     const bool echoReasoning = m_config.profile.reasoningEcho == QLatin1String("send-back");
+    // 回复被截断后的重发用翻倍后的单次输出上限：预算也跟着按它算。
+    const int maxOutput = m_outputOverride > 0 ? m_outputOverride : m_config.profile.maxOutput;
 
     // 摘要生效后，发给模型的是「摘要 + 覆盖点之后的原始消息」；覆盖点对不上就丢掉摘要。
     QList<Agent::Message> outgoing = m_history;
@@ -383,7 +390,7 @@ void AgentLoop::beginRequest(bool isRetry) {
             m_compaction = {};
         } else {
             const int inputBudget = AgentContextBuilder::budgetFor(
-                m_config.profile.contextWindow, m_config.profile.maxOutput);
+                m_config.profile.contextWindow, maxOutput);
             const auto projection =
                 AgentContextCompactor::project(m_history, m_compaction, inputBudget);
             if (!projection.problem.isEmpty()) {
@@ -396,7 +403,7 @@ void AgentLoop::beginRequest(bool isRetry) {
 
     AgentContextReport report;
     const QList<Agent::Message> context = AgentContextBuilder::build(
-        outgoing, systemPrompt, m_config.profile.contextWindow, m_config.profile.maxOutput,
+        outgoing, systemPrompt, m_config.profile.contextWindow, maxOutput,
         &report, tools, echoReasoning, estimateCalibration());
     m_lastRawEstimate = report.rawEstimatedTokens;
     m_lastEstimate = report.estimatedTokens;
@@ -439,7 +446,7 @@ void AgentLoop::beginRequest(bool isRetry) {
     request.systemPrompt = systemPrompt;
     request.commonPromptLength = m_config.commonPromptLength;
     request.contextWindow = m_config.profile.contextWindow;
-    request.maxOutput = m_config.profile.maxOutput;
+    request.maxOutput = maxOutput;
     request.temperature = m_config.profile.temperature;
     request.timeoutSec = m_config.profile.timeoutSec;
     request.authMode = m_config.profile.authMode;
@@ -472,12 +479,31 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     m_requestId.clear();
     // 在线校准：服务端回报的真实输入 token 与本机估算的比值，记最近几次里最坏的那一个。
     // 压缩请求不走这里（它有自己的 id），不参与校准。
+    const int sentEstimate = m_lastEstimate;
     if (reply.usage.promptTokens > 0 && m_lastRawEstimate > 0) {
         m_estimateRatios.append(double(reply.usage.promptTokens) / double(m_lastRawEstimate));
         while (m_estimateRatios.size() > kEstimateRatioWindow) m_estimateRatios.removeFirst();
     }
     m_lastRawEstimate = 0;
     m_lastEstimate = 0;
+    // 回复撞到单次输出上限（finish_reason=length）：把上限翻倍重发一次。翻倍后装不下这一发
+    // （或者会触发压缩）就不重发，照收已到的部分并告诉控制器这一轮被截断。
+    const bool truncated = reply.finishReason == QLatin1String("length");
+    if (truncated && m_lengthRetries < 1) {
+        const int raised = (m_outputOverride > 0 ? m_outputOverride : m_config.profile.maxOutput) * 2;
+        const int budget = AgentContextBuilder::budgetFor(m_config.profile.contextWindow, raised);
+        if (raised < m_config.profile.contextWindow && budget > 0 && sentEstimate > 0 &&
+            sentEstimate * 100 < budget * AgentContextCompactor::triggerPercent()) {
+            ++m_lengthRetries;
+            m_outputOverride = raised;
+            m_assistant.content.clear();
+            m_assistant.reasoning.clear();
+            m_assistant.toolCalls.clear();
+            emit assistantUpdated(m_assistant);
+            beginRequest(false);
+            return;
+        }
+    }
     if (!reply.message.content.isEmpty()) m_assistant.content = reply.message.content;
     if (!reply.message.reasoning.isEmpty()) m_assistant.reasoning = reply.message.reasoning;
     if (!reply.message.toolCalls.isEmpty()) m_assistant.toolCalls = reply.message.toolCalls;
@@ -487,6 +513,16 @@ void AgentLoop::handleFinished(const QString &requestId, const Agent::ModelReply
     appendAssistantToHistory();
     emit assistantUpdated(m_assistant);
     emit messageAdded(m_assistant);
+    if (truncated) {
+        // 截断时 tool_calls 的参数可能只到一半：不执行，逐条回一个错误结果，模型下一轮自己重发。
+        if (!m_assistant.toolCalls.isEmpty()) {
+            closePendingToolCalls(tr("回复被单次输出上限截断，工具参数可能不完整。"));
+        }
+        emit replyTruncated(m_assistant);
+        setState(State::Completed);
+        emit turnFinished(m_assistant);
+        return;
+    }
     if (!m_assistant.toolCalls.isEmpty()) {
         m_toolQueue = m_assistant.toolCalls;
         m_nextToolCall = 0;

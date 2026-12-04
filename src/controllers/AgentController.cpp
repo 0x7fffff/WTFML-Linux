@@ -209,6 +209,14 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                     : QString());
         }
     });
+    connect(m_loop, &AgentLoop::replyTruncated, this, [this](const Agent::Message &) {
+        const QString notice = QCoreApplication::translate(
+            "AgentController",
+            "回复达到单次输出上限被截断，已保留收到的部分。"
+            "可在「API 与模型设置」里调大「单次最多输出」后重试。");
+        if (m_page != nullptr) m_page->showNotice(notice);
+        if (isHudSession()) emit hudNotice(notice);
+    });
     connect(m_loop, &AgentLoop::turnFinished, this, [this](const Agent::Message &message) {
         // 收尾这一份就是终态：攒着的流式旧稿（状态还是 Streaming）一定得丢掉，
         // 否则它晚一步落地，会话又回到「正在生成…」。

@@ -675,6 +675,10 @@
     <context>
         <name>AgentController</name>
         <message>
+            <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在压缩上下文…</source>
             <translation type="unfinished"></translation>
         </message>
