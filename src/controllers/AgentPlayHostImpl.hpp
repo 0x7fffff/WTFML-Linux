@@ -58,7 +58,7 @@ public:
                          QString *problem) override;
     bool validateInstall(const QJsonObject &args, const InstallValidationCompletion &done,
                          QString *problem) override;
-    bool install(const QJsonObject &args, const InstallCompletion &done,
+    bool install(const QJsonObject &args, const QString &iconId, const InstallCompletion &done,
                  QString *problem) override;
 
 private:
@@ -74,10 +74,12 @@ private:
         ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
         QString modpackTitle;
         ResourceCatalog::VersionEntry modpack;  ///< 含下载地址，只在本层用
+        /// 搜索时记下的那条 hit 的图标身份（实例图标用它，方案 §1 #13）；空 = 没有。
+        QString iconId;
         /// 跟这一趟一起下的 Fabric API 默认版（安装页那颗「安装」的默认一致，见 #167）。
         /// 有值 = 审批卡多一行、`InstallRequest::fabricApi` 填它；查不到 / 列表为空时留空。
         std::optional<ResourceCatalog::VersionEntry> fabricApi;
-        QString downloadSize;
+        qint64 downloadSize = 0;  ///< 整合包主文件字节数；0 = 不知道
     };
 
     /// 实例还在不在、能不能用（现查；判据只认已安装清单与占用）。
@@ -90,16 +92,27 @@ private:
     void deliverValidation(const InstallValidationCompletion &done, bool ok, const QJsonObject &rows);
     using FabricApiVersionsCompletion =
         std::function<void(const QList<ResourceCatalog::VersionEntry> &versions)>;
+    /// 卡片数据的异步补行（Java 那一行要现读版本信息）。
+    using InstallRowsCompletion = std::function<void(const QJsonObject &rows)>;
     /// 查一次某个游戏版本的 Fabric API 版本列表（与安装页同一个请求、同一个来源）。
     /// 缓存里有就直接回；没有就发一发 `ResourceStore::fetchVersions()`，结果走 `done`
     /// （失败或空表都给空表 —— 与安装页「列表没回来就不带」一致）。
     void requestFabricApiVersions(const QString &gameVersion, const FabricApiVersionsCompletion &done);
+    /// 卡片上那一行「Java」：本机没有够新的 Java 时写「将自动下载 Java N」，否则不写。
+    /// 读版本信息超过 15 秒或失败时也不写 —— 装的时候照样会处理（方案 §1 #3）。
+    void requestJavaRow(const QString &gameVersion, const QJsonObject &rows,
+                        const InstallRowsCompletion &done);
+    /// 卡片上那一行「账号」：没登录 / 登录过期时那一句，就绪时空串（方案 §1 #2）。
+    QString accountNotice() const;
 
     MainWindow *m_owner = nullptr;
     PlayAfterInstall *m_afterInstall = nullptr;
     /// `(source|projectId|versionId)` → 完整那一版；标题另记一份给审批卡用。
     QHash<QString, ResourceCatalog::VersionEntry> m_modpackVersionsCache;
     QHash<QString, QString> m_modpackTitles;
+    /// `(source|projectId)` → 搜到的那条 hit 整条。装整合包时实例图标取自它
+    /// （`iconCacheId()`，方案 §1 #13），与下载页那条路同一个口径。
+    QHash<QString, ResourceCatalog::Hit> m_modpackHits;
     /// `(minecraftVersion|loader)` → 上次 `play.loaderVersions` 的结果（`play.install` 拿它校版本号）。
     QHash<QString, QStringList> m_loaderVersionsCache;
     /// `minecraftVersion` → 查到的 Fabric API 版本列表（查过就记，空了也记：同一次会话里

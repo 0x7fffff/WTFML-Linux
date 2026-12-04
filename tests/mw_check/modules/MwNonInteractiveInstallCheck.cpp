@@ -1044,6 +1044,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     QString installProblem;
                     const bool installStarted = host.install(
                         loaderArgs(QStringLiteral("t47-hud-fa"), QStringLiteral("1.21.4")),
+                        QString(),  // 这一发直接问宿主，没有引擎搜来的图标钥匙
                         [&](const QJsonObject &value) {
                             installResult = value;
                             installed = true;
@@ -1113,6 +1114,7 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
                     QString retryInstallProblem;
                     const bool retryInstallStarted = host.install(
                         loaderArgs(QStringLiteral("t47-hud-fa-retry"), QStringLiteral("1.21.2")),
+                        QString(),  // 同上：直接问宿主，没有引擎搜来的图标钥匙
                         [&](const QJsonObject &value) {
                             retryInstallResult = value;
                             retryInstalled = true;

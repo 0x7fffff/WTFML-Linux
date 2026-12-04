@@ -60,4 +60,9 @@ private:
     AgentToolSink m_sink;
     QHash<QString, PendingInstall> m_pending;
     QHash<QString, Agent::ToolCall> m_async;  ///< call.id → 正在等的异步调用
+    /// `(source|query|minecraftVersion|loader)` → 上一次搜索交回的结果。同一组参数再来一次
+    /// 直接回这一份，不再发请求（方案 §1 #5 第 2 条）。只放内存，随引擎生灭。
+    QHash<QString, AgentToolResult> m_searchCache;
+    /// `(source|projectId)` → 那条 hit 的图标钥匙（`play.install` 带给宿主，实例图标用它）。
+    QHash<QString, QString> m_hitIcons;
 };

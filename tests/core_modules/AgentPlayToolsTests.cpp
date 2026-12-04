@@ -13,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QHash>
 
 namespace {
 
@@ -28,6 +29,22 @@ Agent::ToolCall callFor(const QString &name, const QJsonObject &arguments = {}) 
 bool hasUrl(const QJsonObject &object) {
     const QByteArray json = QJsonDocument(object).toJson(QJsonDocument::Compact);
     return json.contains("http");
+}
+
+/// 一条整合包搜索结果（来源键、标题、下载量；图标身份接着来源与 id 拼，宿主那边是
+/// `ResourceCatalog::Hit::iconCacheId()` 的写法）。
+AgentPlayHit hitFor(const QString &source, const QString &projectId, const QString &title,
+                    qint64 downloads) {
+    AgentPlayHit hit;
+    hit.source = source;
+    hit.projectId = projectId;
+    hit.title = title;
+    hit.summary = QStringLiteral("整合包");
+    hit.downloads = downloads;
+    hit.gameVersions = {QStringLiteral("1.21.1")};
+    hit.loaders = {QStringLiteral("neoforge")};
+    hit.iconId = source + QLatin1Char('-') + projectId;
+    return hit;
 }
 
 }  // namespace
@@ -97,12 +114,23 @@ public:
     bool searchModpacks(const QString &query, const QString &minecraftVersion,
                         const QString &loader, const QString &source, int limit,
                         const HitsCompletion &done, QString *problem) override {
-        Q_UNUSED(problem);
         Q_UNUSED(minecraftVersion);
         Q_UNUSED(loader);
         lastQuery = query;
         lastSource = source;
         lastLimit = limit;
+        ++searchCalls;
+        searchSources.append(source);
+        if (searchFailures.contains(source)) {
+            if (problem != nullptr) {
+                *problem = QStringLiteral("搜索没有开始：%1").arg(source);
+            }
+            return false;
+        }
+        if (scripted) {
+            done(scriptedHits.value(source));
+            return true;
+        }
         QList<AgentPlayHit> hits;
         for (int i = 0; i < limit + 3; ++i) {
             AgentPlayHit hit;
@@ -113,6 +141,7 @@ public:
             hit.downloads = 1000 * (i + 1);
             hit.gameVersions = {QStringLiteral("1.20.1")};
             hit.loaders = {QStringLiteral("fabric")};
+            hit.iconId = source + QStringLiteral("-proj%1").arg(i);
             hits.append(hit);
         }
         done(hits);
@@ -142,9 +171,11 @@ public:
         return true;
     }
 
-    bool install(const QJsonObject &args, const InstallCompletion &done, QString *problem) override {
+    bool install(const QJsonObject &args, const QString &iconId, const InstallCompletion &done,
+                 QString *problem) override {
         Q_UNUSED(problem);
         lastInstall = args;
+        lastInstallIconId = iconId;
         installCalled = true;
         done(QJsonObject{{QStringLiteral("queued"), true},
                          {QStringLiteral("taskId"), QStringLiteral("task-1")},
@@ -169,15 +200,29 @@ public:
                                     {QStringLiteral("suggestedName"), QStringLiteral("已存在-2")}});
             return true;
         }
-        QJsonObject rows{{QStringLiteral("instanceName"), name},
-                         {QStringLiteral("gameVersion"), QStringLiteral("1.20.1")},
-                         {QStringLiteral("modpack"), QStringLiteral("Create")},
-                         {QStringLiteral("source"), QStringLiteral("Modrinth")},
-                         {QStringLiteral("downloadSize"), QStringLiteral("12.3 MB")}};
+        // 卡片那几项照方案 §1 #7 那张表：`minecraftVersion` 取代 `gameVersion`，加载器用
+        // 显示名、`modpack` 只放标题、`downloadSize` 给字节数。账号 / Java 两行由标志控制
+        // （真宿主按本机情况算，这一层只验引擎有没有原样交出去）。
+        QJsonObject rows{
+            {QStringLiteral("instanceName"), name},
+            {QStringLiteral("minecraftVersion"), QStringLiteral("1.21.1")},
+            {QStringLiteral("loader"),
+             QJsonObject{{QStringLiteral("type"), QStringLiteral("NeoForge")},
+                         {QStringLiteral("version"), QString()}}},
+            {QStringLiteral("modpack"), QStringLiteral("All the Mods 10 - ATM10")},
+            {QStringLiteral("modpackVersion"), QStringLiteral("8.6")},
+            {QStringLiteral("source"), QStringLiteral("CurseForge")},
+            {QStringLiteral("downloadSize"), 205884168.0},
+        };
+        if (!javaRow.isEmpty()) rows.insert(QStringLiteral("java"), javaRow);
+        if (!accountRow.isEmpty()) rows.insert(QStringLiteral("account"), accountRow);
         if (withFabricApi) {
             rows.insert(QStringLiteral("fabricApi"), QStringLiteral("Fabric API 0.119.3"));
-            rows.insert(QStringLiteral("loader"), QStringLiteral("fabric latest"));
+            rows.insert(QStringLiteral("loader"),
+                        QJsonObject{{QStringLiteral("type"), QStringLiteral("Fabric")},
+                                    {QStringLiteral("version"), QStringLiteral("latest")}});
         }
+        lastValidateRows = rows;
         done(true, rows);
         return true;
     }
@@ -186,7 +231,14 @@ public:
     bool validateCalled = false;
     bool installCalled = false;
     bool withFabricApi = false;
+    bool scripted = false;
+    int searchCalls = 0;
+    QStringList searchSources;
+    QStringList searchFailures;
+    QHash<QString, QList<AgentPlayHit>> scriptedHits;
     QString loaderError;
+    QString javaRow;
+    QString accountRow;
     int lastLimit = 0;
     QString lastLaunchId;
     QString lastQuery;
@@ -195,7 +247,9 @@ public:
     QString lastMc;
     QString lastSource;
     QString lastProjectId;
+    QString lastInstallIconId;
     QJsonObject lastInstall;
+    QJsonObject lastValidateRows;
     LaunchCompletion completion;
 };
 
@@ -350,6 +404,84 @@ void runAgentPlayToolsTests() {
           delivered.isEmpty() ? QString() : delivered.constLast().summary);
     host.loaderError.clear();
 
+    // #5 搜整合包：不带 source 时两个源都搜，按下载量合并，标题规范化之后相同的只留一条
+    // （另一家的来源进 alsoOn），截断到 limit。
+    host.scripted = true;
+    host.scriptedHits.clear();
+    host.searchFailures.clear();
+    host.searchCalls = 0;
+    host.searchSources.clear();
+    host.scriptedHits.insert(
+        QStringLiteral("modrinth"),
+        {hitFor(QStringLiteral("modrinth"), QStringLiteral("atm10"),
+                QStringLiteral("All the Mods 10 - ATM10"), 10),
+         hitFor(QStringLiteral("modrinth"), QStringLiteral("sodium"), QStringLiteral("Sodium"), 50)});
+    host.scriptedHits.insert(
+        QStringLiteral("curseforge"),
+        {hitFor(QStringLiteral("curseforge"), QStringLiteral("238222"),
+                QStringLiteral("all the mods 10 ATM10"), 100)});
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
+                          QJsonObject{{QStringLiteral("query"), QStringLiteral("atm10")},
+                                      {QStringLiteral("limit"), 5}}));
+    const AgentToolResult merged = delivered.value(0);
+    const QJsonArray mergedHits = merged.data.value(QStringLiteral("hits")).toArray();
+    check(host.searchCalls == 2 &&
+              host.searchSources == QStringList({QStringLiteral("modrinth"),
+                                                 QStringLiteral("curseforge")}),
+          "★ 启动游戏：不带 source 时两个源都搜", host.searchSources.join(QLatin1Char(',')));
+    check(merged.status == AgentToolResult::Status::Ok && mergedHits.size() == 2 &&
+              mergedHits.at(0).toObject().value(QStringLiteral("title")).toString() ==
+                  QStringLiteral("all the mods 10 ATM10") &&
+              mergedHits.at(0).toObject().value(QStringLiteral("downloads")).toDouble() == 100.0 &&
+              mergedHits.at(1).toObject().value(QStringLiteral("title")).toString() ==
+                  QStringLiteral("Sodium"),
+          "★ 启动游戏：两个源按下载量合并",
+          QString::fromUtf8(QJsonDocument(merged.data).toJson(QJsonDocument::Compact)));
+    check(mergedHits.at(0).toObject().value(QStringLiteral("alsoOn")).toArray() ==
+              QJsonArray{QStringLiteral("modrinth")},
+          "★ 启动游戏：标题规范化之后相同的那条并掉，来源记进 alsoOn");
+    check(!merged.data.contains(QStringLiteral("partial")),
+          "启动游戏：两个源都取到时不带 partial");
+
+    // 同一组参数再来一次：不再发请求，摘要说清楚结果没变。
+    check(host.searchCalls == 2, "启动游戏：重复搜索前宿主只被调两次");
+    const AgentToolResult repeatedSearch =
+        engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
+                              QJsonObject{{QStringLiteral("query"), QStringLiteral("atm10")},
+                                          {QStringLiteral("limit"), 5}}));
+    check(host.searchCalls == 2 && repeatedSearch.status == AgentToolResult::Status::Ok &&
+              repeatedSearch.data.value(QStringLiteral("hits")).toArray().size() == 2 &&
+              repeatedSearch.summary.contains(QStringLiteral("结果未变")),
+          "★ 启动游戏：同一组参数的搜索不再发请求", repeatedSearch.summary);
+
+    // 一个源失败：用另一个源的结果，`partial` 记下失败的源。
+    host.searchFailures = {QStringLiteral("curseforge")};
+    host.searchCalls = 0;
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
+                          QJsonObject{{QStringLiteral("query"), QStringLiteral("atm10 plus")},
+                                      {QStringLiteral("limit"), 5}}));
+    const AgentToolResult partialSearch = delivered.value(0);
+    check(partialSearch.status == AgentToolResult::Status::Ok &&
+              partialSearch.data.value(QStringLiteral("partial")).toArray() ==
+                  QJsonArray{QStringLiteral("curseforge")} &&
+              partialSearch.data.value(QStringLiteral("hits")).toArray().size() == 2,
+          "★ 启动游戏：一个源失败时用另一个源的结果，partial 记下失败的源",
+          QString::fromUtf8(QJsonDocument(partialSearch.data).toJson(QJsonDocument::Compact)));
+
+    // 两个源都失败才算搜索失败。
+    host.searchFailures = {QStringLiteral("modrinth"), QStringLiteral("curseforge")};
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
+                          QJsonObject{{QStringLiteral("query"), QStringLiteral("atm10 broke")},
+                                      {QStringLiteral("limit"), 5}}));
+    check(delivered.size() == 1 &&
+              delivered.constLast().status == AgentToolResult::Status::Error,
+          "启动游戏：两个源都失败才算搜索失败");
+    host.scripted = false;
+    host.searchFailures.clear();
+
     delivered.clear();
     engine.invoke(callFor(QStringLiteral("play.searchModpacks"),
                           QJsonObject{{QStringLiteral("query"), QStringLiteral("create")},
@@ -426,15 +558,53 @@ void runAgentPlayToolsTests() {
     check(approval.approval.value(QStringLiteral("tool")).toString() ==
               QStringLiteral("play.install"),
           "启动游戏：审批请求工具名");
-    const QJsonObject rows = approval.approval.value(QStringLiteral("rows")).toObject();
-    check(rows.value(QStringLiteral("gameVersion")).toString() == QStringLiteral("1.20.1") &&
-              rows.value(QStringLiteral("modpack")).toString() == QStringLiteral("Create") &&
-              rows.value(QStringLiteral("downloadSize")).toString() == QStringLiteral("12.3 MB"),
-          "启动游戏：审批卡各行来自校验");
-    check(approval.approval.value(QStringLiteral("preview")).toString().contains(
-              QStringLiteral("1.20.1")),
-          "启动游戏：预览含版本行");
+    // #7 卡上的数据：整块 `play` 对象，键照方案那张表；`preview` 与 `rows` 不再发。
+    const QJsonObject play = approval.approval.value(QStringLiteral("play")).toObject();
+    check(play.value(QStringLiteral("instanceName")).toString() == QStringLiteral("Create 0") &&
+              play.value(QStringLiteral("minecraftVersion")).toString() == QStringLiteral("1.21.1"),
+          "★ 启动游戏：审批卡带 play 对象，游戏版本走 minecraftVersion",
+          QString::fromUtf8(QJsonDocument(play).toJson(QJsonDocument::Compact)));
+    check(play.value(QStringLiteral("loader")).toObject().value(QStringLiteral("type")).toString() ==
+              QStringLiteral("NeoForge"),
+          "★ 启动游戏：加载器用显示名（NeoForge）",
+          play.value(QStringLiteral("loader")).toObject().value(QStringLiteral("type")).toString());
+    check(play.value(QStringLiteral("modpack")).toString() ==
+                  QStringLiteral("All the Mods 10 - ATM10") &&
+              play.value(QStringLiteral("modpackVersion")).toString() == QStringLiteral("8.6"),
+          "★ 启动游戏：整合包只放标题，版本名去掉与标题重复的前缀",
+          play.value(QStringLiteral("modpackVersion")).toString());
+    check(play.value(QStringLiteral("source")).toString() == QStringLiteral("CurseForge") &&
+              play.value(QStringLiteral("downloadSize")).toDouble() == 205884168.0,
+          "启动游戏：来源写显示名，下载大小给字节数",
+          QString::fromUtf8(QJsonDocument(play).toJson(QJsonDocument::Compact)));
+    // `preview` 这个键是审批请求的通封套（别的工具也用它），这里要的是**没有内容**：
+    // 卡片的行全在 `play` 里，`rows` 不再发。
+    check(approval.approval.value(QStringLiteral("preview")).toString().isEmpty() &&
+              !approval.approval.contains(QStringLiteral("rows")),
+          "★ 启动游戏：审批请求里没有 preview 文字、没有 rows",
+          approval.approval.value(QStringLiteral("preview")).toString());
+    check(!play.contains(QStringLiteral("java")) && !play.contains(QStringLiteral("account")),
+          "★ 启动游戏：账号就绪、不用下 Java 时不带这两行");
     check(!hasUrl(approval.approval), "启动游戏：审批请求不含地址");
+
+    // #2 / #3 卡上那两行：宿主说账号没就绪、要下 Java 时才带，引擎照原样交出去。
+    host.accountRow = QStringLiteral("未登录，装好后需登录才能启动");
+    host.javaRow = QStringLiteral("将自动下载 Java 21");
+    delivered.clear();
+    engine.invoke(callFor(QStringLiteral("play.install"),
+                          QJsonObject{{QStringLiteral("kind"), QStringLiteral("vanilla")},
+                                      {QStringLiteral("instanceName"), QStringLiteral("两行都在")},
+                                      {QStringLiteral("minecraftVersion"), QStringLiteral("1.20.1")}}));
+    const QJsonObject noticePlay = delivered.constLast().approval.value(QStringLiteral("play")).toObject();
+    check(delivered.constLast().status == AgentToolResult::Status::ApprovalRequired &&
+              noticePlay.value(QStringLiteral("account")).toString() ==
+                  QStringLiteral("未登录，装好后需登录才能启动") &&
+              noticePlay.value(QStringLiteral("java")).toString() ==
+                  QStringLiteral("将自动下载 Java 21"),
+          "★ 启动游戏：账号未就绪、要下载 Java 时卡上带这两行",
+          QString::fromUtf8(QJsonDocument(noticePlay).toJson(QJsonDocument::Compact)));
+    host.accountRow.clear();
+    host.javaRow.clear();
     const QString approvalId = approval.approval.value(QStringLiteral("approvalId")).toString();
     check(!approvalId.isEmpty(), "启动游戏：审批请求带 approvalId");
 
@@ -453,6 +623,11 @@ void runAgentPlayToolsTests() {
     const AgentToolResult approved = engine.resolveApproval(secondId, true);
     check(host.installCalled, "启动游戏：批准后调宿主安装");
     check(host.lastInstall == installArgs, "启动游戏：宿主收到的参数逐字相同");
+    // #13：装整合包时把搜到的那条 hit 的图标钥匙带给宿主（以前这里一路是空串，装出来的
+    // 实例没有图标）。
+    check(!host.lastInstallIconId.isEmpty() &&
+              host.lastInstallIconId == QStringLiteral("modrinth-proj0"),
+          "★ 启动游戏：install 收到那条 hit 的图标钥匙，不是空串", host.lastInstallIconId);
     check(approved.status == AgentToolResult::Status::Pending,
           "启动游戏：批准后先回 Pending");
     check(delivered.size() == 1, "启动游戏：安装结果经 sink 回来");
@@ -461,8 +636,8 @@ void runAgentPlayToolsTests() {
           "启动游戏：结果带 taskId");
     check(!hasUrl(delivered.constLast().data), "启动游戏：安装结果不含地址");
 
-    // 装 Fabric：审批卡多一行 Fabric API（宿主查回来的默认版，与安装页那颗「安装」一致），
-    // 列表没回来时那一行不写、照样装。
+    // 装 Fabric：校验结果里带 Fabric API（宿主查回来的默认版，与安装页那颗「安装」一致），
+    // 列表没回来时那一项不写、照样装。卡上按 #7 那张表只有 9 行，不含 Fabric API。
     host.withFabricApi = true;
     delivered.clear();
     engine.invoke(callFor(QStringLiteral("play.install"),
@@ -474,15 +649,19 @@ void runAgentPlayToolsTests() {
                                                    {QStringLiteral("version"), QStringLiteral("latest")}}}}));
     const AgentToolResult fabricCard = delivered.constLast();
     check(fabricCard.status == AgentToolResult::Status::ApprovalRequired &&
-              fabricCard.approval.value(QStringLiteral("rows"))
+              host.lastValidateRows.value(QStringLiteral("fabricApi")).toString() ==
+                  QStringLiteral("Fabric API 0.119.3") &&
+              fabricCard.approval.value(QStringLiteral("play"))
                       .toObject()
-                      .value(QStringLiteral("fabricApi"))
-                      .toString() == QStringLiteral("Fabric API 0.119.3") &&
-              fabricCard.approval.value(QStringLiteral("preview"))
-                  .toString()
-                  .contains(QStringLiteral("Fabric API 0.119.3")),
-          "★ 启动游戏：装 Fabric 的审批卡带 Fabric API 那一行",
-          fabricCard.approval.value(QStringLiteral("preview")).toString());
+                      .value(QStringLiteral("loader"))
+                      .toObject()
+                      .value(QStringLiteral("type"))
+                      .toString() == QStringLiteral("Fabric") &&
+              !fabricCard.approval.value(QStringLiteral("play"))
+                   .toObject()
+                   .contains(QStringLiteral("fabricApi")),
+          "★ 启动游戏：装 Fabric 时校验结果带 Fabric API，卡上的 play 对象按表不放它",
+          host.lastValidateRows.value(QStringLiteral("fabricApi")).toString());
     host.withFabricApi = false;
 
     delivered.clear();
@@ -495,13 +674,11 @@ void runAgentPlayToolsTests() {
                                                    {QStringLiteral("version"), QStringLiteral("latest")}}}}));
     const AgentToolResult noFabricCard = delivered.constLast();
     check(noFabricCard.status == AgentToolResult::Status::ApprovalRequired &&
-              !noFabricCard.approval.value(QStringLiteral("rows"))
+              !host.lastValidateRows.contains(QStringLiteral("fabricApi")) &&
+              !noFabricCard.approval.value(QStringLiteral("play"))
                    .toObject()
-                   .contains(QStringLiteral("fabricApi")) &&
-              !noFabricCard.approval.value(QStringLiteral("preview"))
-                   .toString()
-                   .contains(QStringLiteral("Fabric API")),
-          "★ 启动游戏：列表没回来时卡片不写 Fabric API 那一行");
+                   .contains(QStringLiteral("fabricApi")),
+          "★ 启动游戏：列表没回来时校验结果不写 Fabric API");
 
     // 审批策略：按工具名特判（P9/P10）。
     check(AgentApprovalPolicy::decide(QStringLiteral("play.launch"), AgentRisk::Write, false) ==
