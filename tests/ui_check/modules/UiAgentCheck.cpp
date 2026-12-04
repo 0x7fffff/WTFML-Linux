@@ -1192,7 +1192,8 @@ int UiAgentCheck() {
             {QStringLiteral("displayName"), QStringLiteral("修复计划")},
             {QStringLiteral("target"), QStringLiteral("机械动力")},
             {QStringLiteral("egress"),
-             QJsonObject{{QStringLiteral("kind"), QStringLiteral("workflow-plan")}}},
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("workflow-plan")},
+                         {QStringLiteral("reason"), QStringLiteral("计划不含文件内容")}}},
             {QStringLiteral("preview"), QStringLiteral("目标：修复\n1. fs.write — 改配置")},
             {QStringLiteral("plan"),
              QJsonObject{
@@ -1231,7 +1232,7 @@ int UiAgentCheck() {
                   target->text() ==
                       AgentApprovalCard::tr("实例：%1").arg(QStringLiteral("机械动力")) &&
                   egress != nullptr && egress->isHidden(),
-              "智能体 UI：计划卡写「实例：」；外发没有说明整行不显示",
+              "智能体 UI：计划卡写「实例：」；workflow-plan 不发出本机，外发行不显示",
               target != nullptr ? target->text() : QString());
         // 差异卡：「+ 」「- 」行分别着成功、危险色，正文行不动。
         planCard.setRequest(
@@ -1295,6 +1296,9 @@ int UiAgentCheck() {
             {QStringLiteral("approvalId"), QStringLiteral("install1")},
             {QStringLiteral("displayName"), QStringLiteral("安装资源")},
             {QStringLiteral("summary"), QStringLiteral("将「Sodium」0.5.8 安装到「机械动力」。")},
+            {QStringLiteral("egress"),
+             QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                         {QStringLiteral("reason"), QStringLiteral("安装只写本机目录")}}},
             {QStringLiteral("preview"), QStringLiteral("类型｜模组\n版本｜0.5.8")},
             {QStringLiteral("rows"),
              QJsonArray{row("kind", "类型", QStringLiteral("模组")),
@@ -1306,6 +1310,10 @@ int UiAgentCheck() {
         auto *installPreview =
             card.findChild<QPlainTextEdit *>(QStringLiteral("agentEgressPreviewCard"));
         auto *dependencies = card.findChild<QLabel *>(rowPrefix + QStringLiteral("dependencies"));
+        auto *installEgress = card.findChild<QLabel *>(QStringLiteral("agentApprovalEgress"));
+        check(installEgress != nullptr && installEgress->isHidden(),
+              "智能体 UI：安装资源卡 kind=local 不发出本机，外发行不显示",
+              installEgress != nullptr ? installEgress->text() : QString());
         check(shownKeys(rowPrefix) == QStringList{QStringLiteral("kind"), QStringLiteral("version"),
                                                   QStringLiteral("dependencies"),
                                                   QStringLiteral("size"), QStringLiteral("source"),

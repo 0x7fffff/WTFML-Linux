@@ -277,10 +277,13 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     m_backup->setText(backup);
     m_backup->setVisible(!backup.isEmpty());
     const QJsonObject egress = request.value(QStringLiteral("egress")).toObject();
+    // 外发行只在这一步真有内容离开本机时显示；下面这些 kind 什么都不发出本机，整行不显示。
+    static const QStringList localKinds{QStringLiteral("local"), QStringLiteral("workflow-plan")};
+    const bool leavesHost = !localKinds.contains(egress.value(QStringLiteral("kind")).toString());
     // 类型键（config-file 等）玩家看不懂，只写说明；没有说明整行不显示。
     const QString egressReason = egress.value(QStringLiteral("reason")).toString();
     m_egress->setText(tr("外发：%1").arg(egressReason));
-    m_egress->setVisible(!egressReason.isEmpty());
+    m_egress->setVisible(leavesHost && !egressReason.isEmpty());
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }
