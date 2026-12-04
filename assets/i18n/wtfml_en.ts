@@ -1514,11 +1514,11 @@ This server runs with your Windows user privileges and can access local files an
         <name>AgentLauncherHost</name>
         <message>
             <source>资源搜索还没接好。</source>
-            <translation type="unfinished">Resource search isn't connected yet.</translation>
+            <translation>Resource search isn't connected yet.</translation>
         </message>
         <message>
             <source>资源安装还没接好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource install isn't connected yet.</translation>
         </message>
     </context>
     <context>
@@ -1693,39 +1693,39 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>请先在对话中选择实例。</source>
-            <translation type="unfinished"></translation>
+            <translation>Select an instance in the chat first.</translation>
         </message>
         <message>
             <source>资源搜索还没接好。</source>
-            <translation type="unfinished">Resource search isn't connected yet.</translation>
+            <translation>Resource search isn't connected yet.</translation>
         </message>
         <message>
             <source>认不出资源类别「%1」。</source>
-            <translation type="unfinished"></translation>
+            <translation>Unknown resource kind "%1".</translation>
         </message>
         <message>
             <source>认不出来源「%1」。</source>
-            <translation type="unfinished">Unknown source "%1".</translation>
+            <translation>Unknown source "%1".</translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
-            <translation type="unfinished">Resource search failed.</translation>
+            <translation>Resource search failed.</translation>
         </message>
         <message>
             <source>资源安装还没接好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource install isn't connected yet.</translation>
         </message>
         <message>
             <source>资源参数不完整。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource parameters are incomplete.</translation>
         </message>
         <message>
             <source>这次安装的内容已经失效，请重新发起安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>The pending install is no longer valid; run the install again.</translation>
         </message>
         <message>
             <source>会话锁定的实例已经变了，请重新发起安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance locked to this chat has changed; run the install again.</translation>
         </message>
     </context>
     <context>
@@ -1872,11 +1872,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>本次资源操作已取消。</source>
-            <translation type="unfinished"></translation>
+            <translation>This resource operation was canceled.</translation>
         </message>
         <message>
             <source>本会话内不再询问。</source>
-            <translation type="unfinished"></translation>
+            <translation>Don't ask again in this chat.</translation>
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
@@ -2394,139 +2394,139 @@ Location: %4
         </message>
         <message>
             <source>模组</source>
-            <translation type="unfinished"></translation>
+            <translation>Mod</translation>
         </message>
         <message>
             <source>资源包</source>
-            <translation type="unfinished">Resource packs</translation>
+            <translation>Resource pack</translation>
         </message>
         <message>
             <source>光影</source>
-            <translation type="unfinished"></translation>
+            <translation>Shader pack</translation>
         </message>
         <message>
             <source>、</source>
-            <translation type="unfinished">, </translation>
+            <translation>, </translation>
         </message>
         <message>
             <source>…等 %1 个</source>
-            <translation type="unfinished"></translation>
+            <translation>…and %1 more</translation>
         </message>
         <message>
             <source>安装只写本机目录</source>
-            <translation type="unfinished">The install only writes to local folders</translation>
+            <translation>The install only writes to local folders</translation>
         </message>
         <message>
             <source>安装已取消。</source>
-            <translation type="unfinished">Installation canceled.</translation>
+            <translation>Installation canceled.</translation>
         </message>
         <message>
             <source>文件下载失败。</source>
-            <translation type="unfinished">File download failed.</translation>
+            <translation>File download failed.</translation>
         </message>
         <message>
             <source>未留下任何文件。</source>
-            <translation type="unfinished"></translation>
+            <translation> No files were written.</translation>
         </message>
         <message>
             <source>已安装「%1」%2，但未能记录撤销信息（%3）。如需移除，请手动删除：%4</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2, but the undo record couldn't be saved (%3). To remove it, delete these files manually: %4</translation>
         </message>
         <message>
             <source>已安装「%1」%2，共 %3 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2 (%3 files). Undo it via "Restore from snapshot…" on the "Backup and actions" tab in instance settings, or ask the agent to undo this install.</translation>
         </message>
         <message>
             <source>已安装「%1」%2 及 %3 个前置，共 %4 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Installed "%1" %2 with %3 dependencies (%4 files). Undo it via "Restore from snapshot…" on the "Backup and actions" tab in instance settings, or ask the agent to undo this install.</translation>
         </message>
         <message>
             <source>%1 个同名文件已存在，未重复下载。</source>
-            <translation type="unfinished"></translation>
+            <translation> %1 files with the same name already exist; not downloaded again.</translation>
         </message>
         <message>
             <source>重新启动游戏后生效。</source>
-            <translation type="unfinished"></translation>
+            <translation> Takes effect after the game restarts.</translation>
         </message>
         <message>
             <source>搜索资源</source>
-            <translation type="unfinished"></translation>
+            <translation>Search resources</translation>
         </message>
         <message>
             <source>安装资源</source>
-            <translation type="unfinished"></translation>
+            <translation>Install resource</translation>
         </message>
         <message>
             <source>会话尚未准备好。</source>
-            <translation type="unfinished"></translation>
+            <translation>Chat isn't ready yet.</translation>
         </message>
         <message>
             <source>搜索词不能为空。</source>
-            <translation type="unfinished">Search query can't be empty.</translation>
+            <translation>Search query can't be empty.</translation>
         </message>
         <message>
             <source>共 %1 个结果。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 results.</translation>
         </message>
         <message>
             <source>正在搜索资源…</source>
-            <translation type="unfinished"></translation>
+            <translation>Searching resources…</translation>
         </message>
         <message>
             <source>缺少项目号。</source>
-            <translation type="unfinished">Missing project ID.</translation>
+            <translation>Missing project ID.</translation>
         </message>
         <message>
             <source>类型</source>
-            <translation type="unfinished">Type</translation>
+            <translation>Type</translation>
         </message>
         <message>
             <source>版本</source>
-            <translation type="unfinished">Version</translation>
+            <translation>Version</translation>
         </message>
         <message>
             <source>前置</source>
-            <translation type="unfinished"></translation>
+            <translation>Dependencies</translation>
         </message>
         <message>
             <source>下载大小</source>
-            <translation type="unfinished">Download size</translation>
+            <translation>Download size</translation>
         </message>
         <message>
             <source>来源</source>
-            <translation type="unfinished">Source</translation>
+            <translation>Source</translation>
         </message>
         <message>
             <source>已存在</source>
-            <translation type="unfinished"></translation>
+            <translation>Already present</translation>
         </message>
         <message>
             <source>%1 个同名文件，不重复下载</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 files with the same name; skipped</translation>
         </message>
         <message>
             <source>安装</source>
-            <translation type="unfinished">Install</translation>
+            <translation>Install</translation>
         </message>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
         <message>
             <source>将「%1」%2 安装到「%3」。</source>
-            <translation type="unfinished"></translation>
+            <translation>Install "%1" %2 into "%3".</translation>
         </message>
         <message>
             <source>只新增文件，不覆盖已有文件；安装后可撤销。</source>
-            <translation type="unfinished"></translation>
+            <translation>Adds new files only and never overwrites existing ones; can be undone after install.</translation>
         </message>
         <message>
             <source>正在核对安装内容…</source>
-            <translation type="unfinished"></translation>
+            <translation>Verifying install contents…</translation>
         </message>
         <message>
             <source>正在安装…</source>
-            <translation type="unfinished"></translation>
+            <translation>Installing…</translation>
         </message>
     </context>
     <context>

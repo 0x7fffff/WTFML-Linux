@@ -5121,6 +5121,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>原始数据</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>待执行</source>
             <translation type="unfinished"></translation>
         </message>
