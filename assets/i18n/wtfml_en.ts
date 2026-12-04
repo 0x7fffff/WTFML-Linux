@@ -707,10 +707,6 @@ Select "Sign out" to try again.</translation>
             <translation>Arguments received</translation>
         </message>
         <message>
-            <source>自动读取的以下日志或元数据可能发送给当前模型服务：%1</source>
-            <translation>Auto-read logs or metadata may be sent to the current model service: %1</translation>
-        </message>
-        <message>
             <source>Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。</source>
             <translation>Auto-safe is bound to transaction %1: changes and test launches inside the isolated copy no longer need step-by-step confirmation.</translation>
         </message>
@@ -1503,6 +1499,17 @@ This server runs with your Windows user privileges and can access local files an
         </message>
     </context>
     <context>
+        <name>AgentLauncherHost</name>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished">Resource search isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentLauncherHostImpl</name>
         <message>
             <source>主窗口未接入。</source>
@@ -1672,6 +1679,42 @@ This server runs with your Windows user privileges and can access local files an
             <source>修复事务未接入。</source>
             <translation>Repair transaction not connected.</translation>
         </message>
+        <message>
+            <source>请先在对话中选择实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished">Resource search isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>认不出资源类别「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出来源「%1」。</source>
+            <translation type="unfinished">Unknown source "%1".</translation>
+        </message>
+        <message>
+            <source>资源搜索失败。</source>
+            <translation type="unfinished">Resource search failed.</translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源参数不完整。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这次安装的内容已经失效，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话锁定的实例已经变了，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentLauncherTools</name>
@@ -1814,6 +1857,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>打开启动器页面</source>
             <translation>Open launcher page</translation>
+        </message>
+        <message>
+            <source>本次资源操作已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本会话内不再询问。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
@@ -2328,6 +2379,142 @@ Location: %4
         <message>
             <source>未知审批类型。</source>
             <translation>Unknown approval type.</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源包</source>
+            <translation type="unfinished">Resource packs</translation>
+        </message>
+        <message>
+            <source>光影</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>、</source>
+            <translation type="unfinished">, </translation>
+        </message>
+        <message>
+            <source>…等 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation type="unfinished">The install only writes to local folders</translation>
+        </message>
+        <message>
+            <source>安装已取消。</source>
+            <translation type="unfinished">Installation canceled.</translation>
+        </message>
+        <message>
+            <source>文件下载失败。</source>
+            <translation type="unfinished">File download failed.</translation>
+        </message>
+        <message>
+            <source>未留下任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，但未能记录撤销信息（%3）。如需移除，请手动删除：%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，共 %3 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2 及 %3 个前置，共 %4 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件已存在，未重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新启动游戏后生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话尚未准备好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索词不能为空。</source>
+            <translation type="unfinished">Search query can't be empty.</translation>
+        </message>
+        <message>
+            <source>共 %1 个结果。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在搜索资源…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少项目号。</source>
+            <translation type="unfinished">Missing project ID.</translation>
+        </message>
+        <message>
+            <source>类型</source>
+            <translation type="unfinished">Type</translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation type="unfinished">Version</translation>
+        </message>
+        <message>
+            <source>前置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载大小</source>
+            <translation type="unfinished">Download size</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation type="unfinished">Source</translation>
+        </message>
+        <message>
+            <source>已存在</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件，不重复下载</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装</source>
+            <translation type="unfinished">Install</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished">Cancel</translation>
+        </message>
+        <message>
+            <source>将「%1」%2 安装到「%3」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只新增文件，不覆盖已有文件；安装后可撤销。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在核对安装内容…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在安装…</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -4949,6 +5136,101 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>失败</source>
             <translation>Failed</translation>
+        </message>
+    </context>
+    <context>
+        <name>AgentToolDetailText</name>
+        <message>
+            <source>%1 次下载</source>
+            <translation>%1 downloads</translation>
+        </message>
+        <message>
+            <source>共 %1 个版本</source>
+            <translation>%1 versions</translation>
+        </message>
+        <message>
+            <source>共 %1 个</source>
+            <translation>%1 total</translation>
+        </message>
+        <message>
+            <source>数量</source>
+            <translation>Count</translation>
+        </message>
+        <message>
+            <source>实例</source>
+            <translation>Instance</translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation>Version</translation>
+        </message>
+        <message>
+            <source>路径</source>
+            <translation>Path</translation>
+        </message>
+        <message>
+            <source>状态</source>
+            <translation>Status</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation>Mods</translation>
+        </message>
+        <message>
+            <source>已启用</source>
+            <translation>Enabled</translation>
+        </message>
+        <message>
+            <source>已禁用</source>
+            <translation>Disabled</translation>
+        </message>
+        <message>
+            <source>文件名</source>
+            <translation>Filename</translation>
+        </message>
+        <message>
+            <source>内容</source>
+            <translation>Content</translation>
+        </message>
+        <message>
+            <source>说明</source>
+            <translation>Summary</translation>
+        </message>
+        <message>
+            <source>结果</source>
+            <translation>Results</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation>Source</translation>
+        </message>
+        <message>
+            <source>是</source>
+            <translation>Yes</translation>
+        </message>
+        <message>
+            <source>否</source>
+            <translation>No</translation>
+        </message>
+        <message>
+            <source>%1 项</source>
+            <translation>%1 items</translation>
+        </message>
+        <message>
+            <source>%1：%2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>（只列出了一部分）</source>
+            <translation>(partial list)</translation>
+        </message>
+        <message>
+            <source>任务已排队</source>
+            <translation>Task queued</translation>
+        </message>
+        <message>
+            <source>已开始启动</source>
+            <translation>Launch started</translation>
         </message>
     </context>
     <context>
@@ -24145,14 +24427,6 @@ Not supported by this preset category: %1.</translation>
             <translation>Stop the instance and its file operations first.</translation>
         </message>
         <message>
-            <source>查询 Modrinth 失败：%1</source>
-            <translation>Couldn't query Modrinth: %1</translation>
-        </message>
-        <message>
-            <source>查询 CurseForge 失败：%1</source>
-            <translation>Couldn't query CurseForge: %1</translation>
-        </message>
-        <message>
             <source>正在提取实例内容…</source>
             <translation>Extracting instance content…</translation>
         </message>
@@ -24500,10 +24774,6 @@ Not captured: %1</translation>
         <message>
             <source>图片 (*.png *.jpg *.webp)</source>
             <translation>Images (*.png *.jpg *.webp)</translation>
-        </message>
-        <message>
-            <source>启用部分</source>
-            <translation>Enable section</translation>
         </message>
         <message>
             <source>文件</source>

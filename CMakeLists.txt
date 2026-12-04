@@ -224,6 +224,7 @@ set(HEADER_FILES
     src/agent/AgentRepairCases.hpp
     src/agent/AgentWinPath.hpp
     src/agent/AgentEgressPolicy.hpp
+    src/agent/AgentToolDetailText.hpp
     src/agent/AgentExecutionController.hpp
     src/agent/AgentFabricResolution.hpp
     src/agent/AgentLoaderInstall.hpp
@@ -612,6 +613,7 @@ set(SOURCE_FILES
     src/agent/AgentRepairCases.cpp
     src/agent/AgentWinPath.cpp
     src/agent/AgentEgressPolicy.cpp
+    src/agent/AgentToolDetailText.cpp
     src/agent/AgentExecutionController.cpp
     # 证据、阶段、预算与跨重启状态另成一份，见 AgentExecutionControllerState.cpp 的文件头。
     src/agent/AgentExecutionControllerState.cpp

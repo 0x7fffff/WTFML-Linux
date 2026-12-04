@@ -12,6 +12,7 @@
 
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentAutoSafe.hpp"
+#include "agent/AgentEgressPolicy.hpp"
 #include "agent/AgentCompositeToolEngine.hpp"
 #include "agent/AgentFileToolEngine.hpp"
 #include "agent/AgentLauncherTools.hpp"
@@ -879,5 +880,16 @@ void runAgentApprovalMatrixTests() {
                   callFor(QStringLiteral("repair.finish"),
                           {{QStringLiteral("action"), QStringLiteral("commit")}}),
                   planOutsideContext());
+    }
+
+    // #10：play.instances 只发实例名、游戏版本与加载器（P9 已说明自动放行），不再带外发提示。
+    {
+        AgentEgressPolicy::Request request;
+        request.kind = AgentEgressPolicy::Kind::InstanceListFull;
+        request.toolName = QStringLiteral("play.instances");
+        const AgentEgressPolicy::Result result = AgentEgressPolicy::evaluate(request);
+        check(result.decision == AgentEgressPolicy::Decision::Auto,
+              "外发：play.instances 仍然自动放行");
+        check(!result.needsNotice, "外发：play.instances 不再要求外发提示");
     }
 }

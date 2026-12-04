@@ -96,7 +96,10 @@ struct ToolCard {
     QString id;
     QString title;
     QString summary;
+    /// 给人看的摘要（`AgentToolDetailText::format`）。
     QString detail;
+    /// 原始 JSON：界面那一层要展开看全时用。
+    QString rawDetail;
     ToolCardStatus status = ToolCardStatus::Pending;
 };
 

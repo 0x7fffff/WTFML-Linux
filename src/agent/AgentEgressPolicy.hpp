@@ -4,7 +4,8 @@
  *
  * 标准模式边界（docs/features/AGENT.md §5.6.2）：日志/崩溃报告/锁定实例元数据/目录元数据自动；
  * 配置文件/完整文件名清单/其他文本逐次确认；凭据文件/凭据存储硬阻断；严格模式把
- * 自动整列改成逐次确认。自动读取也必须由 UI 告知“可能发送给当前模型服务”。
+ * 自动整列改成逐次确认。审批卡上的外发行只在内容真离开本机时显示；自动读取不再另弹
+ * 提示（#10：用谁的模型服务是玩家自己配置的）。
  */
 
 #pragma once
@@ -46,7 +47,8 @@ struct Result {
     QString reason;
     QString redactedContent;
     int redactionHits = 0;
-    /// 自动读取第一次使用时要告知用户“可能发送给当前模型服务”。
+    /// 这次自动读取是否属于「本该告知用户」的一类。界面已不再弹那句提示（#10），
+    /// 只留给工具结果里的 `autoReadNotice` 标注，别再加显示。
     bool needsNotice = false;
     bool containsCredentials = false;
 };

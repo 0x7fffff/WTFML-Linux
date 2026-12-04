@@ -107,7 +107,8 @@ Result evaluate(const Request &request) {
     // 「已有的直接启动」，逐次外发确认会打破它。
     if (request.toolName == QLatin1String("play.instances")) {
         result.decision = Decision::Auto;
-        result.needsNotice = true;
+        // 只发实例名、游戏版本与加载器（P9 已说明自动放行），不弹外发提示。
+        result.needsNotice = false;
         result.reason = QCoreApplication::translate("AgentEgressPolicy", "自动读取，可能发送至当前模型服务。");
         return result;
     }

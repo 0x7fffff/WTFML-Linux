@@ -264,6 +264,11 @@ void AgentController::refreshAutoSafeUi() {
 
 void AgentController::refreshExecutionUi() {
     if (m_page == nullptr) return;
+    // 启动游戏模式没有工作流，也就不写「阶段：…」：那一行对玩家没用，只会一直挂着（#10）。
+    if (m_workflow.skill().id == QStringLiteral("play")) {
+        m_page->setWorkflowStatus(QString());
+        return;
+    }
     QString workflow = m_workflow.statusLine();
     if (!workflow.isEmpty() && m_workflow.skill().id == QStringLiteral("crash-rescue")) {
         workflow = QCoreApplication::translate("AgentController", "崩溃急救 · %1").arg(workflow);
