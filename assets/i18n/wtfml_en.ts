@@ -4089,8 +4089,8 @@ Start a new chat for each separate problem.</translation>
             <translation>Versions available: %1%2.</translation>
         </message>
         <message>
-            <source>（已截断）</source>
-            <translation> (truncated)</translation>
+            <source>，列出前 %1 个</source>
+            <translation>; the first %1 are listed</translation>
         </message>
         <message>
             <source>版本清单没有取到。</source>
@@ -11005,8 +11005,8 @@ Restore defaults?</translation>
             <translation>Installation canceled.</translation>
         </message>
         <message>
-            <source>%1 已装好，登录后自动启动</source>
-            <translation>%1 installed. Launches after sign-in</translation>
+            <source>尚未登录账号</source>
+            <translation>Not signed in to an account</translation>
         </message>
     </context>
     <context>

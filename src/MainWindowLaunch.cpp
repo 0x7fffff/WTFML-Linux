@@ -138,12 +138,10 @@ void MainWindow::updateHomeRecent() {
                          loader.isEmpty() ? tr("原版")
                                           : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
             }
-            // 主页封面：用户挑过图标就用挑的那张，没挑就按实例名稳定配色的等距方块（设计稿 cover）。
+            // 主页封面：与管理页共用 instanceCoverMark()（手挑图标 → 整合包封面 → 等距方块）。
             const VersionDisplayParts iconParts =
                 m_versionManager != nullptr ? m_versionManager->displayParts(instance.id) : VersionDisplayParts{};
-            instance.icon = !iconParts.icon.isEmpty()
-                ? QIcon(instanceRowMark(iconParts, m_versionManager, 32))
-                : QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(instance.name), 64));
+            instance.icon = QIcon(instanceCoverMark(iconParts, 64));
             instance.favorite = m_groupStore != nullptr && m_groupStore->isPinned(instanceKey(instance.id));
             installed.append(instance);
         }

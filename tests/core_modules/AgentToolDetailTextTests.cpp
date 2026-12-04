@@ -30,6 +30,49 @@ void runAgentToolDetailTextTests() {
         check(!text.contains(QStringLiteral("fileSize")), "详情：不出现字段名", text);
         check(text.contains(QStringLiteral("共 1 个版本")), "详情：末尾写共几个版本", text);
     }
+    // 结果带 total（截断前的总数）：写总数，不数截断后的数组；版本行仍是前 10 条。
+    {
+        QJsonArray versions;
+        for (int i = 0; i < 20; ++i) {
+            versions.append(QJsonObject{{QStringLiteral("versionNumber"), QStringLiteral("8.%1").arg(i)},
+                                        {QStringLiteral("name"), QStringLiteral("ATM10 8.%1").arg(i)}});
+        }
+        const QJsonObject data{{QStringLiteral("versions"), versions},
+                               {QStringLiteral("total"), 49},
+                               {QStringLiteral("truncated"), true}};
+        const QString text =
+            AgentToolDetailText::format(QStringLiteral("play.modpackVersions"), data);
+        check(text.contains(QStringLiteral("共 49 个版本")),
+              "★ 详情：整合包版本按 total 写总数", text);
+        check(!text.contains(QStringLiteral("共 20")), "详情：不把截断后的条数当总数", text);
+        check(text.count(QChar('\n')) == 10, "详情：仍只列前 10 个版本", text);
+    }
+    // play.gameVersions 也一样：串里只列前 10 个，末尾的总数读 total。
+    {
+        QJsonArray versions;
+        for (int i = 0; i < 10; ++i) {
+            versions.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("1.21.%1").arg(i)}});
+        }
+        const QString text = AgentToolDetailText::format(
+            QStringLiteral("play.gameVersions"),
+            QJsonObject{{QStringLiteral("versions"), versions},
+                        {QStringLiteral("total"), 812},
+                        {QStringLiteral("truncated"), true}});
+        check(text.endsWith(QStringLiteral("共 812 个")), "★ 详情：游戏版本按 total 写总数", text);
+    }
+    // 旧会话里的结果没有 total：退回数组长度（上面两条 play.modpackVersions / play.gameVersions
+    // 的老形状已经断言过），截断标记也不该让总数变成 0。
+    {
+        QJsonArray versions;
+        for (int i = 0; i < 3; ++i) {
+            versions.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("1.20.%1").arg(i)}});
+        }
+        const QString text = AgentToolDetailText::format(
+            QStringLiteral("play.loaderVersions"),
+            QJsonObject{{QStringLiteral("versions"), versions},
+                        {QStringLiteral("truncated"), true}});
+        check(text.endsWith(QStringLiteral("共 3 个")), "★ 详情：没有 total 时数数组", text);
+    }
     // 不认识的工具走兜底：常见键给中文标签，内部字段一个都不列。
     {
         const QJsonObject data{
