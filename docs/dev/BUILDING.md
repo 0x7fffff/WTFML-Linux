@@ -87,7 +87,7 @@ Windows 系统 DLL。
 `Unicode-Pinyin-LICENSE.txt`，发布时和可执行文件一起提供。
 
 版本号**只有一个出处**：`CMakeLists.txt` 的 `project(... VERSION x.y.z)`，编成
-`WTFML_VERSION` 宏交给界面显示。
+`WTFML_VERSION` 宏，设置 › 关于 显示的就是 `QCoreApplication::applicationVersion()` 带回的这一份。
 
 ### 微软正版登录
 

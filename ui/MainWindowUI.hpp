@@ -2831,11 +2831,9 @@ public:
     // 栏是**真的控件**（不是裸布局）：这样才能按 objectName 找回来量几何、
     // 也才能在验证工程里断言左右两栏的份数（每一页各自的那一对）。
     //
-    // NOTE: 「设置」页也用 buildTwoColumnPage() —— 左栏是那五条分类、
-    // 右栏是一个堆叠页。栏内那张 grid **每一栏各有一张**（objectName 见
-    // settingsFormName(key)），它管的是**栏内**那一层；而左右两栏之间那一层是这一对份数。
-    // 栏内那些行是上下结构（每格跨两列，见 cpp 的 addSettingRow()），
-    // 所以这张 grid 的列份数只摆形状、不分隔任何一行。
+    // NOTE: 「设置」页不走 buildTwoColumnPage() —— 页头下面是一排分段页签、再下面一份
+    // 堆叠页（见 setupSettingsPage()）。页面内那张 grid **每一页各有一张**（objectName 见
+    // settingsFormName(key)），它管的是**页内**那一层；页签与堆叠页之间靠下标一一对应。
     // / @param tab "home" / "instance" / "download" / "settings"。
     static QString leftColumnName(const QString &tab) {
         return tab + QStringLiteral("LeftColumn");
@@ -2911,32 +2909,30 @@ public:
         return tab == QStringLiteral("home") ? homeRightColumnStretch() : 1;
     }
 
-    // ---------- 设置页：左栏那几条分类 ----------
-    // 设置页**分了栏**。形状和下载页一模一样：左栏一列分类、右栏一份堆叠页，
-    // **两边的下标一一对应**（搭的时候按同一张表、同一个顺序加页，点第 N 条就
+    // ---------- 设置页：页头那一排分段页签 ----------
+    // 设置页**分了页**。形状是页头一排页签、页头下面一份堆叠页，
+    // **两边的下标一一对应**（搭的时候按同一张表、同一个顺序加页，点第 N 个就
     // setCurrentIndex(N)）—— 验证工程会数一遍两边的条数。
     //
-    // NOTE: 那张表格**每一栏各有一张**（objectName 见 settingsFormName(key)），
-    // 它管的是**栏内**那一层；栏与栏之间那一层是真控件
-    // （settingsCategoryList + settingsCategoryStack），比例走
-    // leftColumnStretch()/rightColumnStretch()。
-    // / 分栏的键。**顺序就是界面上从上到下的顺序**，也是堆叠页的下标顺序。
-    // / 进条目的 `Qt::UserRole`（条目文字是显示内容、会随文案改，不能拿它当身份）。
+    // NOTE: 那张表格**每一页各有一张**（objectName 见 settingsFormName(key)），
+    // 它管的是**页内**那一层；页签与堆叠页之间是真控件
+    // （settingsTabs + settingsCategoryStack），下标和 settingsCategoryKeys() 一一对应。
+    // / 分页的键。**顺序就是界面上从左到右的顺序**，也是堆叠页的下标顺序。
     static QStringList settingsCategoryKeys() {
         return {QStringLiteral("launch"), QStringLiteral("warn"), QStringLiteral("look"),
-                QStringLiteral("download")};
+                QStringLiteral("download"), QStringLiteral("about")};
     }
-    /// 同上的显示文字（左栏上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
+    /// 同上的显示文字（页签上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
     static QStringList settingsCategoryTexts() {
         return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "提示"), QCoreApplication::translate("MainWindowUI", "个性化"),
-                QCoreApplication::translate("MainWindowUI", "下载")};
+                QCoreApplication::translate("MainWindowUI", "下载"), QCoreApplication::translate("MainWindowUI", "关于")};
     }
     /// 页头里那一排分段页签（SettingsParts::SlidingTabs），第 N 个页签 = 堆叠页第 N 页。
     static QString settingsTabsName() { return QStringLiteral("settingsTabs"); }
     static QString settingsSearchEditName() { return QStringLiteral("settingsSearchEdit"); }
     static QString settingsSavedToastName() { return QStringLiteral("settingsSavedToast"); }
     static QString settingsCategoryStackName() { return QStringLiteral("settingsCategoryStack"); }
-    /// 设置页页头那个标题（页头由 cpp 里 `buildTwoColumnPage()` 建）。
+    /// 设置页页头那个标题（页头由 cpp 里 `setupSettingsPage()` 建）。
     /// 这一页**没有说明那一行**，只有标题。
     static QString settingsPageTitle() { return QCoreApplication::translate("MainWindowUI", "设置"); }
     /// 设置页那张表单**最宽**多宽（逻辑像素）。**唯一出处**（`addSettingsPanel()` 用它
@@ -2958,6 +2954,14 @@ public:
     static QString settingsFormName(const QString &key) {
         return QStringLiteral("settingsForm-") + key;
     }
+    /// 「关于」页显示的版本号。文字取自 `QCoreApplication::applicationVersion()`（唯一出处是
+    /// CMakeLists.txt 的 `project(... VERSION ...)`），这里只给控件名。
+    static QString aboutVersionLabelName() { return QStringLiteral("aboutVersionLabel"); }
+    static QString aboutLicenseButtonName() { return QStringLiteral("aboutLicenseButton"); }
+    static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
+    /// 「关于」页里那两条链接。放进访问器是为了让验证工程能核对按钮指向哪儿。
+    static QString aboutLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html"); }
+    static QString aboutSourceUrl() { return QStringLiteral("https://github.com/wtfml/WTFML"); }
     static QString javaManageButtonName() { return QStringLiteral("javaManageButton"); }
     /// 「这一层现在用的是哪个 Java」。和那颗按钮**不是一回事**：按钮是"去哪儿改"，
     /// 这一行是"现在是什么"（「自动：上次用的是 …」/「手动指定：…」）。
@@ -3634,10 +3638,8 @@ public:
     /// 点第 N 个分类就 setCurrentIndex(N)，这条不变量由界面自己保证（搭的时候就按
     /// 同一个表、同一个顺序加页），验证工程会数一遍两边的条数。
     QStackedWidget *getDownloadStack() const { return downloadStack; }
-    /// 设置页左栏那份「分类」与右栏那份堆叠页。形状与上面那两份一一对应，
-    /// 认一个条目的身份同样看 `Qt::UserRole`（= settingsCategoryKeys() 里那个键），
-    /// 下标同样和 settingsCategoryKeys() 一一对应。**两个都可能是 nullptr** ——
-    /// setupSettingsPage() 里才建。
+    /// 设置页页头那一排分段页签与它下面那份堆叠页。下标和 settingsCategoryKeys()
+    /// 一一对应。**两个都可能是 nullptr** —— setupSettingsPage() 里才建。
     SettingsParts::SlidingTabs *getSettingsTabs() const { return settingsTabs; }
     SettingsParts::SavedToast *getSettingsSavedToast() const { return settingsSavedToast; }
     /// 「全局额外参数」那一格失焦（或 Ctrl+Enter）即存的信号源。
@@ -3914,20 +3916,21 @@ private:
     void setupDownloadGamePage();
     void setupDownloadServerPage();
     void setupDownloadResourcePages();
-    /// 设置页的外壳（左栏分类 + 右栏堆叠页），内容仍归 `setupSettingsPage()`。
+    /// 设置页的外壳（页头页签 + 堆叠页），内容仍归 `setupSettingsPage()`。
     QWidget *setupSettingsTab();
-    /// 搭设置页：左栏一列分类（启动/游戏/提示/个性化/下载）、右栏一份堆叠页，两边下标
-    /// 一一对应（见头文件上面「设置页：左栏那几条分类」那段）。每个分栏里才是那张 grid
-    /// （3:7，行是上下结构），见 addSettingsPanel()。
+    /// 搭设置页：页头一排页签（启动/提示/个性化/下载/关于）、下面一份堆叠页，两边下标
+    /// 一一对应（见头文件上面「设置页：页头那一排分段页签」那段）。每一页里才是那张 grid，
+    /// 行是上下结构，见 addSettingsPanel()。
     void setupSettingsPage(QWidget *page);
-    /// 设置页那五个分栏的**内容**（各自往堆叠页里加一页，顺序就是 settingsCategoryKeys()
-    /// 的顺序）。拆成五个函数只为一件事：`row` 那个行号计数是"每个分栏各数各的"，
-    /// 一个函数一个分栏，这件事就不言自明。
-    /// 每个分栏都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
+    /// 设置页那五页的**内容**（各自往堆叠页里加一页，顺序就是 settingsCategoryKeys()
+    /// 的顺序）。拆成五个函数只为一件事：每一页的控件各自记账，
+    /// 一个函数一个页面，这件事就不言自明。
+    /// 每一页都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
     void setupSettingsLaunchPanel(QStackedWidget *stack);
     void setupSettingsWarnPanel(QStackedWidget *stack);
     void setupSettingsLookPanel(QStackedWidget *stack);
     void setupSettingsDownloadPanel(QStackedWidget *stack);
+    void setupSettingsAboutPanel(QStackedWidget *stack);
     /// 搭底部那条通栏状态条（左：实例运行状态，中：进度，右：头像/用户名）。
     void setupBottomBar(QWidget *parent);
     /// 行尾那颗齿轮被点了：把菜单贴在那颗按钮上弹出来（或者**收回去** —— 已经弹着、
@@ -4079,7 +4082,7 @@ private:
     /// 标签，页头那一行字只有这一处。
     QLabel *downloadHeaderSubtitleLabel = nullptr;
     QStackedWidget *downloadStack = nullptr;
-    /// 设置页左栏那份「分类」与右栏那份堆叠页（见头文件上面「设置页：左栏那几条分类」那段）。
+    /// 设置页页头那一排分段页签与它下面那份堆叠页（见头文件上面「设置页：页头那一排分段页签」那段）。
     /// 五页全是真的，每一页是一层滚动区（addSettingsPanel() 搭），堆叠页的下标就是
     /// settingsCategoryKeys() 的下标。
     SettingsParts::SlidingTabs *settingsTabs = nullptr;

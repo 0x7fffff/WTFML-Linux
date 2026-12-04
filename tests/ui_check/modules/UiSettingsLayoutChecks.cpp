@@ -11,7 +11,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               "最后一页就是设置页", settingsPage != nullptr ? settingsPage->objectName()
                                                              : QString());
 
-        // 设置页 = 页头（标题 + 4 个分段页签 + 搜索）+ 四页堆叠，每页一层滚动区、一块最宽 720 居中的表单。
+        // 设置页 = 页头（标题 + 5 个分段页签 + 搜索）+ 五页堆叠，每页一层滚动区、一块最宽 720 居中的表单。
         // 第 N 个页签 = 堆叠页第 N 页；没有左侧索引栏，也没有二级目录。
         auto *settingsTabs =
             settingsPage->findChild<SettingsParts::SlidingTabs *>(MainWindowUI::settingsTabsName());
@@ -24,10 +24,12 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         const QStringList categoryKeys = MainWindowUI::settingsCategoryKeys();
         const QStringList categoryTexts = MainWindowUI::settingsCategoryTexts();
         check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("warn"),
-                                           QStringLiteral("look"), QStringLiteral("download")}) &&
+                                           QStringLiteral("look"), QStringLiteral("download"),
+                                           QStringLiteral("about")}) &&
                   categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("提示"),
-                                                QStringLiteral("个性化"), QStringLiteral("下载")}),
-              "一级分类只有 启动 / 提示 / 个性化 / 下载（游戏并入启动，账户撤出）");
+                                                QStringLiteral("个性化"), QStringLiteral("下载"),
+                                                QStringLiteral("关于")}),
+              "一级分类是 启动 / 提示 / 个性化 / 下载 / 关于（游戏并入启动，账户撤出）");
         if (settingsTabs != nullptr && categoryStack != nullptr) {
             check(settingsTabs->count() == categoryKeys.size() &&
                       categoryStack->count() == categoryKeys.size(),
@@ -61,6 +63,38 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
             check(emptyPages == 0, "没有空页", QStringLiteral("空的 %1 页").arg(emptyPages));
             check(formWidthOk == categoryKeys.size() && MainWindowUI::settingsFormMaxWidth() == 720,
                   "★ 每页表单限宽 720（窗口再宽也不跟着长，居中摆）");
+
+            // 「关于」页：版本号读 QApplication（唯一出处是 CMake 的 project VERSION），
+            // 两条链接指向 GPL 原文与源码仓库。
+            const int aboutIndex = categoryKeys.indexOf(QStringLiteral("about"));
+            auto *aboutScroll = aboutIndex >= 0 ? qobject_cast<QScrollArea *>(categoryStack->widget(aboutIndex))
+                                                : nullptr;
+            auto *aboutForm = aboutScroll != nullptr
+                                  ? aboutScroll->findChild<QWidget *>(MainWindowUI::settingsFormName(QStringLiteral("about")))
+                                  : nullptr;
+            auto *aboutVersion = aboutForm != nullptr
+                                     ? aboutForm->findChild<QLabel *>(MainWindowUI::aboutVersionLabelName())
+                                     : nullptr;
+            check(aboutVersion != nullptr && !aboutVersion->text().isEmpty(),
+                  "「关于」页显示版本号", aboutVersion != nullptr ? aboutVersion->text() : QString());
+            const QString declaredVersion = QCoreApplication::applicationVersion().trimmed();
+            check(aboutVersion != nullptr && (declaredVersion.isEmpty() || aboutVersion->text() == declaredVersion),
+                  "版本号取自 QCoreApplication::applicationVersion()",
+                  QStringLiteral("界面 %1 / 应用 %2")
+                      .arg(aboutVersion != nullptr ? aboutVersion->text() : QString(),
+                           declaredVersion.isEmpty() ? QStringLiteral("<未设置>") : declaredVersion));
+            auto *licenseButton = aboutForm != nullptr
+                                      ? aboutForm->findChild<QPushButton *>(MainWindowUI::aboutLicenseButtonName())
+                                      : nullptr;
+            auto *sourceButton = aboutForm != nullptr
+                                     ? aboutForm->findChild<QPushButton *>(MainWindowUI::aboutSourceButtonName())
+                                     : nullptr;
+            check(licenseButton != nullptr && licenseButton->toolTip() == MainWindowUI::aboutLicenseUrl() &&
+                      sourceButton != nullptr && sourceButton->toolTip() == MainWindowUI::aboutSourceUrl(),
+                  "「关于」页有 GPL 原文与源码仓库链接",
+                  QStringLiteral("%1 / %2")
+                      .arg(licenseButton != nullptr ? licenseButton->toolTip() : QString(),
+                           sourceButton != nullptr ? sourceButton->toolTip() : QString()));
 
             // 点第 N 个页签 = 翻到第 N 页。
             for (int i = categoryKeys.size() - 1; i >= 0; --i) {

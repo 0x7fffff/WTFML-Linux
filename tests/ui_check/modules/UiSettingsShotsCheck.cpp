@@ -1,4 +1,4 @@
-// 设置页验收截图：offscreen 下用 QWidget::grab() 出 深色 / 青瓷 × 最小窗口 / 1280×800 × 4 个页签，
+// 设置页验收截图：offscreen 下用 QWidget::grab() 出 深色 / 青瓷 × 最小窗口 / 1280×800 × 5 个页签，
 // 另出 stack 态（表单收窄到 560，行上下叠放）和「高级」展开态。不弹真窗口。
 // 用法：QT_QPA_PLATFORM=offscreen ui_check_settings_shots  [输出目录，默认 build/settings-shots]
 #include "Support.hpp"

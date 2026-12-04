@@ -320,7 +320,7 @@ build-audit/tools/network_diag/WTFMLNetworkDiag.exe --self-test
 
 ## 设置页验收截图（offscreen，不弹窗）
 
-`ui_check_settings_shots` 在 offscreen 下用 `QWidget::grab()` 出设置页截图：暮色雪山 / 冰川碧湖 × 最小窗口 900×590 / 1280×800 × 4 个页签，另有「个性化」页展开「高级」和表单收窄到 560 的 stack 态；两档尺寸各另拍一张拉开的「配色」下拉弹层（`look-preset-popup-*`），并印出下拉框宽度与最长的预设名宽度，看四字名放不放得下。
+`ui_check_settings_shots` 在 offscreen 下用 `QWidget::grab()` 出设置页截图：暮色雪山 / 冰川碧湖 × 最小窗口 900×590 / 1280×800 × 5 个页签，另有「个性化」页展开「高级」和表单收窄到 560 的 stack 态；两档尺寸各另拍一张拉开的「配色」下拉弹层（`look-preset-popup-*`），并印出下拉框宽度与最长的预设名宽度，看四字名放不放得下。
 
 ```powershell
 cmake --build build/verification-mingw13 --target ui_check_settings_shots
