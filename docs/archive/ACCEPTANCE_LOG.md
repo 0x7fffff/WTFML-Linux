@@ -423,3 +423,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-04｜在「应用到实例」增加「尝试应用模组按键」｜core-presets、preset-install 和 hud-window 3/3 通过，文档、布局、译文与模块检查通过，Windows 试用版启动正常｜覆盖操作默认保留现有模组键位，勾选后可更新和新增模组键位，切换选项会清除旧预览。
 2026-12-04｜修复 MSVC 编译与链接并增加 `msvc-release` 预设｜MSVC 19.51、Qt 6.10.1 x64 完整构建及隔离启动通过，MinGW 工具箱和主题 2/2 通过，文档、布局和模块检查通过｜可执行文件使用 Windows GUI 子系统，内嵌清单保留 `longPathAware`。
 2026-12-04｜MSVC 构建预设自动部署同一 Qt 套件的运行库｜`build/release-msvc` 在纯系统 PATH 与 MinGW Qt 优先的 PATH 下隔离启动均通过，文档与布局检查通过｜原构建目录缺少 Qt DLL 和 Windows 平台插件，增量构建也会补齐。
+2026-12-04｜管理页后台补扫保留显示数据未变的客户端列表｜workspace 42/42 通过，MSVC 增量构建和隔离启动通过，文档、布局、译文与模块检查通过｜延迟返回的清单触发一次后台扫描，列表重置零次；实例改名后后台刷新正常更新条目。
+2026-12-04｜管理页换页收尾按实际底板合成，衔接 Windows 窗口的文字渲染｜ui-refresh 离屏通过，原生 Windows 管理列表像素回归通过，MSVC 构建和隔离启动通过｜150% 与 187.5% 缩放下，交接时 RGB 单通道变化超过 8 的像素从 4687 和 5793 均降到 0；原生整组的主页启动按钮和宽窗比例仍有已有断言失败。

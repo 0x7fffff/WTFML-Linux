@@ -67,6 +67,17 @@ void applyInstanceListRow(QTreeWidgetItem *item, const QString &id, InstanceList
 
 }  // namespace
 
+bool MainWindow::InstancePageRow::operator==(const InstancePageRow &other) const {
+    const auto samePixmap = [](const QPixmap &first, const QPixmap &second) {
+        return first.cacheKey() == second.cacheKey()
+            || (first.devicePixelRatio() == second.devicePixelRatio() && first.toImage() == second.toImage());
+    };
+    return text.title == other.text.title && text.subtitle == other.text.subtitle
+        && loaderLabel == other.loaderLabel && instanceKey == other.instanceKey
+        && samePixmap(mark, other.mark) && samePixmap(cover, other.cover)
+        && samePixmap(metaMark, other.metaMark);
+}
+
 void MainWindow::markFileOperationBusy(const QString &versionId) {
     // 判据（引用计数、空 id、成对释放、没记过不许变负）都在 `FileOperationOccupancy`
     // 那一层：见 tests/core_modules/FileOperationOccupancyTests.cpp 的 FO 段。
@@ -110,7 +121,7 @@ void MainWindow::refreshInstalledVersions() {
     QStringList warnings;
     const QStringList installed = m_versionManager->installedVersions(
         m_reportedUnrecognizedVersions ? nullptr : &warnings);
-    applyInstalledVersions(installed, warnings);
+    applyInstalledVersions(installed, warnings, /*background=*/false);
 }
 
 void MainWindow::refreshInstalledVersionsAsync() {
@@ -121,7 +132,7 @@ void MainWindow::refreshInstalledVersionsAsync() {
 }
 
 void MainWindow::applyInstalledVersions(const QStringList &installed,
-                                        const QStringList &warnings) {
+                                        const QStringList &warnings, bool background) {
     QElapsedTimer refreshTimer;
     refreshTimer.start();
     if (!warnings.isEmpty()) {
@@ -201,29 +212,36 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     const int previousIndex = combo->currentIndex();
     fillVersionCombo(combo, parts);
 
-    // 实例页那张树：**扫盘这一段先把原料留好**（见 m_instancePageParts 那段 —— 搜索框每
-    // 敲一个字都要重灌树，那一条路不许再扫盘），然后重灌一遍。筛选条件此刻是什么样，
-    // 那一趟自己会读（`instanceFilterQuery()`）。
-    m_instancePageParts = managementParts;
-    m_instancePageRowTexts.clear();
-    m_instancePageRowTexts.reserve(managementParts.size());
-    m_instancePageMarks.clear();
-    m_instancePageMarks.reserve(managementParts.size());
-    m_instancePageCovers.clear();
-    m_instancePageCovers.reserve(managementParts.size());
+    QHash<QString, InstancePageRow> managementRows;
+    managementRows.reserve(managementParts.size());
     for (const VersionDisplayParts &part : managementParts) {
         VersionDisplayParts rowParts = part;
         if (rowParts.realVersion.trimmed().isEmpty()) {
             rowParts.realVersion = m_versionManager->instanceGameVersion(part.id);
         }
         rowParts.loaderName = instanceLoaderName(part, m_versionManager, &rowParts.loaderVersion);
-        m_instancePageRowTexts.insert(part.id, formatInstanceListRow(rowParts));
-        m_instancePageMarks.insert(part.id, QIcon(instanceRowMark(
-                                                  part, m_versionManager,
-                                                  MainWindowUI::instanceTreeIconSize())));
-        m_instancePageCovers.insert(part.id, QIcon(instanceCoverMark(part, 48)));
+        InstancePageRow row;
+        row.text = formatInstanceListRow(rowParts);
+        row.loaderLabel = rowParts.loaderName.isEmpty()
+            ? tr("原版") : (rowParts.loaderName + QLatin1Char(' ') + rowParts.loaderVersion).trimmed();
+        row.instanceKey = instanceKey(part.id);
+        const int iconSize = MainWindowUI::instanceTreeIconSize();
+        row.mark = instanceRowMark(part, m_versionManager, iconSize);
+        row.cover = instanceCoverMark(part, 48);
+        row.metaMark = row.mark;
+        if (!part.icon.isEmpty()) {
+            VersionDisplayParts plain = part;
+            plain.icon.clear();
+            row.metaMark = instanceRowMark(plain, m_versionManager, iconSize);
+        }
+        managementRows.insert(part.id, std::move(row));
     }
-    rebuildInstanceTree();
+    // 在线清单返回后会补扫一次本地实例。显示数据相同时保留已经上屏的条目和视口。
+    if (!background || managementParts != m_instancePageParts || managementRows != m_instancePageRows) {
+        m_instancePageParts = std::move(managementParts);
+        m_instancePageRows = std::move(managementRows);
+        rebuildInstanceTree();
+    }
 
     // 占位文案随上下文变。**两个串都必须非空**：空占位文案会让 QComboBox 在往空
     // 模型里插第一批数据时静默选中第 0 项（qcombobox.cpp:1753-1759）—— 当前实例挑谁
@@ -276,10 +294,8 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
                 << "installed versions";
     }
 
-    // 服务端那一页也顺手重扫一遍：它扫的是 `<数据目录>/servers`，和上面那条实例目录同源，
-    // 而"换数据目录"正是这个函数被叫的场合之一（另一处是启动那一刻）。两页各自重灌，
-    // 谁也不去猜对方缓存了什么。
-    refreshServerList();
+    // 启动和切换游戏目录时一并扫描服务端。在线客户端清单回信只补扫客户端。
+    if (!background) refreshServerList();
     // 「预设」那一页的两个实例下拉框跟着这份清单走（页面还没建出来时它自己什么都不做，
     // 建过之后按 id 保留当前选择）。**不能只在切到「预设」那一档时灌**：用户切到别的
     // 顶栏页之后后台装好了一份实例，再切回来时模式行还停在「预设」上，`open()` 不会被
@@ -427,31 +443,23 @@ void MainWindow::rebuildInstanceTree() {
         rest.parts = ungrouped;
         buckets.append(rest);
     }
-    fillInstanceTree(tree, buckets, m_instancePageMarks, pinnedGroupId, pinnedInstanceIds);
-    QHash<QString, VersionDisplayParts> partOf;
-    for (const VersionDisplayParts &part : shown) partOf.insert(part.id, part);
+    QHash<QString, QIcon> marks;
+    marks.reserve(shown.size());
+    for (const VersionDisplayParts &part : shown) marks.insert(part.id, QIcon(m_instancePageRows.value(part.id).mark));
+    fillInstanceTree(tree, buckets, marks, pinnedGroupId, pinnedInstanceIds);
     const auto completedPlayTimes = m_launchHistory->completedPlayTimes();
     const QSet<QString> runningIds = runningVersionIds();
     for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
         // 列表行第二行与行尾（ListRowDelegate）：游戏版本 / 加载器。
-        const auto found = partOf.constFind(instanceIdOf(*it));
-        if (found != partOf.constEnd()) {
-            QString loaderVersion;
-            const QString loader = instanceLoaderName(*found, m_versionManager, &loaderVersion);
-            const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(found->id));
-            applyInstanceListRow(*it, found->id, m_instancePageRowTexts.value(found->id), playTime,
-                                 runningIds.contains(found->id), m_fileOperationOccupancy.contains(found->id));
-            (*it)->setData(0, ListRowDelegate::MetaRole,
-                           loader.isEmpty() ? tr("原版") : (loader + QLatin1Char(' ') + loaderVersion).trimmed());
-            // 加载器列始终用版本或加载器行标，封面是独立的一张图。
-            const QIcon mark = m_instancePageMarks.value(found->id);
-            VersionDisplayParts plain = *found;
-            plain.icon.clear();
-            (*it)->setData(0, ListRowDelegate::CoverRole, m_instancePageCovers.value(found->id));
-            (*it)->setData(0, ListRowDelegate::MetaIconRole,
-                           found->icon.isEmpty() ? mark
-                                                 : QIcon(instanceRowMark(plain, m_versionManager,
-                                                                         MainWindowUI::instanceTreeIconSize())));
+        const QString id = instanceIdOf(*it);
+        const auto row = m_instancePageRows.constFind(id);
+        if (row != m_instancePageRows.constEnd()) {
+            const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
+            applyInstanceListRow(*it, id, row->text, playTime, runningIds.contains(id),
+                                 m_fileOperationOccupancy.contains(id));
+            (*it)->setData(0, ListRowDelegate::MetaRole, row->loaderLabel);
+            (*it)->setData(0, ListRowDelegate::CoverRole, QIcon(row->cover));
+            (*it)->setData(0, ListRowDelegate::MetaIconRole, QIcon(row->metaMark));
         }
     }
     syncTreeToCombo(m_ui->getInstalledVersionCombo(), tree);
@@ -514,7 +522,7 @@ void MainWindow::updateInstanceTreeRunState() {
         const QString id = instanceIdOf(*it);
         if (!id.isEmpty()) {
             const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
-            applyInstanceListRow(*it, id, m_instancePageRowTexts.value(id), playTime,
+            applyInstanceListRow(*it, id, m_instancePageRows.value(id).text, playTime,
                                  runningIds.contains(id), m_fileOperationOccupancy.contains(id));
         }
         ++it;

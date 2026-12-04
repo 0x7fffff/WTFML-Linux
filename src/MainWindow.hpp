@@ -2390,9 +2390,9 @@ private:
     /// 连着发两次由 `VersionManager` 的代数保证"旧的不盖新的"；这之后如果又有人调了同步的
     /// `refreshInstalledVersions()`，晚到的那一份也按 `m_installedRefreshToken` 丢掉。
     void refreshInstalledVersionsAsync();
-    /// 刷新那两条路共用的收尾：灌下拉框、实例树、服务端页、预设页的实例下拉框、
-    /// 主页「最近运行」。@p warnings 里的告警只在第一次非空时写日志。
-    void applyInstalledVersions(const QStringList &installed, const QStringList &warnings);
+    /// 刷新客户端列表及其选择器。同步刷新也扫描服务端，后台刷新保留显示数据未变的实例树。
+    /// @p warnings 里的告警只在第一次非空时写日志。
+    void applyInstalledVersions(const QStringList &installed, const QStringList &warnings, bool background);
     /// 同步 / 异步刷新共用的代数：异步请求发出时记进 `m_pendingInstalledRefreshToken`，
     /// 结果回来一看代数变了就丢（这期间有人同步刷过、或者又发了一次）。
     quint64 m_installedRefreshToken = 0;
@@ -2405,7 +2405,7 @@ private:
     ///
     /// 它和 `refreshInstalledVersions()` 是两条路：后者要**扫盘**（每个实例读一次
     /// `wtfml.meta` 那份版本信息），这一条只用上一次扫出来的那一份
-    /// （`m_instancePageParts` + `m_instancePageMarks`）。用户在搜索框里打字、点一下
+    /// （`m_instancePageParts` + `m_instancePageRows`）。用户在搜索框里打字、点一下
     /// 筛选 chip 走的是这一条 —— 每敲一个字扫一遍盘，实例有几十个时会明显卡手。
     ///
     /// 【搜索与筛选的两条规矩】
@@ -2946,26 +2946,18 @@ private:
     /// 排队中的一批「更新」（#355），定义在 MainWindowInstanceFiles.cpp。
     struct QueuedInstanceUpdate;
     void startInstanceUpdate(Tasks::TaskId task, const QueuedInstanceUpdate &request);
-    /// 实例页那张树的**原料**：上一次 `refreshInstalledVersions()` 扫出来的那份（能启动
-    /// 的实例 + 每一行前面那个图标）。**只有 `rebuildInstanceTree()` 读它**。
-    ///
-    /// 为什么要有这一格：搜索框每敲一个字、每点一下筛选 chip 都要重灌一遍树，而重灌的
-    /// 原料（`installedVersions()` + 每实例一次 `displayParts()`、一次 `instanceRowMark()`）
-    /// 全是**读盘**的 —— 实例有几十个时，每敲一个字扫一遍会明显卡手。所以扫盘那一段
-    /// （`refreshInstalledVersions()`）把结果留在这儿，
-    /// 筛选那一段（`rebuildInstanceTree()`）只重算分组、重新灌树。
-    ///
-    /// NOTE: 「什么时候会变」的答案和"哪些事会叫 `refreshInstalledVersions()`"逐字同一句
-    /// —— 安装完、下载完、改名、换文件夹…都走那条路，所以这份缓存
-    /// 不会比屏幕上那一棵树更旧。
+    /// 扫描结果和列表行的显示数据。搜索、筛选和主页实例选择共用这份缓存。
+    struct InstancePageRow {
+        InstanceListRowText text;
+        QString loaderLabel;
+        QString instanceKey;
+        QPixmap mark;
+        QPixmap cover;
+        QPixmap metaMark;
+        bool operator==(const InstancePageRow &other) const;
+    };
     QList<VersionDisplayParts> m_instancePageParts;
-    /// 同步缓存客户端列表文案，筛选和运行态刷新直接复用已解析的版本信息。
-    QHash<QString, InstanceListRowText> m_instancePageRowTexts;
-    /// 和上面那份**一一对应**的行首图标（`instanceRowMark()` 的成品）。缓存它是因为算一张
-    /// 要读版本 json，而且它是"行前面那张图"，筛选前后**同一行画的还是同一张**。
-    QHash<QString, QIcon> m_instancePageMarks;
-    /// 左侧封面预先解码，搜索筛选只读取已算好的图标。
-    QHash<QString, QIcon> m_instancePageCovers;
+    QHash<QString, InstancePageRow> m_instancePageRows;
     /// 「从资源详情页返回时，那一页停在哪儿」—— 一趟性的来路（见 `NavigationReturn`）。
     ///
     /// 要保留从资源详情页退出时的滚动位置。为什么得由这一层带着走：回来时那一页是

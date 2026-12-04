@@ -150,6 +150,7 @@ struct OneShotCfErrorApi {
 // MainWindow 构造之前写进沙盒 INI（见 main.cpp）。产品侧永远是空串、走官方地址。
 struct FakeNetwork {
     QTcpServer server;
+    int versionManifestDelayMs = 0;
     /// 请求路径（去掉查询串）→ 次数。
     QHash<QString, int> hits;
     QHash<QString, int> versionJavaMajors;
@@ -244,10 +245,12 @@ struct FakeNetwork {
                     R"({"id":"1.2.4","type":"release","url":"%1/versions/1.2.4.json",)"
                     R"("time":"2012-03-22T10:00:00+00:00","releaseTime":"2012-03-22T10:00:00+00:00"}])")
                     .arg(base());
-            send(200, QStringLiteral(R"({"latest":{"release":"1.21.4","snapshot":"26.3"},)"
-                                     R"("versions":%1})")
-                          .arg(versions)
-                          .toUtf8());
+            const auto body = QStringLiteral(R"({"latest":{"release":"1.21.4","snapshot":"26.3"},)"
+                                             R"("versions":%1})").arg(versions).toUtf8();
+            if (versionManifestDelayMs > 0)
+                QTimer::singleShot(versionManifestDelayMs, socket, [send, body] { send(200, body, "application/json"); });
+            else
+                send(200, body);
             return;
         }
         if (path.startsWith(QLatin1String("/versions/")) &&
