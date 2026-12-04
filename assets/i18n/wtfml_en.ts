@@ -298,10 +298,6 @@ Select "Sign out" to try again.</translation>
             <translation>This file version isn't in the compatible versions list.</translation>
         </message>
         <message>
-            <source>资源更新检查</source>
-            <translation>Check for resource updates</translation>
-        </message>
-        <message>
             <source>更新检查结果可能不完整</source>
             <translation>Update check may be incomplete</translation>
         </message>
@@ -2874,10 +2870,6 @@ Location: %4
             <translation>Reasoning</translation>
         </message>
         <message>
-            <source>点一下折叠或展开思考过程</source>
-            <translation>Click to collapse or expand the thinking</translation>
-        </message>
-        <message>
             <source>重试</source>
             <translation>Retry</translation>
         </message>
@@ -2886,12 +2878,16 @@ Location: %4
             <translation>Thinking (collapsed · %1 chars)</translation>
         </message>
         <message>
-            <source>点一下折叠思考过程</source>
-            <translation>Click to collapse the thinking</translation>
+            <source>折叠或展开思考过程</source>
+            <translation>Collapse or expand reasoning</translation>
         </message>
         <message>
-            <source>点一下展开思考过程</source>
-            <translation>Click to expand the thinking</translation>
+            <source>折叠思考过程</source>
+            <translation>Collapse reasoning</translation>
+        </message>
+        <message>
+            <source>展开思考过程</source>
+            <translation>Expand reasoning</translation>
         </message>
         <message>
             <source>说明</source>
@@ -14146,20 +14142,8 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Check for updates</translation>
         </message>
         <message>
-            <source>检查资源更新，不修改文件。</source>
-            <translation>Check for resource updates without modifying files.</translation>
-        </message>
-        <message>
-            <source>按当前游戏版本和加载器检查资源更新；无法识别的标为「无法确认」。</source>
-            <translation>Checks updates for the current game version and loader; unrecognized items are marked "Can't verify".</translation>
-        </message>
-        <message>
             <source>更新中心</source>
             <translation>Update center</translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新资源或撤销上次更新。</source>
-            <translation>View check results, update resources, or undo the last update.</translation>
         </message>
         <message>
             <source>支持更新、忽略版本、固定版本和撤销上次更新。</source>
@@ -14228,6 +14212,18 @@ Use a different instance name to keep the existing progress. To resume that impo
         <message>
             <source>校验并补齐客户端、库和资源；下载或安装期间不可执行。</source>
             <translation>Verify and download missing client, library, and asset files; unavailable during downloads or installs.</translation>
+        </message>
+        <message>
+            <source>检查模组更新，不修改文件。</source>
+            <translation>Check for mod updates without modifying files.</translation>
+        </message>
+        <message>
+            <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
+            <translation>Checks mod updates for the current game version and loader; unrecognized items are marked "Can't verify".</translation>
+        </message>
+        <message>
+            <source>查看检查结果、更新模组或撤销上次更新。</source>
+            <translation>View check results, update mods, or undo the last update.</translation>
         </message>
         <message>
             <source>检查并修复</source>
@@ -15296,8 +15292,8 @@ Full snapshot: %1</translation>
             <translation>• %1 - %2: %3</translation>
         </message>
         <message>
-            <source>%1 个资源未能检查。</source>
-            <translation>Couldn't check %1 resources.</translation>
+            <source>%1 个模组未能检查。</source>
+            <translation>Couldn't check %1 mods.</translation>
         </message>
     </context>
     <context>
@@ -17713,16 +17709,16 @@ Verify and repair missing or corrupted files?</translation>
             <translation>This version requires Java %1; using %2 for installation.</translation>
         </message>
         <message>
-            <source>正在检查「%1」的资源更新（%2 个文件）…</source>
-            <translation>Checking updates for "%1" (%2 files)…</translation>
+            <source>正在检查「%1」的模组更新（%2 个文件）…</source>
+            <translation>Checking mod updates for "%1" (%2 files)…</translation>
         </message>
         <message>
-            <source>无法读取 %1 个文件，相关资源未完成检查。</source>
-            <translation>Couldn't read %1 files; those resources weren't checked.</translation>
+            <source>无法读取 %1 个文件，相关模组未完成检查。</source>
+            <translation>Couldn't read %1 files; those mods weren't checked.</translation>
         </message>
         <message>
-            <source>资源更新检查 / %1</source>
-            <translation>Check for resource updates / %1</translation>
+            <source>模组更新检查 / %1</source>
+            <translation>Mod update check / %1</translation>
         </message>
         <message>
             <source>更新检查结果可能不完整</source>
@@ -19073,6 +19069,18 @@ This game directory and other instances won't be affected.</translation>
             <translation>No updates found for these files. Run "Check for updates" in Overview, then open "Update center".</translation>
         </message>
         <message>
+            <source>更新「%1」的 %2 个模组</source>
+            <translation>Update %2 mods in "%1"</translation>
+        </message>
+        <message>
+            <source>「%1」的模组更新已加入队列，轮到后开始更新。</source>
+            <translation>Mod update for "%1" was added to the queue; it starts when its turn comes.</translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的模组，可在任务中心查看进度。</source>
+            <translation>Started updating mods for "%1". Check progress in Task center.</translation>
+        </message>
+        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation>Didn't update "%1": couldn't create rollback point (%2).</translation>
         </message>
@@ -19091,18 +19099,6 @@ This game directory and other instances won't be affected.</translation>
         <message>
             <source>「%1」中的 %2 个更新</source>
             <translation>%2 updates in "%1"</translation>
-        </message>
-        <message>
-            <source>更新「%1」的 %2 个资源</source>
-            <translation>Update %2 resources in "%1"</translation>
-        </message>
-        <message>
-            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
-            <translation>Resource update for "%1" was added to the queue; it starts when its turn comes.</translation>
-        </message>
-        <message>
-            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
-            <translation>Started updating resources for "%1". Check progress in Task center.</translation>
         </message>
         <message>
             <source>游戏目录已切换，未开始更新。</source>
@@ -22565,8 +22561,8 @@ Download them together?</translation>
             <translation>This version requires %1 dependencies (names unavailable).</translation>
         </message>
         <message>
-            <source>已检查 %1 个资源，%2 个有新版本。</source>
-            <translation>Checked %1 resources; %2 have updates.</translation>
+            <source>已检查 %1 个模组，%2 个有新版本。</source>
+            <translation>Checked %1 mods; %2 have updates.</translation>
         </message>
         <message>
             <source>%1：%2</source>

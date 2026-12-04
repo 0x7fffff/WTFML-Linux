@@ -175,7 +175,7 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
     }
     DownloadQueueController::Job job;
     job.kind = Tasks::TaskKind::Download;
-    job.title = tr("更新「%1」的 %2 个资源").arg(instanceDisplayName(instanceId)).arg(files.size());
+    job.title = tr("更新「%1」的 %2 个模组").arg(instanceDisplayName(instanceId)).arg(files.size());
     job.target = instanceId;
     job.steps = steps;
     // 同一批更新只排一次（排队期间「更新」按钮仍点得到）。
@@ -197,8 +197,8 @@ void MainWindow::updateInstanceFiles(const QString &instanceId, const QString &p
         InlineMessage::information(m_ui->overlay(), tr("无法加入任务队列"), queueProblem);
         return;
     }
-    showStartNotice((waiting ? tr("「%1」的资源更新已加入队列，轮到后开始更新。")
-                             : tr("已开始更新「%1」的资源，可在任务中心查看进度。"))
+    showStartNotice((waiting ? tr("「%1」的模组更新已加入队列，轮到后开始更新。")
+                             : tr("已开始更新「%1」的模组，可在任务中心查看进度。"))
                         .arg(instanceDisplayName(instanceId)));
 }
 

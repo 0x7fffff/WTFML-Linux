@@ -286,10 +286,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>资源更新检查</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>更新检查结果可能不完整</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2843,10 +2839,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下折叠或展开思考过程</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>重试</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2855,11 +2847,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下折叠思考过程</source>
+            <source>折叠或展开思考过程</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下展开思考过程</source>
+            <source>折叠思考过程</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>展开思考过程</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13875,19 +13871,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>检查资源更新，不修改文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>按当前游戏版本和加载器检查资源更新；无法识别的标为「无法确认」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>更新中心</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新资源或撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13956,6 +13940,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>校验并补齐客户端、库和资源；下载或安装期间不可执行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查模组更新，不修改文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看检查结果、更新模组或撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -15003,7 +14999,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 个资源未能检查。</source>
+            <source>%1 个模组未能检查。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17360,15 +17356,15 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>正在检查「%1」的资源更新（%2 个文件）…</source>
+            <source>正在检查「%1」的模组更新（%2 个文件）…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法读取 %1 个文件，相关资源未完成检查。</source>
+            <source>无法读取 %1 个文件，相关模组未完成检查。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>资源更新检查 / %1</source>
+            <source>模组更新检查 / %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18664,6 +18660,18 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>更新「%1」的 %2 个模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的模组更新已加入队列，轮到后开始更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的模组，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18681,18 +18689,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>「%1」中的 %2 个更新</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>更新「%1」的 %2 个资源</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -22093,7 +22089,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已检查 %1 个资源，%2 个有新版本。</source>
+            <source>已检查 %1 个模组，%2 个有新版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

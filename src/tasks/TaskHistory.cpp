@@ -49,6 +49,8 @@ const char *kindKey(TaskKind kind) {
         return "crash";
     case TaskKind::Backup:
         return "backup";
+    case TaskKind::UpdateCheck:
+        return "update-check";
     case TaskKind::Other:
         break;
     }
@@ -85,6 +87,9 @@ TaskKind kindFromKey(const QString &key) {
     }
     if (key == QLatin1String("backup")) {
         return TaskKind::Backup;
+    }
+    if (key == QLatin1String("update-check")) {
+        return TaskKind::UpdateCheck;
     }
     return TaskKind::Other;
 }

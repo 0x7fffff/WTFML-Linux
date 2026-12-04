@@ -63,7 +63,7 @@ AgentMessageView::AgentMessageView(const AgentView::Message &message, QWidget *p
     // 点思考正文就折叠 / 展开（和 pi 那个手感一样）：光标变手形，悬停提示写清点一下会怎样。
     // 拖选文字不算点击 —— 按下与松开隔得太远就不动那一位（见 eventFilter）。
     m_reasoning->setCursor(Qt::PointingHandCursor);
-    m_reasoning->setToolTip(tr("点一下折叠或展开思考过程"));
+    m_reasoning->setToolTip(tr("折叠或展开思考过程"));
     m_reasoning->installEventFilter(this);
     layout->addWidget(m_reasoning);
     connect(m_reasoningToggle, &QToolButton::toggled, this, [this](bool checked) {
@@ -111,7 +111,7 @@ void AgentMessageView::refreshReasoningToggle() {
     m_reasoningToggle->setText(expanded || chars == 0
                                    ? tr("思考过程")
                                    : tr("思考过程（已折叠 · %1 字）").arg(chars));
-    m_reasoningToggle->setToolTip(expanded ? tr("点一下折叠思考过程") : tr("点一下展开思考过程"));
+    m_reasoningToggle->setToolTip(expanded ? tr("折叠思考过程") : tr("展开思考过程"));
 }
 
 bool AgentMessageView::eventFilter(QObject *watched, QEvent *event) {
