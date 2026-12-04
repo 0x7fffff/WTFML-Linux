@@ -440,6 +440,10 @@ Select "Sign out" to try again.</translation>
             <translation>External transfer: %1</translation>
         </message>
         <message>
+            <source>%1 整合包，模组与游戏文件另计</source>
+            <translation>%1 modpack; mods and game files not included</translation>
+        </message>
+        <message>
             <source>实例名称</source>
             <translation>Instance name</translation>
         </message>
@@ -460,8 +464,20 @@ Select "Sign out" to try again.</translation>
             <translation>Source</translation>
         </message>
         <message>
-            <source>下载大小</source>
-            <translation>Download size</translation>
+            <source>版本</source>
+            <translation>Version</translation>
+        </message>
+        <message>
+            <source>下载</source>
+            <translation>Download</translation>
+        </message>
+        <message>
+            <source>Java</source>
+            <translation>Java</translation>
+        </message>
+        <message>
+            <source>账号</source>
+            <translation>Account</translation>
         </message>
         <message>
             <source>收起</source>
@@ -10635,6 +10651,10 @@ Restore defaults?</translation>
     <context>
         <name>HudConversation</name>
         <message>
+            <source>登录</source>
+            <translation>Sign in</translation>
+        </message>
+        <message>
             <source>排队中</source>
             <translation>Queued</translation>
         </message>
@@ -10649,6 +10669,10 @@ Restore defaults?</translation>
         <message>
             <source>已取消安装。</source>
             <translation>Installation canceled.</translation>
+        </message>
+        <message>
+            <source>%1 已装好，登录后自动启动</source>
+            <translation>%1 installed. Launches after sign-in</translation>
         </message>
     </context>
     <context>

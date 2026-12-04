@@ -593,6 +593,7 @@ HudWindow::HudWindow(QWidget *parent) : QWidget(parent, Qt::Window) {
     connect(m_conv, &HudConversation::approvalAnswered, this, &HudWindow::approvalAnswered);
     connect(m_conv, &HudConversation::approvalSessionAllowed, this, &HudWindow::approvalSessionAllowed);
     connect(m_conv, &HudConversation::expandRequested, this, &HudWindow::expandRequested);
+    connect(m_conv, &HudConversation::loginRequested, this, &HudWindow::loginRequested);
     panelLayout->addWidget(m_conv);
     m_failRow = new NoticeRow(m_panel);
     m_failRow->hide();
@@ -920,6 +921,10 @@ void HudWindow::setLaunchResult(bool started, const QString &reason) { m_conv->s
 void HudWindow::showAgentFailure(const QString &reason) { m_conv->setFailed(reason); }
 
 void HudWindow::setInstallCancelled() { m_conv->setInstallCancelled(); }
+
+void HudWindow::setLaunchNeedsLogin(const QString &name) { m_conv->setLaunchNeedsLogin(name); }
+
+void HudWindow::clearLaunchNeedsLogin() { m_conv->clearLaunchNeedsLogin(); }
 
 void HudWindow::showNotice(const QString &text) { m_conv->showNotice(text); }
 

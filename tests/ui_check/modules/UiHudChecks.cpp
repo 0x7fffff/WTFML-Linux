@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QScreen>
 #include <QEventLoop>
+#include <QFormLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -724,6 +725,54 @@ int UiHudChecks(QApplication &app) {
         check(!label(card, "agentApprovalPlay_downloadSize").isEmpty() &&
                   label(card, "agentApprovalPlay_downloadSize") != QStringLiteral("<无>"),
               "play 卡：下载大小格式化", label(card, "agentApprovalPlay_downloadSize"));
+        // 引擎给的完整 play 对象（ATM10）：9 行都带标签；没有 java / account / modpackVersion 的键对应行不出。
+        {
+            const QJsonObject atm{
+                {QStringLiteral("instanceName"), QStringLiteral("ATM10")},
+                {QStringLiteral("minecraftVersion"), QStringLiteral("1.21.1")},
+                {QStringLiteral("loader"), QJsonObject{{QStringLiteral("type"), QStringLiteral("NeoForge")}}},
+                {QStringLiteral("modpack"), QStringLiteral("All the Mods 10 - ATM10")},
+                {QStringLiteral("modpackVersion"), QStringLiteral("8.6")},
+                {QStringLiteral("source"), QStringLiteral("CurseForge")},
+                {QStringLiteral("downloadSize"), 205884168.0},
+                {QStringLiteral("java"), QStringLiteral("将自动下载 Java 21")},
+                {QStringLiteral("account"), QStringLiteral("未登录，装好后需登录才能启动")}};
+            const auto captions = [&]() {
+                QStringList names;
+                auto *form = qobject_cast<QFormLayout *>(card->findChild<QWidget *>(QStringLiteral("agentApprovalPlayRows"))->layout());
+                for (int i = 0; i < form->rowCount(); ++i)
+                    if (auto *item = form->itemAt(i, QFormLayout::LabelRole); item != nullptr && item->widget() != nullptr)
+                        names << static_cast<QLabel *>(item->widget())->text();
+                return names;
+            };
+            hud.showApproval(playRequest(QStringLiteral("ap1"), atm));
+            pump();
+            const QStringList want{AgentApprovalCard::tr("实例名称"), AgentApprovalCard::tr("游戏版本"), AgentApprovalCard::tr("加载器"),
+                                   AgentApprovalCard::tr("整合包"),   AgentApprovalCard::tr("版本"),     AgentApprovalCard::tr("来源"),
+                                   AgentApprovalCard::tr("下载"),     AgentApprovalCard::tr("Java"),     AgentApprovalCard::tr("账号")};
+            check(captions() == want, "play 卡：9 个标签按序都出现", captions().join(QStringLiteral("|")));
+            check(label(card, "agentApprovalPlay_loader") == QStringLiteral("NeoForge") &&
+                      label(card, "agentApprovalPlay_modpackVersion") == QStringLiteral("8.6") &&
+                      label(card, "agentApprovalPlay_downloadSize") ==
+                          AgentApprovalCard::tr("%1 整合包，模组与游戏文件另计").arg(QStringLiteral("196.3 MB")) &&
+                      label(card, "agentApprovalPlay_java") == QStringLiteral("将自动下载 Java 21"),
+                  "play 卡：加载器版本为空只写名；有「版本」行；下载写整合包大小；Java 行",
+                  label(card, "agentApprovalPlay_downloadSize"));
+            auto *account = card->findChild<QLabel *>(QStringLiteral("agentApprovalPlay_account"));
+            auto *java = card->findChild<QLabel *>(QStringLiteral("agentApprovalPlay_java"));
+            const Theme::Tokens tk = Theme::tokens();
+            const QString warn = Theme::textTone(tk.warnInk, tk.warn).name(QColor::HexArgb);
+            check(account != nullptr && account->text() == QStringLiteral("未登录，装好后需登录才能启动") &&
+                      account->styleSheet().contains(warn) && java != nullptr && java->styleSheet().isEmpty(),
+                  "play 卡：账号行用警示色，其余行不染", account != nullptr ? account->styleSheet() : QString());
+            QJsonObject bare = atm;
+            for (const char *key : {"java", "account", "modpackVersion"}) bare.remove(QLatin1String(key));
+            hud.showApproval(playRequest(QStringLiteral("ap1"), bare));
+            pump();
+            check(captions().size() == 6 && !captions().contains(AgentApprovalCard::tr("Java")) &&
+                      !captions().contains(AgentApprovalCard::tr("账号")) && !captions().contains(AgentApprovalCard::tr("版本")),
+                  "play 卡：没有 java / account / modpackVersion 的键，对应行不出现", captions().join(QStringLiteral("|")));
+        }
         QJsonObject sparse = playInfo;
         sparse.remove(QStringLiteral("modpack"));
         hud.showApproval(playRequest(QStringLiteral("ap1"), sparse));
@@ -788,6 +837,30 @@ int UiHudChecks(QApplication &app) {
         hud.setLaunchResult(true);
         pump();
         check(hud.agentState() == State::Done && !conv->progressBlock()->isVisible(), "启动成功：Done，进度条收起");
+
+        // 装好了但没登录：一行「{name} 已装好，登录后自动启动」+「登录」；点按钮发 loginRequested；清除后那一行消失。
+        {
+            int logins = 0;
+            QObject::connect(&hud, &HudWindow::loginRequested, [&]() { ++logins; });
+            hud.setInstallProgress(QStringLiteral("ATM10"), QString(), 99);
+            hud.setLaunchNeedsLogin(QStringLiteral("ATM10"));
+            pump();
+            auto *loginButton = conv->findChild<QPushButton *>(QStringLiteral("hudLoginButton"));
+            check(conv->loginText()->isVisible() &&
+                      conv->loginText()->text() == HudConversation::tr("%1 已装好，登录后自动启动").arg(QStringLiteral("ATM10")) &&
+                      loginButton != nullptr && loginButton->isVisible() && loginButton->text() == HudConversation::tr("登录") &&
+                      !conv->progressBlock()->isVisible(),
+                  "装好未登录：出现「已装好，登录后自动启动」和「登录」按钮，进度条收起", conv->loginText()->text());
+            if (loginButton != nullptr) loginButton->click();
+            check(logins == 1, "「登录」按钮发 loginRequested");
+            submit(QStringLiteral("随便问一句"));
+            hud.setAgentStreaming(false);
+            pump();
+            check(conv->loginRow()->isVisible(), "用户再说话，登录行仍在（要等登录成功才清）");
+            hud.clearLaunchNeedsLogin();
+            pump();
+            check(!conv->loginRow()->isVisible(), "clearLaunchNeedsLogin：登录行消失");
+        }
 
         // Failed：一行原因 +「打开完整界面」
         submit(QStringLiteral("再装一个"));

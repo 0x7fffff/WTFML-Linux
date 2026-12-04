@@ -149,12 +149,18 @@ public slots:
     void showAgentFailure(const QString &reason);
     /// 任务中心里取消了安装：Cancelled，「已取消安装。」。
     void setInstallCancelled();
+    /// 装好了但没登录、不会自动启动：HUD 里一行「{name} 已装好，登录后自动启动」+「登录」按钮（发 loginRequested）。
+    /// 登录成功后调 clearLaunchNeedsLogin() 清掉这一行，再启动游戏。
+    void setLaunchNeedsLogin(const QString &name);
+    void clearLaunchNeedsLogin();
     /// 控制器的一行提示（如停止后「已停止生成，已保留收到的部分。」）：淡字一行，不是失败。HUD 不自己写文案。
     void showNotice(const QString &text);
 
 signals:
     /// 品牌标单击、失败行「展开」：回到完整界面。
     void expandRequested();
+    /// 「登录后自动启动」那一行的「登录」：MainWindow 据此打开账号登录。
+    void loginRequested();
     /// Alt+F4：窗口没关，B3 接到 `MainWindow::close()`。
     void closeRequested();
     /// 输入条右端的最小化按钮。窗口自己不动：收进托盘由 B3 做。

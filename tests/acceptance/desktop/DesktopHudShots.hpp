@@ -199,17 +199,33 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
         chat->setAgentStreaming(true);
         say(id, true, text);
     };
-    const QString packName = QStringLiteral("机械动力：飞升之上");
+    const QString packName = QStringLiteral("ATM10");
+    // 新引擎给的 play 对象（ATM10 实测数据）：9 行都有，账号行未登录时是警示色。
     const QJsonObject playCard{
         {QStringLiteral("approvalId"), QStringLiteral("demo")},
         {QStringLiteral("play"),
          QJsonObject{{QStringLiteral("instanceName"), packName},
-                     {QStringLiteral("minecraftVersion"), QStringLiteral("1.18.2")},
-                     {QStringLiteral("loader"), QJsonObject{{QStringLiteral("type"), QStringLiteral("Forge")},
-                                                            {QStringLiteral("version"), QStringLiteral("40.2.4")}}},
-                     {QStringLiteral("modpack"), QStringLiteral("Create: Above and Beyond 1.3")},
+                     {QStringLiteral("minecraftVersion"), QStringLiteral("1.21.1")},
+                     {QStringLiteral("loader"), QJsonObject{{QStringLiteral("type"), QStringLiteral("NeoForge")}}},
+                     {QStringLiteral("modpack"), QStringLiteral("All the Mods 10 - ATM10")},
+                     {QStringLiteral("modpackVersion"), QStringLiteral("8.6")},
                      {QStringLiteral("source"), QStringLiteral("CurseForge")},
-                     {QStringLiteral("downloadSize"), 412000000.0}}}};
+                     {QStringLiteral("downloadSize"), 205884168.0},
+                     {QStringLiteral("java"), QStringLiteral("将自动下载 Java 21")},
+                     {QStringLiteral("account"), QStringLiteral("未登录，装好后需登录才能启动")}}}};
+    // 旧引擎（单 A 之前）今天的真实输出：不带 play，只有拼成一团的 preview 和一个对象形的 rows，卡片落到无标签的灰框。
+    const QJsonObject oldEngineCard{
+        {QStringLiteral("approvalId"), QStringLiteral("demo-old")},
+        {QStringLiteral("displayName"), QStringLiteral("安装并启动")},
+        {QStringLiteral("target"), QStringLiteral("ATM10")},
+        {QStringLiteral("summary"), QStringLiteral("安装「ATM10」并启动。")},
+        {QStringLiteral("preview"), QStringLiteral("1.21.1\nneoforge\nAll the Mods 10 - ATM10 All the Mods 10-8.6\nCurseForge\n196.3 MB")},
+        {QStringLiteral("backupHint"), QStringLiteral("安装由下载队列执行，完成后自动启动。")},
+        {QStringLiteral("approveText"), QStringLiteral("安装并启动")},
+        {QStringLiteral("denyText"), QStringLiteral("取消")},
+        {QStringLiteral("rows"), QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")}}},
+        {QStringLiteral("egress"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                                               {QStringLiteral("reason"), QStringLiteral("安装只写本机目录")}}}};
     struct Stage { int delay; std::function<void()> work; };
     auto *stages = new QList<Stage>{
         {100, [=]() { theme(QStringLiteral("dark")); reset(true); hud->show(); hud->raise(); hud->activateWindow(); }},
@@ -260,10 +276,16 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       chat->setAgentStreaming(false); }},
         {700, [=]() { shotOf(chat, QStringLiteral("a3-confirm")); deskColor(QColor(240, 242, 245)); }},
         {400, [=]() { shotOf(chat, QStringLiteral("a3-confirm-on-light")); deskColor(QColor(24, 28, 36));
+                      chat->showApproval(oldEngineCard); }},
+        {600, [=]() { shotOf(chat, QStringLiteral("a3-confirm-old-engine"));
+                      chat->showApproval(playCard);
                       chat->conversation()->answerApproval(true); }},
         {600, [=]() { shotOf(chat, QStringLiteral("a3-install-waiting"));
                       chat->setInstallProgress(packName, QStringLiteral("下载模组 (87/212)"), 42); }},
         {500, [=]() { shotOf(chat, QStringLiteral("a3-install-progress"));
+                      chat->setLaunchNeedsLogin(packName); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-needs-login"));
+                      chat->clearLaunchNeedsLogin();
                       chat->showAgentFailure(QStringLiteral("下载失败：连接 edge.forgecdn.net 超时。")); }},
         {500, [=]() { shotOf(chat, QStringLiteral("a3-failed"));
                       ask(QStringLiteral("u3"), QStringLiteral("那换 All the Mods 10"));

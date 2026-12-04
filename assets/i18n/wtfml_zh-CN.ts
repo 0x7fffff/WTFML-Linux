@@ -428,6 +428,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>%1 整合包，模组与游戏文件另计</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>实例名称</source>
             <translation type="unfinished"></translation>
         </message>
@@ -448,7 +452,19 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>下载大小</source>
+            <source>版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>Java</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>账号</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10491,6 +10507,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
     <context>
         <name>HudConversation</name>
         <message>
+            <source>登录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>排队中</source>
             <translation type="unfinished"></translation>
         </message>
@@ -10504,6 +10524,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>已取消安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 已装好，登录后自动启动</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

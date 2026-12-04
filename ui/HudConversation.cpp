@@ -184,6 +184,25 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     endLayout->addWidget(m_endExpand, 0, Qt::AlignVCenter);
     m_endRow->hide();
     m_flowLayout->addWidget(m_endRow);
+    // 装好但没登录：一句话 +「登录」，和收尾行同一套版式；不垫底色。
+    m_loginRow = new QWidget(m_flow);
+    m_loginRow->setObjectName(QStringLiteral("hudLoginRow"));
+    auto *loginLayout = new QHBoxLayout(m_loginRow);
+    loginLayout->setContentsMargins(12, 4, 4, 4);
+    loginLayout->setSpacing(8);
+    m_loginText = new QLabel(m_loginRow);
+    m_loginText->setObjectName(QStringLiteral("hudLoginText"));
+    m_loginText->setWordWrap(true);
+    m_loginText->setFont(pixelFont(m_loginText->font(), Theme::textSize(Theme::TextRole::Caption)));
+    loginLayout->addWidget(m_loginText, 1);
+    m_loginButton = new QPushButton(tr("登录"), m_loginRow);
+    m_loginButton->setObjectName(QStringLiteral("hudLoginButton"));
+    m_loginButton->setCursor(Qt::PointingHandCursor);
+    Theme::markButton(m_loginButton, Theme::ButtonKind::Ghost);
+    connect(m_loginButton, &QPushButton::clicked, this, &HudConversation::loginRequested);
+    loginLayout->addWidget(m_loginButton, 0, Qt::AlignVCenter);
+    m_loginRow->hide();
+    m_flowLayout->addWidget(m_loginRow);
     m_scroll->setWidget(m_flow);
     m_scroll->hide();
     layout->addWidget(m_scroll);
@@ -197,7 +216,7 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
         m_stickToBottom = bar->maximum() <= 0 || value >= bar->maximum() - 8;
     });
 
-    for (QLabel *label : {m_progressPercent, m_progressStep, m_toolLine, m_endText}) markSecondary(label, true);
+    for (QLabel *label : {m_progressPercent, m_progressStep, m_toolLine, m_endText, m_loginText}) markSecondary(label, true);
     Theme::follow(this, [this]() { restyle(); });
     restyle();
 }
@@ -213,6 +232,7 @@ void HudConversation::restyle() {
     tone(m_progressPercent, t.secondary);
     tone(m_progressStep, t.secondary);
     tone(m_toolLine, t.secondary);
+    tone(m_loginText, t.secondary);
     tone(m_endText, static_cast<EndRow *>(m_endRow)->failure ? Theme::textTone(t.dangerInk, t.danger) : t.secondary);
     for (QLabel *bubble : std::as_const(m_bubbles)) tone(bubble, t.text);
     update();
@@ -220,7 +240,7 @@ void HudConversation::restyle() {
 
 bool HudConversation::hasContent() const {
     return !m_messages->isHidden() || !m_toolLine->isHidden() || !m_card->isHidden() || !m_endRow->isHidden() ||
-           !m_progress->isHidden();
+           !m_loginRow->isHidden() || !m_progress->isHidden();
 }
 
 void HudConversation::setState(HudAgentState state) {
@@ -448,6 +468,21 @@ void HudConversation::setInstallCancelled() {
     touched();
 }
 
+void HudConversation::setLaunchNeedsLogin(const QString &name) {
+    m_progress->hide();
+    m_progressKind = Progress::None;
+    m_loginText->setText(tr("%1 已装好，登录后自动启动").arg(name));
+    m_loginRow->show();
+    setState(HudAgentState::Done);
+    touched();
+}
+
+void HudConversation::clearLaunchNeedsLogin() {
+    if (m_loginRow->isHidden()) return;
+    m_loginRow->hide();
+    touched();
+}
+
 void HudConversation::showNotice(const QString &text) {
     showEnd(text, false);
     touched();
@@ -468,7 +503,7 @@ int HudConversation::fitHeight(int width, int maxHeight) {
                                                  : m_flowLayout->totalSizeHint().height();
     };
     const bool flowContent = !m_messages->isHidden() || !m_toolLine->isHidden() || !m_card->isHidden() ||
-                             !m_endRow->isHidden();
+                             !m_endRow->isHidden() || !m_loginRow->isHidden();
     int progressH = 0;
     if (!m_progress->isHidden()) {
         m_progress->layout()->activate();

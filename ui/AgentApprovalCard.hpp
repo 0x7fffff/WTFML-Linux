@@ -10,8 +10,9 @@
  * 没有就照旧「允许本次」「拒绝」。
  *
  * play 模式（请求里带 `play` 对象，HUD 的「安装并启动」）：标题「安装并启动」，正文换成几行
- * 「名称 值」（`instanceName` / `minecraftVersion` / `loader` / `modpack` / `source` /
- * `downloadSize`，没有的行不显示），默认字「安装并启动」「取消」，「取消」不设为默认钮；
+ * 「名称 值」（`instanceName` / `minecraftVersion` / `loader`（{type, version}）/ `modpack` /
+ * `modpackVersion` / `source` / `downloadSize`（字节）/ `java` / `account`，没有的行不显示；
+ * `account` 用警示色），默认字「安装并启动」「取消」，「取消」不设为默认钮；
  * 普通卡的默认钮是「拒绝」。
  *
  * 普通卡带 `rows`（有序数组，每项 {key, label, value}，如 `resources.install`）时，
@@ -59,8 +60,10 @@ protected:
 private:
     void updatePreviewHeight();
     void setPlayRows(const QJsonObject &play);
-    /// 按序画「标签 值」两列（`rows` 每项 {key, label, value}），值为空的行不出。
+    /// 按序画「标签 值」两列（`rows` 每项 {key, label, value[, tone]}，`tone` 为 `warn` 的行用警示色），值为空的行不出。
     void setRows(const QJsonArray &rows, const QString &objectNamePattern);
+    /// 带 `approvalWarn` 属性的行换成当前主题的警示色（行里 `tone` 为 `warn` 的那几行）。
+    void tintWarnRows();
     void updatePreviewToggleStyle();
     void restyle();
     void setPlanSteps(const QJsonArray &steps, const QJsonArray &confirmEachTime);

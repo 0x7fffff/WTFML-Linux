@@ -224,6 +224,7 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     // 差异与步骤标注里嵌的是色值，换主题时照当前请求重画一遍。
     Theme::follow(this, [this] {
         if (!m_playMode && !m_request.isEmpty()) restyle();
+        tintWarnRows();
     });
 }
 
@@ -351,25 +352,33 @@ void AgentApprovalCard::setPlanSteps(const QJsonArray &steps, const QJsonArray &
 }
 
 void AgentApprovalCard::setPlayRows(const QJsonObject &play) {
-    // 值可以是字符串；加载器也可以是 {type, version}；下载大小也可以是字节数。
-    const auto valueText = [](const QJsonValue &value) {
+    // 值可以是字符串；加载器也可以是 {type, version}（版本为空只写名）；下载大小是整合包压缩包的字节数。
+    const auto valueText = [](const QString &key, const QJsonValue &value) {
         if (value.isObject()) {
             const QJsonObject object = value.toObject();
             return QStringLiteral("%1 %2").arg(object.value(QStringLiteral("type")).toString(),
                                                object.value(QStringLiteral("version")).toString()).trimmed();
         }
-        if (value.isDouble()) return QLocale().formattedDataSize(qint64(value.toDouble()));
+        if (value.isDouble()) {
+            if (value.toDouble() <= 0) return QString();
+            const QString size = QLocale().formattedDataSize(qint64(value.toDouble()), 1, QLocale::DataSizeTraditionalFormat);
+            // 总下载量拿不到：只说整合包本身多大，不编一个总数。
+            return key == QLatin1String("downloadSize") ? tr("%1 整合包，模组与游戏文件另计").arg(size) : size;
+        }
         return value.toString().trimmed();
     };
     const std::pair<const char *, QString> rows[] = {
         {"instanceName", tr("实例名称")}, {"minecraftVersion", tr("游戏版本")}, {"loader", tr("加载器")},
-        {"modpack", tr("整合包")},        {"source", tr("来源")},           {"downloadSize", tr("下载大小")},
+        {"modpack", tr("整合包")},        {"modpackVersion", tr("版本")},       {"source", tr("来源")},
+        {"downloadSize", tr("下载")},     {"java", tr("Java")},                 {"account", tr("账号")},
     };
     QJsonArray ordered;
     for (const auto &[key, name] : rows) {
-        ordered.append(QJsonObject{{QStringLiteral("key"), QLatin1String(key)},
-                                   {QStringLiteral("label"), name},
-                                   {QStringLiteral("value"), valueText(play.value(QLatin1String(key)))}});
+        QJsonObject row{{QStringLiteral("key"), QLatin1String(key)},
+                        {QStringLiteral("label"), name},
+                        {QStringLiteral("value"), valueText(QLatin1String(key), play.value(QLatin1String(key)))}};
+        if (QLatin1String(key) == QLatin1String("account")) row.insert(QStringLiteral("tone"), QStringLiteral("warn"));
+        ordered.append(row);
     }
     setRows(ordered, QStringLiteral("agentApprovalPlay_%1"));
 }
@@ -387,7 +396,20 @@ void AgentApprovalCard::setRows(const QJsonArray &rows, const QString &objectNam
         text->setObjectName(objectNamePattern.arg(row.value(QStringLiteral("key")).toString()));
         text->setTextFormat(Qt::PlainText);
         text->setWordWrap(true);
+        // 警示行（行里 tone 为 warn）：用样式表上色，调色板留不住（见 HudConversation 的 markSecondary）。
+        if (row.value(QStringLiteral("tone")).toString() == QLatin1String("warn")) {
+            text->setProperty("approvalWarn", true);
+            tintWarnRows();
+        }
         m_playForm->addRow(label, text);
+    }
+}
+
+void AgentApprovalCard::tintWarnRows() {
+    const Theme::Tokens t = Theme::tokens();
+    const QString color = Theme::textTone(t.warnInk, t.warn).name(QColor::HexArgb);
+    for (QLabel *text : m_playRows->findChildren<QLabel *>()) {
+        if (text->property("approvalWarn").toBool()) text->setStyleSheet(QStringLiteral("color: %1;").arg(color));
     }
 }
 
