@@ -5,6 +5,7 @@
 #include "MainWindowPageLayout.hpp"
 #include "Popups.hpp"
 #include "Theme.hpp"
+#include "ToggleSwitch.hpp"
 
 #include <QAbstractButton>
 #include <QAbstractSpinBox>
@@ -294,7 +295,12 @@ SettingsGroup::SettingsGroup(const QString &title, QWidget *parent) : QWidget(pa
 }
 
 SettingsRow *SettingsGroup::addRow(const RowSpec &spec, QWidget *control) {
-    auto *row = new SettingsRow(spec, control, m_rows);
+    // 开关一律按自身尺寸靠右摆，防止误传 Column 把药丸拉成长条。
+    RowSpec effective = spec;
+    if (qobject_cast<ToggleSwitch *>(control) != nullptr) {
+        effective.placement = Placement::Natural;
+    }
+    auto *row = new SettingsRow(effective, control, m_rows);
     m_rowsLayout->addWidget(row);
     return row;
 }

@@ -286,10 +286,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>资源更新检查</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>更新检查结果可能不完整</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1477,6 +1473,17 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
     </context>
     <context>
+        <name>AgentLauncherHost</name>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentLauncherHostImpl</name>
         <message>
             <source>主窗口未接入。</source>
@@ -1646,6 +1653,42 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>修复事务未接入。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>请先在对话中选择实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出资源类别「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出来源「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源参数不完整。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这次安装的内容已经失效，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话锁定的实例已经变了，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentLauncherTools</name>
@@ -1787,6 +1830,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>打开启动器页面</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本次资源操作已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本会话内不再询问。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2298,6 +2349,142 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>未知审批类型。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源包</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>光影</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>、</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>…等 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>文件下载失败。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未留下任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，但未能记录撤销信息（%3）。如需移除，请手动删除：%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，共 %3 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2 及 %3 个前置，共 %4 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件已存在，未重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新启动游戏后生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话尚未准备好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索词不能为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>共 %1 个结果。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在搜索资源…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少项目号。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>类型</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>前置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载大小</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已存在</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件，不重复下载</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>将「%1」%2 安装到「%3」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只新增文件，不覆盖已有文件；安装后可撤销。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在核对安装内容…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在安装…</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentLoaderInstall</name>
@@ -2640,10 +2827,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下折叠或展开思考过程</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>重试</source>
             <translation type="unfinished"></translation>
         </message>
@@ -2652,11 +2835,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下折叠思考过程</source>
+            <source>折叠或展开思考过程</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>点一下展开思考过程</source>
+            <source>折叠思考过程</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>展开思考过程</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13533,19 +13720,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>检查资源更新，不修改文件。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>按当前游戏版本和加载器检查资源更新；无法识别的标为「无法确认」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>更新中心</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查看检查结果、更新资源或撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13614,6 +13789,18 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>校验并补齐客户端、库和资源；下载或安装期间不可执行。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>检查模组更新，不修改文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>查看检查结果、更新模组或撤销上次更新。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -14661,7 +14848,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 个资源未能检查。</source>
+            <source>%1 个模组未能检查。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -17018,15 +17205,15 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>正在检查「%1」的资源更新（%2 个文件）…</source>
+            <source>正在检查「%1」的模组更新（%2 个文件）…</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法读取 %1 个文件，相关资源未完成检查。</source>
+            <source>无法读取 %1 个文件，相关模组未完成检查。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>资源更新检查 / %1</source>
+            <source>模组更新检查 / %1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18322,6 +18509,18 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>更新「%1」的 %2 个模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的模组更新已加入队列，轮到后开始更新。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始更新「%1」的模组，可在任务中心查看进度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>「%1」未更新，创建回滚点失败（%2）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -18339,18 +18538,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>「%1」中的 %2 个更新</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>更新「%1」的 %2 个资源</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>「%1」的资源更新已加入队列，轮到后开始更新。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>已开始更新「%1」的资源，可在任务中心查看进度。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -21751,7 +21938,7 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已检查 %1 个资源，%2 个有新版本。</source>
+            <source>已检查 %1 个模组，%2 个有新版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23313,11 +23500,11 @@ SHA-256：%2
         <name>PresetController</name>
         <message>
             <source>已提取模组：%1 项。</source>
-            <translation>已提取模组：%1 项。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>%1 个模组未能确认来源，已保留原有模组记录。</source>
-            <translation>%1 个模组未能确认来源，已保留原有模组记录。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>提取为新预设</source>
@@ -23645,14 +23832,6 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>查询 Modrinth 失败：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>查询 CurseForge 失败：%1</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>正在提取实例内容…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -23934,7 +24113,7 @@ SHA-256：%2
         <name>PresetEditorPage</name>
         <message>
             <source>%1 项</source>
-            <translation>%1 项</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>概览</source>
@@ -23998,10 +24177,6 @@ SHA-256：%2
         </message>
         <message>
             <source>图片 (*.png *.jpg *.webp)</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>启用部分</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -24234,23 +24409,23 @@ SHA-256：%2
         <name>PresetManagePage</name>
         <message>
             <source>本次应用内容</source>
-            <translation>本次应用内容</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>尝试应用模组按键</source>
-            <translation>尝试应用模组按键</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</source>
-            <translation>将模组按键写入目标实例。对应模组支持这些键位时才会生效。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>请选择本次要应用的内容。</source>
-            <translation>请选择本次要应用的内容。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>识别实例中已启用模组的下载来源。</source>
-            <translation>识别实例中已启用模组的下载来源。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>搜索实例</source>
@@ -24875,7 +25050,7 @@ SHA-256：%2
         <name>PresetOptionCatalog</name>
         <message>
             <source>强制使用 Unicode 字体</source>
-            <translation>强制使用 Unicode 字体</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>界面尺寸</source>
@@ -25694,27 +25869,27 @@ SHA-256：%2
         <name>PresetOptionsEditor</name>
         <message>
             <source>游戏语言</source>
-            <translation>游戏语言</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>使用原生网络传输</source>
-            <translation>使用原生网络传输</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>跳过多人游戏警告</source>
-            <translation>跳过多人游戏警告</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>同步写入区块</source>
-            <translation>同步写入区块</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>允许服务器列表显示玩家名</source>
-            <translation>允许服务器列表显示玩家名</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>界面音量</source>
-            <translation>界面音量</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>编辑游戏设置预设</source>

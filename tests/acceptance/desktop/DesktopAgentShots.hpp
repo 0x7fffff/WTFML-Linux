@@ -5,20 +5,29 @@
 // 会话、计划与备份都是写进隔离目录的演示数据，模型是不收尾的假客户端，不发请求。开发工具，不进启动器。
 // 环境变量 WTFML_SHOT_FILTER 只拍文件名含这段的；WTFML_SHOT_LANG=en 时文件名带 -en。
 #include "DesktopDesignShots.hpp"
+#include "ActivityPopover.hpp"
 #include "AgentApprovalCard.hpp"
 #include "AgentPage.hpp"
+#include "AgentSettingsPage.hpp"
 #include "InlineMessage.hpp"
 #include "OverlayHost.hpp"
 #include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentBackupIndex.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/BackupController.hpp"
+#include "download/ModDependencies.hpp"
 
+#include <QEnterEvent>
+#include <QHoverEvent>
 #include <QJsonArray>
 #include <QLocale>
 #include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTimer>
+#include <QToolButton>
 
 namespace AgentShots {
 
@@ -313,6 +322,103 @@ inline QWidget *installUndoPicker(MainWindow &w, bool confirm) {
     return &w;
 }
 
+inline void simulateHover(QWidget *widget) {
+    if (widget == nullptr) return;
+    widget->setAttribute(Qt::WA_UnderMouse, true);
+    const QPointF center(widget->rect().center());
+    const QPointF global(widget->mapToGlobal(widget->rect().center()));
+    QEnterEvent enter(center, center, global);
+    QApplication::sendEvent(widget, &enter);
+    QHoverEvent hover(QEvent::HoverEnter, center, global, QPointF(-1, -1));
+    QApplication::sendEvent(widget, &hover);
+    widget->update();
+}
+
+/// #525 界面小修样张：思考过程（悬停/展开）与工具卡详情（悬停/展开）。
+inline QWidget *hudFixAgentToggle(MainWindow &w, bool toolCard, bool expanded) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page == nullptr) return &w;
+    page->hideApproval();
+    AgentView::Message ask;
+    ask.id = QStringLiteral("fix-m1");
+    ask.user = true;
+    ask.content = QStringLiteral("我想玩 ATM10");
+    AgentView::Message answer;
+    answer.id = QStringLiteral("fix-m2");
+    answer.reasoning = QStringLiteral(
+        "先查已安装实例列表，确认本机没有 ATM10。接着在 CurseForge 搜索 All the Mods 10，拉取最新正式版 8.6 并核对加载器 NeoForge 21.1.266 与 Minecraft 1.21.1。");
+    answer.content = QStringLiteral("已找到 All the Mods 10（ATM10）8.6，准备安装并启动。");
+    page->setMessages({ask, answer});
+    AgentView::ToolCard card;
+    card.id = QStringLiteral("fix-t1");
+    card.title = QStringLiteral("查看整合包版本");
+    card.summary = QStringLiteral("CurseForge · 49 个版本");
+    card.detail = QStringLiteral("All the Mods 10 - 8.6 · 1.21.1 · NeoForge · 196.3 MB");
+    card.status = AgentView::ToolCardStatus::Done;
+    page->setToolCards({card});
+    page->showEmptyState(false);
+    QTimer::singleShot(450, &w, [page, toolCard, expanded] {
+        const QString name = toolCard ? QStringLiteral("agentToolToggle")
+                                      : QStringLiteral("agentReasoningToggle");
+        for (auto *btn : page->findChildren<QToolButton *>(name)) {
+            if (!btn->isVisible()) continue;
+            if (expanded) {
+                btn->setChecked(true);
+            } else {
+                btn->setChecked(false);
+                simulateHover(btn);
+            }
+            break;
+        }
+    });
+    return &w;
+}
+
+/// #525 界面小修样张：智能体设置「联网与诊断」分组。
+inline QWidget *hudFixSettingsDiag(MainWindow &w) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    w.ui()->overlay()->evict();
+    w.agentController()->openSettingsFromHud();
+    QTimer::singleShot(450, &w, [&w] {
+        if (auto *settings = w.ui()->overlay()->findChild<AgentSettingsPage *>()) {
+            if (auto *scroll = settings->findChild<QScrollArea *>()) {
+                if (auto *diag = settings->findChild<QWidget *>(QStringLiteral("agentRepairCasesToggle"))) {
+                    scroll->ensureWidgetVisible(diag, 0, 80);
+                } else if (QScrollBar *bar = scroll->verticalScrollBar()) {
+                    bar->setValue(bar->maximum());
+                }
+            }
+        }
+    });
+    return &w;
+}
+
+/// #525 界面小修样张：任务中心两条模组更新检查（同一实例）。
+inline QWidget *hudFixTaskCenter(MainWindow &w) {
+    w.ui()->getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+    w.ui()->overlay()->evict();
+    if (auto *activity = w.findChild<ActivityCenterController *>()) {
+        activity->tasks()->clearFinished();
+        const QString instanceId = QStringLiteral("Hyperlands 26.2 client");
+        const QString title = QCoreApplication::translate("MainWindow", "模组更新检查 / %1").arg(instanceId);
+        const auto t1 = activity->begin(Tasks::TaskKind::UpdateCheck, title, instanceId);
+        activity->tasks()->succeed(t1, ModDependencies::updateSummaryText(124, 53) +
+                                           QStringLiteral("1 个模组未能检查。\nFoo：无法获取版本列表。"));
+        const auto t2 = activity->begin(Tasks::TaskKind::UpdateCheck, title, instanceId);
+        activity->tasks()->succeed(t2, ModDependencies::updateSummaryText(124, 54) +
+                                           QStringLiteral("1 个模组未能检查。\nBar：无法获取版本列表。"));
+    }
+    QTimer::singleShot(250, &w, [&w] {
+        if (auto *s = w.ui()->getTaskSummaryButton()) s->click();
+        QTimer::singleShot(250, &w, [&w] {
+            ActivityPopover::openAllIn(&w);
+            if (QWidget *p = w.findChild<QWidget *>(ActivityPopover::objectNameValue()); p && p->isVisible())
+                p->close();
+        });
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     const QString lang = qgetenv("WTFML_SHOT_LANG") == "en" ? QStringLiteral("-en") : QString();
@@ -350,6 +456,18 @@ inline QList<Shot> shots() {
         if (en && theme == QLatin1String("dark")) continue;
         list.append({"2-rescue-autosafe" + suffix(theme), theme, rescueRunning});
         if (!en) list.append({"3-crash-prompt" + suffix(theme), theme, crashPrompt});
+    }
+    if (!en) {
+        list.append({"7a-reasoning-hover-dark.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, false, false); }});
+        list.append({"7b-reasoning-expanded-dark.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, false, true); }});
+        list.append({"7c-tool-hover-dark.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, true, false); }});
+        list.append({"7d-tool-expanded-dark.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixAgentToggle(w, true, true); }});
+        list.append({"7e-agent-settings-diag-dark.png", QStringLiteral("dark"), hudFixSettingsDiag});
+        list.append({"7f-task-center-update-check-dark.png", QStringLiteral("dark"), hudFixTaskCenter});
     }
     return list;
 }

@@ -74,7 +74,7 @@ void InstanceUpdateCheckController::checkInstanceUpdates(const QString &instance
     m_updateCheck.instanceId = instanceId;
     // 结果回来时要递给**同一页**（见 UpdateCheckRun::dialog 那段）。弱引用：收页了就不递。
     m_updateCheck.dialog = dialog;
-    m_owner.appendLog(MainWindow::tr("正在检查「%1」的资源更新（%2 个文件）…")
+    m_owner.appendLog(MainWindow::tr("正在检查「%1」的模组更新（%2 个文件）…")
                   .arg(m_owner.instanceDisplayName(instanceId))
                   .arg(paths.size()));
 
@@ -113,7 +113,7 @@ void InstanceUpdateCheckController::onUpdateCheckLookupFinished(const InstanceIc
         m_updateCheck.lookupFailed = true;
     } else if (result.unreadable > 0) {
         m_updateCheck.lookupNote =
-            MainWindow::tr("无法读取 %1 个文件，相关资源未完成检查。")
+            MainWindow::tr("无法读取 %1 个文件，相关模组未完成检查。")
                 .arg(result.unreadable);
     }
     m_updateCheck.unreadable = result.unreadable;
@@ -473,7 +473,7 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     const int unchecked = unknown.size() + run.unreadable;
     QString summary = ModDependencies::updateSummaryText(checked, outdated.size());
     if (unchecked > 0) {
-        summary += QCoreApplication::translate("InstanceUpdateCheckController", "%1 个资源未能检查。")
+        summary += QCoreApplication::translate("InstanceUpdateCheckController", "%1 个模组未能检查。")
                        .arg(unchecked);
     }
 
@@ -495,8 +495,8 @@ void InstanceUpdateCheckController::finishUpdateCheck(QString instanceId) {
     if (m_lastIncompleteReports.value(instanceId) == details) return;
     m_lastIncompleteReports.insert(instanceId, details);
     const auto task = m_owner.m_activityCenter->begin(
-        Tasks::TaskKind::Other,
-        MainWindow::tr("资源更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
+        Tasks::TaskKind::UpdateCheck,
+        MainWindow::tr("模组更新检查 / %1").arg(m_owner.instanceDisplayName(instanceId)),
         instanceId);
     // **有查成的就记完成**：个别资源没查成（认不出来、那一发没回来、这一版不在列表里）是
     // 这趟结果里的一条事实，写在详情里就够；记成失败会让「查了 80 个、1 个没查成」和

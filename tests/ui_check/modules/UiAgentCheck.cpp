@@ -23,8 +23,10 @@
 
 #include <QCheckBox>
 #include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QComboBox>
 #include <QGroupBox>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -614,11 +616,19 @@ int UiAgentCheck() {
                       "智能体 UI：点一下思考正文就折叠");
                 check(reasoningToggle->text().contains(QStringLiteral("已折叠")),
                       "智能体 UI：折叠后按钮上写清有多长", reasoningToggle->text());
+                check(reasoningToggle->toolTip() == QStringLiteral("展开思考过程") &&
+                          !reasoningToggle->toolTip().contains(QStringLiteral("点一下")) &&
+                          reasoning->toolTip() == QStringLiteral("折叠或展开思考过程") &&
+                          !reasoning->toolTip().contains(QStringLiteral("点一下")),
+                      "智能体 UI：折叠态提示文字为书面写法（不含「点一下」）",
+                      reasoningToggle->toolTip() + QStringLiteral(" | ") + reasoning->toolTip());
                 // 再点一下展开回去。
                 QApplication::sendEvent(reasoning, &press);
                 QApplication::sendEvent(reasoning, &release);
                 QApplication::processEvents();
                 check(reasoningToggle->isChecked(), "智能体 UI：再点一下展开回去");
+                check(reasoningToggle->toolTip() == QStringLiteral("折叠思考过程"),
+                      "智能体 UI：展开态提示文字为「折叠思考过程」", reasoningToggle->toolTip());
                 // 拖选文字（按下与松开隔得远）不算点击。
                 const QPoint far = center + QPoint(60, 0);
                 QMouseEvent press2(QEvent::MouseButtonPress, QPointF(center), global,
@@ -1494,10 +1504,118 @@ int UiAgentCheck() {
     check(settings.findChildren<QCheckBox *>().isEmpty() && settings.findChildren<QGroupBox *>().isEmpty(),
           "设置页：没有原生勾选框和带框分组");
     bool allSwitches = true;
-    for (const char *name : {"agentEgressStrictCheck", "agentStreamCheck",
+    for (const char *name : {"agentEgressStrictCheck", "agentDiagnoseCommandsToggle",
+                             "agentRepairCasesToggle", "agentStreamCheck",
                              "agentSendTemperatureCheck", "agentSendToolChoiceCheck"})
         allSwitches = allSwitches && settings.findChild<ToggleSwitch *>(QString::fromLatin1(name)) != nullptr;
-    check(allSwitches, "设置页：四个开关都是 ToggleSwitch");
+    check(allSwitches, "设置页：六个开关都是 ToggleSwitch");
+    // 展开「高级」并在宽窗口下排版，断言整页每个 ToggleSwitch 宽度等于自身 sizeHint（不拉成长条）。
+    if (advanced != nullptr) advanced->setExpanded(true, false);
+    settings.resize(760, 720);
+    settings.show();
+    for (int i = 0; i < 4; ++i) QApplication::processEvents();
+    const QList<ToggleSwitch *> switches = settings.findChildren<ToggleSwitch *>();
+    QString badSwitchWidth;
+    for (ToggleSwitch *sw : switches) {
+        if (sw->width() != sw->sizeHint().width()) {
+            badSwitchWidth += QStringLiteral("%1(%2!=%3) ")
+                                  .arg(sw->objectName())
+                                  .arg(sw->width())
+                                  .arg(sw->sizeHint().width());
+        }
+    }
+    check(switches.size() >= 6 && badSwitchWidth.isEmpty(),
+          "设置页：所有开关宽度等于自身 sizeHint（不被 Column 拉成长条）", badSwitchWidth);
+    settings.hide();
+    // 公共防护：SettingsGroup::addRow 即使误传 Placement::Column，ToggleSwitch 也强制按 Natural 摆。
+    {
+        QWidget guardHost;
+        guardHost.resize(720, 200);
+        auto *layout = new QVBoxLayout(&guardHost);
+        auto *group = new SettingsParts::SettingsGroup(QStringLiteral("防护测试"), &guardHost);
+        auto *sw = new ToggleSwitch(group);
+        sw->setObjectName(QStringLiteral("guardToggleSwitch"));
+        group->addRow(SettingsParts::RowSpec{QStringLiteral("开关"), QString(), QString(),
+                                             SettingsParts::Placement::Column},
+                      sw);
+        layout->addWidget(group);
+        guardHost.show();
+        for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        check(sw->width() == sw->sizeHint().width(),
+              "SettingsGroup::addRow 防护：误传 Column 时 ToggleSwitch 仍按自身 sizeHint 摆",
+              QStringLiteral("width=%1 hint=%2").arg(sw->width()).arg(sw->sizeHint().width()));
+        guardHost.hide();
+    }
+    // 深色主题下 QToolButton（思考过程 / 工具卡详情）悬停与展开均不出现原生白块，文字可见。
+    {
+        const Theme::Spec previousSpec = Theme::current();
+        Theme::setSpec(Theme::presetSpec(QStringLiteral("dark")));
+        Theme::apply(*qApp);
+
+        QWidget darkHost;
+        darkHost.setAutoFillBackground(true);
+        darkHost.resize(640, 280);
+        auto *box = new QVBoxLayout(&darkHost);
+        AgentView::Message msg;
+        msg.id = QStringLiteral("dark-m1");
+        msg.reasoning = QStringLiteral("核对模组版本与加载器。");
+        msg.content = QStringLiteral("准备安装。");
+        auto *msgView = new AgentMessageView(msg, &darkHost);
+        AgentView::ToolCard card;
+        card.id = QStringLiteral("dark-t1");
+        card.title = QStringLiteral("查看整合包版本");
+        card.summary = QStringLiteral("CurseForge · 49 个版本");
+        card.detail = QStringLiteral("8.6 · NeoForge 1.21.1");
+        card.status = AgentView::ToolCardStatus::Done;
+        auto *toolView = new AgentToolCard(card, &darkHost);
+        box->addWidget(msgView);
+        box->addWidget(toolView);
+        darkHost.show();
+        for (int i = 0; i < 4; ++i) QApplication::processEvents();
+
+        // 截整个深色宿主窗口并按按钮在宿主里的坐标取样，才能量到半透明底色叠在深色页底后的真实像素。
+        auto sampleCornerLuma = [&darkHost](QToolButton *btn) -> int {
+            const QImage img = darkHost.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            const QPoint pt = btn->mapTo(&darkHost, QPoint(3, 3));
+            if (!img.rect().contains(pt)) return 255;
+            const QRgb px = img.pixel(pt);
+            return (qRed(px) * 299 + qGreen(px) * 587 + qBlue(px) * 114) / 1000;
+        };
+        auto checkToolButton = [&](QToolButton *btn, const char *label) {
+            if (btn == nullptr) {
+                check(false, label, QStringLiteral("button missing"));
+                return;
+            }
+            // 悬停态：底色保持深色淡底，不画白块（明度 < 110）。
+            btn->setChecked(false);
+            btn->setAttribute(Qt::WA_UnderMouse, true);
+            const QPointF c(btn->rect().center());
+            const QPointF g(btn->mapToGlobal(btn->rect().center()));
+            QEnterEvent enter(c, c, g);
+            QApplication::sendEvent(btn, &enter);
+            QHoverEvent hover(QEvent::HoverEnter, c, g, QPointF(-1, -1));
+            QApplication::sendEvent(btn, &hover);
+            QApplication::processEvents();
+            const int hoverLuma = sampleCornerLuma(btn);
+            btn->setAttribute(Qt::WA_UnderMouse, false);
+            QHoverEvent leave(QEvent::HoverLeave, QPointF(-1, -1), QPointF(-1, -1), c);
+            QApplication::sendEvent(btn, &leave);
+            // 勾选展开态：底色保持深色强调淡底，不画亮白框（明度 < 120）。
+            btn->setChecked(true);
+            QApplication::processEvents();
+            const int checkedLuma = sampleCornerLuma(btn);
+            check(hoverLuma < 110 && checkedLuma < 120, label,
+                  QStringLiteral("hoverLuma=%1 checkedLuma=%2").arg(hoverLuma).arg(checkedLuma));
+        };
+        checkToolButton(msgView->findChild<QToolButton *>(QStringLiteral("agentReasoningToggle")),
+                        "深色主题：思考过程 QToolButton 悬停与展开均不出现白块");
+        checkToolButton(toolView->findChild<QToolButton *>(QStringLiteral("agentToolToggle")),
+                        "深色主题：工具卡「详情」QToolButton 悬停与展开均不出现白块");
+        darkHost.hide();
+
+        Theme::setSpec(previousSpec);
+        Theme::apply(*qApp);
+    }
     check(reveal != nullptr && reveal->text().isEmpty() && !reveal->icon().isNull(),
           "设置页：眼睛按钮是画出来的图标，不靠可能缺字形的 emoji");
     auto *privacy = settings.findChild<QLabel *>(QStringLiteral("agentPrivacyText"));

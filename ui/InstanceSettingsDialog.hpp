@@ -1061,11 +1061,11 @@ public:
     /// 那句话不是失败，是"这一条我没法判"。**别把这句话写成"已经全部检查过了"**：
     /// 用户会以为"说不清"的那几条也是"没问题"。
     static QString checkUpdatesHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "检查资源更新，不修改文件。");
+        return QCoreApplication::translate("InstanceSettingsDialog", "检查模组更新，不修改文件。");
     }
     /// 那颗按钮的 tooltip（**说全的那一份**）。
     static QString checkUpdatesButtonTooltip() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "按当前游戏版本和加载器检查资源更新；无法识别的标为「无法确认」。");
+        return QCoreApplication::translate("InstanceSettingsDialog", "按当前游戏版本和加载器检查模组更新；无法识别的标为「无法确认」。");
     }
     /// 概览页那颗「更新中心」的 objectName。
     ///
@@ -1077,7 +1077,7 @@ public:
     static QString updateCenterText() { return QCoreApplication::translate("InstanceSettingsDialog", "更新中心"); }
     /// 那一格下面那句解释。
     static QString updateCenterHint() {
-        return QCoreApplication::translate("InstanceSettingsDialog", "查看检查结果、更新资源或撤销上次更新。");
+        return QCoreApplication::translate("InstanceSettingsDialog", "查看检查结果、更新模组或撤销上次更新。");
     }
     /// 那颗按钮的 tooltip（**说全的那一份**）。
     static QString updateCenterButtonTooltip() {

@@ -300,6 +300,18 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
     }
     const TaskSnapshot finishedChild = *task;
     propagateChild(finishedChild);
+    // 同一个实例的模组更新检查只保留最新一条已结束记录；正在进行的任务不动。
+    if (finishedChild.parentId == invalidTaskId() &&
+        finishedChild.kind == TaskKind::UpdateCheck &&
+        !finishedChild.targetId.isEmpty()) {
+        m_tasks.removeIf([&finishedChild](const TaskSnapshot &other) {
+            return other.id != finishedChild.id &&
+                   other.parentId == invalidTaskId() &&
+                   other.kind == TaskKind::UpdateCheck &&
+                   other.targetId == finishedChild.targetId &&
+                   isTerminalState(other.state);
+        });
+    }
     pruneFinished();
     // 子任务只在这一次会话里存在：它的收尾不需要重写盘上那份历史。
     if (finishedChild.parentId == invalidTaskId()) {
