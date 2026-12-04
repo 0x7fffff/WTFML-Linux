@@ -26,6 +26,8 @@
 #include <QPair>
 #include <QString>
 
+#include <functional>
+
 class QTimer;
 
 class AgentLoop : public QObject {
@@ -97,6 +99,17 @@ public:
     /// 本轮内相同参数的只读工具可以复用最近的成功结果。连续整轮只复用达到此次数时停止循环。
     static constexpr int kRepeatReuseWindow = 3;
 
+    /// 在线校准记最近几次「服务端实际输入 token / 本机估算」的比值。
+    static constexpr int kEstimateRatioWindow = 5;
+
+    /// 单个工具结果的估算 token 上限：输入预算的 1/8，夹在 2000~12000 之间。
+    /// 超过就把整份结果落成模型可读 artifact，上下文里只留摘要与引用。
+    static int toolResultTokenCap(int contextWindow, int maxOutput);
+
+    /// 工具结果超限时把整份内容存成模型可读 artifact，返回 artifactId（空 = 没存成）。
+    using ResultArtifactSink = std::function<QString(const QString &toolName, const QString &content)>;
+    void setResultArtifactSink(ResultArtifactSink sink) { m_resultArtifactSink = std::move(sink); }
+
     /// 测试专用：把退避压成 0，避免单测等 1s/4s。
     void setRetryDelaysForTest(const QList<int> &delays);
 
@@ -114,6 +127,8 @@ signals:
     void contextBudgetUpdated(int usedPercent, int estimatedTokens);
     /// 发生了一次压缩：@p state 是新的摘要与覆盖点。控制器据此写进会话并在对话里插一行说明。
     void compacted(const AgentContextCompactor::State &state);
+    /// 这一轮回复撞到单次输出上限（`finish_reason=length`）且没能重发：控制器据此提示。
+    void replyTruncated(const Agent::Message &message);
     void messageAdded(const Agent::Message &message);
     void toolCallStarted(const Agent::ToolCall &call);
     void toolCallFinished(const Agent::ToolCall &call, const AgentToolResult &result);
@@ -151,6 +166,8 @@ private:
     static bool canReuseResult(const Agent::ToolCall &call);
     static QString callSignature(const Agent::ToolCall &call);
     void invalidateRequest();
+    /// 估算校正系数：最近几次比值里最大的那个（只放大不缩小，上限 4）。
+    double estimateCalibration() const;
     /// 异步工具（MCP）的最终结果从这里回来；generation 或状态不对就丢弃。
     void onAsyncToolDone(const Agent::ToolCall &call, const AgentToolResult &result);
     Agent::Error configurationError() const;
@@ -167,6 +184,15 @@ private:
     Agent::Message m_assistant;
     Agent::Error m_lastError;
     QString m_requestId;
+    /// 在线校准：最近几次「实际输入 token / 本机估算」的比值，换端点或模型时清空。
+    QList<double> m_estimateRatios;
+    /// 刚发出去那一发请求的估算（原始与校正后），`handleFinished` 拿它跟服务端回报比对。
+    int m_lastRawEstimate = 0;
+    int m_lastEstimate = 0;
+    /// 回复被 max_tokens 截断后的重发：这一轮用翻倍后的单次输出上限，且只重发一次。
+    int m_outputOverride = 0;
+    int m_lengthRetries = 0;
+    ResultArtifactSink m_resultArtifactSink;
     State m_state = State::Idle;
     int m_retryAttempt = 0;
     int m_generation = 0;

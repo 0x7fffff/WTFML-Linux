@@ -420,7 +420,11 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>外发：%1 · %2</source>
+            <source>实例：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>外发：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -566,7 +570,7 @@
     <context>
         <name>AgentCommandTools</name>
         <message>
-            <source>本机命令输出，按不可信内容处理。</source>
+            <source>命令输出会发送至当前模型服务。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -674,6 +678,10 @@
     </context>
     <context>
         <name>AgentController</name>
+        <message>
+            <source>回复达到单次输出上限被截断，已保留收到的部分。可在「API 与模型设置」里调大「单次最多输出」后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>正在压缩上下文…</source>
             <translation type="unfinished"></translation>
@@ -4121,6 +4129,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>事务提交失败。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>事务只在本机工作区进行，不发送文件内容</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentSecretEdit</name>
@@ -4728,7 +4740,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token，支持思考强度。</source>
+            <source>上下文上限 %1 token（来自内置清单），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口），支持思考强度。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>单次输出上限 %1 token。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -4744,7 +4764,11 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>上下文上限 %1 token。</source>
+            <source>上下文上限 %1 token（来自内置清单）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>上下文上限 %1 token（来自接口）。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4888,6 +4912,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <name>AgentTestLaunchToolEngine</name>
         <message>
             <source>测试启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>试启动只在本机工作区进行，不发送文件内容</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

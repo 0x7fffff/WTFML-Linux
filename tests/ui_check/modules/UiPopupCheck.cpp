@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "Popups.hpp"
+#include "ElidedLabel.hpp"
 #include "PresetManagePage.hpp"
 #include <QInputMethod>
 #include <QKeyEvent>
@@ -223,6 +224,125 @@ int UiPopupCheck(QApplication &app) {
                Popups::tooltipText());
         QApplication::sendEvent(iconB, &leave);
         QApplication::processEvents();
+        host.hide();
+    }
+
+    // ---------- ①c 提示不抖：淡入只动透明度；相邻控件之间原地换字、不重弹 ----------
+    {
+        Anim::setEnabled(true);
+        QWidget host;
+        auto *chipA = new QPushButton(&host);  // 没有 text() ⇒ 图标钮，出提示
+        auto *chipB = new QPushButton(&host);
+        chipA->setToolTip(QStringLiteral("仅显示原版实例。"));
+        chipB->setToolTip(QStringLiteral("仅显示包含模组加载器的实例。"));
+        auto *row = new QHBoxLayout(&host);
+        row->addWidget(chipA);
+        row->addWidget(chipB);
+        host.resize(320, 80);
+        host.move(QCursor::pos() + QPoint(200, 200));  // 躲开真鼠标：这一段量的是事件，不是真悬停
+        host.show();
+        QApplication::processEvents();
+
+        QWidget *tip = nullptr;
+        for (QWidget *widget : QApplication::allWidgets()) {
+            if (widget->objectName() == QStringLiteral("wtfmlTooltip")) {
+                tip = widget;
+                break;
+            }
+        }
+
+        const QPoint mouse = QGuiApplication::primaryScreen()->availableGeometry().topLeft() + QPoint(120, 90);
+        Popups::showTooltip(chipA->toolTip(), mouse, chipA);
+        // 一次摆到位：淡入期间没有位移动画去跟鼠标抢坐标（原来会先落在 -2px 上再滑回来）。
+        expect(Popups::tooltipGeometry().topLeft() == mouse + QPoint(14, 22),
+               "提示一次摆到位（淡入不做位移）",
+               QStringLiteral("鼠标 %1,%2 / 提示 %3,%4")
+                   .arg(mouse.x()).arg(mouse.y())
+                   .arg(Popups::tooltipGeometry().left()).arg(Popups::tooltipGeometry().top()));
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 250) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        expect(tip != nullptr && tip->windowOpacity() > 0.99, "淡入走完后提示完全不透明",
+               QStringLiteral("透明度 %1").arg(tip != nullptr ? tip->windowOpacity() : -1.0));
+
+        // 从 A 挪到紧挨着的 B：提示不收起、原地换字。
+        QEvent enter(QEvent::Enter);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(chipA, &leave);
+        QApplication::sendEvent(chipB, &enter);
+        QApplication::processEvents();
+        const QRect afterSwap = Popups::tooltipGeometry();
+        expect(Popups::tooltipVisible() && Popups::tooltipText() == chipB->toolTip(),
+               "相邻控件之间挪动：提示不收起、原地换字", Popups::tooltipText());
+        expect(tip != nullptr && tip->windowOpacity() > 0.99,
+               "换字不重弹淡入（透明度没被打回 0）",
+               QStringLiteral("透明度 %1").arg(tip != nullptr ? tip->windowOpacity() : -1.0));
+        clock.restart();
+        while (clock.elapsed() < 250) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        expect(Popups::tooltipGeometry() == afterSwap,
+               "换字之后提示不再被旧动画拽动（位置稳住）",
+               QStringLiteral("换字时 %1,%2 / 之后 %3,%4")
+                   .arg(afterSwap.left()).arg(afterSwap.top())
+                   .arg(Popups::tooltipGeometry().left()).arg(Popups::tooltipGeometry().top()));
+
+        // 旁边没有别的控件了：延一拍之后真收起来，不会一直挂着。
+        QApplication::sendEvent(chipB, &leave);
+        QApplication::processEvents();
+        const bool stillUp = Popups::tooltipVisible();
+        clock.restart();
+        while (clock.elapsed() < 400) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        expect(stillUp && !Popups::tooltipVisible(), "离开后延一拍再收（不会一直挂着）",
+               QStringLiteral("刚离开 %1 / 之后 %2").arg(stillUp ? 1 : 0)
+                   .arg(Popups::tooltipVisible() ? 1 : 0));
+
+        Popups::hideTooltip();
+        Anim::setEnabled(false);
+        host.hide();
+    }
+
+    // ---------- ①d 只有落在画出来的那截字上才出提示（页头那行路径比文字宽得多） ----------
+    {
+        QWidget host;
+        auto *label = new ElidedLabel(&host);
+        label->setElideMode(Qt::ElideMiddle);
+        label->setText(QStringLiteral("D:\\Games\\Minecraft\\.minecraft"));
+        label->setToolTip(label->text());
+        label->resize(600, 24);  // 比文字宽得多：右边一大片空白
+        host.resize(620, 40);
+        host.move(QCursor::pos() + QPoint(200, 200));  // 躲开真鼠标：这一段量的是事件，不是真悬停
+        host.show();
+        QApplication::processEvents();
+        Popups::hideTooltip();
+        QApplication::processEvents();
+
+        const QRect text = label->textRect();
+        expect(text.width() < label->width() && text.left() == label->contentsRect().left(),
+               "字只占控件左边那一截（右边是空白）",
+               QStringLiteral("字 %1 / 控件 %2").arg(text.width()).arg(label->width()));
+
+        const QPoint blank(label->width() - 3, label->height() / 2);
+        QHelpEvent blankHelp(QEvent::ToolTip, blank, label->mapToGlobal(blank));
+        QApplication::sendEvent(label, &blankHelp);
+        QApplication::processEvents();
+        expect(!Popups::tooltipVisible(), "鼠标落在文字之外的空白处：不出提示",
+               QStringLiteral("空白处 %1,%2 / 字 %3,%4 %5x%6 / 亮着「%7」")
+                   .arg(blank.x()).arg(blank.y()).arg(text.left()).arg(text.top())
+                   .arg(text.width()).arg(text.height()).arg(Popups::tooltipText()));
+
+        const QPoint onText = text.center();
+        QHelpEvent textHelp(QEvent::ToolTip, onText, label->mapToGlobal(onText));
+        QApplication::sendEvent(label, &textHelp);
+        QApplication::processEvents();
+        expect(Popups::tooltipVisible() && Popups::tooltipText() == label->text(),
+               "鼠标落在字上：出提示（全文）", Popups::tooltipText());
+
+        Popups::hideTooltip();
         host.hide();
     }
 

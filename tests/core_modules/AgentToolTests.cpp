@@ -315,6 +315,12 @@ void runAgentToolTests() {
           "工具：写操作需要审批");
     check(writeApproval.approval.value(QStringLiteral("diff")).toString().contains("8192"),
           "工具：写审批带 diff");
+    // 写入不发出本机（结果只回哈希、字节数、备份号）：kind 记 local，审批卡不显示外发行。
+    check(writeApproval.approval.value(QStringLiteral("egress"))
+                  .toObject()
+                  .value(QStringLiteral("kind"))
+                  .toString() == QStringLiteral("local"),
+          "工具：写审批的 egress kind 为 local");
     check(engine.resolveApproval(
               writeApproval.approval.value(QStringLiteral("approvalId")).toString(), false)
               .status == AgentToolResult::Status::Error,

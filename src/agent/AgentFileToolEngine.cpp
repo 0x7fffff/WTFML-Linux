@@ -393,6 +393,9 @@ AgentToolResult AgentFileToolEngine::handleWrite(const Agent::ToolCall &call,
     pending.call = call;
     pending.context = writeContext;
     pending.egress = egressJson(egress, request.kind);
+    // 上面按读取口径评估只为审批判断；写入本身不发出本机（写入结果只回哈希、字节数、备份号，
+    // 审批请求只给界面），所以 kind 记 local，审批卡不显示外发行。
+    pending.egress.insert(QStringLiteral("kind"), QStringLiteral("local"));
     pending.writePlan = plan;
     pending.content = request.content;
     pending.summary = QCoreApplication::translate("AgentFileToolEngine", "写入 %1（%2 → %3 字节）")

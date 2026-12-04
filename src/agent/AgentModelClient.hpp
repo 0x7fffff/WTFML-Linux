@@ -16,6 +16,23 @@
 #include <QObject>
 #include <QStringList>
 
+namespace Agent {
+
+/// `GET /models` 里的一条：服务端给的模型 id，以及它自己声明的上限。
+/// 上限字段是服务端给什么就收什么，没给就留 0 —— 调用方按 0 当"不知道"，
+/// 回落到内置清单（`AgentProviderCatalog`）或 profile 里已有的值。
+struct ModelInfo {
+    QString id;
+    /// 上下文上限（token，输入与输出合计）；0 = 服务端没给。
+    int contextWindow = 0;
+    /// 单次输出上限（token，即服务端接受的 `max_tokens` 上限）；0 = 服务端没给。
+    int maxOutput = 0;
+};
+
+}  // namespace Agent
+
+Q_DECLARE_METATYPE(Agent::ModelInfo)
+
 class AgentModelClient : public QObject {
     Q_OBJECT
 
@@ -45,7 +62,7 @@ signals:
     void streamUsageUnsupported(const QString &profileId);
     void connectionTested(const QString &requestId, bool ok, int httpStatus,
                           const QString &summary);
-    /// 列模型的结果：`models` 里是服务端给的 id（原样，不去重排序之外不做加工）。
-    void modelsListed(const QString &requestId, bool ok, const QStringList &models,
+    /// 列模型的结果：`models` 里是服务端给的 id 与它声明的上限（去重、按 id 排序之外不做加工）。
+    void modelsListed(const QString &requestId, bool ok, const QList<Agent::ModelInfo> &models,
                       const QString &summary);
 };
