@@ -12,7 +12,9 @@
  * - 与窗口无关：HUD 收起、展开、切回完整界面都照常接着启动。
  *
  * 进度（B7）：安装任务的进度、终态，和装完之后那一次启动的进度、结果，都从这里发信号给 HUD
- * （HUD 自己不轮询任务账本）。启动那一项认的是「登记之后、同一个实例新建的 Launch 任务」。
+ * （HUD 自己不轮询任务账本）。安装那一行通常是当前步骤名；这一步有小字（`TaskStep::note`）时
+ * 显示小字 —— Java 下载那三分钟就是靠这一点把百分比送到 HUD 的。
+ * 启动那一项认的是「登记之后、同一个实例新建的 Launch 任务」。
  * `play.launch`（启动已有实例）也走同一套：宿主启动前 `expectLaunch()`、回来后 `launchReturned()`（#453）。
  *
  * 装完之后还有三件事（HUD 修复单 B）：
@@ -93,7 +95,8 @@ public:
     void onAccountReady();
 
 signals:
-    /// 安装进度：@p waiting 是还在排队；@p percent < 0 是不可测。
+    /// 安装进度：@p step 是这一行该显示的字（步骤名，或步骤的小字，见 .cpp 的 `stepLineOf()`）；
+    /// @p percent < 0 是不可测（带小字时百分比已经写在字里）；@p waiting 是还在排队。
     void installProgress(const QString &instanceName, const QString &step, int percent, bool waiting);
     void installFailed(const QString &instanceName, const QString &reason);
     void installCancelled(const QString &instanceName);
@@ -122,7 +125,8 @@ private:
     MemoryProbe m_memoryProbe;
     /// 任务号 → 实例名。只在内存里（方案 §6.3「重启」那一条）。
     QHash<Tasks::TaskId, QString> m_watched;
-    /// 实例名 → 这条安装所属的会话号（`watch()` 时问一次，之后一直用到收尾）。
+    /// 实例名 → 这条安装所属的会话号（`watch()` 时问一次，`settle()` 收尾时摘掉）。
+    /// 只在「装完自动启动」这一段有效：`play.launch` 同一个实例时查不到旧会话。
     QHash<QString, QString> m_sessions;
     /// 被盯过、这整段还没收尾的实例（完成弹窗据此让位；终态与启动结果到达时摘掉）。
     QSet<QString> m_tracked;

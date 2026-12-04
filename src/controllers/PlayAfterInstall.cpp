@@ -19,6 +19,27 @@ QString gbText(int mb) {
     return QString::number((mb + 512) / 1024);  // 四舍五入到整 GB，不引浮点
 }
 
+/// HUD 那一行该写什么（R8）：当前步骤有小字就写小字，进度条留给「不确定」。
+///
+/// 小字是这一步的补充说明（`TaskStep::note`，任务中心一直读它），最长的一段是 Java 下载
+/// —— 那一段有三分钟，写步骤名等于三分钟不更新。带小字时百分比已经在字里，`percent`
+/// 交回 -1，HUD 的进度条转圈而不是再画一个数。
+struct StepLine {
+    QString text;
+    int percent = -1;
+};
+
+StepLine stepLineOf(const Tasks::TaskSnapshot &task) {
+    const Tasks::TaskStepSummary step = Tasks::currentStepOf(task);
+    StepLine line{step.name, Tasks::percentOf(task)};
+    if (step.index < 0 || step.index >= task.steps.size()) return line;
+    const QString note = task.steps.at(step.index).note;
+    if (note.isEmpty()) return line;
+    line.text = note;
+    line.percent = -1;
+    return line;
+}
+
 /// 终态那句话给不出原因时的兜底（任务的失败原因可能被上游漏填）。
 QString reasonOrFallback(const QString &reason) {
     return reason.trimmed().isEmpty()
@@ -85,6 +106,9 @@ void PlayAfterInstall::note(const QString &sessionId, const QString &text) {
 void PlayAfterInstall::settle(const QString &instanceName) {
     m_tracked.remove(instanceName);
     m_launching.remove(instanceName);
+    // 会话只陪这一段：装完、启动有结果之后就不该再留着，否则下一次 `play.launch` 同一个
+    // 实例时 `sessionOf()` 查到的还是上一次安装登记的那条会话（#4）。
+    m_sessions.remove(instanceName);
 }
 
 void PlayAfterInstall::settleSoon(const QString &instanceName) {
@@ -92,7 +116,10 @@ void PlayAfterInstall::settleSoon(const QString &instanceName) {
     // 到的（同一个 `versionDownloadFinished`），谁先谁后不定。被盯着的失败不弹那个框，判据是
     // `watchingInstance()` —— 所以名字留到本轮事件循环走完再摘，之后就不该再算了。
     m_launching.remove(instanceName);
-    QTimer::singleShot(0, this, [this, instanceName] { m_tracked.remove(instanceName); });
+    QTimer::singleShot(0, this, [this, instanceName] {
+        m_tracked.remove(instanceName);
+        m_sessions.remove(instanceName);
+    });
 }
 
 void PlayAfterInstall::onTaskFinished(Tasks::TaskId id, bool success) {
@@ -179,7 +206,8 @@ void PlayAfterInstall::onTaskChanged(Tasks::TaskId id) {
     const Tasks::TaskSnapshot task = m_tasks->snapshot(id);
     if (!Tasks::isActiveState(task.state)) return;  // 终态走 onTaskFinished
     if (const auto it = m_watched.constFind(id); it != m_watched.cend()) {
-        emit installProgress(it.value(), Tasks::currentStepOf(task).name, Tasks::percentOf(task),
+        const StepLine line = stepLineOf(task);
+        emit installProgress(it.value(), line.text, line.percent,
                              task.state == Tasks::TaskState::Queued);
         return;
     }

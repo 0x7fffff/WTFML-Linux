@@ -11761,6 +11761,10 @@ Instance folder: %1</translation>
             <translation>Downloading Java %1…</translation>
         </message>
         <message>
+            <source>正在下载 Java %1… %2%</source>
+            <translation>Downloading Java %1… %2%</translation>
+        </message>
+        <message>
             <source>Java 下载已取消</source>
             <translation>Java download canceled</translation>
         </message>

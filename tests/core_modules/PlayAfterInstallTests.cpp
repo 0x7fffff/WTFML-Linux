@@ -6,6 +6,8 @@
  * 两个任务交错各管各的。B7 加三格：安装进度与终态的信号、装完那一次启动的进度与结果、
  * 启动早退没建任务时按失败收尾。HUD 修复单 B 再加五格：被盯实例的判据、结果回到对话、
  * 没登录不启动 + 登录后只启动一次、内存只提示不改设置、失败原因原样带出。
+ * 第二轮 HUD 修复再加两格：步骤有小字时 HUD 显示小字（R8）、收尾之后同一个实例再启动
+ * 不再写回原来那条会话（#4）。
  */
 
 #include "Support.hpp"
@@ -407,5 +409,89 @@ void runPlayAfterInstallTests() {
         rig.tasks.succeed(waiting);
         check(spy.notes.size() == 5 && noteText(4) == QStringLiteral("ATM10 已装好，登录后自动启动。"),
               "PA12 装好但没登录", noteText(4));
+    }
+
+    section("PA13. 步骤有小字时 HUD 显示小字（R8）：Java 下载那句带百分比");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        const QString name = QStringLiteral("All the Mods 10");
+        const Tasks::TaskId task = rig.tasks.begin(
+            Tasks::TaskKind::Install, QStringLiteral("安装 All the Mods 10"), name,
+            {Tasks::TaskStep{QStringLiteral("解析清单与检查环境"), Tasks::TaskStepState::Running, QString()},
+             Tasks::TaskStep{QStringLiteral("下载文件"), Tasks::TaskStepState::Pending, QString()}});
+        rig.afterInstall.watch(task, name);
+        const auto stepText = [&spy] {
+            return spy.progress.isEmpty() ? QString() : spy.progress.constLast().at(1).toString();
+        };
+        const auto stepPercent = [&spy] {
+            return spy.progress.isEmpty() ? -2 : spy.progress.constLast().at(2).toInt();
+        };
+        rig.tasks.setProgress(task, 10, 100);
+        check(stepText() == QStringLiteral("解析清单与检查环境") && stepPercent() == 10,
+              "PA13 步骤没有小字：照旧是步骤名和任务百分比", stepText());
+
+        // 下载那句写在当前步骤的小字里（`TaskStep::note`，`ImportController` 一直往里写）：
+        // HUD 读的就是这一行，不下沉到小字的话 Java 下载那三分钟一直是「解析清单与检查环境」。
+        rig.tasks.setStepState(task, 0, Tasks::TaskStepState::Running,
+                               QStringLiteral("正在下载 Java 21… 45%"));
+        check(stepText() == QStringLiteral("正在下载 Java 21… 45%") && stepPercent() == -1,
+              "PA13 有小字：HUD 写小字，百分比留给字里（进度条转圈，不另画一个数）",
+              stepText() + QLatin1Char('|') + QString::number(stepPercent()));
+
+        // 下载完了、小字清掉：回到步骤名。
+        rig.tasks.setStepState(task, 0, Tasks::TaskStepState::Running, QString());
+        check(stepText() == QStringLiteral("解析清单与检查环境") && stepPercent() == 10,
+              "PA13 小字清掉之后回到步骤名", stepText());
+
+        // 认的是**当前跑着**那一步的小字，不是死认第一步。
+        rig.tasks.setStepState(task, 0, Tasks::TaskStepState::Done);
+        rig.tasks.setStepState(task, 1, Tasks::TaskStepState::Running,
+                               QStringLiteral("正在下载 Java 21… 80%"));
+        check(stepText() == QStringLiteral("正在下载 Java 21… 80%") && stepPercent() == -1,
+              "PA13 换一步跑：看那一步的小字", stepText());
+    }
+
+    section("PA14. 收尾之后同一个实例再启动，结果不再写进原来那条会话（#4）");
+    {
+        Rig rig;
+        Spies spy(rig.afterInstall);
+        QString session = QStringLiteral("s1");
+        rig.afterInstall.setSessionProbe([&session] { return session; });
+        const QString name = QStringLiteral("ATM10");
+        const Tasks::TaskId install = rig.installTask(name);
+        rig.afterInstall.watch(install, name);
+        rig.tasks.succeed(install);
+        const Tasks::TaskId firstLaunch =
+            rig.tasks.begin(Tasks::TaskKind::Launch, QStringLiteral("启动 ATM10"), name);
+        rig.tasks.succeed(firstLaunch);
+        check(spy.notes.size() == 1 && spy.notes.constFirst().at(0).toString() == QStringLiteral("s1") &&
+                  spy.notes.constFirst().at(1).toString() == QStringLiteral("ATM10 已启动。"),
+              "PA14 装完自动启动那一次：结果写回发起安装的那条会话",
+              spy.notes.isEmpty() ? QString() : spy.notes.constFirst().at(1).toString());
+        check(rig.afterInstall.sessionOf(name).isEmpty(),
+              "PA14 收尾之后「实例 → 会话」这一条摘掉了");
+
+        // 第二个会话「再开一次刚才那个」走 `play.launch`：宿主启动前 `expectLaunch()`，
+        // 那条路不登记会话。收尾时没清的话，这里查到的还是第一次安装登记的 s1。
+        session = QStringLiteral("s2");
+        rig.afterInstall.expectLaunch(name);
+        const Tasks::TaskId secondLaunch =
+            rig.tasks.begin(Tasks::TaskKind::Launch, QStringLiteral("启动 ATM10"), name);
+        rig.tasks.succeed(secondLaunch);
+        check(spy.launchResult.size() == 2 && spy.launchResult.constLast().at(1).toBool(),
+              "PA14 第二次启动的结果照发（HUD 那一行还在）");
+        bool wroteToOldSession = false;
+        for (int i = 1; i < spy.notes.size(); ++i) {
+            if (spy.notes.at(i).at(0).toString() == QStringLiteral("s1")) wroteToOldSession = true;
+        }
+        check(!wroteToOldSession, "PA14 第二句没落进第一次那条会话",
+              spy.notes.size() > 1 ? spy.notes.constLast().at(0).toString() : QString());
+        // 本地那句带着空会话号：`AgentController::notePlayOutcome()` 遇到空会话直接返回，
+        // 这句话由模型在本会话里自己说，不会重复。
+        check(spy.notes.size() == 2 && spy.notes.constLast().at(0).toString().isEmpty(),
+              "PA14 本地那句的会话号为空（交给调用方丢弃）",
+              QString::number(spy.notes.size()) + QLatin1Char('|') +
+                  (spy.notes.isEmpty() ? QString() : spy.notes.constLast().at(0).toString()));
     }
 }

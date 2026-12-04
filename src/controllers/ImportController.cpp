@@ -675,6 +675,29 @@ bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskI
     };
     setJavaNote(note);
 
+    // 百分比也写进这句小字（R8）：这一段通常三分钟上下，只有不带数的「正在下载 Java 21…」
+    // 时玩家以为卡住了（HUD 读的就是这句小字）。回调在下载线程上，回主线程再写账本
+    // —— 和启动那条路的写法一致（`LaunchController` 挑 Java 那一段）。
+    auto lastPercent = std::make_shared<std::atomic_int>(-1);
+    const auto noteAlive = std::make_shared<std::atomic_bool>(true);
+    const auto onJavaProgress = [this, setJavaNote, requiredJavaMajor, lastPercent,
+                                 noteAlive](qint64 done, qint64 total) {
+        // `total <= 0` 是「不知道总共多大」：保住开头那句不带百分比的就够了。
+        if (total <= 0 || !noteAlive->load()) return;
+        const qint64 percent64 = done * 100 / total;
+        const int percent = int(qBound<qint64>(qint64(0), percent64, qint64(100)));
+        if (lastPercent->exchange(percent) == percent) return;
+        QMetaObject::invokeMethod(
+            this,
+            [setJavaNote, requiredJavaMajor, percent, noteAlive]() {
+                if (!noteAlive->load()) return;
+                setJavaNote(ImportController::tr("正在下载 Java %1… %2%")
+                                .arg(requiredJavaMajor)
+                                .arg(percent));
+            },
+            Qt::QueuedConnection);
+    };
+
     // 用户在任务中心按了取消：这一趟要停下来。`ensureJavaForVersion()` 收的是一个合作式
     // 取消位（启动那条路也用同一个口子），它在每个数据块 / 下一步之前看一眼 —— 不接的话
     // 任务已经显示「已取消」，后台还在下几百 MB。
@@ -696,13 +719,16 @@ bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskI
     m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
     runOffUiThread([&] {
         ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
-                                               &downloadError, false, true, {},
+                                               &downloadError, false, true, onJavaProgress,
                                                userCancelled.get());
     });
+    noteAlive->store(false);
     m_owner->leaveSyncWait();
     disconnect(cancelLink);
 
     if (ready && javaStore->installerJavaFor(requiredJavaMajor, io.javaPath, &found, &javaReason)) {
+        // 下载完了就把这句小字清掉：不然它一直挂在这一步上，说的是一件已经做完的事。
+        setJavaNote(QString());
         if (installerJavaOut != nullptr) *installerJavaOut = found;
         return true;
     }
