@@ -24005,7 +24005,7 @@ How to complete: Open the project page above, find the file matching the game ve
         </message>
         <message>
             <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的 Java 页调整。</source>
-            <translation>This modpack asks for %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the instance's Java page.</translation>
+            <translation>This modpack asks for %1 GB of memory and %2 GB is set, so it may stutter. You can change this in Instance settings on the Java page.</translation>
         </message>
     </context>
     <context>
