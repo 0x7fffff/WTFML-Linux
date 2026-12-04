@@ -105,6 +105,10 @@ public:
                                  const QString &sessionTitle = QString(), bool backup = true) const;
 
     static bool isConfigWhitelist(const QString &relativePath);
+    /// 模型把路径写成启动器视角的 `versions/<实例名>/…` 时剥掉那一层：这些工具的根就是实例
+    /// 目录本身，照原样拼会得到 `…/versions/<实例名>/versions/<实例名>/…`。只认根目录自己的
+    /// 名字，别的 `versions/` 照旧。剥完是空串 = 指实例根。
+    static QString relativeToInstanceRoot(const QString &root, const QString &relativePath);
     static int maxReadBytes();
     static int maxInlineBytes();
     static int maxListEntries();

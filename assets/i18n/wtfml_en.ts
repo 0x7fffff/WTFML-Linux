@@ -1151,6 +1151,10 @@ This server runs with your Windows user privileges and can access local files an
     <context>
         <name>AgentExecutionController</name>
         <message>
+            <source>未知工具：%1。是不是想用 %2？</source>
+            <translation>Unknown tool: %1. Did you mean %2?</translation>
+        </message>
+        <message>
             <source>阶段：%1</source>
             <translation>Phase: %1</translation>
         </message>
@@ -2445,6 +2449,10 @@ Location: %4
     </context>
     <context>
         <name>AgentLoop</name>
+        <message>
+            <source>与本轮上一次调用参数相同，已复用上次结果（没有重新执行）。</source>
+            <translation>Same arguments as an earlier call in this round; reused that result instead of running again.</translation>
+        </message>
         <message>
             <source>模型客户端未就绪。</source>
             <translation>Model client isn't ready.</translation>
@@ -5209,6 +5217,10 @@ Start a new chat for each separate problem.</translation>
     </context>
     <context>
         <name>AgentWorkflow</name>
+        <message>
+            <source>%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 repair.begin 执行后才产生，提交计划时写成 {"$from":"step:%4.result.data.transactionId"}（workspaceId 同理）。</source>
+            <translation>Invalid arguments for %1: %2. transactionId and workspaceId only exist after step %3 (repair.begin) runs; in the plan write them as {"$from":"step:%4.result.data.transactionId"} (same for workspaceId).</translation>
+        </message>
         <message>
             <source>参数 %1 的引用格式有误（%2）；仅支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
             <translation>The reference format of parameter %1 is invalid (%2); only step:&lt;step number&gt;.result.data.&lt;field&gt; is supported.</translation>

@@ -844,6 +844,16 @@ public:
     QString instanceMinecraftVersion(const QString &instanceId) const;
 
     /**
+     * @brief 实例自己那份（**没合并过**的）json 里写的 `clientVersion`；没有就是空串。
+     *
+     * PCL / HMCL 那类把整份 json 合进实例目录的实例只有这一格说得出它基于哪个原版：
+     * 它们的 `id` 是用户起的名字、`inheritsFrom` 是空的。`instanceMinecraftVersion()` 的
+     * 最后一档读的就是它；调用方（智能体的实例事实）拿它区分版本是「清单认账的目录名」还是
+     * 「json 自己写的」。**这里不做清单校验**，只原样回读。
+     */
+    QString instanceClientVersion(const QString &instanceId) const;
+
+    /**
      * @brief 那个游戏版本**有没有数据包这个东西** —— 纯函数那一半，不碰盘。
      * @param versionId 版本号（也可以是实例的目录名，判据自己会过滤）。
      * @param releaseTime 盘上那份 json 里的 `releaseTime`（`T15:11:46+00:00` 这种）；

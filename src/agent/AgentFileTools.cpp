@@ -35,6 +35,20 @@ bool isRootPath(const QString &relativePath) {
     return value.isEmpty() || value == QStringLiteral(".");
 }
 
+/// 模型常把路径写成启动器视角的 `versions/<实例名>/…`，而这些工具的根**就是**实例目录本身：
+/// 照原样拼会得到 `…/versions/<实例名>/versions/<实例名>/…`（12-02 那次 `fs.read` 就是这么
+/// 撞的 not_found）。这里把这一层前缀剥掉；只认根目录自己的名字，别的 `versions/` 照旧。
+QString stripInstancePrefix(const QString &root, const QString &relativePath) {
+    const QString rootName = QDir::fromNativeSeparators(root).section(QLatin1Char('/'), -1);
+    if (rootName.isEmpty()) return relativePath;
+    QString value = QDir::fromNativeSeparators(relativePath).trimmed();
+    while (value.startsWith(QStringLiteral("./"))) value.remove(0, 2);
+    const QString prefix = QStringLiteral("versions/") + rootName;
+    if (value == prefix) return QString();
+    if (value.startsWith(prefix + QLatin1Char('/'))) return value.mid(prefix.size() + 1);
+    return relativePath;
+}
+
 QString lineDiff(const QString &oldText, const QString &newText) {
     if (oldText == newText) return {};
     QString diff = QStringLiteral("--- %1\n+++ %2\n")
@@ -47,6 +61,10 @@ QString lineDiff(const QString &oldText, const QString &newText) {
 }
 }  // namespace
 
+
+QString AgentFileTools::relativeToInstanceRoot(const QString &root, const QString &relativePath) {
+    return stripInstancePrefix(root, relativePath);
+}
 
 int AgentFileTools::maxReadBytes() { return 1024 * 1024; }
 int AgentFileTools::maxInlineBytes() { return 256 * 1024; }
@@ -64,10 +82,10 @@ AgentDirMetadata AgentFileTools::list(const QString &root, const QString &relati
                                       QString *problem, QString *errorCode) const {
     AgentDirMetadata result;
     AgentWinPath::Info info;
-    const bool isRoot = isRootPath(relativePath);
+    const QString relative = stripInstancePrefix(root, relativePath);
+    const bool isRoot = isRootPath(relative);
     if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem,
-                                                errorCode)) {
+               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
         return result;
     }
     result.exists = true;
@@ -104,10 +122,10 @@ QList<AgentFileNameEntry> AgentFileTools::listNames(const QString &root,
     QList<AgentFileNameEntry> result;
     if (truncated != nullptr) *truncated = false;
     AgentWinPath::Info info;
-    const bool isRoot = isRootPath(relativePath);
+    const QString relative = stripInstancePrefix(root, relativePath);
+    const bool isRoot = isRootPath(relative);
     if (isRoot ? !AgentWinPath::resolveRoot(root, &info, problem, errorCode)
-               : !AgentWinPath::resolveExisting(root, relativePath, true, &info, problem,
-                                                errorCode)) {
+               : !AgentWinPath::resolveExisting(root, relative, true, &info, problem, errorCode)) {
         return result;
     }
     const int cap = qBound(1, limit, maxListEntries());
@@ -133,7 +151,8 @@ AgentFileReadResult AgentFileTools::read(const QString &root, const QString &rel
     AgentWinPath::Info info;
     QString problem;
     QString errorCode;
-    if (!AgentWinPath::resolveExisting(root, relativePath, false, &info, &problem, &errorCode)) {
+    const QString relative = stripInstancePrefix(root, relativePath);
+    if (!AgentWinPath::resolveExisting(root, relative, false, &info, &problem, &errorCode)) {
         result.errorCode = errorCode;
         result.error = makeError(Agent::ErrorKind::ToolError, problem);
         return result;
@@ -174,9 +193,10 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
                                             const QString &expectedSha256,
                                             const QString &identityToken) const {
     AgentWritePlan plan;
-    plan.relativePath = relativePath;
+    const QString relative = stripInstancePrefix(root, relativePath);
+    plan.relativePath = relative;
     plan.newContent = content;
-    if (!isConfigWhitelist(relativePath)) {
+    if (!isConfigWhitelist(relative)) {
         plan.errorCode = QStringLiteral("permission_denied");
         plan.error = makeError(Agent::ErrorKind::EgressBlocked,
                                QCoreApplication::translate("AgentFileTools", "只允许写入 config/**、defaultconfigs/** 和 options.txt。"));
@@ -189,7 +209,7 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
     }
     QString normalized;
     QString problem;
-    if (!AgentWinPath::normalizeRelative(relativePath, &normalized, &problem, &plan.errorCode)) {
+    if (!AgentWinPath::normalizeRelative(relative, &normalized, &problem, &plan.errorCode)) {
         plan.error = makeError(Agent::ErrorKind::ToolError, problem);
         return plan;
     }
