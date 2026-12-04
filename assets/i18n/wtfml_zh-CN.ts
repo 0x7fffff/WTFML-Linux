@@ -4057,7 +4057,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>（已截断）</source>
+            <source>，列出前 %1 个</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -375,8 +375,10 @@ AgentToolResult AgentPlayToolEngine::handleGameVersions(const Agent::ToolCall &c
             out.status = AgentToolResult::Status::Ok;
             out.summary = QCoreApplication::translate("AgentPlayToolEngine", "可用版本 %1 个%2。")
                               .arg(versions.size())
-                              .arg(truncated ? QCoreApplication::translate("AgentPlayToolEngine", "（已截断）") : QString());
+                              .arg(truncated ? QCoreApplication::translate("AgentPlayToolEngine", "，列出前 %1 个").arg(limit) : QString());
+            // `total` 是截断前的条数：工具卡详情按它写「共 N 个」，别看截断后的数组。
             out.data = QJsonObject{{QStringLiteral("versions"), array},
+                                   {QStringLiteral("total"), int(versions.size())},
                                    {QStringLiteral("truncated"), truncated}};
             deliver(call, out);
         },
@@ -421,9 +423,11 @@ AgentToolResult AgentPlayToolEngine::handleLoaderVersions(const Agent::ToolCall 
             out.status = AgentToolResult::Status::Ok;
             out.summary = QCoreApplication::translate("AgentPlayToolEngine", "%1 个加载器版本%2。")
                               .arg(versions.size())
-                              .arg(versions.size() > count ? QCoreApplication::translate("AgentPlayToolEngine", "（已截断）") : QString());
+                              .arg(versions.size() > count ? QCoreApplication::translate("AgentPlayToolEngine", "，列出前 %1 个").arg(count) : QString());
+            // `total` 是截断前的条数（见 play.gameVersions）。
             out.data = QJsonObject{{QStringLiteral("versions"), versionsJson},
                                    {QStringLiteral("stable"), stableJson},
+                                   {QStringLiteral("total"), int(versions.size())},
                                    {QStringLiteral("truncated"), versions.size() > count}};
             deliver(call, out);
         },
@@ -615,8 +619,10 @@ AgentToolResult AgentPlayToolEngine::handleModpackVersions(const Agent::ToolCall
             out.status = AgentToolResult::Status::Ok;
             out.summary = QCoreApplication::translate("AgentPlayToolEngine", "%1 个版本%2。")
                               .arg(versions.size())
-                              .arg(versions.size() > count ? QCoreApplication::translate("AgentPlayToolEngine", "（已截断）") : QString());
+                              .arg(versions.size() > count ? QCoreApplication::translate("AgentPlayToolEngine", "，列出前 %1 个").arg(count) : QString());
+            // `total` 是截断前的条数（见 play.gameVersions）。
             out.data = QJsonObject{{QStringLiteral("versions"), array},
+                                   {QStringLiteral("total"), int(versions.size())},
                                    {QStringLiteral("truncated"), versions.size() > count}};
             deliver(call, out);
         },
