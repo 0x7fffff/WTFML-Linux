@@ -168,8 +168,9 @@ bool AgentLauncherHostImpl::searchResources(const QString &sessionId,
                 row.downloads = hit.downloads;
                 if (kind == ResourceCatalog::Kind::Mod && installedKnown) {
                     row.installedKnown = true;
-                    row.installed = installedKeys.contains(row.source + QLatin1Char(':') +
-                                                           hit.projectId);
+                    // 键是 `<来源>-<项目号>`（`ResourceCatalog::Hit::iconCacheId()`）：
+                    // `installedModKeys()` 递回来的就是这张表，拼错了这里永远是「没装」。
+                    row.installed = installedKeys.contains(hit.iconCacheId());
                 }
                 out.hits.append(row);
             }
