@@ -10861,7 +10861,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>%1 已装好，登录后自动启动</source>
+            <source>尚未登录账号</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -11573,6 +11573,10 @@ Minecraft：%2%3
         </message>
         <message>
             <source>正在下载 Java %1…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在下载 Java %1… %2%</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16265,6 +16269,18 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择「使用 %1 MB 启动」后，此实例以后都按 %1 MB 启动；可在实例设置的「启动设置」页修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>可关闭其他程序释放内存，或在实例设置的「启动设置」页调整内存分配。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>可用内存不足</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16314,18 +16330,6 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>推荐内存启动</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -18810,6 +18814,14 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>「%1」将不再提醒 Java 版本不符。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存「%1」的内存设置：%2</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的内存分配已设为 %2 MB。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23553,7 +23565,11 @@ SHA-256：%2
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。</source>
+            <source>整合包需要 %1 GB 内存，本机当前可用内存不足，启动时可能卡顿。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按整合包要求为此实例分配 %1 GB 内存，可在实例设置的「启动设置」页调整。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -23574,10 +23590,6 @@ SHA-256：%2
         </message>
         <message>
             <source>%1 已装好，登录后自动启动。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

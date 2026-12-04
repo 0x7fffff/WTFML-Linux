@@ -16583,6 +16583,18 @@ Re-import the modpack with the same instance name to resume downloading.</transl
             <translation>Changed the Java for "%1" to %2</translation>
         </message>
         <message>
+            <source>本次启动最多分配 %1 MB 内存，整合包最低需要 %2 MB。</source>
+            <translation>This launch is set to use up to %1 MB of memory; the modpack requires at least %2 MB.</translation>
+        </message>
+        <message>
+            <source>选择「使用 %1 MB 启动」后，此实例以后都按 %1 MB 启动；可在实例设置的「启动设置」页修改。</source>
+            <translation>If you choose "Launch with %1 MB", this instance will launch with %1 MB from then on. You can change it on the "Launch settings" tab in instance settings.</translation>
+        </message>
+        <message>
+            <source>可关闭其他程序释放内存，或在实例设置的「启动设置」页调整内存分配。</source>
+            <translation>Close other programs to free memory, or adjust the allocation on the "Launch settings" tab in instance settings.</translation>
+        </message>
+        <message>
             <source>可用内存不足</source>
             <translation>Low available memory</translation>
         </message>
@@ -16637,18 +16649,6 @@ Set the path manually in Instance settings before launching.</translation>
         <message>
             <source>推荐内存启动</source>
             <translation>Launch with Recommended Memory</translation>
-        </message>
-        <message>
-            <source>本次启动最多分配 %1 MB 内存，整合包建议至少分配 %2 MB。</source>
-            <translation>This launch is set to use up to %1 MB of memory. The modpack recommends at least %2 MB.</translation>
-        </message>
-        <message>
-            <source>可按建议值启动一次。要长期调整，请打开「实例设置 → 启动」。</source>
-            <translation>You can use the recommended amount for this launch. For a lasting change, go to Instance Settings → Launch.</translation>
-        </message>
-        <message>
-            <source>可关闭其他程序释放内存，或在「实例设置 → 启动」中调整内存分配。</source>
-            <translation>Close other programs to free memory, or adjust the allocation in Instance Settings → Launch.</translation>
         </message>
         <message>
             <source>使用 %1 MB 启动</source>
@@ -19225,6 +19225,14 @@ This game directory and other instances won't be affected.</translation>
         <message>
             <source>「%1」将不再提醒 Java 版本不符。</source>
             <translation>Java mismatch warnings turned off for "%1".</translation>
+        </message>
+        <message>
+            <source>无法保存「%1」的内存设置：%2</source>
+            <translation>Couldn't save the memory settings for "%1": %2</translation>
+        </message>
+        <message>
+            <source>「%1」的内存分配已设为 %2 MB。</source>
+            <translation>Memory allocation for "%1" is now %2 MB.</translation>
         </message>
         <message>
             <source>正在校验登录并准备 Java。退出启动器将取消本次启动。
@@ -24056,8 +24064,12 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>See the task center for the reason.</translation>
         </message>
         <message>
-            <source>整合包建议分配 %1 GB 内存，当前为 %2 GB，可能卡顿；可在实例设置的「启动设置」页调整。</source>
-            <translation>This modpack recommends %1 GB of memory and %2 GB is set, so it may stutter. You can change this on the "Launch settings" tab in instance settings.</translation>
+            <source>整合包需要 %1 GB 内存，本机当前可用内存不足，启动时可能卡顿。</source>
+            <translation>This modpack needs %1 GB of memory, and this machine doesn't have enough available right now, so it may stutter.</translation>
+        </message>
+        <message>
+            <source>已按整合包要求为此实例分配 %1 GB 内存，可在实例设置的「启动设置」页调整。</source>
+            <translation>This instance is now allocated %1 GB of memory as the modpack requires. You can change this on the "Launch settings" tab in instance settings.</translation>
         </message>
         <message>
             <source>%1 已启动。</source>
@@ -24078,10 +24090,6 @@ How to complete: Open the project page above, find the file matching the game ve
         <message>
             <source>%1 已装好，登录后自动启动。</source>
             <translation>%1 is installed. It will launch automatically after you sign in.</translation>
-        </message>
-        <message>
-            <source>整合包建议分配 %1 GB 内存，本机内存可能不足。</source>
-            <translation>This modpack recommends %1 GB of memory; this machine may not have enough.</translation>
         </message>
     </context>
     <context>
