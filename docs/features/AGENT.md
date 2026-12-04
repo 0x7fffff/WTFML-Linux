@@ -187,6 +187,8 @@ agent/
 
 内部消息转 OpenAI：system、user/assistant 文本、assistant `tool_calls`、tool 结果带 `tool_call_id`；工具结果是 JSON：`ok`、`summary`、`data`、`error?`，`data.evidence[]` 是证据。
 
+发给模型前统一做一次配对清洗（`AgentContextBuilder::pairToolMessages`，压缩投影共用同一个函数）：没有声明过的 `tool_call_id` 的工具结果丢掉，没有结果的 `tool_calls` 去掉（正文留着）。端点要求每个 `tool_call_id` 都有结果、每个结果都有调用，不配对会整轮被拒。
+
 工具结果超过单次上限（输入预算的 1/8，夹在 2000~12000 token）时整份存成模型可读 artifact，消息里只留 `summary` 与 `data.artifactId` / `chars` / `estimatedTokens` 并标 `truncated: true`，模型用 `artifact.read` 按 offset / length 分页取。存不成（没会话、配额满）时照原样发，不把结果弄丢。
 
 系统及模式提示先于历史消息。界面语言和工作流状态在新用户轮记录，随该用户消息追加。历史投影沿用已经发送的用户轮快照。压缩说明这类本地 system 消息只在界面显示，不进请求。
@@ -277,6 +279,8 @@ agent/
 ### 8.4 持久化时机
 
 用户消息后、assistant 完成/中断后、每个工具结果后、审批创建/决定后、重命名/固定/删除后保存；流式每 2 秒最多一次。
+
+assistant 的终稿在 `AgentLoop::messageAdded` 就写进会话（带 `tool_calls`、状态不再是 streaming），不只靠流式窗口：那个窗口只有一个槽位，下一轮的流式更新会把它盖掉，终稿就落不了盘。已经落盘的非 streaming 消息不会被后来的流式旧稿覆盖。
 
 ### 8.5 异步工具
 

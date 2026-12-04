@@ -127,6 +127,39 @@ void runAgentContextTests() {
     }
 
     {
+        // #289 配对清洗：没有声明的工具结果丢掉，没有结果的 tool_calls 去掉（正文留着）。
+        Agent::Message assistant;
+        assistant.id = QStringLiteral("a1");
+        assistant.role = Agent::Role::Assistant;
+        assistant.content = QStringLiteral("调工具");
+        assistant.toolCalls = {{QStringLiteral("call-1"), QStringLiteral("fs_list"), {}},
+                               {QStringLiteral("call-2"), QStringLiteral("fs_list"), {}}};
+        Agent::Message answered;
+        answered.id = QStringLiteral("t1");
+        answered.role = Agent::Role::Tool;
+        answered.toolCallId = QStringLiteral("call-1");
+        answered.toolName = QStringLiteral("fs_list");
+        answered.content = QStringLiteral("{}");
+        Agent::Message orphan;
+        orphan.id = QStringLiteral("t2");
+        orphan.role = Agent::Role::Tool;
+        orphan.toolCallId = QStringLiteral("call-9");
+        orphan.toolName = QStringLiteral("fs_list");
+        orphan.content = QStringLiteral("{}");
+        const QList<Agent::Message> paired =
+            AgentContextBuilder::pairToolMessages({assistant, answered, orphan});
+        check(paired.size() == 2 && paired.at(0).toolCalls.size() == 1 &&
+                  paired.at(0).toolCalls.constFirst().id == QStringLiteral("call-1") &&
+                  paired.at(0).content == QStringLiteral("调工具") &&
+                  paired.at(1).toolCallId == QStringLiteral("call-1"),
+              "#289 上下文：没有声明的工具结果丢掉，没有结果的调用去掉",
+              QString("%1 条 / %2 个调用").arg(paired.size())
+                  .arg(paired.isEmpty() ? 0 : paired.at(0).toolCalls.size()));
+        AgentContextReport pairedReport;
+        const QList<Agent::Message> built = AgentContextBuilder::build(
+            {assistant, answered, orphan}, QStringLiteral("system"), 4096, 512, &pairedReport);
+        check(built.size() == 2 && pairedReport.messageCount == 2,
+              "#289 上下文：build() 发出去的消息同样配对", QString::number(built.size()));
         // #288 在线校准：系数把占用放大，预算判断跟着变；小于 1 的系数不缩小。
         QList<Agent::Message> one;
         Agent::Message message;

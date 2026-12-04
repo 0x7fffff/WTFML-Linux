@@ -276,6 +276,12 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         if (message.role == Agent::Role::Tool) {
             m_session.messages.append(message);
             scheduleSave();
+            return;
+        }
+        if (message.role == Agent::Role::Assistant) {
+            // 带 tool_calls 的 assistant 终稿也在这里落一次：它后面紧跟着工具结果，只靠流式快照
+            // （单槽，会被下一轮的流式更新盖掉）会把 tool_calls 丢在盘外（#289）。
+            upsertAssistant(message);
         }
     });
     connect(m_loop, &AgentLoop::toolCallStarted, this, [this](const Agent::ToolCall &call) {
