@@ -24065,7 +24065,7 @@ How to complete: Open the project page above, find the file matching the game ve
         </message>
         <message>
             <source>整合包需要 %1 GB 内存，本机当前可用内存不足，启动时可能卡顿。</source>
-            <translation>This modpack needs %1 GB of memory, and this machine doesn't have enough available right now, so it may stutter.</translation>
+            <translation>This modpack requires %1 GB of memory, but this machine doesn't have enough available right now, so the game may stutter on launch.</translation>
         </message>
         <message>
             <source>已按整合包要求为此实例分配 %1 GB 内存，可在实例设置的「启动设置」页调整。</source>
