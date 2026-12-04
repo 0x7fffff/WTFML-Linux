@@ -3,6 +3,9 @@
 #include "Support.hpp"
 #include "UiInstanceFilesTestHelpers.hpp"
 
+#include "Popups.hpp"
+
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QScrollBar>
@@ -183,6 +186,39 @@ int UiFilesRowsCheck(QApplication &app) {
         app.processEvents();
         expect(!list->property("wtfmlKeyboardFocus").toBool() && rowImage() == mouseMode,
                "a mouse press hides it again (back to the mouse-mode pixels)");
+    }
+
+    // ---- 守卫：行提示走自绘磨砂提示，屏幕上不出系统 QTipLabel（R6）----
+    {
+        const QRect firstRow = list->visualItemRect(list->item(0));
+        const auto systemTipShown = [] {
+            if (QToolTip::isVisible()) return true;
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                const bool isTip = QLatin1String(top->metaObject()->className()) == QLatin1String("QTipLabel");
+                if (top->isVisible() && isTip) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // 扫行尾：开关、删除等按钮由代理的 helpEvent 出提示。
+        bool anyPopup = false;
+        bool anySystem = false;
+        for (int x = firstRow.right() - 200; x < firstRow.right(); x += 4) {
+            Popups::hideTooltip();
+            QToolTip::hideText();
+            const QPoint pos(x, firstRow.center().y());
+            QHelpEvent help(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
+            // 直接叫代理：全局驱动见到条目有提示会先接走事件，不会走到这里。
+            list->itemDelegate()->helpEvent(&help, list, QStyleOptionViewItem(),
+                                            list->indexFromItem(list->item(0)));
+            anyPopup |= Popups::tooltipVisible();
+            anySystem |= systemTipShown();
+        }
+        expect(anyPopup && !anySystem, "row tooltips use Popups (no system QTipLabel on screen)",
+               QStringLiteral("popups=%1 system=%2").arg(anyPopup).arg(anySystem));
+        Popups::hideTooltip();
+        QToolTip::hideText();
     }
 
     printf("%s files-rows: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

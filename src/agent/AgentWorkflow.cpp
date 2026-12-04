@@ -466,7 +466,7 @@ QJsonObject AgentWorkflow::statusJson() const {
 
 QString AgentWorkflow::statusLine() const {
     if (!active()) return QString();
-    QString line = QCoreApplication::translate("AgentWorkflow", "模式：%1 · 阶段：%2").arg(m_skill.name, stageLabel());
+    QString line = QCoreApplication::translate("AgentWorkflow", "阶段：%1").arg(stageLabel());
     if (!m_steps.isEmpty()) {
         line += QCoreApplication::translate("AgentWorkflow", " · 计划 %1/%2 步").arg(m_executedSteps).arg(m_steps.size());
     }

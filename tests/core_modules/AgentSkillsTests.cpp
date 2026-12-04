@@ -44,7 +44,13 @@ void runAgentSkillsTests() {
     check(!general.requiresPlan, "技能：主入口不要求提交计划");
     check(!general.readOnly, "技能：主入口不是只读模式");
     check(general.promptId == QStringLiteral("general"), "提示词：general 的资源 id");
-    check(general.promptVersion >= 6, "提示词：general 有版本号");
+    check(general.promptVersion >= 8, "提示词：general 有版本号");
+    check(general.systemPrompt.contains(QStringLiteral("resources.search")) &&
+              general.systemPrompt.contains(QStringLiteral("resources.install")) &&
+              general.systemPrompt.contains(QStringLiteral("already_installed")) &&
+              general.systemPrompt.contains(QStringLiteral("mods.installFix")) &&
+              general.systemPrompt.contains(QStringLiteral("backup.restore")),
+          "提示词：general 写清资源搜索、安装边界、已装提示与撤销");
     check(general.promptProblem.isEmpty(), "提示词：general 资源可加载", general.promptProblem);
     check(general.promptHash.size() == 64, "提示词：general 有 SHA-256", general.promptHash);
     check(general.systemPrompt.contains(QStringLiteral("tools")) &&

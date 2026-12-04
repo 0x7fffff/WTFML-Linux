@@ -38,13 +38,6 @@ struct SessionMeta {
     bool isValid() const { return !id.isEmpty(); }
 };
 
-/// 模式卡片（技能）一行。
-struct SkillOption {
-    QString id;
-    QString name;
-    QString description;
-};
-
 /// MCP 服务器列表一行（阶段 2A）。
 struct McpServerRow {
     QString id;

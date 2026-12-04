@@ -396,6 +396,10 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentApprovalCard</name>
         <message>
+            <source> · 执行时单独确认</source>
+            <translation> · Confirmed separately when it runs</translation>
+        </message>
+        <message>
             <source>展开全文</source>
             <translation>Show full text</translation>
         </message>
@@ -461,6 +465,13 @@ Select "Sign out" to try again.</translation>
         </message>
     </context>
     <context>
+        <name>AgentApprovalPolicy</name>
+        <message>
+            <source>这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。</source>
+            <translation>This action isn't covered by plan approval or Auto-safe and is always confirmed each time.</translation>
+        </message>
+    </context>
+    <context>
         <name>AgentArtifactStore</name>
         <message>
             <source>artifact 缺少会话 ID。</source>
@@ -502,40 +513,8 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentAutoSafe</name>
         <message>
-            <source>这个设置键能改变游戏用哪段代码，Auto-safe 不放行：%1</source>
-            <translation type="unfinished">Setting key can alter code execution; blocked by Auto-safe: %1</translation>
-        </message>
-        <message>
-            <source>世界/存档不在事务授权范围</source>
-            <translation type="unfinished">World/save paths aren't covered by transaction authorization</translation>
-        </message>
-        <message>
             <source>路径里带 .. 不在授权范围</source>
-            <translation type="unfinished">Paths containing .. aren't covered by authorization</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的写入必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished">Writes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>写入必须落在本事务的工作区里</source>
-            <translation type="unfinished">Writes must stay within this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>Auto-safe 下的模组改动必须先 repair.begin 打开事务工作区</source>
-            <translation type="unfinished">Mod changes under Auto-safe must open a transaction workspace with repair.begin first</translation>
-        </message>
-        <message>
-            <source>模组改动必须落在本事务的工作区里</source>
-            <translation type="unfinished">Mod changes must land in this transaction's workspace</translation>
-        </message>
-        <message>
-            <source>这个操作不在 Auto-safe 范围（会动原实例或共享库）</source>
-            <translation type="unfinished">Action isn't covered by Auto-safe (modifies original instance or shared libraries)</translation>
-        </message>
-        <message>
-            <source>工具 %1 不在 Auto-safe 的授权类型里</source>
-            <translation type="unfinished">Tool %1 isn't authorized for Auto-safe</translation>
+            <translation>Paths containing .. aren't covered by authorization</translation>
         </message>
     </context>
     <context>
@@ -590,6 +569,10 @@ Select "Sign out" to try again.</translation>
         <message>
             <source>备份目录未能完全删除。</source>
             <translation>Couldn't completely remove backup folder.</translation>
+        </message>
+        <message>
+            <source>设置 %1 未能写回。</source>
+            <translation>Couldn't write setting %1 back.</translation>
         </message>
     </context>
     <context>
@@ -693,18 +676,6 @@ Select "Sign out" to try again.</translation>
             <translation>Workflow failed; can't continue writing. Explain the failure and submit a new plan.</translation>
         </message>
         <message>
-            <source>修复计划尚未批准。请先用 workflow.submitPlan 提交计划。</source>
-            <translation>Repair plan isn't approved. Submit one with workflow.submitPlan first.</translation>
-        </message>
-        <message>
-            <source>计划中的步骤已全部执行，不能继续写入。请先验证并提交报告。</source>
-            <translation>All plan steps have completed; verify and submit the report before further writes.</translation>
-        </message>
-        <message>
-            <source>计划须按顺序执行：当前第 %1 步为 %2，不是 %3。</source>
-            <translation>Plan must run in order: current step %1 is %2, not %3.</translation>
-        </message>
-        <message>
             <source>未知工具。</source>
             <translation>Unknown tool.</translation>
         </message>
@@ -736,12 +707,12 @@ Select "Sign out" to try again.</translation>
             <translation>Auto-read logs or metadata may be sent to the current model service: %1</translation>
         </message>
         <message>
-            <source>事务结束：Auto-safe 审计已写入 %1（%2 次启动）。</source>
-            <translation>Transaction ended: Auto-safe audit written to %1 (%2 launches).</translation>
+            <source>Auto-safe 已绑定事务 %1：隔离副本内的修改与测试启动不再逐步确认。</source>
+            <translation>Auto-safe is bound to transaction %1: changes and test launches inside the isolated copy no longer need step-by-step confirmation.</translation>
         </message>
         <message>
-            <source>事务已结束，Auto-safe 关闭。</source>
-            <translation>Transaction ended; Auto-safe turned off.</translation>
+            <source>事务已结束，Auto-safe 保持开启；审计已写入 %1（启动 %2 次）。</source>
+            <translation>Transaction ended; Auto-safe stays on. Audit written to %1 (%2 launches).</translation>
         </message>
         <message>
             <source>API 未配置</source>
@@ -770,18 +741,6 @@ Select "Sign out" to try again.</translation>
         <message>
             <source>上次未完成的审批已作废；需要重新请求并确认。</source>
             <translation>Previous pending approval expired; request and confirm it again.</translation>
-        </message>
-        <message>
-            <source>打开后，计划一旦批准就按计划执行到事务结束：计划内的写盘和测试启动不再逐步弹审批。
-
-开着就一直有效；验证失败自动回滚；事务结束写审计。java.path、args.extraJvm、saves/ 和跨工作区写入无论如何都会被拒绝。
-
-不打开也可以修，只是每一步写盘都要你点一次「允许」。</source>
-            <translation>Once it's on, an approved plan runs to the end of the transaction: planned writes and test launches stop asking for approval step by step.
-
-It stays in effect as long as it's on; failed verification rolls back automatically; an audit is written when the transaction ends. java.path, args.extraJvm, saves/, and writes outside the workspace are always refused.
-
-You can repair without it too; every write then needs a separate Allow click.</translation>
         </message>
         <message>
             <source>检测到疑似凭据（%1），已在本机遮挡后再发送。</source>
@@ -852,10 +811,6 @@ You can repair without it too; every write then needs a separate Allow click.</t
             <translation>Couldn't save instance lock setting: %1</translation>
         </message>
         <message>
-            <source>Auto-safe 已绑定事务 %1：写入与启动都不再逐步确认。</source>
-            <translation>Auto-safe bound to transaction %1: writes and launches no longer prompt step by step.</translation>
-        </message>
-        <message>
             <source>崩溃急救模式的提示词不可用，请重启启动器后再试。</source>
             <translation>The Crash rescue prompt isn't available; restart the launcher and try again.</translation>
         </message>
@@ -872,14 +827,6 @@ You can repair without it too; every write then needs a separate Allow click.</t
             <translation>Locked instance</translation>
         </message>
         <message>
-            <source>要不要打开 Auto-safe</source>
-            <translation>Turn on Auto-safe?</translation>
-        </message>
-        <message>
-            <source>打开 Auto-safe</source>
-            <translation>Turn on Auto-safe</translation>
-        </message>
-        <message>
             <source>逐步确认</source>
             <translation>Confirm each step</translation>
         </message>
@@ -890,6 +837,26 @@ You can repair without it too; every write then needs a separate Allow click.</t
         <message>
             <source>当前模式的提示词不可用，请重启启动器后再试。</source>
             <translation>The prompt for the current mode isn't available; restart the launcher and try again.</translation>
+        </message>
+        <message>
+            <source>是否开启 Auto-safe</source>
+            <translation>Turn on Auto-safe?</translation>
+        </message>
+        <message>
+            <source>开启后，隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效；验证失败将自动回滚，修复应用到原实例前仍需确认一次。
+
+Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
+
+不开启也可修复：批准修复计划后，计划内的步骤不再逐一确认。</source>
+            <translation>With Auto-safe on, changes and test launches inside the isolated copy no longer need step-by-step confirmation, for the rest of this chat. If verification fails, changes are rolled back automatically; applying the repair to the original instance still needs one confirmation.
+
+Java path, JVM arguments, backup restores, and world save writes are always confirmed each time.
+
+You can also repair without it: once you approve the repair plan, the steps in that plan no longer need to be confirmed one by one.</translation>
+        </message>
+        <message>
+            <source>开启 Auto-safe</source>
+            <translation>Turn on Auto-safe</translation>
         </message>
         <message>
             <source>本会话已锁定实例：%1</source>
@@ -1054,24 +1021,20 @@ This server runs with your Windows user privileges and can access local files an
             <translation>High</translation>
         </message>
         <message>
-            <source>先停止当前回复再切换模式。</source>
-            <translation>Stop the current response before switching modes.</translation>
+            <source>Auto-safe 已开启：隔离副本内的修改与测试启动不再逐步确认，本次对话内持续有效。</source>
+            <translation>Auto-safe is on: changes and test launches inside the isolated copy no longer need step-by-step confirmation, for the rest of this chat.</translation>
         </message>
         <message>
-            <source>已切换至自由对话。</source>
-            <translation>Switched to Free chat.</translation>
+            <source>已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>已切换至「%1」：%2</source>
-            <translation>Switched to "%1": %2</translation>
+            <source>崩溃急救 · %1</source>
+            <translation>Crash rescue · %1</translation>
         </message>
         <message>
             <source>Auto-safe 在启动游戏模式里不可用。</source>
             <translation>Auto-safe is not available in Play mode.</translation>
-        </message>
-        <message>
-            <source>Auto-safe 已打开：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。开着就一直有效，事务结束写审计。</source>
-            <translation>Auto-safe enabled: writes, mod toggles, test launches and the commit no longer prompt step by step (outside the plan too). It stays in effect while on; an audit is written when the transaction ends.</translation>
         </message>
         <message>
             <source>等待事务</source>
@@ -1106,10 +1069,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Chat exported: %1</translation>
         </message>
         <message>
-            <source>模式「%1」不可用，请重启启动器后再试。</source>
-            <translation>Mode "%1" isn't available; restart the launcher and try again.</translation>
-        </message>
-        <message>
             <source>Auto-safe：%1，已启动 %2 次</source>
             <translation>Auto-safe: %1, %2 launches so far</translation>
         </message>
@@ -1140,6 +1099,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>配置已删除。</source>
             <translation>Profile deleted.</translation>
+        </message>
+        <message>
+            <source>检测到新的崩溃，已按新问题处理；之前的对话保留。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已按崩溃急救流程处理。</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -1204,10 +1171,6 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Unknown tool: %1.</translation>
         </message>
         <message>
-            <source>当前模式（%1）不允许调用 %2。</source>
-            <translation>Current mode (%1) doesn't allow calling %2.</translation>
-        </message>
-        <message>
             <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
             <translation>The plan has failed local validation %1 times in a row; resubmission is no longer accepted. Gather more information with read-only tools first; when you can't continue, call workflow.reportBlocked to state what's missing.</translation>
         </message>
@@ -1221,7 +1184,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>无法填写第 %1 步的参数：%2。请确认被引用的步骤已成功，或将该字段改为具体值。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't fill in the arguments for step %1: %2. Make sure the referenced step succeeded, or use a literal value.</translation>
         </message>
         <message>
             <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
@@ -1249,7 +1212,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>现场未变（%1 当时采的），直接沿用那份证据，没有重新采集。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance hasn't changed since %1, so that evidence was reused and nothing was collected again.</translation>
         </message>
         <message>
             <source>收集信息</source>
@@ -1329,6 +1292,22 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。</source>
             <translation>Repair transaction in progress; pass workspaceId to write to the workspace instead of the original instance.</translation>
+        </message>
+        <message>
+            <source>找不到这个工作区。</source>
+            <translation>Can't find this workspace.</translation>
+        </message>
+        <message>
+            <source>这个工作区不属于当前活动事务，不能读。</source>
+            <translation>This workspace doesn't belong to the active transaction and can't be read.</translation>
+        </message>
+        <message>
+            <source>（事务工作区副本）</source>
+            <translation>(transaction workspace copy)</translation>
+        </message>
+        <message>
+            <source>这是事务工作区里的副本：先用 fs.read 带上同一个 workspaceId 重读工作区里的这份文件，再用它返回的 fileIdentityToken 写入。</source>
+            <translation>This is the copy in the transaction workspace: first re-read the file with fs.read using the same workspaceId, then write it with the fileIdentityToken it returns.</translation>
         </message>
         <message>
             <source>写入 %1（%2 → %3 字节）</source>
@@ -1606,6 +1585,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Instance is running or busy with another operation; restore blocked. Wait for it to finish and try again.</translation>
         </message>
         <message>
+            <source>智能体正在修复此实例，请等修复结束后再还原。</source>
+            <translation>The agent is repairing this instance. Wait for the repair to finish before restoring.</translation>
+        </message>
+        <message>
             <source>版本管理未接入。</source>
             <translation>Version management isn't wired up.</translation>
         </message>
@@ -1630,6 +1613,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Instance folder doesn't exist.</translation>
         </message>
         <message>
+            <source>要备份的文件超过 512 MB，未创建备份。请缩小范围（例如只备份 config）。</source>
+            <translation>The files to back up exceed 512 MB, so no backup was created. Narrow the scope (for example, back up only config).</translation>
+        </message>
+        <message>
             <source>下载队列中还有任务正在进行，请待其完成后再修复。</source>
             <translation>A download is still running in the queue. Wait for it to finish before repairing.</translation>
         </message>
@@ -1650,8 +1637,8 @@ This server runs with your Windows user privileges and can access local files an
             <translation>The target file name already exists (%1); nothing was modified. Decide which copy to keep, then try again.</translation>
         </message>
         <message>
-            <source>未读取到可备份的文件。</source>
-            <translation>No files found to back up.</translation>
+            <source>智能体修复前备份：%1</source>
+            <translation>Agent pre-repair backup: %1</translation>
         </message>
         <message>
             <source>智能体备份：%1</source>
@@ -2026,7 +2013,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>实例不存在，或无法读取其版本信息。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance doesn't exist, or its version info can't be read.</translation>
         </message>
         <message>
             <source>加载器 %1 在可用列表中，可以安装</source>
@@ -2137,6 +2124,10 @@ This server runs with your Windows user privileges and can access local files an
             <translation>Setting key isn't in the allowlist.</translation>
         </message>
         <message>
+            <source>无法读取该设置的当前值，不能在修复事务中修改：%1</source>
+            <translation>Can't read this setting's current value, so it can't be changed in a repair transaction: %1</translation>
+        </message>
+        <message>
             <source>该设置键只接受 true 或 false。</source>
             <translation>Setting key accepts only true or false.</translation>
         </message>
@@ -2170,11 +2161,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>该模组已处于启用状态：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>This mod is already enabled: %1</translation>
         </message>
         <message>
             <source>该模组已处于禁用状态：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>This mod is already disabled: %1</translation>
         </message>
         <message>
             <source>工作区与当前实例不匹配。</source>
@@ -2218,6 +2209,12 @@ This server runs with your Windows user privileges and can access local files an
 Files: %2
 Size: %3 bytes
 Location: %4
+</translation>
+        </message>
+        <message>
+            <source>…… 等 %1 个文件
+</source>
+            <translation>… and %1 more
 </translation>
         </message>
         <message>
@@ -2289,12 +2286,20 @@ Location: %4
             <translation>Backup complete: %1 (%2 files)</translation>
         </message>
         <message>
+            <source>以下文件未能读取，未进入备份：%1</source>
+            <translation>These files couldn't be read and aren't in the backup: %1</translation>
+        </message>
+        <message>
             <source>已恢复备份 %1（恢复前快照 %2）</source>
             <translation>Restored backup %1 (pre-restore snapshot: %2)</translation>
         </message>
         <message>
+            <source>以下设置在修复后被改过，未还原：%1</source>
+            <translation>These settings were changed after the repair and weren't restored: %1</translation>
+        </message>
+        <message>
             <source>加载器安装未能开始，或在安装过程中失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>The loader install couldn't start, or failed during installation.</translation>
         </message>
         <message>
             <source>加载器安装失败。</source>
@@ -2302,7 +2307,7 @@ Location: %4
         </message>
         <message>
             <source>加载器已安装，但核对未通过。</source>
-            <translation type="unfinished"></translation>
+            <translation>The loader is installed, but verification failed.</translation>
         </message>
         <message>
             <source>已装好加载器 %1 %2；要用它请再调 loader.attach。</source>
@@ -2341,11 +2346,11 @@ Location: %4
         </message>
         <message>
             <source>无法创建安装记录目录。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't create the install record folder.</translation>
         </message>
         <message>
             <source>缺少已安装版本的 ID，无法核对。</source>
-            <translation type="unfinished"></translation>
+            <translation>The installed version ID is missing, so it can't be verified.</translation>
         </message>
         <message>
             <source>版本目录不存在：%1</source>
@@ -2361,15 +2366,15 @@ Location: %4
         </message>
         <message>
             <source>版本 JSON 中的 ID（%1）与目录名（%2）不一致。</source>
-            <translation type="unfinished"></translation>
+            <translation>The ID in the version JSON (%1) doesn't match the folder name (%2).</translation>
         </message>
         <message>
             <source>版本 JSON 缺少 inheritsFrom，安装未完成。</source>
-            <translation type="unfinished"></translation>
+            <translation>The version JSON is missing inheritsFrom; installation isn't complete.</translation>
         </message>
         <message>
             <source>缺少 %1 个库文件：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>Missing library files (%1): %2</translation>
         </message>
     </context>
     <context>
@@ -2683,7 +2688,7 @@ Location: %4
         </message>
         <message>
             <source>说明</source>
-            <translation type="unfinished"></translation>
+            <translation>Notes</translation>
         </message>
         <message>
             <source>你</source>
@@ -2898,59 +2903,59 @@ Location: %4
         <name>AgentModSolve</name>
         <message>
             <source>缺少 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>Missing %1</translation>
         </message>
         <message>
             <source>%1 %2 不满足 %3</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 %2 doesn't satisfy %3</translation>
         </message>
         <message>
             <source>与 %1 冲突</source>
-            <translation type="unfinished"></translation>
+            <translation>Conflicts with %1</translation>
         </message>
         <message>
             <source>与 %1 %2 冲突（%3）</source>
-            <translation type="unfinished"></translation>
+            <translation>Conflicts with %1 %2 (%3)</translation>
         </message>
         <message>
             <source>与其余已选版本存在无法同时满足的依赖或冲突</source>
-            <translation type="unfinished"></translation>
+            <translation>Has dependencies or conflicts that can't all be satisfied with the other selected versions</translation>
         </message>
         <message>
             <source>重新启用并选定版本</source>
-            <translation type="unfinished"></translation>
+            <translation>Re-enable and pick a version</translation>
         </message>
         <message>
             <source>当前版本已满足全部约束</source>
-            <translation type="unfinished"></translation>
+            <translation>The current version already satisfies all constraints</translation>
         </message>
         <message>
             <source>为满足依赖/冲突约束而换版本</source>
-            <translation type="unfinished"></translation>
+            <translation>Switch version to satisfy dependency/conflict constraints</translation>
         </message>
         <message>
             <source>缺少这个模组，需要安装</source>
-            <translation type="unfinished"></translation>
+            <translation>This mod is missing and needs to be installed</translation>
         </message>
         <message>
             <source>方案：%1 项变更、%2 个模组被禁用；静态约束全部满足，仍需启动验证。</source>
-            <translation type="unfinished"></translation>
+            <translation>Plan found. Changes: %1; mods disabled: %2. All static constraints are satisfied; a launch test is still needed.</translation>
         </message>
         <message>
             <source>要求的模组 %1 在候选里没有可用版本（%2 / %3）</source>
-            <translation type="unfinished"></translation>
+            <translation>The required mod %1 has no usable version among the candidates (%2 / %3)</translation>
         </message>
         <message>
             <source>没有可用方案：要求的模组本身在当前 Minecraft 版本与加载器下没有候选版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>No plan available: the required mod itself has no candidate version for this Minecraft version and loader.</translation>
         </message>
         <message>
             <source>搜索在 %1 个节点处被截断，没有算完；请减小范围（少指定几个目标）后重试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The search stopped at the node limit (%1) before finishing. Narrow the scope (specify fewer targets) and try again.</translation>
         </message>
         <message>
             <source>在当前候选集合里找不到同时满足全部依赖与冲突的版本组合。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't find a combination of versions that satisfies all dependencies and conflicts among the current candidates.</translation>
         </message>
     </context>
     <context>
@@ -2988,64 +2993,64 @@ Location: %4
             <translation>Vanilla</translation>
         </message>
         <message>
-            <source>本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。</source>
-            <translation>Reads each JAR's metadata locally first (offline); platform lookup sends SHA-1 hashes only without filenames and caches results by hash. Pass offline=true or platform=false for local analysis only.</translation>
-        </message>
-        <message>
             <source>模组兼容性分析</source>
             <translation>Mod compatibility analysis</translation>
         </message>
         <message>
             <source>解析模组项目号</source>
-            <translation type="unfinished"></translation>
+            <translation>Resolve mod project ID</translation>
         </message>
         <message>
             <source>求解兼容版本集</source>
-            <translation type="unfinished"></translation>
+            <translation>Solve compatible version set</translation>
         </message>
         <message>
             <source>给 modId 或 fileName 之一。</source>
-            <translation type="unfinished"></translation>
+            <translation>Give either modId or fileName.</translation>
         </message>
         <message>
             <source>mods/ 里找不到%1；先用 mods.list 拿到真实文件名，再按文件名解析。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't find %1 in mods/. Get the real file names with mods.list first, then resolve by file name.</translation>
         </message>
         <message>
             <source>该 mod id 对应的文件</source>
-            <translation type="unfinished"></translation>
+            <translation>the file for this mod id</translation>
         </message>
         <message>
             <source>算不出这个文件的 SHA-1，无法按哈希认领项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't compute this file's SHA-1, so its project ID can't be looked up by hash.</translation>
         </message>
         <message>
             <source>向 Modrinth 发送 1 个模组文件的 SHA-1，用于识别所属项目。</source>
-            <translation type="unfinished"></translation>
+            <translation>Sends the SHA-1 of 1 mod file to Modrinth to identify its project.</translation>
         </message>
         <message>
             <source>识别模组所属项目（%1）</source>
-            <translation type="unfinished"></translation>
+            <translation>Identify the project of a mod (%1)</translation>
         </message>
         <message>
             <source>实例的 Minecraft 版本不可用（缺失或来源冲突），不能求解兼容版本集。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance's Minecraft version isn't available (missing or from conflicting sources), so a compatible version set can't be solved.</translation>
         </message>
         <message>
             <source>targets 里至少要有一个 projectId。</source>
-            <translation type="unfinished"></translation>
+            <translation>targets needs at least one projectId.</translation>
         </message>
         <message>
             <source>向 Modrinth 查询 %1 个项目的可用版本，不发送文件名。</source>
-            <translation type="unfinished"></translation>
+            <translation>Asks Modrinth for the available versions of these projects (%1). No file names are sent.</translation>
         </message>
         <message>
             <source>拉取 %1 个项目的候选版本并在本地求解</source>
-            <translation type="unfinished"></translation>
+            <translation>Fetch candidate versions for the projects (%1) and solve locally</translation>
         </message>
         <message>
             <source>仅在本机计算兼容的版本组合，不安装、不修改文件。安装前会再次请你确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>Computes compatible version combinations on this PC only; nothing is installed or changed. You'll be asked to confirm again before installing.</translation>
+        </message>
+        <message>
+            <source>本地先读每个 JAR 的声明（不联网）；平台查询只发 SHA-1，不发文件名，结果按哈希缓存。加 offline=true / platform=false 可只做本地分析。确认后，本会话内的平台查询不再询问。</source>
+            <translation>Each JAR's declaration is read locally first (no network). Platform lookups send only the SHA-1, never file names, and results are cached by hash. Add offline=true / platform=false for local analysis only. After you confirm, platform lookups in this chat are no longer asked about.</translation>
         </message>
         <message>
             <source>平台查询只发 SHA-1；本地分析不写盘。</source>
@@ -3393,11 +3398,11 @@ Location: %4
         </message>
         <message>
             <source>可用版本 %1 个（本页 %2 条）；挑一个 versionId 交给 mods.installFix。</source>
-            <translation type="unfinished"></translation>
+            <translation>Available versions: %1 (%2 on this page). Pick a versionId and pass it to mods.installFix.</translation>
         </message>
         <message>
             <source>无法开始查询版本列表。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't start the version list lookup.</translation>
         </message>
         <message>
             <source>正在查询版本列表…</source>
@@ -3405,43 +3410,43 @@ Location: %4
         </message>
         <message>
             <source>这个文件没有算出来的 SHA-1，无法按哈希认领项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>This file has no computed SHA-1, so its project ID can't be looked up by hash.</translation>
         </message>
         <message>
             <source>平台未接入或已有任务在跑，稍后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>The platform isn't connected or another task is running. Try again later.</translation>
         </message>
         <message>
             <source>Modrinth 没认出这个文件（%1）；不按名字猜项目号。</source>
-            <translation type="unfinished"></translation>
+            <translation>Modrinth didn't recognize this file (%1); project IDs aren't guessed from names.</translation>
         </message>
         <message>
             <source>已按哈希认领：%1 → 项目 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>Identified by hash: %1 → project %2</translation>
         </message>
         <message>
             <source>无法开始平台查询。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't start the platform lookup.</translation>
         </message>
         <message>
             <source>正在按哈希认领项目号…</source>
-            <translation type="unfinished"></translation>
+            <translation>Looking up the project ID by hash…</translation>
         </message>
         <message>
             <source>正在拉取 %1 个项目的候选版本…</source>
-            <translation type="unfinished"></translation>
+            <translation>Fetching candidate versions for projects: %1…</translation>
         </message>
         <message>
             <source>无法开始查询可用版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't start the available versions lookup.</translation>
         </message>
         <message>
             <source>求得方案：%1 项变更、%2 个模组被禁用；仍需启动验证。</source>
-            <translation type="unfinished"></translation>
+            <translation>Found a plan. Changes: %1; mods disabled: %2. A launch test is still needed.</translation>
         </message>
         <message>
             <source>没有可行方案：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>No workable plan: %1</translation>
         </message>
         <message>
             <source>这次模组任务已取消。</source>
@@ -3457,12 +3462,6 @@ Location: %4
         <message>
             <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
             <translation>This chat is getting long and may affect the model’s judgement. Starting a new chat is recommended; start a separate chat for each separate question.</translation>
-        </message>
-        <message>
-            <source>可查看关联实例的文件；写入文件前会先征得确认。
-不同的问题请分别新建会话。</source>
-            <translation>Files of the linked instance can be viewed; writes are confirmed first.
-Start a separate chat for each separate question.</translation>
         </message>
         <message>
             <source>显示更早的 %1 条消息</source>
@@ -3541,10 +3540,6 @@ Start a separate chat for each separate question.</translation>
             <translation>Delete chat</translation>
         </message>
         <message>
-            <source>开着就一直有效：写入、启停、测试启动与提交都不再逐步确认（计划外也一样）。硬禁止项照样拒绝，事务结束写审计。</source>
-            <translation>Stays in effect while on: writes, mod toggles, test launches and the commit stop prompting (outside the plan too). Hard-prohibited actions are still refused, and an audit is written when the transaction ends.</translation>
-        </message>
-        <message>
             <source>配置 API</source>
             <translation>Configure API</translation>
         </message>
@@ -3617,16 +3612,18 @@ Start a separate chat for each separate question.</translation>
             <translation>Unpin</translation>
         </message>
         <message>
-            <source>点一下换下一档（发给支持推理的模型）</source>
-            <translation>Click to cycle (sent only to models that support reasoning)</translation>
-        </message>
-        <message>
             <source>开始对话</source>
             <translation>Start a conversation</translation>
         </message>
         <message>
             <source>请先配置 API</source>
             <translation>Configure API first</translation>
+        </message>
+        <message>
+            <source>可诊断关联实例、查找原因并修复；修改前会征得确认，并自动备份原文件。
+不同的问题请分别新建会话。</source>
+            <translation>Diagnose the linked instance, find the cause, and fix it. You'll be asked before anything is changed, and original files are backed up automatically.
+Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>填写服务地址和密钥后即可开始对话。</source>
@@ -3668,11 +3665,11 @@ Start a separate chat for each separate question.</translation>
         </message>
         <message>
             <source>参数 %1 的引用格式有误（%2），此步骤未执行。</source>
-            <translation type="unfinished"></translation>
+            <translation>The reference format of parameter %1 is invalid (%2); this step wasn't run.</translation>
         </message>
         <message>
             <source>第 %1 步的结果中缺少 %2（引用 %3），此步骤未执行。请确认该步骤已成功并返回此字段，或改用已有的值。</source>
-            <translation type="unfinished"></translation>
+            <translation>The result of step %1 is missing %2 (referenced as %3); this step wasn't run. Make sure that step succeeded and returned this field, or use an existing value.</translation>
         </message>
     </context>
     <context>
@@ -4076,15 +4073,27 @@ Start a separate chat for each separate question.</translation>
         <name>AgentRepairState</name>
         <message>
             <source>写入失败：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't write: %1</translation>
         </message>
         <message>
             <source>会话 id 不合法。</source>
-            <translation type="unfinished"></translation>
+            <translation>Invalid chat ID.</translation>
         </message>
         <message>
-            <source>状态文件损坏：%1</source>
-            <translation type="unfinished"></translation>
+            <source>状态文件损坏且无法隔离，本次运行内不覆盖：%1</source>
+            <translation>The state file is corrupt and couldn't be set aside, so it won't be overwritten during this run: %1</translation>
+        </message>
+        <message>
+            <source>状态文件损坏，已隔离：%1</source>
+            <translation>The state file is corrupt and was set aside: %1</translation>
+        </message>
+        <message>
+            <source>状态文件来自更新的版本，本次运行内不覆盖：%1</source>
+            <translation>The state file comes from a newer version, so it won't be overwritten during this run: %1</translation>
+        </message>
+        <message>
+            <source>处置状态删除失败：%1</source>
+            <translation>Couldn't delete the incident state: %1</translation>
         </message>
     </context>
     <context>
@@ -4124,6 +4133,18 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>提交修复事务</source>
             <translation>Commit repair transaction</translation>
+        </message>
+        <message>
+            <source>修复已应用。</source>
+            <translation>Repair applied.</translation>
+        </message>
+        <message>
+            <source>修复已应用。修复前的原文件已备份，可在实例设置「备份与操作」页的「从快照恢复…」中还原，也可以让智能体撤销这次修复。</source>
+            <translation>Repair applied. The original files were backed up first; restore them via "Restore from snapshot…" on the "Backup and actions" tab in instance settings, or ask the agent to undo this repair.</translation>
+        </message>
+        <message>
+            <source>事务提交失败。</source>
+            <translation>Couldn't commit the transaction.</translation>
         </message>
     </context>
     <context>
@@ -4312,10 +4333,6 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>会话附属文件删除失败：%1</source>
             <translation>Couldn't delete chat auxiliary files: %1</translation>
-        </message>
-        <message>
-            <source>处置状态删除失败：%1</source>
-            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>元数据删除失败：%1</source>
@@ -4767,36 +4784,12 @@ Start a separate chat for each separate question.</translation>
             <translation>Main entry: every built-in tool except Play; writes are confirmed one at a time, and a multi-step repair can submit a plan to approve them at once.</translation>
         </message>
         <message>
-            <source>实例诊断</source>
-            <translation>Instance diagnostics</translation>
-        </message>
-        <message>
-            <source>只读检查：运行启动诊断、完整性校验与模组统计，列出问题及后续操作。</source>
-            <translation>Read-only checks: runs startup diagnostics, integrity checks, and mod inventory, listing issues and next steps.</translation>
-        </message>
-        <message>
             <source>崩溃急救</source>
             <translation>Crash rescue</translation>
         </message>
         <message>
             <source>支持诊断、计划、逐步审批修复与验证，每步均可拒绝或回滚。</source>
             <translation>Supports diagnostics, planning, step-approved repair, and verification; any step can be denied or rolled back.</translation>
-        </message>
-        <message>
-            <source>版本升级 / 移植</source>
-            <translation>Upgrade / migrate</translation>
-        </message>
-        <message>
-            <source>只读检查升级目标，执行升级时打开升级向导。</source>
-            <translation>Read-only check of upgrade targets; opens the upgrade wizard to run the upgrade.</translation>
-        </message>
-        <message>
-            <source>模组维护</source>
-            <translation>Mod maintenance</translation>
-        </message>
-        <message>
-            <source>查看模组清单、解析声明检测兼容与前置、启用/禁用或备份、按平台记录修复文件。</source>
-            <translation>Lists mods, checks compatibility and dependencies, enables/disables or backs up mods, and repairs files from platform records.</translation>
         </message>
         <message>
             <source>启动游戏</source>
@@ -5190,19 +5183,11 @@ Start a separate chat for each separate question.</translation>
         <name>AgentWorkflow</name>
         <message>
             <source>参数 %1 的引用格式有误（%2）；仅支持 step:&lt;步骤号&gt;.result.data.&lt;字段&gt;。</source>
-            <translation type="unfinished"></translation>
+            <translation>The reference format of parameter %1 is invalid (%2); only step:&lt;step number&gt;.result.data.&lt;field&gt; is supported.</translation>
         </message>
         <message>
             <source>受阻</source>
             <translation>Blocked</translation>
-        </message>
-        <message>
-            <source>自由对话模式无需提交计划。</source>
-            <translation>Free chat mode doesn't require a plan.</translation>
-        </message>
-        <message>
-            <source>当前模式无需提交计划，可直接调用工具。</source>
-            <translation>Current mode doesn't require a plan; call tools directly.</translation>
         </message>
         <message>
             <source>计划缺少目标（goal）。</source>
@@ -5315,8 +5300,8 @@ Start a separate chat for each separate question.</translation>
             <translation>Open repair transaction (%1) remains; commit or roll back via repair.finish first.</translation>
         </message>
         <message>
-            <source>模式：%1 · 阶段：%2</source>
-            <translation>Mode: %1 · Phase: %2</translation>
+            <source>阶段：%1</source>
+            <translation>Phase: %1</translation>
         </message>
         <message>
             <source> · 计划 %1/%2 步</source>
@@ -5350,10 +5335,6 @@ Start a separate chat for each separate question.</translation>
             <source>已失败</source>
             <translation>Failed</translation>
         </message>
-        <message>
-            <source>当前模式仅限只读，不能提交修复计划。</source>
-            <translation>This mode is read-only. Switch modes to submit a repair plan.</translation>
-        </message>
     </context>
     <context>
         <name>AgentWorkflowEngine</name>
@@ -5368,6 +5349,10 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>提交完成报告</source>
             <translation>Submit completion report</translation>
+        </message>
+        <message>
+            <source>开始新的处置</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>工作流未接入。</source>
@@ -5388,6 +5373,14 @@ Start a separate chat for each separate question.</translation>
         <message>
             <source>已提交受阻报告（等待用户处理）。</source>
             <translation>Blocked report submitted (waiting for the user).</translation>
+        </message>
+        <message>
+            <source>新问题摘要不能为空。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已开始新的处置：%1</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>计划已批准（%1 步），按顺序执行。</source>
@@ -6635,6 +6628,50 @@ Log: %1</translation>
             <translation>Couldn't create snapshot</translation>
         </message>
         <message>
+            <source>智能体正在修复此实例，请等修复结束后再还原。</source>
+            <translation>The agent is repairing this instance. Wait for the repair to finish before restoring.</translation>
+        </message>
+        <message>
+            <source>放回 %1 个修复前的文件</source>
+            <translation>files put back: %1</translation>
+        </message>
+        <message>
+            <source>删除 %1 个修复新增的文件</source>
+            <translation>files deleted: %1</translation>
+        </message>
+        <message>
+            <source>恢复 %1 项启动设置</source>
+            <translation>launch settings restored: %1</translation>
+        </message>
+        <message>
+            <source>将撤销这次智能体修复对「%1」的改动：</source>
+            <translation>This will undo the agent's repair changes to "%1" (</translation>
+        </message>
+        <message>
+            <source>，</source>
+            <translation>, </translation>
+        </message>
+        <message>
+            <source>。还原前会先备份这些文件的当前内容。</source>
+            <translation>). The current contents of these files are backed up before restoring.</translation>
+        </message>
+        <message>
+            <source>待还原备份：</source>
+            <translation>Backup to restore:</translation>
+        </message>
+        <message>
+            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。</source>
+            <translation>This will undo this chat's changes to files in "%1" (files changed: %2) and restore them to their contents before the chat first wrote to them. Other files are unchanged. The current contents of these files are backed up before restoring.</translation>
+        </message>
+        <message>
+            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容，并删除该会话新建的 %3 个文件。还原前会先备份这些文件的当前内容。</source>
+            <translation>This will undo this chat's changes to files in "%1" (files changed: %2), restoring them to their contents before the chat first wrote to them, and delete the files the chat created (%3). The current contents of these files are backed up before restoring.</translation>
+        </message>
+        <message>
+            <source>将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。</source>
+            <translation>This will overwrite files in "%1" with the backup (files: %2). Other files are unchanged, and files added after the backup are kept. The current contents of these files are backed up before restoring.</translation>
+        </message>
+        <message>
             <source>此实例</source>
             <translation>this instance</translation>
         </message>
@@ -6807,6 +6844,14 @@ Backup folder: %2</translation>
             <translation>Agent pre-restore backup: %1 (%2, %3)</translation>
         </message>
         <message>
+            <source>智能体修复前备份：%1（%2，%3）</source>
+            <translation>Agent pre-repair backup: %1 (%2, %3)</translation>
+        </message>
+        <message>
+            <source>智能体修复前备份：「%1」%2（%3）</source>
+            <translation>Agent pre-repair backup: "%1" %2 (%3)</translation>
+        </message>
+        <message>
             <source>、</source>
             <translation>, </translation>
         </message>
@@ -6923,26 +6968,6 @@ Redownloadable assets and libraries are skipped by default.</translation>
             <translation>"%1" is installing or running. Stop it before restoring the instance folder.</translation>
         </message>
         <message>
-            <source>将撤销该会话对「%1」中 %2 个文件的修改，还原为会话首次写入前的内容。其他文件不变。还原前会先备份这些文件的当前内容。
-
-待还原备份：
-%3</source>
-            <translation>This will undo changes made by this chat to %2 files in "%1" and restore them to their state before the chat's first write. Other files stay unchanged, and the current contents of these files will be backed up first.
-
-Backup to restore:
-%3</translation>
-        </message>
-        <message>
-            <source>将用备份覆盖「%1」中的 %2 个文件。其他文件不变，备份后新增的文件也将保留。还原前会先备份这些文件的当前内容。
-
-待还原备份：
-%3</source>
-            <translation>This will overwrite %2 files in "%1" with this backup. Other files stay unchanged, and files added after the backup are kept. The current contents of these files will be backed up first.
-
-Backup to restore:
-%3</translation>
-        </message>
-        <message>
             <source>还原智能体备份</source>
             <translation>Restore agent backup</translation>
         </message>
@@ -7055,6 +7080,10 @@ Snapshot to restore:
 
 Pre-restore snapshot saved at:
 %1</translation>
+        </message>
+        <message>
+            <source>以下设置在修复后被改过，未还原：%1</source>
+            <translation>These settings were changed after the repair and weren't restored: %1</translation>
         </message>
         <message>
             <source>已校验 %1 个文件</source>
@@ -11335,7 +11364,7 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>正在读取 Minecraft %1 的 Java 要求…</source>
-            <translation type="unfinished">Checking Java requirements for Minecraft %1…</translation>
+            <translation>Checking Java requirements for Minecraft %1…</translation>
         </message>
         <message>
             <source>已有未完成的安装</source>
@@ -11351,7 +11380,7 @@ Instance folder: %1</translation>
         </message>
         <message>
             <source>无法准备安装此整合包所需的 Java：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't prepare the Java needed to install this modpack: %1</translation>
         </message>
         <message>
             <source>%1 中已存在「%2」。
@@ -19646,72 +19675,92 @@ You can undo the last update in "Update center".</translation>
             <translation>Exit</translation>
         </message>
         <message>
-            <source>缺少安装结果回调。</source>
+            <source>「%1」已安装（%2），未重复安装。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少安装结果回调。</source>
+            <translation>The install result callback is missing.</translation>
         </message>
         <message>
             <source>未指定目标实例。</source>
-            <translation type="unfinished">Target instance not specified.</translation>
+            <translation>Target instance not specified.</translation>
         </message>
         <message>
             <source>整合包请通过整合包安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Install modpacks through modpack install.</translation>
         </message>
         <message>
             <source>请提供项目号或搜索词。</source>
-            <translation type="unfinished"></translation>
+            <translation>Provide a project ID or a search term.</translation>
         </message>
         <message>
             <source>当前游戏目录中没有实例「%1」。</source>
-            <translation type="unfinished"></translation>
+            <translation>The current game directory has no instance "%1".</translation>
         </message>
         <message>
             <source>资源安装组件未就绪。</source>
+            <translation>The resource installer isn't ready.</translation>
+        </message>
+        <message>
+            <source>实例正在安装或被其他操作占用，请稍后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此实例正在修复，安装请在修复结束后进行；修复中补装模组请用 mods.installFix。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装计划里没有版本。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>资源搜索失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resource search failed.</translation>
         </message>
         <message>
             <source>未找到「%1」。</source>
-            <translation type="unfinished">Can't find "%1".</translation>
+            <translation>Can't find "%1".</translation>
         </message>
         <message>
             <source>%1：未能确认已安装版本，暂不下载。</source>
-            <translation type="unfinished"></translation>
+            <translation>%1: Couldn't confirm the installed version, so nothing was downloaded.</translation>
         </message>
         <message>
             <source>未提供项目号</source>
-            <translation type="unfinished">Missing project ID</translation>
+            <translation>Missing project ID</translation>
         </message>
         <message>
             <source>无法确认实例中已安装的模组，未开始安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't confirm the mods installed in the instance, so installation didn't start.</translation>
         </message>
         <message>
             <source>有必装前置没能解析出可下载的版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>A required dependency couldn't be resolved to a downloadable version.</translation>
         </message>
         <message>
             <source>安装已取消。</source>
-            <translation type="unfinished"></translation>
+            <translation>Installation canceled.</translation>
         </message>
         <message>
             <source>无法加入任务队列。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't add to the task queue.</translation>
         </message>
         <message>
             <source>目标实例已移除，未开始下载。</source>
+            <translation>The target instance was removed, so the download didn't start.</translation>
+        </message>
+        <message>
+            <source>此实例已开始修复，安装未进行。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法校验已下载的文件，已撤销本次安装。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't verify the downloaded files; this installation was rolled back.</translation>
         </message>
         <message>
             <source>文件下载失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>File download failed.</translation>
         </message>
     </context>
     <context>
@@ -22083,7 +22132,7 @@ Based only on valid cache and recognized metadata; verify unrecognized items you
         </message>
         <message>
             <source>所选实例的游戏版本和加载器没有兼容的版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>The selected instance's game version and loader have no compatible version.</translation>
         </message>
         <message>
             <source>%1：无法获取版本列表。</source>
@@ -23766,22 +23815,6 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>Draft</translation>
         </message>
         <message>
-            <source>旧版预设未记录类别，九类均可收集。</source>
-            <translation>Legacy presets have no category and can capture all nine sections.</translation>
-        </message>
-        <message>
-            <source>「游戏设置」预设不收录资源包与光影包。</source>
-            <translation>Game settings presets don't include resource packs or shader packs.</translation>
-        </message>
-        <message>
-            <source>数据包按存档应用；目标中无同名存档时标记为「待应用」。</source>
-            <translation>Data packs are applied per world; if no matching world exists, they're marked pending.</translation>
-        </message>
-        <message>
-            <source>仅提取游戏设置、按键和资源清单。</source>
-            <translation>Captures game settings, key binds, and resource lists only.</translation>
-        </message>
-        <message>
             <source>平台模组清单</source>
             <translation>Platform mod list</translation>
         </message>
@@ -23818,34 +23851,10 @@ How to complete: Open the project page above, find the file matching the game ve
             <translation>No content captured.</translation>
         </message>
         <message>
-            <source>已收到 %1 条平台模组引用</source>
-            <translation>Captured %1 platform mod references</translation>
-        </message>
-        <message>
-            <source>此类预设不收录：%1。</source>
-            <translation>Not supported by this preset category: %1.</translation>
-        </message>
-        <message>
             <source>
 此类预设不收录：%1。</source>
             <translation>
 Not supported by this preset category: %1.</translation>
-        </message>
-        <message>
-            <source>无法确认此实例模组的来源平台。其安装记录可能缺失，或文件已被替换。预设未创建。</source>
-            <translation>Couldn't identify the source platform for mods in this instance; install records may be missing or files replaced. Preset wasn't created.</translation>
-        </message>
-        <message>
-            <source>未选择任何项，未创建新预设。</source>
-            <translation>Nothing selected; no preset created.</translation>
-        </message>
-        <message>
-            <source>此类预设不收录：%1；未创建新预设。</source>
-            <translation>Not supported by this preset category: %1; no preset created.</translation>
-        </message>
-        <message>
-            <source>未收到任何内容，未创建新预设。</source>
-            <translation>No content captured; no preset created.</translation>
         </message>
         <message>
             <source>草稿需保存为预设后才能应用。</source>
@@ -24168,18 +24177,6 @@ Not supported by this preset category: %1.</translation>
             <translation>All</translation>
         </message>
         <message>
-            <source>仅提取资源包。</source>
-            <translation>Captures resource packs only.</translation>
-        </message>
-        <message>
-            <source>仅提取光影包。</source>
-            <translation>Captures shader packs only.</translation>
-        </message>
-        <message>
-            <source>模组预设请使用「编辑模组清单」添加平台项目，当前不从实例提取本地 JAR。</source>
-            <translation>Use "Edit mod list" to add platform mods to a mod preset; local JARs aren't captured.</translation>
-        </message>
-        <message>
             <source>基础设置</source>
             <translation>Basic settings</translation>
         </message>
@@ -24298,44 +24295,12 @@ Not captured: %1</translation>
             <translation>Couldn't capture: %1</translation>
         </message>
         <message>
-            <source>未找到带有效平台安装记录的模组，未提取模组预设内容。</source>
-            <translation>No mods with valid platform install records found; no mod preset captured.</translation>
-        </message>
-        <message>
-            <source>内容已提取，但无法保存预设。</source>
-            <translation>Content captured, but couldn't save preset.</translation>
-        </message>
-        <message>
-            <source>；另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。</source>
-            <translation>; %1 mods from unknown sources. Re-identify via "Preset editor → Import from local mods" or add them manually on the Mods page.</translation>
-        </message>
-        <message>
-            <source>。</source>
-            <translation>.</translation>
-        </message>
-        <message>
             <source>未选择任何项。</source>
             <translation>Nothing selected.</translation>
         </message>
         <message>
-            <source>已收到 %1 条平台模组引用（新增 %2 条）。</source>
-            <translation>Received %1 platform mod references (%2 new).</translation>
-        </message>
-        <message>
-            <source>已收到 %1 条平台模组引用。</source>
-            <translation>Received %1 platform mod references.</translation>
-        </message>
-        <message>
-            <source>另有 %1 个模组的来源未知。可在「预设编辑器 → 从本地模组导入」中重新识别，或在模组页手动补充。</source>
-            <translation>%1 other mods have an unknown source. Re-identify them via "Preset editor → Import from local mods" or add them manually on the Mods page.</translation>
-        </message>
-        <message>
             <source>、</source>
             <translation>, </translation>
-        </message>
-        <message>
-            <source>预设目录不可写，未创建新预设。</source>
-            <translation>Preset folder isn't writable; no preset created.</translation>
         </message>
         <message>
             <source>（%1）</source>
@@ -24897,14 +24862,6 @@ Not captured: %1</translation>
             <translation>Extracted sections replace matching sections in this preset; other sections are kept.</translation>
         </message>
         <message>
-            <source>新预设名称（可选）</source>
-            <translation>New preset name (optional)</translation>
-        </message>
-        <message>
-            <source>提取为新预设</source>
-            <translation>Extract as new preset</translation>
-        </message>
-        <message>
             <source>目标实例</source>
             <translation>Target instance</translation>
         </message>
@@ -25017,6 +24974,10 @@ Not captured: %1</translation>
         <message>
             <source>saves/&lt;世界&gt;/datapacks/；目标实例无该存档时先记为「待应用」。</source>
             <translation>saves/&lt;world&gt;/datapacks/; marked "pending" if the target instance lacks that world.</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation>Mods</translation>
         </message>
         <message>
             <source>%1（默认）</source>
@@ -27915,7 +27876,7 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
         <name>QCoreApplication::QCoreApplication::MainWindow</name>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
     </context>
     <context>
@@ -29231,6 +29192,34 @@ Restore canceled; existing files were kept.</translation>
             <translation>%1 (%2 files)</translation>
         </message>
         <message>
+            <source>%1 等 %2 个文件</source>
+            <translation type="unfinished">%1, %2 files total</translation>
+        </message>
+        <message>
+            <source>以下文件在安装或修复后被改动过，已保留：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>读取不到要备份的文件：%1</source>
+            <translation>Can't read the file to back up: %1</translation>
+        </message>
+        <message>
+            <source>无法写入备份文件：%1</source>
+            <translation>Can't write the backup file: %1</translation>
+        </message>
+        <message>
+            <source>写入备份文件失败：%1</source>
+            <translation>Couldn't write the backup file: %1</translation>
+        </message>
+        <message>
+            <source>读取要备份的文件失败：%1</source>
+            <translation>Couldn't read the file to back up: %1</translation>
+        </message>
+        <message>
+            <source>无法提交备份文件：%1</source>
+            <translation>Can't commit the backup file: %1</translation>
+        </message>
+        <message>
             <source>备份中的路径无效：%1</source>
             <translation>Invalid path in backup: %1</translation>
         </message>
@@ -29245,6 +29234,22 @@ Restore canceled; existing files were kept.</translation>
         <message>
             <source>无法写入备份目录：%1</source>
             <translation>Can't write to backup folder: %1</translation>
+        </message>
+        <message>
+            <source>要备份的文件超过 512 MB。</source>
+            <translation>The files to back up exceed 512 MB.</translation>
+        </message>
+        <message>
+            <source>磁盘空间不足，无法备份这些文件。</source>
+            <translation>Not enough disk space to back up these files.</translation>
+        </message>
+        <message>
+            <source>备份已取消。</source>
+            <translation>Backup canceled.</translation>
+        </message>
+        <message>
+            <source>备份文件失败：%1</source>
+            <translation>Couldn't back up the file: %1</translation>
         </message>
         <message>
             <source>不是文件备份。</source>
@@ -29293,6 +29298,10 @@ Restore canceled; existing files were kept.</translation>
         <message>
             <source>无法写回 %1。</source>
             <translation>Can't write %1.</translation>
+        </message>
+        <message>
+            <source>无法删除修复新增的文件：%1</source>
+            <translation>Can't delete the file added by the repair: %1</translation>
         </message>
         <message>
             <source>写回后有 %1 个文件校验未通过。</source>
