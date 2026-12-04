@@ -700,7 +700,9 @@ int MwHudChecks(QApplication &app) {
                 facts.recommendedMb = 8192;
                 facts.effectiveMb = 4096;
                 facts.autoMemory = false;
-                facts.hostTotalMb = 16384;
+                // 本机放不下 8 GB（上限 3200）：走「只提醒、不改设置」那一支，
+                // 免得这一格顺手改了测试实例的内存（单 A 的 #2）。
+                facts.availableMb = 4000;
                 return facts;
             });
             const Tasks::TaskId memInstall = installTask();

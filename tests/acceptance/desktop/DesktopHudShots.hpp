@@ -112,7 +112,9 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                 facts.recommendedMb = 8192;
                 facts.effectiveMb = 4096;
                 facts.autoMemory = false;
-                facts.hostTotalMb = 16384;
+                // 本机放得下 8 GB：装完那一刻会把这个实例设成要求值，HUD 里那句是
+                // 「已按整合包要求为此实例分配 8 GB 内存…」（单 A 的 #2，拍的就是这一屏）。
+                facts.availableMb = 16384;
                 return facts;
             });
         }
