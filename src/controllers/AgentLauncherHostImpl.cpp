@@ -424,9 +424,13 @@ AgentDiagnosticProjection::InstanceFacts AgentLauncherHostImpl::factsFor(
     } else if (!chainVersion.isEmpty()) {
         facts.minecraftVersionSource = QStringLiteral("inheritsfrom");
     } else if (!facts.minecraftVersion.isEmpty()) {
-        // 走到这里说明前两档都没给值，只能是 `instanceMinecraftVersion()` 的最后一档
-        // （目录名像版本号且清单认账）。
-        facts.minecraftVersionSource = QStringLiteral("manifest");
+        // 走到这里说明前两档都没给值：要么是 `instanceMinecraftVersion()` 的最后一档
+        // （目录名像版本号且清单认账），要么是版本 json 自己写的 `clientVersion`
+        // （PCL / HMCL 那类合并过的实例只有这一格说得出基于哪个原版）。
+        facts.minecraftVersionSource =
+            m_owner->m_versionManager->instanceClientVersion(instanceId).isEmpty()
+                ? QStringLiteral("manifest")
+                : QStringLiteral("clientversion");
     } else {
         facts.minecraftVersionSource = QStringLiteral("empty");
     }

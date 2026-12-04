@@ -422,20 +422,32 @@ bool loaderEvidenceFromJson(const QJsonObject &json, QString *keyOut, QString *v
 
 }  // namespace
 
+QString VersionManager::instanceClientVersion(const QString &instanceId) const {
+    if (instanceId.trimmed().isEmpty()) return QString();
+    return rawVersionJson(instanceId).value(QStringLiteral("clientVersion")).toString().trimmed();
+}
+
 QString VersionManager::instanceMinecraftVersion(const QString &instanceId) const {
     if (instanceId.isEmpty()) return QString();
     // ① 用户/导入流程写在 meta 里的真实版本优先（那是唯一一处人工确认过的答案）。
     const VersionDisplayParts parts = displayParts(instanceId);
     if (!parts.realVersion.isEmpty()) return parts.realVersion;
+    const QStringList known = availableVersions();
     // ② 顺着 inheritsFrom 链走到底（`InstanceFiles::minecraftVersionOf()` 做这件事，
     //    不碰网络、只看 json）。链底是原版那一层，它的 id 就是 Minecraft 版本。
     const QString fromChain = InstanceFiles::minecraftVersionOf(instanceId);
-    if (fromChain.isEmpty()) return QString();
     // ③ 在线清单在手就以它为准：`26.2hyperland` 这种"长得像但不存在的"会被挡掉。
     //    清单没取到（离线首启）时退回形状判据，那已经由 ② 做过一遍了。
-    const QStringList known = availableVersions();
-    if (!known.isEmpty() && !known.contains(fromChain)) return QString();
-    return fromChain;
+    if (!fromChain.isEmpty()) return known.isEmpty() || known.contains(fromChain) ? fromChain : QString();
+    // ②b 合并过的实例（PCL / HMCL 那类）只有 `clientVersion` 这一格说得出口：id 是用户起的
+    //    名字、`inheritsFrom` 是空的，① ② 都走不动。判据与 ③ 同一套 —— 清单在手以清单为准，
+    //    清单没取到看长相（`isKnownGameVersion()` 的空清单那一支）。
+    const QString clientVersion = instanceClientVersion(instanceId);
+    if (!clientVersion.isEmpty() &&
+        (known.isEmpty() ? isKnownGameVersion(clientVersion, {}) : known.contains(clientVersion))) {
+        return clientVersion;
+    }
+    return QString();
 }
 
 bool VersionManager::isKnownGameVersion(const QString &id,
