@@ -2,6 +2,7 @@
   "id": "forge-mixin-crash",
   "title": "Forge Mixin 注入失败",
   "rootCause": "MIXIN_APPLY_FAILED",
+  "acceptedRootCauses": ["MIXIN_INJECTION_FAILED"],
   "phase": "mod_initialization",
   "expectedAction": "check_mod_compatibility",
   "mods": [],
