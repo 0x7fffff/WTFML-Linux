@@ -1503,6 +1503,17 @@ This server runs with your Windows user privileges and can access local files an
         </message>
     </context>
     <context>
+        <name>AgentLauncherHost</name>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished">Resource search isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
         <name>AgentLauncherHostImpl</name>
         <message>
             <source>主窗口未接入。</source>
@@ -1672,6 +1683,42 @@ This server runs with your Windows user privileges and can access local files an
             <source>修复事务未接入。</source>
             <translation>Repair transaction not connected.</translation>
         </message>
+        <message>
+            <source>请先在对话中选择实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源搜索还没接好。</source>
+            <translation type="unfinished">Resource search isn't connected yet.</translation>
+        </message>
+        <message>
+            <source>认不出资源类别「%1」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>认不出来源「%1」。</source>
+            <translation type="unfinished">Unknown source "%1".</translation>
+        </message>
+        <message>
+            <source>资源搜索失败。</source>
+            <translation type="unfinished">Resource search failed.</translation>
+        </message>
+        <message>
+            <source>资源安装还没接好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源参数不完整。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这次安装的内容已经失效，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话锁定的实例已经变了，请重新发起安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentLauncherTools</name>
@@ -1814,6 +1861,14 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>打开启动器页面</source>
             <translation>Open launcher page</translation>
+        </message>
+        <message>
+            <source>本次资源操作已取消。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>本会话内不再询问。</source>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>不提供本会话放行，每次均需重新确认。</source>
@@ -2328,6 +2383,142 @@ Location: %4
         <message>
             <source>未知审批类型。</source>
             <translation>Unknown approval type.</translation>
+        </message>
+        <message>
+            <source>模组</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>资源包</source>
+            <translation type="unfinished">Resource packs</translation>
+        </message>
+        <message>
+            <source>光影</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>、</source>
+            <translation type="unfinished">, </translation>
+        </message>
+        <message>
+            <source>…等 %1 个</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装只写本机目录</source>
+            <translation type="unfinished">The install only writes to local folders</translation>
+        </message>
+        <message>
+            <source>安装已取消。</source>
+            <translation type="unfinished">Installation canceled.</translation>
+        </message>
+        <message>
+            <source>文件下载失败。</source>
+            <translation type="unfinished">File download failed.</translation>
+        </message>
+        <message>
+            <source>未留下任何文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，但未能记录撤销信息（%3）。如需移除，请手动删除：%4</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2，共 %3 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已安装「%1」%2 及 %3 个前置，共 %4 个文件。可在实例设置「备份与操作」页的「从快照恢复…」中撤销，也可以让智能体撤销这次安装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件已存在，未重复下载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>重新启动游戏后生效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装资源</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话尚未准备好。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索词不能为空。</source>
+            <translation type="unfinished">Search query can't be empty.</translation>
+        </message>
+        <message>
+            <source>共 %1 个结果。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在搜索资源…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>缺少项目号。</source>
+            <translation type="unfinished">Missing project ID.</translation>
+        </message>
+        <message>
+            <source>类型</source>
+            <translation type="unfinished">Type</translation>
+        </message>
+        <message>
+            <source>版本</source>
+            <translation type="unfinished">Version</translation>
+        </message>
+        <message>
+            <source>前置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载大小</source>
+            <translation type="unfinished">Download size</translation>
+        </message>
+        <message>
+            <source>来源</source>
+            <translation type="unfinished">Source</translation>
+        </message>
+        <message>
+            <source>已存在</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1 个同名文件，不重复下载</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>安装</source>
+            <translation type="unfinished">Install</translation>
+        </message>
+        <message>
+            <source>取消</source>
+            <translation type="unfinished">Cancel</translation>
+        </message>
+        <message>
+            <source>将「%1」%2 安装到「%3」。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只新增文件，不覆盖已有文件；安装后可撤销。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在核对安装内容…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>正在安装…</source>
+            <translation type="unfinished"></translation>
         </message>
     </context>
     <context>
@@ -11399,8 +11590,24 @@ Instance folder: %1</translation>
             <translation>Open selected file page</translation>
         </message>
         <message>
+            <source>正在下载 Java %1…</source>
+            <translation>Downloading Java %1…</translation>
+        </message>
+        <message>
+            <source>Java 下载已取消</source>
+            <translation>Java download canceled</translation>
+        </message>
+        <message>
+            <source>Java 下载未完成</source>
+            <translation>Java download incomplete</translation>
+        </message>
+        <message>
             <source>正在读取 Minecraft %1 的 Java 要求…</source>
             <translation>Checking Java requirements for Minecraft %1…</translation>
+        </message>
+        <message>
+            <source>自动下载 Java %1 未成功：%2</source>
+            <translation>Couldn't download Java %1: %2</translation>
         </message>
         <message>
             <source>已有未完成的安装</source>
@@ -24145,14 +24352,6 @@ Not supported by this preset category: %1.</translation>
             <translation>Stop the instance and its file operations first.</translation>
         </message>
         <message>
-            <source>查询 Modrinth 失败：%1</source>
-            <translation>Couldn't query Modrinth: %1</translation>
-        </message>
-        <message>
-            <source>查询 CurseForge 失败：%1</source>
-            <translation>Couldn't query CurseForge: %1</translation>
-        </message>
-        <message>
             <source>正在提取实例内容…</source>
             <translation>Extracting instance content…</translation>
         </message>
@@ -24500,10 +24699,6 @@ Not captured: %1</translation>
         <message>
             <source>图片 (*.png *.jpg *.webp)</source>
             <translation>Images (*.png *.jpg *.webp)</translation>
-        </message>
-        <message>
-            <source>启用部分</source>
-            <translation>Enable section</translation>
         </message>
         <message>
             <source>文件</source>
@@ -36764,6 +36959,10 @@ Once resolved, click "Complete installation" in the report, or re-import with th
             <translation>Files kept, but couldn't clear incomplete marker; install still shows as incomplete.</translation>
         </message>
         <message>
+            <source>已解压 %1 个覆盖文件。</source>
+            <translation>%1 override files extracted.</translation>
+        </message>
+        <message>
             <source>
 
 已校验通过 %1 个本地手动补齐文件。</source>
@@ -36778,6 +36977,10 @@ Verified %1 manually added local files.</translation>
         <message>
             <source> 等</source>
             <translation> and more</translation>
+        </message>
+        <message>
+            <source>整合包「%1」已安装为实例「%2」。%3</source>
+            <translation>Modpack "%1" is installed as instance "%2". %3</translation>
         </message>
         <message>
             <source>下载未完成或文件校验未通过</source>
@@ -36856,20 +37059,12 @@ Itemized report: %1</translation>
             <translation> (Skipped %1 manifest entries: server-only, no download URL, or nested modpack)</translation>
         </message>
         <message>
-            <source>（已解压 %1 个覆盖文件）</source>
-            <translation> (Extracted %1 overrides)</translation>
-        </message>
-        <message>
             <source>
 
 有 %1 个文件未能自动获取：%2。实例已按缺失文件状态完成导入，可先启动；补齐这些文件后，在导入报告中选择「完成安装」。</source>
             <translation>
 
 %1 files couldn't be fetched automatically: %2. The instance was imported with missing files and can still be launched; after adding them, click "Complete installation" in the import report.</translation>
-        </message>
-        <message>
-            <source>整合包「%1」已导入，实例列表中名称为「%2」。%3</source>
-            <translation>Modpack "%1" imported as "%2".%3</translation>
         </message>
         <message>
             <source>文件校验值无效。</source>
