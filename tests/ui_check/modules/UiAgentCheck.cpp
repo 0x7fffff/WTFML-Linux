@@ -24,6 +24,7 @@
 #include <QCheckBox>
 #include <QElapsedTimer>
 #include <QEnterEvent>
+#include <QFontDatabase>
 #include <QComboBox>
 #include <QGroupBox>
 #include <QHoverEvent>
@@ -1589,7 +1590,7 @@ int UiAgentCheck() {
 
         QWidget darkHost;
         darkHost.setAutoFillBackground(true);
-        darkHost.resize(640, 280);
+        darkHost.resize(640, 480);
         auto *box = new QVBoxLayout(&darkHost);
         AgentView::Message msg;
         msg.id = QStringLiteral("dark-m1");
@@ -1600,7 +1601,8 @@ int UiAgentCheck() {
         card.id = QStringLiteral("dark-t1");
         card.title = QStringLiteral("查看整合包版本");
         card.summary = QStringLiteral("CurseForge · 49 个版本");
-        card.detail = QStringLiteral("8.6 · NeoForge 1.21.1");
+        card.detail = QStringLiteral("All the Mods 10 - 8.6 · 2026-11-14 · 196.3 MB\n共 49 个版本");
+        card.rawDetail = QStringLiteral("{\n  \"fileSize\": 205884168,\n  \"version\": \"8.6\",\n  \"url\": \"https://example.com/very/long/path/without/spaces/all-the-mods-10-8.6.0-neoforge-1.21.1.zip\"\n}");
         card.status = AgentView::ToolCardStatus::Done;
         auto *toolView = new AgentToolCard(card, &darkHost);
         box->addWidget(msgView);
@@ -1646,6 +1648,55 @@ int UiAgentCheck() {
                         "深色主题：思考过程 QToolButton 悬停与展开均不出现白块");
         checkToolButton(toolView->findChild<QToolButton *>(QStringLiteral("agentToolToggle")),
                         "深色主题：工具卡「详情」QToolButton 悬停与展开均不出现白块");
+        // #535 单 I：工具卡「原始数据」折叠层行为、等宽字体、不撑破宽度、rawDetail 为空隐藏按钮。
+        {
+            auto *detailToggle = toolView->findChild<QToolButton *>(QStringLiteral("agentToolToggle"));
+            auto *detailLabel = toolView->findChild<QLabel *>(QStringLiteral("agentToolDetail"));
+            auto *rawToggle = toolView->findChild<QToolButton *>(QStringLiteral("agentToolRawToggle"));
+            auto *rawEdit = toolView->findChild<QPlainTextEdit *>(QStringLiteral("agentToolRawDetail"));
+            // 此时「详情」已在上面的检查中处于展开状态，应先显示人类可读摘要、「原始数据」按钮可见且原始区收起。
+            check(detailLabel != nullptr && detailLabel->isVisible() &&
+                      !detailLabel->text().trimmed().startsWith(QLatin1Char('{')) && rawToggle != nullptr &&
+                      rawToggle->isVisible() && rawToggle->autoRaise() && rawToggle->styleSheet().isEmpty() &&
+                      rawEdit != nullptr && !rawEdit->isVisible(),
+                  "工具卡：展开「详情」后先显示非 JSON 摘要，并显示收起态「原始数据」扁平钮",
+                  QStringLiteral("detail=%1 rawBtn=%2 rawBox=%3")
+                      .arg(detailLabel != nullptr ? detailLabel->text().left(24) : QStringLiteral("<null>"))
+                      .arg(rawToggle != nullptr && rawToggle->isVisible())
+                      .arg(rawEdit != nullptr && rawEdit->isVisible()));
+            checkToolButton(rawToggle, "深色主题：工具卡「原始数据」QToolButton 悬停与展开均不出现白块");
+            const bool rawShown = rawEdit != nullptr && rawEdit->isVisible();
+            const QString rawText = rawEdit != nullptr ? rawEdit->toPlainText() : QString();
+            const bool mono = rawEdit != nullptr && rawEdit->font().fixedPitch() &&
+                              rawEdit->font().family() ==
+                                  QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+            const bool readOnly = rawEdit != nullptr && rawEdit->isReadOnly();
+            const bool fitsWidth = toolView->width() <= darkHost.width();
+            check(rawShown && readOnly && mono && rawText.trimmed().startsWith(QLatin1Char('{')) &&
+                      rawText.contains(QStringLiteral("\"fileSize\"")) && fitsWidth,
+                  "工具卡：点击「原始数据」后展开等宽只读 JSON 且不撑破卡片宽度",
+                  QStringLiteral("shown=%1 ro=%2 mono=%3 width=%4/%5 head=%6")
+                      .arg(rawShown)
+                      .arg(readOnly)
+                      .arg(mono)
+                      .arg(toolView->width())
+                      .arg(darkHost.width())
+                      .arg(rawText.left(24)));
+            // 收起「详情」时，「原始数据」按钮与 JSON 区域一并收起。
+            if (detailToggle != nullptr) detailToggle->setChecked(false);
+            QApplication::processEvents();
+            check(rawToggle != nullptr && !rawToggle->isVisible() && rawEdit != nullptr && !rawEdit->isVisible(),
+                  "工具卡：收起「详情」后「原始数据」按钮与内容一并隐藏");
+            // rawDetail 为空时，「原始数据」按钮不可见。
+            AgentView::ToolCard noRaw = card;
+            noRaw.rawDetail.clear();
+            toolView->setCard(noRaw);
+            if (detailToggle != nullptr) detailToggle->setChecked(true);
+            QApplication::processEvents();
+            check(detailLabel != nullptr && detailLabel->isVisible() && rawToggle != nullptr &&
+                      !rawToggle->isVisible() && rawEdit != nullptr && !rawEdit->isVisible(),
+                  "工具卡：rawDetail 为空时不显示「原始数据」按钮");
+        }
         darkHost.hide();
 
         Theme::setSpec(previousSpec);

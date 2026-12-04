@@ -548,6 +548,64 @@ inline QWidget *hudFixR2SearchClearHover(MainWindow &w) {
     return &w;
 }
 
+/// #535 单 I 对照样张：工具卡展开详情（原始数据收起 / 原始数据展开），会话标题与对话一致。
+inline QWidget *hudFixIToolRaw(MainWindow &w, bool expandRaw) {
+    AgentPage *page = seededPage(w, QStringLiteral("chat"));
+    if (page == nullptr) return &w;
+    page->hideApproval();
+    page->setTitle(QStringLiteral("安装 ATM10"));
+    AgentView::Message ask;
+    ask.id = QStringLiteral("i-m1");
+    ask.user = true;
+    ask.content = QStringLiteral("我想玩 ATM10");
+    AgentView::Message answer;
+    answer.id = QStringLiteral("i-m2");
+    answer.content = QStringLiteral("已找到 All the Mods 10（ATM10）8.6，准备安装并启动。");
+    page->setMessages({ask, answer});
+    AgentView::ToolCard card;
+    card.id = QStringLiteral("i-t1");
+    card.title = QStringLiteral("查看整合包版本");
+    card.summary = QStringLiteral("CurseForge · 49 个版本");
+    card.detail = QStringLiteral(
+        "All the Mods 10 - 8.6 · 2026-11-14 · 196.3 MB\n"
+        "All the Mods 10 - 8.5 · 2026-11-02 · 195.8 MB\n"
+        "共 49 个版本");
+    card.rawDetail = QStringLiteral(
+        "{\n"
+        "  \"source\": \"curseforge\",\n"
+        "  \"projectId\": \"925200\",\n"
+        "  \"count\": 49,\n"
+        "  \"versions\": [\n"
+        "    {\n"
+        "      \"name\": \"All the Mods 10 - 8.6\",\n"
+        "      \"gameVersion\": \"1.21.1\",\n"
+        "      \"loader\": \"NeoForge\",\n"
+        "      \"fileSize\": 205884168,\n"
+        "      \"datePublished\": \"2026-11-14T18:22:00Z\"\n"
+        "    }\n"
+        "  ]\n"
+        "}");
+    card.status = AgentView::ToolCardStatus::Done;
+    page->setToolCards({card});
+    page->showEmptyState(false);
+    QTimer::singleShot(450, &w, [page, expandRaw] {
+        for (auto *btn : page->findChildren<QToolButton *>(QStringLiteral("agentToolToggle"))) {
+            if (!btn->isVisible()) continue;
+            btn->setChecked(true);
+            break;
+        }
+        if (expandRaw) {
+            QApplication::processEvents();
+            for (auto *rawBtn : page->findChildren<QToolButton *>(QStringLiteral("agentToolRawToggle"))) {
+                if (!rawBtn->isVisible()) continue;
+                rawBtn->setChecked(true);
+                break;
+            }
+        }
+    });
+    return &w;
+}
+
 inline QList<Shot> shots() {
     QList<Shot> list;
     const QString lang = qgetenv("WTFML_SHOT_LANG") == "en" ? QStringLiteral("-en") : QString();
@@ -613,6 +671,10 @@ inline QList<Shot> shots() {
                      [](MainWindow &w) { return hudFixR2SecretEye(w, true); }});
         list.append({"r2-5-icon-picker-hover.png", QStringLiteral("dark"), hudFixR2IconPicker});
         list.append({"r2-6-search-clear-hover.png", QStringLiteral("dark"), hudFixR2SearchClearHover});
+        list.append({"i-1-tool-detail-expanded.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixIToolRaw(w, false); }});
+        list.append({"i-2-tool-raw-expanded.png", QStringLiteral("dark"),
+                     [](MainWindow &w) { return hudFixIToolRaw(w, true); }});
     }
     return list;
 }

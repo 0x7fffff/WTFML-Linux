@@ -5154,6 +5154,10 @@ Start a new chat for each separate problem.</translation>
             <translation>Details</translation>
         </message>
         <message>
+            <source>原始数据</source>
+            <translation>Raw data</translation>
+        </message>
+        <message>
             <source>待执行</source>
             <translation>Pending</translation>
         </message>

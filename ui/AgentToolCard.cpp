@@ -9,10 +9,19 @@
 #include "Theme.hpp"
 
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
+#include <QTextOption>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+namespace {
+constexpr int kRawDetailMaxHeight = 220;
+constexpr int kRawDetailFramePadding = 18;
+}  // namespace
 
 AgentToolCard::AgentToolCard(const AgentView::ToolCard &card, QWidget *parent)
     : QWidget(parent), m_card(card) {
@@ -46,15 +55,48 @@ AgentToolCard::AgentToolCard(const AgentView::ToolCard &card, QWidget *parent)
     m_detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_detail->hide();
     layout->addWidget(m_detail);
+    m_rawToggle = new QToolButton(this);
+    m_rawToggle->setObjectName(QStringLiteral("agentToolRawToggle"));
+    m_rawToggle->setText(tr("原始数据"));
+    m_rawToggle->setCheckable(true);
+    m_rawToggle->setAutoRaise(true);
+    m_rawToggle->hide();
+    layout->addWidget(m_rawToggle, 0, Qt::AlignLeft);
+    m_rawDetail = new QPlainTextEdit(this);
+    m_rawDetail->setObjectName(QStringLiteral("agentToolRawDetail"));
+    m_rawDetail->setReadOnly(true);
+    QFont rawFont =
+        Theme::textFont(QFontDatabase::systemFont(QFontDatabase::FixedFont), Theme::TextRole::Caption);
+    rawFont.setStyleHint(QFont::Monospace);
+    rawFont.setFixedPitch(true);
+    m_rawDetail->setFont(rawFont);
+    m_rawDetail->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    m_rawDetail->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    m_rawDetail->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_rawDetail->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_rawDetail->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_rawDetail->hide();
+    layout->addWidget(m_rawDetail);
     connect(m_toggle, &QToolButton::toggled, this, [this](bool on) {
-        m_detail->setVisible(on && !m_card.detail.isEmpty());
+        if (!on) m_rawToggle->setChecked(false);
+        syncExpandedVisibility();
     });
+    connect(m_rawToggle, &QToolButton::toggled, this, [this](bool) { syncExpandedVisibility(); });
     refresh();
 }
 
 void AgentToolCard::setCard(const AgentView::ToolCard &card) {
     m_card = card;
     refresh();
+}
+
+void AgentToolCard::syncExpandedVisibility() {
+    const bool expanded = m_toggle->isChecked();
+    const bool hasDetail = !m_card.detail.isEmpty();
+    const bool hasRaw = !m_card.rawDetail.isEmpty();
+    m_detail->setVisible(expanded && hasDetail);
+    m_rawToggle->setVisible(expanded && hasRaw);
+    m_rawDetail->setVisible(expanded && hasRaw && m_rawToggle->isChecked());
 }
 
 void AgentToolCard::refresh() {
@@ -72,8 +114,16 @@ void AgentToolCard::refresh() {
         m_summary->setText(m_card.summary + suffix);
     }
     m_detail->setText(m_card.detail);
-    m_toggle->setVisible(!m_card.detail.isEmpty());
-    if (m_card.detail.isEmpty()) m_detail->hide();
+    m_rawDetail->setPlainText(m_card.rawDetail);
+    const int lineHeight = QFontMetrics(m_rawDetail->font()).lineSpacing();
+    const int lines = qMax(2, m_rawDetail->document()->blockCount());
+    m_rawDetail->setFixedHeight(qBound(lineHeight * 2 + kRawDetailFramePadding,
+                                       lineHeight * lines + kRawDetailFramePadding, kRawDetailMaxHeight));
+    const bool hasAnyDetail = !m_card.detail.isEmpty() || !m_card.rawDetail.isEmpty();
+    m_toggle->setVisible(hasAnyDetail);
+    if (!hasAnyDetail) m_toggle->setChecked(false);
+    if (m_card.rawDetail.isEmpty()) m_rawToggle->setChecked(false);
+    syncExpandedVisibility();
 }
 
 void AgentToolCard::paintEvent(QPaintEvent *) {
