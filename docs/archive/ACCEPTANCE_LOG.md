@@ -421,3 +421,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-03｜游戏选项的额外条目改为双列并补齐语言和选项译文｜preset-install 通过，文档、布局、译文检查通过，Windows 试用版启动通过｜左右选项独立匹配搜索，选择语言名称与手动填写均保留原始语言代码。
 2026-12-03｜预设保留原始语言代码，#282 恢复完整界面的系统最小化｜preset-install 和 hud-window 2/2 通过，文档、布局、译文与模块检查通过，Windows 试用版启动通过｜离屏验证覆盖完整界面最小化与还原、HUD 收进托盘及恢复。
 2026-12-04｜在「应用到实例」增加「尝试应用模组按键」｜core-presets、preset-install 和 hud-window 3/3 通过，文档、布局、译文与模块检查通过，Windows 试用版启动正常｜覆盖操作默认保留现有模组键位，勾选后可更新和新增模组键位，切换选项会清除旧预览。
+2026-12-04｜修复 MSVC 编译与链接并增加 `msvc-release` 预设｜MSVC 19.51、Qt 6.10.1 x64 完整构建及隔离启动通过，MinGW 工具箱和主题 2/2 通过，文档、布局和模块检查通过｜可执行文件使用 Windows GUI 子系统，内嵌清单保留 `longPathAware`。
+2026-12-04｜MSVC 构建预设自动部署同一 Qt 套件的运行库｜`build/release-msvc` 在纯系统 PATH 与 MinGW Qt 优先的 PATH 下隔离启动均通过，文档与布局检查通过｜原构建目录缺少 Qt DLL 和 Windows 平台插件，增量构建也会补齐。

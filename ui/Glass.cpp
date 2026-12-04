@@ -634,8 +634,8 @@ void Backdrop::rebuildNow() {
                              QLatin1Char('|') + QString::number(blurRadius);
     if (frostKey != m_frostKey || m_frost.isNull()) {
         m_frostKey = frostKey;
-        const QSize small(qMax(1, device.width() / kDownscale), qMax(1, device.height() / kDownscale));
-        QImage frost = boxBlur(coverScaled(source, small, t.page), blurRadius);
+        const QSize smallSize(qMax(1, device.width() / kDownscale), qMax(1, device.height() / kDownscale));
+        QImage frost = boxBlur(coverScaled(source, smallSize, t.page), blurRadius);
         processFrost(frost, t.page, dark ? 0.35 : 0.3, dark ? 1.05 : 1.15);
         extremes(frost, frost.rect(), &m_darkest, &m_brightest);
         m_frostSmall = frost;
@@ -725,10 +725,10 @@ QColor Backdrop::brightestUnder(const QWidget *widget) const {
     const QRect area = QRect(widget->mapTo(this, QPoint()), widget->size()).translated(-hero.topLeft());
     const qreal sx = qreal(m_heroSmall.width()) / hero.width();
     const qreal sy = qreal(m_heroSmall.height()) / hero.height();
-    const QRect small(qFloor(area.left() * sx), qFloor(area.top() * sy), qCeil(area.width() * sx) + 1,
-                      qCeil(area.height() * sy) + 1);
+    const QRect smallRect(qFloor(area.left() * sx), qFloor(area.top() * sy),
+                          qCeil(area.width() * sx) + 1, qCeil(area.height() * sy) + 1);
     QColor brightest(Qt::black);
-    extremes(m_heroSmall, small, nullptr, &brightest);
+    extremes(m_heroSmall, smallRect, nullptr, &brightest);
     return brightest;
 }
 

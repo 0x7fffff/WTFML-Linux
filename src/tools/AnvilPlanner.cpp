@@ -8,6 +8,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 
@@ -320,7 +321,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
     constexpr int kMaxStatesPerMask = 12;
 
     for (int mask = 1; mask < total; ++mask) {
-        if (__builtin_popcount(unsigned(mask)) < 2) {
+        if (std::popcount(static_cast<unsigned>(mask)) < 2) {
             continue;
         }
         QList<State> &bucket = best[size_t(mask)];
@@ -529,7 +530,7 @@ Plan plan(const QList<Unit> &units, bool includeRename) {
             const State &state = (*best)[size_t(mask)].at(index);
             if (state.leftState < 0) {
                 // 叶子的"节点号"就是输入下标，而它的身份也就是它自己 —— 表里不用记。
-                return __builtin_ctz(unsigned(mask));
+                return std::countr_zero(static_cast<unsigned>(mask));
             }
             const int leftNode = walk(state.leftMask, state.leftState);
             const int rightNode = walk(state.rightMask, state.rightState);

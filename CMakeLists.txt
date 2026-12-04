@@ -7,7 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(MSVC)
-    add_compile_options(/Zc:__cplusplus)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
+                        $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Core Gui Concurrent GuiPrivate)
@@ -948,7 +949,7 @@ set(SOURCE_FILES
 
 qt_add_executable(WTFMinecraftLauncher
     ${SOURCE_FILES}
-    # 清单里只有一条：longPathAware（>260 字符的路径）。由 windres 编成 RT_MANIFEST 资源，
+    # 清单里只有一条：longPathAware（>260 字符的路径）。由资源编译器编成 RT_MANIFEST，
     # 见 res/wtfml.rc 与 res/wtfml.manifest 的注释。
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc>
 )
@@ -956,11 +957,9 @@ qt_add_executable(WTFMinecraftLauncher
 # 英文翻译编进 exe（资源路径 `:/i18n/wtfml_en.qm`，见 ui/UiLanguage.hpp）。
 wtfml_embed_translations(WTFMinecraftLauncher)
 
-# exe 图标（assets/app/wtfml.ico，由上面那份 .rc 编进去）。windres 只看 .rc、不看它引用的
-# .ico，所以换图标时**必须让这份 .rc 重编**：OBJECT_DEPENDS 是唯一能把这两条接上的地方
-# （AUTORCC / 依赖扫描都不管 .rc 里引用的文件）。漏了这一条的表现是换了图标、exe 里还是旧的。
+# .rc 引用的图标和 manifest 变化时需要重编资源。
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc PROPERTIES
-    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico")
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app/wtfml.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.manifest")
 
 # 测量构建（-DWTFML_PERF_PROBE=ON）：只给真 Release 量界面耗时用。
 # 默认不加进来 —— 普通构建里连这个 .cpp 都不编，`PerfProbe::attach()` 是内联空函数。
@@ -996,7 +995,24 @@ set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 # qt_no_entrypoint 是 Qt 自己认的那个开关（Qt6CoreTargets.cmake 里那段 genex 就是按它
 # 决定要不要链 EntryPointPrivate），链上 MinGW 自带的 WinMain 之后 `int main()` 照旧是
 # 入口，GUI 子系统这件事只由上面那条 WIN32_EXECUTABLE 决定。
-set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+if(MINGW)
+    set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+elseif(MSVC)
+    # Qt 提供 WinMain，应用清单由 wtfml.rc 提供。
+    target_link_options(WTFMinecraftLauncher PRIVATE /MANIFEST:NO)
+
+    # 每次构建预设都补齐本地运行库，包括 exe 无需重新链接的情况。
+    set(_wtfml_qt_bin "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+    add_custom_target(WTFMinecraftLauncherDeploy
+        COMMAND "${_wtfml_qt_bin}/windeployqt.exe"
+                --qtpaths "${_wtfml_qt_bin}/qtpaths.exe"
+                --release --no-translations --no-compiler-runtime --force
+                "$<TARGET_FILE:WTFMinecraftLauncher>"
+        DEPENDS WTFMinecraftLauncher
+        COMMENT "Deploying the configured MSVC Qt runtime"
+        VERBATIM
+    )
+endif()
 
 # 版本号**只有一个出处 = 上面 `project(... VERSION ...)` 那一位**，由这儿递给源码。
 #
