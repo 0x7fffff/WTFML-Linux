@@ -529,7 +529,12 @@ Plan buildPlan(const QList<Lookup> &lookups,
     for (const Lookup &lookup : lookups) {
         const QString projectId = lookup.dependency.projectId;
         // 名字取不到就退成项目号（`nvQzSEkH` 这种用户认不出，但比"有一个前置没找到"强）。
+        // Fabric API 例外：每个 Fabric 模组都挂着它，卡上写项目号等于没写名字。无界面安装
+        // 走 `buildPlan()` 时没有标题表，这一格是它唯一能拿到名字的地方。
         QString label = titlesByProjectId.value(projectId);
+        if (label.isEmpty() && isObviousPrerequisite(projectId)) {
+            label = FabricApi::title();
+        }
         if (label.isEmpty()) {
             label = projectId;
         }

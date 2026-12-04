@@ -519,6 +519,22 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
         m_owner.m_resourceStore->fetchVersions(lookup.requestKey, lookup.dependency.projectId, source,
                                                gameVersion, loader);
     }
+    // 名字：界面那一趟（`startDependencyCheck()`）是先问名字再问版本，卡上的「前置」行
+    // 才有名字。无界面也问一次 —— 不问的话玩家批准前只看得到项目号。
+    // 会话缓存里已经有名字的那几个不再问（名字不会变）。
+    QStringList unnamed;
+    for (const ModDependencies::Lookup &lookup : job->missing) {
+        const QString projectId = lookup.dependency.projectId;
+        if (m_owner.m_projectTitles.contains(m_owner.projectTitleKey(source, projectId))) continue;
+        if (!unnamed.contains(projectId)) unnamed.append(projectId);
+    }
+    if (unnamed.isEmpty()) return;
+    // 消费方名字和界面的 `dependency`、详情页的 `detail` 分开（`fetchProjects()` 按钥匙去重，
+    // 撞上先发的那一发就永远等不到回信，见 `startDependencyCheck()` 那段注释），再带上单号：
+    // 两单同时在跑、缺的又是同一批前置时，各等各的回信。
+    job->titleRequestKey = ModDependencies::projectsKeyFor(
+        QStringLiteral("agent-dependency-") + QString::number(job->id), unnamed, source);
+    m_owner.m_resourceStore->fetchProjects(job->titleRequestKey, unnamed, source);
 }
 
 void ResourceInstallController::startHeadlessInstalledLookup(quint64 id, const QString &modsDir) {
@@ -653,23 +669,59 @@ bool ResourceInstallController::onHeadlessVersionsFinished(
                     ModDependencies::compatibleVersions(versions, job.dependencyTarget));
             }
             if (!job.pendingDependencyKeys.isEmpty()) return true;
-            const ModDependencies::Plan plan =
-                ModDependencies::buildPlan(job.missing, job.answers, {});
-            if (!plan.unresolved.isEmpty() || plan.downloads.size() != job.missing.size()) {
-                HeadlessInstallResult failure = headlessFailure(
-                    QStringLiteral("dependency_unresolved"), plan.unresolved.join(QLatin1Char('\n')));
-                failure.unresolved = plan.unresolved;
-                if (failure.error.isEmpty()) {
-                    failure.error = MainWindow::tr("有必装前置没能解析出可下载的版本。");
-                }
-                concludeHeadless(id, failure);
-                return true;
-            }
-            startHeadlessDownload(id, plan.downloads);
+            maybeStartHeadlessDependencyPlan(id);
             return true;
         }
     }
     return false;
+}
+
+bool ResourceInstallController::onHeadlessProjectsFinished(
+    const QString &requestKey, const QList<ResourceCatalog::Hit> &hits, const QString &problem) {
+    for (auto it = m_headlessJobs.begin(); it != m_headlessJobs.end(); ++it) {
+        auto &job = it.value();
+        if (job.titleRequestKey.isEmpty() || job.titleRequestKey != requestKey) continue;
+        const quint64 id = job.id;
+        job.titleRequestKey.clear();
+        // 名字取不到**不算失败**：卡上那一条退成项目号显示（见 `ModDependencies::buildPlan()`
+        // 那段），而"要不要一起装"不靠名字决定。所以这里只记一句日志，不挡安装。
+        if (!problem.isEmpty()) {
+            m_owner.appendLog(MainWindow::tr("未获取到前置模组的名称：%1").arg(problem));
+        }
+        // 名字进**会话级**那个缓存（详情页和界面那一趟读的是同一份）。
+        m_owner.rememberProjectTitles(hits, job.request.source);
+        maybeStartHeadlessDependencyPlan(id);
+        return true;
+    }
+    return false;
+}
+
+void ResourceInstallController::maybeStartHeadlessDependencyPlan(quint64 id) {
+    auto *job = headlessJob(id);
+    if (job == nullptr) return;
+    // 版本和名字**都**回来了才往下走 —— 两边的回信谁先到都有可能，各自的接信处都调这里。
+    if (!job->pendingDependencyKeys.isEmpty() || !job->titleRequestKey.isEmpty()) return;
+    // 名字从会话缓存里查（和界面那一趟读的是同一份）。缺的那几条**退成项目号**：列出来
+    // 总比"有 2 个前置没找到"强（见 `ModDependencies::buildPlan()` 那段）。
+    QHash<QString, QString> titles;
+    for (const ModDependencies::Lookup &lookup : job->missing) {
+        const QString name = m_owner.m_projectTitles.value(
+            m_owner.projectTitleKey(job->request.source, lookup.dependency.projectId));
+        if (!name.isEmpty()) titles.insert(lookup.dependency.projectId, name);
+    }
+    const ModDependencies::Plan plan =
+        ModDependencies::buildPlan(job->missing, job->answers, titles);
+    if (!plan.unresolved.isEmpty() || plan.downloads.size() != job->missing.size()) {
+        HeadlessInstallResult failure = headlessFailure(QStringLiteral("dependency_unresolved"),
+                                                        plan.unresolved.join(QLatin1Char('\n')));
+        failure.unresolved = plan.unresolved;
+        if (failure.error.isEmpty()) {
+            failure.error = MainWindow::tr("有必装前置没能解析出可下载的版本。");
+        }
+        concludeHeadless(id, failure);
+        return;
+    }
+    startHeadlessDownload(id, plan.downloads);
 }
 
 bool ResourceInstallController::buildHeadlessFiles(
