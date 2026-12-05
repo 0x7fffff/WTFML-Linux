@@ -182,6 +182,8 @@ signals:
     void hudApproval(const QJsonObject &request);
     void hudApprovalHidden();
     void hudStreaming(bool streaming);
+    /// 这一句没能发出去（提示词不可用、线路没配好）：HUD 收尾成失败，原因就是这句话。
+    void hudFailed(const QString &reason);
     /// 一行提示（停止后「已停止生成，已保留收到的部分。」），与智能体页的 `showNotice` 同一句。
     void hudNotice(const QString &text);
 

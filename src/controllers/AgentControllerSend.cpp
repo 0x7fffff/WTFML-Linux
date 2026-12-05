@@ -45,10 +45,10 @@ void AgentController::sendFromHud(const QString &text) {
     const AgentSkill play = AgentSkillRegistry::find(QStringLiteral("play"));
     if (play.id.isEmpty() || !play.promptAvailable()) {
         logPromptProblem(play);
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate(
-                "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。"));
-        }
+        const QString notice = QCoreApplication::translate(
+            "AgentController", "「启动游戏」模式的提示词不可用，请重启启动器后再试。");
+        if (m_page != nullptr) m_page->showNotice(notice);
+        if (isHudSession()) emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
     }
     if (m_workflow.skill().id != play.id) {
@@ -71,15 +71,16 @@ void AgentController::onSend(const QString &text) {
     const QString problem = configurationProblem();
     if (!problem.isEmpty()) {
         if (m_page != nullptr) m_page->showNotice(problem);
+        if (isHudSession()) emit hudFailed(problem);
         openSettings();
         return;
     }
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
-        if (m_page != nullptr) {
-            m_page->showNotice(QCoreApplication::translate(
-                "AgentController", "当前模式的提示词不可用，请重启启动器后再试。"));
-        }
+        const QString notice = QCoreApplication::translate(
+            "AgentController", "当前模式的提示词不可用，请重启启动器后再试。");
+        if (m_page != nullptr) m_page->showNotice(notice);
+        if (isHudSession()) emit hudFailed(notice);
         return;
     }
     if (m_session.meta.id.isEmpty()) {
