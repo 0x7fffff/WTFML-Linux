@@ -30,7 +30,7 @@ void runAgentToolDetailTextTests() {
         check(!text.contains(QStringLiteral("fileSize")), "详情：不出现字段名", text);
         check(text.contains(QStringLiteral("共 1 个版本")), "详情：末尾写共几个版本", text);
     }
-    // 结果带 total（截断前的总数）：写总数，不数截断后的数组；版本行仍是前 10 条。
+    // 结果带 total（截断前的总数）：写总数，不数截断后的数组；详情把工具给的条目全列出来。
     {
         QJsonArray versions;
         for (int i = 0; i < 20; ++i) {
@@ -45,9 +45,11 @@ void runAgentToolDetailTextTests() {
         check(text.contains(QStringLiteral("共 49 个版本")),
               "★ 详情：整合包版本按 total 写总数", text);
         check(!text.contains(QStringLiteral("共 20")), "详情：不把截断后的条数当总数", text);
-        check(text.count(QChar('\n')) == 10, "详情：仍只列前 10 个版本", text);
+        // 工具一次最多给 20 条版本，详情就写 20 行，再一行「共 49 个版本」。
+        check(text.count(QChar('\n')) == 20 && text.contains(QStringLiteral("8.19")),
+              "★ 详情：把工具返回的 20 条版本全列出来（N2）", text);
     }
-    // play.gameVersions 也一样：串里只列前 10 个，末尾的总数读 total。
+    // play.gameVersions 也一样：返回的版本号全列，末尾的总数读 total。
     {
         QJsonArray versions;
         for (int i = 0; i < 10; ++i) {
@@ -107,18 +109,20 @@ void runAgentToolDetailTextTests() {
               "详情：实例一行写完名称、版本与加载器", text);
         check(!text.contains(QStringLiteral("count")), "详情：专门的摘要不列 count", text);
     }
-    // 版本号一串：前 10 个用顿号连起来，再写共几个。
+    // 版本号一串：返回的版本号全用顿号连起来，再写共几个。
     {
         QJsonArray versions;
         for (int i = 0; i < 12; ++i) {
-            versions.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("1.%1").arg(i)},
+            versions.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("1.21.%1").arg(i)},
                                         {QStringLiteral("type"), QStringLiteral("release")}});
         }
         const QString text = AgentToolDetailText::format(
             QStringLiteral("play.gameVersions"), QJsonObject{{QStringLiteral("versions"), versions}});
-        check(text.startsWith(QStringLiteral("1.0、1.1、")) &&
-                  text.endsWith(QStringLiteral("共 12 个")) && !text.contains(QStringLiteral("1.10")),
-              "详情：版本号只列前 10 个，末尾写共几个", text);
+        check(text.startsWith(QStringLiteral("1.21.0、1.21.1、")) &&
+                  text.endsWith(QStringLiteral("共 12 个")),
+              "详情：版本号串开头与末尾照旧", text);
+        check(text.contains(QStringLiteral("1.21.11")) && text.count(QStringLiteral("、")) == 11,
+              "★ 详情：12 个版本号全列出来，不截断到 10 个（N2）", text);
     }
     // 还在跑的那张卡：数据是参数不是结果，兜底照旧给「键：值」，不会拼出半句摘要。
     {

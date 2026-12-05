@@ -19,10 +19,8 @@
 namespace AgentToolDetailText {
 namespace {
 
-constexpr int kMaxVersionLines = 10;   ///< 版本清单类：最多写几行
-constexpr int kMaxVersionInline = 10;  ///< 一串版本号：最多列几个
-constexpr int kMaxListedNames = 5;     ///< 兜底里的数组：最多列几个名字
-constexpr int kMaxInlineChars = 200;   ///< 兜底里一行字符串的上限
+constexpr int kMaxListedNames = 5;   ///< 兜底里的数组：最多列几个名字
+constexpr int kMaxInlineChars = 200; ///< 兜底里一行字符串的上限
 
 QString tr(const char *text) { return QCoreApplication::translate("AgentToolDetailText", text); }
 
@@ -115,13 +113,13 @@ QString searchDetail(const QJsonObject &data) {
     return lines.join(QLatin1Char('\n'));
 }
 
-/// play.modpackVersions：每条一行「版本 · 发布日期 · 大小」，最多 10 行。
+/// play.modpackVersions：每条一行「版本 · 发布日期 · 大小」。工具那边已经限过条数，
+/// 这里不再截断：卡上列的条目要和工具给模型、头一行写的「列出前 N 个」对得上。
 QString modpackVersionsDetail(const QJsonObject &data) {
     const QJsonArray rows = data.value(QStringLiteral("versions")).toArray();
     if (rows.isEmpty()) return {};
     QStringList lines;
     for (const QJsonValue &value : rows) {
-        if (lines.size() >= kMaxVersionLines) break;
         const QJsonObject row = value.toObject();
         const QString name = row.value(QStringLiteral("versionNumber")).toString().isEmpty()
                                  ? row.value(QStringLiteral("name")).toString()
@@ -139,13 +137,12 @@ QString modpackVersionsDetail(const QJsonObject &data) {
     return lines.join(QLatin1Char('\n'));
 }
 
-/// play.gameVersions / play.loaderVersions：前 10 个用顿号连起来，再加「共 N 个」。
+/// play.gameVersions / play.loaderVersions：返回的版本号全用顿号连起来，再加「共 N 个」。
 QString versionListDetail(const QJsonObject &data) {
     const QJsonArray rows = data.value(QStringLiteral("versions")).toArray();
     if (rows.isEmpty()) return {};
     QStringList ids;
     for (const QJsonValue &value : rows) {
-        if (ids.size() >= kMaxVersionInline) break;
         const QString id = versionIdOf(value);
         if (!id.isEmpty()) ids << id;
     }
