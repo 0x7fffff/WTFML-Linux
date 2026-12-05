@@ -444,6 +444,23 @@ pwsh -File tools/perf-startup.ps1 -Probe -Runs 3 -Instances 40 -Exe build/perf-p
 
 证据：`build/perf-java-before-async-20261025/`、`build/perf-java-after-async-20261025/`（两份 `startup.json` 均 `registry.restoredVerbatim=true`）。功能验证 `20261025-195745-67ed6c08`：主窗口 2696/2696、Java 管理专项通过（合计 99.04 s），新增九条受控后台任务检查（即时返回、界面事件、去重、作废、析构回调）；`20261025-200518-3e90d6a3` 普通启动器构建成功，网络诊断自检通过（18.98 s）。
 
+### Program Files 兜底扫描：只枚举目录 + 根去重（2026-12-05）
+
+`ensureJavaForVersion()` 最后那道兜底扫的是整个 Program Files。原来按**文件**枚举，一条 20 s 预算里绝大多数条目与 Java 无关；`ProgramW6432` 在 64 位进程里恒等于 `ProgramFiles`，同一棵树被走两遍；每个候选还要冷启一次 `java -version` 认版本（单个超时 5 s）。
+
+改法：只枚举目录、每个目录探一次 `dir\java.exe`（Java 要么在运行时根下，要么在 `bin` 下，后者在被枚举到 `bin` 这个目录时命中，候选集不变）、根目录按 canonical path 去重、认版本先读运行时根下的 `release`（`probeJavaMajorVersion()` 的"路径 + 修改时间"缓存，失败也缓存），扫描那一趟的探测超时 1.5 s。
+
+量法：按同一套根目录与规则用 PowerShell 枚举（只读目录名与属性，不读文件内容），本机 NVMe、Defender 实时保护关闭，`C:\Program Files` + `C:\Program Files (x86)`：
+
+| 口径 | 条目数 | 候选 java.exe | 起进程次数 |
+| --- | ---: | ---: | ---: |
+| 改前（三根按代码顺序各走一遍、按文件枚举） | 168533（文件 + 目录） | 4 | 4 |
+| 改后（两棵去重、只枚举目录） | 5991（目录） | 4 | 0–2 |
+
+条目数降到 3.6%，候选集不变。改后还起进程的只有没有 `release` 的老布局（本机是 Oracle 那两个 `javapath` 转发桩），有 `release` 的（Eclipse Adoptium 17、HONOR 自带的 JRE 8）一次都不起。
+
+限制：没有应用内 A/B —— 这条路径要"本机没有匹配主版本"才走到，探针里造不出来；上表只当条目数和起进程次数的依据，不换算成扫描总耗时（同一份枚举在 PowerShell 里每条约 180 µs，比 `QDirIterator` 大一个量级）。放弃超时时那条 `qWarning` 现在带「目录数 / 遍历 ms / 验证 ms / 起进程次数」，用户机真超时能一眼看出慢在遍历还是慢在验版本。
+
 ### 任务列表局部复用（2026-10-25）
 
 测量构建增加固定视图负载：200 条任务（20 进行中、180 已完成），每条两步，按 150 ms 间隔更新 20 次，每次只变一条进行中任务的进度/说明。用真实 `TaskCenterPanel` 控件、内嵌三列布局和真实绘制；不创建下载器或游戏进程，所以只反映视图刷新成本，不含网络吞吐、下载线程争用或完整账本接线。窗口 900×620、40 个合成实例；同机同 Release 探针，前后各预热一次、计三次，测量时不并行编译。

@@ -1528,6 +1528,10 @@ runJavaReleaseParseTests();
 #endif
 
 #ifndef WTFML_CORE_BASELINE
+runJavaCommonLocationsScanTests();
+#endif
+
+#ifndef WTFML_CORE_BASELINE
 runPlayerSkinTests(sandbox);
 #endif
 

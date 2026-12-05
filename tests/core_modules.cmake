@@ -93,6 +93,7 @@ add_library(core_cases_java OBJECT
  core_modules/EffectiveJavaSettingsTests.cpp
  core_modules/JavaWarnMismatchTests.cpp
  core_modules/JavaReleaseParseTests.cpp
+ core_modules/JavaCommonLocationsScanTests.cpp
  core_modules/AsciiAliasTests.cpp
 )
 wtfml_core_compile(core_cases_java)
