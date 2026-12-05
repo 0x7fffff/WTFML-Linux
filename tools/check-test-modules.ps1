@@ -64,6 +64,59 @@ try {
         }
     }
 
+    # ---- #552：测试不许把 QSettings 切回真注册表，也不许自称产品那个组织名 ----
+    # 产品和测试共用一套名字时，任何一处 `setDefaultFormat(NativeFormat)` 都会把同一进程
+    # 后面那些节的读写送进 `HKCU\Software\WTFML\WTFML`。core-accounts 就是这样删掉了用户的
+    # 微软登录凭据（根因见 .tongxi/209/credential-wipe.md）。测试入口自称 `WTFML-check` 之后
+    # 多一层保险，但切回 NativeFormat 本身仍然不许写。
+    #
+    # 放行写法是一行里的豁免标记加理由。全仓只该有三处：
+    #   tests/mw_check/main.cpp 的 auth-live（故意读真实令牌 → real-org）
+    #   tests/mw_check/modules/LiveProbes.cpp 里按全路径只读 Windows Internet Settings 的那一处
+    #   tests/support/SettingsIsolation.hpp 里判据 3 自己要比对真实设置文件的那一处
+    # 后两处用 `settings-isolation: native-format`，auth-live 用 `settings-isolation: real-org`。
+    $settingsOffences = @(
+        @{ Pattern = 'QSettings::NativeFormat';
+           Marker  = 'settings-isolation: native-format';
+           What    = 'QSettings::NativeFormat 出现在代码里：默认格式一律 IniFormat + setPath 到沙盒，切回原生格式会把同一进程后面的测试送进真注册表' },
+        @{ Pattern = 'setOrganizationName\s*\(\s*"WTFML"\s*\)';
+           Marker  = 'settings-isolation: real-org';
+           What    = 'org 名就是产品的 "WTFML"（测试入口改成 WTFML-check）' },
+        @{ Pattern = 'setOrganizationName\s*\(\s*QStringLiteral\s*\(\s*"WTFML"\s*\)\s*\)';
+           Marker  = 'settings-isolation: real-org';
+           What    = 'org 名就是产品的 "WTFML"（测试入口改成 WTFML-check）' },
+        @{ Pattern = 'QSettings\s*\(\s*(?:QStringLiteral\s*\(\s*)?"WTFML"';
+           Marker  = 'settings-isolation: real-org';
+           What    = '按产品的组织名 "WTFML" 构造 QSettings（这种构造直接走注册表）' }
+    )
+    # 注释怎么讲这件事都不管，只看代码行；一行里命中就报文件、行号和原因。
+    foreach ($file in Get-ChildItem -Path (Join-Path $repo 'tests') -Recurse -File |
+        Where-Object { $_.Extension -in @('.cpp', '.hpp', '.h') }) {
+        $rel = ([IO.Path]::GetRelativePath($repo, $file.FullName)) -replace '\\', '/'
+        $lines = [IO.File]::ReadAllLines($file.FullName)
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            $trimmed = $line.TrimStart()
+            if ($trimmed.StartsWith('//') -or $trimmed.StartsWith('*') -or $trimmed.StartsWith('/*')) { continue }
+            foreach ($rule in $settingsOffences) {
+                if ($line -notmatch $rule.Pattern) { continue }
+                $markerAt = $line.IndexOf($rule.Marker)
+                # 豁免要带理由：标记后面至少还得有十几个字，别写一个光秃秃的标记糊过去。
+                if ($markerAt -ge 0 -and ($line.Length - $markerAt - $rule.Marker.Length) -gt 12) { continue }
+                throw "${rel}:$($i + 1) $($rule.What)"
+            }
+        }
+    }
+    # 用守卫的入口，退出前也得复查一次：中途被切回 NativeFormat 就以 97 退出。
+    foreach ($entry in $entries) {
+        $source = [IO.File]::ReadAllText($entry.FullName)
+        if ($source -notmatch 'requireIsolatedSettings\(') { continue }
+        if ($source -notmatch 'StillIsolatedOnExit') {
+            $rel = ([IO.Path]::GetRelativePath($repo, $entry.FullName)) -replace '\\', '/'
+            throw "${rel} 调了 requireIsolatedSettings 但 main() 返回前没有复查（StillIsolatedOnExit）"
+        }
+    }
+
     # ---- 界面语言：测试一律钉 zh_CN ----
     # CI 的 Windows 是英文区域；产品默认跟随系统，不钉的话英文区域那一趟会装英文翻译，
     # 几千条中文断言一起变红。钉的位置只有一处（守卫里），所以每个入口用守卫就自动钉住。
