@@ -54,6 +54,7 @@ int importRestricted(const QString &root, int cancelAfter, bool crash) {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root + "/settings");
     requireIsolatedSettings(root, "modpack_boundary");
+    const StillIsolatedOnExit stillIsolated(root, "modpack_boundary");  // 退出前复查（#552）
     AppPaths::setMinecraftDir(root + "/game");
     const QByteArray manifest = R"({"manifestType":"minecraftModpack","manifestVersion":1,"name":"RestrictedBoundary","version":"1","minecraft":{"version":"1.20.1","modLoaders":[{"id":"fabric-0.16.14","primary":true}]},"files":[{"projectID":1121856,"fileID":5813216,"required":true}],"overrides":"overrides"})";
     if (!save(root + "/manifest.json", manifest)) return 2;
@@ -146,6 +147,7 @@ int main(int argc, char **argv) {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root + "/settings");
     requireIsolatedSettings(root, "modpack_boundary");
+    const StillIsolatedOnExit stillIsolated(root, "modpack_boundary");  // 退出前复查（#552）
     AppPaths::setMinecraftDir(root + "/game");
     QNetworkAccessManager network;
     const QString api = "https://mod.mcimirror.top/curseforge/v1";

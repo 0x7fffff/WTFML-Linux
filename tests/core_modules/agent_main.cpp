@@ -217,6 +217,7 @@ int main(int argc, char **argv) {
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope,
                        fixture.filePath(QStringLiteral("system-settings")));
     requireIsolatedSettings(fixture.path(), "verify agent");
+    const StillIsolatedOnExit stillIsolated(fixture.path(), "verify agent");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", fixture.filePath(QStringLiteral("minecraft")));
     app.setProperty("wtfml.testAgentDataDir", fixture.filePath(QStringLiteral("agent")));
 

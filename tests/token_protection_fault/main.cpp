@@ -42,6 +42,7 @@ int main(int argc, char **argv) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, root.filePath("system"));
     requireIsolatedSettings(root.path(), "token_protection_fault");
+    const StillIsolatedOnExit stillIsolated(root.path(), "token_protection_fault");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", root.filePath("game"));
     AppPaths::setMinecraftDir(root.filePath("game"));
     int failures = 0;

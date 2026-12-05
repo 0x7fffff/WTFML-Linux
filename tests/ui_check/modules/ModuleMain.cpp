@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
  QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope,
                     processSandbox.filePath(QStringLiteral("system-settings")));
  requireIsolatedSettings(processSandbox.path(), "ui_check module");
+ const StillIsolatedOnExit stillIsolated(processSandbox.path(), "ui_check module");  // 退出前复查（#552）
  app.setFont(Theme::textFont(app.font(), Theme::TextRole::Body));
     Q_INIT_RESOURCE(icons);
  std::setvbuf(stdout, nullptr, _IONBF, 0);

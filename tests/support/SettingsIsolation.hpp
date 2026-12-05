@@ -43,7 +43,9 @@ inline constexpr char kProductApplication[] = "WTFML";
 /// 真实用户设置会落到哪个文件（Windows 上是 `HKCU\Software\WTFML\WTFML` 这一支）。
 /// `QSettings::setPath(IniFormat, …)` 改不到它 —— 这正是它能当"真家伙"用的原因。
 inline QString realUserSettingsFile() {
-    const QSettings native(QSettings::NativeFormat, QSettings::UserScope,
+    // 判据 3 要比对的就是这一行解析出来的文件名，只取 fileName()，不读也不写。
+    const QSettings native(QSettings::NativeFormat,  // settings-isolation: native-format（只取 fileName()）
+                           QSettings::UserScope,
                            QString::fromLatin1(kProductOrganization),
                            QString::fromLatin1(kProductApplication));
     return QDir::cleanPath(native.fileName());

@@ -660,7 +660,7 @@ if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QLatin1String("java-runtime-
     {
         QSettings internet(
             QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
-            QSettings::NativeFormat);
+            QSettings::NativeFormat);  // settings-isolation: native-format（按全路径只读 Internet Settings）
         const QString server = internet.value(QStringLiteral("ProxyServer")).toString();
         if (internet.value(QStringLiteral("ProxyEnable")).toInt() == 1 && !server.isEmpty()) {
             const QStringList parts = server.split(QChar(':'));

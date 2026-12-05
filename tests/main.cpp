@@ -23,6 +23,7 @@ int main(int argc, char *argv[]) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, processSandbox.filePath("settings"));
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, processSandbox.filePath("system-settings"));
     requireIsolatedSettings(processSandbox.path(), "verify");
+    const StillIsolatedOnExit stillIsolated(processSandbox.path(), "verify");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath("default-game"));
     const QString repoRoot = QStringLiteral(REPO_ROOT_PATH);
     const QString metaDir = repoRoot + "/tests/meta";
