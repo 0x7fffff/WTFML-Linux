@@ -136,8 +136,10 @@ void runDownloadProxyTests() {
     }
 
     // ---------- ZPG4. LauncherSettings：默认值 + 跨实例读回来 ----------
-    // 和 I5 同一个做法：把 QSettings 搬进沙盒，跑完还回原生格式（别在用户机器上留键）。
+    // 和 I5 同一个做法：把 QSettings 搬进沙盒。收尾由守卫还原成**进来之前**的默认格式和
+    // 路径（入口那一套），不回到原生格式 —— 那会把后面几节送回真注册表（#552）。
     {
+        const SettingsScopeGuard settingsScope;
         const QString settingsDir = QDir::tempPath() + QStringLiteral("/wtfml-proxy-settings");
         QDir(settingsDir).removeRecursively();
         QDir().mkpath(settingsDir);
@@ -172,8 +174,8 @@ void runDownloadProxyTests() {
             fresh.setProxyMode(DownloadProxy::Mode::System);
             fresh.setProxyManualText(QString());
         }
-        QSettings::setDefaultFormat(QSettings::NativeFormat);
         QDir(settingsDir).removeRecursively();
+        (void)settingsScope;  // 析构时还原成入口那一套
     }
 }
 
