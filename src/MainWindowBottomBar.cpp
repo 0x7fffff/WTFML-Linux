@@ -4,8 +4,8 @@
  *
  * 【为什么单独一个翻译单元】
  *
- * 这一片的主语是"底栏这会儿该露什么"：`enterSyncWait()` / `leaveSyncWait()`（点启动那一趟
- * 里 UI 线程在等网络或等进程时，让窗口照常重绘、不当场挂成"(无响应)"）、
+ * 这一片的主语是"底栏这会儿该露什么"：`enterSyncWait()` / `leaveSyncWait()`（调用方在工作线程
+ * 或嵌套事件循环里等待时，把「在等什么」写到底栏）、
  * `setDownloadUiBusy()`（全局忙态，挡住会打架的操作）、`updateBottomBar()` /
  * `updateBottomBarRunState()`（那一行与左下角那颗方块）、`updateDownloadProgressUi()` /
  * `onVersionDownloadStats()`（三根进度条）。分出来之后，"底栏为什么是这种颜色 / 这句话"
@@ -46,34 +46,29 @@
 
 #include <QApplication>
 #include <QEventLoop>
-#include <QGuiApplication>
 #include <QPixmap>
 #include <QWidget>
 
 using namespace MainWindowViewData;
 
 void MainWindow::enterSyncWait(const QString &statusText) {
-    // 这一段里 UI 线程在等网络或等进程（见 .hpp 里那三种情况），Qt 不重绘、不响应输入，
-    // Windows 过几秒还会给标题挂上"(无响应)"——用户看到的就是"点了启动就卡死"。
-    // 这里能做的只有"进去之前先把话说出来"：底栏那格写上在等什么，再套一个忙指针。
+    // 调用方都在工作线程或嵌套事件循环里等（取清单、读版本 Java 要求、下载 Java、导出前换令牌），
+    // UI 线程并不阻塞；这里只负责把「在等什么」写到底栏和任务中心，不套全程序忙指针。
     m_syncWaitStack.append(m_syncWaitStatus);
     m_syncWaitStatus = statusText;
     updateBottomBar();
-    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-    // 不刷这一次，上面那些改动要等窗口重新绘制时才看得见 —— 而那要等到这段路走完。
+    // 不刷这一次，上面那些改动要等进入等待循环并重新绘制时才看得见。
     // 排掉用户输入是**必须的**：不排的话这次 processEvents() 会把用户在这期间的点击
-    // （比如"再点一次启动"）送回来，于是同一段路走两遍，比卡着更糟。
+    // 送回来，触发重入。
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
 void MainWindow::leaveSyncWait() {
-    // 多出来的 leave 直接忽略：那样说明调用方出了错，但这里能做的只有别把忙指针再还一次
-    // （restoreOverrideCursor() 多还一次会把**别人的**忙指针弹掉）。
+    // 多出来的 leave 直接忽略：调用方未成对调用时，至少不越界弹栈。
     if (m_syncWaitStack.isEmpty()) {
         return;
     }
     m_syncWaitStatus = m_syncWaitStack.takeLast();
-    QGuiApplication::restoreOverrideCursor();
     updateBottomBar();
 }
 

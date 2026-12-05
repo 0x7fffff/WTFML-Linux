@@ -3481,7 +3481,7 @@ public:
 
     /// 底栏中间那格"正在启动"那句文案。**唯一一处**拼它。
     ///
-    /// 两个调用点说的是同一件事：startGame() 之前那一次 enterSyncWait()，和进程起来之后
+    /// 两个调用点说的是同一件事：startGame() 之前底栏那一句，和进程起来之后的
     /// updateBottomBar()。两处各写一遍字面量，改了其中一处就会出现"文字在启动的一瞬间
     /// 变一下"。
     static QString launchingStatusText(const QString &displayName) {

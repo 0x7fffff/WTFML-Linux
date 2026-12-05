@@ -634,9 +634,8 @@ void GameSessionController::onGameFinished(int sessionId, int exitCode, QProcess
 }
 
 QString GameSessionController::launchingInstanceName() const {
-    // 启动那一下是**同步**的（startGame() 在 UI 线程上等进程起来，见 enterSyncWait），
-    // 所以真正卡在同步等待里时最多只有一份。能同时有两份以上的只有"进程起来了、游戏还
-    // 没出话"那段异步进度 —— 那时报其中一个名字是错的，报个数才诚实。
+    // startGame() 之前底栏那一句针对的是单个正在启动的实例；能同时有两份以上的只有
+    // "进程起来了、游戏还没出话"那段异步进度 —— 那时报其中一个名字是错的，报个数才诚实。
     if (m_launchingSessions.size() == 1) {
         const LauncherManager::GameSession game =
             m_launcherManager->session(*m_launchingSessions.constBegin());

@@ -1110,8 +1110,8 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
     // ---- AA20 Java 自动档不问、直接下载（#3）------------------------------------
     //
     // 12-03 实测：本机没有版本要的 Java，一键导入停在一句「需要 Java 环境」上，人不点，
-    // 整条安装就那样等了八分钟。改法：Java 设置是**自动档**时不再问，直接下载，并把
-    // 「正在下载 Java N…」写进这条安装任务当前那一步；手动档（用户明确选过 java.exe）
+    // 整条安装就那样等了八分钟。改法：Java 设置是**自动档**时不再问，直接下载，下载进度到来
+    // 前先把「正在准备 Java N…」写进这条安装任务当前那一步；手动档（用户明确选过 java.exe）
     // 照旧问一句。
     //
     // 这一节不去真下 Java：装的是「本机没有、网上也没有」的 Java 99，然后在下载刚起步时
@@ -1218,7 +1218,7 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                 return invoked;
             };
 
-            // ① 自动档：不弹「需要 Java 环境」，任务步骤里写着正在下载 Java 99。
+            // ① 自动档：不弹「需要 Java 环境」，任务步骤里先写着正在准备 Java 99。
             {
                 unpinGlobalJava();  // 「自动」那一档：用户没钉死路径
                 QApplication::processEvents();
@@ -1233,9 +1233,9 @@ int MwModpackImportChecks(const QDir &versionsDir, MainWindow &window, GlobalJav
                       "AA20 自动档不再问「需要 Java 环境」", prompts.join(QLatin1Char('/')));
                 check(!notes.isEmpty() &&
                           std::any_of(notes.cbegin(), notes.cend(), [](const QString &note) {
-                              return note.contains(QStringLiteral("正在下载 Java 99"));
+                              return note.contains(QStringLiteral("正在准备 Java 99"));
                           }),
-                      "AA20 自动档把「正在下载 Java 99…」写进了这条安装任务的步骤",
+                      "AA20 自动档把「正在准备 Java 99…」写进了这条安装任务的步骤",
                       notes.join(QLatin1Char('|')));
                 check(countOccurrences(messagesSnapshot(), QStringLiteral("正在下载 Java 99")) >
                           javaLogsBefore,

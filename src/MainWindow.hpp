@@ -299,6 +299,10 @@ public:
     /// **给验证工程摆现场用**：把实例标成"已认过 mods/"，让无界面依赖检查走到正常路径。
     /// NOTE: 产品代码里**不要**调它。
     void markInstanceFilesKnownForTest(const QString &versionId);
+    /// **给验证工程用**：进/出底栏等待文案（验证不套全程序忙指针且底栏文案能进出恢复）。
+    /// NOTE: 产品代码里**不要**调它。
+    void enterSyncWaitForTest(const QString &statusText) { enterSyncWait(statusText); }
+    void leaveSyncWaitForTest() { leaveSyncWait(); }
 
     /**
      * @brief **给验证工程摆现场用**：把某一号会话的"启动事实"直接摆出来。
@@ -2702,13 +2706,10 @@ private:
     // 全项目就这一个 Q_INVOKABLE —— 它把"私有"这层壳朝元对象系统开了一个口子，
     // 别再开第二个；真要被别处调的接口应该在头文件里堂堂正正地公开。
     Q_INVOKABLE void setDownloadUiBusy(bool busy);
-    // 进/出"同步阻塞"那一段：启动这条路上有三段是在 UI 线程上同步等的（换令牌的网络
-    // 请求、挑/下 Java、startGame() 里等进程起来）。那几段里 Qt 不重绘、不响应输入，
-    // Windows 过几秒还会给窗口标题挂上"(无响应)" —— 用户点了「启动游戏」看到的就是
-    // "卡死"。没有可测量的进度可报，进之前先把"在等什么"写到底栏那格、套上忙指针、
-    // 强制刷一次。
-    // NOTE: 里面那次 processEvents() **排掉了用户输入**，所以不会把"在这期间的第二次
-    // 点击"送回来、把这段路重走一遍。
+    // 进/出「等待阶段」底栏提示：调用方都在工作线程或嵌套事件循环里等（取 CurseForge 清单、
+    // 读版本 Java 要求、下载 Java、导出前换令牌），UI 线程照常响应，不再套全程序忙指针。
+    // 这里只负责把「在等什么」写到底栏那格、强制刷一次。
+    // NOTE: 里面那次 processEvents() **排掉了用户输入**，避免在刷界面这一瞬间把重复点击送回来。
     void enterSyncWait(const QString &statusText);
     void leaveSyncWait();
     // 把"启动游戏"按钮的文字刷成两行：第一行固定是"启动游戏"，第二行是「已安装版本」
@@ -3165,16 +3166,15 @@ private:
     TaskDetailController *m_taskDetail = nullptr;
     AgentController *m_agentController = nullptr;
 
-    // 现在正卡在哪一段同步等待上（空串 = 没在等）。内容就是底栏那格要写的那句话，
+    // 现在正处于哪一段等待提示上（空串 = 没在等）。内容就是底栏那格要写的那句话，
     // 由 enterSyncWait() 写进来、leaveSyncWait() 清掉 —— 做成字符串而不是布尔量，
-    // 是因为"在等什么"只有进那一段的人知道（换令牌 / 挑 Java / 等进程起来）。
+    // 是因为"在等什么"只有进那一段的人知道（取清单 / 读 Java 要求 / 下载 Java / 换令牌）。
     QString m_syncWaitStatus;
     /// `updateDownloadProgressUi()` 上一次往任务里写的那句说明。账本里的说明和它不同 =
     /// 别人写的阶段说明（「正在安装 Forge…」），没有数的那一帧不盖掉它。
     QString m_lastDownloadDetail;
-    /// 同步等待**可以嵌套**（换令牌那一段自己会转嵌套事件循环，而那个循环里还能再点进
-    /// 另一条会同步等的路）。这一摞记的是每一层进来**之前**那一句：内层离开时要把外层
-    /// 那句还回去，而不是把"在等什么"和忙指针一起收掉（见 enterSyncWait()）。
+    /// 等待提示**可以嵌套**（嵌套事件循环里可能再进入另一条等待路径）。这一摞记的是每一层
+    /// 进来**之前**那一句：内层离开时要把外层那句还回去，而不是直接清空（见 enterSyncWait()）。
     QStringList m_syncWaitStack;
     // 后台正在写整合包。用它挡住同一实例页上的重复点击；完成回调会清掉。
 

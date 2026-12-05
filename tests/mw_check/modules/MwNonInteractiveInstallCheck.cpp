@@ -28,6 +28,7 @@
 #include "agent/AgentSession.hpp"
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentWorkflow.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"
 #include "controllers/AgentPlayHostImpl.hpp"
 #include "controllers/DownloadBatchController.hpp"
@@ -36,22 +37,27 @@
 #include "controllers/ImportController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/InstanceIconController.hpp"
+#include "controllers/MainWindowViewData.hpp"
 #include "controllers/ResourceInstallController.hpp"
 #include "download/FabricApi.hpp"
 #include "download/ResourceCatalog.hpp"
 #include "download/ResourceStore.hpp"
 #include "manage/InstanceFiles.hpp"
 #include "manage/InstanceIconLookup.hpp"
+#include "manage/ModpackImport.hpp"
+#include "settings/GlobalJavaSettings.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "util/AppPaths.hpp"
 
 #include <QDir>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QGuiApplication>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -3497,6 +3503,221 @@ int MwNonInteractiveInstallCheck(QApplication &app) {
             pumpUntil([] { return currentPrompt() == nullptr; }, 2000);
             if (window.ui()->overlay()->isOpen()) window.ui()->overlay()->closeOverlay();
             QApplication::processEvents();
+
+            // ---- N7. 去忙指针 / 「正在准备 Java %1…」 / 隐藏主窗口弹 Java 询问前先切出主窗口 ----
+            {
+                QLabel *statusLabel =
+                    window.ui() != nullptr ? window.ui()->getStatusLabel() : nullptr;
+                check(statusLabel != nullptr, "N7-1 前提：底栏状态标签存在");
+                if (statusLabel != nullptr) {
+                    const QString beforeText = statusLabel->text();
+                    window.enterSyncWaitForTest(QStringLiteral("x"));
+                    check(QGuiApplication::overrideCursor() == nullptr,
+                          "N7-1 enterSyncWait(\"x\") 后不挂全程序忙指针");
+                    check(statusLabel->text() == QStringLiteral("x"),
+                          "N7-1 enterSyncWait(\"x\") 后底栏显示「x」", statusLabel->text());
+                    window.enterSyncWaitForTest(QStringLiteral("y"));
+                    check(QGuiApplication::overrideCursor() == nullptr,
+                          "N7-1 嵌套 enterSyncWait 后仍不挂忙指针");
+                    check(statusLabel->text() == QStringLiteral("y"),
+                          "N7-1 嵌套 enterSyncWait 覆盖为内层文案", statusLabel->text());
+                    window.leaveSyncWaitForTest();
+                    check(statusLabel->text() == QStringLiteral("x"),
+                          "N7-1 内层 leaveSyncWait 恢复外层文案", statusLabel->text());
+                    window.leaveSyncWaitForTest();
+                    check(QGuiApplication::overrideCursor() == nullptr,
+                          "N7-1 leaveSyncWait 后无残留覆盖指针");
+                    check(statusLabel->text() == beforeText,
+                          "N7-1 leaveSyncWait 后底栏文案恢复原样", statusLabel->text());
+                }
+            }
+
+            {
+                auto *activity = window.findChild<ActivityCenterController *>();
+                auto *windowJava = window.findChild<GlobalJavaSettings *>();
+                check(activity != nullptr && windowJava != nullptr,
+                      "N7-2 前提：任务账本与 Java 设置都找得到");
+                if (activity != nullptr && windowJava != nullptr) {
+                    // 清空本机 Java 探测入口，保证即使宿主机装了 Java 21 也会走到下载路径。
+                    const QString savedJavaPath = windowJava->javaPath();
+                    const bool savedAutoJava = windowJava->autoSelectJava();
+                    const QByteArray savedPath = qgetenv("PATH");
+                    const QByteArray savedJavaHome = qgetenv("JAVA_HOME");
+                    const QByteArray savedJdkHome = qgetenv("JDK_HOME");
+                    QTemporaryDir emptyBin;
+                    windowJava->setJavaPath(QString());
+                    windowJava->setAutoSelectJava(true);
+                    qputenv("PATH", emptyBin.path().toUtf8());
+                    qputenv("JAVA_HOME", QByteArray());
+                    qputenv("JDK_HOME", QByteArray());
+                    const auto restoreEnv = qScopeGuard([&] {
+                        imports->setEnsureJavaOverrideForTest({});
+                        windowJava->setJavaPath(savedJavaPath);
+                        windowJava->setAutoSelectJava(savedAutoJava);
+                        qputenv("PATH", savedPath);
+                        qputenv("JAVA_HOME", savedJavaHome);
+                        qputenv("JDK_HOME", savedJdkHome);
+                    });
+
+                    const Tasks::TaskId taskId = activity->begin(
+                        Tasks::TaskKind::Import, QStringLiteral("安装整合包 N7-Java21"),
+                        QStringLiteral("n7-java21"), MainWindowViewData::modpackOneClickSteps());
+                    activity->tasks()->setStepState(taskId, 0, Tasks::TaskStepState::Done);
+                    activity->tasks()->setStepState(taskId, 1, Tasks::TaskStepState::Running,
+                                                    QStringLiteral("正在解析清单…"));
+
+                    auto readRunningStepNote = [activity, taskId]() -> QString {
+                        for (const auto &step : activity->tasks()->snapshot(taskId).steps) {
+                            if (step.state == Tasks::TaskStepState::Running) return step.note;
+                        }
+                        return QString();
+                    };
+
+                    bool overrideCalled = false;
+                    QString noteBeforeProgress;
+                    bool cursorNullDuringWait = false;
+                    QString noteAfterStart;
+                    QString noteAfterPercent;
+                    imports->setEnsureJavaOverrideForTest(
+                        [&](int majorVersion, QString *errorOut,
+                            const std::function<void(qint64, qint64)> &progress,
+                            const std::atomic_bool *) -> bool {
+                            overrideCalled = (majorVersion == 21);
+                            QMetaObject::invokeMethod(
+                                &window,
+                                [&] {
+                                    noteBeforeProgress = readRunningStepNote();
+                                    cursorNullDuringWait =
+                                        (QGuiApplication::overrideCursor() == nullptr);
+                                },
+                                Qt::BlockingQueuedConnection);
+                            if (progress) {
+                                progress(0, 0);
+                                QMetaObject::invokeMethod(
+                                    &window,
+                                    [&] {
+                                        QApplication::processEvents();
+                                        noteAfterStart = readRunningStepNote();
+                                    },
+                                    Qt::BlockingQueuedConnection);
+                                progress(37, 100);
+                                QMetaObject::invokeMethod(
+                                    &window,
+                                    [&] {
+                                        QApplication::processEvents();
+                                        noteAfterPercent = readRunningStepNote();
+                                    },
+                                    Qt::BlockingQueuedConnection);
+                            }
+                            if (errorOut != nullptr) {
+                                *errorOut = QStringLiteral("test stub stop");
+                            }
+                            return false;
+                        });
+
+                    QString reason;
+                    imports->downloadInstallerJavaForTest(21, taskId, nullptr, nullptr, &reason);
+                    activity->tasks()->cancel(taskId);
+                    QApplication::processEvents();
+
+                    check(overrideCalled, "N7-2 走到了 Java 21 准备/下载路径");
+                    check(noteBeforeProgress == QStringLiteral("正在准备 Java 21…"),
+                          "N7-2 下载进度回调到来之前，任务当前步骤说明是「正在准备 Java 21…」",
+                          noteBeforeProgress);
+                    check(cursorNullDuringWait, "N7-2 等待 Java 准备期间没有全程序忙指针");
+                    check(noteAfterStart == QStringLiteral("正在下载 Java 21…"),
+                          "N7-2 下载启动后步骤说明切到「正在下载 Java 21…」", noteAfterStart);
+                    check(noteAfterPercent == QStringLiteral("正在下载 Java 21… 37%"),
+                          "N7-2 收到字节进度后步骤说明更新为「正在下载 Java 21… 37%」",
+                          noteAfterPercent);
+                }
+            }
+
+            {
+                auto *windowJava = window.findChild<GlobalJavaSettings *>();
+                check(windowJava != nullptr, "N7-3 前提：Java 设置找得到");
+                if (windowJava != nullptr) {
+                    const QString kN7Ver = QStringLiteral("1.21.99-n7");
+                    const QString verDir = AppPaths::versionDir(kN7Ver);
+                    const QString verJson =
+                        verDir + QLatin1Char('/') + kN7Ver + QStringLiteral(".json");
+                    writeFileAt(verJson, QByteArrayLiteral(
+                                             "{\"id\":\"1.21.99-n7\",\"javaVersion\":{\"majorVersion\":99}}"));
+
+                    const QString savedJavaPath = windowJava->javaPath();
+                    const bool savedAutoJava = windowJava->autoSelectJava();
+                    windowJava->setAutoSelectJava(false);
+                    windowJava->setJavaPath(QStringLiteral("C:/n7-missing/java.exe"));
+                    const auto restore = qScopeGuard([&] {
+                        windowJava->setAutoSelectJava(savedAutoJava);
+                        windowJava->setJavaPath(savedJavaPath);
+                        QDir(verDir).removeRecursively();
+                        window.expandToFull();
+                        QApplication::processEvents();
+                    });
+
+                    ModpackImport::Pack pack;
+                    pack.gameVersion = kN7Ver;
+                    pack.loaderKey = QStringLiteral("neoforge");
+
+                    auto runHiddenPrompt = [&](bool viaHud, bool *visibleAtPromptOut,
+                                               bool *visibleAfterCloseOut, bool *cancelledOut) {
+                        if (viaHud) {
+                            window.showHud();
+                        } else {
+                            window.hide();
+                        }
+                        QApplication::processEvents();
+                        check(!window.isVisible(),
+                              viaHud ? "N7-3 HUD 模式下主窗口初始隐藏"
+                                     : "N7-3 隐藏状态下主窗口初始不可见");
+
+                        bool promptSeen = false;
+                        bool visibleAtPrompt = false;
+                        QTimer closer;
+                        QObject::connect(&closer, &QTimer::timeout, &window, [&] {
+                            if (currentPrompt() == nullptr) return;
+                            promptSeen = true;
+                            visibleAtPrompt = window.isVisible();
+                            clickPromptButton(2);  // 「取消」
+                        });
+                        closer.start(20);
+                        QString javaOut;
+                        QString reasonOut;
+                        bool cancelled = false;
+                        imports->resolveInstallerJavaForPackForTest(
+                            pack, true, &javaOut, &cancelled, &reasonOut);
+                        closer.stop();
+                        QApplication::processEvents();
+                        QApplication::processEvents();
+                        check(promptSeen,
+                              viaHud ? "N7-3 HUD 模式下确实弹出了 Java 询问"
+                                     : "N7-3 主窗口隐藏时确实弹出了 Java 询问");
+                        *visibleAtPromptOut = visibleAtPrompt;
+                        *visibleAfterCloseOut = window.isVisible();
+                        *cancelledOut = cancelled;
+                    };
+
+                    bool visibleAtPrompt = false;
+                    bool visibleAfterClose = false;
+                    bool cancelled = false;
+                    runHiddenPrompt(false, &visibleAtPrompt, &visibleAfterClose, &cancelled);
+                    check(visibleAtPrompt && visibleAfterClose,
+                          "N7-3 主窗口隐藏时触发 Java 询问后已切为可见");
+                    check(cancelled, "N7-3 点取消后流程正常返回 cancelled=true");
+
+                    bool hudVisibleAtPrompt = false;
+                    bool hudVisibleAfterClose = false;
+                    bool hudCancelled = false;
+                    runHiddenPrompt(true, &hudVisibleAtPrompt, &hudVisibleAfterClose,
+                                    &hudCancelled);
+                    check(hudVisibleAtPrompt,
+                          "N7-3 HUD 模式下触发 Java 询问时主窗口已可见");
+                    check(hudVisibleAfterClose,
+                          "N7-3 HUD 模式走 expandToFull() 切出完整界面，收起询问后保持可见");
+                    check(hudCancelled, "N7-3 HUD 模式下点取消后正常返回 cancelled=true");
+                }
+            }
         }
     }
 

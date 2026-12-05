@@ -658,8 +658,8 @@ bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskI
         return true;
     }
 
-    const QString note = tr("正在下载 Java %1…").arg(requiredJavaMajor);
-    m_owner->appendLog(note);
+    const QString prepareNote = tr("正在准备 Java %1…").arg(requiredJavaMajor);
+    m_owner->appendLog(tr("正在下载 Java %1…").arg(requiredJavaMajor));
     // 写进这条安装任务**当前那一步**的小字：任务中心看得到，装完自动启动那边读的也是它
     // （`PlayAfterInstall::installProgress`）。本地导入还没有任务，`taskId` 无效时什么也不写。
     Tasks::TaskManager *tasks =
@@ -673,17 +673,30 @@ bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskI
             return;
         }
     };
-    setJavaNote(note);
+    setJavaNote(prepareNote);
 
-    // 百分比也写进这句小字（R8）：这一段通常三分钟上下，只有不带数的「正在下载 Java 21…」
-    // 时玩家以为卡住了（HUD 读的就是这句小字）。回调在下载线程上，回主线程再写账本
+    // 百分比也写进这句小字（R8）：这一段通常三分钟上下，只有不带数的说明时玩家以为卡住了
+    // （HUD 读的就是这句小字）。回调在下载线程上，回主线程再写账本
     // —— 和启动那条路的写法一致（`LaunchController` 挑 Java 那一段）。
     auto lastPercent = std::make_shared<std::atomic_int>(-1);
     const auto noteAlive = std::make_shared<std::atomic_bool>(true);
     const auto onJavaProgress = [this, setJavaNote, requiredJavaMajor, lastPercent,
                                  noteAlive](qint64 done, qint64 total) {
-        // `total <= 0` 是「不知道总共多大」：保住开头那句不带百分比的就够了。
-        if (total <= 0 || !noteAlive->load()) return;
+        if (!noteAlive->load()) return;
+        // `total <= 0` 是「刚开始下载或不知道总共多大」：从「正在准备」切到不带百分比的「正在下载」。
+        if (total <= 0) {
+            int expected = -1;
+            if (lastPercent->compare_exchange_strong(expected, -2)) {
+                QMetaObject::invokeMethod(
+                    this,
+                    [setJavaNote, requiredJavaMajor, noteAlive]() {
+                        if (!noteAlive->load()) return;
+                        setJavaNote(ImportController::tr("正在下载 Java %1…").arg(requiredJavaMajor));
+                    },
+                    Qt::QueuedConnection);
+            }
+            return;
+        }
         const qint64 percent64 = done * 100 / total;
         const int percent = int(qBound<qint64>(qint64(0), percent64, qint64(100)));
         if (lastPercent->exchange(percent) == percent) return;
@@ -718,9 +731,14 @@ bool ImportController::downloadInstallerJava(int requiredJavaMajor, Tasks::TaskI
     QString downloadError;
     m_owner->enterSyncWait(tr("正在下载 Java %1 运行时…").arg(requiredJavaMajor));
     runOffUiThread([&] {
-        ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
-                                               &downloadError, false, true, onJavaProgress,
-                                               userCancelled.get());
+        if (m_ensureJavaOverrideForTest) {
+            ready = m_ensureJavaOverrideForTest(requiredJavaMajor, &downloadError, onJavaProgress,
+                                                userCancelled.get());
+        } else {
+            ready = javaStore->ensureJavaForVersion(io, requiredJavaMajor, QString(), true,
+                                                   &downloadError, false, true, onJavaProgress,
+                                                   userCancelled.get());
+        }
     });
     noteAlive->store(false);
     m_owner->leaveSyncWait();
@@ -831,6 +849,11 @@ bool ImportController::resolveInstallerJavaForPack(const ModpackImport::Pack &pa
             m_owner->appendLog(reason);
             InlineMessage::warning(overlay, tr("需要 Java 环境"), reason);
             return false;
+        }
+        // 主窗口隐藏（HUD 模式、收进托盘等）或最小化时，先走 HUD「完整界面」同一条路径切出来，
+        // 再弹询问，避免提示开在看不见的窗口上把导入流程停住。
+        if (!m_owner->isVisible() || m_owner->isMinimized()) {
+            m_owner->expandToFull();
         }
         const QString downloadText =
             requiredJavaMajor > 0 ? tr("自动下载 Java %1").arg(requiredJavaMajor) : QString();
