@@ -297,7 +297,7 @@ int main(int argc, char *argv[]) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, root.filePath("system-settings"));
     requireIsolatedSettings(processSandbox.path(), "mw_check");
-    const StillIsolatedOnExit stillIsolated(processSandbox.path(), "mw_check");  // 退出前复查（#552）
+    const StillIsolatedOnExit stillIsolated("mw_check");  // 退出前复查（#552）
     check(AppPaths::defaultMinecraftDir() == root.filePath(QStringLiteral(".minecraft")) &&
               AppPaths::minecraftDir() == AppPaths::defaultMinecraftDir(),
           "主窗口测试默认数据根属于本进程临时目录");

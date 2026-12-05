@@ -16,7 +16,7 @@
  * 用法（`tests/` 下每个带 `main()` 的入口都写一行，`tools/check-test-modules.ps1` 会扫）：
  * @code
  *     requireIsolatedSettings(processSandbox.path(), "verify");
- *     const StillIsolatedOnExit stillIsolated(processSandbox.path(), "verify");  // 退出前复查
+ *     const StillIsolatedOnExit stillIsolated("verify");  // 退出前复查（只查格式与身份）
  * @endcode
  *
  * 注意：`mw_check` 的 `auth-live` 探针要读真注册表里那份令牌（只读、不进默认那一跑），
@@ -31,7 +31,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <utility>
 
 namespace wtfml_test {
 
@@ -135,26 +134,46 @@ inline void requireIsolatedSettings(const QString &sandboxRoot, const char *who)
     pinTestUiLanguage();
 }
 
-/// 退出前再查一遍（#552）。`main()` 返回时这个对象的析构函数跑一次同样的三条判据：
+/// 退出前的判据：只查「默认格式还是 IniFormat」「解析出来的不是注册表路径」「不是真实用户
+/// 那一份」这三样里的格式与身份，**不比"在不在入口那个沙盒里"**。
+///
+/// 为什么放宽这一条：模块可执行文件（`ui_check_theme`、`mw_check_workspace` 这类）会把
+/// QSettings 搬进自己的临时目录，那也是隔离的，只是不是入口那个目录。#552 要挡的是"被切回
+/// NativeFormat"，那一条在这里查得出来。
+inline bool settingsStayOutOfUserStore(QString *why) {
+    if (QSettings::defaultFormat() != QSettings::IniFormat) {
+        *why = QStringLiteral("默认格式不是 IniFormat（被切回原生格式了）");
+        return false;
+    }
+    const QString file = QDir::cleanPath(QSettings().fileName());
+    if (file.contains(QStringLiteral("HKEY_"), Qt::CaseInsensitive)) {
+        *why = QStringLiteral("设置文件解析成了注册表路径: %1").arg(file);
+        return false;
+    }
+    const QString real = realUserSettingsFile();
+    if (!real.isEmpty() && file.compare(real, Qt::CaseInsensitive) == 0) {
+        *why = QStringLiteral("设置文件就是真实用户那一条: %1").arg(file);
+        return false;
+    }
+    return true;
+}
+
+/// 退出前再查一遍（#552）：`main()` 返回时这个对象的析构函数跑一次上面的判据。
 /// 哪一节把 defaultFormat 切回 NativeFormat，进程就以 97 退出，不会静悄悄写到用户的
 /// 真注册表上（core-accounts 就是这样把用户的微软登录删掉的）。
-///
-/// 声明位置：**在沙盒目录对象之后**。局部对象按构造的逆序析构，复查那一刻目录还得在。
-inline void requireSettingsStillIsolated(const QString &sandboxRoot, const char *who) {
+inline void requireSettingsStillIsolated(const char *who) {
     QString why;
-    if (!settingsAreIsolated(sandboxRoot, &why)) failSettingsIsolation(why, who, "退出复查");
+    if (!settingsStayOutOfUserStore(&why)) failSettingsIsolation(why, who, "退出复查");
 }
 
 class StillIsolatedOnExit {
 public:
-    StillIsolatedOnExit(QString sandboxRoot, const char *who)
-        : root_(std::move(sandboxRoot)), who_(who) {}
+    explicit StillIsolatedOnExit(const char *who) : who_(who) {}
     StillIsolatedOnExit(const StillIsolatedOnExit &) = delete;
     StillIsolatedOnExit &operator=(const StillIsolatedOnExit &) = delete;
-    ~StillIsolatedOnExit() { requireSettingsStillIsolated(root_, who_); }
+    ~StillIsolatedOnExit() { requireSettingsStillIsolated(who_); }
 
 private:
-    QString root_;
     const char *who_;
 };
 

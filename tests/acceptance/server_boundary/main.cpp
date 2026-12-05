@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     AppPaths::setMinecraftDir(root + "/game");
     QSettings::setDefaultFormat(QSettings::IniFormat); QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root + "/settings");
     requireIsolatedSettings(root, "server_boundary");
-    const StillIsolatedOnExit stillIsolated(root, "server_boundary");  // 退出前复查（#552）
+    const StillIsolatedOnExit stillIsolated("server_boundary");  // 退出前复查（#552）
     ServerInstall::Request request; request.gameVersion = "1.20.1";
     request.flavor = flavor == "forge" ? ServerInstall::Flavor::Forge : flavor == "fabric" ? ServerInstall::Flavor::Fabric : ServerInstall::Flavor::Vanilla;
     if (flavor == "fabric") { request.loaderVersion = "0.16.14"; request.installerVersion = "1.0.1"; }

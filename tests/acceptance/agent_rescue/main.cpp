@@ -1560,7 +1560,7 @@ QJsonObject evaluate(const Fixture &fixture, const AgentProviderProfile &profile
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, scratch.filePath(u"settings"_s));
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, scratch.filePath(u"system"_s));
     requireIsolatedSettings(scratch.path(), "crash rescue evaluation");
-    const StillIsolatedOnExit stillIsolated(scratch.path(), "crash rescue evaluation");  // 退出前复查（#552）
+    const StillIsolatedOnExit stillIsolated("crash rescue evaluation");  // 退出前复查（#552）
 
     const QString id = u"eval-instance"_s;
     const QDir instance(AppPaths::versionDir(id));
