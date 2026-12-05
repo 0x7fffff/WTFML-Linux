@@ -3,7 +3,7 @@
 int main(int argc, char **argv) {
  QCoreApplication app(argc, argv);
  int moduleStatus = 0;
- app.setOrganizationName("WTFML"); app.setApplicationName("WTFML");
+ app.setOrganizationName("WTFML-check"); app.setApplicationName("WTFML");
  QTemporaryDir fixture; if (!fixture.isValid()) return 2;
  QSettings::setDefaultFormat(QSettings::IniFormat); QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,fixture.path());
  QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,fixture.filePath("system-settings"));
