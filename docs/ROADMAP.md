@@ -11,7 +11,7 @@
 
 ## 2. 进行中
 
-- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/wtfml/WTFML/issues/209)）：已定稿，拆为 A1–D2；D1、A2、A3、A4、B1、B2 已完成，C2 新审批规则（[#279](https://github.com/wtfml/WTFML/issues/279)）与 C1 去掉模式胶囊（[#280](https://github.com/wtfml/WTFML/issues/280)）进行中，D2 在 C2 第一单合入后开工。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
+- [ ] **智能体结构改造与三条产品决定**（[#209](https://github.com/Hyperlands/WTFML/issues/209)）：已定稿，拆为 A1–D2；D1、A2、A3、A4、B1、B2 已完成，C2 新审批规则（[#279](https://github.com/Hyperlands/WTFML/issues/279)）与 C1 去掉模式胶囊（[#280](https://github.com/Hyperlands/WTFML/issues/280)）进行中，D2 在 C2 第一单合入后开工。`loader.cleanup`、模组按文件名选择、资源搜索与安装并入此项。
 
 智能体的现行行为与人工验收清单（A1–A13、G1B、网络错误）见 [AGENT](features/AGENT.md) §13.3。
 
@@ -23,9 +23,9 @@
 
 | 项目 | 当前边界 | 恢复条件 |
 | --- | --- | --- |
-| HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；备忘见 [#204](https://github.com/wtfml/WTFML/issues/204) | 用户确认开工 |
-| 服务端升级副本适配模组（含 Fabric API） | 模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/wtfml/WTFML/issues/179) | 用户确认开工 |
-| 智能体按证据提示「再采一次同类」（原 R22） | 提示词有说明，程序只在现场指纹未变时复用证据；备忘见 [#217](https://github.com/wtfml/WTFML/issues/217) | #208 回归集与评测运行器就绪后，按同类采集的重复次数评估 |
+| HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；备忘见 [#204](https://github.com/Hyperlands/WTFML/issues/204) | 用户确认开工 |
+| 服务端升级副本适配模组（含 Fabric API） | 模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/Hyperlands/WTFML/issues/179) | 用户确认开工 |
+| 智能体按证据提示「再采一次同类」（原 R22） | 提示词有说明，程序只在现场指纹未变时复用证据；备忘见 [#217](https://github.com/Hyperlands/WTFML/issues/217) | #208 回归集与评测运行器就绪后，按同类采集的重复次数评估 |
 | Minecraft 登录令牌迁移到 Windows 凭据管理器 | 现有 `TokenStore` 与 DPAPI 保持 | 单独立项，先定多账号迁移、回滚、旧值兼容与跨用户边界 |
 | 工具箱独立窗口、搜索、彩蛋 | 产品范围未定 | 用户选定范围 |
 

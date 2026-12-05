@@ -176,7 +176,7 @@ private:
         QNetworkRequest request{QUrl(url)};
         request.setTransferTimeout(15000);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("WTFML (https://github.com/wtfml/WTFML)"));
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("WTFML (https://github.com/Hyperlands/WTFML)"));
         return RequestBudget::ControlGet::start(this, m_network, request, 15000,
             [ready = std::move(ready)](QNetworkReply *reply, const QString &) {
                 const QByteArray body = reply && reply->error() == QNetworkReply::NoError && reply->isOpen()

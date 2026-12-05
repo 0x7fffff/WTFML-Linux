@@ -2961,7 +2961,7 @@ public:
     static QString aboutSourceButtonName() { return QStringLiteral("aboutSourceButton"); }
     /// 「关于」页里那两条链接。放进访问器是为了让验证工程能核对按钮指向哪儿。
     static QString aboutLicenseUrl() { return QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html"); }
-    static QString aboutSourceUrl() { return QStringLiteral("https://github.com/wtfml/WTFML"); }
+    static QString aboutSourceUrl() { return QStringLiteral("https://github.com/Hyperlands/WTFML"); }
     static QString javaManageButtonName() { return QStringLiteral("javaManageButton"); }
     /// 「这一层现在用的是哪个 Java」。和那颗按钮**不是一回事**：按钮是"去哪儿改"，
     /// 这一行是"现在是什么"（「自动：上次用的是 …」/「手动指定：…」）。

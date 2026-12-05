@@ -20,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Repo = 'wtfml/WTFML',
+    [string]$Repo = 'Hyperlands/WTFML',
     [int]$Limit = 8,
     [string]$OutDir
 )

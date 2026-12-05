@@ -7,14 +7,14 @@
 <p align="center">优雅、易用、一站式的现代 Minecraft 启动器。</p>
 
 <p align="center">
-  <a href="https://github.com/wtfml/WTFML/releases/latest"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
+  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
 </p>
 
 <p align="center"><sub>单文件 exe，下载即用，不用安装。支持 Windows x64。</sub></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="许可：GPL-3.0"></a>
-  <a href="https://wtfml.github.io"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-wtfml.github.io-6C68BC" alt="官网"></a>
+  <a href="https://hyperlands.github.io"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-hyperlands.github.io-6C68BC" alt="官网"></a>
   <a href="https://discord.gg/FUWDcnDGVp"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
   <a href="https://x.com/WTFML_mc"><img src="https://img.shields.io/badge/@WTFML__mc-000000?logo=x&amp;logoColor=white" alt="X：@WTFML_mc"></a>
   <a href="https://www.youtube.com/@WTFML-mc"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
@@ -100,7 +100,7 @@
 
 ## <img src="assets/readme/h-contributors.svg" alt="贡献者" height="40">
 
-<a href="https://github.com/wtfml/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=wtfml/WTFML" alt="贡献者"></a>
+<a href="https://github.com/Hyperlands/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=Hyperlands/WTFML" alt="贡献者"></a>
 
 ## <img src="assets/readme/h-license.svg" alt="许可" height="40">
 

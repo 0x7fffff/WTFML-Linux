@@ -7,14 +7,14 @@
 <p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/wtfml/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
+  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
 <p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
-  <a href="https://wtfml.github.io"><img src="https://img.shields.io/badge/Website-wtfml.github.io-6C68BC" alt="Website"></a>
+  <a href="https://hyperlands.github.io"><img src="https://img.shields.io/badge/Website-hyperlands.github.io-6C68BC" alt="Website"></a>
   <a href="https://discord.gg/FUWDcnDGVp"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
   <a href="https://x.com/WTFML_mc"><img src="https://img.shields.io/badge/@WTFML__mc-000000?logo=x&amp;logoColor=white" alt="X: @WTFML_mc"></a>
   <a href="https://www.youtube.com/@WTFML-mc"><img src="https://img.shields.io/badge/YouTube-FF0000?logo=youtube&amp;logoColor=white" alt="YouTube"></a>
@@ -100,7 +100,7 @@ Issues and pull requests are welcome. When reporting a problem, attaching `logs/
 
 ## <img src="assets/readme/h-contributors-en.svg" alt="Contributors" height="40">
 
-<a href="https://github.com/wtfml/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=wtfml/WTFML" alt="Contributors"></a>
+<a href="https://github.com/Hyperlands/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=Hyperlands/WTFML" alt="Contributors"></a>
 
 ## <img src="assets/readme/h-license-en.svg" alt="License" height="40">
 
