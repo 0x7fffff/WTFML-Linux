@@ -33,6 +33,7 @@
 #include "launcher/RunningProcesses.hpp"
 #include "util/ServerPing.hpp"
 #include "tasks/TaskManager.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\TaskCenterPanel.hpp"
 #include "..\ui\WindowMotion.hpp"
 #include "..\ui\TaskDetailPage.hpp"
@@ -52,12 +53,15 @@ namespace BackupFiles { enum class Kind; }
 #include "controllers/ResourcePageController.hpp"
 #include "controllers/ServerListController.hpp"
 #include "manage/InstanceFilter.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\UpdateCenterPage.hpp"
 #include "..\ui\NewServerPage.hpp"
 #include "server/ServerInstallController.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\ServerSettingsPage.hpp"
 #include "server/ServerCheck.hpp"
 
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\MainWindowUI.hpp"
 class HudWindow;
 class QSystemTrayIcon;

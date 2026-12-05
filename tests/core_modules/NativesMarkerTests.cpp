@@ -47,6 +47,7 @@ void runNativesMarkerTests() {
                 .arg(QStringLiteral("'") + QDir::toNativeSeparators(src) + QStringLiteral("\\*'"),
                      QStringLiteral("'") + QDir::toNativeSeparators(libFile) + QStringLiteral("'"));
         QProcess ps;
+        // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
         ps.start(PowerShell::executable(),
                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),

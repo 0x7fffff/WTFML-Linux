@@ -17,6 +17,7 @@
 #include <QSaveFile>
 #include <QTimer>
 #include <QSettings>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -69,6 +70,7 @@ InstanceUpgrade::Core acceptanceCore(const QString &clientJar) {
 }
 
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 namespace {
 struct WindowSearch {
@@ -233,6 +235,7 @@ int runLaunchProbeIfRequested(const QStringList &arguments) {
             loop.quit();
             return;
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         if (!windowFound && gamePid > 0 && gameWindowFor(static_cast<DWORD>(gamePid))) {
             windowFound = true;

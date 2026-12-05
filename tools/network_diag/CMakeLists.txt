@@ -22,14 +22,17 @@ add_library(wtfml_network_diag_core STATIC
     ../../src/util/DownloadDiagnostics.cpp)
 target_include_directories(wtfml_network_diag_core PUBLIC ../../src)
 target_link_libraries(wtfml_network_diag_core PUBLIC Qt6::Core Qt6::Network Qt6::Gui)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
     # ImageDecode 走 WIC：ole32 起 COM、shlwapi 的 SHCreateMemStream、windowscodecs 是 WIC 本体。
     # 和主工程 CMakeLists.txt 里同一段（见那里的说明）。
     target_link_libraries(wtfml_network_diag_core PRIVATE crypt32 ole32 shlwapi windowscodecs)
 endif()
 set_target_properties(wtfml_network_diag_core PROPERTIES AUTOMOC ON)
+# Linux 移植：网络诊断工具在 Windows 以 GUI 子系统构建。
 add_executable(WTFMLNetworkDiag WIN32 main.cpp NetworkMonitor.hpp)
 target_link_libraries(WTFMLNetworkDiag PRIVATE wtfml_network_diag_core Qt6::Widgets)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(WTFMLNetworkDiag PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

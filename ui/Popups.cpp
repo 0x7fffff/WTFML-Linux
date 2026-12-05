@@ -46,6 +46,7 @@
 
 #include <cstring>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #endif
@@ -78,6 +79,7 @@ constexpr int kShadowDropY = 4;         // 阴影整体下移
 // ---------------------------------------------------------------------------
 
 void applyTransientBackdrop(QWidget *popup) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (QGuiApplication::platformName() != QLatin1String("windows")) {
         return;  // offscreen 那类平台给的 winId 不是真 HWND
@@ -243,6 +245,7 @@ private:
             m_shadow->show();
             fadeIn(m_shadow, kPopupFadeMs, 0);  // 和浮层同一个淡入时长
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         // 叠在浮层正后方：插在它后面，不抢焦点、不动位置。
         const HWND top = reinterpret_cast<HWND>(m_popup->winId());

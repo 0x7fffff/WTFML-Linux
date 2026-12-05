@@ -68,6 +68,7 @@ public:
     ///
     /// 压不小（很小的清单）就照老样子写明文那一档，绝不为了"格式统一"去写一份更大的。
     static QByteArray encodeReceipt(const QByteArray &plain) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         const auto squeezed = qCompress(plain, 1);
         if (squeezed.size() + 1024 < plain.size()) {
@@ -147,6 +148,7 @@ public:
         const auto plain = QJsonDocument(QJsonObject{{"format", 1}, {"context", context}, {"files", rows}}).toJson(QJsonDocument::Compact);
         if (plain.size() > maximumBytes) return false;
         const auto bytes = encodeReceipt(plain);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         if (!bytes.startsWith(plainMagic) && !bytes.startsWith(compressedMagic)) return false;
 #endif
@@ -163,6 +165,7 @@ public:
         if (!input.open(QIODevice::ReadOnly) || input.size() > maximumBytes) return false;
         const auto bytes = input.readAll();
         QByteArray decoded;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         if (bytes.startsWith(compressedMagic)) {
             // 解不开（截断 / 投毒 / 不是这一台加密的）就是空的那一份，下面按"格式不对"拒掉 ——

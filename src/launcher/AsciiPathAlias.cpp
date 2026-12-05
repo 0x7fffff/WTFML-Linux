@@ -19,6 +19,7 @@
 #include "../util/AppPaths.hpp"
 #include "../util/WriteDirectoryGuard.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏……），先于 Qt 包含
 // 容易撞名。和 TokenStore.cpp / LauncherManager.cpp 里那一套同一个写法。
@@ -28,8 +29,10 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 // FSCTL_SET_REPARSE_POINT 在 winioctl.h 里，而 WIN32_LEAN_AND_MEAN 不会把它拉进来。
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <winioctl.h>
 #endif
 
@@ -76,6 +79,7 @@ void removeAliasJars(const QString &jarsDir) {
     QDir().rmdir(jarsDir);
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 /// 把 GetLastError() 变成一句人话（拿不到系统文案时退回错误码本身）。
 ///

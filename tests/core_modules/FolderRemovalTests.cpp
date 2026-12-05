@@ -7,6 +7,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>  // ZAO6：拿一个 `FileShare = 0` 的句柄当「游戏还开着」
 
 void runFolderRemovalTests() {

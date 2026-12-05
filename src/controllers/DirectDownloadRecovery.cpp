@@ -43,6 +43,7 @@ bool DirectDownloadController::saveRecovery() {
         jobs.append(QJsonObject{{"task", QString::number(it.key())}, {"token", it->token},
             {"url", it->request.url.toString(QUrl::FullyEncoded)}, {"path", it->request.path}, {"original", it->original}});
     const auto bytes = TokenStore::protect(QJsonDocument(QJsonObject{{"format", 1}, {"jobs", jobs}}).toJson());
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // Signed URLs may contain credentials. Refuse the legacy obfuscation fallback.
     if (!bytes.startsWith("WTFML-PROTECTED-1\n")) return false;

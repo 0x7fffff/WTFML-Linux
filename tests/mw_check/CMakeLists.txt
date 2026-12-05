@@ -569,6 +569,7 @@ add_executable(wtfml_server_boundary EXCLUDE_FROM_ALL ${REPO_ROOT}/tests/accepta
 target_sources(wtfml_server_boundary PRIVATE ${REPO_ROOT}/tests/acceptance/server_boundary/ui.cpp)
 target_link_libraries(wtfml_server_boundary PRIVATE wtfml_mw_runtime wtfml_core_runtime Qt6::Network)
 
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(wtfml_mw_runtime PRIVATE -Wa,-mbig-obj)
 endif()
@@ -583,6 +584,7 @@ endif()
 # 后面三个是 ImageDecode.cpp 要的（起 COM / SHCreateMemStream / WIC 本体），
 # 见主工程 CMakeLists.txt 里同一段。
 # advapi32 / shell32 是 FileAssociations.cpp 的注册表读写与 SHChangeNotify。
+# Linux 移植：主窗口测试运行库无条件链接一组 Windows 系统库。
 target_link_libraries(wtfml_mw_runtime PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32)
 
 

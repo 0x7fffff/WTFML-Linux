@@ -125,6 +125,7 @@ bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr,
     QString execPath = path;
     QFileInfo info(execPath);
     if (info.isDir()) {
+        // Linux 移植：使用运行时目录配置 Java 时，此处依赖 Windows 的可执行文件名。
         execPath = QDir(execPath).absoluteFilePath("bin/java.exe");
     }
 
@@ -219,6 +220,7 @@ bool javaMatchesMajor(const QString &path, int major) {
  * @param requiredMajor 需要的 Java 主版本，-1 表示不限。
  * @return 若找到匹配的 java.exe 则返回其路径，否则返回空.
  */
+// Linux 移植：JAVA_HOME 和 JDK_HOME 的目录探测使用 Windows 的 bin/java.exe。
 QString findJavaInEnvironment(int requiredMajor = -1) {
     const QStringList homeVars = {qEnvironmentVariable("JAVA_HOME"),
                                   qEnvironmentVariable("JDK_HOME")};
@@ -241,6 +243,7 @@ QString findJavaInEnvironment(int requiredMajor = -1) {
  * 通常只有两棵树。去重不在这里做（这里只回答"代码认哪三个变量"，那是产品语义），
  * 而在 findJavaInRoots() 里按 canonical path 去重。
  */
+// Linux 移植：该扫描入口只枚举 Windows Program Files 相关环境变量。
 QStringList commonJavaRoots() {
     return {qEnvironmentVariable("ProgramFiles"), qEnvironmentVariable("ProgramFiles(x86)"),
             qEnvironmentVariable("ProgramW6432")};
@@ -271,6 +274,7 @@ struct VanillaRuntime {
     int majorVersion = -1;
 };
 
+// Linux 移植：启动器运行时目录中的候选文件名目前按 Windows 约定查找。
 QStringList javaPathsInRuntimeDir(const QString &root) {
     QDir dir(root);
     QStringList paths;
@@ -292,6 +296,7 @@ QStringList javaPathsInRuntimeDir(const QString &root) {
  * @return 组件名到该运行时（路径 + 主版本）的映射。认不出主版本的组件不入表 ——
  * 它对调用方没有意义，留着只会让调用方再过滤一遍。
  */
+// Linux 移植：复用官方启动器 JRE 依赖 APPDATA 和 java.exe。
 QMap<QString, VanillaRuntime> scanVanillaRuntimeComponents() {
     QMap<QString, VanillaRuntime> components;
 
@@ -332,12 +337,14 @@ QString psSingleQuoted(const QString &value) {
     return QLatin1Char('\'') + escaped + QLatin1Char('\'');
 }
 
+// Linux 移植：运行时解包直接使用 Windows PowerShell。
 bool extractZipWithPowerShell(const QString &zipFile, const QString &targetDir) {
     // `-LiteralPath`：`-Path` 认通配符，路径里带个 `[` / `*` 就会被当成模式去展开
     // （数据目录在 `[备份]` 这种名字下面时就解不开，甚至解到别的文件上）。
     QString command = QStringLiteral("Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
                           .arg(psSingleQuoted(zipFile), psSingleQuoted(targetDir));
     QString stdOut, stdErr;
+    // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
     bool ok = runProcess(PowerShell::executable(),
                          {QStringLiteral("-NoProfile"), QStringLiteral("-Command"), command},
                          &stdOut, &stdErr, 60000);
@@ -353,6 +360,7 @@ bool extractZipWithPowerShell(const QString &zipFile, const QString &targetDir) 
     return ok;
 }
 
+// Linux 移植：解包后搜索 java.exe，Linux 运行时通常提供 bin/java。
 QString findExtractedJava(const QString &rootDir) {
     QDirIterator it(rootDir, QStringList() << "java.exe", QDir::Files,
                     QDirIterator::Subdirectories);
@@ -608,6 +616,7 @@ QByteArray fetchSmallText(const QUrl &url) {
 
 /// 清华 TUNA 的 Adoptium 镜像：列目录挑最新那个 `OpenJDK<major>U-jdk_x64_windows_hotspot_*.zip`。
 /// 国内网络通常只有镜像能通（Adoptium API 和 GitHub release 都可能被掐）。
+// Linux 移植：镜像目录与文件名筛选固定为 Windows x64 压缩包。
 QUrl tunaJdkUrl(int major) {
     const QString base = QStringLiteral("https://mirrors.tuna.tsinghua.edu.cn/Adoptium/%1/jdk/x64/windows/").arg(major);
     const QByteArray html = fetchSmallText(QUrl(base));
@@ -633,6 +642,7 @@ QUrl tunaJdkUrl(int major) {
     return QUrl(base + best);
 }
 
+// Linux 移植：这些 Microsoft OpenJDK 下载地址只提供 Windows x64 版本。
 QUrl microsoftJdkUrl(int major) {
     if (major == 25) return QUrl(QStringLiteral("https://aka.ms/download-jdk/microsoft-jdk-25-windows-x64.zip"));
     if (major == 21) return QUrl(QStringLiteral("https://aka.ms/download-jdk/microsoft-jdk-21-windows-x64.zip"));
@@ -661,6 +671,7 @@ bool downloadMicrosoftRuntime(int major, QString *javaPathOut,
                              cancel);
 }
 }  // namespace
+// Linux 移植：按 Minecraft component 选择的供应商包目前固定为 Windows 运行时。
 bool downloadJavaRuntime(const QString &destinationDir, const QString &component,
                          QString *javaPathOut,
                          const std::function<void(qint64 done, qint64 total)> &progress = {},
@@ -869,6 +880,7 @@ qint64 GlobalJavaSettings::javaVersionProbeSpawnCount() {
  * 重解析点）时这里看不到 —— 那种情况得把搜索挪到工作线程，靠这个循环拦不住。这一条不因为
  * 改成目录枚举而改变。
  */
+// Linux 移植：扫描算法可以共用。当前候选文件名与目录来源使用 Windows 约定。
 QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int requiredMajor,
                                             ScanStats *stats) {
     constexpr qint64 kMaxMs = 20000;        ///< 整个兜底扫描的耗时上限（所有根共用）
@@ -909,6 +921,7 @@ QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int req
         if (key.isEmpty()) {
             key = info.absoluteFilePath();
         }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         key = key.toCaseFolded();
 #endif
@@ -1282,6 +1295,7 @@ QMap<int, QString> GlobalJavaSettings::scanLocalJavaVersions(const QString &java
     return versions;
 }
 
+// Linux 移植：此处的环境变量路径使用 bin/java.exe，PATH 查找已有通用入口。
 QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString &javaDir) {
     QMap<int, QStringList> versions;
     QSet<QString> seen;
@@ -1290,6 +1304,7 @@ QMap<int, QStringList> GlobalJavaSettings::scanAvailableJavaPaths(const QString 
         const QFileInfo file(path);
         QString key = file.canonicalFilePath();
         if (key.isEmpty()) return;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         key = key.toCaseFolded();
 #endif
@@ -1323,6 +1338,7 @@ QString GlobalJavaSettings::pickMinimalJavaAtLeast(int requiredMajor,
     return QString();
 }
 
+// Linux 移植：外部安装器的 JAVA_HOME 查找固定使用 bin/java.exe。
 bool GlobalJavaSettings::installerJavaFor(int requiredMajor, const QString &configuredPath,
                                           QString *javaPathOut, QString *reasonOut) {
     const int minimumMajor = qMax(1, requiredMajor);
@@ -1456,6 +1472,7 @@ bool GlobalJavaSettings::downloadJavaFromMojang(
         QString arch = binary["architecture"].toString();
         QString imageType = binary["image_type"].toString();
 
+        // Linux 移植：Adoptium 的二进制筛选固定为 Windows x64，平台与架构需要随宿主切换。
         if (os == "windows" && arch == "x64") {
             QJsonObject package = binary["package"].toObject();
             const QString link = package["link"].toString();

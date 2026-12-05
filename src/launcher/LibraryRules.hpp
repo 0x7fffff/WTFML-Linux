@@ -25,6 +25,7 @@ namespace LibraryRules {
  * @brief 当前平台在 version.json 里使用的名字。
  * @return "windows" / "osx" / "linux"，无法判定时按 "windows" 处理。
  */
+// Linux 移植：这里用发行版标识推断 Mojang 平台，并回退到 Windows。Ubuntu 等发行版需要按实际平台选择原生库。
 inline QString platformName() {
     const QString product = QSysInfo::productType().toLower();
     if (product.contains("windows")) {

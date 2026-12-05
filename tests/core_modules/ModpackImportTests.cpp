@@ -669,6 +669,7 @@ void runModpackImportTests(const QString &sandbox) {
                 .arg(QStringLiteral("'") + QDir::toNativeSeparators(src) + QStringLiteral("\\*'"),
                      QStringLiteral("'") + QDir::toNativeSeparators(archive) + QStringLiteral("'"));
         QProcess ps;
+        // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
         ps.start(PowerShell::executable(),
                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
@@ -788,6 +789,7 @@ void runModpackImportTests(const QString &sandbox) {
             }
             lines << QStringLiteral("} finally { $z.Dispose() }");
             QProcess ps;
+            // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
             ps.start(PowerShell::executable(),
                      {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                       QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
@@ -1014,6 +1016,7 @@ void runModpackImportTests(const QString &sandbox) {
                 .arg(psQuoted(archive),
                      QStringLiteral("'") + escapeTarget + QStringLiteral("'"));
         QProcess ps;
+        // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
         ps.start(PowerShell::executable(),
                  {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
                   QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),

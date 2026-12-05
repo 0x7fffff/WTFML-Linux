@@ -51,6 +51,7 @@ jobs:
 
   repo-rules:
     name: repo-rules
+    # Linux 移植：此任务在 Windows 上运行，Linux 构建需独立定义测试环境。
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
@@ -77,6 +78,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.run_tests == 'true' }}
     name: ${{ matrix.suite }}
+    # Linux 移植：此任务在 Windows 上运行，Linux 构建需独立定义测试环境。
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:

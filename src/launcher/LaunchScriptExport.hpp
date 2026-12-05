@@ -30,6 +30,7 @@
 #include "util/LaunchScriptCredentials.hpp"
 #include "util/SecretRedactor.hpp"
 
+// Linux 移植：导出逻辑按 Windows cmd.exe 的批处理语法和编码组装，Linux 需要独立的脚本格式。
 namespace LaunchScriptExport {
 
 /**

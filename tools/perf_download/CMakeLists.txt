@@ -26,6 +26,7 @@ add_library(wtfml_perf_download_core STATIC
     ../../src/util/DownloadDiagnostics.cpp)
 target_include_directories(wtfml_perf_download_core PUBLIC ../../src)
 target_link_libraries(wtfml_perf_download_core PUBLIC Qt6::Core Qt6::Network Qt6::Gui)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
     target_link_libraries(wtfml_perf_download_core PRIVATE crypt32)
 endif()
@@ -33,6 +34,7 @@ set_target_properties(wtfml_perf_download_core PROPERTIES AUTOMOC ON)
 
 add_executable(WTFMLPerfDownload main.cpp HttpFileServer.cpp HttpFileServer.hpp)
 target_link_libraries(WTFMLPerfDownload PRIVATE wtfml_perf_download_core Qt6::Core Qt6::Network)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(WTFMLPerfDownload PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(wtfml_perf_download_core PRIVATE -Wall -Wextra)

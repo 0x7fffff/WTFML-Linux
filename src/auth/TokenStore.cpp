@@ -59,6 +59,7 @@ QByteArray legacyXor(const QByteArray &data) {
 }  // namespace
 
 QByteArray TokenStore::protect(const QByteArray &plain) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     const QByteArray stored =
         SecretProtector::protect(plain, QByteArray(kTokenMagic, kTokenMagicLen));
@@ -77,6 +78,7 @@ QByteArray TokenStore::unprotect(const QByteArray &stored) {
     if (stored.isEmpty()) {
         return QByteArray();
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (SecretProtector::hasMagic(stored, QByteArray(kTokenMagic, kTokenMagicLen))) {
         return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen));

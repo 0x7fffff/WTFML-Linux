@@ -12,6 +12,7 @@
 #include <QSettings>
 #include <QString>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -43,6 +44,7 @@ QString fallbackKey(const QString &profileId) {
     return QStringLiteral("Agent/Secrets/") + profileId;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 bool credRead(const QString &target, QByteArray *out) {
     PCREDENTIALW credential = nullptr;
@@ -126,6 +128,7 @@ bool write(const QString &profileId, const QString &secret, Backend *backendOut,
 
     const QString target = credentialTarget(profileId);
     QString credProblem;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (credentialManagerAvailable() &&
         credWrite(target, secret.toUtf8(), &credProblem)) {
@@ -178,6 +181,7 @@ ReadResult read(const QString &profileId) {
 
     const QString target = credentialTarget(profileId);
     QByteArray blob;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (credentialManagerAvailable() && credRead(target, &blob)) {
         result.secret = QString::fromUtf8(blob);
@@ -201,6 +205,7 @@ ReadResult read(const QString &profileId) {
         result.ok = true;
 
         // 有主路径就迁过去；迁移失败保留旧值，不丢 key。
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
         if (credentialManagerAvailable()) {
             QString ignored;
@@ -221,6 +226,7 @@ ReadResult read(const QString &profileId) {
 bool clear(const QString &profileId, QString *problem) {
     bool ok = true;
     QString firstProblem;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     QString credProblem;
     if (credentialManagerAvailable() && !credDelete(credentialTarget(profileId), &credProblem)) {

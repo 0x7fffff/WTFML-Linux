@@ -16,6 +16,7 @@
 
 #include <memory>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏……），先于 Qt 包含
 // 容易撞名。和 AsciiPathAlias.cpp / TokenStore.cpp 里那一套同一个写法。
@@ -25,6 +26,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -261,6 +263,7 @@ Method materialize(const QString &source, const QString &destination,
     }
     QDir().mkpath(QFileInfo(destination).absolutePath());
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (allowHardLink) {
         const std::wstring linkWide =

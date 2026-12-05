@@ -25,6 +25,7 @@
 #include "../util/AppPaths.hpp"
 #include "util/DirectorySessionLock.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后（windows.h 定义的东西太多，先于 Qt 包含容易撞名）。这一套和
 // LauncherManager.cpp 里那段同一个写法。
@@ -35,9 +36,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <objbase.h>
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <shellapi.h>  // FOF_ALLOWUNDO / FOF_SILENT 这一族（WIN32_LEAN_AND_MEAN 不自动拉）
 #include <shlobj.h>
 #include <shobjidl.h>
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -127,6 +130,7 @@ bool removeTreeWithoutFollowingLinks(const QString &path) {
         return false;
     }
     if (QDir().rmdir(path)) return true;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // Windows 已接受 DeleteFile 的文件仍可能因其它共享句柄尚未关闭而处于
     // delete-pending；目录看起来已空，但第一次 RemoveDirectory 仍失败。
@@ -228,6 +232,7 @@ int cleanupStaleWorkDirs(const QString &baseRoot, qint64 maxAgeMs) {
     return cleaned;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 namespace {
 
@@ -397,6 +402,7 @@ bool moveToRecycleBin(const QString &path, QString *error) {
         return fail(FolderManager::tr("「%1」为磁盘根目录，无法整体删除。").arg(target));
     }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // shell 那一套只认反斜杠：`QDir::cleanPath()` 给的是正斜杠，直接喂
     // `SHCreateItemFromParsingName()` 会回 0x80070057（E_INVALIDARG，一句"参数错误"）。
@@ -756,6 +762,7 @@ bool FolderManager::isDefaultFolder(const QString &path) {
     return !target.isEmpty() && target == defaultFolder();
 }
 
+// Linux 移植：官方启动器目录只由 Windows 的 APPDATA 推导。
 QString FolderManager::officialLauncherFolder() {
     // `%APPDATA%` 不存在 = 不是一台有用户配置的 Windows（服务账户 / 精简环境）。这时候
     // 返回空串，上层按"没有这一份"处理 —— 不要退到 QStandardPaths，它给的可能是另一个

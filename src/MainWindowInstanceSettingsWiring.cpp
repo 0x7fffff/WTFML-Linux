@@ -19,6 +19,7 @@
 
 #include "MainWindow.hpp"
 
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\InstanceSettingsDialog.hpp"
 #include "..\ui\WorldSettingsPage.hpp"
 #include "controllers/InstanceEditorController.hpp"

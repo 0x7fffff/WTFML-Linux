@@ -5,6 +5,7 @@
 
 #include "SystemMemory.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -18,6 +19,7 @@ constexpr qint64 kBytesPerMb = 1024 * 1024;
 Usage read() {
     Usage usage;
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // GlobalMemoryStatusEx 是唯一一个不用额外链接库、还能一次拿到"总量 + 当前可用"的调用。
     // ullAvailPhys 的语义是"现在立刻就能拿来用的物理内存"（不用先把页写回磁盘），

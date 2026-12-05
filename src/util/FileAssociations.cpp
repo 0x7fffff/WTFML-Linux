@@ -1,5 +1,6 @@
 #include "FileAssociations.hpp"
 
+// Linux 移植：这里直接清理 Windows 注册表和 Shell 文件关联，Linux 需要单独的桌面集成。
 #include <windows.h>
 #include <shlobj.h>
 

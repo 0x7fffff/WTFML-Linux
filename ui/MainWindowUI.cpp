@@ -1315,6 +1315,7 @@ void MainWindowUI::setupUi(QMainWindow *parent) {
     windowChrome = new WindowChrome(parent, bar->captionStrip(), parent);
     windowChrome->addDragStrip(bar);
     // 主窗口不要 Windows 的贴靠：拖窗自己搬、不进系统移动循环（见 WindowChrome.hpp【自己拖窗】）。
+    // Linux 移植：该开关选中 Win32 自绘拖动分支。Linux 自定义窗口应走 Qt 的系统拖动或系统标题栏。
     windowChrome->setOwnMove(true);
 
     // 窗口大小一变：刷新「恢复默认」的置灰，并把该记的大小交给 MainWindow 落盘。

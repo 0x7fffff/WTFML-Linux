@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -69,6 +70,7 @@ bool reservedSegment(const QString &segment, QString *problem) {
     return false;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 struct HandleCloser {
     HANDLE handle = INVALID_HANDLE_VALUE;
@@ -231,6 +233,7 @@ bool normalizeRelative(const QString &relative, QString *normalized, QString *pr
 }
 
 bool resolveRoot(const QString &root, Info *info, QString *problem, QString *errorCode) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     return openAndValidate(root, true, info, problem, errorCode);
 #else
@@ -246,6 +249,7 @@ bool resolveExisting(const QString &root, const QString &relative, bool expectDi
     QString normalized;
     if (!normalizeRelative(relative, &normalized, problem, errorCode)) return false;
     const QString path = QDir::cleanPath(root + kSlash + normalized);
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     if (!openAndValidate(path, expectDirectory, info, problem, errorCode)) return false;
     if (expectDirectory && !info->isDirectory) {
@@ -271,6 +275,7 @@ bool resolveParent(const QString &root, const QString &relative, Info *info, QSt
     parts.removeLast();
     const QString parentRelative = parts.join(kSlash);
     if (parentRelative.isEmpty()) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
         return openAndValidate(root, true, info, problem, errorCode);
 #else

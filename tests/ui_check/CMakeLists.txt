@@ -223,6 +223,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 # dwmapi 是 ui/WindowChrome.cpp 要的（DwmSetWindowAttribute，把圆角明说一遍），
 # 见主工程 CMakeLists.txt 里同一段。少了它会在链接那一步报 undefined reference。
+# Linux 移植：UI 测试运行库无条件链接 Windows DWM。
 target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
 
 

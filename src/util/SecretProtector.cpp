@@ -7,11 +7,13 @@
 
 #include <QDebug>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: windows.h 放在所有 Qt 头之后；NOMINMAX 给 std::min/std::max 让路。
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #include <dpapi.h>
 #endif
@@ -26,6 +28,7 @@ bool hasMagic(const QByteArray &stored, const QByteArray &magic) {
     return !magic.isEmpty() && stored.startsWith(magic);
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 namespace {
 /// 调 DPAPI 的公共部分。out 用 LocalFree 还回去是微软的约定。
@@ -61,6 +64,7 @@ QByteArray protect(const QByteArray &plain, const QByteArray &magic) {
     if (plain.isEmpty() || magic.isEmpty()) {
         return {};
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     const QByteArray blob = dpapiCall(plain, true, L"WTFML 敏感数据");
     if (blob.isEmpty()) {
@@ -77,6 +81,7 @@ QByteArray unprotect(const QByteArray &stored, const QByteArray &magic) {
     if (!hasMagic(stored, magic)) {
         return {};
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     return dpapiCall(stored.mid(magic.size()), false, nullptr);
 #else

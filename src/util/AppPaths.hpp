@@ -36,6 +36,7 @@ namespace AppPaths {
 ///
 /// 它是「游戏文件夹」列表里永远排第一、也删不掉的那一项（见 FolderManager）：别的
 /// 目录被挪走、U 盘被拔掉的时候，启动器总得有一个能落的根目录。
+// Linux 移植：默认游戏目录沿用 Windows 便携版布局，Linux 安装到只读目录时需另选可写位置。
 inline QString defaultMinecraftDir() {
     // 测试入口在创建控制器之前注入独立根目录。
     const auto app = QCoreApplication::instance();
@@ -61,6 +62,7 @@ inline void setLocalDataRootOverride(const QString &dir) {
     localDataRootOverride() = dir.isEmpty() ? QString() : QDir::cleanPath(dir);
 }
 
+// Linux 移植：已有 QStandardPaths 回退。Linux 需要检查数据、配置与缓存目录是否按预期分开。
 inline QString localDataRoot() {
     const QString override = localDataRootOverride();
     if (!override.isEmpty()) return override;

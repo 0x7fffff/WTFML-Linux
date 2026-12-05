@@ -20,6 +20,7 @@
 #include <iterator>
 #include <limits>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -27,6 +28,7 @@
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #  include <windows.h>
 #endif
 
@@ -47,6 +49,7 @@ inline qint64 availablePhysicalMb() {
     if (overridden > 0) {
         return overridden;
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     MEMORYSTATUSEX status{};
     status.dwLength = sizeof(status);

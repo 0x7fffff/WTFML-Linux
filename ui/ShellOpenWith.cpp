@@ -2,6 +2,7 @@
 
 #include <QWidget>
 
+// Linux 移植：此文件直接调用 Win32 Shell，Linux 需要平台实现，构建清单也需要按平台选择源文件。
 #include <windows.h>
 #include <shlobj.h>
 

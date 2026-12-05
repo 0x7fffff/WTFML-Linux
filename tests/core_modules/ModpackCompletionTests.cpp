@@ -2,6 +2,7 @@
 #include "manage/InstanceMetaFile.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/ModpackInstallReport.hpp"
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -174,6 +175,7 @@ void runModpackCompletionTests(const QString &sandbox) {
                           !QJsonDocument::fromJson(cancelledReport.readAll()).object().value("complete").toBool(),
                       "ZG9 发布边界取消将报告恢复为未完成");
             }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
             // 允许读取凭据绑定，但拒绝删除：模拟杀毒软件占住最后发布标记。
             const HANDLE heldMarker = CreateFileW(reinterpret_cast<LPCWSTR>(markerPath.utf16()),

@@ -26,6 +26,7 @@
 #include "../util/WriteDirectoryGuard.hpp"
 #include "../util/ZipUtil.hpp"
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // 放在所有 Qt 头之后（windows.h 定义的东西太多，先于 Qt 包含容易撞名 —— 和 FolderManager.cpp
 // 同一个写法）。这里只用 CreateFileW / GetFinalPathNameByHandleW / CloseHandle 三个。
@@ -35,6 +36,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -727,6 +729,7 @@ int mainClassJavaMajor(const QString &versionId, const QString &mainClass) {
 // 互相指的环（A 指着 B、B 指着 A）：撞上限就返回当时那串，判据**退化成字面量比较**，
 // 不会死循环（这一层宁可漏判也不能挂住界面）。
 // NOTE: `static` 是有意的 —— 它只是这一条判据的实现细节，不进 .hpp、不给外面用。
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 /**
  * @brief Windows 上**唯一**可靠的"这条路径最终指向哪儿"：开一个句柄，让文件系统自己回答。
@@ -789,6 +792,7 @@ static QString resolveJunctions(const QString &absPath, int guard) {
         const QFileInfo info(prefix);
         if (info.isJunction()) {
             QString target;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
             // 先问文件系统（见 finalPathByHandle 的块注释）；拿不到才退回 Qt 那一条。
             target = finalPathByHandle(prefix);
@@ -821,6 +825,7 @@ QString resolveLinkTarget(const QString &path) {
     if (path.isEmpty()) {
         return QString();
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
     // 句柄这一路对普通目录也会成功（回它自己的路径），所以先确认"它是个链接"，
     // 否则调用方拿到"目标 = 自己"会以为链接指着自己（死循环那种判据）。

@@ -40,6 +40,7 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QDir>
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -1501,6 +1502,7 @@ int runInstanceUpgradeChecks() {
         replacement.fromVersion = "1.0";
         replacement.toVersion = "2.0";
         core.replacements = {replacement};
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         const auto originalJarBytes = read(old + "/mods/old-mod.jar");
         const auto lockedPath = QDir::toNativeSeparators(old + "/mods/old-mod.jar").toStdWString();
@@ -2129,6 +2131,7 @@ int runInstanceUpgradeChecks() {
                   write(nonUuidCore + QStringLiteral("/c.tmp"), QByteArrayLiteral("keep")) &&
                   write(staleLoader + QStringLiteral("/d.tmp"), QByteArrayLiteral("old-loader")),
               "stale work directory fixtures prepared for recoverInterrupted");
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
         const auto backdate = [](const QString &path) {
             const HANDLE h = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),

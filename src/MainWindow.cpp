@@ -36,6 +36,7 @@
 #include "manage/BackupFiles.hpp"
 #include "operations/InstanceUpgrade.hpp"
 
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\Animations.hpp"  // 换游戏文件夹时那一栏淡一下
 #include "..\ui\ConfigFileEditorPage.hpp"
 #include "..\ui\ConfigFileText.hpp"
@@ -51,6 +52,7 @@
 // 轻量回滚点：`updateInstanceFiles()` 动手之前
 // 摆一份、`onUpdateCenterUndoRequested()` 照着它退回去。
 #include "manage/UpdateRollback.hpp"
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\GameLogWindow.hpp"
 #include "..\ui\MainWindowUI.hpp"
 // 任务中心面板：底栏中间那格点开之后向上弹出来的那块。
@@ -69,6 +71,7 @@
 #include <QLayout>
 // 安装页「预设」那一行点开的紧凑弹窗：四类各挑一份、看一眼计划。
 // 它只画外面喂进去的值（`ui/` 不读盘），所以这一边负责把 controller 算好的东西递进去。
+// Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "..\ui\PresetInstallPicker.hpp"
 // QMessageBox 的替身：`InlineMessage::warning(overlay, 标题, 正文)` 顶掉
 // `QMessageBox::warning(this, 标题, 正文)`。调用点一行一行对得上，

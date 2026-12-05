@@ -34,6 +34,7 @@
 
 #include <algorithm>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #  include <QtGui/qpa/qplatformwindow_p.h>
 #  include <dwmapi.h>
@@ -55,6 +56,7 @@
 
 namespace {
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 /// 缩放边（看不见的那圈 + 1px 可见边）有多宽，物理像素。按窗口所在那块屏的 DPI 取，
 /// 和 AdjustWindowRectExForDpi 用同一个 DPI（混用系统 DPI 会在非 100% 屏上差 1px）。
@@ -85,6 +87,7 @@ bool keepBackdropActive() {
 WindowChrome::WindowChrome(QWidget *window, QWidget *strip, QObject *parent)
     : QObject(parent), m_window(window), m_strip(strip) {
     if (m_window == nullptr) return;
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // 半透明必须在 HWND 出来之前说：系统背板要透过客户区露出来。纯色 / 风景底那几档整窗
     // 都画不透明像素，开着它也没有区别。
@@ -102,6 +105,7 @@ void WindowChrome::addDragStrip(QWidget *strip) {
 }
 
 int WindowChrome::resizeBorder() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     return qCeil(resizeBorderPhysical(GetDpiForSystem()) / systemDpr());
 #else
@@ -110,6 +114,7 @@ int WindowChrome::resizeBorder() {
 }
 
 void WindowChrome::applyFrame() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     // offscreen 平台给的 winId() 是个非空假句柄，整层只在真 windows 平台上做。
     if (m_window == nullptr || !realWindowsPlatform() || m_window->windowHandle() == nullptr) return;
@@ -190,6 +195,7 @@ void WindowChrome::applyFrame() {
 }
 
 bool WindowChrome::handleNativeEvent(void *message, qintptr *result) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (m_window == nullptr || message == nullptr || result == nullptr) return false;
     MSG *msg = static_cast<MSG *>(message);
@@ -339,6 +345,7 @@ bool WindowChrome::handleBlankPress(QEvent *event) {
 }
 
 void WindowChrome::beginOwnMove() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (!realWindowsPlatform()) {
         m_window->windowHandle()->startSystemMove();  // offscreen 没有真 HWND 可搬
@@ -360,6 +367,7 @@ void WindowChrome::beginOwnMove() {
 }
 
 void WindowChrome::stepOwnMove() {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const HWND hwnd = m_window != nullptr && m_window->windowHandle() != nullptr
                           ? reinterpret_cast<HWND>(m_window->windowHandle()->winId())
@@ -406,6 +414,7 @@ bool WindowChrome::eventFilter(QObject *watched, QEvent *event) {
 }
 
 QPoint WindowChrome::hitTestPoint(void *message) const {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     const MSG *msg = static_cast<const MSG *>(message);
     QWindow *win = m_window->windowHandle();

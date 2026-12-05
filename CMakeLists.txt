@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
                         $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
@@ -818,6 +819,7 @@ set(SOURCE_FILES
     src/util/ThemeImage.cpp
     src/util/SystemMemory.cpp
     src/util/StorageAvailability.cpp
+    # Linux 移植：此源文件使用 Windows 注册表和 Shell，Linux 目标需要替代实现。
     src/util/FileAssociations.cpp
     src/util/SevenZip.cpp
     src/util/ZipUtil.cpp
@@ -873,6 +875,7 @@ set(SOURCE_FILES
     ui/InstanceUpgradePage.cpp
     ui/UpgradeReportDialog.cpp
     ui/UpgradeHistoryDialog.cpp
+    # Linux 移植：ShellOpenWith.cpp 和文件关联后端含 Windows 头文件，Linux 构建需提供平台实现。
     ui/ShellOpenWith.hpp
     ui/ShellOpenWith.cpp
     ui/SchematicInfoDialog.hpp
@@ -953,6 +956,7 @@ qt_add_executable(WTFMinecraftLauncher
     ${SOURCE_FILES}
     # 清单里只有一条：longPathAware（>260 字符的路径）。由资源编译器编成 RT_MANIFEST，
     # 见 res/wtfml.rc 与 res/wtfml.manifest 的注释。
+    # Linux 移植：此资源编译项使用 Windows RC 和应用清单。
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/res/wtfml.rc>
 )
 
@@ -987,6 +991,7 @@ endif()
 #
 # 代价是"那些话没人看得见"，由 src/main.cpp 的 installFileLog() 补上：
 # <数据目录>/logs/wtfml.log，每次启动截断重写。
+# Linux 移植：此属性控制 Windows 下的 GUI 子系统。
 set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 
 # 还得把 Qt 自己那个入口（Qt6EntryPoint）关掉，否则 MinGW 这一套链不过去：
@@ -997,8 +1002,10 @@ set_target_properties(WTFMinecraftLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 # qt_no_entrypoint 是 Qt 自己认的那个开关（Qt6CoreTargets.cmake 里那段 genex 就是按它
 # 决定要不要链 EntryPointPrivate），链上 MinGW 自带的 WinMain 之后 `int main()` 照旧是
 # 入口，GUI 子系统这件事只由上面那条 WIN32_EXECUTABLE 决定。
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     set_target_properties(WTFMinecraftLauncher PROPERTIES qt_no_entrypoint TRUE)
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 elseif(MSVC)
     # Qt 提供 WinMain，应用清单由 wtfml.rc 提供。
     target_link_options(WTFMinecraftLauncher PRIVATE /MANIFEST:NO)
@@ -1067,6 +1074,7 @@ endif()
 
 # MainWindow.cpp is still large while its controllers are being extracted.  A
 # debug build can exceed PE/COFF's default section count under MinGW.
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(MINGW)
     target_compile_options(WTFMinecraftLauncher PRIVATE -Wa,-mbig-obj)
 endif()
@@ -1083,10 +1091,12 @@ target_link_libraries(WTFMinecraftLauncher PRIVATE
     Qt6::Gui
     Qt6::Concurrent
     # ui/WindowChrome.cpp：QNativeInterface::Private::QWindowsWindow::setCustomMargins（去掉系统标题栏）。
+    # Linux 移植：Windows 外框使用 Qt 的私有窗口接口。迁移外框时一并检查此依赖。
     Qt6::GuiPrivate
 )
 
 if(WTFML_STRICT_WARNINGS)
+    # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
     if(MSVC)
         target_compile_options(WTFMinecraftLauncher PRIVATE /W4 /permissive-)
     else()
@@ -1094,6 +1104,7 @@ if(WTFML_STRICT_WARNINGS)
     endif()
 endif()
 if(WTFML_WARNINGS_AS_ERRORS)
+    # Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
     if(MSVC)
         target_compile_options(WTFMinecraftLauncher PRIVATE /WX)
     else()
@@ -1115,6 +1126,7 @@ endif()
 # shell32 + uuid 是「删除走回收站」那一份要的（FolderManager.cpp 的 moveToRecycleBin：
 # IFileOperation / SHCreateItemFromParsingName / IID_IFileOperation 这些符号）。
 # 两个都是系统库，**不发任何东西**。
+# Linux 移植：此构建分支选择 Windows 平台或相应工具链的参数。
 if(WIN32)
     target_link_libraries(WTFMinecraftLauncher PRIVATE crypt32 advapi32 ole32 shlwapi windowscodecs dwmapi shell32 uuid)
 endif()

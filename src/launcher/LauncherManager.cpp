@@ -30,6 +30,7 @@
 
 #include <algorithm>
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN)
 // NOTE: 放在所有 Qt 头之后 —— windows.h 定义的东西太多（min/max 宏、`interface`……），
 // 先于 Qt 包含容易撞名。NOMINMAX 是给 std::min/std::max 让路（windows.h 会定义
@@ -42,6 +43,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #endif
 
@@ -178,6 +180,7 @@ void ensureInitialOptions(const QString &gameDir) {
     qDebug() << "Created initial options.txt with lang" << lang;
 }
 
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 /// ProcessPriority → Windows 的 priority class 常量。一一对应，没有别的换算。
 DWORD priorityClassOf(ProcessPriority priority) {
@@ -217,6 +220,7 @@ DWORD priorityClassOf(ProcessPriority priority) {
  * 根本对不上（POSIX 是 nice 值，Windows 是调度类），凑出来的东西没人验证过。
  */
 void applyProcessPriority(QProcess *process, ProcessPriority priority) {
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     if (process == nullptr) {
         return;
@@ -838,6 +842,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         }
     }
 
+    // Linux 移植：classpath 使用 Windows 的分号分隔。平台化时同步处理 classpath_separator 占位符。
     const QString classpathStr = classpath.join(";");
     qDebug() << "Classpath:" << classpathStr;
 

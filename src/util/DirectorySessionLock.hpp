@@ -65,6 +65,7 @@ inline QString lockFilePath(const QString &key) {
 
 inline QString keyFor(const QString &root) {
     QString path = QDir::fromNativeSeparators(InstanceFiles::canonicalPath(root));
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     path = path.toCaseFolded();
 #endif

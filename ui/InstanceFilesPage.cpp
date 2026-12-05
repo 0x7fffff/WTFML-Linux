@@ -339,8 +339,10 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
         QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen == nullptr || path.isEmpty()) return;
         if (chosen == openWith) {
+            // Linux 移植：打开方式调用 Windows Shell 对话框。Linux 需要平台入口。
             ShellOpenWith::openWithDialog(this, path);
         } else if (chosen == reveal) {
+            // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
             QProcess::startDetached(QStringLiteral("explorer.exe"),
                                     {QStringLiteral("/select,") + QDir::toNativeSeparators(path)});
         }

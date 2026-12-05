@@ -15,6 +15,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>  // ZJ6：拿一个 `FileShare = 0` 的句柄当「游戏还开着」（QFile 做不到）
 
 void runCopyInstanceAndWorldTests() {
@@ -2637,6 +2638,7 @@ void runCopyInstanceAndWorldTests() {
                   rawBack.info.levelName == QStringLiteral("不压缩的世界改过"),
               "ZL6 再把不压缩的那份读回来，改的地方在");
     }
+// Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
     {
         // 2.1.2 补失败证据：发布那一步被占用（杀毒实时扫描 / 游戏开着这个世界）。
