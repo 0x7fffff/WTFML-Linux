@@ -132,8 +132,19 @@ struct Verdict {
     /// 这一发放行是因为它在已批准的计划里（计划批准覆盖了这一步）。
     bool planApplied = false;
     int autoSafeLaunches = 0;
+    /// 给模型看的拒绝原因：原样回给工具结果，模型靠它改调用，可以带参数名。
     QString reason;
+    /// 工具卡上给玩家看的拒绝原因：书面、简短，不出现参数名、字段名、英文标识。
+    /// `block()` 出口都会填；本来就是人话的原因与 `reason` 相同。
+    QString playerReason;
 };
+
+/// 把一条拒绝原因（给模型的那句）换成卡上给玩家看的那句。认得的是 `decide()` 发出过的拒绝原因
+/// 和 `rememberPlayerReason()` 登记过的；认不得返回空串。工具卡摘要的唯一出处。
+QString playerReason(const QString &modelReason);
+
+/// 登记一句策略之外的拒绝原因（引擎自己拒绝的）对应的玩家文案。
+void rememberPlayerReason(const QString &modelReason, const QString &playerText);
 
 /// 唯一审批入口：技能/计划闸、Auto-safe、D11 外发、会话放行与工具特例都在这里判。
 Verdict decide(const Agent::ToolCall &call, const Context &context);

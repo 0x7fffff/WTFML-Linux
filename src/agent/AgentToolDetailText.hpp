@@ -29,8 +29,11 @@ struct CardText {
     QString detail;
 };
 
-/// 一次工具结果落到卡上的摘要与详情。Cancelled 时摘要固定写「已取消，未做任何改动。」（各工具自己的
-/// 「用户拒绝了…」句子只给模型看），详情留空；失败的摘要沿用工具给的那句。
+/// 一次工具结果落到卡上的摘要与详情。
+/// - Cancelled：摘要固定「未做任何改动。」（状态标签已经写了「已取消」），详情留空；各工具自己的
+///   「用户拒绝了…」句子只给模型看。
+/// - 规则拒绝的失败：结果里带 `cardReason`（给玩家看的那句，`AgentApprovalPolicy` 出），摘要用它；
+///   给模型的原句留在原始数据里。没带 `cardReason` 的失败沿用工具给的那句。
 /// @p errorKind 是 `AgentToolResult::error.kind`；@p ok 是 status 为 Ok。
 CardText cardText(const QString &toolName, bool ok, Agent::ErrorKind errorKind,
                   const QString &summary, const QJsonObject &data);

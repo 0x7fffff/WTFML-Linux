@@ -8,6 +8,9 @@
 #include "AgentTool.hpp"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 
 namespace AgentApprovalPolicy {
 
@@ -46,6 +49,18 @@ int launchCountOf(const Agent::ToolCall &call) {
 QString translate(const char *text) {
     return QCoreApplication::translate("AgentApprovalPolicy", text);
 }
+
+/// 给模型的拒绝原因 → 给玩家的那句。原因里带技能名、工具名的有几种变体，各记一条；
+/// 上限只防异常增长，正常用不到。
+QMutex &playerReasonLock() {
+    static QMutex lock;
+    return lock;
+}
+QHash<QString, QString> &playerReasons() {
+    static QHash<QString, QString> table;
+    return table;
+}
+constexpr int kMaxPlayerReasons = 256;
 
 }  // namespace
 
@@ -179,6 +194,18 @@ bool alwaysConfirm(const Agent::ToolCall &call) {
            name == QStringLiteral("loader.rollback");
 }
 
+QString playerReason(const QString &modelReason) {
+    QMutexLocker locker(&playerReasonLock());
+    return playerReasons().value(modelReason);
+}
+
+void rememberPlayerReason(const QString &modelReason, const QString &playerText) {
+    if (modelReason.isEmpty() || playerText.isEmpty() || modelReason == playerText) return;
+    QMutexLocker locker(&playerReasonLock());
+    if (playerReasons().size() >= kMaxPlayerReasons && !playerReasons().contains(modelReason)) return;
+    playerReasons().insert(modelReason, playerText);
+}
+
 Verdict decide(const Agent::ToolCall &call, const Context &context) {
     Verdict verdict;
     const QString name = AgentToolRegistry::internalName(call.name);
@@ -207,16 +234,20 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         verdict.sessionAllowAvailable = true;
     }
 
-    const auto block = [&verdict](BlockKind kind, const QString &reason) {
+    // @p playerText 为空 = 这句原因本来就是人话，卡上照用。
+    const auto block = [&verdict](BlockKind kind, const QString &reason, const QString &playerText = QString()) {
         verdict.action = Action::Block;
         verdict.blockKind = kind;
         verdict.reason = reason;
+        verdict.playerReason = playerText.isEmpty() ? reason : playerText;
+        rememberPlayerReason(reason, verdict.playerReason);
         return verdict;
     };
     const auto allow = [&verdict]() {
         verdict.action = Action::Allow;
         verdict.blockKind = BlockKind::None;
         verdict.reason.clear();
+        verdict.playerReason.clear();
         return verdict;
     };
     const auto ask = [&verdict](const QString &reason = QString()) {
@@ -232,27 +263,32 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         if (!context.skill.allows(name)) {
             return block(BlockKind::WorkflowGate,
                          QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）不允许调用 %2。")
-                             .arg(context.skill.name, name));
+                             .arg(context.skill.name, name),
+                         QCoreApplication::translate("AgentApprovalPolicy", "当前模式不允许这个操作。"));
         }
         if (context.workflowActive) {
             if (context.skill.readOnly && isWriteRisk(risk)) {
                 return block(BlockKind::WorkflowGate,
                              QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）为只读，不能执行写操作。")
-                                 .arg(context.skill.name));
+                                 .arg(context.skill.name),
+                             QCoreApplication::translate("AgentApprovalPolicy", "当前是只读模式，不能做修改。"));
             }
             // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
             if (name != QStringLiteral("repair.finish")) {
                 if (context.workflowStage == AgentWorkflowStage::Failed &&
                     name != QStringLiteral("workflow.finish") && isWriteRisk(risk)) {
                     return block(BlockKind::WorkflowGate,
-                                 QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。"));
+                                 QCoreApplication::translate("AgentCompositeToolEngine", "工作流已失败，不能继续写入。请说明失败原因并重新提交计划。"),
+                                 QCoreApplication::translate("AgentApprovalPolicy", "前面的步骤已失败，暂时不能继续修改。"));
                 }
             }
         }
     }
 
     // 1b. 不在注册表里的工具：白名单（上面那一关）放行之后才按未知工具拒绝。
-    if (unregistered) return block(BlockKind::Precondition, translate("未知工具。"));
+    if (unregistered) {
+        return block(BlockKind::Precondition, translate("未知工具。"), QCoreApplication::translate("AgentApprovalPolicy", "这个操作暂不支持。"));
+    }
 
     // 2. D11 的硬阻断由策略表达原因，检测仍留在文件/外发策略里。
     if (context.hasEgressDecision && context.egressDecision == AgentEgressPolicy::Decision::Block) {
@@ -262,7 +298,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
     // 3. 工作区与事务前置条件。控制器只传 workflowActive，子引擎再补活动事务事实。
     if (context.workflowActive && isWorkspaceBoundTool(name) && workspaceId.isEmpty()) {
         return block(BlockKind::Precondition,
-                     QCoreApplication::translate("AgentExecutionController", "%1 必须带 workspaceId（写操作只能落到事务工作区）。").arg(name));
+                     QCoreApplication::translate("AgentExecutionController", "%1 必须带 workspaceId（写操作只能落到事务工作区）。").arg(name),
+                     QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改原实例。"));
     }
     if (context.checkPreconditions) {
         if (name == QStringLiteral("command.diagnose") && !context.diagnoseCommandsEnabled) {
@@ -276,26 +313,33 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                                            : name == QStringLiteral("mods.setEnabled")
                                                ? QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。")
                                                : QCoreApplication::translate("AgentModToolEngine", "模组修复只写事务工作区：先 repair.begin，再带 workspaceId 调这里。");
-                return block(BlockKind::Precondition, reason);
+                return block(BlockKind::Precondition, reason,
+                             name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled")
+                                 ? QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改原实例。")
+                                 : QCoreApplication::translate("AgentApprovalPolicy", "还没开始修复，暂时不能做这项修改。"));
             }
             if (name == QStringLiteral("settings.set") && workspaceId.isEmpty()) {
                 return block(BlockKind::Precondition,
-                             QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。"));
+                             QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改启动器设置。"));
             }
             if (name == QStringLiteral("backup.restore")) {
                 return block(BlockKind::Precondition,
-                             QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接恢复备份。请先提交或回滚事务。"));
+                             QCoreApplication::translate("AgentLauncherTools", "修复事务进行中，不能直接恢复备份。请先提交或回滚事务。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能恢复备份。"));
             }
             if (name == QStringLiteral("instance.repairCore")) {
                 return block(BlockKind::Precondition,
-                             QCoreApplication::translate("AgentModToolEngine", "事务活动期间不能改共享库/资源；先提交或回滚事务。"));
+                             QCoreApplication::translate("AgentModToolEngine", "事务活动期间不能改共享库/资源；先提交或回滚事务。"),
+                             QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能修改共享文件。"));
             }
         }
         // 模组修复与二分只写事务工作区：没有活动事务时在这里拒绝，不能落到 Auto-safe。
         if ((name == QStringLiteral("mods.installFix") || name == QStringLiteral("mods.bisect")) &&
             !context.hasActiveTransaction) {
             return block(BlockKind::Precondition,
-                         QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"));
+                         QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"),
+                         QCoreApplication::translate("AgentApprovalPolicy", "还没开始修复，暂时不能做这项修改。"));
         }
     }
 
@@ -333,7 +377,8 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
         if (name == QStringLiteral("fs.write") &&
             argumentText(call, "path").contains(QStringLiteral(".."))) {
             return block(BlockKind::AutoSafeDeny,
-                         QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"));
+                         QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"),
+                         QCoreApplication::translate("AgentApprovalPolicy", "这个路径超出了允许的范围。"));
         }
         // 工作区写入：必须落在本事务的工作区里，换个工作区就回到逐次确认（不再硬拒）。
         const bool sameWorkspace =

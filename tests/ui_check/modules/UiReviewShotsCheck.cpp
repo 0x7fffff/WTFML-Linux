@@ -41,6 +41,7 @@
 #include "ActivityPopover.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentViewTypes.hpp"
+#include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentSession.hpp"
 #include "agent/AgentToolDetailText.hpp"
 #include "download/VersionCategory.hpp"
@@ -1026,6 +1027,15 @@ int shootN8(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Shot
                                 : AgentView::ToolCardStatus::Error;
         return card;
     };
+    // 规则拒绝：走真实的策略，模型句和玩家句都从它来。
+    AgentApprovalPolicy::Context txContext;
+    txContext.hasActiveTransaction = true;
+    txContext.checkPreconditions = true;
+    Agent::ToolCall settingsCall;
+    settingsCall.name = QStringLiteral("settings.set");
+    const AgentApprovalPolicy::Verdict blocked = AgentApprovalPolicy::decide(settingsCall, txContext);
+    QJsonObject blockedData = annotated;
+    blockedData.insert(QStringLiteral("cardReason"), AgentApprovalPolicy::playerReason(blocked.reason));
     QJsonObject cancelledData = annotated;
     cancelledData.insert(QStringLiteral("denied"), true);
     agent->setToolCards(
@@ -1033,8 +1043,7 @@ int shootN8(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Shot
                   Agent::ErrorKind::None, QStringLiteral("49 个版本，列出前 20 个。"),
                   QJsonObject{{QStringLiteral("total"), 49}}),
          makeCard(QStringLiteral("n8-t2"), QStringLiteral("修改设置"), QStringLiteral("settings.set"), false,
-                  Agent::ErrorKind::ToolError, QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"),
-                  annotated),
+                  Agent::ErrorKind::ToolError, blocked.reason, blockedData),
          makeCard(QStringLiteral("n8-t3"), QStringLiteral("安装并启动"), QStringLiteral("play.install"), false,
                   Agent::ErrorKind::ApprovalDenied, QStringLiteral("用户拒绝了本次安装。"), cancelledData)});
     for (int i = 0; i < 4; ++i) app.processEvents();

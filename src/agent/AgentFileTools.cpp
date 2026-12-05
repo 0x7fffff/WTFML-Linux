@@ -5,6 +5,7 @@
 
 #include "AgentFileTools.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentBackupIndex.hpp"
 #include "AgentRedaction.hpp"
 
@@ -200,6 +201,8 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
         plan.errorCode = QStringLiteral("permission_denied");
         plan.error = makeError(Agent::ErrorKind::EgressBlocked,
                                QCoreApplication::translate("AgentFileTools", "只允许写入 config/**、defaultconfigs/** 和 options.txt。"));
+        AgentApprovalPolicy::rememberPlayerReason(
+            plan.error.message, QCoreApplication::translate("AgentFileTools", "只能修改配置文件，这个文件不在允许范围内。"));
         return plan;
     }
     if (content.toUtf8().size() > 1024 * 1024) {

@@ -233,7 +233,7 @@ QString fallbackDetail(const QJsonObject &data) {
         QStringLiteral("approvalId"), QStringLiteral("modelContext"),
         QStringLiteral("truncated"),  QStringLiteral("evidence"),
         // 失败结果的分类记账（AgentToolError::annotate）：给模型和「原始数据」看，玩家看不懂。
-        QStringLiteral("errorCode"),  QStringLiteral("retryable"),
+        QStringLiteral("cardReason"), QStringLiteral("errorCode"),  QStringLiteral("retryable"),
         QStringLiteral("maxRetries"), QStringLiteral("needsEvidence"),
         QStringLiteral("needsApproval"), QStringLiteral("terminal"),
         QStringLiteral("denied"),
@@ -282,11 +282,13 @@ CardText cardText(const QString &toolName, bool ok, Agent::ErrorKind errorKind,
     }
     if (errorKind == Agent::ErrorKind::ApprovalDenied) {
         text.outcome = Outcome::Cancelled;
-        text.summary = tr("已取消，未做任何改动。");
+        text.summary = tr("未做任何改动。");
         return text;
     }
     text.outcome = Outcome::Failed;
-    text.summary = summary;
+    // 规则拒绝：摘要用写进结果的玩家文案（`cardReason`），给模型的原句留在原始数据里。
+    const QString shown = data.value(QStringLiteral("cardReason")).toString();
+    text.summary = shown.isEmpty() ? summary : shown;
     text.detail = format(toolName, data);
     return text;
 }
