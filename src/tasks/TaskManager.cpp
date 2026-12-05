@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <limits>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QSet>
+#include <QStringList>
 
 #include "TaskHistory.hpp"
 
@@ -28,6 +30,17 @@ bool finishedNewerFirst(const Tasks::TaskSnapshot &a, const Tasks::TaskSnapshot 
     }
     return a.id > b.id;
 }
+
+/// v0.6.3 及更早的版本把模组更新检查记成 `TaskKind::Other`，标题是「资源更新检查 / <实例>」
+/// （英文版是「Check for resource updates / <实例>」）。#525（112dfda4）改了名，也加了
+/// 「同一实例只留最新一条已结束的更新检查」，可那条去重只认 `TaskKind::UpdateCheck` ——
+/// 老账本里那几条 `Other` 永远收不掉，标题也一直是旧名字。这两个前缀就是认它们的唯一凭据，
+/// **不能翻**：它们要和盘上那份旧标题逐字对上。
+// shortcut: 只认 v0.6.3 中英两种标题前缀，再出新语言的旧账本时补前缀
+const QStringList kLegacyUpdateCheckPrefixes = {
+    QStringLiteral("资源更新检查 / "),  // i18n-ignore
+    QStringLiteral("Check for resource updates / "),  // i18n-ignore
+};
 
 }  // namespace
 
@@ -70,6 +83,52 @@ int TaskManager::loadHistory() {
         unique.append(task);
     }
     m_tasks = std::move(unique);
+    // 老账本迁移：v0.6.3 及更早的版本把模组更新检查记成 `Other`，标题「资源更新检查 / <实例>」，
+    // 而且当时"有一个资源没查成"就记一次失败 —— 同一个实例半小时里能留下好几条红叉，名字还是旧的。
+    // 认得出的那几条改成 `UpdateCheck` + 新标题，再按实例去重（和 `finish()` 同一把尺子）。
+    //
+    // 只改内存里的这份账本：下一次 `saveHistory()` 会自然把新形状写回盘上。
+    QSet<QString> migratedTargets;
+    for (TaskSnapshot &task : m_tasks) {
+        if (task.kind != TaskKind::Other || task.targetId.isEmpty()) {
+            continue;
+        }
+        bool legacy = false;
+        QString legacyName;
+        for (const QString &prefix : kLegacyUpdateCheckPrefixes) {
+            if (task.title.startsWith(prefix)) {
+                legacy = true;
+                legacyName = task.title.mid(prefix.size());
+                break;
+            }
+        }
+        if (!legacy) {
+            continue;
+        }
+        task.kind = TaskKind::UpdateCheck;
+        // 上下文和原文与 `InstanceUpdateCheckController.cpp` 里 `begin()` 那一句一致：
+        // 同一份译文条目，不新增一条。
+        task.title = QCoreApplication::translate("MainWindow", "模组更新检查 / %1").arg(legacyName);
+        migratedTargets.insert(task.targetId);
+    }
+    // 每个实例只留结束时间最新的那一条（同毫秒并列按号，见 `finishedNewerFirst`）。
+    for (const QString &targetId : migratedTargets) {
+        TaskId newest = invalidTaskId();
+        TaskSnapshot newestTask;
+        for (const TaskSnapshot &task : m_tasks) {
+            if (task.parentId != invalidTaskId() || task.kind != TaskKind::UpdateCheck ||
+                task.targetId != targetId || !isTerminalState(task.state)) {
+                continue;
+            }
+            if (newest == invalidTaskId() || finishedNewerFirst(task, newestTask)) {
+                newest = task.id;
+                newestTask = task;
+            }
+        }
+        if (newest != invalidTaskId()) {
+            dropOtherFinishedUpdateChecks(newest, targetId);
+        }
+    }
     m_nextId = 1;
     for (const TaskSnapshot &task : m_tasks) {
         m_nextId = std::max(m_nextId, task.id + 1);
@@ -301,16 +360,8 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
     const TaskSnapshot finishedChild = *task;
     propagateChild(finishedChild);
     // 同一个实例的模组更新检查只保留最新一条已结束记录；正在进行的任务不动。
-    if (finishedChild.parentId == invalidTaskId() &&
-        finishedChild.kind == TaskKind::UpdateCheck &&
-        !finishedChild.targetId.isEmpty()) {
-        m_tasks.removeIf([&finishedChild](const TaskSnapshot &other) {
-            return other.id != finishedChild.id &&
-                   other.parentId == invalidTaskId() &&
-                   other.kind == TaskKind::UpdateCheck &&
-                   other.targetId == finishedChild.targetId &&
-                   isTerminalState(other.state);
-        });
+    if (finishedChild.parentId == invalidTaskId() && finishedChild.kind == TaskKind::UpdateCheck) {
+        dropOtherFinishedUpdateChecks(finishedChild.id, finishedChild.targetId);
     }
     pruneFinished();
     // 子任务只在这一次会话里存在：它的收尾不需要重写盘上那份历史。
@@ -321,6 +372,20 @@ bool TaskManager::finish(TaskId id, TaskState state, const QString &errorSummary
     emit taskFinished(id, state == TaskState::Succeeded);
     emit historyChanged();
     return true;
+}
+
+void TaskManager::dropOtherFinishedUpdateChecks(TaskId keepId, const QString &targetId) {
+    // 目标空的那几条（`begin()` 不给 targetId）认不出"是哪个实例"，一视同仁收掉会误删别人的记录。
+    if (targetId.isEmpty()) {
+        return;
+    }
+    m_tasks.removeIf([&keepId, &targetId](const TaskSnapshot &other) {
+        return other.id != keepId &&
+               other.parentId == invalidTaskId() &&
+               other.kind == TaskKind::UpdateCheck &&
+               other.targetId == targetId &&
+               isTerminalState(other.state);
+    });
 }
 
 void TaskManager::propagateChild(const TaskSnapshot &child) {
