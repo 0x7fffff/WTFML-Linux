@@ -556,6 +556,7 @@ void HudConversation::showProgressStep(const QString &step) {
 }
 
 void HudConversation::setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting) {
+    Q_UNUSED(percent);
     m_progressKind = Progress::Install;
     m_progressName = instanceName;
     m_progressTitle->setText(waiting ? tr("排队中") : tr("安装 %1").arg(instanceName));
@@ -569,6 +570,7 @@ void HudConversation::setInstallProgress(const QString &instanceName, const QStr
 }
 
 void HudConversation::setLaunchProgress(const QString &instanceName, const QString &step, int percent) {
+    Q_UNUSED(percent);
     m_progressKind = Progress::Launch;
     m_progressName = instanceName;
     m_progressTitle->setText(tr("启动 %1").arg(instanceName));
