@@ -72,6 +72,20 @@ public:
         ++starts;
         const bool hold = holdNext;
         holdNext = false;
+        if (toolNext) {  // 先调一次工具（play.instances，不审批），下一轮再回正文
+            toolNext = false;
+            QTimer::singleShot(0, this, [this, request] {
+                Agent::ModelReply reply;
+                reply.message.role = Agent::Role::Assistant;
+                reply.message.status = Agent::MessageStatus::Complete;
+                Agent::ToolCall call;
+                call.id = QStringLiteral("hud-u3-call");
+                call.name = QStringLiteral("play.instances");
+                reply.message.toolCalls.append(call);
+                emit finished(request.requestId, reply);
+            });
+            return;
+        }
         QTimer::singleShot(0, this, [this, request, hold] {
             emit textDelta(request.requestId, QStringLiteral("好的，"));
             if (hold) return;
@@ -89,6 +103,7 @@ public:
     }
     int starts = 0;
     bool holdNext = false;
+    bool toolNext = false;
 };
 
 /// 在 HUD 输入框里打一句回车（走 HudWindow 自己的提交路径）。
@@ -457,6 +472,80 @@ int MwHudChecks(QApplication &app) {
           "B7-5 展开：完整界面切到智能体页", QString::number(window.ui()->getTabWidget()->currentIndex()));
     check(agent->currentSessionId() == secondSession && agent->isHudSession(), "B7-5 展开：选中 HUD 那条会话",
           agent->currentSessionId());
+
+    // ---- U3（#557）：「忙」只有循环自己那一个定义，小方整轮不中途收起 ----
+    {
+        if (auto *page = window.findChild<AgentPage *>(QStringLiteral("agentPage"))) emit page->newSessionRequested();
+        window.showHud();
+        settle();
+        conv->setStatusHoldMs(0);  // 停留时长由 UiHudChecks 验；这里不让它替「收起」打掩护
+        check(!agent->isHudSession(), "U3-0 另开新对话后当前不是 HUD 会话");
+        bool shown = true;
+        QList<bool> streaming;
+        QList<AgentLoop::State> endedIn;
+        int earlyAsking = 0;
+        bool thinkingSeen = false;
+        const auto linkStreaming = QObject::connect(agent, &AgentController::hudStreaming, agent, [&](bool on) {
+            // 相邻重复的「忙」不算；开头的「不忙」是新会话 updateHeader() 那一发（HUD 自己忽略），也不算。
+            if (streaming.isEmpty() ? !on : streaming.constLast() == on) return;
+            streaming.append(on);
+            if (!on) endedIn.append(agent->loop()->state());
+        });
+        const auto linkState = QObject::connect(conv, &HudConversation::stateChanged, conv, [&](HudAgentState state) {
+            if (state == HudAgentState::Thinking) thinkingSeen = true;
+            // 回车之后、循环还没收尾就回到 Asking = 中途漏了（收尾那一发循环已是 Completed）
+            if (thinkingSeen && state == HudAgentState::Asking && agent->loop()->state() != AgentLoop::State::Completed) ++earlyAsking;
+        });
+        // 完整智能体页：工具执行那一刻仍是「停止」、不亮「发送」（循环的 stateChanged 先到控制器、后到这里）。
+        auto *agentPage = window.findChild<AgentPage *>(QStringLiteral("agentPage"));
+        auto *stopButton = agentPage != nullptr ? agentPage->findChild<QPushButton *>(QStringLiteral("agentStopButton")) : nullptr;
+        auto *sendButton = agentPage != nullptr ? agentPage->findChild<QPushButton *>(QStringLiteral("agentSendButton")) : nullptr;
+        int toolRuns = 0;
+        bool pageStopShown = true;
+        const auto linkTool = QObject::connect(agent->loop(), &AgentLoop::stateChanged, agent, [&](AgentLoop::State state) {
+            if (state != AgentLoop::State::ExecutingTool) return;
+            ++toolRuns;
+            pageStopShown = pageStopShown && stopButton != nullptr && sendButton != nullptr &&
+                            !stopButton->isHidden() && stopButton->isEnabled() && sendButton->isHidden();
+        });
+        model->toolNext = true;
+        submitOnHud(hud, QStringLiteral("有哪些实例"));
+        // U3-1：回车后一个事件都不转，小方就已经亮着；新会话的 updateHeader() 那一发「不忙」不能把它收掉。
+        shown = !conv->statusIndicator()->isHidden() && conv->state() == HudAgentState::Thinking;
+        check(shown && agent->isHudSession(), "U3-1 新 HUD 会话回车当下：小方亮着、状态 Thinking",
+              QStringLiteral("%1 / %2").arg(shown).arg(int(conv->state())));
+        check(loopIs(AgentLoop::State::Completed) && model->starts >= 2, "U3-2 带工具的一轮：跑完（调一次工具、再回正文）",
+              QString::number(model->starts));
+        settle();
+        // U3-2：整轮只有一次「忙」、一次「不忙」，「不忙」到的时候循环已经收尾；中途没有回过 Asking。
+        check(streaming == QList<bool>{true, false} && endedIn == QList<AgentLoop::State>{AgentLoop::State::Completed},
+              "U3-2 调工具的一轮：hudStreaming 整轮只有 [忙, 不忙]，不忙在收尾时才发",
+              QStringLiteral("%1 个转折，收在 %2").arg(streaming.size()).arg(endedIn.isEmpty() ? -1 : int(endedIn.constFirst())));
+        check(earlyAsking == 0 && thinkingSeen && conv->state() == HudAgentState::Asking,
+              "U3-2 调工具的一轮：中途没回过 Asking，收尾后才是 Asking", QString::number(earlyAsking));
+        QObject::disconnect(linkStreaming);
+        QObject::disconnect(linkState);
+        QObject::disconnect(linkTool);
+        check(toolRuns == 1 && pageStopShown, "U3-2 完整智能体页：工具执行期间仍是「停止」、「发送」不亮",
+              QStringLiteral("工具 %1 次 / 停止仍在 %2").arg(toolRuns).arg(pageStopShown));
+
+        // U3-3：发不出去（线路没配好）时 HUD 收尾成失败，原因就是控制器那句；不是停在「正在想」。
+        AgentProviderProfile broken = profile;
+        broken.id = QStringLiteral("hud-u3-nokey");  // 没存过密钥
+        agent->applyProfileForTest(broken, QString());
+        hud->setAgentConfigured(true);  // 模拟 HUD 还没来得及知道线路坏了：输入框仍可写
+        const QString problem = QCoreApplication::translate("AgentController", "无可用的 API Key，请先在设置中配置。");
+        submitOnHud(hud, QStringLiteral("再来一次"));
+        settle();
+        check(conv->state() == HudAgentState::Failed && conv->statusIndicator()->isHidden() &&
+                  !conv->endLine()->isHidden() && conv->endLine()->text() == problem,
+              "U3-3 发不出去：HUD 进 Failed、小方收起、收尾行就是那句原因",
+              QStringLiteral("%1 / %2").arg(int(conv->state())).arg(conv->endLine()->text()));
+        // 复原：换回好线路，关掉 onSend 顺手开的设置页。
+        agent->applyProfileForTest(profile, QStringLiteral("sk-hud-b7-0000000000"));
+        overlay->closeOverlay();
+        settle();
+    }
 
     // ---- 6. 装完自动启动：进度、取消、启动结果都到 HUD ----
     auto *activity = window.findChild<ActivityCenterController *>();

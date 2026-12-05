@@ -212,11 +212,13 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
 
     wirePage();
     connect(m_loop, &AgentLoop::stateChanged, this, [this](AgentLoop::State state) {
-        const bool busy = state == AgentLoop::State::Preparing ||
-                          state == AgentLoop::State::Compacting ||
-                          state == AgentLoop::State::Requesting;
-        setPageStreaming(busy);
-        if (busy) refreshApiState();
+        // 「忙」只认循环自己的定义（含工具执行、等确认），别在这里另写一份：
+        // 否则每次调工具都会发一次「不忙」，HUD 小方收起、完整页「发送」亮起。
+        setPageStreaming(m_loop->busy());
+        if (state == AgentLoop::State::Preparing || state == AgentLoop::State::Compacting ||
+            state == AgentLoop::State::Requesting) {
+            refreshApiState();
+        }
         if (state == AgentLoop::State::Compacting && m_page != nullptr) {
             m_page->showNotice(QCoreApplication::translate("AgentController", "正在压缩上下文…"));
         }

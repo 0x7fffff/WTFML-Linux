@@ -1125,6 +1125,7 @@ bool HudWindow::eventFilter(QObject *watched, QEvent *event) {
             if (key == Qt::Key_Return || key == Qt::Key_Enter) {
                 const QString text = m_input->text().trimmed();
                 if (text.isEmpty()) return true;
+                if (stopMode()) return true;  // 正在想或等确认：不发送，输入框里的字原样留着
                 m_conv->beginTurn();
                 m_convCollapsed = false;
                 m_input->clear();

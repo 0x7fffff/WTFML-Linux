@@ -99,6 +99,7 @@ void MainWindow::setupHud() {
     connect(agent, &AgentController::hudApprovalHidden, m_hud, &HudWindow::hideApproval);
     connect(agent, &AgentController::hudStreaming, m_hud, &HudWindow::setAgentStreaming);
     connect(agent, &AgentController::hudNotice, m_hud, &HudWindow::showNotice);
+    connect(agent, &AgentController::hudFailed, m_hud, &HudWindow::showAgentFailure);
     connect(m_hud->conversation(), &HudConversation::stateChanged, this, [this](HudAgentState state) {
         if (state != HudAgentState::Idle && hudAgentSegmentOver(state)) m_hudSegmentOver = true;
     });

@@ -532,6 +532,8 @@ void HudConversation::answerApproval(bool approved, bool session) {
 void HudConversation::markStopRequested() { m_stopRequested = true; }
 
 void HudConversation::setStreaming(bool streaming) {
+    // 本来就没在流式时再来的「不忙」（新会话 updateHeader 那一发）不算收尾，别把回车时亮的小方收掉。
+    if (!streaming && !m_streaming) return;
     m_streaming = streaming;
     if (streaming) {
         if (m_progressKind == Progress::None && m_state != HudAgentState::Confirming) setState(HudAgentState::Thinking);

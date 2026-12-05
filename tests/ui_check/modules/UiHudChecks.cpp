@@ -926,6 +926,7 @@ int UiHudChecks(QApplication &app) {
 
         // 420 上限：长对话浮层不超过 420，滚动区出滚动条且停在底部
         submit(QStringLiteral("长对话"));
+        hud.setAgentStreaming(true);  // 真流程里回车之后一定先来「忙」，再来「不忙」
         QScrollBar *bar = conv->scrollArea()->verticalScrollBar();
         // 浮层已经开着时同一轮里连来几句（每句用户的话都新建一行，addWidget 只给它排了异步 show）：
         // 量高度时这几行都要算上。
@@ -1192,11 +1193,51 @@ int UiHudChecks(QApplication &app) {
         check(!ind->isVisible(), "U3：setStreaming(false)：指示器收起");
         submit(QStringLiteral("还有一次"));
         check(ind->isVisible(), "U3：新一轮回车：指示器出现");
+        // 本来就没在流式时再来的「不忙」（新会话 updateHeader 那一发）不算收尾：小方和状态都不动（#557）
+        hud.setAgentStreaming(false);
+        check(ind->isVisible() && hud.agentState() == State::Thinking, "U3：没在流式时又收到「不忙」：忽略，小方还在",
+              QString::number(int(hud.agentState())));
         hud.showToolStatus(QStringLiteral("查看实例"));  // 留一句等着的，收尾行出现时一并作废
         hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
         check(!ind->isVisible(), "U3：收尾行出现：指示器收起");
         waitMs(kHold + 80);
         check(!ind->isVisible(), "U3：收尾行在场：等着的那句不会冒出来");
+    }
+
+    // ---- #557 U3：正在想或等确认时回车：不发送、输入框里的字原样保留、对话里没有新气泡 ----
+    {
+        using State = HudAgentState;
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        QStringList sent;
+        QObject::connect(&hud, &HudWindow::submitted, [&](const QString &text) { sent.append(text); });
+        const auto userLines = [&] { return hud.findChildren<QLabel *>(QStringLiteral("hudUserLine")).size(); };
+        input->setText(QStringLiteral("第一句"));
+        key(input, Qt::Key_Return);
+        hud.setAgentStreaming(true);
+        pump();
+        const int lines = userLines();
+        check(sent == QStringList{QStringLiteral("第一句")} && hud.agentState() == State::Thinking,
+              "U3 回车守卫前提：第一句发出，进入 Thinking", sent.join('|'));
+        input->setText(QStringLiteral("再来一次"));
+        key(input, Qt::Key_Return);
+        pump();
+        check(sent.size() == 1 && input->text() == QStringLiteral("再来一次") && userLines() == lines,
+              "U3 回车守卫：正在想时回车不发送、字留在输入框、没有新气泡",
+              QStringLiteral("%1 / %2 / %3").arg(sent.size()).arg(input->text()).arg(userLines()));
+        hud.showApproval(QJsonObject{{QStringLiteral("approvalId"), QStringLiteral("ap")},
+                                     {QStringLiteral("play"), QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")}}}});
+        check(hud.agentState() == State::Confirming, "U3 回车守卫前提：确认卡在场是 Confirming");
+        key(input, Qt::Key_Return);
+        pump();
+        check(sent.size() == 1 && input->text() == QStringLiteral("再来一次") && userLines() == lines,
+              "U3 回车守卫：等确认时回车同样不发送、字留着",
+              QStringLiteral("%1 / %2 / %3").arg(sent.size()).arg(input->text()).arg(userLines()));
     }
 
     // ---- #541 U3：「小方」的外形与动效（动效开着量；强制开启，只在可见时跑） ----
@@ -1234,6 +1275,7 @@ int UiHudChecks(QApplication &app) {
         check(top.alpha() == 255 && sameColor(top, accentHi), "U3：小方顶面是主题色混 30% 白", rgbText(top) + QStringLiteral(" 应为 ") + rgbText(accentHi));
         check(eye.alpha() == 255 && sameColor(eye, t.onPrimary), "U3：小方眼睛取 onPrimary", rgbText(eye) + QStringLiteral(" 应为 ") + rgbText(t.onPrimary));
         check(pixelAt(1, 10).alpha() == 0 && pixelAt(30, 10).alpha() == 0, "U3：小方只占中间一块，两侧透明");
+        hud.setAgentStreaming(true);
         hud.setAgentStreaming(false);
         pump();
         check(!ind->isVisible(), "U3：（收起，准备开动效再来一遍）");
@@ -1267,6 +1309,7 @@ int UiHudChecks(QApplication &app) {
             check(!eyeAtRest && sameColor(looking, t.onPrimary), "U3：抬眼时眼睛往右上挪", rgbText(looking));
             loop->resume();
         }
+        hud.setAgentStreaming(true);
         hud.setAgentStreaming(false);
         pump();
         check(!ind->isVisible() && loop != nullptr && loop->state() == QAbstractAnimation::Stopped,
