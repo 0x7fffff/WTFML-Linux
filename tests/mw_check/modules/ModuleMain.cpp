@@ -74,6 +74,7 @@ int main(int argc, char **argv) {
  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                     processSandbox.filePath(QStringLiteral("settings")));
  requireIsolatedSettings(processSandbox.path(), "mw_check module");
+ const StillIsolatedOnExit stillIsolated("mw_check module");  // 退出前复查（#552）
  check(AppPaths::minecraftDir() == processSandbox.filePath(QStringLiteral("minecraft")) &&
            AppPaths::defaultMinecraftDir() != QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft"),
        "模块默认数据根使用独立沙盒，不落到 exe 旁的共享目录");

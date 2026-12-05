@@ -1,10 +1,15 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 void runAccountSkinTests(const QString &sandbox) {
     section("W. 多账号存储（活动槽 ↔ 列表）");
 
     // 真值来源是 QSettings，照 I5 那套先把它搬进沙盒 —— **必须在第一个 QSettings 对象
     // 出现之前**。这一节的键在真机器上写一遍没有意义，还会把用户自己的登录状态覆盖掉。
+    //
+    // 收尾靠守卫还原成**进来之前**的默认格式和路径（入口那一套），不是回 NativeFormat：
+    // 那样写等于把同一进程后面所有测试送回真注册表（#552 删掉用户登录就是这一步）。
+    const SettingsScopeGuard settingsScope;
     const QString settingsDir = sandbox + "/wtfml-accounts";
     QDir(settingsDir).removeRecursively();
     QDir().mkpath(settingsDir);
@@ -578,8 +583,8 @@ void runAccountSkinTests(const QString &sandbox) {
               "W16 收尾：把它删掉");
     }
 
-    QSettings::setDefaultFormat(QSettings::NativeFormat);
     QDir(settingsDir).removeRecursively();
+    (void)settingsScope;  // 守卫在函数返回时还原；X 节是纯函数，不碰 QSettings
 
     // ============================================================================
     // X 节：皮肤/披风那几条接口的纯函数。全是纯函数 —— 不联网、不碰盘，也不碰上面的沙盒。

@@ -47,11 +47,14 @@
 #endif
 
 int runLiveProbeMode(int argc, char *argv[]) {
+// 每个探针都先设 org/app、紧接着 setPath(IniFormat, UserScope, root/settings) 把自己关进
+// 那次调用的 root 里；org 取 `WTFML-check` 而不是 `WTFML`，真按路径读 Windows Internet
+// Settings 的那一处（java-runtime-live）另外显式给全路径，不在白名单之外碰用户设置。
 // ---------- sevenzip-live：7-Zip 解压 + 压回 zip 的自检 ----------
     // ---------- overlay-live：设置页开着时任务中心必须是**提示层**，关掉回原页 ----------
     // mw_check.exe overlay-live <root> <instanceId>
     if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("overlay-live")) {
-        QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+        QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
         QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
         const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath());
         const QString instanceId = QString::fromLocal8Bit(argv[3]);
@@ -173,7 +176,7 @@ int runLiveProbeMode(int argc, char *argv[]) {
 // ---------- export-instance：普通实例导出 + 自检能否被重新识别 ----------
 // mw_check.exe export-instance <root> <实例id> <输出zip>
     if (argc >= 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("export-instance")) {
-        QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+        QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
         QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
         const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath());
         const QString id = QString::fromLocal8Bit(argv[3]);
@@ -227,7 +230,7 @@ int runLiveProbeMode(int argc, char *argv[]) {
 // ---------- mmc-import-live：真导入一个 MultiMC/Prism 包（GTNH） ----------
 // mw_check.exe mmc-import-live <zip> <实例名> <root>
     if (argc >= 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("mmc-import-live")) {
-        QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+        QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
         QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
         const QString archive = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath());
         const QString name = QString::fromLocal8Bit(argv[3]);
@@ -316,7 +319,7 @@ int runLiveProbeMode(int argc, char *argv[]) {
 // ---------- instance-files-live：往真实实例里加模组/材质包/存档，再用产品扫描器验一遍 ----------
 // mw_check.exe instance-files-live <root> <版本号> <源 jar>
 if (argc >= 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("instance-files-live")) {
-    QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
     const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath());
     const QString versionId = QString::fromLocal8Bit(argv[3]);
@@ -369,7 +372,7 @@ if (argc >= 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("instance-file
 // ---------- launch-many-live：一次起 N 个真实实例（压测） ----------
 // mw_check.exe launch-many-live <root> <id1,id2,...> [观察秒数]
 if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-many-live")) {
-    QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
     const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath());
     const QStringList ids = QString::fromLocal8Bit(argv[3]).split(QLatin1Char(','), Qt::SkipEmptyParts);
@@ -481,7 +484,7 @@ if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-many-l
 // mw_check.exe launch-live <版本号> <root> [秒数]
 // root 里必须已经有 install-live 装好的版本；离线账号固定 Steve；Java 用 jre-legacy。
 if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-live")) {
-    QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
     const QString versionId = QString::fromLocal8Bit(argv[2]);
     const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[3])).absoluteFilePath());
@@ -573,7 +576,7 @@ if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("launch-live")
 // mw_check.exe install-live <版本号> <root> [mirror=1]
 // 设置与游戏根都落在 root 下；用 BMCLAPI 镜像（默认）避免官方源慢。
 if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("install-live")) {
-    QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
     const QString versionId = QString::fromLocal8Bit(argv[2]);
     const QString root = QDir::cleanPath(QFileInfo(QString::fromLocal8Bit(argv[3])).absoluteFilePath());
@@ -636,7 +639,7 @@ if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("install-live"
 // mw_check.exe java-runtime-live <major> [root]
 // 设置与游戏根都落在 root 下（默认：当前目录/java-runtime-live），绝不写用户注册表。
 if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QLatin1String("java-runtime-live")) {
-    QCoreApplication::setOrganizationName(QStringLiteral("WTFML"));
+    QCoreApplication::setOrganizationName(QStringLiteral("WTFML-check"));
     QCoreApplication::setApplicationName(QStringLiteral("WTFML"));
     const int major = QString::fromLocal8Bit(argv[2]).toInt();
     const QString root = QDir::cleanPath(QFileInfo(argc >= 4 ? QString::fromLocal8Bit(argv[3])
@@ -657,7 +660,7 @@ if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QLatin1String("java-runtime-
     {
         QSettings internet(
             QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
-            QSettings::NativeFormat);
+            QSettings::NativeFormat);  // settings-isolation: native-format（按全路径只读 Internet Settings）
         const QString server = internet.value(QStringLiteral("ProxyServer")).toString();
         if (internet.value(QStringLiteral("ProxyEnable")).toInt() == 1 && !server.isEmpty()) {
             const QStringList parts = server.split(QChar(':'));

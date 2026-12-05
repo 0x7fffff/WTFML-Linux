@@ -5,7 +5,9 @@
 int main(int argc, char *argv[]) {
     QCoreApplication app(argc, argv);
     app.setApplicationName("WTFML");
-    app.setOrganizationName("WTFML");
+    // 组织名故意不叫 WTFML：产品的设置是 `HKCU\Software\WTFML\WTFML`，测试自称 WTFML 的话，
+    // 只要哪一节把默认格式切回 NativeFormat，写下去的就是用户的真设置（#552）。
+    app.setOrganizationName("WTFML-check");
     // ZJ0 的目录锁用例会把**自己**再起一份来抢锁，兼容入口也得认那个参数（见 Support.hpp）。
     if (const int probe = runDirectoryLockProbeIfRequested(app.arguments()); probe >= 0) {
         return probe;
@@ -21,6 +23,7 @@ int main(int argc, char *argv[]) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, processSandbox.filePath("settings"));
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, processSandbox.filePath("system-settings"));
     requireIsolatedSettings(processSandbox.path(), "verify");
+    const StillIsolatedOnExit stillIsolated("verify");  // 退出前复查（#552）
     app.setProperty("wtfml.testDefaultMinecraftDir", processSandbox.filePath("default-game"));
     const QString repoRoot = QStringLiteral(REPO_ROOT_PATH);
     const QString metaDir = repoRoot + "/tests/meta";

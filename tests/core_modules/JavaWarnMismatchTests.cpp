@@ -1,12 +1,15 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 void runJavaWarnMismatchTests(const QString &sandbox) {
     section("S. 实例 Java 版本不符时的提醒开关（全局总闸 + 每实例记忆）");
 
     // ---- S1 全局总闸：默认提醒、改了立刻落盘 ----
     // 真值来源是 QSettings，照 L3 那套先把 QSettings 搬进沙盒（**必须在第一个
-    // QSettings 对象出现之前**），跑完再搬回去。
+    // QSettings 对象出现之前**）。收尾由守卫还原成**进来之前**的默认格式和路径
+    // （入口那一套），不回到 NativeFormat（#552）。
     {
+        const SettingsScopeGuard settingsScope;
         const QString settingsDir = sandbox + "/warn-mismatch-settings";
         QDir(settingsDir).removeRecursively();
         QDir().mkpath(settingsDir);
@@ -39,8 +42,8 @@ void runJavaWarnMismatchTests(const QString &sandbox) {
             check(back.warnVersionMismatch(), "S1 再打开一次也一样落盘");
         }
 
-        QSettings::setDefaultFormat(QSettings::NativeFormat);
         QDir(settingsDir).removeRecursively();
+        (void)settingsScope;  // 析构时还原成入口那一套
     }
 
     // ---- S2 每实例记忆：wtfml.meta 里的 skipJavaVersionWarning ----

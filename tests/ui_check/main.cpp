@@ -42,6 +42,8 @@ int main(int argc, char *argv[]) {
         QFile::remove(settingsDir + QStringLiteral("/WTFML-check/ui_check.ini"));
         requireIsolatedSettings(processSandbox.path(), "ui_check");
     }
+    // 退出前复查（#552）：中途有哪一段把默认格式切回 NativeFormat，进程就以 97 退出。
+    const StillIsolatedOnExit stillIsolated("ui_check");
     if (app.arguments().contains(QStringLiteral("--bootstrap-check"))) {
         const QStringList icons{QStringLiteral("fabric"), QStringLiteral("forge"),
                                 QStringLiteral("neoforge"), QStringLiteral("optifine")};

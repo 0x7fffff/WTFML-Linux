@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
 
 #include <QElapsedTimer>
@@ -59,9 +60,13 @@ void runLaunchOptionsTests(const QString &sandbox) {
     QDir(settingsDir).removeRecursively();
     QDir().mkpath(settingsDir);
 
+    // 这一节把 QSettings 搬进 settingsDir 验"真落盘"。收尾靠守卫还原成**进来之前的**
+    // 默认格式和路径（入口那一套），不再回到 NativeFormat —— 那样后面那些节读写的
+    // 就是用户真实设置（#552）。
+    const SettingsScopeGuard settingsScope;
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
-    const QString iniPath = settingsDir + QStringLiteral("/WTFML/WTFML.ini");
+    const QString iniPath = settingsDir + QLatin1Char('/') + sandboxIniRelativePath();
 
     section("ZD1. 三项设置的默认值（全新沙盒）");
     {
@@ -695,7 +700,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
     }
     {
         const QString blocked = settingsDir + QStringLiteral("/blocked");
-        QDir().mkpath(blocked + QStringLiteral("/WTFML/WTFML.ini"));
+        QDir().mkpath(blocked + QLatin1Char('/') + sandboxIniRelativePath());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, blocked);
         LauncherSettings settings;
         check(!settings.setServerFavorite(QStringLiteral("write-failure.example.com"), true) &&
@@ -718,13 +723,15 @@ void runLaunchOptionsTests(const QString &sandbox) {
     section("ZD7. 落盘瞬时失败会重试：一次 save() 就能把这次改动写进去");
     {
         const QString transient = settingsDir + QStringLiteral("/transient");
-        QDir().mkpath(transient + QStringLiteral("/WTFML/WTFML.ini"));
+        const QString transientIni = transient + QLatin1Char('/') + sandboxIniRelativePath();
+        QDir().mkpath(transientIni);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, transient);
 
         // 非 Qt 线程里碰 QtCore 会留下转储（见 CopyInstanceAndWorldTests 里那条），用 QThread。
-        QThread *release = QThread::create([transient] {
+        // 路径在起线程之前算好，别在那个线程里读 QCoreApplication。
+        QThread *release = QThread::create([transientIni] {
             QThread::msleep(10);
-            QDir(transient + QStringLiteral("/WTFML/WTFML.ini")).removeRecursively();
+            QDir(transientIni).removeRecursively();
         });
         release->start();
 
@@ -748,7 +755,8 @@ void runLaunchOptionsTests(const QString &sandbox) {
     section("ZD8. 写盘一直失败：不推进基线，下一次改动能把上次的值补进去");
     {
         const QString dead = settingsDir + QStringLiteral("/dead");
-        QDir().mkpath(dead + QStringLiteral("/WTFML/WTFML.ini"));
+        const QString deadIni = dead + QLatin1Char('/') + sandboxIniRelativePath();
+        QDir().mkpath(deadIni);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dead);
 
         LauncherSettings settings;
@@ -764,7 +772,7 @@ void runLaunchOptionsTests(const QString &sandbox) {
               QStringLiteral("%1 ms").arg(elapsed));
 
         // 松手之后改另一项：上一次没写进去的那一项跟着这一发一起落盘。
-        QDir(dead + QStringLiteral("/WTFML/WTFML.ini")).removeRecursively();
+        QDir(deadIni).removeRecursively();
         settings.setShowGameLog(true);
         LauncherSettings reopened;
         check(reopened.lastLaunchedVersion() == QStringLiteral("ZD8-没落盘") &&
@@ -774,8 +782,8 @@ void runLaunchOptionsTests(const QString &sandbox) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     }
 
-    // 收摊：换回原生形态并把沙盒删掉 —— 后面那些节读的还是真实注册表。
-    QSettings::setDefaultFormat(QSettings::NativeFormat);
+    // 收摊：把沙盒删掉，默认格式和路径由 settingsScope 还原成入口那一套 ——
+    // 后面那些节仍在本进程的沙盒里，不再切回真实注册表。
     QDir(settingsDir).removeRecursively();
 }
 

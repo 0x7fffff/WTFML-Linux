@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 int runMemorySuggestionTests(const QString &sandbox) {
     Q_UNUSED(sandbox);
@@ -155,9 +156,10 @@ int runMemorySuggestionTests(const QString &sandbox) {
 
     // ---- L3: 自动档的重算与落盘 ----
     // 真值来源是 QSettings，所以照 I5 那套先把 QSettings 搬进沙盒（**必须在第一个
-    // QSettings 对象出现之前**），跑完再搬回去。这一节的键在真机器上写一遍没有意义，
-    // 还会给用户留下垃圾。
+    // QSettings 对象出现之前**）。收尾由守卫还原成**进来之前**的默认格式和路径（入口
+    // 那一套），不回到 NativeFormat —— 那等于把后面几节送回真注册表（#552）。
     {
+        const SettingsScopeGuard settingsScope;
         const QString settingsDir = sandbox + "/memory-settings";
         QDir(settingsDir).removeRecursively();
         QDir().mkpath(settingsDir);
@@ -361,8 +363,8 @@ int runMemorySuggestionTests(const QString &sandbox) {
             raw.sync();
         }
 
-        QSettings::setDefaultFormat(QSettings::NativeFormat);
         QDir(settingsDir).removeRecursively();
+        (void)settingsScope;  // 析构时还原成入口那一套
     }
 
     return 0;

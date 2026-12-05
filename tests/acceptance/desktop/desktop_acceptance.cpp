@@ -115,6 +115,7 @@ int main(int argc, char **argv) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root + "/settings");
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, root + "/settings-system");
     requireIsolatedSettings(root, "desktop_acceptance");
+    const StillIsolatedOnExit stillIsolated("desktop_acceptance");  // 退出前复查（#552）
     QSettings settings;
     settings.setValue("Launcher/Folders", QStringList{root + "/game"});
     settings.setValue("Launcher/CurrentFolder", root + "/game");

@@ -175,7 +175,8 @@ int main(int argc, char *argv[]) {
     // 就是 check-settings 里的空表，探针会伪装成"从来没登过"。跑完即退，不进默认那一跑
     // （默认那一跑要离线、要不碰用户配置）。
     if (argc >= 2 && QString::fromLocal8Bit(argv[1]) == QLatin1String("auth-live")) {
-        QApplication::setOrganizationName(QStringLiteral("WTFML"));  // 和 src/main.cpp 一致
+        // auth-live 故意读用户那份真实令牌：只读、不进默认那一跑。
+        QApplication::setOrganizationName(QStringLiteral("WTFML"));  // settings-isolation: real-org（auth-live 读真实令牌）
         QApplication::setApplicationName(QStringLiteral("WTFML"));
         qInstallMessageHandler(nullptr);  // 别让 collectMessage 把 qWarning 收进断言桶里
         AuthManager auth;
@@ -296,6 +297,7 @@ int main(int argc, char *argv[]) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, root.filePath("system-settings"));
     requireIsolatedSettings(processSandbox.path(), "mw_check");
+    const StillIsolatedOnExit stillIsolated("mw_check");  // 退出前复查（#552）
     check(AppPaths::defaultMinecraftDir() == root.filePath(QStringLiteral(".minecraft")) &&
               AppPaths::minecraftDir() == AppPaths::defaultMinecraftDir(),
           "主窗口测试默认数据根属于本进程临时目录");
