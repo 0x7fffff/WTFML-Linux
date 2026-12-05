@@ -16737,6 +16737,58 @@ Minecraft %2 / %3 %4</source>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>添加世界</source>
+            <translation>添加世界</translation>
+        </message>
+        <message>
+            <source>导入本地存档，或在下次启动服务端时生成新世界。</source>
+            <translation>导入本地存档，或在下次启动服务端时生成新世界。</translation>
+        </message>
+        <message>
+            <source>导入本地存档</source>
+            <translation>导入本地存档</translation>
+        </message>
+        <message>
+            <source>新建世界</source>
+            <translation>新建世界</translation>
+        </message>
+        <message>
+            <source>选择世界存档目录</source>
+            <translation>选择世界存档目录</translation>
+        </message>
+        <message>
+            <source>世界目录名</source>
+            <translation>世界目录名</translation>
+        </message>
+        <message>
+            <source>无法读取此世界的 level.dat。</source>
+            <translation>无法读取此世界的 level.dat。</translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation>存档格式 %1</translation>
+        </message>
+        <message>
+            <source>存档版本：%1。服务端版本：%2。</source>
+            <translation>存档版本：%1。服务端版本：%2。</translation>
+        </message>
+        <message>
+            <source>用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。</source>
+            <translation>用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。</translation>
+        </message>
+        <message>
+            <source>新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation>新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。</translation>
+        </message>
+        <message>
+            <source>无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。</source>
+            <translation>无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。</translation>
+        </message>
+        <message>
+            <source>导入副本</source>
+            <translation>导入副本</translation>
+        </message>
+        <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -32624,6 +32676,22 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     <context>
         <name>ServerSettingsPage</name>
         <message>
+            <source>添加世界</source>
+            <translation>添加世界</translation>
+        </message>
+        <message>
+            <source>服务端目录不可用。</source>
+            <translation>服务端目录不可用。</translation>
+        </message>
+        <message>
+            <source>世界目录或维度目录已存在：%1。</source>
+            <translation>世界目录或维度目录已存在：%1。</translation>
+        </message>
+        <message>
+            <source>无法创建世界目录。</source>
+            <translation>无法创建世界目录。</translation>
+        </message>
+        <message>
             <source>编辑存档</source>
             <translation type="unfinished"></translation>
         </message>
@@ -36838,6 +36906,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>WorldFiles</name>
+        <message>
+            <source>确认版本后源存档发生变化，请重新检查后导入。</source>
+            <translation>确认版本后源存档发生变化，请重新检查后导入。</translation>
+        </message>
         <message>
             <source>无法创建目录 %1</source>
             <translation type="unfinished"></translation>

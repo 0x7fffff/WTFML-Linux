@@ -108,6 +108,9 @@ private:
     /// `refresh()` 与 `refreshRunStateIfShowing()` 都走这里，免得两边的措辞和判据分叉。
     void applyRunState(ServerSettingsPage *page, const QString &serverId);
     void refreshWorlds();
+    void addWorld();
+    bool confirmWorldImport(const QString &source, const QString &targetVersion, QByteArray *confirmedLevel);
+    void showAddedWorld(const QString &name, bool setStartup);
     void refreshWorldEditor(bool force = false);
     void saveWorldEditor();
     void refreshForm(const ServerModel::Properties &properties);

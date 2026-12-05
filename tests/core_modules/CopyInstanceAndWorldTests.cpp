@@ -128,6 +128,27 @@ void runCopyInstanceAndWorldTests() {
           "ZJ2 和 InstanceFiles::validateDirName 逐字同源（不是各写一套）");
 
     section("ZJ3. copyWorldInto：把一个世界拷进 saves/");
+    using Relation = WorldFiles::VersionRelation;
+    check(WorldFiles::compareGameVersions("1.20.1", "1.21.1", {}) == Relation::Upgrade &&
+              WorldFiles::compareGameVersions("1.21.1", "1.20.1", {}) == Relation::Downgrade &&
+              WorldFiles::compareGameVersions("26w01a", "26.1", {"26.1", "26w01a"}) == Relation::Upgrade &&
+              WorldFiles::compareGameVersions("26w01a", "26.1", {}) == Relation::Unknown,
+          "服务端世界：正式版数值排序，快照只按已知清单排序");
+    {
+        const QString source = scratch.filePath("confirmed-world");
+        const QString destination = scratch.filePath("server-worlds");
+        QDir().mkpath(source);
+        QDir().mkpath(destination);
+        const QString level = WorldFiles::levelDataPath(source);
+        writeFileAt(level, QByteArrayLiteral("new contents"));
+        WorldFiles::ImportOptions options;
+        options.expectedLevelSha256 = QByteArray(32, '\0');
+        const auto result = WorldFiles::importWorld(source, destination, "stale", options);
+        QFile original(level);
+        check(!result.ok && !QFileInfo::exists(QDir(destination).filePath("stale")) &&
+                  original.open(QIODevice::ReadOnly) && original.readAll() == "new contents",
+              "服务端世界：确认后 level.dat 变化会拒绝发布并保留源文件", result.problem);
+    }
     const QString saves = scratch.path() + QStringLiteral("/saves");
     const QString worldSrc = scratch.path() + QStringLiteral("/外面的世界");
     QDir().mkpath(saves);

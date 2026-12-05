@@ -17067,6 +17067,58 @@ Change its Java path in Instance settings or switch to Global.</translation>
     <context>
         <name>MainWindow</name>
         <message>
+            <source>添加世界</source>
+            <translation>Add world</translation>
+        </message>
+        <message>
+            <source>导入本地存档，或在下次启动服务端时生成新世界。</source>
+            <translation>Import a local save or generate a new world on the next server start.</translation>
+        </message>
+        <message>
+            <source>导入本地存档</source>
+            <translation>Import local save</translation>
+        </message>
+        <message>
+            <source>新建世界</source>
+            <translation>Create world</translation>
+        </message>
+        <message>
+            <source>选择世界存档目录</source>
+            <translation>Choose world save folder</translation>
+        </message>
+        <message>
+            <source>世界目录名</source>
+            <translation>World folder name</translation>
+        </message>
+        <message>
+            <source>无法读取此世界的 level.dat。</source>
+            <translation>Could not read this world’s level.dat.</translation>
+        </message>
+        <message>
+            <source>存档格式 %1</source>
+            <translation>Save format %1</translation>
+        </message>
+        <message>
+            <source>存档版本：%1。服务端版本：%2。</source>
+            <translation>Save version: %1. Server version: %2.</translation>
+        </message>
+        <message>
+            <source>用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。</source>
+            <translation>An older game version may remove chunks, entities, or items and can corrupt the save. Only the copy is imported.</translation>
+        </message>
+        <message>
+            <source>新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。</source>
+            <translation>The newer server will upgrade the copy on its first start. Older game versions may no longer open it after the upgrade.</translation>
+        </message>
+        <message>
+            <source>无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。</source>
+            <translation>Version compatibility could not be confirmed. Starting this copy on an older server may corrupt it.</translation>
+        </message>
+        <message>
+            <source>导入副本</source>
+            <translation>Import copy</translation>
+        </message>
+        <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
             <translation>Project not found. Check the resource platform and project ID.</translation>
         </message>
@@ -28503,6 +28555,14 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
     <context>
         <name>QObject</name>
         <message>
+            <source>禁用</source>
+            <translation>Disable</translation>
+        </message>
+        <message>
+            <source>安装 %1</source>
+            <translation>Install %1</translation>
+        </message>
+        <message>
             <source>目标已存在，原有文件已保留：%1</source>
             <translation>Target already exists; existing files were kept: %1</translation>
         </message>
@@ -33203,6 +33263,22 @@ Close the app using the port, or change the port in General.</translation>
     <context>
         <name>ServerSettingsPage</name>
         <message>
+            <source>添加世界</source>
+            <translation>Add world</translation>
+        </message>
+        <message>
+            <source>服务端目录不可用。</source>
+            <translation>The server folder is unavailable.</translation>
+        </message>
+        <message>
+            <source>世界目录或维度目录已存在：%1。</source>
+            <translation>A world or dimension folder already exists: %1.</translation>
+        </message>
+        <message>
+            <source>无法创建世界目录。</source>
+            <translation>Could not create the world folder.</translation>
+        </message>
+        <message>
             <source>编辑存档</source>
             <translation>Edit world</translation>
         </message>
@@ -37536,6 +37612,10 @@ Install incomplete; check folder permissions and retry.</translation>
     </context>
     <context>
         <name>WorldFiles</name>
+        <message>
+            <source>确认版本后源存档发生变化，请重新检查后导入。</source>
+            <translation>The source save changed after the version check. Check it again before importing.</translation>
+        </message>
         <message>
             <source>无法创建目录 %1</source>
             <translation>Can't create folder %1</translation>

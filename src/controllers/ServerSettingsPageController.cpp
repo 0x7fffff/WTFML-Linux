@@ -9,7 +9,7 @@
  * ③ 世界备份 `BackupFiles`（它那一套引擎 / 任务账本，和世界页**共用同一条路**）
  * ④ 体检 `ServerCheck`（纯值进、结论出）+ `ServerPortCheck`（真占一次端口）
  *
- * 会写盘的只有两处：`save()` 和那三颗备份按钮 —— 其余全是读。
+ * 配置与存档编辑直接保存到所选服务端。世界导入在暂存目录准备副本。
  */
 
 #include "controllers/ServerSettingsPageController.hpp"
@@ -201,6 +201,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
         connect(m_page, &ServerSettingsPage::refreshLogRequested, this, [this] { refreshLogs(); });
         connect(m_page, &ServerSettingsPage::migrationRequested, this, [this] { exportMigration(); });
         connect(m_page, &ServerSettingsPage::migrationImportRequested, this, [this] { importMigration(); });
+        connect(m_page, &ServerSettingsPage::addWorldRequested, this, &ServerSettingsPageController::addWorld);
         connect(m_page, &ServerSettingsPage::upgradeRequested, this, [this] { createUpgradeCopy(); });
         connect(m_page, &ServerSettingsPage::revertRequested, this, [this] { revert(); });
         connect(m_page, &ServerSettingsPage::backupNowRequested, this, [this] {
@@ -492,6 +493,117 @@ void ServerSettingsPageController::saveWorldEditor() {
     editor->setBackupAvailable(true);
     WorldFiles::LevelData saved;
     m_worldSourceHash = WorldFiles::readLevelData(path, &saved) ? saved.sourceSha256 : QByteArray();
+}
+
+void ServerSettingsPageController::addWorld() {
+    const QString id = m_serverId;
+    if (id.isEmpty() || !m_page || !m_editable) return;
+    auto *overlay = m_owner.m_ui->overlay();
+    const QString title = MainWindow::tr("添加世界");
+    if (m_page->worldEditor()->isDirty() || m_page->rawEdited()) {
+        InlineMessage::information(overlay, title, MainWindow::tr("请先保存或放弃修改。"));
+        return;
+    }
+    const auto server = ServerRegistry::describe(id);
+    const QString root = server.dirPath;
+    const int choice = InlineMessage::ask(
+        overlay, MessageKind::Information, title,
+        MainWindow::tr("导入本地存档，或在下次启动服务端时生成新世界。"),
+        {MainWindow::tr("导入本地存档"), MainWindow::tr("新建世界"), MainWindow::tr("取消")});
+    if (choice < 0 || choice > 1) return;
+    const bool importing = choice == 0;
+    const QString source = importing
+        ? QFileDialog::getExistingDirectory(&m_owner, MainWindow::tr("选择世界存档目录"))
+        : QString();
+    QByteArray confirmedLevel;
+    if (importing && (source.isEmpty() || !confirmWorldImport(source, server.gameVersion, &confirmedLevel)))
+        return;
+    bool accepted = false;
+    const QString name = InlineMessage::getText(
+        overlay, title, MainWindow::tr("世界目录名"),
+        importing ? QFileInfo(source).fileName() : QString(), &accepted).trimmed();
+    if (!accepted || !isShowing(id) || !m_editable || m_owner.m_serverRun->fileBusy(id) ||
+        root != ServerRegistry::describe(id).dirPath ||
+        server.gameVersion != ServerRegistry::describe(id).gameVersion) return;
+    auto *settings = m_owner.m_serverSettingsController;
+    QString problem = settings->worldDestinationProblem(id, name);
+    if (!problem.isEmpty()) {
+        InlineMessage::warning(overlay, title, problem);
+        return;
+    }
+    if (!importing) {
+        if (settings->createWorld(id, name, &problem)) showAddedWorld(name, true);
+        else InlineMessage::warning(overlay, title, problem);
+        return;
+    }
+
+    const auto task = m_owner.beginTask(Tasks::TaskKind::Other, MainWindow::tr("导入本地存档"), id, {});
+    m_owner.m_serverRun->setFileBusy(id, true);
+    refreshRunStateIfShowing(id);
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, task, id, root, name] {
+        const QString problem = watcher->result();
+        watcher->deleteLater();
+        m_owner.m_serverRun->setFileBusy(id, false);
+        refreshRunStateIfShowing(id);
+        m_owner.finishTask(task, problem.isEmpty(), problem);
+        if (!isShowing(id) || root != ServerRegistry::describe(id).dirPath) return;
+        if (problem.isEmpty()) showAddedWorld(name, false);
+        else InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("添加世界"), problem);
+    });
+    watcher->setFuture(QtConcurrent::run([root, source, name, confirmedLevel] {
+        QTemporaryDir stage(QDir(root).filePath(QStringLiteral(".wtfml-world-import-XXXXXX")));
+        if (!stage.isValid()) return stage.errorString();
+        WorldFiles::ImportOptions options;
+        options.stagingDir = stage.path();
+        options.expectedLevelSha256 = confirmedLevel;
+        const auto result = WorldFiles::importWorld(source, root, name, options);
+        return result.ok ? QString() : result.problem;
+    }));
+}
+
+bool ServerSettingsPageController::confirmWorldImport(const QString &source,
+                                                       const QString &targetVersion,
+                                                       QByteArray *confirmedLevel) {
+    auto *overlay = m_owner.m_ui->overlay();
+    const QString title = MainWindow::tr("导入本地存档");
+    WorldFiles::LevelData data;
+    QString problem;
+    if (!RestoreJournal::ordinaryPath(source, WorldFiles::levelDataPath(source)) ||
+        !WorldFiles::readLevelData(source, &data, &problem)) {
+        InlineMessage::warning(overlay, title,
+            problem.isEmpty() ? MainWindow::tr("无法读取此世界的 level.dat。") : problem);
+        return false;
+    }
+    *confirmedLevel = data.sourceSha256;
+    using Relation = WorldFiles::VersionRelation;
+    const auto relation = WorldFiles::compareGameVersions(
+        data.info.versionName, targetVersion, m_owner.m_versionManager->availableVersions());
+    if (relation == Relation::Same) return true;
+
+    const QString unknown = MainWindow::tr("未知");
+    const QString from = !data.info.versionName.isEmpty() ? data.info.versionName
+        : data.info.hasDataVersion ? MainWindow::tr("存档格式 %1").arg(data.info.dataVersion) : unknown;
+    const QString versions = MainWindow::tr("存档版本：%1。服务端版本：%2。")
+        .arg(from, targetVersion.isEmpty() ? unknown : targetVersion);
+    const QString detail = relation == Relation::Downgrade
+        ? MainWindow::tr("用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。")
+        : relation == Relation::Upgrade
+            ? MainWindow::tr("新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。")
+            : MainWindow::tr("无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。");
+    return InlineMessage::ask(
+        overlay, relation == Relation::Upgrade ? MessageKind::Information : MessageKind::Warning,
+        title, versions + QLatin1Char('\n') + detail,
+        {MainWindow::tr("导入副本"), MainWindow::tr("取消")}, 1) == 0;
+}
+
+void ServerSettingsPageController::showAddedWorld(const QString &name, bool setStartup) {
+    if (setStartup) m_page->setFieldValue(QStringLiteral("level-name"), name);
+    refreshWorlds();
+    m_page->selectWorld(name);
+    refreshWorlds();
+    refreshWorldEditor(true);
+    updateSaveState();
 }
 
 void ServerSettingsPageController::refreshWorlds() {

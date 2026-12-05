@@ -33,6 +33,8 @@ public:
 
     QString worldName(const QString &serverId) const;
     QStringList worlds(const QString &serverId) const;
+    QString worldDestinationProblem(const QString &serverId, const QString &name) const;
+    bool createWorld(const QString &serverId, const QString &name, QString *problem) const;
     bool hasSplitDimensions(const QString &serverId, const QString &world) const;
     QString worldDir(const QString &serverId) const;
     QString backupLabel(const QString &serverId) const;

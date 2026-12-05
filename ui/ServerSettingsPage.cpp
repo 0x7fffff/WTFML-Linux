@@ -431,6 +431,10 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_activateWorld = new QPushButton(tr("设为启动世界"));
         m_activateWorld->setObjectName(QStringLiteral("serverSettingsActivateWorld"));
         tools->addWidget(m_activateWorld);
+        m_addWorld = new QPushButton(tr("添加世界"));
+        m_addWorld->setObjectName(QStringLiteral("serverSettingsAddWorld"));
+        tools->addWidget(m_addWorld);
+        connect(m_addWorld, &QPushButton::clicked, this, &ServerSettingsPage::addWorldRequested);
         connect(m_worldSelector, &QComboBox::currentIndexChanged, this, [this] {
             refreshSectionActions();
             emit worldChanged();
@@ -1860,6 +1864,7 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchJvm->setReadOnly(!m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
+    m_addWorld->setEnabled(m_editable);
     m_worldEditor->setEnabled(m_editable);
     m_activateWorld->setEnabled(m_editable && !selectedWorld().isEmpty() && selectedWorld() != m_startupWorld);
     m_migration->setEnabled(m_editable);

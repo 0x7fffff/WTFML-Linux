@@ -327,6 +327,7 @@ signals:
     void launchSaveRequested();
     void worldChanged();
     void activateWorldRequested();
+    void addWorldRequested();
     void refreshLogRequested();
     void migrationRequested();
     void migrationImportRequested();
@@ -407,6 +408,7 @@ private:
     WorldSettingsPage *m_worldEditor = nullptr;
     bool m_splitWorldBackup = false;
     QPushButton *m_activateWorld = nullptr;
+    QPushButton *m_addWorld = nullptr;
     QString m_startupWorld;
     QComboBox *m_playerSelector = nullptr;
     QPlainTextEdit *m_log = nullptr;

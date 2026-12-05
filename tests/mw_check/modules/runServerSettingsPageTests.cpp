@@ -70,6 +70,14 @@ void runServerSettingsPageTests() {
     };
     {
         ServerSettingsController controller;
+        QString worldProblem;
+        check(controller.createWorld(serverId, QStringLiteral("pending-world"), &worldProblem) &&
+                  controller.worlds(serverId).contains(QStringLiteral("pending-world")) &&
+                  !QFileInfo::exists(QDir(serverDir).filePath(QStringLiteral("pending-world/level.dat"))) &&
+                  controller.worldName(serverId) == QStringLiteral("world"),
+              "服务端世界：新建世界进入列表，首次启动前不生成 level.dat", worldProblem);
+        check(!controller.createWorld(serverId, QStringLiteral("world"), &worldProblem),
+              "服务端世界：创建同名目录会拒绝并保留现有存档", worldProblem);
         const auto before = controller.readRaw(serverId);
         const auto external = before + QStringLiteral("#external-change\n");
         QFile file(ServerRegistry::propertiesPath(serverId));
@@ -190,6 +198,10 @@ void runServerSettingsPageTests() {
         selectSection(Section::Backups);
         auto *worldSelector = page->findChild<QComboBox *>(QStringLiteral("serverSettingsWorldSelector"));
         auto *activateWorld = page->findChild<QPushButton *>(QStringLiteral("serverSettingsActivateWorld"));
+        auto *addWorld = page->findChild<QPushButton *>(QStringLiteral("serverSettingsAddWorld"));
+        check(addWorld && addWorld->isVisible() && addWorld->isEnabled() &&
+                  worldSelector && worldSelector->findData(QStringLiteral("pending-world")) >= 0,
+              "服务端世界：添加入口与待生成的世界显示在世界选择栏");
         auto *worldEditor = page->worldEditor();
         worldEditor->setFileEditingOpen(true);
         auto *worldNameEdit = worldEditor->findChild<QLineEdit *>(WorldSettingsPage::nameEditName());

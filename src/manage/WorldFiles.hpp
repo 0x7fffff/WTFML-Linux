@@ -14,7 +14,9 @@
  */
 #pragma once
 
+#include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <functional>
 
 #include "util/NbtTree.hpp"
@@ -35,6 +37,11 @@ namespace WorldFiles {
  * 一致性由"导入时用目录名"和"游戏自己按目录名找世界"保证。
  */
 bool looksLikeWorld(const QString &worldDir);
+
+enum class VersionRelation { Same, Upgrade, Downgrade, Unknown };
+/// `knownVersions` 是官方清单从新到旧的顺序，快照只按清单判断。
+VersionRelation compareGameVersions(const QString &source, const QString &target,
+                                    const QStringList &knownVersions);
 
 /**
  * @brief 世界的目录名合不合法。
@@ -87,6 +94,8 @@ struct ImportOptions {
     /// 失败/取消就收掉（旧行为，没有“接着拷”这回事）。
     /// 非空时失败/取消**保留**暂存：续做时已有的文件按内容核对后跳过。
     QString stagingDir;
+    /// 非空时发布前核对副本的 level.dat，确保它就是确认版本时读过的文件。
+    QByteArray expectedLevelSha256;
 };
 
 struct ImportResult {

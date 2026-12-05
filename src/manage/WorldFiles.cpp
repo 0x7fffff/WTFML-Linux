@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QUuid>
 #include <QTemporaryDir>
+#include <QVersionNumber>
 #include <QDirIterator>
 #include <QStorageInfo>
 
@@ -118,6 +119,26 @@ bool writeFieldOrCreate(NbtTree::Node *root, const QString &path, const QString 
 }  // namespace
 
 namespace WorldFiles {
+
+VersionRelation compareGameVersions(const QString &source, const QString &target,
+                                    const QStringList &knownVersions) {
+    if (source.isEmpty() || target.isEmpty()) return VersionRelation::Unknown;
+    if (source == target) return VersionRelation::Same;
+    const qsizetype fromIndex = knownVersions.indexOf(source);
+    const qsizetype toIndex = knownVersions.indexOf(target);
+    if (fromIndex >= 0 && toIndex >= 0) {
+        return fromIndex > toIndex ? VersionRelation::Upgrade : VersionRelation::Downgrade;
+    }
+    qsizetype fromEnd = 0;
+    qsizetype toEnd = 0;
+    const auto from = QVersionNumber::fromString(source, &fromEnd);
+    const auto to = QVersionNumber::fromString(target, &toEnd);
+    if (from.isNull() || to.isNull() || fromEnd != source.size() || toEnd != target.size())
+        return VersionRelation::Unknown;
+    const int order = QVersionNumber::compare(from.normalized(), to.normalized());
+    return order == 0 ? VersionRelation::Same
+                      : order < 0 ? VersionRelation::Upgrade : VersionRelation::Downgrade;
+}
 
 bool looksLikeWorld(const QString &worldDir) {
     return QFileInfo::exists(levelDataPath(worldDir));
@@ -477,6 +498,18 @@ ImportResult importWorld(const QString &worldDir, const QString &savesDir, const
             removeTreeWithoutFollowingLinks(stagingRoot);
         }
         return result;
+    }
+    if (!options.expectedLevelSha256.isEmpty()) {
+        QFile level(levelDataPath(candidate));
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        const bool matches = level.open(QIODevice::ReadOnly) && hash.addData(&level) &&
+            hash.result() == options.expectedLevelSha256;
+        level.close();
+        if (!matches) {
+            if (!keepStaging) removeTreeWithoutFollowingLinks(stagingRoot);
+            return fail(QCoreApplication::translate(
+                "WorldFiles", "确认版本后源存档发生变化，请重新检查后导入。"));
+        }
     }
     if (!QDir().rename(candidate, destDir)) {
         result.problem = QCoreApplication::translate("WorldFiles", "无法发布导入的世界，目标可能已被其它程序创建，未覆盖。");

@@ -3,6 +3,7 @@
 
 #include "controllers/ServerWorkspaceController.hpp"
 #include "manage/BackupFiles.hpp"
+#include "manage/WorldFiles.hpp"
 #include "server/ServerPropertiesForm.hpp"
 #include "server/ServerRegistry.hpp"
 #include "server/ServerWriteGuard.hpp"
@@ -12,7 +13,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryDir>
 #include <QCryptographicHash>
+
+namespace {
+const QString pendingWorldMarker = QStringLiteral("wtfml.pending-world");
+
+bool hasSplitWorldLayout(ServerInstall::Flavor flavor) {
+    using Flavor = ServerInstall::Flavor;
+    return flavor == Flavor::Paper || flavor == Flavor::Purpur || flavor == Flavor::Spigot;
+}
+}
 
 QString ServerSettingsController::readRaw(const QString &serverId) const {
     QFile file(ServerRegistry::propertiesPath(serverId));
@@ -123,11 +134,13 @@ QStringList ServerSettingsController::worlds(const QString &serverId) const {
         if (folder.isSymLink() || folder.isJunction() ||
             !ServerPropertiesForm::accepts(*field, folder.fileName(), nullptr, nullptr)) continue;
         const QFileInfo level(QDir(folder.absoluteFilePath()).filePath(QStringLiteral("level.dat")));
-        if (level.isFile() && !level.isSymLink()) result.append(folder.fileName());
+        const QFileInfo pending(QDir(folder.absoluteFilePath()).filePath(pendingWorldMarker));
+        if ((level.isFile() && !level.isSymLink()) || (pending.isFile() && !pending.isSymLink())) {
+            result.append(folder.fileName());
+        }
     }
     // 旧版 Bukkit 系服务端可能把主世界的维度放在两个同级目录中。
-    using Flavor = ServerInstall::Flavor;
-    if (entry.flavor == Flavor::Paper || entry.flavor == Flavor::Purpur || entry.flavor == Flavor::Spigot) {
+    if (hasSplitWorldLayout(entry.flavor)) {
         const auto discovered = result;
         for (const QString &name : discovered) {
             for (const QString &suffix : {QStringLiteral("_nether"), QStringLiteral("_the_end")}) {
@@ -139,12 +152,58 @@ QStringList ServerSettingsController::worlds(const QString &serverId) const {
     return result;
 }
 
+QString ServerSettingsController::worldDestinationProblem(const QString &serverId,
+                                                             const QString &name) const {
+    QString problem = WorldFiles::nameProblem(name);
+    if (!problem.isEmpty() || !ServerWriteGuard::acquire(serverId, &problem)) return problem;
+    const auto entry = ServerRegistry::describe(serverId);
+    const QDir root(entry.dirPath);
+    if (entry.dirPath.isEmpty() || !root.exists()) {
+        return QCoreApplication::translate("ServerSettingsPage", "服务端目录不可用。");
+    }
+    QStringList destinations{name};
+    if (hasSplitWorldLayout(entry.flavor)) {
+        for (const QString &suffix : {QStringLiteral("_nether"), QStringLiteral("_the_end")}) {
+            destinations.append(name + suffix);
+            if (name.endsWith(suffix, Qt::CaseInsensitive)) destinations.append(name.chopped(suffix.size()));
+        }
+    }
+    for (const QString &destination : destinations) {
+        const QFileInfo item(root.filePath(destination));
+        if (item.exists() || item.isSymLink() || item.isJunction()) {
+            return QCoreApplication::translate("ServerSettingsPage", "世界目录或维度目录已存在：%1。")
+                .arg(destination);
+        }
+    }
+    return {};
+}
+
+bool ServerSettingsController::createWorld(const QString &serverId, const QString &name,
+                                           QString *problem) const {
+    *problem = worldDestinationProblem(serverId, name);
+    if (!problem->isEmpty()) return false;
+    const QDir root(ServerRegistry::describe(serverId).dirPath);
+    QTemporaryDir stage(root.filePath(QStringLiteral(".wtfml-new-world-XXXXXX")));
+    if (!stage.isValid()) {
+        *problem = stage.errorString();
+        return false;
+    }
+    const QString candidate = QDir(stage.path()).filePath(QStringLiteral("world"));
+    if (QDir().mkdir(candidate)) {
+        QFile marker(QDir(candidate).filePath(pendingWorldMarker));
+        if (marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            marker.close();
+            if (QDir().rename(candidate, root.filePath(name))) return true;
+        }
+    }
+    *problem = QCoreApplication::translate("ServerSettingsPage", "无法创建世界目录。");
+    return false;
+}
+
 bool ServerSettingsController::hasSplitDimensions(const QString &serverId, const QString &world) const {
     if (world.isEmpty()) return false;
     const auto entry = ServerRegistry::describe(serverId);
-    using Flavor = ServerInstall::Flavor;
-    if (entry.flavor != Flavor::Paper && entry.flavor != Flavor::Purpur && entry.flavor != Flavor::Spigot)
-        return false;
+    if (!hasSplitWorldLayout(entry.flavor)) return false;
     const QDir dir(entry.dirPath);
     return QFileInfo(dir.filePath(world + QStringLiteral("_nether"))).isDir() ||
            QFileInfo(dir.filePath(world + QStringLiteral("_the_end"))).isDir();
