@@ -30,6 +30,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
+#include <functional>
 
 namespace {
 QList<HudWindow::Instance> sampleInstances(int count) {
@@ -93,6 +94,18 @@ bool sameColor(const QColor &a, const QColor &b) {
 }
 
 QString rgbText(const QColor &c) { return QStringLiteral("(%1,%2,%3)").arg(c.red()).arg(c.green()).arg(c.blue()); }
+
+/// 事件过滤器：把过滤到的每个事件交给 @p on，不拦截。
+class EventTap final : public QObject {
+public:
+    std::function<void(QEvent *)> on;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (on) on(event);
+        return false;
+    }
+};
 
 QString rectText(const QRect &r) {
     return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
@@ -987,6 +1000,56 @@ int UiHudChecks(QApplication &app) {
         check(allow->text() == AgentApprovalCard::tr("允许本次") && deny->text() == AgentApprovalCard::tr("拒绝") &&
                   deny->isDefault() && rows->isHidden() && !target->isHidden() && title->text() == genericTitle,
               "play 卡之后再来通用请求：恢复原样");
+    }
+
+    // ---- #541 U1：换置顶标志后整窗重画（Windows 上换标志会清掉分层画面，只补脏区会留下半条胶囊） ----
+    {
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        AgentView::Message note;
+        note.id = QStringLiteral("a");
+        note.content = QStringLiteral("好的");
+        hud.showAgentMessage(note);
+        pump();
+        QWidget *panel = hud.belowPanel();
+        check(panel != nullptr && panel->isVisible(), "U1：浮层显示着（两扇窗都验）");
+        if (panel != nullptr) {
+            QRegion hudPainted, panelPainted;
+            EventTap hudTap, panelTap;
+            hudTap.on = [&](QEvent *e) {
+                if (e->type() == QEvent::Paint) hudPainted += static_cast<QPaintEvent *>(e)->region();
+            };
+            panelTap.on = [&](QEvent *e) {
+                if (e->type() == QEvent::Paint) panelPainted += static_cast<QPaintEvent *>(e)->region();
+            };
+            hud.installEventFilter(&hudTap);
+            panel->installEventFilter(&panelTap);
+            // 输入条自己的 Paint 区域要盖满整窗；浮层里被不透明子控件（滚动区）占着的那块由子控件自己重画、
+            // 不在浮层自己的 Paint 区域里，所以浮层只要求区域外框是整窗（一旦没有 update()，两扇窗都收不到重画）。
+            const auto covers = [](const QWidget *w, const QRegion &painted) {
+                return !painted.isEmpty() && QRegion(w->rect()).subtracted(painted).isEmpty();
+            };
+            const auto reaches = [](const QWidget *w, const QRegion &painted) {
+                return !painted.isEmpty() && painted.boundingRect() == w->rect();
+            };
+            for (const bool pinned : {false, true}) {
+                pump();
+                hudPainted = QRegion();
+                panelPainted = QRegion();
+                hud.setPinned(pinned);
+                pump();
+                const QString what = pinned ? QStringLiteral("恢复置顶") : QStringLiteral("取消置顶");
+                check(covers(&hud, hudPainted), QStringLiteral("U1：%1后输入条收到覆盖整窗的重画").arg(what),
+                      rectText(hudPainted.boundingRect()));
+                check(reaches(panel, panelPainted), QStringLiteral("U1：%1后浮层收到覆盖整窗的重画").arg(what),
+                      rectText(panelPainted.boundingRect()));
+            }
+            hud.removeEventFilter(&hudTap);
+            panel->removeEventFilter(&panelTap);
+        }
     }
 
     // ---- 浮层里几行淡字实际画成次要字色：要挂上应用样式表才量得出（产品里一直挂着）。放最后，免得影响上面各块 ----

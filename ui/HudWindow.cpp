@@ -712,6 +712,10 @@ void HudWindow::setPinned(bool pinned) {
     const Qt::WindowFlags panelFlags = m_panel->windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
     m_panel->overrideWindowFlags(panelFlags);
     if (QWindow *window = m_panel->windowHandle()) window->setFlags(panelFlags);
+    // Windows 上换标志会把分层窗口的 WS_EX_LAYERED 先抹掉再加回，系统里那份画面就清空了；之后 Qt 只按脏区补图，
+    // 胶囊只回来重画过的那几块。所以换完必须整窗重画。以后别处要在运行中给透明窗换标志，也照这样做。
+    update();
+    m_panel->update();
 }
 
 void HudWindow::nudgeInside(int extra) {
