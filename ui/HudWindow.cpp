@@ -712,6 +712,10 @@ void HudWindow::setPinned(bool pinned) {
     const Qt::WindowFlags panelFlags = m_panel->windowFlags().setFlag(Qt::WindowStaysOnTopHint, pinned);
     m_panel->overrideWindowFlags(panelFlags);
     if (QWindow *window = m_panel->windowHandle()) window->setFlags(panelFlags);
+    // Windows 上换标志会把分层窗口的 WS_EX_LAYERED 先抹掉再加回，系统里那份画面就清空了；之后 Qt 只按脏区补图，
+    // 胶囊只回来重画过的那几块。所以换完必须整窗重画。以后别处要在运行中给透明窗换标志，也照这样做。
+    update();
+    m_panel->update();
 }
 
 void HudWindow::nudgeInside(int extra) {
@@ -876,14 +880,18 @@ void HudWindow::fitPanel() {
     }
     m_panel->layout()->activate();
     const int height = m_panel->layout()->sizeHint().height();
-    m_panel->setFixedHeight(height);
     nudgeInside(height);
     QScreen *where = screen() != nullptr ? screen() : QGuiApplication::primaryScreen();
     // 挂在输入条下方、隔一道缝；下方放不下才翻到上方。
-    const QRect placed = PopupPlacement::around(geometry(), m_panel->size(), where->availableGeometry(), true);
+    const QRect placed = PopupPlacement::around(geometry(), QSize(m_panel->width(), height), where->availableGeometry(), true);
     m_panel->above = placed.top() < geometry().top();
     const bool appearing = !m_panel->isVisible();
-    m_panel->move(placed.topLeft());
+    // 位置和大小一次落定：翻到上方时若先长高再挪，每次折行都会先往下长一帧再顶回去。
+    // 固定高度要放到 setGeometry 之后设（先设会立刻 resize 一次）；这里先放开旧的高度限制，免得 setGeometry 被夹回旧高度。
+    m_panel->setMinimumHeight(0);
+    m_panel->setMaximumHeight(QWIDGETSIZE_MAX);
+    m_panel->setGeometry(placed);
+    m_panel->setFixedHeight(height);
     m_panel->show();
     m_panel->raise();
     if (appearing) popIn(m_panel, m_panel->above ? kPopupSlide : -kPopupSlide);
