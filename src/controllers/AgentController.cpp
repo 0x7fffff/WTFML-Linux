@@ -112,6 +112,7 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
     m_modTools = new AgentModToolEngine(
         nullptr, nullptr, [this](QString *problem) { return toolContext(problem); }, this,
         nullptr);
+    m_modTools->setArtifactStore(&m_artifacts);
     m_workflowEngine = new AgentWorkflowEngine(&m_workflow);
     m_workflowEngine->setInstanceNameProvider([this] { return m_session.meta.instanceLock.name; });
     // Stage 2A：MCP。确认闸在 McpTrustStore，生命周期在 McpManager；这里的引擎只管
