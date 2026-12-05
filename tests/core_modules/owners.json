@@ -46,6 +46,7 @@
   "EffectiveJavaSettingsTests.cpp": "java",
   "JavaWarnMismatchTests.cpp": "java",
   "JavaReleaseParseTests.cpp": "java",
+  "JavaCommonLocationsScanTests.cpp": "java",
   "AsciiAliasTests.cpp": "java",
   "PlayerSkinTests.cpp": "accounts",
   "OfflineSkinTests.cpp": "accounts",
