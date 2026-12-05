@@ -52,6 +52,7 @@ QString translate(const char *text) {
 
 /// 给模型的拒绝原因 → 给玩家的那句。原因里带技能名、工具名的有几种变体，各记一条；
 /// 上限只防异常增长，正常用不到。
+// shortcut: 按原句文本匹配，旧会话里的老记录没有 cardReason；引擎统一改为携带 verdict 时升级
 QMutex &playerReasonLock() {
     static QMutex lock;
     return lock;
@@ -206,6 +207,12 @@ void rememberPlayerReason(const QString &modelReason, const QString &playerText)
     playerReasons().insert(modelReason, playerText);
 }
 
+QString rememberSystemTextReason(const QString &message) {
+    const int cut = message.indexOf(QChar(0xFF1A));  // 全角冒号
+    if (cut > 0) rememberPlayerReason(message, message.left(cut) + QChar(0x3002));
+    return message;
+}
+
 Verdict decide(const Agent::ToolCall &call, const Context &context) {
     Verdict verdict;
     const QString name = AgentToolRegistry::internalName(call.name);
@@ -264,14 +271,14 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             return block(BlockKind::WorkflowGate,
                          QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）不允许调用 %2。")
                              .arg(context.skill.name, name),
-                         QCoreApplication::translate("AgentApprovalPolicy", "当前模式不允许这个操作。"));
+                         QCoreApplication::translate("AgentApprovalPolicy", "当前模式下不能执行此操作。"));
         }
         if (context.workflowActive) {
             if (context.skill.readOnly && isWriteRisk(risk)) {
                 return block(BlockKind::WorkflowGate,
                              QCoreApplication::translate("AgentCompositeToolEngine", "当前模式（%1）为只读，不能执行写操作。")
                                  .arg(context.skill.name),
-                             QCoreApplication::translate("AgentApprovalPolicy", "当前是只读模式，不能做修改。"));
+                             QCoreApplication::translate("AgentApprovalPolicy", "当前为只读模式，不能修改。"));
             }
             // rollback 是失败后的收尾动作；commit 仍由工具自己要求和验证证据与逐次审批。
             if (name != QStringLiteral("repair.finish")) {
@@ -287,7 +294,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
 
     // 1b. 不在注册表里的工具：白名单（上面那一关）放行之后才按未知工具拒绝。
     if (unregistered) {
-        return block(BlockKind::Precondition, translate("未知工具。"), QCoreApplication::translate("AgentApprovalPolicy", "这个操作暂不支持。"));
+        return block(BlockKind::Precondition, translate("未知工具。"), QCoreApplication::translate("AgentApprovalPolicy", "暂不支持此操作。"));
     }
 
     // 2. D11 的硬阻断由策略表达原因，检测仍留在文件/外发策略里。
@@ -316,7 +323,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
                 return block(BlockKind::Precondition, reason,
                              name == QStringLiteral("fs.write") || name == QStringLiteral("mods.setEnabled")
                                  ? QCoreApplication::translate("AgentApprovalPolicy", "修复进行中，暂时不能直接修改原实例。")
-                                 : QCoreApplication::translate("AgentApprovalPolicy", "还没开始修复，暂时不能做这项修改。"));
+                                 : QCoreApplication::translate("AgentApprovalPolicy", "修复尚未开始，暂时不能执行此修改。"));
             }
             if (name == QStringLiteral("settings.set") && workspaceId.isEmpty()) {
                 return block(BlockKind::Precondition,
@@ -339,7 +346,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             !context.hasActiveTransaction) {
             return block(BlockKind::Precondition,
                          QCoreApplication::translate("AgentModToolEngine", "模组修复与二分只写事务工作区：先 repair.begin，再带 workspaceId 调用。"),
-                         QCoreApplication::translate("AgentApprovalPolicy", "还没开始修复，暂时不能做这项修改。"));
+                         QCoreApplication::translate("AgentApprovalPolicy", "修复尚未开始，暂时不能执行此修改。"));
         }
     }
 
@@ -378,7 +385,7 @@ Verdict decide(const Agent::ToolCall &call, const Context &context) {
             argumentText(call, "path").contains(QStringLiteral(".."))) {
             return block(BlockKind::AutoSafeDeny,
                          QCoreApplication::translate("AgentAutoSafe", "路径里带 .. 不在授权范围"),
-                         QCoreApplication::translate("AgentApprovalPolicy", "这个路径超出了允许的范围。"));
+                         QCoreApplication::translate("AgentApprovalPolicy", "路径超出允许范围。"));
         }
         // 工作区写入：必须落在本事务的工作区里，换个工作区就回到逐次确认（不再硬拒）。
         const bool sameWorkspace =

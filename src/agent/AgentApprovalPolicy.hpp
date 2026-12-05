@@ -146,6 +146,10 @@ QString playerReason(const QString &modelReason);
 /// 登记一句策略之外的拒绝原因（引擎自己拒绝的）对应的玩家文案。
 void rememberPlayerReason(const QString &modelReason, const QString &playerText);
 
+/// 登记一句带系统错误原文的句子（「无法创建临时文件：%1」，%1 可能是英文）：卡片句只留冒号前的中文、
+/// 句末补句号，完整原句仍给模型和「原始数据」。返回原句，可直接包在 `makeError(...)` 里。
+QString rememberSystemTextReason(const QString &message);
+
 /// 唯一审批入口：技能/计划闸、Auto-safe、D11 外发、会话放行与工具特例都在这里判。
 Verdict decide(const Agent::ToolCall &call, const Context &context);
 

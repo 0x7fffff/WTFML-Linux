@@ -238,6 +238,22 @@ void runAgentToolDetailTextTests() {
         check(missing.action == AgentApprovalPolicy::Action::Block && missing.reason.contains(QStringLiteral("workspaceId")) &&
                   !hasAsciiIdentifier(missing.playerReason),
               "★ 规则拒绝：缺工作区的拒绝，模型句带参数名、玩家句没有", missing.playerReason);
+        // R2：带系统错误原文的句子，卡片摘要只留冒号前的中文，完整原句仍给模型。
+        {
+            const QString system = QStringLiteral("Access is denied. (os error 5)");
+            const QString message = QStringLiteral("无法创建临时文件：") + system;
+            check(AgentApprovalPolicy::rememberSystemTextReason(message) == message,
+                  "★ 系统原文：完整原句原样返回给模型");
+            QJsonObject data{{QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
+            data.insert(QStringLiteral("cardReason"), AgentApprovalPolicy::playerReason(message));
+            const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+                QStringLiteral("fs.write"), false, Agent::ErrorKind::ToolError, message, data);
+            check(text.summary == QStringLiteral("无法创建临时文件。") && !text.summary.contains(system) &&
+                      !text.summary.contains(QStringLiteral("denied")) && !text.detail.contains(system),
+                  "★ 系统原文：卡片摘要里不出现系统错误原文，只留「无法创建临时文件。」", text.summary);
+            check(AgentApprovalPolicy::playerReason(QStringLiteral("写入失败，没有冒号的句子")).isEmpty(),
+                  "系统原文：没有冒号的句子不登记");
+        }
         // 没带 cardReason 的失败仍用工具的摘要（兼容旧会话）。
         const AgentToolDetailText::CardText legacy = AgentToolDetailText::cardText(
             QStringLiteral("fs.write"), false, Agent::ErrorKind::ToolError, QStringLiteral("无法读取文件。"),
