@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/SettingsIsolation.hpp"
 
 void runDownloadProxyTests() {
     section("ZPG. 代理：三档与手动地址");
