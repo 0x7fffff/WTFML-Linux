@@ -112,7 +112,12 @@ bool runProcess(const QString &program, const QStringList &arguments, QString *s
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
-bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr) {
+/// 进程内**尝试**起过多少次 `java -version`。只增不减，跨调用累计；
+/// 扫描拿差值当诊断（日志里那"起进程 N 次"），验证工程拿差值断言"读得到 release 就不起进程"。
+std::atomic<qint64> g_javaVersionSpawnAttempts{0};
+
+bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr,
+                          int timeoutMs = 5000) {
     if (path.isEmpty()) {
         return false;
     }
@@ -128,7 +133,9 @@ bool verifyJavaExecutable(const QString &path, QString *versionOut = nullptr) {
     }
 
     QString stderrOutput;
-    if (!runProcess(execPath, {"-version"}, nullptr, &stderrOutput, 5000)) {
+    // 计时单位是"尝试"：起不来也算一次（那种情况反映在验证耗时里，不是没花钱）。
+    g_javaVersionSpawnAttempts.fetch_add(1, std::memory_order_relaxed);
+    if (!runProcess(execPath, {"-version"}, nullptr, &stderrOutput, timeoutMs)) {
         return false;
     }
 
@@ -228,82 +235,15 @@ QString findJavaInEnvironment(int requiredMajor = -1) {
 }
 
 /**
- * @brief 在 Program Files 下递归查找常见发行版的 Java。
- * @param requiredMajor 需要的 Java 主版本，-1 表示不限。
- * @return 若找到匹配的 java.exe 则返回其路径，否则返回空.
+ * @brief 生产环境那三个根目录：`$ProgramFiles`、`$ProgramFiles(x86)`、`$ProgramW6432`。
  *
- * NOTE: 这里会遍历整个 Program Files，比较慢，因此只在更便宜的候选源
- * （已配置路径、本地运行时、环境变量、PATH）都没命中时才会走到。
- *
- * NOTE: 这一路**只留一道时间预算**（kMaxMs）。它跑在界面线程上，递归扫的是一棵我们控制
- * 不了深浅的树；只要有一处成环的重解析点、几万个条目，或者一个爬不动的目录，这个循环就
- * 会一直转下去 —— 2026-11-18 ci-core 那次就卡在这儿十几分钟（`=== E. Java 运行时选择`
- * 之后一个字都没有，直到阶段的 900 s 上限把进程杀掉）。
- *
- * NOTE: 迭代器**不带 nameFilter**（不写 `java.exe`）。带过滤时 `next()` 要扫到下一个
- * java.exe 才返回，中间几万个目录全在那一次调用里过去，预算检查根本轮不到 —— 而"目录树
- * 太大 / 爬不动"恰恰是最主要的卡法。现在每取一条目录项之前都查一次预算，名字在这里自己
- * 比（`QDirIterator` 在 `QDir::Files` 下仍会递归所有子目录，只是不把目录本身交出来）。
- *
- * NOTE: 20 s 只是"永远卡住"的上限。正常机器扫完远碰不到它（本机三个根扫完 < 1 s），所以
- * 磁盘慢、机器上装了好几个 Java 都不会因此被提前放弃；真扫满 20 s 才当"没找到"，调用方
- * 照常走"本机没有这个 Java"那条路（报错，或者去下载）。
- *
- * 限制：预算是在两条目录项之间检查的，单个 `QDirIterator::next()` 内部被卡住（网络盘、
- * 挂起的重解析点）时这里看不到 —— 那种情况得把搜索挪到工作线程，靠这个循环拦不住。
+ * NOTE: 三个根里 `ProgramW6432` 在 64 位进程里**恒等于** `ProgramFiles`，所以真正需要走的
+ * 通常只有两棵树。去重不在这里做（这里只回答"代码认哪三个变量"，那是产品语义），
+ * 而在 findJavaInRoots() 里按 canonical path 去重。
  */
-QString findJavaInCommonLocations(int requiredMajor = -1) {
-    constexpr qint64 kMaxMs = 20000;  ///< 整个兜底扫描的耗时上限（三个根目录共用）
-
-    const QStringList rootDirs = {qEnvironmentVariable("ProgramFiles"),
-                                  qEnvironmentVariable("ProgramFiles(x86)"),
-                                  qEnvironmentVariable("ProgramW6432")};
-
-    // 三个根目录共用一份预算：Program Files 和 Program Files (x86) 经常指到同一棵树。
-    QElapsedTimer clock;
-    clock.start();
-    const auto giveUp = [&] {
-        qWarning() << "扫描 Program Files 找 Java 用了" << clock.elapsed()
-                   << "ms 还没扫完，放弃这条兜底路径";
-        return QString();
-    };
-
-    for (const QString &rootDirPath : rootDirs) {
-        if (rootDirPath.isEmpty()) {
-            continue;
-        }
-        QDir rootDir(rootDirPath);
-        if (!rootDir.exists()) {
-            continue;
-        }
-
-        QDirIterator it(rootDir.absolutePath(), QDir::Files | QDir::NoDotAndDotDot,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            // 先查预算再取值：不带 nameFilter 这一条才有意义（见函数头那条 NOTE）。
-            if (clock.elapsed() > kMaxMs) {
-                return giveUp();
-            }
-            const QString candidate = it.next();
-            if (it.fileName().compare(QStringLiteral("java.exe"), Qt::CaseInsensitive) != 0) {
-                continue;
-            }
-            if (candidate.contains("Java", Qt::CaseInsensitive) ||
-                candidate.contains("jdk", Qt::CaseInsensitive) ||
-                candidate.contains("jre", Qt::CaseInsensitive) ||
-                candidate.contains("temurin", Qt::CaseInsensitive) ||
-                candidate.contains("adoptium", Qt::CaseInsensitive) ||
-                candidate.contains("corretto", Qt::CaseInsensitive) ||
-                candidate.contains("microsoft", Qt::CaseInsensitive) ||
-                candidate.contains("zulu", Qt::CaseInsensitive)) {
-                if (javaMatchesMajor(candidate, requiredMajor)) {
-                    return candidate;
-                }
-            }
-        }
-    }
-
-    return QString();
+QStringList commonJavaRoots() {
+    return {qEnvironmentVariable("ProgramFiles"), qEnvironmentVariable("ProgramFiles(x86)"),
+            qEnvironmentVariable("ProgramW6432")};
 }
 
 /**
@@ -837,12 +777,16 @@ bool downloadJavaRuntime(const QString &destinationDir, const QString &component
 }
 }  // namespace
 
-int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput) {
+int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *versionOutput,
+                                              int verifyTimeoutMs) {
     if (!QFileInfo::exists(javaExe)) {
         return -1;
     }
     // 没有 release 的运行时只能起一次 java.exe 去问（冷启动几百毫秒）。按
     // “路径 + java.exe 的修改时间”缓存一次，避免每次打开设置/做升级评估都重付。
+    // NOTE: 缓存键里**没有** verifyTimeoutMs：一次超时也算失败，一样写进缓存，换个超时再问
+    // 也是这个结果（要那个结果就得等 java.exe 的修改时间变）。Program Files 扫描传 1.5 s
+    // —— 一趟要认好几个候选；别处用默认 5 s。
     struct CachedProbe {
         qint64 stamp = 0;
         int major = -1;
@@ -875,7 +819,7 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     if (major <= 0) {
         // 没有 release 文件（或者里面没有能认的 JAVA_VERSION）：只能真的问它一次。
         QString probed;
-        if (!verifyJavaExecutable(javaExe, &probed)) {
+        if (!verifyJavaExecutable(javaExe, &probed, verifyTimeoutMs)) {
             const QMutexLocker locker(&cacheMutex);
             cache.insert(cacheKey, CachedProbe{stamp, -1, QString()});
             return -1;
@@ -889,6 +833,150 @@ int GlobalJavaSettings::probeJavaMajorVersion(const QString &javaExe, QString *v
     }
     if (versionOutput != nullptr) *versionOutput = version;
     return major;
+}
+
+qint64 GlobalJavaSettings::javaVersionProbeSpawnCount() {
+    return g_javaVersionSpawnAttempts.load(std::memory_order_relaxed);
+}
+
+/**
+ * @brief 在给定的一组根目录下找 Java：只枚举目录、每个目录探一次 `java.exe`、根目录去重。
+ *
+ * 为什么只枚举目录：文件条目是目录条目的十几倍（本机 `C:\Program Files` 64438 条里只有
+ * 1517 条目录），真正要的东西只可能在一个叫 java.exe 的条目上。旧实现按文件枚举，那 20 s
+ * 的预算大半花在跟 Java 毫无关系的几万个文件上。换成目录枚举后条目数降到 5.8%（6007 条），
+ * 而候选集**完全不变**：每个 java.exe 都住在某个被枚举到的目录里。
+ *
+ * 为什么不再按关键词筛路径：旧实现那 8 个关键词（java/jdk/jre/temurin/adoptium/corretto/
+ * microsoft/zulu）判的是**完整路径**，而文件名本身就是 java.exe —— 任何候选的路径里必然含
+ * "java"，那 8 个条件恒为真，是一段从不生效的死代码。这里按实情处理：目录里有 java.exe
+ * 就是候选。
+ *
+ * NOTE: 认得出版本就不再起进程。候选的版本走 probeJavaMajorVersion()：先读运行时根下的
+ * release 文件（`JAVA_VERSION="21.0.5"`），读到就返回；读不到才真的跑一次 `java -version`
+ * （超时 kVerifyTimeoutMs）。它自带"路径 + 修改时间"缓存（失败也缓存），所以同一次安装里
+ * 反复扫、反复认同一个运行时都不再付钱 —— 原来每扫一次就要为每个候选冷启一次 JVM。
+ * 代价是：release 写着某个版本、而那份 java.exe 其实已经坏了时，这里会当它可用；起不来会在
+ * 启动那一步报出来，比在这条兜底路径上多冻 20 s 好。
+ *
+ * NOTE: 20 s 预算保留（所有根共用）。它跑在界面线程上，递归扫的是一棵我们控制不了深浅的树；
+ * 只要有一处成环的重解析点、几万个条目，或者一个爬不动的目录，这个循环就会一直转下去 ——
+ * 2026-11-18 ci-core 那次就卡在这儿十几分钟（`=== E. Java 运行时选择` 之后一个字都没有，
+ * 直到阶段的 900 s 上限把进程杀掉）。放弃时把"目录数 / 遍历 ms / 验证 ms / 起进程次数"
+ * 一起打进日志：下次再超时，一眼能看出是哪一半慢。
+ *
+ * 限制：预算是在两个目录之间检查的，单个 `QDirIterator::next()` 内部被卡住（网络盘、挂起的
+ * 重解析点）时这里看不到 —— 那种情况得把搜索挪到工作线程，靠这个循环拦不住。这一条不因为
+ * 改成目录枚举而改变。
+ */
+QString GlobalJavaSettings::findJavaInRoots(const QStringList &rootDirs, int requiredMajor,
+                                            ScanStats *stats) {
+    constexpr qint64 kMaxMs = 20000;        ///< 整个兜底扫描的耗时上限（所有根共用）
+    constexpr int kVerifyTimeoutMs = 1500;  ///< 单个候选的 `java -version` 超时
+
+    ScanStats localCounters;
+    ScanStats &counters = stats != nullptr ? *stats : localCounters;
+    counters = ScanStats{};
+    const qint64 spawnsAtStart = javaVersionProbeSpawnCount();
+
+    QElapsedTimer clock;
+    clock.start();
+    const auto snapshot = [&](qint64 totalMs) {
+        counters.walkMs = qMax<qint64>(0, totalMs - counters.verifyMs);
+        counters.processSpawns = static_cast<int>(javaVersionProbeSpawnCount() - spawnsAtStart);
+    };
+    const auto statsText = [&counters] {
+        return QStringLiteral("目录 %1 个 / 遍历 %2 ms / 验证 %3 ms / 起进程 %4 次")  // i18n-ignore
+            .arg(counters.directories)
+            .arg(counters.walkMs)
+            .arg(counters.verifyMs)
+            .arg(counters.processSpawns);
+    };
+
+    // 三个根按真实路径去重：ProgramW6432 在 64 位进程里恒等于 ProgramFiles，
+    // 不去重就是同一棵树走两遍、两遍都从这份预算里扣。
+    QStringList roots;
+    QSet<QString> seenRoots;
+    for (const QString &raw : rootDirs) {
+        if (raw.isEmpty()) {
+            continue;
+        }
+        const QFileInfo info(raw);
+        if (!info.exists() || !info.isDir()) {
+            continue;
+        }
+        QString key = info.canonicalFilePath();
+        if (key.isEmpty()) {
+            key = info.absoluteFilePath();
+        }
+#ifdef Q_OS_WIN
+        key = key.toCaseFolded();
+#endif
+        if (seenRoots.contains(key)) {
+            continue;
+        }
+        seenRoots.insert(key);
+        roots.append(info.absoluteFilePath());
+    }
+
+    // 认得出版本、并且（不限版本 或 主版本对得上）就采用。
+    const auto accepts = [&](const QString &candidate) {
+        const qint64 verifyStarted = clock.elapsed();
+        const int major = probeJavaMajorVersion(candidate, nullptr, kVerifyTimeoutMs);
+        counters.verifyMs += clock.elapsed() - verifyStarted;
+        if (major <= 0) {
+            return false;
+        }
+        return requiredMajor < 0 || major == requiredMajor;
+    };
+
+    QString found;
+    for (const QString &root : roots) {
+        // 根目录自己也看一眼（旧实现按文件枚举时，根下的散文件同样会被交出来）。
+        const QString atRoot = QDir(root).absoluteFilePath(QStringLiteral("java.exe"));
+        ++counters.directories;
+        if (QFileInfo::exists(atRoot) && accepts(atRoot)) {
+            found = atRoot;
+            break;
+        }
+
+        // 只枚举目录：每个目录探一次 `dir\java.exe`。Java 要么直接放在运行时根下
+        // （Oracle javapath 那种），要么在 `<运行时根>\bin` 下 —— 后者是在枚举到 `bin`
+        // 这个目录时命中的，所以"每个目录探一次"覆盖原来的整棵文件枚举，一个候选都不漏。
+        QDirIterator it(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            // 先查预算再取值（同旧实现）：`next()` 内部被挂住时这里看不见，见上面那条限制。
+            if (clock.elapsed() > kMaxMs) {
+                snapshot(clock.elapsed());
+                qWarning() << "扫描 Program Files 找 Java 用了"  // i18n-ignore
+                           << clock.elapsed()
+                           << "ms 还没扫完，放弃这条兜底路径（"  // i18n-ignore
+                           << statsText() << "）";
+                return QString();
+            }
+            const QString dir = it.next();
+            ++counters.directories;
+            const QString candidate = QDir(dir).absoluteFilePath(QStringLiteral("java.exe"));
+            if (!QFileInfo::exists(candidate)) {
+                continue;
+            }
+            if (accepts(candidate)) {
+                found = candidate;
+                break;
+            }
+        }
+        if (!found.isEmpty()) {
+            break;
+        }
+    }
+
+    snapshot(clock.elapsed());
+    if (found.isEmpty()) {
+        qDebug() << "扫描 Program Files 找 Java 结束：没找到（" << statsText() << "）";  // i18n-ignore
+    } else {
+        qDebug() << "扫描 Program Files 找 Java 命中：" << found << "（" << statsText() << "）";  // i18n-ignore
+    }
+    return found;
 }
 
 GlobalJavaSettings::GlobalJavaSettings(QObject *parent)
@@ -1563,7 +1651,7 @@ bool GlobalJavaSettings::ensureJavaForVersion(
         return true;
     }
 
-    candidate = findJavaInCommonLocations(majorVersion);
+    candidate = findJavaInRoots(commonJavaRoots(), majorVersion);
     if (!candidate.isEmpty()) {
         qDebug() << "Found matching Java in common locations:" << candidate;
         io.javaPath = candidate;

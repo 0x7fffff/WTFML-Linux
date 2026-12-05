@@ -210,6 +210,8 @@ public:
      * @brief 认出一个 java.exe 的主版本：先读 release 文件，读不到才真的跑一次 java -version。
      * @param javaExe java.exe 的完整路径。
      * @param versionOutput 退回探测时用来接 java -version 的原始输出（可以传 nullptr）。
+     * @param verifyTimeoutMs 退回 `java -version` 那一趟的超时。默认 5 s；Program Files 扫描
+     *        传 1.5 s —— 一趟要认好几个候选，起不来的 JVM 不值得让界面等它 5 s。
      * @return 主版本号；exe 不存在、或者两种办法都认不出来时返回 -1。
      *
      * NOTE: 不是每个运行时都有 release。原版启动器那份 jre-legacy（Java 8 的老布局）就只有
@@ -227,7 +229,48 @@ public:
      * javaMatchesMajor()：后者只回答"是不是这个版本"，而对话框里要写清"他钉的
      * 是哪个版本"，而且它总是冷启一个 JVM。
      */
-    static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr);
+    static int probeJavaMajorVersion(const QString &javaExe, QString *versionOutput = nullptr,
+                                     int verifyTimeoutMs = 5000);
+
+    /**
+     * @brief 一次 Program Files 兜底扫描的计数：进日志，也是"慢在遍历还是慢在验版本"的唯一凭据。
+     *
+     * NOTE: 这四个数就是那次 20 s 超时之后要回答的问题。没有它们，日志上只有"用了 22679 ms
+     * 还没扫完"一句话，看不出是目录太多、还是每个候选冷启 JVM 太慢 —— 而这两种情况要改的
+     * 地方完全不同。
+     */
+    struct ScanStats {
+        int directories = 0;    ///< 探过的目录数（含每个根自己）
+        qint64 walkMs = 0;      ///< 枚举目录花的时间（总耗时减去验证）
+        qint64 verifyMs = 0;    ///< 认版本花的时间（读 release + 起进程）
+        int processSpawns = 0;  ///< 真的（尝试）起了几次 `java -version`
+    };
+
+    /**
+     * @brief 在这几个根目录下递归找 Java：只枚举目录，每个目录探一次 `dir\java.exe`。
+     *
+     * @param rootDirs 根目录列表，按真实路径去重（生产上就是 ProgramFiles /
+     *                 ProgramFiles(x86) / ProgramW6432，见 .cpp 里的 commonJavaRoots()）。
+     * @param requiredMajor 需要的 Java 主版本；< 0 表示不限版本（第一个认得出版本的就采用）。
+     * @param stats 计数器，可空。
+     * @return 命中那份 java.exe 的绝对路径；没找到、或者 20 s 预算用完时返回空字符串。
+     *
+     * NOTE: 生产路径只从环境变量取根（ensureJavaForVersion 的最后一个兜底）。参数化的入口是
+     * 给验证工程用的：它要在临时目录里摆一棵假的 Program Files 树，否则这一段只能靠真机
+     * 上的程序目录去验 —— 那既不可重复，也验不到"根目录重复"这种情形。
+     *
+     * NOTE: 候选的版本走 probeJavaMajorVersion()（先读 release，读不到才起进程，带
+     * "路径 + 修改时间"缓存），所以这里不再调 javaMatchesMajor()：后者每次都会冷启一个 JVM。
+     */
+    static QString findJavaInRoots(const QStringList &rootDirs, int requiredMajor = -1,
+                                   ScanStats *stats = nullptr);
+
+    /**
+     * @brief 进程内尝试起过多少次 `java -version`（只增不减）。
+     *
+     * 给日志和验证工程用：扫描前后的差值就是"这一趟起了几个 JVM"。
+     */
+    static qint64 javaVersionProbeSpawnCount();
 
     /**
      * @brief 安装加载器要用的 Java。判据只要"够新"，不像启动那样要**精确**主版本。
