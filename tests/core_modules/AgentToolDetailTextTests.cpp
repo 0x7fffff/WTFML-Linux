@@ -145,4 +145,46 @@ void runAgentToolDetailTextTests() {
                                                    QStringLiteral("atm10")}}) ==
               QStringLiteral("atm10 · 已开始启动"),
           "详情：启动结果一行写完");
+    // #563 N8：用户点「取消」的卡写「已取消」，不当失败，卡上不出现分类字段名。
+    {
+        const QJsonObject annotated{{QStringLiteral("denied"), true},
+                                    {QStringLiteral("errorCode"), QStringLiteral("permission_denied")},
+                                    {QStringLiteral("retryable"), false},
+                                    {QStringLiteral("maxRetries"), 0},
+                                    {QStringLiteral("needsEvidence"), false},
+                                    {QStringLiteral("needsApproval"), true},
+                                    {QStringLiteral("terminal"), false}};
+        const AgentToolDetailText::CardText cancelled = AgentToolDetailText::cardText(
+            QStringLiteral("play.install"), false, Agent::ErrorKind::ApprovalDenied,
+            QStringLiteral("用户拒绝了本次安装。"), annotated);
+        check(cancelled.outcome == AgentToolDetailText::Outcome::Cancelled,
+              "★ 取消：用户点「取消」判成已取消，不是失败（N8）");
+        check(cancelled.summary == QStringLiteral("已取消，未做任何改动。"),
+              "★ 取消：摘要固定一句，不用工具自己的「用户拒绝了…」", cancelled.summary);
+        const QString shown = cancelled.summary + cancelled.detail;
+        check(cancelled.detail.isEmpty() && !shown.contains(QStringLiteral("denied")) &&
+                  !shown.contains(QStringLiteral("errorCode")) && !shown.contains(QStringLiteral("permission_denied")),
+              "★ 取消：摘要和详情里没有 denied / errorCode / permission_denied", shown);
+        // 规则拒绝（不是用户点的）：仍是失败，摘要是工具给的那句，详情不罗列分类字段。
+        QJsonObject ruled = annotated;
+        ruled.remove(QStringLiteral("denied"));
+        const AgentToolDetailText::CardText blocked = AgentToolDetailText::cardText(
+            QStringLiteral("settings.set"), false, Agent::ErrorKind::ToolError,
+            QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"), ruled);
+        check(blocked.outcome == AgentToolDetailText::Outcome::Failed &&
+                  blocked.summary == QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"),
+              "★ 规则拒绝：仍是失败，摘要是可读的一句话", blocked.summary);
+        for (const char *field : {"errorCode", "permission_denied", "needsApproval", "maxRetries", "retryable",
+                                  "needsEvidence", "terminal", "denied"}) {
+            check(!blocked.detail.contains(QString::fromLatin1(field)),
+                  QString::fromLatin1("★ 规则拒绝：详情里没有字段名 ") + QString::fromLatin1(field), blocked.detail);
+        }
+        // 成功的结果不受影响。
+        const AgentToolDetailText::CardText ok = AgentToolDetailText::cardText(
+            QStringLiteral("play.install"), true, Agent::ErrorKind::None, QStringLiteral("已排队"),
+            QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")}});
+        check(ok.outcome == AgentToolDetailText::Outcome::Done && ok.summary == QStringLiteral("已排队") &&
+                  ok.detail == QStringLiteral("ATM10 · 任务已排队"),
+              "取消：成功的结果照旧");
+    }
 }

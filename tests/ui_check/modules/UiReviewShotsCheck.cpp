@@ -42,6 +42,7 @@
 #include "AgentSettingsPage.hpp"
 #include "AgentViewTypes.hpp"
 #include "agent/AgentSession.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "download/VersionCategory.hpp"
 #include "manage/InstanceGroupStore.hpp"
 #include "manage/VersionManager.hpp"
@@ -68,7 +69,9 @@
 #include <QFontInfo>
 #include <QFrame>
 #include <QKeyEvent>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QToolButton>
 #include <QLineEdit>
 #include <QLabel>
 #include <QListWidget>
@@ -130,6 +133,9 @@ struct ShotOptions {
     /// `--r70kbd`：#70 第二批（列表键盘可用性），实例页用键盘选中一行：行尾按钮露出、当前行有焦点标记。
     /// 开发用截图工具，不进启动器；文件名 r70kbd-<主题>-<宽>x<高>-<页面>.png。
     bool r70kbd = false;
+    /// `--n8`：#563 N8，智能体页三张工具卡（完成 / 规则拒绝的失败 / 用户点「取消」的已取消），
+    /// 卡上的字走真实的 `AgentToolDetailText::cardText`；文件名 n8-<主题>-<宽>x<高>.png。开发用截图工具，不进启动器。
+    bool n8 = false;
     /// `--site`：步骤 174（官网「功能详解」页候选截图），1120×760、默认暮色雪山，
     /// 一次跑完整张清单；文件名就按官网那一列（look-home-<主题> / install-* / inst-* / …）。
     bool site = false;
@@ -980,6 +986,72 @@ int shootR70Keyboard(QApplication &app, QMainWindow &window, MainWindowUI &ui, c
     return saved > 0 ? 0 : 1;
 }
 
+/// `--n8`：用户点「取消」的工具卡写「已取消」、不画成失败，规则拒绝的卡摘要是一句话、详情里没有字段名。
+int shootN8(QApplication &app, QMainWindow &window, MainWindowUI &ui, const ShotOptions &options) {
+    int saved = 0;
+    AgentPage *agent = ui.getAgentPage();
+    if (agent == nullptr) return 1;
+    ui.getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    agent->setConfigured(true, QStringLiteral("已连接 · OpenAI 兼容"));
+    agent->setTitle(QStringLiteral("帮我看看 ATM10 有哪些版本"));
+    agent->showEmptyState(false);
+    AgentView::Message ask;
+    ask.id = QStringLiteral("n8-m1");
+    ask.user = true;
+    ask.content = QStringLiteral("装最新版 8.6");
+    AgentView::Message answer;
+    answer.id = QStringLiteral("n8-m2");
+    answer.content = QStringLiteral("安装被取消了，你想改哪一项，比如实例名或换成别的版本？");
+    agent->setMessages({ask, answer});
+    // 失败结果带的分类字段（AgentToolError::annotate 写的）。
+    const QJsonObject annotated{{QStringLiteral("errorCode"), QStringLiteral("permission_denied")},
+                                {QStringLiteral("retryable"), false},
+                                {QStringLiteral("maxRetries"), 0},
+                                {QStringLiteral("needsEvidence"), false},
+                                {QStringLiteral("needsApproval"), true},
+                                {QStringLiteral("terminal"), false}};
+    const auto makeCard = [](const QString &id, const QString &title, const QString &tool, bool ok,
+                             Agent::ErrorKind kind, const QString &summary, const QJsonObject &data) {
+        const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(tool, ok, kind, summary, data);
+        AgentView::ToolCard card;
+        card.id = id;
+        card.title = title;
+        card.summary = text.summary;
+        card.detail = text.detail;
+        card.rawDetail = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented));
+        card.status = text.outcome == AgentToolDetailText::Outcome::Done
+                          ? AgentView::ToolCardStatus::Done
+                          : text.outcome == AgentToolDetailText::Outcome::Cancelled
+                                ? AgentView::ToolCardStatus::Cancelled
+                                : AgentView::ToolCardStatus::Error;
+        return card;
+    };
+    QJsonObject cancelledData = annotated;
+    cancelledData.insert(QStringLiteral("denied"), true);
+    agent->setToolCards(
+        {makeCard(QStringLiteral("n8-t1"), QStringLiteral("查看整合包版本"), QStringLiteral("play.modpackVersions"), true,
+                  Agent::ErrorKind::None, QStringLiteral("49 个版本，列出前 20 个。"),
+                  QJsonObject{{QStringLiteral("total"), 49}}),
+         makeCard(QStringLiteral("n8-t2"), QStringLiteral("修改设置"), QStringLiteral("settings.set"), false,
+                  Agent::ErrorKind::ToolError, QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"),
+                  annotated),
+         makeCard(QStringLiteral("n8-t3"), QStringLiteral("安装并启动"), QStringLiteral("play.install"), false,
+                  Agent::ErrorKind::ApprovalDenied, QStringLiteral("用户拒绝了本次安装。"), cancelledData)});
+    for (int i = 0; i < 4; ++i) app.processEvents();
+    saveShot(app, window, options.out,
+             QStringLiteral("n8-%1-%2x%3").arg(options.theme).arg(window.width()).arg(window.height()), &saved);
+    // 点开「已取消」那张的详情：只有「原始数据」折叠层，里面保留原字段。
+    const QList<QToolButton *> toggles = agent->findChildren<QToolButton *>(QStringLiteral("agentToolToggle"));
+    if (!toggles.isEmpty()) {
+        toggles.last()->setChecked(true);
+        for (int i = 0; i < 4; ++i) app.processEvents();
+        saveShot(app, window, options.out,
+                 QStringLiteral("n8-%1-%2x%3-expanded").arg(options.theme).arg(window.width()).arg(window.height()), &saved);
+    }
+    std::printf("\nn8 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    return saved > 0 ? 0 : 1;
+}
+
 /// `--r179c`：步骤 179 UI 问题 C（#5 #6 #7 #24 #16），自己换尺寸，不看 `--size`；
 /// 文件名 r179c-<主题>-<宽>x<高>-<页面>.png。实例设置每一页顺带打印露着的滚动区里横向 / 纵向可滚多少（#6 判据）。
 int shootR179c(QApplication &app, QMainWindow &window, MainWindowUI &ui, const ShotOptions &options) {
@@ -1310,6 +1382,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     if (options.i85) return shootI85(app, window, ui, options);
     if (options.r179c) return shootR179c(app, window, ui, options);
     if (options.r70kbd) return shootR70Keyboard(app, window, ui, options);
+    if (options.n8) return shootN8(app, window, ui, options);
 
     // ---- 主页：零实例 / 有实例 ----
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
@@ -3410,6 +3483,9 @@ int UiReviewShotsCheck(QApplication &app) {
             options.extended = true;
         } else if (arg == QLatin1String("--r70kbd")) {
             options.r70kbd = true;
+            options.extended = true;
+        } else if (arg == QLatin1String("--n8")) {
+            options.n8 = true;
             options.extended = true;
         } else if (arg == QLatin1String("--site")) {
             options.site = true;

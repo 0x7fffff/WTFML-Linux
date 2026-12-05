@@ -305,13 +305,14 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                 AgentView::ToolCard card;
                 card.id = call.id;
                 card.title = toolCardTitle(call.name);
-                card.summary = result.summary;
-                card.detail = AgentToolDetailText::format(call.name, result.data);
+                const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+                    call.name, result.status == AgentToolResult::Status::Ok, result.error.kind,
+                    result.summary, result.data);
+                card.summary = text.summary;
+                card.detail = text.detail;
                 card.rawDetail = QString::fromUtf8(
                     QJsonDocument(result.data).toJson(QJsonDocument::Indented));
-                card.status = result.status == AgentToolResult::Status::Ok
-                                  ? AgentView::ToolCardStatus::Done
-                                  : AgentView::ToolCardStatus::Error;
+                card.status = toolCardStatus(text.outcome);
                 upsertPageToolCard(card);
             });
     connect(m_loop, &AgentLoop::toolCallFinished, this,

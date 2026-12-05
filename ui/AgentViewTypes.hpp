@@ -99,7 +99,8 @@ struct ProviderDraft {
     bool sendToolChoice = true;
 };
 
-enum class ToolCardStatus { Pending, Running, Done, Error };
+/// Cancelled：用户在确认卡上点了「取消」，没执行、不算失败。
+enum class ToolCardStatus { Pending, Running, Done, Error, Cancelled };
 
 struct ToolCard {
     QString id;
