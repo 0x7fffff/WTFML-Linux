@@ -87,8 +87,26 @@ void runAgentSessionLogTests() {
               usage.value(QStringLiteral("cacheMissTokens")).toInt() == -1 &&
               usage.value(QStringLiteral("durationMs")).toInt() == 20 &&
               usage.value(QStringLiteral("purpose")).toString() == QStringLiteral("compaction") &&
+              // 流式取证的两个字段始终写：没正文 -1、非流式 0 也写出来（留 999 当哨兵证明键在）。
+              usage.value(QStringLiteral("firstTextMs")).toInt(999) == -1 &&
+              usage.value(QStringLiteral("textDeltas")).toInt(999) == 0 &&
               !usageLine.contains(QStringLiteral("sk-abcdefghijklmnopqrstuvwxyz012345")),
           "会话用量：一行 JSON 区分零值和未知，保留哈希并遮挡凭据");
+    // 流式取证：首段正文时间与分段数照原值写进同一行，schema 仍是 1。
+    {
+        auto streamed = request;
+        streamed.firstTextMs = 640;
+        streamed.textDeltas = 3;
+        AgentSessionLog::appendRequestUsage(sessionId, streamed);
+        const QString streamedLine =
+            readAll(path).split(QLatin1Char('\n'), Qt::SkipEmptyParts).constLast();
+        const QJsonObject streamedUsage =
+            QJsonDocument::fromJson(streamedLine.section(marker, 1).toUtf8()).object();
+        check(streamedUsage.value(QStringLiteral("schema")).toInt() == 1 &&
+                  streamedUsage.value(QStringLiteral("firstTextMs")).toInt(-1) == 640 &&
+                  streamedUsage.value(QStringLiteral("textDeltas")).toInt(-1) == 3,
+              "会话用量：首段正文时间与分段数写进 request-usage", streamedLine);
+    }
     // 服务端回报的实际模型：可选字段，拿到了就写 responseModel，schema 仍是 1。
     {
         auto withServed = request;

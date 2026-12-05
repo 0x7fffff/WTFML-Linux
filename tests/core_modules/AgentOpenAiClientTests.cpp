@@ -407,6 +407,41 @@ void runAgentOpenAiClientTests() {
           "客户端：响应没带 model 时 responseModel 为空（不猜）",
           records.value(0).second.responseModel);
 
+    // 流式取证：首段正文的到达时间与正文分段数。复测 HUD「不是逐字」时靠这两个值判断
+    // 是链路没流式，还是网关把整段攒着一次发（分段数为 1）。
+    request.stream = true;
+    prepareResponse("200 OK", "text/event-stream",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"逐\"}}]}\n\n"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"字\"}}]}\n\n"
+        "data: {\"choices\":[{\"delta\":{\"content\":\"到\"},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: [DONE]\n\n");
+    runChat(QStringLiteral("req-text-deltas"));
+    {
+        const auto streamed =
+            records.isEmpty() ? Agent::RequestUsage{} : records.value(0).second;
+        check(records.size() == 1 && streamed.textDeltas == 3 && streamed.firstTextMs >= 0 &&
+                  streamed.firstTextMs <= streamed.durationMs,
+              "客户端：三段正文记 3 个分段，首段时间不晚于总耗时",
+              QStringLiteral("records=%1 deltas=%2 first=%3 total=%4")
+                  .arg(records.size()).arg(streamed.textDeltas).arg(streamed.firstTextMs)
+                  .arg(streamed.durationMs));
+    }
+    // 只有 tool_calls、没有正文的流：分段数 0，首段正文时间 -1。
+    prepareResponse("200 OK", "text/event-stream",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\","
+        "\"function\":{\"name\":\"play.instances\",\"arguments\":\"{}\"}}]},"
+        "\"finish_reason\":\"tool_calls\"}]}\n\n"
+        "data: [DONE]\n\n");
+    runChat(QStringLiteral("req-tool-only-deltas"));
+    {
+        const auto noText =
+            records.isEmpty() ? Agent::RequestUsage{} : records.value(0).second;
+        check(records.size() == 1 && noText.textDeltas == 0 && noText.firstTextMs == -1,
+              "客户端：只有工具调用的流记 0 个分段、首段正文时间 -1",
+              QStringLiteral("records=%1 deltas=%2 first=%3")
+                  .arg(records.size()).arg(noText.textDeltas).arg(noText.firstTextMs));
+    }
+
     request.stream = true;
     prepareResponse("400 Bad Request", "text/event-stream", readySse);
     int deltas = 0;

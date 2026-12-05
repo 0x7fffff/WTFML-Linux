@@ -193,6 +193,11 @@ struct RequestUsage {
     /// 可选；响应没带这个字段时为空，读取方按"未返回"处理。落盘字段名固定为 `responseModel`。
     /// 放在末尾：这个结构有聚合初始化调用点，加在中间会让既有初始化悄悄错位。
     QString responseModel;
+    /// 从发出请求到第一段正文的毫秒数；整轮没有正文（例如这一轮只调工具）记 -1。
+    /// 落盘字段名固定为 `firstTextMs`，和 `durationMs` 一起看就知道字是不是逐段到的。
+    qint64 firstTextMs = -1;
+    /// 这一轮收到几段流式正文。非流式响应一次给整段，记 0。落盘字段名固定为 `textDeltas`。
+    int textDeltas = 0;
 };
 
 struct Error {

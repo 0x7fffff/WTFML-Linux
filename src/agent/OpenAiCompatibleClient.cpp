@@ -554,6 +554,10 @@ void OpenAiCompatibleClient::processStreamJson(const QString &requestId, ActiveR
     const QNetworkReply *reply = request->reply;
     const QString text = delta.value(QStringLiteral("content")).toString();
     if (!text.isEmpty()) {
+        // 取证：第一段正文到手的时间，以及一共收到几段。HUD 的「怎么不是逐字」就靠这两个值判断
+        // 是链路没流式，还是网关攒包（`textDeltas == 1`）。
+        if (request->record.firstTextMs < 0) request->record.firstTextMs = request->timer.elapsed();
+        ++request->record.textDeltas;
         request->text += text;
         emit textDelta(requestId, text);
         if (request->reply != reply) return;

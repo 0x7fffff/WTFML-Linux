@@ -114,6 +114,10 @@ void appendRequestUsage(const QString &sessionId, const Agent::RequestUsage &rec
         {QStringLiteral("cacheMissTokens"), record.usage.cacheMissTokens},
         {QStringLiteral("completionTokens"), record.usage.completionTokens},
         {QStringLiteral("durationMs"), record.durationMs},
+        // 流式取证：首段正文的到达时间（没正文为 -1）和收到几段正文。这两个数字自带含义，
+        // 所以始终写出来——不像 `responseModel` 那样靠空串表示未知，空值省略反而不好检索。
+        {QStringLiteral("firstTextMs"), record.firstTextMs},
+        {QStringLiteral("textDeltas"), record.textDeltas},
     };
     // 可选字段：只有拿到了才写，旧读取方按未知处理。schema 仍是 1。
     if (!responseModel.isEmpty()) data.insert(QStringLiteral("responseModel"), responseModel);
