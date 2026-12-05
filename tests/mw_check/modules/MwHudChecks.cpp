@@ -189,15 +189,20 @@ int MwHudChecks(QApplication &app) {
     settle();
     bool expandedBeforeLoop = false;
     bool switchDisabled = false;
-    QTimer::singleShot(50, &window, [&] {
-        expandedBeforeLoop = window.isVisible() && !hud->isVisible();
-        switchDisabled = hudSwitch != nullptr && !hudSwitch->isEnabled();
-        if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-    });
-    QTimer::singleShot(3000, &window, [&] {  // 兜底：别让嵌套循环卡死整个模块
-        if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-    });
-    InlineMessage::information(overlay, QStringLiteral("hud-probe"), QStringLiteral("body"));
+    {
+        // 定时器必须挂在这一块的 guard 上：挂在 window 上的 3000 ms 兜底在提示收掉后还活着，
+        // 3 秒后会撞上后面 B-4 / B-9 刚弹出的提示、把它提前拒掉（hud-window 偶发红的根因）。
+        QObject guard;
+        QTimer::singleShot(50, &guard, [&] {
+            expandedBeforeLoop = window.isVisible() && !hud->isVisible();
+            switchDisabled = hudSwitch != nullptr && !hudSwitch->isEnabled();
+            if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+        });
+        QTimer::singleShot(3000, &guard, [&] {  // 兜底：别让嵌套循环卡死整个模块
+            if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+        });
+        InlineMessage::information(overlay, QStringLiteral("hud-probe"), QStringLiteral("body"));
+    }
     settle();
     check(expandedBeforeLoop, "HUD-5 HUD 显示时主覆盖层弹提示：等回答期间完整界面已显示");
     check(switchDisabled, "HUD-5 提示开着时「切换到 HUD」置灰");
@@ -340,17 +345,20 @@ int MwHudChecks(QApplication &app) {
         // 启动正在半路：closeEvent 会问「正在启动」，答「继续启动」就不关。
         launch->setStartingForTest(true);
         QString heading;
-        QTimer::singleShot(50, &window, [&] {
-            InlineMessageBox *box = promptOn(overlay);
-            if (box == nullptr) return;
-            if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) heading = title->text();
-            if (auto *keep = box->findChild<QPushButton *>(InlineMessageBox::buttonName(1))) keep->click();
-        });
-        QTimer::singleShot(3000, &window, [&] {
-            if (InlineMessageBox *box = promptOn(overlay)) box->reject();
-        });
-        QCloseEvent closeEvent;
-        QCoreApplication::sendEvent(hud, &closeEvent);
+        {
+            QObject guard;  // 同上：定时器随这一块收掉，不留 3000 ms 兜底去拒后面的提示
+            QTimer::singleShot(50, &guard, [&] {
+                InlineMessageBox *box = promptOn(overlay);
+                if (box == nullptr) return;
+                if (auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName())) heading = title->text();
+                if (auto *keep = box->findChild<QPushButton *>(InlineMessageBox::buttonName(1))) keep->click();
+            });
+            QTimer::singleShot(3000, &guard, [&] {
+                if (InlineMessageBox *box = promptOn(overlay)) box->reject();
+            });
+            QCloseEvent closeEvent;
+            QCoreApplication::sendEvent(hud, &closeEvent);
+        }
         settle();
         check(heading.contains(QStringLiteral("正在启动")),
               "HUD-12 向 HUD 发关窗事件：走到主窗口 closeEvent（问「正在启动」）", heading);
@@ -766,7 +774,13 @@ int MwHudChecks(QApplication &app) {
             settle();
             settle();
             check(window.isVisible() && !hud->isVisible() && window.activeSurface() == &window,
-                  "B-4 中途自己展开完整界面：提示收掉后停在完整界面");
+                  "B-4 中途自己展开完整界面：提示收掉后停在完整界面",
+                  QStringLiteral("window.visible=%1 hud.visible=%2 active=%3")
+                      .arg(window.isVisible())
+                      .arg(hud->isVisible())
+                      .arg(window.activeSurface() == &window ? QStringLiteral("window")
+                           : window.activeSurface() == hud   ? QStringLiteral("hud")
+                                                             : QStringLiteral("other")));
         }
 
         // ---- B-9 摆提示之前先收起任务中心（#9） ----
