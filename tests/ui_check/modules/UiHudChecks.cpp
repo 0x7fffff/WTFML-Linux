@@ -1063,6 +1063,42 @@ int UiHudChecks(QApplication &app) {
         }
     }
 
+    // ---- #541 U2：浮层翻到输入条上方时，折行长高一次落定（先长高再挪位会先往下长一帧） ----
+    {
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        const QRect a = available();
+        hud.setAnchor(QPoint(a.center().x(), a.bottom() - 30));  // 输入条贴着屏幕底部：下方放不下，浮层翻到上方
+        hud.show();
+        AgentView::Message note;
+        note.id = QStringLiteral("a");
+        note.content = QStringLiteral("好的");
+        hud.showAgentMessage(note);
+        pump();
+        QWidget *panel = hud.belowPanel();
+        check(panel != nullptr && panel->isVisible() && panel->y() < hud.y(), "U2：输入条在底部时浮层翻到上方");
+        if (panel != nullptr) {
+            int seen = 0, torn = 0;
+            EventTap tap;
+            tap.on = [&](QEvent *e) {
+                if (e->type() != QEvent::Move && e->type() != QEvent::Resize) return;
+                ++seen;
+                if (panel->geometry().bottom() + 7 != hud.geometry().top()) ++torn;  // 过程中浮层没贴着输入条
+            };
+            panel->installEventFilter(&tap);
+            const int before = panel->height();
+            note.content = QString(120, QChar(0x5B57)).append(QStringLiteral("，折成几行。")).repeated(3);
+            hud.showAgentMessage(note);
+            pump();
+            panel->removeEventFilter(&tap);
+            check(panel->height() > before && seen > 0, "U2：正文折行后浮层长高",
+                  QStringLiteral("%1 -> %2，事件 %3").arg(before).arg(panel->height()).arg(seen));
+            // 行为保护：新旧写法最终位置相同，这里靠逐个几何事件看过程中有没有「先长高、后挪位」的中间态。
+            check(torn == 0, "U2：长高过程中浮层底边始终贴着输入条上方那道缝", QString::number(torn));
+        }
+    }
+
     // ---- #541 U3：指示器（一个小动画、不写字；回车即出现，每次至少停一阵，收起优先；工具名在悬停提示里） ----
     {
         using State = HudAgentState;
