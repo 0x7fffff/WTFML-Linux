@@ -1,5 +1,7 @@
 Repair protocol shared by the main assistant and Crash Rescue.
 
+Cite an evidence id (`E1`, `E2`, ...) for every conclusion; if no evidence can be obtained, write "cannot confirm" and state what is still needed.
+
 **Transactions.** `repair.begin` copies an isolated workspace and records a baseline of `mods/`, `config/`, `defaultconfigs/`, and `options`. While a transaction is active, every write must carry that workspace's `workspaceId`. `repair.diff` lists changes; `repair.verify` runs an isolated test launch; `repair.finish` (`commit`) re-checks source hashes and replays the diff atomically, while `repair.finish` (`rollback`) discards the workspace. Before committing, the launcher automatically backs up overwritten or deleted files so the user can restore them in one click — do not call `backup.create` solely for a commit. One instance has at most 1 active transaction — never open a second one for the same attempt.
 
 **Scope.** While a transaction is active, direct writes to the original instance and `backup.restore` are refused. World files are verified only in a copy of the workspace; never open the source save.

@@ -107,8 +107,11 @@ void runAgentSkillsTests() {
         check(!skill.promptHash.isEmpty(), "提示词：每个技能都有哈希", skill.id);
         check(skill.systemPrompt.size() <= AgentPromptLibrary::maxPromptBytes(),
               "提示词：每个技能不超过硬上限", skill.id);
-        check(skill.systemPrompt.contains(QStringLiteral("evidence id")),
-              "提示词：共享规则覆盖每个技能", skill.id);
+        // 证据编号那句在 repair_protocol.md 里，只有带协议的技能收到它；play 不带协议。
+        if (skill.id != QStringLiteral("play")) {
+            check(skill.systemPrompt.contains(QStringLiteral("evidence id")),
+                  "提示词：共享规则覆盖每个技能", skill.id);
+        }
         if (skill.id == QStringLiteral("play")) continue;
         check(!skill.allows(QStringLiteral("play.launch")) &&
                   !skill.allows(QStringLiteral("play.install")),
@@ -284,6 +287,13 @@ void runAgentSkillsTests() {
               "提示词：启动游戏写了工具顺序");
         check(play.systemPrompt.contains(QStringLiteral("play.launch")),
               "提示词：启动游戏要求直接启动已有实例");
+        // N1：证据编号只有诊断类工具才产生，play 的提示词里不该再要求它。
+        check(!play.systemPrompt.contains(QStringLiteral("evidence id")) &&
+                  !play.systemPrompt.contains(QStringLiteral("`E1`")),
+              "提示词：启动游戏不再要求证据编号（N1）");
+        check(AgentSkillRegistry::find(QStringLiteral("crash-rescue"))
+                  .systemPrompt.contains(QStringLiteral("cannot confirm")),
+              "提示词：崩溃急救仍要求「拿不到证据就说无法确认」（N1）");
 
         QStringList outside;
         for (const AgentToolSpec &spec : AgentPlayToolEngine::specs()) {

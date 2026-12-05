@@ -80,7 +80,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
     list.append(make(
         QStringLiteral("general"), QCoreApplication::translate("AgentSkill", "自由对话"),
         QCoreApplication::translate("AgentSkill", "主入口：除启动游戏外的全部内置工具，写操作逐次确认，多步修复可先提交计划一次批准。"),
-        QStringLiteral("general"), true, mainTools(), false, false, {}, {}, 8));
+        QStringLiteral("general"), true, mainTools(), false, false, {}, {}, 9));
 
     // 崩溃急救：工具与 general 完全相同，只换提示词；检测到崩溃时自动进入（§2.3）。
     list.append(make(
@@ -89,7 +89,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QStringLiteral("crash_rescue"), true, mainTools(), false, false,
         {QStringLiteral("diagnostics.crash")},
         QStringLiteral("Plan approved; results for every step; at least one evidence item; verification step completed; report states rollback method and unresolved items."),  // i18n-ignore
-        15));
+        16));
 
     // 启动游戏：只由 HUD 发起，不进模式胶囊（方案 P4）。
     list.append(make(
@@ -97,7 +97,7 @@ QList<AgentSkill> AgentSkillRegistry::builtins() {
         QCoreApplication::translate("AgentSkill", "查找、安装并启动实例：已有实例直接启动，没有则逐步确认后安装。"),
         QStringLiteral("play"), false, playTools(), false, false, {},
         QStringLiteral("Requested instance launched, or an install approved once and queued for auto-launch."),  // i18n-ignore
-        2));
+        3));
 
     return list;
 }
