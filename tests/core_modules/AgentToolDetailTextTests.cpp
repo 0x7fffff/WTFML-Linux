@@ -5,10 +5,12 @@
 
 #include "Support.hpp"
 
+#include "agent/AgentApprovalPolicy.hpp"
 #include "agent/AgentToolDetailText.hpp"
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 
 void runAgentToolDetailTextTests() {
     // 版本清单：字节数换 MB、日期取到天、没有 JSON 的括号和字段名。
@@ -145,4 +147,117 @@ void runAgentToolDetailTextTests() {
                                                    QStringLiteral("atm10")}}) ==
               QStringLiteral("atm10 · 已开始启动"),
           "详情：启动结果一行写完");
+    // #563 N8：用户点「取消」的卡写「已取消」，不当失败，卡上不出现分类字段名。
+    {
+        const QJsonObject annotated{{QStringLiteral("denied"), true},
+                                    {QStringLiteral("errorCode"), QStringLiteral("permission_denied")},
+                                    {QStringLiteral("retryable"), false},
+                                    {QStringLiteral("maxRetries"), 0},
+                                    {QStringLiteral("needsEvidence"), false},
+                                    {QStringLiteral("needsApproval"), true},
+                                    {QStringLiteral("terminal"), false}};
+        const AgentToolDetailText::CardText cancelled = AgentToolDetailText::cardText(
+            QStringLiteral("play.install"), false, Agent::ErrorKind::ApprovalDenied,
+            QStringLiteral("用户拒绝了本次安装。"), annotated);
+        check(cancelled.outcome == AgentToolDetailText::Outcome::Cancelled,
+              "★ 取消：用户点「取消」判成已取消，不是失败（N8）");
+        check(cancelled.summary == QStringLiteral("未做任何改动。"),
+              "★ 取消：摘要固定一句，不用工具自己的「用户拒绝了…」", cancelled.summary);
+        const QString shown = cancelled.summary + cancelled.detail;
+        check(cancelled.detail.isEmpty() && !shown.contains(QStringLiteral("denied")) &&
+                  !shown.contains(QStringLiteral("errorCode")) && !shown.contains(QStringLiteral("permission_denied")),
+              "★ 取消：摘要和详情里没有 denied / errorCode / permission_denied", shown);
+        // 规则拒绝（不是用户点的）：仍是失败，摘要是工具给的那句，详情不罗列分类字段。
+        QJsonObject ruled = annotated;
+        ruled.remove(QStringLiteral("denied"));
+        const AgentToolDetailText::CardText blocked = AgentToolDetailText::cardText(
+            QStringLiteral("settings.set"), false, Agent::ErrorKind::ToolError,
+            QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"), ruled);
+        check(blocked.outcome == AgentToolDetailText::Outcome::Failed &&
+                  blocked.summary == QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"),
+              "★ 规则拒绝：仍是失败，摘要是可读的一句话", blocked.summary);
+        for (const char *field : {"errorCode", "permission_denied", "needsApproval", "maxRetries", "retryable",
+                                  "needsEvidence", "terminal", "denied"}) {
+            check(!blocked.detail.contains(QString::fromLatin1(field)),
+                  QString::fromLatin1("★ 规则拒绝：详情里没有字段名 ") + QString::fromLatin1(field), blocked.detail);
+        }
+        // 成功的结果不受影响。
+        const AgentToolDetailText::CardText ok = AgentToolDetailText::cardText(
+            QStringLiteral("play.install"), true, Agent::ErrorKind::None, QStringLiteral("已排队"),
+            QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")}});
+        check(ok.outcome == AgentToolDetailText::Outcome::Done && ok.summary == QStringLiteral("已排队") &&
+                  ok.detail == QStringLiteral("ATM10 · 任务已排队"),
+              "取消：成功的结果照旧");
+    }
+    // R1：规则拒绝的卡片摘要是写给玩家的话，不带参数名；给模型的原句留在结果里不动。
+    {
+        const auto hasAsciiIdentifier = [](const QString &text) {
+            // camelCase（workspaceId）、带点的工具名（repair.begin）、下划线名（permission_denied）。
+            static const QRegularExpression identifier(
+                QStringLiteral("[A-Za-z]+[A-Z][A-Za-z]*|[A-Za-z]+\.[A-Za-z]+|[A-Za-z]+_[A-Za-z_]+"));
+            return identifier.match(text).hasMatch();
+        };
+        // 事务进行中直接改原实例：模型那句带 workspaceId，卡上不能有。
+        AgentApprovalPolicy::Context context;
+        context.hasActiveTransaction = true;
+        context.checkPreconditions = true;
+        int blocked = 0;
+        int modelSentenceWithIdentifier = 0;
+        for (const char *tool : {"fs.write", "mods.setEnabled", "settings.set", "backup.restore",
+                                 "instance.repairCore", "mods.installFix"}) {
+            Agent::ToolCall call;
+            call.name = QString::fromLatin1(tool);
+            const AgentApprovalPolicy::Verdict verdict = AgentApprovalPolicy::decide(call, context);
+            if (verdict.action != AgentApprovalPolicy::Action::Block) continue;
+            ++blocked;
+            if (hasAsciiIdentifier(verdict.reason)) ++modelSentenceWithIdentifier;
+            QJsonObject data{{QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
+            const QString shownHint = AgentApprovalPolicy::playerReason(verdict.reason);
+            if (!shownHint.isEmpty()) data.insert(QStringLiteral("cardReason"), shownHint);
+            const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+                QString::fromLatin1(tool), false, Agent::ErrorKind::ToolError, verdict.reason, data);
+            check(!verdict.playerReason.isEmpty() && verdict.playerReason == shownHint,
+                  QStringLiteral("★ 规则拒绝：%1 的玩家文案登记在策略里，一处说了算").arg(QString::fromLatin1(tool)),
+                  verdict.playerReason);
+            check(text.outcome == AgentToolDetailText::Outcome::Failed && text.summary == verdict.playerReason &&
+                      !hasAsciiIdentifier(text.summary),
+                  QStringLiteral("★ 规则拒绝：%1 的卡片摘要没有参数名等英文标识").arg(QString::fromLatin1(tool)),
+                  text.summary);
+            check(verdict.reason != verdict.playerReason && !verdict.reason.isEmpty(),
+                  QStringLiteral("规则拒绝：%1 给模型的原句不动").arg(QString::fromLatin1(tool)), verdict.reason);
+        }
+        check(blocked >= 5 && modelSentenceWithIdentifier >= 3,
+              "★ 规则拒绝：事务中直接改原实例的几个工具都被拒，且模型句里确有参数名（断言有对象）",
+              QStringLiteral("blocked=%1 withIdentifier=%2").arg(blocked).arg(modelSentenceWithIdentifier));
+        // 工作流前置：缺 workspaceId。
+        AgentApprovalPolicy::Context wf;
+        wf.workflowActive = true;
+        Agent::ToolCall write;
+        write.name = QStringLiteral("fs.write");
+        const AgentApprovalPolicy::Verdict missing = AgentApprovalPolicy::decide(write, wf);
+        check(missing.action == AgentApprovalPolicy::Action::Block && missing.reason.contains(QStringLiteral("workspaceId")) &&
+                  !hasAsciiIdentifier(missing.playerReason),
+              "★ 规则拒绝：缺工作区的拒绝，模型句带参数名、玩家句没有", missing.playerReason);
+        // R2：带系统错误原文的句子，卡片摘要只留冒号前的中文，完整原句仍给模型。
+        {
+            const QString system = QStringLiteral("Access is denied. (os error 5)");
+            const QString message = QStringLiteral("无法创建临时文件：") + system;
+            check(AgentApprovalPolicy::rememberSystemTextReason(message) == message,
+                  "★ 系统原文：完整原句原样返回给模型");
+            QJsonObject data{{QStringLiteral("errorCode"), QStringLiteral("permission_denied")}};
+            data.insert(QStringLiteral("cardReason"), AgentApprovalPolicy::playerReason(message));
+            const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+                QStringLiteral("fs.write"), false, Agent::ErrorKind::ToolError, message, data);
+            check(text.summary == QStringLiteral("无法创建临时文件。") && !text.summary.contains(system) &&
+                      !text.summary.contains(QStringLiteral("denied")) && !text.detail.contains(system),
+                  "★ 系统原文：卡片摘要里不出现系统错误原文，只留「无法创建临时文件。」", text.summary);
+            check(AgentApprovalPolicy::playerReason(QStringLiteral("写入失败，没有冒号的句子")).isEmpty(),
+                  "系统原文：没有冒号的句子不登记");
+        }
+        // 没带 cardReason 的失败仍用工具的摘要（兼容旧会话）。
+        const AgentToolDetailText::CardText legacy = AgentToolDetailText::cardText(
+            QStringLiteral("fs.write"), false, Agent::ErrorKind::ToolError, QStringLiteral("无法读取文件。"),
+            QJsonObject{});
+        check(legacy.summary == QStringLiteral("无法读取文件。"), "规则拒绝：没有 cardReason 时沿用工具摘要");
+    }
 }

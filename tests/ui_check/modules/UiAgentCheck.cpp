@@ -17,6 +17,7 @@
 #include "AgentApprovalCard.hpp"
 #include "AgentSettingsPage.hpp"
 #include "AgentToolCard.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
 #include "ToggleSwitch.hpp"
@@ -780,6 +781,45 @@ int UiAgentCheck() {
     check(toolView != nullptr &&
               toolView->findChild<QLabel *>(QStringLiteral("agentToolTitle")) != nullptr,
           "智能体 UI：工具卡有标题");
+    // #563 N8：用户取消的卡写「已取消」，失败的卡仍写「失败」；已取消不带字段罗列。
+    {
+        AgentView::ToolCard cancelled;
+        cancelled.id = QStringLiteral("call-cancel");
+        cancelled.title = QStringLiteral("安装并启动");
+        cancelled.summary = QStringLiteral("未做任何改动。");
+        cancelled.rawDetail = QStringLiteral("{\n  \"denied\": true,\n  \"errorCode\": \"permission_denied\"\n}");
+        cancelled.status = AgentView::ToolCardStatus::Cancelled;
+        AgentView::ToolCard failed = cancelled;
+        failed.id = QStringLiteral("call-failed");
+        // 规则拒绝：给模型的句子带参数名，卡片摘要走 cardText 取玩家那句。
+        {
+            const QJsonObject ruled{{QStringLiteral("cardReason"), QStringLiteral("修复进行中，暂时不能直接修改原实例。")}};
+            const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+                QStringLiteral("mods.setEnabled"), false, Agent::ErrorKind::ToolError,
+                QStringLiteral("修复事务进行中，不能直接修改原实例。请带 workspaceId 调用。"), ruled);
+            failed.summary = text.summary;
+        }
+        failed.status = AgentView::ToolCardStatus::Error;
+        AgentToolCard cancelledView(cancelled);
+        AgentToolCard failedView(failed);
+        const QString cancelledText = cancelledView.findChild<QLabel *>(QStringLiteral("agentToolSummary")) != nullptr
+                                          ? cancelledView.findChild<QLabel *>(QStringLiteral("agentToolSummary"))->text()
+                                          : QString();
+        const QString failedText = failedView.findChild<QLabel *>(QStringLiteral("agentToolSummary")) != nullptr
+                                       ? failedView.findChild<QLabel *>(QStringLiteral("agentToolSummary"))->text()
+                                       : QString();
+        check(cancelledText.endsWith(QStringLiteral("已取消")) && !cancelledText.contains(QStringLiteral("失败")) &&
+                  !cancelledText.contains(QStringLiteral("denied")) && !cancelledText.contains(QStringLiteral("errorCode")),
+              "★ 智能体 UI：用户取消的工具卡状态是「已取消」，不是失败，摘要没有字段名（N8）", cancelledText);
+        check(failedText.endsWith(QStringLiteral("失败")) && failedText.contains(QStringLiteral("暂时不能直接修改原实例")) &&
+                  !failedText.contains(QStringLiteral("workspaceId")),
+              "★ 智能体 UI：规则拒绝的工具卡仍是「失败」，摘要是玩家看得懂的句子、没有参数名（N8 R1）", failedText);
+        auto *cancelledDetail = cancelledView.findChild<QLabel *>(QStringLiteral("agentToolDetail"));
+        auto *cancelledToggle = cancelledView.findChild<QToolButton *>(QStringLiteral("agentToolToggle"));
+        check(cancelledDetail != nullptr && cancelledDetail->text().isEmpty() && cancelledToggle != nullptr &&
+                  !cancelledToggle->isHidden(),
+              "智能体 UI：已取消的卡正文没有字段罗列，原始字段仍能从「原始数据」看到（N8）");
+    }
 
     QJsonObject approval{{QStringLiteral("approvalId"), QStringLiteral("a1")},
                          {QStringLiteral("tool"), QStringLiteral("fs.write")},

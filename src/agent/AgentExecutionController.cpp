@@ -427,6 +427,7 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
             // 模式白名单拒绝：这个模式里根本不给这条能力，授权也解不开，只能换一条路。
             denied.data = QJsonObject{
                 {QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
+                {QStringLiteral("cardReason"), verdict.playerReason},
                 {QStringLiteral("errorCode"), QStringLiteral("unsupported_operation")}};
             recordOperation(call, denied);
             return denied;
@@ -452,6 +453,8 @@ AgentToolResult AgentExecutionController::invoke(const Agent::ToolCall &call) {
         result.data = QJsonObject{{QStringLiteral("rejectedBy"), QStringLiteral("executionController")},
                                   {QStringLiteral("hint"), hint},
                                   {QStringLiteral("hardFailure"), hard}};
+        const QString shown = AgentApprovalPolicy::playerReason(message);
+        if (!shown.isEmpty()) result.data.insert(QStringLiteral("cardReason"), shown);
         if (!errorCode.isEmpty()) {
             result.data.insert(QStringLiteral("errorCode"), errorCode);
             // 顺手把这张码的自带语义（可重试/要不要补证据）一起铺开：模型不用再猜。
@@ -678,6 +681,14 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
     const QString internal = AgentToolRegistry::internalName(routed.name);
     const AgentToolSpec spec = AgentToolRegistry::find(internal);
     const bool wasBlocked = m_phase == Phase::Blocked;
+
+    // 规则拒绝的结果：把卡上给玩家看的那句写进结果（落盘后重开会话也读得到）。给模型的原句不动。
+    if (result.status != AgentToolResult::Status::Ok && result.status != AgentToolResult::Status::Pending &&
+        result.status != AgentToolResult::Status::ApprovalRequired &&
+        !result.data.contains(QStringLiteral("cardReason"))) {
+        const QString shown = AgentApprovalPolicy::playerReason(result.summary);
+        if (!shown.isEmpty()) result.data.insert(QStringLiteral("cardReason"), shown);
+    }
 
     if (result.status == AgentToolResult::Status::Ok) {
         if (internal == QStringLiteral("mods.resolveProject")) {

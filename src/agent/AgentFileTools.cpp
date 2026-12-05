@@ -5,6 +5,7 @@
 
 #include "AgentFileTools.hpp"
 
+#include "AgentApprovalPolicy.hpp"
 #include "AgentBackupIndex.hpp"
 #include "AgentRedaction.hpp"
 
@@ -200,6 +201,8 @@ AgentWritePlan AgentFileTools::prepareWrite(const QString &root, const QString &
         plan.errorCode = QStringLiteral("permission_denied");
         plan.error = makeError(Agent::ErrorKind::EgressBlocked,
                                QCoreApplication::translate("AgentFileTools", "只允许写入 config/**、defaultconfigs/** 和 options.txt。"));
+        AgentApprovalPolicy::rememberPlayerReason(
+            plan.error.message, QCoreApplication::translate("AgentFileTools", "只能修改配置文件，此文件不在允许范围内。"));
         return plan;
     }
     if (content.toUtf8().size() > 1024 * 1024) {
@@ -321,7 +324,7 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
                                      {normalized}, {}, QString(), addedHashes)) {
                 result.errorCode = QStringLiteral("unknown");
                 result.error = makeError(Agent::ErrorKind::ToolError,
-                                         QCoreApplication::translate("AgentFileTools", "写入前备份失败：%1").arg(backupProblem));
+                                         AgentApprovalPolicy::rememberSystemTextReason(QCoreApplication::translate("AgentFileTools", "写入前备份失败：%1").arg(backupProblem)));
                 return result;
             }
         }
@@ -372,21 +375,22 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     if (!file.open(QIODevice::WriteOnly)) {
         result.errorCode = QStringLiteral("permission_denied");
         result.error = makeError(Agent::ErrorKind::ToolError,
-                                 QCoreApplication::translate("AgentFileTools", "无法创建临时文件：%1").arg(file.errorString()));
+                                 AgentApprovalPolicy::rememberSystemTextReason(QCoreApplication::translate("AgentFileTools", "无法创建临时文件：%1").arg(file.errorString())));
         return result;
     }
     if (file.write(bytes) != bytes.size()) {
         result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
-                                 QCoreApplication::translate("AgentFileTools", "写入临时文件失败：%1").arg(file.errorString()));
+                                 AgentApprovalPolicy::rememberSystemTextReason(QCoreApplication::translate("AgentFileTools", "写入临时文件失败：%1").arg(file.errorString())));
         file.cancelWriting();
         return result;
     }
     if (!file.commit()) {
         result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
-                                 QCoreApplication::translate("AgentFileTools", "无法提交写入：%1。原文件和备份均已保留。")
-                                     .arg(file.errorString()));
+                                 AgentApprovalPolicy::rememberSystemTextReason(
+                                     QCoreApplication::translate("AgentFileTools", "无法提交写入：%1。原文件和备份均已保留。")
+                                     .arg(file.errorString())));
         return result;
     }
     AgentWinPath::Info after;
@@ -394,7 +398,7 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
     if (!AgentWinPath::resolveExisting(root, normalized, false, &after, &verifyProblem)) {
         result.errorCode = QStringLiteral("unknown");
         result.error = makeError(Agent::ErrorKind::ToolError,
-                                 QCoreApplication::translate("AgentFileTools", "写入后无法回读：%1").arg(verifyProblem));
+                                 AgentApprovalPolicy::rememberSystemTextReason(QCoreApplication::translate("AgentFileTools", "写入后无法回读：%1").arg(verifyProblem)));
         return result;
     }
     QFile verify(finalPath);

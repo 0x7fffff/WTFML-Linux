@@ -498,12 +498,16 @@ QList<AgentView::ToolCard> AgentController::toolCardsFromHistory() const {
         card.id = message.toolCallId.isEmpty() ? message.id : message.toolCallId;
         card.title = toolCardTitle(message.toolName);
         QJsonObject body = QJsonDocument::fromJson(message.content.toUtf8()).object();
-        card.summary = body.value(QStringLiteral("summary")).toString();
         const QJsonObject data = body.value(QStringLiteral("data")).toObject();
-        card.detail = AgentToolDetailText::format(message.toolName, data);
+        const Agent::ErrorKind kind = Agent::errorFromKey(
+            body.value(QStringLiteral("error")).toObject().value(QStringLiteral("kind")).toString());
+        const AgentToolDetailText::CardText text = AgentToolDetailText::cardText(
+            message.toolName, body.value(QStringLiteral("ok")).toBool(false), kind,
+            body.value(QStringLiteral("summary")).toString(), data);
+        card.summary = text.summary;
+        card.detail = text.detail;
         card.rawDetail = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented));
-        const bool ok = body.value(QStringLiteral("ok")).toBool(false);
-        card.status = ok ? AgentView::ToolCardStatus::Done : AgentView::ToolCardStatus::Error;
+        card.status = toolCardStatus(text.outcome);
         cards.append(card);
     }
     return cards;

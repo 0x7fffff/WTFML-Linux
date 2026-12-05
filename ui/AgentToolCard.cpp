@@ -108,6 +108,7 @@ void AgentToolCard::refresh() {
     case AgentView::ToolCardStatus::Running: status = tr("执行中…"); break;
     case AgentView::ToolCardStatus::Done: status = tr("已完成"); break;
     case AgentView::ToolCardStatus::Error: status = tr("失败"); break;
+    case AgentView::ToolCardStatus::Cancelled: status = tr("已取消"); break;
     }
     const QString suffix = status.isEmpty() ? QString() : QStringLiteral(" · ") + status;
     if (!suffix.isEmpty() && !m_summary->text().endsWith(suffix)) {

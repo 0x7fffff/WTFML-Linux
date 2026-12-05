@@ -21,6 +21,7 @@
 
 #include "agent/AgentSkill.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolDetailText.hpp"
 #include "agent/AgentTypes.hpp"
 
 #include "AgentViewTypes.hpp"
@@ -69,6 +70,16 @@ inline AgentSkill usableSkill(const QString &id) {
 inline QString toolCardTitle(const QString &wireName) {
     const AgentToolSpec spec = AgentToolRegistry::find(wireName);
     return spec.displayName.isEmpty() ? wireName : spec.displayName;
+}
+
+/// 工具结果落到卡上的状态：用户点「取消」的是 Cancelled，不画成失败。
+inline AgentView::ToolCardStatus toolCardStatus(AgentToolDetailText::Outcome outcome) {
+    switch (outcome) {
+    case AgentToolDetailText::Outcome::Done: return AgentView::ToolCardStatus::Done;
+    case AgentToolDetailText::Outcome::Cancelled: return AgentView::ToolCardStatus::Cancelled;
+    case AgentToolDetailText::Outcome::Failed: break;
+    }
+    return AgentView::ToolCardStatus::Error;
 }
 
 /// 内嵌提示词/知识文件坏了：细节只写日志，界面上只给一句兜底文案（§13.3 的“提示词不可用”）。

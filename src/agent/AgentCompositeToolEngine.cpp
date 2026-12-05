@@ -121,6 +121,7 @@ AgentToolResult AgentCompositeToolEngine::applyAllowance(const Agent::ToolCall &
         denied.data = QJsonObject{{QStringLiteral("errorCode"),
                                    QStringLiteral("permission_denied")},
                                   {QStringLiteral("autoSafeDenied"), true},
+                                  {QStringLiteral("cardReason"), verdict.playerReason},
                                   {QStringLiteral("autoSafeReason"), verdict.reason}};
         m_autoSafe->record(call, denied, 0, QDateTime::currentDateTimeUtc());
         return denied;
