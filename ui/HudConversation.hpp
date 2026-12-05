@@ -54,7 +54,7 @@ public:
     void showApproval(const QJsonObject &request);
     void hideApproval();
     void setStreaming(bool streaming);
-    /// 安装进度：@p waiting 时第一行写「排队中」、进度条不确定态。
+    /// 安装进度：@p waiting 时第一行写「排队中」。进度条一律不确定态（流光），@p percent 不用、也不显示数字。
     void setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting);
     void setLaunchProgress(const QString &instanceName, const QString &step, int percent);
     /// 启动有结果了：成功 → Done；失败 → Failed（一行原因）。
@@ -110,10 +110,10 @@ private:
     void showStatus(const QString &tool);
     void applyStatus(const QString &tool);
     void hideStatus();
+    void showProgressStep(const QString &step);
 
     QWidget *m_progress = nullptr;
     QLabel *m_progressTitle = nullptr;
-    QLabel *m_progressPercent = nullptr;
     QLabel *m_progressStep = nullptr;
     TaskProgressBar *m_bar = nullptr;
     QScrollArea *m_scroll = nullptr;
