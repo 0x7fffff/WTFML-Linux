@@ -471,7 +471,47 @@
     <context>
         <name>AgentApprovalPolicy</name>
         <message>
+            <source>当前模式下不能执行此操作。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前为只读模式，不能修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>前面的步骤已失败，暂时不能继续修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>暂不支持此操作。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能直接修改原实例。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复尚未开始，暂时不能执行此修改。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能直接修改启动器设置。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能恢复备份。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能修改共享文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>路径超出允许范围。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -1135,7 +1175,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <name>AgentExecutionController</name>
         <message>
             <source>%1 是版本号（versionId），请使用同一解析结果里的 projectId：%2。</source>
-            <translation>%1 是版本号（versionId），请使用同一解析结果里的 projectId：%2。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未知工具：%1。是不是想用 %2？</source>
@@ -1398,6 +1438,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>只允许写入 config/**、defaultconfigs/** 和 options.txt。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只能修改配置文件，此文件不在允许范围内。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3154,11 +3198,11 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <name>AgentModToolEngine</name>
         <message>
             <source>。如需从最严重的问题开始查看，请省略 offset 或设为 0。</source>
-            <translation>。如需从最严重的问题开始查看，请省略 offset 或设为 0。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。</source>
-            <translation>Modrinth 找不到该项目，请核对 projectId，且勿使用 versionId。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>依赖感知二分</source>
@@ -5180,6 +5224,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>失败</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>已取消</source>
+            <translation type="unfinished"></translation>
+        </message>
     </context>
     <context>
         <name>AgentToolDetailText</name>
@@ -5273,6 +5321,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>已开始启动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未做任何改动。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -11584,6 +11636,10 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>正在准备 Java %1…</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>正在下载 Java %1…</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16682,7 +16738,7 @@ Minecraft %2 / %3 %4</source>
         <name>MainWindow</name>
         <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
-            <translation>找不到该项目，请核对资源平台和项目 ID。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>必需前置</source>

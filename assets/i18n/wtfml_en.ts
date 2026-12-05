@@ -483,8 +483,48 @@ Select "Sign out" to try again.</translation>
     <context>
         <name>AgentApprovalPolicy</name>
         <message>
+            <source>当前模式下不能执行此操作。</source>
+            <translation>This action isn't allowed in the current mode.</translation>
+        </message>
+        <message>
+            <source>当前为只读模式，不能修改。</source>
+            <translation>Changes aren't allowed in read-only mode.</translation>
+        </message>
+        <message>
+            <source>前面的步骤已失败，暂时不能继续修改。</source>
+            <translation>A previous step failed; can't continue making changes right now.</translation>
+        </message>
+        <message>
+            <source>暂不支持此操作。</source>
+            <translation>This action isn't supported.</translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能直接修改原实例。</source>
+            <translation>Can't modify the original instance directly while a repair is in progress.</translation>
+        </message>
+        <message>
+            <source>修复尚未开始，暂时不能执行此修改。</source>
+            <translation>Can't apply this change until a repair starts.</translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能直接修改启动器设置。</source>
+            <translation>Can't modify launcher settings directly while a repair is in progress.</translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能恢复备份。</source>
+            <translation>Can't restore a backup while a repair is in progress.</translation>
+        </message>
+        <message>
+            <source>修复进行中，暂时不能修改共享文件。</source>
+            <translation>Can't modify shared files while a repair is in progress.</translation>
+        </message>
+        <message>
             <source>这个操作不在计划批准与 Auto-safe 的覆盖范围内，每次都要确认。</source>
             <translation>This action isn't covered by plan approval or Auto-safe and is always confirmed each time.</translation>
+        </message>
+        <message>
+            <source>路径超出允许范围。</source>
+            <translation>Path is outside the allowed scope.</translation>
         </message>
     </context>
     <context>
@@ -1425,6 +1465,10 @@ This server runs with your Windows user privileges and can access local files an
         <message>
             <source>只允许写入 config/**、defaultconfigs/** 和 options.txt。</source>
             <translation>Writes are only allowed under config/**, defaultconfigs/**, and options.txt.</translation>
+        </message>
+        <message>
+            <source>只能修改配置文件，此文件不在允许范围内。</source>
+            <translation>Only config files can be modified; this file is outside the allowed scope.</translation>
         </message>
         <message>
             <source>写入内容超过 1 MB。</source>
@@ -5213,6 +5257,10 @@ Start a new chat for each separate problem.</translation>
             <source>失败</source>
             <translation>Failed</translation>
         </message>
+        <message>
+            <source>已取消</source>
+            <translation>Canceled</translation>
+        </message>
     </context>
     <context>
         <name>AgentToolDetailText</name>
@@ -5307,6 +5355,10 @@ Start a new chat for each separate problem.</translation>
         <message>
             <source>已开始启动</source>
             <translation>Launch started</translation>
+        </message>
+        <message>
+            <source>未做任何改动。</source>
+            <translation>No changes were made.</translation>
         </message>
     </context>
     <context>
@@ -11767,6 +11819,10 @@ Instance folder: %1</translation>
         <message>
             <source>打开所选文件网页</source>
             <translation>Open selected file page</translation>
+        </message>
+        <message>
+            <source>正在准备 Java %1…</source>
+            <translation>Preparing Java %1…</translation>
         </message>
         <message>
             <source>正在下载 Java %1…</source>
