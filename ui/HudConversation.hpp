@@ -3,7 +3,7 @@
  * @brief HUD 下方浮层里的对话（#447，方案 §4.2、§6.2、§6.3，布局以 §12.2 为准）。
  *
  * 从上到下：进度条（安装 / 启动，紧挨输入条）→ 对话（用户那句 + 助手 Markdown 的纯文本渲染）
- * → 工具状态行（工具 `displayName` 加「…」，不画工具卡）→ 确认卡（`AgentApprovalCard`）
+ * → 指示器（一个小动画，不写字，工具名放悬停提示，不画工具卡）→ 确认卡（`AgentApprovalCard`）
  * → 收尾行（Failed 的原因 +「打开完整界面」、Cancelled 的「已取消安装。」）。
  * 进度条以下是一块滚动区：内容超出可用高度就滚，新内容到了滚到底。
  *
@@ -16,14 +16,18 @@
 #include "AgentViewTypes.hpp"
 #include "HudAgentState.hpp"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QWidget>
+
+#include <optional>
 
 class AgentApprovalCard;
 class QLabel;
 class QPushButton;
 class QScrollArea;
+class QTimer;
 class QVBoxLayout;
 class TaskProgressBar;
 
@@ -40,8 +44,13 @@ public:
     /// 用户提交了一句：这一段已走完（Idle / Done / Failed / Cancelled）就清空另起一段；进入 Thinking。
     void beginTurn();
     void upsertMessage(const AgentView::Message &message);
-    /// 工具状态行：@p displayName 加「…」；空串收起这一行。
+    /// 指示器的提示：工具运行时把 @p displayName（去掉末尾的「…」）放进悬停提示；空串 = 工具跑完，提示清空。
+    /// 回车当下指示器就出现；每句至少停 statusHoldMs() 毫秒，期间来了多句只留最新的；
+    /// 出字、确认卡、进度、收尾行、收流来了立刻收起（收起优先于停留）。
     void setToolStatus(const QString &displayName);
+    /// 每句状态至少停多久（毫秒）；产品里是 800，测试可注入小一点的值。
+    void setStatusHoldMs(int ms);
+    int statusHoldMs() const { return m_statusHoldMs; }
     void showApproval(const QJsonObject &request);
     void hideApproval();
     void setStreaming(bool streaming);
@@ -72,7 +81,8 @@ public:
     AgentApprovalCard *approvalCard() const { return m_card; }
     QWidget *progressBlock() const { return m_progress; }
     TaskProgressBar *progressBar() const { return m_bar; }
-    QLabel *toolLine() const { return m_toolLine; }
+    /// 「模型在忙」的小指示器；工具名在它的悬停提示里。
+    QWidget *statusIndicator() const { return m_status; }
     QLabel *endLine() const { return m_endText; }
     QWidget *loginRow() const { return m_loginRow; }
     QLabel *loginText() const { return m_loginText; }
@@ -97,6 +107,9 @@ private:
     void showEnd(const QString &text, bool failure);
     void touched();
     void restyle();
+    void showStatus(const QString &tool);
+    void applyStatus(const QString &tool);
+    void hideStatus();
 
     QWidget *m_progress = nullptr;
     QLabel *m_progressTitle = nullptr;
@@ -109,7 +122,11 @@ private:
     QWidget *m_messages = nullptr;
     QVBoxLayout *m_messagesLayout = nullptr;
     QHash<QString, QLabel *> m_bubbles;
-    QLabel *m_toolLine = nullptr;
+    QWidget *m_status = nullptr;  ///< 指示器（文件内的 ThinkingIndicator）
+    QTimer *m_statusHold = nullptr;
+    QElapsedTimer m_statusClock;   ///< 当前这句上屏多久了
+    std::optional<QString> m_statusPending;  ///< 停留期内等着换上的那句（空串也算一句）
+    int m_statusHoldMs = 800;
     AgentApprovalCard *m_card = nullptr;
     QWidget *m_endRow = nullptr;
     QLabel *m_endText = nullptr;

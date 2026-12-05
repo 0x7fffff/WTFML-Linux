@@ -393,11 +393,13 @@ int MwHudChecks(QApplication &app) {
           QString::number(int(conv->state())));
 
     // ---- 2. 工具状态行：进行中「<名>…」，空串收起 ----
+    conv->setStatusHoldMs(0);  // 这里只验接线，每次至少停多久由 UiHudChecks 验
     emit agent->hudToolStatus(QStringLiteral("搜索整合包"));
-    check(!conv->toolLine()->isHidden() && conv->toolLine()->text() == QStringLiteral("搜索整合包…"),
-          "B7-2 hudToolStatus：工具行显示「搜索整合包…」", conv->toolLine()->text());
+    check(!conv->statusIndicator()->isHidden() && conv->statusIndicator()->toolTip() == QStringLiteral("搜索整合包"),
+          "B7-2 hudToolStatus：指示器悬停提示是「搜索整合包」", conv->statusIndicator()->toolTip());
     emit agent->hudToolStatus(QString());
-    check(conv->toolLine()->isHidden(), "B7-2 hudToolStatus 空串：工具行收起");
+    check(!conv->statusIndicator()->isHidden() && conv->statusIndicator()->toolTip().isEmpty(),
+          "B7-2 hudToolStatus 空串：提示清空，指示器还在（要等出字或收流才收起）", conv->statusIndicator()->toolTip());
 
     // ---- 确认卡（hudApproval / hudApprovalHidden） ----
     emit agent->hudApproval(QJsonObject{{QStringLiteral("id"), QStringLiteral("hud-approval")},

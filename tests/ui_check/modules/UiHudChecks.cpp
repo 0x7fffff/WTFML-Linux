@@ -5,6 +5,7 @@
 #include "Support.hpp"
 #include "AgentApprovalCard.hpp"
 #include "AgentPage.hpp"
+#include "Animations.hpp"
 #include "HudConversation.hpp"
 #include "HudWindow.hpp"
 #include "MicrosoftLoginPrompt.hpp"
@@ -15,11 +16,13 @@
 #include <QAbstractButton>
 #include <QCloseEvent>
 #include <QDesktopServices>
+#include <QDir>
 #include <QImage>
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <QScreen>
 #include <QEventLoop>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -30,6 +33,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <functional>
 
 namespace {
@@ -94,6 +98,13 @@ bool sameColor(const QColor &a, const QColor &b) {
 }
 
 QString rgbText(const QColor &c) { return QStringLiteral("(%1,%2,%3)").arg(c.red()).arg(c.green()).arg(c.blue()); }
+
+/// 让事件循环转 @p ms 毫秒（等定时器用）。
+void waitMs(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
 
 /// 事件过滤器：把过滤到的每个事件交给 @p on，不拦截。
 class EventTap final : public QObject {
@@ -641,8 +652,8 @@ int UiHudChecks(QApplication &app) {
         check(label(conv, "hudUserLine") == QStringLiteral("装一个 1.21.1 的 Fabric"), "用户那句显示在对话里");
         hud.showToolStatus(QStringLiteral("搜索整合包"));
         pump();
-        check(conv->toolLine()->isVisible() && conv->toolLine()->text() == QStringLiteral("搜索整合包…"),
-              "工具状态行：displayName 加「…」", conv->toolLine()->text());
+        check(conv->statusIndicator()->isVisible() && conv->statusIndicator()->toolTip() == QStringLiteral("搜索整合包"),
+              "指示器：工具名放进悬停提示（不写字）", conv->statusIndicator()->toolTip());
         check(conv->findChildren<QWidget *>(QStringLiteral("agentToolCard")).isEmpty(), "不画工具卡");
         // 停止：Thinking 时点 ▷ 发 stopRequested，不发 launchRequested；模型停下后 Cancelled
         play->click();
@@ -654,7 +665,7 @@ int UiHudChecks(QApplication &app) {
         const QString stopNotice = QCoreApplication::translate("AgentController", "已停止生成，已保留收到的部分。");
         hud.showNotice(stopNotice);
         pump();
-        check(hud.agentState() == State::Cancelled && !conv->toolLine()->isVisible(), "停止后流结束：Cancelled，工具行收起");
+        check(hud.agentState() == State::Cancelled && !conv->statusIndicator()->isVisible(), "停止后流结束：Cancelled，指示器收起");
         {
             auto *noticeExpand = conv->findChild<QPushButton *>(QStringLiteral("hudEndExpand"));
             check(conv->endLine()->isVisible() && conv->endLine()->text() == stopNotice && noticeExpand != nullptr &&
@@ -1052,6 +1063,181 @@ int UiHudChecks(QApplication &app) {
         }
     }
 
+    // ---- #541 U3：指示器（一个小动画、不写字；回车即出现，每次至少停一阵，收起优先；工具名在悬停提示里） ----
+    {
+        using State = HudAgentState;
+        const auto msg = [](const QString &id, bool user, const QString &content) {
+            AgentView::Message m;
+            m.id = id;
+            m.user = user;
+            m.content = content;
+            return m;
+        };
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        auto *input = hud.findChild<QLineEdit *>(QStringLiteral("hudInput"));
+        QWidget *ind = conv->statusIndicator();
+        constexpr int kHold = 300;
+        check(conv->statusHoldMs() == 800, "U3：每次至少停 800 ms（产品默认值）", QString::number(conv->statusHoldMs()));
+        conv->setStatusHoldMs(kHold);
+        const auto submit = [&](const QString &text) {
+            input->setText(text);
+            key(input, Qt::Key_Return);
+            pump();
+        };
+
+        // 回车即出现；占位尺寸高 20、宽不超过 32；左对齐、没有文字
+        submit(QStringLiteral("我想玩 ATM10"));
+        hud.setAgentStreaming(true);
+        check(ind->isVisible() && ind->toolTip().isEmpty(), "U3：回车后马上出现指示器（没有工具名）");
+        check(ind->height() == 20 && ind->width() <= 32 && qobject_cast<QLabel *>(ind) == nullptr,
+              "U3：指示器高 20、宽不超过 32，不是文字行", QStringLiteral("%1x%2").arg(ind->width()).arg(ind->height()));
+        check(ind->x() <= 2, "U3：指示器左对齐", QString::number(ind->x()));
+        check(hud.belowPanel()->isVisible(), "U3：只有指示器时浮层也出现");
+
+        // 每次至少停够：工具只跑一瞬，工具名也要停满，再回到没有提示
+        waitMs(kHold + 80);  // 先让第一句停满
+        hud.showToolStatus(QStringLiteral("查看实例"));
+        check(ind->toolTip() == QStringLiteral("查看实例"), "U3：工具运行时悬停提示是显示名（上一句已停满，立刻换）", ind->toolTip());
+        hud.showToolStatus(QString());
+        pump();
+        check(ind->toolTip() == QStringLiteral("查看实例"), "U3：工具一瞬就跑完：这句仍停着，没到最短停留不换", ind->toolTip());
+        waitMs(kHold + 80);
+        check(ind->isVisible() && ind->toolTip().isEmpty(), "U3：停够之后提示清空，指示器还在", ind->toolTip());
+
+        // 停留期内来了多句：只留最新的一句；带「…」的显示名去掉「…」
+        hud.showToolStatus(QStringLiteral("搜索整合包"));
+        hud.showToolStatus(QStringLiteral("查看整合包版本…"));
+        check(ind->toolTip().isEmpty(), "U3：停留期内先不换", ind->toolTip());
+        waitMs(kHold + 80);
+        check(ind->toolTip() == QStringLiteral("查看整合包版本"), "U3：停留期内来了多句只留最新，末尾的「…」去掉", ind->toolTip());
+
+        // 最新一句就是正在显示的这句：等着的那句作废
+        hud.showToolStatus(QStringLiteral("启动实例"));
+        hud.showToolStatus(QStringLiteral("查看整合包版本"));
+        waitMs(kHold + 80);
+        check(ind->toolTip() == QStringLiteral("查看整合包版本"), "U3：又回到正在显示的那句：等着的作废", ind->toolTip());
+
+        // 出字：立刻收起，等着的那句也作废；之后再调工具，指示器在正文下面重新出现
+        hud.showToolStatus(QStringLiteral("启动实例"));
+        hud.showAgentMessage(msg(QStringLiteral("u"), true, QStringLiteral("我想玩 ATM10")));
+        hud.showAgentMessage(msg(QStringLiteral("a"), false, QStringLiteral("好的")));
+        check(!ind->isVisible(), "U3：助手出字：指示器立刻收起（不等停留）");
+        waitMs(kHold + 80);
+        check(!ind->isVisible(), "U3：收起优先于停留：等着的那句不会再把它顶出来");
+        hud.showToolStatus(QStringLiteral("启动实例"));
+        check(ind->isVisible() && ind->toolTip() == QStringLiteral("启动实例"), "U3：出字之后再调工具：指示器重新出现", ind->toolTip());
+        const QLabel *reply = conv->findChild<QLabel *>(QStringLiteral("hudAssistantLine"));
+        check(reply != nullptr && ind->y() > reply->y() && ind->x() <= reply->x() + 2, "U3：指示器在回话下面、左对齐");
+
+        // 其余收起情形：确认卡、安装进度、setStreaming(false)、收尾行；收起期间指示器不再冒出来
+        const QJsonObject request{{QStringLiteral("approvalId"), QStringLiteral("ap")},
+                                  {QStringLiteral("play"), QJsonObject{{QStringLiteral("instanceName"), QStringLiteral("ATM10")}}}};
+        hud.showApproval(request);
+        check(!ind->isVisible() && hud.agentState() == State::Confirming, "U3：确认卡出现：指示器收起");
+        hud.showToolStatus(QStringLiteral("查看实例"));
+        check(!ind->isVisible(), "U3：确认卡在场时不叠指示器");
+        conv->answerApproval(false);
+        pump();
+        check(ind->isVisible() && ind->toolTip().isEmpty(), "U3：拒绝后模型接着想：指示器回来");
+        hud.setInstallProgress(QStringLiteral("ATM10"), QStringLiteral("下载"), 10);
+        check(!ind->isVisible(), "U3：安装进度出现：指示器收起");
+        hud.showToolStatus(QStringLiteral("安装并启动"));
+        check(!ind->isVisible(), "U3：进度在场时不叠指示器");
+        hud.setInstallCancelled();
+        submit(QStringLiteral("再来一次"));
+        check(ind->isVisible() && ind->toolTip().isEmpty(), "U3：下一段另起：指示器又从头出现");
+        hud.setAgentStreaming(false);
+        check(!ind->isVisible(), "U3：setStreaming(false)：指示器收起");
+        submit(QStringLiteral("还有一次"));
+        check(ind->isVisible(), "U3：新一轮回车：指示器出现");
+        hud.showToolStatus(QStringLiteral("查看实例"));  // 留一句等着的，收尾行出现时一并作废
+        hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
+        check(!ind->isVisible(), "U3：收尾行出现：指示器收起");
+        waitMs(kHold + 80);
+        check(!ind->isVisible(), "U3：收尾行在场：等着的那句不会冒出来");
+    }
+
+    // ---- #541 U3：「小方」的外形与动效（动效开着量；强制开启，只在可见时跑） ----
+    {
+        HudWindow hud;
+        hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+        hud.setAgentConfigured(true);
+        placeDefault(hud);
+        hud.show();
+        pump();
+        HudConversation *conv = hud.conversation();
+        QWidget *ind = conv->statusIndicator();
+        const auto pixelAt = [&](int x, int y) {
+            QImage canvas(ind->size(), QImage::Format_ARGB32_Premultiplied);
+            canvas.fill(Qt::transparent);
+            ind->render(&canvas, QPoint(), QRegion(), QWidget::DrawChildren);
+            return canvas.convertToFormat(QImage::Format_ARGB32).pixelColor(x, y);
+        };
+        const auto findLoop = [&]() -> QVariantAnimation * {
+            for (auto *animation : ind->findChildren<QVariantAnimation *>())
+                if (animation->loopCount() == -1) return animation;
+            return nullptr;
+        };
+        // 动效关着（截图用）：不起动画，停在 t = 0：身体主色、顶面亮色、眼睛 onPrimary
+        conv->beginTurn();
+        pump();
+        check(ind->isVisible() && findLoop() != nullptr && findLoop()->state() != QAbstractAnimation::Running,
+              "U3：动效关着（只给测试截图）时小方不动");
+        const Theme::Tokens t = Theme::tokens();
+        const QColor accent = Theme::accentShade(Theme::AccentShade::Pure);
+        const QColor accentHi(accent.red() + (255 - accent.red()) * 3 / 10, accent.green() + (255 - accent.green()) * 3 / 10,
+                              accent.blue() + (255 - accent.blue()) * 3 / 10);
+        const QColor body = pixelAt(16, 15), top = pixelAt(16, 4), eye = pixelAt(13, 12);
+        check(body.alpha() == 255 && sameColor(body, accent), "U3：小方身体取主题色", rgbText(body) + QStringLiteral(" 应为 ") + rgbText(accent));
+        check(top.alpha() == 255 && sameColor(top, accentHi), "U3：小方顶面是主题色混 30% 白", rgbText(top) + QStringLiteral(" 应为 ") + rgbText(accentHi));
+        check(eye.alpha() == 255 && sameColor(eye, t.onPrimary), "U3：小方眼睛取 onPrimary", rgbText(eye) + QStringLiteral(" 应为 ") + rgbText(t.onPrimary));
+        check(pixelAt(1, 10).alpha() == 0 && pixelAt(30, 10).alpha() == 0, "U3：小方只占中间一块，两侧透明");
+        hud.setAgentStreaming(false);
+        pump();
+        check(!ind->isVisible(), "U3：（收起，准备开动效再来一遍）");
+
+        Anim::setEnabled(true);
+        conv->beginTurn();
+        pump();
+        QVariantAnimation *loop = findLoop();
+        check(ind->isVisible() && loop != nullptr && loop->state() == QAbstractAnimation::Running &&
+                  loop->duration() == 2400 && loop->loopCount() == -1 && loop->easingCurve().type() == QEasingCurve::Linear,
+              "U3：可见时小方在循环（一周 2400 ms，线性驱动）");
+        QVariantAnimation *fade = nullptr;
+        for (auto *animation : ind->findChildren<QVariantAnimation *>())
+            if (animation != loop) fade = animation;
+        check(fade != nullptr && fade->duration() == 120 && ind->graphicsEffect() != nullptr,
+              "U3：出现时淡入 120 ms（只动透明度）");
+        if (fade != nullptr) {
+            fade->setCurrentTime(fade->duration());  // 淡入走完：效果摘掉，之后量到的才是真色
+            check(ind->graphicsEffect() == nullptr, "U3：淡入走完后摘掉透明度效果");
+        }
+        if (loop != nullptr) {
+            loop->pause();
+            loop->setCurrentTime(0);
+            const int onGround = pixelAt(16, 16).alpha();
+            loop->setCurrentTime(370);  // 起跳最高点：身体离地 2.5 px，脚下那一行空出来
+            const int inAir = pixelAt(16, 16).alpha();
+            check(onGround == 255 && inAir < 200, "U3：小方随时间起跳（最高点脚下空出来）", QStringLiteral("%1 -> %2").arg(onGround).arg(inAir));
+            const bool eyeAtRest = sameColor(pixelAt(14, 11), t.onPrimary);  // 平视时左眼占 x 12–14，这格在眼外
+            loop->setCurrentTime(1100);  // 抬眼：两只眼睛往右上挪 1.2 / 1.0 px，左眼占 x 13.2–15.2
+            const QColor looking = pixelAt(14, 11);
+            check(!eyeAtRest && sameColor(looking, t.onPrimary), "U3：抬眼时眼睛往右上挪", rgbText(looking));
+            loop->resume();
+        }
+        hud.setAgentStreaming(false);
+        pump();
+        check(!ind->isVisible() && loop != nullptr && loop->state() == QAbstractAnimation::Stopped,
+              "U3：指示器收起后动画停掉（闲着不占 CPU）");
+        Anim::setEnabled(false);
+    }
+
     // ---- 浮层里几行淡字实际画成次要字色：要挂上应用样式表才量得出（产品里一直挂着）。放最后，免得影响上面各块 ----
     {
         // 照截图工具的顺序：HUD 先建好，之后换过几次主题才露面（暮色雪山 → 冰川碧湖 → 暮色雪山）。
@@ -1088,7 +1274,6 @@ int UiHudChecks(QApplication &app) {
         hud.showAgentMessage(user);
         hud.showToolStatus(QStringLiteral("搜索整合包"));
         pump();
-        inkCheck(conv->toolLine(), t.secondary, t.text, QStringLiteral("工具状态行画成次要字色（不是正文色）"));
         inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudUserLine")), t.text, t.secondary, QStringLiteral("对话正文仍是正文色"));
         conv->markStopRequested();
         hud.setAgentStreaming(false);
@@ -1109,10 +1294,10 @@ int UiHudChecks(QApplication &app) {
         const auto secondaryRole = [&](QWidget *w) {
             return w != nullptr && w->property(role.constData()).toString() == Theme::secondaryTextRoleValue();
         };
-        check(secondaryRole(conv->toolLine()) && secondaryRole(conv->endLine()) &&
+        check(secondaryRole(conv->endLine()) &&
                   secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep"))) &&
                   secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent"))),
-              "工具行、提示行、进度副行与百分比挂次要字角色");
+              "提示行、进度副行与百分比挂次要字角色");
         hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
         pump();
         check(!secondaryRole(conv->endLine()), "失败那行摘掉次要字角色");
@@ -1123,6 +1308,40 @@ int UiHudChecks(QApplication &app) {
         pump();
         check(secondaryRole(conv->endLine()), "失败之后再来「已取消安装。」：换回次要字角色");
         inkCheck(conv->endLine(), t.secondary, t.text, QStringLiteral("「已取消安装。」画成次要字色"));
+    }
+
+    // ---- 开发用样张：只在设了 WTFML_HUD_SHOT_DIR 时存图（不进断言路径、不进启动器）。浮层里只有用户一句和小方，深 / 浅各一张 ----
+    if (const QString shotDir = qEnvironmentVariable("WTFML_HUD_SHOT_DIR"); !shotDir.isEmpty()) {
+        // 离屏平台没有中文字体，样张里的汉字会是方框：借系统的微软雅黑画。
+        const int fontId = QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
+        const QStringList families = fontId >= 0 ? QFontDatabase::applicationFontFamilies(fontId) : QStringList();
+        if (!families.isEmpty()) QApplication::setFont(QFont(families.first()));
+        for (const QString &preset : {QStringLiteral("dark"), QStringLiteral("emerald")}) {
+            Theme::setSpec(Theme::presetSpec(preset));
+            Theme::apply(app);
+            HudWindow hud;
+            hud.setInstances(sampleInstances(1), QStringLiteral("inst-0"));
+            hud.setAgentConfigured(true);
+            placeDefault(hud);
+            hud.show();
+            pump();
+            AgentView::Message user;
+            user.id = QStringLiteral("u");
+            user.user = true;
+            user.content = QStringLiteral("我想玩 ATM10");
+            hud.conversation()->beginTurn();  // 照产品顺序：先开一轮（会清掉上一段），用户那句随后到
+            hud.showAgentMessage(user);
+            pump();
+            QWidget *ind = hud.conversation()->statusIndicator();
+            for (auto *animation : ind->findChildren<QVariantAnimation *>())
+                if (animation->loopCount() == -1) animation->setCurrentTime(1100);  // 抬眼那一帧：眼睛睁着，往右上看
+            pump();
+            const QString tag = preset == QStringLiteral("dark") ? QStringLiteral("dark") : QStringLiteral("light");
+            hud.belowPanel()->grab().save(QDir(shotDir).filePath(QStringLiteral("thinking-%1.png").arg(tag)));
+            hud.grab().save(QDir(shotDir).filePath(QStringLiteral("bar-%1.png").arg(tag)));
+            ind->grab().scaled(ind->size() * 8, Qt::KeepAspectRatio, Qt::FastTransformation)
+                .save(QDir(shotDir).filePath(QStringLiteral("cube-%1-8x.png").arg(tag)));
+        }
     }
 
     return 0;
