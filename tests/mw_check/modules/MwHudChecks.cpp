@@ -567,10 +567,10 @@ int MwHudChecks(QApplication &app) {
         check(conv->state() == HudAgentState::Installing &&
                   labelText(conv, QStringLiteral("hudProgressTitle")) == QStringLiteral("安装 %1").arg(idA) &&
                   labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("下载模组") &&
-                  labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("37%"),
-              "B7-6 安装进度到 HUD：标题、步骤原文、百分比",
+                  conv->progressBar()->maximum() == 0,
+              "B7-6 安装进度到 HUD：标题、步骤原文、进度条流光（37% 不显示）",
               labelText(conv, QStringLiteral("hudProgressTitle")) + QLatin1Char('|') +
-                  labelText(conv, QStringLiteral("hudProgressPercent")));
+                  QString::number(conv->progressBar()->maximum()));
         tasks->cancel(cancelled);
         check(conv->state() == HudAgentState::Cancelled && conv->endLine()->text() == QStringLiteral("已取消安装。"),
               "B7-6 任务中心取消：HUD「已取消安装。」", conv->endLine()->text());
@@ -587,8 +587,8 @@ int MwHudChecks(QApplication &app) {
             {Tasks::TaskStep{QStringLiteral("校验登录状态"), Tasks::TaskStepState::Done, QString()},
              Tasks::TaskStep{QStringLiteral("检查启动文件"), Tasks::TaskStepState::Running, QString()}});
         check(labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("检查启动文件") &&
-                  labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("50%"),
-              "B7-6 启动进度到 HUD：步骤原文与百分比", labelText(conv, QStringLiteral("hudProgressPercent")));
+                  conv->progressBar()->maximum() == 0,
+              "B7-6 启动进度到 HUD：步骤原文、进度条流光（50% 不显示）", QString::number(conv->progressBar()->maximum()));
         tasks->succeed(launched);
         settle();
         check(conv->state() == HudAgentState::Done, "B7-6 启动任务成功：HUD 进 Done", QString::number(int(conv->state())));
@@ -629,9 +629,9 @@ int MwHudChecks(QApplication &app) {
                 {Tasks::TaskStep{QStringLiteral("校验登录状态"), Tasks::TaskStepState::Done, QString()},
                  Tasks::TaskStep{QStringLiteral("检查启动文件"), Tasks::TaskStepState::Running, QString()}});
             check(labelText(conv, QStringLiteral("hudProgressStep")) == QStringLiteral("检查启动文件") &&
-                      labelText(conv, QStringLiteral("hudProgressPercent")) == QStringLiteral("50%"),
-                  "B7-7 play.launch 的启动任务被认领：步骤与百分比到 HUD",
-                  labelText(conv, QStringLiteral("hudProgressPercent")));
+                      conv->progressBar()->maximum() == 0,
+                  "B7-7 play.launch 的启动任务被认领：步骤到 HUD、进度条流光",
+                  QString::number(conv->progressBar()->maximum()));
             tasks->succeed(ok);
             check(waitUntil([&] { return answered == 1; }) && conv->state() == HudAgentState::Done,
                   "B7-7 启动中 → 成功：HUD 进 Done（回调那一趟走完也不改）", QString::number(int(conv->state())));

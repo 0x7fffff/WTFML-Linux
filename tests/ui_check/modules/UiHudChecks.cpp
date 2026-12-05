@@ -846,10 +846,32 @@ int UiHudChecks(QApplication &app) {
         hud.setInstallProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("下载模组 (37/212)"), 42);
         pump();
         check(label(conv, "hudProgressTitle") == HudConversation::tr("安装 %1").arg(QStringLiteral("机械动力 1.20.1")) &&
-                  label(conv, "hudProgressPercent") == QStringLiteral("42%") &&
-                  label(conv, "hudProgressStep") == QStringLiteral("下载模组 (37/212)") && conv->progressBar()->value() == 42,
-              "Installing：标题「安装 名称」、副行步骤、右边百分比");
+                  label(conv, "hudProgressStep") == QStringLiteral("下载模组 (37/212)"),
+              "Installing：标题「安装 名称」、副行步骤");
         check(conv->progressBlock()->y() < conv->scrollArea()->y(), "进度条在浮层最上");
+        // #561：HUD 的进度条一律流光、不显示百分比（60% 一下跳到 100% 不协调）；步骤小字里句末的「NN%」也不显示
+        {
+            bool allIndeterminate = true;
+            QStringList bad;
+            for (const int percent : {-1, 0, 37, 60, 100}) {
+                hud.setInstallProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("下载模组"), percent);
+                if (conv->progressBar()->minimum() != 0 || conv->progressBar()->maximum() != 0) bad << QStringLiteral("安装 %1").arg(percent);
+                hud.setLaunchProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("检查启动文件"), percent);
+                if (conv->progressBar()->minimum() != 0 || conv->progressBar()->maximum() != 0) bad << QStringLiteral("启动 %1").arg(percent);
+            }
+            allIndeterminate = bad.isEmpty();
+            check(allIndeterminate && conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent")) == nullptr,
+                  "进度条：任意百分比下都是流光（范围 0..0），没有百分比那一格", bad.join(QLatin1Char(',')));
+            hud.setInstallProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("正在下载 Java 21… 37%"), -1);
+            check(label(conv, "hudProgressStep") == QStringLiteral("正在下载 Java 21…"),
+                  "进度小字：句末的「 37%」不显示（Java 下载那一句）", label(conv, "hudProgressStep"));
+            hud.setLaunchProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("正在下载 Java 21… 100%"), -1);
+            check(label(conv, "hudProgressStep") == QStringLiteral("正在下载 Java 21…"),
+                  "启动小字：句末的「 100%」同样不显示", label(conv, "hudProgressStep"));
+            hud.setInstallProgress(QStringLiteral("机械动力 1.20.1"), QStringLiteral("下载模组 (37/212)"), 42);
+            check(label(conv, "hudProgressStep") == QStringLiteral("下载模组 (37/212)"),
+                  "进度小字：不带百分比的句子原样显示", label(conv, "hudProgressStep"));
+        }
         hud.setAgentStreaming(true);
         hud.setAgentStreaming(false);
         check(hud.agentState() == State::Installing, "安装中模型那一轮结束：仍是 Installing");
@@ -1364,8 +1386,6 @@ int UiHudChecks(QApplication &app) {
         pump();
         inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep")), t.secondary, t.text,
                  QStringLiteral("进度副行画成次要字色"));
-        inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent")), t.secondary, t.text,
-                 QStringLiteral("进度百分比画成次要字色"));
         inkCheck(conv->findChild<QLabel *>(QStringLiteral("hudProgressTitle")), t.text, t.secondary,
                  QStringLiteral("进度标题是正文色"));
         // 淡字靠样式表的次要字规则取色：只写调色板时，真窗口样张里工具行画成了正文色。
@@ -1374,9 +1394,8 @@ int UiHudChecks(QApplication &app) {
             return w != nullptr && w->property(role.constData()).toString() == Theme::secondaryTextRoleValue();
         };
         check(secondaryRole(conv->endLine()) &&
-                  secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep"))) &&
-                  secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressPercent"))),
-              "提示行、进度副行与百分比挂次要字角色");
+                  secondaryRole(conv->findChild<QLabel *>(QStringLiteral("hudProgressStep"))),
+              "提示行与进度副行挂次要字角色");
         hud.showAgentFailure(QStringLiteral("下载失败：网络超时"));
         pump();
         check(!secondaryRole(conv->endLine()), "失败那行摘掉次要字角色");

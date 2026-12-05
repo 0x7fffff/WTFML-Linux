@@ -347,7 +347,12 @@ inline void run(QApplication &app, MainWindow &window, const QString &root) {
                       chat->conversation()->answerApproval(true); }},
         {600, [=]() { shotOf(chat, QStringLiteral("a3-install-waiting"));
                       chat->setInstallProgress(packName, QStringLiteral("下载模组 (87/212)"), 42); }},
+        // #561：HUD 进度条一律流光、不显示百分比；Java 下载那句小字句末的「 37%」也不显示（浅色桌面再拍一张）。
         {500, [=]() { shotOf(chat, QStringLiteral("a3-install-progress"));
+                      deskColor(QColor(240, 242, 245));
+                      chat->setInstallProgress(packName, QStringLiteral("正在下载 Java 21… 37%"), -1); }},
+        {500, [=]() { shotOf(chat, QStringLiteral("a3-install-progress-on-light"));
+                      deskColor(QColor(24, 28, 36));
                       chat->setLaunchNeedsLogin(packName); }},
         {500, [=]() { shotOf(chat, QStringLiteral("a3-needs-login"));
                       chat->clearLaunchNeedsLogin();

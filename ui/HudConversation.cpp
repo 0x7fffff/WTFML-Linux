@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStyle>
@@ -222,19 +223,11 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
     auto *progress = new QVBoxLayout(m_progress);
     progress->setContentsMargins(4, 2, 4, 2);
     progress->setSpacing(4);
-    auto *head = new QHBoxLayout;
-    head->setContentsMargins(0, 0, 0, 0);
-    head->setSpacing(8);
     m_progressTitle = new QLabel(m_progress);
     m_progressTitle->setObjectName(QStringLiteral("hudProgressTitle"));
     m_progressTitle->setFont(pixelFont(m_progressTitle->font(), Theme::textSize(Theme::TextRole::Body)));
     m_progressTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    head->addWidget(m_progressTitle, 1);
-    m_progressPercent = new QLabel(m_progress);
-    m_progressPercent->setObjectName(QStringLiteral("hudProgressPercent"));
-    m_progressPercent->setFont(pixelFont(m_progressPercent->font(), Theme::textSize(Theme::TextRole::Caption)));
-    head->addWidget(m_progressPercent);
-    progress->addLayout(head);
+    progress->addWidget(m_progressTitle);
     m_progressStep = new QLabel(m_progress);
     m_progressStep->setObjectName(QStringLiteral("hudProgressStep"));
     m_progressStep->setFont(pixelFont(m_progressStep->font(), Theme::textSize(Theme::TextRole::Caption)));
@@ -339,7 +332,7 @@ HudConversation::HudConversation(QWidget *parent) : QWidget(parent) {
         m_stickToBottom = bar->maximum() <= 0 || value >= bar->maximum() - 8;
     });
 
-    for (QLabel *label : {m_progressPercent, m_progressStep, m_endText, m_loginText}) markSecondary(label, true);
+    for (QLabel *label : {m_progressStep, m_endText, m_loginText}) markSecondary(label, true);
     Theme::follow(this, [this]() { restyle(); });
     restyle();
 }
@@ -352,7 +345,6 @@ void HudConversation::restyle() {
         label->setPalette(pal);
     };
     tone(m_progressTitle, t.text);
-    tone(m_progressPercent, t.secondary);
     tone(m_progressStep, t.secondary);
     tone(m_loginText, t.secondary);
     tone(m_endText, static_cast<EndRow *>(m_endRow)->failure ? Theme::textTone(t.dangerInk, t.danger) : t.secondary);
@@ -554,20 +546,21 @@ void HudConversation::setStreaming(bool streaming) {
     emit stateChanged(m_state);  // ▷ / 停止跟着换
 }
 
+void HudConversation::showProgressStep(const QString &step) {
+    // 步骤小字里可能带句末百分比（Java 下载那句「正在下载 Java 21… 37%」，任务中心要看）；HUD 只流光，不显示数字。
+    static const QRegularExpression trailingPercent(QStringLiteral(R"(\s*\d{1,3}%$)"));
+    QString text = step;
+    text.remove(trailingPercent);
+    m_progressStep->setText(text);
+    m_progressStep->setVisible(!text.isEmpty());
+}
+
 void HudConversation::setInstallProgress(const QString &instanceName, const QString &step, int percent, bool waiting) {
     m_progressKind = Progress::Install;
     m_progressName = instanceName;
     m_progressTitle->setText(waiting ? tr("排队中") : tr("安装 %1").arg(instanceName));
-    m_progressStep->setText(step);
-    m_progressStep->setVisible(!step.isEmpty());
-    m_progressPercent->setVisible(!waiting && percent >= 0);
-    m_progressPercent->setText(QStringLiteral("%1%").arg(qBound(0, percent, 100)));
-    if (waiting || percent < 0) {
-        m_bar->setRange(0, 0);
-    } else {
-        m_bar->setRange(0, 100);
-        m_bar->setValue(qBound(0, percent, 100));
-    }
+    showProgressStep(step);
+    m_bar->setRange(0, 0);  // HUD 一律流光：百分比会从 60% 一下跳到 100%，看着不协调（percent 不用）
     m_progress->show();
     m_endRow->hide();
     hideStatus();
@@ -579,16 +572,8 @@ void HudConversation::setLaunchProgress(const QString &instanceName, const QStri
     m_progressKind = Progress::Launch;
     m_progressName = instanceName;
     m_progressTitle->setText(tr("启动 %1").arg(instanceName));
-    m_progressStep->setText(step);
-    m_progressStep->setVisible(!step.isEmpty());
-    m_progressPercent->setVisible(percent >= 0);
-    m_progressPercent->setText(QStringLiteral("%1%").arg(qBound(0, percent, 100)));
-    if (percent < 0) {
-        m_bar->setRange(0, 0);
-    } else {
-        m_bar->setRange(0, 100);
-        m_bar->setValue(qBound(0, percent, 100));
-    }
+    showProgressStep(step);
+    m_bar->setRange(0, 0);
     m_progress->show();
     m_endRow->hide();
     hideStatus();
