@@ -2,6 +2,8 @@
 #include <QCoreApplication>
 #include "InstanceSettingsDialog.hpp"
 #include "InstanceUpgradePage.hpp"
+#include "InlineMessage.hpp"
+#include "OverlayHost.hpp"
 #include "MainWindowUI.hpp"
 #include "controllers/InstancePagesController.hpp"
 #include "manage/VersionManager.hpp"
@@ -14,8 +16,12 @@
 #include "operations/FabricVersionDeclaration.hpp"
 #include "util/ZipUtil.hpp"
 #include "settings/GlobalJavaSettings.hpp"
+#include <QComboBox>
 #include <QCryptographicHash>
+#include <QHeaderView>
+#include <QTableWidget>
 #include <QDir>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFutureWatcher>
@@ -24,6 +30,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QQueue>
 #include <QSet>
 #include <QTimer>
 #include <QTemporaryDir>
@@ -185,7 +192,9 @@ QString annotationAcceptedVersions(const QStringList &strings, bool *found, QStr
     return QString();
 }
 
-Scan scan(const QString &root, const QString &sourceId, const QString &cache, const std::shared_ptr<std::atomic_bool> &stop) {
+Scan scan(const QString &root, const QString &sourceId, const QString &cache,
+          const std::shared_ptr<std::atomic_bool> &stop,
+          const InstanceIconLookup::Options *identity = nullptr) {
     Scan result;
     const QDir mods(QDir(root).filePath(QStringLiteral("mods")));
     if (QFileInfo(mods.absolutePath()).isSymLink() || QFileInfo(mods.absolutePath()).isJunction()) {
@@ -198,7 +207,10 @@ Scan scan(const QString &root, const QString &sourceId, const QString &cache, co
         if (paths.size() >= 10000) { result.note = QObject::tr("模组超过 10000 个，列表已截断。"); break; }
         paths.append(file.absoluteFilePath());
     }
-    InstanceIconLookup::Options options; options.cacheDir = cache; options.cacheKey = sourceId; options.cacheOnly = true;
+    auto options = identity ? *identity : InstanceIconLookup::Options{};
+    options.cacheDir = cache;
+    options.cacheKey = sourceId;
+    options.cacheOnly = identity == nullptr;
     const auto cached = InstanceIconLookup::lookup(paths, options);
     QHash<QString, InstanceIconLookup::Found> identities;
     for (const auto &entry : cached.found) identities.insert(entry.path, entry);
@@ -713,6 +725,233 @@ QList<Presets::ModReference> UpgradeAssessment::replacementReferences(
         if (selectedByProject != nullptr) selectedByProject->insert(projectKey, one);
     }
     return references;
+}
+
+QByteArray UpgradeAssessment::serverModSnapshot(const QString &root) {
+    const QDir mods(QDir(root).filePath(QStringLiteral("mods")));
+    QJsonArray files;
+    for (const auto &file : mods.entryInfoList(
+             {QStringLiteral("*.jar"), QStringLiteral("*.jar.disabled")},
+             QDir::Files | QDir::Hidden | QDir::System, QDir::Name)) {
+        files.append(QJsonArray{file.fileName(), file.size(),
+                                file.lastModified().toMSecsSinceEpoch(), file.isSymLink()});
+    }
+    return QCryptographicHash::hash(QJsonDocument(files).toJson(QJsonDocument::Compact),
+                                    QCryptographicHash::Sha256);
+}
+
+UpgradeAssessment::ServerModSelection UpgradeAssessment::reviewServerMods(
+    OverlayHost *overlay, ResourceStore *store, const QString &root, const QString &serverId,
+    const QString &game, const QString &loader, const QString &loaderVersion,
+    const QString &javaPath, const InstanceIconLookup::Options &identity) {
+    ServerModSelection selection;
+    const QFileInfo dir(QDir(root).filePath(QStringLiteral("mods")));
+    if (dir.isSymLink() || dir.isJunction()) {
+        InlineMessage::warning(overlay, QObject::tr("服务端模组兼容性"),
+                               QObject::tr("模组目录是链接，无法创建升级副本。"));
+        return selection;
+    }
+    if (!dir.isDir() && loader != QStringLiteral("fabric")) {
+        selection.accepted = true;
+        selection.sourceSnapshot = serverModSnapshot(root);
+        return selection;
+    }
+    if (!overlay || overlay->promptOpen()) return selection;
+
+    InlineMessageBox box(MessageKind::Question, QObject::tr("服务端模组兼容性"),
+        QObject::tr("目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。").arg(game, loader),
+        {QObject::tr("创建升级副本"), QObject::tr("取消")}, -1, -1);
+    const auto continueButton = box.buttonAt(0);
+    continueButton->setEnabled(false);
+    auto *table = new QTableWidget(0, 3, &box);
+    table->setHorizontalHeaderLabels({QObject::tr("模组"), QObject::tr("兼容性"), QObject::tr("处理方式")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->verticalHeader()->hide();
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setMinimumHeight(280);
+    table->hide();
+    box.setContent(table, 760);
+    box.setNote(QObject::tr("正在读取本地模组并识别平台项目…"));
+
+    Scan assessment;
+    int javaMajor = 0;
+    QHash<QString, QString> notes;
+    QQueue<int> pending;
+    QHash<QString, int> active;
+    QList<QComboBox *> choices;
+    bool done = false;
+    const auto stop = std::make_shared<std::atomic_bool>(false);
+    const auto updateReady = [&] {
+        continueButton->setEnabled(done && std::all_of(choices.cbegin(), choices.cend(),
+            [](const QComboBox *choice) { return !choice->currentData().toString().isEmpty(); }));
+    };
+    const auto render = [&] {
+        done = true;
+        box.setNote(assessment.note);
+        if (!assessment.mods.isEmpty()) table->show();
+        for (const auto &mod : assessment.mods) {
+            const bool adding = mod.path.isEmpty();
+            const QString name = adding ? FabricApi::title() : mod.name;
+            QString basis;
+            const QString local = adding ? QObject::tr("未安装 Fabric API")
+                : localState(mod, game, loader, loaderVersion, javaMajor, &basis);
+            const bool compatible = local == QObject::tr("本地 Minecraft 声明符合");
+            const QString key = adding ? fabricApiRowKey() : QFileInfo(mod.path).fileName();
+            const QString status = notes.value(key, mod.identityProblem.isEmpty()
+                ? QObject::tr("未识别平台项目（无有效识别记录）") : mod.identityProblem);
+            const QString targetVersion = mod.replacement.versionNumber.isEmpty()
+                ? mod.replacement.id : mod.replacement.versionNumber;
+            const int row = table->rowCount();
+            table->insertRow(row);
+            auto *file = new QTableWidgetItem(name);
+            file->setToolTip(adding ? name : key);
+            table->setItem(row, 0, file);
+            auto *report = new QTableWidgetItem(local + QLatin1Char('\n') + status);
+            report->setToolTip(local + QLatin1Char('\n') + basis + QLatin1Char('\n') + status);
+            table->setItem(row, 1, report);
+            auto *choice = new QComboBox(table);
+            choice->setAccessibleName(name);
+            if (!adding && !compatible) choice->addItem(QObject::tr("请选择处理方式"), QString());
+            choice->addItem(adding ? QObject::tr("不安装") : QObject::tr("保留"), QStringLiteral("keep"));
+            if (!adding) choice->addItem(QObject::tr("禁用"), QStringLiteral("disable"));
+            if (mod.replacementAvailable) {
+                choice->addItem(adding ? QObject::tr("安装 %1").arg(targetVersion)
+                                      : QObject::tr("替换为 %1").arg(targetVersion),
+                                QStringLiteral("replace"));
+                if (adding) choice->setCurrentIndex(choice->count() - 1);
+            }
+            choices.append(choice);
+            table->setCellWidget(row, 2, choice);
+            table->setRowHeight(row, 52);
+            QObject::connect(choice, &QComboBox::currentIndexChanged, &box, updateReady);
+        }
+        if (assessment.mods.isEmpty()) box.setNote(QObject::tr("没有需要处理的启用模组。"));
+        updateReady();
+    };
+    const auto queryNext = [&] {
+        while (!pending.isEmpty() && active.size() < 8) {
+            const int index = pending.dequeue();
+            const auto &mod = assessment.mods.at(index);
+            const QString requestKey = QStringLiteral("server-upgrade:%1:%2")
+                .arg(quintptr(&box)).arg(index);
+            active.insert(requestKey, index);
+            store->fetchVersions(requestKey, mod.identity.projectId, mod.identity.source, game, loader);
+        }
+        if (pending.isEmpty() && active.isEmpty() && !done) render();
+    };
+    QObject::connect(store, &ResourceStore::versionsFinished, &box,
+        [&](const QString &key, const QList<ResourceCatalog::VersionEntry> &entries,
+            const QString &problem) {
+            if (!active.contains(key)) return;
+            auto &mod = assessment.mods[active.take(key)];
+            const QString row = mod.path.isEmpty() ? fabricApiRowKey() : QFileInfo(mod.path).fileName();
+            QList<ResourceCatalog::VersionEntry> usable;
+            for (const auto &entry : entries) {
+                const auto *file = entry.primaryFile();
+                if (problem.isEmpty() && !entry.id.isEmpty() && file && safeDownloadFile(*file) &&
+                    entry.gameVersions.contains(game) && entry.loaders.contains(loader, Qt::CaseInsensitive))
+                    usable.append(entry);
+            }
+            const int index = FabricApi::defaultVersionIndex(usable);
+            if (index >= 0) {
+                mod.replacementAvailable = true;
+                mod.replacement = usable.at(index);
+                notes.insert(row, QObject::tr("平台有目标发行版 %1").arg(
+                    mod.replacement.versionNumber.isEmpty() ? mod.replacement.id : mod.replacement.versionNumber));
+            } else {
+                notes.insert(row, problem.isEmpty() ? QObject::tr("平台未找到可验证的目标发行版")
+                                                    : QObject::tr("平台查询失败：%1").arg(problem));
+            }
+            queryNext();
+        });
+
+    selection.sourceSnapshot = serverModSnapshot(root);
+    QFutureWatcher<QPair<Scan, int>> watcher;
+    QObject::connect(&watcher, &QFutureWatcher<QPair<Scan, int>>::finished, &box, [&] {
+        auto result = watcher.result();
+        assessment = std::move(result.first);
+        javaMajor = result.second;
+        if (selection.sourceSnapshot != serverModSnapshot(root)) {
+            box.setNote(QObject::tr("模组清单已变化，请关闭并重新检查。"));
+            return;
+        }
+        if (loader == QStringLiteral("fabric") && !assessment.fabricApiPresent) {
+            Mod api;
+            api.name = FabricApi::title();
+            api.modId = QStringLiteral("fabric-api");
+            assessment.mods.prepend(api);
+        }
+        for (int i = 0; i < assessment.mods.size(); ++i) {
+            auto &mod = assessment.mods[i];
+            if (mod.modId == QStringLiteral("fabric-api")) {
+                mod.identity.source = ResourceCatalog::Source::Modrinth;
+                mod.identity.projectId = FabricApi::modrinthProjectId();
+                mod.identified = true;
+            }
+            if (mod.identified) pending.enqueue(i);
+        }
+        box.setNote(QObject::tr("正在查询目标版本的模组发行版…"));
+        queryNext();
+        QTimer::singleShot(120000, &box, [&] {
+            if (done) return;
+            for (const int index : active) pending.enqueue(index);
+            active.clear();
+            for (const int index : pending) {
+                const auto &mod = assessment.mods.at(index);
+                notes.insert(mod.path.isEmpty() ? fabricApiRowKey() : QFileInfo(mod.path).fileName(),
+                             QObject::tr("平台查询超时，结果未确认"));
+            }
+            pending.clear();
+            store->abortAll();
+            render();
+        });
+    });
+    watcher.setFuture(QtConcurrent::run([root, serverId, identity, stop, javaPath] {
+        const int major = javaPath.isEmpty() || stop->load()
+            ? 0 : GlobalJavaSettings::probeJavaMajorVersion(javaPath);
+        return qMakePair(scan(root, QStringLiteral("server-upgrade:") + serverId,
+                              identity.cacheDir, stop, &identity), major);
+    }));
+    overlay->execPrompt(&box);
+    stop->store(true);
+    active.clear();
+    pending.clear();
+    store->abortAll();
+    if (box.clickedIndex() != 0 || !done) return selection;
+
+    for (int i = 0; i < choices.size(); ++i) {
+        const auto &mod = assessment.mods.at(i);
+        const QString choice = choices.at(i)->currentData().toString();
+        const QString fileName = QFileInfo(mod.path).fileName();
+        const QString platform = mod.identity.source == ResourceCatalog::Source::CurseForge
+            ? QStringLiteral("curseforge") : QStringLiteral("modrinth");
+        const QString projectKey = platform + QLatin1Char(':') + mod.identity.projectId;
+        if (choice == QStringLiteral("disable")) {
+            selection.disable.append(fileName);
+            if (mod.identified) selection.disabledProjectKeys.append(projectKey);
+        }
+        if (choice != QStringLiteral("replace")) continue;
+        const QString row = fileName.isEmpty() ? fabricApiRowKey() : fileName;
+        const auto *file = mod.replacement.primaryFile();
+        selection.replace.append(row);
+        selection.replacements.insert(row, QVariantMap{
+            {QStringLiteral("title"), mod.name},
+            {QStringLiteral("oldFile"), fileName},
+            {QStringLiteral("platform"), platform},
+            {QStringLiteral("projectId"), mod.identity.projectId},
+            {QStringLiteral("projectKey"), projectKey},
+            {QStringLiteral("versionId"), mod.replacement.id},
+            {QStringLiteral("lockVersion"), true},
+            {QStringLiteral("fileName"), file->filename},
+            {QStringLiteral("url"), file->url},
+            {QStringLiteral("sha1"), file->sha1},
+            {QStringLiteral("size"), file->size},
+        });
+    }
+    selection.accepted = true;
+    return selection;
 }
 
 void UpgradeAssessment::setWallClockBudgetsForTesting(bool enabled) { g_wallClockBudgets.store(enabled); }

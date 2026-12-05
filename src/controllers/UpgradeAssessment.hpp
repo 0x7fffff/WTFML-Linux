@@ -9,6 +9,8 @@
 class InstanceSettingsDialog;
 class VersionManager;
 class ResourceStore;
+class OverlayHost;
+namespace InstanceIconLookup { struct Options; }
 
 // Read-only assessment. Owned by the instance page; never installs or changes files.
 namespace UpgradeAssessment {
@@ -34,6 +36,22 @@ inline QString fabricApiRowKey() { return QStringLiteral(":fabric-api"); }
 QList<Presets::ModReference> replacementReferences(const QStringList &files, const QVariantMap &info,
                                                   QHash<QString, QVariantMap> *selectedByProject,
                                                   QString *badFile);
+
+struct ServerModSelection {
+    bool accepted = false;
+    QStringList disable;
+    QStringList disabledProjectKeys;
+    QStringList replace;
+    QVariantMap replacements;
+    QByteArray sourceSnapshot;
+};
+
+QByteArray serverModSnapshot(const QString &root);
+ServerModSelection reviewServerMods(OverlayHost *overlay, ResourceStore *store,
+                                    const QString &root, const QString &serverId,
+                                    const QString &game, const QString &loader,
+                                    const QString &loaderVersion, const QString &javaPath,
+                                    const InstanceIconLookup::Options &identity);
 
 void attach(InstanceSettingsDialog *dialog, VersionManager *versions, ResourceStore *store,
             const QString &sourceId, const QString &root, const QString &identityCache);

@@ -3,6 +3,9 @@
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ServerSettingsController.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
+#include "controllers/UpgradeAssessment.hpp"
+#include "download/ResourceStore.hpp"
+#include "manage/InstanceIconLookup.hpp"
 #include "WorldSettingsPage.hpp"
 #include "manage/WorldFiles.hpp"
 #include "manage/VersionManager.hpp"
@@ -202,6 +205,43 @@ void runServerSettingsPageTests() {
         check(addWorld && addWorld->isVisible() && addWorld->isEnabled() &&
                   worldSelector && worldSelector->findData(QStringLiteral("pending-world")) >= 0,
               "服务端世界：添加入口与待生成的世界显示在世界选择栏");
+        {
+            FakeResourceApi api;
+            check(api.start(), "服务端升级：本地版本接口启动");
+            api.filesBody = QJsonDocument(QJsonArray{QJsonObject{
+                {"id", "api-target"}, {"version_number", "2.0"}, {"version_type", "release"},
+                {"game_versions", QJsonArray{"1.21.1"}}, {"loaders", QJsonArray{"fabric"}},
+                {"files", QJsonArray{QJsonObject{
+                    {"url", api.baseUrl() + "/fabric-api.jar"}, {"filename", "fabric-api.jar"},
+                    {"primary", true}, {"size", 64},
+                    {"hashes", QJsonObject{{"sha1", QString(40, QLatin1Char('a'))}}}}}}}})
+                .toJson(QJsonDocument::Compact);
+            ResourceStore store;
+            store.setModrinthApiBaseOverride(api.baseUrl());
+            InstanceIconLookup::Options identity;
+            identity.modrinthApiBaseOverride = api.baseUrl();
+            QElapsedTimer wait;
+            wait.start();
+            QTimer answer;
+            answer.setInterval(10);
+            QObject::connect(&answer, &QTimer::timeout, &answer, [&] {
+                if (auto *prompt = currentPrompt()) {
+                    if (prompt->buttonAt(0)->isEnabled()) prompt->buttonAt(0)->click();
+                    else if (wait.elapsed() > 10000) prompt->reject();
+                }
+            });
+            answer.start();
+            auto plan = UpgradeAssessment::reviewServerMods(
+                w.ui()->overlay(), &store, serverDir, serverId, QStringLiteral("1.21.1"),
+                QStringLiteral("fabric"), {}, {}, identity);
+            answer.stop();
+            const auto references = UpgradeAssessment::replacementReferences(plan.replace, plan.replacements,
+                                                                             nullptr, nullptr);
+            check(plan.accepted && api.filesHits == 1 && references.size() == 1 &&
+                      references.first().versionId == QStringLiteral("api-target") &&
+                      !QFileInfo::exists(QDir(serverDir).filePath(QStringLiteral("mods/fabric-api.jar"))),
+                  "服务端升级：Fabric API 确认锁定目标版本，评估期间源服务端未写入");
+        }
         auto *worldEditor = page->worldEditor();
         worldEditor->setFileEditingOpen(true);
         auto *worldNameEdit = worldEditor->findChild<QLineEdit *>(WorldSettingsPage::nameEditName());

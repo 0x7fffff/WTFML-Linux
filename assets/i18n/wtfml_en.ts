@@ -17119,6 +17119,34 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <translation>Import copy</translation>
         </message>
         <message>
+            <source>模组 %1 的替换信息不完整。</source>
+            <translation>Replacement information is incomplete for %1.</translation>
+        </message>
+        <message>
+            <source>已禁用的模组 %1 是所选替换项的必要前置。</source>
+            <translation>The selected replacements require the disabled mod %1.</translation>
+        </message>
+        <message>
+            <source>正在为升级副本下载并校验模组及前置…</source>
+            <translation>Downloading and verifying mods and dependencies for the upgrade copy…</translation>
+        </message>
+        <message>
+            <source>未能准备升级副本的模组文件。</source>
+            <translation>Could not prepare mods for the upgrade copy.</translation>
+        </message>
+        <message>
+            <source>模组清单已变化，请关闭并重新检查。</source>
+            <translation>The mod list changed. Close this dialog and run the check again.</translation>
+        </message>
+        <message>
+            <source>无法在升级副本中禁用 %1。</source>
+            <translation>Could not disable %1 in the upgrade copy.</translation>
+        </message>
+        <message>
+            <source>无法在升级副本中替换 %1。</source>
+            <translation>Could not replace %1 in the upgrade copy.</translation>
+        </message>
+        <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
             <translation>Project not found. Check the resource platform and project ID.</translation>
         </message>
@@ -28555,12 +28583,80 @@ Move Java or the instance to a shallower folder (e.g. D:/MC) and try again.</tra
     <context>
         <name>QObject</name>
         <message>
+            <source>服务端模组兼容性</source>
+            <translation>Server mod compatibility</translation>
+        </message>
+        <message>
+            <source>模组目录是链接，无法创建升级副本。</source>
+            <translation>The mods folder is a link. The upgrade copy could not be created.</translation>
+        </message>
+        <message>
+            <source>目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。</source>
+            <translation>Target: Minecraft %1 · %2. Your choices apply only to the upgrade copy.</translation>
+        </message>
+        <message>
+            <source>创建升级副本</source>
+            <translation>Create upgrade copy</translation>
+        </message>
+        <message>
+            <source>兼容性</source>
+            <translation>Compatibility</translation>
+        </message>
+        <message>
+            <source>处理方式</source>
+            <translation>Action</translation>
+        </message>
+        <message>
+            <source>正在读取本地模组并识别平台项目…</source>
+            <translation>Reading local mods and identifying projects…</translation>
+        </message>
+        <message>
+            <source>未安装 Fabric API</source>
+            <translation>Fabric API is absent</translation>
+        </message>
+        <message>
+            <source>请选择处理方式</source>
+            <translation>Select an action</translation>
+        </message>
+        <message>
+            <source>不安装</source>
+            <translation>Skip installation</translation>
+        </message>
+        <message>
+            <source>保留</source>
+            <translation>Keep</translation>
+        </message>
+        <message>
             <source>禁用</source>
             <translation>Disable</translation>
         </message>
         <message>
             <source>安装 %1</source>
             <translation>Install %1</translation>
+        </message>
+        <message>
+            <source>替换为 %1</source>
+            <translation>Replace with %1</translation>
+        </message>
+        <message>
+            <source>没有需要处理的启用模组。</source>
+            <translation>No enabled mods need attention.</translation>
+        </message>
+        <message>
+            <source>平台未找到可验证的目标发行版</source>
+            <translation>No verifiable release for the target version</translation>
+        </message>
+        <message>
+            <source>模组清单已变化，请关闭并重新检查。</source>
+            <translation>The mod list changed. Close this dialog and run the check again.</translation>
+        </message>
+        <message>
+            <source>正在查询目标版本的模组发行版…</source>
+            <translation>Looking up mod releases for the target version…</translation>
+        </message>
+        <message>
+            <source>平台查询超时，结果未确认</source>
+            <translation>The platform lookup timed out.</translation>
         </message>
         <message>
             <source>目标已存在，原有文件已保留：%1</source>
@@ -33277,6 +33373,10 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>无法创建世界目录。</source>
             <translation>Could not create the world folder.</translation>
+        </message>
+        <message>
+            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。</source>
+            <translation>Install the new version in a separate server copy. The original server and saves stay in place. Choose which mods to keep, disable, or replace in the copy.</translation>
         </message>
         <message>
             <source>编辑存档</source>

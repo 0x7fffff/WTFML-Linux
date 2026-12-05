@@ -16789,6 +16789,34 @@ Minecraft %2 / %3 %4</source>
             <translation>导入副本</translation>
         </message>
         <message>
+            <source>模组 %1 的替换信息不完整。</source>
+            <translation>模组 %1 的替换信息不完整。</translation>
+        </message>
+        <message>
+            <source>已禁用的模组 %1 是所选替换项的必要前置。</source>
+            <translation>已禁用的模组 %1 是所选替换项的必要前置。</translation>
+        </message>
+        <message>
+            <source>正在为升级副本下载并校验模组及前置…</source>
+            <translation>正在为升级副本下载并校验模组及前置…</translation>
+        </message>
+        <message>
+            <source>未能准备升级副本的模组文件。</source>
+            <translation>未能准备升级副本的模组文件。</translation>
+        </message>
+        <message>
+            <source>模组清单已变化，请关闭并重新检查。</source>
+            <translation>模组清单已变化，请关闭并重新检查。</translation>
+        </message>
+        <message>
+            <source>无法在升级副本中禁用 %1。</source>
+            <translation>无法在升级副本中禁用 %1。</translation>
+        </message>
+        <message>
+            <source>无法在升级副本中替换 %1。</source>
+            <translation>无法在升级副本中替换 %1。</translation>
+        </message>
+        <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -28051,6 +28079,82 @@ SHA-256：%2
     <context>
         <name>QObject</name>
         <message>
+            <source>服务端模组兼容性</source>
+            <translation>服务端模组兼容性</translation>
+        </message>
+        <message>
+            <source>模组目录是链接，无法创建升级副本。</source>
+            <translation>模组目录是链接，无法创建升级副本。</translation>
+        </message>
+        <message>
+            <source>目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。</source>
+            <translation>目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。</translation>
+        </message>
+        <message>
+            <source>创建升级副本</source>
+            <translation>创建升级副本</translation>
+        </message>
+        <message>
+            <source>兼容性</source>
+            <translation>兼容性</translation>
+        </message>
+        <message>
+            <source>处理方式</source>
+            <translation>处理方式</translation>
+        </message>
+        <message>
+            <source>正在读取本地模组并识别平台项目…</source>
+            <translation>正在读取本地模组并识别平台项目…</translation>
+        </message>
+        <message>
+            <source>未安装 Fabric API</source>
+            <translation>未安装 Fabric API</translation>
+        </message>
+        <message>
+            <source>请选择处理方式</source>
+            <translation>请选择处理方式</translation>
+        </message>
+        <message>
+            <source>不安装</source>
+            <translation>不安装</translation>
+        </message>
+        <message>
+            <source>保留</source>
+            <translation>保留</translation>
+        </message>
+        <message>
+            <source>禁用</source>
+            <translation>禁用</translation>
+        </message>
+        <message>
+            <source>安装 %1</source>
+            <translation>安装 %1</translation>
+        </message>
+        <message>
+            <source>替换为 %1</source>
+            <translation>替换为 %1</translation>
+        </message>
+        <message>
+            <source>没有需要处理的启用模组。</source>
+            <translation>没有需要处理的启用模组。</translation>
+        </message>
+        <message>
+            <source>平台未找到可验证的目标发行版</source>
+            <translation>平台未找到可验证的目标发行版</translation>
+        </message>
+        <message>
+            <source>模组清单已变化，请关闭并重新检查。</source>
+            <translation>模组清单已变化，请关闭并重新检查。</translation>
+        </message>
+        <message>
+            <source>正在查询目标版本的模组发行版…</source>
+            <translation>正在查询目标版本的模组发行版…</translation>
+        </message>
+        <message>
+            <source>平台查询超时，结果未确认</source>
+            <translation>平台查询超时，结果未确认</translation>
+        </message>
+        <message>
             <source>目标已存在，原有文件已保留：%1</source>
             <translation type="unfinished"></translation>
         </message>
@@ -32690,6 +32794,10 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>无法创建世界目录。</source>
             <translation>无法创建世界目录。</translation>
+        </message>
+        <message>
+            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。</source>
+            <translation>安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。</translation>
         </message>
         <message>
             <source>编辑存档</source>

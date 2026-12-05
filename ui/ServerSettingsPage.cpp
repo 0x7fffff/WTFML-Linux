@@ -808,7 +808,7 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
     }
     {
         auto *layout = addSectionPage(m_stack, QStringLiteral("serverSettingsUpgrade"));
-        layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。")));
+        layout->addWidget(makeNoteLabel(nullptr, tr("安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。")));
         auto addInput = [&](const QString &title, const QString &name, QWidget *option = nullptr) {
             auto *row = new QWidget;
             auto *rowLayout = new QVBoxLayout(row);

@@ -9,7 +9,7 @@
  * ③ 世界备份 `BackupFiles`（它那一套引擎 / 任务账本，和世界页**共用同一条路**）
  * ④ 体检 `ServerCheck`（纯值进、结论出）+ `ServerPortCheck`（真占一次端口）
  *
- * 配置与存档编辑直接保存到所选服务端。世界导入在暂存目录准备副本。
+ * 配置与存档编辑直接保存到所选服务端。世界导入和升级分别在暂存目录准备副本。
  */
 
 #include "controllers/ServerSettingsPageController.hpp"
@@ -26,9 +26,16 @@
 #include "controllers/ServerVersionPicker.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/ServerRunController.hpp"
+#include "controllers/UpgradeAssessment.hpp"
+#include "download/FabricApi.hpp"
+#include "download/ResourceStore.hpp"
 #include "controllers/BackupController.hpp"
+#include "controllers/ActivityCenterController.hpp"
 #include "manage/BackupFiles.hpp"
 #include "manage/FolderManager.hpp"
+#include "manage/InstanceIconLookup.hpp"
+#include "presets/PresetModInstaller.hpp"
+#include "settings/LauncherSettings.hpp"
 #include "manage/WorldFiles.hpp"
 #include "server/ServerModel.hpp"
 #include "server/ServerPropertiesForm.hpp"
@@ -892,6 +899,41 @@ void ServerSettingsPageController::createUpgradeCopy() {
     QString java;
     if (!m_owner.pickServerInstallerJava(request, &java)) return;
     const QString root = ServerRegistry::rootDir();
+    const QString loader = ServerInstall::flavorToken(request.flavor);
+    using Flavor = ServerInstall::Flavor;
+    const bool checksMods = request.flavor == Flavor::Fabric || request.flavor == Flavor::Forge ||
+                            request.flavor == Flavor::NeoForge || request.flavor == Flavor::Quilt;
+    UpgradeAssessment::ServerModSelection selection;
+    if (checksMods) {
+        InstanceIconLookup::Options identity;
+        identity.curseForgeApiKey = m_owner.m_settings->curseForgeApiKey();
+        identity.modrinthApiBaseOverride = m_owner.m_settings->modrinthApiBaseOverride();
+        identity.curseForgeApiBaseOverride = m_owner.m_settings->curseForgeApiBaseOverride();
+        identity.cacheDir = AppPaths::instanceIconCacheDir();
+        ResourceStore reviewStore;
+        reviewStore.setCurseForgeApiKey(identity.curseForgeApiKey);
+        reviewStore.setModrinthApiBaseOverride(identity.modrinthApiBaseOverride);
+        reviewStore.setCurseForgeApiBaseOverride(identity.curseForgeApiBaseOverride);
+        m_copyingUpgrade = true;
+        selection = UpgradeAssessment::reviewServerMods(
+            m_owner.m_ui->overlay(), &reviewStore, entry.dirPath, id, request.gameVersion,
+            loader, request.loaderVersion, info.javaPath.isEmpty() ? java : info.javaPath, identity);
+        m_copyingUpgrade = false;
+        if (!selection.accepted || !isShowing(id) || !m_editable || root != ServerRegistry::rootDir() ||
+            m_owner.m_serverInstall->isRunning() || m_owner.m_serverRun->fileBusy(id)) return;
+        if (!ServerWriteGuard::acquire(id, &problem)) {
+            InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"), problem);
+            return;
+        }
+    }
+    QString badFile;
+    const auto references = UpgradeAssessment::replacementReferences(
+        selection.replace, selection.replacements, nullptr, &badFile);
+    if (!badFile.isEmpty()) {
+        InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"),
+                               MainWindow::tr("模组 %1 的替换信息不完整。").arg(badFile));
+        return;
+    }
     auto staging = std::make_shared<QTemporaryDir>(QDir(root).absoluteFilePath(QStringLiteral("../.wtfml-server-upgrade-XXXXXX")));
     if (!staging->isValid()) {
         InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法创建升级副本"),
@@ -906,17 +948,28 @@ void ServerSettingsPageController::createUpgradeCopy() {
     info.loaderVersion = request.loaderVersion;
     info.installerVersion = request.installerVersion;
     info.buildId = request.buildId;
-    info.instanceFiles = {};  // 原服务端当初那一版 Fabric API 是旧游戏版本的，副本不照它补
+    QList<VersionManager::ResourceFile> instanceFiles;
+    for (const QString &key : selection.replace) {
+        const auto replacement = selection.replacements.value(key).toMap();
+        if (replacement.value(QStringLiteral("projectId")).toString() == FabricApi::modrinthProjectId()) {
+            instanceFiles.append(VersionManager::ResourceFile{
+                replacement.value(QStringLiteral("url")).toString(),
+                replacement.value(QStringLiteral("fileName")).toString(),
+                replacement.value(QStringLiteral("sha1")).toString(),
+                replacement.value(QStringLiteral("size")).toLongLong(),
+                QString(), FabricApi::title()});
+        }
+    }
+    info.instanceFiles = VersionManager::instanceFilesToJson(instanceFiles);
     const QString copyId = ServerRegistry::uniqueServerId(ServerRegistry::sanitizeId(info.name));
     info.serverId = copyId;
     const auto task = m_owner.beginTask(Tasks::TaskKind::Other, MainWindow::tr("准备服务端升级副本"), id, {});
     m_copyingUpgrade = true;
     m_owner.m_serverRun->setFileBusy(id, true);
     refreshRunStateIfShowing(id);
-    auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, staging, candidate, root, id, copyId, request, task] {
-        QString error = watcher->result();
-        watcher->deleteLater();
+    const auto publish = [this, staging, candidate, root, id, copyId, request, task](
+                             QString error, bool cancelled = false) {
+        m_owner.clearUpdateFlowCancel(task);
         m_copyingUpgrade = false;
         const bool sameRoot = root == ServerRegistry::rootDir();
         m_owner.m_serverRun->setFileBusy(id, false);
@@ -928,12 +981,70 @@ void ServerSettingsPageController::createUpgradeCopy() {
                 if (error.isEmpty()) error = MainWindow::tr("无法发布升级副本。");
             }
         }
+        if (cancelled) {
+            m_owner.m_activityCenter->tasks()->cancel(task);
+            return;
+        }
         m_owner.finishTask(task, error.isEmpty(), error);
         if (!error.isEmpty()) return;
         m_owner.refreshServerList();
         m_owner.installServer(copyId, request);
+    };
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this,
+            [this, watcher, publish, candidate, root, request, loader, references, task,
+             disabled = selection.disabledProjectKeys] {
+        const QString error = watcher->result();
+        watcher->deleteLater();
+        if (!error.isEmpty() || references.isEmpty()) {
+            publish(error);
+            return;
+        }
+        if (root != ServerRegistry::rootDir()) {
+            publish(MainWindow::tr("游戏目录已切换，未发布升级副本。"));
+            return;
+        }
+        auto *store = new ResourceStore(this);
+        store->setModrinthApiBaseOverride(m_owner.m_settings->modrinthApiBaseOverride());
+        store->setCurseForgeApiBaseOverride(m_owner.m_settings->curseForgeApiBaseOverride());
+        auto *installer = new Presets::PresetModInstaller(this, store);
+        store->setParent(installer);
+        const auto conflict = std::make_shared<QString>();
+        installer->setReviewHandler([disabled, conflict](const Presets::ModInstallPlan &plan,
+                   std::function<void(Presets::PresetModInstaller::ReviewDecision)> reply) {
+            for (const auto &row : plan.rows) {
+                if (row.required && disabled.contains(row.key)) {
+                    *conflict = MainWindow::tr("已禁用的模组 %1 是所选替换项的必要前置。").arg(row.title);
+                    break;
+                }
+            }
+            reply({conflict->isEmpty(), {}});
+        });
+        Tasks::TaskCapabilities caps;
+        caps.canCancel = true;
+        m_owner.m_activityCenter->tasks()->setCapabilities(task, caps);
+        m_owner.setUpdateFlowCancel(task, [installer] {
+            installer->cancel();
+            return true;
+        }, [] { return true; });
+        m_owner.m_activityCenter->tasks()->setDetail(task,
+            MainWindow::tr("正在为升级副本下载并校验模组及前置…"));
+        installer->start(references, candidate, request.gameVersion, loader,
+            m_owner.m_settings->curseForgeApiKey(),
+            [root] { return root != ServerRegistry::rootDir(); },
+            [installer, publish, conflict](Presets::PresetModInstaller::Result result) {
+                installer->deleteLater();
+                const QString error = !conflict->isEmpty() ? *conflict : result.ok ? QString()
+                    : result.lines.isEmpty() ? MainWindow::tr("未能准备升级副本的模组文件。")
+                                             : result.lines.join(QLatin1Char('\n'));
+                publish(error, conflict->isEmpty() && result.cancelled);
+            });
     });
-    watcher->setFuture(QtConcurrent::run([staging, candidate, source = entry.dirPath, worlds, info]() -> QString {
+    watcher->setFuture(QtConcurrent::run(
+        [staging, candidate, source = entry.dirPath, worlds, info, selection]() -> QString {
+        if (!selection.sourceSnapshot.isEmpty() &&
+            selection.sourceSnapshot != UpgradeAssessment::serverModSnapshot(source))
+            return MainWindow::tr("模组清单已变化，请关闭并重新检查。");
         if (!QDir().mkpath(candidate)) return MainWindow::tr("无法创建服务端暂存目录。");
         QStringList keep = worlds;
         for (const QString &world : worlds) {
@@ -956,6 +1067,25 @@ void ServerSettingsPageController::createUpgradeCopy() {
                 ? copyTreeWithoutFollowingLinks(file.absoluteFilePath(), target, {}, &error)
                 : file.isFile() && QFile::copy(file.absoluteFilePath(), target);
             if (!copied) return error.isEmpty() ? MainWindow::tr("无法复制 %1。").arg(name) : error;
+        }
+        if (!selection.sourceSnapshot.isEmpty() &&
+            selection.sourceSnapshot != UpgradeAssessment::serverModSnapshot(source))
+            return MainWindow::tr("模组清单已变化，请关闭并重新检查。");
+        const QDir mods(QDir(candidate).filePath(QStringLiteral("mods")));
+        for (const QString &file : selection.disable) {
+            if (!QFile::rename(mods.filePath(file), mods.filePath(file + QStringLiteral(".disabled"))))
+                return MainWindow::tr("无法在升级副本中禁用 %1。").arg(file);
+        }
+        const QDir retired(staging->path());
+        if (!selection.replace.isEmpty() && !retired.mkdir(QStringLiteral("old-mods")))
+            return MainWindow::tr("无法创建服务端暂存目录。");
+        for (const QString &key : selection.replace) {
+            const QString file = selection.replacements.value(key).toMap()
+                                     .value(QStringLiteral("oldFile")).toString();
+            if (!file.isEmpty() && !QFile::rename(mods.filePath(file),
+                retired.filePath(QStringLiteral("old-mods/") + file))) {
+                return MainWindow::tr("无法在升级副本中替换 %1。").arg(file);
+            }
         }
         QSaveFile metadata(QDir(candidate).filePath(AppPaths::serverMetaFileName()));
         const QByteArray raw = ServerModel::toJson(info);
