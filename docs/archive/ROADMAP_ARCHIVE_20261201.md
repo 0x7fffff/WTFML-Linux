@@ -39,7 +39,7 @@
 
 ## 4. 智能体（Agent）
 
-后续改造分两条线：[#207](https://github.com/wtfml/WTFML/issues/207)（A 线：真实模型评测集、崩溃知识、Token 与缓存、按需安装资源）与 [#208](https://github.com/wtfml/WTFML/issues/208)（B 线：拆大文件、合并状态、单一对话入口、审批简化）。下文 R14–R22 并入 A 线；两条线认领后替换本节。
+后续改造分两条线：[#207](https://github.com/Hyperlands/WTFML/issues/207)（A 线：真实模型评测集、崩溃知识、Token 与缓存、按需安装资源）与 [#208](https://github.com/Hyperlands/WTFML/issues/208)（B 线：拆大文件、合并状态、单一对话入口、审批简化）。下文 R14–R22 并入 A 线；两条线认领后替换本节。
 
 现行行为、工具上限与待人工验证清单见 [AGENT](../features/AGENT.md)，安全边界见 [SECURITY_BOUNDARIES](../features/SECURITY_BOUNDARIES.md)。Stage 5 已完成，交付与代码位置见 [AGENT_AUTONOMY](../dev/AGENT_AUTONOMY.md)。
 
@@ -115,8 +115,8 @@
 | 正式更新通道 | 用户要求正版登录全链完成后再做 | 登录验收完成后确认发布与签名策略 |
 | gzip/段错首因 | 缺可复现现场（2026-10-25 实例模块 gzip 夹具创建失败后级联段错，已加防护） | 保留旧证据，复现时定位，不持续空跑 |
 | 工具箱独立窗口/搜索/彩蛋（P3） | 尚未确认产品范围 | 用户明确选择范围后实施 |
-| HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；设想与已定方向见 [#204](https://github.com/wtfml/WTFML/issues/204) | 用户确认开工 |
-| 服务端升级副本适配模组（含 Fabric API） | 暂不做：模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/wtfml/WTFML/issues/179) | 用户确认开工 |
+| HUD 第三期「游戏内提问」 | `/wtf` 客户端命令未做，HUD 的智能体只在启动器里对话；设想与已定方向见 [#204](https://github.com/Hyperlands/WTFML/issues/204) | 用户确认开工 |
+| 服务端升级副本适配模组（含 Fabric API） | 暂不做：模组原样复制、不自动更新，升级区已写明请自行确认兼容；备忘见 [#179](https://github.com/Hyperlands/WTFML/issues/179) | 用户确认开工 |
 
 ## 8. 约束与完成标准
 

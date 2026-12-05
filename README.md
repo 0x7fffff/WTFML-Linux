@@ -7,7 +7,7 @@
 <p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/wtfml/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
+  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
 <p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
@@ -100,7 +100,7 @@ Issues and pull requests are welcome. When reporting a problem, attaching `logs/
 
 ## <img src="assets/readme/h-contributors-en.svg" alt="Contributors" height="40">
 
-<a href="https://github.com/wtfml/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=wtfml/WTFML" alt="Contributors"></a>
+<a href="https://github.com/Hyperlands/WTFML/graphs/contributors"><img src="https://contrib.rocks/image?repo=Hyperlands/WTFML" alt="Contributors"></a>
 
 ## <img src="assets/readme/h-license-en.svg" alt="License" height="40">
 

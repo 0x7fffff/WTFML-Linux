@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 COLOR = 0x6C68BC
-REPO = os.environ.get('GITHUB_REPOSITORY', 'wtfml/WTFML')
+REPO = os.environ.get('GITHUB_REPOSITORY', 'Hyperlands/WTFML')
 SHA = os.environ.get('GITHUB_SHA', 'dev')
 ICON = f'https://raw.githubusercontent.com/{REPO}/{SHA}/assets/app/wtfml-256.png'
 # Discord limits: title 256, description 4096, field name 256, value 1024, 25 fields, 6000 per message.
