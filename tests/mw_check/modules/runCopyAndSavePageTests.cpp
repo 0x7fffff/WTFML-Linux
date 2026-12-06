@@ -1,7 +1,9 @@
 #include "Support.hpp"
+#include "Animations.hpp"
 #include "support/DirectoryLink.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include <QLockFile>
+#include <QScopeGuard>
 #include "ui_check/modules/UiInstanceFilesTestHelpers.hpp"
 void runCopyAndSavePageTests() {
     const QString originalDir = AppPaths::minecraftDir();
@@ -554,10 +556,15 @@ void runCopyAndSavePageTests() {
         check(srcBytes == QByteArray("jar-bytes"), "★ T27.3b 源实例一个字节都没动");
     }
 
-    // 升级副本的返回动作带收场动画，等覆盖层完成关闭再打开下一页。
-    pumpUntil([&] { return window.ui() && !window.ui()->overlay()->isOpen(); }, 3000);
     header("T27.3e 存档页批量删除：目录锁拿不到（deleteWorldInBackground 同步拒绝）时不挂死");
     {
+        const bool animationsWereEnabled = Anim::enabled();
+        Anim::setEnabled(false);
+        const auto restoreAnimations = qScopeGuard([=] { Anim::setEnabled(animationsWereEnabled); });
+        auto *transferOverlay = window.ui()->overlay();
+        if (transferOverlay->pageOpen()) transferOverlay->dismiss();
+        check(pumpUntil([&] { return !transferOverlay->isOpen(); }, 3000),
+              "T27.3e 上一次升级副本的覆盖层已关闭");
         // 回归：第一发同步回调 whenDone(false) 时 loop.quit() 早于 loop.exec()，exec() 永不返回。
         const QString world = versionDir + QStringLiteral("/saves/我的世界");
         QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
@@ -574,28 +581,41 @@ void runCopyAndSavePageTests() {
             QString lockProblem;
             check(!DirectorySessionLock::acquire(AppPaths::minecraftDir(), &lockProblem),
                   "T27.3e 确认文件操作使用的目录锁不可取得", lockProblem);
-            PromptAnswerer answerer({0});  // 确认框点「删除」，失败提示点第一颗
-            answerer.start();
-            bool returned = false;
+            // 只操作这一个窗口的确认卡与锁失败卡。其他窗口的提示不参与此用例。
+            QStringList promptTitles;
+            QString failureText;
+            QTimer prompts;
+            prompts.setInterval(10);
+            QObject::connect(&prompts, &QTimer::timeout, &prompts, [&] {
+                if (!host->promptOpen()) return;
+                for (auto *box : host->findChildren<InlineMessageBox *>()) {
+                    if (!box->isVisibleTo(host)) continue;
+                    const auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+                    auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
+                    if (!title || !button || !button->isEnabled()) continue;
+                    promptTitles.append(title->text());
+                    if (const auto *body = box->findChild<QLabel *>(InlineMessageBox::textLabelName()))
+                        failureText = body->text();
+                    button->click();
+                    break;
+                }
+            });
+            ++g_modalHandlerGeneration;
+            prompts.start();
             emit page->lifecycleBatchRequested(QStringLiteral("save"), QStringList{world},
                                                InstanceSettingsDialog::LifecycleBatchAction::Remove);
-            returned = true;
-            // 失败提示可以排在确认提示之后，等报信卡实际显示再停答题器。
-            pumpUntil([&] { return answerer.answered.size() >= 2; }, 3000);
-            answerer.stop();
+            const bool sawWarning = pumpUntil([&] { return promptTitles.size() >= 2; }, 3000);
+            prompts.stop();
             DirectorySessionLock::enabled = lockWas;
             foreign.unlock();
-            check(returned, "★★ T27.3e 同步拒绝时批量删除也能返回（不卡在 loop.exec()）");
+
             check(QFileInfo::exists(world + QStringLiteral("/level.dat")),
                   "T27.3e 被拒绝的那个世界一个字节没动");
-            QStringList prompts;
-            for (const auto &prompt : answerer.answered)
-                prompts.append(prompt.title + QStringLiteral(" / ") + prompt.text);
-            check(answerer.answered.size() >= 2 &&
-                      answerer.answered.front().title == QStringLiteral("删除世界") &&
-                      answerer.answered.back().text.contains(QStringLiteral("另一个启动器")),
-                  "T27.3e 先问「删除世界」确认，再弹失败原因",
-                  prompts.join(QLatin1Char('\n')));
+            check(sawWarning &&
+                      promptTitles == QStringList{QStringLiteral("删除世界"), QStringLiteral("删除失败")} &&
+                      failureText.contains(QStringLiteral("另一个启动器")),
+                  "T27.3e 批量删除正常返回并显示目录锁冲突",
+                  promptTitles.join(QStringLiteral(" / ")) + QLatin1Char('\n') + failureText);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             if (OverlayHost *open = pageOverlay()) {
                 if (auto *back = open->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
