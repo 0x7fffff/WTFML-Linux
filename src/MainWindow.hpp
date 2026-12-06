@@ -34,10 +34,10 @@
 #include "util/ServerPing.hpp"
 #include "tasks/TaskManager.hpp"
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\TaskCenterPanel.hpp"
-#include "..\ui\WindowMotion.hpp"
-#include "..\ui\TaskDetailPage.hpp"
-#include "..\ui\IntegrityReportPage.hpp"
+#include "../ui/TaskCenterPanel.hpp"
+#include "../ui/WindowMotion.hpp"
+#include "../ui/TaskDetailPage.hpp"
+#include "../ui/IntegrityReportPage.hpp"
 #include "manage/VersionIntegrity.hpp"
 namespace BackupFiles { enum class Kind; }
 #include "diag/GameExitDiagnosis.hpp"
@@ -54,15 +54,15 @@ namespace BackupFiles { enum class Kind; }
 #include "controllers/ServerListController.hpp"
 #include "manage/InstanceFilter.hpp"
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\UpdateCenterPage.hpp"
-#include "..\ui\NewServerPage.hpp"
+#include "../ui/UpdateCenterPage.hpp"
+#include "../ui/NewServerPage.hpp"
 #include "server/ServerInstallController.hpp"
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\ServerSettingsPage.hpp"
+#include "../ui/ServerSettingsPage.hpp"
 #include "server/ServerCheck.hpp"
 
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\MainWindowUI.hpp"
+#include "../ui/MainWindowUI.hpp"
 class HudWindow;
 class QSystemTrayIcon;
 class QDragEnterEvent;  // 拖进来的文件（只用指针，所以前置声明够）

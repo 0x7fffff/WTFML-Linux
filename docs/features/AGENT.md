@@ -79,7 +79,7 @@
 
 ### 5.3 凭据
 
-API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路径失败用 DPAPI 后备（QSettings 里的密文）；两条都失败拒绝保存并保留旧值。界面默认星号遮挡、不回显；Key 不进日志、会话、错误、导出或 URL。
+API Key 只落 Windows 凭据管理器（`WTFML/Agent/<profileId>`），主路径失败用 DPAPI 后备（QSettings 里的密文）；两条都失败拒绝保存并保留旧值。界面默认星号遮挡、不回显；Key 不进日志、会话、错误、导出或 URL。 Linux 版使用系统密钥环保存 AES-256-GCM 主密钥，凭据、加密会话正文与 artifact 保存为密文。密钥环不可用时，加密写入报错并保留已有文件。
 
 ### 5.4 网络边界
 

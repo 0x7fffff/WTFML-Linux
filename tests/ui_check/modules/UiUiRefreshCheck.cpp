@@ -5,7 +5,9 @@
 #include "ResourceDetailPage.hpp"
 #include <QVariantAnimation>
 #include "TaskCenterPanel.hpp"
+#include <QGlyphRun>
 #include <QHelpEvent>
+#include <QTextLayout>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QThread>
@@ -1469,6 +1471,63 @@ int UiUiRefreshCheck(QApplication &app) {
                    "scrollbars that appear outside a page transition still fade in");
             Anim::setEnabled(false);
         }
+#ifdef Q_OS_LINUX
+        {
+            auto *maximize = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarMaximize"));
+            auto *minimize = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarMinimize"));
+            auto *close = preview.findChild<QAbstractButton *>(QStringLiteral("titleBarClose"));
+            auto *border = preview.findChild<QWidget *>(QStringLiteral("linuxWindowResizeBorder"));
+            const auto under = [&preview](QWidget *widget) {
+                return widget && preview.childAt(widget->mapTo(&preview, widget->rect().center())) == widget;
+            };
+            expect(preview.windowFlags().testFlag(Qt::FramelessWindowHint) &&
+                       under(maximize) && under(minimize) && under(close),
+                   "Linux frameless controls are exposed and reachable");
+            expect(border && preview.childAt(QPoint(0, 0)) == border &&
+                       preview.childAt(preview.rect().center()) != border,
+                   "Linux resize border only intercepts the outer edge");
+            // Wayland 在 compositor 回送 configure 后才确认最大化或还原。
+            const auto waitForMaximized = [&app, &preview](bool maximized) {
+                QElapsedTimer deadline;
+                deadline.start();
+                while (preview.isMaximized() != maximized && deadline.elapsed() < 2000) {
+                    app.processEvents();
+                    QThread::msleep(10);
+                }
+                return preview.isMaximized() == maximized;
+            };
+            if (maximize) maximize->click();
+            expect(waitForMaximized(true) && maximize &&
+                       maximize->accessibleName() == QCoreApplication::translate("TitleBar", "还原") &&
+                       border && border->isHidden(),
+                   "Linux maximize changes the caption action and hides the resize border");
+            if (maximize) maximize->click();
+            expect(waitForMaximized(false) && maximize &&
+                       maximize->accessibleName() == QCoreApplication::translate("TitleBar", "最大化") &&
+                       border && border->isVisible(),
+                   "Linux restore brings back the normal caption and resize border");
+            if (minimize) minimize->click();
+            expect(preview.isMinimized(), "Linux minimize changes the window state");
+            preview.showNormal();
+            if (close) close->click();
+            expect(!preview.isVisible(), "Linux close closes the window");
+        }
+        {
+            const QString simplified = QStringLiteral("Noto Sans CJK SC");
+            const QStringList installed = QFontDatabase::families();
+            QFont font(QStringLiteral("DejaVu Sans"));
+            if (installed.contains(simplified) && installed.contains(font.family())) {
+                QTextLayout layout(QStringLiteral("A设置"), font);
+                layout.beginLayout();
+                layout.createLine();
+                layout.endLayout();
+                const auto runs = layout.glyphRuns(1, 2);
+                expect(!runs.isEmpty() && std::all_of(runs.cbegin(), runs.cend(), [&simplified](const QGlyphRun &run) {
+                    return run.rawFont().familyName() == simplified;
+                }), "Linux uses Simplified Chinese glyphs when the Latin font needs Han fallback");
+            }
+        }
+#endif
         printf("UI refresh check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
     

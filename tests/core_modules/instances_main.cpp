@@ -24,7 +24,9 @@
 #endif
 #include <windows.h>
 #endif
+#ifdef Q_OS_WIN
 #include "P0AcceptanceProbes.hpp"
+#endif
 
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -525,7 +527,9 @@ int runAcceptanceProbeIfRequested(const QStringList &arguments) {
 
 int main(int argc, char **argv) {
  QCoreApplication app(argc, argv);
+#ifdef Q_OS_WIN
  if (const int probe = runP0AcceptanceProbe(app.arguments()); probe >= 0) return probe;
+#endif
  if (const int probe = runDirectoryLockProbeIfRequested(app.arguments()); probe >= 0) return probe;
  if (const int probe = runUpgradeProbeIfRequested(app.arguments()); probe >= 0) return probe;
  if (const int probe = runLaunchProbeIfRequested(app.arguments()); probe >= 0) return probe;

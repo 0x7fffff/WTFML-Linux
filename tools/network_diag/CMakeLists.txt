@@ -13,7 +13,7 @@ add_library(wtfml_network_diag_core STATIC
     ../../src/util/SecretProtector.cpp ../../src/util/SecretProtector.hpp
     ../../src/manage/InstanceFiles.cpp
     ../../src/launcher/VersionInheritance.cpp
-    ../../src/util/ZipUtil.cpp
+    ${WTFML_ZIP_SOURCE}
     # InstanceFiles 的封面解码走 ImageDecode；漏了它这两个目标链接不过。
     ../../src/util/ImageDecode.cpp ../../src/util/ImageDecode.hpp
     # 「从别的游戏文件夹里借文件」：DownloadManager 会调它。

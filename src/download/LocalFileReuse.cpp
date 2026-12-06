@@ -28,6 +28,8 @@
 #endif
 // Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
+#elif defined(Q_OS_UNIX)
+#include <unistd.h>
 #endif
 
 namespace {
@@ -278,6 +280,14 @@ Method materialize(const QString &source, const QString &destination,
         // · ERROR_ALREADY_EXISTS —— 目标已经在了（另一个作业刚写完，或者上一个是
         // 0 字节的残骸），QSaveFile 会原子改名覆盖它。
         // 真正两种都不行时，下面那条路会把原因写进 errorOut。
+    }
+#elif defined(Q_OS_UNIX)
+    if (allowHardLink && !QFileInfo(source).isSymLink()) {
+        const QByteArray sourceName = QFile::encodeName(source);
+        const QByteArray destinationName = QFile::encodeName(destination);
+        if (::link(sourceName.constData(), destinationName.constData()) == 0) {
+            return Method::HardLink;
+        }
     }
 #endif
 

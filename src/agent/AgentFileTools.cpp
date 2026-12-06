@@ -303,9 +303,11 @@ AgentWriteResult AgentFileTools::commitWrite(const QString &root, const AgentWri
         return result;
     }
     AgentWinPath::Info current;
-    const bool exists = AgentWinPath::resolveExisting(root, normalized, false, &current, &problem);
+    QString existingErrorCode;
+    const bool exists = AgentWinPath::resolveExisting(root, normalized, false, &current, &problem,
+                                                       &existingErrorCode);
     if (plan.creatingNew) {
-        if (exists) {
+        if (exists || existingErrorCode != QStringLiteral("not_found")) {
             result.errorCode = QStringLiteral("integrity_failure");
             result.error = makeError(Agent::ErrorKind::ToolError,
                                      QCoreApplication::translate("AgentFileTools", "待新建的文件在提交前已存在，已拒绝覆盖。"));

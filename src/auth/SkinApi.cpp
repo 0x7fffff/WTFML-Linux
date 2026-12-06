@@ -214,6 +214,7 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
         return;
     }
     QNetworkRequest request{QUrl(baseUrl() + profilePath())};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("Authorization", QByteArrayLiteral("Bearer ") + token.toUtf8());
     auto *job = RequestBudget::ControlGet::start(
@@ -241,6 +242,7 @@ void SkinApi::requestOwnedCapes(const QString &uuid, const QString &token) {
                 return;
             }
             m_capeCache.insert(uuid, {parseCapes(reply.raw), QDeadlineTimer(kCapeFreshnessMs)});
+            emit authenticatedProfileReceived(uuid, reply.raw);
             emit ownedCapesFinished(uuid, {});
         });
     m_capeRequests.insert(uuid, job);

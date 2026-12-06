@@ -18,7 +18,7 @@
 #include <QSettings>
 
 namespace {
-// 旧格式（XOR 混淆）的密钥。只为了还能把老值读出来 —— 新写的一律走 DPAPI。
+// 旧格式（XOR 混淆）的密钥。只为了还能把老值读出来 —— 新写的由 SecretProtector 加密。
 static constexpr const char kEncryptionKey[] = "WTFMLSecretKey2026";
 
 // ───────────────────────── 令牌落盘的加解密 ─────────────────────────
@@ -35,7 +35,7 @@ static constexpr const char kEncryptionKey[] = "WTFMLSecretKey2026";
 // 却会多出一个"两边必须一模一样"的失配点。真正的边界是"同一个 Windows 用户"。
 //
 // 盘上的格式是自描述的，为的是兼容已经存在的旧值：
-// 以 kTokenMagic 开头 → 后面是 DPAPI 密文
+// 以 kTokenMagic 开头 → 后面是受系统密钥保护的密文
 // 其它 → 旧的 XOR 混淆（读得出来；下次写盘就自动升级成新格式）
 //
 // NOTE: 这一层**只管"当前用户 + 这台机器"这一条边界**。多账号列表里那些副本用的是同一个
@@ -60,12 +60,12 @@ QByteArray legacyXor(const QByteArray &data) {
 
 QByteArray TokenStore::protect(const QByteArray &plain) {
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     const QByteArray stored =
         SecretProtector::protect(plain, QByteArray(kTokenMagic, kTokenMagicLen));
     if (stored.isEmpty()) {
         // Encryption failure must never downgrade saved credentials to legacy obfuscation.
-        qWarning() << "DPAPI 加密失败，拒绝写入凭据，原数据保留。";
+        qWarning() << "Credential protection unavailable; keeping the previously saved value.";
     }
     return stored;
 #else
@@ -79,7 +79,7 @@ QByteArray TokenStore::unprotect(const QByteArray &stored) {
         return QByteArray();
     }
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
-#if defined(Q_OS_WIN)
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (SecretProtector::hasMagic(stored, QByteArray(kTokenMagic, kTokenMagicLen))) {
         return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen));
     }

@@ -494,6 +494,18 @@ void runInstanceStartActionsTests() {
             }
             const QByteArray scriptBytes = readBytesAt(scriptPath);
             const QString scriptText = QString::fromLocal8Bit(scriptBytes);
+#ifdef Q_OS_LINUX
+            check(scriptText.startsWith(QStringLiteral("#!/bin/sh\n")) &&
+                      QFileInfo(scriptPath).isExecutable(),
+                  "T19.10 写出可执行的 shell 脚本");
+            check(scriptText.contains(QStringLiteral("cd -- '") + root.path() + QLatin1Char('\'')) &&
+                      scriptText.contains(QStringLiteral("'--accessToken' '0'")) &&
+                      scriptText.contains(QStringLiteral("'--username' '%1'").arg(accountName)),
+                  "T19.10 Linux 脚本切换工作目录并使用离线身份");
+            check(scriptText.contains(QStringLiteral("'-cp'")) &&
+                      scriptText.contains(QStringLiteral("'net.minecraft.client.main.Main'")),
+                  "T19.10 Linux 脚本保留 classpath 与主类");
+#else
             check(!scriptBytes.isEmpty(), "T19.10 .bat 写出来了");
             check(scriptText.startsWith(QStringLiteral("@echo off\r\n")),
                   "T19.10 第一句是 @echo off（否则每一行都要回显出来）",
@@ -526,6 +538,7 @@ void runInstanceStartActionsTests() {
             check(scriptText.count(QStringLiteral("\r\n")) == 4,
                   "T19.10 整份脚本就 4 行：@echo off / rem / cd / 命令行一条（都在一行上）",
                   QString::number(scriptText.count(QStringLiteral("\r\n"))));
+#endif
 
             // 再导一遍：同一个落点、逐字节一样（QSaveFile 覆盖写，脚本本身没有随机成分）。
             {
@@ -664,8 +677,13 @@ void runInstanceStartActionsTests() {
                 const bool opened = exported.open(QIODevice::ReadOnly);
                 const QString body = opened ? QString::fromUtf8(exported.readAll()) : QString();
                 check(opened && !body.contains(secret) &&
+#ifdef Q_OS_LINUX
+                          body.contains(QStringLiteral("${WTFML_MC_ACCESS_TOKEN}")) &&
+                          body.contains(QStringLiteral("WTFML_MC_ACCESS_TOKEN:-")) &&
+#else
                           body.contains(QStringLiteral("%WTFML_MC_ACCESS_TOKEN%")) &&
                           body.contains(QStringLiteral("if not defined WTFML_MC_ACCESS_TOKEN")) &&
+#endif
                           !body.contains(QStringLiteral("__WTFML_RUNTIME_MC_TOKEN_7E41__")),
                       "真实在线脚本导出不落盘令牌并提供缺失凭据门禁");
             }

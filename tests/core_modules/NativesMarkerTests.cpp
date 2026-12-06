@@ -1,5 +1,5 @@
 #include "Support.hpp"
-#include "util/PowerShell.hpp"
+#include "launcher/LibraryRules.hpp"
 
 void runNativesMarkerTests() {
     section("ZNat. natives 解压的完成标记（半套目录不许复用）");
@@ -23,39 +23,31 @@ void runNativesMarkerTests() {
 
     // 形状照真 version.json 里旧格式的 natives 库抄：natives 字段 + downloads.classifiers。
     // `url` 非空是 `NativeClassifier::valid()` 的一部分，这里不会真去下它（文件已在盘上）。
+#ifdef Q_OS_LINUX
+    const QString extension = QStringLiteral(".so");
+#else
+    const QString extension = QStringLiteral(".dll");
+#endif
+    const auto firstLibrary = QStringLiteral("lwjgl64") + extension;
+    const auto secondLibrary = QStringLiteral("lwjgl2") + extension;
+    const QString platform = LibraryRules::platformName();
+    const QString classifier = QStringLiteral("natives-") + platform;
     QJsonObject versionJson;
     versionJson[QStringLiteral("libraries")] = QJsonArray{QJsonObject{
         {QStringLiteral("name"), QStringLiteral("synth:natives:1.0")},
         {QStringLiteral("natives"),
-         QJsonObject{{QStringLiteral("windows"), QStringLiteral("natives-windows")}}},
+         QJsonObject{{platform, classifier}}},
         {QStringLiteral("downloads"),
          QJsonObject{{QStringLiteral("classifiers"),
-                      QJsonObject{{QStringLiteral("natives-windows"),
+                      QJsonObject{{classifier,
                                    QJsonObject{
                                        {QStringLiteral("path"), libRelative},
                                        {QStringLiteral("url"),
                                         QStringLiteral("https://example.invalid/n.jar")}}}}}}}}};
 
-    // 造一份"里面只有一个 DLL"的压缩包（和 V5 一样借 Compress-Archive）。
-    const auto buildLib = [&](const QString &dllName) {
-        const QString src = temp.path() + QStringLiteral("/src-natives");
-        QDir(src).removeRecursively();
-        writeFileAt(src + QLatin1Char('/') + dllName, QByteArray("dll"));
-        QFile::remove(libFile);
-        const QString script =
-            QStringLiteral("$ProgressPreference='SilentlyContinue'; Compress-Archive -Path %1 -DestinationPath %2 -Force")
-                .arg(QStringLiteral("'") + QDir::toNativeSeparators(src) + QStringLiteral("\\*'"),
-                     QStringLiteral("'") + QDir::toNativeSeparators(libFile) + QStringLiteral("'"));
-        QProcess ps;
-        // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
-        ps.start(PowerShell::executable(),
-                 {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
-                  QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
-                  QStringLiteral("-Command"), script});
-        const bool ok = ps.waitForFinished(180000) &&
-                        ps.exitStatus() == QProcess::NormalExit && ps.exitCode() == 0;
-        check(ok, QStringLiteral("ZNat 造出 natives 压缩包（%1）").arg(dllName),
-              QString::fromLocal8Bit(ps.readAllStandardError()).trimmed().left(200));
+    const auto buildLib = [&](const QString &name) {
+        const bool ok = makeFakeJar(libFile, {{name, QByteArrayLiteral("fixture")}});
+        check(ok, QStringLiteral("ZNat 造出 natives 压缩包（%1）").arg(name));
         return ok;
     };
 
@@ -63,14 +55,14 @@ void runNativesMarkerTests() {
     QStringList errors;
 
     // ---------- ZNat1. 第一次：解出来、DLL 在、标记写上了 ----------
-    if (!buildLib(QStringLiteral("lwjgl64.dll"))) {
+    if (!buildLib(firstLibrary)) {
         AppPaths::setMinecraftDir(originalDir);
         return;
     }
     const QString ready = launcher.prepareNatives(versionJson, versionId, &errors);
     check(ready == nativesDir && errors.isEmpty(), "ZNat1 第一次解压成功，回的是 natives 目录",
           errors.join(QStringLiteral(" / ")));
-    check(QFileInfo(nativesDir + QStringLiteral("/lwjgl64.dll")).isFile(),
+    check(QFileInfo(nativesDir + QLatin1Char('/') + firstLibrary).isFile(),
           "ZNat1 DLL 解出来了");
     check(QFileInfo(marker).isFile(), "ZNat1 ★ 全部解完之后写了完成标记");
     check(launcher.prepareNatives(versionJson, versionId, &errors) == nativesDir,
@@ -81,11 +73,11 @@ void runNativesMarkerTests() {
     // 旧判据（只看有没有 .dll）会在这里直接返回 —— 换一份**多了个 DLL** 的压缩包，
     // 复用的话那个新 DLL 永远不会出现。
     QFile::remove(marker);
-    if (buildLib(QStringLiteral("lwjgl2.dll"))) {
+    if (buildLib(secondLibrary)) {
         const QString repaired = launcher.prepareNatives(versionJson, versionId, &errors);
         check(repaired == nativesDir, "ZNat2 半套目录照样能再解一遍",
               errors.join(QStringLiteral(" / ")));
-        check(QFileInfo(nativesDir + QStringLiteral("/lwjgl2.dll")).isFile(),
+        check(QFileInfo(nativesDir + QLatin1Char('/') + secondLibrary).isFile(),
               "★★ ZNat2 没有标记 ⇒ **重新解压**了（旧判据看到那个 DLL 就直接复用，"
               "这一份永远不会出现 —— 崩在 UnsatisfiedLinkError 的那条路）");
         check(QFileInfo(marker).isFile(), "ZNat2 重解成功之后标记补回来了");

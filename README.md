@@ -7,10 +7,10 @@
 <p align="center">An elegant, easy-to-use, all-in-one, modern Minecraft launcher.</p>
 
 <p align="center">
-  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
+  <a href="https://github.com/0x7fffff/WTFML-Linux/releases"><img src="assets/readme/download-en.svg" alt="Download" height="48"></a>
 </p>
 
-<p align="center"><sub>A single exe — download and run, nothing to install. Available for Windows x64.</sub></p>
+Ubuntu 24.04 x86-64 preview. Download the AppImage, mark it executable and run it. If FUSE is unavailable, launch with `--appimage-extract-and-run`. This Linux port is based on [WTFML](https://github.com/Hyperlands/WTFML).
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
@@ -72,7 +72,7 @@
 
 **Where is my data stored?**
 
-In the game folder you have selected, wherever the exe lives. The launcher's own settings and account list are in the registry under `HKCU\Software\WTFML`; sign-in tokens are encrypted with Windows DPAPI before they touch the disk.
+Linux stores game data in the selected game directory. The default is `~/.local/share/WTFML/.minecraft`. Launcher settings follow `XDG_CONFIG_HOME` and default to `~/.config/WTFML`. Saving Microsoft credentials requires an unlocked system keyring.
 
 **Where is the log?**
 
@@ -84,7 +84,7 @@ One launcher window per game folder at a time; a second one is refused before it
 
 **Where are agent conversations stored?**
 
-`%LOCALAPPDATA%\WTFML\agent`, independent of the game folder. Each conversation can be stored encrypted with DPAPI.
+On Linux, agent data is under `WTFML/agent` in the XDG data directory. Conversation text can be encrypted with a key protected by the system keyring.
 
 </details>
 

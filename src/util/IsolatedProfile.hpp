@@ -42,6 +42,7 @@ inline bool configure(const QString &root) {
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, systemSettings);
     QCoreApplication::instance()->setProperty("wtfml.testDefaultMinecraftDir", game);
     QCoreApplication::instance()->setProperty("wtfml.testAgentDataDir", agent);
+    AppPaths::setLocalDataRootOverride(root + QStringLiteral("/local-data"));
     AppPaths::setMinecraftDir(game);
     return true;
 }

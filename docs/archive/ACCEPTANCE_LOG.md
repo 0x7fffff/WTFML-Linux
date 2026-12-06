@@ -430,3 +430,8 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-05｜修复 #301 与 #302 的智能体上下文预算和模组工具结果｜core-agent、ui-agent、main-window-agent、non-interactive-install、core-downloads 5/5 通过｜旧默认 DeepSeek 配置启动时迁移，改变分页复用缓存，版本号错位与项目 404 返回参数错误，问题计数与文件清单引用通过回归。
 2026-12-05｜实现 #179 的服务端模组升级副本与 #245 的世界添加、导入版本检查｜core-instances、core-servers、instance-upgrade、main-window、window-chrome 5/5 通过，最终服务端设置与窗口回归 2/2 通过｜本地平台夹具确认 Fabric API 锁定目标发行版，存档版本判断和发布前 level.dat 校验通过，未实际运行 Minecraft 验证跨版本存档转换。
 2026-12-05｜修复 Windows CI 的 Java 扫描失败缓存夹具｜core-java 295/295 通过，重复运行 10/10 通过｜CI 原测试停在启动无效 EXE，改用正常启动并立即返回非零状态的程序，仍验证首次启动一次、再次命中缓存。
+2026-12-06｜推进 Linux 首屏、XDG 目录和文件操作适配｜Ubuntu 24.04 上构建通过，离屏、WSLg X11 与 Wayland 隔离开窗通过，core-activity、ui-refresh 和 workspace 通过｜XDG 目录、同卷硬链接、回收站和符号链接断言通过。core-downloads 剩加密回执断言，core-instances 和 core-launch 仍有压缩后端、Windows 夹具及平台行为用例待适配。
+2026-12-06｜适配 Linux 自绘主窗标题栏和中日文字体回退｜构建通过，离屏 ui-refresh 与 ui-daily-quote 均通过；WSLg X11、Wayland 隔离首启、自绘按钮状态、缩放热区和中日文字形断言通过｜X11 下整套 UI 测试偶发窗口宽度相关断言失败。实体鼠标拖动和原生桌面验收待测。
+2026-12-06｜修复 Linux 客户端库选择、启动参数、WSL 登录网页、正版外观刷新及分段下载收尾｜Linux 构建与 WSLg 启动通过，隔离副本补齐库后 26.3 NeoForge 已完成画面资源加载并运行至探针结束；末段换源及下载重试测试、外观档案和浏览器调用夹具通过｜隔离游戏测试中 OpenAL 未打开设备，core-accounts 和 core-launch 仍有平台相关用例失败，真实微软授权和正版皮肤待会话复测。
+2026-12-06｜Linux 预览版发布前全量回归及 AppImage 试包｜全量验证目标编译通过，正式 full 入口的 61 项非视觉测试中 42 项通过、19 项失败，AppImage 在 WSLg X11 和 Wayland 下使用包内 Qt 通过隔离首启｜压缩、凭据保护、内存等平台适配仍有缺口，4 个测试进程段错误。候选包留在本地，发布条件未达到。
+2026-12-06｜补齐 Linux 原生压缩、内存、凭据保护、启动脚本与平台回归，构建 0.6.3-L1 AppImage｜全量验证目标编译通过，账号、智能体、预设部署、启动脚本和加载提示专项通过，AppImage 校验和与离屏、WSLg X11、Wayland 隔离开窗通过｜存档批量删除会等待锁冲突的报信卡出队，归档与测试目录链接均使用平台后端。原生 Ubuntu 的实际游戏和微软登录待实机验收。

@@ -43,12 +43,13 @@
 namespace InstanceFiles {
 namespace {
 
-/// 在清单里找一个名字，**不区分大小写**，返回它在磁盘上的**真实**拼写（找不到返回空串）。
+/// 在清单里优先找完全相同的名字，再忽略大小写查找，返回磁盘上的真实拼写。
 ///
 /// 为什么不区分大小写：Windows 的文件系统本来就不区分。用户把目录从 `MyPack` 改成 `mypack`
 /// 之后，里面的 `MyPack.jar` 是**同一个文件**，用区分大小写的比较会认不出来。返回值必须是
 /// 磁盘上那个真实拼写 —— 它要拿去拼路径。
 QString findNamed(const QStringList &names, const QString &wanted) {
+    if (names.contains(wanted)) return wanted;
     for (const QString &name : names) {
         if (name.compare(wanted, Qt::CaseInsensitive) == 0) {
             return name;
@@ -880,8 +881,8 @@ bool pathIsSameOrInside(const QString &parent, const QString &candidate) {
         return false;  // 空串不比（"没给路径"不是"包含"）
     }
     // 分隔符统一 + 尾随分隔符削掉：Qt 自己一律用 `/`，但调用方可能从别处拿到 `\`。
-    a.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    b.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    a = QDir::fromNativeSeparators(a);
+    b = QDir::fromNativeSeparators(b);
     while (a.endsWith(QLatin1Char('/')) && a.size() > 1) {
         a.chop(1);
     }
@@ -897,7 +898,7 @@ bool pathIsSameOrInside(const QString &parent, const QString &candidate) {
     // 都经过它，正常情况下写法一定一致；放宽反而会在"盘上真有两个只差大小写的目录"
     // 那种情况下把不相干的路径判成包含（Windows 上那种目录同源目录里是建不出来的，
     // 但网络盘/挂载点上未必）。
-    return b.startsWith(a + QLatin1Char('/'));
+    return b.startsWith(a.endsWith(QLatin1Char('/')) ? a : a + QLatin1Char('/'));
 }
 
 QStringList migrateInstanceCacheDirs(const QString &oldId, const QString &newId,

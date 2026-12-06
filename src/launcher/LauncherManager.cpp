@@ -117,12 +117,15 @@ QString nativesDirectory(const QString &versionId) {
 }
 
 /**
- * @brief 判断目录里是否已经有解压出来的 DLL。
- * @param dir 待检查的目录。
- * @return 若目录存在且至少含一个 .dll 则返回 true.
+ * @brief 判断目录里是否已有当前平台的原生库。
  */
 bool hasNativeLibraries(const QString &dir) {
-    return !QDir(dir).entryList(QStringList() << QStringLiteral("*.dll"), QDir::Files).isEmpty();
+#ifdef Q_OS_LINUX
+    const QStringList filters{QStringLiteral("*.so"), QStringLiteral("*.so.*")};
+#else
+    const QStringList filters{QStringLiteral("*.dll")};
+#endif
+    return !QDir(dir).entryList(filters, QDir::Files).isEmpty();
 }
 
 /// "这一份 natives 是**整套**解出来的"那个标记文件（写在 natives 目录里）。
@@ -348,7 +351,7 @@ bool LauncherManager::checkPreLaunch(const QString &versionId, QStringList *erro
 
         if (needsNatives && !hasNativeLibraries(nativesDirectory(versionId))) {
             if (errors) {
-                errors->append(tr("该版本需要 natives 组件，但 %1 里没有解压出 DLL。")
+                errors->append(tr("该版本需要原生库，但 %1 中没有找到解压后的文件。")
                                    .arg(nativesDirectory(versionId)));
             }
             return false;
@@ -459,7 +462,7 @@ QString LauncherManager::prepareNatives(const QJsonObject &versionJson, const QS
     if (!hasNativeLibraries(nativesDir)) {
         removeTreeWithoutFollowingLinks(nativesDir);
         if (errors) {
-            errors->append(tr("natives 解压后未找到 DLL：%1").arg(nativesDir));
+            errors->append(tr("解压后未找到原生库：%1").arg(nativesDir));
         }
         return QString();
     }
@@ -842,8 +845,8 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
         }
     }
 
-    // Linux 移植：classpath 使用 Windows 的分号分隔。平台化时同步处理 classpath_separator 占位符。
-    const QString classpathStr = classpath.join(";");
+    const QChar classpathSeparator = QDir::listSeparator();
+    const QString classpathStr = classpath.join(classpathSeparator);
     qDebug() << "Classpath:" << classpathStr;
 
     // ------------------------------------------------------------------
@@ -870,7 +873,7 @@ QStringList LauncherManager::generateJvmArguments(const QString &token, const QS
             ? QStringLiteral("1.0")
             : QCoreApplication::applicationVersion();
     placeholders[QStringLiteral("classpath")] = classpathStr;
-    placeholders[QStringLiteral("classpath_separator")] = QStringLiteral(";");
+    placeholders[QStringLiteral("classpath_separator")] = QString(classpathSeparator);
     placeholders[QStringLiteral("version_name")] = versionId;
 
     QStringList declared =

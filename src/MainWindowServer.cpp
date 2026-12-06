@@ -28,12 +28,12 @@
 #include "MainWindow.hpp"
 
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\ListRowDelegate.hpp"
-#include "..\ui\LoadingState.hpp"
-#include "..\ui\VersionIcons.hpp"
-#include "..\ui\OverlayHost.hpp"
-#include "..\ui\Theme.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/ListRowDelegate.hpp"
+#include "../ui/LoadingState.hpp"
+#include "../ui/VersionIcons.hpp"
+#include "../ui/OverlayHost.hpp"
+#include "../ui/Theme.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/MainWindowViewData.hpp"

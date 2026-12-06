@@ -4,10 +4,8 @@
  */
 #include "InstanceFilesPage.hpp"
 #include "ItemViewContextMenu.hpp"
-#include "../ui/ShellOpenWith.hpp"
-#include <QFileInfo>
+#include "ShellOpenWith.hpp"
 #include <QMenu>
-#include <QProcess>
 
 #include "ElidedLabel.hpp"
 #include "InstanceFilesPageInternals.hpp"
@@ -16,7 +14,6 @@
 
 #include <QComboBox>
 #include <QDateTime>
-#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include "FlowLayout.hpp"
@@ -332,19 +329,22 @@ InstanceFilesPage::InstanceFilesPage(QWidget *parent) : QWidget(parent) {
             if (selected.size() == 1) path = selected.first()->data(pathRole()).toString();
         }
         QMenu menu(this);
+#ifdef Q_OS_WIN
         QAction *openWith = menu.addAction(tr("打开方式…"));
-        openWith->setEnabled(!path.isEmpty() && QFileInfo::exists(path));
         QAction *reveal = menu.addAction(tr("在资源管理器中显示"));
-        reveal->setEnabled(!path.isEmpty() && QFileInfo::exists(path));
+#else
+        QAction *openWith = menu.addAction(tr("用默认应用打开"));
+        QAction *reveal = menu.addAction(tr("在文件管理器中显示"));
+#endif
+        const bool exists = !path.isEmpty() && QFileInfo::exists(path);
+        openWith->setEnabled(exists);
+        reveal->setEnabled(exists);
         QAction *chosen = menu.exec(m_list->viewport()->mapToGlobal(pos));
         if (chosen == nullptr || path.isEmpty()) return;
         if (chosen == openWith) {
-            // Linux 移植：打开方式调用 Windows Shell 对话框。Linux 需要平台入口。
             ShellOpenWith::openWithDialog(this, path);
         } else if (chosen == reveal) {
-            // Linux 移植：此调用使用 Windows 可执行程序或专用进程接口，Linux 需选择对应平台实现。
-            QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                    {QStringLiteral("/select,") + QDir::toNativeSeparators(path)});
+            ShellOpenWith::revealPath(path);
         }
     });
     }

@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "manage/InstanceMetaFile.hpp"
 #include "manage/ModpackCompletion.hpp"
 #include "manage/ModpackInstallReport.hpp"
@@ -599,12 +600,7 @@ void runModpackCompletionTests(const QString &sandbox) {
                         {"url", QUrl::fromLocalFile(linkRoot + "/base.json").toString()}}}}}).toJson());
         // 造联接：`mklink /J` 不需要管理员权限。
         QDir().mkpath(sharedRoot + "/indexes");
-        QProcess mklink;
-        mklink.start(QStringLiteral("cmd"),
-                     {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                      QDir::toNativeSeparators(linkRoot + "/assets"),
-                      QDir::toNativeSeparators(sharedRoot)});
-        mklink.waitForFinished(15000);
+        createTestDirectoryLink(linkRoot + "/assets", sharedRoot);
         const QFileInfo assetsLink(linkRoot + "/assets");
         check(assetsLink.isJunction() || assetsLink.isSymLink(), "ZG14 造出 assets 目录联接");
         const QString linkArchive = linkRoot + "/pack.zip";
@@ -676,12 +672,7 @@ void runModpackCompletionTests(const QString &sandbox) {
         writeFileAt(partRoot + "/index.json", QJsonDocument(QJsonObject{{"versions", QJsonArray{
             QJsonObject{{"id", "1.99.83"}, {"type", "release"},
                         {"url", QUrl::fromLocalFile(partRoot + "/base.json").toString()}}}}}).toJson());
-        QProcess partLink;
-        partLink.start(QStringLiteral("cmd"),
-                       {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                        QDir::toNativeSeparators(partRoot + "/assets"),
-                        QDir::toNativeSeparators(partShared)});
-        partLink.waitForFinished(15000);
+        createTestDirectoryLink(partRoot + "/assets", partShared);
         const QFileInfo partAssets(partRoot + "/assets");
         check(partAssets.isJunction() || partAssets.isSymLink(), "ZG15 造出 assets 目录联接");
         const QString partArchive = partRoot + "/pack.zip";

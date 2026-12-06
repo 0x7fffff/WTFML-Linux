@@ -464,10 +464,11 @@ void runUpdateCheckSourceFallbackTests() {
                 };
                 // 转一会儿事件循环再断言"没有发起"（自动检查是 `singleShot(0)`，下一轮就跑）。
                 const auto settle = [] { pumpUntil([] { return false; }, 500); };
-                // 某个 sha1 有没有被哪一发请求带出去过（只看这一趟新发的那几发）。
+                // 查询版本更新的请求不应带资源包哈希。页面独立的名称与图标补全允许查询哈希。
                 const auto askedFor = [&](int from, const QByteArray &sha) {
                     for (int i = from; i < api.requests.size() && i < api.bodies.size(); ++i) {
-                        if (api.bodies.at(i).toLower().contains(sha.toLower())) return true;
+                        if (api.requests.at(i).contains(QStringLiteral("/version_files/update")) &&
+                            api.bodies.at(i).toLower().contains(sha.toLower())) return true;
                     }
                     return false;
                 };

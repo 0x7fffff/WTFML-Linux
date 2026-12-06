@@ -4523,7 +4523,23 @@ Start a new chat for each separate problem.</translation>
             <source>DPAPI 后备清除失败（%1）。</source>
             <translation>Couldn't clear DPAPI fallback (%1).</translation>
         </message>
-    </context>
+        <message>
+        <source>加密凭据写入失败（%1）。</source>
+        <translation>Could not write the encrypted credential (%1).</translation>
+    </message>
+    <message>
+        <source>无法解密凭据。请检查当前账户的密钥存储。</source>
+        <translation>Could not decrypt the credential. Check the key store for the current account.</translation>
+    </message>
+    <message>
+        <source>加密凭据清除失败（%1）。</source>
+        <translation>Could not remove the encrypted credential (%1).</translation>
+    </message>
+    <message>
+        <source>无法保存凭据。请启动并解锁系统密钥环后重试。</source>
+        <translation>Could not save the credential. Start and unlock the system keyring, then try again.</translation>
+    </message>
+</context>
     <context>
         <name>AgentSession</name>
         <message>
@@ -5083,7 +5099,11 @@ Start a new chat for each separate problem.</translation>
             <source>上下文上限 %1 token（来自接口）。</source>
             <translation>Context limit %1 tokens (from the endpoint).</translation>
         </message>
-    </context>
+        <message>
+        <source>密钥已加密保存，由当前账户的系统密钥环保护。</source>
+        <translation>The saved key is encrypted and protected by the current account’s system keyring.</translation>
+    </message>
+</context>
     <context>
         <name>AgentSkill</name>
         <message>
@@ -13434,6 +13454,14 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Show in File Explorer</translation>
         </message>
         <message>
+            <source>用默认应用打开</source>
+            <translation>Open with default app</translation>
+        </message>
+        <message>
+            <source>在文件管理器中显示</source>
+            <translation>Show in file manager</translation>
+        </message>
+        <message>
             <source>方块详情</source>
             <translation>Block details</translation>
         </message>
@@ -14915,7 +14943,11 @@ In-place upgrade keeps all user files.</translation>
             <source>、</source>
             <translation>, </translation>
         </message>
-    </context>
+        <message>
+        <source>Shell 脚本 (*.sh)</source>
+        <translation>Shell scripts (*.sh)</translation>
+    </message>
+</context>
     <context>
         <name>InstanceTransferController</name>
         <message>
@@ -16967,7 +16999,15 @@ Change its Java path in Instance settings or switch to Global.</translation>
             <source>无法启动游戏进程：%1</source>
             <translation>Can't start game process: %1</translation>
         </message>
-    </context>
+        <message>
+        <source>该版本需要原生库，但 %1 中没有找到解压后的文件。</source>
+        <translation>This version requires native libraries. No extracted libraries were found in %1.</translation>
+    </message>
+    <message>
+        <source>解压后未找到原生库：%1</source>
+        <translation>No native libraries were found after extraction: %1</translation>
+    </message>
+</context>
     <context>
         <name>LauncherPreferencesController</name>
         <message>
@@ -34664,6 +34704,14 @@ Close the app using the port, or change the port in General.</translation>
     </context>
     <context>
         <name>TitleBar</name>
+        <message>
+            <source>最大化</source>
+            <translation>Maximize</translation>
+        </message>
+        <message>
+            <source>还原</source>
+            <translation>Restore</translation>
+        </message>
         <message>
             <source>最小化</source>
             <translation>Minimize</translation>

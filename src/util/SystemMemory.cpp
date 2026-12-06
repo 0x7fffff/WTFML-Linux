@@ -1,6 +1,6 @@
 /**
  * @file SystemMemory.cpp
- * @brief SystemMemory 的实现（Windows 走 GlobalMemoryStatusEx）。
+ * @brief 读取 Windows 或 Linux 的物理内存及可用量。
  */
 
 #include "SystemMemory.hpp"
@@ -8,12 +8,60 @@
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <windows.h>
+#elif defined(Q_OS_LINUX)
+#include <QDir>
+#include <QFile>
 #endif
 
 namespace SystemMemory {
 
 namespace {
 constexpr qint64 kBytesPerMb = 1024 * 1024;
+
+#ifdef Q_OS_LINUX
+qint64 readNumber(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return -1;
+    bool valid = false;
+    const qint64 value = file.readLine(64).trimmed().toLongLong(&valid);
+    return valid && value >= 0 ? value : -1;
+}
+
+void applyCgroupLimits(Usage &usage) {
+    QFile cgroup(QStringLiteral("/proc/self/cgroup"));
+    if (!cgroup.open(QIODevice::ReadOnly)) return;
+    while (true) {
+        const auto line = cgroup.readLine();
+        if (line.isEmpty()) break;
+        const auto fields = line.trimmed().split(':');
+        if (fields.size() != 3) continue;
+        const bool unified = fields.at(0) == "0" && fields.at(1).isEmpty();
+        if (!unified && !fields.at(1).split(',').contains("memory")) continue;
+
+        const QString root = unified ? QStringLiteral("/sys/fs/cgroup")
+                                     : QStringLiteral("/sys/fs/cgroup/memory");
+        const QString limitName = unified ? QStringLiteral("memory.max")
+                                          : QStringLiteral("memory.limit_in_bytes");
+        const QString usageName = unified ? QStringLiteral("memory.current")
+                                          : QStringLiteral("memory.usage_in_bytes");
+        QString group = QDir::cleanPath(root + QString::fromUtf8(fields.at(2)));
+        while (group == root || group.startsWith(root + QLatin1Char('/'))) {
+            const QDir directory(group);
+            const qint64 limit = readNumber(directory.filePath(limitName));
+            if (limit > 0) {
+                usage.totalMb = qMin(usage.totalMb, limit / kBytesPerMb);
+                const qint64 used = readNumber(directory.filePath(usageName));
+                if (used >= 0) {
+                    usage.availableMb = qMin(usage.availableMb, qMax<qint64>(0, limit - used) / kBytesPerMb);
+                }
+            }
+            if (group == root) break;
+            group = group.left(group.lastIndexOf(QLatin1Char('/')));
+        }
+    }
+    usage.availableMb = qMin(usage.availableMb, usage.totalMb);
+}
+#endif
 }
 
 Usage read() {
@@ -33,9 +81,23 @@ Usage read() {
     }
     usage.totalMb = static_cast<qint64>(status.ullTotalPhys) / kBytesPerMb;
     usage.availableMb = static_cast<qint64>(status.ullAvailPhys) / kBytesPerMb;
-#else
-    // 这个项目只出 Windows 版（见 docs/FEATURES.md「产品边界」）。别的平台留 {0, 0}，
-    // 调用方按"读不到"处理 —— 不猜，也不为此在这里铺一堆平台分支。
+#elif defined(Q_OS_LINUX)
+    QFile meminfo(QStringLiteral("/proc/meminfo"));
+    if (!meminfo.open(QIODevice::ReadOnly)) return usage;
+    while (true) {
+        const auto line = meminfo.readLine();
+        if (line.isEmpty()) break;
+        const auto colon = line.indexOf(':');
+        if (colon < 0) continue;
+        const auto key = line.left(colon);
+        if (key != "MemTotal" && key != "MemAvailable") continue;
+        bool valid = false;
+        const qint64 kib = line.mid(colon + 1).trimmed().split(' ').value(0).toLongLong(&valid);
+        if (!valid || kib < 0) continue;
+        if (key == "MemTotal") usage.totalMb = kib / 1024;
+        else usage.availableMb = kib / 1024;
+    }
+    if (usage.totalMb > 0) applyCgroupLimits(usage);
 #endif
 
     return usage;

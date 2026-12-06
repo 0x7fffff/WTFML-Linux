@@ -20,14 +20,14 @@
 #include "MainWindow.hpp"
 
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\HudWindow.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\MainWindowUI.hpp"
+#include "../ui/HudWindow.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/MainWindowUI.hpp"
 #include "server/ServerProcess.hpp"
 #include "settings/LauncherSettings.hpp"
 #include "server/ServerRegistry.hpp"
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\WindowChrome.hpp"
+#include "../ui/WindowChrome.hpp"
 #include "controllers/DownloadQueueController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/AgentLauncherHostImpl.hpp"

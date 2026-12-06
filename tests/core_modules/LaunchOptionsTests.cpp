@@ -1,6 +1,7 @@
 #include "Support.hpp"
 #include "support/SettingsIsolation.hpp"
 #include "util/MemoryBudget.hpp"
+#include "launcher/LibraryRules.hpp"
 
 #include <QElapsedTimer>
 #include <QThread>
@@ -239,6 +240,22 @@ void runLaunchOptionsTests(const QString &sandbox) {
 
         const QJsonObject modern = loadJson(metaDir + "/1.19.json");
         check(!modern.isEmpty(), "ZD4 前提：读到了 1.19 那份夹具");
+#ifdef Q_OS_LINUX
+        check(LibraryRules::platformName() == QStringLiteral("linux"),
+              "ZD4 Linux 发行版匹配 Mojang 的 linux 平台规则");
+        QJsonObject platformFixture = modern;
+        QJsonObject arguments = modern.value(QStringLiteral("arguments")).toObject();
+        QJsonArray jvmArguments = arguments.value(QStringLiteral("jvm")).toArray();
+        jvmArguments.append(QStringLiteral("-Dtest.separator=${classpath_separator}"));
+        arguments.insert(QStringLiteral("jvm"), jvmArguments);
+        platformFixture.insert(QStringLiteral("arguments"), arguments);
+        const auto args = launcher.generateJvmArguments(
+            {}, QStringLiteral("1.19"), QStringLiteral("1"), platformFixture, jvm, true, 17);
+        const auto cp = valueOfFlag(args, QStringLiteral("-cp"));
+        check(cp.split(QDir::listSeparator()).size() > 1 && !cp.contains(QLatin1Char(';')) &&
+                  args.contains(QStringLiteral("-Dtest.separator=:")),
+              "ZD4 Linux classpath 及 classpath_separator 占位符都使用冒号");
+#endif
 
         // ---- (a) 真夹具（那条规则挂在 has_custom_resolution 上，我们传空 feature）----
         {

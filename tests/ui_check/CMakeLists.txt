@@ -209,8 +209,8 @@ endif()
 # 那个 class 文件的头 6、7 字节来判这个主类编给哪个 Java）。少了它链接期报的是
 # `undefined reference to ZipUtil::readEntry(QString const&, QString const&, …)` ——
 # 一行看着和界面毫无关系的错。
-if(EXISTS ${REPO_ROOT}/src/util/ZipUtil.cpp)
-    target_sources(wtfml_ui_runtime PRIVATE ${REPO_ROOT}/src/util/ZipUtil.cpp
+if(EXISTS ${WTFML_ZIP_SOURCE})
+    target_sources(wtfml_ui_runtime PRIVATE ${WTFML_ZIP_SOURCE}
                                     ${REPO_ROOT}/src/util/ZipUtil.hpp)
 endif()
 
@@ -223,15 +223,21 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 # dwmapi 是 ui/WindowChrome.cpp 要的（DwmSetWindowAttribute，把圆角明说一遍），
 # 见主工程 CMakeLists.txt 里同一段。少了它会在链接那一步报 undefined reference。
-# Linux 移植：UI 测试运行库无条件链接 Windows DWM。
-target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
+if(WIN32)
+    target_link_libraries(wtfml_ui_runtime PRIVATE dwmapi Qt6::GuiPrivate)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(wtfml_ui_runtime PRIVATE Qt6::DBus)
+endif()
 
 
 # Production code is shared by independently buildable test executables.
 wtfml_exclude_shared_sources(wtfml_ui_runtime wtfml_core_runtime)
 target_link_libraries(wtfml_ui_runtime PUBLIC wtfml_core_runtime Qt6::Widgets)
 target_include_directories(wtfml_ui_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests ${CMAKE_CURRENT_SOURCE_DIR})
-add_library(wtfml_ui_fixture STATIC modules/Support.cpp modules/Support.hpp chrome_messages.cpp chrome_native.cpp)
+add_library(wtfml_ui_fixture STATIC modules/Support.cpp modules/Support.hpp)
+if(WIN32)
+    target_sources(wtfml_ui_fixture PRIVATE chrome_messages.cpp chrome_native.cpp)
+endif()
 # ccache 的 `CCACHE_BASEDIR` 会把 `__FILE__` 改写成相对路径 —— 那几个"扫源码"的断言
 # 靠 `__FILE__` 推仓库根会算到构建目录上去。这里把真路径直接传进来（正斜杠，免转义）。
 file(TO_CMAKE_PATH "${REPO_ROOT}" WTFML_REPO_ROOT_POSIX)
@@ -268,7 +274,10 @@ function(add_ui_module target source)
   add_library(${target}_case OBJECT ${source})
   target_link_libraries(${target}_case PRIVATE wtfml_ui_fixture)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-   target_compile_options(${target}_case PRIVATE -O0 -Wa,-mbig-obj)
+   target_compile_options(${target}_case PRIVATE -O0)
+  endif()
+  if(MINGW)
+   target_compile_options(${target}_case PRIVATE -Wa,-mbig-obj)
   endif()
   if(WTFML_COMPACT_TEST_RUNNERS)
    wtfml_compact_module(${target} ${ARGN} ui_check_modules)
@@ -330,7 +339,9 @@ add_ui_module(ui_check_detail_chip_shots modules/UiDetailChipShots.cpp UiDetailC
 add_ui_module(ui_check_home_greeting_shots modules/UiHomeGreetingShots.cpp UiHomeGreetingShots)  # 样张，不进 ctest
 add_ui_module(ui_check_account_kind_shots modules/UiAccountKindShots.cpp UiAccountKindShots)  # 样张，不进 ctest
 add_ui_module(ui_check_popups modules/UiPopupCheck.cpp UiPopupCheck)
-add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
+if(WIN32)
+    add_ui_module(ui_check_window_chrome modules/UiWindowChromeCheck.cpp UiWindowChromeCheck)
+endif()
 add_ui_module(ui_check_window_motion modules/UiWindowMotionCheck.cpp UiWindowMotionCheck)
 add_ui_module(ui_check_armor_trim ArmorTrimChecks.cpp runArmorTrimChecks)
 add_ui_module(ui_check_background_shots modules/UiBackgroundShots.cpp UiBackgroundShots)  # 背景图样张，不进 ctest
@@ -342,7 +353,12 @@ endif()
 wtfml_write_compact_entries()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  foreach(_target wtfml_ui_fixture ui_legacy_cases ui_check)
-  target_compile_options(${_target} PRIVATE -O0 -Wa,-mbig-obj)
+  target_compile_options(${_target} PRIVATE -O0)
+ endforeach()
+endif()
+if(MINGW)
+ foreach(_target wtfml_ui_fixture ui_legacy_cases ui_check)
+  target_compile_options(${_target} PRIVATE -Wa,-mbig-obj)
  endforeach()
 endif()
 
@@ -473,12 +489,14 @@ set_tests_properties(wtfml.ui-refresh PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
 )
 # 真 windows 平台插件：窗口摆到屏外、不激活，量真 HWND 上的 WM_NCHITTEST / 标题栏 / 原生子窗口。
-wtfml_add_test(NAME wtfml.window-chrome COMMAND ui_check_window_chrome)
-set_tests_properties(wtfml.window-chrome PROPERTIES
-    LABELS "ui;window"
-    TIMEOUT 120
-    ENVIRONMENT "QT_QPA_PLATFORM=windows;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
-)
+if(WIN32)
+    wtfml_add_test(NAME wtfml.window-chrome COMMAND ui_check_window_chrome)
+    set_tests_properties(wtfml.window-chrome PROPERTIES
+        LABELS "ui;window"
+        TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=windows;${WTFML_TEST_RUNTIME_ENVIRONMENT}"
+    )
+endif()
 wtfml_add_test(NAME wtfml.fold-motion COMMAND ui_check_fold_motion)
 set_tests_properties(wtfml.fold-motion PROPERTIES
     LABELS "ui;settings"

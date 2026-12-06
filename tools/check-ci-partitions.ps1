@@ -12,7 +12,9 @@ function Read-Tests([string]$Group, [string[]]$Filter) {
     $arguments = @('--test-dir', $build, '--show-only=json-v1', '-LE', 'visual') + $Filter
     $quoted = @($arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' })
     $output = Join-Path $report "$Group.json"
-    $process = Start-Process ctest -ArgumentList $quoted -WindowStyle Hidden -PassThru `
+    $windowOptions = @{}
+    if ($IsWindows) { $windowOptions.WindowStyle = 'Hidden' }
+    $process = Start-Process @windowOptions ctest -ArgumentList $quoted -PassThru `
         -RedirectStandardOutput $output -RedirectStandardError (Join-Path $report "$Group.stderr.log")
     try {
         if (-not $process.WaitForExit(15000)) {

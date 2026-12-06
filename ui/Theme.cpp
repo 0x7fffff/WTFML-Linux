@@ -190,12 +190,36 @@ QString handFamily(HandFont which) {
     return families[int(which)];
 }
 
+#ifdef Q_OS_LINUX
+static void applyLinuxHanFallback() {
+    static const bool configured = [] {
+        const QStringList installed = QFontDatabase::families(QFontDatabase::SimplifiedChinese);
+        QStringList fallback = QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Han);
+        const QStringList preferred{QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Source Han Sans SC"),
+                                    QStringLiteral("WenQuanYi Micro Hei"), QStringLiteral("WenQuanYi Zen Hei")};
+        for (auto family = preferred.crbegin(); family != preferred.crend(); ++family) {
+            if (!installed.contains(*family)) continue;
+            fallback.removeAll(*family);
+            fallback.prepend(*family);
+        }
+        QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Han, fallback);
+        return true;
+    }();
+    Q_UNUSED(configured);
+}
+#endif
+
 QStringList quoteFamilies(QuoteScript script) {
     const QString base = QApplication::font().family();
     switch (script) {
     case QuoteScript::Kana:
+#ifdef Q_OS_LINUX
+        return {QStringLiteral("Noto Serif CJK JP"), QStringLiteral("Noto Sans CJK JP"),
+                QStringLiteral("Source Han Sans JP"), base};
+#else
         return {QStringLiteral("Yu Mincho"), QStringLiteral("Yu Gothic UI"),
                 QStringLiteral("Meiryo UI"), base};
+#endif
     case QuoteScript::Han: {
         const QString kai = handFamily(HandFont::KaiLight);
         return kai.isEmpty() ? QStringList{base} : QStringList{kai, base};
@@ -3296,6 +3320,9 @@ void apply(QApplication &app) {
         return;
     }
     applyingTheme() = true;
+#ifdef Q_OS_LINUX
+    applyLinuxHanFallback();
+#endif
     if (app.font().pixelSize() != textSize(TextRole::Body))
         app.setFont(textFont(app.font(), TextRole::Body));
     if (app.findChild<QObject *>(QStringLiteral("wtfmlControlFocusVisibility")) == nullptr)

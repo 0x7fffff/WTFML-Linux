@@ -150,10 +150,7 @@ void AgentController::openSettings() {
     if (m_settingsPage != nullptr) {
         // 已经开着/收着：把值重摆一遍再让它露头。
         m_settingsPage->setProfile(viewProfile(m_profile), AgentSecretStore::hasSecret(m_profile.id),
-                                   AgentSecretStore::read(m_profile.id).backend ==
-                                           AgentSecretStore::Backend::DpapiFallback
-                                       ? QStringLiteral("dpapi-fallback")
-                                       : QStringLiteral("credential-manager"));
+                                   AgentSecretStore::backendKey(AgentSecretStore::read(m_profile.id).backend));
         m_settingsPage->setStrictEgress(AgentSettings::strictEgress());
         m_overlay->showPage(m_settingsPage, QCoreApplication::translate("AgentController", "API 与模型设置"));
         return;
@@ -162,9 +159,7 @@ void AgentController::openSettings() {
     m_settingsPage = page;
     const AgentSecretStore::ReadResult secret = AgentSecretStore::read(m_profile.id);
     page->setProfile(viewProfile(m_profile), secret.ok,
-                     secret.backend == AgentSecretStore::Backend::DpapiFallback
-                         ? QStringLiteral("dpapi-fallback")
-                         : QStringLiteral("credential-manager"));
+                     AgentSecretStore::backendKey(secret.backend));
     page->setStrictEgress(AgentSettings::strictEgress());
     page->setWebSearchEndpoint(AgentSettings::webSearchEndpoint());
     page->setDiagnoseCommands(AgentSettings::diagnoseCommandsEnabled());

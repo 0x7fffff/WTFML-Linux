@@ -237,15 +237,16 @@ void runGameCrashTests() {
         const QString reportCrashDir =
             AppPaths::versionDir(reportInstance) + QStringLiteral("/crash-reports");
         QDir().mkpath(reportCrashDir);
-        const qint64 sessionStartMs = QDateTime::currentMSecsSinceEpoch();
+        const qint64 sessionStartMs = QDateTime::currentMSecsSinceEpoch() - 60000;
         const QString oldCrashPath =
             reportCrashDir + QStringLiteral("/crash-2020-01-01_00.00.00-client.txt");
         {
             QFile f(oldCrashPath);
             if (f.open(QIODevice::WriteOnly)) {
                 f.write("---- Minecraft Crash Report ----\n");
-                f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs - 60000),
-                                    QFileDevice::FileModificationTime);
+                check(f.flush() && f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs - 60000),
+                                                  QFileDevice::FileModificationTime),
+                      "T34.8 写入旧报告的修改时间");
                 f.close();
             }
         }
@@ -268,8 +269,6 @@ void runGameCrashTests() {
             QFile f(newCrashPath);
             if (f.open(QIODevice::WriteOnly)) {
                 f.write("---- Minecraft Crash Report ----\n");
-                f.setFileTime(QDateTime::fromMSecsSinceEpoch(sessionStartMs + 1000),
-                                    QFileDevice::FileModificationTime);
                 f.close();
             }
         }

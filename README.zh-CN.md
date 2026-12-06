@@ -7,10 +7,10 @@
 <p align="center">优雅、易用、一站式的现代 Minecraft 启动器。</p>
 
 <p align="center">
-  <a href="https://github.com/Hyperlands/WTFML/releases/latest"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
+  <a href="https://github.com/0x7fffff/WTFML-Linux/releases"><img src="assets/readme/download-zh.svg" alt="下载最新版" height="48"></a>
 </p>
 
-<p align="center"><sub>单文件 exe，下载即用，不用安装。支持 Windows x64。</sub></p>
+Ubuntu 24.04 x86-64 预览版。下载 AppImage，赋予执行权限后运行。没有 FUSE 时，可加 `--appimage-extract-and-run` 启动。本项目基于 [WTFML](https://github.com/Hyperlands/WTFML) 进行 Linux 移植。
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="许可：GPL-3.0"></a>
@@ -72,7 +72,7 @@
 
 **数据放在哪里**
 
-在当前选中的游戏文件夹里，和 exe 放在哪无关。启动器自己的设置和账号表在注册表 `HKCU\Software\WTFML`，登录令牌经 Windows DPAPI 加密后才落盘。
+游戏数据保存在所选的游戏文件夹，默认为 `~/.local/share/WTFML/.minecraft`。设置遵循 `XDG_CONFIG_HOME`，默认在 `~/.config/WTFML`。保存微软登录凭据需要解锁系统密钥环。
 
 **日志在哪里**
 
@@ -84,7 +84,7 @@
 
 **智能体的对话存在哪里**
 
-`%LOCALAPPDATA%\WTFML\agent`，不跟着游戏文件夹走。每个会话可以单独选择用 DPAPI 加密存储。
+Linux 的智能体数据保存在 XDG 数据目录的 `WTFML/agent` 下。会话正文可加密，密钥由系统密钥环保护。
 
 </details>
 

@@ -541,17 +541,16 @@ void AgentSettingsPage::setProfile(const AgentView::ProviderDraft &profile, bool
     m_limitsTouched = profile.modelLimitsManual;
     m_limitsFromInterface = profile.modelLimitsFromInterface;
     m_limitsModel = profile.model;
-    m_storage->setText(hasStoredKey
-                           ? (storageBackend == QLatin1String("dpapi-fallback")
-                                  ? QCoreApplication::translate("AgentSettingsPage", "已加密保存在本机，"
-                                                                                     "仅当前 Windows "
-                                                                                     "账户可读取；"
-                                                                                     "不会再次显示。")
-                                  : QCoreApplication::translate("AgentSettingsPage", "已保存在 Windows "
-                                                                                     "凭据管理器，"
-                                                                                     "仅当前账户可读取；"
-                                                                                     "不会再次显示。"))
-                           : QCoreApplication::translate("AgentSettingsPage", "尚未保存密钥。填写后选择「保存」。"));
+    QString storedMessage;
+    if (storageBackend == QLatin1String("linux-keyring")) {
+        storedMessage = QCoreApplication::translate("AgentSettingsPage", "密钥已加密保存，由当前账户的系统密钥环保护。");
+    } else if (storageBackend == QLatin1String("dpapi-fallback")) {
+        storedMessage = QCoreApplication::translate("AgentSettingsPage", "已加密保存在本机，仅当前 Windows 账户可读取；不会再次显示。");
+    } else {
+        storedMessage = QCoreApplication::translate("AgentSettingsPage", "已保存在 Windows 凭据管理器，仅当前账户可读取；不会再次显示。");
+    }
+    m_storage->setText(hasStoredKey ? storedMessage
+        : QCoreApplication::translate("AgentSettingsPage", "尚未保存密钥。填写后选择「保存」。"));
     m_clearKeyButton->setVisible(hasStoredKey);
     updateKeyNote();
     updateUrlPreview();

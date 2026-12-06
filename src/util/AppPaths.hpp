@@ -29,23 +29,7 @@
 
 namespace AppPaths {
 
-/// 启动器**自带**的数据根目录：<exe 所在目录>/.minecraft
-///
-/// 放在 exe 旁边（而不是 %APPDATA%）是刻意的：整个启动器连带游戏数据可以整体拷走。
-/// 代价是必须用绝对路径，因为工作目录可能被改动。
-///
-/// 它是「游戏文件夹」列表里永远排第一、也删不掉的那一项（见 FolderManager）：别的
-/// 目录被挪走、U 盘被拔掉的时候，启动器总得有一个能落的根目录。
-// Linux 移植：默认游戏目录沿用 Windows 便携版布局，Linux 安装到只读目录时需另选可写位置。
-inline QString defaultMinecraftDir() {
-    // 测试入口在创建控制器之前注入独立根目录。
-    const auto app = QCoreApplication::instance();
-    const QString isolated = app ? app->property("wtfml.testDefaultMinecraftDir").toString() : QString();
-    if (!isolated.isEmpty()) return isolated;
-    return QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft");
-}
-
-/// 启动器自己的**本地数据根**：`%LOCALAPPDATA%\WTFML`。唯一出处。
+/// 启动器本地数据根。Windows 取 LOCALAPPDATA，Linux 取 XDG_DATA_HOME。
 ///
 /// 之前智能体数据用 `QStandardPaths::AppLocalDataLocation`（= `<LOCALAPPDATA>/<组织>/<程序>`）
 /// 再拼一层 `/WTFML`，而组织名和程序名都叫 WTFML —— 于是变成
@@ -62,20 +46,48 @@ inline void setLocalDataRootOverride(const QString &dir) {
     localDataRootOverride() = dir.isEmpty() ? QString() : QDir::cleanPath(dir);
 }
 
-// Linux 移植：已有 QStandardPaths 回退。Linux 需要检查数据、配置与缓存目录是否按预期分开。
 inline QString localDataRoot() {
     const QString override = localDataRootOverride();
     if (!override.isEmpty()) return override;
-    QString base = qEnvironmentVariable("LOCALAPPDATA");
+    QString base;
+#ifdef Q_OS_WIN
+    base = qEnvironmentVariable("LOCALAPPDATA");
+#endif
     if (base.isEmpty()) {
         base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     }
+#ifdef Q_OS_LINUX
+    if (base.isEmpty()) base = QDir::home().filePath(QStringLiteral(".local/share"));
+#else
     if (base.isEmpty()) base = QCoreApplication::applicationDirPath();
+#endif
     return QDir::cleanPath(base + QStringLiteral("/WTFML"));
 }
 
-/// 启动器自己的本地缓存根：`%LOCALAPPDATA%\WTFML\cache`（断点续传的 range-downloads 在这里）。
-inline QString localCacheRoot() { return localDataRoot() + QStringLiteral("/cache"); }
+/// 启动器缓存根。Linux 使用 XDG_CACHE_HOME，测试覆盖数据根时将缓存留在同一个沙盒。
+inline QString localCacheRoot() {
+#ifdef Q_OS_LINUX
+    if (localDataRootOverride().isEmpty()) {
+        const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+        if (!base.isEmpty()) return QDir(base).filePath(QStringLiteral("WTFML"));
+    }
+#endif
+    return localDataRoot() + QStringLiteral("/cache");
+}
+
+/// 默认游戏根目录。Windows 便携版使用程序同级的 .minecraft，Linux 使用 XDG 数据目录。
+/// 这是游戏文件夹列表中固定保留的一项，测试可在构造任何控制器之前注入独立根目录。
+inline QString defaultMinecraftDir() {
+    // 测试入口在创建控制器之前注入独立根目录。
+    const auto app = QCoreApplication::instance();
+    const QString isolated = app ? app->property("wtfml.testDefaultMinecraftDir").toString() : QString();
+    if (!isolated.isEmpty()) return isolated;
+#ifdef Q_OS_LINUX
+    return localDataRoot() + QStringLiteral("/.minecraft");
+#else
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/.minecraft");
+#endif
+}
 
 /// 旧版（三层 WTFML）里智能体数据与缓存的位置。**只给一次性迁移用**，别在新代码里用。
 inline QString legacyLocalDataRoot() { return localDataRoot() + QStringLiteral("/WTFML"); }

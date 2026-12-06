@@ -4,6 +4,27 @@
 
 ## 构建
 
+### Linux 移植验证
+
+在 Ubuntu 24.04 x86_64 使用 GCC 13、CMake 3.28、Ninja 和 Qt 6.10.1。Qt 套件需含 D-Bus 与 LinguistTools。系统依赖用 apt 安装。
+
+```bash
+sudo apt install g++-13 ninja-build libzip-dev zipcmp zipmerge ziptool zlib1g-dev libssl-dev libsecret-1-dev
+```
+
+```bash
+cmake --preset linux-dev -DCMAKE_PREFIX_PATH=/opt/Qt/6.10.1/gcc_64
+cmake --build --preset linux-dev --target WTFMinecraftLauncher --parallel
+```
+
+Linux 版客户端启动按版本清单的 Linux 规则选择库，并使用当前操作系统的 JVM 路径分隔符。已有实例可通过启动前文件检查补齐 Linux 原生库。设置 `-DWTFML_LINUX_VERSION_SUFFIX=L1` 可将版本标识设为 `0.6.3-L1`。
+
+测试配置用 `linux-verification` 预设。当前的移植进度见 [Linux 开发计划](CODING_PLAN_FULL.md)。
+
+Linux 默认游戏目录为 `$XDG_DATA_HOME/WTFML/.minecraft`，未设置时使用 `~/.local/share/WTFML/.minecraft`。启动器独立缓存位于 `$XDG_CACHE_HOME/WTFML`，未设置时使用 `~/.cache/WTFML`。配置位于 `$XDG_CONFIG_HOME/WTFML`，未设置时使用 `~/.config/WTFML`。
+
+### 使用 MinGW 构建 Windows x64 版
+
 默认使用 **Qt 6.10 + MinGW 13.1**。下面的命令按 `D:/Qt` 布局构建动态版，MSVC 构建见下文。
 
 ```bash

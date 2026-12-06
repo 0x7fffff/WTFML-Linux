@@ -102,6 +102,7 @@
 #include <string>
 #include <functional>  // ZJ 节：那两发"没开起来就再排自己一轮"的检查员（递归 lambda）
 
+#ifdef Q_OS_WIN
 // R2 节要自己调一次 DPAPI，好站在"外部写入者"的位置造字节（产品里那个 protectToken() 是私有的）。
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -109,6 +110,7 @@
 // Linux 移植：此头文件来自 Windows SDK，Linux 目标应使用独立平台实现。
 #include <windows.h>
 #include <dpapi.h>
+#endif
 
 #include "AccountSkinDialog.hpp"
 #include "GameLogWindow.hpp"

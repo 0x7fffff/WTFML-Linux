@@ -4490,7 +4490,23 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>DPAPI 后备清除失败（%1）。</source>
             <translation type="unfinished"></translation>
         </message>
-    </context>
+        <message>
+        <source>加密凭据写入失败（%1）。</source>
+        <translation>加密凭据写入失败（%1）。</translation>
+    </message>
+    <message>
+        <source>无法解密凭据。请检查当前账户的密钥存储。</source>
+        <translation>无法解密凭据。请检查当前账户的密钥存储。</translation>
+    </message>
+    <message>
+        <source>加密凭据清除失败（%1）。</source>
+        <translation>加密凭据清除失败（%1）。</translation>
+    </message>
+    <message>
+        <source>无法保存凭据。请启动并解锁系统密钥环后重试。</source>
+        <translation>无法保存凭据。请启动并解锁系统密钥环后重试。</translation>
+    </message>
+</context>
     <context>
         <name>AgentSession</name>
         <message>
@@ -5050,7 +5066,11 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>上下文上限 %1 token（来自接口）。</source>
             <translation type="unfinished"></translation>
         </message>
-    </context>
+        <message>
+        <source>密钥已加密保存，由当前账户的系统密钥环保护。</source>
+        <translation>密钥已加密保存，由当前账户的系统密钥环保护。</translation>
+    </message>
+</context>
     <context>
         <name>AgentSkill</name>
         <message>
@@ -13165,6 +13185,14 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>用默认应用打开</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>在文件管理器中显示</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>方块详情</source>
             <translation type="unfinished"></translation>
         </message>
@@ -14643,7 +14671,11 @@ Minecraft %2 / %3 %4</source>
             <source>、</source>
             <translation type="unfinished"></translation>
         </message>
-    </context>
+        <message>
+        <source>Shell 脚本 (*.sh)</source>
+        <translation>Shell 脚本 (*.sh)</translation>
+    </message>
+</context>
     <context>
         <name>InstanceTransferController</name>
         <message>
@@ -16637,7 +16669,15 @@ Minecraft %2 / %3 %4</source>
             <source>无法启动游戏进程：%1</source>
             <translation type="unfinished"></translation>
         </message>
-    </context>
+        <message>
+        <source>该版本需要原生库，但 %1 中没有找到解压后的文件。</source>
+        <translation>该版本需要原生库，但 %1 中没有找到解压后的文件。</translation>
+    </message>
+    <message>
+        <source>解压后未找到原生库：%1</source>
+        <translation>解压后未找到原生库：%1</translation>
+    </message>
+</context>
     <context>
         <name>LauncherPreferencesController</name>
         <message>
@@ -34070,6 +34110,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
     </context>
     <context>
         <name>TitleBar</name>
+        <message>
+            <source>最大化</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>还原</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>最小化</source>
             <translation type="unfinished"></translation>

@@ -30,7 +30,6 @@
 #include "util/LaunchScriptCredentials.hpp"
 #include "util/SecretRedactor.hpp"
 
-// Linux 移植：导出逻辑按 Windows cmd.exe 的批处理语法和编码组装，Linux 需要独立的脚本格式。
 namespace LaunchScriptExport {
 
 /**
@@ -91,11 +90,14 @@ struct Input {
  * 装不下汉字，`toLocal8Bit()` 会把它们变成 '?'，那一行就成了一句问号 —— 注释是给人看的，
  * 宁可换一种写得出来的语言。参数里那种非 ASCII 没法替（那是用户的路径/名字），只能照实写。
  */
-inline QString compose(const Input &input) {
+inline QString composeBatch(const Input &input) {
     // 这一份要能直接双击跑起来：第一句必须是 `cd /d`。参数里 classpath 那几段是**相对
     // <数据目录>** 写的（启动器那边靠 QProcess 的 setWorkingDirectory(minecraftDir) 兜住），
     // 脚本不在那个目录下跑就找不到 jar。`/d` 是连盘符一起换 —— 数据目录在 E 盘、脚本导到
     // C 盘桌面上是最常见的情形。
+    const auto windowsPath = [](QString path) {
+        return path.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    };
     const auto localOrAscii = [](const QString &local, const QString &ascii) {
         return QString::fromLocal8Bit(local.toLocal8Bit()) == local ? local : ascii;
     };
@@ -108,10 +110,10 @@ inline QString compose(const Input &input) {
         script += LaunchScriptCredentials::preamble();
     }
     script += QStringLiteral("cd /d ") +
-              quote(QDir::toNativeSeparators(input.dataDir)) +
+              quote(windowsPath(input.dataDir)) +
               QStringLiteral("\r\n");
     const QString program = input.program.isEmpty() ? QStringLiteral("java")
-                                                    : QDir::toNativeSeparators(input.program);
+                                                    : windowsPath(input.program);
     script += quote(program);
     for (const QString &arg : input.args) {
         QString safeArgument = arg;
@@ -132,6 +134,58 @@ inline QString compose(const Input &input) {
         return QString();
     }
     return script;
+}
+
+/// POSIX shell 把启动参数按字面量传给 Java，正版令牌由运行环境提供。
+inline QString composeShell(const Input &input) {
+    const auto quoteLiteral = [](QString value) {
+        value.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+        return QLatin1Char('\'') + value + QLatin1Char('\'');
+    };
+    const auto isSensitive = [](const QString &value) {
+        return SecretRedactor::redact(value) != value;
+    };
+    if (isSensitive(input.dataDir) || isSensitive(input.program)) return {};
+    QString script = QStringLiteral("#!/bin/sh\n# Exported by WTFML\n");
+    if (!input.offlineMode) {
+        script += QStringLiteral(
+            "if [ -z \"${WTFML_MC_ACCESS_TOKEN:-}\" ]; then\n"
+            "    printf '%s\\n' 'Set WTFML_MC_ACCESS_TOKEN before launching.' >&2\n"
+            "    exit 1\n"
+            "fi\n"
+            "case \"${WTFML_MC_ACCESS_TOKEN}\" in\n"
+            "    *[!A-Za-z0-9._-]*) printf '%s\\n' 'Invalid token format.' >&2; exit 1 ;;\n"
+            "esac\n");
+    }
+    script += QStringLiteral("cd -- ") + quoteLiteral(input.dataDir) + QStringLiteral(" || exit 1\n");
+    script += QStringLiteral("exec ") +
+              quoteLiteral(input.program.isEmpty() ? QStringLiteral("java") : input.program);
+    for (QString arg : input.args) {
+        script += QLatin1Char(' ');
+        if (!input.offlineMode && !input.token.isEmpty()) {
+            arg.replace(input.token, LaunchScriptCredentials::placeholder());
+        }
+        if (input.offlineMode) {
+            if (isSensitive(arg)) return {};
+            script += quoteLiteral(arg);
+        } else {
+            QStringList fragments = arg.split(LaunchScriptCredentials::placeholder());
+            for (QString &fragment : fragments) {
+                if (isSensitive(fragment)) return {};
+                fragment = quoteLiteral(fragment);
+            }
+            script += fragments.join(QStringLiteral("\"${WTFML_MC_ACCESS_TOKEN}\""));
+        }
+    }
+    return script + QLatin1Char('\n');
+}
+
+inline QString compose(const Input &input) {
+#ifdef Q_OS_LINUX
+    return composeShell(input);
+#else
+    return composeBatch(input);
+#endif
 }
 
 } // namespace LaunchScriptExport

@@ -26,11 +26,11 @@
 #include "MainWindow.hpp"
 
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
-#include "..\ui\AccountSkinDialog.hpp"
-#include "..\ui\InlineMessage.hpp"
-#include "..\ui\MainWindowUI.hpp"
-#include "..\ui\MicrosoftLoginPrompt.hpp"
-#include "..\ui\OverlayHost.hpp"
+#include "../ui/AccountSkinDialog.hpp"
+#include "../ui/InlineMessage.hpp"
+#include "../ui/MainWindowUI.hpp"
+#include "../ui/MicrosoftLoginPrompt.hpp"
+#include "../ui/OverlayHost.hpp"
 #include "auth/AccountStore.hpp"
 #include "auth/AuthManager.hpp"
 #include "auth/SkinApi.hpp"
@@ -49,7 +49,6 @@
 
 #include <QClipboard>
 #include <utility>
-#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -115,6 +114,10 @@ void MainWindow::setupAccountSkinDialog() {
             &MainWindow::onCapeSelectRequested);
     connect(m_accountSkinDialog, &AccountSkinDialog::hideCapeRequested, this,
             &MainWindow::onCapeHideRequested);
+#ifdef Q_OS_LINUX
+    connect(m_skinApi, &SkinApi::authenticatedProfileReceived,
+            m_skinStore, &PlayerSkinStore::applyAuthenticatedProfile, Qt::UniqueConnection);
+#endif
     connect(m_skinApi, &SkinApi::ownedCapesFinished, this,
             [this](const QString &uuid, const QString &error) {
                 if (uuid != AccountStore::activeUuid() ||
@@ -721,7 +724,7 @@ void MainWindow::onDeviceCodeReady(const QString &userCode, const QUrl &verifica
     }
     // 覆盖层被别的提示占着、卡片摆不上：退回只复制、开网页，流程照样走得通。
     QGuiApplication::clipboard()->setText(userCode);
-    if (!QDesktopServices::openUrl(verificationUri)) {
+    if (!MicrosoftLoginPrompt::openVerificationPage(verificationUri)) {
         m_authManager->cancelLogin();
         onLoginFailed(tr("无法打开默认浏览器。"));
     }
@@ -748,6 +751,11 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         m_accountSkinDialog->clearCapes();
         refreshAccountSkin();
     }
+#ifdef Q_OS_LINUX
+    if (m_accountSkinDialog == nullptr || !m_accountSkinDialog->isVisible()) {
+        m_skinStore->refreshForUuid(m_authManager->playerUuid(), m_authManager->savedAccessToken());
+    }
+#endif
     if (m_loginPrompt != nullptr) m_loginPrompt->close();
     // 装好了、就等着登录的那一个（HUD 修复 #2）：HUD 那一行收掉，接着自动启动，只这一次。
     const bool installWaiting =

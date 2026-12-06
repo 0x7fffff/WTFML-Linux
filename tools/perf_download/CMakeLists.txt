@@ -22,7 +22,7 @@ add_library(wtfml_perf_download_core STATIC
     ../../src/auth/TokenStore.cpp
     ../../src/manage/InstanceFiles.cpp
     ../../src/launcher/VersionInheritance.cpp
-    ../../src/util/ZipUtil.cpp
+    ${WTFML_ZIP_SOURCE}
     ../../src/util/DownloadDiagnostics.cpp)
 target_include_directories(wtfml_perf_download_core PUBLIC ../../src)
 target_link_libraries(wtfml_perf_download_core PUBLIC Qt6::Core Qt6::Network Qt6::Gui)

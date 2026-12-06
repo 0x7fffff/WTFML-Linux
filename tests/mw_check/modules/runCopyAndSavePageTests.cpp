@@ -1,4 +1,5 @@
 #include "Support.hpp"
+#include "support/DirectoryLink.hpp"
 #include "util/DirectorySessionLock.hpp"
 #include <QLockFile>
 #include "ui_check/modules/UiInstanceFilesTestHelpers.hpp"
@@ -55,6 +56,10 @@ void runCopyAndSavePageTests() {
     AppPaths::setMinecraftDir(root.path());
 
     MainWindow window;
+    const auto pageOverlay = [&window]() -> OverlayHost * {
+        auto *host = window.ui()->overlay();
+        return host && host->pageOpen() ? host : nullptr;
+    };
     window.show();
     QApplication::processEvents();
 
@@ -257,13 +262,8 @@ void runCopyAndSavePageTests() {
         // `versions/`（下面那条断言就是把它逮住的那一条）。所以这里**同时**钉住"报的是
         // 哪一句"：真正的拒绝走的是界面上那句 warning，不是数据层的「复制实例失败」。
         const QString aliasDir = aliasHome.path() + QStringLiteral("/指到源实例的链接");
-        const bool madeAlias =
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                               QDir::toNativeSeparators(aliasDir),
-                               QDir::toNativeSeparators(versionDir)}) == 0 &&
-            QFileInfo(aliasDir).isJunction();
-        check(madeAlias, "★ T27.3 先造出一个真 junction 指着源实例目录（mklink /J）");
+        const bool madeAlias = createTestDirectoryLink(aliasDir, versionDir);
+        check(madeAlias, "★ T27.3 创建指向源实例的目录链接");
         if (madeAlias) {
             dismissNextPrompt();
             QMetaObject::invokeMethod(&window, "copyInstanceTo", Qt::DirectConnection,
@@ -282,9 +282,7 @@ void runCopyAndSavePageTests() {
             check(!QFileInfo::exists(versionDir + QStringLiteral("/versions")),
                   "★ T27.3 同样是「一个目录都没建出来」");
             // 收尾：把这个链接删掉（junction 本身用 rmdir 删，不要动它那一头）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(aliasDir)});
+            removeTestDirectoryLink(aliasDir);
         }
     }
 
@@ -339,7 +337,7 @@ void runCopyAndSavePageTests() {
         check(busyRefused,
               "★★ T27.3a 拷树还在后台跑的时候开设置页 ⇒ 被「正在搬文件」挡下来"
               "（不挡的话用户就能在拷贝期间改同一个目录）");
-        check(currentPageOverlay() == nullptr,
+        check(pageOverlay() == nullptr,
               "★★ T27.3a 而且那一页**没有**被开出来（挡在 controller 开页那一道闸上，"
               "不是先开出来再报一句）");
 
@@ -364,7 +362,7 @@ void runCopyAndSavePageTests() {
         // 收尾之后忙标记必须摘干净：同一份实例的设置页要能正常打开。
         bool pageOpened = false;
         QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
+            OverlayHost *host = pageOverlay();
             pageOpened = host != nullptr
                          && host->findChild<InstanceSettingsDialog *>() != nullptr;
             if (host != nullptr) {
@@ -387,11 +385,8 @@ void runCopyAndSavePageTests() {
     header("T27.3d 目标文件夹是当前游戏文件夹的 junction 别名 ⇒ 目标名字照样算「文件操作中」");
     {
         const QString link = aliasHome.path() + QStringLiteral("/game-link");
-        QProcess::execute(QStringLiteral("cmd"),
-                          {QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
-                           QDir::toNativeSeparators(link), QDir::toNativeSeparators(root.path())});
-        const bool madeLink = QFileInfo(link).isJunction();
-        check(madeLink, "★ T27.3d 先造出一个真 junction 指着**当前游戏文件夹**（mklink /J）");
+        const bool madeLink = createTestDirectoryLink(link, root.path());
+        check(madeLink, "★ T27.3d 创建指向当前游戏文件夹的目录链接");
         if (madeLink) {
             pumpUntil([] { return currentOverlay() == nullptr; }, 3000);
             // 复制收尾会弹一句「已经复制好了」。那句提示是在 pumpUntil 的
@@ -424,10 +419,8 @@ void runCopyAndSavePageTests() {
             QDir(aliasCopyDir).removeRecursively();
             check(!QFileInfo::exists(aliasCopyDir), "T27.3d 收尾：把这一份别名副本删掉");
             // 收尾：junction 只能 rmdir（删链接本体，不跟着删它那一头）。
-            QProcess::execute(QStringLiteral("cmd"),
-                              {QStringLiteral("/c"), QStringLiteral("rmdir"),
-                               QDir::toNativeSeparators(link)});
-            check(!QFileInfo(link).isJunction(), "T27.3d 收尾：链接本体删掉（那一头一个字节没动）");
+            check(removeTestDirectoryLink(link) && !QFileInfo::exists(link),
+                  "T27.3d 收尾：链接本体删掉（那一头一个字节没动）");
         }
     }
 
@@ -466,7 +459,7 @@ void runCopyAndSavePageTests() {
             }
             closed = true;
             closer.stop();
-            if (OverlayHost *host = currentPageOverlay()) {
+            if (OverlayHost *host = pageOverlay()) {
                 if (auto *back = host->findChild<QPushButton *>(
                         OverlayHost::overlayBackButtonName())) {
                     back->click();
@@ -489,7 +482,7 @@ void runCopyAndSavePageTests() {
             if (InlineMessageBox *box = currentPrompt()) {
                 box->close();
             }
-            if (OverlayHost *host = currentPageOverlay()) {
+            if (OverlayHost *host = pageOverlay()) {
                 if (auto *back = host->findChild<QPushButton *>(
                         OverlayHost::overlayBackButtonName())) {
                     back->click();
@@ -506,7 +499,7 @@ void runCopyAndSavePageTests() {
         QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
                                   Q_ARG(QString, id));
         {
-            OverlayHost *host = currentPageOverlay();
+            OverlayHost *host = pageOverlay();
             auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
             if (page != nullptr) {
                 emitted = true;
@@ -561,37 +554,50 @@ void runCopyAndSavePageTests() {
         check(srcBytes == QByteArray("jar-bytes"), "★ T27.3b 源实例一个字节都没动");
     }
 
+    // 升级副本的返回动作带收场动画，等覆盖层完成关闭再打开下一页。
+    pumpUntil([&] { return window.ui() && !window.ui()->overlay()->isOpen(); }, 3000);
     header("T27.3e 存档页批量删除：目录锁拿不到（deleteWorldInBackground 同步拒绝）时不挂死");
     {
         // 回归：第一发同步回调 whenDone(false) 时 loop.quit() 早于 loop.exec()，exec() 永不返回。
         const QString world = versionDir + QStringLiteral("/saves/我的世界");
         QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
                                   Q_ARG(QString, id));
-        OverlayHost *host = currentPageOverlay();
+        pumpUntil([&] { return pageOverlay() != nullptr; }, 3000);
+        OverlayHost *host = pageOverlay();
         auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
         check(page != nullptr, "T27.3e 设置页开出来了");
         if (page != nullptr) {
             const bool lockWas = DirectorySessionLock::enabled;
             DirectorySessionLock::enabled = true;
-            QLockFile foreign(DirectorySessionLock::lockFilePath(DirectorySessionLock::keyFor(root.path())));
+            QLockFile foreign(DirectorySessionLock::lockFilePath(DirectorySessionLock::keyFor(AppPaths::minecraftDir())));
             check(foreign.tryLock(0), "T27.3e 前提：这个数据目录的锁已被「另一份启动器」占着");
+            QString lockProblem;
+            check(!DirectorySessionLock::acquire(AppPaths::minecraftDir(), &lockProblem),
+                  "T27.3e 确认文件操作使用的目录锁不可取得", lockProblem);
             PromptAnswerer answerer({0});  // 确认框点「删除」，失败提示点第一颗
             answerer.start();
             bool returned = false;
             emit page->lifecycleBatchRequested(QStringLiteral("save"), QStringList{world},
                                                InstanceSettingsDialog::LifecycleBatchAction::Remove);
             returned = true;
+            // 失败提示可以排在确认提示之后，等报信卡实际显示再停答题器。
+            pumpUntil([&] { return answerer.answered.size() >= 2; }, 3000);
             answerer.stop();
             DirectorySessionLock::enabled = lockWas;
             foreign.unlock();
             check(returned, "★★ T27.3e 同步拒绝时批量删除也能返回（不卡在 loop.exec()）");
             check(QFileInfo::exists(world + QStringLiteral("/level.dat")),
                   "T27.3e 被拒绝的那个世界一个字节没动");
-            check(answerer.answered.size() >= 2,
+            QStringList prompts;
+            for (const auto &prompt : answerer.answered)
+                prompts.append(prompt.title + QStringLiteral(" / ") + prompt.text);
+            check(answerer.answered.size() >= 2 &&
+                      answerer.answered.front().title == QStringLiteral("删除世界") &&
+                      answerer.answered.back().text.contains(QStringLiteral("另一个启动器")),
                   "T27.3e 先问「删除世界」确认，再弹失败原因",
-                  QStringLiteral("收到 %1 句").arg(answerer.answered.size()));
+                  prompts.join(QLatin1Char('\n')));
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-            if (OverlayHost *open = currentPageOverlay()) {
+            if (OverlayHost *open = pageOverlay()) {
                 if (auto *back = open->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
                     back->click();
                 else
@@ -707,8 +713,11 @@ void runCopyAndSavePageTests() {
         bool pageOpened = false;
         QString rowPath;
         QString prefilled;
+        QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                                  Q_ARG(QString, id));
+        pumpUntil([&] { return pageOverlay() != nullptr; }, 3000);
         QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
+            OverlayHost *host = pageOverlay();
             auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
             if (page == nullptr) {
                 return;
@@ -759,7 +768,7 @@ void runCopyAndSavePageTests() {
             // 要等它自己那层嵌套循环 —— 所以答它那一发**只能在点那颗按钮之前排**，
             // 点下去之后同步就进了那一层。
             {
-                OverlayHost *openedHost = currentPageOverlay();
+                OverlayHost *openedHost = pageOverlay();
                 auto *opened = openedHost != nullptr
                                    ? openedHost->findChild<InstanceSettingsDialog *>()
                                    : nullptr;
@@ -1015,7 +1024,7 @@ void runCopyAndSavePageTests() {
                 if (world != nullptr) {
                     check(world->breadcrumbTitle() == QStringLiteral("世界设置：笔改的"),
                           "T27.7 页面上那颗标题写的是哪一个世界", world->breadcrumbTitle());
-                    if (auto *crumbHost = currentPageOverlay()) {
+                    if (auto *crumbHost = pageOverlay()) {
                         check(crumbHost->pageTitle() == QStringLiteral("世界设置：笔改的") &&
                                   world->findChild<QPushButton *>(
                                       QStringLiteral("worldSettingsBackButton")) == nullptr,
@@ -1221,7 +1230,7 @@ void runCopyAndSavePageTests() {
                     PromptAnswerer answerer({1});
                     answerer.start();
                     if (world != nullptr) {
-                        if (auto *overlayHost = currentPageOverlay()) {
+                        if (auto *overlayHost = pageOverlay()) {
                             if (auto *headerBack = overlayHost->findChild<QPushButton *>(
                                     OverlayHost::overlayBackButtonName())) {
                                 headerBack->click();
@@ -1368,7 +1377,7 @@ void runCopyAndSavePageTests() {
                     PromptAnswerer answerer({1, 0});
                     answerer.start();
                     if (world != nullptr) {
-                        if (auto *overlayHost = currentPageOverlay()) {
+                        if (auto *overlayHost = pageOverlay()) {
                             if (auto *headerBack = overlayHost->findChild<QPushButton *>(
                                     OverlayHost::overlayBackButtonName())) {
                                 headerBack->click();
@@ -1383,7 +1392,7 @@ void runCopyAndSavePageTests() {
                       backAsks.isEmpty() ? QString() : askTitle(backAsks, 0));
                 check(world == nullptr || world->isHidden(),
                       "★ T27.7 返回之后回到的是世界列表那一格");
-                if (auto *crumbHost = currentPageOverlay()) {
+                if (auto *crumbHost = pageOverlay()) {
                     check(crumbHost->pageOpen() && crumbHost->pageTitle() == QStringLiteral("实例设置"),
                           "★★ #74 点面包屑的「返回」回到存档列表（整页没关），页眉改回「实例设置」",
                           crumbHost->pageTitle());
@@ -1438,9 +1447,9 @@ void runCopyAndSavePageTests() {
                         answerer.stop();
                     }
                     QApplication::processEvents();
-                    check(world->isHidden() && currentPageOverlay() != nullptr &&
-                              currentPageOverlay()->pageOpen() &&
-                              currentPageOverlay()->pageTitle() == QStringLiteral("实例设置"),
+                    check(world->isHidden() && pageOverlay() != nullptr &&
+                              pageOverlay()->pageOpen() &&
+                              pageOverlay()->pageTitle() == QStringLiteral("实例设置"),
                           "★★ #70 世界设置页按 Esc 回到存档列表，整页未关、页眉恢复「实例设置」");
                 }
 
@@ -1532,8 +1541,7 @@ void runCopyAndSavePageTests() {
                   "★★ T27.7 存过之后关掉整页也不该再问「改过还没保存」（两道闸都该是静的）",
                   closeAsks.isEmpty() ? QString() : closeAsks.first().title);
         });
-        QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, id));
+
         QApplication::processEvents();
         check(probed, "★★ T27.6 那一页开出来了（这条红了下面全是假绿）");
         check(penFound, "★ T27.6 存档页第一行行尾那支笔真的拿到手了");
@@ -1587,8 +1595,11 @@ void runCopyAndSavePageTests() {
         QString askedText;
         QString secondTitle;
 
+        QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                                  Q_ARG(QString, id));
+        pumpUntil([&] { return pageOverlay() != nullptr; }, 3000);
         QTimer::singleShot(0, [&] {
-            OverlayHost *host = currentPageOverlay();
+            OverlayHost *host = pageOverlay();
             auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
             auto *button = page != nullptr
                                ? page->findChild<QPushButton *>(
@@ -1657,8 +1668,7 @@ void runCopyAndSavePageTests() {
                 QApplication::processEvents();
             }
         });
-        QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, id));
+
         // `processEvents()` 不递 `DeferredDelete`（`deleteLater()` 走的就是它）——
         // 页收掉之后那一份要等这一发才真的析构，下面 `findChild()` 才量得准。
         QApplication::processEvents();
