@@ -57,6 +57,22 @@ void runCopyAndSavePageTests() {
     sandbox.sync();
     AppPaths::setMinecraftDir(root.path());
 
+    FakeNetwork network;
+    if (!network.start()) {
+        check(false, "T27 本地版本清单服务器启动成功");
+        restoreSettings();
+        return;
+    }
+    const QString manifestKey = QStringLiteral("Launcher/VersionManifestUrl");
+    const QVariant previousManifestUrl = sandbox.value(manifestKey);
+    const auto restoreManifestUrl = qScopeGuard([&] {
+        if (previousManifestUrl.isValid()) sandbox.setValue(manifestKey, previousManifestUrl);
+        else sandbox.remove(manifestKey);
+        sandbox.sync();
+    });
+    sandbox.setValue(manifestKey, network.versionManifestUrl());
+    sandbox.sync();
+
     MainWindow window;
     const auto pageOverlay = [&window]() -> OverlayHost * {
         auto *host = window.ui()->overlay();
@@ -71,6 +87,12 @@ void runCopyAndSavePageTests() {
     // 找得到它。补一发 300 毫秒的反而危险 —— 它会在**后面某一问**上才醒过来，把那一问
     // 随手点掉，而症状是"后面那条断言莫名其妙地没弹框"（见 g_modalHandlerGeneration
     // 那条 NOTE 记的那个真实案例）。每一发都先 ++代数，让更早排下的兜底作废。
+
+    auto *versionManager = window.findChild<VersionManager *>();
+    check(versionManager && pumpUntil([&] {
+              return network.count(QStringLiteral("/version_manifest_v2.json")) == 1 &&
+                     !versionManager->availableVersions().isEmpty();
+          }, 3000), "T27 本地版本清单已加载");
 
     header("T27.1 复制与删除归入实例操作，不在概览重复展示");
     // NOTE: 这一小节**自己建一个对话框**、不走 openInstanceSettings()：那一条会卡在嵌套
@@ -567,12 +589,27 @@ void runCopyAndSavePageTests() {
               "T27.3e 上一次升级副本的覆盖层已关闭");
         // 回归：第一发同步回调 whenDone(false) 时 loop.quit() 早于 loop.exec()，exec() 永不返回。
         const QString world = versionDir + QStringLiteral("/saves/我的世界");
-        QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
-                                  Q_ARG(QString, id));
-        pumpUntil([&] { return pageOverlay() != nullptr; }, 3000);
+        const auto activeSettingsPage = [](OverlayHost *host) -> InstanceSettingsDialog * {
+            auto *layout = host && host->pageContainer() ? host->pageContainer()->layout() : nullptr;
+            auto *item = layout ? layout->itemAt(0) : nullptr;
+            return qobject_cast<InstanceSettingsDialog *>(item ? item->widget() : nullptr);
+        };
+        const auto openSettings = [&] {
+            QMetaObject::invokeMethod(&window, "openInstanceSettings", Qt::DirectConnection,
+                                      Q_ARG(QString, id));
+        };
+        // 关闭后页面会隐藏并留在原容器里，直到 deleteLater 执行。
+        // 立即重开，确保测试从活动布局取页面，避免向旧页面发出删除操作。
+        openSettings();
+        QPointer<InstanceSettingsDialog> retiredPage = activeSettingsPage(pageOverlay());
+        if (retiredPage) transferOverlay->closeOverlay();
+        check(retiredPage && retiredPage->isHidden() && !activeSettingsPage(transferOverlay),
+              "T27.3e 已关闭的设置页等待销毁，活动布局已释放");
+        openSettings();
+        pumpUntil([&] { return activeSettingsPage(pageOverlay()) != nullptr; }, 3000);
         OverlayHost *host = pageOverlay();
-        auto *page = host != nullptr ? host->findChild<InstanceSettingsDialog *>() : nullptr;
-        check(page != nullptr, "T27.3e 设置页开出来了");
+        auto *page = activeSettingsPage(host);
+        check(page && page != retiredPage, "T27.3e 找到当前设置页");
         if (page != nullptr) {
             const bool lockWas = DirectorySessionLock::enabled;
             DirectorySessionLock::enabled = true;
@@ -584,21 +621,22 @@ void runCopyAndSavePageTests() {
             // 只操作这一个窗口的确认卡与锁失败卡。其他窗口的提示不参与此用例。
             QStringList promptTitles;
             QString failureText;
+            bool confirmedDeletion = false;
             QTimer prompts;
             prompts.setInterval(10);
             QObject::connect(&prompts, &QTimer::timeout, &prompts, [&] {
-                if (!host->promptOpen()) return;
-                for (auto *box : host->findChildren<InlineMessageBox *>()) {
-                    if (!box->isVisibleTo(host)) continue;
-                    const auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
-                    auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
-                    if (!title || !button || !button->isEnabled()) continue;
-                    promptTitles.append(title->text());
-                    if (const auto *body = box->findChild<QLabel *>(InlineMessageBox::textLabelName()))
-                        failureText = body->text();
-                    button->click();
-                    break;
-                }
+                QWidget *card = host->promptOpen() ? host->promptCardWidget() : nullptr;
+                auto *box = card ? card->findChild<InlineMessageBox *>() : nullptr;
+                if (!box || box->isHidden()) return;
+                const auto *title = box->findChild<QLabel *>(InlineMessageBox::titleLabelName());
+                auto *button = box->findChild<QPushButton *>(InlineMessageBox::buttonName(0));
+                if (!title || !button || !button->isEnabled()) return;
+                promptTitles.append(title->text());
+                if (const auto *body = box->findChild<QLabel *>(InlineMessageBox::textLabelName()))
+                    failureText = body->text();
+                button->click();
+                if (promptTitles.size() == 1)
+                    confirmedDeletion = box->clickedIndex() == 0;
             });
             ++g_modalHandlerGeneration;
             prompts.start();
@@ -611,11 +649,13 @@ void runCopyAndSavePageTests() {
 
             check(QFileInfo::exists(world + QStringLiteral("/level.dat")),
                   "T27.3e 被拒绝的那个世界一个字节没动");
-            check(sawWarning &&
+            check(confirmedDeletion && sawWarning &&
                       promptTitles == QStringList{QStringLiteral("删除世界"), QStringLiteral("删除失败")} &&
                       failureText.contains(QStringLiteral("另一个启动器")),
                   "T27.3e 批量删除正常返回并显示目录锁冲突",
-                  promptTitles.join(QStringLiteral(" / ")) + QLatin1Char('\n') + failureText);
+                  QStringLiteral("已确认=%1，页面仍打开=%2，提示=%3\n%4")
+                      .arg(confirmedDeletion).arg(host->pageOpen())
+                      .arg(promptTitles.join(QStringLiteral(" / ")), failureText));
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             if (OverlayHost *open = pageOverlay()) {
                 if (auto *back = open->findChild<QPushButton *>(OverlayHost::overlayBackButtonName()))
