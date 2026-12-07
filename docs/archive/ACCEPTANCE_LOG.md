@@ -446,3 +446,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-07｜按实测余量分配整合包内存并构建通用 Linux AppImage｜Java、启动核心与主窗口 3635/3635 通过，BMC4 推荐值 8932 MiB 的启动夹具按 8960 MiB 启动｜同一 AppImage 在 Ubuntu 20.04、22.04 和 24.04 启动通过，24.04 WSLg 核对 X11 窗口图标和 Wayland 应用 ID。
 
 2026-12-07｜选择性同步上游智能体预算、工具配对与修复计划，验证 Linux L2 安装包｜全量非视觉测试 61/61 通过，同一 AppImage 在 Ubuntu 20.04、22.04、24.04 离屏启动通过，两份对应 deb 解包启动通过｜Linux 实例前缀区分大小写；22.04 原生构建使用该发行版的 Wayland 依赖。
+2026-12-07｜固定智能体提示词的 Git 检出换行符｜模拟 Windows 自动换行检出后，崩溃急救提示词保持 8169 字节，智能体专项 3/3 与发布检查通过｜原 CRLF 文件 8234 字节，超过 8192 字节预算，使 Windows 核心和主窗口智能体测试同时失败。
