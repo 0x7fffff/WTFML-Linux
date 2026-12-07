@@ -444,3 +444,5 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-06｜构建 Linux 离线账号修复测试包｜Ubuntu 20.04、22.04 和 24.04 隔离环境中 AppImage 与解包后的 Debian 启动器均正常打开｜以 Ubuntu 20.04 工具链构建，六次启动均没有会话总线，D 盘交付文件 SHA-256 校验通过。
 2026-12-07｜检查 Linux 微软登录密钥环会话并修复任务中心确认框卡面｜账号 464/464、主窗口 3632/3632、UI 卡面像素断言通过，Ubuntu 20.04 AppImage 离屏启动通过｜实际 Ubuntu 20.04 WSL 的 user@1000.service 以 219/CGROUP 失败，缺会话总线时登录在 OAuth 请求前报出原因。
 2026-12-07｜按实测余量分配整合包内存并构建通用 Linux AppImage｜Java、启动核心与主窗口 3635/3635 通过，BMC4 推荐值 8932 MiB 的启动夹具按 8960 MiB 启动｜同一 AppImage 在 Ubuntu 20.04、22.04 和 24.04 启动通过，24.04 WSLg 核对 X11 窗口图标和 Wayland 应用 ID。
+
+2026-12-07｜选择性同步上游智能体预算、工具配对与修复计划，验证 Linux L2 安装包｜全量非视觉测试 61/61 通过，同一 AppImage 在 Ubuntu 20.04、22.04、24.04 离屏启动通过，两份对应 deb 解包启动通过｜Linux 实例前缀区分大小写；22.04 原生构建使用该发行版的 Wayland 依赖。

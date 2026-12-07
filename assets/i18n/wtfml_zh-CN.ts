@@ -720,7 +720,15 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>工作流已失败，不能继续写入。请说明失败原因并重新提交计划。</source>
+            <source>计划已停在这一步，不能再写入：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（没记到失败原因）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>。现在能做的：用 workflow.amendPlan 交上剩下的步骤（已执行的不动、事务不重开），或者 repair.finish 收尾（回滚）。若要改整份计划，先回滚再重新提交。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -1334,6 +1342,18 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>修复事务进行中，不能直接写入原实例。请带 workspaceId 写入工作区。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>实例根目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>%1（解析到的相对路径：%2，相对的是锁定实例%3的目录，不是游戏目录）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>。实例根用 "."；列整个游戏目录的 versions/ 不在这些工具的范围内。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2402,7 +2422,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>已有扁平版本目录 %1（版本 json 没有 inheritsFrom，自带客户端与库，不需要继承父版本）。它不能当加载器目录挂到实例上：要挂的话请直接调 loader.attach(loaderId="%1")；要一个能继承原版的加载器目录，就清掉旧目录后重装。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>加载器已安装，但核对未通过。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>（已清掉半成品版本目录 %1。）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2443,6 +2471,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>安装只写本机目录</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>修复事务 %1 进行中，不能直接往原实例装资源。请在事务里用 mods.installFix 并带 workspaceId。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>崩溃急救模式下不能直接往原实例装资源：请先 repair.begin 开事务，再在事务里用 mods.installFix 并带 workspaceId。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2601,7 +2637,7 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>版本 JSON 缺少 inheritsFrom，安装未完成。</source>
+            <source>版本 json 没有 inheritsFrom：这是自带的扁平版本目录，不是装出来的加载器目录。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -3700,6 +3736,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <source>这次模组任务已取消。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>无法替换旧模组 %1，已撤销本次安装。</source>
+            <translation>无法替换旧模组 %1，已撤销本次安装。</translation>
+        </message>
+        <message>
+            <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
+            <translation>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</translation>
+        </message>
     </context>
     <context>
         <name>AgentPage</name>
@@ -4268,19 +4312,19 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>远程服务必须使用 https://，http:// 仅允许本机回环地址。</source>
+            <source>公网服务必须使用 https://；本机和局域网服务可以使用 http://。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>接口地址仅支持 https://；本机回环地址也可使用 http://。</source>
+            <source>接口地址必须以 https:// 开头；本机和局域网地址也可以使用 http://。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>不认证模式仅适用于本机或局域网服务。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
             <source>请选择模型，或手动填写模型 ID。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>无认证模式仅限本机回环服务。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>
@@ -4755,6 +4799,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>不认证（仅本机或局域网）</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>多数服务使用 Bearer；Azure 等服务使用 api-key 请求头。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4948,10 +4996,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>api-key 请求头</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>不认证（仅本机）</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5607,10 +5651,6 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划缺少目标（goal）。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>计划目标过长（上限 500 字）。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5667,7 +5707,15 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>计划须至少包含一个验证步（verify=true）。</source>
+            <source>计划须至少包含一个验证步：某一步写 `"verify": true`，或直接用 repair.verify / instance.testLaunch（这两个工具本身就当验证步算）。当前这份计划里所有步骤都是写操作，没有任何一步能观测修好没有。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>计划缺少目标：顶层 `goal`（≤ 500 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>现在不能改计划：只有已批准、还没收尾的计划才能改剩下的步骤。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -5763,6 +5811,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>修改剩余计划步骤</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>提交完成报告</source>
             <translation type="unfinished"></translation>
         </message>
@@ -5784,6 +5836,10 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         </message>
         <message>
             <source>开启 Auto-safe 后，授权范围内的步骤自动执行。其他操作仍受权限和审批限制。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>现在没有可改的计划：只有已批准、还没全部执行完的计划才能改剩下的步骤。还没提交过计划就先 workflow.submitPlan；计划已收尾就重新提交整份。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -16790,83 +16846,83 @@ Minecraft %2 / %3 %4</source>
         <name>MainWindow</name>
         <message>
             <source>添加世界</source>
-            <translation>添加世界</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>导入本地存档，或在下次启动服务端时生成新世界。</source>
-            <translation>导入本地存档，或在下次启动服务端时生成新世界。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>导入本地存档</source>
-            <translation>导入本地存档</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>新建世界</source>
-            <translation>新建世界</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>选择世界存档目录</source>
-            <translation>选择世界存档目录</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>世界目录名</source>
-            <translation>世界目录名</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法读取此世界的 level.dat。</source>
-            <translation>无法读取此世界的 level.dat。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>存档格式 %1</source>
-            <translation>存档格式 %1</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>存档版本：%1。服务端版本：%2。</source>
-            <translation>存档版本：%1。服务端版本：%2。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。</source>
-            <translation>用较旧版本打开存档可能造成区块、实体或物品丢失，甚至损坏存档。仅导入副本。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。</source>
-            <translation>新版服务端首次启动此世界时会升级副本，升级后可能无法用旧版打开。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。</source>
-            <translation>无法确认版本兼容性。若目标版本较低，启动时可能损坏存档副本。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>导入副本</source>
-            <translation>导入副本</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>模组 %1 的替换信息不完整。</source>
-            <translation>模组 %1 的替换信息不完整。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>已禁用的模组 %1 是所选替换项的必要前置。</source>
-            <translation>已禁用的模组 %1 是所选替换项的必要前置。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在为升级副本下载并校验模组及前置…</source>
-            <translation>正在为升级副本下载并校验模组及前置…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未能准备升级副本的模组文件。</source>
-            <translation>未能准备升级副本的模组文件。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>模组清单已变化，请关闭并重新检查。</source>
-            <translation>模组清单已变化，请关闭并重新检查。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法在升级副本中禁用 %1。</source>
-            <translation>无法在升级副本中禁用 %1。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法在升级副本中替换 %1。</source>
-            <translation>无法在升级副本中替换 %1。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>找不到该项目，请核对资源平台和项目 ID。</source>
@@ -17022,6 +17078,10 @@ Minecraft %2 / %3 %4</source>
         </message>
         <message>
             <source>正在处理服务端文件。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>未知</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -28132,79 +28192,79 @@ SHA-256：%2
         <name>QObject</name>
         <message>
             <source>服务端模组兼容性</source>
-            <translation>服务端模组兼容性</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>模组目录是链接，无法创建升级副本。</source>
-            <translation>模组目录是链接，无法创建升级副本。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。</source>
-            <translation>目标 Minecraft %1 · %2。所选处理方式只应用于升级副本。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>创建升级副本</source>
-            <translation>创建升级副本</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>兼容性</source>
-            <translation>兼容性</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>处理方式</source>
-            <translation>处理方式</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在读取本地模组并识别平台项目…</source>
-            <translation>正在读取本地模组并识别平台项目…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>未安装 Fabric API</source>
-            <translation>未安装 Fabric API</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>请选择处理方式</source>
-            <translation>请选择处理方式</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>不安装</source>
-            <translation>不安装</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>保留</source>
-            <translation>保留</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>禁用</source>
-            <translation>禁用</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>安装 %1</source>
-            <translation>安装 %1</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>替换为 %1</source>
-            <translation>替换为 %1</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>没有需要处理的启用模组。</source>
-            <translation>没有需要处理的启用模组。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>平台未找到可验证的目标发行版</source>
-            <translation>平台未找到可验证的目标发行版</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>模组清单已变化，请关闭并重新检查。</source>
-            <translation>模组清单已变化，请关闭并重新检查。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>正在查询目标版本的模组发行版…</source>
-            <translation>正在查询目标版本的模组发行版…</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>平台查询超时，结果未确认</source>
-            <translation>平台查询超时，结果未确认</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>目标已存在，原有文件已保留：%1</source>
@@ -29045,6 +29105,10 @@ Minecraft %2 / %3
         </message>
         <message>
             <source>；嵌套 %1：无可读取的 Minecraft 版本范围</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32833,23 +32897,23 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <name>ServerSettingsPage</name>
         <message>
             <source>添加世界</source>
-            <translation>添加世界</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>服务端目录不可用。</source>
-            <translation>服务端目录不可用。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>世界目录或维度目录已存在：%1。</source>
-            <translation>世界目录或维度目录已存在：%1。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法创建世界目录。</source>
-            <translation>无法创建世界目录。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。</source>
-            <translation>安装新版本到独立的服务端副本。原服务端及存档会保留。模组服务端可逐项选择保留、禁用或替换模组。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>编辑存档</source>
@@ -32873,10 +32937,6 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>常用设置</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>安装新版本到独立的服务端副本。原服务端及存档会保留。模组将原样复制，不会自动更新，请自行确认与新版本兼容。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -37076,7 +37136,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <name>WorldFiles</name>
         <message>
             <source>确认版本后源存档发生变化，请重新检查后导入。</source>
-            <translation>确认版本后源存档发生变化，请重新检查后导入。</translation>
+            <translation type="unfinished"></translation>
         </message>
         <message>
             <source>无法创建目录 %1</source>
