@@ -43,7 +43,7 @@ public:
 
     /// @param stored 从盘上读回来的数据
     /// @brief 自动区分新格式和旧的混淆值。解不开返回空。
-    static QByteArray unprotect(const QByteArray &stored);
+    static QByteArray unprotect(const QByteArray &stored, bool allowUnlock = true);
 
     /// @brief 把一份 JSON 按上面那个格式写进 QSettings 的某个键。写完 sync 一次并检查状态。
     /// @param errorOut 写失败的原因，默认空。
@@ -57,7 +57,8 @@ public:
     /// @param readableOut 盘上数据确实不存在而不是无法解析 → true，否则false 
     /// @note 为什么非要分：AccountStore 写方拿空对象当底子写回去，
     ///     覆盖掉整格，只要没登录/没数据的 reader 继续用 readJson() 就行。
-    static QJsonObject readJsonChecked(const QString &key, bool *readableOut);
+    static QJsonObject readJsonChecked(const QString &key, bool *readableOut,
+                                       bool allowUnlock = true);
 
     /// @brief 盘上有没有这个键（空字节也算没有）。
     static bool hasValue(const QString &key);

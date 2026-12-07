@@ -5,6 +5,7 @@
 
 #include "SecretProtector.hpp"
 
+#include <QCoreApplication>
 #include <QDebug>
 
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
@@ -86,9 +87,35 @@ const SecretSchema kSchema{
     0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
 };
 
-QByteArray loadKey(bool create) {
+QByteArray readUnlockedKey() {
+    GHashTable *attributes = secret_attributes_build(&kSchema, "version", "1", nullptr);
+    GList *items = secret_service_search_sync(nullptr, &kSchema, attributes,
+                                             SECRET_SEARCH_LOAD_SECRETS, nullptr, nullptr);
+    g_hash_table_unref(attributes);
+    QByteArray key;
+    if (items) {
+        if (SecretValue *value = secret_item_get_secret(SECRET_ITEM(items->data))) {
+            gsize size = 0;
+            const char *encoded = secret_value_get(value, &size);
+            if (encoded && size == 44) {
+                key = QByteArray::fromBase64(QByteArray::fromRawData(encoded, qsizetype(size)),
+                                             QByteArray::AbortOnBase64DecodingErrors);
+            }
+            secret_value_unref(value);
+        }
+        g_list_free_full(items, g_object_unref);
+    }
+    if (key.size() != kKeyBytes) {
+        OPENSSL_cleanse(key.data(), size_t(key.size()));
+        return {};
+    }
+    return key;
+}
+
+QByteArray loadKey(bool create, bool allowUnlock) {
     static QMutex mutex;
     QMutexLocker guard(&mutex);
+    if (!create && !allowUnlock) return readUnlockedKey();
     QLockFile lock(QDir(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation))
                        .filePath(QStringLiteral("wtfml-secret-service-key.lock")));
     // 串行化不同实例首次生成密钥，避免同时创建时覆盖先写入的一份。
@@ -119,9 +146,9 @@ QByteArray loadKey(bool create) {
     return {};
 }
 
-QByteArray cryptLinux(const QByteArray &payload, const QByteArray &magic, bool encrypt) {
+QByteArray cryptLinux(const QByteArray &payload, const QByteArray &magic, bool encrypt, bool allowUnlock) {
     if (payload.size() > std::numeric_limits<int>::max() - kTagBytes) return {};
-    QByteArray key = loadKey(encrypt);
+    QByteArray key = loadKey(encrypt, allowUnlock);
     if (key.size() != kKeyBytes) return {};
     const auto wipeKey = qScopeGuard([&] { OPENSSL_cleanse(key.data(), size_t(key.size())); });
     QByteArray nonce(kNonceBytes, Qt::Uninitialized);
@@ -165,6 +192,35 @@ QByteArray cryptLinux(const QByteArray &payload, const QByteArray &magic, bool e
 }  // namespace
 #endif
 
+#ifdef Q_OS_LINUX
+QString prepareKeyring() {
+    GError *error = nullptr;
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+    if (!bus) {
+        g_clear_error(&error);
+        return QCoreApplication::translate("SecretProtector",
+            "无法连接当前 Linux 用户会话的 D-Bus。请从已登录的桌面启动 WTFML，再重试微软登录。");
+    }
+    g_object_unref(bus);
+
+    SecretService *service = secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &error);
+    if (!service) {
+        g_clear_error(&error);
+        return QCoreApplication::translate("SecretProtector",
+            "当前用户会话没有可用的系统密钥环。请启动 Secret Service 密钥环服务后重试。");
+    }
+    g_object_unref(service);
+
+    QByteArray key = loadKey(true, true);
+    if (key.isEmpty()) {
+        return QCoreApplication::translate("SecretProtector",
+            "无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。");
+    }
+    OPENSSL_cleanse(key.data(), size_t(key.size()));
+    return {};
+}
+#endif
+
 QByteArray protect(const QByteArray &plain, const QByteArray &magic) {
     if (plain.isEmpty() || magic.isEmpty()) {
         return {};
@@ -177,14 +233,14 @@ QByteArray protect(const QByteArray &plain, const QByteArray &magic) {
     }
     return withMagic(blob, magic);
 #elif defined(Q_OS_LINUX)
-    return cryptLinux(plain, magic, true);
+    return cryptLinux(plain, magic, true, true);
 #else
     // Windows 是发布目标。别的平台上不假装有加密：返回空 = 拒绝保存。
     return {};
 #endif
 }
 
-QByteArray unprotect(const QByteArray &stored, const QByteArray &magic) {
+QByteArray unprotect(const QByteArray &stored, const QByteArray &magic, [[maybe_unused]] bool allowUnlock) {
     if (!hasMagic(stored, magic)) {
         return {};
     }
@@ -194,7 +250,7 @@ QByteArray unprotect(const QByteArray &stored, const QByteArray &magic) {
 #elif defined(Q_OS_LINUX)
     const auto header = magic + kLinuxMagic;
     if (!stored.startsWith(header)) return {};
-    return cryptLinux(stored.mid(header.size()), magic, false);
+    return cryptLinux(stored.mid(header.size()), magic, false, allowUnlock);
 #else
     return {};
 #endif

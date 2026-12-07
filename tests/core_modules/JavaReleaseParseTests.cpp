@@ -41,8 +41,13 @@ void runJavaReleaseParseTests() {
 
     {
         QTemporaryDir fixture;
-        const QString legacy = fixture.filePath(QStringLiteral("java8-old/bin/java.exe"));
-        const QString updated = fixture.filePath(QStringLiteral("java8-new/bin/java.exe"));
+#ifdef Q_OS_LINUX
+        const QString javaBin = QStringLiteral("/bin/java");
+#else
+        const QString javaBin = QStringLiteral("/bin/java.exe");
+#endif
+        const QString legacy = fixture.filePath(QStringLiteral("java8-old") + javaBin);
+        const QString updated = fixture.filePath(QStringLiteral("java8-new") + javaBin);
         writeFileAt(legacy, "fixture");
         writeFileAt(updated, "fixture");
         writeFileAt(fixture.filePath(QStringLiteral("java8-old/release")), "JAVA_VERSION=\"1.8.0_51\"\n");

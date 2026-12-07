@@ -538,6 +538,24 @@ inline QPushButton *startButton(QWidget *parent) {
     return nullptr;
 }
 
+/// 重置测试沙盒里的离线账号和当前身份。
+inline void clearOfflineAccountFixture() {
+#ifdef Q_OS_LINUX
+    QSettings settings;
+    settings.remove(QStringLiteral("OfflineAccounts"));
+    settings.sync();
+#endif
+}
+
+/// 重置测试沙盒里的账号资料，包括独立保存的 Linux 离线账号。
+inline void resetAccountFixture() {
+    TokenStore::clear(TokenStore::microsoftKey());
+    TokenStore::clear(TokenStore::minecraftKey());
+    TokenStore::clear(TokenStore::accountsKey());
+    TokenStore::clear(TokenStore::currentUuidKey());
+    clearOfflineAccountFixture();
+}
+
 /// 把"记住上次启动的版本"写进沙盒 QSettings。直接走生产类，顺带验它真能落盘。
 inline void rememberLastVersion(const QString &id) {
     LauncherSettings settings;

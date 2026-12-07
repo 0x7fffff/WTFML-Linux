@@ -26,6 +26,7 @@
 // Linux 移植：相邻头文件引用使用 Windows 路径分隔符，Linux 编译需改用正斜杠。
 #include "../ui/JavaMismatchDialog.hpp"
 #include "../ui/OverlayHost.hpp"
+#include "manage/ModpackImport.hpp"
 #include "manage/VersionManager.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
@@ -142,7 +143,12 @@ int MainWindow::resolveMemoryForLaunch(const QString &versionId, EffectiveJavaSe
     const SystemMemory::Usage usage = override.autoMemory.has_value()
         ? SystemMemory::read() : m_javaSettings->refreshSuggestedMemory();
     const int modCount = instanceModCount(versionId);
-    const auto hints = MemoryBudget::modpackHints(AppPaths::versionDir(versionId), usage.totalMb);
+    const QString gameDir = AppPaths::versionDir(versionId);
+    auto hints = MemoryBudget::modpackHints(gameDir, usage.totalMb);
+    if (hints.recommendedMb <= 0) {
+        const int imported = ModpackImport::readRecommendedMemoryMb(gameDir);
+        if (imported <= MemoryBudget::maximumDeclaredPackHeapMb) hints.recommendedMb = imported;
+    }
     io.xmx = GlobalJavaSettings::suggestXmxMb(
         usage.totalMb, availableMb >= 0 ? availableMb : usage.availableMb,
         modCount, hints.recommendedMb, hints.minimumMb);

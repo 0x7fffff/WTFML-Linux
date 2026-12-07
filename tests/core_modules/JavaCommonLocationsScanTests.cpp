@@ -13,10 +13,15 @@ void runJavaCommonLocationsScanTests() {
     section("N. Program Files 兜底扫描（只枚举目录 / 根去重 / release 快路径 / 缓存）");
 
     // 造一份运行时：<root>/<rel>/bin/java.exe（+ 可选的 <root>/<rel>/release）。
-    const auto makeRuntime = [](const QString &root, const QString &rel,
+#ifdef Q_OS_LINUX
+    const QString relativeJava = QStringLiteral("bin/java");
+#else
+    const QString relativeJava = QStringLiteral("bin/java.exe");
+#endif
+    const auto makeRuntime = [&](const QString &root, const QString &rel,
                                 const QByteArray &release) {
         const QString base = root + QLatin1Char('/') + rel;
-        const QString exe = base + QStringLiteral("/bin/java.exe");
+        const QString exe = QDir(base).filePath(relativeJava);
         writeFileAt(exe, "fixture");  // 不是真可执行文件：真起进程必然失败
         if (!release.isEmpty()) {
             writeFileAt(base + QStringLiteral("/release"), release);
@@ -95,7 +100,7 @@ void runJavaCommonLocationsScanTests() {
         // Windows 可能为无效的 EXE 弹出系统错误框，阻塞创建进程。用可执行的夹具模拟探测失败。
         const bool created = fakeRoot.isValid() && QDir(fakeRoot.path()).mkpath(QStringLiteral("bin")) &&
                              QFile::copy(QCoreApplication::applicationFilePath(),
-                                         fakeRoot.filePath(QStringLiteral("bin/java.exe")));
+                                         fakeRoot.filePath(relativeJava));
         check(created, QStringLiteral("创建退出失败的 Java 探测夹具"));
         if (!created) return;
 

@@ -98,10 +98,15 @@ void runJavaManageTests() {
     // **不摆 java.exe 的真身**：认主版本走的是它旁边那个 release 文件
     // （`JAVA_VERSION="17.0.12"`，见 GlobalJavaSettings::probeJavaMajorVersion），
     // 一个字节都不会去跑它 —— 所以这一步既不需要这台机器上真装着 Java，也不会冷启 JVM。
+#ifdef Q_OS_LINUX
+    const QString javaPath = QStringLiteral("/bin/java");
+#else
+    const QString javaPath = QStringLiteral("/bin/java.exe");
+#endif
     const auto plantRuntime = [&](int major) {
         const QString dir = root.path() + QStringLiteral("/java/") + QString::number(major);
         QDir().mkpath(dir + QStringLiteral("/bin"));
-        QFile exe(dir + QStringLiteral("/bin/java.exe"));
+        QFile exe(dir + javaPath);
         if (exe.open(QIODevice::WriteOnly)) {
             exe.write("fake");
             exe.close();
@@ -117,7 +122,7 @@ void runJavaManageTests() {
     // "/bin/java.exe")`）—— 换个拼法（比如手写反斜杠）量出来的是"字符串不一样"，不是产品的事。
     const auto sandboxJava = [&](int major) {
         return QDir(root.path()).absoluteFilePath(
-            QStringLiteral("java/%1/bin/java.exe").arg(major));
+            QStringLiteral("java/%1").arg(major) + javaPath);
     };
     plantRuntime(17);
     const QString java17 = sandboxJava(17);

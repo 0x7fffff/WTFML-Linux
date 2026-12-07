@@ -286,10 +286,7 @@ void runInstanceFilesPagesTests() {
 #endif
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T20User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -3431,10 +3428,7 @@ void runInstanceFilesPagesTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T20.9 这一节加的账号清干净了");
 

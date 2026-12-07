@@ -8,6 +8,7 @@
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <psapi.h>
 #elif defined(Q_OS_LINUX)
 #include <QDir>
 #include <QFile>
@@ -101,6 +102,31 @@ Usage read() {
 #endif
 
     return usage;
+}
+
+qint64 processResidentMb(qint64 pid) {
+    if (pid <= 0) return -1;
+#ifdef Q_OS_WIN
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!process) return -1;
+    PROCESS_MEMORY_COUNTERS counters{};
+    const BOOL ok = K32GetProcessMemoryInfo(process, &counters, sizeof(counters));
+    CloseHandle(process);
+    return ok ? static_cast<qint64>(counters.WorkingSetSize / kBytesPerMb) : -1;
+#elif defined(Q_OS_LINUX)
+    QFile status(QStringLiteral("/proc/%1/status").arg(pid));
+    if (!status.open(QIODevice::ReadOnly)) return -1;
+    while (true) {
+        const QByteArray line = status.readLine();
+        if (line.isEmpty()) return -1;
+        if (!line.startsWith("VmRSS:")) continue;
+        bool valid = false;
+        const qint64 kib = line.mid(6).simplified().split(' ').value(0).toLongLong(&valid);
+        return valid && kib > 0 ? kib / 1024 : -1;
+    }
+#else
+    return -1;
+#endif
 }
 
 }  // namespace SystemMemory

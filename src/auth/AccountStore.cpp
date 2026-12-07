@@ -13,6 +13,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSettings>
@@ -42,9 +43,9 @@ constexpr const char kNeedsReloginField[] = "needs_relogin";
 /// 读不出来时**静默**返回 false（既不动盘、也不给用户那句话）。
 /// 只当"列表里有没有这个人"用的读者（find/contains/nameOf/accounts/entryFor/activate）
 /// 继续忽略它 —— 解不开的时候它们本来就查不到人。
-QJsonArray readAccounts(bool *readableOut = nullptr) {
+QJsonArray readAccounts(bool *readableOut = nullptr, bool allowUnlock = true) {
     bool readable = false;
-    const QJsonObject root = TokenStore::readJsonChecked(TokenStore::accountsKey(), &readable);
+    const QJsonObject root = TokenStore::readJsonChecked(TokenStore::accountsKey(), &readable, allowUnlock);
     if (readableOut != nullptr) {
         *readableOut = readable;
     }
@@ -57,7 +58,11 @@ QJsonArray readAccounts(bool *readableOut = nullptr) {
 /// 列表读不出来时给用户看的那句话。captureActive / addOffline 两个写方共用一份，
 /// 免得一处改了另一处还是旧话术。（remove() 用不上它，见上面 readAccounts() 那段。）
 QString unreadableListMessage() {
+#ifdef Q_OS_LINUX
+    return QCoreApplication::translate("AccountStore", "无法解密已保存的微软账号。请在原设备上解锁系统密钥环后重试。");
+#else
     return QCoreApplication::translate("AccountStore", "无法解密已保存的账号列表。为保留原有账号，本次未写入。请在原设备上使用保存列表时的 Windows 账户重试。");
+#endif
 }
 
 bool writeAccounts(const QJsonArray &accounts, QString *errorOut) {
@@ -68,8 +73,8 @@ bool writeAccounts(const QJsonArray &accounts, QString *errorOut) {
 
 /// 盘上活动槽里 Minecraft 那份 payload —— 只有它知道"当前账号是谁"。
 /// 空对象 = 没登录（或者在的这份凭据不完整）。
-QJsonObject activeMinecraftPayload() {
-    const QJsonObject payload = TokenStore::readJson(TokenStore::minecraftKey());
+QJsonObject activeMinecraftPayload(bool allowUnlock = true) {
+    const QJsonObject payload = TokenStore::readJsonChecked(TokenStore::minecraftKey(), nullptr, allowUnlock);
     if (payload.value(QLatin1String(kUuidField)).toString().isEmpty()) {
         return QJsonObject();
     }
@@ -93,21 +98,118 @@ bool activeCredentialWouldBeLost() {
     return !microsoft.value(QStringLiteral("refresh_token")).toString().isEmpty();
 }
 
-/// 列表里那一项（原始 JSON）。找不到返回空对象。
-///
-/// NOTE: 单独有这个函数是为了 activeUuid() —— 它需要"只看列表、不问当前是谁"，而
-/// find() 自己会去问 activeUuid()（要填 isCurrent），拿 find() 取会无限递归。
-QJsonObject entryFor(const QString &uuid) {
-    if (uuid.isEmpty()) {
-        return QJsonObject();
-    }
-    for (const QJsonValue &value : readAccounts()) {
+QJsonObject entryFor(const QJsonArray &array, const QString &uuid) {
+    if (uuid.isEmpty()) return {};
+    for (const QJsonValue &value : array) {
         const QJsonObject item = value.toObject();
-        if (item.value(QLatin1String(kUuidField)).toString() == uuid) {
-            return item;
+        if (item.value(QLatin1String(kUuidField)).toString() == uuid) return item;
+    }
+    return {};
+}
+
+QJsonArray withAccount(QJsonArray array, const QJsonObject &entry) {
+    const QJsonValue uuid = entry.value(QLatin1String(kUuidField));
+    for (qsizetype i = 0; i < array.size(); ++i) {
+        if (array.at(i).toObject().value(QLatin1String(kUuidField)) == uuid) {
+            array.replace(i, entry);
+            return array;
         }
     }
-    return QJsonObject();
+    array.append(entry);
+    return array;
+}
+
+#ifdef Q_OS_LINUX
+constexpr auto kOfflineSettings = "OfflineAccounts";
+constexpr auto kOfflineCurrent = "current";
+constexpr auto kLegacyImported = "legacy_imported";
+constexpr auto kLegacyRemoved = "legacy_removed";
+
+QJsonObject readOfflineState(const QSettings &settings = QSettings()) {
+    return QJsonDocument::fromJson(settings.value(QLatin1String(kOfflineSettings)).toByteArray()).object();
+}
+
+QJsonArray offlineEntries(const QJsonObject &state) {
+    return state.value(QLatin1String(kAccountsField)).toArray();
+}
+
+void setOfflineState(QSettings &settings, const QJsonObject &state) {
+    settings.setValue(QLatin1String(kOfflineSettings), QJsonDocument(state).toJson(QJsonDocument::Compact));
+}
+
+bool writeOfflineState(const QJsonObject &state, QString *errorOut = nullptr) {
+    QString fileName;
+    if (SettingsSyncRetry::write([&](QSettings &settings) {
+            setOfflineState(settings, state);
+            if (state.contains(QLatin1String(kOfflineCurrent))) settings.remove(TokenStore::currentUuidKey());
+        }, &fileName)) return true;
+    if (errorOut) {
+        *errorOut = QCoreApplication::translate("AccountStore", "未能保存当前账号设置（%1）。").arg(fileName);
+    }
+    return false;
+}
+
+QJsonObject offlineRecord(const QString &uuid, const QString &name, const QString &savedAt) {
+    return {{QLatin1String(kUuidField), uuid}, {QLatin1String(kNameField), name},
+            {QLatin1String(kSavedAtField), savedAt}, {QLatin1String(kOfflineField), true}};
+}
+
+QJsonObject importLegacyOffline(QJsonObject state, const QJsonArray &legacy) {
+    if (state.value(QLatin1String(kLegacyImported)).toBool()) return state;
+    QJsonArray local = offlineEntries(state);
+    const QJsonArray removed = state.value(QLatin1String(kLegacyRemoved)).toArray();
+    bool foundLegacy = false;
+    for (const QJsonValue &value : legacy) {
+        const QJsonObject item = value.toObject();
+        if (!item.value(QLatin1String(kOfflineField)).toBool()) continue;
+        const QString name = item.value(QLatin1String(kNameField)).toString();
+        const QString uuid = item.value(QLatin1String(kUuidField)).toString();
+        if (name.isEmpty() || AccountStore::offlineUuidFor(name) != uuid) continue;
+        foundLegacy = true;
+        if (!removed.contains(uuid) && entryFor(local, uuid).isEmpty()) {
+            const auto savedAt = QDateTime::fromString(item.value(QLatin1String(kSavedAtField)).toString(),
+                                                       Qt::ISODate);
+            local.append(offlineRecord(uuid, name, savedAt.toString(Qt::ISODate)));
+        }
+    }
+    if (foundLegacy) {
+        state.insert(QLatin1String(kAccountsField), local);
+        state.insert(QLatin1String(kLegacyImported), true);
+        state.remove(QLatin1String(kLegacyRemoved));
+        writeOfflineState(state);
+    }
+    return state;
+}
+#endif
+
+QJsonArray visibleAccounts() {
+#ifdef Q_OS_LINUX
+    const QJsonArray protectedList = readAccounts(nullptr, false);
+    QJsonArray visible = offlineEntries(importLegacyOffline(readOfflineState(), protectedList));
+    for (const QJsonValue &value : protectedList) {
+        if (!value.toObject().value(QLatin1String(kOfflineField)).toBool()) visible.append(value);
+    }
+    if (!AccountStore::onlineSlotSelected()) {
+        const QJsonObject parked = activeMinecraftPayload(false);
+        const QString uuid = parked.value(QLatin1String(kUuidField)).toString();
+        if (!uuid.isEmpty() && entryFor(visible, uuid).isEmpty()) {
+            visible.append(QJsonObject{{QLatin1String(kUuidField), uuid},
+                                       {QLatin1String(kNameField), parked.value(QLatin1String(kNameField))}});
+        }
+    }
+    return visible;
+#else
+    return readAccounts();
+#endif
+}
+
+QJsonObject entryFor(const QString &uuid) {
+    if (uuid.isEmpty()) return {};
+#ifdef Q_OS_LINUX
+    const QJsonObject local = entryFor(offlineEntries(readOfflineState()), uuid);
+    if (!local.isEmpty()) return local;
+#endif
+    return entryFor(visibleAccounts(), uuid);
 }
 
 /// 把某个离线账号记成"当前"，并且**清空活动槽**（离开在线身份）。
@@ -119,6 +221,12 @@ QJsonObject entryFor(const QString &uuid) {
 /// 而他刚刚明明选了那个账号。QSettings 写失败是**静默**的（没有组织名/权限/注册表被占），
 /// 所以这一格必须自己查状态。
 bool makeOfflineCurrent(const QString &uuid, QString *errorOut) {
+#ifdef Q_OS_LINUX
+    QJsonObject state = readOfflineState();
+    if (entryFor(offlineEntries(state), uuid).isEmpty()) return false;
+    state.insert(QLatin1String(kOfflineCurrent), uuid);
+    return writeOfflineState(state, errorOut);
+#else
     // **清空活动槽之前，先把里面那位在线账号收进列表**。
     // 下面两句一执行，活动槽里那份 refresh_token 就在盘上没有了 —— 而它**可能根本不在
     // 列表里**（凭据只存在活动槽、captureActive() 也只在"登录成功"那一下被调过）。
@@ -167,12 +275,13 @@ bool makeOfflineCurrent(const QString &uuid, QString *errorOut) {
         return false;
     }
     return true;
+#endif
 }
 }  // namespace
 
 QList<SavedAccount> AccountStore::accounts() {
     const QString current = activeUuid();
-    const QJsonArray array = readAccounts();
+    const QJsonArray array = visibleAccounts();
 
     QList<SavedAccount> result;
     result.reserve(array.size());
@@ -206,26 +315,17 @@ QString AccountStore::nameOf(const QString &uuid) {
 }
 
 bool AccountStore::find(const QString &uuid, SavedAccount *out) {
-    if (uuid.isEmpty()) {
-        return false;
+    const QJsonObject item = entryFor(uuid);
+    if (item.isEmpty()) return false;
+    if (out) {
+        out->uuid = uuid;
+        out->name = item.value(QLatin1String(kNameField)).toString();
+        out->savedAt = item.value(QLatin1String(kSavedAtField)).toString();
+        out->offline = item.value(QLatin1String(kOfflineField)).toBool();
+        out->needsRelogin = !out->offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
+        out->isCurrent = uuid == activeUuid();
     }
-    const QString current = activeUuid();
-    for (const QJsonValue &value : readAccounts()) {
-        const QJsonObject item = value.toObject();
-        if (item.value(QLatin1String(kUuidField)).toString() != uuid) {
-            continue;
-        }
-        if (out != nullptr) {
-            out->uuid = uuid;
-            out->name = item.value(QLatin1String(kNameField)).toString();
-            out->savedAt = item.value(QLatin1String(kSavedAtField)).toString();
-            out->offline = item.value(QLatin1String(kOfflineField)).toBool();
-            out->needsRelogin = !out->offline && item.value(QLatin1String(kNeedsReloginField)).toBool();
-            out->isCurrent = !current.isEmpty() && uuid == current;
-        }
-        return true;
-    }
-    return false;
+    return true;
 }
 
 bool AccountStore::needsRelogin(const QString &uuid) {
@@ -275,6 +375,18 @@ bool AccountStore::setNeedsRelogin(const QString &uuid, bool required, QString *
 }
 
 QString AccountStore::activeUuid() {
+#ifdef Q_OS_LINUX
+    const QSettings settings;
+    const QJsonObject state = readOfflineState(settings);
+    if (state.contains(QLatin1String(kOfflineCurrent))) {
+        const QString uuid = state.value(QLatin1String(kOfflineCurrent)).toString();
+        return entryFor(offlineEntries(state), uuid).isEmpty() ? QString() : uuid;
+    }
+    const QString fromSlot = activeMinecraftPayload(false).value(QLatin1String(kUuidField)).toString();
+    if (!fromSlot.isEmpty() || TokenStore::hasValue(TokenStore::minecraftKey())) return fromSlot;
+    const QString recorded = settings.value(TokenStore::currentUuidKey()).toString();
+    return isOffline(recorded) ? recorded : QString();
+#else
     // 第一档：活动槽里有凭据 —— 那份凭据是谁的，当前账号就是谁。在线账号只走这一档。
     const QString fromSlot = activeMinecraftPayload().value(QLatin1String(kUuidField)).toString();
     if (!fromSlot.isEmpty()) {
@@ -293,7 +405,59 @@ QString AccountStore::activeUuid() {
         return QString();
     }
     return recorded;
+#endif
 }
+
+#ifdef Q_OS_LINUX
+bool AccountStore::onlineSlotSelected() {
+    return !readOfflineState().contains(QLatin1String(kOfflineCurrent));
+}
+
+bool AccountStore::selectOnlineSlot(const QString &uuid, QString *errorOut) {
+    QString fileName;
+    if (SettingsSyncRetry::write([&](QSettings &settings) {
+            QJsonObject state = readOfflineState(settings);
+            if (state.contains(QLatin1String(kOfflineCurrent))) {
+                state.remove(QLatin1String(kOfflineCurrent));
+                setOfflineState(settings, state);
+            }
+            settings.setValue(TokenStore::currentUuidKey(), uuid);
+        }, &fileName)) return true;
+    if (errorOut) {
+        *errorOut = QCoreApplication::translate("AccountStore", "未能保存当前账号设置（%1）。").arg(fileName);
+    }
+    return false;
+}
+
+bool AccountStore::preserveParkedAccount(QString *errorOut) {
+    if (onlineSlotSelected() || !TokenStore::hasValue(TokenStore::minecraftKey()) ||
+        !TokenStore::hasValue(TokenStore::microsoftKey())) return true;
+    bool minecraftReadable = false;
+    bool microsoftReadable = false;
+    const QJsonObject minecraft = TokenStore::readJsonChecked(TokenStore::minecraftKey(), &minecraftReadable);
+    const QJsonObject microsoft = TokenStore::readJsonChecked(TokenStore::microsoftKey(), &microsoftReadable);
+    if (!minecraftReadable || !microsoftReadable) {
+        if (errorOut) *errorOut = unreadableListMessage();
+        return false;
+    }
+
+    const QString uuid = minecraft.value(QLatin1String(kUuidField)).toString();
+    if (uuid.isEmpty() || microsoft.value(QStringLiteral("refresh_token")).toString().isEmpty()) {
+        return true;
+    }
+    bool listReadable = false;
+    const QJsonObject existing = entryFor(readAccounts(&listReadable), uuid);
+    if (!listReadable) {
+        if (errorOut) *errorOut = unreadableListMessage();
+        return false;
+    }
+    if (existing.value(QLatin1String(kMicrosoftField)).toObject() == microsoft &&
+        existing.value(QLatin1String(kMinecraftField)).toObject() == minecraft) {
+        return true;
+    }
+    return captureActive(errorOut);
+}
+#endif
 
 bool AccountStore::captureActive(QString *errorOut) {
     const QJsonObject minecraft = activeMinecraftPayload();
@@ -355,6 +519,9 @@ bool AccountStore::captureActive(QString *errorOut) {
     if (!writeAccounts(array, errorOut)) {
         return false;
     }
+#ifdef Q_OS_LINUX
+    if (!onlineSlotSelected()) return true;
+#endif
     // 记下当前账号（`CurrentAccountUuid`）。NOTE: 它**读的时候不参与判断**（见 activeUuid()），
     // 只是留着让"上次用的是谁"在活动槽被清掉之后还查得到。
     QString fileName;
@@ -367,15 +534,32 @@ bool AccountStore::captureActive(QString *errorOut) {
 }
 
 bool AccountStore::activate(const QString &uuid, QString *errorOut) {
-    QJsonObject entry;
-    for (const QJsonValue &value : readAccounts()) {
-        const QJsonObject item = value.toObject();
-        if (item.value(QLatin1String(kUuidField)).toString() == uuid) {
-            entry = item;
-            break;
-        }
+    if (uuid.isEmpty()) return false;
+#ifdef Q_OS_LINUX
+    if (!entryFor(offlineEntries(readOfflineState()), uuid).isEmpty()) {
+        return makeOfflineCurrent(uuid, errorOut);
     }
-    if (entry.isEmpty()) {
+    // 显式切回微软账号前先备份活动槽，再读取最新保存的刷新令牌。
+    if (!preserveParkedAccount(errorOut)) return false;
+    bool readable = false;
+    const QJsonArray array = readAccounts(&readable);
+    if (!readable) {
+        if (errorOut) *errorOut = unreadableListMessage();
+        return false;
+    }
+    const QJsonObject entry = entryFor(array, uuid);
+    if (entry.value(QLatin1String(kOfflineField)).toBool()) {
+        importLegacyOffline(readOfflineState(), array);
+    }
+#else
+    const QJsonObject entry = entryFor(readAccounts(), uuid);
+#endif
+    if (entry.isEmpty()
+#ifdef Q_OS_LINUX
+        || (entry.value(QLatin1String(kOfflineField)).toBool() &&
+            entryFor(offlineEntries(readOfflineState()), uuid).isEmpty())
+#endif
+    ) {
         if (errorOut != nullptr) {
             *errorOut = QCoreApplication::translate("AccountStore", "此账号不在已保存的账号列表中。");
         }
@@ -405,6 +589,9 @@ bool AccountStore::activate(const QString &uuid, QString *errorOut) {
     // refresh_token** 写进活动槽了，盘上仍然是"新刷新令牌 + 旧启动令牌"。所以动手之前
     // 先把微软那一格的原样字节留一份，第二步失败就原样放回去（不是删掉：原来那格可能是
     // 一位用户的登录态，删掉等于把他登出了）。
+#ifdef Q_OS_LINUX
+    const QByteArray previousMinecraft = TokenStore::rawValue(TokenStore::minecraftKey());
+#endif
     const QByteArray previousMicrosoft = TokenStore::rawValue(TokenStore::microsoftKey());
     if (!TokenStore::writeJson(TokenStore::microsoftKey(), microsoft, errorOut)) {
         return false;
@@ -424,6 +611,12 @@ bool AccountStore::activate(const QString &uuid, QString *errorOut) {
         return false;
     }
 
+#ifdef Q_OS_LINUX
+    if (selectOnlineSlot(uuid, errorOut)) return true;
+    TokenStore::writeRaw(TokenStore::microsoftKey(), previousMicrosoft);
+    TokenStore::writeRaw(TokenStore::minecraftKey(), previousMinecraft);
+    return false;
+#else
     QString fileName;
     if (!SettingsSyncRetry::write([&](QSettings &s) { s.setValue(TokenStore::currentUuidKey(), uuid); },
                                   &fileName)) {
@@ -431,15 +624,51 @@ bool AccountStore::activate(const QString &uuid, QString *errorOut) {
         qWarning() << QCoreApplication::translate("AccountStore", "保存当前账号设置失败：") << fileName;
     }
     return true;
+#endif
 }
 
 bool AccountStore::remove(const QString &uuid, QString *errorOut) {
+    if (uuid.isEmpty()) return false;
+#ifdef Q_OS_LINUX
+    QJsonObject state = readOfflineState();
+    if (entryFor(offlineEntries(state), uuid).isEmpty()) {
+        state = importLegacyOffline(state, readAccounts(nullptr, false));
+    }
+    const QJsonArray local = offlineEntries(state);
+    if (!entryFor(local, uuid).isEmpty()) {
+        QJsonArray kept;
+        for (const QJsonValue &value : local) {
+            if (value.toObject().value(QLatin1String(kUuidField)).toString() != uuid) kept.append(value);
+        }
+        state.insert(QLatin1String(kAccountsField), kept);
+        if (!state.value(QLatin1String(kLegacyImported)).toBool() &&
+            TokenStore::hasValue(TokenStore::accountsKey())) {
+            QJsonArray removed = state.value(QLatin1String(kLegacyRemoved)).toArray();
+            if (!removed.contains(uuid)) removed.append(uuid);
+            state.insert(QLatin1String(kLegacyRemoved), removed);
+        }
+        if (activeUuid() == uuid) state.insert(QLatin1String(kOfflineCurrent), QString());
+        return writeOfflineState(state, errorOut);
+    }
+#endif
     // **先**问清"它是不是当前账号"，再动列表。顺序反过来的话，删离线账号那一条会漏掉
     // 收尾：离线账号的"当前"是靠列表里那一项证实的（见 activeUuid() 第二档），列表一改
     // 就问不出来了 —— 于是活动槽（本来就空的）和 `CurrentAccountUuid` 都不会被清，
     // 盘上留下一个指向不存在账号的孤儿键。
     const bool wasCurrent = activeUuid() == uuid;
-    QJsonArray array = readAccounts();
+#ifdef Q_OS_LINUX
+    bool readable = false;
+    const QJsonArray array = readAccounts(&readable);
+    if (!readable) {
+        if (errorOut) *errorOut = unreadableListMessage();
+        return false;
+    }
+    const bool wasParked = !onlineSlotSelected() &&
+        activeMinecraftPayload(false).value(QLatin1String(kUuidField)).toString() == uuid;
+#else
+    const QJsonArray array = readAccounts();
+    const bool wasParked = false;
+#endif
     QJsonArray kept;
     bool found = false;
     for (const QJsonValue &value : array) {
@@ -450,21 +679,17 @@ bool AccountStore::remove(const QString &uuid, QString *errorOut) {
         }
         kept.append(item);
     }
-    if (!found) {
-        return false;
-    }
-    if (!writeAccounts(kept, nullptr)) {
-        return false;
-    }
+    if (!found && !wasParked) return false;
+    if (found && !writeAccounts(kept, errorOut)) return false;
 
-    // 删的是当前账号 → 连活动槽一起清空（等于退出登录），理由见 .hpp 文件头。
-    if (wasCurrent) {
+    // 删除持有活动槽的微软账号时，清除其凭据。
+    if (wasCurrent || wasParked) {
         // R13 同一条：清不掉要说出来。列表项已经删了（上面那一步），所以这里返回 false
         // 的语义是"账号删了，但盘上的登录状态没清干净" —— 调用方照这个说。
         QString clearError;
         const bool microsoftCleared = TokenStore::clear(TokenStore::microsoftKey(), &clearError);
         const bool minecraftCleared = TokenStore::clear(TokenStore::minecraftKey(), &clearError);
-        const bool currentCleared = TokenStore::clear(TokenStore::currentUuidKey(), &clearError);
+        const bool currentCleared = wasParked || TokenStore::clear(TokenStore::currentUuidKey(), &clearError);
         if (!microsoftCleared || !minecraftCleared || !currentCleared) {
             qWarning().noquote() << QCoreApplication::translate("AccountStore", "已移除当前账号，清除登录信息失败：") << clearError;
             if (errorOut != nullptr) {
@@ -479,6 +704,15 @@ bool AccountStore::remove(const QString &uuid, QString *errorOut) {
 }
 
 bool AccountStore::logout() {
+#ifdef Q_OS_LINUX
+    QJsonObject state = readOfflineState();
+    if (state.contains(QLatin1String(kOfflineCurrent)) || isOffline(activeUuid())) {
+        if (activeUuid().isEmpty()) return false;
+        state = readOfflineState();
+        state.insert(QLatin1String(kOfflineCurrent), QString());
+        return writeOfflineState(state);
+    }
+#endif
     // 本来就没登录：别去动盘上那三个键（清一遍是空操作，但返回 true 会让界面说一句
     // "已退出登录"，而用户看到的界面本来就是未登录 —— 那句话是假的）。
     if (activeUuid().isEmpty()) {
@@ -538,43 +772,24 @@ bool AccountStore::addOffline(const QString &name, QString *errorOut) {
     }
 
     const QString uuid = offlineUuidFor(trimmed);
-    QJsonObject entry;
-    entry.insert(QLatin1String(kUuidField), uuid);
-    entry.insert(QLatin1String(kNameField), trimmed);
-    entry.insert(QLatin1String(kSavedAtField), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    entry.insert(QLatin1String(kOfflineField), true);
-
-    // 同名 = 同一个 uuid = 同一个人，就地更新，否则追加。
-    //
-    // NOTE: 名字是**逐字节**比的，不是"改个大小写也算同一个"：offlineUuidFor() 是
-    // md5("OfflinePlayer:" + name)，大小写不同就是
-    // 不同的字节、不同的 uuid —— `Steve` 和 `steve` 在这份列表里是两条，点它们进的是
-    // 两个不同的离线身份；按"大小写不敏感"写测试会写出一个跟代码相反的期望值。
-    // NOTE: 同 captureActive()：列表读不出来就不写，否则这一下会把列表里其它账号抹掉。
+    const QString savedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+#ifdef Q_OS_LINUX
+    QJsonObject state = readOfflineState();
+    state.insert(QLatin1String(kAccountsField), withAccount(offlineEntries(state), offlineRecord(uuid, trimmed, savedAt)));
+    state.insert(QLatin1String(kOfflineCurrent), uuid);
+    return writeOfflineState(state, errorOut);
+#else
+    const QJsonObject entry{{QLatin1String(kUuidField), uuid}, {QLatin1String(kNameField), trimmed},
+                            {QLatin1String(kSavedAtField), savedAt}, {QLatin1String(kOfflineField), true}};
     bool readable = false;
-    QJsonArray array = readAccounts(&readable);
+    const QJsonArray array = readAccounts(&readable);
     if (!readable) {
-        if (errorOut != nullptr) {
-            *errorOut = unreadableListMessage();
-        }
+        if (errorOut) *errorOut = unreadableListMessage();
         return false;
     }
-    bool replaced = false;
-    for (int i = 0; i < array.size(); ++i) {
-        if (array.at(i).toObject().value(QLatin1String(kUuidField)).toString() == uuid) {
-            array.replace(i, entry);
-            replaced = true;
-            break;
-        }
-    }
-    if (!replaced) {
-        array.append(entry);
-    }
-    // 先列表后"当前"：列表没写成功就什么都不改，免得盘上记着一个列表里根本没有的账号。
-    if (!writeAccounts(array, errorOut)) {
-        return false;
-    }
+    if (!writeAccounts(withAccount(array, entry), errorOut)) return false;
     return makeOfflineCurrent(uuid, errorOut);
+#endif
 }
 
 bool AccountStore::isOffline(const QString &uuid) {

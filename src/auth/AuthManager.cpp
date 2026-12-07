@@ -17,6 +17,7 @@
 
 #include "AccountStore.hpp"    // 刷新成功后把新凭据写回列表
 #include "TokenStore.hpp"      // 凭据落盘的字节格式（唯一出处）
+#include "util/SecretProtector.hpp"
 #include "../net/HttpClient.hpp"       // 同步 HTTP（唯一出处）
 #include "../net/RequestBudget.hpp"    // 轮询那一发也占一拍「控制」额度
 
@@ -215,9 +216,7 @@ AuthManager::AuthManager(QObject *parent)
     // 这一句**不碰网络**（loadMinecraftTokenData() 只读一遍 QSettings、再解一层
     // DPAPI，见 TokenStore），
     // 所以放构造函数里是安全的 —— 要换令牌得走 loadSavedToken()，那会发请求。
-    if (applyMinecraftTokenData(loadMinecraftTokenData())) {
-        m_needsRelogin = AccountStore::needsRelogin(m_uuid);
-    }
+    reloadStoredAccount();
 }
 
 // 写给玩家：账号页「添加账号」菜单里「微软账号」置灰时悬停的就是它，刷新正版账号失败时也弹它。
@@ -250,6 +249,14 @@ bool AuthManager::loginMicrosoft() {
         emit loginFailed(configError);
         return false;
     }
+
+#ifdef Q_OS_LINUX
+    const QString keyringError = SecretProtector::prepareKeyring();
+    if (!keyringError.isEmpty()) {
+        emit loginFailed(keyringError);
+        return false;
+    }
+#endif
 
     ++m_loginGeneration;
     const quint64 generation = m_loginGeneration;
@@ -606,6 +613,9 @@ QString AuthManager::loadSavedToken(QString *errorMessage) {
         return QString();
     };
 
+#ifdef Q_OS_LINUX
+    if (!AccountStore::onlineSlotSelected()) return fail(tr("未找到完整的登录信息，请重新登录。"));
+#endif
     // 统一按 6 小时窗口：盘上令牌剩余有效期 >= 6 小时才直接用，不足 6 小时或已过期就刷新。
     // 先 reloadStoredAccount() 确保内存与盘上一致（即使后面刷新失败，本地档案与现有令牌仍保留）。
     reloadStoredAccount();
@@ -735,6 +745,13 @@ bool AuthManager::refreshMinecraftToken(QString *errorMessage) {
 }
 
 void AuthManager::reloadStoredAccount() {
+#ifdef Q_OS_LINUX
+    const QString active = AccountStore::activeUuid();
+    if (!AccountStore::onlineSlotSelected() || AccountStore::isOffline(active)) {
+        setOfflinePlayer(AccountStore::nameOf(active));
+        return;
+    }
+#endif
     m_lastRefreshFailureKind = RefreshFailureKind::None;
     // applyMinecraftTokenData() 认不下来（凭据缺字段）时**什么都不改** —— 那是"没读到"
     // 而不是"读到一份空的"，所以上一个人的名字得自己清掉，否则底栏会继续显示一个
@@ -868,6 +885,9 @@ bool AuthManager::adoptMicrosoftToken(const QJsonObject &tokenData, QString *acc
     // 槽都清空了），每次都在命令行甩一句"盘上没有可保存的登录凭据。"。
     // 那句话既不是错误也不新 —— 真正读日志的人会被它骗着去找一个不存在的故障。
     // 判据换成"当前这位是个**在线**账号"：只有它才有凭据要保。
+#ifdef Q_OS_LINUX
+    if (!AccountStore::preserveParkedAccount(errorMessage)) return false;
+#endif
     const QString currentUuid = AccountStore::activeUuid();
     if (!currentUuid.isEmpty() && !AccountStore::isOffline(currentUuid)) {
         QString captureError;
@@ -877,9 +897,13 @@ bool AuthManager::adoptMicrosoftToken(const QJsonObject &tokenData, QString *acc
             qWarning().noquote() << "登录之前，没能把当前账号收进列表：" << captureError;
         }
     }
-    TokenStore::clear(TokenStore::minecraftKey());
+    const QByteArray previousMinecraft = TokenStore::rawValue(TokenStore::minecraftKey());
+    if (!TokenStore::clear(TokenStore::minecraftKey(), errorMessage)) return false;
 
     if (!storeMicrosoftTokenData(tokenData)) {
+        if (!previousMinecraft.isEmpty()) {
+            TokenStore::writeRaw(TokenStore::minecraftKey(), previousMinecraft);
+        }
         *errorMessage = tr("无法写入启动器设置，登录信息未保存。");
         return false;
     }
@@ -1186,15 +1210,21 @@ bool AuthManager::storeMinecraftTokenData(const QString &mcToken, int expiresIn,
     tokenData.insert(QStringLiteral("name"), name);
     tokenData.insert(QStringLiteral("uuid"), uuid);
 
-    if (!applyMinecraftTokenData(tokenData)) {
-        return false;
-    }
+    if (mcToken.isEmpty() || name.isEmpty() || uuid.isEmpty()) return false;
 
     QString failure;
     if (!TokenStore::writeJson(TokenStore::minecraftKey(), tokenData, &failure)) {
         qWarning().noquote() << "Minecraft 令牌写盘失败：" << failure;
         return false;
     }
+#ifdef Q_OS_LINUX
+    if (!AccountStore::onlineSlotSelected() && !AccountStore::selectOnlineSlot(uuid, &failure)) {
+        qWarning().noquote() << failure;
+        TokenStore::clear(TokenStore::minecraftKey());
+        return false;
+    }
+#endif
+    applyMinecraftTokenData(tokenData);
     m_needsRelogin = false;
     m_lastRefreshFailureKind = RefreshFailureKind::None;
     persistNeedsRelogin(uuid, false);
@@ -1210,11 +1240,19 @@ void AuthManager::persistNeedsRelogin(const QString &uuid, bool required) {
 }
 
 QJsonObject AuthManager::loadMicrosoftTokenData() const {
+#ifdef Q_OS_LINUX
+    if (!AccountStore::onlineSlotSelected()) return {};
+#endif
     return TokenStore::readJson(TokenStore::microsoftKey());
 }
 
 QJsonObject AuthManager::loadMinecraftTokenData() const {
+#ifdef Q_OS_LINUX
+    if (!AccountStore::onlineSlotSelected()) return {};
+    return TokenStore::readJsonChecked(TokenStore::minecraftKey(), nullptr, false);
+#else
     return TokenStore::readJson(TokenStore::minecraftKey());
+#endif
 }
 
 bool AuthManager::applyMinecraftTokenData(const QJsonObject &tokenData) {

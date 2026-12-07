@@ -48,10 +48,7 @@ void runLaunchGuardTests() {
 
     // 身份：一个**新加的离线账号**。列表先清空 —— 上一节（AH）留下了什么不该混进来，
     // 而"当前是谁"正是 ① 那条判据的一半。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("Guard");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError) &&
@@ -374,6 +371,18 @@ void runLaunchGuardTests() {
                     check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
                           "AJ9 关闭测试会话");
                 }
+                writeFileAt(instanceDir.filePath(QStringLiteral("config/memorysettings.json")),
+                            R"json({"recommendedMemory":{"memory values":["32000:8932"]}})json");
+                qputenv("WTFML_AVAILABLE_MB", "13056");
+                if (SystemMemory::read().totalMb >= 13056) {
+                    const auto plentyAnswered = startWith({0});
+                    const auto plentyGames = manager->runningGames();
+                    check(plentyAnswered.isEmpty() && plentyGames.size() == 1 && plentyGames.first().xmxMb == 8960,
+                          "AJ9 实测可用量足够时直接使用 BMC4 推荐堆内存");
+                    for (const auto &game : plentyGames) manager->stopGame(game.sessionId);
+                    check(pumpUntil([manager] { return manager->runningGames().isEmpty(); }, 15000),
+                          "AJ9 关闭推荐内存测试会话");
+                }
                 qputenv("WTFML_AVAILABLE_MB", previousAvailable);
                 if (!wasAuto) javaSettings->restoreManualMemory();
 
@@ -439,10 +448,7 @@ void runLaunchGuardTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "AJ8 这一节加的账号清干净了（后面不该知道它存在过）");
 

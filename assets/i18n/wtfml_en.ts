@@ -175,6 +175,10 @@
     <context>
         <name>AccountStore</name>
         <message>
+            <source>无法解密已保存的微软账号。请在原设备上解锁系统密钥环后重试。</source>
+            <translation>Saved Microsoft accounts could not be decrypted. Unlock your system keyring on the original device and try again.</translation>
+        </message>
+        <message>
             <source>无法解密已保存的账号列表。为保留原有账号，本次未写入。请在原设备上使用保存列表时的 Windows 账户重试。</source>
             <translation>Can't decrypt the saved account list. Nothing was overwritten so your accounts stay safe. Try again on the original device under the Windows account that saved the list.</translation>
         </message>
@@ -12062,6 +12066,14 @@ Instance folder: %1</translation>
             <source>：%1</source>
             <translation>: %1</translation>
         </message>
+        <message>
+            <source>选择 Java…</source>
+            <translation>Select Java…</translation>
+        </message>
+        <message>
+            <source>Java 可执行文件 (java);;所有文件 (*)</source>
+            <translation>Java executable (java);;All files (*)</translation>
+        </message>
     </context>
     <context>
         <name>InstalledModInventory</name>
@@ -16466,6 +16478,14 @@ Select a working java.exe from a Java installation's bin folder.</translation>
     </context>
     <context>
         <name>LaunchController</name>
+        <message>
+            <source>为其他运行中的实例预留了约 %1 MiB 的堆增长空间。</source>
+            <translation>About %1 MiB is reserved for heap growth in other running instances.</translation>
+        </message>
+        <message>
+            <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
+            <translation>Allocating %1 MiB of heap for this modpack launch. The recommendation is %2 MiB.</translation>
+        </message>
         <message>
             <source>「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。</source>
             <translation>"%1" is still running. Launching again uses the same account and instance, so both processes may access the same worlds.</translation>
@@ -38359,6 +38379,21 @@ This world can only be viewed and backed up because its save data couldn't be re
 %1</source>
             <translation>The lock file is still in use by the system and could not be deleted:
 %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>SecretProtector</name>
+        <message>
+            <source>无法连接当前 Linux 用户会话的 D-Bus。请从已登录的桌面启动 WTFML，再重试微软登录。</source>
+            <translation>Could not connect to the Linux user session bus. Start WTFML from your signed-in desktop session and try signing in to Microsoft again.</translation>
+        </message>
+        <message>
+            <source>当前用户会话没有可用的系统密钥环。请启动 Secret Service 密钥环服务后重试。</source>
+            <translation>The current user session has no available system keyring. Start a Secret Service provider and try again.</translation>
+        </message>
+        <message>
+            <source>无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。</source>
+            <translation>Could not unlock or write to the system keyring. Unlock the default keyring in your system password and key manager and try signing in to Microsoft again.</translation>
         </message>
     </context>
     </TS>

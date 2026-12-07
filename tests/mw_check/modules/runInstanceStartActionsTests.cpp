@@ -155,10 +155,7 @@ void runInstanceStartActionsTests() {
     check(!QFile::exists(libPath), "T19.0 那个库先不在盘上（缺的那一类）");
 
     // 身份：一个**新加的离线账号**（离线 ⇒ 这一节一个请求都不发，而且导出那条路不用令牌）。
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T19User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),
@@ -667,6 +664,10 @@ void runInstanceStartActionsTests() {
                                         {QStringLiteral("uuid"), QStringLiteral("12345678901234567890123456789012")}};
                 check(TokenStore::writeJson(TokenStore::minecraftKey(), token),
                       "写入隔离的在线脚本测试身份");
+#ifdef Q_OS_LINUX
+                check(AccountStore::selectOnlineSlot(token.value(QStringLiteral("uuid")).toString()),
+                      "选择隔离的在线脚本测试身份");
+#endif
                 PromptAnswerer answerer({0});
                 answerer.start();
                 QMetaObject::invokeMethod(&w, "exportLaunchScript", Qt::DirectConnection,
@@ -690,10 +691,7 @@ void runInstanceStartActionsTests() {
         }
     }
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     check(AccountStore::accounts().isEmpty() && AccountStore::activeUuid().isEmpty(),
           "T19.13 这一节加的账号清干净了（后面不该知道它存在过）");
 

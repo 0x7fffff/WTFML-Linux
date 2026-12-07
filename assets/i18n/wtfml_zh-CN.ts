@@ -175,6 +175,10 @@
     <context>
         <name>AccountStore</name>
         <message>
+            <source>无法解密已保存的微软账号。请在原设备上解锁系统密钥环后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>无法解密已保存的账号列表。为保留原有账号，本次未写入。请在原设备上使用保存列表时的 Windows 账户重试。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -16156,6 +16160,14 @@ Minecraft %2 / %3 %4</source>
     </context>
     <context>
         <name>LaunchController</name>
+        <message>
+            <source>为其他运行中的实例预留了约 %1 MiB 的堆增长空间。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。</source>
+            <translation type="unfinished"></translation>
+        </message>
         <message>
             <source>「%1」仍在运行。再次启动会使用同一账号和实例，两个进程可能同时访问同一存档。</source>
             <translation type="unfinished"></translation>
@@ -37658,6 +37670,21 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>锁文件仍被系统占用，未能删除：
 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>SecretProtector</name>
+        <message>
+            <source>无法连接当前 Linux 用户会话的 D-Bus。请从已登录的桌面启动 WTFML，再重试微软登录。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>当前用户会话没有可用的系统密钥环。请启动 Secret Service 密钥环服务后重试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

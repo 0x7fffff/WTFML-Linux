@@ -157,10 +157,7 @@ void runUpdateCheckSourceFallbackTests() {
                                                      "\"downloadUrl\":\"https://edge.forgecdn."
                                                      "net/files/cfonly-1.0.jar\"}]}"));
 
-    TokenStore::clear(TokenStore::microsoftKey());
-    TokenStore::clear(TokenStore::minecraftKey());
-    TokenStore::clear(TokenStore::accountsKey());
-    TokenStore::clear(TokenStore::currentUuidKey());
+    resetAccountFixture();
     const QString accountName = QStringLiteral("T32User");
     QString offlineError;
     check(AccountStore::addOffline(accountName, &offlineError),

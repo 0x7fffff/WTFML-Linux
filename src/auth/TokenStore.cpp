@@ -74,14 +74,14 @@ QByteArray TokenStore::protect(const QByteArray &plain) {
 #endif
 }
 
-QByteArray TokenStore::unprotect(const QByteArray &stored) {
+QByteArray TokenStore::unprotect(const QByteArray &stored, [[maybe_unused]] bool allowUnlock) {
     if (stored.isEmpty()) {
         return QByteArray();
     }
 // Linux 移植：此分支只在 Windows 目标或指定的 Windows 工具链启用。
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (SecretProtector::hasMagic(stored, QByteArray(kTokenMagic, kTokenMagicLen))) {
-        return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen));
+        return SecretProtector::unprotect(stored, QByteArray(kTokenMagic, kTokenMagicLen), allowUnlock);
     }
 #endif
     return legacyXor(stored);
@@ -113,7 +113,7 @@ QJsonObject TokenStore::readJson(const QString &key) {
     return readJsonChecked(key, nullptr);
 }
 
-QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut) {
+QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut, bool allowUnlock) {
     QSettings settings;
     const QByteArray encrypted = settings.value(key).toByteArray();
     if (encrypted.isEmpty()) {
@@ -124,7 +124,7 @@ QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut) {
         return QJsonObject();
     }
 
-    const QByteArray rawData = QByteArray::fromBase64(unprotect(encrypted));
+    const QByteArray rawData = QByteArray::fromBase64(unprotect(encrypted, allowUnlock));
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(rawData, &parseError);
     if (!document.isObject()) {
@@ -134,7 +134,9 @@ QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut) {
         if (readableOut != nullptr) {
             *readableOut = false;
         }
-        qWarning() << "凭据读不出来（在，但解不开）：" << key << parseError.errorString();
+        if (allowUnlock) {
+            qWarning() << "凭据读不出来（在，但解不开）：" << key << parseError.errorString();
+        }
         return QJsonObject();
     }
 
