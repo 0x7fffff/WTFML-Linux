@@ -45,6 +45,11 @@ public:
     /// @brief 自动区分新格式和旧的混淆值。解不开返回空。
     static QByteArray unprotect(const QByteArray &stored, bool allowUnlock = true);
 
+    /// 供账号事务预先编码凭据，或读取单独保留的旧凭据。
+    static QByteArray encodeJson(const QJsonObject &json);
+    static QJsonObject decodeJson(const QByteArray &stored, bool *readableOut,
+                                  bool allowUnlock = true);
+
     /// @brief 把一份 JSON 按上面那个格式写进 QSettings 的某个键。写完 sync 一次并检查状态。
     /// @param errorOut 写失败的原因，默认空。
     static bool writeJson(const QString &key, const QJsonObject &json, QString *errorOut = nullptr);

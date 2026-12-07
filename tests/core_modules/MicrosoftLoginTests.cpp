@@ -15,7 +15,9 @@
 #include "auth/AuthManager.hpp"
 #include "auth/TokenStore.hpp"
 
+#include <QJsonArray>
 #include <QPointer>
+#include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 
@@ -37,6 +39,7 @@ struct MockLoginServer {
     QList<QByteArray> tokenBodies;
     QList<int> tokenStatuses;  ///< 与 tokenBodies 一一对应；缺省 400
     int deviceCodeHits = 0;
+    int profileStatus = 200;
     /// `/devicecode` 的答复延迟多少毫秒（默认 0 = 立刻答）。
     ///
     /// 用它演"申请代码的那一发还在路上，这一轮就被取消 / 被新一轮替换"：那一发是**同步**
@@ -149,7 +152,7 @@ struct MockLoginServer {
             return;
         }
         if (path == "/profile") {
-            reply(sock, 200,
+            reply(sock, profileStatus,
                   QByteArrayLiteral("{\"id\":\"11111111111111111111111111111111\",\"name\":\"Alice\"}"));
             return;
         }
@@ -242,6 +245,10 @@ void clearCachedCredentials() {
     TokenStore::clear(TokenStore::minecraftKey());
     TokenStore::clear(TokenStore::accountsKey());
     TokenStore::clear(TokenStore::currentUuidKey());
+#ifdef Q_OS_LINUX
+    QSettings().remove(QStringLiteral("MicrosoftAccountRecovery"));
+    QSettings().remove(QStringLiteral("OfflineAccounts"));
+#endif
 }
 
 QByteArray pendingBody() {
@@ -272,6 +279,30 @@ void setRepeatedTokenScript(MockLoginServer &mock, const QByteArray &body, int s
 }
 
 }  // namespace
+
+#ifdef Q_OS_LINUX
+void runFreshMicrosoftLoginTest() {
+    MockLoginServer mock;
+    const bool listening = mock.start();
+    check(listening, "Fresh Microsoft sign-in has an isolated local service");
+    if (!listening) return;
+    mock.setTokenScript({successBody("rt-fresh-profile")}, {200});
+    AuthManager::setEndpointOverridesForTest(mock.overrides(40, 40));
+    AuthManager auth;
+    LoginProbe probe;
+    probe.attach(auth);
+    check(!AccountStore::hasAccountsToUnlock() && auth.loginMicrosoft() && probe.deviceCodes.size() == 1,
+          "A fresh profile opens Microsoft authorization without any saved account");
+    waitOneRound(auth, probe);
+    check(probe.succeeded == QStringList{QStringLiteral("Alice")} && probe.failed.isEmpty() &&
+              auth.loggedIn() && AccountStore::contains(AccountStore::activeUuid()) &&
+              TokenStore::rawValue(TokenStore::microsoftKey()).startsWith("WTFML-PROTECTED-1\nWTFML-GCM-1\n"),
+          "The first completed Microsoft login creates protected storage and an active account",
+          probe.failed.join(QLatin1Char(',')));
+    AuthManager::setEndpointOverridesForTest({});
+    clearCachedCredentials();
+}
+#endif
 
 void runMicrosoftLoginTests() {
     section("ZA. 微软登录的构建配置");
@@ -472,6 +503,100 @@ void runMicrosoftLoginTests() {
                   "ZC1 走完 Xbox/Minecraft 那条链，Minecraft 令牌与玩家名都落了盘");
             check(!auth.loginInFlight(), "ZC1 收尾之后不再处于等待状态");
         }
+
+#ifdef Q_OS_LINUX
+        {
+            clearCachedCredentials();
+            check(!AccountStore::hasAccountsToUnlock() && AccountStore::unlockSavedOnlineAccounts().isEmpty(),
+                  "Fresh settings offer a new login without requiring saved accounts");
+            const QByteArray unreadable =
+                QByteArrayLiteral("WTFML-PROTECTED-1\nWTFML-GCM-1\n") + QByteArray(64, 'x');
+            const QStringList keys{TokenStore::accountsKey(), TokenStore::microsoftKey(),
+                                   TokenStore::minecraftKey()};
+            for (const QString &key : keys) check(TokenStore::writeRaw(key, unreadable), "Seed unreadable saved credentials");
+            const QString offlineName = QStringLiteral("OfflineFixture");
+            check(AccountStore::addOffline(offlineName), "Keep an offline account active during recovery");
+            check(AccountStore::hasAccountsToUnlock(), "Unreadable old accounts expose recovery");
+            const auto stillOriginal = [&] {
+                for (const QString &key : keys) {
+                    if (TokenStore::rawValue(key) != unreadable) return false;
+                }
+                return QSettings().value(QStringLiteral("MicrosoftAccountRecovery")).toList().isEmpty();
+            };
+
+            mock.setTokenScript({pendingBody()}, {400});
+            AuthManager::setEndpointOverridesForTest(mock.overrides(40, 40));
+            {
+                AuthManager auth;
+                LoginProbe probe;
+                probe.attach(auth);
+                check(auth.loginMicrosoft() && probe.deviceCodes.size() == 1,
+                      "Old unreadable credentials do not block opening the new authorization flow");
+                auth.cancelLogin();
+                check(stillOriginal() && probe.outcomes() == 0,
+                      "Cancelling new authorization leaves previous credentials unchanged");
+            }
+
+            mock.profileStatus = 404;
+            mock.setTokenScript({successBody("rt-recovery-attempt")}, {200});
+            AuthManager::setEndpointOverridesForTest(mock.overrides(40, 40));
+            {
+                AuthManager auth;
+                LoginProbe probe;
+                probe.attach(auth);
+                check(auth.loginMicrosoft() && probe.deviceCodes.size() == 1 && stillOriginal(),
+                      "Unreadable old accounts do not block requesting a Microsoft device code");
+                waitOneRound(auth, probe);
+                check(probe.failed.size() == 1 && probe.succeeded.isEmpty() && stillOriginal() &&
+                          AccountStore::activeUuid() == AccountStore::offlineUuidFor(offlineName),
+                      "A failed game profile check leaves all previous credentials and identity intact");
+            }
+
+            mock.profileStatus = 200;
+            mock.setTokenScript({successBody("rt-new-login")}, {200});
+            {
+                AuthManager auth;
+                LoginProbe probe;
+                probe.attach(auth);
+                check(auth.loginMicrosoft() && probe.deviceCodes.size() == 1 && stillOriginal(),
+                      "A subsequent new sign-in starts without changing the old ciphertext");
+                waitOneRound(auth, probe);
+                const QString uuid = QStringLiteral("11111111111111111111111111111111");
+                check(probe.succeeded == QStringList{QStringLiteral("Alice")} && probe.failed.isEmpty() &&
+                          auth.loggedIn() && AccountStore::activeUuid() == uuid &&
+                          AccountStore::contains(uuid) &&
+                          TokenStore::readJson(TokenStore::microsoftKey()).value(QStringLiteral("refresh_token")) ==
+                              QStringLiteral("rt-new-login"),
+                      "Completed new sign-in stores both credentials and makes the new Microsoft account current",
+                      probe.failed.join(QLatin1Char(',')));
+                auto backups = QSettings().value(QStringLiteral("MicrosoftAccountRecovery")).toList();
+                const QVariantMap old = backups.value(0).toMap();
+                check(backups.size() == 1 && std::all_of(keys.cbegin(), keys.cend(), [&](const QString &key) {
+                          return old.value(key).toByteArray() == unreadable;
+                      }), "All three original ciphertext values are archived byte-for-byte");
+                check(AccountStore::hasAccountsToUnlock() && AccountStore::unlockSavedOnlineAccounts().isEmpty() &&
+                          !AccountStore::restoreSavedOnlineAccounts().isEmpty() && AccountStore::activeUuid() == uuid,
+                      "Still unreadable backups do not affect the new signed-in account");
+
+                const QString otherUuid = QStringLiteral("22222222222222222222222222222222");
+                const QJsonObject archivedList{
+                    {QStringLiteral("accounts"), QJsonArray{QJsonObject{
+                        {QStringLiteral("uuid"), otherUuid}, {QStringLiteral("name"), QStringLiteral("Bob")},
+                        {QStringLiteral("microsoft"), TokenStore::readJson(TokenStore::microsoftKey())},
+                        {QStringLiteral("minecraft"), QJsonObject{{QStringLiteral("uuid"), otherUuid},
+                              {QStringLiteral("name"), QStringLiteral("Bob")}}}
+                    }}}
+                };
+                backups.append(QVariantMap{{TokenStore::accountsKey(), TokenStore::encodeJson(archivedList)}});
+                QSettings().setValue(QStringLiteral("MicrosoftAccountRecovery"), backups);
+                AccountStore::restoreSavedOnlineAccounts();
+                check(AccountStore::contains(otherUuid) && AccountStore::activeUuid() == uuid &&
+                          QSettings().value(QStringLiteral("MicrosoftAccountRecovery")).toList() == QVariantList{old},
+                      "A readable backup is merged into the list without changing the active account");
+            }
+            clearCachedCredentials();
+        }
+#endif
 
         // 2) slow_down：间隔按增量变长（RFC 8628 §3.5）
         {

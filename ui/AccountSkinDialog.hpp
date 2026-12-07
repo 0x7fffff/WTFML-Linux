@@ -144,6 +144,11 @@ public:
     bool offlineAddRowShown() const;
     /// 非空 = 这一版微软登录用不了：「添加账号」菜单里「微软账号」置灰，悬停显示这句话。
     void setOnlineLoginUnavailable(const QString &reason);
+#ifdef Q_OS_LINUX
+    void setSavedAccountsLocked(bool locked);
+    bool keyringUnlockPending() const;
+    void setKeyringUnlockPending(bool pending);
+#endif
 
     /// 披风列表是哪个账号的。请求失败时列表留着上次的内容，但换过账号就不该再留别人的披风，
     /// 调用方拿它判断"留不留"。
@@ -275,6 +280,9 @@ signals:
     void removeRequested(const QString &uuid);
     /// 用户要重新拉一遍外观（皮肤/披风/账号列表）。
     void refreshRequested();
+#ifdef Q_OS_LINUX
+    void keyringUnlockRequested();
+#endif
     /// 用户选好了要上传的皮肤文件。
     /// @param path 本地 PNG 路径。@param variant 想用哪个模型（classic / slim）。
     void skinUploadRequested(const QString &path, const QString &variant);
@@ -339,6 +347,10 @@ private:
     QLineEdit *m_offlineNameEdit = nullptr;
     QPushButton *m_addOfflineButton = nullptr;
     /// 「添加账号」：弹出菜单选微软账号 / 离线账号；选离线才露出下面那一行（输入框 + 「添加」）。
+#ifdef Q_OS_LINUX
+    QPushButton *m_unlockKeyringButton = nullptr;
+    bool m_keyringUnlockPending = false;
+#endif
     QPushButton *m_addAccountButton = nullptr;
     QMenu *m_addAccountMenu = nullptr;
     QAction *m_addMicrosoftAction = nullptr;

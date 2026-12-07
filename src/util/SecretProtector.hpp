@@ -20,7 +20,7 @@ namespace SecretProtector {
 
 #ifdef Q_OS_LINUX
 /// 主动登录前打开密钥环，必要时请求系统解锁。成功时返回空字符串。
-QString prepareKeyring();
+QString prepareKeyring(bool allowCreate);
 #endif
 
 /// 在 @p blob 前面拼上 @p magic。只做字节拼接，不做校验。

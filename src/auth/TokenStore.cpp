@@ -87,11 +87,14 @@ QByteArray TokenStore::unprotect(const QByteArray &stored, [[maybe_unused]] bool
     return legacyXor(stored);
 }
 
+QByteArray TokenStore::encodeJson(const QJsonObject &json) {
+    SecretRedactor::rememberCredentialFields(json);
+    return protect(QJsonDocument(json).toJson(QJsonDocument::Compact).toBase64());
+}
+
 bool TokenStore::writeJson(const QString &key, const QJsonObject &json, QString *errorOut) {
     if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
-    SecretRedactor::rememberCredentialFields(json);
-    const QByteArray rawData = QJsonDocument(json).toJson(QJsonDocument::Compact);
-    const QByteArray stored = protect(rawData.toBase64());
+    const QByteArray stored = encodeJson(json);
     if (stored.isEmpty()) {
         if (errorOut) *errorOut = QCoreApplication::translate("TokenStore", "无法保护登录凭据，未写入，原数据保留。");
         return false;
@@ -113,38 +116,24 @@ QJsonObject TokenStore::readJson(const QString &key) {
     return readJsonChecked(key, nullptr);
 }
 
+QJsonObject TokenStore::decodeJson(const QByteArray &stored, bool *readableOut, bool allowUnlock) {
+    if (readableOut) *readableOut = stored.isEmpty();
+    if (stored.isEmpty()) return {};
+    const QByteArray rawData = QByteArray::fromBase64(unprotect(stored, allowUnlock));
+    const QJsonDocument document = QJsonDocument::fromJson(rawData);
+    if (!document.isObject()) return {};
+    if (readableOut) *readableOut = true;
+    const QJsonObject result = document.object();
+    SecretRedactor::rememberCredentialFields(result);
+    return result;
+}
+
 QJsonObject TokenStore::readJsonChecked(const QString &key, bool *readableOut, bool allowUnlock) {
-    QSettings settings;
-    const QByteArray encrypted = settings.value(key).toByteArray();
-    if (encrypted.isEmpty()) {
-        // 盘上没有这一格：这是"真的什么都没有"，不是"读不出来"。
-        if (readableOut != nullptr) {
-            *readableOut = true;
-        }
-        return QJsonObject();
-    }
-
-    const QByteArray rawData = QByteArray::fromBase64(unprotect(encrypted, allowUnlock));
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(rawData, &parseError);
-    if (!document.isObject()) {
-        // 这一格在，但解不开。最常见的原因：这份密文不是这台机器/这个 Windows 账户加密的
-        // （DPAPI 的密文绑定到加密它的那个账户），换账户或换机器之后一定解不开 —— 它本来
-        // 也没有"空"的意思。**专门留一行日志**：这种事从界面上看只会是"账号都没了"。
-        if (readableOut != nullptr) {
-            *readableOut = false;
-        }
-        if (allowUnlock) {
-            qWarning() << "凭据读不出来（在，但解不开）：" << key << parseError.errorString();
-        }
-        return QJsonObject();
-    }
-
-    if (readableOut != nullptr) {
-        *readableOut = true;
-    }
-    SecretRedactor::rememberCredentialFields(document.object());
-    return document.object();
+    bool readable = false;
+    const QJsonObject result = decodeJson(rawValue(key), &readable, allowUnlock);
+    if (!readable && allowUnlock) qWarning() << "凭据读不出来（在，但解不开）：" << key;
+    if (readableOut) *readableOut = readable;
+    return result;
 }
 
 bool TokenStore::hasValue(const QString &key) {

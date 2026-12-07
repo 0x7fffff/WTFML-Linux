@@ -54,6 +54,10 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QScopedValueRollback>
+#ifdef Q_OS_LINUX
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#endif
 
 using namespace MainWindowViewData;
 
@@ -115,6 +119,24 @@ void MainWindow::setupAccountSkinDialog() {
     connect(m_accountSkinDialog, &AccountSkinDialog::hideCapeRequested, this,
             &MainWindow::onCapeHideRequested);
 #ifdef Q_OS_LINUX
+    connect(m_accountSkinDialog, &AccountSkinDialog::keyringUnlockRequested, this, [this] {
+        if (m_authManager->loginInFlight() || m_accountSkinDialog->keyringUnlockPending()) return;
+        m_accountSkinDialog->setKeyringUnlockPending(true);
+        auto *watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
+            QString error = watcher->result();
+            watcher->deleteLater();
+            m_accountSkinDialog->setKeyringUnlockPending(false);
+            if (error.isEmpty()) error = AccountStore::restoreSavedOnlineAccounts();
+            m_authManager->reloadStoredAccount();
+            updateBottomBar();
+            refreshAccountSkin();
+            if (!error.isEmpty()) {
+                InlineMessage::warning(m_ui->overlay(), tr("无法解锁已保存账号"), error);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([] { return AccountStore::unlockSavedOnlineAccounts(); }));
+    });
     connect(m_skinApi, &SkinApi::authenticatedProfileReceived,
             m_skinStore, &PlayerSkinStore::applyAuthenticatedProfile, Qt::UniqueConnection);
 #endif
@@ -181,6 +203,9 @@ void MainWindow::refreshAccountRows() {
         rows.append(row);
     }
     m_accountSkinDialog->setAccounts(rows);
+#ifdef Q_OS_LINUX
+    m_accountSkinDialog->setSavedAccountsLocked(AccountStore::hasAccountsToUnlock());
+#endif
 }
 
 void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
@@ -193,6 +218,9 @@ void MainWindow::refreshAccountSkin(bool forceCapeRefresh) {
     if (m_authManager->loginInFlight()) {
         return;
     }
+#ifdef Q_OS_LINUX
+    if (m_accountSkinDialog->keyringUnlockPending()) return;
+#endif
 
     refreshAccountRows();
     const bool offline = offlineIdentity();
@@ -737,6 +765,7 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
     // 皮肤，是这一屏里最容易看出来"没跟上"的一处。这里走的是和开窗同一条路
     // （先默认外观兜底，再拿缓存，最后后台刷），所以离线勾着时也一样不联网。
     startPlayerSkinLoad();
+#ifndef Q_OS_LINUX
     // 这次登录的凭据要**收进多账号列表**（列表里就多一条，或者更新已有的那一条）：
     // 不收的话，用户切到别的账号之后就再也回不到这一个了 —— 那是这一整块功能最要紧的
     // 一步，而不是可选的记账。
@@ -746,6 +775,7 @@ void MainWindow::onLoginSucceeded(const QString &playerName) {
         // 但要说一声，否则用户下次开那个窗会发现"我刚登录的账号怎么不在列表里"。
         appendLog(tr("保存账号到列表失败：%1").arg(accountError));
     }
+#endif
     if (m_accountSkinDialog != nullptr) {
         m_skinApi->discardCapes(AccountStore::activeUuid());
         m_accountSkinDialog->clearCapes();

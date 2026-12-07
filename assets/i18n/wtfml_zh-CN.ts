@@ -171,6 +171,14 @@
             <source>移除手动设置的皮肤，恢复此账号的默认皮肤。</source>
             <translation type="unfinished"></translation>
         </message>
+        <message>
+            <source>解锁已保存账号</source>
+            <translation>解锁已保存账号</translation>
+        </message>
+        <message>
+            <source>正在等待系统密钥环解锁…</source>
+            <translation>正在等待系统密钥环解锁…</translation>
+        </message>
     </context>
     <context>
         <name>AccountStore</name>
@@ -277,6 +285,22 @@
         <message>
             <source>离线账号名称须为 3 至 16 个字符，只能使用英文字母、数字和下划线。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法保存恢复的账号，原有备份已保留。</source>
+            <translation>无法保存恢复的账号，原有备份已保留。</translation>
+        </message>
+        <message>
+            <source>仍有已保存的微软账号无法解密。请使用保存这些账号时的系统用户和密钥环。</source>
+            <translation>仍有已保存的微软账号无法解密。请使用保存这些账号时的系统用户和密钥环。</translation>
+        </message>
+        <message>
+            <source>无法保护本次微软登录凭据，原有账号已保留。</source>
+            <translation>无法保护本次微软登录凭据，原有账号已保留。</translation>
+        </message>
+        <message>
+            <source>无法写入启动器设置，登录信息未保存。</source>
+            <translation>无法写入启动器设置，登录信息未保存。</translation>
         </message>
     </context>
     <context>
@@ -6990,6 +7014,14 @@ Java 路径、JVM 参数、恢复备份与存档写入始终逐次确认。
         <message>
             <source>Minecraft 游戏档案缺少玩家名称。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>微软登录服务未返回完整的令牌。</source>
+            <translation>微软登录服务未返回完整的令牌。</translation>
+        </message>
+        <message>
+            <source>微软授权已完成，但无法保存本次登录凭据。%1</source>
+            <translation>微软授权已完成，但无法保存本次登录凭据。%1</translation>
         </message>
     </context>
     <context>
@@ -19994,6 +20026,10 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>文件下载失败。</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法解锁已保存账号</source>
+            <translation>无法解锁已保存账号</translation>
         </message>
     </context>
     <context>
@@ -37744,8 +37780,12 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。</source>
-            <translation type="unfinished"></translation>
+            <source>当前密钥环中找不到 WTFML 原有的加密密钥。请使用保存账号时的系统用户和密钥环。</source>
+            <translation>当前密钥环中找不到 WTFML 原有的加密密钥。请使用保存账号时的系统用户和密钥环。</translation>
+        </message>
+        <message>
+            <source>无法解锁或写入系统密钥环。若系统未弹出解锁窗口，请在系统的密码和密钥管理器中解锁密钥环后重试。</source>
+            <translation>无法解锁或写入系统密钥环。若系统未弹出解锁窗口，请在系统的密码和密钥管理器中解锁密钥环后重试。</translation>
         </message>
     </context>
     </TS>

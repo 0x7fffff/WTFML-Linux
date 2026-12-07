@@ -5,6 +5,8 @@
 #include "auth/AuthManager.hpp"
 #include <QProcess>
 
+void runFreshMicrosoftLoginTest();
+
 namespace {
 void runOfflineWithoutKeyring() {
     const QByteArray unreadable = QByteArrayLiteral("WTFML-PROTECTED-1\nWTFML-GCM-1\n") + QByteArray(64, 'x');
@@ -13,6 +15,11 @@ void runOfflineWithoutKeyring() {
     for (const QString &key : protectedKeys) {
         check(TokenStore::writeRaw(key, unreadable), "Seed an unavailable protected account slot");
     }
+
+    check(AccountStore::hasAccountsToUnlock(),
+          "Encrypted Microsoft accounts report that interactive recovery is available");
+    check(AccountStore::unlockSavedOnlineAccounts().contains(QStringLiteral("D-Bus")),
+          "Explicit account recovery reports the missing session bus");
 
     const QString name = QStringLiteral("LocalSteve");
     const QString uuid = AccountStore::offlineUuidFor(name);
@@ -33,16 +40,14 @@ void runOfflineWithoutKeyring() {
     check(AccountStore::activate(uuid) && AccountStore::remove(uuid) &&
               !AccountStore::contains(uuid) && AccountStore::activeUuid().isEmpty(),
           "Removing the selected offline account leaves the launcher signed out");
-    AuthManager::EndpointOverrides endpoints;
-    endpoints.clientId = QStringLiteral("offline-fixture-client");
-    AuthManager::setEndpointOverridesForTest(endpoints);
-    QString loginError;
-    int loginStarted = 0;
-    QObject::connect(&auth, &AuthManager::loginFailed, &auth, [&](const QString &message) { loginError = message; });
-    QObject::connect(&auth, &AuthManager::loginStarted, &auth, [&] { ++loginStarted; });
-    check(!auth.loginMicrosoft() && loginStarted == 0 && loginError.contains(QStringLiteral("D-Bus")),
-          "Microsoft login reports the missing session bus before requesting a device code", loginError);
-    AuthManager::setEndpointOverridesForTest({});
+    const QJsonObject freshMicrosoft{{QStringLiteral("access_token"), QStringLiteral("fixture-ms")},
+                                     {QStringLiteral("refresh_token"), QStringLiteral("fixture-refresh")}};
+    const QJsonObject freshMinecraft{{QStringLiteral("access_token"), QStringLiteral("fixture-mc")},
+                                     {QStringLiteral("uuid"), QStringLiteral("fixture-uuid")},
+                                     {QStringLiteral("name"), QStringLiteral("Fixture")}};
+    check(!AccountStore::saveMicrosoftLogin(freshMicrosoft, freshMinecraft, &error) &&
+              error.contains(QStringLiteral("D-Bus")),
+          "Saving a newly authorized account reports the missing session bus", error);
     for (const QString &key : protectedKeys) {
         check(TokenStore::rawValue(key) == unreadable, "Account actions preserve protected data byte-for-byte");
     }
@@ -76,6 +81,7 @@ int main(int argc, char **argv) {
  const bool completed = offline.waitForFinished(10000);
  check(completed && offline.exitStatus() == QProcess::NormalExit && offline.exitCode() == 0,
        "Linux offline accounts work without a Secret Service", QString::fromUtf8(offline.readAll()));
+ runFreshMicrosoftLoginTest();
 #endif
  const QString metaDir=QStringLiteral(REPO_ROOT_PATH)+"/tests/meta";
     runPlayerSkinTests(sandbox);

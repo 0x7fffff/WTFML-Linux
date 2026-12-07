@@ -171,6 +171,14 @@
             <source>移除手动设置的皮肤，恢复此账号的默认皮肤。</source>
             <translation>Remove the custom skin and restore this account's default skin.</translation>
         </message>
+        <message>
+            <source>解锁已保存账号</source>
+            <translation>Unlock saved accounts</translation>
+        </message>
+        <message>
+            <source>正在等待系统密钥环解锁…</source>
+            <translation>Waiting for the system keyring to unlock…</translation>
+        </message>
     </context>
     <context>
         <name>AccountStore</name>
@@ -289,6 +297,22 @@ Select "Sign out" to try again.</translation>
         <message>
             <source>离线账号名称须为 3 至 16 个字符，只能使用英文字母、数字和下划线。</source>
             <translation>Offline account name must be 3 to 16 characters using only letters (A–Z), digits, or underscores.</translation>
+        </message>
+        <message>
+            <source>无法保存恢复的账号，原有备份已保留。</source>
+            <translation>Could not save the recovered accounts. Their backup was kept.</translation>
+        </message>
+        <message>
+            <source>仍有已保存的微软账号无法解密。请使用保存这些账号时的系统用户和密钥环。</source>
+            <translation>Some saved Microsoft accounts could not be decrypted. Use the system account and keyring that protected these accounts.</translation>
+        </message>
+        <message>
+            <source>无法保护本次微软登录凭据，原有账号已保留。</source>
+            <translation>Could not protect the new Microsoft credentials. Existing accounts were kept.</translation>
+        </message>
+        <message>
+            <source>无法写入启动器设置，登录信息未保存。</source>
+            <translation>Could not write launcher settings. The sign-in was not saved.</translation>
         </message>
     </context>
     <context>
@@ -7033,6 +7057,14 @@ Sign in with an account that owns the game and has a profile.</translation>
         <message>
             <source>Minecraft 游戏档案缺少玩家名称。</source>
             <translation>Minecraft profile is missing a player name.</translation>
+        </message>
+        <message>
+            <source>微软登录服务未返回完整的令牌。</source>
+            <translation>Microsoft sign-in did not return complete tokens.</translation>
+        </message>
+        <message>
+            <source>微软授权已完成，但无法保存本次登录凭据。%1</source>
+            <translation>Microsoft authorization completed. The new credentials could not be saved. %1</translation>
         </message>
     </context>
     <context>
@@ -20459,6 +20491,10 @@ You can undo the last update in "Update center".</translation>
         <message>
             <source>文件下载失败。</source>
             <translation>File download failed.</translation>
+        </message>
+        <message>
+            <source>无法解锁已保存账号</source>
+            <translation>Could not unlock saved accounts</translation>
         </message>
     </context>
     <context>
@@ -38452,8 +38488,12 @@ This world can only be viewed and backed up because its save data couldn't be re
             <translation>The current user session has no available system keyring. Start a Secret Service provider and try again.</translation>
         </message>
         <message>
-            <source>无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。</source>
-            <translation>Could not unlock or write to the system keyring. Unlock the default keyring in your system password and key manager and try signing in to Microsoft again.</translation>
+            <source>当前密钥环中找不到 WTFML 原有的加密密钥。请使用保存账号时的系统用户和密钥环。</source>
+            <translation>The current keyring has no matching WTFML encryption key. Use the system account and keyring that protected these accounts.</translation>
+        </message>
+        <message>
+            <source>无法解锁或写入系统密钥环。若系统未弹出解锁窗口，请在系统的密码和密钥管理器中解锁密钥环后重试。</source>
+            <translation>Could not unlock or write to the system keyring. If no unlock prompt appears, unlock the keyring in your system password and key manager and try again.</translation>
         </message>
     </context>
     </TS>

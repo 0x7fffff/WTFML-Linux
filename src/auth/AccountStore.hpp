@@ -33,6 +33,8 @@
 
 #pragma once
 
+#include <QJsonObject>
+
 #include <QList>
 #include <QString>
 
@@ -176,6 +178,15 @@ public:
     static bool isOffline(const QString &uuid);
 
 #ifdef Q_OS_LINUX
+    /// 账号页被动检测是否有需要打开的旧账号。
+    static bool hasAccountsToUnlock();
+    /// 用户主动恢复时请求系统解锁。后台执行，不改设置。
+    static QString unlockSavedOnlineAccounts();
+    /// 密钥环解锁后合并可恢复的账号，保留其余密文。
+    static QString restoreSavedOnlineAccounts();
+    /// 授权和游戏档案均成功后，一起保存新凭据和原密文备份。
+    static bool saveMicrosoftLogin(const QJsonObject &microsoft, const QJsonObject &minecraft,
+                                   QString *errorOut);
     /// 离线账号选中或退出后，活动槽里的微软凭据保留到下次主动切换。
     static bool onlineSlotSelected();
     static bool selectOnlineSlot(const QString &uuid, QString *errorOut = nullptr);

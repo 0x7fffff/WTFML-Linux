@@ -20,11 +20,14 @@
 #elif defined(Q_OS_LINUX)
 #include <QDir>
 #include <QLockFile>
-#include <QMutex>
 #include <QScopeGuard>
 #include <QStandardPaths>
+#include <chrono>
+#include <condition_variable>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <thread>
 #pragma push_macro("signals")
 #undef signals
 #include <libsecret/secret.h>
@@ -87,60 +90,81 @@ const SecretSchema kSchema{
     0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
 };
 
-QByteArray readUnlockedKey() {
-    GHashTable *attributes = secret_attributes_build(&kSchema, "version", "1", nullptr);
-    GList *items = secret_service_search_sync(nullptr, &kSchema, attributes,
-                                             SECRET_SEARCH_LOAD_SECRETS, nullptr, nullptr);
-    g_hash_table_unref(attributes);
-    QByteArray key;
-    if (items) {
-        if (SecretValue *value = secret_item_get_secret(SECRET_ITEM(items->data))) {
-            gsize size = 0;
-            const char *encoded = secret_value_get(value, &size);
-            if (encoded && size == 44) {
-                key = QByteArray::fromBase64(QByteArray::fromRawData(encoded, qsizetype(size)),
-                                             QByteArray::AbortOnBase64DecodingErrors);
-            }
-            secret_value_unref(value);
-        }
-        g_list_free_full(items, g_object_unref);
-    }
-    if (key.size() != kKeyBytes) {
-        OPENSSL_cleanse(key.data(), size_t(key.size()));
-        return {};
-    }
-    return key;
+// 桌面提示服务可能一直不返回。取消正在等待的 D-Bus 请求，让用户能重试。
+template <typename Action>
+auto withPromptDeadline(Action action) {
+    const std::unique_ptr<GCancellable, decltype(&g_object_unref)> request(g_cancellable_new(), &g_object_unref);
+    std::mutex mutex;
+    std::condition_variable_any wait;
+    const std::jthread deadline([&](std::stop_token stop) {
+        std::unique_lock guard(mutex);
+        wait.wait_for(guard, stop, std::chrono::seconds(60), [] { return false; });
+        if (!stop.stop_requested()) g_cancellable_cancel(request.get());
+    });
+    return action(request.get());
 }
 
-QByteArray loadKey(bool create, bool allowUnlock) {
-    static QMutex mutex;
-    QMutexLocker guard(&mutex);
-    if (!create && !allowUnlock) return readUnlockedKey();
-    QLockFile lock(QDir(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation))
-                       .filePath(QStringLiteral("wtfml-secret-service-key.lock")));
-    // 串行化不同实例首次生成密钥，避免同时创建时覆盖先写入的一份。
-    if (create && (QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation).isEmpty() ||
-                   !lock.tryLock(2000))) return {};
+QByteArray lookupKey(bool allowUnlock, bool &missing) {
+    missing = false;
+    GHashTable *attributes = secret_attributes_build(&kSchema, "version", "1", nullptr);
     GError *error = nullptr;
-    char *saved = secret_password_lookup_sync(&kSchema, nullptr, &error, "version", "1", nullptr);
+    GList *items = secret_service_search_sync(nullptr, &kSchema, attributes, SECRET_SEARCH_LOAD_SECRETS, nullptr, &error);
+    g_hash_table_unref(attributes);
+    const auto freeItems = qScopeGuard([&] { g_list_free_full(items, g_object_unref); });
     if (error) {
         g_error_free(error);
-        if (saved) secret_password_free(saved);
         return {};
     }
-    if (saved) {
-        const auto key = QByteArray::fromBase64(QByteArray(saved), QByteArray::AbortOnBase64DecodingErrors);
-        secret_password_free(saved);
-        return key.size() == kKeyBytes ? key : QByteArray();
+    if (!items) {
+        missing = true;
+        return {};
     }
-    if (!create) return {};
+    auto *item = SECRET_ITEM(items->data);
+    if (allowUnlock && secret_item_get_locked(item)) {
+        const bool unlocked = withPromptDeadline([&](GCancellable *request) {
+            GList *locked = g_list_prepend(nullptr, item);
+            const int count = secret_service_unlock_sync(secret_item_get_service(item), locked,
+                                                         request, nullptr, nullptr);
+            g_list_free(locked);
+            return count > 0 && secret_item_load_secret_sync(item, request, nullptr);
+        });
+        if (!unlocked) return {};
+    }
+    SecretValue *value = secret_item_get_secret(item);
+    if (!value) return {};
+    gsize size = 0;
+    const char *encoded = secret_value_get(value, &size);
+    QByteArray key;
+    if (encoded && size == 44) {
+        key = QByteArray::fromBase64(QByteArray::fromRawData(encoded, qsizetype(size)),
+                                     QByteArray::AbortOnBase64DecodingErrors);
+    }
+    secret_value_unref(value);
+    if (key.size() == kKeyBytes) return key;
+    OPENSSL_cleanse(key.data(), size_t(key.size()));
+    return {};
+}
+
+QByteArray loadKey(bool create, bool allowUnlock, bool &missing) {
+    QByteArray existing = lookupKey(allowUnlock, missing);
+    if (!create || !missing) return existing;
+
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty()) return {};
+    QLockFile lock(QDir(runtime).filePath(QStringLiteral("wtfml-secret-service-key.lock")));
+    // 检查不到密钥才加锁。已有项目仍锁定或本次取消解锁时，禁止重建该项目。
+    if (!lock.tryLock(2000)) return {};
+    existing = lookupKey(allowUnlock, missing);
+    if (!missing) return existing;
+
     QByteArray key(kKeyBytes, Qt::Uninitialized);
     if (RAND_bytes(reinterpret_cast<unsigned char *>(key.data()), kKeyBytes) != 1) return {};
     auto encoded = key.toBase64();
     const auto wipe = qScopeGuard([&] { OPENSSL_cleanse(encoded.data(), size_t(encoded.size())); });
-    const bool stored = secret_password_store_sync(&kSchema, SECRET_COLLECTION_DEFAULT,
-        "WTFML data protection", encoded.constData(), nullptr, &error, "version", "1", nullptr);
-    if (error) g_error_free(error);
+    const bool stored = withPromptDeadline([&](GCancellable *request) {
+        return secret_password_store_sync(&kSchema, SECRET_COLLECTION_DEFAULT,
+            "WTFML data protection", encoded.constData(), request, nullptr, "version", "1", nullptr);
+    });
     if (stored) return key;
     OPENSSL_cleanse(key.data(), size_t(key.size()));
     return {};
@@ -148,7 +172,8 @@ QByteArray loadKey(bool create, bool allowUnlock) {
 
 QByteArray cryptLinux(const QByteArray &payload, const QByteArray &magic, bool encrypt, bool allowUnlock) {
     if (payload.size() > std::numeric_limits<int>::max() - kTagBytes) return {};
-    QByteArray key = loadKey(encrypt, allowUnlock);
+    bool missing = false;
+    QByteArray key = loadKey(encrypt, allowUnlock, missing);
     if (key.size() != kKeyBytes) return {};
     const auto wipeKey = qScopeGuard([&] { OPENSSL_cleanse(key.data(), size_t(key.size())); });
     QByteArray nonce(kNonceBytes, Qt::Uninitialized);
@@ -193,7 +218,7 @@ QByteArray cryptLinux(const QByteArray &payload, const QByteArray &magic, bool e
 #endif
 
 #ifdef Q_OS_LINUX
-QString prepareKeyring() {
+QString prepareKeyring(bool allowCreate) {
     GError *error = nullptr;
     GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
     if (!bus) {
@@ -211,10 +236,15 @@ QString prepareKeyring() {
     }
     g_object_unref(service);
 
-    QByteArray key = loadKey(true, true);
+    bool missing = false;
+    QByteArray key = loadKey(allowCreate, true, missing);
     if (key.isEmpty()) {
+        if (missing && !allowCreate) {
+            return QCoreApplication::translate("SecretProtector",
+                "当前密钥环中找不到 WTFML 原有的加密密钥。请使用保存账号时的系统用户和密钥环。");
+        }
         return QCoreApplication::translate("SecretProtector",
-            "无法解锁或写入系统密钥环。请在系统的密码和密钥管理器中解锁默认密钥环，再重试微软登录。");
+            "无法解锁或写入系统密钥环。若系统未弹出解锁窗口，请在系统的密码和密钥管理器中解锁密钥环后重试。");
     }
     OPENSSL_cleanse(key.data(), size_t(key.size()));
     return {};

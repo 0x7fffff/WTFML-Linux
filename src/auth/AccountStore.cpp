@@ -7,6 +7,8 @@
 #include <QCoreApplication>
 
 #include "TokenStore.hpp"
+#include "util/DirectorySessionLock.hpp"
+#include "util/SecretProtector.hpp"
 #include "util/SettingsSyncRetry.hpp"
 
 #include <QCryptographicHash>
@@ -121,6 +123,7 @@ QJsonArray withAccount(QJsonArray array, const QJsonObject &entry) {
 
 #ifdef Q_OS_LINUX
 constexpr auto kOfflineSettings = "OfflineAccounts";
+constexpr auto kMicrosoftRecovery = "MicrosoftAccountRecovery";
 constexpr auto kOfflineCurrent = "current";
 constexpr auto kLegacyImported = "legacy_imported";
 constexpr auto kLegacyRemoved = "legacy_removed";
@@ -135,6 +138,41 @@ QJsonArray offlineEntries(const QJsonObject &state) {
 
 void setOfflineState(QSettings &settings, const QJsonObject &state) {
     settings.setValue(QLatin1String(kOfflineSettings), QJsonDocument(state).toJson(QJsonDocument::Compact));
+}
+
+void makeOnlineCurrent(QSettings &settings, const QString &uuid) {
+    QJsonObject state = readOfflineState(settings);
+    if (state.contains(QLatin1String(kOfflineCurrent))) {
+        state.remove(QLatin1String(kOfflineCurrent));
+        setOfflineState(settings, state);
+    }
+    settings.setValue(TokenStore::currentUuidKey(), uuid);
+}
+
+QJsonObject onlineRecord(const QJsonObject &microsoft, const QJsonObject &minecraft) {
+    const QString uuid = minecraft.value(QLatin1String(kUuidField)).toString();
+    const QString name = minecraft.value(QLatin1String(kNameField)).toString();
+    if (uuid.isEmpty() || name.isEmpty() ||
+        minecraft.value(QStringLiteral("access_token")).toString().isEmpty() ||
+        microsoft.value(QStringLiteral("refresh_token")).toString().isEmpty()) return {};
+    return {{QLatin1String(kUuidField), uuid}, {QLatin1String(kNameField), name},
+            {QLatin1String(kSavedAtField), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+            {QLatin1String(kMicrosoftField), microsoft}, {QLatin1String(kMinecraftField), minecraft}};
+}
+
+QJsonObject onlineRecord(const QByteArray &microsoft, const QByteArray &minecraft) {
+    return onlineRecord(TokenStore::decodeJson(microsoft, nullptr, false),
+                        TokenStore::decodeJson(minecraft, nullptr, false));
+}
+
+bool currentOnlineStorageReadable() {
+    const QString keys[] = {TokenStore::accountsKey(), TokenStore::microsoftKey(), TokenStore::minecraftKey()};
+    for (const QString &key : keys) {
+        bool readable = false;
+        TokenStore::readJsonChecked(key, &readable, false);
+        if (!readable) return false;
+    }
+    return true;
 }
 
 bool writeOfflineState(const QJsonObject &state, QString *errorOut = nullptr) {
@@ -409,6 +447,125 @@ QString AccountStore::activeUuid() {
 }
 
 #ifdef Q_OS_LINUX
+bool AccountStore::hasAccountsToUnlock() {
+    return !QSettings().value(QLatin1String(kMicrosoftRecovery)).toList().isEmpty() ||
+           !currentOnlineStorageReadable();
+}
+
+QString AccountStore::unlockSavedOnlineAccounts() {
+    if (!hasAccountsToUnlock()) return {};
+    return SecretProtector::prepareKeyring(false);
+}
+
+QString AccountStore::restoreSavedOnlineAccounts() {
+    QSettings settings;
+    const QVariantList recovery = settings.value(QLatin1String(kMicrosoftRecovery)).toList();
+    bool listReadable = false;
+    QJsonArray accounts = readAccounts(&listReadable, false);
+    if (!listReadable) return unreadableListMessage();
+    QVariantList remaining;
+    for (const QVariant &value : recovery) {
+        QVariantMap data = value.toMap();
+        bool readable = false;
+        const QJsonObject recovered = TokenStore::decodeJson(
+            data.value(TokenStore::accountsKey()).toByteArray(), &readable, false);
+        if (readable) {
+            for (const QJsonValue &entry : recovered.value(QLatin1String(kAccountsField)).toArray()) {
+                const auto item = entry.toObject();
+                const QString uuid = item.value(QLatin1String(kUuidField)).toString();
+                if (!uuid.isEmpty() && entryFor(accounts, uuid).isEmpty()) accounts.append(item);
+            }
+            data.remove(TokenStore::accountsKey());
+        }
+        const QJsonObject previous = onlineRecord(data.value(TokenStore::microsoftKey()).toByteArray(),
+                                                  data.value(TokenStore::minecraftKey()).toByteArray());
+        if (!previous.isEmpty()) {
+            const QString uuid = previous.value(QLatin1String(kUuidField)).toString();
+            if (entryFor(accounts, uuid).isEmpty()) accounts.append(previous);
+            data.remove(TokenStore::microsoftKey());
+            data.remove(TokenStore::minecraftKey());
+        }
+        if (!data.isEmpty()) remaining.append(data);
+    }
+    if (remaining != recovery) {
+        QString problem;
+        if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), &problem)) return problem;
+        const auto stored = TokenStore::encodeJson({{QLatin1String(kAccountsField), accounts}});
+        if (stored.isEmpty() || !SettingsSyncRetry::write([&](QSettings &target) {
+                target.setValue(TokenStore::accountsKey(), stored);
+                if (remaining.isEmpty()) target.remove(QLatin1String(kMicrosoftRecovery));
+                else target.setValue(QLatin1String(kMicrosoftRecovery), remaining);
+            })) {
+            return QCoreApplication::translate("AccountStore", "无法保存恢复的账号，原有备份已保留。");
+        }
+    }
+    if (hasAccountsToUnlock()) {
+        return QCoreApplication::translate("AccountStore",
+            "仍有已保存的微软账号无法解密。请使用保存这些账号时的系统用户和密钥环。");
+    }
+    return {};
+}
+
+bool AccountStore::saveMicrosoftLogin(const QJsonObject &microsoft, const QJsonObject &minecraft,
+                                     QString *errorOut) {
+    const QString storageError = SecretProtector::prepareKeyring(true);
+    if (!storageError.isEmpty()) {
+        if (errorOut) *errorOut = storageError;
+        return false;
+    }
+    if (!DirectorySessionLock::acquire(AppPaths::defaultMinecraftDir(), errorOut)) return false;
+
+    QSettings settings;
+    const auto listBytes = settings.value(TokenStore::accountsKey()).toByteArray();
+    const auto microsoftBytes = settings.value(TokenStore::microsoftKey()).toByteArray();
+    const auto minecraftBytes = settings.value(TokenStore::minecraftKey()).toByteArray();
+    bool readable = false;
+    QJsonArray accounts = TokenStore::decodeJson(listBytes, &readable, false)
+                              .value(QLatin1String(kAccountsField)).toArray();
+    QVariantMap preserved;
+    if (!readable) preserved.insert(TokenStore::accountsKey(), listBytes);
+    const QJsonObject previous = onlineRecord(microsoftBytes, minecraftBytes);
+    if (!previous.isEmpty()) {
+        const QString uuid = previous.value(QLatin1String(kUuidField)).toString();
+        const auto existing = entryFor(accounts, uuid);
+        auto updated = previous;
+        if (existing.value(QLatin1String(kNeedsReloginField)).toBool()) {
+            updated.insert(QLatin1String(kNeedsReloginField), true);
+        }
+        accounts = withAccount(accounts, updated);
+    } else {
+        if (!microsoftBytes.isEmpty()) preserved.insert(TokenStore::microsoftKey(), microsoftBytes);
+        if (!minecraftBytes.isEmpty()) preserved.insert(TokenStore::minecraftKey(), minecraftBytes);
+    }
+    const QJsonObject current = onlineRecord(microsoft, minecraft);
+    const auto newList = TokenStore::encodeJson(
+        {{QLatin1String(kAccountsField), withAccount(accounts, current)}});
+    const auto newMicrosoft = TokenStore::encodeJson(microsoft);
+    const auto newMinecraft = TokenStore::encodeJson(minecraft);
+    if (current.isEmpty() || newList.isEmpty() || newMicrosoft.isEmpty() || newMinecraft.isEmpty()) {
+        if (errorOut) *errorOut = QCoreApplication::translate(
+            "AccountStore", "无法保护本次微软登录凭据，原有账号已保留。");
+        return false;
+    }
+
+    // 同一次配置提交安装新凭据并保留旧密文。网络链或用户授权失败时不进入这一步。
+    const QString uuid = current.value(QLatin1String(kUuidField)).toString();
+    if (SettingsSyncRetry::write([&](QSettings &target) {
+            if (!preserved.isEmpty()) {
+                auto recovery = target.value(QLatin1String(kMicrosoftRecovery)).toList();
+                if (!recovery.contains(preserved)) recovery.append(preserved);
+                target.setValue(QLatin1String(kMicrosoftRecovery), recovery);
+            }
+            target.setValue(TokenStore::accountsKey(), newList);
+            target.setValue(TokenStore::microsoftKey(), newMicrosoft);
+            target.setValue(TokenStore::minecraftKey(), newMinecraft);
+            makeOnlineCurrent(target, uuid);
+        })) return true;
+    if (errorOut) *errorOut = QCoreApplication::translate(
+        "AccountStore", "无法写入启动器设置，登录信息未保存。");
+    return false;
+}
+
 bool AccountStore::onlineSlotSelected() {
     return !readOfflineState().contains(QLatin1String(kOfflineCurrent));
 }
@@ -416,12 +573,7 @@ bool AccountStore::onlineSlotSelected() {
 bool AccountStore::selectOnlineSlot(const QString &uuid, QString *errorOut) {
     QString fileName;
     if (SettingsSyncRetry::write([&](QSettings &settings) {
-            QJsonObject state = readOfflineState(settings);
-            if (state.contains(QLatin1String(kOfflineCurrent))) {
-                state.remove(QLatin1String(kOfflineCurrent));
-                setOfflineState(settings, state);
-            }
-            settings.setValue(TokenStore::currentUuidKey(), uuid);
+            makeOnlineCurrent(settings, uuid);
         }, &fileName)) return true;
     if (errorOut) {
         *errorOut = QCoreApplication::translate("AccountStore", "未能保存当前账号设置（%1）。").arg(fileName);
