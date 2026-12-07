@@ -905,23 +905,8 @@ void LaunchController::onStartButtonClicked() {
         m_owner->m_javaSettings->adoptJavaPath(javaSettings.javaPath);
     }
 
-    // 自动档内存要**在这里**再算一次（不是开窗时算的那次）：从打开启动器到点下"启动"
-    // 可能过了很久，中间可能开了浏览器、IDE，可用内存差好几 GB，而 JVM 只认这一刻的机器
-    // 状态。手动档下这一句什么都不动。
-    //
-    // NOTE: 这里**不刷设置页**。把设置页那两个框硬刷成"这次实际
-    // 用的值"就不对了：实例覆盖了 2048 而设置页显示
-    // 2048，用户会以为全局被改了。设置页显示的是**全局那一层**，它只由用户自己
-    // 在设置页的改动（和切到设置页时的那次重算）决定。
+    // 临近启动时读取可用内存，将系统余量和已运行实例的堆增长计入预算。
     const qint64 availableMb = MemoryBudget::availablePhysicalMb();
-    const int packRecommendedMb =
-        m_owner->resolveMemoryForLaunch(versionId, javaSettings, override, availableMb);
-
-    if (shouldStop()) {
-        logCancelledStart();
-        return;
-    }
-
     qint64 remainingGameHeapMb = 0;
     for (const LauncherManager::GameSession &session : m_owner->m_launcherManager->runningGames()) {
         remainingGameHeapMb += MemoryBudget::remainingHeapMb(
@@ -933,14 +918,30 @@ void LaunchController::onStartButtonClicked() {
         std::any_of(versionJvmArgs.cbegin(), versionJvmArgs.cend(), [](const QString &arg) {
             return arg.startsWith(QLatin1String("-Xmx"));
         });
+    const int packRecommendedMb = hasCustomHeap && !javaSettings.autoMemory ? 0
+        : m_owner->resolveMemoryForLaunch(versionId, javaSettings, override, availableMb);
+    if (shouldStop()) {
+        logCancelledStart();
+        return;
+    }
+
     const qint64 packBudgetMb = MemoryBudget::packHeapLimitMb(availableMb, remainingGameHeapMb);
-    const bool needsPackChoice = !hasCustomHeap && packRecommendedMb > 0 && availableMb >= 0 &&
-        packRecommendedMb > qMin<qint64>(javaSettings.xmx, packBudgetMb);
+    const bool needsPackChoice = !hasCustomHeap && packRecommendedMb > 0 &&
+        (packRecommendedMb > javaSettings.xmx ||
+         (javaSettings.autoMemory && availableMb >= 0 && packRecommendedMb > packBudgetMb));
     if (needsPackChoice) {
-        const int lowMb = MemoryBudget::lowPackLaunchMb(javaSettings.xmx, remainingGameHeapMb, availableMb);
+        const bool knownAvailable = availableMb >= 0;
+        const bool configuredHeapFits = !javaSettings.autoMemory &&
+            javaSettings.xmx >= MemoryBudget::minimumPackLaunchMb &&
+            (!knownAvailable || javaSettings.xmx <= packBudgetMb);
+        const int lowMb = configuredHeapFits || !knownAvailable
+            ? qMax(javaSettings.xmx, MemoryBudget::minimumPackLaunchMb)
+            : MemoryBudget::lowPackLaunchMb(javaSettings.xmx, remainingGameHeapMb, availableMb);
         const bool hasLowOption = lowMb < packRecommendedMb;
-        QString details = tr("整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。")
-                              .arg(packRecommendedMb).arg(availableMb);
+        QString details = knownAvailable
+            ? tr("整合包推荐分配 %1 MiB 堆内存，系统当前可用约 %2 MiB。")
+                  .arg(packRecommendedMb).arg(availableMb)
+            : tr("整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。").arg(packRecommendedMb);
         if (remainingGameHeapMb > 0) {
             details += QLatin1Char('\n') +
                 tr("为其他运行中的实例预留了约 %1 MiB 的堆增长空间。").arg(remainingGameHeapMb);
@@ -951,15 +952,16 @@ void LaunchController::onStartButtonClicked() {
             details += QStringLiteral("\n\n") +
                 tr("低内存启动将分配 %1 MiB，整合包可能加载失败或运行不稳定。").arg(lowMb);
         }
-        const bool lowFits = lowMb <= packBudgetMb;
-        if (!lowFits || packRecommendedMb > packBudgetMb) {
+        const bool lowFits = knownAvailable && lowMb <= packBudgetMb;
+        const bool recommendedFits = knownAvailable && packRecommendedMb <= packBudgetMb;
+        if (!recommendedFits) {
             details += QStringLiteral("\n\n") +
                 tr("按推荐值启动可能使系统内存不足。关闭其他程序可以释放内存。");
         }
         buttons.append(tr("推荐内存启动"));
         const int choice = InlineMessage::ask(
             m_owner->m_ui->overlay(), MessageKind::Warning, tr("整合包内存分配偏低"), details,
-            buttons, hasLowOption && lowFits ? 1 : 0);
+            buttons, recommendedFits ? buttons.size() - 1 : (hasLowOption && lowFits ? 1 : 0));
         if (shouldStop()) {
             logCancelledStart();
             return;
@@ -967,8 +969,11 @@ void LaunchController::onStartButtonClicked() {
         if (choice <= 0) {
             return;
         }
-        javaSettings.xmx = hasLowOption && choice == 1 ? lowMb : packRecommendedMb;
-        javaSettings.xms = GlobalJavaSettings::suggestXmsMb(javaSettings.xmx);
+        const int selectedMb = hasLowOption && choice == 1 ? lowMb : packRecommendedMb;
+        if (selectedMb != javaSettings.xmx) {
+            javaSettings.xmx = selectedMb;
+            javaSettings.xms = GlobalJavaSettings::suggestXmsMb(selectedMb);
+        }
     }
 
     const int packMinimumMb = hasCustomHeap || needsPackChoice
@@ -1001,6 +1006,7 @@ void LaunchController::onStartButtonClicked() {
             // 「使用 X MB 启动」是用户对这个实例内存的表态：这次按它启动，也记成实例设置
             // （全局不动），下次不再问同一个问题。弹窗正文里已经明写了这一条。
             javaSettings.xmx = packMinimumMb;
+            javaSettings.xms = GlobalJavaSettings::suggestXmsMb(packMinimumMb);
             m_owner->setInstanceHeapMb(versionId, packMinimumMb);
         } else if (choice != 1) {
             return;
@@ -1028,6 +1034,10 @@ void LaunchController::onStartButtonClicked() {
     // 是**同一个函数**给的（见 launchArguments 的说明）—— 那边还要程序名，程序名在这里
     // 由 LauncherManager 自己从 javaSettings.javaPath 取（取不到退 PATH 上的 java）。
     if (!hasCustomHeap && packRecommendedMb > 0) {
+        qInfo() << "Modpack heap (MiB):" << (javaSettings.autoMemory ? "automatic" : "manual")
+                << "available" << availableMb << "reserved for other games" << remainingGameHeapMb
+                << "budget" << (availableMb >= 0 ? packBudgetMb : -1)
+                << "recommended" << packRecommendedMb << "selected" << javaSettings.xmx;
         m_owner->appendLog(tr("整合包本次分配 %1 MiB 堆内存，推荐 %2 MiB。")
                                .arg(javaSettings.xmx).arg(packRecommendedMb));
     }

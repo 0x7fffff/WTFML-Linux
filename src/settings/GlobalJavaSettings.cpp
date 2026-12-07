@@ -1254,6 +1254,12 @@ void GlobalJavaSettings::setWarnVersionMismatch(bool warn) {
     save();
 }
 
+bool GlobalJavaSettings::usesDefaultMemory() const {
+    if (m_memoryAuto || m_xmx != kBuiltinXmxMb || m_xms != kBuiltinXmsMb) return false;
+    const QSettings settings;
+    return !settings.contains(kMemoryAuto) && !settings.contains(kXmx) && !settings.contains(kXms);
+}
+
 void GlobalJavaSettings::setAutoMemory(bool autoMemory) {
     // 只有"手动 → 自动"这一下要记现场。已经在自动档上再调一次 true 不能把现场覆盖成
     // 自动算出来的那个数 —— 用户切回手动时想拿回的是**开自动之前**的值。
@@ -1280,10 +1286,9 @@ void GlobalJavaSettings::restoreManualMemory() {
 int GlobalJavaSettings::recommendedPackXmxMb(qint64 totalMb, int modCount,
                                              int packRecommendedMb, int packMinimumMb) {
     const bool largePack = modCount >= kLargePackModCount;
-    if (totalMb <= 0 || (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0)) {
-        return 0;
-    }
-    qint64 budget = totalMb / 4 + (modCount >= 64 ? 512 : 0);
+    if (!largePack && packRecommendedMb <= 0 && packMinimumMb <= 0) return 0;
+
+    qint64 budget = qMax<qint64>(0, totalMb) / 4 + (modCount >= 64 ? 512 : 0);
     if (packRecommendedMb > 0) {
         budget = packRecommendedMb;
     } else if (largePack) {
@@ -1297,13 +1302,10 @@ int GlobalJavaSettings::recommendedPackXmxMb(qint64 totalMb, int modCount,
 
 int GlobalJavaSettings::suggestXmxMb(qint64 totalMb, qint64 availableMb, int modCount,
                                       int packRecommendedMb, int packMinimumMb) {
-    if (totalMb <= 0) {
-        // 系统内存无法读取时使用内置默认值。
-        return kBuiltinXmxMb;
-    }
-
     const int packTarget = recommendedPackXmxMb(totalMb, modCount, packRecommendedMb, packMinimumMb);
-    const qint64 measuredAvailable = qMin(totalMb, availableMb);
+    if (totalMb <= 0 && (availableMb <= 0 || packTarget <= 0)) return kBuiltinXmxMb;
+
+    const qint64 measuredAvailable = totalMb > 0 ? qMin(totalMb, availableMb) : availableMb;
     qint64 budget = packTarget;
     if (packTarget > 0) {
         const qint64 cap = measuredAvailable >= 0 ? MemoryBudget::packHeapLimitMb(measuredAvailable)

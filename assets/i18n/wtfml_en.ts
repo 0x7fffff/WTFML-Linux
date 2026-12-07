@@ -16843,6 +16843,10 @@ Set the path manually in Instance settings before launching.</translation>
             <translation>The modpack recommends a heap of %1 MiB. About %2 MiB of system memory is currently available.</translation>
         </message>
         <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</source>
+            <translation>The modpack recommends a heap of %1 MiB. Available system memory is unknown.</translation>
+        </message>
+        <message>
             <source>低内存启动</source>
             <translation>Launch with Less Memory</translation>
         </message>

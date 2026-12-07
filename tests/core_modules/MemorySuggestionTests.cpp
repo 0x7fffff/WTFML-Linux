@@ -131,6 +131,10 @@ int runMemorySuggestionTests(const QString &sandbox) {
               GlobalJavaSettings::suggestXmxMb(16384, 0, 352, 8932, 3000) == 256 &&
               GlobalJavaSettings::suggestXmxMb(16384, -1, 352, 8932, 3000) == 8192,
           "L1b 内存紧张时保留系统余量，区分可用量归零与无法读取");
+    check(GlobalJavaSettings::recommendedPackXmxMb(0, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, 13056, 352, 8932, 3000) == 8960 &&
+              GlobalJavaSettings::suggestXmxMb(0, -1, 352, 8932, 3000) == 4096,
+          "L1b 无总量读数仍保留整合包推荐，已知可用量时按实际预算分配");
     check(GlobalJavaSettings::suggestXmxMb(65536, 49152, 600, 16384, 8192) == 16384 &&
               GlobalJavaSettings::recommendedPackXmxMb(65536, 1000) == 12288,
           "L1b 12 GiB 上限用于估算，作者建议可更高");

@@ -16517,6 +16517,10 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</source>
+            <translation>整合包推荐分配 %1 MiB 堆内存，当前可用内存未知。</translation>
+        </message>
+        <message>
             <source>低内存启动</source>
             <translation type="unfinished"></translation>
         </message>

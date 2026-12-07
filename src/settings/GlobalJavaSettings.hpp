@@ -367,6 +367,9 @@ public:
     /// 老配置没有这个键时默认手动。
     bool autoMemory() const { return m_memoryAuto; }
 
+    /// 从未保存内存配置且仍使用出厂值。用于整合包的默认启动分配。
+    bool usesDefaultMemory() const;
+
     /// 设置自动档并立刻落盘。**不动** m_xmx/m_xms —— 值由 refreshSuggestedMemory() 管。
     ///
     /// 从手动切到自动的那一下会把当时的 Xmx/Xms 记成「上次手动档的现场」，
