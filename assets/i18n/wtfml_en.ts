@@ -29,11 +29,11 @@
         </message>
         <message>
             <source>第三方认证</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party auth</translation>
         </message>
         <message>
             <source>第三方认证（authlib-injector）</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party auth (authlib-injector)</translation>
         </message>
         <message>
             <source>本地皮肤仅在启动器内显示，游戏内按名称分配默认皮肤。</source>
@@ -45,7 +45,7 @@
         </message>
         <message>
             <source>第三方认证账号的皮肤由认证服务器管理，此处显示默认外观。</source>
-            <translation type="unfinished"></translation>
+            <translation>Skins for third-party accounts are managed by the auth server; the default skin is shown here.</translation>
         </message>
         <message>
             <source>切换到所选</source>
@@ -77,7 +77,7 @@
         </message>
         <message>
             <source>已登录为「%1」（第三方认证：%2）</source>
-            <translation type="unfinished"></translation>
+            <translation>Signed in as "%1" (Third-party auth: %2)</translation>
         </message>
         <message>
             <source>已登录为「%1」（微软登录）</source>
@@ -137,7 +137,7 @@
         </message>
         <message>
             <source>用一台第三方认证服务器（Yggdrasil / authlib-injector）上的账号登录。</source>
-            <translation type="unfinished"></translation>
+            <translation>Sign in with an account on a third-party auth server (Yggdrasil / authlib-injector).</translation>
         </message>
         <message>
             <source>皮肤</source>
@@ -260,7 +260,7 @@ Select the account again. If it still fails, check write permissions for launche
         </message>
         <message>
             <source>无法清除上一个账号的登录信息（%1），已取消切换。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't clear the previous account's sign-in info (%1); switch canceled.</translation>
         </message>
         <message>
             <source>切换账号时无法保存新凭据，也未能恢复原账号的凭据（%1）。
@@ -312,21 +312,23 @@ Select "Sign out" to try again.</translation>
         </message>
         <message>
             <source>这不是一份第三方认证凭据。</source>
-            <translation type="unfinished"></translation>
+            <translation>These aren't third-party auth credentials.</translation>
         </message>
         <message>
             <source>第三方认证凭据缺少角色 UUID。</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party auth credentials are missing a profile UUID.</translation>
         </message>
         <message>
             <source>无法保存当前账号（%1），已取消添加。
 
 当前账号的登录凭据已保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't save the current account (%1); canceled adding the account.
+
+The current account's sign-in credentials were kept.</translation>
         </message>
         <message>
             <source>无法清除上一个账号的登录信息（%1），已取消添加。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't clear the previous account's sign-in info (%1); canceled adding the account.</translation>
         </message>
     </context>
     <context>
@@ -566,19 +568,19 @@ Select "Sign out" to try again.</translation>
         </message>
         <message>
             <source>此操作属于安全底线，完全访问档仍需逐次确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>This is a safety-critical action and still requires confirmation every time, even under Full access.</translation>
         </message>
         <message>
             <source>此操作不在自动审批覆盖范围内，每次都需确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>This action isn't covered by Auto-approve and requires confirmation every time.</translation>
         </message>
         <message>
             <source>此操作不在计划批准覆盖范围内，每次都需确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>This action isn't covered by plan approval and requires confirmation every time.</translation>
         </message>
         <message>
             <source>严格外发模式已开启，此操作需逐次确认；可在智能体设置中关闭严格模式。</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict egress mode is on, so this action requires confirmation every time. You can turn off Strict mode in Agent settings.</translation>
         </message>
         <message>
             <source>路径超出允许范围。</source>
@@ -794,7 +796,7 @@ Select "Sign out" to try again.</translation>
         </message>
         <message>
             <source>诊断命令未开启：需在智能体设置中打开「允许诊断命令」。</source>
-            <translation>Diagnostic commands are off: turn on Allow diagnostic commands in the assistant settings.</translation>
+            <translation>Diagnostic commands are off: turn on "Allow diagnostic commands" in Agent settings.</translation>
         </message>
         <message>
             <source>未配置联网搜索端点（SearXNG），联网工具不可用。</source>
@@ -1290,7 +1292,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>严格模式：配置文件、文件名清单等读取同样需逐次确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict mode: reading config files, filename lists, and similar items also requires per-step confirmation.</translation>
         </message>
         <message>
             <source>需逐次确认；确认后仅发送脱敏片段。</source>
@@ -1337,7 +1339,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>这个会话没有这个工具，已跳过。</source>
-            <translation type="unfinished"></translation>
+            <translation>This tool isn't available in this chat; skipped.</translation>
         </message>
         <message>
             <source>计划已连续 %1 次未通过本地校验，不再接受重新提交。请先用只读工具补齐信息；无法继续时，调用 workflow.reportBlocked 说明缺少什么。</source>
@@ -1357,15 +1359,15 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>第 %1 步引用的 %2 属于已经结束的事务（当前活动事务是 %3），这一步未执行。</source>
-            <translation type="unfinished"></translation>
+            <translation>Step %1 references %2, which belongs to a finished transaction (the active transaction is %3); this step wasn't executed.</translation>
         </message>
         <message>
             <source>重新提交计划，让引用指向本次事务里那一步的结果。</source>
-            <translation type="unfinished"></translation>
+            <translation>Resubmit the plan so the reference points to that step's result in the current transaction.</translation>
         </message>
         <message>
             <source>这一发上次已经失败且不可重试；它的参数被计划第 %1 步改写过，请按那一步的参数重发，不要换别的文件。</source>
-            <translation type="unfinished"></translation>
+            <translation>This call failed last time and can't be retried; its arguments were rewritten by plan step %1, so resend with that step's arguments instead of switching to another file.</translation>
         </message>
         <message>
             <source>这次调用上次已经失败且不可重试，不再执行。请换参数或换一条路。</source>
@@ -1373,7 +1375,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>本轮同参数的调用已经跑过，已直接复用那一条结果（没有重新执行）。</source>
-            <translation type="unfinished"></translation>
+            <translation>A call with the same arguments already ran in this round; reused that result directly (not executed again).</translation>
         </message>
         <message>
             <source>与上次调用完全相同且状态未变，已直接复用上次结果（没有重新执行）。</source>
@@ -1492,11 +1494,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>fs.* 的根目录就是当前锁定实例目录（versions/&lt;实例名&gt;/），不需要也不能再从 versions/ 往上访问。</source>
-            <translation type="unfinished"></translation>
+            <translation> The root of fs.* is the currently locked instance folder (versions/&lt;instance&gt;/); you don't need to and can't traverse above versions/.</translation>
         </message>
         <message>
             <source>fs.* 的根目录就是当前锁定实例目录（versions/%1/），不需要也不能再从 versions/ 往上访问；要读别的实例，先在智能体页顶部的「实例」处换一个锁定实例。</source>
-            <translation type="unfinished"></translation>
+            <translation> The root of fs.* is the currently locked instance folder (versions/%1/); you don't need to and can't traverse above versions/. To read another instance, first switch the locked instance from "Instance" at the top of the Agent page.</translation>
         </message>
         <message>
             <source>找不到这个工作区。</source>
@@ -2009,7 +2011,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>删除模组文件</source>
-            <translation type="unfinished"></translation>
+            <translation>Delete mod file</translation>
         </message>
         <message>
             <source>读启动器设置</source>
@@ -2281,23 +2283,23 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>读不了 %1：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't read %1: %2</translation>
         </message>
         <message>
             <source>写不了 %1：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't write %1: %2</translation>
         </message>
         <message>
             <source>读 %1 失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't read %1.</translation>
         </message>
         <message>
             <source>写 %1 失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't write %1.</translation>
         </message>
         <message>
             <source>写 %1 失败：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't write %1: %2</translation>
         </message>
         <message>
             <source>实例不存在，或无法读取其版本信息。</source>
@@ -2345,7 +2347,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>实例已经是 %1 %2，无需切换。</source>
-            <translation type="unfinished"></translation>
+            <translation>The instance is already using %1 %2; nothing to switch.</translation>
         </message>
         <message>
             <source>把实例切到加载器 %1（现在挂在 %2 上）</source>
@@ -2353,35 +2355,35 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>只恢复记录里那几份文件（版本 json、wtfml.meta、客户端 jar）；新装的加载器目录、libraries、存档与模组都不动。</source>
-            <translation type="unfinished"></translation>
+            <translation>Only restores the files recorded in the snapshot (version JSON, wtfml.meta, client JAR); newly installed loader folders, libraries, worlds, and mods stay untouched.</translation>
         </message>
         <message>
             <source>读不了加载器目录 %1 的版本 json。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't read the version JSON in loader folder %1.</translation>
         </message>
         <message>
             <source>加载器目录 %1 的版本 json 解析失败。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't parse the version JSON in loader folder %1.</translation>
         </message>
         <message>
             <source>加载器目录 %1 是给 Minecraft %2 装的，实例现在是 %3；loader.attach 只切加载器，不换游戏版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>Loader folder %1 is for Minecraft %2, but the instance is on %3; loader.attach only switches the loader, not the game version.</translation>
         </message>
         <message>
             <source>读不了原客户端 jar：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't read the original client JAR: %1</translation>
         </message>
         <message>
             <source>写实例 wtfml.meta 失败：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't write instance wtfml.meta: %1</translation>
         </message>
         <message>
             <source>写入后回读不一致（id=%1，认出的加载器=%2 %3），已还原；记录 %4</source>
-            <translation type="unfinished"></translation>
+            <translation>Read-back mismatch after write (id=%1, detected loader=%2 %3); reverted (record %4).</translation>
         </message>
         <message>
             <source>写入后回读不一致（%1），已还原；记录 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>Read-back mismatch after write (%1); reverted (record %2).</translation>
         </message>
         <message>
             <source>快照存好并校验通过之后才会动文件。</source>
@@ -2397,19 +2399,19 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>%1 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>%1 %2</translation>
         </message>
         <message>
             <source>扁平实例会原子替换整份版本 json（libraries / mainClass / 参数）并同步 wtfml.meta，继承型实例只改 inheritsFrom；改之前先存可校验快照，旧加载器目录与 libraries 都保留。</source>
-            <translation type="unfinished"></translation>
+            <translation>For flat instances, atomically replaces the full version JSON (libraries, mainClass, arguments) and syncs wtfml.meta; for inherited instances, updates only inheritsFrom. Saves a verifiable snapshot before editing and keeps the old loader folder and libraries.</translation>
         </message>
         <message>
             <source>读不到加载器版本（版本 json 的 libraries 里没有可认的加载器坐标），只能按目录名核对。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't read the loader version (no recognizable loader coordinates in the version JSON libraries); can only verify by folder name.</translation>
         </message>
         <message>
             <source>实例自带加载器（扁平目录）：%1 %2</source>
-            <translation type="unfinished"></translation>
+            <translation>Instance has a built-in loader (flat folder): %1 %2</translation>
         </message>
         <message>
             <source>实例没有可用的加载器目录（原版或目录丢失）</source>
@@ -2465,7 +2467,7 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>删除只作用于事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
-            <translation type="unfinished"></translation>
+            <translation>Deletion applies only to a transaction workspace: call repair.begin first, then pass workspaceId.</translation>
         </message>
         <message>
             <source>修复事务进行中，不能直接修改启动器设置。请带 workspaceId 调用。</source>
@@ -2501,15 +2503,15 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>这个工作区不属于活动事务（事务 %1，状态 %2），不能再改。先 repair.begin，再带新的 workspaceId 调用。</source>
-            <translation type="unfinished"></translation>
+            <translation>This workspace doesn't belong to an active transaction (transaction %1, state %2) and can't be modified. Call repair.begin first, then pass the new workspaceId.</translation>
         </message>
         <message>
             <source>未登记</source>
-            <translation type="unfinished"></translation>
+            <translation>unregistered</translation>
         </message>
         <message>
             <source>未知</source>
-            <translation type="unfinished">Unknown</translation>
+            <translation>unknown</translation>
         </message>
         <message>
             <source>工作区的 mods 目录中没有该文件。</source>
@@ -2537,11 +2539,11 @@ This server runs with your Windows user privileges and can access local files an
         </message>
         <message>
             <source>从工作区删除模组：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Delete mod from workspace: %1</translation>
         </message>
         <message>
             <source>只删事务工作区里的副本；原实例在 repair.finish commit 之前不动，回滚即丢弃工作区。</source>
-            <translation type="unfinished"></translation>
+            <translation>Only deletes the copy in the transaction workspace; the original instance stays untouched until repair.finish commit, and rolling back discards the workspace.</translation>
         </message>
         <message>
             <source>所选范围内没有可备份的文件。</source>
@@ -2631,11 +2633,11 @@ Location: %4
         </message>
         <message>
             <source>工作区中的模组删除失败（文件被占用）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't delete the mod in the workspace (file is in use).</translation>
         </message>
         <message>
             <source>已从工作区删除：%1（提交前原实例不动）</source>
-            <translation type="unfinished"></translation>
+            <translation>Deleted from workspace: %1 (original instance untouched until committed)</translation>
         </message>
         <message>
             <source>备份完成：%1（%2 个文件）</source>
@@ -2870,31 +2872,31 @@ Location: %4
         </message>
         <message>
             <source>扁平版本目录 %1 的 json 没有 mainClass：装出来的不是能启动的完整版本。</source>
-            <translation type="unfinished"></translation>
+            <translation>Version JSON in flat version folder %1 has no mainClass; the installed version isn't complete enough to launch.</translation>
         </message>
         <message>
             <source>扁平版本目录 %1 的 json 没有 libraries。</source>
-            <translation type="unfinished"></translation>
+            <translation>Version JSON in flat version folder %1 has no libraries.</translation>
         </message>
         <message>
             <source>扁平版本目录 %1 的 json 没有 clientVersion。</source>
-            <translation type="unfinished"></translation>
+            <translation>Version JSON in flat version folder %1 has no clientVersion.</translation>
         </message>
         <message>
             <source>扁平版本目录 %1 的 clientVersion 是 %2，与要装的 Minecraft %3 不一致。</source>
-            <translation type="unfinished"></translation>
+            <translation>clientVersion in flat version folder %1 is %2, which doesn't match target Minecraft %3.</translation>
         </message>
         <message>
             <source>扁平版本目录 %1 里没有客户端 JAR（%2）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Flat version folder %1 is missing the client JAR (%2).</translation>
         </message>
         <message>
             <source>加载器</source>
-            <translation type="unfinished">Loader</translation>
+            <translation>loader</translation>
         </message>
         <message>
             <source>扁平版本目录 %1 的 libraries 里找不到 %2 %3 的坐标。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't find coordinates for %2 %3 in libraries of flat version folder %1.</translation>
         </message>
         <message>
             <source>缺少 %1 个库文件：%2</source>
@@ -2921,7 +2923,7 @@ Location: %4
         </message>
         <message>
             <source>附加文件快照回读校验不一致（%1），已中止（未改动任何文件）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Extra file snapshot read-back didn't verify (%1); aborted (nothing was modified).</translation>
         </message>
         <message>
             <source>找不到这条加载器记录。</source>
@@ -3562,7 +3564,7 @@ Location: %4
         </message>
         <message>
             <source>mods/ 里只有已禁用的 %1；禁用文件不参与哈希认领，先启用或按文件名解析。</source>
-            <translation type="unfinished"></translation>
+            <translation>mods/ only contains disabled %1; disabled files aren't looked up by hash. Enable it first or resolve by file name.</translation>
         </message>
         <message>
             <source>算不出这个文件的 SHA-1，无法按哈希认领项目号。</source>
@@ -3646,7 +3648,7 @@ Location: %4
         </message>
         <message>
             <source>模组修复、二分与删除只写事务工作区：先 repair.begin，再带 workspaceId 调用。</source>
-            <translation type="unfinished"></translation>
+            <translation>Mod repair, bisect, and removal write only to a transaction workspace: call repair.begin first, then pass workspaceId.</translation>
         </message>
         <message>
             <source>修复模组：%1%2 → 事务工作区 %3</source>
@@ -3658,19 +3660,19 @@ Location: %4
         </message>
         <message>
             <source>这个工作区不属于活动事务（事务 %1，状态 %2），不能再改。先 repair.begin，再带新的 workspaceId 调用。</source>
-            <translation type="unfinished"></translation>
+            <translation>This workspace doesn't belong to an active transaction (transaction %1, state %2) and can't be modified. Call repair.begin first, then pass the new workspaceId.</translation>
         </message>
         <message>
             <source>未登记</source>
-            <translation type="unfinished"></translation>
+            <translation>unregistered</translation>
         </message>
         <message>
             <source>未知</source>
-            <translation type="unfinished">Unknown</translation>
+            <translation>unknown</translation>
         </message>
         <message>
             <source>replace 只能列 mods/ 下的 .jar / .jar.disabled 文件名（%1）。</source>
-            <translation type="unfinished"></translation>
+            <translation>replace can only list .jar or .jar.disabled filenames in mods/ (%1).</translation>
         </message>
         <message>
             <source>先把文件下载到暂存目录并校验大小与 SHA-1，全部通过后才复制进工作区 mods/。会补齐版本声明的必需前置，任何一步失败都不改工作区，也不碰原实例。</source>
@@ -3878,7 +3880,7 @@ Location: %4
         </message>
         <message>
             <source>模组修复：%1 个文件已写进工作区，删掉 %2 个旧文件（事务 %3）</source>
-            <translation type="unfinished"></translation>
+            <translation>Mod repair: %1 files written to workspace, %2 old files removed (transaction %3)</translation>
         </message>
         <message>
             <source>核心文件修复失败。</source>
@@ -3990,7 +3992,7 @@ Location: %4
         </message>
         <message>
             <source>（另有 %1 份同 id 的启用文件）</source>
-            <translation type="unfinished"></translation>
+            <translation> (%1 more enabled with the same id)</translation>
         </message>
         <message>
             <source>无法开始平台查询。</source>
@@ -4022,11 +4024,11 @@ Location: %4
         </message>
         <message>
             <source>无法替换旧模组 %1，已撤销本次安装。</source>
-            <translation>Could not replace mod %1. The installation was reverted.</translation>
+            <translation>Couldn't replace mod %1. The installation was reverted.</translation>
         </message>
         <message>
             <source>无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。</source>
-            <translation>Could not replace mod %1 or fully restore the workspace. Roll back the repair transaction.</translation>
+            <translation>Couldn't replace mod %1 or fully restore the workspace. Roll back the repair transaction.</translation>
         </message>
     </context>
     <context>
@@ -4065,7 +4067,7 @@ Location: %4
         </message>
         <message>
             <source>对话已较长，可能影响模型的判断。建议新建会话；不同的问题请分别新建会话。</source>
-            <translation>This chat is getting long and may affect the model’s judgement. Starting a new chat is recommended; start a separate chat for each separate question.</translation>
+            <translation>This chat is getting long, which may affect the model's judgment. Start a new chat, and use a separate chat for each question.</translation>
         </message>
         <message>
             <source>显示更早的 %1 条消息</source>
@@ -4145,15 +4147,15 @@ Location: %4
         </message>
         <message>
             <source>严格外发已开</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict egress on</translation>
         </message>
         <message>
             <source>严格外发模式已开启，点此关闭</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict egress mode is on; click to turn off</translation>
         </message>
         <message>
             <source>严格外发模式开着：读取与平台查询仍逐次确认。点此关闭。</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict egress mode is on: reads and platform queries still require confirmation every time. Click to turn off.</translation>
         </message>
         <message>
             <source>配置 API</source>
@@ -4229,7 +4231,7 @@ Location: %4
         </message>
         <message>
             <source>严格外发模式开着：读取与平台查询仍逐次确认。</source>
-            <translation type="unfinished"></translation>
+            <translation>Strict egress mode is on: reads and platform queries still require confirmation every time.</translation>
         </message>
         <message>
             <source>开始对话</source>
@@ -4575,19 +4577,19 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>向平台搜索整合包：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Search platform for modpacks: %1</translation>
         </message>
         <message>
             <source>向平台查询整合包版本：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Query platform for modpack versions: %1</translation>
         </message>
         <message>
             <source>只做平台只读查询，不修改本地文件。</source>
-            <translation type="unfinished"></translation>
+            <translation>Read-only platform query; local files aren't modified.</translation>
         </message>
         <message>
             <source>向整合包平台发起查询</source>
-            <translation type="unfinished"></translation>
+            <translation>Queries modpack platform</translation>
         </message>
         <message>
             <source>安装「%1」并启动。</source>
@@ -4615,7 +4617,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>用户拒绝了本次查询。</source>
-            <translation type="unfinished"></translation>
+            <translation>The user denied this query.</translation>
         </message>
         <message>
             <source>安装没有排队。</source>
@@ -4788,7 +4790,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>事务验证没有达到目标：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Transaction verification didn't meet the goal: %1</translation>
         </message>
         <message>
             <source>自动回滚没有开始：%1</source>
@@ -5461,46 +5463,46 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>主入口：全部内置工具，写操作按权限档审批，多步修复可先提交计划一次批准。</source>
-            <translation type="unfinished"></translation>
+            <translation>Main entry: all built-in tools; writes follow your permission tier, and multi-step repairs can use a plan for one-time approval.</translation>
         </message>
     </context>
     <context>
         <name>AgentSkillToolEngine</name>
         <message>
             <source>加载 skill 手册</source>
-            <translation type="unfinished"></translation>
+            <translation>Load skill playbook</translation>
         </message>
         <message>
             <source>未知工具。</source>
-            <translation type="unfinished">Unknown tool.</translation>
+            <translation>Unknown tool.</translation>
         </message>
         <message>
             <source>缺少 skill id。</source>
-            <translation type="unfinished"></translation>
+            <translation>Missing skill id.</translation>
         </message>
         <message>
             <source>没有这个 skill：%1。可用的：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>No such skill: %1. Available: %2</translation>
         </message>
         <message>
             <source>（没有注册任何 skill）</source>
-            <translation type="unfinished"></translation>
+            <translation>(no skills registered)</translation>
         </message>
         <message>
             <source>skill 不可用：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Skill unavailable: %1</translation>
         </message>
         <message>
             <source>skill %1（v%2）在本对话前面已经附上或加载过，见上文，不再重复正文。</source>
-            <translation type="unfinished"></translation>
+            <translation>Skill %1 (v%2) was already attached or loaded earlier in this chat; see above (body omitted).</translation>
         </message>
         <message>
             <source>已加载 skill：%1（v%2）</source>
-            <translation type="unfinished"></translation>
+            <translation>Loaded skill: %1 (v%2)</translation>
         </message>
         <message>
             <source>审批请求已失效。</source>
-            <translation type="unfinished">Approval request expired.</translation>
+            <translation>Approval request expired.</translation>
         </message>
     </context>
     <context>
@@ -5550,7 +5552,7 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>智能体：从工作区删除模组 %1</source>
-            <translation type="unfinished"></translation>
+            <translation>Agent: Delete mod %1 from workspace</translation>
         </message>
         <message>
             <source>智能体：修改启动器设置</source>
@@ -6049,23 +6051,23 @@ Start a new chat for each separate problem.</translation>
         </message>
         <message>
             <source>%1 的参数无效：%2。transactionId 与 workspaceId 由第 %3 步 %4 执行后才产生，提交计划时写成 {"$from":"step:%5.result.data.transactionId"}（workspaceId 同理）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Invalid arguments for %1: %2. transactionId and workspaceId are produced only after step %3 (%4) runs; in the plan, write {"$from":"step:%5.result.data.transactionId"} (and similarly for workspaceId).</translation>
         </message>
         <message>
             <source>%1 的说明过长（上限 %2 字）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Reason for %1 is too long (max %2 characters).</translation>
         </message>
         <message>
             <source>计划缺少目标：顶层 `goal`（≤ %1 字）没有写。整个参数是 {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}；`goal` 与 `steps` 平级。</source>
-            <translation type="unfinished"></translation>
+            <translation>Plan is missing a goal: top-level `goal` (≤ %1 characters) wasn't provided. The full argument shape is {"goal":"…","steps":[{"tool":"…","arguments":{},"reason":"…"}]}; `goal` is at the same level as `steps`.</translation>
         </message>
         <message>
             <source>计划目标过长（上限 %1 字）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Plan goal is too long (max %1 characters).</translation>
         </message>
         <message>
             <source>本次处置从崩溃开始：收尾前先调用 diagnostics.crash 或 diagnostics.crashSnapshot 拿到现场。</source>
-            <translation type="unfinished"></translation>
+            <translation>This incident started from a crash: call diagnostics.crash or diagnostics.crashSnapshot to gather crash evidence before finishing.</translation>
         </message>
         <message>
             <source>%1 被标记为验证步，但其为写操作。</source>
@@ -7364,142 +7366,142 @@ Sign in with an account that owns the game and has a profile.</translation>
         </message>
         <message>
             <source>认证服务器在确认之后又跳到了别的地址（%1），已停止登录。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server redirected to a different address (%1) after confirmation; sign-in stopped.</translation>
         </message>
         <message>
             <source>第三方账号的登录信息不完整，请重新登录。</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party account sign-in info is incomplete. Sign in again.</translation>
         </message>
         <message>
             <source>新令牌没能写入本地（%1）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't save the new token locally (%1).</translation>
         </message>
     </context>
     <context>
         <name>AuthlibClient</name>
         <message>
             <source>请填写认证服务器地址。</source>
-            <translation type="unfinished"></translation>
+            <translation>Enter an auth server URL.</translation>
         </message>
         <message>
             <source>认证服务器地址不是合法的网址。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL isn't a valid web address.</translation>
         </message>
         <message>
             <source>认证服务器地址必须以 https:// 开头。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL must start with https://.</translation>
         </message>
         <message>
             <source>认证服务器地址缺少主机名。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL is missing a hostname.</translation>
         </message>
         <message>
             <source>认证服务器地址里不能带用户名或密码。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL can't contain a username or password.</translation>
         </message>
         <message>
             <source>认证服务器地址不能带 ? 或 # 后面的内容。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL can't include a ? query or # fragment.</translation>
         </message>
         <message>
             <source>认证服务器没有返回内容。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server returned an empty response.</translation>
         </message>
         <message>
             <source>认证服务器返回的内容过大，已停止读取。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server response is too large; stopped reading.</translation>
         </message>
         <message>
             <source>认证服务器返回的不是可识别的 JSON。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server didn't return valid JSON.</translation>
         </message>
         <message>
             <source>认证服务器没有提供签名公钥，无法使用。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server didn't provide a signing public key and can't be used.</translation>
         </message>
         <message>
             <source>该认证服务器未声明 %1，本启动器暂不支持。</source>
-            <translation type="unfinished"></translation>
+            <translation>This auth server doesn't declare %1 and isn't supported.</translation>
         </message>
         <message>
             <source>连不上认证服务器：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't connect to the auth server: %1</translation>
         </message>
         <message>
             <source>认证服务器地址跳转次数过多，已停止。</source>
-            <translation type="unfinished"></translation>
+            <translation>Too many redirects from the auth server; stopped.</translation>
         </message>
         <message>
             <source>认证服务器信息不完整。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server info is incomplete.</translation>
         </message>
         <message>
             <source>该账号在这个认证服务器上还没有角色，请先到服务器网页创建角色。</source>
-            <translation type="unfinished"></translation>
+            <translation>This account doesn't have a profile on this auth server. Create one on the server's website first.</translation>
         </message>
         <message>
             <source>认证服务器返回的登录信息不完整。</source>
-            <translation type="unfinished"></translation>
+            <translation>Sign-in info returned by the auth server is incomplete.</translation>
         </message>
         <message>
             <source>认证服务器返回的新令牌不完整。</source>
-            <translation type="unfinished"></translation>
+            <translation>New token returned by the auth server is incomplete.</translation>
         </message>
         <message>
             <source>认证服务器</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server</translation>
         </message>
         <message>
             <source>认证服务器暂时不可用（HTTP %1），请稍后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server is temporarily unavailable (HTTP %1). Try again later.</translation>
         </message>
         <message>
             <source>认证服务器拒绝了这次请求。</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server rejected this request.</translation>
         </message>
         <message>
             <source>认证服务器拒绝了这次请求：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>The auth server rejected this request: %1</translation>
         </message>
         <message>
             <source>认证服务器返回了 HTTP %1。</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server returned HTTP %1.</translation>
         </message>
         <message>
             <source>认证服务器返回了 HTTP %1：%2</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server returned HTTP %1: %2</translation>
         </message>
         <message>
             <source>下载 authlib-injector 失败：跳转到了非 HTTPS 地址。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't download authlib-injector: redirected to a non-HTTPS address.</translation>
         </message>
         <message>
             <source>下载 authlib-injector 失败：%1</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't download authlib-injector: %1</translation>
         </message>
         <message>
             <source>下载 authlib-injector 失败（HTTP %1）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't download authlib-injector (HTTP %1).</translation>
         </message>
         <message>
             <source>下载到的 authlib-injector 大小不对。</source>
-            <translation type="unfinished"></translation>
+            <translation>Downloaded authlib-injector has an unexpected file size.</translation>
         </message>
         <message>
             <source>下载到的 authlib-injector 校验和不符，已停止使用。</source>
-            <translation type="unfinished"></translation>
+            <translation>Downloaded authlib-injector checksum mismatch; not used.</translation>
         </message>
         <message>
             <source>无法创建 authlib-injector 目录。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't create the authlib-injector folder.</translation>
         </message>
         <message>
             <source>无法写入 authlib-injector（%1）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't write authlib-injector (%1).</translation>
         </message>
         <message>
             <source>写入 authlib-injector 失败（%1）。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't write authlib-injector (%1).</translation>
         </message>
     </context>
     <context>
@@ -7508,55 +7510,57 @@ Sign in with an account that owns the game and has a profile.</translation>
             <source>服务器：%1
 %2
 确认无误后再点一次「%3」。</source>
-            <translation type="unfinished"></translation>
+            <translation>Server: %1
+%2
+Verify the address, then click "%3" again.</translation>
         </message>
         <message>
             <source>请填写认证服务器地址。</source>
-            <translation type="unfinished"></translation>
+            <translation>Enter an auth server URL.</translation>
         </message>
         <message>
             <source>请填写用户名或邮箱。</source>
-            <translation type="unfinished"></translation>
+            <translation>Enter a username or email.</translation>
         </message>
         <message>
             <source>请填写密码。</source>
-            <translation type="unfinished"></translation>
+            <translation>Enter a password.</translation>
         </message>
         <message>
             <source>第三方认证登录</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party sign-in</translation>
         </message>
         <message>
             <source>在这台协议为 Yggdrasil 的认证服务器上登录。密码只用于这一次请求，不会保存在本机，只会发给这台认证服务器。</source>
-            <translation type="unfinished"></translation>
+            <translation>Sign in to a Yggdrasil auth server. Your password is used only for this request, isn't saved locally, and is sent only to this server.</translation>
         </message>
         <message>
             <source>认证服务器地址，例如 https://littleskin.cn</source>
-            <translation type="unfinished"></translation>
+            <translation>Auth server URL, e.g. https://littleskin.cn</translation>
         </message>
         <message>
             <source>用户名或邮箱</source>
-            <translation type="unfinished"></translation>
+            <translation>Username or email</translation>
         </message>
         <message>
             <source>密码</source>
-            <translation type="unfinished"></translation>
+            <translation>Password</translation>
         </message>
         <message>
             <source>只支持声明开启 Mojang 反特性检查（feature.enable_mojang_anti_features）的服务器。第三方账号不能用于正版验证服务器或 Realms。</source>
-            <translation type="unfinished"></translation>
+            <translation>Only servers that declare Mojang anti-features (feature.enable_mojang_anti_features) are supported. Third-party accounts can't join online-mode servers or Realms.</translation>
         </message>
         <message>
             <source>登录</source>
-            <translation type="unfinished">Sign in</translation>
+            <translation>Sign in</translation>
         </message>
         <message>
             <source>确认登录</source>
-            <translation type="unfinished"></translation>
+            <translation>Confirm sign-in</translation>
         </message>
         <message>
             <source>取消</source>
-            <translation type="unfinished">Cancel</translation>
+            <translation>Cancel</translation>
         </message>
     </context>
     <context>
@@ -19060,11 +19064,11 @@ No entries.</translation>
         </message>
         <message>
             <source>未找到玩家「%1」的官方档案。</source>
-            <translation>No official profile was found for “%1”.</translation>
+            <translation>No official profile was found for "%1".</translation>
         </message>
         <message>
             <source>无法查询玩家「%1」的官方档案，请稍后重试。</source>
-            <translation>Could not look up the official profile for “%1”. Try again later.</translation>
+            <translation>Couldn't look up the official profile for "%1". Try again later.</translation>
         </message>
         <message>
             <source>服务端的在线模式已更改，请重新添加玩家。</source>
@@ -19744,23 +19748,23 @@ The rollback point is kept so you can retry.</translation>
         </message>
         <message>
             <source>正在校验认证服务器…</source>
-            <translation type="unfinished"></translation>
+            <translation>Verifying auth server…</translation>
         </message>
         <message>
             <source>正在登录…</source>
-            <translation type="unfinished"></translation>
+            <translation>Signing in…</translation>
         </message>
         <message>
             <source>已添加第三方认证账号「%1」并切换到该账号。</source>
-            <translation type="unfinished"></translation>
+            <translation>Added and switched to third-party account "%1".</translation>
         </message>
         <message>
             <source>无法打开第三方认证登录</source>
-            <translation type="unfinished"></translation>
+            <translation>Can't open third-party sign-in</translation>
         </message>
         <message>
             <source>界面已被另一页占用，请关闭后再试。</source>
-            <translation type="unfinished"></translation>
+            <translation>Another page is open. Close it and try again.</translation>
         </message>
         <message>
             <source>添加离线账号失败</source>
@@ -19812,7 +19816,7 @@ The rollback point is kept so you can retry.</translation>
         </message>
         <message>
             <source>当前是第三方认证账号，皮肤由认证服务器管理，不能上传到官方皮肤服务。</source>
-            <translation type="unfinished"></translation>
+            <translation>This is a third-party account. Its skin is managed by the auth server and can't be uploaded to the official skin service.</translation>
         </message>
         <message>
             <source>皮肤已上传（模型 %1）。</source>
@@ -21022,7 +21026,7 @@ Export as a standard instance (Prism / MultiMC) or continue with CurseForge form
         </message>
         <message>
             <source>第三方认证</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party auth</translation>
         </message>
         <message>
             <source>校验登录</source>
@@ -22745,7 +22749,7 @@ You can still remove online players with "Kick…"; output appears in the consol
         </message>
         <message>
             <source>第三方认证</source>
-            <translation type="unfinished"></translation>
+            <translation>Third-party auth</translation>
         </message>
         <message>
             <source>管理账号与皮肤</source>
@@ -23223,7 +23227,7 @@ You can still remove online players with "Kick…"; output appears in the consol
         </message>
         <message>
             <source>「%1」是第三方认证账号，皮肤由认证服务器管理，这里显示默认外观。</source>
-            <translation type="unfinished"></translation>
+            <translation>"%1" is a third-party account. Its skin is managed by the auth server; the default skin is shown here.</translation>
         </message>
         <message>
             <source>获取皮肤失败，已显示默认外观（%1）。</source>
@@ -39238,19 +39242,19 @@ This world can only be viewed and backed up because its save data couldn't be re
         </message>
         <message>
             <source>嵌套声明批次过大，未读取。</source>
-            <translation type="unfinished"></translation>
+            <translation>Nested metadata batch too large; skipped.</translation>
         </message>
         <message>
             <source>无法准备嵌套声明读取。</source>
-            <translation type="unfinished"></translation>
+            <translation>Couldn't prepare nested metadata read.</translation>
         </message>
         <message>
             <source>读取嵌套模组声明</source>
-            <translation type="unfinished"></translation>
+            <translation>Reading nested mod metadata</translation>
         </message>
         <message>
             <source>未读完：本轮读取预算已用完</source>
-            <translation type="unfinished"></translation>
+            <translation>Incomplete: read budget exhausted for this round</translation>
         </message>
         <message>
             <source>%1过程中 PowerShell 被强制结束</source>
