@@ -31,16 +31,16 @@
 ## <img src="assets/readme/h-features.svg" alt="功能" height="40">
 
 - **一站式**：原版、Fabric、Quilt、Forge、NeoForge 客户端，另有 Paper、Purpur、Spigot 服务端。
-- **账号**：微软账号或离线账号，能存好几个随时切换，皮肤和披风也在这里换。
+- **账号**：微软账号、离线账号，或经 LittleSkin 等 Yggdrasil 认证服务器登录的第三方账号；能存好几个随时切换，微软账号还能换皮肤和披风。
 - **整合包**：导入 ZIP、mrpack、CurseForge 导出包和 MultiMC / Prism 实例；装了 7-Zip 还能导入 RAR、7z。
-- **实例**：分组、收藏；模组、资源包、光影、数据包、存档、服务器列表都在一处管。
+- **实例**：分组、收藏；模组、资源包、光影、数据包、存档、服务器列表都在一处管；模组可单独更新，也能复制或移动到别的实例。
 - **放心升级**：换新游戏版本时可以另存一份副本，也可以原地升级；原地升级前先做完整快照并校验，出了问题能回滚。
 - **下载**：并发、断点续传、限速、代理；已有的文件先校验，能用就不再下。
 - **Java**：找出本机装好的 Java，缺了就从 Adoptium 下一个。
-- **服务端**：控制台、`server.properties` 编辑、白名单 / OP / 封禁、备份。
+- **服务端**：控制台、`server.properties` 编辑、白名单 / OP / 封禁、导入或新建世界、备份。
 - **工具箱**：附魔顺序、坐标换算、信标、酿造、旗帜、彩色文本、服务器延迟等。
-- **智能体**：接入兼容 OpenAI 接口的模型，陪你一起看日志和崩溃报告；不经你同意，什么都不改。
-- **HUD**：只有一条输入条的小窗，选实例、启动、与智能体对话都在这里完成。
+- **智能体**：接入兼容 OpenAI 接口的模型（本地模型也行），帮你看日志、诊断崩溃、搜索安装模组；改动前先备份，每一步要不要你确认，由三档权限决定。
+- **HUD**：只有一条输入条的小窗，选实例、启动、与智能体对话都在这里完成；一句话就能让智能体装好游戏并启动。
 - **外观**：三套风景主题配磨砂玻璃，背景图和主题色都能换成自己的。
 
 <details>
@@ -55,11 +55,15 @@
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-settings.webp" alt="设置页"><br><sub>设置：更改即时保存</sub></td>
-    <td width="50%"><img src="assets/readme/shot-toolbox.webp" alt="工具箱"><br><sub>工具箱：常用计算与查询工具</sub></td>
+    <td width="50%"><img src="assets/readme/shot-toolbox.webp" alt="工具箱"><br><sub>工具箱：常用工具与游戏设置</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="assets/readme/shot-agent.webp" alt="智能体页"><br><sub>智能体：围绕当前实例对话</sub></td>
     <td width="50%"><img src="assets/readme/themes.webp" alt="同一个主页在三套主题下的样子"><br><sub>主题：暮色雪山、冰川碧湖、落日海崖</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/shot-hud.webp" alt="HUD：智能体安装前的确认卡"><br><sub>HUD：一句话安装并启动</sub></td>
+    <td width="50%"><img src="assets/readme/shot-account.webp" alt="账号与皮肤页"><br><sub>账号：微软、第三方认证与离线账号</sub></td>
   </tr>
 </table>
 
