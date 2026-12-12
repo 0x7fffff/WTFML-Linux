@@ -267,6 +267,12 @@
 | 智能体备份 / 智能体写入前备份 / 智能体还原前备份 | Agent backup / Agent pre-write backup / Agent pre-restore backup | 备份选择列表项 |
 | 无 IPv6 网络 | No IPv6 network | 延迟测试状态 |
 | HUD / 完整界面 | HUD / Full window | 中英文都直接写 HUD；用在「启动时打开」「切换到 HUD」「打开完整界面」 |
+| 第三方认证 / 第三方认证登录 / 第三方账号 | Third-party auth / Third-party sign-in / third-party account | Yggdrasil / authlib-injector 账号体系；句首按 sentence case 大写 |
+| 认证服务器 | auth server | Yggdrasil / authlib-injector 认证端点，句首写 Auth server |
+| 角色（Yggdrasil / 游戏档案） | profile | 与微软账号的 Minecraft profile 统一，不用 character |
+| 严格外发模式 / 严格外发已开 | Strict egress mode / Strict egress on | 智能体页胶囊与审批提示；设置页开关名沿用「严格模式」Strict mode |
+| 扁平目录 / 扁平版本目录 / 扁平实例 / 继承型实例 | flat folder / flat version folder / flat instance / inherited instance | 智能体加载器安装与切换 |
+| 嵌套模组声明 | nested mod metadata | ZipUtil 嵌套 JAR 声明批量读取（短称「嵌套声明」写 nested metadata） |
 
 ### 英文写法
 
