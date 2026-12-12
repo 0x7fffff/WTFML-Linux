@@ -2752,7 +2752,9 @@ int runSite(QApplication &app, const ShotOptions &options) {
         Theme::setSpec(Theme::presetSpec(id));
         Theme::apply(app);
         pump();
-        std::printf("  主题 %s（%s，%s）\n", qPrintable(id), qPrintable(Theme::presetName(id)),
+        // 主题显示名是中文：`qPrintable()` 按本地编码出（这台机器是 GBK），和这一行里的 UTF-8 字面量
+        // 混在一条日志里就是乱码，所以按 UTF-8 出。
+        std::printf("  主题 %s（%s，%s）\n", qPrintable(id), qUtf8Printable(Theme::presetName(id)),
                     Theme::isDark() ? "深色" : "浅色");
     };
     const auto inWindow = [&](QWidget *w) {
