@@ -11693,7 +11693,7 @@ Restore defaults?</translation>
         </message>
         <message>
             <source>描述想玩的版本或整合包…</source>
-            <translation>Describe the version or modpack you want to play…</translation>
+            <translation>Describe a version or modpack…</translation>
         </message>
         <message>
             <source>输入版本名或版本号</source>
