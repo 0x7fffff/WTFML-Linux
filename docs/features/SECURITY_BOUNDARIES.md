@@ -47,6 +47,7 @@ PNG、BMP、WebP 等格式的头部信息可能声明超大分辨率，引发解
 
 - **归档解压防护**：`ZipUtil` 逐项拦截 `..`、前导斜杠及盘符冒号；整合包清单由 `ModpackImport::isSafeRelativePath()` 逐段校验。
 - **动态库与 Native 路径**：由 `LibraryRules::libraryRelativePathIsSafe()` 统一管控 artifact 与 natives 的相对路径。
+- **Minecraft2Shell**：Windows x64 的实例运行清单将 `lwjgl-freetype` 3.4.1、3.4.3 绑定与 Windows 原生库替换为 Mojang 修复构建。启动、导出启动脚本、文件体检和补全使用同一替换规则。补全按内置大小和 SHA-1 备齐依赖，实例的版本清单保留原样。直接使用导出的脚本前，需要先补齐运行库。Minecraft 1.20.5–1.21.11 的 3.3.3 缺少对应的 Mojang 修复构建，仍由原清单提供。[Mojang 26.2 清单](https://piston-meta.mojang.com/v1/packages/b8e468c898065999058a254550f4bfd8266ffa89/26.2.json) · [Mojang 26.3 清单](https://piston-meta.mojang.com/v1/packages/a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7/26.3.json)
 - **PowerShell 执行安全**：
   - 启动参数一律采用 `-EncodedCommand` 与 `psQuote()` 拼接；
   - 程序路径强制使用绝对系统路径 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`（由 `PowerShell::executable()` 提供解析并缓存），防止当前工作目录或 PATH 劫持；

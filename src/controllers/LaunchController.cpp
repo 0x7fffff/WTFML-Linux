@@ -608,7 +608,7 @@ void LaunchController::onStartButtonClicked() {
                     : (offlineFallbackLaunch ? tr("离线游玩（使用本地档案）") : QString()));
     m_owner->m_activityCenter->tasks()->setStepState(launchTask, 1, Tasks::TaskStepState::Running);
     // version.json 要提前取：natives 的准备和启动前检查都依赖它
-    QJsonObject versionJson = m_owner->m_versionManager->getVersionJson(versionId);
+    const QJsonObject versionJson = m_owner->m_versionManager->runtimeVersionJson(versionId);
 
     // 拿不到 version.json 就不能猜：静默用 javaMajorVersion = 21 和
     // assetIndex = "29" 继续启动的话，26.1（需要 Java 25）会崩在

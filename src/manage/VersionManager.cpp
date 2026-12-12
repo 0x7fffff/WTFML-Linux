@@ -27,6 +27,7 @@
 #include "../download/AssetDirectorKnownSet.hpp"
 #include "../download/DownloadRetryPolicy.hpp"
 #include "../download/InstallerFailure.hpp"
+#include "../launcher/FreeTypeRuntimePatch.hpp"
 #include "../net/RequestBudget.hpp"
 #include "../download/DownloadConcurrency.hpp"
 #include "../settings/GlobalJavaSettings.hpp"
@@ -1040,7 +1041,7 @@ void VersionManager::repairVersionFiles(const QString &versionId,
         return;
     }
     // 这几道早退都在 beginBatch() 之前，而且都要发终态（理由见 downloadVersion() 顶部那段 NOTE）。
-    const QJsonObject versionJson = getVersionJson(versionId);
+    const QJsonObject versionJson = runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         qWarning() << "No version json on disk for" << versionId << ". Cannot repair.";
         emit versionDownloadFinished(versionId, false,
@@ -1227,7 +1228,7 @@ QList<VersionIntegrity::ExpectedFile> VersionManager::integrityPlan(const QStrin
     }
     // 和 repairVersionFiles() 同一条：**盘上那份**（走继承链合并）才是权威，不是 versionJsons
     // 那张内存表 —— 体检一个早就装好的实例恰恰最常发生在重开启动器之后，那时候表是空的。
-    const QJsonObject versionJson = getVersionJson(versionId);
+    const QJsonObject versionJson = runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         if (error != nullptr) {
             *error = tr("无法读取实例的 version.json，无法列出所需文件。");
@@ -1472,6 +1473,11 @@ QJsonObject VersionManager::rawVersionJson(const QString &versionId) const {
     // 填回缓存，同一次会话里不再重复读盘
     versionJsons[versionId] = doc.object();
     return doc.object();
+}
+
+QJsonObject VersionManager::runtimeVersionJson(const QString &versionId) const {
+    return FreeTypeRuntimePatch::apply(getVersionJson(versionId), LibraryRules::platformName(),
+                                       LibraryRules::platformArch());
 }
 
 QJsonObject VersionManager::getVersionJson(const QString &versionId) const {

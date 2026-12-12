@@ -1062,6 +1062,8 @@ public:
     // 缓存，下载路径用的仍是原始的 —— 写进磁盘的必须是原样的 json，不能是我们合并出来的
     // 那一份（加载器的安装器、别的启动器都按原样读它）。见 rawVersionJson()。
     QJsonObject getVersionJson(const QString &versionId) const;
+    /// 合并后的启动清单，包含运行库安全修补。供启动、体检和补全共用。
+    QJsonObject runtimeVersionJson(const QString &versionId) const;
 
     // 把上面说的那**两个按 id 缓存的表**一起丢掉（`versionJsons` / `mergedVersionJsons`）。
     //

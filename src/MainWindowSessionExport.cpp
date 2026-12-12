@@ -280,7 +280,7 @@ void MainWindow::exportLaunchScript(const QString &versionId, const QString &pat
         return;
     }
 
-    const QJsonObject versionJson = m_versionManager->getVersionJson(versionId);
+    const QJsonObject versionJson = m_versionManager->runtimeVersionJson(versionId);
     if (versionJson.isEmpty()) {
         appendLog(tr("导出启动脚本失败：未找到版本 %1 的 version.json").arg(versionId));
         InlineMessage::warning(m_ui->overlay(), tr("导出失败"),

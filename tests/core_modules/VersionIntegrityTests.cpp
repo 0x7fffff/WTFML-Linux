@@ -1,5 +1,6 @@
 #include "Support.hpp"
 #include "download/AssetNames.hpp"
+#include "launcher/FreeTypeRuntimePatch.hpp"
 
 void runVersionIntegrityTests() {
     section("ZN. 体检（只报不装）：plan / check / Report");
@@ -50,6 +51,42 @@ void runVersionIntegrityTests() {
                     {QStringLiteral("url"), QStringLiteral("https://example.invalid/5.json")}};
 
     DownloadManager mgr;
+    {
+        const auto library = [](const QString &version, const QString &classifier = {}) {
+            return QJsonObject{{"name", QStringLiteral("org.lwjgl:lwjgl-freetype:") + version + classifier}};
+        };
+        const QString windows = QStringLiteral("windows");
+        const QString x64 = QStringLiteral("x86_64");
+        const QString natives = QStringLiteral(":natives-windows");
+        for (const auto &[oldVersion, fixedVersion] : QList<QPair<QString, QString>>{
+                 {QStringLiteral("3.4.1"), QStringLiteral("3.4.1-mojang-2.15.0.3")},
+                 {QStringLiteral("3.4.3"), QStringLiteral("3.4.3-mojang-2.15.0")}}) {
+            const QJsonObject original{{"libraries", QJsonArray{
+                library(oldVersion), library(oldVersion, natives), library(fixedVersion, natives),
+                QJsonObject{{"name", QStringLiteral("org.lwjgl:lwjgl:3.4.3")}},
+                library(QStringLiteral("3.3.3"))}}};
+            const QJsonObject patched = FreeTypeRuntimePatch::apply(original, windows, x64);
+            const auto entries = patched.value(QStringLiteral("libraries")).toArray();
+            const QString prefix = QStringLiteral("org.lwjgl:lwjgl-freetype:");
+            check(entries.size() == 4 && entries.at(0).toObject().value("name") == prefix + fixedVersion &&
+                      entries.at(1).toObject().value("name") == prefix + fixedVersion + natives &&
+                      entries.at(2).toObject().value("name") == QStringLiteral("org.lwjgl:lwjgl:3.4.3") &&
+                      entries.at(3).toObject().value("name") == prefix + QStringLiteral("3.3.3"),
+                  "FreeType patch replaces both runtime artifacts and deduplicates a preexisting replacement");
+            const auto runtimeLibraries = mgr.extractLibraries(patched);
+            check(runtimeLibraries.size() == 2 &&
+                      std::all_of(runtimeLibraries.cbegin(), runtimeLibraries.cend(), [&fixedVersion](const Library &lib) {
+                          return lib.path.contains(fixedVersion) &&
+                                 lib.url == QStringLiteral("https://libraries.minecraft.net/") + lib.path &&
+                                 lib.sha1.size() == 40 && lib.size > 0;
+                      }),
+                  "FreeType patched coordinates resolve to validated official download artifacts");
+            check(FreeTypeRuntimePatch::apply(patched, windows, x64) == patched &&
+                      FreeTypeRuntimePatch::apply(original, windows, QStringLiteral("arm64")) == original &&
+                      FreeTypeRuntimePatch::apply(original, QStringLiteral("linux"), x64) == original,
+                  "FreeType runtime patch is idempotent and scoped to Windows x64");
+        }
+    }
     const QList<Library> productLibs = mgr.extractLibraries(json);
     check(productLibs.size() == 1, "ZN1 产品那两个解析里只有一个库带得下地址（另一个是幽灵）",
           QString::number(productLibs.size()));

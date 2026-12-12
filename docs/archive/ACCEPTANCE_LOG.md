@@ -457,3 +457,4 @@ python tools/acceptance_directory_boundary.py --exe <WTFMinecraftLauncher.exe> -
 2026-12-12｜连接游戏设置、实例维护与安装页的自定义键位和选项，更新相关文案｜workspace、install-layout 2/2 通过，翻译、文档链接及仓库布局通过，Windows 单文件隔离启动成功｜覆盖拖动松手保存、安装勾选即时更新、实例存入回显及重置最后一条覆盖。
 2026-12-12｜自定义键位与选项四按钮同排，关于页四位作者同排并内置六张头像｜lifecycle、fold-motion 2/2 通过，翻译、文档链接和仓库布局通过｜查看 900×590 与 1280×800 关于页，static-release 原路径已重新构建，单文件副本隔离启动成功。
 2026-12-12｜关于页鸣谢按 BMCLAPI 与 MCIM 标注 bangbang93 和 z0z0r4 的维护角色｜fold-motion、翻译、文档链接与仓库布局通过，static-release 新版隔离启动成功｜离屏验证账号头像、资料链接和角色文字对应。
+2026-12-13｜Windows x64 启动、体检和补全统一替换有风险的 FreeType 库｜核对 Mojang 四个构件的大小与 SHA-1，核心实例组隔离复测通过｜首次运行的目录联接和文件权限夹具失败，隔离复测通过，尚未启动真实游戏实例。
