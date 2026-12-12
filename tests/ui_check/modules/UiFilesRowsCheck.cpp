@@ -25,7 +25,7 @@ int UiFilesRowsCheck(QApplication &app) {
     int failures = 0;
     const auto expect = [&failures](bool ok, const char *message, const QString &detail = QString()) {
         printf("%s %s%s\n", ok ? "PASS" : "FAIL", message,
-               detail.isEmpty() ? "" : qPrintable(QStringLiteral("  [") + detail + QLatin1Char(']')));
+               detail.isEmpty() ? "" : qUtf8Printable(QStringLiteral("  [") + detail + QLatin1Char(']')));
         if (!ok) ++failures;
     };
 

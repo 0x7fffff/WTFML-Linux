@@ -104,12 +104,12 @@ int UiScrollBarsChecks(QApplication &app, QFrame * &bar) {
                     bar->width(), bar->sizeHint().width(), barRect.x(), barRect.y(),
                     barRect.width(), barRect.height(), grooveRect.x(), grooveRect.y(),
                     grooveRect.width(), grooveRect.height(), sliderRect.x(), sliderRect.y(),
-                    sliderRect.width(), sliderRect.height(), qPrintable(behind.name()),
-                    qPrintable(barFill.name()), firstInk, lastInk, inked);
+                    sliderRect.width(), sliderRect.height(), qUtf8Printable(behind.name()),
+                    qUtf8Printable(barFill.name()), firstInk, lastInk, inked);
         std::printf("[探针] 把手上的色 %s / 悬停档 %s / 拖动档 %s\n",
-                    qPrintable(Theme::scrollHandleColor().name(QColor::HexArgb)),
-                    qPrintable(Theme::scrollHandleHoverColor().name(QColor::HexArgb)),
-                    qPrintable(Theme::scrollHandlePressedColor().name(QColor::HexArgb)));
+                    qUtf8Printable(Theme::scrollHandleColor().name(QColor::HexArgb)),
+                    qUtf8Printable(Theme::scrollHandleHoverColor().name(QColor::HexArgb)),
+                    qUtf8Printable(Theme::scrollHandlePressedColor().name(QColor::HexArgb)));
 
         check(bar->width() == Theme::scrollBarThickness(),
               "⑭ 真滚动条就占 `scrollBarThickness()` 那么宽",

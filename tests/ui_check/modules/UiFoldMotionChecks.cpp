@@ -133,7 +133,7 @@ void checkFold(const QString &tag, QWidget *toggle, QWidget *body, QScrollArea *
     for (const bool open : {true, false}) {
         const Run run = clickAndRecord(toggle, body, scroll, 420);
         if (dump) {
-            std::printf("--- %s %s\n", qPrintable(tag), open ? "open" : "close");
+            std::printf("--- %s %s\n", qUtf8Printable(tag), open ? "open" : "close");
             for (const Frame &f : run.frames)
                 std::printf("  t=%3d y=%d scroll=%d/%d bodyH=%d\n", f.ms, f.y, f.scroll, f.range, f.bodyH);
             for (const auto &paint : run.paints) std::printf("  paint t=%3d y=%d\n", paint.ms, paint.y);

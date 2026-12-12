@@ -151,7 +151,7 @@ inline QList<SurfaceFinding> scanWidgets(QWidget *root) {
         if (auto *view = qobject_cast<QAbstractItemView *>(w)) {
             if (dumpViews)
                 std::printf("     VIEW %-24s %-28s delegate=%s\n", classNameOf(view).toUtf8().constData(),
-                            qPrintable(view->objectName()),
+                            qUtf8Printable(view->objectName()),
                             runtimeClassName(view->itemDelegate()).toUtf8().constData());
             if (isDefaultDelegate(view->itemDelegate())) {
                 add(QStringLiteral("default-delegate"), view,
@@ -535,9 +535,9 @@ inline QList<SurfaceFinding> scanControlHeights(QWidget *root, const QString &su
         const QString reason = ok ? QString() : heightException(w);
         if (dump) {
             auto *button = qobject_cast<QAbstractButton *>(w);
-            std::printf("     HEIGHT %-9s %3d %-4s %-22s %-34s %s  %s\n", qPrintable(what), h,
-                        ok ? "ok" : (reason.isEmpty() ? "BAD" : "exc"), qPrintable(classNameOf(w)),
-                        qPrintable(labelOf(w)), qPrintable(surface), button ? qPrintable(button->text()) : "");
+            std::printf("     HEIGHT %-9s %3d %-4s %-22s %-34s %s  %s\n", qUtf8Printable(what), h,
+                        ok ? "ok" : (reason.isEmpty() ? "BAD" : "exc"), qUtf8Printable(classNameOf(w)),
+                        qUtf8Printable(labelOf(w)), qUtf8Printable(surface), button ? qUtf8Printable(button->text()) : "");
         }
         if (ok) continue;
         SurfaceFinding finding;

@@ -129,8 +129,8 @@ int UiAccountFixShots(QApplication &app) {
             p.end();
             const QString file = QDir(out).filePath(QStringLiteral("%1-326-%2-%3.png").arg(prefix, QString::fromLatin1(c.name), tone));
             if (pair.save(file)) ++saved;
-            std::printf("%s: after delete current row=%d selected=%s count=%d\n", qPrintable(QFileInfo(file).fileName()),
-                        list->currentRow(), qPrintable(dialog->selectedUuid()), list->count());
+            std::printf("%s: after delete current row=%d selected=%s count=%d\n", qUtf8Printable(QFileInfo(file).fileName()),
+                        list->currentRow(), qUtf8Printable(dialog->selectedUuid()), list->count());
         }
 
         // ---- #327 ----
@@ -211,7 +211,7 @@ int UiAccountFixShots(QApplication &app) {
         }
         window.hide();
     }
-    std::printf("account-fix shots: %d saved to %s\n", saved, qPrintable(out));
+    std::printf("account-fix shots: %d saved to %s\n", saved, qUtf8Printable(out));
     std::fflush(stdout);
     return saved > 0 ? 0 : 1;
 }

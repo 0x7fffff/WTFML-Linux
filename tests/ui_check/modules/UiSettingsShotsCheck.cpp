@@ -81,7 +81,7 @@ int UiSettingsShotsCheck(QApplication &app) {
             pump();
             const QString file = QDir(out).filePath(QStringLiteral("settings-%1-%2.png").arg(name, id));
             if (window.grab().save(file)) ++saved;
-            else std::printf("FAIL save %s\n", qPrintable(file));
+            else std::printf("FAIL save %s\n", qUtf8Printable(file));
         };
         for (const QSize size : {QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight), QSize(1280, 800)}) {
             window.resize(size);
@@ -104,13 +104,13 @@ int UiSettingsShotsCheck(QApplication &app) {
                 for (const QString &id : Theme::presetIds())
                     need = qMax(need, preset->fontMetrics().horizontalAdvance(Theme::presetName(id)));
                 std::printf("  preset combo %s：控件宽 %d / 最宽的名字 %d px\n",
-                            qPrintable(sizeText), preset->width(), need);
+                            qUtf8Printable(sizeText), preset->width(), need);
                 preset->showPopup();
                 pump();
                 if (QWidget *popup = preset->view() != nullptr ? preset->view()->window() : nullptr) {
                     const QString file = QDir(out).filePath(QStringLiteral("look-preset-popup-%1.png").arg(sizeText));
                     if (popup->grab().save(file)) ++saved;
-                    else std::printf("FAIL save %s\n", qPrintable(file));
+                    else std::printf("FAIL save %s\n", qUtf8Printable(file));
                 }
                 preset->hidePopup();
                 pump();
@@ -136,6 +136,6 @@ int UiSettingsShotsCheck(QApplication &app) {
                 form->setMaximumWidth(MainWindowUI::settingsFormMaxWidth());
         }
     }
-    std::printf("saved %d shots to %s\n", saved, qPrintable(out));
+    std::printf("saved %d shots to %s\n", saved, qUtf8Printable(out));
     return saved > 0 ? 0 : 1;
 }

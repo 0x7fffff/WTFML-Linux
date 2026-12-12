@@ -103,8 +103,8 @@ int UiDailyQuoteShots(QApplication &app) {
                     QStringLiteral("r116-%1-%2-%3.png")
                         .arg(preset, QString::fromLatin1(scope.key), QString::fromLatin1(sample.key)));
                 if (window.grab().save(file)) ++saved;
-                std::printf("px %s %s %s %d %s\n", qPrintable(preset), scope.key, sample.key.constData(),
-                            ui.getHomeHeroQuote()->font().pixelSize(), qPrintable(sample.text));
+                std::printf("px %s %s %s %d %s\n", qUtf8Printable(preset), scope.key, sample.key.constData(),
+                            ui.getHomeHeroQuote()->font().pixelSize(), qUtf8Printable(sample.text));
                 std::fflush(stdout);
                 // 同档的对照（没有引文那一张）+ 两边的「当前实例」y：证明这一行只吃标题下面那块空白。
                 if (QString::fromLatin1(sample.key) == QLatin1String("zh-long")) {
@@ -118,7 +118,7 @@ int UiDailyQuoteShots(QApplication &app) {
                         QStringLiteral("r116-%1-%2-noquote.png")
                             .arg(preset, QString::fromLatin1(scope.key)));
                     if (window.grab().save(plain)) ++saved;
-                    std::printf("eyebrow %s: on=%d off=%d\n", qPrintable(where), on, off);
+                    std::printf("eyebrow %s: on=%d off=%d\n", qUtf8Printable(where), on, off);
                     std::fflush(stdout);
                 }
                 window.hide();
@@ -142,10 +142,10 @@ int UiDailyQuoteShots(QApplication &app) {
             const QString file = QDir(out).filePath(
                 QStringLiteral("r116-%1-settings-switch.png").arg(preset));
             if (row != nullptr && row->grab().save(file)) ++saved;
-            else std::printf("FAIL save %s" "\n", qPrintable(file));
+            else std::printf("FAIL save %s" "\n", qUtf8Printable(file));
             window.hide();
         }
     }
-    std::printf("daily-quote shots: %d saved to %s" "\n", saved, qPrintable(out));
+    std::printf("daily-quote shots: %d saved to %s" "\n", saved, qUtf8Printable(out));
     return saved == 2 * (scopes.size() * (samples.size() + 1) + 1) ? 0 : 1;
 }

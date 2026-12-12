@@ -141,7 +141,7 @@ public:
         rec.covered = covered;
         rec.openMs = openMs;
         if (root == nullptr) {
-            std::printf("== %-38s SKIP：表面没建出来\n", qPrintable(key));
+            std::printf("== %-38s SKIP：表面没建出来\n", qUtf8Printable(key));
             m_records.append(rec);
             return;
         }
@@ -162,14 +162,14 @@ public:
         pump();
         rec.shotOk = capture(rec, shotTarget != nullptr ? shotTarget : root);
         m_records.append(rec);
-        std::printf("== %-38s %-3d 处  paint %6.1f ms%s%s  %s\n", qPrintable(key),
+        std::printf("== %-38s %-3d 处  paint %6.1f ms%s%s  %s\n", qUtf8Printable(key),
                     int(rec.findings.size()), rec.paintMs,
-                    rec.openMs >= 0 ? qPrintable(QStringLiteral("  open %1 ms").arg(rec.openMs, 0, 'f', 1)) : "",
-                    rec.textFits.isEmpty() ? "" : qPrintable(QStringLiteral("  textfit %1").arg(rec.textFits.size())),
-                    rec.shotOk ? qPrintable(rec.shotFile) : "无样张");
+                    rec.openMs >= 0 ? qUtf8Printable(QStringLiteral("  open %1 ms").arg(rec.openMs, 0, 'f', 1)) : "",
+                    rec.textFits.isEmpty() ? "" : qUtf8Printable(QStringLiteral("  textfit %1").arg(rec.textFits.size())),
+                    rec.shotOk ? qUtf8Printable(rec.shotFile) : "无样张");
         for (const SurfaceFinding &finding : rec.findings) {
-            std::printf("     - %-18s %-20s %-28s %s\n", qPrintable(finding.kind), qPrintable(finding.cls),
-                        qPrintable(finding.name), qPrintable(finding.detail));
+            std::printf("     - %-18s %-20s %-28s %s\n", qUtf8Printable(finding.kind), qUtf8Printable(finding.cls),
+                        qUtf8Printable(finding.name), qUtf8Printable(finding.detail));
         }
     }
 
@@ -314,7 +314,7 @@ int UiSurfaceSweepCheck(QApplication &app) {
         QElapsedTimer openClock;
         openClock.start();
         if (!ui.overlay()->showPage(page, title, MainWindowUI::instancesTabIndex())) {
-            std::printf("  SKIP %s：覆盖层没开出来（%s）\n", qPrintable(key), qPrintable(title));
+            std::printf("  SKIP %s：覆盖层没开出来（%s）\n", qUtf8Printable(key), qUtf8Printable(title));
             sweep.record(key, name, entry, source, covered, nullptr);
             return;
         }
@@ -1529,10 +1529,10 @@ int UiSurfaceSweepCheck(QApplication &app) {
     std::printf("\nsurface-sweep: %d 个表面，%d 个扫出问题，%d 处（另有例外 %d 处）\n", int(sweep.records().size()),
                 int(withFindings.size()), int(residue.size()), int(exceptions.size()));
     for (auto it = kindCounts.constBegin(); it != kindCounts.constEnd(); ++it)
-        std::printf("  %-22s %d\n", qPrintable(it.key()), it.value());
+        std::printf("  %-22s %d\n", qUtf8Printable(it.key()), it.value());
     for (const auto &[surface, finding] : exceptions)
-        std::printf("  例外（不计数）%-24s %-18s %-28s %s\n", qPrintable(surface), qPrintable(finding.cls),
-                    qPrintable(finding.name), qPrintable(finding.detail));
+        std::printf("  例外（不计数）%-24s %-18s %-28s %s\n", qUtf8Printable(surface), qUtf8Printable(finding.cls),
+                    qUtf8Printable(finding.name), qUtf8Printable(finding.detail));
     // 首帧分布：>50 ms 的进 B 类候选（口径见 SurfaceRecord::paintMs 的注释）。
     QList<SurfaceRecord> slow;
     for (const SurfaceRecord &rec : sweep.records()) {
@@ -1543,18 +1543,18 @@ int UiSurfaceSweepCheck(QApplication &app) {
     });
     std::printf("\n首帧 > 50 ms 的表面：%d 个\n", int(slow.size()));
     for (const SurfaceRecord &rec : slow) {
-        std::printf("  %-40s paint %6.1f ms   open %6.1f ms\n", qPrintable(rec.key), rec.paintMs,
+        std::printf("  %-40s paint %6.1f ms   open %6.1f ms\n", qUtf8Printable(rec.key), rec.paintMs,
                     rec.openMs);
     }
-    if (!shotDir.isEmpty()) std::printf("样张与清单：%s\n", qPrintable(shotDir));
+    if (!shotDir.isEmpty()) std::printf("样张与清单：%s\n", qUtf8Printable(shotDir));
 
     // 有新残留就红。例外不能在这里长：只认 SurfaceScan 的 checkBoxException() / heightException()，每条带理由。
     if (!residue.isEmpty()) {
         std::printf("\nFAIL 计入的残留 %d 处（修掉，或在 SurfaceScan 的 checkBoxException() / heightException() 里登记例外并写理由）：\n",
                     int(residue.size()));
         for (const auto &[surface, finding] : residue)
-            std::printf("  %-30s %-20s %-22s %-28s %s\n", qPrintable(surface), qPrintable(finding.kind),
-                        qPrintable(finding.cls), qPrintable(finding.name), qPrintable(finding.detail));
+            std::printf("  %-30s %-20s %-22s %-28s %s\n", qUtf8Printable(surface), qUtf8Printable(finding.kind),
+                        qUtf8Printable(finding.cls), qUtf8Printable(finding.name), qUtf8Printable(finding.detail));
         std::printf("surface-sweep: FAILED（%d 处计入的残留）\n", int(residue.size()));
         return 1;
     }

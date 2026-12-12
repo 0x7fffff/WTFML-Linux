@@ -91,8 +91,8 @@ void scanSurface(QWidget *root, const QString &surface, const QString &sizeTag, 
         ++counters->inputs;
         const QString who = QStringLiteral("[%1 %2] %3 %4").arg(sizeTag, surface, p.cls, p.name.isEmpty() ? p.hint : p.name);
         if (dump)
-            std::printf("  INPUT %s w=%d max=%d kind=%s chars=%d\n", qPrintable(who), p.width, p.maxWidth,
-                        qPrintable(p.kind), p.limit);
+            std::printf("  INPUT %s w=%d max=%d kind=%s chars=%d\n", qUtf8Printable(who), p.width, p.maxWidth,
+                        qUtf8Printable(p.kind), p.limit);
         if (p.kind == QLatin1String("short")) {
             ++counters->shortOnes;
             check(p.width <= shortLimit(p), QStringLiteral("短值输入框不拉满：%1 宽 %2 ≤ %3").arg(who).arg(p.width).arg(shortLimit(p)));
@@ -213,7 +213,7 @@ int UiInputWidthCheck(QApplication &app) {
                 for (int i = 0; i < 8; ++i) pump();
                 if (prepare) prepare();
                 for (int i = 0; i < 8; ++i) pump();
-                if (!page->isVisible()) std::printf("  SKIP %s：页没显示出来\n", qPrintable(surface));
+                if (!page->isVisible()) std::printf("  SKIP %s：页没显示出来\n", qUtf8Printable(surface));
                 scanSurface(page, surface, tag, &counters, &window);
                 if (after) after();
                 ui.overlay()->closeOverlay();

@@ -216,7 +216,7 @@ void checkWindow(const QString &name, QWidget *window, bool cycleByClose = true,
     scanBlank(name, window);
 
     if (!chromeNativeAvailable()) {
-        std::printf("  SKIP  WC %s 真 HWND 那几项（平台插件不是 windows）\n", qPrintable(name));
+        std::printf("  SKIP  WC %s 真 HWND 那几项（平台插件不是 windows）\n", qUtf8Printable(name));
         return;
     }
     // ---- 2) 顶部一行：控件格不回 HTCAPTION、空白格回 HTCAPTION ----

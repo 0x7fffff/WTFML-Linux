@@ -352,6 +352,6 @@ int UiToolboxLayoutCheck(QApplication &app) {
             }
         }
     }
-    if (!shotDir.isEmpty()) std::printf("saved %d shots to %s\n", saved, qPrintable(shotDir));
+    if (!shotDir.isEmpty()) std::printf("saved %d shots to %s\n", saved, qUtf8Printable(shotDir));
     return 0;
 }

@@ -1488,8 +1488,8 @@ int UiUiRefreshCheck(QApplication &app) {
                        qAbs(transitionPixel.blue() - livePixel.blue()) <= 3;
             if (!matchingPixel) {
                 printf("Scrollbar pixels at handoff: %s, %s\n",
-                       qPrintable(transitionPixel.name(QColor::HexArgb)),
-                       qPrintable(livePixel.name(QColor::HexArgb)));
+                       qUtf8Printable(transitionPixel.name(QColor::HexArgb)),
+                       qUtf8Printable(livePixel.name(QColor::HexArgb)));
             }
             expect(matchingPixel,
                    "the scrollbar looks the same as the management animation hands off to the live page");

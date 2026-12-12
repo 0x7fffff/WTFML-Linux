@@ -96,8 +96,8 @@ int UiHomeGreetingShots(QApplication &app) {
                                                             .arg(size.width())
                                                             .arg(QString::fromLatin1(sample.key)));
                 if (shot.save(file)) ++saved;
-                std::printf("%s %dx%d %s → %s\n", qPrintable(preset), size.width(), size.height(), sample.key,
-                            qPrintable(ui.homeHeroTitleShown()));
+                std::printf("%s %dx%d %s → %s\n", qUtf8Printable(preset), size.width(), size.height(), sample.key,
+                            qUtf8Printable(ui.homeHeroTitleShown()));
                 row.append(shot.scaledToWidth(cellW, Qt::SmoothTransformation));
                 window.hide();
             }
@@ -118,7 +118,7 @@ int UiHomeGreetingShots(QApplication &app) {
     }
     if (sheet.save(QDir(out).filePath(QStringLiteral("contact.png")))) ++saved;
 
-    std::printf("home-greeting shots: %d saved to %s\n", saved, qPrintable(out));
+    std::printf("home-greeting shots: %d saved to %s\n", saved, qUtf8Printable(out));
     std::fflush(stdout);
     return saved == samples.size() * sizes.size() * 2 + 1 ? 0 : 1;
 }

@@ -181,13 +181,13 @@ void installShotFonts(QApplication &app) {
         const int id = QFontDatabase::addApplicationFont(path);
         if (id < 0) continue;
         const QStringList mono = QFontDatabase::applicationFontFamilies(id);
-        std::printf("  等宽字体：%s（%s）\n", qPrintable(name),
-                    qPrintable(mono.isEmpty() ? QStringLiteral("?") : mono.first()));
+        std::printf("  等宽字体：%s（%s）\n", qUtf8Printable(name),
+                    qUtf8Printable(mono.isEmpty() ? QStringLiteral("?") : mono.first()));
         break;
     }
     QFont mono;
     mono.setFamilies({QStringLiteral("monospace")});
-    std::printf("  monospace 落到：%s\n", qPrintable(QFontInfo(mono).family()));
+    std::printf("  monospace 落到：%s\n", qUtf8Printable(QFontInfo(mono).family()));
 }
 
 /// 颜色块 + 一个字母的小图标（资源行 / 账号行用；产品里那些是真图，这里只要不像空白）。
@@ -542,16 +542,16 @@ bool saveShot(QApplication &app, QMainWindow &window, const QString &outDir, con
     app.processEvents();
     if (qEnvironmentVariableIsSet("WTFML_SCAN_INPUTS")) {
         for (const InputProbe &p : scanInputs(&window))
-            std::printf("  INPUT [%s] %s %s '%s' w=%d max=%d kind=%s\n", qPrintable(name), qPrintable(p.cls),
-                        qPrintable(p.name), qPrintable(p.hint.left(24)), p.width, p.maxWidth, qPrintable(p.kind));
+            std::printf("  INPUT [%s] %s %s '%s' w=%d max=%d kind=%s\n", qUtf8Printable(name), qUtf8Printable(p.cls),
+                        qUtf8Printable(p.name), qUtf8Printable(p.hint.left(24)), p.width, p.maxWidth, qUtf8Printable(p.kind));
     }
     const QString file = QDir(outDir).filePath(name + QStringLiteral(".png"));
     if (window.grab().save(file)) {
         ++(*saved);
-        std::printf("  %s  %dx%d\n", qPrintable(name), window.width(), window.height());
+        std::printf("  %s  %dx%d\n", qUtf8Printable(name), window.width(), window.height());
         return true;
     }
-    std::printf("  FAIL %s -> %s\n", qPrintable(name), qPrintable(file));
+    std::printf("  FAIL %s -> %s\n", qUtf8Printable(name), qUtf8Printable(file));
     return false;
 }
 
@@ -648,7 +648,7 @@ int shootFiles(QApplication &app, QMainWindow &window, MainWindowUI &ui, const S
     saveShot(app, window, options.out, tag + QStringLiteral("mods-disabled-hover"), &saved);
     ui.overlay()->closeOverlay();
     app.processEvents();
-    std::printf("\nFiles shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nFiles shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved == 3 ? 0 : 1;
 }
 
@@ -748,7 +748,7 @@ int shootR151(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
         ui.overlay()->execPrompt(&box);
         pump();
     }
-    std::printf("\nr151 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nr151 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved == 6 ? 0 : 1;
 }
 
@@ -775,7 +775,7 @@ int shootR155(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
         const QPoint at = logo->rect().center();
         QHelpEvent help(QEvent::ToolTip, at, logo->mapToGlobal(at));
         QApplication::sendEvent(logo, &help);
-        std::printf("  W tooltip「%s」\n", qPrintable(Popups::tooltipText()));
+        std::printf("  W tooltip「%s」\n", qUtf8Printable(Popups::tooltipText()));
         savePopupShot(app, window, options.out, name(what), &saved);
         Popups::hideTooltip();
         pump();
@@ -847,7 +847,7 @@ int shootR155(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
     shotSizeRow(QStringLiteral("enabled"));
     MainWindowUI::resetWindowSize(&window);
     shotSizeRow(QStringLiteral("disabled"));
-    std::printf("\nr155 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nr155 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved > 0 ? 0 : 1;
 }
 
@@ -885,7 +885,7 @@ int shootR157(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
     std::printf("  展开对照：导航 %s，角标 %s\n", ui.titleBar()->isCollapsed() ? "收起" : "展开",
                 window.findChild<QLabel *>(MainWindowUI::taskSummaryBadgeName())->isVisible() ? "露" : "不露");
     saveShot(app, window, options.out, name(QStringLiteral("home-nav-expanded-unread-failure")), &saved);
-    std::printf("\nr157 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nr157 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved == 3 ? 0 : 1;
 }
 
@@ -965,7 +965,7 @@ int shootI85(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sho
     ui.titleBar()->setCollapsed(false);
     pump();
     shotRail(QStringLiteral("expanded-three"));
-    std::printf("\ni85 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\ni85 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved >= 6 ? 0 : 1;
 }
 
@@ -1002,9 +1002,9 @@ int shootR70Keyboard(QApplication &app, QMainWindow &window, MainWindowUI &ui, c
     QApplication::sendEvent(tree, &down);
     pump();
     std::printf("  键盘焦点属性 %d，当前行 %s\n", tree->property("wtfmlKeyboardFocus").toBool() ? 1 : 0,
-                tree->currentItem() != nullptr ? qPrintable(tree->currentItem()->text(0)) : "无");
+                tree->currentItem() != nullptr ? qUtf8Printable(tree->currentItem()->text(0)) : "无");
     saveShot(app, window, options.out, name(QStringLiteral("keyboard")), &saved);
-    std::printf("\nr70kbd shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nr70kbd shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved > 0 ? 0 : 1;
 }
 
@@ -1053,7 +1053,7 @@ int shootI316(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
         }
     }
     ui.setHomeQuickCollapsed(false, false);
-    std::printf("\ni316 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\ni316 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved == 8 ? 0 : 1;
 }
 
@@ -1127,7 +1127,7 @@ int shootN8(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Shot
         saveShot(app, window, options.out,
                  QStringLiteral("n8-%1-%2x%3-expanded").arg(options.theme).arg(window.width()).arg(window.height()), &saved);
     }
-    std::printf("\nn8 shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nn8 shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved > 0 ? 0 : 1;
 }
 
@@ -1228,9 +1228,9 @@ int shootR179c(QApplication &app, QMainWindow &window, MainWindowUI &ui, const S
                             vertical << QStringLiteral("%1(+%2)").arg(who).arg(area->verticalScrollBar()->maximum());
                     }
                     overflowPages += horizontal.isEmpty() ? 0 : 1;
-                    std::printf("  %dx%d %-16s 横向 %s｜纵向 %s\n", size.width(), size.height(), qPrintable(key),
-                                horizontal.isEmpty() ? "无" : qPrintable(horizontal.join(QLatin1Char(' '))),
-                                vertical.isEmpty() ? "无" : qPrintable(vertical.join(QLatin1Char(' '))));
+                    std::printf("  %dx%d %-16s 横向 %s｜纵向 %s\n", size.width(), size.height(), qUtf8Printable(key),
+                                horizontal.isEmpty() ? "无" : qUtf8Printable(horizontal.join(QLatin1Char(' '))),
+                                vertical.isEmpty() ? "无" : qUtf8Printable(vertical.join(QLatin1Char(' '))));
                     shot(QStringLiteral("inst-%1").arg(key));
                 }
             }
@@ -1275,7 +1275,7 @@ int shootR179c(QApplication &app, QMainWindow &window, MainWindowUI &ui, const S
         const QString what = focused ? QStringLiteral("w-zoom-tab-focus") : QStringLiteral("w-zoom-no-focus");
         if (zoom.save(QDir(options.out).filePath(name(what) + QStringLiteral(".png")))) ++saved;
     }
-    std::printf("\nr179c shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nr179c shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved > 0 ? 0 : 1;
 }
 
@@ -1376,7 +1376,7 @@ int shootLoading(QApplication &app, QMainWindow &window, MainWindowUI &ui, const
     }
 
     Anim::setEnabled(false);
-    std::printf("\nLoading shots: %d saved -> %s\n", saved, qPrintable(options.out));
+    std::printf("\nLoading shots: %d saved -> %s\n", saved, qUtf8Printable(options.out));
     return saved > 0 ? 0 : 1;
 }
 
@@ -1402,7 +1402,7 @@ int shootFocusRings(QApplication &app, const ShotOptions &options) {
         if (focusTarget != nullptr) focusTarget->setFocus(Qt::TabFocusReason);
         pump();
         cells.append({label, host.grab().toImage()});
-        std::printf("  focus %s: 键盘焦点属性 %d\n", qPrintable(label),
+        std::printf("  focus %s: 键盘焦点属性 %d\n", qUtf8Printable(label),
                     focusTarget != nullptr && focusTarget->property("wtfmlKeyboardFocus").toBool() ? 1 : 0);
     };
     capture(QStringLiteral("button"), [](QWidget *host) -> QWidget * {
@@ -1494,7 +1494,7 @@ int shootFocusRings(QApplication &app, const ShotOptions &options) {
     QDir().mkpath(options.out);
     const QString file = QDir(options.out).filePath(QStringLiteral("focus-rings.png"));
     const bool ok = canvas.save(file);
-    std::printf("  focus-rings  %dx%d -> %s (%s)\n", canvas.width(), canvas.height(), qPrintable(file), ok ? "ok" : "FAIL");
+    std::printf("  focus-rings  %dx%d -> %s (%s)\n", canvas.width(), canvas.height(), qUtf8Printable(file), ok ? "ok" : "FAIL");
     return ok ? 0 : 1;
 }
 
@@ -1966,8 +1966,8 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     ui.toggleAccountsPanel();
     pump();
 
-    std::printf("saved %d shots to %s (%dx%d, theme=%s)\n", saved, qPrintable(options.out),
-                options.size.width(), options.size.height(), qPrintable(options.theme));
+    std::printf("saved %d shots to %s (%dx%d, theme=%s)\n", saved, qUtf8Printable(options.out),
+                options.size.width(), options.size.height(), qUtf8Printable(options.theme));
     return saved > 0 ? 0 : 1;
 }
 
@@ -1989,7 +1989,7 @@ bool savePopupShot(QApplication &app, QMainWindow &window, const QString &outDir
         }
     }
     if (popupArea.isEmpty()) {
-        std::printf("  FAIL %s：没有开着的浮层\n", qPrintable(name));
+        std::printf("  FAIL %s：没有开着的浮层\n", qUtf8Printable(name));
         return false;
     }
     const QDir dir(outDir);
@@ -1997,11 +1997,11 @@ bool savePopupShot(QApplication &app, QMainWindow &window, const QString &outDir
     const QPixmap zoomed = zoom.scaled(zoom.size() * 2, Qt::KeepAspectRatio, Qt::FastTransformation);
     if (!shot.save(dir.filePath(name + QStringLiteral(".png"))) ||
         !zoomed.save(dir.filePath(name + QStringLiteral("-zoom.png")))) {
-        std::printf("  FAIL %s -> %s\n", qPrintable(name), qPrintable(outDir));
+        std::printf("  FAIL %s -> %s\n", qUtf8Printable(name), qUtf8Printable(outDir));
         return false;
     }
     ++(*saved);
-    std::printf("  %s  %dx%d\n", qPrintable(name), window.width(), window.height());
+    std::printf("  %s  %dx%d\n", qUtf8Printable(name), window.width(), window.height());
     return true;
 }
 
@@ -2684,7 +2684,7 @@ bool saveHudShot(HudWindow &hud, const QString &out, const QString &name, int *s
     }
     const bool ok = canvas.save(QDir(out).filePath(name + QStringLiteral(".png")));
     if (ok && saved != nullptr) ++*saved;
-    std::printf("  %s  %dx%d（胶囊 %dx%d，浮层 %dx%d）\n", qPrintable(name), canvas.width(), canvas.height(),
+    std::printf("  %s  %dx%d（胶囊 %dx%d，浮层 %dx%d）\n", qUtf8Printable(name), canvas.width(), canvas.height(),
                 capsule.width(), capsule.height(), hasBelow ? panel.width() : 0, hasBelow ? panel.height() : 0);
     return ok;
 }
@@ -2727,7 +2727,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         const auto check = [&](const QString &text, const char *where) {
             for (const QString &needle : bad) {
                 if (!text.contains(needle, Qt::CaseInsensitive)) continue;
-                std::printf("  LEAK[%s] %s\n", where, qPrintable(text.left(140)));
+                std::printf("  LEAK[%s] %s\n", where, qUtf8Printable(text.left(140)));
                 return;
             }
         };
@@ -2752,9 +2752,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         Theme::setSpec(Theme::presetSpec(id));
         Theme::apply(app);
         pump();
-        // 主题显示名是中文：`qPrintable()` 按本地编码出（这台机器是 GBK），和这一行里的 UTF-8 字面量
-        // 混在一条日志里就是乱码，所以按 UTF-8 出。
-        std::printf("  主题 %s（%s，%s）\n", qPrintable(id), qUtf8Printable(Theme::presetName(id)),
+        std::printf("  主题 %s（%s，%s）\n", qUtf8Printable(id), qUtf8Printable(Theme::presetName(id)),
                     Theme::isDark() ? "深色" : "浅色");
     };
     const auto inWindow = [&](QWidget *w) {
@@ -2765,30 +2763,30 @@ int runSite(QApplication &app, const ShotOptions &options) {
         for (QLabel *label : window.findChildren<QLabel *>()) {
             if (label->text() != text || !label->isVisible()) continue;
             const QRect at = inWindow(label);
-            std::printf("  %s「%s」(%d,%d) %dx%d，在窗内 %s\n", qPrintable(what), qPrintable(text.left(24)), at.x(),
+            std::printf("  %s「%s」(%d,%d) %dx%d，在窗内 %s\n", qUtf8Printable(what), qUtf8Printable(text.left(24)), at.x(),
                         at.y(), at.width(), at.height(), window.rect().contains(at) ? "是" : "**否**");
             return;
         }
-        std::printf("  %s「%s」没找到\n", qPrintable(what), qPrintable(text.left(24)));
+        std::printf("  %s「%s」没找到\n", qUtf8Printable(what), qUtf8Printable(text.left(24)));
     };
     // 结果区不一定是个 QLabel（可能是只读文本框），按"哪一块里出现了这句话"找。
     const auto reportText = [&](const QString &needle, const QString &what) {
         for (QLabel *label : window.findChildren<QLabel *>()) {
             if (!label->isVisible() || !label->text().contains(needle)) continue;
             const QRect at = inWindow(label);
-            std::printf("  %s：含「%s」的标签 (%d,%d) %dx%d，在窗内 %s\n", qPrintable(what),
-                        qPrintable(needle.left(20)), at.x(), at.y(), at.width(), at.height(),
+            std::printf("  %s：含「%s」的标签 (%d,%d) %dx%d，在窗内 %s\n", qUtf8Printable(what),
+                        qUtf8Printable(needle.left(20)), at.x(), at.y(), at.width(), at.height(),
                         window.rect().contains(at) ? "是" : "**否**");
             return;
         }
         for (QPlainTextEdit *edit : window.findChildren<QPlainTextEdit *>()) {
             if (!edit->isVisible() || !edit->toPlainText().contains(needle)) continue;
             const QRect at = inWindow(edit);
-            std::printf("  %s：只读框里有「%s」(%d,%d) %dx%d\n", qPrintable(what), qPrintable(needle.left(20)), at.x(),
+            std::printf("  %s：只读框里有「%s」(%d,%d) %dx%d\n", qUtf8Printable(what), qUtf8Printable(needle.left(20)), at.x(),
                         at.y(), at.width(), at.height());
             return;
         }
-        std::printf("  %s：「%s」没找到\n", qPrintable(what), qPrintable(needle.left(20)));
+        std::printf("  %s：「%s」没找到\n", qUtf8Printable(what), qUtf8Printable(needle.left(20)));
     };
 
     // ---- 主页：三套具名主题各一张 ----
@@ -2853,13 +2851,13 @@ int runSite(QApplication &app, const ShotOptions &options) {
             }
             std::printf("  外观：滚动 %d/%d，主题色 %s，文字不透明度 %s，背景图「%s」\n",
                         scroll->verticalScrollBar()->value(), scroll->verticalScrollBar()->maximum(),
-                        qPrintable(ui.getThemeAccentButton() != nullptr
+                        qUtf8Printable(ui.getThemeAccentButton() != nullptr
                                        ? Theme::current().accent.name()
                                        : QStringLiteral("?")),
-                        qPrintable(ui.getThemeTextOpacityPercent() != nullptr
+                        qUtf8Printable(ui.getThemeTextOpacityPercent() != nullptr
                                        ? ui.getThemeTextOpacityPercent()->text()
                                        : QStringLiteral("?")),
-                        qPrintable(ui.getThemeImageRow(0).state != nullptr
+                        qUtf8Printable(ui.getThemeImageRow(0).state != nullptr
                                        ? ui.getThemeImageRow(0).state->text()
                                        : QStringLiteral("?")));
         }
@@ -2943,7 +2941,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             }
             std::printf("  安装页：加载器 %d 条，Fabric 底下 %d 个版本，选中「%s」\n",
                         loaders->topLevelItemCount(), fabric != nullptr ? fabric->childCount() : -1,
-                        loaders->currentItem() != nullptr ? qPrintable(loaders->currentItem()->text(0)) : "无");
+                        loaders->currentItem() != nullptr ? qUtf8Printable(loaders->currentItem()->text(0)) : "无");
             const QRect treeAt = inWindow(loaders);
             std::printf("  安装页：加载器树 (%d,%d) %dx%d（可见 %d），安装钮 (%d,%d)\n", treeAt.x(), treeAt.y(),
                         treeAt.width(), treeAt.height(), int(loaders->isVisible()),
@@ -3036,7 +3034,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         QTimer::singleShot(200, &box, [&] {
             pump();
             std::printf("  导入检查：提示「%s」%dx%d，备注 %d 字\n",
-                        qPrintable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
+                        qUtf8Printable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
                                        ? box.findChild<QLabel *>(InlineMessageBox::titleLabelName())->text()
                                        : QStringLiteral("?")),
                         box.width(), box.height(), box.noteText().size());
@@ -3164,7 +3162,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             }
             for (QLabel *label : window.findChildren<QLabel *>())
                 if (label->isVisible() && label->text().contains(QStringLiteral("Games")))
-                    std::printf("  存档页路径：%s\n", qPrintable(label->text()));
+                    std::printf("  存档页路径：%s\n", qUtf8Printable(label->text()));
             shot(QStringLiteral("inst-saves"));
 
             // 版本升级：另存副本 / 原地升级两颗按钮 + 快照与校验的说明。
@@ -3254,7 +3252,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 QTimer::singleShot(200, &box, [&] {
                     pump();
                     std::printf("  导出确认：提示「%s」%dx%d\n",
-                                qPrintable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
+                                qUtf8Printable(box.findChild<QLabel *>(InlineMessageBox::titleLabelName()) != nullptr
                                                ? box.findChild<QLabel *>(InlineMessageBox::titleLabelName())->text()
                                                : QStringLiteral("?")),
                                 box.width(), box.height());
@@ -3475,7 +3473,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 if (auto *preview = approval->findChild<QPlainTextEdit *>(
                         QStringLiteral("agentEgressPreviewCard"))) {
                     std::printf("  审批卡 diff 第一行：%s\n",
-                                qPrintable(preview->toPlainText().section(QLatin1Char('\n'), 0, 0)));
+                                qUtf8Printable(preview->toPlainText().section(QLatin1Char('\n'), 0, 0)));
                 }
                 for (const char *name : {"agentApprovalDeny", "agentApprovalAllow"}) {
                     if (auto *button = approval->findChild<QPushButton *>(QString::fromLatin1(name))) {
@@ -3556,7 +3554,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 }
                 std::printf("  agent-install：审批卡 %s，权限档「%s」\n",
                             agent->approvalCard() != nullptr && agent->approvalCard()->isVisible() ? "可见" : "没露",
-                            qPrintable(agent->permissionModeText()));
+                            qUtf8Printable(agent->permissionModeText()));
                 shot(QStringLiteral("agent-install"));
                 agent->hideApproval();
                 agent->setPermissionMode(QStringLiteral("auto"));
@@ -3929,7 +3927,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         }
     }
 
-    std::printf("\nsite shots: %d saved -> %s（窗 %dx%d，DPR %.0f）\n", saved, qPrintable(options.out),
+    std::printf("\nsite shots: %d saved -> %s（窗 %dx%d，DPR %.0f）\n", saved, qUtf8Printable(options.out),
                 window.width(), window.height(), window.devicePixelRatioF());
     return saved > 0 ? 0 : 1;
 }
@@ -3950,9 +3948,9 @@ int runLegacy(QApplication &app, const QString &out) {
         Theme::apply(app);
         if (id == QLatin1String("default")) {
             std::printf("new install (no settings): preset=%s accent=%s window-bg=%s\n",
-                        qPrintable(Theme::current().presetId),
-                        qPrintable(Theme::current().accent.name()),
-                        qPrintable(app.palette().color(QPalette::Window).name()));
+                        qUtf8Printable(Theme::current().presetId),
+                        qUtf8Printable(Theme::current().accent.name()),
+                        qUtf8Printable(app.palette().color(QPalette::Window).name()));
         }
         QMainWindow window;
         MainWindowUI ui(&window);
@@ -4000,7 +3998,7 @@ int runLegacy(QApplication &app, const QString &out) {
         ui.getTabWidget()->setCurrentIndex(MainWindowUI::downloadTabIndex());
         shot(QStringLiteral("download-source"));
     }
-    std::printf("saved %d shots to %s\n", saved, qPrintable(out));
+    std::printf("saved %d shots to %s\n", saved, qUtf8Printable(out));
     return saved > 0 ? 0 : 1;
 }
 

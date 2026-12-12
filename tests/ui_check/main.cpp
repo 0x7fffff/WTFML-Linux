@@ -1643,7 +1643,7 @@ int main(int argc, char *argv[]) {
             for (auto *child : window.findChildren<QWidget *>()) {
                 if (child->minimumSizeHint().width() > 500)
                     std::printf("LAYOUT-WIDTH %s %s min=%d hint=%d\n", child->metaObject()->className(),
-                        qPrintable(child->objectName()), child->minimumSizeHint().width(), child->sizeHint().width());
+                        qUtf8Printable(child->objectName()), child->minimumSizeHint().width(), child->sizeHint().width());
             }
         }
         // 这一条钉的是上面 ② 那半句事实：最小宽度**没有**跟着长。哪天有人把

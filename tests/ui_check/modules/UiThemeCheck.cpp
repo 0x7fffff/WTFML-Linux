@@ -262,7 +262,7 @@ int UiThemeCheck(QApplication &app) {
                 for (const QColor &bg : range)
                     for (const auto &ink : inks)
                         worst = qMin(worst, Glass::contrast(Glass::over(ink.first, Glass::over(layer, bg)), Glass::over(layer, bg)));
-                printf("INFO tint %s alpha=%.2f need=%.2f worst=%.2f\n", qPrintable(id), got, need, worst);
+                printf("INFO tint %s alpha=%.2f need=%.2f worst=%.2f\n", qUtf8Printable(id), got, need, worst);
                 expect(qFuzzyCompare(got, need) && worst >= 4.5,
                        "default tint strength never binds: system backdrop tint is the thinnest readable alpha");
             }
@@ -548,11 +548,11 @@ int UiThemeCheck(QApplication &app) {
                     const DesignDefaults::SelectionBlock block = DesignDefaults::selectionBlock(&tree, index);
                     const QRect blockRect = block.rect.toAlignedRect();
                     expect(marker != nullptr && marker->isVisible() && marker->geometry() == blockRect,
-                           qPrintable(QStringLiteral("★ #328 %1：键盘焦点框外沿 == 选中块外框").arg(label)));
+                           qUtf8Printable(QStringLiteral("★ #328 %1：键盘焦点框外沿 == 选中块外框").arg(label)));
                     const int gap = tree.property("wtfmlScrollContentGap").toInt();
                     expect(blockRect.right() < tree.viewport()->width() - gap + 1 &&
                                (marker == nullptr || marker->geometry().right() < tree.viewport()->width() - gap + 1),
-                           qPrintable(QStringLiteral("★ #328 %1：焦点框不压到滚动条那一格").arg(label)));
+                           qUtf8Printable(QStringLiteral("★ #328 %1：焦点框不压到滚动条那一格").arg(label)));
                     // 真画出来的选中底：中线上第一个 / 最后一个和底图不同的像素 == 选中块左 / 右边。
                     if (marker != nullptr) marker->hide();
                     const QImage painted = tree.viewport()->grab().toImage();
@@ -565,7 +565,7 @@ int UiThemeCheck(QApplication &app) {
                         }
                     }
                     expect(first == blockRect.left() && last == blockRect.right(),
-                           qPrintable(QStringLiteral("★ #328 %1：画出来的选中底左右边 == 选中块（%2..%3 对 %4..%5）")
+                           qUtf8Printable(QStringLiteral("★ #328 %1：画出来的选中底左右边 == 选中块（%2..%3 对 %4..%5）")
                                           .arg(label).arg(first).arg(last).arg(blockRect.left()).arg(blockRect.right())));
                 }
             }

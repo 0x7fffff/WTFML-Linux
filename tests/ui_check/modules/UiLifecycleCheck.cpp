@@ -102,7 +102,7 @@ int UiLifecycleCheck(QApplication &app) {
         // 概览是「左标题 | 右控件」一行一行（e5a3b79）：按钮按自己的字宽，各行最右那颗收在同一条右边线上；
         // 快捷方式那排是摆在标题下面的整行，不参与对齐。
         for (auto *button : overviewCommands) {
-            if (button) printf("overview geometry %s: x=%d width=%d parentWidth=%d\n", qPrintable(button->objectName()),
+            if (button) printf("overview geometry %s: x=%d width=%d parentWidth=%d\n", qUtf8Printable(button->objectName()),
                                button->mapTo(&dialog, QPoint()).x(), button->width(), button->parentWidget()->width());
         }
         const auto rightEdge = [&dialog](QPushButton *b) { return b ? b->mapTo(&dialog, QPoint(b->width(), 0)).x() : -1; };
@@ -293,7 +293,7 @@ int UiLifecycleCheck(QApplication &app) {
             for (const QString &name : names) {
                 auto *button = dialog.findChild<QPushButton *>(name);
                 if (button) printf("maintenance geometry %s visible=%d parent=%s x=%d y=%d w=%d h=%d\n",
-                    qPrintable(name), button->isVisibleTo(&dialog), qPrintable(button->parentWidget()->objectName()),
+                    qUtf8Printable(name), button->isVisibleTo(&dialog), qUtf8Printable(button->parentWidget()->objectName()),
                     button->mapTo(&dialog,QPoint()).x(), button->mapTo(&dialog,QPoint()).y(), button->width(), button->height());
                 if (!button || !button->isVisibleTo(&dialog)) return false;
                 if (row && row != button->parentWidget()) return false;
@@ -362,7 +362,7 @@ int UiLifecycleCheck(QApplication &app) {
             expect(present, "#363 mod page keeps its download, folder, more, select-all and invert actions");
             expect(defaulted.isEmpty(),
                    "#363 page actions do not become the dialog default button and stay lit after a click");
-            if (!defaulted.isEmpty()) printf("defaulted page actions: %s\n", qPrintable(defaulted.join(QStringLiteral(" | "))));
+            if (!defaulted.isEmpty()) printf("defaulted page actions: %s\n", qUtf8Printable(defaulted.join(QStringLiteral(" | "))));
         } else {
             expect(false, "#363 mod page is available for the default-button regression");
         }

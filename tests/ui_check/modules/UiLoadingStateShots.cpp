@@ -253,6 +253,6 @@ int UiLoadingStateShots(QApplication &app) {
         save136(&card, QStringLiteral("4-preset-picker-filled"));
     }
 
-    std::printf("saved %d shots to %s\n", saved, qPrintable(QDir::toNativeSeparators(out)));
+    std::printf("saved %d shots to %s\n", saved, qUtf8Printable(QDir::toNativeSeparators(out)));
     return saved > 0 ? 0 : 1;
 }

@@ -216,10 +216,10 @@ inline bool rowCellHidden(QWidget *dialog, const QString &field) {
 inline void check(bool ok, const QString &what, const QString &detail = QString()) {
     if (ok) {
         ++g_pass;
-        std::printf("  PASS  %s\n", qPrintable(what));
+        std::printf("  PASS  %s\n", qUtf8Printable(what));
     } else {
         ++g_fail;
-        std::printf("  FAIL  %s   %s\n", qPrintable(what), qPrintable(detail));
+        std::printf("  FAIL  %s   %s\n", qUtf8Printable(what), qUtf8Printable(detail));
     }
     std::fflush(stdout);
 }
