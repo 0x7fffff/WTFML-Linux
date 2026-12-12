@@ -101,9 +101,21 @@ ToolboxController::ToolboxController(OverlayHost *overlay, QWidget *pageHost, Ho
     m_directDownload = new DirectDownloadController(m_host.activity, overlay, this);
 }
 
+void ToolboxController::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                                std::function<bool(bool, const QVariantMap &)> edit) {
+    m_loadGameDefaults = std::move(load);
+    m_editGameDefaults = std::move(edit);
+    if (m_page) m_page->setGameDefaultsHandlers(m_loadGameDefaults, m_editGameDefaults);
+}
+
+void ToolboxController::reloadGameDefaults(bool keys) {
+    if (m_page) m_page->reloadGameDefaults(keys);
+}
+
 void ToolboxController::ensurePage() {
     if (m_page != nullptr) return;
     m_page = new ToolboxPage(m_pageHost);
+    m_page->setGameDefaultsHandlers(m_loadGameDefaults, m_editGameDefaults);
     if (auto *hostLayout = qobject_cast<QBoxLayout *>(m_pageHost->layout())) hostLayout->addWidget(m_page);
     // 工具页第一次进才搭（见 ToolboxPage 文件头）：下拉表、恢复输入、初值都等那一片搭出来再做。
     connect(m_page, &ToolboxPage::toolBuilt, this, [this](ToolboxPage::Tool tool) { setupTool(tool); });
@@ -319,6 +331,8 @@ void ToolboxController::setupTool(ToolboxPage::Tool tool) {
     }
     case Tool::Download:
         m_directDownload->attach(m_page->downloadPanel());
+        break;
+    case Tool::GameSettings:
         break;
     }
 

@@ -745,7 +745,7 @@ int shootR151(QApplication &app, QMainWindow &window, MainWindowUI &ui, const Sh
 }
 
 /// `--r155`：默认窗口主页收起 / 展开（各带 W 的悬停提示）；最小窗口主页（带「窗口加宽后才能展开」提示）、
-/// 工具箱目录与每件工具、设置五个页签顶上；设置·外观「启动器窗口大小」一行可点 / 置灰各一张。
+/// 工具箱目录与每件工具、设置页签顶上、启动器窗口大小操作的两种状态。
 /// 屏幕要比默认窗口大（offscreen 默认屏 800×600 会把「默认大小」夹小）：配 offscreen 的 configfile 给块大屏。
 bool savePopupShot(QApplication &app, QMainWindow &window, const QString &outDir, const QString &name, int *saved);
 
@@ -1644,7 +1644,7 @@ int runExtended(QApplication &app, const ShotOptions &options) {
     }
     saveShot(app, window, options.out, QStringLiteral("download-mod"), &saved);
 
-    // ---- 设置：启动 / 游戏 / 个性化（顶、背景图）/ 下载 / 关于 ----
+    // ---- 设置：启动 / 个性化（顶、背景图）/ 下载 / 关于 ----
     ui.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
     fillSettingsSamples(ui);
     const QStringList settingsKeys = MainWindowUI::settingsCategoryKeys();
@@ -1658,7 +1658,6 @@ int runExtended(QApplication &app, const ShotOptions &options) {
         saveShot(app, window, options.out, name, &saved);
     };
     shotSettings(settingsKeys.indexOf(QStringLiteral("launch")), QStringLiteral("settings-launch"));
-    shotSettings(settingsKeys.indexOf(QStringLiteral("gameSettings")), QStringLiteral("settings-game"));
     const int lookIndex = settingsKeys.indexOf(QStringLiteral("look"));
     shotSettings(lookIndex, QStringLiteral("settings-look-top"));
     if (QScrollArea *scroll = settingsScroll(lookIndex)) {

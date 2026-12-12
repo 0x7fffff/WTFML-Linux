@@ -533,8 +533,7 @@ MainWindow::MainWindow(QWidget *parent)
                 askAgentAboutCrash(context, instanceId, crashKey);
             }},
         this);
-    // 工具箱那九件小工具：页面、算术、线程全在那个 controller 里，这儿只有
-    // "建它"和"把导航轨底部那颗『工具箱』接到它身上"两句话。
+    // 工具箱负责工具页的构建与切换，导航入口只传工具键。
     m_toolboxController = new ToolboxController(
         m_ui->overlay(), m_ui->toolboxTab(),
         ToolboxController::Host{
@@ -801,11 +800,11 @@ MainWindow::MainWindow(QWidget *parent)
     // 上一次会话留下的、已经没有报告在用的本模块暂存，启动时收掉（只碰自己的目录名）。
     m_fileRecovery->cleanupStaleStaging(AppPaths::minecraftDir());
     m_instanceDialogController = new InstanceDialogController(this);
-    m_ui->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
+    m_toolboxController->setGameDefaultsHandlers(&InstanceDialogController::gameDefaults,
         [this](bool keys, const QVariantMap &edits) {
             if (!InstanceDialogController::editGameDefaults(keys, edits)) {
                 QTimer::singleShot(0, this, [this, keys] {
-                    m_ui->reloadGameDefaults(keys);
+                    m_toolboxController->reloadGameDefaults(keys);
                     const auto title = keys ? QCoreApplication::translate("MainWindowSettingsPage", "按键绑定")
                                             : QCoreApplication::translate("MainWindowSettingsPage", "游戏选项");
                     InlineMessage::warning(m_ui->overlay(), title,
@@ -818,7 +817,7 @@ MainWindow::MainWindow(QWidget *parent)
         });
     connect(m_instanceDialogController, &InstanceDialogController::gameDefaultsCaptured,
             this, [this](bool keys) {
-                m_ui->reloadGameDefaults(keys);
+                m_toolboxController->reloadGameDefaults(keys);
                 m_installPage->refreshGameDefaultChoices();
             });
     m_instanceEditorController = new InstanceEditorController(this);

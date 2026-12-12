@@ -1,14 +1,13 @@
 /**
  * @file ToolboxPage.hpp
  * @brief 工具箱页：主窗口的第六个选项卡，导航轨底部「工具箱」进来。目录页 → 工具页两层。
- * @note 九件工具：附魔助手、坐标换算、信标计算、酿造助手、彩色文本、旗帜设计、纹饰搭配、
- * 高速下载、延迟测试。
+ * @note 工具包括附魔、坐标、信标、酿造、彩色文本、旗帜、纹饰、高速下载、延迟测试和游戏设置。
  *
  * 【两层】目录页是自适应网格（每格图标 + 名称 + 一句用途），点一格进工具页；工具页页头是
  * 面包屑「工具箱 / 附魔助手」：「工具箱」点了回目录，工具名点了弹浮层（`GlassPopover`）直接
  * 换到别的工具。**没有页内页签，也没有导航轨底部的弹出框。**
  *
- * 【每件工具一片】九片各自一层滚动区，放在 `QStackedWidget` 里换着露。构造时只搭页头和目录页；
+ * 【每件工具一片】各自一层滚动区，放在 `QStackedWidget` 里换着露。构造时只搭页头和目录页；
  * 某件工具第一次进去才搭那一片（`showTool()` → `ensureTool()`），搭完发 `toolBuilt()`，之后一直
  * 留着，再进只换格。**某片没搭之前，它那一组 set / get 都不能调** —— 灌表、恢复输入、算初值一律
  * 接 `toolBuilt()` 做。窄窗口下每片自己重排（内容宽 < 640 时折行 / 叠放），不出横向滚动条。
@@ -33,7 +32,9 @@
 #include <QString>
 #include <QStringList>
 #include <QPixmap>
+#include <QVariant>
 #include <QWidget>
+#include <functional>
 
 class QCheckBox;
 class QColor;
@@ -52,14 +53,16 @@ class QScrollArea;
 class QPushButton;
 class DownloadToolPanel;
 class ArmorTrimPreview;
+class PresetOptionsEditor;
+namespace SettingsParts { class SavedToast; }
 namespace SkinModel { struct Scene; }
 
 class ToolboxPage : public QWidget {
     Q_OBJECT
 
 public:
-    /// 九件工具。**`tools()` 是目录页格子与切换浮层的次序唯一出处。**
-    enum class Tool { Anvil, Text, Coord, Server, Beacon, Brewing, Banner, Trim, Download };
+    /// `tools()` 是目录页格子与切换浮层的次序唯一出处。
+    enum class Tool { Anvil, Text, Coord, Server, Beacon, Brewing, Banner, Trim, Download, GameSettings };
 
     /// 工具的键（`ToolboxController::open()` 用它认人）。
     static QString toolKey(Tool tool);
@@ -69,7 +72,7 @@ public:
     static QString toolName(Tool tool);
     /// 目录格里的一句用途（≤14 字）。
     static QString toolSummary(Tool tool);
-    /// 九件，**次序唯一出处**（目录页格子、切换浮层）。
+    /// 目录页格子与切换浮层的次序。
     static QList<Tool> tools();
     /// 一枚 24×24 线稿图标。**不是位图资源** —— 现画，颜色由调用方给。
     static QIcon toolIcon(Tool tool, const QColor &ink);
@@ -128,6 +131,10 @@ public:
     static QString trimCapeCheckName() { return QStringLiteral("toolboxTrimCape"); }
 
     explicit ToolboxPage(QWidget *parent = nullptr);
+
+    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                 std::function<bool(bool, const QVariantMap &)> edit);
+    void reloadGameDefaults(bool keys);
 
     /// 进 @p tool 那一片（开页时也走它）。
     void showTool(Tool tool);
@@ -406,7 +413,7 @@ protected:
 private:
     /// 搭 @p tool 那一片（已搭过就直接返回），返回 `m_stack` 里那一页。
     QWidget *ensureTool(Tool tool);
-    /// 九片各自搭一次（`ensureTool()` 调，之后切的时候只是换 `QStackedWidget` 那一格）。
+    /// 由 `ensureTool()` 在首次打开时创建。
     QWidget *buildAnvilPanel();
     QWidget *buildTextPanel();
     QWidget *buildCoordPanel();
@@ -416,6 +423,8 @@ private:
     QWidget *buildBannerPanel();
     QWidget *buildTrimPanel();
     QWidget *buildDownloadPanel();
+    QWidget *buildGameSettingsPanel();
+    PresetOptionsEditor *createGameDefaultsEditor(QWidget *parent, bool keys);
     /// 页头（目录页：标题 + 记住输入；工具页：面包屑）。
     QWidget *buildHeader();
     QWidget *buildCatalog();
@@ -432,6 +441,11 @@ private:
     void emitBannerNow();
 
     Tool m_current = Tool::Anvil;
+    PresetOptionsEditor *m_gameKeysEditor = nullptr;
+    PresetOptionsEditor *m_gameOptionsEditor = nullptr;
+    SettingsParts::SavedToast *m_gameDefaultsToast = nullptr;
+    std::function<QVariantMap(bool)> m_loadGameDefaults;
+    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QList<Tool> m_tools;
     bool m_inCatalog = true;
     QStackedWidget *m_levels = nullptr;  ///< 0 = 目录页，1 = 工具页

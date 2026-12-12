@@ -170,7 +170,7 @@ int UiToolboxLayoutCheck(QApplication &app) {
                     check(cell->width() >= 240 - 1 || xs.size() == 1, "目录格不窄于 240", QString::number(cell->width()));
                 }
             }
-            check(cells == 9, "目录页：九个工具一格不少", QString::number(cells));
+            check(cells == 10, "目录页：十个工具一格不少", QString::number(cells));
             check(xs.size() >= 2 && xs.size() <= 4, "目录页：自适应成多列", QString::number(xs.size()));
             check(page->findChild<QCheckBox *>(QStringLiteral("toolboxRememberInputs")) != nullptr &&
                       page->findChild<QCheckBox *>(QStringLiteral("toolboxRememberInputs"))->isVisible(),
@@ -261,8 +261,10 @@ int UiToolboxLayoutCheck(QApplication &app) {
                           QStringLiteral("%1 > %2").arg(panel ? panel->minimumSizeHint().width() : -1).arg(scroll->viewport()->width()));
                     check(panel != nullptr && noChildClipped(panel, &why),
                           QStringLiteral("%1 %2：没有控件被右侧裁掉").arg(key, sizeText), why);
-                    // 每个工具页在最小窗口下整页放得下，不出纵向滚动条（旗帜页 585 起放得下，最小高 590 留 5px 余量）。
-                    if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
+                    // 游戏选项随页面纵向滚动；其余工具在最小窗口下整页放得下。
+                    if (tool == ToolboxPage::Tool::GameSettings) {
+                        check(scroll->verticalScrollBar()->maximum() > 0, "游戏设置：页面可纵向滚动");
+                    } else if (size == QSize(MainWindowPageLayout::kMainWindowMinWidth, MainWindowPageLayout::kMainWindowMinHeight)) {
                         check(scroll->verticalScrollBar()->maximum() == 0,
                               QStringLiteral("%1 %2：没有纵向滚动范围").arg(key, sizeText),
                               QStringLiteral("max=%1 viewport=%2 content=%3").arg(scroll->verticalScrollBar()->maximum())
@@ -293,8 +295,8 @@ int UiToolboxLayoutCheck(QApplication &app) {
             QWidget *popover = window.findChild<QWidget *>(ToolboxPage::switchPopoverName());
             check(popover != nullptr && popover->isVisible() && popover->width() == 236, "点工具名弹出切换浮层（宽 236）", sizeText);
             check(popover != nullptr && popover->findChild<QListWidget *>() != nullptr &&
-                      popover->findChild<QListWidget *>()->count() == 9,
-                  "切换浮层列出九个工具");
+                      popover->findChild<QListWidget *>()->count() == ToolboxPage::tools().size(),
+                  "切换浮层列出目录中的全部工具");
             shot(QStringLiteral("switch"));
             if (auto *list = popover != nullptr ? popover->findChild<QListWidget *>() : nullptr) {
                 list->itemClicked(list->item(1));

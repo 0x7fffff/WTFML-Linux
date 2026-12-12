@@ -299,7 +299,7 @@ int UiFoldMotionChecks(QApplication &app) {
         check(ui.showSettingsCategory(QStringLiteral("launch"), MainWindowUI::showGameLogRowText()),
               QStringLiteral("仍可定位到显示游戏日志"));
 
-        for (const QString &name : {QStringLiteral("gameSettingsBindings"), QStringLiteral("settingsGroup-about-runtime"),
+        for (const QString &name : {QStringLiteral("settingsGroup-about-runtime"),
                                     QStringLiteral("settingsGroup-about-people")}) {
             auto *section = page->findChild<SettingsParts::ExpandSection *>(name);
             check(section && section->body()->isHidden(), QStringLiteral("%1 默认折叠").arg(name));

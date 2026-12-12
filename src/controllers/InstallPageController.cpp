@@ -110,7 +110,7 @@ void InstallPageController::refreshGameDefaultChoices() {
         if (!available) check->setChecked(false);
         check->setEnabled(available);
         check->setToolTip(available ? QString() :
-            MainWindow::tr("请在「设置 → 游戏」编辑，或从实例保存自定义值。"));
+            MainWindow::tr("请在「工具箱 → 游戏设置」编辑，或从实例保存自定义值。"));
     }
 }
 

@@ -640,10 +640,12 @@ int UiInstallLayoutCheck(QApplication &app) {
             settingsWindow.resize(1150, 720);
             settingsWindow.show();
             settingsWindow.activateWindow();
-            settingsUi.getTabWidget()->setCurrentIndex(MainWindowUI::settingsTabIndex());
-            settingsUi.showSettingsCategory(QStringLiteral("gameSettings"));
+            settingsUi.openToolboxTab();
+            auto *toolbox = new ToolboxPage(settingsUi.toolboxTab());
+            settingsUi.toolboxTab()->layout()->addWidget(toolbox);
+            toolbox->showTool(ToolboxPage::Tool::GameSettings);
             app.processEvents();
-            auto *scroll = qobject_cast<QScrollArea *>(settingsUi.getSettingsCategoryStack()->currentWidget());
+            auto *scroll = toolbox->findChild<QScrollArea *>(ToolboxPage::toolPageName(ToolboxPage::Tool::GameSettings));
             auto *bindingSection = scroll->findChild<SettingsParts::ExpandSection *>("gameSettingsBindings");
             auto *bindings = bindingSection->body();
             auto *options = scroll->findChild<QWidget *>("gameSettingsOptions");

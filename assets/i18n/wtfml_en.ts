@@ -12813,12 +12813,12 @@ Instance folder: %1</translation>
             <translation>Saved as custom options.</translation>
         </message>
         <message>
-            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
-            <translation>No custom key bindings saved. Edit them in Settings → Game or save them from an instance.</translation>
+            <source>还没有自定义键位。请在「工具箱 → 游戏设置」编辑，或从实例保存。</source>
+            <translation>No custom key bindings saved. Edit them in Toolbox → Game settings or save them from an instance.</translation>
         </message>
         <message>
-            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
-            <translation>No custom options saved. Edit them in Settings → Game or save them from an instance.</translation>
+            <source>还没有自定义选项。请在「工具箱 → 游戏设置」编辑，或从实例保存。</source>
+            <translation>No custom options saved. Edit them in Toolbox → Game settings or save them from an instance.</translation>
         </message>
         <message>
             <source>用自定义键位覆盖此实例中对应的原版键位？</source>
@@ -21289,8 +21289,8 @@ You can undo the last update in "Update center".</translation>
             <translation>File download failed.</translation>
         </message>
         <message>
-            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
-            <translation>Edit custom settings in Settings → Game or save them from an instance.</translation>
+            <source>请在「工具箱 → 游戏设置」编辑，或从实例保存自定义值。</source>
+            <translation>Edit custom settings in Toolbox → Game settings or save them from an instance.</translation>
         </message>
         <message>
             <source>已应用所选的自定义设置。</source>
@@ -36085,6 +36085,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务器状态与延迟</source>
             <translation>Check server status and latency</translation>
+        </message>
+        <message>
+            <source>游戏设置</source>
+            <translation>Game settings</translation>
+        </message>
+        <message>
+            <source>自定义键位与游戏选项</source>
+            <translation>Customize key bindings and game options</translation>
         </message>
         <message>
             <source>减一</source>

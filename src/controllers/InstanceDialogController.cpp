@@ -586,8 +586,8 @@ void InstanceDialogController::changeGameDefaults(InstanceSettingsDialog &dialog
         return;
     }
     if (stored.isEmpty()) {
-        warn(keys ? tr("还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。")
-                  : tr("还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。"));
+        warn(keys ? tr("还没有自定义键位。请在「工具箱 → 游戏设置」编辑，或从实例保存。")
+                  : tr("还没有自定义选项。请在「工具箱 → 游戏设置」编辑，或从实例保存。"));
         return;
     }
     if (InlineMessage::ask(overlay, MessageKind::Question, title,

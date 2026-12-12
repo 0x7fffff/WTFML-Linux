@@ -153,7 +153,6 @@ protected:
 
 class ThemeAdvancedEditor;
 class AgentPage;
-class PresetOptionsEditor;
 class MainWindowUI {
 public:
     explicit MainWindowUI(QMainWindow *parent);
@@ -2876,12 +2875,12 @@ public:
     // （settingsTabs + settingsCategoryStack），下标和 settingsCategoryKeys() 一一对应。
     // / 分页的键。**顺序就是界面上从左到右的顺序**，也是堆叠页的下标顺序。
     static QStringList settingsCategoryKeys() {
-        return {QStringLiteral("launch"), QStringLiteral("gameSettings"), QStringLiteral("look"),
+        return {QStringLiteral("launch"), QStringLiteral("look"),
                 QStringLiteral("download"), QStringLiteral("about")};
     }
     /// 同上的显示文字（页签上看到的）。**和键一条一条对齐**（两边条数一样是条不变量）。
     static QStringList settingsCategoryTexts() {
-        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "游戏"), QCoreApplication::translate("MainWindowUI", "个性化"),
+        return {QCoreApplication::translate("MainWindowUI", "启动"), QCoreApplication::translate("MainWindowUI", "个性化"),
                 QCoreApplication::translate("MainWindowUI", "下载"), QCoreApplication::translate("MainWindowUI", "关于")};
     }
     /// 页头里那一排分段页签（SettingsParts::SlidingTabs），第 N 个页签 = 堆叠页第 N 页。
@@ -3625,9 +3624,6 @@ public:
     /// 切到设置页的某个页签（键见 settingsCategoryKeys()），给出行标题时展开所在「高级」并把那一行滚进视野。
     /// @return 找到该行（或只切页签时页签存在）
     bool showSettingsCategory(const QString &key, const QString &rowLabel = QString());
-    void setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
-                                 std::function<bool(bool, const QVariantMap &)> edit);
-    void reloadGameDefaults(bool keys);
     QStackedWidget *getSettingsCategoryStack() const { return settingsCategoryStack; }
     /// 「游戏」那一页里的两层（版本树 / 安装页）。下标见 downloadGameTreeIndex()
     /// 和 downloadGameInstallIndex()。
@@ -3901,13 +3897,10 @@ private:
     /// 一一对应（见头文件上面「设置页：页头那一排分段页签」那段）。每一页里才是那张 grid，
     /// 行是上下结构，见 addSettingsPanel()。
     void setupSettingsPage(QWidget *page);
-    /// 设置页那五页的**内容**（各自往堆叠页里加一页，顺序就是 settingsCategoryKeys()
-    /// 的顺序）。拆成五个函数只为一件事：每一页的控件各自记账，
+    /// 设置页内容按 settingsCategoryKeys() 的顺序加入堆叠页。每一页的控件各自记账，
     /// 一个函数一个页面，这件事就不言自明。
     /// 每一页都是"自己的滚动区 + 自己的表格"，页面从 addSettingsPanel() 拿。
     void setupSettingsLaunchPanel(QStackedWidget *stack);
-    void setupSettingsGamePanel(QStackedWidget *stack);
-    PresetOptionsEditor *createGameDefaultsEditor(QWidget *parent, bool keys);
     void setupSettingsLookPanel(QStackedWidget *stack);
     void setupSettingsDownloadPanel(QStackedWidget *stack);
     void setupSettingsAboutPanel(QStackedWidget *stack);
@@ -4055,7 +4048,7 @@ private:
     QLabel *downloadHeaderSubtitleLabel = nullptr;
     QStackedWidget *downloadStack = nullptr;
     /// 设置页页头那一排分段页签与它下面那份堆叠页（见头文件上面「设置页：页头那一排分段页签」那段）。
-    /// 五页全是真的，每一页是一层滚动区（addSettingsPanel() 搭），堆叠页的下标就是
+    /// 每一页是一层滚动区（addSettingsPanel() 搭），堆叠页的下标就是
     /// settingsCategoryKeys() 的下标。
     SettingsParts::SlidingTabs *settingsTabs = nullptr;
     SettingsParts::SavedToast *settingsSavedToast = nullptr;
@@ -4063,10 +4056,6 @@ private:
     SettingsParts::CommitOnFocusOut *launchWrapperCommit = nullptr;
     QLineEdit *launchWrapperEdit = nullptr;
     QStackedWidget *settingsCategoryStack = nullptr;
-    PresetOptionsEditor *m_gameKeysEditor = nullptr;
-    PresetOptionsEditor *m_gameOptionsEditor = nullptr;
-    std::function<QVariantMap(bool)> m_loadGameDefaults;
-    std::function<bool(bool, const QVariantMap &)> m_editGameDefaults;
     QPushButton *m_aboutCheckUpdate = nullptr;
     QPushButton *m_aboutReleaseLink = nullptr;
     QLabel *m_aboutUpdateStatus = nullptr;

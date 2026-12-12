@@ -12,6 +12,8 @@
 #include "GlassPopover.hpp"
 #include "MotdText.hpp"
 #include "AutoHeight.hpp"
+#include "PresetOptionsEditor.hpp"
+#include "SettingsPageParts.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -55,7 +57,7 @@
 
 namespace {
 
-/// 九件工具的那张表（**键 / 名字 / 目录里那一句的唯一出处**，次序 = 目录页与切换浮层的次序）。
+/// 工具键、名称和摘要在目录页与切换浮层共用。
 struct ToolInfo {
     ToolboxPage::Tool tool;
     const char *key;
@@ -73,6 +75,7 @@ const ToolInfo kToolInfos[] = {
     {ToolboxPage::Tool::Trim, "trim", QT_TRANSLATE_NOOP("ToolboxPage", "纹饰搭配"), QT_TRANSLATE_NOOP("ToolboxPage", "盔甲纹饰与材料搭配")},
     {ToolboxPage::Tool::Download, "download", QT_TRANSLATE_NOOP("ToolboxPage", "高速下载"), QT_TRANSLATE_NOOP("ToolboxPage", "直链下载，可断点续传")},
     {ToolboxPage::Tool::Server, "server", QT_TRANSLATE_NOOP("ToolboxPage", "延迟测试"), QT_TRANSLATE_NOOP("ToolboxPage", "服务器状态与延迟")},
+    {ToolboxPage::Tool::GameSettings, "gameSettings", QT_TRANSLATE_NOOP("ToolboxPage", "游戏设置"), QT_TRANSLATE_NOOP("ToolboxPage", "自定义键位与游戏选项")},
 };
 
 const ToolInfo *infoOf(ToolboxPage::Tool tool) {
@@ -92,7 +95,7 @@ const ToolInfo *infoOf(ToolboxPage::Tool tool) {
 // 坐标系里 = 屏幕上 1.7 px —— 和界面里正文笔画差不多粗细。色由调用方给：面板那边
 // 拿主题色的 `Ink` 档（深色主题下换 `Pure`），不在这里另立一条配色。
 //
-// NOTE: 九件一件一个 switch 分支，**没有 default 省略** —— 以后往 `Tool` 里加一件，
+// 每个工具对应一个图标分支。新增 Tool 枚举值时，
 // 编译器会在这里点名。
 QIcon drawToolIcon(ToolboxPage::Tool tool, const QColor &ink) {
     constexpr int kSide = 48;
@@ -217,6 +220,14 @@ QIcon drawToolIcon(ToolboxPage::Tool tool, const QColor &ink) {
             painter.drawLine(QPointF(20, 23), QPointF(24, 29));
             painter.drawLine(QPointF(24, 29), QPointF(28, 23));
         }
+        break;
+    case ToolboxPage::Tool::GameSettings:
+        painter.drawLine(QPointF(9, 14), QPointF(39, 14));
+        painter.drawLine(QPointF(9, 24), QPointF(39, 24));
+        painter.drawLine(QPointF(9, 34), QPointF(39, 34));
+        painter.drawLine(QPointF(18, 10), QPointF(18, 18));
+        painter.drawLine(QPointF(30, 20), QPointF(30, 28));
+        painter.drawLine(QPointF(22, 30), QPointF(22, 38));
         break;
     }
     painter.end();
@@ -1266,7 +1277,7 @@ private:
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// 九件工具那张表（键 / 名字 / 用途）
+// 工具键、名称与摘要
 // ---------------------------------------------------------------------------
 
 QString ToolboxPage::toolKey(Tool tool) {
@@ -1477,6 +1488,7 @@ QWidget *ToolboxPage::ensureTool(Tool tool) {
     case Tool::Banner: panel = buildBannerPanel(); break;
     case Tool::Trim: panel = buildTrimPanel(); break;
     case Tool::Download: panel = buildDownloadPanel(); break;
+    case Tool::GameSettings: panel = buildGameSettingsPanel(); break;
     }
     panel->setObjectName(toolPanelName(tool));
     panel->layout()->setContentsMargins(0, 4, 0, 0);
@@ -1502,6 +1514,63 @@ QWidget *ToolboxPage::ensureTool(Tool tool) {
     // 先让 controller 灌表、恢复输入、算出初值，再换到这一页（`showTool()` 接着做）。
     emit toolBuilt(tool);
     return scroll;
+}
+
+QWidget *ToolboxPage::buildGameSettingsPanel() {
+    auto *panel = new QWidget(this);
+    auto *layout = new QVBoxLayout(panel);
+    auto *bindings = new SettingsParts::ExpandSection(
+        QCoreApplication::translate("MainWindowSettingsPage", "按键绑定"), panel);
+    bindings->setObjectName(QStringLiteral("gameSettingsBindings"));
+    layout->addWidget(bindings);
+    auto *options = new SettingsParts::SettingsGroup(
+        QCoreApplication::translate("MainWindowSettingsPage", "游戏选项"), panel);
+    options->setObjectName(QStringLiteral("gameSettingsOptions"));
+    layout->addWidget(options);
+
+    m_gameDefaultsToast = new SettingsParts::SavedToast(this);
+    m_gameDefaultsToast->setObjectName(QStringLiteral("toolboxGameSettingsSavedToast"));
+    m_gameKeysEditor = createGameDefaultsEditor(bindings->body(), true);
+    bindings->bodyLayout()->addWidget(m_gameKeysEditor);
+    auto *rows = options->rowsHost();
+    m_gameOptionsEditor = createGameDefaultsEditor(rows, false);
+    rows->layout()->addWidget(m_gameOptionsEditor);
+    layout->addStretch(1);
+    return panel;
+}
+
+void ToolboxPage::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
+                                          std::function<bool(bool, const QVariantMap &)> edit) {
+    m_loadGameDefaults = std::move(load);
+    m_editGameDefaults = std::move(edit);
+    reloadGameDefaults(true);
+    reloadGameDefaults(false);
+}
+
+PresetOptionsEditor *ToolboxPage::createGameDefaultsEditor(QWidget *parent, bool keys) {
+    QList<PresetOptionsEditor::Entry> entries;
+    if (m_loadGameDefaults) {
+        const auto values = m_loadGameDefaults(keys);
+        for (auto it = values.cbegin(); it != values.cend(); ++it) entries.append({it.key(), it.value().toString()});
+    }
+    using Mode = PresetOptionsEditor::Mode;
+    auto *editor = new PresetOptionsEditor(entries, parent, keys ? Mode::Keys : Mode::Options,
+                                            PresetOptionsEditor::Presentation::InlineVanilla);
+    if (m_editGameDefaults) {
+        editor->setVanillaEditsHandler([this, keys](const QVariantMap &edits) {
+            if (m_editGameDefaults(keys, edits)) m_gameDefaultsToast->ping();
+        });
+    }
+    return editor;
+}
+
+void ToolboxPage::reloadGameDefaults(bool keys) {
+    auto *&editor = keys ? m_gameKeysEditor : m_gameOptionsEditor;
+    if (!editor) return;
+    auto *parent = editor->parentWidget();
+    delete editor;
+    editor = createGameDefaultsEditor(parent, keys);
+    parent->layout()->addWidget(editor);
 }
 
 void ToolboxPage::showTool(Tool tool) {

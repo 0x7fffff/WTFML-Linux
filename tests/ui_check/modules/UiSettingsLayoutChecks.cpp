@@ -11,7 +11,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               "最后一页就是设置页", settingsPage != nullptr ? settingsPage->objectName()
                                                              : QString());
 
-        // 设置页 = 页头（标题 + 5 个分段页签 + 搜索）+ 五页堆叠，每页一层滚动区、一块最宽 720 居中的表单。
+        // 设置页每个页签是一层滚动区和一块最宽 720 的居中表单。
         // 第 N 个页签 = 堆叠页第 N 页；没有左侧索引栏，也没有二级目录。
         auto *settingsTabs =
             settingsPage->findChild<SettingsParts::SlidingTabs *>(MainWindowUI::settingsTabsName());
@@ -23,13 +23,11 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
               "没有左侧索引栏，也没有二级目录");
         const QStringList categoryKeys = MainWindowUI::settingsCategoryKeys();
         const QStringList categoryTexts = MainWindowUI::settingsCategoryTexts();
-        check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("gameSettings"),
-                                           QStringLiteral("look"), QStringLiteral("download"),
+        check(categoryKeys == QStringList({QStringLiteral("launch"), QStringLiteral("look"), QStringLiteral("download"),
                                            QStringLiteral("about")}) &&
-                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("游戏"),
-                                                QStringLiteral("个性化"), QStringLiteral("下载"),
+                  categoryTexts == QStringList({QStringLiteral("启动"), QStringLiteral("个性化"), QStringLiteral("下载"),
                                                 QStringLiteral("关于")}),
-              "一级分类是 启动 / 游戏 / 个性化 / 下载 / 关于");
+              "一级分类是 启动 / 个性化 / 下载 / 关于");
         if (settingsTabs != nullptr && categoryStack != nullptr) {
             check(settingsTabs->count() == categoryKeys.size() &&
                       categoryStack->count() == categoryKeys.size(),
@@ -320,11 +318,16 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
         auto *downloadForm = formFor(QStringLiteral("download"));
         check(downloadForm && downloadForm->findChild<QCheckBox *>(MainWindowUI::warnMissingDependenciesCheckName()),
               "前置模组检查在「下载」页");
-        if (auto *game = formFor(QStringLiteral("gameSettings"))) {
-            ui.showSettingsCategory(QStringLiteral("gameSettings"));
+        check(!ui.showSettingsCategory(QStringLiteral("gameSettings")), "游戏设置已迁出设置页");
+        {
+            auto *toolbox = new ToolboxPage(ui.toolboxTab());
+            ui.toolboxTab()->layout()->addWidget(toolbox);
+            ui.openToolboxTab();
+            toolbox->showTool(ToolboxPage::Tool::GameSettings);
             QApplication::processEvents();
-            auto *bindings = game->findChild<SettingsParts::ExpandSection *>(QStringLiteral("gameSettingsBindings"));
-            auto *options = game->findChild<SettingsParts::SettingsGroup *>(QStringLiteral("gameSettingsOptions"));
+            auto *game = toolbox->findChild<QWidget *>(ToolboxPage::toolPanelName(ToolboxPage::Tool::GameSettings));
+            auto *bindings = game ? game->findChild<SettingsParts::ExpandSection *>(QStringLiteral("gameSettingsBindings")) : nullptr;
+            auto *options = game ? game->findChild<SettingsParts::SettingsGroup *>(QStringLiteral("gameSettingsOptions")) : nullptr;
             auto *optionsEditor = options ? options->findChild<QTableWidget *>() : nullptr;
             check(bindings && options && game->layout()->indexOf(bindings) == 0 &&
                       game->layout()->indexOf(options) == 1 && !bindings->expanded() &&
@@ -332,7 +335,7 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                   "游戏设置页上方按键默认折叠，下方原版游戏选项常显");
             if (bindings) {
                 auto *header = bindings->findChild<QPushButton *>();
-                auto *toast = settingsPage->findChild<QWidget *>(QStringLiteral("settingsSavedToast"));
+                auto *toast = toolbox->findChild<QWidget *>(QStringLiteral("toolboxGameSettingsSavedToast"));
                 if (header) header->click();
                 QApplication::processEvents();
                 check(header && bindings->expanded() && toast && !toast->isVisible(),
@@ -344,7 +347,9 @@ int UiSettingsLayoutChecks(MainWindowUI &ui, QTabWidget * &tabs) {
                       "展开按键后，两组原版控件可同时编辑");
                 bindings->setExpanded(false, false);
             }
+            tabs->setCurrentIndex(MainWindowUI::settingsTabIndex());
             ui.showSettingsCategory(QStringLiteral("launch"));
+            delete toolbox;
         }
 
         {

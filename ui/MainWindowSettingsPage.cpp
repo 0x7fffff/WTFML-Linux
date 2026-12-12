@@ -1,6 +1,6 @@
-// 设置页：顶部 5 个分段页签（启动 / 游戏 / 个性化 / 下载 / 关于）+ 单栏表单（最宽 720，居中）。
+// 设置页：顶部四个分段页签与单栏表单（最宽 720，居中）。
 // 每个分组 = 小标题 + 一层极淡分组底（方案 B）；行 = 左标签右 220px 控件列，内容宽 < 600 时上下叠放；
-// 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」、游戏按键和关于页的详细信息。
+// 输入失焦或回车即存，右上淡出「已保存」；折叠行用于「高级」和关于页的详细信息。
 // 部件在 SettingsPageParts.*；这里只摆控件。
 #include "MainWindowUI.hpp"
 #include "HomeQuickLimit.hpp"
@@ -12,7 +12,6 @@
 #include "ElidedLabel.hpp"
 #include "Glass.hpp"
 #include "MemorySlider.hpp"
-#include "PresetOptionsEditor.hpp"
 #include "SettingsPageParts.hpp"
 #include "Theme.hpp"
 #include "ThemeAdvancedEditor.hpp"
@@ -232,13 +231,12 @@ void MainWindowUI::setupSettingsPage(QWidget *page) {
     headLayout->addWidget(search);
     pageLayout->addWidget(header);
 
-    // ---- 页体：五页堆叠，各自一层滚动区 ----
+    // ---- 页体：四页堆叠，各自一层滚动区 ----
     settingsCategoryStack = new QStackedWidget(page);
     settingsCategoryStack->setObjectName(settingsCategoryStackName());
     pageLayout->addWidget(settingsCategoryStack, 1);
     // 加页顺序 = settingsCategoryKeys() 的顺序 = 页签顺序（ui_check 逐页核）。
     setupSettingsLaunchPanel(settingsCategoryStack);
-    setupSettingsGamePanel(settingsCategoryStack);
     setupSettingsLookPanel(settingsCategoryStack);
     setupSettingsDownloadPanel(settingsCategoryStack);
     setupSettingsAboutPanel(settingsCategoryStack);
@@ -518,58 +516,6 @@ void MainWindowUI::setupSettingsLaunchPanel(QStackedWidget *stack) {
     addRow(data, QCoreApplication::translate("MainWindowSettingsPage", "首次使用测试"), firstRunTestButton,
            Placement::Natural, QCoreApplication::translate("MainWindowSettingsPage", "在独立窗口中使用空白设置、账号和游戏目录。"));
     panel.layout->addStretch(1);
-}
-
-void MainWindowUI::setupSettingsGamePanel(QStackedWidget *stack) {
-    const SettingsPanel panel = addSettingsPanel(stack, QStringLiteral("gameSettings"));
-    auto *bindings = new ExpandSection(QCoreApplication::translate("MainWindowSettingsPage", "按键绑定"), panel.form);
-    bindings->setObjectName(QStringLiteral("gameSettingsBindings"));
-    panel.layout->addWidget(bindings);
-    auto *options = addGroup(panel, QCoreApplication::translate("MainWindowSettingsPage", "游戏选项"));
-    options->setObjectName(QStringLiteral("gameSettingsOptions"));
-    auto *rows = options->rowsHost();
-    QObject::connect(stack, &QStackedWidget::currentChanged, rows, [this, stack, scroll = panel.scroll, bindings, rows] {
-        if (stack->currentWidget() != scroll || rows->layout()->count() != 0) return;
-        m_gameKeysEditor = createGameDefaultsEditor(bindings->body(), true);
-        bindings->bodyLayout()->addWidget(m_gameKeysEditor);
-        m_gameOptionsEditor = createGameDefaultsEditor(rows, false);
-        rows->layout()->addWidget(m_gameOptionsEditor);
-    });
-    panel.layout->addStretch(1);
-}
-
-void MainWindowUI::setGameDefaultsHandlers(std::function<QVariantMap(bool)> load,
-                                           std::function<bool(bool, const QVariantMap &)> edit) {
-    m_loadGameDefaults = std::move(load);
-    m_editGameDefaults = std::move(edit);
-    reloadGameDefaults(true);
-    reloadGameDefaults(false);
-}
-
-PresetOptionsEditor *MainWindowUI::createGameDefaultsEditor(QWidget *parent, bool keys) {
-    QList<PresetOptionsEditor::Entry> entries;
-    if (m_loadGameDefaults) {
-        const auto values = m_loadGameDefaults(keys);
-        for (auto it = values.cbegin(); it != values.cend(); ++it) entries.append({it.key(), it.value().toString()});
-    }
-    using Mode = PresetOptionsEditor::Mode;
-    auto *editor = new PresetOptionsEditor(entries, parent, keys ? Mode::Keys : Mode::Options,
-                                            PresetOptionsEditor::Presentation::InlineVanilla);
-    if (m_editGameDefaults) {
-        editor->setVanillaEditsHandler([this, keys](const QVariantMap &edits) {
-            if (m_editGameDefaults(keys, edits)) settingsSavedToast->ping();
-        });
-    }
-    return editor;
-}
-
-void MainWindowUI::reloadGameDefaults(bool keys) {
-    auto *&editor = keys ? m_gameKeysEditor : m_gameOptionsEditor;
-    if (!editor) return;
-    auto *parent = editor->parentWidget();
-    delete editor;
-    editor = createGameDefaultsEditor(parent, keys);
-    parent->layout()->addWidget(editor);
 }
 
 void MainWindowUI::setupSettingsLookPanel(QStackedWidget *stack) {

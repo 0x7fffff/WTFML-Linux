@@ -12626,11 +12626,11 @@ Minecraft：%2%3
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有自定义键位。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <source>还没有自定义键位。请在「工具箱 → 游戏设置」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>还没有自定义选项。请在「设置 → 游戏」编辑，或从实例保存。</source>
+            <source>还没有自定义选项。请在「工具箱 → 游戏设置」编辑，或从实例保存。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -20832,7 +20832,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>请在「设置 → 游戏」编辑，或从实例保存自定义值。</source>
+            <source>请在「工具箱 → 游戏设置」编辑，或从实例保存自定义值。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -35484,6 +35484,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         </message>
         <message>
             <source>服务器状态与延迟</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>游戏设置</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>自定义键位与游戏选项</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

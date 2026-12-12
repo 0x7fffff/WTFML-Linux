@@ -381,8 +381,7 @@ int MwWorkspaceCheck(QApplication &app) {
             check(installKeys && installOptions && !installKeys->isEnabled() && !installOptions->isEnabled(),
                   "installer starts with both custom groups unavailable");
             const auto openGameSettings = [&] {
-                tabs->setCurrentIndex(MainWindowUI::settingsTabIndex());
-                window.ui()->showSettingsCategory(QStringLiteral("gameSettings"));
+                window.ui()->openToolboxTab(QStringLiteral("gameSettings"));
                 app.processEvents();
             };
             const auto fovSlider = [&]() -> QSlider * {
