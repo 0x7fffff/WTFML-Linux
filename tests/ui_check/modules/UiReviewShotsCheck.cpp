@@ -58,6 +58,10 @@
 #include "VersionIcons.hpp"
 
 // 「Java 管理」「服务端控制台」「服务端设置」三页：官网截图（--site）要单独摆出来拍。
+#include "AccountSkinDialog.hpp"
+#include "AuthlibLoginPrompt.hpp"
+#include "HudConversation.hpp"
+#include "HudWindow.hpp"
 #include "JavaManageDialog.hpp"
 #include "ServerConsolePage.hpp"
 #include "ServerSettingsPage.hpp"
@@ -67,10 +71,12 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QDir>
+#include <QEventLoop>
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QFrame>
 #include <QKeyEvent>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QToolButton>
@@ -90,6 +96,7 @@
 #include <QTranslator>
 #include <QTreeWidget>
 
+#include <functional>
 #include <tuple>
 
 namespace {
@@ -2355,23 +2362,13 @@ QString siteDemoInstanceName(int index) {
     }
 }
 
-/// 官网那五份实例（名字、版本、加载器照任务单）。
+/// 官网主页：只有当前实例（出厂默认不显示收藏 / 最近游玩）。
 void fillSiteHome(MainWindowUI &ui) {
     const QString shadersName = siteDemoInstanceName(0);
-    const QString createName = siteDemoInstanceName(1);
-    const QString techName = siteDemoInstanceName(2);
-    const QString vanillaName = siteDemoInstanceName(3);
-    const QString skyblockName = siteDemoInstanceName(4);
-    const QString vanillaLabel = QCoreApplication::translate("MainWindow", "原版");
-    const QList<MainWindowUI::HomeQuickItem> all{
-        siteHomeItem(shadersName, shadersName, QStringLiteral("Minecraft 1.21.1 / Fabric 0.16.9"), true, true, true),
-        siteHomeItem(createName, createName, QStringLiteral("Minecraft 1.20.1 / Forge 47.2.0"), false, true, true),
-        siteHomeItem(techName, techName, QStringLiteral("Minecraft 1.21.1 / NeoForge 21.1.77"), false, true, false),
-        siteHomeItem(vanillaName, vanillaName, QStringLiteral("Minecraft 1.21.4 / %1").arg(vanillaLabel), false, false,
-                     true),
-        siteHomeItem(skyblockName, skyblockName, QStringLiteral("Minecraft 1.20.4 / Fabric 0.15.11"), false, false,
-                     true)};
-    ui.setHomeQuickRows({all.at(0)}, {all.at(1), all.at(2)}, {all.at(0), all.at(1), all.at(3)});
+    const MainWindowUI::HomeQuickItem current =
+        siteHomeItem(shadersName, shadersName, QStringLiteral("Minecraft 1.21.1 / Fabric 0.16.9"), true, true, true);
+    // 出厂默认：主页快速启动的「收藏」「上次游玩」两项为 0，实例带整条收起，只剩当前实例的启动区。
+    ui.setHomeQuickRows({current}, {}, {});
     ui.setHomeQuickMode(MainWindowUI::HomeQuickMode::Current);
     // 中英文都给一条演示一言（和 shot-home 同一来源），look-home-* 两种语言版面才一致。
     ui.setHomeHeroQuote(
@@ -2393,7 +2390,14 @@ void makeSiteInstanceFixture(const QString &root) {
     const auto mkfile = [](const QString &path, qint64 bytes) {
         QDir().mkpath(QFileInfo(path).absolutePath());
         QFile file(path);
-        if (file.open(QIODevice::WriteOnly)) file.resize(bytes);
+        if (!file.open(QIODevice::WriteOnly)) return;
+        file.resize(bytes);
+        // 修改时间错开：全是同一分钟的列表一看就是造的。
+        static int serial = 0;
+        ++serial;
+        file.setFileTime(QDateTime(QDate(2026, 10, 3).addDays((serial * 13) % 60),
+                                   QTime(9 + serial % 11, (serial * 17) % 60)),
+                         QFileDevice::FileModificationTime);
     };
     for (const auto &mod : {qMakePair(QStringLiteral("fabric-api-0.115.0+1.21.1.jar"), qint64(2211840)),
                             qMakePair(QStringLiteral("sodium-fabric-0.6.13+mc1.21.1.jar"), qint64(892928)),
@@ -2462,7 +2466,14 @@ void fillSiteModpackTree(MainWindowUI &ui) {
 /// 服务端那一页的字段表：名字 / 值域照产品那张唯一出处。
 QList<ServerSettingsPage::FieldView> siteServerFields() {
     QList<ServerSettingsPage::FieldView> views;
+    // 只摆最常改的十项，整页放得下、不带半行切在底边（其余项照产品在页里滚动）。
+    static const QStringList shown{QStringLiteral("motd"),       QStringLiteral("server-port"),
+                                   QStringLiteral("max-players"), QStringLiteral("difficulty"),
+                                   QStringLiteral("gamemode"),    QStringLiteral("hardcore"),
+                                   QStringLiteral("level-name"),  QStringLiteral("online-mode"),
+                                   QStringLiteral("white-list"),  QStringLiteral("pvp")};
     for (const ServerPropertiesForm::Field &field : ServerPropertiesForm::commonFields()) {
+        if (!shown.contains(field.key)) continue;
         ServerSettingsPage::FieldView view;
         view.key = field.key;
         view.label = field.label;
@@ -2572,6 +2583,90 @@ QJsonObject siteApprovalRequest() {
                      {QStringLiteral("reason"), demoText("不经过网络", "No network access")}}}};
 }
 
+
+/// 表单滚区的底边切在某一行中间时，多滚一点让这一行整行露出（下一行落在视口外），免得截图底边带半行字。
+void alignScrollBottomToRow(QScrollArea *scroll) {
+    if (scroll == nullptr || scroll->widget() == nullptr) return;
+    const int viewportHeight = scroll->viewport()->height();
+    int cut = 0;
+    for (QWidget *child : scroll->widget()->findChildren<QWidget *>()) {
+        if (!child->isVisible() || child->height() < 8 || child->height() > 80) continue;  // 只看一行里的控件
+        const int top = child->mapTo(scroll->viewport(), QPoint(0, 0)).y();
+        const int bottom = top + child->height();
+        if (top < viewportHeight && bottom > viewportHeight) cut = qMax(cut, bottom - viewportHeight);
+    }
+    if (cut > 0) scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->value() + cut + 6);
+}
+
+/// 在 @p ms 毫秒内照常跑事件循环：HUD 浮层的重摆、淡入是排在定时器里的，pump() 几轮等不到。
+void waitMs(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+/// HUD 里的实例列表：和主页同一批演示实例，副题照 HUD 那种「加载器 + 游戏版本」。
+QList<HudWindow::Instance> siteHudInstances() {
+    const QString vanilla = QCoreApplication::translate("MainWindow", "原版");
+    const QList<std::pair<QString, QString>> rows{
+        {siteDemoInstanceName(0), QStringLiteral("Fabric 1.21.1")},
+        {siteDemoInstanceName(1), QStringLiteral("Forge 1.20.1")},
+        {siteDemoInstanceName(2), QStringLiteral("NeoForge 1.21.1")},
+        {siteDemoInstanceName(3), vanilla + QStringLiteral(" 1.21.4")},
+        {siteDemoInstanceName(4), QStringLiteral("Fabric 1.20.4")}};
+    QList<HudWindow::Instance> list;
+    for (const auto &[name, subtitle] : rows)
+        list.append(HudWindow::Instance{name, name, subtitle,
+                                        QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(name), 52)),
+                                        QString()});
+    return list;
+}
+
+/// HUD 出透明底 PNG：输入条和下方浮层是两个顶层窗，各自 grab() 后叠到透明画布上，胶囊外全透明（不垫底色、不带阴影）。
+/// 离屏的屏幕只有 400×300（800×600 ÷ QT_SCALE_FACTOR），下方放不下浮层会翻到胶囊上方；
+/// 真机上默认就在下方，这里照下方的位置摆（缝宽取翻转后实际量到的那一道）。
+bool saveHudShot(HudWindow &hud, const QString &out, const QString &name, int *saved) {
+    waitMs(450);
+    const QRect capsule = hud.geometry();
+    QWidget *below = hud.belowPanel();
+    const bool hasBelow = below != nullptr && below->isVisible();
+    QRect panel;
+    if (hasBelow) {
+        const bool flipped = below->y() < capsule.y();
+        const int gap = flipped ? capsule.y() - (below->y() + below->height()) : below->y() - (capsule.y() + capsule.height());
+        panel = QRect(QPoint(capsule.x(), capsule.y() + capsule.height() + gap), below->size());
+    }
+    const QRect area = hasBelow ? capsule | panel : capsule;
+    const qreal dpr = hud.devicePixelRatioF();
+    QImage canvas(QSize(qRound(area.width() * dpr), qRound(area.height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+    canvas.setDevicePixelRatio(dpr);
+    canvas.fill(Qt::transparent);
+    {
+        QPainter painter(&canvas);
+        painter.drawPixmap(capsule.topLeft() - area.topLeft(), hud.grab());
+        if (hasBelow) painter.drawPixmap(panel.topLeft() - area.topLeft(), below->grab());
+    }
+    const bool ok = canvas.save(QDir(out).filePath(name + QStringLiteral(".png")));
+    if (ok && saved != nullptr) ++*saved;
+    std::printf("  %s  %dx%d（胶囊 %dx%d，浮层 %dx%d）\n", qPrintable(name), canvas.width(), canvas.height(),
+                capsule.width(), capsule.height(), hasBelow ? panel.width() : 0, hasBelow ? panel.height() : 0);
+    return ok;
+}
+
+/// 提示卡（同步弹出，卡在嵌套循环里）：定时拍一张，再点「取消」让它返回。
+void shotPromptThenCancel(QMainWindow &window, MainWindowUI &ui, const std::function<void(const QString &)> &shot,
+                          const QString &name, const QString &cancelText) {
+    QTimer::singleShot(300, &window, [&window, &ui, shot, name, cancelText] {
+        shot(name);
+        for (QPushButton *button : window.findChildren<QPushButton *>()) {
+            if (!button->isVisible() || button->text() != cancelText) continue;
+            button->click();
+            return;
+        }
+        ui.overlay()->dismiss();
+    });
+}
+
 int runSite(QApplication &app, const ShotOptions &options) {
     QDir().mkpath(options.out);
     // 先钉主题再建窗口：MainWindowUI 的控件是在构造里按当时那份调色板摆的。
@@ -2672,9 +2767,6 @@ int runSite(QApplication &app, const ShotOptions &options) {
     }
     applyTheme(QStringLiteral("dark"));
     reportLabel(shadersName, QStringLiteral("主页当前实例"));
-    reportLabel(createName, QStringLiteral("主页收藏实例"));
-    reportLabel(vanillaName, QStringLiteral("主页最近实例"));
-    reportLabel(QStringLiteral("Steve"), QStringLiteral("主页账号"));
 
     // ---- 设置 › 个性化 › 外观：背景图 / 主题色 / 文字不透明度 ----
     {
@@ -2733,6 +2825,8 @@ int runSite(QApplication &app, const ShotOptions &options) {
                                        ? ui.getThemeImageRow(0).state->text()
                                        : QStringLiteral("?")));
         }
+        alignScrollBottomToRow(scroll);
+        pump();
         reportLabel(MainWindowUI::themeAccentRowText(), QStringLiteral("设置行"));
         reportLabel(MainWindowUI::themeTextOpacityRowText(), QStringLiteral("设置行"));
         reportLabel(QCoreApplication::translate("MainWindowSettingsPage", "背景图"), QStringLiteral("设置分组"));
@@ -2879,6 +2973,11 @@ int runSite(QApplication &app, const ShotOptions &options) {
         ui.setDownloadHeaderRow(MainWindowUI::downloadCategoryModpackIndex());
         ui.getDownloadStack()->setCurrentIndex(MainWindowUI::downloadCategoryModpackIndex());
         fillSiteModpackTree(ui);
+        // 来源 / 类型两个筛选框平时由联网结果灌，这里补上「全部」，免得摆着两个空框。
+        for (const QString &name : {MainWindowUI::downloadFilterSourceComboName(QStringLiteral("modpack")),
+                                    MainWindowUI::downloadFilterTypeComboName(QStringLiteral("modpack"))})
+            if (auto *combo = window.findChild<QComboBox *>(name); combo != nullptr && combo->count() == 0)
+                combo->addItem(QCoreApplication::translate("DownloadFilterController", "全部"));
         pump();
         std::printf("  导入底页：下载 › 整合包，%d 个包\n",
                     ui.getDownloadResourceTree(QStringLiteral("modpack")) != nullptr
@@ -2951,10 +3050,74 @@ int runSite(QApplication &app, const ShotOptions &options) {
                         dialog.width(), dialog.height());
             dialog.showPage(QStringLiteral("mod"));
             pump();
+            // 每个模组配一块字母图标（产品里是平台图标），再给四个模组摆上「可更新」箭头。
+            {
+                const QList<QColor> palette{QColor(0x3c, 0x9e, 0x7a), QColor(0x4f, 0x8a, 0xd8),
+                                            QColor(0xc9, 0x7a, 0x3c), QColor(0x7a, 0x5c, 0xc9),
+                                            QColor(0x9e, 0x4b, 0x6a), QColor(0x4b, 0x7a, 0x9e)};
+                const QDir modsDir(root + QStringLiteral("/mods"));
+                int colorIndex = 0;
+                for (const QFileInfo &info : modsDir.entryInfoList(QDir::Files, QDir::Name))
+                    dialog.setFileIcon(info.absoluteFilePath(),
+                                       letterMark(palette.at(colorIndex++ % palette.size()), info.fileName(), 64));
+                const auto arrow = [](const QString &current, const QString &latest, const QString &age) {
+                    UpdateArrowInfo info;
+                    info.currentVersion = current;
+                    info.currentAge = demoText("86 天前", "86 days ago");
+                    info.latestVersion = latest;
+                    info.latestAge = age;
+                    info.modrinthChangelogUrl = QStringLiteral("https://modrinth.com/");
+                    return info;
+                };
+                const QString mods = root + QStringLiteral("/mods/");
+                QHash<QString, UpdateArrowInfo> arrows;
+                const auto addArrow = [&](const QString &file, const QString &current, const QString &latest,
+                                          const QString &age) {
+                    arrows.insert(QFileInfo(mods + file).absoluteFilePath(), arrow(current, latest, age));
+                };
+                addArrow(QStringLiteral("appleskin-fabric-3.0.5+mc1.21.jar"), QStringLiteral("3.0.5"),
+                         QStringLiteral("3.0.6"), demoText("3 天前", "3 days ago"));
+                addArrow(QStringLiteral("create-1.21.1-6.0.6.jar"), QStringLiteral("6.0.6"), QStringLiteral("6.0.8"),
+                         demoText("9 天前", "9 days ago"));
+                addArrow(QStringLiteral("fabric-api-0.115.0+1.21.1.jar"), QStringLiteral("0.115.0"),
+                         QStringLiteral("0.116.1"), demoText("5 天前", "5 days ago"));
+                addArrow(QStringLiteral("ferritecore-7.0.2-fabric.jar"), QStringLiteral("7.0.2"),
+                         QStringLiteral("7.1.1"), demoText("12 天前", "12 days ago"));
+                dialog.setFileUpdates(arrows.keys(), true, arrows);
+                pump();
+            }
             if (InstanceFilesPage *page = dialog.filesPage(QStringLiteral("mod")); page != nullptr) {
-                std::printf("  实例·模组：%d 行\n", page->list() != nullptr ? page->list()->count() : -1);
+                std::printf("  实例·模组：%d 行，%d 条带更新箭头\n", page->list() != nullptr ? page->list()->count() : -1,
+                            4);
             }
             shot(QStringLiteral("inst-mods"));
+
+            // 复制 / 移动模组到别的实例（#364）：先挑目标（收藏、最近启动的在前）；目标的游戏版本或加载器
+            // 和本实例不同时，确认框多出「自动下载同模组匹配的版本」一档。文案取 InstanceDialogController 的翻译。
+            {
+                const auto ctl = [](const char *text) {
+                    return QCoreApplication::translate("InstanceDialogController", text);
+                };
+                const QString copyTitle = ctl("复制模组");
+                const QString withLoader = ctl("%1（%2 / %3）");
+                const QStringList labels{withLoader.arg(skyblockName, QStringLiteral("1.20.4"), QStringLiteral("Fabric")),
+                                         withLoader.arg(createName, QStringLiteral("1.20.1"), QStringLiteral("Forge")),
+                                         withLoader.arg(techName, QStringLiteral("1.21.1"), QStringLiteral("NeoForge")),
+                                         ctl("%1（%2）").arg(vanillaName, QStringLiteral("1.21.4"))};
+                QList<QStringList> searchTexts;
+                for (const QString &label : labels) searchTexts.append({label});
+                int row = -1;
+                shotPromptThenCancel(window, ui, shot, QStringLiteral("inst-mods-copy-pick"), ctl("取消"));
+                InlineMessage::pickFromList(
+                    ui.overlay(), copyTitle,
+                    ctl("选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）"), labels, searchTexts, 0, &row);
+                pump();
+                shotPromptThenCancel(window, ui, shot, QStringLiteral("inst-mods-copy"), ctl("取消"));
+                InlineMessage::ask(ui.overlay(), MessageKind::Warning, copyTitle,
+                                   ctl("您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗").arg(ctl("复制")),
+                                   {ctl("确定"), ctl("取消"), ctl("自动下载同模组匹配的版本")}, 0);
+                pump();
+            }
 
             dialog.showPage(QStringLiteral("save"));
             pump();
@@ -2968,8 +3131,8 @@ int runSite(QApplication &app, const ShotOptions &options) {
 
             // 版本升级：另存副本 / 原地升级两颗按钮 + 快照与校验的说明。
             dialog.setUpgradeContext(
-                demoText("当前实例：光影与优化-1.21.1\nMinecraft 1.21.1 / Fabric 0.16.9",
-                         "Current instance: Shaders 1.21.1\nMinecraft 1.21.1 / Fabric 0.16.9"));
+                demoText("当前版本：Minecraft 1.21.1 / Fabric 0.16.9",
+                         "Current version: Minecraft 1.21.1 / Fabric 0.16.9"));
             dialog.setTransferTargets(
                 QStringLiteral("upgrade"),
                 {{demoText("Minecraft 1.21.4（未安装）", "Minecraft 1.21.4 (not installed)"), QStringLiteral("1.21.4")},
@@ -3003,20 +3166,15 @@ int runSite(QApplication &app, const ShotOptions &options) {
                  QStringLiteral("options"), QStringLiteral("resourcepacks"), QStringLiteral("shaderpacks"),
                  QStringLiteral("servers")});
             dialog.setUpgradeModChecks(
-                {{QStringLiteral("Sodium 0.6.13"), demoText("可沿用", "Compatible"),
-                  demoText("声明支持 1.21.4", "Declares support for 1.21.4")},
-                 {QStringLiteral("Iris 1.8.4"), demoText("需要替换", "Needs replacement"),
+                {{QStringLiteral("Iris 1.8.4"), demoText("需要替换", "Needs replacement"),
                   demoText("平台提供 1.21.4 适配版", "1.21.4 build available"),
                   QStringLiteral("iris-fabric-1.8.4.jar"), QString(), QStringLiteral("replaceable"),
                   QStringLiteral("1.8.6")},
                  {QStringLiteral("Create 6.0.6"), demoText("不兼容", "Incompatible"),
                   demoText("Forge 专用", "Forge only"),
-                  QStringLiteral("create-6.0.6.jar"), QString(), QStringLiteral("incompatible")},
-                 {QStringLiteral("JEI 19.27.0"), demoText("未知", "Unknown"),
-                  demoText("模组未声明支持的版本", "Support not declared"),
-                  QStringLiteral("jei.jar"), QString(), QStringLiteral("unknown")}},
-                demoText("模组声明：11 个可沿用，1 个需要替换，1 个不兼容，1 个未知。",
-                         "Mod declarations: 11 compatible, 1 needs replacement, 1 incompatible, 1 unknown."));
+                  QStringLiteral("create-6.0.6.jar"), QString(), QStringLiteral("incompatible")}},
+                demoText("模组声明：15 个可沿用，1 个需要替换，1 个不兼容。",
+                         "Mod declarations: 15 compatible, 1 needs replacement, 1 incompatible."));
             dialog.showPage(QStringLiteral("upgrade"));
             pump();
             if (auto *combo = dialog.findChild<QComboBox *>(Dlg::transferTargetComboName(QStringLiteral("upgrade")))) {
@@ -3032,6 +3190,11 @@ int runSite(QApplication &app, const ShotOptions &options) {
                             ? dialog.findChild<QListWidget *>(Dlg::transferItemsListName(QStringLiteral("upgrade")))
                                   ->count()
                             : -1);
+            // 内容比窗口高一截：滚到底，让三颗操作按钮整颗露出来（顶上几行说明滚出视口）。
+            for (QScrollArea *area : dialog.findChildren<QScrollArea *>())
+                if (area->isVisible() && area->verticalScrollBar()->maximum() > 0)
+                    area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum());
+            pump();
             shot(QStringLiteral("inst-upgrade"));
 
             // 导出整合包：产品里从实例设置 ›「备份与操作」那颗「导出整合包…」发起，选完文件才出
@@ -3185,6 +3348,22 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 std::printf("  玩家名单：%d 行\n", tree->topLevelItemCount());
             }
             shot(QStringLiteral("server-players"));
+
+            // 世界页（#245）：已有的世界、「设为启动世界」「添加世界」；点「添加世界」先问导入还是新建。
+            // 先灌世界再切到这一页：产品里也是这个顺序（下拉框第一次显示时按内容定宽）。
+            settingsPage.setWorlds({QStringLiteral("world"), QStringLiteral("survival_2"), QStringLiteral("creative_flat")},
+                                   QStringLiteral("world"), QStringLiteral("world"));
+            settingsPage.setSection(ServerSettingsPage::Section::Backups);
+            pump();
+            shot(QStringLiteral("server-worlds-page"));
+            {
+                const auto wl = [](const char *text) { return QCoreApplication::translate("MainWindow", text); };
+                shotPromptThenCancel(window, ui, shot, QStringLiteral("server-worlds"), wl("取消"));
+                InlineMessage::ask(ui.overlay(), MessageKind::Information, wl("添加世界"),
+                                   wl("导入本地存档，或在下次启动服务端时生成新世界。"),
+                                   {wl("导入本地存档"), wl("新建世界"), wl("取消")});
+                pump();
+            }
             ui.overlay()->closeOverlay();
             pump();
         }
@@ -3272,9 +3451,85 @@ int runSite(QApplication &app, const ShotOptions &options) {
                     }
                 }
             }
+            agent->setPermissionMode(QStringLiteral("ask"));
             shot(QStringLiteral("agent-confirm"));
             agent->hideApproval();
             pump();
+
+            // ---- agent-install：搜到模组、带上前置，停在安装审批卡上；权限档停在「逐项确认」 ----
+            {
+                AgentView::SessionMeta installSession;
+                installSession.id = QStringLiteral("s-install");
+                installSession.title = demoText("安装 Sodium 与 Iris", "Install Sodium and Iris");
+                installSession.updatedAt = QDateTime::currentDateTime().addSecs(-60);
+                installSession.encrypted = true;
+                agent->setSessions({installSession});
+                agent->setCurrentSession(installSession.id);
+                agent->setTitle(installSession.title);
+                AgentView::Message installAsk;
+                installAsk.id = QStringLiteral("i1");
+                installAsk.user = true;
+                installAsk.content = demoText("为光影与优化-1.21.1 安装 Sodium 和 Iris。",
+                                              "Install Sodium and Iris for Shaders 1.21.1.");
+                AgentView::Message installAnswer;
+                installAnswer.id = QStringLiteral("i2");
+                installAnswer.content = demoText(
+                    "已找到适用于 Fabric 1.21.1 的版本。Iris 需要 Sodium 作为前置，将一并安装；"
+                    "安装前会创建备份，可在「备份」中撤销。",
+                    "Found versions for Fabric 1.21.1. Iris requires Sodium, so both will be installed. "
+                    "A backup is created first and can be undone from Backups.");
+                agent->clearMessages();
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                pump();
+                agent->setMessages({installAsk, installAnswer});
+                // 卡片字段照 `AgentLauncherTools::handleResourcesInstall` 出的那一份（文案走同一个翻译上下文）。
+                const auto tl = [](const char *text) { return QCoreApplication::translate("AgentLauncherTools", text); };
+                QJsonArray rows;
+                QString previewText;
+                const auto addRow = [&rows, &previewText](const QString &key, const QString &label, const QString &value) {
+                    rows.append(QJsonObject{{QStringLiteral("key"), key},
+                                            {QStringLiteral("label"), label},
+                                            {QStringLiteral("value"), value}});
+                    previewText += label + QChar(0xFF5C) + value + QLatin1Char('\n');
+                };
+                addRow(QStringLiteral("kind"), tl("类型"), tl("模组"));
+                addRow(QStringLiteral("version"), tl("版本"), QStringLiteral("1.8.6+mc1.21.1"));
+                addRow(QStringLiteral("dependencies"), tl("前置"), QStringLiteral("Sodium 0.6.14"));
+                addRow(QStringLiteral("size"), tl("下载大小"), QStringLiteral("2.4 MB"));
+                addRow(QStringLiteral("source"), tl("来源"), QStringLiteral("Modrinth"));
+                agent->showApproval(QJsonObject{
+                    {QStringLiteral("approvalId"), QStringLiteral("a-install-1")},
+                    {QStringLiteral("tool"), QStringLiteral("resources.install")},
+                    {QStringLiteral("displayName"), tl("安装资源")},
+                    {QStringLiteral("target"), shadersName},
+                    {QStringLiteral("summary"),
+                     tl("将「%1」%2 安装到「%3」。").arg(QStringLiteral("Iris Shaders"), QStringLiteral("1.8.6+mc1.21.1"),
+                                                         shadersName)},
+                    {QStringLiteral("preview"), previewText.trimmed()},
+                    {QStringLiteral("rows"), rows},
+                    {QStringLiteral("approveText"), tl("安装")},
+                    {QStringLiteral("denyText"), tl("取消")},
+                    {QStringLiteral("backupHint"), tl("只新增文件，不覆盖已有文件；安装后可撤销。")},
+                    {QStringLiteral("egress"),
+                     QJsonObject{{QStringLiteral("kind"), QStringLiteral("local")},
+                                 {QStringLiteral("decision"), QStringLiteral("auto")},
+                                 {QStringLiteral("reason"), tl("安装只写本机目录")},
+                                 {QStringLiteral("redactionHits"), 0}}}});
+                pump();
+                if (QScrollArea *scroll = window.findChild<QScrollArea *>(QStringLiteral("agentMessageScroll"))) {
+                    for (int i = 0; i < 4; ++i) {
+                        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+                        pump();
+                    }
+                }
+                std::printf("  agent-install：审批卡 %s，权限档「%s」\n",
+                            agent->approvalCard() != nullptr && agent->approvalCard()->isVisible() ? "可见" : "没露",
+                            qPrintable(agent->permissionModeText()));
+                shot(QStringLiteral("agent-install"));
+                agent->hideApproval();
+                agent->setPermissionMode(QStringLiteral("auto"));
+                pump();
+            }
         }
     }
 
@@ -3308,6 +3563,119 @@ int runSite(QApplication &app, const ShotOptions &options) {
             reportText(demoText("下界：x", "Nether: x"), QStringLiteral("坐标结果"));
             shot(QStringLiteral("tool-coords"));
         }
+    }
+
+    // ---- 账号：管理账号与皮肤（微软 / 第三方 / 离线）与第三方认证登录 ----
+    {
+        ui.getTabWidget()->setCurrentIndex(MainWindowUI::homeTabIndex());
+        const auto row = [](const QString &uuid, const QString &name, const QColor &color, bool current, bool offline,
+                            bool authlib, const QString &serverName) {
+            AccountSkinDialog::AccountRow account;
+            account.uuid = uuid;
+            account.name = name;
+            account.current = current;
+            account.offline = offline;
+            account.authlib = authlib;
+            account.serverName = serverName;
+            account.face = faceMark(color, name.left(1), 64).toImage();
+            return account;
+        };
+        auto *dialog = new AccountSkinDialog(&window);
+        dialog->setAccounts({row(QStringLiteral("069a79f4-44e9-4726-a5be-fca90e38aaf5"), QStringLiteral("Steve"),
+                                 QColor(0x3c, 0x9e, 0x7a), true, false, false, QString()),
+                             row(QStringLiteral("ec561538-f3fd-461d-aff5-086b22154bce"), QStringLiteral("Alex"),
+                                 QColor(0xc9, 0x7a, 0x3c), false, false, true, QStringLiteral("LittleSkin")),
+                             row(QStringLiteral("b7c4a1de-7c1b-3c1e-9a0f-2a5e6b9d4c11"), QStringLiteral("Builder"),
+                                 QColor(0x7a, 0x5c, 0xc9), false, true, false, QString())});
+        dialog->setStatusText(AccountSkinDialog::identityText(QStringLiteral("Steve")));
+        dialog->setLooks(QImage(QStringLiteral(":/assets/skins/default.png")), QImage(), false);
+        dialog->setCapesOwner(QStringLiteral("069a79f4-44e9-4726-a5be-fca90e38aaf5"));
+        dialog->setCapes({{QStringLiteral("cape-1"), QStringLiteral("Migrator"), false, QStringLiteral("cape://1")},
+                          {QStringLiteral("cape-2"), QStringLiteral("Vanilla"), false, QStringLiteral("cape://2")}});
+        // 披风贴图 64×32：正面在 (1,1) 起的 10×16，纯色底加一道中线。
+        for (const auto &[url, color] : {std::pair<QString, QColor>{QStringLiteral("cape://1"), QColor(0xb0, 0x3a, 0x2e)},
+                                         {QStringLiteral("cape://2"), QColor(0x2e, 0x6a, 0xb0)}}) {
+            QImage cape(64, 32, QImage::Format_ARGB32);
+            cape.fill(Qt::transparent);
+            QPainter painter(&cape);
+            painter.fillRect(QRect(1, 1, 10, 16), color);
+            painter.fillRect(QRect(5, 1, 2, 16), color.lighter(135));
+            painter.fillRect(QRect(12, 1, 10, 16), color.darker(130));
+            painter.end();
+            dialog->setCapeTexture(url, cape);
+        }
+        dialog->setOfflineSkinState(false, false);
+        ui.overlay()->showPage(dialog, AccountSkinDialog::windowTitle(), MainWindowUI::homeTabIndex());
+        waitMs(300);
+        std::printf("  账号页：(%d,%d) %dx%d\n", inWindow(dialog).x(), inWindow(dialog).y(), dialog->width(),
+                    dialog->height());
+        shot(QStringLiteral("account-manage"));
+
+        // 第三方认证登录：服务器地址已解析出来，主按钮换成「确认登录」，等第二次确认才发密码。
+        AuthlibLoginPrompt prompt;
+        prompt.show(ui.overlay());
+        prompt.serverEdit()->setText(QStringLiteral("https://littleskin.cn"));
+        prompt.userEdit()->setText(QStringLiteral("alex@example.com"));
+        prompt.passwordEdit()->setText(QStringLiteral("example-password"));
+        prompt.setConfirmation(QStringLiteral("LittleSkin"), QUrl(QStringLiteral("https://littleskin.cn/api/yggdrasil")));
+        waitMs(300);
+        shot(QStringLiteral("account-thirdparty"));
+        prompt.close();
+        pump();
+        ui.overlay()->closeOverlay();
+        pump();
+    }
+
+    // ---- HUD：胶囊待启动 / 智能体对话停在安装确认卡 / 启动进度（离屏 grab，胶囊外透明） ----
+    {
+        HudWindow hud;
+        hud.setInstances(siteHudInstances(), siteDemoInstanceName(0));
+        hud.setAgentConfigured(true);
+        hud.setAnchor(QPoint(640, 420));
+        hud.show();
+        waitMs(500);
+        saveHudShot(hud, options.out, QStringLiteral("hud-idle"), &saved);
+
+        const auto say = [&hud](const QString &id, bool user, const QString &text) {
+            AgentView::Message message;
+            message.id = id;
+            message.user = user;
+            message.content = text;
+            message.status = AgentView::MessageStatus::Complete;
+            hud.showAgentMessage(message);
+        };
+        const QString installName = QStringLiteral("1.21.1-Fabric");
+        hud.conversation()->beginTurn();  // 等同回车提交（演示不走输入框）
+        hud.setAgentStreaming(true);
+        say(QStringLiteral("hu1"), true,
+            demoText("安装 Minecraft 1.21.1 Fabric 并启动", "Install Minecraft 1.21.1 with Fabric and start the game"));
+        say(QStringLiteral("ha1"), false,
+            demoText("好的，安装前请确认：", "Sure. Please confirm before installing:"));
+        hud.setAgentStreaming(false);
+        // 卡片行照 `AgentPlayHostImpl` 出的 play 对象：实例名、游戏版本、加载器、Java 一行。
+        hud.showApproval(QJsonObject{
+            {QStringLiteral("approvalId"), QStringLiteral("a-hud-1")},
+            {QStringLiteral("play"),
+             QJsonObject{{QStringLiteral("instanceName"), installName},
+                         {QStringLiteral("minecraftVersion"), QStringLiteral("1.21.1")},
+                         {QStringLiteral("loader"), QJsonObject{{QStringLiteral("type"), QStringLiteral("Fabric")},
+                                                                 {QStringLiteral("version"), QStringLiteral("0.16.9")}}},
+                         {QStringLiteral("java"), QCoreApplication::translate("AgentPlayHostImpl", "将自动下载 Java %1").arg(21)}}}});
+        waitMs(300);
+        saveHudShot(hud, options.out, QStringLiteral("hud-agent"), &saved);
+
+        // 点「安装并启动」之后：装好了，进入启动进度。
+        hud.conversation()->answerApproval(true);
+        waitMs(200);
+        hud.setInstallProgress(installName, demoText("下载游戏文件 (23/58)", "Downloading game files (23/58)"), 40);
+        waitMs(300);
+        saveHudShot(hud, options.out, QStringLiteral("hud-installing"), &saved);
+        hud.setStarting(true);  // ▷ 换成环形进度
+        hud.setLaunchProgress(installName, QCoreApplication::translate("LaunchController", "等待游戏启动"), -1);
+        waitMs(300);
+        saveHudShot(hud, options.out, QStringLiteral("hud-launching"), &saved);
+        hud.hide();
+        pump();
     }
 
     // ---- README / 官网首页组（1120×760 主页 + 900×619 三套主题与五页功能图）----
@@ -3412,8 +3780,14 @@ int runSite(QApplication &app, const ShotOptions &options) {
             auto *latest = new QTreeWidgetItem(tree);
             latest->setData(column, Qt::UserRole, VersionManager::latestGroupKey());
             latest->setText(column, VersionManager::latestGroupText());
-            addLeaf(latest, QStringLiteral("26.3"), QStringLiteral("2026-09-15"), 0);
-            addLeaf(latest, QStringLiteral("26.4-snapshot-8"), QStringLiteral("2026-11-10"), 1);
+            latest->setFlags(latest->flags() & ~Qt::ItemIsSelectable);  // 分组标题行是开关行，不可选中
+            // 「最新版本」里每条的第二行小字走产品同一句（VersionManager::latestVersionNote）。
+            addLeaf(latest, QStringLiteral("26.3"),
+                    QCoreApplication::translate("VersionManager", "最新正式版，发布于 %1").arg(QStringLiteral("2026-09-15")),
+                    0);
+            addLeaf(latest, QStringLiteral("26.4-snapshot-8"),
+                    QCoreApplication::translate("VersionManager", "最新快照版，发布于 %1").arg(QStringLiteral("2026-11-10")),
+                    1);
             latest->setExpanded(true);
 
             const std::pair<VersionCategory::Channel, QPair<QString, QString>> collapsed[] = {
@@ -3425,6 +3799,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             for (const auto &[channel, sample] : collapsed) {
                 const int idx = VersionCategory::channelIndex(channel);
                 auto *top = new QTreeWidgetItem(tree);
+                top->setFlags(top->flags() & ~Qt::ItemIsSelectable);
                 top->setData(column, Qt::UserRole, VersionCategory::channelKey(channel));
                 top->setText(column, VersionCategory::channelText(channel));
                 top->setData(column, MainWindowUI::rowIconRole(),

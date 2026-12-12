@@ -43,6 +43,8 @@ add_library(wtfml_ui_runtime STATIC
                                 ${REPO_ROOT}/ui/InlineMessage.cpp
                                 # 登录卡：HUD 验证（UiHudChecks）要把它摆进 HUD 自己的覆盖层量宽。
                                 ${REPO_ROOT}/ui/MicrosoftLoginPrompt.cpp
+                                # 第三方认证登录卡：官网截图（UiReviewShotsCheck --site）摆它。
+                                ${REPO_ROOT}/ui/AuthlibLoginPrompt.cpp
                                 ${REPO_ROOT}/ui/InstanceSettingsDialog.cpp
 ${REPO_ROOT}/ui/InstanceSettingsSignature.cpp
                                 ${REPO_ROOT}/ui/InstanceUpdateWizard.cpp
