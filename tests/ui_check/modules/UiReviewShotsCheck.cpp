@@ -2605,6 +2605,26 @@ void waitMs(int ms) {
     loop.exec();
 }
 
+/// 流光条（TaskProgressBar 不定进度）的亮带走到条中段：动效开着时每 8 ms 抓一次进度条，亮带中心落在
+/// 40%–60% 宽度里就返回。静态离屏图里带子不在轨道上，是一条空轨道，拍图要等到带子真走进来。
+bool waitBusyBandMid(HudWindow &hud) {
+    QWidget *bar = hud.conversation() != nullptr ? hud.conversation()->findChild<QWidget *>(QStringLiteral("hudProgressBar")) : nullptr;
+    if (bar == nullptr || !bar->isVisible()) return false;
+    for (int attempt = 0; attempt < 400; ++attempt) {
+        const QImage image = bar->grab().toImage();
+        const int w = image.width(), y = image.height() / 2;
+        int best = 0, bestGray = -1;
+        for (int x = w / 20; x < w - w / 20; ++x) {
+            const int gray = qGray(image.pixel(x, y));
+            if (gray > bestGray) { bestGray = gray; best = x; }
+        }
+        const qreal at = qreal(best) / qreal(w);
+        if (at > 0.45 && at < 0.55) return true;
+        waitMs(8);
+    }
+    return false;
+}
+
 /// HUD 里的实例列表：和主页同一批演示实例，副题照 HUD 那种「加载器 + 游戏版本」。
 QList<HudWindow::Instance> siteHudInstances() {
     const QString vanilla = QCoreApplication::translate("MainWindow", "原版");
@@ -2625,8 +2645,8 @@ QList<HudWindow::Instance> siteHudInstances() {
 /// HUD 出透明底 PNG：输入条和下方浮层是两个顶层窗，各自 grab() 后叠到透明画布上，胶囊外全透明（不垫底色、不带阴影）。
 /// 离屏的屏幕只有 400×300（800×600 ÷ QT_SCALE_FACTOR），下方放不下浮层会翻到胶囊上方；
 /// 真机上默认就在下方，这里照下方的位置摆（缝宽取翻转后实际量到的那一道）。
-bool saveHudShot(HudWindow &hud, const QString &out, const QString &name, int *saved) {
-    waitMs(450);
+bool saveHudShot(HudWindow &hud, const QString &out, const QString &name, int *saved, bool settle = true) {
+    if (settle) waitMs(450);
     const QRect capsule = hud.geometry();
     QWidget *below = hud.belowPanel();
     const bool hasBelow = below != nullptr && below->isVisible();
@@ -3474,10 +3494,8 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 AgentView::Message installAnswer;
                 installAnswer.id = QStringLiteral("i2");
                 installAnswer.content = demoText(
-                    "已找到适用于 Fabric 1.21.1 的版本。Iris 需要 Sodium 作为前置，将一并安装；"
-                    "安装前会创建备份，可在「备份」中撤销。",
-                    "Found versions for Fabric 1.21.1. Iris requires Sodium, so both will be installed. "
-                    "A backup is created first and can be undone from Backups.");
+                    "已找到适用于 Fabric 1.21.1 的版本。Iris 需要 Sodium 作为前置，将一并安装。",
+                    "Found versions for Fabric 1.21.1. Iris requires Sodium, so both will be installed.");
                 agent->clearMessages();
                 app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
                 pump();
@@ -3650,7 +3668,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
         say(QStringLiteral("hu1"), true,
             demoText("安装 Minecraft 1.21.1 Fabric 并启动", "Install Minecraft 1.21.1 with Fabric and start the game"));
         say(QStringLiteral("ha1"), false,
-            demoText("好的，安装前请确认：", "Sure. Please confirm before installing:"));
+            demoText("安装前请确认以下内容：", "Please confirm before installing:"));
         hud.setAgentStreaming(false);
         // 卡片行照 `AgentPlayHostImpl` 出的 play 对象：实例名、游戏版本、加载器、Java 一行。
         hud.showApproval(QJsonObject{
@@ -3667,13 +3685,19 @@ int runSite(QApplication &app, const ShotOptions &options) {
         // 点「安装并启动」之后：装好了，进入启动进度。
         hud.conversation()->answerApproval(true);
         waitMs(200);
+        // 两张进度图开动效：流光条、环形进度都是按时钟画的，等亮带走到条中段那一帧再拍，看得出在跑。
+        Anim::setEnabled(true);
         hud.setInstallProgress(installName, demoText("下载游戏文件 (23/58)", "Downloading game files (23/58)"), 40);
-        waitMs(300);
-        saveHudShot(hud, options.out, QStringLiteral("hud-installing"), &saved);
+        waitMs(500);
+        const bool installMid = waitBusyBandMid(hud);
+        saveHudShot(hud, options.out, QStringLiteral("hud-installing"), &saved, false);
         hud.setStarting(true);  // ▷ 换成环形进度
         hud.setLaunchProgress(installName, QCoreApplication::translate("LaunchController", "等待游戏启动"), -1);
-        waitMs(300);
-        saveHudShot(hud, options.out, QStringLiteral("hud-launching"), &saved);
+        waitMs(500);
+        const bool launchMid = waitBusyBandMid(hud);
+        saveHudShot(hud, options.out, QStringLiteral("hud-launching"), &saved, false);
+        Anim::setEnabled(false);
+        std::printf("  流光亮带走到中段：安装 %s，启动 %s\n", installMid ? "是" : "**否**", launchMid ? "是" : "**否**");
         hud.hide();
         pump();
     }
