@@ -83,7 +83,7 @@ bool AgentController::askAboutCrash(const QString &context, const QString &insta
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         m_page->showNotice(QCoreApplication::translate(
-            "AgentController", "智能体的提示词不可用，请重启启动器后再试。"));
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。"));
         return false;
     }
     // 这次崩的是哪个实例，就锁哪个：用户点的是这张卡片，算他认了这个实例。

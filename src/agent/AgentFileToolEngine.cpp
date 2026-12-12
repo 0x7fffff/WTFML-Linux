@@ -71,7 +71,7 @@ QString pathProblem(const QString &problem, const QString &relative, const QStri
                               "AgentFileToolEngine",
                               "fs.* 的根目录就是当前锁定实例目录（versions/%1/），"
                               "不需要也不能再从 versions/ 往上访问；"
-                              "要读别的实例先在输入框上换一个锁定实例。")
+                              "要读别的实例，先在智能体页顶部的「实例」处换一个锁定实例。")
                               .arg(instance);
         }
     }

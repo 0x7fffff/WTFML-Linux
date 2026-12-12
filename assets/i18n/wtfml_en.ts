@@ -1012,10 +1012,6 @@ Select "Sign out" to try again.</translation>
             <translation>Couldn't save instance lock setting: %1</translation>
         </message>
         <message>
-            <source>智能体的提示词不可用，请重启启动器后再试。</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>「%1」刚刚异常退出。按崩溃急救流程直接开工：先取崩溃快照和日志证据，再提交修复计划，批准后在工作区里改、隔离启动验证、提交或回滚；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
 
 %2</source>
@@ -1499,7 +1495,7 @@ This server runs with your Windows user privileges and can access local files an
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>fs.* 的根目录就是当前锁定实例目录（versions/%1/），不需要也不能再从 versions/ 往上访问；要读别的实例先在输入框上换一个锁定实例。</source>
+            <source>fs.* 的根目录就是当前锁定实例目录（versions/%1/），不需要也不能再从 versions/ 往上访问；要读别的实例，先在智能体页顶部的「实例」处换一个锁定实例。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

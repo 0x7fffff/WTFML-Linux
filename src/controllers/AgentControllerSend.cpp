@@ -48,7 +48,7 @@ void AgentController::sendFromHud(const QString &text) {
     if (!m_workflow.skill().promptAvailable()) {
         logPromptProblem(m_workflow.skill());
         const QString notice = QCoreApplication::translate(
-            "AgentController", "智能体的提示词不可用，请重启启动器后再试。");
+            "AgentController", "智能体提示词不可用，请重启启动器后再试。");
         if (m_page != nullptr) m_page->showNotice(notice);
         emit hudFailed(notice);  // 否则 HUD 停在「正在想」
         return;
