@@ -34,6 +34,7 @@
 #include "PresetManagePage.hpp"
 #include "InlineMessage.hpp"
 #include "PresetInstallPicker.hpp"
+#include "SkinModel.hpp"
 #include "UiLanguage.hpp"
 
 #include "AgentPage.hpp"
@@ -1011,6 +1012,7 @@ void fillSiteHome(MainWindowUI &ui);
 MainWindowUI::HomeQuickItem siteHomeItem(const QString &key, const QString &name, const QString &detail,
                                          bool current, bool favorite, bool recent);
 QString siteDemoInstanceName(int index);
+int siteIconKindFor(const QString &name);
 
 /// `--i316`：主页实例带收起 / 展开前后各一张；人物、启动区、账号头像不该挪。
 int shootI316(QApplication &app, QMainWindow &window, MainWindowUI &ui, const ShotOptions &options) {
@@ -2343,7 +2345,7 @@ MainWindowUI::HomeQuickItem siteHomeItem(const QString &key, const QString &name
     row.key = key;
     row.name = name;
     row.detail = detail;
-    row.icon = QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(name),
+    row.icon = QIcon(VersionIcons::isoBlock(siteIconKindFor(name),
                                             MainWindowUI::instanceTreeIconSize() * 2));
     row.current = current;
     row.favorite = favorite;
@@ -2362,6 +2364,17 @@ QString siteDemoInstanceName(int index) {
     }
 }
 
+/// 演示实例的方块图标配色：按英文名挑，中英文两套截图里同一个实例是同一个图标
+/// （isoBlockKindFor 按名字挑，中文名和英文名会落到不同的方块上）。
+int siteIconKindFor(const QString &name) {
+    static const QStringList english{QStringLiteral("Shaders 1.21.1"), QStringLiteral("Create 1.20.1"),
+                                     QStringLiteral("Tech Pack 1.21.1"), QStringLiteral("Vanilla Survival 1.21.4"),
+                                     QStringLiteral("Skyblock 1.20.4")};
+    for (int i = 0; i < english.size(); ++i)
+        if (name == siteDemoInstanceName(i)) return VersionIcons::isoBlockKindFor(english.at(i));
+    return VersionIcons::isoBlockKindFor(name);
+}
+
 /// 官网主页：只有当前实例（出厂默认不显示收藏 / 最近游玩）。
 void fillSiteHome(MainWindowUI &ui) {
     const QString shadersName = siteDemoInstanceName(0);
@@ -2377,12 +2390,15 @@ void fillSiteHome(MainWindowUI &ui) {
         isEnglishDemo() ? Theme::QuoteScript::Latin : Theme::QuoteScript::Han);
     if (ui.getAccountSkinButton() != nullptr)
         ui.getAccountSkinButton()->setToolTip(QStringLiteral("Steve\n") + MainWindowUI::accountTypeOnlineText());
+    // 头像取 Steve 的皮肤头（和账号页同一张皮肤，产品里也是 SkinModel::headAvatar 抠出来的）。
     if (ui.getHomeAvatarLabel() != nullptr)
-        ui.getHomeAvatarLabel()->setPixmap(faceMark(QColor(0x3c, 0x9e, 0x7a), QStringLiteral("S"), 32));
+        ui.getHomeAvatarLabel()->setPixmap(QPixmap::fromImage(
+            SkinModel::headAvatar(SkinModel::defaultSteveSkin(), ui.getHomeAvatarLabel()->width())));
     if (ui.getAccountLabel() != nullptr) ui.getAccountLabel()->setText(QStringLiteral("Steve"));
     if (ui.getAccountTypeLabel() != nullptr) ui.getAccountTypeLabel()->setText(MainWindowUI::accountTypeOnlineText());
     if (ui.getAvatarLabel() != nullptr)
-        ui.getAvatarLabel()->setPixmap(faceMark(QColor(0x3c, 0x9e, 0x7a), QStringLiteral("S"), 32));
+        ui.getAvatarLabel()->setPixmap(QPixmap::fromImage(
+            SkinModel::headAvatar(SkinModel::defaultSteveSkin(), MainWindowUI::avatarSize())));
 }
 
 /// 一台像真玩家在用的实例：17 个常见模组（一份禁用）、三个存档、资源包 / 光影各两份。
@@ -2637,7 +2653,7 @@ QList<HudWindow::Instance> siteHudInstances() {
     QList<HudWindow::Instance> list;
     for (const auto &[name, subtitle] : rows)
         list.append(HudWindow::Instance{name, name, subtitle,
-                                        QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(name), 52)),
+                                        QIcon(VersionIcons::isoBlock(siteIconKindFor(name), 52)),
                                         QString()});
     return list;
 }
@@ -3161,16 +3177,10 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 QStringLiteral("upgrade"),
                 demoText("升级副本计划：游戏版本不同\n\n"
                          "将创建升级副本，并复制选中的 8 项（1,284 个文件 / 2.6 GB）。\n\n"
-                         "仅添加文件，不会删除或覆盖目标中已有的同名文件。\n\n"
-                         "兼容性结论：游戏版本不同\n\n"
-                         "原地升级会先创建完整 ZIP 快照并逐文件校验，确认后再替换；"
-                         "原目录另行保留，可回滚。",
+                         "仅添加文件，不会删除或覆盖目标中已有的同名文件。",
                          "Upgrade copy plan: different game version\n\n"
                          "An upgrade copy will be created with the 8 selected items (1,284 files / 2.6 GB).\n\n"
-                         "Files are only added. Existing files in the target are not deleted or overwritten.\n\n"
-                         "Compatibility: different game version\n\n"
-                         "In-place upgrade creates a full ZIP snapshot and verifies every file before replacing; "
-                         "the original folder is kept for rollback."));
+                         "Files are only added. Existing files in the target are not deleted or overwritten."));
             dialog.setTransferItems(
                 QStringLiteral("upgrade"),
                 {{demoText("存档 · 3 个世界", "Saves · 3 worlds"), QStringLiteral("saves")},
@@ -3329,7 +3339,9 @@ int runSite(QApplication &app, const ShotOptions &options) {
         }
 
         ServerSettingsPage settingsPage;
-        settingsPage.setServerName(serverTitle);
+        // 页眉图标位：产品里 setServerIdentity 总会给一张封面（没自定义图标就是等距方块），夹具照办。
+        settingsPage.setServerIdentity(serverTitle, VersionIcons::isoBlock(1, 96),
+                                       QStringLiteral("Paper · Minecraft 1.21.1"));
         settingsPage.setStatusText(ServerModel::statusName(ServerModel::Status::Stopped));
         settingsPage.setEditable(true, QString());
         settingsPage.setFields(siteServerFields());
@@ -3684,6 +3696,9 @@ int runSite(QApplication &app, const ShotOptions &options) {
 
         // 点「安装并启动」之后：装好了，进入启动进度。
         hud.conversation()->answerApproval(true);
+        // 批准之后对话里接一句回复，浮层停在这句话上，不留一条悬着的「请确认」。
+        say(QStringLiteral("ha2"), false,
+            demoText("已开始安装，完成后将自动启动游戏。", "Installation has started. The game will launch when it finishes."));
         waitMs(200);
         // 两张进度图开动效：流光条、环形进度都是按时钟画的，等亮带走到条中段那一帧再拍，看得出在跑。
         Anim::setEnabled(true);
@@ -3756,7 +3771,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 row->setData(0, ListRowDelegate::SubtitleRole, QStringLiteral("Minecraft %1").arg(mcVer));
                 row->setData(0, ListRowDelegate::MetaRole, loaderText);
                 row->setData(0, ListRowDelegate::CoverRole,
-                             QIcon(VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(name), 64)));
+                             QIcon(VersionIcons::isoBlock(siteIconKindFor(name), 64)));
                 row->setData(0, ListRowDelegate::MetaIconRole,
                              QIcon(VersionIcons::loaderMark(loaderIndex, MainWindowUI::instanceTreeIconSize())));
                 row->setData(0, MainWindowUI::rowPinRole(), true);
