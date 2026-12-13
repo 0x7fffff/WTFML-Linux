@@ -1015,7 +1015,11 @@ void HudWindow::fitPanel() {
                 m_watchedCard = card;
                 card->installEventFilter(this);
             }
-            m_overlayArea->setFixedHeight(card->sizeHint().height());
+            const int areaWidth = kWidth - 2 * kPanelPadding;
+            const int hfw = (areaWidth > 0 && card->hasHeightForWidth())
+                                ? card->heightForWidth(areaWidth)
+                                : -1;
+            m_overlayArea->setFixedHeight(hfw >= 0 ? hfw : card->sizeHint().height());
         }
     }
     const bool searching = m_searchActive;
