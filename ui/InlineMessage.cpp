@@ -427,7 +427,8 @@ QString InlineMessageBox::lineEditText() const {
 }
 
 QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow,
-                                        const QList<QStringList> &searchTexts) {
+                                        const QList<QStringList> &searchTexts,
+                                        const QString &searchPlaceholder) {
     auto *layout = qobject_cast<QVBoxLayout *>(this->layout());
     Q_ASSERT(layout != nullptr);  // 同 setLineEdit()：布局是本类的实现细节。
     if (m_list == nullptr) {
@@ -472,6 +473,7 @@ QListWidget *InlineMessageBox::setList(const QStringList &items, int initialRow,
         // 不带搜索的那一档复用同一个框：清空过滤，免得下一次 setList() 还按旧词藏着行。
         const QSignalBlocker blocker(m_listSearch);
         m_listSearch->clear();
+        m_listSearch->setPlaceholderText(searchPlaceholder.isEmpty() ? tr("搜索") : searchPlaceholder);
         m_listSearch->setVisible(withSearch);
     }
     m_list->clear();
@@ -844,7 +846,7 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
 
 bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
                   const QStringList &items, const QList<QStringList> &searchTexts,
-                  int initialRow, int *rowOut) {
+                  int initialRow, int *rowOut, const QString &searchPlaceholder) {
     if (rowOut != nullptr) {
         *rowOut = -1;
     }
@@ -869,7 +871,7 @@ bool pickFromList(OverlayHost *host, const QString &title, const QString &text,
     // "认下这个选择"。破坏性那一格不给：挑一个目标不是危险动作。
     InlineMessageBox box(MessageKind::Question, title, text,
                          QStringList{QObject::tr("确定"), QObject::tr("取消")}, 0, -1);
-    box.setList(items, initialRow, searchTexts);
+    box.setList(items, initialRow, searchTexts, searchPlaceholder);
     if (overTaskCenter) host->execPromptOverTaskCenter(&box);
     else host->execPrompt(&box, false);
     if (box.clickedIndex() != 0) {

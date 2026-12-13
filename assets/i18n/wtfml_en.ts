@@ -13351,28 +13351,22 @@ Target file: %3
             <translation>No other installed instances.</translation>
         </message>
         <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接移动的模组可能无法加载。</source>
+            <translation>The target instance uses a different game version or loader. Mods moved as-is may not load.</translation>
+        </message>
+        <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接复制的模组可能无法加载。</source>
+            <translation>The target instance uses a different game version or loader. Mods copied as-is may not load.</translation>
+        </message>
+        <message>
             <source>复制</source>
             <translation>Copy</translation>
         </message>
         <message>
-            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
-            <translation>Select a target instance (search by name, version, or loader; existing files aren't overwritten)</translation>
-        </message>
-        <message>
-            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
-            <translation>You are about to %1 mods across game versions or mod loaders. Are you sure?</translation>
-        </message>
-        <message>
-            <source>确定</source>
-            <translation>OK</translation>
-        </message>
-        <message>
             <source>确认</source>
             <translation>Confirm</translation>
-        </message>
-        <message>
-            <source>自动下载同模组匹配的版本</source>
-            <translation>Download matching mod versions automatically</translation>
         </message>
         <message>
             <source>实例正在运行、安装或处理其它文件，请稍后重试。</source>
@@ -13449,6 +13443,26 @@ Target file: %3
 %1</source>
             <translation>These mods had no matching version or weren't downloaded:
 %1</translation>
+        </message>
+        <message>
+            <source>选择目标实例。同名文件不会被覆盖。</source>
+            <translation>Choose an instance. Same-name files won't be overwritten.</translation>
+        </message>
+        <message>
+            <source>搜索实例名、版本或加载器</source>
+            <translation>Search by instance name, version, or loader…</translation>
+        </message>
+        <message>
+            <source>仍然移动</source>
+            <translation>Move anyway</translation>
+        </message>
+        <message>
+            <source>仍然复制</source>
+            <translation>Copy anyway</translation>
+        </message>
+        <message>
+            <source>下载匹配版本</source>
+            <translation>Download matching versions</translation>
         </message>
         <message>
             <source>服务器名称</source>
@@ -14665,7 +14679,7 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Favorites</translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation>Modded</translation>
         </message>
         <message>

@@ -13143,27 +13143,21 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接移动的模组可能无法加载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>目标实例的游戏版本或加载器与当前实例不同，
+直接复制的模组可能无法加载。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>复制</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>确定</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>确认</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
-            <source>自动下载同模组匹配的版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -13238,6 +13232,26 @@ Minecraft %2 / %3 %4</source>
         <message>
             <source>以下模组未找到匹配版本或未下载：
 %1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>选择目标实例。同名文件不会被覆盖。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>搜索实例名、版本或加载器</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍然移动</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>仍然复制</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>下载匹配版本</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -14390,7 +14404,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

@@ -2511,15 +2511,15 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         }
         int row = -1;
         if (!InlineMessage::pickFromList(m_owner->m_ui->overlay(), title,
-                tr("选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）"), labels,
-                searchTexts, 0, &row)) return;
+                tr("选择目标实例。同名文件不会被覆盖。"), labels, searchTexts, 0, &row,
+                tr("搜索实例名、版本或加载器"))) return;
         if (row < 0 || row >= targets.size() || targetId != sourceId) return;
         const QString destId = targets.at(row).second;
         const auto plan = buildTransferPlan(QStringLiteral("migration"), destId);
         if (!plan.ok) {
             InlineMessage::warning(m_owner->m_ui->overlay(), title, plan.problem); return;
         }
-        // 目标与源的游戏版本 / 加载器明确不同时才多出「自动下载同模组匹配的版本」这一档；
+        // 目标与源的游戏版本 / 加载器明确不同时才多出「下载匹配版本」这一档；
         // 认不出来（Unknown）不冒充"跨版本"，照旧走原来那句确认。
         const bool crosses = plan.compatibility == TransferPlanner::Compatibility::GameVersionDiffers ||
                              plan.compatibility == TransferPlanner::Compatibility::LoaderDiffers ||
@@ -2527,10 +2527,10 @@ void InstanceDialogController::open(const QString &versionId, const QString &pag
         if (crosses) {
             const int choice = InlineMessage::ask(
                 m_owner->m_ui->overlay(), MessageKind::Warning, title,
-                tr("您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗")
-                    .arg(move ? tr("移动") : tr("复制")),
-                {tr("确定"), tr("取消"), tr("自动下载同模组匹配的版本")}, 0);
-            if (choice < 0 || choice == 1) return;
+                move ? tr("目标实例的游戏版本或加载器与当前实例不同，\n直接移动的模组可能无法加载。")
+                     : tr("目标实例的游戏版本或加载器与当前实例不同，\n直接复制的模组可能无法加载。"),
+                {tr("取消"), move ? tr("仍然移动") : tr("仍然复制"), tr("下载匹配版本")}, 2);
+            if (choice <= 0) return;
             if (choice == 2) {
                 if (targetId != sourceId) return;
                 startModAutoDownload(sourceId, destId, targets.at(row).first, paths, move, &dialog);

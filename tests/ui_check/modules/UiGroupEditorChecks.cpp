@@ -18,7 +18,7 @@ int UiGroupEditorChecks() {
         // 依赖 InstanceGroupStore（ui/ 不 include src/ 那条规矩），但**形状**要和它一样。
         QList<Group> defaults;
         defaults.append({QStringLiteral("default-pinned"), QStringLiteral("收藏"), true});
-        defaults.append({QStringLiteral("default-moddable"), QStringLiteral("可安装mod"), true});
+        defaults.append({QStringLiteral("default-moddable"), QStringLiteral("可装模组"), true});
         defaults.append({QStringLiteral("default-vanilla"), QStringLiteral("原版"), true});
         defaults.append({QStringLiteral("default-snapshot"), QStringLiteral("快照版"), true});
         defaults.append({QStringLiteral("default-old"), QStringLiteral("远古版"), true});

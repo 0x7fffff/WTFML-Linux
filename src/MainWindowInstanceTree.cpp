@@ -185,7 +185,7 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
             managementParts.append(part);
         }
     }
-    // 第一次用这一份 .minecraft：把六个默认组（置顶 / 可安装mod / 原版 / 快照版 /
+    // 第一次用这一份 .minecraft：把六个默认组（置顶 / 可装模组 / 原版 / 快照版 /
     // 远古版 / 愚人节版）种进去。
     //
     // 时机就选在这里：**有实例可摆**的时候才种（一个实例都没有时种下去，树里就是六个
