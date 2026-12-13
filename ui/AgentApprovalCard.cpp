@@ -212,6 +212,13 @@ AgentApprovalCard::AgentApprovalCard(QWidget *parent) : QWidget(parent) {
     m_reason->setTextFormat(Qt::PlainText);
     m_reason->setFont(Theme::textFont(m_reason->font(), Theme::TextRole::Caption));
     layout->addWidget(m_reason);
+    // 写权限不够时多一行：点「允许」之后还要过一次 Windows 的管理员确认。
+    m_elevation = new QLabel(this);
+    m_elevation->setObjectName(QStringLiteral("agentApprovalElevation"));
+    m_elevation->setWordWrap(true);
+    m_elevation->setTextFormat(Qt::PlainText);
+    m_elevation->setFont(Theme::textFont(m_elevation->font(), Theme::TextRole::Caption));
+    layout->addWidget(m_elevation);
     auto *buttons = new QHBoxLayout;
     // 只有联网工具会让这个按钮出现，所以文案说“来源”而不是“目录”。
     m_sessionAllow = new QPushButton(tr("本会话允许此来源"), this);
@@ -269,6 +276,7 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
         m_steps->hide();
         updatePreviewHeight();
         m_backup->hide();
+        m_elevation->hide();
         m_sessionAllow->hide();
         return;
     }
@@ -310,6 +318,17 @@ void AgentApprovalCard::setRequest(const QJsonObject &request) {
     const bool duplicateEgress = leavesHost && !egressReason.isEmpty() && blockedReason == egressReason;
     m_reason->setText(blockedReason);
     m_reason->setVisible(!blockedReason.isEmpty() && !duplicateEgress);
+    const QString elevation = request.value(QStringLiteral("elevation"))
+                                  .toObject()
+                                  .value(QStringLiteral("text"))
+                                  .toString();
+    m_elevation->setText(elevation);
+    m_elevation->setVisible(!elevation.isEmpty());
+    if (!elevation.isEmpty()) {
+        const Theme::Tokens tokens = Theme::tokens();
+        m_elevation->setStyleSheet(
+            QStringLiteral("color: %1;").arg(Theme::textTone(tokens.warnInk, tokens.warn).name()));
+    }
     m_sessionAllow->setVisible(
         request.value(QStringLiteral("sessionAllowAvailable")).toBool(false));
 }

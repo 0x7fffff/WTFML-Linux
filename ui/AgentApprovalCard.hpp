@@ -78,6 +78,8 @@ private:
     QPushButton *m_previewToggle = nullptr;
     Popups::ChevronRotator *m_previewChevron = nullptr;
     QLabel *m_backup = nullptr;
+    /// 写权限不够时那一行（「点「允许」后还要过 UAC」）。没有 `elevation` 对象时隐藏。
+    QLabel *m_elevation = nullptr;
     QLabel *m_egress = nullptr;
     QLabel *m_reason = nullptr;
     QPushButton *m_allow = nullptr;

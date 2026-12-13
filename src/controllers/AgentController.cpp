@@ -14,6 +14,7 @@
 
 #include "agent/AgentPaths.hpp"
 #include "util/AppPaths.hpp"
+#include "util/Elevation.hpp"
 #include "agent/AgentProviderAdapters.hpp"
 #include "agent/AgentRedaction.hpp"
 #include "agent/AgentSecretStore.hpp"
@@ -56,6 +57,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QJsonDocument>
+#include <QThread>
 #include <QUrl>
 #include <QSettings>
 #include <QTimer>
@@ -320,6 +322,8 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
         }
         applyPendingNewCrash();
         refreshSessions();
+        // 授权到手之后攒下的那一句「可以重试了」：这一轮收尾了才发（发在轮中间会被 busy 挡掉）。
+        if (!m_pendingElevationRetry.isEmpty()) QTimer::singleShot(200, this, [this] { flushElevationRetry(); });
     });
     connect(m_loop, &AgentLoop::streamUsageUnsupported, this, [this](const QString &profileId) {
         // 端点不认 `stream_options`：写进配置，下次启动直接不发，不必先撞一次 400。
@@ -423,6 +427,18 @@ AgentController::AgentController(AgentPage *page, OverlayHost *overlay, QObject 
                                  .left(200)));
                 m_session.pendingApproval = request;
                 m_session.pendingApproval.insert(QStringLiteral("approvalId"), approvalId);
+                // 卡还没点下去就先告诉用户「这一下要管理员」：不等他点了才知道还要过一遭 UAC。
+                const QString elevationRoot = elevationRootForApproval(request);
+                if (!elevationRoot.isEmpty() && !Elevation::writable(elevationRoot)) {
+                    QJsonObject elevation{
+                        {QStringLiteral("root"), elevationRoot},
+                        {QStringLiteral("text"),
+                         QCoreApplication::translate(
+                             "AgentController",
+                             "这个文件夹当前只有读权限：点「允许」后 Windows 会弹一次管理员确认，"
+                             "授权后一直有效。")}};
+                    m_session.pendingApproval.insert(QStringLiteral("elevation"), elevation);
+                }
                 flushSave(true);
                 showPageApproval(m_session.pendingApproval);
             });
@@ -547,6 +563,22 @@ void AgentController::wirePage() {
     connect(m_loop, &AgentLoop::toolCallFinished, this,
             [this](const Agent::ToolCall &call, const AgentToolResult &result) {
                 refreshExecutionUi();
+                // 工具已经撞上「要管理员」：把它变成一次真的授权（而不是又一句「需要用户处理」）。
+                // 拿到权限后等这一轮收尾，再把「可以重试了」发出去。
+                if (result.status == AgentToolResult::Status::Error &&
+                    result.data.value(QStringLiteral("errorCode")).toString() ==
+                        QLatin1String("elevation_required")) {
+                    const QString root = result.data.value(QStringLiteral("path")).toString();
+                    if (!root.isEmpty()) {
+                        ensureGameRootWritable(root, [this](bool granted) {
+                            if (!granted) return;
+                            m_pendingElevationRetry = QCoreApplication::translate(
+                                "AgentController",
+                                "已获得管理员写权限，请重试刚才失败的操作。");
+                            flushElevationRetry();
+                        });
+                    }
+                }
                 const QString tool = AgentToolRegistry::internalName(call.name);
                 const bool encrypted = m_session.meta.encrypted;
                 AgentSessionLog::append(
@@ -668,6 +700,111 @@ void AgentController::onSessionApproval() {
 }
 
 void AgentController::onApproval(bool approved) {
+    if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return;
+    // 写游戏目录的那几个工具先过一道权限闸：写不进去的存，先问用户要一次管理员授权，
+    // 拿到了再放行这张卡。不这么做的话，修文件会在 96 个文件全部失败之后才报错，
+    // 而且报的还是「网络错误」—— 用户与模型都无从下手（见 docs/features/AGENT.md）。
+    if (approved) {
+        const QString root = elevationRootForApproval(m_session.pendingApproval);
+        if (!root.isEmpty() && !Elevation::writable(root)) {
+            ensureGameRootWritable(root, [this](bool granted) { commitApproval(granted); });
+            return;
+        }
+    }
+    commitApproval(approved);
+}
+
+QString AgentController::elevationRootForApproval(const QJsonObject &request) const {
+    const QString tool =
+        AgentToolRegistry::internalName(request.value(QStringLiteral("tool")).toString());
+    // 这几个工具写的是游戏目录那一层：`versions/`（版本目录 / 实例）与所有实例共用的
+    // `libraries/`、`assets/`。其它审批（工作区写入、配置、模组）不预检。
+    if (tool == QLatin1String("instance.repairCore") || tool == QLatin1String("loader.install") ||
+        tool == QLatin1String("loader.attach") || tool == QLatin1String("play.install")) {
+        return AppPaths::minecraftDir();
+    }
+    return {};
+}
+
+void AgentController::ensureGameRootWritable(const QString &root, std::function<void(bool)> done) {
+    const QString shown = QDir::toNativeSeparators(root);
+    if (Elevation::writable(root)) {
+        if (done) done(true);
+        return;
+    }
+    if (!Elevation::supportsAcl(root)) {
+        // 非 NTFS（exFAT / FAT32 / 网络盘）：改权跟没有意义。这里**不去**提权重启：新进程会
+        // 撞上当前进程持有的目录锁，而目录锁必须在拉起新进程之前手动释放，那一步不在这一层。
+        // 给两个真的能走的路，比一个按下去只会弹错的路强。
+        InlineMessage::warning(
+            m_overlay,
+            QCoreApplication::translate("AgentController", "需要管理员权限"),
+            QCoreApplication::translate(
+                "AgentController",
+                "「%1」现在写不进去，而这块盘不支持单独给文件夹授权。\n"
+                "可以把游戏目录换到本机 NTFS 盘上的文件夹，或者关掉启动器后用「以管理员身份运行」重新打开。")
+                .arg(shown));
+        AgentSessionLog::append(m_session.meta.id, QStringLiteral("elevation"),
+                                QStringLiteral("unsupported-volume root=%1").arg(shown));
+        if (done) done(false);
+        return;
+    }
+    const int choice = InlineMessage::ask(
+        m_overlay, MessageKind::Question,
+        QCoreApplication::translate("AgentController", "需要管理员权限"),
+        QCoreApplication::translate(
+            "AgentController",
+            "「%1」现在只有读权限：启动器建不了目录，也写不进文件。\n"
+            "点「授予」后 Windows 会弹一次管理员确认，授权写进这个文件夹的权限，之后一直有效。")
+            .arg(shown),
+        QStringList{QCoreApplication::translate("AgentController", "授予"),
+                    QCoreApplication::translate("AgentController", "取消")},
+        1);
+    if (choice != 0) {
+        AgentSessionLog::append(m_session.meta.id, QStringLiteral("elevation"),
+                                QStringLiteral("declined root=%1").arg(shown));
+        if (done) done(false);
+        return;
+    }
+    m_pendingElevation.root = root;
+    m_pendingElevation.sessionId = m_session.meta.id;
+    m_elevationDone = std::move(done);
+    AgentSessionLog::append(m_session.meta.id, QStringLiteral("elevation"),
+                            QStringLiteral("requested root=%1").arg(shown));
+    // UAC 本身是系统模态框，但授权进程可能要扫一遍大树：放到后台线程，界面照常响应。
+    auto *worker = QThread::create([this, root] {
+        QString problem;
+        const bool granted = Elevation::grantWriteAcl(root, &problem);
+        QMetaObject::invokeMethod(
+            this, [this, granted, problem] { continueAfterElevation(granted, problem); },
+            Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void AgentController::continueAfterElevation(bool granted, const QString &problem) {
+    const QString shown = QDir::toNativeSeparators(m_pendingElevation.root);
+    // 日志归发起授权的那个会话：UAC 弹着的时候用户可能已经切到别的会话去了。
+    const QString sessionId = m_pendingElevation.sessionId;
+    m_pendingElevation = {};
+    std::function<void(bool)> done = std::move(m_elevationDone);
+    m_elevationDone = nullptr;
+    AgentSessionLog::append(
+        sessionId, QStringLiteral("elevation"),
+        granted ? QStringLiteral("granted root=%1").arg(shown)
+                : QStringLiteral("failed root=%1 problem=%2").arg(shown, problem.left(200)));
+    if (m_page != nullptr && !granted && !problem.isEmpty()) m_page->showNotice(problem);
+    if (done) done(granted);
+}
+
+void AgentController::flushElevationRetry() {
+    if (m_pendingElevationRetry.isEmpty() || m_loop == nullptr || m_loop->busy()) return;
+    const QString text = std::exchange(m_pendingElevationRetry, QString());
+    onSend(text);
+}
+
+void AgentController::commitApproval(bool approved) {
     if (m_session.meta.id.isEmpty() || m_session.pendingApproval.isEmpty()) return;
     const QString approvalId =
         m_session.pendingApproval.value(QStringLiteral("approvalId")).toString();

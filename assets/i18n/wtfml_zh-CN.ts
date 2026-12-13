@@ -840,6 +840,24 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>需要管理员权限</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」现在写不进去，而这块盘不支持单独给文件夹授权。
+可以把游戏目录换到本机 NTFS 盘上的文件夹，或者关掉启动器后用「以管理员身份运行」重新打开。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」现在只有读权限：启动器建不了目录，也写不进文件。
+点「授予」后 Windows 会弹一次管理员确认，授权写进这个文件夹的权限，之后一直有效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>授予</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>备份恢复入口不可用。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -893,6 +911,14 @@
         </message>
         <message>
             <source>参数已接收</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>这个文件夹当前只有读权限：点「允许」后 Windows 会弹一次管理员确认，授权后一直有效。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已获得管理员写权限，请重试刚才失败的操作。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -984,10 +1010,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>只会删除会话正文、恢复快照和本会话 artifacts；文件维护备份会保留。确认删除？</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>新建会话后再使用文件工具。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -1055,6 +1077,10 @@
         </message>
         <message>
             <source>本会话改为跟随主页实例</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>只会删除会话正文、恢复快照、本会话 artifacts 和该会话的日志；文件维护备份会保留。确认删除？</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -2627,6 +2653,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>游戏目录现在只有读权限，需要管理员授权才能写。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>加载器安装未能开始，或在安装过程中失败。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -3858,6 +3888,10 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
+            <source>游戏目录现在只有读权限：需要管理员授权才能写。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>核心文件已按官方大小与 SHA-1 修复完成。</source>
             <translation type="unfinished"></translation>
         </message>
@@ -4971,6 +5005,10 @@
         </message>
         <message>
             <source>会话附属文件删除失败：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>会话日志删除失败：%1</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -10057,6 +10095,41 @@
         </message>
         <message>
             <source>未找到整合包清单、pack.mcmeta 或 shaders/，无法识别压缩包类型</source>
+            <translation type="unfinished"></translation>
+        </message>
+    </context>
+    <context>
+        <name>Elevation</name>
+        <message>
+            <source>路径与它的所有上级目录都不存在。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>取不到当前用户的 SID。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已取消管理员确认。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>无法请求管理员权限：%1</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>管理员进程没有启动。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>等待管理员操作超时。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>授予写权限失败（退出码 %1）。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>已授予权限，但这个文件夹仍然写不进去。</source>
             <translation type="unfinished"></translation>
         </message>
     </context>

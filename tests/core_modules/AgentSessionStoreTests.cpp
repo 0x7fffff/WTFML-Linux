@@ -6,6 +6,7 @@
 #include "Support.hpp"
 
 #include "agent/AgentRepairState.hpp"
+#include "agent/AgentSessionLog.hpp"
 #include "agent/AgentSessionStore.hpp"
 
 #include <QDir>
@@ -151,11 +152,27 @@ void runAgentSessionStoreTests() {
               QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id +
                                 ".state.json"),
           "会话存储：会话有自己的处置状态文件", problem);
+    // 按会话落盘的日志跟着会话一起走（`logs/<id>.log` 与轮转旧档 `<id>.log.1`）：
+    // 会话删了，诊断日志留着就是一份对不上任何会话的“幽灵证据”。
+    const QString logPath = AgentSessionLog::pathFor(second.meta.id);
+    AgentSessionLog::append(second.meta.id, QStringLiteral("tool"), QStringLiteral("删前这一行"));
+    QFile rotatedLog(logPath + QStringLiteral(".1"));
+    const bool rotatedOpen = rotatedLog.open(QIODevice::WriteOnly);
+    if (rotatedOpen) {
+        rotatedLog.write("rotated\n");
+        rotatedLog.close();
+    }
+    check(rotatedOpen && QFileInfo::exists(logPath),
+          "会话存储：会话日志落在 logs/<会话 id>.log", logPath);
     check(store.completeDeletion(second.meta.id, &problem, nullptr), "会话存储：完成删除", problem);
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".meta.json"),
           "会话存储：删除后元数据消失");
     check(!QFileInfo::exists(fixture.path() + "/sessions/" + second.meta.id + ".state.json"),
           "会话存储：删除后处置状态也一并删掉");
+    check(!logPath.isEmpty() && !QFileInfo::exists(logPath),
+          "会话存储：删除后会话日志也删掉");
+    check(!logPath.isEmpty() && !QFileInfo::exists(logPath + QStringLiteral(".1")),
+          "会话存储：删除后轮转旧档也删掉");
 
     // 大小上限：2000 条消息之后停止追加。
     AgentSession big;

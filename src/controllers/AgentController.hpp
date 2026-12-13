@@ -268,6 +268,19 @@ private:
     AgentInstanceInfo lockedInstance() const;
     void onApproval(bool approved);
     void onSessionApproval();
+    /// 审批的最后一个闸门：把卡收掉、记账、把结果交回循环。
+    /// `onApproval()` 在写权限不够时会先把权限拿到手再调这里。
+    void commitApproval(bool approved);
+    /// 这次审批要写的目录是不是游戏目录那一层（`versions/`、共享的 `libraries/`、`assets/`）。
+    /// 空串 = 这次审批不需要写游戏目录，不做权限预检。
+    QString elevationRootForApproval(const QJsonObject &request) const;
+    /// 确保 @p root 写得进去；写不进去就弹一张说明卡，用户点「授予」后再向 Windows 要一次
+    /// 管理员确认，授权落到文件夹 ACL 上（永久有效）。@p done 在拿到权限 / 用户放弃后回调。
+    void ensureGameRootWritable(const QString &root, std::function<void(bool)> done);
+    /// 已经在后台线程里跑的那次授权回来之后接着做的事（见 `ensureGameRootWritable()`）。
+    void continueAfterElevation(bool granted, const QString &problem);
+    /// 授权到手、上一轮也收尾了：把「可以重试了」那句话发出去（`完全访问` 档自动执行时没有卡可放行）。
+    void flushElevationRetry();
     /// 权限档 / 严格外发变了之后重算挂起的那张审批卡：新档位允许就直接放行。
     /// @return true = 已自动放行。
     bool resolvePendingApprovalIfAllowed(const QString &trigger);
@@ -408,4 +421,14 @@ private:
     static constexpr int kStreamFlushMs = 50;
     /// 本回合内检测到的更晚新崩溃的 crashKey；回合结束且无活动事务时自动开始新处置。
     QString m_pendingNewCrashKey;
+    /// 正在等管理员授权的那一次操作（空 = 没有）。字段只在主线程读写。
+    struct PendingElevation {
+        QString root;       ///< 要授权的目录
+        QString sessionId;  ///< 发起这次授权的会话（UAC 期间用户可能切走）
+    };
+    PendingElevation m_pendingElevation;
+    /// 授权回来之后接着做的那一步（放行审批卡 / 排队重试）。
+    std::function<void(bool)> m_elevationDone;
+    /// 授权到手后要自动发出去的那句话（`完全访问` 档自动执行时没有审批卡可放行）。
+    QString m_pendingElevationRetry;
 };

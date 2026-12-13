@@ -12,6 +12,8 @@
 #include "AgentModToolEngineInternals.hpp"
 #include "AgentPaths.hpp"
 #include "AgentRepairTransaction.hpp"
+#include "util/AppPaths.hpp"
+#include "util/Elevation.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -309,11 +311,32 @@ void AgentModToolEngine::startRepairCore(const Pending &pending) {
             post([this, run, outcome] {
                 if (!runAlive(run)) return;
                 if (!outcome.ok) {
-                    // 下载类失败可重试：同一份请求再试一次不封口。
-                    finishWithError(run, Agent::ErrorKind::ToolError,
-                                    outcome.problem.isEmpty() ? QCoreApplication::translate("AgentModToolEngine", "核心文件修复失败。")
-                                                              : outcome.problem,
-                                    QStringLiteral("network_error"));
+                    // 失败分两类：写盘被 ACL 拦住（要管理员，用户点一下就能继续）与真的下载/网络
+                    // 失败（可以重试）。以前一律算 network_error，于是“没权限”被说成“网络错” ——
+                    // 模型和用户都无从下手。
+                    const bool denied =
+                        Elevation::probeWrite(AppPaths::minecraftDir(), nullptr) ==
+                        Elevation::WriteAccess::Denied;
+                    QJsonObject extra;
+                    if (denied) {
+                        extra.insert(QStringLiteral("path"), AppPaths::minecraftDir());
+                        extra.insert(QStringLiteral("operation"),
+                                     QStringLiteral("instance.repairCore"));
+                    }
+                    QString problem = outcome.problem.isEmpty()
+                                          ? QCoreApplication::translate("AgentModToolEngine",
+                                                                        "核心文件修复失败。")
+                                          : outcome.problem;
+                    if (denied) {
+                        problem += QLatin1Char('\n') +
+                                   QCoreApplication::translate(
+                                       "AgentModToolEngine",
+                                       "游戏目录现在只有读权限：需要管理员授权才能写。");
+                    }
+                    finishWithError(run, Agent::ErrorKind::ToolError, problem,
+                                    denied ? QStringLiteral("elevation_required")
+                                           : QStringLiteral("network_error"),
+                                    extra);
                     return;
                 }
                 const QJsonObject data{{QStringLiteral("repaired"), true},

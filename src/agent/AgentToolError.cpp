@@ -35,6 +35,9 @@ constexpr Row kRows[] = {
     {AgentToolError::Code::NotFound, "not_found", false, 0, false, false, false},
     // 权限/授权：得用户点头或放开配置，重复调用不会自己好。
     {AgentToolError::Code::PermissionDenied, "permission_denied", false, 0, false, true, false},
+    // 写盘需要管理员：不是永久拒绝，等用户在那张卡上点完就能重试（由控制器弹 UAC，
+    // 所以这里**不能**让循环自己原地重试：那只会把同一面墙再撞一次）。
+    {AgentToolError::Code::ElevationRequired, "elevation_required", false, 0, false, true, false},
     // 完整性失败：盘上那份不可信，先修文件再说。
     {AgentToolError::Code::IntegrityFailure, "integrity_failure", false, 0, true, false, false},
     // 验证没达标是正常业务结果：改了再验可以，同一份现状重放没意义，但不算到此为止。

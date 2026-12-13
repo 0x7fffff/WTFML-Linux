@@ -2,7 +2,7 @@
 # Assertion objects belong to one domain; a targeted build never builds other domains.
 add_library(wtfml_core_runtime STATIC ${PROJECT_SOURCES})
 target_include_directories(wtfml_core_runtime PUBLIC ${REPO_ROOT}/src ${REPO_ROOT}/ui ${REPO_ROOT}/tests)
-target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid)
+target_link_libraries(wtfml_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Concurrent crypt32 ole32 shlwapi windowscodecs shell32 user32 uuid advapi32)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
  target_compile_options(wtfml_core_runtime PRIVATE -O0)
 endif()
@@ -158,6 +158,7 @@ add_library(core_cases_launch OBJECT
  core_modules/LaunchHistoryTests.cpp
  core_modules/StartupDiagnosisTests.cpp
  core_modules/StorageAvailabilityTests.cpp
+ core_modules/ElevationTests.cpp
  # HO：HUD 小窗实例列表的次序（当前 → 收藏 → 最近 → 其余，纯函数）。
  core_modules/HudInstanceOrderTests.cpp
 )

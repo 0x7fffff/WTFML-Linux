@@ -125,6 +125,8 @@ agent/
   logs/
 ```
 
+`logs/` 里是按会话落盘的诊断日志（见 §8.0.1），文件名就是会话 id；删会话时与正文、快照、artifacts、处置状态一起删掉。
+
 ### 6.2 元数据与消息
 
 消息状态 `complete/streaming/interrupted/error/tool_pending/awaiting_approval`；审批只存请求、不存「已批准」，重启后作废。完全访问档自动执行的记录存进正文 `autoExecuted`（含 `call.id`、工具与摘要、还原句柄、还原状态与消息锚点 `afterMessageId`），重开会话时插回对应工具卡之后。正文 8 MB / 2000 条上限。正文的 `summary` 存摘要压缩状态（`schema=1`，见 §7.3），与完整消息一起留给重启后继续使用。
@@ -143,7 +145,7 @@ agent/
 
 ### 6.6 导出、备份、删除
 
-删除会话删正文/快照/artifacts/元数据/处置状态，不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
+删除会话删正文/快照/artifacts/元数据/处置状态与该会话的日志（`logs/<id>.log` 与轮转旧档 `.log.1`），不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
 
 智能体备份（#129）写进当前游戏文件夹的 `cache/backups/files/<id>/`：`wtfml-backup.json`（`kind=files`，记来源实例、`trigger`、会话 id 与标题、逐文件大小与 sha1）+ `files/<相对路径>`，不加密，目录先写暂存再改名发布。
 
@@ -239,7 +241,7 @@ agent/
 
 ### 8.0.1 会话日志（诊断入口）
 
-`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别包括 `session` / `send` / `tool` / `approval` / `autosafe` / `error` / `compaction` / `request-usage`。`compaction` 行只记摘要长度、压缩次数和覆盖点，不记摘要正文。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含自动审批/完全访问未自动放行的原因）、事务工作区授权绑定与失效、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.log.1`（只留一份旧档）。
+`agent/logs/<sessionId>.log`，**文件名与会话文件同名**（`sessions/<sessionId>.json` ↔ `logs/<sessionId>.log`），一行一条、`时间 类别 内容`，类别包括 `session` / `send` / `tool` / `approval` / `autosafe` / `error` / `compaction` / `elevation` / `request-usage`。`compaction` 行只记摘要长度、压缩次数和覆盖点，不记摘要正文。记的是过程中的决定：工具发出去与回来的 `call.id` 与状态、审批请求与被谁点掉（含自动审批/完全访问未自动放行的原因）、事务工作区授权绑定与失效、`turnFailed` 的 `kind`/HTTP/是否可重试/服务端原话、兼容分析的扫描耗时。凭据一律过 `AgentRedaction`；超 8 MB 轮转成 `<id>.log.1`（只留一份旧档）。
 
 加密会话的用户消息、会话标题（取自首条消息）、工具参数与结果摘要不落原文，只写 `sha256:<32 位十六进制>` 指纹，键名相应换成 `textHash` / `titleHash` / `argsHash` / `summaryHash`（#215）。类别、工具名、计数、审批 id、授权状态与拒绝理由照旧是明文：它们来自代码常量，不是用户写的正文。
 
@@ -354,6 +356,21 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
   - 还原成功后按钮变为禁用的「已还原」；失败时在卡片上显示原因。
 
 审批卡片按 `AgentApprovalPolicy::tierOf()` 标明档位键（`local_read` / `platform_query` / `web_source` / `workspace_write` / `external_mcp` / `real_version_write` / `shared_library_write` / `resource_install`）与 `batchForbidden` / `sessionAllowAvailable` 标记：除 `resources.search` 与 `web.*` 外的类别不支持本会话放行。
+
+### 9.2.1 游戏目录只有读权限时向 Windows 要一次授权
+
+游戏目录落在 `Users:(RX)` 这类 ACL 下时（例如 `D:\WTFtest2`，Windows 对盘根的默认授权就是这样），`versions/`、`libraries/`、`assets/` 全都写不进去。这个失败以前在下游被当成“下载失败”，工具回 `network_error`，模型只能猜“磁盘满 / 只读 / 杀软”。
+
+- **判据**：`util/Elevation::probeWrite()` 在目标路径（或它最近已存在的上级）真建一个 `.wtfml-write-probe-*` 目录再删掉，只看 `CreateDirectoryW` 的返回与 `GetLastError()`，分 `Writable` / `Denied` / `Missing` / `Unknown`，不缓存。
+- **审批卡先说明**：写游戏目录的工具（`instance.repairCore`、`loader.install` / `attach`、`play.install`）生成审批卡时探一次权限，写不进去就在卡上加一行警示（`elevation` 字段），写明点「允许」后还要过一次 Windows 管理员确认。
+- **点「允许」后那一步**（`AgentController::ensureGameRootWritable()`）：先弹一张「需要管理员权限」说明卡，写清是哪个文件夹、会发生什么；用户点「授予」才用 `ShellExecuteEx(runas)` 拉起本程序的管理员副本，由它给该文件夹加一条「当前用户可修改」的继承 ACE（`(OI)(CI)M`），成功后自动放行这张审批卡，工具照常继续（同一次计划不用重跑）。
+- **此后一直有效**：授权写进文件夹 ACL，重启启动器、重启游戏都还在；启动器与它拉起的游戏始终是普通权限。
+- **兜底**：非 NTFS（exFAT / FAT32 / 网络盘）不能按文件夹授权，说明卡改成「把游戏目录换到本机 NTFS 盘，或关掉启动器后用「以管理员身份运行」重新打开」；不从开启器里提权重启 —— 新进程会撞上当前进程持有的目录锁。
+- **自动执行档**：`loader.install` 在「完全访问」下没有审批卡可放行，工具先探权限、不通过就回 `elevation_required`；控制器弹同一张授权卡，拿到权限后等这一轮收尾再自动发一句「已获得管理员写权限，请重试刚才失败的操作。」
+- **错误码**：`elevation_required`（不能原地重试、等用户授权）与 `permission_denied`（最终拒绝）分开，工具结果的 `path` 指明要授权的目录；`assets/agent/skills/repair-plan.md` 写明这一码怎么反应。
+- **管理员副本**只认 `--fs-grant-acl=<目录> --fs-grant-sid=<SID>`，只做「加一条 ACE + 写探针自检」，不建窗口、不碰日志与目录锁，退出码即结果（0 = 成功）；已授权时重跑不会攒出重复 ACE。
+
+限制：UAC 弹窗本身无法自动化测试；用户点「否」或组策略禁用提权时，工具回落到 `needs_user`。
 
 ### 9.3 文件工具（5 个，只作用于锁定实例）
 

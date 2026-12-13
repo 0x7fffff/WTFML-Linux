@@ -34,6 +34,9 @@ enum class Code {
     NetworkError,
     NotFound,
     PermissionDenied,
+    /// 写盘被 ACL 拒绝，本程序可以问用户要一次管理员授权（不是永久拒绝）。
+    /// 拿到授权后同一个调用可以重试，所以它和 `PermissionDenied` 不同。
+    ElevationRequired,
     IntegrityFailure,
     /// 验证跑过了但没达到目标：改了东西再验可以，同一份现状重放没意义。
     VerificationFailed,
