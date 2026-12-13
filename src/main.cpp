@@ -18,6 +18,7 @@
 #include <QRecursiveMutex>
 #include <QMutexLocker>
 #include "util/StartupAcceptance.hpp"
+#include "util/Elevation.hpp"
 
 #include "MainWindow.hpp"
 #include "util/FileAssociations.hpp"
@@ -190,6 +191,34 @@ void openFileLog() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    // 管理员副本：只给一个文件夹加一条写权限，做完立刻退出（见 src/util/Elevation.hpp）。
+    //
+    // 必须排在最前面：这个进程是用 `ShellExecuteEx(runas)` 拉起来的，如果走到下面的
+    // `installFileLog()` / 目录锁 / 建窗口，它会把**正在跑的那一份**的日志清掉、把目录锁
+    // 抢走。所以这里只看命令行、不建界面、不碰盘上任何状态。
+    {
+        QString grantRoot;
+        QString grantSid;
+        for (int index = 1; index < argc; ++index) {
+            const QString argument = QString::fromLocal8Bit(argv[index]);
+            const auto valueOf = [&argument](const char *prefix) {
+                const QString head = QLatin1String(prefix);
+                if (!argument.startsWith(head)) return QString();
+                QString value = argument.mid(int(head.size()));
+                if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) &&
+                    value.endsWith(QLatin1Char('"'))) {
+                    value = value.mid(1, value.size() - 2);
+                }
+                return value;
+            };
+            if (grantRoot.isEmpty()) grantRoot = valueOf("--fs-grant-acl=");
+            if (grantSid.isEmpty()) grantSid = valueOf("--fs-grant-sid=");
+        }
+        if (!grantRoot.isEmpty() && !grantSid.isEmpty()) {
+            return Elevation::runGrantAclChild(grantRoot, grantSid);
+        }
+    }
+
     // **handler 排在 QApplication 构造之前**。上面那段 NOTE 说设计动机正是
     // 要留住"字体库那几句"（它们比当前游戏文件夹还早）：那一句若排在 QApplication
     // 构造**之后**，那几句话发生在 handler 装上之前，既没进 state.pending 也没进日志文件，

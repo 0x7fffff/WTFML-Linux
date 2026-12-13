@@ -299,11 +299,15 @@ void AgentModToolEngine::finishWithData(Run run, const QJsonObject &data,
 }
 
 void AgentModToolEngine::finishWithError(Run run, Agent::ErrorKind kind,
-                                         const QString &message, const QString &errorCode) {
+                                         const QString &message, const QString &errorCode,
+                                         const QJsonObject &extra) {
     cleanupStaging(run.stagingDir);
     if (!runAlive(run)) return;
     m_active = false;
-    deliver(run.pending.call, errorResult(kind, message, errorCode));
+    AgentToolResult result = errorResult(kind, message, errorCode);
+    // 附加字段（比如“哪条路径要管理员”）不能丢：控制器靠它替用户去要权限。
+    for (auto it = extra.begin(); it != extra.end(); ++it) result.data.insert(it.key(), it.value());
+    deliver(run.pending.call, result);
 }
 
 AgentToolResult AgentModToolEngine::approvalRequired(const Pending &pending,

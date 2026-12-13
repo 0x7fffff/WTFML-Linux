@@ -72,6 +72,7 @@
   "LaunchHistoryTests.cpp": "launch",
   "StartupDiagnosisTests.cpp": "launch",
   "StorageAvailabilityTests.cpp": "launch",
+  "ElevationTests.cpp": "launch",
   "HudInstanceOrderTests.cpp": "launch",
   "ServerPingTests.cpp": "servers",
   "ServerListEditTests.cpp": "servers",

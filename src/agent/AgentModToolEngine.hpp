@@ -275,7 +275,8 @@ private:
 
     void deliver(const Agent::ToolCall &call, const AgentToolResult &result);
     void finishWithError(Run run, Agent::ErrorKind kind, const QString &message,
-                         const QString &errorCode = QString());
+                         const QString &errorCode = QString(),
+                         const QJsonObject &extra = QJsonObject());
     void finishWithData(Run run, const QJsonObject &data, const QString &summary);
     void post(const std::function<void()> &work);
     bool runAlive(const Run &run) const;

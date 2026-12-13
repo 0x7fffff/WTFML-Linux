@@ -47,6 +47,7 @@ React to `errorCode`:
 - `not_found`: do not retry.
 - `no_solution` / `network_error` / `timeout`: retry a bounded number of times with changed input.
 - `permission_denied`: final. Report a blocker if the repair needs it.
+- `elevation_required`: the game folder is read-only for the current user. The launcher asks Windows for admin rights on its own (`path` names the folder). Do not retry the same call and do not report blocked while that prompt is open; finish the turn and say you are waiting for the user to allow it. Retry once after the launcher reports the permission was granted.
 - `transaction_conflict`: check the open transaction with `repair.status`.
 - `unsupported_operation` / `unknown`: read `previousErrorCode` / `planStep` first. Then stop, check `repair.status`, roll back if a transaction is open, or call `workflow.reportBlocked`.
 

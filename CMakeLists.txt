@@ -828,6 +828,8 @@ set(SOURCE_FILES
     src/util/ThemeImage.cpp
     src/util/SystemMemory.cpp
     src/util/StorageAvailability.cpp
+    # 写权限判据与「向 Windows 要一次管理员授权」（见 src/util/Elevation.hpp）。
+    src/util/Elevation.cpp
     src/util/FileAssociations.cpp
     src/util/SevenZip.cpp
     src/util/ZipUtil.cpp
@@ -1095,6 +1097,11 @@ target_link_libraries(WTFMinecraftLauncher PRIVATE
     # ui/WindowChrome.cpp：QNativeInterface::Private::QWindowsWindow::setCustomMargins（去掉系统标题栏）。
     Qt6::GuiPrivate
 )
+
+if(WIN32)
+    # src/util/Elevation.cpp：ShellExecuteExW(runas) 与 ACL 读写。
+    target_link_libraries(WTFMinecraftLauncher PRIVATE shell32 advapi32)
+endif()
 
 if(WTFML_STRICT_WARNINGS)
     if(MSVC)

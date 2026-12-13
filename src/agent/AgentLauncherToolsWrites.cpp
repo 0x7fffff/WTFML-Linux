@@ -17,6 +17,7 @@
 #include "AgentRepairTransaction.hpp"
 #include "AgentWorkspaceStore.hpp"
 #include "util/AppPaths.hpp"
+#include "util/Elevation.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -724,6 +725,20 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                QStringLiteral("invalid_arguments"));
         }
         const QString versionPath = expectedId.isEmpty() ? QString() : AppPaths::versionDir(expectedId);
+        // 开工前先问一句「这个游戏目录现在写得进去吗」：写不进去就当场把真正的原因
+        // （要管理员）交给上层，而不是等下载器把它当成一个又一个「下载失败」。
+        QString writeDetail;
+        if (Elevation::probeWrite(AppPaths::minecraftDir(), &writeDetail) ==
+            Elevation::WriteAccess::Denied) {
+            AgentToolResult denied = errorResult(
+                Agent::ErrorKind::ToolError,
+                QCoreApplication::translate("AgentLauncherTools",
+                                            "游戏目录现在只有读权限，需要管理员授权才能写。"),
+                QStringLiteral("elevation_required"));
+            denied.data.insert(QStringLiteral("path"), AppPaths::minecraftDir());
+            denied.data.insert(QStringLiteral("operation"), QStringLiteral("loader.install"));
+            return denied;
+        }
         const QFileInfo beforeInstall(versionPath);
         const bool mayOwnTarget = !versionPath.isEmpty() &&
                                   InstanceFiles::validatePathSegment(expectedId).isEmpty() &&
@@ -751,12 +766,24 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                     ? QCoreApplication::translate("AgentLauncherTools", "加载器安装未能开始，或在安装过程中失败。")
                     : reason,
                 nullptr);
-            return errorResult(Agent::ErrorKind::ToolError,
-                               reason.isEmpty()
-                                   ? QCoreApplication::translate("AgentLauncherTools",
-                                                                 "加载器安装失败。")
-                                   : reason,
-                               QStringLiteral("network_error"));
+            // 分类要按真实原因：写盘被 ACL 拦住时要管理员，不是网络错了 —— 两句话对用户和
+            // 模型意味着完全不同的下一步（见 docs/features/AGENT.md）。
+            const bool denied =
+                Elevation::probeWrite(AppPaths::minecraftDir(), nullptr) ==
+                Elevation::WriteAccess::Denied;
+            AgentToolResult failureResult = errorResult(
+                Agent::ErrorKind::ToolError,
+                reason.isEmpty()
+                    ? QCoreApplication::translate("AgentLauncherTools",
+                                                  "加载器安装失败。")
+                    : reason,
+                denied ? QStringLiteral("elevation_required") : QStringLiteral("network_error"));
+            if (denied) {
+                failureResult.data.insert(QStringLiteral("path"), AppPaths::minecraftDir());
+                failureResult.data.insert(QStringLiteral("operation"),
+                                          QStringLiteral("loader.install"));
+            }
+            return failureResult;
         }
         // 装完核对：目录在、json 可解析、声明的库都在。核对不过不谎报成功。
         record.targetVersionId = expectedId;
