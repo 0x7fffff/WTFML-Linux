@@ -3129,7 +3129,7 @@ int runSite(QApplication &app, const ShotOptions &options) {
             shot(QStringLiteral("inst-mods"));
 
             // 复制 / 移动模组到别的实例（#364）：先挑目标（收藏、最近启动的在前）；目标的游戏版本或加载器
-            // 和本实例不同时，确认框多出「自动下载同模组匹配的版本」一档。文案取 InstanceDialogController 的翻译。
+            // 和本实例不同时，确认框多出「下载匹配版本」一档。文案取 InstanceDialogController 的翻译。
             {
                 const auto ctl = [](const char *text) {
                     return QCoreApplication::translate("InstanceDialogController", text);
@@ -3146,12 +3146,13 @@ int runSite(QApplication &app, const ShotOptions &options) {
                 shotPromptThenCancel(window, ui, shot, QStringLiteral("inst-mods-copy-pick"), ctl("取消"));
                 InlineMessage::pickFromList(
                     ui.overlay(), copyTitle,
-                    ctl("选择目标实例（可搜索实例名、版本号或加载器；不覆盖同名文件）"), labels, searchTexts, 0, &row);
+                    ctl("选择目标实例。同名文件不会被覆盖。"), labels, searchTexts, 0, &row,
+                    ctl("搜索实例名、版本或加载器"));
                 pump();
                 shotPromptThenCancel(window, ui, shot, QStringLiteral("inst-mods-copy"), ctl("取消"));
                 InlineMessage::ask(ui.overlay(), MessageKind::Warning, copyTitle,
-                                   ctl("您现在正在跨游戏版本/模组加载器%1模组，您确定要这么做吗").arg(ctl("复制")),
-                                   {ctl("确定"), ctl("取消"), ctl("自动下载同模组匹配的版本")}, 0);
+                                   ctl("目标实例的游戏版本或加载器与当前实例不同，\n直接复制的模组可能无法加载。"),
+                                   {ctl("取消"), ctl("仍然复制"), ctl("下载匹配版本")}, 2);
                 pump();
             }
 
