@@ -8,6 +8,7 @@
 #include "AgentPaths.hpp"
 #include "AgentRepairState.hpp"
 #include "AgentSessionCrypto.hpp"
+#include "AgentSessionLog.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -404,6 +405,17 @@ bool AgentSessionStore::completeDeletion(const QString &sessionId, QString *prob
             if (stageOut != nullptr) *stageOut = path.endsWith(QStringLiteral("artifacts"))
                                                     ? QStringLiteral("artifacts")
                                                     : QStringLiteral("snapshots");
+            return false;
+        }
+    }
+    // 按会话落盘的那份日志（`agent/logs/<id>.log`，连同轮转出来的 `<id>.log.1`）跟着会话
+    // 一起走：会话删了，诊断日志留着就是一份没人能对应的“幽灵证据”。
+    for (const QString &path : {AgentSessionLog::pathFor(sessionId),
+                                AgentSessionLog::pathFor(sessionId) + QStringLiteral(".1")}) {
+        if (path.isEmpty()) continue;
+        if (QFileInfo::exists(path) && !QFile::remove(path)) {
+            if (problem != nullptr) *problem = QCoreApplication::translate("AgentSessionStore", "会话日志删除失败：%1").arg(path);
+            if (stageOut != nullptr) *stageOut = QStringLiteral("log");
             return false;
         }
     }

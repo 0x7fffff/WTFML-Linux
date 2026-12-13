@@ -125,6 +125,8 @@ agent/
   logs/
 ```
 
+`logs/` 里是按会话落盘的诊断日志（见 §8.0.1），文件名就是会话 id；删会话时与正文、快照、artifacts、处置状态一起删掉。
+
 ### 6.2 元数据与消息
 
 消息状态 `complete/streaming/interrupted/error/tool_pending/awaiting_approval`；审批只存请求、不存「已批准」，重启后作废。完全访问档自动执行的记录存进正文 `autoExecuted`（含 `call.id`、工具与摘要、还原句柄、还原状态与消息锚点 `afterMessageId`），重开会话时插回对应工具卡之后。正文 8 MB / 2000 条上限。正文的 `summary` 存摘要压缩状态（`schema=1`，见 §7.3），与完整消息一起留给重启后继续使用。
@@ -143,7 +145,7 @@ agent/
 
 ### 6.6 导出、备份、删除
 
-删除会话删正文/快照/artifacts/元数据/处置状态，不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
+删除会话删正文/快照/artifacts/元数据/处置状态与该会话的日志（`logs/<id>.log` 与轮转旧档 `.log.1`），不删备份；活动会话先取消/等待，文件提交阶段拒绝强行中断；`owner=launcher/user/shared` 只删引用；来源会话删除后备份仍可恢复。
 
 智能体备份（#129）写进当前游戏文件夹的 `cache/backups/files/<id>/`：`wtfml-backup.json`（`kind=files`，记来源实例、`trigger`、会话 id 与标题、逐文件大小与 sha1）+ `files/<相对路径>`，不加密，目录先写暂存再改名发布。
 

@@ -398,8 +398,8 @@ void AgentController::onDelete(const QString &sessionId) {
     if (sessionId.isEmpty()) return;
     const int choice = InlineMessage::ask(
         m_overlay, MessageKind::Question, QCoreApplication::translate("AgentController", "删除会话"),
-        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照和本会话 artifacts；"
-                                                       "文件维护备份会保留。确认删除？"),
+        QCoreApplication::translate("AgentController", "只会删除会话正文、恢复快照、本会话 artifacts "
+                                                       "和该会话的日志；文件维护备份会保留。确认删除？"),
         QStringList{QCoreApplication::translate("AgentController", "删除"), QCoreApplication::translate("AgentController", "取消")}, 1, 0);
     if (choice != 0) return;
 
