@@ -14665,7 +14665,7 @@ Use a different instance name to keep the existing progress. To resume that impo
             <translation>Favorites</translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation>Modded</translation>
         </message>
         <message>

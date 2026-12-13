@@ -92,7 +92,7 @@ QString InstanceGroupStore::defaultGroupName(DefaultKind kind) {
     case DefaultKind::Pinned:
         return QCoreApplication::translate("InstanceGroupStore", "收藏");
     case DefaultKind::Moddable:
-        return QCoreApplication::translate("InstanceGroupStore", "可安装mod");
+        return QCoreApplication::translate("InstanceGroupStore", "可装模组");
     case DefaultKind::Vanilla:
         return QCoreApplication::translate("InstanceGroupStore", "原版");
     case DefaultKind::Snapshot:
@@ -281,6 +281,11 @@ QList<InstanceGroupStore::Group> InstanceGroupStore::groups() const {
         // 用户自己改过的组名原样保留。下一次写盘时会自然保存成新名字。
         if (id == kDefaultIdPinned && group.name == QCoreApplication::translate("InstanceGroupStore", "置顶")) {
             group.name = QCoreApplication::translate("InstanceGroupStore", "收藏");
+        }
+        // 「可装模组」的旧默认名是「可安装mod」（#379）。迁移规矩同上：只认稳定 id 且名字
+        // 正好是旧默认名；旧名按字面比，不过翻译，英文界面下也要认出文件里存的中文旧名。
+        if (id == kDefaultIdModdable && group.name == QStringLiteral("可安装mod")) {  // i18n-ignore
+            group.name = defaultGroupName(DefaultKind::Moddable);
         }
         // **缺省是展开**（toBool 的缺省值）：没有这一格的老文件按展开读，保持界面上
         // 组一律展开的样子。

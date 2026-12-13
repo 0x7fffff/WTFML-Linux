@@ -169,7 +169,7 @@
 | 检查更新 | Check for updates | 各处都用这句 |
 | 恢复默认（按钮）| Reset | 全部恢复写 Reset all |
 | …失败（弹窗标题、状态）| Couldn't sign in / Couldn't update / Couldn't export | 单独一个「失败」状态才写 Failed |
-| 可安装mod（分组、筛选）/ 置顶 | Modded / Pinned | |
+| 可装模组（分组、筛选）/ 置顶 | Modded / Pinned | |
 | 跟随全局 / 自定义 | Global / Custom | 实例设置 |
 | 打开目录 / 打开文件夹 | Open folder | |
 | 启动前 / 启动后 / 下载时 | Before launch / After launch / On download | |

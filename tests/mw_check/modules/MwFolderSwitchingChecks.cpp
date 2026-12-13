@@ -157,7 +157,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 // 数的是**实例条目**（instanceItemsOf 跳过组头）。沙盒里本来没有
                 // wtfml.folders，开这个窗的时候产品把那六个默认组种了进去
                 // （用户要的那五个），于是树是**分组**的 —— 三个实例一条不少，
-                // 只是各挂在「可安装mod」/「原版」底下。
+                // 只是各挂在「可装模组」/「原版」底下。
                 const QList<QTreeWidgetItem *> unsorted = instanceItemsOf(instances);
                 check(unsorted.size() == 3,
                       "右边列出沙盒里的 3 个实例（一条不多一条不少）",
@@ -168,7 +168,7 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
                 for (int i = 0; i < instances->topLevelItemCount(); ++i) {
                     underHeaders += instances->topLevelItem(i)->childCount();
                 }
-                // 组头只画**有实例**的那些：三个实例分属「可安装mod」和「原版」，
+                // 组头只画**有实例**的那些：三个实例分属「可装模组」和「原版」，
                 // 另外三个默认组和「未分组」都是空的（用户要的"空白的分组隐藏"）。
                 check(underHeaders == 3 && groupHeadersOf(instances).size() == 2,
                       "三个实例全都挂在组头底下（画出来的是有实例的那两个组）",

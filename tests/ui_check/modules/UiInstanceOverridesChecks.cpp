@@ -912,7 +912,7 @@ int UiInstanceOverridesChecks() {
             // ---- 分组那一行（「分组…」按钮 + 它底下那个浮层）----
             const QList<QPair<QString, QString>> groups = {
                 {QStringLiteral("原版"), QStringLiteral("default-vanilla")},
-                {QStringLiteral("可安装mod"), QStringLiteral("default-moddable")},
+                {QStringLiteral("可装模组"), QStringLiteral("default-moddable")},
             };
             dialog.setGroupChoices(groups, QStringLiteral("default-moddable"));
             check(groupRowOf(dialog, 0) != nullptr && groupRowOf(dialog, 1) != nullptr &&
@@ -923,23 +923,23 @@ int UiInstanceOverridesChecks() {
                   "★ U0h 浮层第一项是「未分组」（它不是某一组，是这一列的「没有归属」）",
                   groupRowOf(dialog, 0)->text());
             check(groupRowOf(dialog, 1)->text() == QStringLiteral("原版") &&
-                      groupRowOf(dialog, 2)->text() == QStringLiteral("可安装mod"),
+                      groupRowOf(dialog, 2)->text() == QStringLiteral("可装模组"),
                   "U0h 后面几行按调用方递进来的顺序（名字就是组名，id 才是身份）");
             check(dialog.chosenGroupId() == QStringLiteral("default-moddable"),
                   "U0h chosenGroupId() 读的是**当前那一行的组 id**（不是行上的字）",
                   dialog.chosenGroupId());
             check(!groupRowOf(dialog, 2)->isEnabled() && groupRowOf(dialog, 1)->isEnabled() &&
                       groupRowOf(dialog, 0)->isEnabled(),
-                  "★ U0h 当前那一行（第 2 行 = 可安装mod）灰着、其余两行亮着 —— "
+                  "★ U0h 当前那一行（第 2 行 = 可装模组）灰着、其余两行亮着 —— "
                   "「已经在这一组里了」是灰着的那一行说的",
-                  QStringLiteral("未分组 %1 / 原版 %2 / 可安装mod %3")
+                  QStringLiteral("未分组 %1 / 原版 %2 / 可装模组 %3")
                       .arg(groupRowOf(dialog, 0)->isEnabled())
                       .arg(groupRowOf(dialog, 1)->isEnabled())
                       .arg(groupRowOf(dialog, 2)->isEnabled()));
             check(!groupRowOf(dialog, 2)->toolTip().isEmpty(),
                   "★ U0h 灰着的那一行配了一句为什么（灰着不说话 = 用户以为界面坏了）",
                   groupRowOf(dialog, 2)->toolTip());
-            check(groupButtonOf(dialog)->toolTip().contains(QStringLiteral("可安装mod")),
+            check(groupButtonOf(dialog)->toolTip().contains(QStringLiteral("可装模组")),
                   "★ U0h 按钮上的字是**固定的**（用户给的就是「分组…」），当前值走 tooltip",
                   groupButtonOf(dialog)->toolTip());
             // 点另一行 = 换到那一组，浮层跟着收起来。

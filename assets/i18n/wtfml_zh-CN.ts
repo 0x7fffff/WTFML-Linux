@@ -14390,7 +14390,7 @@ Minecraft %2 / %3 %4</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>可安装mod</source>
+            <source>可装模组</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

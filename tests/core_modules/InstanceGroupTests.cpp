@@ -488,7 +488,7 @@ int runInstanceGroupTests(const QString &sandbox) {
     }
 
     // ---------- Q14 六个默认组：什么时候种、什么时候一个字节都不写 ----------
-    // 要求：「把实例分组做个默认（可安装mod，原版，快照版，远古版，愚人节版，置顶），
+    // 要求：「把实例分组做个默认（可装模组，原版，快照版，远古版，愚人节版，置顶），
     // 默认可以删除」。**"默认可以删除"这件要求的全部实现就在 Q14b/Q14c 那两条上**：
     // 只有"文件不存在"才种，删过之后就再也不会长回来。
     {
@@ -512,7 +512,7 @@ int runInstanceGroupTests(const QString &sandbox) {
             seededPairs << group.id + QLatin1Char('=') + group.name;
         }
         check(seededPairs == QStringList({QStringLiteral("default-pinned=收藏"),
-                                          QStringLiteral("default-moddable=可安装mod"),
+                                          QStringLiteral("default-moddable=可装模组"),
                                           QStringLiteral("default-vanilla=原版"),
                                           QStringLiteral("default-snapshot=快照版"),
                                           QStringLiteral("default-old=远古版"),
@@ -591,6 +591,31 @@ int runInstanceGroupTests(const QString &sandbox) {
                                                 QStringLiteral("愚人节版")}),
               "Q14e 删掉之后不会再长回来（默认组可以删那条规矩对它也成立）",
               QString::number(reread.groups().size()));
+    }
+    // ---------- Q14f 默认组改名「可安装mod」→「可装模组」：旧默认名迁移，自改的名字不动（#379） ----------
+    {
+        writeRaw(QByteArrayLiteral(
+            "{\"version\":1,\"aprilFoolsGroupSeeded\":true,\"groups\":["
+            "{\"id\":\"default-moddable\",\"name\":\"可安装mod\"},"
+            "{\"id\":\"default-vanilla\",\"name\":\"我的原版\"},"
+            "{\"id\":\"g1\",\"name\":\"可安装mod\"}],"
+            "\"members\":{}}"));
+        const QList<InstanceGroupStore::Group> groups = InstanceGroupStore().groups();
+        check(groups.size() == 3 && groups.at(0).name == QStringLiteral("可装模组"),
+              "Q14f 旧文件里 default-moddable 的旧默认名读出来是新名「可装模组」",
+              groups.isEmpty() ? QString() : groups.at(0).name);
+        check(groups.size() == 3 && groups.at(1).name == QStringLiteral("我的原版"),
+              "Q14f 用户自己改过的默认组名不动");
+        check(groups.size() == 3 && groups.at(2).name == QStringLiteral("可安装mod"),
+              "Q14f 不是 default-moddable 的组即使叫旧名也不动");
+
+        writeRaw(QByteArrayLiteral(
+            "{\"version\":1,\"aprilFoolsGroupSeeded\":true,\"groups\":["
+            "{\"id\":\"default-moddable\",\"name\":\"改装\"}],\"members\":{}}"));
+        const QList<InstanceGroupStore::Group> custom = InstanceGroupStore().groups();
+        check(custom.size() == 1 && custom.constFirst().name == QStringLiteral("改装"),
+              "Q14f default-moddable 被用户改成别的名字时不动",
+              custom.isEmpty() ? QString() : custom.constFirst().name);
     }
     {
         // 自定义组为主的文件不动；用户把默认组删光的空清单也不动。
