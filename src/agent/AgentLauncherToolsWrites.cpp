@@ -605,6 +605,26 @@ AgentToolResult AgentLauncherTools::resolveApproval(const QString &approvalId, b
                                   {QStringLiteral("egress"), pending.egress}};
         return result;
     }
+    case Pending::Kind::JavaSelect: {
+        QString problem;
+        if (!m_host->selectJava(pending.javaMajor, &problem)) {
+            return errorResult(Agent::ErrorKind::ToolError,
+                               problem.isEmpty()
+                                   ? QCoreApplication::translate("AgentLauncherTools",
+                                                                 "无法选择这个 Java 主版本。")
+                                   : problem,
+                               QStringLiteral("invalid_arguments"));
+        }
+        AgentToolResult result;
+        result.status = AgentToolResult::Status::Ok;
+        result.summary =
+            QCoreApplication::translate("AgentLauncherTools", "已选择本机 Java %1。")
+                .arg(pending.javaMajor);
+        result.data = QJsonObject{{QStringLiteral("selected"), pending.javaMajor},
+                                  {QStringLiteral("ok"), true},
+                                  {QStringLiteral("egress"), pending.egress}};
+        return result;
+    }
     case Pending::Kind::ModRemove: {
         AgentWorkspaceStore workspaces;
         AgentWorkspaceRecord workspace;

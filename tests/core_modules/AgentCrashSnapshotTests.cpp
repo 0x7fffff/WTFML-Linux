@@ -215,6 +215,11 @@ void runAgentCrashSnapshotTests() {
          "DATAPACK_LOAD_FAILED"},
         {"世界读取失败", "java.lang.RuntimeException: Exception loading world 'ExampleWorld'",
          "WORLD_LOAD_FAILURE"},
+        {"Forge 核心库缺失",
+         "Invalid paths argument, contained no existing paths: "
+         "[D:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+         "forge-1.20.1-47.3.22-client.jar]",
+         "LOADER_LIBRARIES_MISSING"},
         // 负样本：字面相近但讲的不是这件事
         {"普通地形加载不算手动崩溃", "Description: Loading terrain", ""},
         {"内存参数不算 JVM 非法参数", "JVM Flags: 3 total; -Xmx4096M -Xms512M -XX:+UseG1GC", ""},
@@ -391,6 +396,49 @@ void runAgentCrashSnapshotTests() {
     // 截断标记跟着输入走。
     check(build(mixinText, {}, true).json.value(QStringLiteral("truncated")).toBool(),
           "崩溃快照：输入截断时输出标 truncated");
+
+    // ---------------------------------------------------------------- Forge 核心库缺失：路径归一与缺失列表
+    {
+        const QString invalid =
+            QStringLiteral(
+                "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: ["
+                "D:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+                "forge-1.20.1-47.3.22-client.jar, "
+                "D:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                "client-1.20.1-20230612.114412-srg.jar, "
+                "D:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                "client-1.20.1-20230612.114412-extra.jar]");
+        const AgentCrashSnapshot::Parsed parsed = AgentCrashSnapshot::parse(invalid);
+        check(parsed.missingPaths.size() == 3,
+              "崩溃解析：Invalid paths argument 拆出 3 个缺失路径",
+              parsed.missingPaths.join(QStringLiteral(" | ")));
+        bool normalized = !parsed.missingPaths.isEmpty();
+        for (const QString &path : parsed.missingPaths) {
+            if (path.contains(QStringLiteral("D:")) || path.contains(QStringLiteral("\\")) ||
+                path.contains(QStringLiteral("game/"))) {
+                normalized = false;
+            }
+        }
+        check(normalized && parsed.missingPaths.constFirst().startsWith(
+                                 QStringLiteral("libraries/net/minecraftforge/forge/1.20.1-47.3.22/")),
+              "崩溃解析：缺失路径归一成 libraries/ 相对路径且无盘符",
+              parsed.missingPaths.join(QStringLiteral(" | ")));
+        const AgentCrashSnapshot::Snapshot snapshot = build(invalid);
+        check(ruleIds(snapshot.json).contains(QStringLiteral("LOADER_LIBRARIES_MISSING")),
+              "崩溃快照：命中 LOADER_LIBRARIES_MISSING",
+              ruleIds(snapshot.json).join(QStringLiteral(",")));
+        const QJsonArray missing =
+            snapshot.json.value(QStringLiteral("crash")).toObject()
+                .value(QStringLiteral("missingPaths")).toArray();
+        check(missing.size() == 3,
+              "崩溃快照：crash.missingPaths 带 3 项",
+              QString::number(missing.size()));
+        const QString summaryText =
+            QString::fromUtf8(QJsonDocument(snapshot.json).toJson(QJsonDocument::Compact));
+        check(!summaryText.contains(QStringLiteral("D:\\\\")) &&
+                  !summaryText.contains(QStringLiteral("\\\\game\\\\")),
+              "崩溃快照：缺失路径不泄露盘符与目录", summaryText.left(260));
+    }
 
     // ---------------------------------------------------------------- mixin 配置归属
     const QHash<QString, QByteArray> fabricDecl{

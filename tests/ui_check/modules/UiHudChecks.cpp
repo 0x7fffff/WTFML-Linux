@@ -356,8 +356,10 @@ int UiHudChecks(QApplication &app) {
         pump();
         QStringList launches;
         int expands = 0;
+        int brandExpands = 0;
         QObject::connect(&hud, &HudWindow::launchRequested, [&](const QString &id) { launches.append(id); });
         QObject::connect(&hud, &HudWindow::expandRequested, [&]() { ++expands; });
+        QObject::connect(&hud, &HudWindow::brandExpandRequested, [&]() { ++brandExpands; });
         auto *play = hud.findChild<QAbstractButton *>(QStringLiteral("hudPlay"));
         if (play != nullptr) play->click();
         check(launches == QStringList{QStringLiteral("inst-1")}, "▷ 发 launchRequested(当前 id)", launches.join(','));
@@ -400,7 +402,7 @@ int UiHudChecks(QApplication &app) {
 
         auto *brand = hud.findChild<QAbstractButton *>(QStringLiteral("hudBrand"));
         if (brand != nullptr) brand->click();
-        check(expands == 2, "单击品牌标发 expandRequested");
+        check(expands == 1 && brandExpands == 1, "单击品牌标发 brandExpandRequested，不走失败行的 expandRequested");
     }
 
     // ---- 3. 未配置：输入框按本地实例搜索，↑↓ 移动，回车或点击只选中不启动，点 ▷ 才启动；已配置仍走 submitted ----
