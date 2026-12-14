@@ -45,6 +45,7 @@
 #include <QMenu>
 #include <QScreen>
 #include <QSystemTrayIcon>
+#include <QTabWidget>
 #include <QTimer>
 
 namespace {
@@ -63,10 +64,19 @@ bool anchorOnSomeScreen(const QPoint &anchor) {
 
 void MainWindow::setupHud() {
     m_hud = new HudWindow();
-    // 品牌标、失败行「打开完整界面」：展开并切到智能体页（#317 E6：HUD 跟随当前会话）。
+    // 失败行 / 会话收尾行的「打开完整界面」：展开并切到智能体页（#317 E6：HUD 跟随当前会话）。
     connect(m_hud, &HudWindow::expandRequested, this, [this] {
         expandToFull();
         m_ui->getTabWidget()->setCurrentIndex(MainWindowUI::agentTabIndex());
+    });
+    // 左上角品牌标是「回到完整界面」，不是「打开智能体」：回到进入 HUD 前停的那一页。
+    connect(m_hud, &HudWindow::brandExpandRequested, this, [this] {
+        const int returnTab = m_hudReturnTab;
+        expandToFull();
+        QTabWidget *tabs = m_ui->getTabWidget();
+        if (tabs != nullptr && returnTab >= 0 && returnTab < tabs->count()) {
+            tabs->setCurrentIndex(returnTab);
+        }
     });
     connect(m_hud, &HudWindow::closeRequested, this, &MainWindow::quitFromSurface);
     connect(m_hud, &HudWindow::minimizeRequested, this, &MainWindow::minimizeToTray);
@@ -223,6 +233,7 @@ void MainWindow::showHud() {
     const bool wasVisible = m_hud->isVisible();
     m_lastSurface = m_hud;
     if (!wasVisible) {
+        if (QTabWidget *tabs = m_ui->getTabWidget()) m_hudReturnTab = tabs->currentIndex();
         QPoint anchor = m_settings->hudAnchor();
         if (!m_settings->hasHudAnchor() || !anchorOnSomeScreen(anchor)) {
             anchor = HudWindow::defaultAnchor(screen()->availableGeometry());
