@@ -25,7 +25,9 @@ const QRegularExpression &localPathPattern() {
 
 QJsonObject findingJson(const StartupDiagnosis::Finding &finding, int index) {
     return QJsonObject{
-        {QStringLiteral("code"), QStringLiteral("startup-%1").arg(index + 1)},
+        {QStringLiteral("code"), finding.code.isEmpty()
+                                      ? QStringLiteral("startup-%1").arg(index + 1)
+                                      : finding.code},
         {QStringLiteral("severity"), StartupDiagnosis::severityName(finding.severity)},
         {QStringLiteral("title"), AgentRedaction::redact(finding.title).text},
         {QStringLiteral("hint"), AgentRedaction::redact(finding.hint).text},
@@ -571,9 +573,12 @@ QJsonObject crash(const GameExitDiagnosis::Facts &facts, const QStringList &hint
                        {QStringLiteral("instance"), instance.toJson()},
                        {QStringLiteral("abnormal"), GameExitDiagnosis::isAbnormal(facts)},
                        {QStringLiteral("exitCode"), facts.exitCode},
+                       {QStringLiteral("exitCodeKnown"), facts.exitCodeKnown},
                        {QStringLiteral("crashed"), facts.crashed},
                        {QStringLiteral("exitText"),
-                        sanitizeEvidence(GameExitDiagnosis::exitDescription(facts.exitCode))},
+                        facts.exitCodeKnown
+                            ? sanitizeEvidence(GameExitDiagnosis::exitDescription(facts.exitCode))
+                            : QStringLiteral("未知")},  // i18n-ignore
                        {QStringLiteral("errorLineCount"), facts.errorLineCount},
                        {QStringLiteral("sawOutOfMemory"), facts.sawOutOfMemory},
                        {QStringLiteral("sawMissingDependency"), facts.sawMissingDependency},
@@ -614,6 +619,7 @@ QJsonObject integrity(const VersionIntegrity::Report &report, const InstanceFact
                        {QStringLiteral("missing"), report.missing()},
                        {QStringLiteral("corrupt"), report.corrupt()},
                        {QStringLiteral("ok"), report.ok()},
+                       {QStringLiteral("profile"), report.profile.toJson()},
                        {QStringLiteral("groups"), groups}};
     if (!report.error.isEmpty()) {
         object.insert(QStringLiteral("error"), sanitizeEvidence(report.error));

@@ -332,6 +332,12 @@ int MwFolderSwitchingChecks(const QDir &root, MainWindow &window) {
             }
         }
 
+        // 收拾：上面那个合并实例样本只用一次 —— 后面的 T 节按沙盒里 3 个实例计数，
+        // 留着会多出一个「海波篮子」。
+        QDir(mergedVersions.filePath(mergedId)).removeRecursively();
+        check(!QDir(mergedVersions.filePath(mergedId)).exists(),
+              "合并实例样本删干净了（后面各节按沙盒里 3 个实例计数）");
+
         // ---- 移除当前在用的那一份：退回自带那份 ----
         {
             LauncherSettings seed;

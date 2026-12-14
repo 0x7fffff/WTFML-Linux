@@ -1,5 +1,8 @@
 #include "Support.hpp"
 
+#include <QJsonArray>
+#include <QJsonObject>
+
 void runStartupDiagnosisTests() {
     section("DX. 启动诊断（「综合启动诊断报告」）");
 
@@ -13,6 +16,12 @@ void runStartupDiagnosisTests() {
     const auto hasTitle = [](const StartupDiagnosis::Report &report, const QString &needle) {
         for (const StartupDiagnosis::Finding &finding : report.findings) {
             if (finding.title.contains(needle)) return true;
+        }
+        return false;
+    };
+    const auto hasCode = [](const StartupDiagnosis::Report &report, const QString &code) {
+        for (const StartupDiagnosis::Finding &finding : report.findings) {
+            if (finding.code == code) return true;
         }
         return false;
     };
@@ -218,6 +227,32 @@ void runStartupDiagnosisTests() {
         const StartupDiagnosis::Report report4 = StartupDiagnosis::analyze(inputs);
         check(hasTitle(report4, QStringLiteral("OutOfMemoryError")),
               "★ DX7 日志里有 OutOfMemoryError ⇒ 提醒（哪怕没有崩溃报告）", textOf(report4));
+    }
+
+    // ---------- DX7b. 加载器 profile 问题 ----------
+    {
+        const QString libsDir = root + QStringLiteral("/profile-libraries");
+        QDir().mkpath(libsDir);
+        StartupDiagnosis::Inputs inputs = baseInputs();
+        inputs.versionDir = root + QStringLiteral("/versions/flat-forge");
+        inputs.librariesDir = libsDir;
+        inputs.runtimeVersionJson = QJsonObject{
+            {QStringLiteral("clientVersion"), QStringLiteral("1.20.1")},
+            {QStringLiteral("libraries"),
+             QJsonArray{QJsonObject{{
+                 QStringLiteral("name"),
+                 QStringLiteral("net.minecraftforge:forge:1.20.1-47.3.22:universal")}}}}};
+        const StartupDiagnosis::Report report = StartupDiagnosis::analyze(inputs);
+        check(report.problems >= 1 && hasCode(report, QStringLiteral("startup-profile")),
+              "DX7b profile 缺失时给出 startup-profile 问题", textOf(report));
+        bool isProblem = false;
+        for (const StartupDiagnosis::Finding &finding : report.findings) {
+            if (finding.code == QStringLiteral("startup-profile")) {
+                isProblem = finding.severity == StartupDiagnosis::Severity::Problem &&
+                            finding.title.contains(QStringLiteral("profile"));
+            }
+        }
+        check(isProblem, "DX7b startup-profile 是问题级别");
     }
 
     // ---------- DX8. 排序与计数 ----------

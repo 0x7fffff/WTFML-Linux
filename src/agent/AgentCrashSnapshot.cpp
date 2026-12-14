@@ -11,6 +11,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QRegularExpression>
@@ -28,6 +29,7 @@ constexpr int kMaxRecommendations = 8;
 constexpr int kMaxFailureRegionChars = 8000;
 constexpr int kMaxExcerptChars = 400;
 constexpr int kMaxModList = 2000;
+constexpr int kMaxMissingPaths = 20;
 
 /// Minecraft 日志行头：`[12:00:00] [main/ERROR]: `（第三段 `[Mixin]` 之类可有可无）。
 QString logPayload(const QString &line) {
@@ -167,6 +169,80 @@ void addSuspect(QHash<QString, SuspectDraft> *drafts, QList<QString> *order, con
 
 double rounded(double value) {
     return qRound(value * 100.0) / 100.0;
+}
+
+/// 缺失路径归一：保留 `libraries/...` 相对路径或 maven 坐标，去掉盘符与用户目录。
+QString normalizeMissingPath(QString token) {
+    token = token.trimmed();
+    while (token.size() >= 2 &&
+           ((token.startsWith(QLatin1Char('"')) && token.endsWith(QLatin1Char('"'))) ||
+            (token.startsWith(QLatin1Char('\'')) && token.endsWith(QLatin1Char('\''))))) {
+        token = token.mid(1, token.size() - 2).trimmed();
+    }
+    if (token.isEmpty()) return {};
+    token.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
+    // maven 坐标 `group:artifact:version[:classifier]`：不含 `/`，至少两个冒号，
+    // 且第二格不是盘符的 `C:`。
+    const int colons = int(token.count(QLatin1Char(':')));
+    const bool looksLikeDrive =
+        token.size() >= 2 && token.at(0).isLetter() && token.at(1) == QLatin1Char(':');
+    if (!token.contains(QLatin1Char('/')) && colons >= 2 && !looksLikeDrive) {
+        return token;
+    }
+
+    const int librariesAt = token.indexOf(QStringLiteral("/libraries/"), 0, Qt::CaseInsensitive);
+    if (librariesAt >= 0) {
+        return QStringLiteral("libraries/") + token.mid(librariesAt + 11);
+    }
+    if (token.startsWith(QStringLiteral("libraries/"), Qt::CaseInsensitive)) {
+        return QStringLiteral("libraries/") + token.mid(10);
+    }
+
+    token.remove(QRegularExpression(QStringLiteral(R"(^[A-Za-z]:/+)")));
+    while (token.startsWith(QLatin1Char('/'))) token.remove(0, 1);
+    // 仍像绝对用户目录（含用户名）：退到文件名，不把目录结构带出去。
+    if (token.startsWith(QStringLiteral("Users/"), Qt::CaseInsensitive) ||
+        token.startsWith(QStringLiteral("home/"), Qt::CaseInsensitive)) {
+        const QString name = QFileInfo(token).fileName();
+        return name.isEmpty() ? QString() : name;
+    }
+    return token;
+}
+
+QStringList parseMissingPaths(const QString &text) {
+    static const QRegularExpression marker(
+        QStringLiteral(R"(invalid paths argument,\s*contained no existing paths\s*:?)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = marker.match(text);
+    if (!match.hasMatch()) return {};
+    QString rest = text.mid(match.capturedEnd());
+    int start = 0;
+    while (start < rest.size() && rest.at(start).isSpace()) ++start;
+    rest = rest.mid(start);
+    QString blob;
+    if (rest.startsWith(QLatin1Char('['))) {
+        const int close = rest.indexOf(QLatin1Char(']'), 1);
+        if (close > 0 && close <= 8192) {
+            blob = rest.mid(1, close - 1);
+        } else {
+            const int lineEnd = rest.indexOf(QLatin1Char('\n'));
+            blob = lineEnd < 0 ? rest.mid(1) : rest.mid(1, lineEnd - 1);
+        }
+    } else {
+        const int lineEnd = rest.indexOf(QLatin1Char('\n'));
+        blob = lineEnd < 0 ? rest : rest.left(lineEnd);
+    }
+    QStringList out;
+    const QStringList tokens = blob.split(QRegularExpression(QStringLiteral("[,,\\r\\n]")));
+    for (const QString &raw : tokens) {
+        const QString normalized = normalizeMissingPath(raw);
+        if (!normalized.isEmpty() && !out.contains(normalized)) {
+            out.append(normalized);
+            if (out.size() >= kMaxMissingPaths) break;
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -375,6 +451,7 @@ Parsed parse(const QString &text, bool truncated) {
     }
 
     parsed.failureRegion = failure.left(kMaxFailureRegionChars);
+    parsed.missingPaths = parseMissingPaths(text);
 
     // 加载器版本只在能确定归属时取；Forge 从 `forge-1.20.1-47.3.0-universal.jar` 里取第二段。
     static const QRegularExpression fabricVersion(
@@ -615,6 +692,8 @@ Snapshot build(const SnapshotInput &input) {
 
     QJsonArray causeChain;
     for (const QString &type : parsed.causeChain) causeChain.append(type);
+    QJsonArray missingPaths;
+    for (const QString &path : parsed.missingPaths) missingPaths.append(path);
     QJsonArray recommended;
     for (const QString &test : recommendedTests) recommended.append(test);
 
@@ -647,7 +726,8 @@ Snapshot build(const SnapshotInput &input) {
                      {QStringLiteral("description"), parsed.description},
                      {QStringLiteral("exception"), parsed.exception},
                      {QStringLiteral("causeChain"), causeChain},
-                     {QStringLiteral("stackFrameCount"), int(parsed.stackClasses.size())}}},
+                     {QStringLiteral("stackFrameCount"), int(parsed.stackClasses.size())},
+                     {QStringLiteral("missingPaths"), missingPaths}}},
         {QStringLiteral("suspects"), suspects},
         {QStringLiteral("matchedRules"), ruleIds},
         {QStringLiteral("recommendedTests"), recommended},

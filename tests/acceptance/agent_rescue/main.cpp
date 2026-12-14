@@ -524,7 +524,8 @@ public:
     }
 
     bool loaderVersions(const QString &, const QString &loader, const QString &,
-                        QStringList *versionsOut, QList<bool> *stableOut, QString *) override {
+                        QStringList *versionsOut, QList<bool> *stableOut, QString *,
+                        QString * = nullptr) override {
         const QString kind =
             (loader.isEmpty() ? m_fixture.environment.value(u"loader"_s).toString() : loader)
                 .trimmed()

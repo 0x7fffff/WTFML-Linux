@@ -190,6 +190,12 @@ QString exitDescription(int exitCode) {
 
 QString summary(const Facts &facts) {
     const QString where = facts.instanceName.isEmpty() ? facts.instanceId : facts.instanceName;
+    if (!facts.exitCodeKnown) {
+        return where.isEmpty()
+                   ? QCoreApplication::translate("GameExitDiagnosis", "游戏异常退出（退出码未知）。")
+                   : QCoreApplication::translate("GameExitDiagnosis", "「%1」异常退出（退出码未知）。")
+                         .arg(where);
+    }
     if (facts.crashed) {
         // 「崩溃」这一档不问退出码的正负：`QProcess` 报的 CrashExit 已经是"不是它自己走的"，
         // 哪怕码看起来像个普通数字（比如 -1）也照崩溃说 —— 那是这一次退出最要紧的性质。

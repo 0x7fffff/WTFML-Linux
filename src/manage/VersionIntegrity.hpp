@@ -38,6 +38,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -106,6 +107,30 @@ struct Verdict {
     QString detail() const;
 };
 
+/// 加载器 profile 的一条问题：声明缺失或盘上文件缺失。
+struct ProfileIssue {
+    QString kind;          ///< declaration_missing / file_missing
+    QString coordinate;    ///< 如 net.minecraft:client:...:srg
+    QString relativePath;  ///< libraries/ 下的相对路径（不含盘符/用户目录）
+};
+
+/// 加载器 profile 检查结果。无法判断加载器/版本时 `unknown=true, ok=true`，不误报。
+struct ProfileReport {
+    bool ok = true;
+    bool unknown = false;
+    QList<ProfileIssue> issues;
+
+    int declarationMissing() const;
+    int fileMissing() const;
+    QJsonObject toJson() const;
+};
+
+/// 纯函数：核对 Forge/NeoForge flat/inherited profile 的运行期必需库声明与盘上 jar。
+/// 不含任何绝对路径；推导不出坐标时记 unknown 而不报错。
+ProfileReport checkLoaderProfile(const QJsonObject &runtimeVersionJson,
+                                 const QString &versionId, const QString &versionDir,
+                                 const QString &librariesDir);
+
 /// @brief 一趟体检的结论。
 struct Report {
     /// 非空 = 这一趟**压根没跑起来**（现在只有一种：读不出这个实例的 version.json）。
@@ -113,12 +138,13 @@ struct Report {
     QString error;
     int checked = 0;              ///< 清单上有几条（error 非空时是 0）
     QList<Verdict> problems;      ///< 只收 status != Ok 的
+    ProfileReport profile;        ///< 加载器 profile 检查（默认 ok）
 
     /// 缺的条数（Missing + Empty）。
     int missing() const;
     /// 坏的条数（WrongSize + WrongSha1 + Unreadable）。
     int corrupt() const;
-    bool ok() const { return error.isEmpty() && problems.isEmpty(); }
+    bool ok() const { return error.isEmpty() && problems.isEmpty() && profile.ok; }
     /// 一句话结论（`3120 个文件都完好` / `3120 个文件里 2 个要修：缺 1 个、坏 1 个`）。
     /// error 非空时就把那句 error 原样回出去。
     QString summary() const;

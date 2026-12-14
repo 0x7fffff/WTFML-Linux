@@ -17,6 +17,8 @@
 #include "agent/AgentRepairTransaction.hpp"
 #include "agent/AgentWorkspaceStore.hpp"
 #include "agent/AgentTool.hpp"
+#include "agent/AgentToolError.hpp"
+#include "manage/LaunchHistory.hpp"
 #include "settings/GlobalJavaSettings.hpp"
 #include "util/AppPaths.hpp"
 
@@ -548,6 +550,226 @@ void runAgentLauncherToolsTests() {
             QJsonObject{{QStringLiteral("targetVersion"), QStringLiteral("9.9.9")}}));
         check(!unknown.data.value(QStringLiteral("isNewerKnown")).toBool(),
               "loader.inspect：目标不在列表里时不装懂，比不了新旧");
+    }
+
+    // ---------- M4：扁平 Forge 识别、java.list / java.select、超时错误码 ----------
+    {
+        AgentLauncherTestHost forgeHost;
+        AgentDiagnosticProjection::InstanceFacts forge;
+        forge.instanceId = QStringLiteral("1.20.1-forge-flat");
+        forge.instanceName = QStringLiteral("扁平 Forge");
+        forge.minecraftVersion = QStringLiteral("1.20.1");
+        forge.loaderName = QStringLiteral("Forge");
+        forge.loaderVersion = QStringLiteral("47.3.22");
+        forgeHost.instances.append(forge);
+        AgentLauncherTools forgeTools(&forgeHost, [](QString *) {
+            AgentToolContext context = contextFor();
+            context.instanceId = QStringLiteral("1.20.1-forge-flat");
+            context.instanceName = QStringLiteral("扁平 Forge");
+            return context;
+        });
+        const AgentToolResult inspected = forgeTools.invoke(callFor(QStringLiteral("loader.inspect")));
+        const QString targetVersion =
+            inspected.data.value(QStringLiteral("targetVersion")).toString();
+        check(inspected.status == AgentToolResult::Status::Ok &&
+                  inspected.data.value(QStringLiteral("available")).toBool() &&
+                  targetVersion.startsWith(QStringLiteral("47.")) &&
+                  !targetVersion.contains(QStringLiteral("0.20.1")),
+              "★★★★ 扁平 Forge 实例 loader.inspect 返回 Forge 版本列表",
+              targetVersion);
+        check(inspected.data.value(QStringLiteral("note")).toString().contains(
+                  QStringLiteral("profile")),
+              "loader.inspect：扁平 Forge 提示 loader.install 可补自包含 profile",
+              inspected.data.value(QStringLiteral("note")).toString());
+
+        const AgentToolResult javaListed = tools.invoke(callFor(QStringLiteral("java.list")));
+        const QJsonArray details =
+            javaListed.data.value(QStringLiteral("details")).toArray();
+        bool detailsOk = details.size() == 3;
+        for (const QJsonValue &value : details) {
+            const QJsonObject item = value.toObject();
+            if (!item.contains(QStringLiteral("major")) ||
+                !item.value(QStringLiteral("available")).toBool() ||
+                !item.contains(QStringLiteral("autoSelected"))) {
+                detailsOk = false;
+            }
+        }
+        check(javaListed.status == AgentToolResult::Status::Ok &&
+                  javaListed.data.value(QStringLiteral("majors")).toArray().size() == 3 && detailsOk,
+              "java.list：majors 不变、details 带 major/available/autoSelected");
+
+        const AgentToolResult badSelect = tools.invoke(callFor(
+            QStringLiteral("java.select"), QJsonObject{{QStringLiteral("major"), 99}}));
+        check(badSelect.status == AgentToolResult::Status::Error &&
+                  badSelect.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("invalid_arguments") &&
+                  approvalIdOf(badSelect).isEmpty() && host.selectedJavaMajor == 0,
+              "java.select：未知主版本报 invalid_arguments，不出卡也不写设置",
+              badSelect.summary);
+
+        host.selectedJavaMajor = 0;
+        const AgentToolResult selectCard = tools.invoke(callFor(
+            QStringLiteral("java.select"), QJsonObject{{QStringLiteral("major"), 17}}));
+        check(selectCard.status == AgentToolResult::Status::ApprovalRequired,
+              "java.select：选择主版本要审批", selectCard.summary);
+        const AgentToolResult selected = tools.resolveApproval(approvalIdOf(selectCard), true);
+        const QString selectedText = QString::fromUtf8(
+            QJsonDocument(selected.data).toJson(QJsonDocument::Compact));
+        check(selected.status == AgentToolResult::Status::Ok &&
+                  selected.data.value(QStringLiteral("selected")).toInt() == 17 &&
+                  selected.data.value(QStringLiteral("ok")).toBool() &&
+                  host.selectedJavaMajor == 17 && !selectedText.contains(QStringLiteral("java.exe")) &&
+                  !selectedText.contains(QStringLiteral("C:")),
+              "java.select：批准后写入并只回主版本，不返回路径", selectedText);
+
+        host.loaderVersionsStarts = false;
+        host.loaderVersionsProblem = QStringLiteral("获取加载器版本列表超时（35 秒）。");
+        host.loaderVersionsErrorCode = QStringLiteral("timeout");
+        const AgentToolResult timeout = tools.invoke(callFor(
+            QStringLiteral("loader.listVersions"),
+            QJsonObject{{QStringLiteral("loader"), QStringLiteral("fabric")}}));
+        check(timeout.status == AgentToolResult::Status::Error &&
+                  timeout.data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("timeout") &&
+                  AgentToolError::describe(timeout).retryable,
+              "loader.listVersions：超时错误码 timeout 且可重试", timeout.summary);
+        host.loaderVersionsStarts = true;
+        host.loaderVersionsProblem.clear();
+        host.loaderVersionsErrorCode.clear();
+    }
+
+    // ---------- M3：陈旧崩溃报告、profile 与未知退出码 ----------
+    {
+        const QString previousDir = AppPaths::minecraftDir();
+        QTemporaryDir staleDir;
+        AppPaths::setMinecraftDir(staleDir.path());
+        AgentLauncherTestHost staleHost;
+        AgentDiagnosticProjection::InstanceFacts staleFacts;
+        staleFacts.instanceId = QStringLiteral("1.20.1-Fabric");
+        staleFacts.instanceName = QStringLiteral("我的整合包");
+        staleFacts.minecraftVersion = QStringLiteral("1.20.1");
+        staleFacts.loaderName = QStringLiteral("Forge");
+        staleFacts.loaderVersion = QStringLiteral("47.3.22");
+        staleHost.instances.append(staleFacts);
+
+        const QString reportPath = staleDir.filePath(QStringLiteral("crash-reports/crash-old.txt"));
+        writeFile(reportPath,
+                  QByteArrayLiteral("---- Minecraft Crash Report ----\n"
+                                    "Description: old mod crash\n"
+                                    "java.lang.RuntimeException: old failure\n"));
+        AgentHostCrashReport oldReport;
+        oldReport.fileName = QStringLiteral("crash-old.txt");
+        oldReport.path = reportPath;
+        oldReport.label = QStringLiteral("crash-reports/crash-old.txt");
+        oldReport.modifiedAt = QDateTime::fromString(QStringLiteral("2026-01-01T12:00:00Z"), Qt::ISODate);
+        oldReport.bytes = QFileInfo(reportPath).size();
+        staleHost.crashEntries.append(oldReport);
+        const QString launcherPath = staleDir.filePath(QStringLiteral("logs/wtfml.log"));
+        writeFile(launcherPath,
+                  QByteArrayLiteral(
+                      "[12:00:00] [main/ERROR]: Invalid paths argument, contained no existing paths: "
+                      "[C:\\game\\libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.22\\"
+                      "forge-1.20.1-47.3.22-client.jar, "
+                      "C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                      "client-1.20.1-20230612.114412-srg.jar, "
+                      "C:\\game\\libraries\\net\\minecraft\\client\\1.20.1-20230612.114412\\"
+                      "client-1.20.1-20230612.114412-extra.jar]\n"));
+        staleHost.launcherLogPath = launcherPath;
+        LaunchHistory::Record recent;
+        recent.instanceId = QStringLiteral("1.20.1-Fabric");
+        recent.instanceName = QStringLiteral("我的整合包");
+        recent.startedAt = QDateTime::fromString(QStringLiteral("2026-12-15T10:00:00Z"), Qt::ISODate);
+        recent.result = LaunchHistory::Result::Crash;
+        recent.exitCode = -1073741819;
+        check(LaunchHistory::save(LaunchHistory::historyPath(), {recent}),
+              "M3 夹具：写入最近一次启动记录");
+        AgentLauncherTools staleTools(&staleHost, [](QString *) { return contextFor(); });
+        const AgentToolResult snapshot =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        const QJsonObject snapshotData = snapshot.data;
+        QStringList staleReasons;
+        for (const QJsonValue &value : snapshotData.value(QStringLiteral("staleReasons")).toArray()) {
+            staleReasons.append(value.toString());
+        }
+        const QJsonObject latestLaunch = snapshotData.value(QStringLiteral("latestLaunch")).toObject();
+        const QJsonObject crash = snapshotData.value(QStringLiteral("crash")).toObject();
+        check(snapshot.status == AgentToolResult::Status::Ok &&
+                  snapshotData.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  staleReasons.contains(QStringLiteral("latest_launch_newer_than_report")),
+              "★★★★ 旧崩溃报告被标成陈旧并说明原因", staleReasons.join(QStringLiteral(",")));
+        check(latestLaunch.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  latestLaunch.value(QStringLiteral("exitCode")).toInt() == -1073741819 &&
+                  latestLaunch.value(QStringLiteral("logSource")).toString() == QStringLiteral("launcher") &&
+                  latestLaunch.value(QStringLiteral("summary")).toString().contains(
+                      QStringLiteral("核心库缺失")),
+              "★★★★ latestLaunch 带最近启动、退出码与最新失败摘要",
+              QString::fromUtf8(QJsonDocument(latestLaunch).toJson(QJsonDocument::Compact)));
+        bool sawLoaderRule = false;
+        for (const QJsonValue &value : snapshotData.value(QStringLiteral("matchedRules")).toArray()) {
+            if (value.toString() == QStringLiteral("LOADER_LIBRARIES_MISSING")) sawLoaderRule = true;
+        }
+        check(sawLoaderRule && crash.value(QStringLiteral("missingPaths")).toArray().size() == 3,
+              "★★★★ 陈旧快照合并最新启动失败：命中 LOADER_LIBRARIES_MISSING，missingPaths 3 项",
+              QString::number(crash.value(QStringLiteral("missingPaths")).toArray().size()));
+        check(snapshotData.value(QStringLiteral("suggestedAction")).toString() ==
+                  QStringLiteral("check_latest_launch_log") &&
+                  snapshot.summary.contains(QStringLiteral("最新启动日志")),
+              "陈旧快照提示以最新启动日志为准", snapshot.summary);
+
+        GameExitDiagnosis::Facts unknownExit;
+        unknownExit.crashed = true;
+        unknownExit.exitCode = 0;
+        unknownExit.exitCodeKnown = false;
+        staleHost.exitFacts = unknownExit;
+        const AgentToolResult crashDiag = staleTools.invoke(callFor(QStringLiteral("diagnostics.crash")));
+        check(crashDiag.status == AgentToolResult::Status::Ok &&
+                  !crashDiag.data.value(QStringLiteral("exitCodeKnown")).toBool() &&
+                  crashDiag.summary.contains(QStringLiteral("退出码未知")) &&
+                  !crashDiag.summary.contains(QStringLiteral("退出码 0")),
+              "diagnostics.crash：未知退出码不写成退出码 0", crashDiag.summary);
+
+        staleHost.useIntegrityReport = true;
+        staleHost.integrityReport = VersionIntegrity::Report{};
+        staleHost.integrityReport.checked = 10;
+        staleHost.integrityReport.profile.ok = false;
+        staleHost.integrityReport.profile.issues.append(
+            {QStringLiteral("declaration_missing"),
+             QStringLiteral("net.minecraft:client:1.20.1-20230612.114412:srg"),
+             QStringLiteral("net/minecraft/client/1.20.1-20230612.114412/"
+                            "client-1.20.1-20230612.114412-srg.jar")});
+        const AgentToolResult integrity =
+            staleTools.invoke(callFor(QStringLiteral("instance.integrity")));
+        check(integrity.status == AgentToolResult::Status::Ok &&
+                  !integrity.data.value(QStringLiteral("profile")).toObject()
+                       .value(QStringLiteral("ok")).toBool() &&
+                  integrity.data.value(QStringLiteral("profile")).toObject()
+                          .value(QStringLiteral("issues")).toArray().size() == 1 &&
+                  integrity.summary.contains(QStringLiteral("profile")),
+              "instance.integrity：返回 profile 问题并写进摘要", integrity.summary);
+
+        const QString mismatchPath = staleDir.filePath(QStringLiteral("crash-reports/crash-mismatch.txt"));
+        writeFile(mismatchPath,
+                  QByteArrayLiteral("--gameDir C:\\game\\versions\\other-instance\n"));
+        AgentHostCrashReport mismatchReport = oldReport;
+        mismatchReport.fileName = QStringLiteral("crash-mismatch.txt");
+        mismatchReport.path = mismatchPath;
+        mismatchReport.label = QStringLiteral("crash-reports/crash-mismatch.txt");
+        mismatchReport.modifiedAt = QDateTime::fromString(QStringLiteral("2026-12-16T12:00:00Z"), Qt::ISODate);
+        staleHost.crashEntries = {mismatchReport};
+        const AgentToolResult mismatch =
+            staleTools.invoke(callFor(QStringLiteral("diagnostics.crashSnapshot")));
+        QStringList mismatchReasons;
+        for (const QJsonValue &value : mismatch.data.value(QStringLiteral("staleReasons")).toArray()) {
+            mismatchReasons.append(value.toString());
+        }
+        check(mismatch.status == AgentToolResult::Status::Ok &&
+                  mismatch.data.value(QStringLiteral("staleCrashReport")).toBool() &&
+                  mismatchReasons.contains(QStringLiteral("report_game_dir_mismatch")) &&
+                  !QString::fromUtf8(QJsonDocument(mismatch.data).toJson(QJsonDocument::Compact))
+                       .contains(QStringLiteral("other-instance")),
+              "旧报告的 --gameDir 指向别的实例时标陈旧且不回显实例名",
+              mismatchReasons.join(QStringLiteral(",")));
+        AppPaths::setMinecraftDir(previousDir);
     }
 
     // ---------- #303：装完核对撞上扁平版本目录时回可行动的 invalid_arguments ----------
