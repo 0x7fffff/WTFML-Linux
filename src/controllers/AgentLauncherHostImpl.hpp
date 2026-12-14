@@ -18,7 +18,10 @@
 #include "agent/AgentRepairHost.hpp"
 #include "ResourceInstallController.hpp"
 
+#include <QDateTime>
 #include <QHash>
+#include <QJsonArray>
+#include <QSharedPointer>
 #include <memory>
 
 class MainWindow;
@@ -59,6 +62,8 @@ public:
     bool applySetting(const QString &key, const QJsonValue &value, QJsonObject *applied,
                       QString *problem) override;
     bool javaVersions(QList<int> *majors, QString *problem) override;
+    bool javaListDetails(QJsonArray *details, QString *problem) override;
+    bool selectJava(int major, QString *problem) override;
     bool backups(QList<AgentHostBackupRef> *items, QString *problem) override;
     bool planBackup(const QString &instanceId, const QStringList &scopes,
                     AgentHostBackupPlan *plan, QString *problem) override;
@@ -72,7 +77,8 @@ public:
     bool upgradeInspect(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool loaderVersions(const QString &instanceId, const QString &loader,
                         const QString &minecraftVersion, QStringList *versionsOut,
-                        QList<bool> *stableOut, QString *problem) override;
+                        QList<bool> *stableOut, QString *problem,
+                        QString *errorCode = nullptr) override;
     bool loaderStatus(const QString &instanceId, QJsonObject *data, QString *problem) override;
     bool installLoaderVersion(const QString &minecraftVersion, const QString &loaderKind,
                               const QString &loaderVersion,
@@ -147,4 +153,20 @@ private:
     DownloadManager *m_modDownloader = nullptr;
     std::unique_ptr<ModDownloadJob> m_modDownloadJob;
     QHash<QString, ResourcePreview> m_resourcePreviews;
+
+    struct LoaderVersionCacheEntry {
+        QDateTime fetchedAt;
+        QStringList versions;
+        QList<bool> stable;
+    };
+    struct LoaderVersionRequestState {
+        bool finished = false;
+        bool ok = false;
+        QStringList versions;
+        QList<bool> stable;
+        QString failure;
+        QString errorCode;
+    };
+    QHash<QString, LoaderVersionCacheEntry> m_loaderVersionCache;
+    QHash<QString, QSharedPointer<LoaderVersionRequestState>> m_loaderVersionRequests;
 };

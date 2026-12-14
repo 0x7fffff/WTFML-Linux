@@ -206,8 +206,8 @@ QList<AgentToolSpec> AgentModToolEngine::specs() {
                       {QStringLiteral("respectDependencies"), boolField()}})));
     list.append(spec(
         QStringLiteral("instance.repairCore"), QCoreApplication::translate("AgentModToolEngine", "修复游戏核心文件"),
-        QStringLiteral("按实例声明的官方大小与 SHA-1 重下客户端 jar、库和资源索引；"  // i18n-ignore
-                       "每次审批，事务活动期间拒绝。"),  // i18n-ignore
+        QStringLiteral("按实例声明的官方大小与 SHA-1 重下客户端 jar、库和资源索引，回报 changedFiles 与加载器 "  // i18n-ignore
+                       "profile 检查；每次审批，事务活动期间拒绝。"),  // i18n-ignore
         AgentRisk::Destructive, objectSchema({}, {})));
     return list;
 }

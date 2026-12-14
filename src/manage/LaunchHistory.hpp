@@ -97,6 +97,8 @@ struct Record {
     /// 这一趟玩了多久（秒）。**< 0 = 还在跑或者还没算出来**。
     qint64 durationSeconds = -1;
     Result result = Result::Running;
+    /// 进程退出码。**-1 = 旧记录或未知**（旧文件缺这一格读成 -1）。
+    int exitCode = -1;
 
     /// 这一条拿得出去吗（主页那张卡要的三样：哪一份、什么时候）。
     bool isValid() const { return !instanceId.isEmpty() && startedAt.isValid(); }

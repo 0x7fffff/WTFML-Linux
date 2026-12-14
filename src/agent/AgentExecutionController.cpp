@@ -1058,7 +1058,28 @@ void AgentExecutionController::onResult(const Agent::ToolCall &routed, AgentTool
             m_pendingNewIncident = true;
         }
         // 只读结果（含审批放行的平台查询）不改现场：不清去重缓存，也不回按状态计的预算。
-        if (changesState(internal, spec.risk, result)) noteStateChange(internal);
+        if (changesState(internal, spec.risk, result)) {
+            noteStateChange(internal);
+            // 共享库/资源/加载器或事务提交改的是实例目录指纹之外的文件：
+            // 把这些写操作后的旧证据指纹清空，下一次采集必须重新读盘。
+            if (internal == QStringLiteral("instance.repairCore") ||
+                internal == QStringLiteral("repair.finish") ||
+                internal == QStringLiteral("resources.install") ||
+                internal == QStringLiteral("loader.install") ||
+                internal == QStringLiteral("loader.attach") ||
+                internal == QStringLiteral("loader.rollback") ||
+                internal == QStringLiteral("backup.restore")) {
+                bool invalidated = false;
+                for (auto it = m_repairState.evidence.begin();
+                     it != m_repairState.evidence.end(); ++it) {
+                    if (!it->fingerprint.isEmpty()) {
+                        it->fingerprint.clear();
+                        invalidated = true;
+                    }
+                }
+                if (invalidated && onRepairStateChanged) onRepairStateChanged(m_repairState);
+            }
+        }
         // 计划步骤的结果按步号存一份：后面步骤的 `$from` 从这里取值。
         recordStepResult(routed, result.data, planIndex);
         recordEvidence(routed, result, internal);
