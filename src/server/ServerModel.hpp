@@ -607,6 +607,7 @@ struct Info {
     /// 内存上限 MB（<= 0 = 用启动器默认那档）。
     int memoryMb = 0;
     QString jvmArguments;
+    bool nativeConsole = false;
     /// 异常退出之后自动拉起（`ServerRestart`）。出厂**关着**：没问过用户的事不替他做。
     bool restartOnCrash = false;
     /// 连着自动重启几次就收手（判据 / 上下限在 `ServerRestart::normalizeMaxAttempts()`）。
@@ -619,7 +620,7 @@ struct Info {
     bool isEmpty() const {
         return serverId.isEmpty() && name.isEmpty() && gameVersion.isEmpty()
                && loaderVersion.isEmpty() && installerVersion.isEmpty() && buildId.isEmpty()
-               && javaPath.isEmpty() && memoryMb <= 0 && jvmArguments.isEmpty();
+               && javaPath.isEmpty() && memoryMb <= 0 && jvmArguments.isEmpty() && !nativeConsole;
     }
 };
 
@@ -645,7 +646,7 @@ inline QStringList ownedMetaKeys() {
             QStringLiteral("loaderVersion"),    QStringLiteral("installerVersion"),
             QStringLiteral("buildId"),          QStringLiteral("javaPath"),
             QStringLiteral("memoryMb"),         QStringLiteral("restartOnCrash"),
-            QStringLiteral("jvmArguments"),
+            QStringLiteral("jvmArguments"),      QStringLiteral("nativeConsole"),
             QStringLiteral("restartMaxAttempts"), QStringLiteral("instanceFiles")};
 }
 
@@ -682,6 +683,9 @@ inline QByteArray toJson(const Info &info) {
     }
     if (!info.jvmArguments.isEmpty()) {
         object.insert(QStringLiteral("jvmArguments"), info.jvmArguments);
+    }
+    if (info.nativeConsole) {
+        object.insert(QStringLiteral("nativeConsole"), true);
     }
     // 重启策略：只写跟出厂那一档不一样的（关着 / 三次是缺省 —— 老文件一个字节都不变）。
     if (info.restartOnCrash) {
@@ -741,6 +745,7 @@ inline Info fromJson(const QByteArray &bytes, bool *ok = nullptr) {
     info.installerVersion = object.value(QStringLiteral("installerVersion")).toString();
     info.buildId = object.value(QStringLiteral("buildId")).toString();
     info.javaPath = object.value(QStringLiteral("javaPath")).toString();
+    info.nativeConsole = object.value(QStringLiteral("nativeConsole")).toBool();
     info.memoryMb = object.value(QStringLiteral("memoryMb")).toInt(0);
     info.jvmArguments = object.value(QStringLiteral("jvmArguments")).toString();
     info.restartOnCrash = object.value(QStringLiteral("restartOnCrash")).toBool(false);

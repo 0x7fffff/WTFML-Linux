@@ -828,11 +828,11 @@ void runBottomBarPanelTests() {
                 QApplication::processEvents();
             }
             auto *consolePage = w.findChild<ServerConsolePage *>();
-            check(consolePage != nullptr && consolePage->isVisible(),
-                  "★★ AH6b 点服务端行的控制台图标打开了 ServerConsolePage");
-            if (w.ui() != nullptr && w.ui()->overlay() != nullptr && w.ui()->overlay()->isOpen()) {
-                w.ui()->overlay()->evict();
-                QApplication::processEvents();
+            check(consolePage && consolePage->isVisible() && consolePage->isWindow() &&
+                      !w.ui()->overlay()->isOpen(),
+                  "AH6b 服务端控制台打开独立窗口，主窗口未进入覆盖页");
+            if (consolePage) {
+                consolePage->close();
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             }
 

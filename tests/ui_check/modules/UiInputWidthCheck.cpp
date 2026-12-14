@@ -267,7 +267,10 @@ int UiInputWidthCheck(QApplication &app) {
             }
             {
                 ServerConsolePage page;
-                inOverlay(&page, QStringLiteral("控制台"), QStringLiteral("服务端控制台"));
+                page.show();
+                pump();
+                scanSurface(&page, QStringLiteral("服务端控制台"), tag, &counters, &page);
+                page.close();
             }
             {
                 ServerSettingsPage page;

@@ -241,7 +241,7 @@ bool ListRowDelegate::editorEvent(QEvent *event, QAbstractItemModel *model, cons
         if (mouse->button() == Qt::LeftButton) {
             for (const Action a : {Action::Folder, Action::More, Action::Launch}) {
                 if (actionRect(option.rect, a).contains(mouse->position().toPoint())) {
-                    emit actionTriggered(index, a);
+                    if (a != Action::Launch || launchEnabled(index)) emit actionTriggered(index, a);
                     return true;
                 }
             }

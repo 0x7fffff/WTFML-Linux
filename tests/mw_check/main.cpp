@@ -135,6 +135,14 @@ int main(int argc, char *argv[]) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         std::setvbuf(stderr, nullptr, _IONBF, 0);
         const std::string mode = launchedAsServerJava ? "startup-wait" : argv[2];
+        if (mode == "native-console-check") {
+            DWORD consoleMode = 0;
+            const bool attached = GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &consoleMode)
+                && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &consoleMode)
+                && GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &consoleMode);
+            std::fputs("Native console check\n", stdout);
+            return attached ? 0 : 23;
+        }
         std::fprintf(stdout, "[12:00:00] [Server thread/INFO]: Starting minecraft server\n");
         std::fprintf(stdout, "[12:00:01] [Server thread/INFO]: Preparing level \"world\"\n");
         if (mode == "startup-zero") {

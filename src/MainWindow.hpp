@@ -2485,7 +2485,7 @@ private:
     // / **这一行的那颗按钮被点了**：未装好 = 修复 / 能启动 = 启动 / 在跑 = 停止。
     // / 三档合成一个入口，是因为屏幕上就是**一颗**按钮（行尾一颗按钮 + 右键菜单）。
     void activateServerRow(const QString &serverId);
-    /// 开控制台那一页（覆盖层整页）。★ 转手给 `ServerConsoleController::open()` ——
+    /// 打开服务端的独立控制台窗口。转手给 `ServerConsoleController::open()` ——
     /// 页对象、`ownerTab`、「这一页现在说的是谁」全在那边。
     void openServerConsole(const QString &serverId);
     /// 把控制台那一页现在的状态 / 三颗按钮该不该按摆一遍。**没开着那一页就什么都不做**

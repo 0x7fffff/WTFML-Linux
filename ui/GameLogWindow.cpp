@@ -218,40 +218,34 @@ RuntimeOutputModel::Level modelLevel(GameLogWindow::LogLevel level) {
  * 样子：一眼看出选了几行。**最后一格（光标行）底下不画**：那是整份文本的末尾，
  * 不是"两行之间"。
  */
-class LogView : public QPlainTextEdit {
-public:
-    using QPlainTextEdit::QPlainTextEdit;
-
-protected:
-    void paintEvent(QPaintEvent *event) override {
-        QPlainTextEdit::paintEvent(event);
-
-        QPainter painter(viewport());
-        // 这条线画在**正文区**上，所以从这一块自己的底和墨算（深色下自动是深灰）。
-        painter.setPen(GameLogWindow::separatorColor(palette()));
-        const int thickness = GameLogWindow::separatorHeight();
-        const int right = qMax(0, viewport()->width() - 1);
-
-        QTextBlock block = firstVisibleBlock();
-        while (block.isValid()) {
-            const int top =
-                qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
-            if (top > event->rect().bottom()) {
-                break;  // 这一格已经在重画区下面了，再往下只会更远
-            }
-            const int bottom = top + qRound(blockBoundingRect(block).height());
-            if (block.next().isValid() && bottom > event->rect().top()) {
-                for (int i = 0; i < thickness; ++i) {
-                    const int y = bottom - 1 - i;
-                    painter.drawLine(0, y, right, y);
-                }
-            }
-            block = block.next();
-        }
-    }
-};
-
 }  // namespace
+
+void RuntimeLogView::paintEvent(QPaintEvent *event) {
+    QPlainTextEdit::paintEvent(event);
+
+    QPainter painter(viewport());
+    // 这条线画在**正文区**上，所以从这一块自己的底和墨算（深色下自动是深灰）。
+    painter.setPen(GameLogWindow::separatorColor(palette()));
+    const int thickness = GameLogWindow::separatorHeight();
+    const int right = qMax(0, viewport()->width() - 1);
+
+    QTextBlock block = firstVisibleBlock();
+    while (block.isValid()) {
+        const int top =
+            qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        if (top > event->rect().bottom()) {
+            break;  // 这一格已经在重画区下面了，再往下只会更远
+        }
+        const int bottom = top + qRound(blockBoundingRect(block).height());
+        if (block.next().isValid() && bottom > event->rect().top()) {
+            for (int i = 0; i < thickness; ++i) {
+                const int y = bottom - 1 - i;
+                painter.drawLine(0, y, right, y);
+            }
+        }
+        block = block.next();
+    }
+}
 
 GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int instanceNumber)
     : QDialog(parent), m_instanceName(instanceName),
@@ -492,7 +486,7 @@ GameLogWindow::GameLogWindow(const QString &instanceName, QWidget *parent, int i
     // 说明那一行挂在标题下面（第 1 格），筛选那一排在它下面。
     layout->insertWidget(1, m_hintLabel);
 
-    m_view = new LogView(this);
+    m_view = new RuntimeLogView(this);
     // 视口有自己的调色板；只设置外层对话框会在 QSS 抛光后留下输入框底色。
     m_view->setPalette(logPalette);
     m_view->viewport()->setPalette(logPalette);

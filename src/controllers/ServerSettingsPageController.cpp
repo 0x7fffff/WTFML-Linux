@@ -164,14 +164,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
                 QDesktopServices::openUrl(QUrl::fromLocalFile(ServerRegistry::describe(m_serverId).dirPath));
         });
         connect(m_page, &ServerSettingsPage::consoleRequested, this, [this] {
-            if (m_serverId.isEmpty()) return;
-            if (m_page->launchSettingsChanged() || m_page->rawEdited() || !m_page->changedOnly().isEmpty()) {
-                InlineMessage::information(m_owner.m_ui->overlay(), m_page->windowTitle(),
-                                           MainWindow::tr("请先保存或放弃修改。"));
-                return;
-            }
-            const QString id = m_serverId;
-            if (m_owner.m_ui->overlay()->dismiss()) m_owner.openServerConsole(id);
+            if (!m_serverId.isEmpty()) m_owner.openServerConsole(m_serverId);
         });
         connect(m_page, &ServerSettingsPage::launchSaveRequested, this, [this] { saveLaunchSettings(); });
         auto *worldEditor = m_page->worldEditor();
@@ -269,7 +262,7 @@ void ServerSettingsPageController::open(const QString &serverId) {
     m_page->setSection(ServerSettingsPage::Section::Overview);
     refresh();
     const auto info = ServerRegistry::readMeta(serverId);
-    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments});
+    m_page->setLaunchSettings({info.javaPath, info.memoryMb, info.jvmArguments, info.nativeConsole});
     m_page->setWorlds({}, {}, {});
     refreshWorlds();
     m_page->setPlayerList(0);
@@ -327,8 +320,9 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
                                                  const QString &serverId) {
     const ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     const bool running = process != nullptr && process->isRunning();
-    const bool starting = m_owner.m_serverRun->isStarting(serverId) ||
-        (process && process->status() == ServerModel::Status::Starting);
+    const bool stopping = process && process->status() == ServerModel::Status::Stopping;
+    const bool starting = !stopping && (m_owner.m_serverRun->isStarting(serverId) ||
+        (process && process->status() == ServerModel::Status::Starting));
     m_editable = !starting && !running && !m_owner.m_serverRun->fileBusy(serverId);
     // 顶上只写状态本身（"运行中"）；"为什么改不了"由下面那行只读说明讲，不再重复一遍。
     const auto status = starting && !running ? ServerModel::Status::Starting
@@ -336,7 +330,9 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
     page->setStatusText(ServerModel::statusName(status));
     QString idleAction;
     QString idleToolTip;
-    if (!running) {
+    if (starting) {
+        idleAction = ServerModel::statusName(ServerModel::Status::Starting);
+    } else if (!running) {
         const auto entry = ServerRegistry::describe(serverId);
         if (!entry.launchJarProblem.isEmpty()) {
             idleAction = MainWindow::tr("查看详情");
@@ -346,7 +342,7 @@ void ServerSettingsPageController::applyRunState(ServerSettingsPage *page,
             idleToolTip = entry.note;
         }
     }
-    page->setRunButtons(running, status == ServerModel::Status::Stopping, idleAction, idleToolTip);
+    page->setRunButtons(running && !starting, status == ServerModel::Status::Stopping, idleAction, idleToolTip);
     page->setEditable(m_editable, starting || running ? MainWindowUI::serverSettingsRunningNote()
         : !m_editable ? MainWindow::tr("正在处理服务端文件。") : QString());
 }
@@ -807,6 +803,7 @@ void ServerSettingsPageController::saveLaunchSettings() {
     }
     if (problem.isEmpty()) {
         info.javaPath = settings.javaPath;
+        info.nativeConsole = settings.nativeConsole;
         info.memoryMb = settings.memoryMb;
         info.jvmArguments = settings.jvmArguments;
         if (ServerRegistry::writeMeta(m_serverId, info, &problem)) {

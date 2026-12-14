@@ -223,6 +223,14 @@ void GameSessionController::onProcessError(int sessionId, const QString &rawText
     launchOutputSeen(sessionId);
 }
 
+QSet<QString> GameSessionController::startingVersionIds() const {
+    QSet<QString> versions;
+    for (int id : m_launchingSessions) versions.insert(m_launcherManager->session(id).versionId);
+    for (int id : m_awaitingWindow.keys()) versions.insert(m_launcherManager->session(id).versionId);
+    versions.remove(QString());
+    return versions;
+}
+
 void GameSessionController::launchOutputSeen(int sessionId) {
     if (!m_launchingSessions.remove(sessionId)) return;
     // 这一份出话了：底栏那格「正在启动」到此为止。账本上那件「启动 X」要等**游戏窗口**出来才算成
@@ -262,6 +270,7 @@ void GameSessionController::finishLaunchSucceeded(int sessionId) {
     const Tasks::TaskId launchTask = m_launchTaskIds.take(sessionId);
     m_host.launchTaskStepDone(launchTask);
     m_host.finishLaunchTask(launchTask, true, QString());
+    m_host.updateInstanceTreeRunState();
 }
 
 void GameSessionController::onSessionDiscarded(int sessionId) {

@@ -24,6 +24,8 @@
 #include "controllers/DownloadBatchController.hpp"
 #include "controllers/AgentController.hpp"
 #include "controllers/InstallPageController.hpp"
+#include "controllers/GameSessionController.hpp"
+#include "controllers/LaunchController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
 #include "manage/InstanceFilter.hpp"
@@ -49,12 +51,14 @@ using namespace MainWindowViewData;
 namespace {
 
 void applyInstanceListRow(QTreeWidgetItem *item, const QString &id, InstanceListRowText labels,
-                          const LaunchHistory::PlayTime &playTime, bool running, bool busy) {
+                          const LaunchHistory::PlayTime &playTime, bool running, bool busy, bool starting) {
     QString tooltip = QDir::toNativeSeparators(AppPaths::versionDir(id));
     if (playTime.totalMs > 0) {
         tooltip += QLatin1Char('\n') + MainWindow::tr("游玩 %1").arg(LaunchHistory::playTimeText(playTime.totalMs));
     }
-    if (running) {
+    if (starting) {
+        labels.title += QStringLiteral("（%1）").arg(MainWindow::tr("启动中"));  // i18n-ignore
+    } else if (running) {
         labels.title += MainWindowUI::instanceRunningSuffixText();
     }
     if (busy) {
@@ -64,6 +68,9 @@ void applyInstanceListRow(QTreeWidgetItem *item, const QString &id, InstanceList
     item->setText(0, labels.title);
     item->setData(0, ListRowDelegate::SubtitleRole, labels.subtitle);
     item->setToolTip(0, tooltip);
+    item->setData(0, ListRowDelegate::LaunchKindRole,
+                  static_cast<int>(starting ? ListRowDelegate::LaunchKind::Busy : ListRowDelegate::LaunchKind::Start));
+    item->setData(0, ListRowDelegate::LaunchTextRole, starting ? MainWindow::tr("启动中") : QString());
 }
 
 }  // namespace
@@ -461,6 +468,8 @@ void MainWindow::rebuildInstanceTree() {
     fillInstanceTree(tree, buckets, marks, pinnedGroupId, pinnedInstanceIds);
     const auto completedPlayTimes = m_launchHistory->completedPlayTimes();
     const QSet<QString> runningIds = runningVersionIds();
+    auto startingIds = m_gameSessionController->startingVersionIds();
+    startingIds.insert(m_launchController->startingVersionId());
     for (QTreeWidgetItemIterator it(tree); *it != nullptr; ++it) {
         // 列表行第二行与行尾（ListRowDelegate）：游戏版本 / 加载器。
         const QString id = instanceIdOf(*it);
@@ -468,7 +477,7 @@ void MainWindow::rebuildInstanceTree() {
         if (row != m_instancePageRows.constEnd()) {
             const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
             applyInstanceListRow(*it, id, row->text, playTime, runningIds.contains(id),
-                                 m_fileOperationOccupancy.contains(id));
+                                 m_fileOperationOccupancy.contains(id), startingIds.contains(id));
             (*it)->setData(0, ListRowDelegate::MetaRole, row->loaderLabel);
             (*it)->setData(0, ListRowDelegate::CoverRole, QIcon(row->cover));
             (*it)->setData(0, ListRowDelegate::MetaIconRole, QIcon(row->metaMark));
@@ -529,13 +538,15 @@ void MainWindow::updateInstanceTreeRunState() {
     const QSignalBlocker blocker(tree);
     const auto completedPlayTimes = m_launchHistory->completedPlayTimes();
     const QSet<QString> runningIds = runningVersionIds();
+    auto startingIds = m_gameSessionController->startingVersionIds();
+    startingIds.insert(m_launchController->startingVersionId());
     QTreeWidgetItemIterator it(tree);
     while (*it != nullptr) {
         const QString id = instanceIdOf(*it);
         if (!id.isEmpty()) {
             const auto playTime = completedPlayTimes.value(m_versionManager->instanceId(id));
             applyInstanceListRow(*it, id, m_instancePageRows.value(id).text, playTime,
-                                 runningIds.contains(id), m_fileOperationOccupancy.contains(id));
+                                 runningIds.contains(id), m_fileOperationOccupancy.contains(id), startingIds.contains(id));
         }
         ++it;
     }

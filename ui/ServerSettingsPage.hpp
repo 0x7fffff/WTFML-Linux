@@ -100,6 +100,7 @@ public:
         QString javaPath;
         int memoryMb = 0;
         QString jvmArguments;
+        bool nativeConsole = false;
         bool operator==(const LaunchSettings &) const = default;
     };
 
@@ -403,6 +404,7 @@ private:
     MemorySlider *m_launchMemorySlider = nullptr;
     int m_launchMemoryCapMb = 0;
     QLineEdit *m_launchJvm = nullptr;
+    QCheckBox *m_launchNativeConsole = nullptr;
     QPushButton *m_launchSave = nullptr;
     LaunchSettings m_savedLaunch;
     QComboBox *m_worldSelector = nullptr;

@@ -85,6 +85,7 @@
 #include <QColor>
 #include <QDialog>
 #include <QFont>
+#include <QPlainTextEdit>
 #include <QRect>
 #include <QString>
 #include <QStringList>
@@ -95,7 +96,6 @@
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QAction;
 class QPushButton;
 class QToolButton;
@@ -103,6 +103,15 @@ class QTextCursor;
 class QAbstractButton;
 class WindowChrome;
 class ElidedLabel;
+
+/// 绘制日志正文及各条记录之间的分隔线。
+class RuntimeLogView : public QPlainTextEdit {
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+};
 
 class GameLogWindow : public QDialog {
     Q_OBJECT

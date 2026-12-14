@@ -536,7 +536,7 @@ QList<TaskCenter::Item> activityItems() {
 }
 
 /// 把控件"现在长什么样"抓下来（逻辑像素，DPR=1）。
-bool saveShot(QApplication &app, QMainWindow &window, const QString &outDir, const QString &name,
+bool saveShot(QApplication &app, QWidget &window, const QString &outDir, const QString &name,
               int *saved) {
     app.processEvents();
     app.processEvents();
@@ -3328,16 +3328,11 @@ int runSite(QApplication &app, const ShotOptions &options) {
         console.setCommandAvailable(true);
         console.setMaxLines(2000);
         console.setLog(siteServerLog());
-        if (ui.overlay()->showPage(&console, ServerConsolePage::windowTitle(),
-                                   MainWindowUI::instancesTabIndex())) {
-            pump();
-            std::printf("  服务端控制台：日志 %d 行（可见 %d 行），页 (%d,%d) %dx%d\n", console.logLines().size(),
-                        console.visibleLogLines().size(), inWindow(&console).x(), inWindow(&console).y(),
-                        console.width(), console.height());
-            shot(QStringLiteral("server-console"));
-            ui.overlay()->closeOverlay();
-            pump();
-        }
+        console.show();
+        pump();
+        saveShot(app, console, options.out, QStringLiteral("server-console"), &saved);
+        console.close();
+        pump();
 
         ServerSettingsPage settingsPage;
         // 页眉图标位：产品里 setServerIdentity 总会给一张封面（没自定义图标就是等距方块），夹具照办。

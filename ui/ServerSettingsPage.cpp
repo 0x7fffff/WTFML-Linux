@@ -751,6 +751,11 @@ ServerSettingsPage::ServerSettingsPage(QWidget *parent) : QDialog(parent) {
         m_launchJvm->setPlaceholderText(QStringLiteral("-XX:+UseG1GC -Dfile.encoding=UTF-8"));
         layout->addWidget(new QLabel(tr("JVM 参数")));
         layout->addWidget(m_launchJvm);
+        m_launchNativeConsole = new QCheckBox(tr("使用原生命令行窗口"));
+        m_launchNativeConsole->setObjectName(QStringLiteral("serverSettingsNativeConsole"));
+        m_launchNativeConsole->setToolTip(tr("启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。"));
+        layout->addWidget(m_launchNativeConsole);
+        connect(m_launchNativeConsole, &QCheckBox::toggled, this, &ServerSettingsPage::refreshSectionActions);
         m_launchSave = new QPushButton(tr("保存启动设置"));
         m_launchSave->setObjectName(QStringLiteral("serverSettingsSaveLaunch"));
         layout->addWidget(m_launchSave, 0, Qt::AlignRight);
@@ -959,6 +964,7 @@ void ServerSettingsPage::setLaunchSettings(const LaunchSettings &settings) {
     m_launchMemory->setValue(settings.memoryMb);
     m_launchJvm->setText(settings.jvmArguments);
     m_launchJvm->setCursorPosition(0);
+    m_launchNativeConsole->setChecked(settings.nativeConsole);
     refreshSectionActions();
 }
 
@@ -974,7 +980,8 @@ void ServerSettingsPage::setLaunchMemoryCapMb(int capMb) {
 }
 
 ServerSettingsPage::LaunchSettings ServerSettingsPage::launchSettings() const {
-    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed()};
+    return {m_launchJava->text().trimmed(), m_launchMemory->value(), m_launchJvm->text().trimmed(),
+            m_launchNativeConsole->isChecked()};
 }
 
 void ServerSettingsPage::setWorlds(const QStringList &worlds, const QString &selected, const QString &startup,
@@ -1853,6 +1860,7 @@ void ServerSettingsPage::refreshSectionActions() {
     m_launchMemory->setEnabled(m_editable);
     m_launchMemorySlider->setEnabled(m_editable);
     m_launchJvm->setReadOnly(!m_editable);
+    m_launchNativeConsole->setEnabled(m_editable);
     m_launchSave->setEnabled(m_editable && launchSettingsChanged());
     m_worldSelector->setEnabled(m_editable && m_worldSelector->count() > 0);
     m_addWorld->setEnabled(m_editable);

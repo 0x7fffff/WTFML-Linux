@@ -98,9 +98,11 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     // 闸③：EULA。**只有用户自己勾了才写**（见 ensureServerEula）。
     // 同意框会处理界面事件，先占住这一台的启动位置。
     m_startupTasks.insert(serverId, Tasks::invalidTaskId());
+    m_owner.updateServerRow(serverId);
     m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
     if (!m_owner.ensureServerEula(serverId)) {
         m_startupTasks.remove(serverId);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
         return;
     }
@@ -120,6 +122,7 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     const ServerInstall::Plan plan = m_owner.serverLaunchPlan(serverId, &problem);
     if (!plan.ok) {
         m_owner.finishTask(m_startupTasks.take(serverId), false, problem);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
         InlineMessage::critical(m_owner.m_ui->overlay(), MainWindow::tr("无法启动此服务端"), problem);
         return;
@@ -143,9 +146,19 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     } else {
         m_owner.m_javaSettings->serverJavaFor(requiredJavaMajor, configuredJava, autoJava, &java, &javaReason);
     }
+    if (info.nativeConsole && QFileInfo(java).fileName().compare(QStringLiteral("javaw.exe"), Qt::CaseInsensitive) == 0) {
+        const QString consoleJava = QFileInfo(java).dir().filePath(QStringLiteral("java.exe"));
+        if (QFileInfo(consoleJava).isExecutable()) {
+            java = consoleJava;
+        } else {
+            java.clear();
+            javaReason = MainWindow::tr("使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。");
+        }
+    }
     if (java.isEmpty()) {
         m_owner.appendLog(MainWindow::tr("无法获取启动此服务端所需的 Java：%1").arg(javaReason));
         m_owner.finishTask(m_startupTasks.take(serverId), false, javaReason);
+        m_owner.updateServerRow(serverId);
         m_owner.m_serverSettings->refreshRunStateIfShowing(serverId);
         if (!automatic) {
             InlineMessage::warning(m_owner.m_ui->overlay(), MainWindow::tr("无法选择服务端 Java"), javaReason);
@@ -176,12 +189,17 @@ void ServerRunController::start(const QString &serverId, bool automatic) {
     m_startedAt.insert(serverId, startedAt);
     QSettings().setValue(lastLaunchKey(serverId), startedAt.toMSecsSinceEpoch());
     tasks->setDetail(task, MainWindow::tr("正在等待服务端就绪…"));
-    process->start(serverId, entry.dirPath, java, arguments, gracefulMs);
+    process->start(serverId, entry.dirPath, java, arguments, gracefulMs, info.nativeConsole);
 }
 
 void ServerRunController::stop(const QString &serverId) {
     ServerRun::ServerProcess *process = m_owner.m_serverWorkspace->process(serverId);
     if (process == nullptr || !process->isRunning()) {
+        return;
+    }
+    if (process->usesNativeConsole()) {
+        InlineMessage::information(m_owner.m_ui->overlay(), MainWindow::tr("停止服务端"),
+                                   MainWindow::tr("请在原生命令行窗口输入 stop，以保存存档并停止服务端。"));
         return;
     }
     // "这一次是我们让它停的"：退出回调要拿这个把 `Crash` 那一档排掉（见 `onServerExited`）。
@@ -302,7 +320,10 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         // 次数用完了：这一句必须说出来，不然用户会以为它还会自己起来。
         m_owner.appendLog(MainWindow::tr("%1：%2").arg(shown, decision.note));
     }
-    const QString message = MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。")
+    const bool nativeConsole = process && process->usesNativeConsole();
+    const QString message = (nativeConsole
+        ? MainWindow::tr("「%1」%2。\n\n可从服务端设置的「日志」查看已写入磁盘的日志。")
+        : MainWindow::tr("「%1」%2。\n\n右键该服务端并选择「打开控制台」，可查看退出前的日志。"))
         .arg(shown, exitReason);
     QStringList tail;
     qsizetype remaining = 6000;
@@ -312,9 +333,11 @@ void ServerRunController::onExited(const QString &serverId, int exitCode) {
         tail.prepend(line);
         remaining -= line.size() + 1;
     }
-    const QString details = tail.join(QLatin1Char('\n'));
+    const QString details = nativeConsole
+        ? MainWindow::tr("此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。")
+        : MainWindow::tr("退出前的控制台日志：\n%1").arg(tail.join(QLatin1Char('\n')));
     const QString question = SecretRedactor::redact(MainWindow::tr(
-        "服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n退出前的控制台日志：\n%5")
+        "服务端：%1\n类型：%2\nMinecraft 版本：%3\n退出信息：%4\n\n%5")
         .arg(shown, ServerInstall::flavorName(entry.flavor), entry.gameVersion, exitReason, details));
     const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
     showExitPrompt(serverId, root, QUuid::createUuid().toString(QUuid::WithoutBraces), message, question);

@@ -21571,6 +21571,50 @@ You can undo the last update in "Update center".</translation>
             <source>查看详情</source>
             <translation>View details</translation>
         </message>
+        <message>
+            <source>启动中</source>
+            <translation>Starting</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</source>
+            <translation>The native console requires java.exe. Select Java in the server launch settings.</translation>
+        </message>
+        <message>
+            <source>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</source>
+            <translation>Enter stop in the native console to save the world and stop the server.</translation>
+        </message>
+        <message>
+            <source>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</source>
+            <translation>“%1” %2.
+
+Open Logs in Server Settings to view logs saved to disk.</translation>
+        </message>
+        <message>
+            <source>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</source>
+            <translation>This server uses a native console. Read the logs and crash reports saved in the server directory.</translation>
+        </message>
+        <message>
+            <source>退出前的控制台日志：
+%1</source>
+            <translation>Console log before exit:
+%1</translation>
+        </message>
+        <message>
+            <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</source>
+            <translation>Server: %1
+Type: %2
+Minecraft version: %3
+Exit details: %4
+
+%5</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -33528,8 +33572,8 @@ Close the app using the port, or change the port in General.</translation>
             <translation>No logs</translation>
         </message>
         <message>
-            <source>控制台尚无输出。导出的日志文件将为空。</source>
-            <translation>No console output. Exported log file will be empty.</translation>
+            <source>控制台尚无输出。</source>
+            <translation>No console output yet.</translation>
         </message>
         <message>
             <source>导出服务端日志</source>
@@ -33556,6 +33600,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端日志已导出：%1</source>
             <translation>Server log exported: %1</translation>
+        </message>
+        <message>
+            <source>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</source>
+            <translation>This server is using a native console. Use that window to view output and enter commands.</translation>
+        </message>
+        <message>
+            <source>控制台属于另一处游戏目录。请切回该目录后打开。</source>
+            <translation>This console belongs to another game folder. Switch to that folder to open it.</translation>
         </message>
     </context>
     <context>
@@ -33607,6 +33659,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端控制台</source>
             <translation>Server console</translation>
+        </message>
+        <message>
+            <source>输入命令，Enter 发送，Shift+Enter 换行</source>
+            <translation>Enter commands. Enter to send, Shift+Enter for a new line.</translation>
+        </message>
+        <message>
+            <source>%1 · 服务端控制台</source>
+            <translation>%1 · Server Console</translation>
         </message>
     </context>
     <context>
@@ -34916,6 +34976,14 @@ Close the app using the port, or change the port in General.</translation>
         <message>
             <source>服务端设置</source>
             <translation>Server settings</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口</source>
+            <translation>Use native console window</translation>
+        </message>
+        <message>
+            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
+            <translation>View output, enter commands, and stop the server from its Windows console.</translation>
         </message>
     </context>
     <context>

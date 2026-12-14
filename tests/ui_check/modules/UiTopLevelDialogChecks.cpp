@@ -31,7 +31,6 @@ int UiTopLevelDialogChecks(QApplication &app) {
         {QStringLiteral("IntegrityReportPage"), QStringLiteral("OverlayHost::showPage 覆盖页（IntegrityController）；摆不上只写日志")},
         {QStringLiteral("JavaManageDialog"), QStringLiteral("OverlayHost::showPage 覆盖页（JavaSettingsController）；摆不上只写日志")},
         {QStringLiteral("ResourceDetailPage"), QStringLiteral("OverlayHost::showPage 覆盖页（ResourcePageController）")},
-        {QStringLiteral("ServerConsolePage"), QStringLiteral("OverlayHost::showPage 覆盖页（ServerConsoleController）")},
         {QStringLiteral("ServerSettingsPage"), QStringLiteral("OverlayHost::showPage 覆盖页（ServerSettingsPageController）")},
         {QStringLiteral("TaskDetailPage"), QStringLiteral("OverlayHost::showPage 覆盖页（TaskDetailController）")},
         {QStringLiteral("UpdateCenterPage"), QStringLiteral("OverlayHost::showPage 覆盖页（UpdateCenterController）")},

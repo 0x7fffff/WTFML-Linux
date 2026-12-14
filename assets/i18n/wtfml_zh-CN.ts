@@ -21107,6 +21107,50 @@ Minecraft 版本：%3
             <source>查看详情</source>
             <translation>查看详情</translation>
         </message>
+        <message>
+            <source>启动中</source>
+            <translation>启动中</translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</source>
+            <translation>使用原生命令行窗口需要 java.exe。请在启动设置中选择 Java。</translation>
+        </message>
+        <message>
+            <source>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</source>
+            <translation>请在原生命令行窗口输入 stop，以保存存档并停止服务端。</translation>
+        </message>
+        <message>
+            <source>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</source>
+            <translation>「%1」%2。
+
+可从服务端设置的「日志」查看已写入磁盘的日志。</translation>
+        </message>
+        <message>
+            <source>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</source>
+            <translation>此服务端使用原生命令行窗口。请读取服务端目录中已写入的日志和崩溃报告。</translation>
+        </message>
+        <message>
+            <source>退出前的控制台日志：
+%1</source>
+            <translation>退出前的控制台日志：
+%1</translation>
+        </message>
+        <message>
+            <source>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</source>
+            <translation>服务端：%1
+类型：%2
+Minecraft 版本：%3
+退出信息：%4
+
+%5</translation>
+        </message>
     </context>
     <context>
         <name>MainWindowPanels</name>
@@ -32945,7 +32989,7 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>控制台尚无输出。导出的日志文件将为空。</source>
+            <source>控制台尚无输出。</source>
             <translation type="unfinished"></translation>
         </message>
         <message>
@@ -32972,6 +33016,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端日志已导出：%1</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</source>
+            <translation>此服务端正在使用原生命令行窗口。请在那里查看输出和输入命令。</translation>
+        </message>
+        <message>
+            <source>控制台属于另一处游戏目录。请切回该目录后打开。</source>
+            <translation>控制台属于另一处游戏目录。请切回该目录后打开。</translation>
         </message>
     </context>
     <context>
@@ -33023,6 +33075,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端控制台</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>输入命令，Enter 发送，Shift+Enter 换行</source>
+            <translation>输入命令，Enter 发送，Shift+Enter 换行</translation>
+        </message>
+        <message>
+            <source>%1 · 服务端控制台</source>
+            <translation>%1 · 服务端控制台</translation>
         </message>
     </context>
     <context>
@@ -34330,6 +34390,14 @@ CurseForge API Key 无效或已过期，请重新配置。</source>
         <message>
             <source>服务端设置</source>
             <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>使用原生命令行窗口</source>
+            <translation>使用原生命令行窗口</translation>
+        </message>
+        <message>
+            <source>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</source>
+            <translation>启动后在 Windows 命令行窗口查看输出、输入命令和停止服务端。</translation>
         </message>
     </context>
     <context>

@@ -127,9 +127,11 @@ ServerFilterButton filterTypeForFlavor(ServerInstall::Flavor flavor) {
 }
 
 void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
-                   const ServerRun::ServerProcess *process) {
-    const ServerModel::Status status = process ? process->status()
+                   const ServerRun::ServerProcess *process, bool starting) {
+    const auto processStatus = process ? process->status()
         : (entry.installed ? ServerModel::Status::Ready : ServerModel::Status::NotInstalled);
+    const auto status = starting && processStatus != ServerModel::Status::Stopping
+        ? ServerModel::Status::Starting : processStatus;
     const bool running = process && process->isRunning();
     const QString flavor = ServerInstall::flavorName(entry.flavor);
     const QString loaderVersion = entry.loaderVersion.trimmed();
@@ -160,7 +162,11 @@ void fillServerRow(QTreeWidgetItem *item, const ServerRegistry::Entry &entry,
     ListRowDelegate::LaunchKind kind = ListRowDelegate::LaunchKind::Start;
     QString text = MainWindowUI::serverStartText();
     QString launchTip = MainWindow::tr("启动服务端");
-    if (!entry.launchJarProblem.isEmpty()) {
+    if (status == ServerModel::Status::Starting) {
+        kind = ListRowDelegate::LaunchKind::Busy;
+        text = ServerModel::statusName(status);
+        launchTip = text;
+    } else if (!entry.launchJarProblem.isEmpty()) {
         kind = ListRowDelegate::LaunchKind::Repair;
         text = MainWindow::tr("查看详情");
         launchTip = entry.launchJarProblem;
@@ -210,7 +216,7 @@ void MainWindow::refreshServerList() {
         if (cover.isNull()) cover = VersionIcons::isoBlock(VersionIcons::isoBlockKindFor(entry.serverId), 48);
         item->setData(0, ListRowDelegate::CoverRole, QIcon(cover));
         item->setSizeHint(0, rowSize);
-        fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId));
+        fillServerRow(item, entry, m_serverWorkspace->process(entry.serverId), m_serverRun->isStarting(entry.serverId));
         if (entry.serverId == keepId) preferred = item;
     }
     tree->setCurrentItem(preferred);
@@ -699,13 +705,13 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     }
     // 跑安装器的那三档（Forge / NeoForge / Quilt）才要 java。**在记账之前**问：
     // 问不到就什么都没排（不往任务中心里塞一项注定会失败的活）。
+    const QString initialRoot = AppPaths::minecraftDir();
     QString java;
     if (!pickServerInstallerJava(request, &java) || QDir(initialRoot) != QDir(AppPaths::minecraftDir())) {
         return;
     }
     // 「修复」一个已经有 Fabric API 的服务端：不再下第二份（两份会让服务端因重复模组起不来），
     // 也不替用户换版本。
-    const QString initialRoot = AppPaths::minecraftDir();
     if (!instanceFiles.isEmpty() && FabricApi::installedIn(AppPaths::serverDir(serverId) + QStringLiteral("/mods"))) {
         appendLog(tr("实例中已有 Fabric API，未重复安装。"));
         instanceFiles.clear();
@@ -751,12 +757,6 @@ void MainWindow::installServer(const QString &serverId, const ServerInstall::Req
     setInstanceMode(MainWindowUI::InstanceMode::Server);
 }
 
-bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {
-    if (out == nullptr) {
-        return false;
-    }
-    out->clear();
-    // 这一档跑不跑安装器 —— 判据是计划里有没有给工具参数（`installerJarName()` 的唯一出处
 int MainWindow::serverJavaMajor(const QString &gameVersion) {
     if (gameVersion.isEmpty()) return 0;
     QJsonObject version = m_versionManager->getVersionJson(gameVersion);
@@ -779,6 +779,12 @@ int MainWindow::serverJavaMajor(const QString &gameVersion) {
     return major >= 8 && major <= 100 ? major : 0;
 }
 
+bool MainWindow::pickServerInstallerJava(const ServerInstall::Request &request, QString *out) {
+    if (out == nullptr) {
+        return false;
+    }
+    out->clear();
+    // 这一档跑不跑安装器 —— 判据是计划里有没有给工具参数（`installerJarName()` 的唯一出处
     // 就在那一层，这里不按"是哪一档"另判一遍）。
     const ServerInstall::Plan plan = ServerInstall::planFor(request);
     if (!plan.ok || ServerInstallRun::installerJarName(plan).isEmpty()) {
@@ -817,7 +823,7 @@ int MainWindow::serverJavaMajor(const QString &gameVersion) {
 // "谁在什么时候按了什么 → 调哪一个"，以及"界面上那颗按钮现在该写什么字"。
 
 void MainWindow::activateServerRow(const QString &serverId) {
-    if (serverId.isEmpty()) {
+    if (serverId.isEmpty() || m_serverRun->isStarting(serverId)) {
         return;
     }
     const ServerRegistry::Entry entry = ServerRegistry::describe(serverId);
@@ -830,7 +836,8 @@ void MainWindow::activateServerRow(const QString &serverId) {
         return;
     }
     const ServerRun::ServerProcess *process = m_serverWorkspace->process(serverId);
-    if (process != nullptr && process->status() == ServerModel::Status::Stopping) {
+    if (process != nullptr && (process->status() == ServerModel::Status::Stopping ||
+                               process->status() == ServerModel::Status::Starting)) {
         return;  // 停止中：第三格是灰的，等它自己退干净
     }
     if (process != nullptr && process->isRunning()) {
@@ -905,6 +912,10 @@ void MainWindow::removeServer(const QString &serverId) {
     const QString shown = entry.name.isEmpty() ? serverId : entry.name;
     // 世界正在备份 / 还原：那一趟还在往这个目录里读 / 写，删掉它等于把正在解压的落点
     // 从底下抽走（备份那一趟则会把"删到一半的目录"打进包里）。
+    if (m_serverRun->isStarting(serverId)) {
+        InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"), tr("服务端正在准备启动，请稍后再试。"));
+        return;
+    }
     if (m_serverRun->fileBusy(serverId)) {
         InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"),
                                tr("「%1」的世界正在备份或还原，请完成后再删除。").arg(shown));
@@ -912,10 +923,6 @@ void MainWindow::removeServer(const QString &serverId) {
     }
     // 这是**唯一一处会删用户东西的地方**，而且删的是别人几个月的存档 —— 所以：默认那
     // 一边是「取消」（`defaultYes = false`，回车不会把它删掉）、那颗按钮按危险档染红。
-    if (m_serverRun->isStarting(serverId)) {
-        InlineMessage::warning(m_ui->overlay(), tr("暂时无法删除"), tr("服务端正在准备启动，请稍后再试。"));
-        return;
-    }
     const bool go = InlineMessage::question(
         m_ui->overlay(), tr("删除服务端"),
         tr("将删除服务端「%1」（含存档、模组与配置）。文件将移至回收站。\n\n确定删除？")
@@ -1104,13 +1111,15 @@ void MainWindow::updateServerRow(const QString &serverId) {
     if (item == nullptr) {
         return;  // 这一行已经不在列表里了（删掉了 / 还没重扫出来）
     }
-    fillServerRow(item, ServerRegistry::describe(serverId), m_serverWorkspace->process(serverId));
+    fillServerRow(item, ServerRegistry::describe(serverId), m_serverWorkspace->process(serverId), m_serverRun->isStarting(serverId));
     applyServerListFilters();
 }
 
 void MainWindow::onServerStatusChanged(const QString &serverId, ServerModel::Status status) {
     if (status == ServerModel::Status::Running) {
         m_serverRun->onReady(serverId);
+    } else if (status == ServerModel::Status::Starting) {
+        m_serverConsole->clearLog(serverId);
     }
     updateServerRow(serverId);
     updateServerConsole();

@@ -32,6 +32,10 @@ public:
     enum class Action { Folder, More, Launch };
     enum class LaunchKind { Start = 0, Stop, Repair, Busy };
 
+    static bool launchEnabled(const QModelIndex &index) {
+        return index.data(LaunchKindRole).toInt() != static_cast<int>(LaunchKind::Busy);
+    }
+
     using QStyledItemDelegate::QStyledItemDelegate;
 
     /// 挂到视图上：设本委托、打开悬停（快捷操作只在悬停那一行出现）。

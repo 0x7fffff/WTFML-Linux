@@ -2,6 +2,8 @@
 #include "ListRowDelegate.hpp"
 #include "controllers/ActivityCenterController.hpp"
 #include "controllers/ServerSettingsController.hpp"
+#include "controllers/ServerConsoleController.hpp"
+#include "ServerConsolePage.hpp"
 #include "controllers/ServerWorkspaceController.hpp"
 #include "controllers/UpgradeAssessment.hpp"
 #include "download/ResourceStore.hpp"
@@ -35,8 +37,6 @@ void runServerSettingsPageTests() {
     check(ServerRegistry::createServer(serverId, info, &problem),
           "T42 前提：盘上摆了一个服务端", problem);
     const QString serverDir = AppPaths::serverDir(serverId);
-    {
-        QFile jar(serverDir + QStringLiteral("/server.jar"));
     // 服端单独启动需要版本声明，用本地夹具覆盖，避免测试访问版本清单。
     const QString versionDir = AppPaths::versionDir(info.gameVersion);
     QDir().mkpath(versionDir);
@@ -44,6 +44,8 @@ void runServerSettingsPageTests() {
     if (versionJson.open(QIODevice::WriteOnly))
         versionJson.write(R"({"id":"1.20.1","javaVersion":{"majorVersion":17}})");
     versionJson.close();
+    {
+        QFile jar(serverDir + QStringLiteral("/server.jar"));
         if (jar.open(QIODevice::WriteOnly)) {
             jar.close();
         }
@@ -217,6 +219,20 @@ void runServerSettingsPageTests() {
         check(jvm && saveLaunch && ServerRegistry::readMeta(serverId).jvmArguments == QStringLiteral("-Dwtfml.test=1") &&
                   propsTextOnDisk() == originalProps,
               "T42 JVM 参数写入服务端启动记录，保留 server.properties");
+
+        auto *nativeConsole = page->findChild<QCheckBox *>(QStringLiteral("serverSettingsNativeConsole"));
+        if (nativeConsole && saveLaunch) {
+            nativeConsole->setChecked(true);
+            saveLaunch->click();
+            check(ServerRegistry::readMeta(serverId).nativeConsole && propsTextOnDisk() == originalProps,
+                  "T42 native console preference saves only to this server's launch settings");
+            nativeConsole->setChecked(false);
+            saveLaunch->click();
+            check(!ServerRegistry::readMeta(serverId).nativeConsole,
+                  "T42 unchecking native console clears the persisted preference");
+        } else {
+            check(false, "T42 native console preference is available in launch settings");
+        }
 
         const QString secondWorld = QDir(serverDir).filePath(QStringLiteral("second-world"));
         QDir().mkpath(secondWorld);
@@ -687,6 +703,9 @@ void runServerSettingsPageTests() {
         const auto readyTask = activeLaunch();
         check(readyTask != Tasks::invalidTaskId() && process &&
                   process->status() == ServerModel::Status::Starting &&
+                  !ListRowDelegate::launchEnabled(serverIndex()) &&
+                  serverIndex().data(ListRowDelegate::LaunchTextRole).toString() ==
+                      ServerModel::statusName(ServerModel::Status::Starting) &&
                   tasks->snapshot(readyTask).detail.contains(QStringLiteral("就绪")),
               "T42.12 服务端尚未就绪时，任务中心显示启动任务");
         if (process && process->isRunning()) {
@@ -702,6 +721,18 @@ void runServerSettingsPageTests() {
             toggleServer();
             const auto cancelledTask = activeLaunch();
             toggleServer();
+            check(process->status() == ServerModel::Status::Starting &&
+                      !ListRowDelegate::launchEnabled(serverIndex()),
+                  "T42.12 服务端启动中禁用列表按钮");
+            if (auto *consoles = w.findChild<ServerConsoleController *>()) {
+                consoles->open(serverId);
+                if (auto *console = w.findChild<ServerConsolePage *>()) {
+                    if (auto *stop = console->findChild<QPushButton *>(MainWindowUI::serverConsoleStopButtonName())) {
+                        stop->click();
+                    }
+                    console->close();
+                }
+            }
             check(pumpUntil([&] {
                       return !process->isRunning() &&
                              tasks->snapshot(cancelledTask).state == Tasks::TaskState::Cancelled;
