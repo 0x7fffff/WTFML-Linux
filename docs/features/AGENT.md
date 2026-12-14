@@ -380,7 +380,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- | --- |
 | `fs.list` | 自动 | 只回目录元数据（条目/文件/目录/字节/截断），最多 2000 项，**不返回文件名**。`path` 可省略，省略或 `.` / `./` 表示实例根目录；前导 `./` 按同等写法收下，绝对路径与 `..` 照旧拒绝 |
 | `fs.listNames` | 逐项确认档每次；自动审批 / 完全访问档自动（严格外发逐次） | 完整文件名，最多 2000 项（默认 2000）。`path` 同上 |
-| `fs.read` | 自动（配置/其他文本：逐项确认档每次，自动审批 / 完全访问档自动；严格外发逐次） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`；>16 KB 转模型 artifact。带 `workspaceId` 时读事务工作区里的副本，两个值都属于副本 —— 改工作区里的已有文件必须走这条路 |
+| `fs.read` | 自动（配置/其他文本：逐项确认档每次，自动审批 / 完全访问档自动；严格外发逐次） | 默认 256 KB、最大 1 MB；二进制/凭据拒绝；返回 sha256 + `fileIdentityToken`、`offset`、`bytesRead` 与 `nextOffset`（读完为 `null`）；>16 KB 转模型 artifact。可选 `offset`（字节偏移）与 `tailBytes`（读末尾 1–1048576 字节）互斥，同时给出回 `invalid_arguments`。带 `workspaceId` 时读事务工作区里的副本，两个值都属于副本 —— 改工作区里的已有文件必须走这条路 |
 | `fs.write` | 每次 | 只写 `config/**`、`defaultconfigs/**`、`options.txt`，≤1 MB；必须带旧哈希与身份 token；写前备份、原子替换、写后回读。带 `workspaceId` 而身份对不上时提示先用同一个 `workspaceId` 的 `fs.read` 重读副本 |
 | `artifact.read` | 自动，严格外发模式逐次确认 | 每次重新脱敏。聊天请求按当前工具结果预算限制页长。返回 `nextOffset` 供续读。本地原始存档不可读 |
 
@@ -402,12 +402,12 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | `instance.context` | 锁定实例元数据；未锁定回 `needsInstanceLock` |
 | `diagnostics.startup` | `StartupDiagnosis::analyze()` + 字段投影；空结论报错 |
 | `diagnostics.crash` | 最近异常退出事实 + 规则提示；正常退出报错 |
-| `logs.tail` | ≤500 行（默认 120），读盘 ≤256 KB；实例 `logs/latest.log` → 数据根 `latest.log` → `wtfml.log`；路径换 `<path>` |
+| `logs.tail` | ≤500 行（默认 120），读盘 ≤256 KB；`source` 选日志来源键（默认 `auto`，顺序 `instance` → `instance-debug` → `shared` → `launcher`），结果带 `resolvedSource` 与 `availableSources`；路径换 `<path>` |
 | `crash.list` | 实例 `crash-reports/` 优先 + 数据根兜底，同名去重，≤20 份；每份读头 8 KB；`detail=full` 要确认 |
 | `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
 | `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
-| `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`shared`/`launcher`），不是文件路径；返回值带 `resolvedSource`（就是那个键）。来源不存在时报 `not_found` 并列出可用键 |
-| `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
+| `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`instance-debug`/`shared`/`launcher`），不是文件路径；`source=auto`（或缺省）按来源顺序搜索所有可用源，首个有命中的源作为 `resolvedSource`，`data.searchedSources` 列出扫过的键、命中数、返回数与截断标记；全 0 命中时仍返回首个源的结果并保留完整 `searchedSources`。显式来源不存在时报 `not_found` 并列出可用键 |
+| `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。结果带 `availableSources`；`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
 | `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。`files` 里每条带 `enabled` 与 `declaredVersion`（JAR 里声明的版本号，文件名里的版本号经常是旧的），顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`）。真有依赖解不开时才读声明里的嵌套 JAR（`jars[].file`）：整批只起一个进程、嵌套条目全在内存里开，单个外层包最多 128 个、深度 2，结果按外层 SHA-1 缓存（缓存 schema 2，旧的那份只解前 8 个、一律作废） |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
@@ -463,7 +463,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 结论 | `workflow.finish` 的结果带 `verification`（`requiredMilestone` / `reachedMilestone` / `satisfied`）；验证目标没达到时结论写 `fixed_unverified`，不写成 `fixed` |
 | 只进副本世界 | `quickPlay.world` 只接受工作区 `saves/` 里已有的世界；源存档不参与启动 |
 | 拒绝 | 实例正在运行、缺 Java、`-javaagent`/`-agentlib`/`-Xbootclasspath` 等能加载本地代码的 JVM 参数、工作区路径不匹配 |
-| 结果 | `processStarted`、`exitCode`、`startupPhase`、`milestoneReached`、`crashed`、`timedOut`、`newCrashReport`、`durationMs`、日志引用与证据 id；工作区默认保留，日志留在本地；自动清理尚未实现 |
+| 结果 | `processStarted`、`exitCode`、`startupPhase`、`milestoneReached`、`crashed`、`timedOut`、`newCrashReport`、`durationMs`、日志引用与证据 id。每个 run 与顶层都带 `failureSummary`（一句原因：缺核心库 / 模组解析冲突 / 原生崩溃 / 首条异常）和 `failureSignals[]`（`kind` / `headline` / `exceptionType` / `missingPaths[]` / `excerpt`，最多 4 条）；`evidence[].excerpt` 优先用 `failureSummary`。日志由本次捕获的 stdout/stderr 与工作区 `logs/latest.log` 合并，脱敏后写 artifact；`logTail` 取最后 60 行，失败行在更前处时保留最多 4000 字符上下文。工作区默认保留，日志留在本地；自动清理尚未实现 |
 
 #### 9.4.3 修复事务（Stage 5.2，`AgentRepairHost`）
 
@@ -471,7 +471,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- | --- |
 | `repair.begin` | 复制隔离工作区、记录源实例基线；返回 `transactionId` / `workspaceId` 与预算字段 `scopeBytes` / `budgetBytes` / `grantedBy` / `autoCeilingBytes`；可选 `symptomKey`（从 `diagnostics.crashSnapshot` 的 `signature` 抄来，只允许 `[A-Za-z0-9_.:+\|-]`、≤160 字符；空白先归一成 `_`）；可选 `diskBudgetMb`（1–32768）。预算按**实测范围大小**批：省略时自动批「范围的 1.25 倍、不低于 512 MB」，显式给的值小于实测就抬到实测；批到的预算超过 8 GB 自动上限时这张卡不归计划批准与 Auto-safe 覆盖，要用户点头；范围超过 32 GB 硬上限直接回 `budget_exceeded`，不弹卡。准备工作区失败（预算、磁盘空间、复制、基线）时事务记 `cancelled`、工作区连登记一起删，不占实例 | `自动审批`/`完全访问` 自动（预算超过自动上限时仍询问）；`逐项确认` 询问 |
 | `repair.diff` | 比较工作区与基线，列新增/修改/删除、哈希和配置预览 | 自动 |
-| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径。日志尾里 Fabric loader 的 `Immediate reason` / `Reason` / `Fix` 三行另抽成 `modResolution`（`firstConflict` / `add` / `remove` / `replace`），没过时 `summary` 直接写第一条冲突，`evidence[].excerpt` 也用它，不再只说「进程在达到观察窗口前退出」。可选 `keepWorkspaceOnFailure`（默认 `false`）：为 `true` 且验证失败时跳过自动回滚，事务落 `failed` 并保留工作区，结果带 `workspaceKept: true` 与 `autoRollback: {skipped: true, reason: "keepWorkspaceOnFailure"}`，随后可用 `repair.finish(rollback)` 收尾 | 事务内自动 |
+| `repair.verify` | 在事务工作区调 `instance.testLaunch`，把里程碑/崩溃/超时写进事务。里程碑只接受 `process_started` / `main_menu`（`world_loaded` 要 `quickPlay.world`，只有 `instance.testLaunch` 能传）；没达标时超时回 `timeout`、其余回 `verification_failed`。顶层直接给 `success` / `milestone` / `exitCode` / `crashDetected` / `failureSummary` / `failureSignals` / `logArtifactId` / `logTail`：**日志尾已脱敏摆在结果里**，要看全文走 `artifact.read`，不需要去猜工作区路径；失败摘要优先用 `launchFailureFindings` 的一句话原因（含 `Invalid paths argument` 与缺失库文件名），没有才退回 `modResolution` 或 `summary.problem`。日志尾里 Fabric loader 的 `Immediate reason` / `Reason` / `Fix` 三行另抽成 `modResolution`（`firstConflict` / `add` / `remove` / `replace`），没过时 `summary` 直接写第一条冲突，`evidence[].excerpt` 也用它，不再只说「进程在达到观察窗口前退出」。可选 `keepWorkspaceOnFailure`（默认 `false`）：为 `true` 且验证失败时跳过自动回滚，事务落 `failed` 并保留工作区，结果带 `workspaceKept: true` 与 `autoRollback: {skipped: true, reason: "keepWorkspaceOnFailure"}`，随后可用 `repair.finish(rollback)` 收尾 | 事务内自动 |
 | `repair.finish` | `commit` 先核对源文件哈希、备份、原子重放差异；`rollback` 只丢弃工作区 | `rollback` 自动；`commit` 按计划覆盖或权限档（`完全访问` 自动并生成「已自动执行」卡，其余询问） |
 | `repair.status` | 列活动/中断事务、状态、验证结果；不返回本机路径 | 自动 |
 
@@ -496,7 +496,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | 工具 | 读什么 | 关键行为 |
 | --- | --- | --- |
 | `diagnostics.crashSnapshot` | 最新崩溃报告；没有报告就用日志尾（512 KB） | `phase`、`suggestedAction` 取最高优先级命中规则；`suspects` 按证据分档；`knowledgeVersion` + `knowledgeProblems` 标明用的是哪版规则 |
-| `logs.search` | 实例 `logs/latest.log` → 数据根 `latest.log` → `wtfml.log`（`source=auto`/`instance`/`shared`/`launcher`） | 只做字面量匹配；同一份日志的行索引按文件大小 + 修改时间缓存 |
+| `logs.search` | 实例 `logs/latest.log` → 实例 `logs/debug.log` → 数据根 `latest.log` → `wtfml.log`（`source=auto`/`instance`/`instance-debug`/`shared`/`launcher`） | 只做字面量匹配；同一份日志的行索引按文件大小 + 修改时间缓存 |
 | `logs.readRange` | 同上 | 用行偏移表直接定位，不把整份日志读进内存 |
 | `crash.readFull` | `crash.list` 列出的某一份报告 | 原文换掉本机路径后进模型可读 artifact，再用 `artifact.read` 按偏移取；分段摘要用来定位读哪一段 |
 

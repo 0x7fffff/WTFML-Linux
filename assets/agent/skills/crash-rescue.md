@@ -12,6 +12,7 @@ Start with `diagnostics.crashSnapshot` (`diagnostics.crash` also satisfies the d
 - Empty `matchedRules` is **not** permission to explore. Run targeted reads first (`logs.search` for the exception, the first `Caused by`, loader errors, `hs_err`), then decide.
 - In `logs.search` / `logs.readRange`, use `source: "auto"` (or `resolvedSource`). Do not query `"launcher"` or `"shared"` when `availableSources` lists only `"instance"`.
 - Use `crash.readFull` only if the snapshot leaves out lines you need; `logs.readRange` for context around a hit; `mods.analyzeCompatibility` / `mods.verifyFiles` only when the evidence points at mods; `mods.bisect` only when static analysis cannot isolate a combination.
+- When `repair.verify` or `instance.testLaunch` fails, read `failureSummary` / `failureSignals` and the `logArtifactId` first. Do not re-search the launcher log for the first exception or missing library when that result already names it.
 - Unknown compatibility is not confirmed incompatibility. Check the Minecraft version, loader type, and loader version first.
 
 Fault classes: mod resolution (constraints, missing dependencies), Java exception (first `Caused by`, mod frame), Mixin (apply failure, owning JAR), JVM/native (`hs_err_pid`, native frame, LWJGL/driver), network/download (HTTP, hash), memory (heap vs non-heap OOM).

@@ -27,6 +27,7 @@
 | 模组兼容、修复、二分 | `AgentModCompat`、`AgentModToolEngine`、`AgentModBisect`、`src/controllers/AgentModPlatform` |
 | 事务与工作区 | `AgentRepairTransaction`、`AgentRepairToolEngine`、`AgentRepairRunner`、`AgentWorkspaceStore` |
 | 工作流上下文注入与计划修订 | `AgentExecutionController`（省略的 `workspaceId` / `transactionId` 按活动事务注入）、`AgentWorkflow`（步骤校验、`amendPlan` 报错范围） |
+| 验证失败信号与日志/文件可读性 | `AgentDiagnosticProjection::launchFailureFindings`、`AgentTestLaunchRunner::mergeTestLaunchLog`、`AgentTestLaunchToolEngine`、`AgentLauncherToolsDiagnostics`（多源日志）、`AgentFileToolEngine`（`fs.read` offset/tailBytes） |
 | 测试启动 | `AgentTestLaunch`、`AgentTestLaunchToolEngine`、`AgentTestLaunchRunner` |
 | Auto-safe 授权与审计 | `AgentAutoSafe` + `AgentCompositeToolEngine`（替用户点“允许”、收尾写审计） |
 | 业务宿主 | `AgentLauncherHost` / `AgentLaunchHost` / `AgentRepairHost` / `AgentModHost`，实现都在 `src/controllers/AgentLauncherHostImpl.*` |
