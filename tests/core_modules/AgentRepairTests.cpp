@@ -753,7 +753,8 @@ void runAgentRepairTests() {
         qint64 captured = 0;
         const QJsonObject overBudget = AgentRepairTransactionStore::captureBaseline(
             budgetSource, budgetScopes, &budgetProblem, 100, &captured);
-        check(overBudget.isEmpty() && !budgetProblem.isEmpty() && captured == 300,
+        // 遍历顺序不保证：超限那一次停在哪一个文件之后不确定，只断言它确实超了并回传了实测值。
+        check(overBudget.isEmpty() && !budgetProblem.isEmpty() && captured > 100,
               "★ 基线预算：范围超过预算时拒绝并回实测大小", budgetProblem);
         budgetProblem.clear();
         const QJsonObject withinBudget = AgentRepairTransactionStore::captureBaseline(
