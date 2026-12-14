@@ -153,7 +153,7 @@ QStringList missingPathNames(const QStringList &paths) {
 
 struct LaunchFailureFinding {
     QString summary;
-    QJsonArray signals;
+    QJsonArray failureSignals;
 };
 
 /// 启动日志里的失败信号：缺失核心库优先，其次首条异常/错误行。只产出脱敏摘要。
@@ -167,7 +167,7 @@ LaunchFailureFinding launchFailureFinding(const QString &logText) {
                           .arg(names.join(QStringLiteral(", ")));
         QJsonArray missing;
         for (const QString &path : parsed.missingPaths) missing.append(path);
-        out.signals.append(QJsonObject{
+        out.failureSignals.append(QJsonObject{
             {QStringLiteral("kind"), QStringLiteral("missing_loader_libraries")},
             {QStringLiteral("headline"), out.summary},
             {QStringLiteral("exceptionType"), QString()},
@@ -205,7 +205,7 @@ LaunchFailureFinding launchFailureFinding(const QString &logText) {
     if (excerpt.isEmpty()) return out;
     excerpt = AgentDiagnosticProjection::scrubLogText(excerpt).left(400);
     out.summary = excerpt;
-    out.signals.append(QJsonObject{
+    out.failureSignals.append(QJsonObject{
         {QStringLiteral("kind"),
          exceptionType.isEmpty() ? QStringLiteral("other") : QStringLiteral("exception")},
         {QStringLiteral("headline"), out.summary},
@@ -889,7 +889,7 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                         const LaunchFailureFinding finding = launchFailureFinding(launcherText);
                         if (!finding.summary.isEmpty()) {
                             latestLaunch.insert(QStringLiteral("summary"), finding.summary);
-                            latestLaunch.insert(QStringLiteral("failureSignals"), finding.signals);
+                            latestLaunch.insert(QStringLiteral("failureSignals"), finding.failureSignals);
                             analysisText = text + QLatin1Char('\n') + launcherText;
                         }
                     }

@@ -575,8 +575,7 @@ void ResourceInstallController::startHeadlessDependencyCheck(quint64 id) {
                 MainWindow::tr("无法确认实例中已安装的模组是否包含前置：%1。")
                     .arg(unresolved.join(QStringLiteral("、"))));
             failure.unverified = unresolved;
-            failure.suggestion = MainWindow::tr(
-                "可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
+            failure.suggestion = MainWindow::tr("可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
             concludeHeadless(id, failure);
             return;
         }

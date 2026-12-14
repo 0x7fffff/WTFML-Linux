@@ -206,7 +206,7 @@ public:
     /// `java.list` 的逐项详情：`[{major, available, autoSelected}]`。默认按 majors 拼一份。
     virtual bool javaListDetails(QJsonArray *details, QString *problem) {
         if (details == nullptr) return false;
-        details->clear();
+        *details = QJsonArray{};
         QList<int> majors;
         if (!javaVersions(&majors, problem)) return false;
         for (int major : majors) {
