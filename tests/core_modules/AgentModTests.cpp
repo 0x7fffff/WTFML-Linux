@@ -807,9 +807,13 @@ displayName="Forge Example"
               requiredMods.join(QStringLiteral(",")));
 
         check(declaration.requiredDependencies.size() == 1 &&
-                  declaration.requiredDependencies.constFirst().id == QStringLiteral("libw"),
+                  declaration.requiredDependencies.constFirst().id == QStringLiteral("libold") &&
+                  declaration.requiredDependencies.constFirst().range == QStringLiteral("[1.0]"),
               "模组声明：必需依赖带版本区间",
-              QString::number(declaration.requiredDependencies.size()));
+              declaration.requiredDependencies.isEmpty()
+                  ? QString()
+                  : declaration.requiredDependencies.constFirst().id + QLatin1Char('|') +
+                        declaration.requiredDependencies.constFirst().range);
         {
             const QByteArray optionalToml = R"TOML(
 modLoader="javafml"
