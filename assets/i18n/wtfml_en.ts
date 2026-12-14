@@ -1046,14 +1046,6 @@ After you choose Grant, Windows asks for administrator confirmation once and the
 %2</translation>
         </message>
         <message>
-            <source>「%1」的文件有缺失，启动器的补全没能补齐。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
-
-%2</source>
-            <translation>"%1" is missing files and the launcher's repair could not restore them. Follow the repair workflow right away: check the integrity evidence first, then submit a repair plan; after approval, restore the files and re-check. Do whatever you can yourself instead of giving me manual steps. When everything is done, report the conclusion, how to roll back, and any unresolved items.
-
-%2</translation>
-        </message>
-        <message>
             <source>完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），用 artifact.read 按 offset / length 分页读完再动手。
 
 开头一段：
@@ -1078,6 +1070,14 @@ First part:
         <message>
             <source>智能体提示词不可用，请重启启动器后再试。</source>
             <translation>The Agent prompt isn't available; restart the launcher and try again.</translation>
+        </message>
+        <message>
+            <source>「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
+
+%2</source>
+            <translation>"%1" is missing files. Follow the repair workflow right away: check the integrity evidence first, then submit a repair plan; after approval, restore the files and re-check. Do whatever you can yourself instead of giving me manual steps. When everything is done, report the conclusion, how to roll back, and any unresolved items.
+
+%2</translation>
         </message>
         <message>
             <source>本会话已锁定实例：%1</source>

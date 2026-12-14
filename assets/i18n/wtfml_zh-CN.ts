@@ -1028,12 +1028,6 @@
             <translation type="unfinished"></translation>
         </message>
         <message>
-            <source>「%1」的文件有缺失，启动器的补全没能补齐。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
-
-%2</source>
-            <translation type="unfinished"></translation>
-        </message>
-        <message>
             <source>完整清单共 %1 个字符，已整份存成模型可读 artifact（id：%2），用 artifact.read 按 offset / length 分页读完再动手。
 
 开头一段：
@@ -1054,6 +1048,12 @@
         </message>
         <message>
             <source>智能体提示词不可用，请重启启动器后再试。</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
+            <source>「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。全部做完再汇报结论、回退方式和未解决项。
+
+%2</source>
             <translation type="unfinished"></translation>
         </message>
         <message>

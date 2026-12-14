@@ -136,8 +136,10 @@ bool AgentController::askAboutMissingFiles(const QString &context, const QString
     refreshChipBar();
     updateHeader();
 
+    // 三处入口（启动前校验、补全失败、完整性报告页）共用这一句：报告页那一条用户只跑过体检、
+    // 没点过补全，不能写死「补全没能补齐」——这一批跑没跑、为什么失败都在正文里。
     const QString prompt =
-        tr("「%1」的文件有缺失，启动器的补全没能补齐。按修复流程直接开工：先核对完整性证据，"
+        tr("「%1」的文件有缺失。按修复流程直接开工：先核对完整性证据，"
            "再提交修复计划，批准后补齐并复查；能自己做的不要只给我人工步骤。"
            "全部做完再汇报结论、回退方式和未解决项。\n\n%2")
             .arg(instanceLabel(instanceId), handoffContext(context));
