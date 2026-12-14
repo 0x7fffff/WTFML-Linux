@@ -353,18 +353,23 @@ MainWindow::MainWindow(QWidget *parent)
             info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
             return info;
         });
-        // 「实例」下拉的选项：主页实例下拉里那一份清单（当前游戏目录下的全部实例）。
+        // 「实例」下拉的选项，也是「锁定的实例还在不在」的判据：当前游戏目录下的全部实例，
+        // 按**扫盘**那份清单算（与 `play.instances`、`AgentLauncherHostImpl::instanceList` 同一口径）。
+        //
+        // NOTE: 这里不能读主页那个「已安装版本」下拉框：它按 `installingVersionIds()` 滤掉了
+        // 正在安装 / 导入 / 补全的实例（见 `applyInstalledVersions()`），而智能体自己发起的
+        // `instance.repairCore` 正好把锁定实例放进那一份 —— 补全期间每一个实例级工具都会报
+        // 「锁定实例不在当前游戏目录或已被删除」，右上角却还显示已绑定。
         m_agentController->setInstanceListProvider([this] {
             QList<AgentInstanceInfo> list;
-            QComboBox *combo = m_ui->getInstalledVersionCombo();
             const QString root = AgentInstanceLocks::gameRootId(AppPaths::minecraftDir());
-            for (int i = 0; combo != nullptr && i < combo->count(); ++i) {
+            const QStringList ids = m_versionManager->installedVersions();
+            for (const QString &id : ids) {
                 AgentInstanceInfo info;
-                info.id = combo->itemData(i).toString();
-                if (info.id.isEmpty()) continue;
-                info.name = launchStatusName(m_versionManager->displayParts(info.id));
+                info.id = id;
+                info.name = launchStatusName(m_versionManager->displayParts(id));
                 info.gameRootId = root;
-                info.exists = QFileInfo(AppPaths::versionDir(info.id)).isDir();
+                info.exists = QFileInfo(AppPaths::versionDir(id)).isDir();
                 list.append(info);
             }
             return list;

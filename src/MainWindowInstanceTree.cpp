@@ -22,6 +22,7 @@
 #include "..\ui\VersionIcons.hpp"
 #include "..\ui\ListRowDelegate.hpp"
 #include "controllers/DownloadBatchController.hpp"
+#include "controllers/AgentController.hpp"
 #include "controllers/InstallPageController.hpp"
 #include "controllers/MainWindowViewData.hpp"
 #include "controllers/PresetController.hpp"
@@ -307,6 +308,10 @@ void MainWindow::applyInstalledVersions(const QStringList &installed,
     // 顶栏页之后后台装好了一份实例，再切回来时模式行还停在「预设」上，`open()` 不会被
     // 叫到 —— 下拉框里就少那一份，用户以为没装上。
     updateHomeRecent();
+
+    // 实例清单变了（装完 / 补完 / 换游戏目录）：智能体右上角那颗胶囊按新清单重画一次，
+    // 免得它停在「已绑定」而实例工具那边已经改口（见 AgentController::updateInstanceChip()）。
+    if (m_agentController != nullptr) m_agentController->homeInstanceChanged();
 }
 
 InstanceFilter::Query MainWindow::instanceFilterQuery() const {

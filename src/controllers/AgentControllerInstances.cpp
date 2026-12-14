@@ -202,9 +202,15 @@ AgentToolContext AgentController::toolContext(QString *problem) {
         refreshSessions();
         updateInstanceChip();
     }
-    if (!AgentInstanceLocks::isUsable(m_session.meta.instanceLock, lockedInstance())) {
+    const AgentInstanceLock &lock = m_session.meta.instanceLock;
+    if (!AgentInstanceLocks::isUsable(lock, lockedInstance())) {
+        // 右上角那颗胶囊先按实情重画，别让它停在「已绑定」而工具这边已经改口（见 updateInstanceChip()）。
+        updateInstanceChip();
         if (problem != nullptr) {
-            *problem = QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例不在当前游戏目录或已被删除。");
+            // 两种情况分开说：换过游戏目录（同名实例不算同一个）与实例真的不在了。
+            *problem = lock.gameRootId != AgentInstanceLocks::gameRootId(AppPaths::minecraftDir())
+                           ? QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」属于另一个游戏目录，请在实例胶囊里重新选择。").arg(lock.name)
+                           : QCoreApplication::translate("AgentController", "InstanceUnavailable：锁定实例「%1」不在当前游戏目录或已被删除，请在实例胶囊里重新选择。").arg(lock.name);
         }
         return context;
     }
@@ -264,7 +270,9 @@ void AgentController::onInstanceChosen(const QString &instanceId) {
         return;
     }
     const AgentInstanceLock old = m_session.meta.instanceLock;
-    if (instanceId == old.id) return;
+    // 锁不可用（换过游戏目录、实例被删过又回来）时，点**同一个**实例要能重新锁一次；
+    // 锁还好的话点同一个实例什么都不做（不换实例就不重置这一次的处置）。
+    if (instanceId == old.id && AgentInstanceLocks::isUsable(old, lockedInstance())) return;
     AgentInstanceInfo target;
     if (!instanceId.isEmpty()) {
         for (const AgentInstanceInfo &info : instances())
