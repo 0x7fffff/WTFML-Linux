@@ -30,6 +30,8 @@ public:
         /// `MainWindow::openPageWhenIdle()`：不驱逐用户正看着的那一页，等它收干净再开。
         std::function<void(std::function<void()>)> openWhenOverlayFree;
         std::function<void(const QString &)> repair;
+        /// 报告页上的「询问智能体」：拿到全量正文（`MissingFilesContext::build()`）与实例 id。
+        std::function<void(const QString &, const QString &)> askAgent;
     };
 
     IntegrityController(VersionManager *versions, ActivityCenterController *activity,
@@ -61,6 +63,10 @@ public:
     /// 体检说谁坏了，这一批就把它当"要下"，两边不再互相打脸（见 setFlaggedPaths 那段）。
     /// 别的实例体检出来的清单**不会**串到这里来 —— 补全一个实例时它是干净的。
     QStringList flaggedPaths(const QString &versionId) const;
+
+    /// 最近这一趟体检给 @p versionId 的**完整结论**（不是别的实例的那一份）。
+    /// 「询问智能体」要转发全部缺失文件信息，报告页与补全失败那条提示都读它。
+    bool reportFor(const QString &versionId, VersionIntegrity::Report *report) const;
 
 private:
     QString displayName(const QString &id) const;

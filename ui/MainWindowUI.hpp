@@ -2407,6 +2407,7 @@ public:
         return QStringLiteral("integrityReportRow%1").arg(index);
     }
     static QString integrityReportCopyName() { return QStringLiteral("integrityReportCopy"); }
+    static QString integrityReportAskAgentName() { return QStringLiteral("integrityReportAskAgent"); }
     static QString integrityReportRepairName() { return QStringLiteral("integrityReportRepair"); }
     static QString integrityReportCloseName() { return QStringLiteral("integrityReportClose"); }
 
@@ -2427,6 +2428,7 @@ public:
     /// 四组一条问题都没有时写的那句（比留一块空白强，也让验证工程分得清）。
     static QString integrityReportAllGoodText() { return QCoreApplication::translate("MainWindowUI", "未发现需要修复的文件。"); }
     static QString integrityReportCopyText() { return QCoreApplication::translate("MainWindowUI", "复制报告"); }
+    static QString integrityReportAskAgentText() { return QCoreApplication::translate("MainWindowUI", "询问智能体"); }
     static QString integrityReportRepairText() { return QCoreApplication::translate("MainWindowUI", "补齐缺失或损坏文件"); }
     static QString integrityReportCloseText() { return QCoreApplication::translate("MainWindowUI", "仅查看"); }
 

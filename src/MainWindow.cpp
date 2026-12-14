@@ -552,7 +552,10 @@ MainWindow::MainWindow(QWidget *parent)
             [this](const QString &id) { return instanceDisplayName(id); },
             [this](const QString &text) { appendLog(text); },
             [this](std::function<void()> open) { openPageWhenIdle(open); },
-            [this](const QString &id) { repairInstanceFiles(id); }},
+            [this](const QString &id) { repairInstanceFiles(id); },
+            [this](const QString &context, const QString &id) {
+                askAgentAboutMissingFiles(context, id);
+            }},
         this);
     m_backupController = new BackupController(
         m_versionManager, m_activityCenter, m_ui->overlay(),
