@@ -889,7 +889,8 @@ AgentToolResult AgentLauncherTools::handleCrashSnapshot(const Agent::ToolCall &c
                         const LaunchFailureFinding finding = launchFailureFinding(launcherText);
                         if (!finding.summary.isEmpty()) {
                             latestLaunch.insert(QStringLiteral("summary"), finding.summary);
-                            latestLaunch.insert(QStringLiteral("failureSignals"), finding.failureSignals);
+                            latestLaunch.insert(QStringLiteral("failureSignals"),
+                                                 finding.failureSignals);
                             analysisText = text + QLatin1Char('\n') + launcherText;
                         }
                     }

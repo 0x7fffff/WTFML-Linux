@@ -99,7 +99,6 @@ void runLaunchHistoryTests() {
               "ZR3 旧文件缺 exitCode 读成 -1",
               oldRecords.isEmpty() ? QString() : QString::number(oldRecords.constFirst().exitCode));
     }
-
     // 这一档是"身份没记下来"（`accountKey` 空）—— 空着的三格**一个都不该写下去**。
     plain.accountKey.clear();
     const QJsonObject plainRoot =

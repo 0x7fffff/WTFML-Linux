@@ -355,16 +355,18 @@ AgentToolResult AgentModToolEngine::startResolveProject(const Pending &pending) 
                 entries.isEmpty() ? AgentModCompat::PlatformEntry{} : entries.constFirst();
             if (!problem.isEmpty() || entry.projectId.isEmpty()) {
                 result.status = AgentToolResult::Status::Error;
-                result.summary =
+                const QString base =
                     problem.isEmpty()
                         ? QCoreApplication::translate(
                               "AgentModToolEngine",
-                              "Modrinth 没认出这个文件（%1）；不按名字猜项目号。"
-                              "可用 resources.search 查 source=curseforge 的项目号。")
+                              "Modrinth 没认出这个文件（%1）；不按名字猜项目号。")
                               .arg(sha1)
-                        : problem + QCoreApplication::translate(
-                                        "AgentModToolEngine",
-                                        "；可用 resources.search 查 source=curseforge 的项目号。");
+                        : problem;
+                result.summary =
+                    base + QLatin1Char(' ') +
+                    QCoreApplication::translate(
+                        "AgentModToolEngine",
+                        "可用 resources.search 查 source=curseforge 的项目号。");
                 result.error.kind = Agent::ErrorKind::ToolError;
                 result.error.message = result.summary;
                 result.data = QJsonObject{

@@ -264,6 +264,8 @@ set(PROJECT_SOURCES
     ${REPO_ROOT}/src/agent/AgentModToolEngineBisect.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngineVersion.cpp
     ${REPO_ROOT}/src/agent/AgentModToolEngine.hpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.cpp
+    ${REPO_ROOT}/src/controllers/AgentModPlatform.hpp
     ${REPO_ROOT}/src/agent/AgentModToolEngineInternals.hpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.cpp
     ${REPO_ROOT}/src/agent/AgentWebPolicy.hpp

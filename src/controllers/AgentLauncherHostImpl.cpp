@@ -668,7 +668,8 @@ bool AgentLauncherHostImpl::crashFacts(const QString &instanceId,
     built.instanceId = instanceId;
     built.instanceName = latest.instanceName;
     built.crashed = latest.result == LaunchHistory::Result::Crash;
-    // 新记录带真实退出码；旧记录 exitCode = -1（未知），不能编成「退出码 0」。
+    // 新记录带真实退出码（崩溃码是负的 NTSTATUS，同样算已知）；旧记录 exitCode = -1（未知），
+    // 不能编成「退出码 0」。
     built.exitCodeKnown = latest.exitCode != -1;
     built.exitCode = built.exitCodeKnown ? latest.exitCode : 0;
     const AgentDiagnosticProjection::InstanceFacts info = factsFor(instanceId);

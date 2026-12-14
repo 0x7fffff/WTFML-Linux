@@ -3,7 +3,7 @@
  * @brief `mods.installFix` 与 `instance.repairCore` 的下载、校验与落盘（见 .hpp）。
  *
  * 只写活动事务的工作区：先解析下载地址，再逐个下载到暂存目录、按平台哈希校验，
- * 全部通过后才复制进 `mods/`；任何一步失败都撤销本次复制，不碰原实例。
+ * 全部通过后才复制进 `mods/`。写入失败时先清理新文件，再恢复旧文件，不碰原实例。
  */
 
 #include "AgentModToolEngine.hpp"
@@ -344,12 +344,23 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
 
     QTemporaryDir rollbackDir(QFileInfo(modsDir).absolutePath() +
                               QStringLiteral("/.wtfml-mod-replace-XXXXXX"));
-    const auto restoreMoved = [&](const QStringList &moved) {
+    QStringList copied;
+    const auto failInstall = [&](const QString &reason, const QString &errorCode = {},
+                                 const QString &temp = {}) {
+        bool cleaned = temp.isEmpty() || !QFileInfo::exists(temp) || QFile::remove(temp);
+        // 已落盘的新版可能占着旧版的原路径。先清理本次写入，再把旧文件移回去。
+        for (auto it = copied.crbegin(); it != copied.crend(); ++it) {
+            cleaned &= !QFileInfo::exists(*it) || QFile::remove(*it);
+        }
         bool restored = true;
-        for (auto it = moved.crbegin(); it != moved.crend(); ++it) {
+        for (auto it = replaced.crbegin(); it != replaced.crend(); ++it) {
             restored &= QFile::rename(rollbackDir.filePath(*it), modsDir + QLatin1Char('/') + *it);
         }
-        return restored;
+        if (!restored) rollbackDir.setAutoRemove(false);
+        const QString message = cleaned && restored
+            ? QCoreApplication::translate("AgentModToolEngine", "%1。已撤销本次安装。").arg(reason)
+            : QCoreApplication::translate("AgentModToolEngine", "%1。工作区恢复未完成，请回滚修复事务。").arg(reason);
+        finishWithError(run, Agent::ErrorKind::ToolError, message, errorCode);
     };
 
     for (const QString &name : replaceNames) {
@@ -359,18 +370,10 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
             replaced.append(name);
             continue;
         }
-        const bool restored = restoreMoved(replaced);
-        if (!restored) rollbackDir.setAutoRemove(false);
-        const QString problem = restored
-            ? QCoreApplication::translate("AgentModToolEngine",
-                                          "无法替换旧模组 %1，已撤销本次安装。").arg(name)
-            : QCoreApplication::translate("AgentModToolEngine",
-                                          "无法替换旧模组 %1，工作区恢复未完成。请回滚修复事务。").arg(name);
-        finishWithError(run, Agent::ErrorKind::ToolError, problem);
+        failInstall(QCoreApplication::translate("AgentModToolEngine", "无法替换旧模组 %1").arg(name));
         return;
     }
 
-    QStringList copied;
     for (const auto &staged : run.staged) {
         const AgentHostModTarget &target = staged.first;
         if (skippedExisting.contains(target.fileName, Qt::CaseInsensitive)) continue;
@@ -380,43 +383,20 @@ void AgentModToolEngine::copyStagedIntoWorkspace(Run run) {
             destination + QStringLiteral(".wtfml-tmp-") +
             QUuid::createUuid().toString(QUuid::WithoutBraces);
         if (!QFile::copy(source, temp)) {
-            QFile::remove(temp);
-            const bool restored = restoreMoved(replaced);
-            for (const QString &path : copied) QFile::remove(path);
-            if (!restored) rollbackDir.setAutoRemove(false);
-            finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate("AgentModToolEngine", "复制 %1 失败（已撤销本次复制的文件）。").arg(target.fileName));
+            failInstall(QCoreApplication::translate("AgentModToolEngine", "复制 %1 失败").arg(target.fileName),
+                        {}, temp);
             return;
         }
         const QString copiedSha1 = sha1OfFile(temp);
         if (!target.sha1.isEmpty() &&
             copiedSha1.compare(target.sha1, Qt::CaseInsensitive) != 0) {
-            QFile::remove(temp);
-            const bool restored = restoreMoved(replaced);
-            for (const QString &path : copied) QFile::remove(path);
-            if (!restored) rollbackDir.setAutoRemove(false);
-            finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate("AgentModToolEngine", "复制后校验 %1 失败（已撤销本次复制的文件）。")
-                                .arg(target.fileName),
-                            QStringLiteral("integrity_failure"));
+            failInstall(QCoreApplication::translate("AgentModToolEngine", "复制后校验 %1 失败").arg(target.fileName),
+                        QStringLiteral("integrity_failure"), temp);
             return;
         }
-        if (QFileInfo::exists(destination)) {
-            QFile::remove(temp);
-            const bool restored = restoreMoved(replaced);
-            for (const QString &path : copied) QFile::remove(path);
-            if (!restored) rollbackDir.setAutoRemove(false);
-            finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate("AgentModToolEngine", "落盘 %1 失败（已撤销本次复制的文件）。").arg(target.fileName));
-            return;
-        }
-        if (!QFile::rename(temp, destination)) {
-            QFile::remove(temp);
-            const bool restored = restoreMoved(replaced);
-            for (const QString &path : copied) QFile::remove(path);
-            if (!restored) rollbackDir.setAutoRemove(false);
-            finishWithError(run, Agent::ErrorKind::ToolError,
-                            QCoreApplication::translate("AgentModToolEngine", "落盘 %1 失败（已撤销本次复制的文件）。").arg(target.fileName));
+        if (QFileInfo::exists(destination) || !QFile::rename(temp, destination)) {
+            failInstall(QCoreApplication::translate("AgentModToolEngine", "落盘 %1 失败").arg(target.fileName),
+                        {}, temp);
             return;
         }
         copied.append(destination);
