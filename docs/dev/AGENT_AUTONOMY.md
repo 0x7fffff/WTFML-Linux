@@ -10,7 +10,7 @@
 | S5.1 | 隔离工作区 + `instance.testLaunch`（异步、离线身份、里程碑判定、Job Object 清理） | AGENT §9.4.2 | 2026-11-24 提交 |
 | S5.2 | 修复事务：基线、工作区写路由、差异、提交重放、回滚 | AGENT §9.4.3 | 2026-11-24 提交 |
 | S5.3 | 崩溃规则与里程碑知识文件；`crashSnapshot`/`logs.search`/`logs.readRange`/`crash.readFull`；mixin 归属 | AGENT §9.4.4 | ACCEPTANCE_LOG 2026-11-24 |
-| S5.4 | 共用 `ModDeclarations`；`mods.analyzeCompatibility`/`mods.verifyFiles`/`mods.installFix`/`instance.repairCore`；平台只发 SHA-1 | AGENT §9.4.5 | ACCEPTANCE_LOG 2026-11-24 |
+| S5.4 | 共用 `ModDeclarations`；`mods.analyzeCompatibility`/`mods.verifyFiles`/`mods.installFix`/`instance.repairCore`；兼容分析平台只发 SHA-1，模组工具支持 Modrinth/CurseForge 双源 | AGENT §9.4.5 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.5 | 依赖感知二分 `mods.bisect`（纯状态机 + 工作区重置/恢复） | AGENT §9.4.6 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.6 | Prompt V2 与知识分层；自由对话显式白名单；提示词预算 | AGENT §11.4 | ACCEPTANCE_LOG 2026-11-24 |
 | S5.7 | Auto-safe 事务授权（D12）：同一事务工作区的写入与测试启动、开事务、建备份不再逐次确认，提交仍确认一次；验证失败自动回滚，事务结束写审计 | AGENT §2 D12、§9.4.7 | ACCEPTANCE_LOG 2026-11-24 |
@@ -52,7 +52,7 @@
 | --- | --- |
 | 修复病例库（P2）的规模 | 已实现（2026-11-25）：≤200 条、每条 ≤12 个动作标签；不按实例/游戏版本分桶，跨机器要手拷 `agent/repair-cases/`。写/读上限只有单元测试，没有实盘大库测量 |
 | 真机验收 A9–A13 | 未做：真实 1.20.1 实例的启动/提交/回滚、120 模组二分、Auto-safe 一次批准跑完、真实模型行为，清单见 AGENT §13.3 |
-| CurseForge 修复 | 只接 Modrinth，不按名称/slug 猜项目 |
+| CurseForge 修复 | 模组工具按显式 `source=curseforge` 解析项目版本与下载地址（接口根/key 走现有设置）；哈希认领仍只走 Modrinth，不按名称/slug 猜项目 |
 | `logs.search` 正则与异步扫描 | 只有字面量 + 6 s 预算；100 MB 实测见 [PERFORMANCE](PERFORMANCE.md) |
 | 工作区自动清理、启动恢复扫描 | 未接到 UI |
 | 性能数字 | 模型扫描、平台查询、二分每轮耗时、Auto-safe 审计未量，见 PERFORMANCE「未覆盖」 |

@@ -31,6 +31,12 @@ Loader loaderFromKey(const QString &key);
 /// 要读的 JAR 条目（唯一出处：升级评估和智能体工具都从这里取）。
 QStringList metadataEntries();
 
+/// 一条必需依赖（mod id + 声明的版本区间原文）。区间可能是空串（`*` 或没写）。
+struct RequiredDependency {
+    QString id;
+    QString range;
+};
+
 /// 一条声明。`game` / `loaderRange` / `javaRange` / `breaks` 是声明里的**原样值**
 /// （字符串、字符串数组或空），怎么比交给 `ModVersionDeclaration`。
 struct Declaration {
@@ -47,6 +53,8 @@ struct Declaration {
     /// Fabric 的 `jars[].file`：声明的嵌套 JAR 条目名（`META-INF/jars/x.jar` 这种）。
     /// 按声明读，不扫整个包 —— 官方规范里嵌套 JAR 的位置由这个字段决定。
     QStringList nestedJarEntries;
+    /// 这一条声明里的必需模组依赖与版本区间（不含游戏/加载器/Java）。
+    QList<RequiredDependency> requiredDependencies;
     QString problem;      ///< 非空 = 这条声明不可用
 };
 
@@ -57,6 +65,8 @@ struct Mod {
     QString version;            ///< 本地版本（空 = 不知道）
     QList<Declaration> declarations;
     QStringList requiredModIds; ///< required 的模组前置（已去掉游戏/加载器/java）
+    /// 与 `requiredModIds` 同源，带声明里的版本区间；求解器用它检查已装模组约束。
+    QList<RequiredDependency> requiredDependencies;
     QStringList requiredLoaderIds;
     /// 这个文件**提供**哪些 mod id：自己的 id + 声明里的 `provides` + 嵌套 JAR 里的 id。
     /// 依赖判定按这一份算 —— 只看顶层 id 会把 fabric-api 那些模块判成"缺前置"。

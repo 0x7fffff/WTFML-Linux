@@ -134,6 +134,9 @@ struct AgentHostResourcePreviewResult {
     int skippedFileCount = 0;
     QString errorCode;
     QString error;
+    /// `dependency_unverified` 时无法确认的前置与降级建议。
+    QStringList unverified;
+    QString suggestion;
     /// `already_installed` 时盘上那一份的文件名。
     QString installedFile;
 };

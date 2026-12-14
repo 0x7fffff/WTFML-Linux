@@ -1482,6 +1482,103 @@ void runAgentLauncherToolsTests() {
               "启动器工具：resources.search 同一会话同一实例不再询问",
               delivered.isEmpty() ? QString() : delivered.constLast().summary);
 
+        // 不传 source：两源都搜，标题去重、下载量降序，保留来源与 alsoOn。
+        {
+            AgentHostResourceHit shared = hit;
+            shared.source = QStringLiteral("modrinth");
+            shared.projectId = QStringLiteral("sodium-mr");
+            shared.title = QStringLiteral("Sodium");
+            shared.downloads = 200;
+            AgentHostResourceHit sameOnCf = shared;
+            sameOnCf.source = QStringLiteral("curseforge");
+            sameOnCf.projectId = QStringLiteral("999");
+            sameOnCf.downloads = 50;
+            AgentHostResourceHit cfOnly;
+            cfOnly.source = QStringLiteral("curseforge");
+            cfOnly.projectId = QStringLiteral("1380105");
+            cfOnly.title = QStringLiteral("Duplicationless");
+            cfOnly.summary = QStringLiteral("CurseForge only");
+            cfOnly.downloads = 30;
+            AgentHostResourceSearchResult mr;
+            mr.ok = true;
+            mr.hits = {shared};
+            AgentHostResourceSearchResult cf;
+            cf.ok = true;
+            cf.hits = {sameOnCf, cfOnly};
+            host.resourceSearchBySource.insert(QStringLiteral("modrinth"), mr);
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            host.searchCalls = 0;
+            delivered.clear();
+            result = tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("sodium")}}));
+            check(result.status == AgentToolResult::Status::Pending && delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok,
+                  "启动器工具：不传 source 时合并两源搜索", delivered.isEmpty() ? QString() : delivered.constLast().summary);
+            const AgentToolResult merged = delivered.constLast();
+            const QJsonArray mergedRows = merged.data.value(QStringLiteral("results")).toArray();
+            check(host.searchCalls == 2 &&
+                      merged.data.value(QStringLiteral("searchedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("modrinth"), QStringLiteral("curseforge")},
+                  "启动器工具：默认合并源按两源各发一次并列出 searchedSources",
+                  QString::number(host.searchCalls));
+            check(mergedRows.size() == 2 &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("title")).toString() ==
+                          QStringLiteral("Sodium") &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("modrinth") &&
+                      mergedRows.at(0).toObject().value(QStringLiteral("alsoOn")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")} &&
+                      mergedRows.at(1).toObject().value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("curseforge") &&
+                      mergedRows.at(1).toObject().value(QStringLiteral("projectId")).toString() ==
+                          QStringLiteral("1380105"),
+                  "启动器工具：两源合并去重并按下载量排序",
+                  QString::fromUtf8(QJsonDocument(mergedRows).toJson(QJsonDocument::Compact)));
+            check(!merged.data.contains(QStringLiteral("partial")),
+                  "启动器工具：两源都成功时不带 partial");
+
+            // 一个源失败：仍返回另一源结果，带 partial 与 failedSources。
+            cf.ok = false;
+            cf.error = QStringLiteral("CurseForge 暂时不可用");
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            delivered.clear();
+            tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("sodium")}}));
+            check(delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok &&
+                      delivered.constLast().data.value(QStringLiteral("partial")).toBool() &&
+                      delivered.constLast().data.value(QStringLiteral("failedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")} &&
+                      delivered.constLast().data.value(QStringLiteral("results")).toArray().size() == 1 &&
+                      delivered.constLast().summary.contains(QStringLiteral("CurseForge 未返回")),
+                  "启动器工具：单源失败返回另一源结果并标 partial",
+                  delivered.isEmpty() ? QString() : delivered.constLast().summary);
+
+            // 显式 source=curseforge：只搜这一家，行为不变。
+            cf.ok = true;
+            host.resourceSearchBySource.insert(QStringLiteral("curseforge"), cf);
+            host.searchCalls = 0;
+            delivered.clear();
+            tools.invoke(callFor(
+                QStringLiteral("resources.search"),
+                QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                            {QStringLiteral("query"), QStringLiteral("duplicationless")},
+                            {QStringLiteral("source"), QStringLiteral("curseforge")}}));
+            check(host.searchCalls == 1 &&
+                      host.lastSearchRequest.source == QStringLiteral("curseforge") &&
+                      delivered.size() == 1 &&
+                      delivered.constLast().status == AgentToolResult::Status::Ok &&
+                      delivered.constLast().data.value(QStringLiteral("results")).toArray().size() == 2 &&
+                      delivered.constLast().data.value(QStringLiteral("searchedSources")).toArray() ==
+                          QJsonArray{QStringLiteral("curseforge")},
+                  "启动器工具：显式 source 只查询指定平台");
+            host.resourceSearchBySource.clear();
+        }
+
         // 安装：卡片行按类型/版本/前置/大小/来源/已存在排列；不带地址。
         host.resourcePreviewResult = AgentHostResourcePreviewResult{};
         host.resourcePreviewResult.ok = true;
@@ -1775,6 +1872,31 @@ void runAgentLauncherToolsTests() {
                       QStringLiteral("mods/sodium-0.5.8.jar") &&
                   host.installCalls == 0,
               "★ 启动器工具：同项目已装回 already_installed 与 installedFile，不出卡也没开始下载",
+              delivered.isEmpty() ? QString()
+                                  : QString::fromUtf8(QJsonDocument(delivered.constLast().data)
+                                                          .toJson(QJsonDocument::Compact)));
+
+        // 无界面依赖检查无法确认：失败结果带 reason / suggestion / unverified。
+        host.resourcePreviewResult = AgentHostResourcePreviewResult{};
+        host.resourcePreviewResult.errorCode = QStringLiteral("dependency_unverified");
+        host.resourcePreviewResult.error = QStringLiteral("无法确认实例中已安装的模组是否包含前置：dep-1。");
+        host.resourcePreviewResult.suggestion =
+            QStringLiteral("可用 installDependencies=false 只装本体，或先在实例文件页核对已安装模组。");
+        host.resourcePreviewResult.unverified = QStringList{QStringLiteral("dep-1")};
+        delivered.clear();
+        tools.invoke(callFor(QStringLiteral("resources.install"),
+                             QJsonObject{{QStringLiteral("kind"), QStringLiteral("mod")},
+                                         {QStringLiteral("projectId"), QStringLiteral("sodium")}}));
+        check(delivered.size() == 1 &&
+                  delivered.constLast().status == AgentToolResult::Status::Error &&
+                  delivered.constLast().data.value(QStringLiteral("errorCode")).toString() ==
+                      QStringLiteral("dependency_unverified") &&
+                  !delivered.constLast().data.value(QStringLiteral("reason")).toString().isEmpty() &&
+                  delivered.constLast().data.value(QStringLiteral("suggestion")).toString() ==
+                      host.resourcePreviewResult.suggestion &&
+                  delivered.constLast().data.value(QStringLiteral("unverified")).toArray() ==
+                      QJsonArray{QStringLiteral("dep-1")},
+              "★ 启动器工具：dependency_unverified 带 reason/suggestion/unverified",
               delivered.isEmpty() ? QString()
                                   : QString::fromUtf8(QJsonDocument(delivered.constLast().data)
                                                           .toJson(QJsonDocument::Compact)));

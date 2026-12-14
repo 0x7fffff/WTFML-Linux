@@ -36,10 +36,12 @@ struct AgentHostModTarget {
     QString projectId;
     QString versionId;
     QString versionNumber;
+    QString modId;             ///< 平台/调用方知道的 mod id（不知道时为空，随后按 JAR 声明认）
     QString fileName;
     QString url;
     QString sha1;
     qint64 size = -1;
+    QString source = QStringLiteral("modrinth"); ///< modrinth / curseforge
     QStringList requiredProjectIds;
 };
 
@@ -61,15 +63,16 @@ public:
     using VersionListCompletion =
         std::function<void(const QJsonArray &versions, const QString &problem, int httpStatus)>;
     virtual bool listModVersions(const QString &instanceId, const QString &projectId,
-                                 int limit, const VersionListCompletion &done,
-                                 QString *problem) = 0;
+                                 const QString &source, int limit,
+                                 const VersionListCompletion &done, QString *problem) = 0;
 
     /// 按项目号/版本号找下载目标（本地解析出地址、大小、哈希与必需前置）。
     using ResolveCompletion =
         std::function<void(const AgentHostModTarget &target, const QString &problem)>;
     virtual bool resolveModTarget(const QString &instanceId, const QString &projectId,
                                   const QString &versionId, const QString &expectedSha1,
-                                  const ResolveCompletion &done, QString *problem) = 0;
+                                  const QString &source, const ResolveCompletion &done,
+                                  QString *problem) = 0;
 
     struct DownloadOutcome {
         bool ok = false;

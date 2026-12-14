@@ -6,6 +6,7 @@
 #include "AgentModPlatform.hpp"
 
 #include "manage/ModpackExport.hpp"
+#include "manage/ModpackImport.hpp"
 
 #include "download/ResourceCatalog.hpp"
 #include "net/HttpClient.hpp"
@@ -31,6 +32,48 @@ QString tr(const char *text) {
 
 QString apiRoot(const QString &override) {
     return override.isEmpty() ? ResourceCatalog::modrinthApiRoot() : override;
+}
+
+bool sourceFromQuery(const QString &key, ResourceCatalog::Source *source) {
+    const QString lowered = key.trimmed().toLower();
+    if (lowered.isEmpty() || lowered == QStringLiteral("modrinth")) {
+        *source = ResourceCatalog::Source::Modrinth;
+        return true;
+    }
+    if (lowered == QStringLiteral("curseforge")) {
+        *source = ResourceCatalog::Source::CurseForge;
+        return true;
+    }
+    return ResourceCatalog::sourceFromKey(lowered, source);
+}
+
+QString platformLabel(ResourceCatalog::Source source) {
+    return source == ResourceCatalog::Source::CurseForge ? QStringLiteral("CurseForge")
+                                                         : QStringLiteral("Modrinth");
+}
+
+QString apiBaseFor(const QString &override, ResourceCatalog::Source source, const QString &apiKey) {
+    if (source == ResourceCatalog::Source::CurseForge) {
+        return ModpackImport::curseForgeApiBase(apiKey, override);
+    }
+    return apiRoot(override);
+}
+
+QList<QPair<QByteArray, QByteArray>> headersFor(ResourceCatalog::Source source,
+                                               const QString &apiKey) {
+    QList<QPair<QByteArray, QByteArray>> headers{
+        {QByteArrayLiteral("User-Agent"), userAgent()}};
+    if (source == ResourceCatalog::Source::CurseForge && !apiKey.trimmed().isEmpty()) {
+        headers.append({QByteArrayLiteral("x-api-key"), apiKey.trimmed().toUtf8()});
+    }
+    return headers;
+}
+
+QString requestProblem(const ResourceCatalog::Source source, const HttpClient::Reply &reply) {
+    const QString platform = platformLabel(source);
+    return reply.networkError.isEmpty()
+               ? tr("%1 版本列表回了 HTTP %2。").arg(platform).arg(reply.status)
+               : tr("%1 版本列表没连上：%2").arg(platform, reply.networkError);
 }
 
 }  // namespace
@@ -96,22 +139,25 @@ LookupResult lookupModrinth(const LookupQuery &query) {
     return result;
 }
 
-VersionListResult listModrinthVersions(const VersionQuery &query) {
+VersionListResult listVersions(const VersionQuery &query) {
     VersionListResult result;
+    ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+    if (!sourceFromQuery(query.source, &source)) {
+        result.problem = tr("认不出来源「%1」。").arg(query.source);
+        return result;
+    }
+    result.source = ResourceCatalog::sourceKey(source);
     QNetworkAccessManager network;
-    const QString root = apiRoot(query.apiBase);
-    const QList<QPair<QByteArray, QByteArray>> headers{
-        {QByteArrayLiteral("User-Agent"), userAgent()}};
+    const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
     const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
-                                                ResourceCatalog::Source::Modrinth, root));
+                                                source, root));
     const HttpClient::Reply reply = HttpClient::send(
         &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
         HttpClient::kDefaultTimeoutMs, headers);
     result.httpStatus = reply.status;
     if (!reply.ok()) {
-        result.problem = reply.networkError.isEmpty()
-                             ? tr("Modrinth 版本列表回了 HTTP %1。").arg(reply.status)
-                             : tr("Modrinth 版本列表没连上：%1").arg(reply.networkError);
+        result.problem = requestProblem(source, reply);
         return result;
     }
     result.versions = ResourceCatalog::parseVersions(reply.raw);
@@ -126,21 +172,29 @@ VersionListResult listModrinthVersions(const VersionQuery &query) {
     return result;
 }
 
-TargetResult resolveModrinth(const TargetQuery &query) {
+VersionListResult listModrinthVersions(const VersionQuery &query) {
+    VersionQuery normal = query;
+    normal.source = QStringLiteral("modrinth");
+    return listVersions(normal);
+}
+
+TargetResult resolveTarget(const TargetQuery &query) {
     TargetResult result;
+    ResourceCatalog::Source source = ResourceCatalog::Source::Modrinth;
+    if (!sourceFromQuery(query.source, &source)) {
+        result.problem = tr("认不出来源「%1」。").arg(query.source);
+        return result;
+    }
     QNetworkAccessManager network;
-    const QString root = apiRoot(query.apiBase);
-    const QList<QPair<QByteArray, QByteArray>> headers{
-        {QByteArrayLiteral("User-Agent"), userAgent()}};
+    const QString root = apiBaseFor(query.apiBase, source, query.apiKey);
+    const QList<QPair<QByteArray, QByteArray>> headers = headersFor(source, query.apiKey);
     const QUrl url(ResourceCatalog::versionsUrl(query.projectId, query.gameVersion, query.loader,
-                                                ResourceCatalog::Source::Modrinth, root));
+                                                source, root));
     const HttpClient::Reply reply = HttpClient::send(
         &network, url, HttpClient::Verb::Get, QByteArray(), QByteArray(), QByteArray(),
         HttpClient::kDefaultTimeoutMs, headers);
     if (!reply.ok()) {
-        result.problem = reply.networkError.isEmpty()
-                             ? tr("Modrinth 版本列表回了 HTTP %1。").arg(reply.status)
-                             : tr("Modrinth 版本列表没连上：%1").arg(reply.networkError);
+        result.problem = requestProblem(source, reply);
         return result;
     }
     const QList<ResourceCatalog::VersionEntry> versions = ResourceCatalog::parseVersions(reply.raw);
@@ -180,7 +234,9 @@ TargetResult resolveModrinth(const TargetQuery &query) {
         if (file == nullptr && !chosen->files.isEmpty()) file = &chosen->files.constFirst();
     }
     if (file == nullptr || file->url.isEmpty()) {
-        result.problem = tr("这一版没有可下载的文件。");
+        result.problem = file != nullptr && !file->unavailableNote.isEmpty()
+                             ? file->unavailableNote
+                             : tr("这一版没有可下载的文件。");
         return result;
     }
     result.target.projectId = query.projectId;
@@ -190,12 +246,19 @@ TargetResult resolveModrinth(const TargetQuery &query) {
     result.target.url = file->url;
     result.target.sha1 = file->sha1;
     result.target.size = file->size;
+    result.target.source = ResourceCatalog::sourceKey(source);
     for (const ResourceCatalog::Dependency &dependency : chosen->dependencies) {
         if (dependency.required() && !dependency.projectId.isEmpty()) {
             result.target.requiredProjectIds.append(dependency.projectId);
         }
     }
     return result;
+}
+
+TargetResult resolveModrinth(const TargetQuery &query) {
+    TargetQuery normal = query;
+    normal.source = QStringLiteral("modrinth");
+    return resolveTarget(normal);
 }
 
 }  // namespace AgentModPlatform

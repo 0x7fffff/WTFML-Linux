@@ -260,6 +260,12 @@ Analysis analyzeLocal(const QList<InstalledFile> &files, const Target &target) {
         if (!file.enabled) continue;
         for (const QString &required : file.declaration.requiredModIds) {
             const QString key = required.toLower();
+            // 错误加载器（Fabric jar 放进 Forge 实例）带出来的内部依赖 id 不是真前置。
+            if (key == QStringLiteral("fabric") || key == QStringLiteral("fabricloader") ||
+                key == QStringLiteral("fabric-loader") || key == QStringLiteral("quilt") ||
+                key == QStringLiteral("quilt_loader") || key == QStringLiteral("quilt-loader")) {
+                continue;
+            }
             const auto provided = providers.value(key);
             bool satisfied = false;
             QStringList disabledFiles;
@@ -321,7 +327,8 @@ void applyPlatform(Analysis *analysis, const QList<InstalledFile> &files,
                          .arg(versionNote, entry.gameVersions.join(QStringLiteral(", ")),
                               target.gameVersion));
         }
-        if (!platformLoaderCompatible(entry.loaders, target.loader)) {
+        const bool loaderCompatible = platformLoaderCompatible(entry.loaders, target.loader);
+        if (!loaderCompatible) {
             addIssue(analysis, QStringLiteral("loader_mismatch"), QStringLiteral("warning"),
                      modIdOf(file), file.fileName,
                      tr("平台记录的这一版（%1）的加载器是 %2，实例是 %3")
