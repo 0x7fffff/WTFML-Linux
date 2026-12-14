@@ -71,6 +71,21 @@ void runAgentInstancePathTests() {
     }
     check(sawLauncherKey, "实例路径：启动器日志的 key 是 launcher");
 
+    // 实例 debug.log 在 instance 之后、shared/launcher 之前，标签仍是相对路径。
+    writeFile(instanceDir + QStringLiteral("/logs/debug.log"),
+              QByteArrayLiteral("[12:00:00] [main/DEBUG]: debug log\n"));
+    const QList<AgentInstancePaths::Source> withDebug =
+        AgentInstancePaths::logSources(instanceId);
+    check(withDebug.size() == 3, "实例路径：instance-debug 源存在时列出来",
+          QString::number(withDebug.size()));
+    check(withDebug.at(0).key == QStringLiteral("instance") &&
+              withDebug.at(1).key == QStringLiteral("instance-debug") &&
+              withDebug.at(2).key == QStringLiteral("launcher"),
+          "实例路径：日志源顺序为 instance → instance-debug → launcher");
+    check(withDebug.at(1).label ==
+              QStringLiteral("versions/") + instanceId + QStringLiteral("/logs/debug.log"),
+          "实例路径：instance-debug 标签是相对路径", withDebug.at(1).label);
+
     const QList<AgentInstancePaths::Source> dirs =
         AgentInstancePaths::crashReportDirs(instanceId);
     check(dirs.size() == 2, "实例路径：实例目录与数据根两处崩溃报告目录都列出来",

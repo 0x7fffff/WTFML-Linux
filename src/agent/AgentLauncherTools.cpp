@@ -36,6 +36,7 @@ QJsonObject logSourceField() {
         {QStringLiteral("type"), QStringLiteral("string")},
         {QStringLiteral("enum"), QJsonArray::fromStringList({QStringLiteral("auto"),
                                                              QStringLiteral("instance"),
+                                                             QStringLiteral("instance-debug"),
                                                              QStringLiteral("shared"),
                                                              QStringLiteral("launcher")})},
         {QStringLiteral("description"),
@@ -89,11 +90,13 @@ QList<AgentToolSpec> AgentLauncherTools::specs() {
                      AgentRisk::ReadOnly, objectSchema({}, {})));
     list.append(spec(QStringLiteral("logs.tail"),
                      QCoreApplication::translate("AgentLauncherTools", "看日志结尾"),
-                     QStringLiteral("读 latest.log 末尾若干行（最多 500）；已脱敏，不含本机路径。"),
+                     QStringLiteral("读日志末尾若干行（最多 500）；source 选来源键（默认 auto），"  // i18n-ignore
+                                    "结果带 resolvedSource 与 availableSources；已脱敏，不含本机路径。"),  // i18n-ignore
                      AgentRisk::ReadOnly,
                      objectSchema({}, {{QStringLiteral("lines"),
                                         QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
-                                                    {QStringLiteral("maximum"), kLogTailLinesMax}}}})));
+                                                    {QStringLiteral("maximum"), kLogTailLinesMax}}},
+                                       {QStringLiteral("source"), logSourceField()}})));
     list.append(spec(QStringLiteral("crash.list"),
                      QCoreApplication::translate("AgentLauncherTools", "列崩溃报告"),
                      QStringLiteral("默认只给条数与最新一份的概况；detail=full 列文件名，需要逐次确认。"),

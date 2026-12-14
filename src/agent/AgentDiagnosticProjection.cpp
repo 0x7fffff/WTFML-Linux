@@ -9,6 +9,7 @@
 
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 
 namespace {
@@ -279,6 +280,249 @@ ModResolutionFindings modResolutionFindings(const QString &logText) {
         findings.replace = fixList(fix, QStringLiteral("replace"));
     }
     return findings;
+}
+
+namespace {
+
+const QRegularExpression &launchExceptionPattern() {
+    static const QRegularExpression pattern(
+        QStringLiteral(R"(\b(?:[A-Za-z_$][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error|Throwable|Failure)\b)"));
+    return pattern;
+}
+
+const QStringList &nativeCrashMarkers() {
+    static const QStringList markers{
+        QStringLiteral("EXCEPTION_ACCESS_VIOLATION"),
+        QStringLiteral("EXCEPTION_STACK_OVERFLOW"),
+        QStringLiteral("A fatal error has been detected by the Java Runtime Environment"),
+        QStringLiteral("hs_err_pid"),
+        QStringLiteral("SIGSEGV"),
+        QStringLiteral("Native crash")};
+    return markers;
+}
+
+bool isInfoLogLine(const QString &line) {
+    static const QRegularExpression infoTag(
+        QStringLiteral(R"(\[\s*(?:[^\]\s]+/)?INFO\s*\])"));
+    return infoTag.match(line).hasMatch();
+}
+
+/// 失败信号里不能留盘符、用户名或任何目录结构：整段路径先换成 <path>，再走通用脱敏。
+QString scrubLaunchText(const QString &text) {
+    static const QRegularExpression fullPath(
+        QStringLiteral(R"((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+[\\/]|/(?:Users|home)/|file://)[^\[\],;"'\r\n]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString result = text;
+    result.replace(fullPath, QStringLiteral("<path>"));
+    return scrubLogText(result);
+}
+
+QString stripQuotes(QString value) {
+    value = value.trimmed();
+    while (value.size() >= 2 &&
+           ((value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"'))) ||
+            (value.startsWith(QLatin1Char('\'')) && value.endsWith(QLatin1Char('\''))))) {
+        value = value.mid(1, value.size() - 2).trimmed();
+    }
+    while (!value.isEmpty() && (value.endsWith(QLatin1Char(',')) || value.endsWith(QLatin1Char(';')))) {
+        value.chop(1);
+        value = value.trimmed();
+    }
+    return value;
+}
+
+/// 缺失路径归一成 `libraries/...` 相对路径（或纯文件名），绝不留下盘符、用户名、绝对路径。
+QString normalizeMissingPath(const QString &raw) {
+    QString value = stripQuotes(raw);
+    if (value.isEmpty()) return QString();
+    value.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    while (value.contains(QStringLiteral("//"))) {
+        value.replace(QStringLiteral("//"), QStringLiteral("/"));
+    }
+    const int librariesAt = value.indexOf(QStringLiteral("/libraries/"), 0, Qt::CaseInsensitive);
+    if (librariesAt >= 0) {
+        return scrubLogText(QStringLiteral("libraries/") + value.mid(librariesAt + 11));
+    }
+    if (value.startsWith(QStringLiteral("libraries/"), Qt::CaseInsensitive)) {
+        return scrubLogText(value);
+    }
+    static const QRegularExpression absolutePath(
+        QStringLiteral(R"(^(?:[A-Za-z]:/|/|\\\\|file://))"));
+    if (absolutePath.match(value).hasMatch()) return scrubLogText(QFileInfo(value).fileName());
+    if (containsLocalPath(value)) return scrubLogText(QFileInfo(value).fileName());
+    return scrubLogText(value);
+}
+
+QStringList extractMissingPaths(const QString &text, QString *lineOut, QString *exceptionOut) {
+    static const QString phrase = QStringLiteral("Invalid paths argument, contained no existing paths");
+    const int phraseAt = text.indexOf(phrase, 0, Qt::CaseInsensitive);
+    if (phraseAt < 0) return {};
+    int lineStart = text.lastIndexOf(QLatin1Char('\n'), phraseAt);
+    if (lineStart < 0) lineStart = 0;
+    else ++lineStart;
+    int lineEnd = text.indexOf(QLatin1Char('\n'), phraseAt);
+    if (lineEnd < 0) lineEnd = text.size();
+    const QString line = text.mid(lineStart, lineEnd - lineStart).trimmed();
+    if (lineOut != nullptr) *lineOut = line;
+    if (exceptionOut != nullptr) {
+        const auto exceptionMatch = launchExceptionPattern().match(line);
+        *exceptionOut = exceptionMatch.hasMatch() ? exceptionMatch.captured(0) : QString();
+    }
+    const int open = text.indexOf(QLatin1Char('['), phraseAt);
+    if (open < 0) return {};
+    int depth = 0;
+    int close = -1;
+    for (int i = open; i < text.size(); ++i) {
+        const QChar ch = text.at(i);
+        if (ch == QLatin1Char('[')) ++depth;
+        if (ch == QLatin1Char(']')) {
+            --depth;
+            if (depth == 0) {
+                close = i;
+                break;
+            }
+        }
+    }
+    const QString listText =
+        close > open ? text.mid(open + 1, close - open - 1)
+                     : text.mid(open + 1);
+    QStringList found;
+    const QStringList parts =
+        listText.split(QRegularExpression(QStringLiteral("[,;\\r\\n]")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString normalized = normalizeMissingPath(part);
+        if (normalized.isEmpty() || found.contains(normalized)) continue;
+        found.append(normalized);
+        if (found.size() >= 20) break;
+    }
+    return found;
+}
+
+QJsonObject launchSignal(const QString &kind, const QString &headline,
+                         const QString &exceptionType, const QStringList &missingPaths,
+                         const QString &excerpt) {
+    QJsonArray paths;
+    for (const QString &path : missingPaths) paths.append(path);
+    return QJsonObject{
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("headline"), scrubLaunchText(headline).left(240)},
+        {QStringLiteral("exceptionType"), scrubLaunchText(exceptionType).left(160)},
+        {QStringLiteral("missingPaths"), paths},
+        {QStringLiteral("excerpt"), scrubLaunchText(excerpt).left(400)},
+    };
+}
+
+}  // namespace
+
+LaunchFailureFindings launchFailureFindings(const QString &text) {
+    LaunchFailureFindings result;
+    if (text.trimmed().isEmpty()) return result;
+
+    QString missingLine;
+    QString missingException;
+    const QStringList missingPaths = extractMissingPaths(text, &missingLine, &missingException);
+    const bool hasMissingLoader = !missingLine.isEmpty();
+    if (hasMissingLoader) {
+        QStringList fileNames;
+        for (const QString &path : missingPaths) {
+            const QString name = QFileInfo(path).fileName();
+            if (!name.isEmpty() && !fileNames.contains(name)) fileNames.append(name);
+        }
+        const QString filesText = fileNames.isEmpty()
+                                      ? QStringLiteral("缺失运行期核心库")  // i18n-ignore
+                                      : fileNames.join(QStringLiteral(", "));
+        result.summary = QStringLiteral("核心库缺失：%1（Invalid paths argument）").arg(filesText);  // i18n-ignore
+        result.failureSignals.append(launchSignal(QStringLiteral("missing_loader_libraries"),
+                                           QStringLiteral("Invalid paths argument, contained no existing paths"),
+                                           missingException, missingPaths, missingLine));
+    }
+
+    const ModResolutionFindings resolution = modResolutionFindings(text);
+    if (!resolution.isEmpty()) {
+        const QString first = resolution.firstConflict();
+        const QString headline = !first.isEmpty()
+                                     ? first
+                                     : (!resolution.immediateReason.isEmpty()
+                                            ? resolution.immediateReason
+                                            : resolution.reason);
+        QString excerpt = headline;
+        if (!resolution.add.isEmpty()) {
+            excerpt += QStringLiteral("；add: ") + resolution.add.join(QStringLiteral(", "));
+        }
+        if (!resolution.remove.isEmpty()) {
+            excerpt += QStringLiteral("；remove: ") + resolution.remove.join(QStringLiteral(", "));
+        }
+        result.failureSignals.append(launchSignal(QStringLiteral("mod_resolution"), headline, QString(), {}, excerpt));
+        if (result.summary.isEmpty()) {
+            result.summary = QStringLiteral("模组解析失败：%1").arg(headline);  // i18n-ignore
+        }
+    }
+
+    // 原生崩溃标记（JVM 致命错误 / hs_err / SIGSEGV）。
+    for (const QString &marker : nativeCrashMarkers()) {
+        bool matched = false;
+        QString line;
+        for (const QString &candidate : text.split(QLatin1Char('\n'))) {
+            if (!candidate.contains(marker, Qt::CaseInsensitive)) continue;
+            matched = true;
+            line = candidate.trimmed();
+            break;
+        }
+        if (!matched) continue;
+        QString exceptionType;
+        if (marker == QStringLiteral("EXCEPTION_ACCESS_VIOLATION") ||
+            marker == QStringLiteral("EXCEPTION_STACK_OVERFLOW")) {
+            exceptionType = marker;
+        }
+        result.failureSignals.append(launchSignal(QStringLiteral("native_crash"), marker, exceptionType, {}, line));
+        if (result.summary.isEmpty()) result.summary = QStringLiteral("原生崩溃：%1").arg(marker);  // i18n-ignore
+        break;
+    }
+
+    // 首条异常行：排除正常 INFO 行里的 Exception 字样与栈帧。
+    QString firstExceptionType;
+    QString firstExceptionLine;
+    bool sawOom = false;
+    for (const QString &rawLine : text.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QStringLiteral("at ")) ||
+            line.startsWith(QStringLiteral("... ")) || line.startsWith(QLatin1Char('-'))) {
+            continue;
+        }
+        if (isInfoLogLine(line)) continue;
+        if (line.contains(QStringLiteral("caught an exception"), Qt::CaseInsensitive)) continue;
+        const auto match = launchExceptionPattern().match(line);
+        if (!match.hasMatch()) {
+            if (line.contains(QStringLiteral("OutOfMemoryError"), Qt::CaseInsensitive)) {
+                sawOom = true;
+                if (firstExceptionType.isEmpty()) {
+                    firstExceptionType = QStringLiteral("java.lang.OutOfMemoryError");
+                    firstExceptionLine = line;
+                }
+                if (!firstExceptionLine.isEmpty()) break;
+            }
+            continue;
+        }
+        firstExceptionType = match.captured(0);
+        firstExceptionLine = line;
+        if (firstExceptionType.contains(QStringLiteral("OutOfMemoryError"))) sawOom = true;
+        break;
+    }
+    if (!firstExceptionLine.isEmpty()) {
+        result.failureSignals.append(launchSignal(QStringLiteral("exception"), firstExceptionLine.left(240),
+                                           firstExceptionType, {}, firstExceptionLine));
+        if (result.summary.isEmpty()) {
+            result.summary = scrubLaunchText(firstExceptionLine).left(300);
+        }
+    } else if (sawOom && result.summary.isEmpty()) {
+        result.summary = QStringLiteral("内存不足：OutOfMemoryError");  // i18n-ignore
+    }
+
+    constexpr int kMaxSignals = 4;
+    while (result.failureSignals.size() > kMaxSignals) {
+        result.failureSignals.removeAt(result.failureSignals.size() - 1);
+    }
+    return result;
 }
 
 QJsonObject startup(const StartupDiagnosis::Report &report, const InstanceFacts &facts,

@@ -1067,6 +1067,87 @@ void runAgentLauncherToolsTests() {
                   result.summary.contains(QStringLiteral("instance")),
               "启动器工具：没有的日志来源报 not_found 并列出可用键", result.summary);
 
+        // M2：logs.tail 支持 source / resolvedSource / availableSources；
+        // logs.search source=auto 在首源 0 命中时继续查 launcher 源。
+        {
+            const QString launcherPath = snapshotDir.filePath(QStringLiteral("launcher.log"));
+            {
+                QFile file(launcherPath);
+                check(file.open(QIODevice::WriteOnly), "启动器工具：写启动器日志夹具");
+                file.write(QStringLiteral(
+                    "[Game Error] java.io.UncheckedIOException: java.io.IOException: "
+                    "Invalid paths argument, contained no existing paths: "
+                    "[C:\\game\\libraries\\net\\minecraft\\client\\client-1.20.1-srg.jar]\n").toUtf8());
+            }
+            AgentHostLogSource extra;
+            extra.key = QStringLiteral("launcher");
+            extra.label = QStringLiteral("logs/wtfml.log");
+            extra.path = launcherPath;
+            extra.bytes = QFileInfo(launcherPath).size();
+            extra.modifiedAt = QFileInfo(launcherPath).lastModified();
+            host.extraLogSources = {extra};
+
+            AgentToolResult tailLauncher = tools.invoke(
+                callFor(QStringLiteral("logs.tail"),
+                        QJsonObject{{QStringLiteral("source"), QStringLiteral("launcher")},
+                                    {QStringLiteral("lines"), 80}}));
+            check(tailLauncher.status == AgentToolResult::Status::Ok &&
+                      tailLauncher.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("launcher") &&
+                      tailLauncher.data.value(QStringLiteral("source")).toString() ==
+                          QStringLiteral("logs/wtfml.log") &&
+                      tailLauncher.data.value(QStringLiteral("content")).toString().contains(
+                          QStringLiteral("Invalid paths argument")),
+                  "启动器工具：logs.tail 按 source 选 launcher 并回 resolvedSource",
+                  tailLauncher.summary);
+            const QJsonArray available =
+                tailLauncher.data.value(QStringLiteral("availableSources")).toArray();
+            check(available.contains(QJsonValue(QStringLiteral("instance"))) &&
+                      available.contains(QJsonValue(QStringLiteral("launcher"))),
+                  "启动器工具：logs.tail 返回 availableSources",
+                  QString::fromUtf8(QJsonDocument(available).toJson(QJsonDocument::Compact)));
+
+            AgentToolResult autoSearch = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("Invalid paths")},
+                                    {QStringLiteral("source"), QStringLiteral("auto")}}));
+            check(autoSearch.status == AgentToolResult::Status::Ok &&
+                      autoSearch.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("launcher") &&
+                      autoSearch.data.value(QStringLiteral("totalMatches")).toInt() == 1,
+                  "启动器工具：logs.search auto 首源 0 命中后命中 launcher 源",
+                  autoSearch.summary);
+            const QJsonArray searched =
+                autoSearch.data.value(QStringLiteral("searchedSources")).toArray();
+            check(searched.size() == 2 &&
+                      searched.at(0).toObject().value(QStringLiteral("key")).toString() ==
+                          QStringLiteral("instance") &&
+                      searched.at(0).toObject().value(QStringLiteral("totalMatches")).toInt() == 0 &&
+                      searched.at(1).toObject().value(QStringLiteral("key")).toString() ==
+                          QStringLiteral("launcher") &&
+                      searched.at(1).toObject().value(QStringLiteral("totalMatches")).toInt() == 1,
+                  "启动器工具：logs.search auto 的 searchedSources 列出扫描过的源",
+                  QString::fromUtf8(QJsonDocument(searched).toJson(QJsonDocument::Compact)));
+
+            AgentToolResult explicitSearch = tools.invoke(
+                callFor(QStringLiteral("logs.search"),
+                        QJsonObject{{QStringLiteral("query"), QStringLiteral("Invalid paths")},
+                                    {QStringLiteral("source"), QStringLiteral("instance")}}));
+            check(explicitSearch.data.value(QStringLiteral("resolvedSource")).toString() ==
+                          QStringLiteral("instance") &&
+                      explicitSearch.data.value(QStringLiteral("searchedSources")).toArray().size() == 1,
+                  "启动器工具：logs.search 显式 source 只查该源");
+
+            AgentToolResult readRange = tools.invoke(
+                callFor(QStringLiteral("logs.readRange"),
+                        QJsonObject{{QStringLiteral("startLine"), 1},
+                                    {QStringLiteral("lineCount"), 1}}));
+            check(readRange.data.value(QStringLiteral("availableSources")).toArray().contains(
+                      QJsonValue(QStringLiteral("instance"))),
+                  "启动器工具：logs.readRange 返回 availableSources");
+            host.extraLogSources.clear();
+        }
+
         // 严格模式下日志读取要逐次确认，拒绝后不给内容。
         tools.setStrictEgress(true);
         result = tools.invoke(callFor(QStringLiteral("logs.search"),
