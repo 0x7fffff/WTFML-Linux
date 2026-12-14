@@ -400,21 +400,21 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 | --- | --- |
 | `instance.list` | 默认只给总数；`detail=full` 列名称/版本/加载器并逐次确认 |
 | `instance.context` | 锁定实例元数据；未锁定回 `needsInstanceLock` |
-| `diagnostics.startup` | `StartupDiagnosis::analyze()` + 字段投影；空结论报错 |
-| `diagnostics.crash` | 最近异常退出事实 + 规则提示；正常退出报错 |
+| `diagnostics.startup` | `StartupDiagnosis::analyze()` + 字段投影；空结论报错。加载器 profile 缺声明/缺文件时增加 `startup-profile` 问题 finding |
+| `diagnostics.crash` | 最近异常退出事实 + 规则提示；正常退出报错。退出码带 `exitCodeKnown`：已知时照常写退出码，未知时不写成「退出码 0」 |
 | `logs.tail` | ≤500 行（默认 120），读盘 ≤256 KB；`source` 选日志来源键（默认 `auto`，顺序 `instance` → `instance-debug` → `shared` → `launcher`），结果带 `resolvedSource` 与 `availableSources`；路径换 `<path>` |
 | `crash.list` | 实例 `crash-reports/` 优先 + 数据根兜底，同名去重，≤20 份；每份读头 8 KB；`detail=full` 要确认 |
-| `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条） |
+| `diagnostics.crashSnapshot` | 解析最新一份崩溃报告（或日志尾）：环境、崩溃阶段、异常链、模组嫌疑、命中规则、建议验证；报告 8 MB、输出 16 KB、10 s 预算；额外给 `signature`（结构字段拼的症状键，可直接喂给 `repair.begin`）与 `priorCases`（开启病例库时同签名的历史动作按本地成功率排前 3 条）。始终带 `staleCrashReport` / `staleReasons` / `sourceModifiedAt`；最近一次启动晚于报告或报告 `--gameDir` 不属于当前实例时标陈旧，并给 `latestLaunch {startedAt, exitCode, exitCodeKnown, logSource, summary}` 与 `suggestedAction: check_latest_launch_log`；陈旧时把启动器日志的失败行合并进分析。命中 `LOADER_LIBRARIES_MISSING` 时 `crash.missingPaths` 只放归一化后的相对路径/库坐标 |
 | `fabricResolution`（快照内的一段） | Fabric 依赖求解失败的**结构化解析**：`Immediate reason` / `Reason` 里每条 `HARD_DEP` / `NEG_HARD_DEP` 拆成 `{relation, modId, version, constraintKind(depends/breaks), targetId, targetConstraint}`，`Fix:` 拆成 `{action(add/remove/replace), target}`。命中时 `phase` 直接是 `mod_initialization`、`matchedRules` 带 `FABRIC_MOD_RESOLUTION`、嫌疑与"要补哪个"都从这一段来 |
 | `logs.search` | 字面量（大小写不敏感），带行号与前后文；≤200 条，结果 ≤24 KB 字符，扫描 6 s 预算；路径换 `<path>`。`source` 只收日志来源键（`auto`/`instance`/`instance-debug`/`shared`/`launcher`），不是文件路径；`source=auto`（或缺省）按来源顺序搜索所有可用源，首个有命中的源作为 `resolvedSource`，`data.searchedSources` 列出扫过的键、命中数、返回数与截断标记；全 0 命中时仍返回首个源的结果并保留完整 `searchedSources`。显式来源不存在时报 `not_found` 并列出可用键 |
 | `logs.readRange` | 行号从 1 开始，默认 50 行，单页最多 500 行、4096 个 UTF-16 代码单元，可用 `maxChars` 缩小；超长行只返回前 `maxChars` 个字符（受单行 4000 字符上限约束）并标 `truncatedLine: true`，`nextStartLine` 前进到下一行。续页将 `resolvedSource` 和 `nextStartLine` 用作 `source` 和 `startLine`。结果带 `availableSources`；`nextStartLine` 为 `null` 表示无下一页，可用 `indexComplete` 区分全文末尾与索引上限。每页都执行脱敏，是否需要确认由外发策略决定 |
 | `crash.readFull` | 读整份报告（≤8 MB）；只回分段目录与每段摘要，原文脱敏后进 artifact；输出 ≤24 KB |
-| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。`files` 里每条带 `enabled` 与 `declaredVersion`（JAR 里声明的版本号，文件名里的版本号经常是旧的），顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`）。真有依赖解不开时才读声明里的嵌套 JAR（`jars[].file`）：整批只起一个进程、嵌套条目全在内存里开，单个外层包最多 128 个、深度 2，结果按外层 SHA-1 缓存（缓存 schema 2，旧的那份只解前 8 个、一律作废） |
+| `mods.analyzeCompatibility` | 读每个 JAR 的本地声明对照实例：加载器不匹配、版本不兼容、缺前置、重复、损坏（可选/软依赖与错误加载器的内部 id 不计入缺前置，平台没问成时不逐文件报未知）；`offline=false` 时经确认后把 SHA-1 发给 Modrinth 补平台结论。`issues` 按严重度排序去重后只回前 20 条，同时给 `issueTotal`（去重后总数）与 `nextOffset`（还有下一页时为 20，否则 `null`），其余用 `mods.listIssues` 翻页取。`files` 里每条带 `enabled` 与 `declaredVersion`（JAR 里声明的版本号，文件名里的版本号经常是旧的），顶层另给 `enabledCount` / `disabledCount`，禁用文件不参与依赖判定（重复 mod 只算 `warning`）。真有依赖解不开时才读声明里的嵌套 JAR（`jars[].file`）：整批只起一个进程、嵌套条目全在内存里开，单个外层包最多 128 个、深度 2，结果按外层 SHA-1 缓存（缓存 schema 2，旧的那份只解前 8 个、一律作废） |
 | `mods.verifyFiles` | 逐个检查 `mods/` 下 JAR 的 zip 结构、大小、SHA-1；`platform=true` 时经同一份确认按哈希找回候选 |
-| `instance.integrity` | 8 秒预算，超时回部分结果；只给分组计数 |
+| `instance.integrity` | 8 秒预算，超时回部分结果；只给分组计数；额外返回 `profile {ok, unknown, issues[]}`，摘要写出缺声明/缺文件数量 |
 | `mods.list` | 默认给启用/停用数；`detail=full` 列文件名并逐次确认，≤2000 |
 | `settings.get` | 白名单键的非路径字段（`java.path` 只写不读） |
-| `java.list` / `memory.suggest` | 主版本列表 / 推荐 Xmx、Xms |
+| `java.list` / `memory.suggest` | 主版本列表（`details: [{major, available, autoSelected}]`）/ 推荐 Xmx、Xms |
 | `backup.list` | 智能体备份（新格式 + 旧库）+ 启动器 zip（zip 只列，`restorable=false`），带 `instanceId`，zip ≤200 条 |
 | `upgrade.inspect` | 候选目标 + 兼容性结论，≤40 个目标 |
 
@@ -422,13 +422,14 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 工具 | 关键上限 / 行为 |
 | --- | --- |
+| `java.select` | 只接受 `java.list` 里存在的主版本（未知主版本回 `invalid_arguments`），写启动器设置并走审批；返回 `{selected, ok}`，不返回本机路径 |
 | `settings.set` | 白名单键：`memory.auto/xmx/xms`、`java.autoSelect`、`java.path`、`args.extraJvm`、`launch.wrapper`、`launch.afterLaunch/showGameLog/processPriority`；审批卡写旧值→新值；Xmx 512–65536、Xms 256–65536；带 `workspaceId` 时宿主读不到该键当前值就当场拒（`unsupported_operation`），不发审批卡 |
 | `mods.setEnabled` | 工作区内启用时去掉整个 `.disabled`，停用时加上 `.disabled`，并校验目标后缀为对应的 `.jar` 或 `.jar.disabled`。已经是目标状态时回 `Ok` + `noop=true`；目标名已存在时拒绝覆盖。带 `workspaceId` 时该工作区必须属于一个活动事务，否则回 `transaction_conflict`（不回指向文件名的 `not_found`） |
 | `mods.remove` | 只删**事务工作区**里的一个 `.jar` / `.jar.disabled`（`workspaceId` 必填，不带就 `invalid_arguments`）；工作区必须属于活动事务，否则 `transaction_conflict`。删除进 `repair.diff`（`deleted`），提交时由事务先备份再删源文件，回滚即丢弃工作区。找不到文件回 `not_found`，不弹卡 |
 | `backup.create` | 范围 config/mods/options/servers；流式拷贝，范围内的文件全部列入；单次 ≤512 MB 在计划阶段就判（加空间预检，超出整次失败、不出确认卡）；读不到的文件列进 `skipped`；确认卡的文件清单最多列 50 个，超出用总数带过，不再静默略过；写进 `cache/backups/files` |
 | `backup.restore` | 只恢复会话锁定实例的智能体备份（别的实例、启动器 zip 直接拒绝）；实例忙或有活动修复事务时拒绝；恢复前先做备份，失败回滚；修复备份会删掉修复新增的文件（只删内容没变过的，修复后又被改过的保留并在结果里列出）、把启动设置改回旧值（修复后被玩家改过的那几项不动）；路径越界/绝对路径/链接拒绝 |
 | `mods.installFix` | 参数 `projectId`/`versionId`/`expectedSha1`/`source`/`replace`；`source` 取 `modrinth`（默认）/ `curseforge`，自动依赖沿用同源。先在暂存目录下载并校验大小与 SHA-1，全部通过才写进事务工作区；可补齐版本声明的必需前置；没有活动事务时拒绝。按目标 JAR 声明的 mod id 与工作区 `.jar` / `.jar.disabled` 比对：同 mod id 的旧文件自动进入 `replaced` 并删除，目标文件名同哈希时计入 `skippedExisting`、结果 `alreadyInstalled=true`，不覆盖不报错。`replace` 列出装完要删的旧文件名（最多 20 个，只能是 `mods/` 下的 `.jar` / `.jar.disabled`，带路径分隔符的在校验期就 `invalid_arguments`）：刚装上的那份与工作区里没有的那几条跳过并记进 `replaceSkipped`；旧文件移动失败时撤销本次替换并恢复先前已移动的旧文件。工作区恢复失败时提示回滚事务 |
-| `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝 |
+| `instance.repairCore` | 复用 `VersionManager::repairVersionFiles()` 重下客户端 jar、库和资源索引；每次审批；事务活动期间拒绝。结果带 `changedFiles[]` 与 `profile`；没有文件变化时不写「修复完成」，profile 有缺失时摘要提示 `loader.install` / `loader.attach`，`data.nextStep` 一并给出 |
 | `mods.listVersions` | 平台查询（`自动审批`/`完全访问` 自动，`逐项确认` 或严格外发下确认） | 参数加可选 `source`（`modrinth` 默认 / `curseforge`，缓存按来源分开）；结果回显 `source`。列出项目在当前 Minecraft/加载器下的可用版本（平台查询没能开始时**照实回宿主写下的原因**：版本认不出、来源矛盾、缺项目号；宿主没写原因才回「无法开始查询版本列表。」）：`versionId` / 版本号 / 支持的游戏版本与加载器 / 文件（`fileName`、`primary`、`sha1`、大小、`available`）/ 依赖（`projectId`、`versionId`、`dependencyType` = required / optional / incompatible / embedded）。**不返回下载地址** —— 地址只在 `installFix` 里本地解析。带过滤与分页：`versionType`（release / beta / alpha）筛发布状态，`cursor` 翻页（上一页回 `nextCursor`），排序是"稳定版优先 → 版本号降序"，`limit` 只影响一页多少条而不是总量；结果里同时给 `total` 与 `filtered` |
 | `mods.resolveProject` | 平台查询（同上） | 参数加可选 `source`，结果回显 `source`；哈希认领仍只走 Modrinth。把本地模组解析成平台项目号：按 `modId` 或 `fileName` 在 `mods/` 里找到那一个 jar，算 SHA-1，再让 Modrinth 按哈希认领。**不按名字猜**；本地找不到、哈希算不出、平台没认出，分别回 `not_found` / `integrity_failure` / `not_found`，不编项目号；Modrinth 未认领时附 `platformHint: modrinth_not_found` 并提示用 `resources.search` 找 `source=curseforge` 项目号，显式 `source=curseforge` 回 `platformHint: use_resources_search`。认领成功给 `projectId` / `versionId` / `versionNumber` / `matchedBy=sha1` / `matchedVia`（`declared` 顶层 modId、`embedded` 嵌套 JAR、`provided` 声明的别名）与该文件的 `enabled`；同 mod id 还有别的启用文件时全部列进 `duplicateFiles`。按 `modId` 认时**跳过已禁用文件**（它不加载，拿它的哈希认领会让模型以为那个版本装着）；只剩禁用文件时回 `not_found` + `disabledOnly=true`，不发平台请求。点名 `fileName` 时不跳 |
 | `mods.resolveCompatibleSet` | 平台查询（同上） | 兼容版本集求解：`targets[{projectId, modId, source?}]` + 顶层可选 `source` + `keep[]` + `allowDisable`，结果回显 `source` 并带 `installedConstraintsChecked`（有读不动的声明时 `false` + `coverageNotes[]`）。逐个目标拉候选版本，再在本地做确定性的回溯求解（`depends` / `breaks` / 嵌套 `provides` / 游戏版本 / 加载器），并检查**已装模组声明的必需依赖**（缺失前置有候选时生成 `install`，无候选时如实进 `unsatisfiedConstraints`；`changes[]` 带 `source`）。候选声明的 `depends` / `breaks` 是平台**项目号**，已装模组按 mod id 与 `provides` 登记，所以求解前先按 `targets` 与候选自身的 `projectId`/`modId` 把项目号换成 mod id；换不出来的记进 `unknownMapping[]`，按"不认识"处理，**不判缺前置**。返回 `solved` / `changes[]`（keep / enable / disable / upgrade / downgrade / install）/ `selectedVersions` / `disabledMods` / `unsatisfiedConstraints[]` / `unknownMapping[]` / `explanation` / `verificationRequired`。代价按"禁用 100 > 换版本 10 > 新装 1"排，所以先少禁用再少改；无解或搜索被上限截断时如实说，不猜版本号（`errorCode` 分别是 `no_solution` / `timeout`）。只读：不装、不改盘 |
@@ -523,11 +524,11 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 工具 | 平台/网络 | 写盘 | 审批 |
 | --- | --- | --- | --- |
-| `mods.analyzeCompatibility` | 默认询问平台；`offline=true` 只做本地 | 不写 | 本地自动；平台查询在 `自动审批`/`完全访问` 自动，`逐项确认` 首次按实例确认，严格外发每次 |
+| `mods.analyzeCompatibility` | 默认询问平台；`offline=true` 只做本地；可选/软依赖、错误加载器内部 id 与未查询的平台不算缺前置/问题 | 不写 | 本地自动；平台查询在 `自动审批`/`完全访问` 自动，`逐项确认` 首次按实例确认，严格外发每次 |
 | `mods.verifyFiles` | 只有 `platform=true` 才查 | 不写 | 本地自动；平台查询同上 |
 | `mods.installFix` | 按 `source` 解析下载地址 + 下载（Modrinth / CurseForge） | 只写事务工作区 | 同事务工作区在 `自动审批`/`完全访问` 或已批准计划内自动，`逐项确认` 每次 |
 | `mods.listIssues` | 不查平台，只列目录核对清单指纹（不解析 jar） | 不写 | 自动 |
-| `instance.repairCore` | 官方源重下 | 写共享 `libraries/`、`assets/`、客户端 jar | 每次 |
+| `instance.repairCore` | 官方源重下；返回 `changedFiles` 与 `profile` 检查 | 写共享 `libraries/`、`assets/`、客户端 jar | 每次 |
 
 平台查询的边界：兼容分析按哈希只把 SHA-1 发给 Modrinth（**不发文件名**），每批 ≤100、每次 ≤2000 个哈希、总时限 180 s；`mods.listVersions` / `mods.installFix` 按 `source`（`modrinth` / `curseforge`）向对应平台查项目版本与下载地址，CurseForge 的接口根和 key 走 `ModpackImport::curseForgeApiBase()` 与 `LauncherSettings`，不把 key 发往其它域名。严格外发下每次确认；非严格外发时，「自动审批」与「完全访问」自动放行，「逐项确认」同一实例在同一会话里确认一次。必要前置在所选平台找不到时整批停止，不按名称搜索替代品。
 
@@ -588,9 +589,9 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 
 | 工具 | 风险/审批 | 说明 |
 | --- | --- | --- |
-| `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则 |
-| `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `currentLoaderVersion` / `isNewer`（`isNewerKnown` 为假表示两个版本不在同一张表里、比不了）/ `canInstall` / `requiredCapability`。`canInstall` 按真实条件算：会话只读或宿主没接上时为 false 并给 `requiredCapability=loader.install`；目标版本不在可用列表里时也为 false 并写明原因；可写且版本在列表里时为 true，`note` 给出 `loader.install` → `loader.attach` → `loader.verify` 的下一步。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
-| `loader.install` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「撤销安装」按钮的「已自动执行」卡） | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完核对目录。两种合法形态都算装好：继承型薄壳 json（带 `inheritsFrom`）与**扁平自包含目录**（没有 `inheritsFrom`，自带客户端 jar、完整 `libraries`、`mainClass` 与 `clientVersion` —— 本程序安装器装出来的就是这一种）。扁平目录额外核对客户端 jar、加载器坐标与 `clientVersion`；结果里报 `layout`（`flat` / `inherited`）与 `nextStep=loader.attach`。其它核对失败时，只有安装前目标不存在、安装回报的 id 与目标一致、游戏根目录未变，才尝试清理本次创建的派生版本目录。清理要求目录及元数据无链接、json 的 id 与目录名一致，且目录里没有 `mods/` `saves/` `config/` `logs/` `crash-reports/` 任一个（那是玩家已经在用的实例目录）。共享库和资源继续保留，清理成功在结果中给出 `removedVersionDir`。 |
+| `loader.listVersions` | 只读（元数据） | 指定 Minecraft 版本可装的加载器版本（新到旧）+ 稳定档标记；走 `VersionManager::requestLoaderVersions` 的同一份列表与镜像规则。宿主等待事件循环 ≥35 秒，同 `(gameVersion, loaderKind)` 的成功列表短缓存 60 秒并复用在飞请求；超时回 `timeout`、网络失败回 `network_error`，均可重试 |
+| `loader.inspect` | 只读（元数据） | 先回实例识别字段（`instanceId` / `minecraftVersion` / `minecraftVersionSource` / `loader`），再对比当前版本与可装列表：`available` / `candidateCount` / `currentLoaderVersion` / `isNewer`（`isNewerKnown` 为假表示两个版本不在同一张表里、比不了）/ `canInstall` / `requiredCapability`。加载器类型按显式参数 → 实例事实 → 展示字段 → `wtfml.meta` 依次识别，扁平 Forge 实例按版本 json 的 `libraries` 认成 Forge，目标版本来自 Forge 列表而不是 Fabric。`canInstall` 按真实条件算：会话只读或宿主没接上时为 false 并给 `requiredCapability=loader.install`；目标版本不在可用列表里时也为 false 并写明原因；可写且版本在列表里时为 true，`note` 给出 `loader.install` → `loader.attach` → `loader.verify` 的下一步（扁平 Forge 建议用 `loader.install` 补自包含 profile）。可传 `minecraftVersion` 显式指定要查的版本；版本认不出或来源冲突时回 `available=false` 与原因 |
+| `loader.install` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「撤销安装」按钮的「已自动执行」卡） | 把指定版本装成**独立的**版本目录（`versions/<loaderId>/`），**不碰任何实例**；装之前先查列表确认这个版本存在，装完核对目录。安装器 Java 由宿主按启动器设置/本机已发现的运行时自动解析后传给安装器，不要求 `javaPath` 参数；失败原因脱敏且不返回本机 Java 路径。两种合法形态都算装好：继承型薄壳 json（带 `inheritsFrom`）与**扁平自包含目录**（没有 `inheritsFrom`，自带客户端 jar、完整 `libraries`、`mainClass` 与 `clientVersion` —— 本程序安装器装出来的就是这一种）。扁平目录额外核对客户端 jar、加载器坐标与 `clientVersion`；结果里报 `layout`（`flat` / `inherited`）与 `nextStep=loader.attach`。其它核对失败时，只有安装前目标不存在、安装回报的 id 与目标一致、游戏根目录未变，才尝试清理本次创建的派生版本目录。清理要求目录及元数据无链接、json 的 id 与目录名一致，且目录里没有 `mods/` `saves/` `config/` `logs/` `crash-reports/` 任一个（那是玩家已经在用的实例目录）。共享库和资源继续保留，清理成功在结果中给出 `removedVersionDir`。 |
 | `loader.attach` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 先存可校验快照（版本 json、`wtfml.meta`、必要时客户端 jar），再原子落盘。扁平实例（目标或实例自己有一边没有 `inheritsFrom`）走**整份换核心**：以目标加载器目录的 json 为新底座，`id` 改成实例名、去掉 `inheritsFrom`，旧 `libraries` / `mainClass` / `arguments.jvm` / `arguments.game` 一律不保留（只往扁平 json 里写 `inheritsFrom` 会被合并规则的「子赢」反盖回旧加载器坐标），源实例里非核心的自定义字段与 `arguments.default-user-jvm` 原样保留；随后同步 `wtfml.meta` 的 `loaderName` / `loaderVersion` / `realVersion`（`instanceId` 等其它字段保留），客户端 jar 与目标不一致时先存 pre-image 再原子替换，最后让宿主丢掉该版本的 json / meta 缓存。两边都是继承型薄壳 json 时只改 `inheritsFrom`。目标目录的 `clientVersion` 与实例当前的 Minecraft 版本不一致时拒绝（只切加载器，不换游戏版本）。写后回读核对；已是目标加载器类型 + 版本时幂等回 `changed=false` |
 | `loader.verify` | 只读 | 实例挂在哪（`layout`：`inherited` / `flat` / `vanilla`）、加载器目录在不在或扁平目录自带加载器（`loaderAvailable`）、与期望版本是否一致。扁平实例按版本 json 的 `libraries` 认加载器类型与版本，不因 `wtfml.meta` 缺那两格就报“没有可用的加载器目录” |
 | `loader.rollback` | 写（`逐项确认`/`自动审批` 计划外确认，计划内由已批准计划覆盖；`完全访问` 自动并生成带「还原」按钮的「已自动执行」卡） | 写前同样对当前那几份文件存一份快照，再把记录里的每一份（版本 json、`wtfml.meta`、客户端 jar）还原成切换之前；幂等，支持从「已自动执行」卡撤销回滚 |
@@ -604,7 +605,7 @@ MCP、联网、诊断命令是异步的：引擎先返回 `Status::Pending`，�
 - **回滚不承担垃圾回收**：只恢复记录里那几份文件、把档案标 `rolled_back`；新装目录与共享库保留，报 `cleanupRequired: false`。重复回滚是"已经一致"，不报错。
 - **独立于工作区事务**：三个写工具不要求 `workspaceId`，按权限档判定；逐项确认与自动审批档下逐次确认，完全访问档下自动执行并附带可撤销的「已自动执行」卡。
 
-限制：没有 `loader.cleanup`（无人引用的加载器目录清理还没做，回滚只报"目录留着"）；`loader.install` 等 `versionDownloadFinished`，最长 15 分钟。
+限制：没有 `loader.cleanup`（无人引用的加载器目录清理还没做，回滚只报"目录留着"）；`loader.install` 等 `versionDownloadFinished`，最长 15 分钟；版本列表缓存只存成功结果，失败要重新查。
 
 #### 9.4.9 启动与安装游戏工具（`play.*`，`AgentPlayHost`）
 
@@ -817,6 +818,7 @@ pwsh tools/check-agent-release.ps1                             # 发布检查（
 - 联网会话放行：审批卡给出「本会话允许」、同一 host 不再逐次确认、换 host 与换会话仍要审批。
 - 日志字段投影：启动参数的账户字段、MAC、SID、硬件标识字段、点名账户名的整词替换与短名字豁免。
 - 修复病例库：默认关闭时空转、落盘与读回、同键合并计数、本地排序、结果更新、键与条数上限。
+- 端到端回归夹具：`AgentRescueRegressionTests` 与 `wtfml_agent_rescue_eval --self-check` 覆盖 CASE-1（旧崩溃报告 + 缺失 Forge 核心库/profile + `repair.verify` 失败摘要与 artifact + 空变更 `repair.core`）与 CASE-2（双源搜索、求解已装约束、CurseForge 安装、EMF 自动替换 ETF、重复安装幂等、`amendPlan` 省略上下文执行）。
 - `play.*` 与 HUD 跟随：7 个工具的 schema 与上限、`play.instances` 不带路径、`play.launch` 未知或正在安装的 id 回 `InstanceUnavailable`、`play.install` 参数校验/确认卡/完全访问自动执行与删除撤销、整合包版本缓存不出现在返回给模型的 JSON 里；装完自动启动（成功启动一次，失败与取消不启动，同一任务重复终态只启动一次）；HUD 跟随智能体页当前会话、不可用会话回退并提示「已新建对话。」、换会话清浮层、终态续接同一会话、离页或切换窗口不取消运行中的回合。
 
 ### 13.3 待人工验证（核心）
@@ -877,7 +879,7 @@ Stage 5 的八个阶段与 P2 修复病例库（默认关闭，见 §9.4.3 与 �
 
 | 项 | 状态 |
 | --- | --- |
-| 模组平台查询（CurseForge） | 未实现；S5.4 只接 Modrinth，不按名称/slug 猜项目 |
+| 模组平台哈希认领（CurseForge） | 哈希认领仍只走 Modrinth；CurseForge 走显式 `source=curseforge` 查询版本与下载，不按名称/slug 猜项目 |
 | 二分的不一致判定 | 确认阶段出现不一致最多加跑一轮，仍不一致回 `inconclusive`；不做统计意义上的 flaky 概率 |
 | 二分时的世界 | 只按工作区 `quickPlay` 可选进副本世界；不验证存档一致性，也不判断世界崩溃与模组的归属 |
 | 真实模型的 skill 加载与诊断验收 | 工具与提示词在本地断言，真实模型是否先诊断后动手见 A12 |

@@ -4,8 +4,8 @@ version: 1
 
 Inspection is read-only: no writes, deletes, game launches, or repair transactions. Say plainly that the inspection changed nothing.
 
-1. Start with `instance.context` and `diagnostics.startup`.
-2. Then, only where it answers an open question, use `logs.search`, `logs.readRange`, `mods.list`, `instance.integrity`, and `diagnostics.crashSnapshot`.
+1. Start with `instance.context` and `diagnostics.startup` (a `startup-profile` finding means the loader profile is missing declarations or files).
+2. Then, only where it answers an open question, use `logs.search`, `logs.readRange`, `mods.list`, `instance.integrity` (check `profile`), and `diagnostics.crashSnapshot` (check `staleCrashReport` before trusting an old report).
 
 - Collect at least one evidence item. Each check must establish a fact you do not have yet.
 - Present findings as **Problem** / **Warning** / **OK**, most severe first. Each finding has an evidence id and the tool or line it came from.
